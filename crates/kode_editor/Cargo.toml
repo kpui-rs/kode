@@ -12,6 +12,8 @@ description = "240Hz virtualized code editor contracts with line-relative spans 
 kpui = { workspace = true, features = ["kit"] }
 kode_core.workspace = true
 kode_buffer.workspace = true
+regex-automata.workspace = true
+memchr.workspace = true
 
 [dev-dependencies]
 kpui_test.workspace = true

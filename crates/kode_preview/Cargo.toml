@@ -10,6 +10,10 @@ description = "Zero-WebView native preview contracts with bounded limits and RFC
 
 [dependencies]
 kpui = { workspace = true, features = ["kit", "data", "canvas"] }
+kode_buffer.workspace = true
+png.workspace = true
+zune-jpeg.workspace = true
+pulldown-cmark.workspace = true
 
 [lints]
 workspace = true
