@@ -4,6 +4,17 @@
 
 use std::process::ExitCode;
 
+#[allow(
+    dead_code,
+    reason = "WP-27 composes the explorer controller into the main window"
+)]
+mod explorer;
+#[allow(
+    dead_code,
+    reason = "WP-27 composes the search panel controller into the main window"
+)]
+mod search_panel;
+
 use kode_core::{SettingsError, WorkbenchSettings};
 use kpui::prelude::{Px, Size, WindowConfig};
 

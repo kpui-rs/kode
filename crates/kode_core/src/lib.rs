@@ -7,6 +7,18 @@
 
 use core::fmt;
 
+pub mod search;
+pub mod workspace;
+
+pub use search::{
+    CancelToken, GlobalSearchEngine, SearchBatch, SearchGeneration, SearchHit, SearchQuery,
+    SearchSource, SearchSubscription,
+};
+pub use workspace::{
+    FsChangeDebouncer, FsChangeEvent, GitFileStatus, GitignoreMatcher, QuickOpenIndex,
+    QuickOpenMatch, WorkspaceEntry, WorkspaceFs, WorkspaceTree,
+};
+
 /// Persistent workspace session identity (distinct from transient runtime `ScopeId`; safe for restart restoration and recent lists).
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
