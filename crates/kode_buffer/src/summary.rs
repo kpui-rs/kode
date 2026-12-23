@@ -15,6 +15,12 @@ pub struct PieceSummary {
     ends_with_cr: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SummaryEdges {
+    pub(crate) starts_with_lf: bool,
+    pub(crate) ends_with_cr: bool,
+}
+
 impl PieceSummary {
     /// Identity summary for an empty text span (leaves any `combine` operand unchanged).
     #[must_use]
@@ -50,7 +56,32 @@ impl PieceSummary {
         }
     }
 
-    /// Scans a valid `UTF-8` slice into an exact leaf summary, counting `\r\n` as a single break while also handling standalone `\r` or `\n`.
+    /// Constructs exact metrics for a synthetic ASCII range without materializing its bytes.
+    #[must_use]
+    pub(crate) const fn from_ascii_metrics(
+        bytes: u64,
+        line_breaks: u64,
+        first_line_bytes: u64,
+        last_line_bytes: u64,
+        max_line_bytes: u64,
+        edges: SummaryEdges,
+    ) -> Self {
+        if bytes == 0 {
+            return Self::empty();
+        }
+        Self {
+            bytes,
+            utf16_units: bytes,
+            line_breaks,
+            max_line_bytes,
+            first_line_bytes,
+            last_line_bytes,
+            starts_with_lf: edges.starts_with_lf,
+            ends_with_cr: edges.ends_with_cr,
+        }
+    }
+
+    /// Scans a valid UTF-8 slice into an exact leaf summary, counting CRLF as one break.
     #[must_use]
     pub fn from_utf8(text: &str) -> Self {
         if text.is_empty() {

@@ -1,0 +1,434 @@
+// @author kongweiguang
+
+//! Document metadata, revision coordination, and edit entry points.
+
+mod metadata;
+pub mod mmap_paged;
+pub use metadata::{DocumentMetadata, ExternalChange, LineEnding, SaveOutcome, TextEncoding};
+mod mmap_win32;
+pub mod persistence;
+pub mod piece_table;
+mod source;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::buffer::mmap_paged::FileFingerprint;
+use crate::buffer::piece_table::{LinePosition, PieceTable};
+use crate::{
+    BufferError, BufferStrategy, ByteOffset, CursorSelection, DocumentId, DocumentRevision, Edit,
+    EditTransaction, PieceSummary,
+};
+
+static NEXT_DOCUMENT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Result type used by document operations.
+pub type BufferIoResult<T> = Result<T, BufferError>;
+
+/// Revisioned text document with a piece overlay and persistence metadata.
+#[derive(Debug)]
+pub struct TextBuffer {
+    pub(crate) id: DocumentId,
+    pub(crate) revision: DocumentRevision,
+    pub(crate) metadata: DocumentMetadata,
+    pub(crate) table: PieceTable,
+    pub(crate) dirty: bool,
+    pub(crate) external_fingerprint: Option<FileFingerprint>,
+    pub(crate) remap_pending: bool,
+}
+
+#[derive(Debug)]
+struct ValidatedEdits {
+    edits: Vec<Edit>,
+    removed: Vec<String>,
+    inserted: Vec<String>,
+}
+
+impl TextBuffer {
+    /// Creates a new in-memory UTF-8 document.
+    pub fn new(text: &str) -> BufferIoResult<Self> {
+        Self::from_text_with_id(
+            DocumentId::new(NEXT_DOCUMENT_ID.fetch_add(1, Ordering::Relaxed)),
+            text,
+        )
+    }
+
+    /// Creates a new disk-backed UTF-8 document that does not exist yet.
+    pub fn create(path: impl AsRef<Path>, text: &str) -> BufferIoResult<Self> {
+        let path = path.as_ref().to_path_buf();
+        let mut buffer = Self::new(text)?;
+        buffer.metadata.path = Some(path);
+        buffer.dirty = true;
+        Ok(buffer)
+    }
+
+    /// Opens a file and detects its storage strategy, encoding, BOM, and dominant line ending.
+    pub fn open(path: impl AsRef<Path>) -> BufferIoResult<Self> {
+        Self::open_with_id(
+            path,
+            DocumentId::new(NEXT_DOCUMENT_ID.fetch_add(1, Ordering::Relaxed)),
+        )
+    }
+
+    /// Opens a file using a caller-supplied stable ID, useful for recovery after restart.
+    pub fn open_with_id(path: impl AsRef<Path>, id: DocumentId) -> BufferIoResult<Self> {
+        let path = path.as_ref().to_path_buf();
+        let file_len = std::fs::metadata(&path)
+            .map_err(|_| BufferError::IoFailure)?
+            .len();
+        let strategy = BufferStrategy::select_for_file_size(file_len);
+        let detected =
+            persistence::detect_document(&path, strategy).map_err(|_| BufferError::IoFailure)?;
+        let table = if let Some(source) = detected.source {
+            PieceTable::from_source(source).map_err(|_| BufferError::IoFailure)?
+        } else {
+            PieceTable::from_text(detected.text.as_deref().unwrap_or_default())
+                .map_err(|_| BufferError::IoFailure)?
+        };
+        Ok(Self {
+            id,
+            revision: DocumentRevision::INITIAL,
+            metadata: DocumentMetadata {
+                id,
+                path: Some(path),
+                encoding: detected.encoding,
+                line_ending: detected.line_ending,
+                has_bom: detected.has_bom,
+                binary_protected: detected.binary_protected,
+                strategy,
+                original_len: file_len,
+            },
+            table,
+            dirty: false,
+            external_fingerprint: Some(detected.fingerprint),
+            remap_pending: false,
+        })
+    }
+
+    /// Opens a file and applies the newest complete journal snapshot when present.
+    pub fn open_recovering(path: impl AsRef<Path>, id: DocumentId) -> BufferIoResult<Self> {
+        let mut buffer = Self::open_with_id(path, id)?;
+        let Some(path) = buffer.metadata.path.as_deref() else {
+            return Ok(buffer);
+        };
+        if let Some(snapshot) =
+            persistence::load_wal(path, id).map_err(|_| BufferError::IoFailure)?
+        {
+            buffer.table = PieceTable::from_text(&snapshot).map_err(|_| BufferError::IoFailure)?;
+            buffer.revision = buffer
+                .revision
+                .next()
+                .ok_or(BufferError::RevisionExhausted)?;
+            buffer.dirty = true;
+        }
+        Ok(buffer)
+    }
+
+    fn from_text_with_id(id: DocumentId, text: &str) -> BufferIoResult<Self> {
+        let line_ending = if text.contains("\r\n") {
+            LineEnding::CrLf
+        } else if text.contains('\r') {
+            LineEnding::Cr
+        } else {
+            LineEnding::Lf
+        };
+        Ok(Self {
+            id,
+            revision: DocumentRevision::INITIAL,
+            metadata: DocumentMetadata {
+                id,
+                path: None,
+                encoding: TextEncoding::Utf8,
+                line_ending,
+                has_bom: false,
+                binary_protected: false,
+                strategy: BufferStrategy::InMemoryPieceTable,
+                original_len: text.len() as u64,
+            },
+            table: PieceTable::from_text(text).map_err(|_| BufferError::IoFailure)?,
+            dirty: false,
+            external_fingerprint: None,
+            remap_pending: false,
+        })
+    }
+
+    /// Returns the stable document identifier.
+    #[must_use]
+    pub const fn id(&self) -> DocumentId {
+        self.id
+    }
+    /// Returns the current document revision.
+    #[must_use]
+    pub const fn revision(&self) -> DocumentRevision {
+        self.revision
+    }
+    /// Returns the document metadata.
+    #[must_use]
+    pub const fn metadata(&self) -> &DocumentMetadata {
+        &self.metadata
+    }
+    /// Returns the active storage strategy.
+    #[must_use]
+    pub const fn strategy(&self) -> BufferStrategy {
+        self.metadata.strategy
+    }
+    /// Returns whether unsaved edits are present.
+    #[must_use]
+    pub const fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+    /// Returns whether a committed save is waiting for a remap or journal cleanup retry.
+    #[must_use]
+    pub const fn is_remap_pending(&self) -> bool {
+        self.remap_pending
+    }
+    /// Returns the current UTF-8 byte length.
+    #[must_use]
+    pub fn len(&self) -> u64 {
+        self.table.len()
+    }
+    /// Returns whether the current document is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.table.is_empty()
+    }
+    /// Returns the whole-document summary.
+    #[must_use]
+    pub fn summary(&self) -> PieceSummary {
+        self.table.summary()
+    }
+    /// Returns the logical line count, including the final line after a trailing break.
+    #[must_use]
+    pub fn line_count(&self) -> u64 {
+        self.table.summary().line_breaks().saturating_add(1)
+    }
+    /// Returns the entire document as UTF-8 text.
+    pub fn read_text(&self) -> BufferIoResult<String> {
+        self.table.read_text()
+    }
+    /// Copies the requested byte range into a caller-owned vector.
+    pub fn read_range(&self, start: ByteOffset, end: ByteOffset) -> BufferIoResult<Vec<u8>> {
+        self.table.read_range(start, end)
+    }
+    /// Returns whether an absolute byte offset is a valid UTF-8 scalar boundary.
+    pub fn is_boundary(&self, offset: ByteOffset) -> BufferIoResult<bool> {
+        self.table.is_boundary(offset)
+    }
+
+    /// Returns the line and byte/UTF-16 columns for a document offset.
+    pub fn offset_to_line_col(&self, offset: ByteOffset) -> BufferIoResult<LinePosition> {
+        self.table.offset_to_line_col(offset)
+    }
+    /// Returns the byte offset at the start of a logical line.
+    pub fn line_to_offset(&self, line: u64) -> BufferIoResult<ByteOffset> {
+        self.table.line_to_offset(line)
+    }
+    /// Converts a zero-based line and UTF-16 column to a byte offset.
+    pub fn line_utf16_to_offset(&self, line: u64, column: u64) -> BufferIoResult<ByteOffset> {
+        self.table.line_utf16_to_offset(line, column)
+    }
+
+    /// Applies one UTF-8 replacement edit as a single revision.
+    pub fn apply_edit(
+        &mut self,
+        start: ByteOffset,
+        end: ByteOffset,
+        replacement: &str,
+    ) -> BufferIoResult<()> {
+        let transaction = EditTransaction::single(self.revision, start, end, replacement);
+        self.apply_transaction(&transaction).map(|_| ())
+    }
+
+    /// Applies all non-overlapping transaction edits from highest byte offset to lowest.
+    pub fn apply_transaction(
+        &mut self,
+        transaction: &EditTransaction,
+    ) -> BufferIoResult<Vec<Edit>> {
+        if self.metadata.binary_protected {
+            return Err(BufferError::ContentProtected);
+        }
+        if self.remap_pending {
+            return Err(BufferError::IoFailure);
+        }
+        if transaction.base_revision() != self.revision {
+            return Err(BufferError::StaleRevision {
+                expected: transaction.base_revision(),
+                actual: self.revision,
+            });
+        }
+        let next_revision = self.revision.next().ok_or(BufferError::RevisionExhausted)?;
+        let validated = self.validate_edits(transaction.edits())?;
+        let edits = &validated.edits;
+        let mut inverse = Vec::with_capacity(edits.len());
+        let mut displacement = 0_i128;
+        for ((edit, deleted), replacement) in edits
+            .iter()
+            .zip(&validated.removed)
+            .zip(&validated.inserted)
+        {
+            let result_start = (i128::from(edit.start().0) + displacement)
+                .try_into()
+                .map_err(|_| BufferError::OffsetOverflow)?;
+            inverse.push(Edit::new(
+                ByteOffset(result_start),
+                ByteOffset(result_start + replacement.len() as u64),
+                deleted.clone(),
+            ));
+            displacement +=
+                i128::from(replacement.len() as u64) - i128::from(edit.end().0 - edit.start().0);
+        }
+        for ((edit, deleted), replacement) in edits
+            .iter()
+            .zip(&validated.removed)
+            .zip(&validated.inserted)
+            .rev()
+        {
+            let old = self.table.replace(edit.start(), edit.end(), replacement)?;
+            if &old != deleted {
+                return Err(BufferError::ExternalConflict);
+            }
+        }
+        self.revision = next_revision;
+        self.dirty = true;
+        if let Some(path) = self.metadata.path.as_deref() {
+            let snapshot = self.table.read_text()?;
+            persistence::append_wal(path, self.id, &snapshot)
+                .map_err(|_| BufferError::IoFailure)?;
+        }
+        Ok(inverse)
+    }
+
+    fn validate_edits(&self, source: &[Edit]) -> BufferIoResult<ValidatedEdits> {
+        let mut edits = source.to_vec();
+        edits.sort_by_key(Edit::start);
+        let mut previous: Option<&Edit> = None;
+        let mut removed = Vec::with_capacity(edits.len());
+        for edit in &edits {
+            if edit.start().0 > edit.end().0 || edit.end().0 > self.len() {
+                return Err(BufferError::SelectionOutOfBounds {
+                    offset: edit.end(),
+                    doc_len: ByteOffset(self.len()),
+                });
+            }
+            if let Some(prior) = previous
+                && (edit.start().0 < prior.end().0 || edit.start() == prior.start())
+            {
+                return Err(BufferError::ExternalConflict);
+            }
+            for offset in [edit.start(), edit.end()] {
+                if !self.table.is_boundary(offset)? {
+                    return Err(BufferError::InvalidUtf8Boundary { offset });
+                }
+            }
+            removed.push(
+                self.table
+                    .read_range(edit.start(), edit.end())
+                    .and_then(|bytes| {
+                        String::from_utf8(bytes).map_err(|_| BufferError::InvalidText)
+                    })?,
+            );
+            previous = Some(edit);
+        }
+        let inserted = edits
+            .iter()
+            .map(|edit| normalize_line_endings(edit.replacement(), self.metadata.line_ending))
+            .collect();
+        Ok(ValidatedEdits {
+            edits,
+            removed,
+            inserted,
+        })
+    }
+
+    /// Builds a selection set validated against this document revision and UTF-8 boundaries.
+    pub fn selection_set(
+        &self,
+        selections: Vec<CursorSelection>,
+    ) -> BufferIoResult<crate::SelectionSet> {
+        crate::SelectionSet::new(self.revision, selections, &self.table)
+    }
+
+    /// Saves the document using the platform durability commit boundary.
+    pub fn save(&mut self) -> BufferIoResult<SaveOutcome> {
+        self.save_with_hooks(&persistence::SaveFaults::default())
+    }
+
+    /// Saves with a deterministic storage hook for fault-injection tests.
+    pub fn save_with_hooks(
+        &mut self,
+        hooks: &dyn persistence::SaveHooks,
+    ) -> BufferIoResult<SaveOutcome> {
+        if matches!(
+            self.check_external_change()?,
+            ExternalChange::Conflict { .. }
+        ) {
+            return Err(BufferError::ExternalConflict);
+        }
+        persistence::save(self, hooks)
+    }
+
+    /// Retries a post-commit remap and clears recovery data when it succeeds.
+    pub fn retry_remap(&mut self) -> BufferIoResult<()> {
+        persistence::retry_remap(self)
+    }
+
+    /// Checks external identity changes, reloading clean buffers and preserving dirty conflicts.
+    pub fn check_external_change(&mut self) -> BufferIoResult<ExternalChange> {
+        let Some(path) = self.metadata.path.clone() else {
+            return Ok(ExternalChange::Unchanged);
+        };
+        if self.remap_pending {
+            return Err(BufferError::IoFailure);
+        }
+        if self.external_fingerprint.is_none() {
+            if path.exists() {
+                let disk = mmap_win32::fingerprint(&path).map_err(|_| BufferError::IoFailure)?;
+                return Ok(ExternalChange::Conflict { disk });
+            }
+            return Ok(ExternalChange::Unchanged);
+        }
+        let disk = mmap_win32::fingerprint(&path).map_err(|_| BufferError::IoFailure)?;
+        if self.external_fingerprint == Some(disk) {
+            return Ok(ExternalChange::Unchanged);
+        }
+        if self.dirty {
+            return Ok(ExternalChange::Conflict { disk });
+        }
+        let next_revision = self.revision.next().ok_or(BufferError::RevisionExhausted)?;
+        let mut reloaded = Self::open_with_id(&path, self.id)?;
+        reloaded.revision = next_revision;
+        *self = reloaded;
+        Ok(ExternalChange::Reloaded {
+            revision: next_revision,
+        })
+    }
+
+    /// Returns the recovery journal path when this document is disk-backed.
+    pub fn recovery_path(&self) -> BufferIoResult<Option<PathBuf>> {
+        self.metadata
+            .path
+            .as_deref()
+            .map(|path| {
+                persistence::journal_path(path, self.id).map_err(|_| BufferError::IoFailure)
+            })
+            .transpose()
+    }
+}
+
+fn normalize_line_endings(text: &str, line_ending: LineEnding) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            output.push_str(line_ending.as_str());
+        } else if character == '\n' {
+            output.push_str(line_ending.as_str());
+        } else {
+            output.push(character);
+        }
+    }
+    output
+}
