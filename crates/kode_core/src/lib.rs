@@ -8,11 +8,32 @@
 use core::fmt;
 
 pub mod search;
+pub mod services;
 pub mod workspace;
 
 pub use search::{
     CancelToken, GlobalSearchEngine, SearchBatch, SearchGeneration, SearchHit, SearchQuery,
     SearchSource, SearchSubscription,
+};
+pub use services::{
+    AnalysisStamp, AuditAction, AuditOutcome, CancellationToken, CommandCallback, CommandContext,
+    CommandDefinition, CommandExecutionError, CommandId, CommandMetadata, CommandOwnerLease,
+    CommandRegistry, CommandRegistryError, ContextKey, ContextKeyService, ContextPredicate,
+    ContextValue, ContextValueType, Contribution, ContributionError, ContributionKind,
+    ContributionRegistry, ContributionSnapshot, ContributionTrust, DecorationBatch,
+    DecorationError, DecorationProvider, DecorationSpan, Diagnostic, DiagnosticError,
+    DiagnosticPublisher, DiagnosticSet, DiagnosticStamp, DocumentId, DocumentSnapshot, EditError,
+    EditOutcome, EditRequestLedger, EditTransaction, ExtensionAuditEvent, ExtensionGrantIdentity,
+    ExtensionGrantSet, ExtensionId, ExtensionQuotas, ExtensionSession, ExtensionSessionError,
+    ExtensionSessionState, GrantBoundary, GrantCapability, GrantError, GrantState,
+    InputDisposition, InputEvent, InputInterceptor, LanguageError, LanguageProvider,
+    LanguageResult, OwnerId, ProcessError, ProcessHandle, ProcessPolicy, ProcessSpec,
+    ProcessSupervisor, RequestId, RestartBudget, SPEC_ACTION_RECORD_BYTES, SPEC_FLAG_FULL_SNAPSHOT,
+    SPEC_FLAG_RESERVED_V2_DELTA, SPEC_HEADER_BYTES, SPEC_MAX_ACTIONS, SPEC_MAX_DEPTH,
+    SPEC_MAX_FRAME_BYTES, SPEC_MAX_NODES, SPEC_MAX_STRING_BYTES, SPEC_NODE_RECORD_BYTES,
+    SpecActionRecordV1, SpecChunkError, SpecChunkHeader, SpecNodeRecordV1, SpecValidationPolicy,
+    TaskDescriptor, TaskError, TaskProvider, TextEdit, Utf8Slice, Utf8SliceError,
+    ValidatedSpecChunk, WorkspaceTrust, WorkspaceUri, WorkspaceUriError, validate_spec_chunk,
 };
 pub use workspace::{
     FsChangeDebouncer, FsChangeEvent, GitFileStatus, GitignoreMatcher, QuickOpenIndex,

@@ -76,13 +76,17 @@ type_complexity = "warn"
 use_self = "warn"
 
 [profile.release]
-opt-level = "s"
+opt-level = 2
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
 debug = 0
 incremental = false
+
+[profile.release.package."*"]
+opt-level = "s"
+# Add hot-path opt-level = 2 overrides alongside their dependencies in KH-02..KH-10.
 
 [profile.dist-size]
 inherits = "release"
