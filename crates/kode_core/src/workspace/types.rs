@@ -3,8 +3,9 @@
 //! Shared workspace filesystem records and host filesystem adapter.
 
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, Cursor, Read, Seek};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// Git status displayed beside one workspace entry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -146,6 +147,41 @@ impl FsEntry {
     }
 }
 
+/// Immutable content and revision captured from one dirty editor buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirtyBufferSnapshot {
+    content: Arc<str>,
+    revision: u64,
+}
+
+impl DirtyBufferSnapshot {
+    /// Creates a dirty-buffer snapshot that remains valid after later editor changes.
+    #[must_use]
+    pub fn new(content: impl Into<Arc<str>>, revision: u64) -> Self {
+        Self {
+            content: content.into(),
+            revision,
+        }
+    }
+
+    /// Returns the immutable UTF-8 document content.
+    #[must_use]
+    pub fn content(&self) -> &str {
+        &self.content
+    }
+
+    /// Returns the revision captured with this content.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+/// Seekable file handle used by the bounded workspace search reader.
+pub trait WorkspaceFile: Read + Seek + Send {}
+
+impl<T: Read + Seek + Send> WorkspaceFile for T {}
+
 /// Filesystem operations needed by lazy projection and background search.
 pub trait WorkspaceFs: fmt::Debug + Send + Sync + 'static {
     /// Lists only direct children of a normalized relative directory.
@@ -153,6 +189,42 @@ pub trait WorkspaceFs: fmt::Debug + Send + Sync + 'static {
 
     /// Reads one normalized relative file path.
     fn read_file(&self, relative_path: &str) -> io::Result<Vec<u8>>;
+
+    /// Opens one search file for bounded streaming reads.
+    fn open_file_for_search(&self, relative_path: &str) -> io::Result<Box<dyn WorkspaceFile>> {
+        Ok(Box::new(Cursor::new(self.read_file(relative_path)?)))
+    }
+
+    /// Returns a host path for streaming `ignore::WalkBuilder` traversal when available.
+    fn workspace_root(&self) -> Option<&Path> {
+        None
+    }
+
+    /// Returns an immutable dirty editor snapshot for this workspace path, if present.
+    fn dirty_buffer_snapshot(&self, _relative_path: &str) -> Option<DirtyBufferSnapshot> {
+        None
+    }
+
+    /// Checks a dirty revision and runs a small publication step.
+    ///
+    /// Mutable overlay providers should override this method and hold their revision lock while
+    /// invoking `publish`; the default is a best-effort check for immutable sources.
+    fn with_dirty_revision_current(
+        &self,
+        relative_path: &str,
+        revision: u64,
+        publish: &mut dyn FnMut(),
+    ) -> bool {
+        if self
+            .dirty_buffer_snapshot(relative_path)
+            .is_some_and(|snapshot| snapshot.revision() == revision)
+        {
+            publish();
+            true
+        } else {
+            false
+        }
+    }
 
     /// Reads a file only when its actual size fits the caller's byte bound.
     fn read_file_bounded(
@@ -224,6 +296,16 @@ impl WorkspaceFs for StdWorkspaceFs {
     /// Reads a regular file under the configured workspace root.
     fn read_file(&self, relative_path: &str) -> io::Result<Vec<u8>> {
         std::fs::read(self.resolve(relative_path)?)
+    }
+
+    /// Opens the regular file directly so global search can validate and scan it in bounded passes.
+    fn open_file_for_search(&self, relative_path: &str) -> io::Result<Box<dyn WorkspaceFile>> {
+        Ok(Box::new(std::fs::File::open(self.resolve(relative_path)?)?))
+    }
+
+    /// Exposes the configured root to the streaming ignore-aware directory walker.
+    fn workspace_root(&self) -> Option<&Path> {
+        Some(&self.root)
     }
 
     /// Checks metadata and reads at most one byte over the requested size limit.

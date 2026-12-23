@@ -9,17 +9,19 @@ use std::sync::Arc;
 use kpui::data::{TreeNodeData, VirtualTree};
 use kpui::types::RowKey;
 
+use crate::search::SearchSource;
+
 use super::gitignore::GitignoreMatcher;
 use super::io::{PreparedDirectory, WorkspaceIoContext};
 use super::types::{
-    FsChangeEvent, FsEntry, GitFileStatus, WorkspaceEntry, WorkspaceError, WorkspaceFs,
-    join_relative, normalize_relative_path, parent_relative,
+    FsChangeEvent, FsEntry, GitFileStatus, WorkspaceEntry, WorkspaceError, join_relative,
+    normalize_relative_path, parent_relative,
 };
 
 /// Filesystem-backed lazy tree with persistent normalized-path row keys.
 #[derive(Clone)]
 pub struct WorkspaceTree {
-    fs: Arc<dyn WorkspaceFs>,
+    fs: Arc<dyn SearchSource>,
     root_key: RowKey,
     tree: VirtualTree,
     entries: HashMap<RowKey, WorkspaceEntry>,
@@ -46,7 +48,7 @@ impl WorkspaceTree {
     /// Creates a root-only projection without walking any workspace descendants.
     pub fn new(
         root_label: impl Into<String>,
-        fs: Arc<dyn WorkspaceFs>,
+        fs: Arc<dyn SearchSource>,
     ) -> Result<Self, WorkspaceError> {
         let root_label = root_label.into();
         let mut result = Self {
@@ -146,9 +148,15 @@ impl WorkspaceTree {
     #[must_use]
     pub fn io_context(&self) -> WorkspaceIoContext {
         WorkspaceIoContext {
-            fs: Arc::clone(&self.fs),
+            fs: self.fs.clone(),
             matcher: self.matcher.clone(),
         }
+    }
+
+    /// Returns the shared filesystem source used by global search assembly.
+    #[must_use]
+    pub fn search_source(&self) -> Arc<dyn SearchSource> {
+        Arc::clone(&self.fs)
     }
 
     /// Loads or refreshes exactly one directory's direct children.

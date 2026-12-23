@@ -15,6 +15,6 @@ pub use io::{PreparedDirectory, WorkspaceIoContext};
 pub use quick_open::{QuickOpenError, QuickOpenIndex, QuickOpenMatch};
 pub use tree::WorkspaceTree;
 pub use types::{
-    FsChangeEvent, FsEntry, GitFileStatus, StdWorkspaceFs, WorkspaceEntry, WorkspaceError,
-    WorkspaceFs,
+    DirtyBufferSnapshot, FsChangeEvent, FsEntry, GitFileStatus, StdWorkspaceFs, WorkspaceEntry,
+    WorkspaceError, WorkspaceFile, WorkspaceFs,
 };

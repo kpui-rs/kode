@@ -249,7 +249,6 @@ impl ExplorerController {
         self.mounted = false;
         for pending in self.pending.drain(..) {
             pending.cancel.store(true, Ordering::Release);
-            let _ = pending.join.join();
         }
         self.quick_open = QuickOpenIndex::default();
     }

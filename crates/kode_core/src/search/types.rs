@@ -5,6 +5,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Maximum number of hits retained by one global search generation.
+pub const MAX_RETAINED_SEARCH_HITS: usize = 100_000;
+
+/// Maximum retained hit payload in bytes for one global search generation.
+pub const MAX_RETAINED_SEARCH_BYTES: usize = 16_777_216;
+
 /// Monotonic identity assigned to one global search request.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,25 +41,37 @@ impl CancelToken {
     }
 }
 
-/// User-controlled literal search options and per-file resource bounds.
+/// Selects the shared buffer kernel's literal or regex matching behavior.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchMode {
+    /// Search for a literal string.
+    #[default]
+    Literal,
+    /// Interpret the pattern using the buffer kernel's regex syntax.
+    Regex,
+}
+
+/// User-controlled search options and optional per-file limits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchQuery {
-    /// UTF-8 literal to find; regular-expression syntax is not interpreted.
+    /// UTF-8 literal or regular-expression pattern.
     pub pattern: String,
-    /// Whether ASCII case differences are significant.
+    /// Whether Unicode case differences are significant.
     pub case_sensitive: bool,
     /// Whether matches must be surrounded by non-word boundaries.
     pub whole_word: bool,
     /// Whether nested `.gitignore` rules filter files.
     pub respect_gitignore: bool,
-    /// Maximum matching results retained from each file.
+    /// Optional maximum matching results retained from one file.
     pub max_results_per_file: usize,
-    /// Maximum number of bytes read from one file.
+    /// Optional maximum number of bytes scanned from one file.
     pub max_file_bytes: u64,
+    /// Matching mode passed to `kode_buffer::search`.
+    pub mode: SearchMode,
 }
 
 impl SearchQuery {
-    /// Creates a bounded case-insensitive query with standard file limits.
+    /// Creates a case-insensitive query with no per-file cutoff.
     #[must_use]
     pub fn new(pattern: impl Into<String>) -> Self {
         Self {
@@ -61,12 +79,13 @@ impl SearchQuery {
             case_sensitive: false,
             whole_word: false,
             respect_gitignore: true,
-            max_results_per_file: 100,
-            max_file_bytes: 2 * 1024 * 1024,
+            max_results_per_file: usize::MAX,
+            max_file_bytes: u64::MAX,
+            mode: SearchMode::Literal,
         }
     }
 
-    /// Sets ASCII case matching policy.
+    /// Sets Unicode case matching policy.
     #[must_use]
     pub const fn with_case_sensitive(mut self, enabled: bool) -> Self {
         self.case_sensitive = enabled;
@@ -87,16 +106,47 @@ impl SearchQuery {
         self
     }
 
-    /// Sets per-file hit and byte limits.
+    /// Selects regular-expression matching through the shared buffer kernel.
+    #[must_use]
+    pub const fn with_regex(mut self, enabled: bool) -> Self {
+        self.mode = if enabled {
+            SearchMode::Regex
+        } else {
+            SearchMode::Literal
+        };
+        self
+    }
+
+    /// Sets explicit per-file limits; exceeding either limit is reported in completion metadata.
     #[must_use]
     pub const fn with_limits(mut self, results_per_file: usize, file_bytes: u64) -> Self {
         self.max_results_per_file = results_per_file;
         self.max_file_bytes = file_bytes;
         self
     }
+
+    /// Returns the selected matching mode.
+    #[must_use]
+    pub const fn mode(&self) -> SearchMode {
+        self.mode
+    }
 }
 
-/// One 1-based line and byte-column literal match.
+/// Reason a generation stopped retaining further matches.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchTruncationReason {
+    /// The generation reached its hard retained hit count.
+    HitLimit,
+    /// The generation reached its hard retained payload byte budget.
+    ByteLimit,
+    /// A caller configured a per-file result count and it was reached.
+    PerFileHitLimit,
+    /// A caller configured a per-file scan byte count and it was reached.
+    FileSizeLimit,
+}
+
+/// One 1-based line and byte-column literal or regex match.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchHit {
     /// Normalized workspace-relative file path.
@@ -105,11 +155,11 @@ pub struct SearchHit {
     pub line: u64,
     /// One-based byte column.
     pub column: u64,
-    /// Matched UTF-8 text, lossily decoded only for malformed surrounding data.
+    /// Complete UTF-8 text matched by the query.
     pub matched_text: String,
 }
 
-/// One bounded UI delivery containing hits or final scan completion.
+/// One bounded UI delivery containing hits or cumulative generation metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchBatch {
     /// Search generation that produced this batch.
@@ -120,4 +170,20 @@ pub struct SearchBatch {
     pub files_scanned: usize,
     /// Whether traversal and all worker scans have finished.
     pub complete: bool,
+    /// Whether a configured or hard result budget stopped the search early.
+    pub truncated: bool,
+    /// First limit that stopped retaining matches.
+    pub truncation_reason: Option<SearchTruncationReason>,
+    /// Cumulative retained payload, including hit records and their UTF-8 strings.
+    pub retained_bytes: usize,
+    /// Cumulative number of retained hits.
+    pub hit_count: usize,
+    /// Files skipped because their content contained a NUL byte.
+    pub files_skipped_binary: usize,
+    /// Files skipped because their content was not valid UTF-8.
+    pub files_skipped_invalid_utf8: usize,
+    /// File or directory reads that failed.
+    pub files_unreadable: usize,
+    /// Dirty snapshots that changed before their matches could be published.
+    pub dirty_revisions_dropped: usize,
 }

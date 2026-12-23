@@ -2,7 +2,8 @@
 
 //! Workspace projection and persistent row-key tests.
 
-use super::{FsChangeEvent, FsEntry, GitFileStatus, WorkspaceFs, WorkspaceTree};
+use super::{FsChangeEvent, FsEntry, GitFileStatus, WorkspaceTree};
+use crate::workspace::WorkspaceFs;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex};

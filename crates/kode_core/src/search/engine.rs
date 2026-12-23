@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Bounded cancellable search orchestration and generation-safe subscriptions.
+//! Bounded search orchestration with detached, generation-safe subscriptions.
 
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,19 +9,48 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::workspace::WorkspaceFs;
+use kode_buffer::{TextBuffer, search::SearchQuery as BufferSearchQuery};
 
-use super::types::{CancelToken, SearchBatch, SearchGeneration, SearchQuery};
+use crate::workspace::{DirtyBufferSnapshot, WorkspaceFs};
+
+use super::types::{
+    CancelToken, MAX_RETAINED_SEARCH_BYTES, MAX_RETAINED_SEARCH_HITS, SearchBatch,
+    SearchGeneration, SearchMode, SearchQuery,
+};
 use super::worker::{SearchMetrics, SearchRun, WorkerLimiter, run_generation};
 
 const SEARCH_CHANNEL_CAPACITY: usize = 64;
 
-/// Injectable recursive filesystem source for deterministic global-search runs.
-pub trait SearchSource: WorkspaceFs {}
+/// Injectable recursive filesystem and dirty-buffer source for global search.
+pub trait SearchSource: WorkspaceFs {
+    /// Captures an immutable dirty editor snapshot instead of reading stale disk bytes.
+    fn dirty_snapshot(&self, relative_path: &str) -> Option<DirtyBufferSnapshot> {
+        WorkspaceFs::dirty_buffer_snapshot(self, relative_path)
+    }
 
-impl<T: WorkspaceFs> SearchSource for T {}
+    /// Returns whether one captured dirty revision is still current.
+    fn dirty_revision_is_current(&self, relative_path: &str, revision: u64) -> bool {
+        self.dirty_snapshot(relative_path)
+            .is_some_and(|snapshot| snapshot.revision() == revision)
+    }
 
-/// Error encountered while starting or stopping a search generation.
+    /// Runs a small publication step under the source's dirty-revision guard when available.
+    ///
+    /// Mutable overlay sources should override `WorkspaceFs::with_dirty_revision_current` to make
+    /// the revision check and batch enqueue one guarded operation.
+    fn publish_if_dirty_revision_current(
+        &self,
+        relative_path: &str,
+        revision: u64,
+        publish: &mut dyn FnMut(),
+    ) -> bool {
+        WorkspaceFs::with_dirty_revision_current(self, relative_path, revision, publish)
+    }
+}
+
+impl<T: WorkspaceFs + ?Sized> SearchSource for T {}
+
+/// Error encountered while validating or starting a search generation.
 #[derive(Debug)]
 pub enum SearchError {
     /// Search generations reached the end of the non-wrapping 64-bit domain.
@@ -32,6 +61,13 @@ pub enum SearchError {
     ThreadSpawn(io::Error),
     /// A search coordinator panicked before it could be joined.
     WorkerPanicked,
+    /// A regular-expression pattern was rejected by the shared buffer kernel.
+    InvalidPattern {
+        /// Rejected pattern text.
+        pattern: String,
+    },
+    /// The shared buffer kernel could not construct its validation buffer.
+    KernelFailure,
 }
 
 impl std::fmt::Display for SearchError {
@@ -42,6 +78,10 @@ impl std::fmt::Display for SearchError {
             Self::LockPoisoned => f.write_str("search engine state lock is poisoned"),
             Self::ThreadSpawn(error) => write!(f, "search worker could not start: {error}"),
             Self::WorkerPanicked => f.write_str("search coordinator panicked"),
+            Self::InvalidPattern { pattern } => {
+                write!(f, "invalid regular-expression pattern: {pattern}")
+            }
+            Self::KernelFailure => f.write_str("shared search kernel could not be initialized"),
         }
     }
 }
@@ -50,7 +90,7 @@ impl std::error::Error for SearchError {}
 
 struct RunningSearch {
     cancel: CancelToken,
-    join: JoinHandle<()>,
+    _join: JoinHandle<()>,
 }
 
 #[derive(Default)]
@@ -59,10 +99,12 @@ struct EngineState {
     running: Vec<RunningSearch>,
 }
 
-/// Owns search generations, bounded scan permits, and clean worker shutdown.
+/// Owns search generations, bounded scan permits, and hard retained-result budgets.
 pub struct GlobalSearchEngine {
     source: Arc<dyn SearchSource>,
     worker_count: usize,
+    retention_hits: usize,
+    retention_bytes: usize,
     start_gate: Mutex<()>,
     state: Mutex<EngineState>,
     current_generation: Arc<AtomicU64>,
@@ -75,6 +117,8 @@ impl std::fmt::Debug for GlobalSearchEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GlobalSearchEngine")
             .field("worker_count", &self.worker_count)
+            .field("retention_hits", &self.retention_hits)
+            .field("retention_bytes", &self.retention_bytes)
             .field(
                 "generation",
                 &self.current_generation.load(Ordering::Relaxed),
@@ -86,15 +130,50 @@ impl std::fmt::Debug for GlobalSearchEngine {
 }
 
 impl GlobalSearchEngine {
-    /// Creates an engine using bounded scan permits and an injectable workspace source.
+    /// Creates an engine using the production hard hit and payload limits.
     #[must_use]
     pub fn new<S: SearchSource>(source: Arc<S>, worker_count: usize) -> Self {
         let source: Arc<dyn SearchSource> = source;
+        Self::from_source(source, worker_count)
+    }
+
+    /// Creates an engine from a workspace-owned source, ready for UI controller assembly.
+    #[must_use]
+    pub fn from_source(source: Arc<dyn SearchSource>, worker_count: usize) -> Self {
+        Self::build(
+            source,
+            worker_count,
+            MAX_RETAINED_SEARCH_HITS,
+            MAX_RETAINED_SEARCH_BYTES,
+        )
+    }
+
+    /// Creates an engine with caller-selected ceilings that can never exceed production limits.
+    #[must_use]
+    pub fn with_retention_budget<S: SearchSource>(
+        source: Arc<S>,
+        worker_count: usize,
+        max_hits: usize,
+        max_bytes: usize,
+    ) -> Self {
+        let source: Arc<dyn SearchSource> = source;
+        Self::build(source, worker_count, max_hits, max_bytes)
+    }
+
+    /// Builds a search engine while clamping every configured budget to the production ceilings.
+    fn build(
+        source: Arc<dyn SearchSource>,
+        worker_count: usize,
+        max_hits: usize,
+        max_bytes: usize,
+    ) -> Self {
         let available = thread::available_parallelism().map_or(4, |count| count.get());
         let worker_count = worker_count.max(1).min(available.min(32));
         Self {
             source,
             worker_count,
+            retention_hits: max_hits.min(MAX_RETAINED_SEARCH_HITS),
+            retention_bytes: max_bytes.min(MAX_RETAINED_SEARCH_BYTES),
             start_gate: Mutex::new(()),
             state: Mutex::new(EngineState::default()),
             current_generation: Arc::new(AtomicU64::new(0)),
@@ -103,13 +182,14 @@ impl GlobalSearchEngine {
         }
     }
 
-    /// Starts a generation and requests cancellation of every older coordinator without waiting for I/O.
+    /// Starts a generation, cancels older work, and detaches without joining old workers.
     pub fn start_search(&self, query: SearchQuery) -> Result<SearchSubscription, SearchError> {
+        validate_query(&query)?;
         let _gate = self
             .start_gate
             .lock()
             .map_err(|_| SearchError::LockPoisoned)?;
-        let generation = {
+        let (generation, older) = {
             let mut state = self.state.lock().map_err(|_| SearchError::LockPoisoned)?;
             let next = state
                 .generation
@@ -117,12 +197,10 @@ impl GlobalSearchEngine {
                 .ok_or(SearchError::GenerationExhausted)?;
             state.generation = next;
             self.current_generation.store(next, Ordering::Release);
-            for running in &state.running {
-                running.cancel.cancel();
-            }
-            SearchGeneration(next)
+            (SearchGeneration(next), std::mem::take(&mut state.running))
         };
-        self.reap_finished()?;
+        cancel_and_detach(older);
+
         let token = CancelToken::new();
         let (sender, receiver) = mpsc::sync_channel(SEARCH_CHANNEL_CAPACITY);
         let run = SearchRun {
@@ -130,7 +208,8 @@ impl GlobalSearchEngine {
             query,
             generation,
             cancel: token.clone(),
-            worker_count: self.worker_count,
+            retention_hits: self.retention_hits,
+            retention_bytes: self.retention_bytes,
             limiter: Arc::clone(&self.limiter),
             sender,
             metrics: Arc::clone(&self.metrics),
@@ -142,7 +221,7 @@ impl GlobalSearchEngine {
         let mut state = self.state.lock().map_err(|_| SearchError::LockPoisoned)?;
         state.running.push(RunningSearch {
             cancel: token.clone(),
-            join,
+            _join: join,
         });
         Ok(SearchSubscription {
             generation,
@@ -153,7 +232,7 @@ impl GlobalSearchEngine {
         })
     }
 
-    /// Cancels and joins all search generations, invalidating queued panel results.
+    /// Cancels and detaches all generations, invalidating queued panel results immediately.
     pub fn cancel_active(&self) -> Result<(), SearchError> {
         let _gate = self
             .start_gate
@@ -165,13 +244,10 @@ impl GlobalSearchEngine {
                 state.generation = next;
                 self.current_generation.store(next, Ordering::Release);
             }
-            let running = std::mem::take(&mut state.running);
-            for item in &running {
-                item.cancel.cancel();
-            }
-            running
+            std::mem::take(&mut state.running)
         };
-        join_all(running)
+        cancel_and_detach(running);
+        Ok(())
     }
 
     /// Cancels the active generation when a search panel closes.
@@ -208,54 +284,43 @@ impl GlobalSearchEngine {
     pub fn backpressure_events(&self) -> usize {
         self.metrics.backpressure_events.load(Ordering::Acquire)
     }
-
-    /// Joins completed coordinators without blocking on a still-running filesystem operation.
-    fn reap_finished(&self) -> Result<(), SearchError> {
-        let finished = {
-            let mut state = self.state.lock().map_err(|_| SearchError::LockPoisoned)?;
-            let mut finished = Vec::new();
-            let mut running = Vec::with_capacity(state.running.len());
-            for item in std::mem::take(&mut state.running) {
-                if item.join.is_finished() {
-                    finished.push(item);
-                } else {
-                    running.push(item);
-                }
-            }
-            state.running = running;
-            finished
-        };
-        join_all(finished)
-    }
 }
 
 impl Drop for GlobalSearchEngine {
-    /// Cancels and joins every retained generation before releasing source state.
+    /// Cancels workers and releases their handles without waiting for filesystem I/O.
     fn drop(&mut self) {
-        let running = self
-            .state
-            .get_mut()
-            .ok()
-            .map(|state| std::mem::take(&mut state.running))
-            .unwrap_or_default();
-        for item in &running {
-            item.cancel.cancel();
-        }
-        let _ = join_all(running);
+        let running = match self.state.get_mut() {
+            Ok(state) => std::mem::take(&mut state.running),
+            Err(poisoned) => std::mem::take(&mut poisoned.into_inner().running),
+        };
+        cancel_and_detach(running);
     }
 }
 
-/// Joins a set of already-cancelled or completed coordinators.
-fn join_all(running: Vec<RunningSearch>) -> Result<(), SearchError> {
-    let mut panicked = false;
-    for item in running {
-        panicked |= item.join.join().is_err();
+/// Cancels and detaches coordinators so a slow reader cannot stall the caller.
+fn cancel_and_detach(running: Vec<RunningSearch>) {
+    for item in &running {
+        item.cancel.cancel();
     }
-    if panicked {
-        Err(SearchError::WorkerPanicked)
-    } else {
-        Ok(())
+    drop(running);
+}
+
+/// Validates regular expressions using the same kernel used for all production matching.
+fn validate_query(query: &SearchQuery) -> Result<(), SearchError> {
+    if query.mode() != SearchMode::Regex {
+        return Ok(());
     }
+    let buffer = TextBuffer::new("").map_err(|_| SearchError::KernelFailure)?;
+    let kernel_query = BufferSearchQuery::Regex {
+        pattern: query.pattern.clone(),
+        case_sensitive: query.case_sensitive,
+    };
+    kernel_query
+        .find_all(&buffer, buffer.revision(), &kode_buffer::CancelToken::new())
+        .map(|_| ())
+        .map_err(|_| SearchError::InvalidPattern {
+            pattern: query.pattern.clone(),
+        })
 }
 
 /// Receiver that drops every batch older than the engine's latest generation.
@@ -335,7 +400,7 @@ impl SearchSubscription {
     /// Drops cancelled work and every batch older than the engine's current generation.
     fn is_current(&self, batch: &SearchBatch) -> bool {
         batch.generation == self.generation
-            && batch.generation >= SearchGeneration(self.current_generation.load(Ordering::Acquire))
+            && batch.generation.0 == self.current_generation.load(Ordering::Acquire)
             && !self.token.is_cancelled()
     }
 }

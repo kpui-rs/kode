@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod k3_07;
+
 use crate::search::{GlobalSearchEngine, SearchBatch, SearchQuery};
 use crate::workspace::{FsEntry, WorkspaceFs};
 
@@ -185,6 +187,10 @@ fn cancellation_unblocks_full_channel_and_drops_stale_generations() {
         .close_panel()
         .unwrap_or_else(|error| panic!("backpressured search did not cancel: {error}"));
     assert!(cancel_start.elapsed() < Duration::from_secs(1));
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while engine.active_workers() > 0 && Instant::now() < deadline {
+        thread::yield_now();
+    }
     assert_eq!(engine.active_workers(), 0);
     assert_eq!(engine.workers_started(), engine.workers_finished());
 

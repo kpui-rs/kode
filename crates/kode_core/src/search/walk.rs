@@ -1,74 +1,175 @@
 // @author kongweiguang
 
-//! Background-safe directory traversal with nested ignore rule loading.
+//! Streaming workspace traversal with nested Git ignore support.
 
-use std::sync::Arc;
+use std::path::Path;
+
+use ignore::WalkBuilder;
 
 use crate::workspace::{FsEntry, GitignoreMatcher};
 
 use super::SearchSource;
 use super::types::{CancelToken, SearchQuery};
 
-/// One candidate file retained for the worker phase.
+/// One file yielded immediately to the search scanner.
 #[derive(Clone, Debug)]
 pub(super) struct SearchFile {
     pub(super) path: String,
     pub(super) len: u64,
 }
 
-/// Walks workspace directories iteratively and skips ignored descendants.
-pub(super) fn collect_files(
-    source: &Arc<dyn SearchSource>,
+/// Filesystem traversal failures accumulated for completion metadata.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct WalkStats {
+    pub(super) errors: usize,
+}
+
+/// Streams file paths directly into the scanner instead of retaining a workspace-wide list.
+pub(super) fn walk_files(
+    source: &dyn SearchSource,
     query: &SearchQuery,
     cancel: &CancelToken,
-) -> Vec<SearchFile> {
+    mut visit: impl FnMut(SearchFile) -> bool,
+) -> WalkStats {
+    if let Some(root) = source.workspace_root() {
+        walk_disk(root, query, cancel, &mut visit)
+    } else {
+        walk_source(source, query, cancel, &mut visit)
+    }
+}
+
+/// Uses the `ignore` crate's depth-first walker for production filesystem roots.
+fn walk_disk(
+    root: &Path,
+    query: &SearchQuery,
+    cancel: &CancelToken,
+    visit: &mut impl FnMut(SearchFile) -> bool,
+) -> WalkStats {
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .git_ignore(query.respect_gitignore)
+        .git_exclude(false)
+        .git_global(false)
+        .ignore(false)
+        .parents(true)
+        .require_git(false)
+        .follow_links(false);
+    let mut stats = WalkStats::default();
+    for result in builder.build() {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(error) => {
+                if error.io_error().is_some() {
+                    stats.errors = stats.errors.saturating_add(1);
+                }
+                continue;
+            }
+        };
+        let Some(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_file() {
+            continue;
+        }
+        let Some(path) = relative_path(root, entry.path()) else {
+            continue;
+        };
+        if is_git_metadata_path(&path) {
+            continue;
+        }
+        let len = entry.metadata().map_or(0, |metadata| metadata.len());
+        if !visit(SearchFile { path, len }) {
+            break;
+        }
+    }
+    stats
+}
+
+/// Converts an absolute walker path to a normalized UTF-8 workspace-relative path.
+fn relative_path(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?.to_str()?;
+    Some(relative.replace('\\', "/"))
+}
+
+/// Excludes Git's internal database independent of user ignore settings.
+fn is_git_metadata_path(path: &str) -> bool {
+    path == ".git" || path.starts_with(".git/") || path.contains("/.git/")
+}
+
+/// Walks injected filesystems lazily, retaining only a directory stack and one listing at a time.
+fn walk_source(
+    source: &dyn SearchSource,
+    query: &SearchQuery,
+    cancel: &CancelToken,
+    visit: &mut impl FnMut(SearchFile) -> bool,
+) -> WalkStats {
     let mut matcher = GitignoreMatcher::new();
     let mut pending = vec![String::new()];
-    let mut files = Vec::new();
+    let mut stats = WalkStats::default();
     while let Some(directory) = pending.pop() {
         if cancel.is_cancelled() {
             break;
         }
         if query.respect_gitignore {
-            let ignore_path = join_path(&directory, ".gitignore");
-            match source.read_file(&ignore_path) {
-                Ok(bytes) => {
-                    let contents = String::from_utf8_lossy(&bytes);
-                    let _ = matcher.add_file(&directory, &contents);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => {}
-            }
+            load_directory_ignore(source, &directory, &mut matcher, &mut stats);
         }
-        let Ok(mut entries) = source.read_dir(&directory) else {
-            continue;
+        let entries = match source.read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(_) => {
+                stats.errors = stats.errors.saturating_add(1);
+                continue;
+            }
         };
-        entries.sort_by(|left, right| left.name().cmp(right.name()));
         for entry in entries {
             if cancel.is_cancelled() {
-                break;
+                return stats;
             }
             let Ok(path) = child_path(&directory, &entry) else {
                 continue;
             };
-            if matcher.is_ignored(&path, entry.is_dir()) {
+            if is_git_metadata_path(&path)
+                || (query.respect_gitignore && matcher.is_ignored(&path, entry.is_dir()))
+            {
                 continue;
             }
             if entry.is_dir() {
                 pending.push(path);
-            } else {
-                files.push(SearchFile {
-                    path,
-                    len: entry.byte_len(),
-                });
+            } else if !visit(SearchFile {
+                path,
+                len: entry.byte_len(),
+            }) {
+                return stats;
             }
         }
     }
-    files.sort_by(|left, right| left.path.cmp(&right.path));
-    files
+    stats
 }
 
-/// Joins the directory and ignore-file name without producing an absolute path.
+/// Loads one nested `.gitignore` file without retaining file bodies beyond parsing.
+fn load_directory_ignore(
+    source: &dyn SearchSource,
+    directory: &str,
+    matcher: &mut GitignoreMatcher,
+    stats: &mut WalkStats,
+) {
+    let path = join_path(directory, ".gitignore");
+    match source.read_file(&path) {
+        Ok(bytes) => {
+            let contents = String::from_utf8_lossy(&bytes);
+            if matcher.add_file(directory, &contents).is_err() {
+                stats.errors = stats.errors.saturating_add(1);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => stats.errors = stats.errors.saturating_add(1),
+    }
+}
+
+/// Joins one normalized directory and child name.
 fn join_path(directory: &str, name: &str) -> String {
     if directory.is_empty() {
         name.to_owned()
