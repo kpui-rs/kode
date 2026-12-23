@@ -1,0 +1,219 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Session response loop and cancellation cleanup kept separate from the public facade.
+
+use std::sync::{Mutex, MutexGuard, Weak};
+use std::thread;
+use std::time::Instant;
+
+use serde_json::Value;
+
+use kode_core::services::RequestId;
+
+use crate::error::LspError;
+use crate::protocol::{CancelRequestParams, DiagnosticsParams, JsonRpcMessage};
+use crate::stamp::AnalysisStamp;
+
+use super::{DISPATCH_POLL, SessionInner, SessionState, StampedDiagnostics, StampedResponse};
+
+/// Validates that the stamp belongs to this process generation and encoding.
+pub(super) fn validate_stamp_header(
+    state: &SessionState,
+    stamp: AnalysisStamp,
+) -> Result<(), LspError> {
+    if !state.connected {
+        return Err(LspError::Disconnected);
+    }
+    if stamp.server_generation != state.server_generation
+        || stamp.position_encoding != state.position_encoding
+    {
+        return Err(LspError::StampMismatch);
+    }
+    Ok(())
+}
+
+/// Validates the document's exact current stamp, including language revision.
+pub(super) fn validate_current_stamp(
+    state: &SessionState,
+    stamp: AnalysisStamp,
+) -> Result<(), LspError> {
+    validate_stamp_header(state, stamp)?;
+    let Some(document) = state.documents.get(&stamp.document_id) else {
+        return Err(LspError::StampMismatch);
+    };
+    if document.stamp != stamp {
+        return Err(LspError::StampMismatch);
+    }
+    if let Some(reason) = document.sync_ineligible {
+        return Err(LspError::SyncIneligible(reason));
+    }
+    if document.uri.is_some() && document.synced_stamp != Some(stamp) {
+        return Err(LspError::StampMismatch);
+    }
+    Ok(())
+}
+
+/// Runs periodic cancellation and deadline cleanup before reading another response.
+pub(super) fn dispatch_loop(session: Weak<SessionInner>) {
+    loop {
+        let Some(inner) = session.upgrade() else {
+            break;
+        };
+        sweep_pending(&inner);
+        let (generation, connected) = {
+            let state = lock_recover(&inner.state);
+            (state.server_generation, state.connected)
+        };
+        if !connected {
+            drop(inner);
+            thread::sleep(DISPATCH_POLL);
+            continue;
+        }
+        let result = inner.client.transport().receive(DISPATCH_POLL);
+        let mut state = lock_recover(&inner.state);
+        if state.server_generation != generation {
+            continue;
+        }
+        match result {
+            Ok(Some(JsonRpcMessage::Response(response))) => {
+                if let Some(id) = response.id.request_id()
+                    && let Some(pending) = state.pending.remove(&id)
+                {
+                    let stamp = pending.stamp;
+                    let result = if stamp
+                        .is_some_and(|stamp| validate_current_stamp(&state, stamp).is_err())
+                    {
+                        Err(LspError::StaleResponseDropped)
+                    } else if pending.cancellation.is_cancelled() {
+                        Err(LspError::Cancelled)
+                    } else {
+                        Ok(StampedResponse { stamp, response })
+                    };
+                    let _ = pending.sender.send(result);
+                }
+            }
+            Ok(Some(JsonRpcMessage::Notification(notification))) => {
+                dispatch_notification(&inner, &state, notification.method, notification.params);
+            }
+            Ok(Some(JsonRpcMessage::Request(_))) | Ok(None) => {}
+            Err(_) => {
+                state.connected = false;
+                fail_pending(&mut state, LspError::Disconnected);
+            }
+        }
+    }
+}
+
+/// Publishes only versioned diagnostics matching the synchronized document snapshot.
+/// Unversioned payloads cannot prove which source revision the server analyzed.
+fn dispatch_notification(
+    inner: &SessionInner,
+    state: &SessionState,
+    method: String,
+    params: Option<Value>,
+) {
+    if method != "textDocument/publishDiagnostics" {
+        return;
+    }
+    let Some(params) = params else {
+        return;
+    };
+    let Ok(params) = DiagnosticsParams::from_value(&params) else {
+        return;
+    };
+    let Some(document) = state
+        .documents
+        .values()
+        .find(|document| document.uri.as_deref() == Some(params.uri.as_str()))
+    else {
+        return;
+    };
+    if document.sync_ineligible.is_some()
+        || (document.uri.is_some() && document.synced_stamp != Some(document.stamp))
+        || params.version != Some(document.version)
+        || document.stamp.server_generation != state.server_generation
+        || document.stamp.position_encoding != state.position_encoding
+    {
+        return;
+    }
+    let _ = inner.notification_sender.try_send(StampedDiagnostics {
+        stamp: document.stamp,
+        params,
+    });
+}
+
+/// Removes a pending request, emits protocol cancellation, and releases its result sender.
+pub(super) fn cancel_pending(session: &SessionInner, id: RequestId) -> bool {
+    let pending = lock_recover(&session.state).pending.remove(&id);
+    let Some(pending) = pending else {
+        return false;
+    };
+    pending.cancellation.cancel();
+    let _ = session.client.send_notification(
+        "$/cancelRequest",
+        CancelRequestParams { id }.to_value().ok(),
+    );
+    let _ = pending.sender.send(Err(LspError::Cancelled));
+    true
+}
+
+/// Cancels tokens and deadlines on the dispatcher thread, independent of UI polling.
+fn sweep_pending(session: &SessionInner) {
+    let now = Instant::now();
+    let mut cancelled = Vec::new();
+    {
+        let mut state = lock_recover(&session.state);
+        let ids: Vec<_> = state
+            .pending
+            .iter()
+            .filter_map(|(id, pending)| {
+                (pending.cancellation.is_cancelled() || now >= pending.deadline)
+                    .then_some((*id, pending.cancellation.is_cancelled()))
+            })
+            .collect();
+        for (id, was_cancelled) in ids {
+            if let Some(pending) = state.pending.remove(&id) {
+                cancelled.push((id, pending, was_cancelled));
+            }
+        }
+    }
+    for (id, pending, was_cancelled) in cancelled {
+        let _ = session.client.send_notification(
+            "$/cancelRequest",
+            CancelRequestParams { id }.to_value().ok(),
+        );
+        let error = if was_cancelled {
+            LspError::Cancelled
+        } else {
+            LspError::Timeout
+        };
+        let _ = pending.sender.send(Err(error));
+    }
+}
+
+/// Fails stamped work as stale on restart and unscoped work as disconnected.
+pub(super) fn fail_pending_on_restart(state: &mut SessionState) {
+    for (_, pending) in state.pending.drain() {
+        let error = if pending.stamp.is_some() {
+            LspError::StaleResponseDropped
+        } else {
+            LspError::Disconnected
+        };
+        let _ = pending.sender.send(Err(error));
+    }
+}
+
+/// Fails every outstanding ticket after EOF or process exit.
+fn fail_pending(state: &mut SessionState, error: LspError) {
+    for (_, pending) in state.pending.drain() {
+        let _ = pending.sender.send(Err(error.clone()));
+    }
+}
+
+/// Recovers poisoned mutex state while preserving the last complete session snapshot.
+pub(super) fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

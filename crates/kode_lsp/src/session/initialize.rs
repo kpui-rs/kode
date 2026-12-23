@@ -1,0 +1,84 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Initialize and close lifecycle requests for one LSP session.
+
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+
+use kode_core::services::CancellationToken;
+
+use crate::error::LspError;
+use crate::position::PositionEncodingKind;
+use crate::protocol::{JsonRpcResponse, advertise_position_encodings};
+
+use super::{LspRequest, LspSession, lock_recover};
+
+impl LspSession {
+    /// Starts initialization and advertises every losslessly supported position encoding.
+    pub fn initialize(
+        &self,
+        params: Value,
+        timeout: Duration,
+        cancellation: CancellationToken,
+    ) -> Result<LspRequest, LspError> {
+        let params = advertise_position_encodings(params)?;
+        self.request_with_cancellation("initialize", Some(params), None, timeout, cancellation)
+    }
+
+    /// Accepts capabilities, applies UTF-16 fallback, and emits the required initialized event.
+    pub fn accept_initialize_response(
+        &self,
+        response: &JsonRpcResponse,
+    ) -> Result<PositionEncodingKind, LspError> {
+        if let Some(error) = &response.error {
+            return Err(LspError::Protocol(format!(
+                "initialize failed: {} ({})",
+                error.message, error.code
+            )));
+        }
+        let empty = Value::Object(Map::new());
+        let capabilities = response
+            .result
+            .as_ref()
+            .and_then(|result| result.get("capabilities"))
+            .unwrap_or(&empty);
+        let encoding = PositionEncodingKind::from_server_capabilities(capabilities)?;
+        let mut state = lock_recover(&self.inner.state);
+        if state.initialized {
+            return if state.position_encoding == encoding {
+                Ok(encoding)
+            } else {
+                Err(LspError::Protocol(
+                    "server changed position encoding after initialization".into(),
+                ))
+            };
+        }
+        if state.position_encoding != encoding {
+            state.position_encoding = encoding;
+            state.documents.clear();
+        }
+        self.inner
+            .client
+            .send_notification("initialized", Some(Value::Object(Map::new())))?;
+        state.initialized = true;
+        Ok(encoding)
+    }
+
+    /// Sends a graceful LSP shutdown request without document freshness metadata.
+    pub fn shutdown_request(&self, timeout: Duration) -> Result<LspRequest, LspError> {
+        self.request_with_cancellation(
+            "shutdown",
+            None,
+            None,
+            timeout,
+            CancellationToken::default(),
+        )
+    }
+
+    /// Sends `exit` after the caller consumes the shutdown response.
+    pub fn exit_notification(&self) -> Result<(), LspError> {
+        self.inner.client.send_notification("exit", None)
+    }
+}
