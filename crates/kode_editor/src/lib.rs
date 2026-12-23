@@ -13,6 +13,7 @@ use kode_buffer::{ByteOffset, DocumentRevision};
 
 pub mod folding;
 pub mod minimap;
+pub mod modal;
 pub mod syntax;
 pub mod view;
 
