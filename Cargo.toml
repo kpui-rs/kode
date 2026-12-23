@@ -8,6 +8,7 @@ members = [
     "crates/kode_terminal",
     "crates/kode_git",
     "crates/kode_preview",
+    "crates/kode_lsp",
     "apps/kode",
 ]
 default-members = ["apps/kode"]
@@ -28,6 +29,8 @@ windows-sys = { version = "=0.61.2", default-features = false }
 memchr = "=2.8.4"
 encoding_rs = "=0.8.44"
 chardetng = "=0.1.17"
+ignore = "=0.4.35"
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
 regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "syntax", "meta", "nfa-thompson", "nfa-pikevm", "hybrid", "dfa-onepass", "perf-literal", "unicode-case", "unicode-perl"] }
 
 kode_core = { path = "crates/kode_core", version = "0.1.0" }
@@ -36,6 +39,7 @@ kode_editor = { path = "crates/kode_editor", version = "0.1.0" }
 kode_terminal = { path = "crates/kode_terminal", version = "0.1.0" }
 kode_git = { path = "crates/kode_git", version = "0.1.0" }
 kode_preview = { path = "crates/kode_preview", version = "0.1.0" }
+kode_lsp = { path = "crates/kode_lsp", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

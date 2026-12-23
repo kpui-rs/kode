@@ -1,0 +1,17 @@
+# @author kongweiguang
+[package]
+name = "kode_lsp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "LSP protocol transport, AnalysisStamp gating, and language intelligence client for Kode"
+
+[dependencies]
+kode_buffer.workspace = true
+kode_core.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

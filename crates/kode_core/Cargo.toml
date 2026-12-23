@@ -10,6 +10,8 @@ description = "Workspace domain model, persistent panel identities, and validate
 
 [dependencies]
 kpui = { workspace = true, features = ["kit", "dock", "data"] }
+kode_buffer.workspace = true
+ignore.workspace = true
 
 [lints]
 workspace = true
