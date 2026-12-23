@@ -9,7 +9,10 @@ use core::fmt;
 
 pub mod search;
 pub mod services;
+pub mod workbench;
 pub mod workspace;
+
+pub use workbench::{WorkbenchConfigStore, WorkbenchRuntime};
 
 pub use search::{
     CancelToken, GlobalSearchEngine, SearchBatch, SearchGeneration, SearchHit, SearchQuery,
