@@ -7,6 +7,7 @@ use crate::grid::screen::cell_has_metadata;
 use crate::{TERM_ATTR_WIDE_LEAD, TERM_ATTR_WIDE_SPACER, TermCell};
 
 impl TermGrid {
+    /// Writes a printable run directly while preserving lazy blank-row allocation.
     pub(super) fn print_ascii_run(&mut self, bytes: &[u8]) {
         let mut offset = 0;
         while offset < bytes.len() {
@@ -36,7 +37,11 @@ impl TermGrid {
                 && (pending && full_overwrite || self.range_has_no_metadata(row, col, count));
             if can_overwrite {
                 let mut template = TermCell::from_char(' ', self.fg, self.bg, self.attrs);
+                let row_width = self.cols;
                 let cells = self.active_row_mut(row);
+                if cells.len() < row_width {
+                    cells.resize(row_width, template);
+                }
                 for (destination, byte) in cells[col..col + count]
                     .iter_mut()
                     .zip(bytes[offset..offset + count].iter().copied())
@@ -79,7 +84,7 @@ impl TermGrid {
     }
 
     pub(super) fn write_char(&mut self, value: char) {
-        if is_combining(value) {
+        if self.should_extend_previous(value) {
             self.append_combining(value);
             return;
         }
@@ -130,6 +135,49 @@ impl TermGrid {
         } else {
             self.cursor_mut().col = next;
             self.cursor_mut().wrap_pending = false;
+        }
+    }
+
+    fn should_extend_previous(&self, value: char) -> bool {
+        if is_grapheme_extend(value) {
+            return true;
+        }
+        let cursor = *self.cursor();
+        let (row, mut col) = if cursor.wrap_pending {
+            (cursor.row, cursor.col)
+        } else if cursor.col > 0 {
+            (cursor.row, cursor.col - 1)
+        } else if cursor.row > 0 {
+            (cursor.row - 1, self.cols - 1)
+        } else {
+            return false;
+        };
+        let Some(previous) = self.active_row(row).get(col).copied() else {
+            return false;
+        };
+        if previous.attr_flags & TERM_ATTR_WIDE_SPACER != 0 && col > 0 {
+            col -= 1;
+        }
+        let previous = &self.active_row(row)[col];
+        if let Some(text) = self.grapheme_text(previous) {
+            if is_regional_indicator(value) {
+                return text
+                    .chars()
+                    .rev()
+                    .take_while(|ch| is_regional_indicator(*ch))
+                    .count()
+                    % 2
+                    == 1;
+            }
+            return text.ends_with('\u{200d}');
+        }
+        let Some(previous) = char::from_u32(previous.scalar_or_cluster_id) else {
+            return false;
+        };
+        if is_regional_indicator(value) {
+            is_regional_indicator(previous)
+        } else {
+            previous == '\u{200d}'
         }
     }
 
@@ -192,15 +240,21 @@ impl TermGrid {
     }
 }
 
-fn is_combining(value: char) -> bool {
+fn is_grapheme_extend(value: char) -> bool {
     matches!(value as u32,
-        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
-    )
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF |
+        0xFE20..=0xFE2F | 0xFE00..=0xFE0F | 0xE0100..=0xE01EF | 0x1F3FB..=0x1F3FF |
+        0xE0020..=0xE007F
+    ) || value == '\u{200d}'
+}
+
+fn is_regional_indicator(value: char) -> bool {
+    matches!(value as u32, 0x1F1E6..=0x1F1FF)
 }
 
 fn char_width(value: char) -> usize {
     let code = value as u32;
-    if is_combining(value) || code == 0x200D || code == 0xFE0F {
+    if is_grapheme_extend(value) {
         return 0;
     }
     if code <= 0x7F {

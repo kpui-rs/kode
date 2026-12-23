@@ -1,0 +1,189 @@
+// @author kongweiguang
+
+//! Transport pumping, receipt completion, and worker publication helpers.
+
+use super::super::credit::{CreditLedger, WriteReceipt};
+use super::super::{PublishedState, TerminalSessionState};
+use super::PendingWrite;
+use crate::grid::TermGrid;
+use crate::helper::{HelperMessage, PtyHelperClient};
+use crate::utf8_stream::{Utf8Output, Utf8StreamDecoder};
+use crate::vt_parser::VtParser;
+use crate::{ConPty, GridDelta};
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::sync::Arc;
+
+/// Reads bounded output from the native pseudo-console into the worker-owned parser.
+pub(super) fn pump_native_output(
+    pty: &mut ConPty,
+    buffer: &mut [u8],
+    decoder: &mut Utf8StreamDecoder,
+    parser: &mut VtParser,
+    grid: &mut TermGrid,
+) -> io::Result<()> {
+    for _ in 0..8 {
+        let count = pty.try_read(buffer)?;
+        if count == 0 {
+            break;
+        }
+        decoder.feed(&buffer[..count], &mut ParserTarget { parser, sink: grid });
+    }
+    Ok(())
+}
+
+/// Advances pending native writes and returns credit for each accepted byte range.
+pub(super) fn pump_native_pending(
+    pty: &mut ConPty,
+    pending: &mut VecDeque<PendingWrite>,
+    pending_bytes: &mut usize,
+    credit: &CreditLedger,
+) -> io::Result<()> {
+    loop {
+        let Some(write) = pending.front_mut() else {
+            return Ok(());
+        };
+        match pty.write_bytes(&write.bytes[write.offset..]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "ConPTY input closed",
+                ));
+            }
+            Ok(count) => {
+                write.offset += count;
+                *pending_bytes = pending_bytes.saturating_sub(count);
+                credit.acknowledge(count);
+                write.receipt.acknowledge(count);
+                if write.offset == write.bytes.len() {
+                    pending.pop_front();
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Applies helper output and validates each acknowledgement before returning its credit.
+pub(super) fn pump_helper(
+    client: &mut PtyHelperClient,
+    decoder: &mut Utf8StreamDecoder,
+    parser: &mut VtParser,
+    grid: &mut TermGrid,
+    pending: &mut HashMap<u64, (usize, Arc<WriteReceipt>)>,
+    credit: &CreditLedger,
+) -> io::Result<()> {
+    for _ in 0..64 {
+        let Some(event) = client.try_event().map_err(helper_io_error)? else {
+            break;
+        };
+        match event {
+            HelperMessage::Output(bytes) => {
+                decoder.feed(&bytes, &mut ParserTarget { parser, sink: grid });
+            }
+            HelperMessage::CreditAck { sequence, bytes } => {
+                let Some((expected, receipt)) = pending.remove(&sequence) else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unknown helper acknowledgement",
+                    ));
+                };
+                if usize::try_from(bytes).ok() != Some(expected) {
+                    receipt.fail();
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "helper acknowledgement byte count mismatch",
+                    ));
+                }
+                credit.acknowledge(expected);
+                receipt.acknowledge(expected);
+            }
+            HelperMessage::Exited { code } => {
+                if code != 0 || !pending.is_empty() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "PTY helper exited before writes completed",
+                    ));
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "PTY helper exited",
+                ));
+            }
+            HelperMessage::Input { .. }
+            | HelperMessage::Resize { .. }
+            | HelperMessage::Shutdown => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected helper response frame",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Faults the session and releases all pending receipts after a transport error.
+pub(super) fn mark_faulted(
+    published: &PublishedState,
+    credit: &CreditLedger,
+    pending: &mut VecDeque<PendingWrite>,
+    helper_pending: &mut HashMap<u64, (usize, Arc<WriteReceipt>)>,
+) {
+    published.status.store(
+        TerminalSessionState::Faulted as u8,
+        std::sync::atomic::Ordering::Release,
+    );
+    for write in pending.drain(..) {
+        write.receipt.fail();
+    }
+    for (_, (_, receipt)) in helper_pending.drain() {
+        receipt.fail();
+    }
+    credit.fail();
+}
+
+/// Publishes one immutable delta and notifies the UI only on an empty-to-full mailbox transition.
+pub(super) fn publish(
+    delta: GridDelta,
+    published: &PublishedState,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+) {
+    let mut mailbox = lock_recover(&published.latest);
+    let notify = mailbox.is_none();
+    *mailbox = Some(delta);
+    drop(mailbox);
+    published.ready.notify_all();
+    if notify {
+        published
+            .notification_count
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        wake();
+    }
+}
+
+pub(super) struct ParserTarget<'a> {
+    pub(super) parser: &'a mut VtParser,
+    pub(super) sink: &'a mut TermGrid,
+}
+
+impl Utf8Output for ParserTarget<'_> {
+    fn ascii_run(&mut self, bytes: &[u8]) {
+        self.parser.feed_ascii(bytes, self.sink);
+    }
+
+    fn scalar(&mut self, value: char) {
+        self.parser.feed_char(value, self.sink);
+    }
+}
+
+pub(super) fn helper_io_error(error: crate::helper::HelperError) -> io::Error {
+    io::Error::other(error)
+}
+
+pub(super) fn lock_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

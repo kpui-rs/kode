@@ -3,6 +3,7 @@
 //! O(1) full-screen row swaps, partial-region row rotations, and bounded scrollback eviction.
 
 use super::TermGrid;
+use crate::TermCell;
 use crate::grid::screen::cell_has_reference;
 
 impl TermGrid {
@@ -53,9 +54,13 @@ impl TermGrid {
     pub(super) fn clear_scrollback(&mut self) {
         for slot in 0..self.max_scrollback {
             self.release_scrollback_row(slot);
+            self.scrollback_rows[slot] = Vec::new();
             self.scrollback_blank_pending[slot] = true;
             self.scrollback_wrap[slot] = false;
         }
+        self.scrollback_budget
+            .release(self.scrollback_reserved_bytes);
+        self.scrollback_reserved_bytes = 0;
         self.scrollback_head = 0;
         self.scrollback_len = 0;
     }
@@ -81,15 +86,29 @@ impl TermGrid {
         }
 
         if save_history && self.max_scrollback > 0 {
-            let slot = if self.scrollback_len < self.max_scrollback {
+            let row_bytes = self.cols.saturating_mul(size_of::<TermCell>());
+            let can_add = self.scrollback_len < self.max_scrollback
+                && self.scrollback_reserved_bytes.saturating_add(row_bytes)
+                    <= self.scrollback_byte_limit
+                && self.scrollback_budget.try_reserve(row_bytes);
+            let slot = if can_add {
+                self.scrollback_reserved_bytes += row_bytes;
                 let slot = (self.scrollback_head + self.scrollback_len) % self.max_scrollback;
                 self.scrollback_len += 1;
                 slot
-            } else {
+            } else if self.scrollback_len > 0 {
                 let slot = self.scrollback_head;
                 self.release_scrollback_row(slot);
                 self.scrollback_head = (self.scrollback_head + 1) % self.max_scrollback;
                 slot
+            } else {
+                self.release_primary_row(physical);
+                self.primary_rows[physical].fill(TermCell::BLANK);
+                self.primary_blank_pending[physical] = false;
+                self.primary_meta_count[physical] = 0;
+                self.primary_head = (physical + 1) % self.rows;
+                shift_up(&mut self.primary_wrap);
+                return;
             };
             core::mem::swap(
                 &mut self.primary_rows[physical],

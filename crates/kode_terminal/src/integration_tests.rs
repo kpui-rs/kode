@@ -2,11 +2,13 @@
 
 //! End-to-end tests for streaming decode, parser security, grid ownership, and PTY pacing.
 
-use crate::grid::TermGrid;
+mod throughput;
+
+use crate::grid::{ScrollbackBudget, TermGrid};
 use crate::session::TerminalSession;
 use crate::utf8_stream::{Utf8Output, Utf8StreamDecoder};
 use crate::vt_parser::{VtParser, VtSink, sanitize_osc_link};
-use crate::{TERM_ATTR_WIDE_LEAD, TERM_ATTR_WIDE_SPACER, TerminalRevision};
+use crate::{GridDelta, TERM_ATTR_WIDE_LEAD, TERM_ATTR_WIDE_SPACER, TerminalRevision};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -30,29 +32,9 @@ impl<'a> Iterator for RandomFragments<'a> {
     }
 }
 
-struct CoalescedFragments<'a> {
-    bytes: &'a [u8],
-    batch_ends: &'a [usize],
-    next: usize,
-    offset: usize,
-}
-
-impl<'a> Iterator for CoalescedFragments<'a> {
-    type Item = &'a [u8];
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let end = *self.batch_ends.get(self.next)?;
-        self.next += 1;
-        let start = self.offset;
-        self.offset = end;
-        self.bytes.get(start..end)
-    }
-}
-
 #[derive(Debug)]
 struct RandomChunkPlan {
     fragment_sizes: Vec<u8>,
-    batch_ends: Vec<usize>,
     min_fragment: usize,
     max_fragment: usize,
 }
@@ -61,10 +43,7 @@ impl RandomChunkPlan {
     fn new(total: usize) -> Self {
         let mut state = 0xA341_316C_u32;
         let mut remaining = total;
-        let mut offset = 0;
-        let mut batch_len = 0;
         let mut fragment_sizes = Vec::with_capacity(total / 4);
-        let mut batch_ends = Vec::with_capacity(total / (16 * 1024));
         let mut min_fragment = usize::MAX;
         let mut max_fragment = 0;
         while remaining > 0 {
@@ -74,21 +53,11 @@ impl RandomChunkPlan {
             let count = (state as usize % 7 + 1).min(remaining);
             fragment_sizes.push(count as u8);
             remaining -= count;
-            offset += count;
-            batch_len += count;
             min_fragment = min_fragment.min(count);
             max_fragment = max_fragment.max(count);
-            if batch_len >= 16 * 1024 {
-                batch_ends.push(offset);
-                batch_len = 0;
-            }
-        }
-        if batch_len > 0 {
-            batch_ends.push(total);
         }
         Self {
             fragment_sizes,
-            batch_ends,
             min_fragment,
             max_fragment,
         }
@@ -98,15 +67,6 @@ impl RandomChunkPlan {
         RandomFragments {
             bytes,
             sizes: &self.fragment_sizes,
-            next: 0,
-            offset: 0,
-        }
-    }
-
-    fn coalesced<'a>(&'a self, bytes: &'a [u8]) -> CoalescedFragments<'a> {
-        CoalescedFragments {
-            bytes,
-            batch_ends: &self.batch_ends,
             next: 0,
             offset: 0,
         }
@@ -302,29 +262,58 @@ fn grid_delta_packs_dirty_rows_and_marks_resize_and_alternate_transitions_full()
     clippy::print_stdout,
     reason = "The release throughput gate prints its measured duration."
 )]
-fn fifty_megabyte_mixed_stream_is_split_safely_and_keeps_tables_bounded() {
-    let size = if cfg!(debug_assertions) {
-        2 * 1024 * 1024
-    } else {
-        50 * 1024 * 1024
-    };
-    let stream = mixed_stream(size);
-    let plan = RandomChunkPlan::new(stream.len());
-    assert_eq!(plan.min_fragment, 1);
-    assert_eq!(plan.max_fragment, 7);
-    assert!(plan.fragment_sizes.len() >= stream.len() / 7);
-
-    let (mut chunked, chunked_replacements, _) = feed_grid_fragments(plan.fragments(&stream));
-    assert_grid_result(&mut chunked, chunked_replacements, cfg!(debug_assertions));
-
-    let (mut batched, replacements, elapsed) = feed_grid_fragments(plan.coalesced(&stream));
-    println!("50 MB mixed stream: {} ms", elapsed.as_millis());
-    assert_grid_result(&mut batched, replacements, cfg!(debug_assertions));
+fn fifty_mib_coalesced_stream_meets_release_budget() {
+    let stream = mixed_stream(throughput_bytes());
+    let (mut grid, replacements, elapsed) = feed_grid_coalesced(&stream);
+    println!(
+        "50 MiB coalesced stream: {:.3} ms",
+        elapsed.as_secs_f64() * 1000.0
+    );
+    assert_grid_result(&mut grid, replacements, cfg!(debug_assertions));
     #[cfg(not(debug_assertions))]
     assert!(
         elapsed < Duration::from_millis(150),
-        "50 MB stream took {elapsed:?}"
+        "coalesced stream took {elapsed:?}"
     );
+}
+
+fn throughput_bytes() -> usize {
+    if cfg!(debug_assertions) {
+        2 * 1024 * 1024
+    } else {
+        50 * 1024 * 1024
+    }
+}
+
+fn new_throughput_grid() -> TermGrid {
+    TermGrid::with_scrollback_budget(
+        160,
+        24,
+        16 * 1024 * 1024,
+        Arc::new(ScrollbackBudget::new(64 * 1024 * 1024)),
+    )
+}
+
+fn feed_grid_coalesced(bytes: &[u8]) -> (TermGrid, usize, Duration) {
+    let mut decoder = Utf8StreamDecoder::new();
+    let mut parser = VtParser::new();
+    let mut grid = new_throughput_grid();
+    let mut replacements = 0;
+    let started = Instant::now();
+    decoder.feed(
+        bytes,
+        &mut GridTarget {
+            parser: &mut parser,
+            grid: &mut grid,
+            replacements: &mut replacements,
+        },
+    );
+    decoder.finish(&mut GridTarget {
+        parser: &mut parser,
+        grid: &mut grid,
+        replacements: &mut replacements,
+    });
+    (grid, replacements, started.elapsed())
 }
 
 fn feed_grid_fragments<'a, I>(fragments: I) -> (TermGrid, usize, Duration)
@@ -333,7 +322,7 @@ where
 {
     let mut decoder = Utf8StreamDecoder::new();
     let mut parser = VtParser::new();
-    let mut grid = TermGrid::new(160, 24);
+    let mut grid = new_throughput_grid();
     let mut replacements = 0;
     let started = Instant::now();
     decoder.feed_fragments(
@@ -352,14 +341,19 @@ where
     (grid, replacements, started.elapsed())
 }
 
+fn final_grid_delta(grid: &mut TermGrid) -> GridDelta {
+    grid.request_full_repaint();
+    grid.take_delta(TerminalRevision::INITIAL)
+        .expect("full terminal grid snapshot")
+}
+
 fn assert_grid_result(grid: &mut TermGrid, replacements: usize, debug_build: bool) {
     assert_eq!(replacements, 0);
     assert!(!grid.is_alternate_screen());
     assert!(grid.scrollback_len() <= 10_000);
+    assert!(grid.scrollback_resident_bytes() <= 16 * 1024 * 1024);
     if debug_build {
         assert!(grid.scrollback_len() > 0);
-    } else {
-        assert_eq!(grid.scrollback_len(), 10_000);
     }
     assert!(grid.grapheme_count() <= grid.grapheme_capacity());
     assert!(grid.cell(0, 0).is_some());
@@ -463,7 +457,7 @@ fn conpty_explicitly_unsupported(error: &std::io::Error) -> bool {
     ) || error.kind() == std::io::ErrorKind::Unsupported
 }
 
-fn delta_contains(delta: &crate::GridDelta, expected: &str) -> bool {
+fn delta_contains(delta: &GridDelta, expected: &str) -> bool {
     let mut text = String::new();
     for slot in 0..delta.dirty_rows().len() {
         if let Some(cells) = delta.dirty_row_cells(slot) {

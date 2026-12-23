@@ -15,14 +15,19 @@
 pub mod conpty_win32;
 pub mod driver;
 pub mod grid;
+pub mod helper;
 pub mod session;
 pub mod utf8_stream;
 pub mod vt_parser;
 
 pub use conpty_win32::{ConPty, ConPtyError};
 pub use driver::{TerminalDriver, TerminalProps, TerminalViewState};
-pub use grid::TermGrid;
-pub use session::{TerminalCommand, TerminalSession};
+pub use grid::{ScrollbackBudget, TermGrid, global_scrollback_budget};
+pub use helper::{HelperError, HelperMessage, PtyHelperClient, maybe_run_pty_helper_from_args};
+pub use session::{
+    CancellationToken, TerminalCommand, TerminalSession, TerminalSessionState, WRITE_CREDIT_BYTES,
+    WriteReport,
+};
 pub use utf8_stream::{Utf8Output, Utf8StreamDecoder};
 pub use vt_parser::{VtParser, VtSink, sanitize_osc_link};
 
@@ -216,6 +221,17 @@ impl TerminalSnapshotMeta {
     }
 }
 
+/// Immutable sidecar text for a grapheme cluster referenced by `TermCell`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphemeClusterSnapshot {
+    /// High-bit-tagged interned cluster identifier stored in the cell.
+    pub scalar_or_cluster_id: u32,
+    /// Generation tag preventing stale cell references from resolving to recycled text.
+    pub generation: u16,
+    /// Complete Unicode grapheme cluster rendered for the cell.
+    pub text: String,
+}
+
 /// Immutable grid delta published per frame from the PTY worker to the UI thread (packs dirty rows contiguously with zero per-row `Vec` allocations).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridDelta {
@@ -223,6 +239,7 @@ pub struct GridDelta {
     meta: TerminalSnapshotMeta,
     dirty_rows: Vec<u16>,
     packed_cells: Vec<TermCell>,
+    graphemes: Vec<GraphemeClusterSnapshot>,
     full_repaint: bool,
 }
 
@@ -235,6 +252,7 @@ impl GridDelta {
             meta,
             dirty_rows: Vec::new(),
             packed_cells: Vec::new(),
+            graphemes: Vec::new(),
             full_repaint: false,
         }
     }
@@ -255,6 +273,31 @@ impl GridDelta {
         self.dirty_rows.push(row_index);
         self.packed_cells.extend_from_slice(row_cells);
         true
+    }
+
+    /// Adds sidecar text for a cluster unless this cell identity is already present.
+    pub fn push_grapheme(&mut self, snapshot: GraphemeClusterSnapshot) {
+        if !self.graphemes.iter().any(|current| {
+            current.scalar_or_cluster_id == snapshot.scalar_or_cluster_id
+                && current.generation == snapshot.generation
+        }) {
+            self.graphemes.push(snapshot);
+        }
+    }
+
+    /// Resolves a high-bit-tagged grapheme cell from this immutable delta.
+    #[must_use]
+    pub fn grapheme_text(&self, cell: &TermCell) -> Option<&str> {
+        if cell.scalar_or_cluster_id & 0x8000_0000 == 0 {
+            return None;
+        }
+        self.graphemes
+            .iter()
+            .find(|snapshot| {
+                snapshot.scalar_or_cluster_id == cell.scalar_or_cluster_id
+                    && snapshot.generation == cell.hyperlink_or_cluster_tag
+            })
+            .map(|snapshot| snapshot.text.as_str())
     }
 
     /// Returns the predecessor revision this delta builds upon (UI can request a full resync if its local revision diverges and `is_full_repaint` is `false`).
@@ -291,6 +334,12 @@ impl GridDelta {
         let start = dirty_slot.checked_mul(stride)?;
         let end = start.checked_add(stride)?;
         self.packed_cells.get(start..end)
+    }
+
+    /// Returns the immutable grapheme text sidecar for this frame.
+    #[must_use]
+    pub fn graphemes(&self) -> &[GraphemeClusterSnapshot] {
+        &self.graphemes
     }
 
     /// Returns `true` if a full-screen replacement repaint is required.

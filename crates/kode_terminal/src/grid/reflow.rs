@@ -81,21 +81,36 @@ impl TermGrid {
     ) {
         let visible_start = rows.len().saturating_sub(new_rows);
         let history_end = visible_start;
-        let memory_limit = (64 * 1024 * 1024 / size_of::<TermCell>() / new_cols).max(1);
-        self.max_scrollback = self.max_scrollback.min(memory_limit);
-        let history_start = history_end.saturating_sub(self.max_scrollback);
-        self.scrollback_rows = blank_rows(self.max_scrollback, new_cols);
+        self.clear_scrollback();
+        let row_bytes = new_cols.saturating_mul(size_of::<TermCell>());
+        self.max_scrollback = self
+            .scrollback_byte_limit
+            .checked_div(row_bytes.max(1))
+            .unwrap_or(0)
+            .min(100_000)
+            .min(self.max_scrollback);
+        self.scrollback_rows = (0..self.max_scrollback).map(|_| Vec::new()).collect();
         self.scrollback_meta_count = vec![0; self.max_scrollback];
         self.scrollback_blank_pending = vec![true; self.max_scrollback];
         self.scrollback_wrap = vec![false; self.max_scrollback];
         self.scrollback_head = 0;
-        self.scrollback_len = history_end - history_start;
-        for index in 0..self.scrollback_len {
-            let source = history_start + index;
-            self.scrollback_rows[index].copy_from_slice(&rows[source]);
+        self.scrollback_len = 0;
+        let history_start = history_end.saturating_sub(self.max_scrollback);
+        let mut retained = Vec::new();
+        for source in (history_start..history_end).rev() {
+            if !self.scrollback_budget.try_reserve(row_bytes) {
+                break;
+            }
+            retained.push((rows[source].clone(), wraps[source]));
+            self.scrollback_reserved_bytes += row_bytes;
+        }
+        retained.reverse();
+        self.scrollback_len = retained.len();
+        for (index, (row, wrapped)) in retained.into_iter().enumerate() {
+            self.scrollback_rows[index] = row;
             self.scrollback_blank_pending[index] = false;
-            self.scrollback_meta_count[index] = metadata_count(&rows[source]);
-            self.scrollback_wrap[index] = wraps[source];
+            self.scrollback_meta_count[index] = metadata_count(&self.scrollback_rows[index]);
+            self.scrollback_wrap[index] = wrapped;
         }
 
         self.primary_rows = blank_rows(new_rows, new_cols);
@@ -145,8 +160,6 @@ fn wrap_logical_lines(lines: Vec<Vec<TermCell>>, cols: usize) -> (Vec<Vec<TermCe
             let count = (end - start).min(cols);
             if cols == 1 && end - start > 1 {
                 let mut cell = line[start];
-                cell.scalar_or_cluster_id = 0xFFFD;
-                cell.hyperlink_or_cluster_tag = 0;
                 cell.attr_flags &= !(TERM_ATTR_WIDE_LEAD | TERM_ATTR_WIDE_SPACER);
                 row[0] = cell;
             } else if count > 0 {
@@ -190,6 +203,14 @@ fn metadata_count(row: &[TermCell]) -> u32 {
 
 fn blank_rows(rows: usize, cols: usize) -> Vec<Vec<TermCell>> {
     (0..rows).map(|_| vec![TermCell::BLANK; cols]).collect()
+}
+
+impl Drop for TermGrid {
+    fn drop(&mut self) {
+        self.scrollback_budget
+            .release(self.scrollback_reserved_bytes);
+        self.scrollback_reserved_bytes = 0;
+    }
 }
 
 fn is_padding(cell: TermCell) -> bool {

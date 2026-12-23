@@ -175,7 +175,7 @@ impl VtParser {
             0x07 => sink.bell(),
             0x00..=0x1f | 0x7f => {}
             0x20..=0x7e => sink.print_ascii(&[byte]),
-            _ => sink.print_char('\u{fffd}'),
+            0x80..=0xff => {}
         }
     }
 

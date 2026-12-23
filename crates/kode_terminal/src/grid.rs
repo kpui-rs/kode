@@ -3,16 +3,24 @@
 //! Worker-owned terminal screens with row-owned storage and a bounded scrollback ring.
 
 mod cells;
+mod metadata;
 mod reflow;
 mod screen;
 mod scroll;
+mod scrollback;
 mod vt_ops;
 
-use crate::{GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
+#[cfg(test)]
+mod tests;
+
+pub use self::scrollback::{ScrollbackBudget, global_scrollback_budget};
+use crate::{GraphemeClusterSnapshot, GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
+use std::sync::Arc;
 
 const CLUSTER_MARK: u32 = 0x8000_0000;
 const DEFAULT_FG: u32 = 0xE6EA_F2FF;
 const CLUSTER_TEXT_LIMIT: usize = 128;
+const SESSION_SCROLLBACK_LIMIT: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 struct ClusterEntry {
@@ -45,7 +53,7 @@ struct SavedTerminalState {
 }
 
 /// Fixed-width terminal screens with worker-owned row vectors and epoch-retired text metadata.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TermGrid {
     cols: usize,
     rows: usize,
@@ -73,6 +81,9 @@ pub struct TermGrid {
     scrollback_head: usize,
     scrollback_len: usize,
     max_scrollback: usize,
+    scrollback_byte_limit: usize,
+    scrollback_reserved_bytes: usize,
+    scrollback_budget: Arc<ScrollbackBudget>,
     dirty: Vec<bool>,
     full_repaint: bool,
     revision: TerminalRevision,
@@ -112,11 +123,51 @@ impl TermGrid {
         cluster_limit: usize,
         hyperlink_limit: usize,
     ) -> Self {
+        Self::with_limits_and_budget(
+            cols,
+            rows,
+            max_scrollback,
+            cluster_limit,
+            hyperlink_limit,
+            SESSION_SCROLLBACK_LIMIT,
+            global_scrollback_budget(),
+        )
+    }
+
+    /// Creates a grid with explicit per-session and shared lazy scrollback budgets.
+    #[must_use]
+    pub fn with_scrollback_budget(
+        cols: u16,
+        rows: u16,
+        session_limit_bytes: usize,
+        shared_budget: Arc<ScrollbackBudget>,
+    ) -> Self {
+        Self::with_limits_and_budget(
+            cols,
+            rows,
+            usize::MAX,
+            16_384,
+            1024,
+            session_limit_bytes.min(SESSION_SCROLLBACK_LIMIT),
+            shared_budget,
+        )
+    }
+
+    fn with_limits_and_budget(
+        cols: u16,
+        rows: u16,
+        requested_scrollback: usize,
+        cluster_limit: usize,
+        hyperlink_limit: usize,
+        scrollback_byte_limit: usize,
+        scrollback_budget: Arc<ScrollbackBudget>,
+    ) -> Self {
         let cols = usize::from(cols.max(1));
         let rows = usize::from(rows.max(1));
-        let max_scrollback = max_scrollback
+        let row_bytes = cols.saturating_mul(size_of::<TermCell>());
+        let max_scrollback = requested_scrollback
             .min(100_000)
-            .min((64 * 1024 * 1024 / size_of::<TermCell>() / cols).max(1));
+            .min(scrollback_byte_limit / row_bytes.max(1));
         Self {
             cols,
             rows,
@@ -137,13 +188,16 @@ impl TermGrid {
             cursor_visible: true,
             scroll_top: 0,
             scroll_bottom: rows - 1,
-            scrollback_rows: blank_rows(max_scrollback, cols),
+            scrollback_rows: (0..max_scrollback).map(|_| Vec::new()).collect(),
             scrollback_meta_count: vec![0; max_scrollback],
             scrollback_blank_pending: vec![true; max_scrollback],
             scrollback_wrap: vec![false; max_scrollback],
             scrollback_head: 0,
             scrollback_len: 0,
             max_scrollback,
+            scrollback_byte_limit,
+            scrollback_reserved_bytes: 0,
+            scrollback_budget,
             dirty: vec![true; rows],
             full_repaint: true,
             revision: TerminalRevision::INITIAL,
@@ -201,50 +255,16 @@ impl TermGrid {
         self.scrollback_len
     }
 
-    /// Returns the number of live grapheme table entries.
+    /// Returns the scrollback row bytes currently charged to this session.
     #[must_use]
-    pub fn grapheme_count(&self) -> usize {
-        self.clusters.iter().filter(|entry| entry.is_some()).count()
+    pub const fn scrollback_resident_bytes(&self) -> usize {
+        self.scrollback_reserved_bytes
     }
 
-    /// Returns the configured grapheme table capacity.
+    /// Returns the configured per-session scrollback byte limit.
     #[must_use]
-    pub const fn grapheme_capacity(&self) -> usize {
-        self.cluster_limit
-    }
-
-    /// Returns the active bounded window title.
-    #[must_use]
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    /// Returns the URL attached to a cell while its hyperlink slot is live.
-    #[must_use]
-    pub fn hyperlink_for_cell(&self, cell: &TermCell) -> Option<&str> {
-        let tag = cell.hyperlink_or_cluster_tag;
-        if tag == 0 || cell.scalar_or_cluster_id & CLUSTER_MARK != 0 {
-            return None;
-        }
-        self.hyperlinks
-            .get(usize::from(tag - 1))
-            .and_then(Option::as_ref)
-            .map(|entry| entry.uri.as_str())
-    }
-
-    /// Returns the number of live OSC-8 hyperlink entries.
-    #[must_use]
-    pub fn hyperlink_count(&self) -> usize {
-        self.hyperlinks
-            .iter()
-            .filter(|entry| entry.is_some())
-            .count()
-    }
-
-    /// Returns whether the alternate screen is selected.
-    #[must_use]
-    pub const fn is_alternate_screen(&self) -> bool {
-        self.alternate_active
+    pub const fn scrollback_limit_bytes(&self) -> usize {
+        self.scrollback_byte_limit
     }
 
     /// Marks the active viewport for a complete repaint on the next delta.
@@ -268,7 +288,17 @@ impl TermGrid {
         for row in 0..self.rows {
             if self.full_repaint || self.dirty[row] {
                 self.materialize_active_row(row);
-                let _ = delta.push_dirty_row(row as u16, self.active_row(row));
+                let cells = self.active_row(row);
+                let _ = delta.push_dirty_row(row as u16, cells);
+                for cell in cells.iter().copied() {
+                    if let Some(text) = self.grapheme_text(&cell) {
+                        delta.push_grapheme(GraphemeClusterSnapshot {
+                            scalar_or_cluster_id: cell.scalar_or_cluster_id,
+                            generation: cell.hyperlink_or_cluster_tag,
+                            text: text.to_owned(),
+                        });
+                    }
+                }
             }
         }
         self.dirty.fill(false);
@@ -338,11 +368,13 @@ impl TermGrid {
     pub(super) fn materialize_active_physical(&mut self, physical_row: usize) {
         if self.alternate_active {
             if self.alternate_blank_pending[physical_row] {
+                self.alternate_rows[physical_row].resize(self.cols, TermCell::BLANK);
                 self.alternate_rows[physical_row].fill(TermCell::BLANK);
                 self.alternate_blank_pending[physical_row] = false;
                 self.alternate_meta_count[physical_row] = 0;
             }
         } else if self.primary_blank_pending[physical_row] {
+            self.primary_rows[physical_row].resize(self.cols, TermCell::BLANK);
             self.primary_rows[physical_row].fill(TermCell::BLANK);
             self.primary_blank_pending[physical_row] = false;
             self.primary_meta_count[physical_row] = 0;
@@ -400,9 +432,10 @@ impl TermGrid {
                 }
             }
         }
-        for physical in 0..self.max_scrollback {
+        for offset in 0..self.scrollback_len {
+            let physical = (self.scrollback_head + offset) % self.max_scrollback;
             if !self.scrollback_blank_pending[physical] {
-                for col in 0..self.cols {
+                for col in 0..self.scrollback_rows[physical].len() {
                     let cell = self.scrollback_rows[physical][col];
                     self.retain_cell(cell);
                 }

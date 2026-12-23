@@ -223,6 +223,7 @@ impl TermGrid {
     pub(super) fn materialize_primary_row(&mut self, logical_row: usize) {
         let physical = (self.primary_head + logical_row) % self.rows;
         if self.primary_blank_pending[physical] {
+            self.primary_rows[physical].resize(self.cols, TermCell::BLANK);
             self.primary_rows[physical].fill(TermCell::BLANK);
             self.primary_blank_pending[physical] = false;
             self.primary_meta_count[physical] = 0;

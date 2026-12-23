@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! KPUI component adapter for terminal sessions and revision-safe immutable deltas.
+//! Retained terminal screen driver with immutable worker publications and selectable PTY transport.
 
 use crate::session::TerminalSession;
 use crate::vt_parser::sanitize_osc_link;
@@ -10,6 +10,8 @@ use kpui::kernel::{
     Tx, UnmountCtx,
 };
 use kpui::types::NodeKey;
+use std::collections::{HashMap, HashSet};
+use std::io;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -45,6 +47,17 @@ impl TerminalProps {
     }
 }
 
+/// Transport selected when constructing a terminal view outside the framework mount hook.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalTransport {
+    /// Deterministic in-memory parser transport for unit tests.
+    LoopbackForTests,
+    /// Direct Windows ConPTY transport.
+    ConPty { command: String },
+    /// Single-binary helper transport with process-level crash isolation.
+    Helper { command: String },
+}
+
 /// Driver messages that cross the framework's typed component boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalMsg {
@@ -58,13 +71,15 @@ pub enum TerminalMsg {
     Shutdown,
 }
 
-/// UI-owned state containing only immutable worker publications and a session handle.
+/// UI-owned state containing a complete retained screen and immutable worker metadata.
 #[derive(Debug)]
 pub struct TerminalViewState {
     session: TerminalSession,
     revision: TerminalRevision,
     meta: Option<TerminalSnapshotMeta>,
     latest_delta: Option<GridDelta>,
+    retained_screen: Vec<TermCell>,
+    grapheme_text: HashMap<(u32, u16), String>,
     needs_full_sync: bool,
 }
 
@@ -75,6 +90,8 @@ impl TerminalViewState {
             revision: TerminalRevision::INITIAL,
             meta: None,
             latest_delta: None,
+            retained_screen: Vec::new(),
+            grapheme_text: HashMap::new(),
             needs_full_sync: false,
         }
     }
@@ -97,21 +114,85 @@ impl TerminalViewState {
         self.needs_full_sync
     }
 
-    /// Returns the immutable delta currently used by the driver to emit visible rows.
+    /// Returns the immutable delta currently used for revision diagnostics.
     #[must_use]
     pub fn latest_delta(&self) -> Option<&GridDelta> {
         self.latest_delta.as_ref()
+    }
+
+    /// Returns the complete retained cell slice for one visible row.
+    #[must_use]
+    pub fn screen_row(&self, row: u16) -> Option<&[TermCell]> {
+        let meta = self.meta?;
+        if row >= meta.rows() {
+            return None;
+        }
+        let cols = usize::from(meta.cols());
+        let start = usize::from(row).checked_mul(cols)?;
+        self.retained_screen.get(start..start + cols)
+    }
+
+    /// Returns a retained cell without requiring the worker to republish its row.
+    #[must_use]
+    pub fn screen_cell(&self, row: u16, col: u16) -> Option<&TermCell> {
+        let meta = self.meta?;
+        if row >= meta.rows() || col >= meta.cols() {
+            return None;
+        }
+        self.retained_screen
+            .get(usize::from(row) * usize::from(meta.cols()) + usize::from(col))
+    }
+
+    /// Renders one retained row with complete grapheme sidecar text.
+    #[must_use]
+    pub fn rendered_row(&self, row: u16) -> Option<String> {
+        self.screen_row(row)
+            .map(|cells| row_text(cells, &self.grapheme_text))
     }
 
     fn poll(&mut self) {
         let Some(delta) = self.session.take_delta() else {
             return;
         };
-        if !delta.is_full_repaint() && delta.base_revision() != self.revision {
+        let dimensions_changed = self.meta.is_some_and(|meta| {
+            meta.cols() != delta.meta().cols() || meta.rows() != delta.meta().rows()
+        });
+        if !delta.is_full_repaint()
+            && (delta.base_revision() != self.revision || dimensions_changed)
+        {
             self.needs_full_sync = true;
             let _ = self.session.request_full_sync();
             return;
         }
+        let cols = usize::from(delta.meta().cols());
+        let rows = usize::from(delta.meta().rows());
+        if delta.is_full_repaint() {
+            self.retained_screen = vec![TermCell::BLANK; cols.saturating_mul(rows)];
+            self.grapheme_text.clear();
+        }
+        for cluster in delta.graphemes() {
+            self.grapheme_text.insert(
+                (cluster.scalar_or_cluster_id, cluster.generation),
+                cluster.text.clone(),
+            );
+        }
+        for (slot, row) in delta.dirty_rows().iter().copied().enumerate() {
+            let Some(cells) = delta.dirty_row_cells(slot) else {
+                continue;
+            };
+            let start = usize::from(row).saturating_mul(cols);
+            if let Some(destination) = self.retained_screen.get_mut(start..start + cols) {
+                destination.copy_from_slice(cells);
+            }
+        }
+        let live_clusters: HashSet<(u32, u16)> = self
+            .retained_screen
+            .iter()
+            .filter(|cell| cell.scalar_or_cluster_id & 0x8000_0000 != 0)
+            .map(|cell| (cell.scalar_or_cluster_id, cell.hyperlink_or_cluster_tag))
+            .collect();
+        self.grapheme_text
+            .retain(|identity, _| live_clusters.contains(identity));
         self.revision = delta.target_revision();
         self.meta = Some(*delta.meta());
         self.latest_delta = Some(delta);
@@ -119,13 +200,15 @@ impl TerminalViewState {
     }
 }
 
-/// Rollback checkpoint for terminal view metadata and the shared worker handle.
+/// Rollback checkpoint for screen content, grapheme sidecars, and the shared worker handle.
 #[derive(Clone, Debug)]
 pub struct TerminalCheckpoint {
     session: TerminalSession,
     revision: TerminalRevision,
     meta: Option<TerminalSnapshotMeta>,
     latest_delta: Option<GridDelta>,
+    retained_screen: Vec<TermCell>,
+    grapheme_text: HashMap<(u32, u16), String>,
     needs_full_sync: bool,
 }
 
@@ -138,6 +221,8 @@ impl StoreState for TerminalViewState {
             revision: self.revision,
             meta: self.meta,
             latest_delta: self.latest_delta.clone(),
+            retained_screen: self.retained_screen.clone(),
+            grapheme_text: self.grapheme_text.clone(),
             needs_full_sync: self.needs_full_sync,
         }
     }
@@ -147,6 +232,8 @@ impl StoreState for TerminalViewState {
         self.revision = checkpoint.revision;
         self.meta = checkpoint.meta;
         self.latest_delta = checkpoint.latest_delta;
+        self.retained_screen = checkpoint.retained_screen;
+        self.grapheme_text = checkpoint.grapheme_text;
         self.needs_full_sync = checkpoint.needs_full_sync;
     }
 
@@ -156,6 +243,8 @@ impl StoreState for TerminalViewState {
             revision: checkpoint.revision,
             meta: checkpoint.meta,
             latest_delta: checkpoint.latest_delta.clone(),
+            retained_screen: checkpoint.retained_screen.clone(),
+            grapheme_text: checkpoint.grapheme_text.clone(),
             needs_full_sync: checkpoint.needs_full_sync,
         }
     }
@@ -165,13 +254,44 @@ impl StoreState for TerminalViewState {
 #[derive(Debug)]
 pub struct TerminalDriver;
 
+impl TerminalDriver {
+    /// Builds a view state with an explicit production or test transport.
+    pub fn mount_with_transport(
+        props: &TerminalProps,
+        transport: TerminalTransport,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<TerminalViewState> {
+        let session = match transport {
+            TerminalTransport::LoopbackForTests => {
+                TerminalSession::loopback_for_tests(props.cols, props.rows, wake)
+            }
+            TerminalTransport::ConPty { command } => {
+                TerminalSession::spawn_conpty(command, props.cols, props.rows, wake)?
+            }
+            TerminalTransport::Helper { command } => {
+                TerminalSession::spawn_helper_session(command, props.cols, props.rows, wake)?
+            }
+        };
+        Ok(TerminalViewState::new(session))
+    }
+}
+
 impl ComponentDriver for TerminalDriver {
     type Props = TerminalProps;
     type State = TerminalViewState;
     type Msg = TerminalMsg;
 
     fn mount(props: &Self::Props, _cx: &mut MountCtx) -> Result<Self::State, ComponentError> {
-        let session = TerminalSession::new(props.cols, props.rows, Arc::new(|| {}));
+        #[cfg(test)]
+        let session = TerminalSession::loopback_for_tests(props.cols, props.rows, Arc::new(|| {}));
+        #[cfg(not(test))]
+        let session = TerminalSession::spawn_helper_session(
+            "cmd.exe",
+            props.cols,
+            props.rows,
+            Arc::new(|| {}),
+        )
+        .map_err(|_| ComponentError::MountFailed("PTY helper failed to start"))?;
         Ok(TerminalViewState::new(session))
     }
 
@@ -219,16 +339,14 @@ impl ComponentDriver for TerminalDriver {
             },
         );
         ui.text(NodeKey::from_str("terminal/summary"), &summary);
-        if let Some(delta) = &state.latest_delta {
-            for (slot, row) in delta.dirty_rows().iter().copied().enumerate() {
-                let Some(cells) = delta.dirty_row_cells(slot) else {
-                    continue;
-                };
-                let text = row_text(cells);
-                ui.text(
-                    NodeKey::from_str("terminal/row").child(u64::from(row)),
-                    &text,
-                );
+        if let Some(meta) = state.meta {
+            for row in 0..meta.rows() {
+                if let Some(text) = state.rendered_row(row) {
+                    ui.text(
+                        NodeKey::from_str("terminal/row").child(u64::from(row)),
+                        &text,
+                    );
+                }
             }
         }
     }
@@ -244,16 +362,20 @@ pub fn open_link(target: &str) -> Option<String> {
     sanitize_osc_link(target)
 }
 
-fn row_text(cells: &[TermCell]) -> String {
+fn row_text(cells: &[TermCell], graphemes: &HashMap<(u32, u16), String>) -> String {
     let mut text = String::with_capacity(cells.len());
     for cell in cells {
         if cell.attr_flags & TERM_ATTR_WIDE_SPACER != 0 {
             continue;
         }
         if cell.scalar_or_cluster_id & 0x8000_0000 != 0 {
-            text.push('\u{fffd}');
-        } else {
-            text.push(char::from_u32(cell.scalar_or_cluster_id).unwrap_or('\u{fffd}'));
+            if let Some(cluster) =
+                graphemes.get(&(cell.scalar_or_cluster_id, cell.hyperlink_or_cluster_tag))
+            {
+                text.push_str(cluster);
+            }
+        } else if let Some(value) = char::from_u32(cell.scalar_or_cluster_id) {
+            text.push(value);
         }
     }
     text
