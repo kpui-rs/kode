@@ -1,0 +1,76 @@
+// @author kongweiguang
+
+//! Stateful syntax backends for the `kode_editor` incremental highlight cache.
+
+mod engine;
+mod language;
+
+pub use language::Language;
+
+use crate::{HighlightSpan, LexerState, SyntaxBackend};
+use engine::tokenize_fragment;
+
+/// Low-cost lexer that keeps its language fixed for an open document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FastLexer {
+    language: Language,
+}
+
+impl FastLexer {
+    /// Creates a lexer for one supported language.
+    #[must_use]
+    pub const fn new(language: Language) -> Self {
+        Self { language }
+    }
+
+    /// Selects a lexer from a file path or common special file name.
+    #[must_use]
+    pub fn from_path(path: &str) -> Option<Self> {
+        Language::from_path(path).map(Self::new)
+    }
+
+    /// Returns the selected language.
+    #[must_use]
+    pub const fn language(self) -> Language {
+        self.language
+    }
+
+    /// Tokenizes one bounded source fragment while preserving state across adjacent fragments.
+    pub fn tokenize_fragment(
+        &self,
+        fragment: &str,
+        state_in: LexerState,
+        out: &mut Vec<HighlightSpan>,
+        final_fragment: bool,
+    ) -> LexerState {
+        tokenize_fragment(self.language, fragment, state_in, out, final_fragment)
+    }
+}
+
+impl SyntaxBackend for FastLexer {
+    /// Returns the stable lowercase language identifier.
+    fn language_id(&self) -> &'static str {
+        self.language.id()
+    }
+
+    /// Scans one complete line and resets non-multiline strings at its line boundary.
+    fn tokenize_line(
+        &self,
+        line: &str,
+        state_in: LexerState,
+        out: &mut Vec<HighlightSpan>,
+    ) -> LexerState {
+        self.tokenize_fragment(line, state_in, out, true)
+    }
+
+    /// Scans a fragment and keeps a normal quoted string open until its final fragment.
+    fn tokenize_fragment(
+        &self,
+        fragment: &str,
+        state_in: LexerState,
+        out: &mut Vec<HighlightSpan>,
+        final_fragment: bool,
+    ) -> LexerState {
+        Self::tokenize_fragment(self, fragment, state_in, out, final_fragment)
+    }
+}

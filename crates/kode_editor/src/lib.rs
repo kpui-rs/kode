@@ -1,4 +1,5 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Highlighting model and stateful incremental lexer strategy contract (`SyntaxBackend`) for the 240Hz virtualized code editor.
 //!
@@ -9,6 +10,25 @@
 //!    so edits to multiline block comments (`/* ... */`) or raw strings converge in `O(affected lines)` once `state_out` matches the next cached `state_in`.
 
 use kode_buffer::{ByteOffset, DocumentRevision};
+
+pub mod folding;
+pub mod minimap;
+pub mod syntax;
+pub mod view;
+
+pub use folding::{FoldKind, FoldRegion, FoldingMap};
+pub use minimap::{DEFAULT_MINIMAP_BLOCK_LIMIT, MiniBlock, MiniColor, MinimapSnapshot};
+pub use syntax::{
+    FastLexer, HighlightCache, Language, MAX_LEX_LINES_PER_STEP, MAX_LINE_SLICE_BYTES, SyntaxEdit,
+    SyntaxError, SyntaxMetrics, SyntaxProgress, SyntaxSource, TOKEN_COMMENT, TOKEN_KEYWORD,
+    TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
+};
+pub use view::{
+    CommittedImeEdit, EditorCheckpoint, EditorDocument, EditorDriver, EditorImeCancelPolicy,
+    EditorImeSessionId, EditorMsg, EditorProps, EditorState, EditorTextSource, GitChangeKind,
+    GitLineChange, LineWindow, ViewError, VisualPosition, VisualProjection, VisualRowSource,
+    WrapMode,
+};
 
 /// Line-relative syntax highlight span record (exact 12 bytes; offsets are relative to the owning `LineHighlight::line_base`).
 #[repr(C)]
@@ -135,6 +155,21 @@ pub trait SyntaxBackend: core::fmt::Debug + Send + Sync {
         state_in: LexerState,
         out: &mut Vec<HighlightSpan>,
     ) -> LexerState;
+
+    /// Scans one bounded fragment and receives whether more bytes belong to the same physical line.
+    ///
+    /// Existing backends inherit the whole-line behavior; built-in lexers override this hook so a
+    /// large logical line can use independent 64-KiB span bases without truncating its document offset.
+    fn tokenize_fragment(
+        &self,
+        fragment: &str,
+        state_in: LexerState,
+        out: &mut Vec<HighlightSpan>,
+        final_fragment: bool,
+    ) -> LexerState {
+        let _ = final_fragment;
+        self.tokenize_line(fragment, state_in, out)
+    }
 }
 
 #[cfg(test)]
@@ -317,3 +352,19 @@ mod tests {
         assert_eq!(span.byte_len(), 16);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/host.rs"]
+mod host_acceptance;
+#[cfg(test)]
+#[path = "tests/ime_multicursor.rs"]
+mod ime_multicursor_acceptance;
+#[cfg(test)]
+#[path = "tests/minimap.rs"]
+mod minimap_acceptance;
+#[cfg(test)]
+#[path = "tests/syntax.rs"]
+mod syntax_acceptance;
+#[cfg(test)]
+#[path = "tests/view.rs"]
+mod view_acceptance;
