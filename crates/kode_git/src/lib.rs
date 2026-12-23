@@ -13,11 +13,17 @@
 use core::fmt;
 
 pub mod diff;
+pub mod git;
 pub mod graph;
 
 pub use diff::{
     DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary, DiffSummaryReason,
     IntralineChange, SideBySideRowSource, SideBySideView, revert_hunk, stage_hunk,
+};
+pub use git::{
+    GitCliRepo, GitCommitOutcome, GitDiffKind, GitDiffSnapshot, GitError, GitFileMode, GitObjectId,
+    GitSnapshotIdentity, IndexFingerprint, ObjectFormat, StageHunkTransaction,
+    UnstageHunkTransaction,
 };
 pub use graph::{CommitEdge, CommitGraph, CommitNode, PositionedCommit, build_commit_graph};
 

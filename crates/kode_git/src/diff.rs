@@ -11,6 +11,7 @@ mod side_by_side;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use apply::{apply_stage_hunk_exact, apply_unstage_hunk_exact};
 pub use apply::{revert_hunk, stage_hunk};
 pub use model::{
     DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary, DiffSummaryReason,

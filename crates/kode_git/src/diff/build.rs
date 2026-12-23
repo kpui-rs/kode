@@ -196,10 +196,13 @@ fn pair_change_run(
         if let (Some((old_index, old_line)), Some((new_index, new_line))) =
             (removed.get(index), added.get(index))
         {
+            let old_display = DiffLine::new(*old_index as u64 + 1, old_line);
+            let new_display = DiffLine::new(*new_index as u64 + 1, new_line);
+            let changes = intraline_changes(old_display.text(), new_display.text());
             rows.push(DiffRow::Modified {
-                old: DiffLine::new(*old_index as u64 + 1, old_line),
-                new: DiffLine::new(*new_index as u64 + 1, new_line),
-                changes: intraline_changes(old_line, new_line),
+                old: old_display,
+                new: new_display,
+                changes,
             });
         }
     }

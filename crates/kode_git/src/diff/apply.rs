@@ -82,52 +82,114 @@ fn apply_hunk(
         revisions.expected_doc,
         revisions.actual_doc,
     )?;
+    apply_hunk_content(hunk, current_text, binary_file, direction)
+}
+
+/// Applies a stage-side hunk after the Git transaction has checked live repository identity.
+pub(crate) fn apply_stage_hunk_exact(
+    hunk: &DiffHunk,
+    current_index_text: &str,
+) -> Result<String, DiffError> {
+    apply_hunk_content(hunk, current_index_text, false, ApplyDirection::Stage)
+}
+
+/// Applies an unstage-side hunk after the Git transaction has checked live repository identity.
+pub(crate) fn apply_unstage_hunk_exact(
+    hunk: &DiffHunk,
+    current_index_text: &str,
+) -> Result<String, DiffError> {
+    apply_hunk_content(hunk, current_index_text, false, ApplyDirection::Revert)
+}
+
+/// Splices complete source lines so each retained or inserted terminator stays byte-exact.
+fn apply_hunk_content(
+    hunk: &DiffHunk,
+    current_text: &str,
+    binary_file: bool,
+    direction: ApplyDirection,
+) -> Result<String, DiffError> {
     if binary_file || current_text.as_bytes().contains(&0) {
         return Err(DiffError::BinaryFile);
     }
-    let (start_line, expected_lines, replacement_lines) =
-        hunk_sides(hunk, direction, current_text)?;
+    if hunk.header.old_lines() == 0 && hunk.header.new_lines() == 0 {
+        return Err(conflict(hunk.header.id()));
+    }
+    let (start_line, expected_lines, replacement_lines) = hunk_sides(hunk, direction)?;
     let current_lines = source_lines(current_text);
-    let end_line = start_line
-        .checked_add(expected_lines.len())
-        .ok_or_else(|| conflict(hunk.header.id()))?;
-    let current_slice = current_lines
-        .get(start_line..end_line)
-        .ok_or_else(|| conflict(hunk.header.id()))?;
-    if !current_slice
+    let Some(end_line) = start_line.checked_add(expected_lines.len()) else {
+        return Err(conflict(hunk.header.id()));
+    };
+    if end_line > current_lines.len() || start_line > current_lines.len() {
+        return Err(conflict(hunk.header.id()));
+    }
+    if !current_lines[start_line..end_line]
         .iter()
         .zip(&expected_lines)
-        .all(|(actual, expected)| *actual == expected.as_str())
+        .all(|(actual, expected)| {
+            actual.content == expected.content && actual.ending == expected.ending
+        })
     {
         return Err(conflict(hunk.header.id()));
     }
-    let line_ending = if current_text.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut output = Vec::with_capacity(
-        current_lines
-            .len()
-            .saturating_sub(expected_lines.len())
-            .saturating_add(replacement_lines.len()),
-    );
-    output.extend_from_slice(&current_lines[..start_line]);
-    output.extend(replacement_lines.iter().map(String::as_str));
-    output.extend_from_slice(&current_lines[end_line..]);
-    let mut result = output.join(line_ending);
-    if current_text.ends_with('\n') && !result.is_empty() {
-        result.push_str(line_ending);
+
+    let start_offset = current_lines
+        .get(start_line)
+        .map_or(current_text.len(), |line| line.start);
+    let end_offset = current_lines
+        .get(end_line)
+        .map_or(current_text.len(), |line| line.start);
+    let replacement_bytes = replacement_lines
+        .iter()
+        .try_fold(0_usize, |size, line| {
+            size.checked_add(line.content.len())?
+                .checked_add(line.ending.len())
+        })
+        .ok_or_else(|| conflict(hunk.header.id()))?;
+    let capacity = current_text
+        .len()
+        .checked_sub(end_offset.saturating_sub(start_offset))
+        .and_then(|size| size.checked_add(replacement_bytes))
+        .ok_or_else(|| conflict(hunk.header.id()))?;
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(capacity)
+        .map_err(|_| conflict(hunk.header.id()))?;
+    result.extend_from_slice(&current_text.as_bytes()[..start_offset]);
+    for line in replacement_lines {
+        result.extend_from_slice(line.content.as_bytes());
+        result.extend_from_slice(line.ending.as_bytes());
     }
-    Ok(result)
+    result.extend_from_slice(&current_text.as_bytes()[end_offset..]);
+    String::from_utf8(result).map_err(|_| conflict(hunk.header.id()))
+}
+
+#[derive(Clone, Copy)]
+struct HunkLine<'a> {
+    content: &'a str,
+    ending: &'a str,
+}
+
+impl<'a> HunkLine<'a> {
+    /// Borrows both byte regions retained by a diff line without rebuilding its terminator.
+    fn from_diff_line(line: &'a super::model::DiffLine) -> Self {
+        Self {
+            content: line.text(),
+            ending: line.line_ending(),
+        }
+    }
+}
+
+struct SourceLine<'a> {
+    start: usize,
+    content: &'a str,
+    ending: &'a str,
 }
 
 /// Selects the expected side, replacement side, and line origin for one transaction direction.
 fn hunk_sides(
     hunk: &DiffHunk,
     direction: ApplyDirection,
-    current_text: &str,
-) -> Result<(usize, Vec<String>, Vec<String>), DiffError> {
+) -> Result<(usize, Vec<HunkLine<'_>>, Vec<HunkLine<'_>>), DiffError> {
     let (start, expected_count, replacement_count) = match direction {
         ApplyDirection::Stage => (
             hunk.header.old_start(),
@@ -144,33 +206,27 @@ fn hunk_sides(
     let mut replacement = Vec::new();
     for row in &hunk.rows {
         match (direction, row) {
-            (ApplyDirection::Stage, DiffRow::Equal(line)) => {
-                expected.push(line.text().to_owned());
-                replacement.push(line.text().to_owned());
+            (ApplyDirection::Stage, DiffRow::Equal(line))
+            | (ApplyDirection::Revert, DiffRow::Equal(line)) => {
+                let line = HunkLine::from_diff_line(line);
+                expected.push(line);
+                replacement.push(line);
             }
-            (ApplyDirection::Stage, DiffRow::Removed(line)) => {
-                expected.push(line.text().to_owned());
+            (ApplyDirection::Stage, DiffRow::Removed(line))
+            | (ApplyDirection::Revert, DiffRow::Added(line)) => {
+                expected.push(HunkLine::from_diff_line(line));
             }
-            (ApplyDirection::Stage, DiffRow::Added(line)) => {
-                replacement.push(line.text().to_owned());
+            (ApplyDirection::Stage, DiffRow::Added(line))
+            | (ApplyDirection::Revert, DiffRow::Removed(line)) => {
+                replacement.push(HunkLine::from_diff_line(line));
             }
             (ApplyDirection::Stage, DiffRow::Modified { old, new, .. }) => {
-                expected.push(old.text().to_owned());
-                replacement.push(new.text().to_owned());
-            }
-            (ApplyDirection::Revert, DiffRow::Equal(line)) => {
-                expected.push(line.text().to_owned());
-                replacement.push(line.text().to_owned());
-            }
-            (ApplyDirection::Revert, DiffRow::Added(line)) => {
-                expected.push(line.text().to_owned());
-            }
-            (ApplyDirection::Revert, DiffRow::Removed(line)) => {
-                replacement.push(line.text().to_owned());
+                expected.push(HunkLine::from_diff_line(old));
+                replacement.push(HunkLine::from_diff_line(new));
             }
             (ApplyDirection::Revert, DiffRow::Modified { old, new, .. }) => {
-                expected.push(new.text().to_owned());
-                replacement.push(old.text().to_owned());
+                expected.push(HunkLine::from_diff_line(new));
+                replacement.push(HunkLine::from_diff_line(old));
             }
             (_, DiffRow::Gap) => {}
         }
@@ -184,25 +240,45 @@ fn hunk_sides(
         start.saturating_sub(1)
     };
     let start_line = usize::try_from(zero_based).map_err(|_| conflict(hunk.header.id()))?;
-    if start_line > source_lines(current_text).len() {
-        return Err(conflict(hunk.header.id()));
-    }
     Ok((start_line, expected, replacement))
 }
 
-/// Splits logical lines while retaining empty interior rows and ignoring CR in CRLF endings.
-fn source_lines(text: &str) -> Vec<&str> {
-    if text.is_empty() {
-        return Vec::new();
+/// Splits source lines into content and exact terminator spans without normalizing CRLF.
+fn source_lines(text: &str) -> Vec<SourceLine<'_>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (index, _) in text.match_indices('\n') {
+        let end = index + 1;
+        let raw = &text[start..end];
+        let (content, ending) = split_terminator(raw);
+        lines.push(SourceLine {
+            start,
+            content,
+            ending,
+        });
+        start = end;
     }
-    let mut lines: Vec<_> = text.split('\n').collect();
-    if text.ends_with('\n') {
-        lines.pop();
+    if start < text.len() {
+        let raw = &text[start..];
+        let (content, ending) = split_terminator(raw);
+        lines.push(SourceLine {
+            start,
+            content,
+            ending,
+        });
     }
     lines
-        .into_iter()
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect()
+}
+
+/// Separates LF and CRLF bytes from line content without changing either slice.
+fn split_terminator(raw_line: &str) -> (&str, &str) {
+    if let Some(content) = raw_line.strip_suffix("\r\n") {
+        (content, "\r\n")
+    } else if let Some(content) = raw_line.strip_suffix('\n') {
+        (content, "\n")
+    } else {
+        (raw_line, "")
+    }
 }
 
 /// Creates a structured conflict tied to the selected hunk.

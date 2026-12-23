@@ -6,6 +6,8 @@ use super::model::IntralineChange;
 
 const MAX_EDIT_DISTANCE: usize = 256;
 const MAX_TRACE_CELLS: usize = 2_000_000;
+const MAX_FRONTIER_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const MAX_DIFF_OPERATIONS: usize = 500_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiffOp {
@@ -14,21 +16,41 @@ pub(super) enum DiffOp {
     Insert { new: usize },
 }
 
-/// Produces an edit script or declines work before the trace can grow without bound.
+/// Produces an edit script only after every frontier and trace allocation passes its budget.
 pub(super) fn diff_ops(old: &[&str], new: &[&str]) -> Option<Vec<DiffOp>> {
+    let operation_bound = old.len().checked_add(new.len())?;
+    if operation_bound > MAX_DIFF_OPERATIONS {
+        return None;
+    }
     let n = isize::try_from(old.len()).ok()?;
     let m = isize::try_from(new.len()).ok()?;
     let max = usize::try_from(n.checked_add(m)?).ok()?;
-    let vector_len = max.checked_mul(2)?.checked_add(3)?;
-    let offset = max.checked_add(1)?;
-    let mut furthest = vec![-1_isize; vector_len];
+    let max_distance = max.min(MAX_EDIT_DISTANCE);
+    let vector_len = max_distance.checked_mul(2)?.checked_add(3)?;
+    let offset = max_distance.checked_add(1)?;
+    let frontier_bytes = vector_len
+        .checked_mul(size_of::<isize>())?
+        .checked_mul(max_distance.checked_add(2)?)?;
+    let trace_cells = vector_len.checked_mul(max_distance.checked_add(1)?)?;
+    let trace_headers = max_distance
+        .checked_add(1)?
+        .checked_mul(size_of::<Vec<isize>>())?;
+    if frontier_bytes.checked_add(trace_headers)? > MAX_FRONTIER_BYTES
+        || trace_cells > MAX_TRACE_CELLS
+    {
+        return None;
+    }
+
+    let mut furthest = Vec::new();
+    furthest.try_reserve_exact(vector_len).ok()?;
+    furthest.resize(vector_len, -1_isize);
     let start_slot = offset.checked_add(1)?;
     *furthest.get_mut(start_slot)? = 0;
     let mut trace = Vec::<Vec<isize>>::new();
-    let mut trace_cells = 0_usize;
+    trace.try_reserve_exact(max_distance.checked_add(1)?).ok()?;
     let mut found_distance = None;
 
-    for distance in 0..=max.min(MAX_EDIT_DISTANCE) {
+    for distance in 0..=max_distance {
         let distance_signed = isize::try_from(distance).ok()?;
         let mut diagonal = -distance_signed;
         while diagonal <= distance_signed {
@@ -41,8 +63,8 @@ pub(super) fn diff_ops(old: &[&str], new: &[&str]) -> Option<Vec<DiffOp>> {
                 && old.get(usize::try_from(next_x).ok()?)?
                     == new.get(usize::try_from(next_y).ok()?)?
             {
-                next_x += 1;
-                next_y += 1;
+                next_x = next_x.checked_add(1)?;
+                next_y = next_y.checked_add(1)?;
             }
             *furthest.get_mut(slot)? = next_x;
             if next_x >= n && next_y >= m {
@@ -51,11 +73,10 @@ pub(super) fn diff_ops(old: &[&str], new: &[&str]) -> Option<Vec<DiffOp>> {
             }
             diagonal = diagonal.checked_add(2)?;
         }
-        trace_cells = trace_cells.checked_add(vector_len)?;
-        if trace_cells > MAX_TRACE_CELLS {
-            return None;
-        }
-        trace.push(furthest.clone());
+        let mut saved_frontier = Vec::new();
+        saved_frontier.try_reserve_exact(vector_len).ok()?;
+        saved_frontier.extend_from_slice(&furthest);
+        trace.push(saved_frontier);
         if found_distance.is_some() {
             break;
         }
@@ -66,11 +87,12 @@ pub(super) fn diff_ops(old: &[&str], new: &[&str]) -> Option<Vec<DiffOp>> {
 
 /// Picks the insertion or deletion predecessor for one Myers diagonal.
 fn choose_x(furthest: &[isize], slot: usize, diagonal: isize, distance: isize) -> Option<isize> {
+    let right_slot = slot.checked_add(1)?;
     if diagonal == -distance
         || (diagonal != distance
-            && *furthest.get(slot.checked_sub(1)?)? < *furthest.get(slot + 1)?)
+            && *furthest.get(slot.checked_sub(1)?)? < *furthest.get(right_slot)?)
     {
-        furthest.get(slot + 1).copied()
+        furthest.get(right_slot).copied()
     } else {
         furthest.get(slot.checked_sub(1)?)?.checked_add(1)
     }
@@ -91,17 +113,23 @@ fn backtrack(
     new_len: usize,
     offset: usize,
 ) -> Option<Vec<DiffOp>> {
+    let operation_bound = old_len.checked_add(new_len)?;
+    if operation_bound > MAX_DIFF_OPERATIONS {
+        return None;
+    }
     let mut x = isize::try_from(old_len).ok()?;
     let mut y = isize::try_from(new_len).ok()?;
-    let mut reversed = Vec::with_capacity(old_len.saturating_add(new_len));
+    let mut reversed = Vec::new();
+    reversed.try_reserve_exact(operation_bound).ok()?;
     for depth in (1..=distance).rev() {
         let frontier = trace.get(depth - 1)?;
         let diagonal = x.checked_sub(y)?;
         let depth_signed = isize::try_from(depth).ok()?;
         let slot = diagonal_slot(offset, diagonal, frontier.len())?;
+        let right_slot = slot.checked_add(1)?;
         let previous_diagonal = if diagonal == -depth_signed
             || (diagonal != depth_signed
-                && *frontier.get(slot.checked_sub(1)?)? < *frontier.get(slot + 1)?)
+                && *frontier.get(slot.checked_sub(1)?)? < *frontier.get(right_slot)?)
         {
             diagonal.checked_add(1)?
         } else {
@@ -192,4 +220,16 @@ fn common_suffix_bytes(left: &str, right: &str) -> usize {
         .sum::<usize>()
         .min(left.len())
         .min(right.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn myers_budget_rejects_oversized_input_before_frontier_allocation() {
+        let old = vec!["old"; MAX_DIFF_OPERATIONS / 2 + 1];
+        let new = vec!["new"; MAX_DIFF_OPERATIONS / 2 + 1];
+        assert!(diff_ops(&old, &new).is_none());
+    }
 }

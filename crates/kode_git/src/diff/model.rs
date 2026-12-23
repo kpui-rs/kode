@@ -26,13 +26,17 @@ pub enum DiffSide {
 pub struct DiffLine {
     line_number: u64,
     text: String,
+    line_ending: String,
 }
 
 impl DiffLine {
-    pub(super) fn new(line_number: u64, text: &str) -> Self {
+    /// Creates a display line from one exact source line, retaining its original terminator for patching.
+    pub(super) fn new(line_number: u64, raw_line: &str) -> Self {
+        let (text, line_ending) = split_terminator(raw_line);
         Self {
             line_number,
             text: text.to_owned(),
+            line_ending: line_ending.to_owned(),
         }
     }
 
@@ -46,6 +50,22 @@ impl DiffLine {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Returns the exact line terminator retained from the source snapshot.
+    pub(super) fn line_ending(&self) -> &str {
+        &self.line_ending
+    }
+}
+
+/// Splits LF and CRLF terminators without changing the source line bytes.
+fn split_terminator(raw_line: &str) -> (&str, &str) {
+    if let Some(content) = raw_line.strip_suffix("\r\n") {
+        (content, "\r\n")
+    } else if let Some(content) = raw_line.strip_suffix('\n') {
+        (content, "\n")
+    } else {
+        (raw_line, "")
     }
 }
 
@@ -154,8 +174,8 @@ impl DiffSnapshot {
                 new_text.len(),
             ));
         }
-        let old_lines: Vec<_> = old_text.lines().collect();
-        let new_lines: Vec<_> = new_text.lines().collect();
+        let old_lines = split_raw_lines(old_text);
+        let new_lines = split_raw_lines(new_text);
         let Some(ops) = diff_ops(&old_lines, &new_lines) else {
             return Ok(Self::from_summary(
                 repository_revision,
@@ -253,15 +273,49 @@ fn classify_input(old_text: &str, new_text: &str) -> Option<DiffSummaryReason> {
     if old_text.as_bytes().contains(&0) || new_text.as_bytes().contains(&0) {
         return Some(DiffSummaryReason::BinaryContent);
     }
-    if old_text.len().saturating_add(new_text.len()) > MAX_DIFF_TEXT_BYTES {
+    if old_text
+        .len()
+        .checked_add(new_text.len())
+        .is_none_or(|bytes| bytes > MAX_DIFF_TEXT_BYTES)
+    {
         return Some(DiffSummaryReason::TextBudgetExceeded);
     }
-    if old_text
-        .lines()
-        .chain(new_text.lines())
-        .any(|line| line.len() > MAX_DIFF_LINE_BYTES)
-    {
+    let line_count = raw_line_count(old_text).checked_add(raw_line_count(new_text));
+    if line_count.is_none_or(|count| count > super::algorithm::MAX_DIFF_OPERATIONS) {
+        return Some(DiffSummaryReason::ComparisonBudgetExceeded);
+    }
+    if contains_oversized_line(old_text) || contains_oversized_line(new_text) {
         return Some(DiffSummaryReason::HugeSingleLine);
     }
     None
+}
+
+/// Checks the per-line byte budget without allocating a source line table.
+fn contains_oversized_line(text: &str) -> bool {
+    text.split_inclusive('\n')
+        .any(|line| line.len() > MAX_DIFF_LINE_BYTES)
+}
+
+/// Splits UTF-8 text into byte-exact lines, including each LF or CRLF terminator.
+fn split_raw_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (index, _) in text.match_indices('\n') {
+        let end = index + 1;
+        lines.push(&text[start..end]);
+        start = end;
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// Counts logical lines without allocating the line table used by detailed comparison.
+fn raw_line_count(text: &str) -> usize {
+    if text.is_empty() {
+        0
+    } else {
+        text.bytes().filter(|byte| *byte == b'\n').count() + usize::from(!text.ends_with('\n'))
+    }
 }
