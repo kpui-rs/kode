@@ -227,6 +227,7 @@ dependencies = [
  "kode_core",
  "kode_editor",
  "kode_git",
+ "kode_lsp",
  "kode_preview",
  "kode_terminal",
  "kpui",

@@ -29,6 +29,7 @@ kode_editor.workspace = true
 kode_terminal.workspace = true
 kode_git.workspace = true
 kode_preview.workspace = true
+kode_lsp.workspace = true
 
 [dev-dependencies]
 kpui_test.workspace = true
