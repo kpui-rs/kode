@@ -1,5 +1,7 @@
 // @author kongweiguang
 
+#![deny(unsafe_code)]
+
 //! Domain contract for synchronized side-by-side virtualized Git diffs, 64-bit hunk headers (`DiffHunkHeader`), and dual optimistic concurrency checks for repository and buffer revisions.
 //!
 //! Design constraints:
@@ -9,6 +11,15 @@
 //! 2. Hunk line numbers use `u64` throughout to stay consistent with untruncated line counts in `kode_buffer`.
 
 use core::fmt;
+
+pub mod diff;
+pub mod graph;
+
+pub use diff::{
+    DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary, DiffSummaryReason,
+    IntralineChange, SideBySideRowSource, SideBySideView, revert_hunk, stage_hunk,
+};
+pub use graph::{CommitEdge, CommitGraph, CommitNode, PositionedCommit, build_commit_graph};
 
 pub use kode_buffer::DocumentRevision;
 
@@ -103,6 +114,17 @@ pub enum DiffError {
     },
     /// Target file contains binary content and cannot be patched via text hunk transactions.
     BinaryFile,
+}
+
+impl DiffError {
+    /// Returns whether the user can recover by recomputing the current diff and retrying.
+    #[must_use]
+    pub const fn has_refresh_action(self) -> bool {
+        matches!(
+            self,
+            Self::StaleRevision { .. } | Self::StaleDocumentRevision { .. } | Self::Conflict { .. }
+        )
+    }
 }
 
 impl fmt::Display for DiffError {

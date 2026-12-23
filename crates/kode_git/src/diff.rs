@@ -1,0 +1,19 @@
+// @author kongweiguang
+
+//! Diff computation, hunk transactions, and synchronized pane row sources.
+
+mod algorithm;
+mod apply;
+mod build;
+mod model;
+mod side_by_side;
+
+#[cfg(test)]
+mod tests;
+
+pub use apply::{revert_hunk, stage_hunk};
+pub use model::{
+    DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary, DiffSummaryReason,
+    IntralineChange,
+};
+pub use side_by_side::{AlignedDiffRow, SideBySideRowSource, SideBySideView};
