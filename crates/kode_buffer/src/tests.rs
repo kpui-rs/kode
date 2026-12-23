@@ -285,6 +285,18 @@ fn literal_and_regex_search_match_across_streamed_window_boundaries() {
             .map(|found| found.start()),
         Some(ByteOffset(65_534))
     );
+    let crossing_exact = SearchQuery::Literal {
+        needle: "b🦀c".to_owned(),
+        case_sensitive: true,
+    };
+    assert_eq!(
+        crossing_exact
+            .find_all(&crossing, crossing_revision, &crate::CancelToken::new())
+            .unwrap_or_default()
+            .first()
+            .map(|found| found.start()),
+        Some(ByteOffset(65_534))
+    );
     let crossing_regex = SearchQuery::Regex {
         pattern: "b.c".to_owned(),
         case_sensitive: true,

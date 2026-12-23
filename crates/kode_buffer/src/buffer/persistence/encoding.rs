@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Bounded encoding detection and immutable small-file capture.
+//! Encoding detection, bounded capture, and canonical text codec selection.
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -30,17 +30,40 @@ pub(crate) fn detect_document_with_policy(
     strategy: crate::BufferStrategy,
     requested_policy: Option<SourceConsistencyPolicy>,
 ) -> std::io::Result<DetectedDocument> {
+    detect_document(path, strategy, requested_policy, None)
+}
+
+/// Detects a file while honoring an explicit encoding selected by the caller.
+pub(crate) fn detect_document_with_encoding(
+    path: &Path,
+    strategy: crate::BufferStrategy,
+    encoding: TextEncoding,
+) -> std::io::Result<DetectedDocument> {
+    detect_document(path, strategy, None, Some(encoding))
+}
+
+/// Routes small files through owned decoding and large files through bounded prefix inspection.
+fn detect_document(
+    path: &Path,
+    strategy: crate::BufferStrategy,
+    requested_policy: Option<SourceConsistencyPolicy>,
+    requested_encoding: Option<TextEncoding>,
+) -> std::io::Result<DetectedDocument> {
     let file_len = fs::metadata(path)?.len();
     if strategy == crate::BufferStrategy::InMemoryPieceTable
         && requested_policy.is_none_or(|policy| policy == SourceConsistencyPolicy::OwnedMemory)
     {
-        return capture_owned_memory(path, file_len);
+        return capture_owned_memory(path, file_len, requested_encoding);
     }
-    open_positional_source(path, file_len, requested_policy)
+    open_positional_source(path, file_len, requested_policy, requested_encoding)
 }
 
 /// Captures a small file into immutable memory and checks its identity before and after reading.
-fn capture_owned_memory(path: &Path, file_len: u64) -> std::io::Result<DetectedDocument> {
+fn capture_owned_memory(
+    path: &Path,
+    file_len: u64,
+    requested_encoding: Option<TextEncoding>,
+) -> std::io::Result<DetectedDocument> {
     let before = file_fingerprint(path, file_len)?;
     let mut file = File::open(path)?;
     let mut raw = Vec::with_capacity(usize::try_from(file_len).map_err(|_| {
@@ -54,8 +77,15 @@ fn capture_owned_memory(path: &Path, file_len: u64) -> std::io::Result<DetectedD
             "source changed while owned memory was captured",
         ));
     }
-    let (encoding, bom_bytes, has_bom) = detect_bom(&raw[..raw.len().min(4)]);
+    let (bom_encoding, bom_bytes, has_bom) = detect_bom(&raw[..raw.len().min(4)]);
     let payload = raw.get(bom_bytes as usize..).unwrap_or_default();
+    let encoding = requested_encoding.unwrap_or_else(|| {
+        if has_bom {
+            bom_encoding
+        } else {
+            detect_legacy_encoding(payload)
+        }
+    });
     let (text, binary_protected) = decode_small_payload(payload, encoding);
     let line_ending = dominant_line_ending(text.as_bytes());
     Ok(DetectedDocument {
@@ -75,6 +105,7 @@ fn open_positional_source(
     path: &Path,
     file_len: u64,
     requested_policy: Option<SourceConsistencyPolicy>,
+    requested_encoding: Option<TextEncoding>,
 ) -> std::io::Result<DetectedDocument> {
     let (mut source, fingerprint) = match requested_policy {
         Some(policy) => mmap_paged::open_source_with_policy(path, policy)?,
@@ -83,8 +114,15 @@ fn open_positional_source(
     let prefix_len = file_len.min(64 * 1024 + 4) as usize;
     let mut prefix = vec![0_u8; prefix_len];
     read_source_exact(source.as_ref(), 0, &mut prefix)?;
-    let (encoding, bom_bytes, has_bom) = detect_bom(&prefix[..prefix.len().min(4)]);
+    let (bom_encoding, bom_bytes, has_bom) = detect_bom(&prefix[..prefix.len().min(4)]);
     let payload = prefix.get(bom_bytes as usize..).unwrap_or_default();
+    let encoding = requested_encoding.unwrap_or_else(|| {
+        if has_bom {
+            bom_encoding
+        } else {
+            detect_legacy_encoding(payload)
+        }
+    });
     let (sample_text, sample_invalid) = decode_prefix(payload, encoding);
     let has_nul = memchr::memchr(0, payload).is_some();
     let binary_protected = sample_invalid || has_nul || encoding != TextEncoding::Utf8;
@@ -128,7 +166,7 @@ fn read_source_exact(
     Ok(())
 }
 
-/// Detects the supported byte-order marks in a short prefix.
+/// Detects UTF BOMs and leaves BOM-free files for UTF-8 or legacy detection.
 fn detect_bom(prefix: &[u8]) -> (TextEncoding, u64, bool) {
     if prefix.starts_with(&[0xef, 0xbb, 0xbf]) {
         (TextEncoding::Utf8, 3, true)
@@ -141,35 +179,44 @@ fn detect_bom(prefix: &[u8]) -> (TextEncoding, u64, bool) {
     }
 }
 
-/// Decodes a complete small payload and marks lossy or binary content protected.
+/// Chooses the supported legacy code page when a BOM-free prefix is not valid UTF-8.
+fn detect_legacy_encoding(payload: &[u8]) -> TextEncoding {
+    if std::str::from_utf8(payload).is_ok() {
+        return TextEncoding::Utf8;
+    }
+    let mut detector = chardetng::EncodingDetector::new();
+    detector.feed(payload, payload.len() < 64 * 1024);
+    match detector.guess(None, true).name() {
+        "GBK" => TextEncoding::Gbk,
+        "GB18030" => TextEncoding::Gb18030,
+        "Shift_JIS" => TextEncoding::ShiftJis,
+        _ => TextEncoding::Utf8,
+    }
+}
+
+/// Decodes a complete owned file and marks binary or malformed data as protected.
 fn decode_small_payload(payload: &[u8], encoding: TextEncoding) -> (String, bool) {
     match encoding {
         TextEncoding::Utf8 => match std::str::from_utf8(payload) {
             Ok(text) => (text.to_owned(), payload.contains(&0)),
-            Err(_) => {
-                let mut detector = chardetng::EncodingDetector::new();
-                detector.feed(payload, true);
-                let guessed = detector.guess(None, true);
-                let (text, _, _had_errors) = guessed.decode(payload);
-                (text.into_owned(), true)
-            }
+            Err(_) => (String::from_utf8_lossy(payload).into_owned(), true),
         },
         TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
-            let decoder = if encoding == TextEncoding::Utf16Le {
-                encoding_rs::UTF_16LE
-            } else {
-                encoding_rs::UTF_16BE
-            };
+            let decoder = legacy_decoder(encoding);
             let (text, had_errors) = decoder.decode_without_bom_handling(payload);
             (
                 text.into_owned(),
                 had_errors || !payload.len().is_multiple_of(2),
             )
         }
+        TextEncoding::Gbk | TextEncoding::Gb18030 | TextEncoding::ShiftJis => {
+            let (text, had_errors) = legacy_decoder(encoding).decode_without_bom_handling(payload);
+            (text.into_owned(), had_errors || payload.contains(&0))
+        }
     }
 }
 
-/// Decodes a bounded prefix while allowing a UTF-8 scalar to continue past its end.
+/// Decodes a bounded large-file prefix while allowing a final multibyte unit to continue later.
 fn decode_prefix(payload: &[u8], encoding: TextEncoding) -> (String, bool) {
     match encoding {
         TextEncoding::Utf8 => match std::str::from_utf8(payload) {
@@ -178,24 +225,30 @@ fn decode_prefix(payload: &[u8], encoding: TextEncoding) -> (String, bool) {
                 let prefix = &payload[..error.valid_up_to()];
                 (String::from_utf8_lossy(prefix).into_owned(), false)
             }
-            Err(_) => {
-                let mut detector = chardetng::EncodingDetector::new();
-                detector.feed(payload, false);
-                let guessed = detector.guess(None, false);
-                let (text, _, _) = guessed.decode(payload);
-                (text.into_owned(), true)
-            }
+            Err(_) => (String::from_utf8_lossy(payload).into_owned(), true),
         },
         TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
-            let decoder = if encoding == TextEncoding::Utf16Le {
-                encoding_rs::UTF_16LE
-            } else {
-                encoding_rs::UTF_16BE
-            };
             let even_len = payload.len() & !1;
-            let (text, _) = decoder.decode_without_bom_handling(&payload[..even_len]);
-            (text.into_owned(), false)
+            let (text, had_errors) =
+                legacy_decoder(encoding).decode_without_bom_handling(&payload[..even_len]);
+            (text.into_owned(), had_errors)
         }
+        TextEncoding::Gbk | TextEncoding::Gb18030 | TextEncoding::ShiftJis => {
+            let (text, had_errors) = legacy_decoder(encoding).decode_without_bom_handling(payload);
+            (text.into_owned(), had_errors)
+        }
+    }
+}
+
+/// Selects the decoder paired with a supported persistent encoding.
+fn legacy_decoder(encoding: TextEncoding) -> &'static encoding_rs::Encoding {
+    match encoding {
+        TextEncoding::Utf8 => encoding_rs::UTF_8,
+        TextEncoding::Utf16Le => encoding_rs::UTF_16LE,
+        TextEncoding::Utf16Be => encoding_rs::UTF_16BE,
+        TextEncoding::Gbk => encoding_rs::GBK,
+        TextEncoding::Gb18030 => encoding_rs::GB18030,
+        TextEncoding::ShiftJis => encoding_rs::SHIFT_JIS,
     }
 }
 
@@ -245,5 +298,14 @@ mod tests {
         let (text, invalid) = decode_prefix(&[b'a', 0xf0, 0x9f], TextEncoding::Utf8);
         assert_eq!(text, "a");
         assert!(!invalid);
+    }
+
+    #[test]
+    fn legacy_encoding_detector_keeps_gb_and_shift_jis_families() {
+        let (gbk, _, _) = encoding_rs::GBK.encode("中文\r\nsecond\n");
+        let shift_text = "日本語の文章を確認します。".repeat(40);
+        let (shift_jis, _, _) = encoding_rs::SHIFT_JIS.encode(&shift_text);
+        assert_eq!(detect_legacy_encoding(&gbk), TextEncoding::Gbk);
+        assert_eq!(detect_legacy_encoding(&shift_jis), TextEncoding::ShiftJis);
     }
 }

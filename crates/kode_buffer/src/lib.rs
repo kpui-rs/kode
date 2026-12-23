@@ -18,11 +18,11 @@ use core::fmt;
 pub use buffer::index::{
     CoarseBlock, IndexProgress, IndexRequirement, ProgressiveSparseIndex, Resolution, SourceError,
 };
-pub use buffer::persistence::{SaveFaultPoint, SaveFaults, SaveHooks};
+pub use buffer::persistence::{SaveCompletion, SaveFaultPoint, SaveFaults, SaveHooks, SaveSession};
 pub use buffer::piece_table::PieceTreeSnapshot;
 pub use buffer::{
     BufferIoResult, DocumentMetadata, ExternalChange, LineEnding, ReadCancellation, ReadClass,
-    SaveOutcome, SourceConsistencyPolicy, TextBuffer, TextEncoding,
+    SaveOutcome, SavePhase, SourceConsistencyPolicy, TextBuffer, TextEncoding,
 };
 pub use cursor::SelectionSet;
 pub use search::{CancelToken, SearchDirection, SearchMatch, SearchQuery};
@@ -225,6 +225,8 @@ pub enum BufferError {
     IoFailure,
     /// Source bytes cannot be represented as valid UTF-8 text.
     InvalidText,
+    /// The selected legacy encoding cannot represent one or more characters.
+    UnmappableCharacter,
     /// Binary protection prevents a destructive text operation.
     ContentProtected,
     /// Document revision reached its maximum value.
@@ -259,6 +261,9 @@ impl fmt::Display for BufferError {
             Self::OffsetOverflow => f.write_str("64-bit document byte offset arithmetic overflow"),
             Self::IoFailure => f.write_str("document storage operation failed"),
             Self::InvalidText => f.write_str("document contains invalid UTF-8 text"),
+            Self::UnmappableCharacter => f.write_str(
+                "document contains characters that cannot be represented in its encoding",
+            ),
             Self::ContentProtected => {
                 f.write_str("binary or protected document cannot be saved as text")
             }

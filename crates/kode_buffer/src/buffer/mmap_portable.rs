@@ -35,5 +35,7 @@ pub(crate) fn replace_file(target: &Path, replacement: &Path) -> io::Result<()> 
 
 /// Moves a sibling file into a path that does not yet exist.
 pub(crate) fn move_new_file(target: &Path, replacement: &Path) -> io::Result<()> {
-    std::fs::rename(replacement, target)
+    std::fs::hard_link(replacement, target)?;
+    let _ = std::fs::remove_file(replacement);
+    Ok(())
 }

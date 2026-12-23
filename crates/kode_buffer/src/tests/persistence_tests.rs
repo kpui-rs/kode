@@ -7,7 +7,7 @@ use std::fs;
 use super::{MIB, TempDir, write_ascii};
 use crate::{
     BufferError, BufferStrategy, ByteOffset, DocumentId, ExternalChange, LineEnding,
-    SaveFaultPoint, SaveFaults, SaveOutcome, TextBuffer,
+    SaveFaultPoint, SaveFaults, SaveOutcome, TextBuffer, TextEncoding,
 };
 
 #[test]
@@ -24,10 +24,16 @@ fn save_faults_respect_commit_boundary_and_preserve_encoding_and_wal() {
         .recovery_path()
         .unwrap_or_default()
         .unwrap_or_default();
-    let error = buffer
+    let aborted = buffer
         .save_with_hooks(&SaveFaults::at(SaveFaultPoint::BeforeWrite))
-        .err();
-    assert_eq!(error, Some(BufferError::IoFailure));
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(
+        aborted,
+        SaveOutcome::Aborted {
+            phase: crate::SavePhase::Writing,
+            error: BufferError::IoFailure
+        }
+    ));
     assert_eq!(fs::read(&path).unwrap_or_default(), b"original");
     assert!(buffer.is_dirty());
     assert!(journal.exists());
@@ -59,7 +65,7 @@ fn save_faults_respect_commit_boundary_and_preserve_encoding_and_wal() {
     ));
     assert_eq!(
         fs::read(&eol_path).unwrap_or_default(),
-        b"\xef\xbb\xbffirst\r\nnew\r\nsecond\r\n"
+        b"\xef\xbb\xbffirst\r\nnew\nsecond\r\n"
     );
     let eol_journal = eol.recovery_path().unwrap_or_default().unwrap_or_default();
     assert!(!eol_journal.exists());
@@ -101,7 +107,13 @@ fn binary_protection_and_external_change_conflicts_are_controlled() {
         ExternalChange::Conflict { .. }
     ));
     assert_eq!(buffer.read_text().unwrap_or_default(), "local");
-    assert_eq!(buffer.save(), Err(BufferError::ExternalConflict));
+    assert!(matches!(
+        buffer.save(),
+        Ok(SaveOutcome::Aborted {
+            phase: crate::SavePhase::Conflict,
+            error: BufferError::ExternalConflict
+        })
+    ));
     assert_eq!(fs::read(path).unwrap_or_default(), b"outside");
 }
 
@@ -139,4 +151,199 @@ fn recovery_journal_replays_the_last_complete_edit_snapshot() {
         TextBuffer::open_recovering(&path, id).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(recovered.read_text().unwrap_or_default(), expected);
     assert!(recovered.is_dirty());
+}
+
+#[test]
+fn delta_wal_is_compact_and_ignores_a_truncated_tail_checksum() {
+    let directory = TempDir::new();
+    let path = directory.file("delta.txt");
+    fs::write(&path, "abc").unwrap_or_else(|error| panic!("{error}"));
+    let id = DocumentId::new(704);
+    let mut buffer = TextBuffer::open_with_id(&path, id).unwrap_or_else(|error| panic!("{error}"));
+    buffer
+        .apply_edit(ByteOffset(0), ByteOffset(1), "A")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let journal = buffer
+        .recovery_path()
+        .unwrap_or_default()
+        .unwrap_or_default();
+    let header_bytes = 52_u64;
+    let first_record_end = fs::metadata(&journal)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .len();
+    assert!(first_record_end > header_bytes);
+    assert!(first_record_end - header_bytes <= 256);
+    buffer
+        .apply_edit(ByteOffset(1), ByteOffset(2), "B")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let total = fs::metadata(&journal)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .len();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&journal)
+        .and_then(|file| file.set_len(total - 4))
+        .unwrap_or_else(|error| panic!("{error}"));
+    drop(buffer);
+    let recovered =
+        TextBuffer::open_recovering(&path, id).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(recovered.read_text().unwrap_or_default(), "Abc");
+    assert_eq!(recovered.revision().raw(), 1);
+}
+
+#[test]
+fn concurrent_edits_after_save_snapshot_remain_dirty_and_recoverable() {
+    let directory = TempDir::new();
+    let path = directory.file("concurrent.txt");
+    fs::write(&path, "a").unwrap_or_else(|error| panic!("{error}"));
+    let id = DocumentId::new(705);
+    let mut buffer = TextBuffer::open_with_id(&path, id).unwrap_or_else(|error| panic!("{error}"));
+    for _ in 0..100 {
+        buffer
+            .apply_edit(ByteOffset(0), ByteOffset(1), "a")
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+    assert_eq!(buffer.revision().raw(), 100);
+    let session = buffer
+        .begin_save()
+        .unwrap_or_else(|error| panic!("{error}"));
+    buffer
+        .apply_edit(ByteOffset(0), ByteOffset(1), "b")
+        .unwrap_or_else(|error| panic!("{error}"));
+    buffer
+        .apply_edit(ByteOffset(0), ByteOffset(1), "c")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let completion = session.publish(&SaveFaults::default());
+    let result = buffer
+        .complete_save(completion)
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(result, SaveOutcome::Committed { .. }));
+    assert_eq!(buffer.saved_revision().raw(), 100);
+    assert_eq!(buffer.revision().raw(), 102);
+    assert!(buffer.is_dirty());
+    assert_eq!(fs::read(&path).unwrap_or_default(), b"a");
+    drop(buffer);
+    let recovered =
+        TextBuffer::open_recovering(&path, id).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(recovered.read_text().unwrap_or_default(), "c");
+    assert_eq!(recovered.revision().raw(), 102);
+}
+
+#[test]
+fn new_file_save_refuses_a_target_created_after_snapshot() {
+    let directory = TempDir::new();
+    let path = directory.file("new-file.txt");
+    let mut buffer = TextBuffer::create(&path, "local").unwrap_or_else(|error| panic!("{error}"));
+    let session = buffer
+        .begin_save()
+        .unwrap_or_else(|error| panic!("{error}"));
+    fs::write(&path, "external").unwrap_or_else(|error| panic!("{error}"));
+    let completion = session.publish(&SaveFaults::default());
+    let result = buffer
+        .complete_save(completion)
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(
+        result,
+        SaveOutcome::Aborted {
+            phase: crate::SavePhase::Conflict,
+            error: BufferError::ExternalConflict
+        }
+    ));
+    assert_eq!(fs::read(path).unwrap_or_default(), b"external");
+}
+
+#[test]
+fn all_supported_encodings_round_trip_bytes_and_mixed_line_endings() {
+    let directory = TempDir::new();
+    let fixtures = [
+        (TextEncoding::Utf8, "first\r\nsecond\nthird\r\n", false),
+        (TextEncoding::Utf8, "first\r\nsecond\nthird\r\n", true),
+        (TextEncoding::Utf16Le, "first\r\nsecond\nthird\r\n", true),
+        (TextEncoding::Utf16Be, "first\r\nsecond\nthird\r\n", true),
+        (TextEncoding::Gbk, "中文\r\nsecond\n第三\r\n", false),
+        (TextEncoding::Gb18030, "中文😀\r\nsecond\n第三\r\n", false),
+        (TextEncoding::ShiftJis, "日本語\r\nsecond\n最後\r\n", false),
+    ];
+    for (index, (encoding, text, bom)) in fixtures.into_iter().enumerate() {
+        let path = directory.file(&format!("encoded-{index}.txt"));
+        let bytes = encode_fixture(text, encoding, bom);
+        fs::write(&path, &bytes).unwrap_or_else(|error| panic!("{error}"));
+        let mut buffer = TextBuffer::open_with_encoding(&path, encoding)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(buffer.read_text().unwrap_or_default(), text);
+        assert_eq!(buffer.metadata().has_bom(), bom);
+        let first = text.chars().next().unwrap_or(' ');
+        buffer
+            .apply_edit(
+                ByteOffset(0),
+                ByteOffset(first.len_utf8() as u64),
+                &first.to_string(),
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(matches!(
+            buffer.save().unwrap_or_else(|error| panic!("{error}")),
+            SaveOutcome::Committed { .. }
+        ));
+        assert_eq!(fs::read(path).unwrap_or_default(), bytes, "{encoding:?}");
+    }
+}
+
+#[test]
+fn legacy_encoding_save_rejects_unmappable_characters_without_replacing_source() {
+    let directory = TempDir::new();
+    let path = directory.file("sjis.txt");
+    let original = encode_fixture("日本語\r\n", TextEncoding::ShiftJis, false);
+    fs::write(&path, &original).unwrap_or_else(|error| panic!("{error}"));
+    let mut buffer = TextBuffer::open_with_encoding(&path, TextEncoding::ShiftJis)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let end = buffer.len();
+    buffer
+        .apply_edit(ByteOffset(end), ByteOffset(end), "🦀")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let result = buffer.save().unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(
+        result,
+        SaveOutcome::Aborted {
+            error: BufferError::UnmappableCharacter,
+            ..
+        }
+    ));
+    assert_eq!(fs::read(path).unwrap_or_default(), original);
+}
+
+/// Produces fixture bytes using the same documented encoding rules as the file saver.
+fn encode_fixture(text: &str, encoding: TextEncoding, has_bom: bool) -> Vec<u8> {
+    let mut output = Vec::new();
+    if has_bom {
+        match encoding {
+            TextEncoding::Utf8 => output.extend_from_slice(&[0xef, 0xbb, 0xbf]),
+            TextEncoding::Utf16Le => output.extend_from_slice(&[0xff, 0xfe]),
+            TextEncoding::Utf16Be => output.extend_from_slice(&[0xfe, 0xff]),
+            TextEncoding::Gbk | TextEncoding::Gb18030 | TextEncoding::ShiftJis => {}
+        }
+    }
+    match encoding {
+        TextEncoding::Utf8 => output.extend_from_slice(text.as_bytes()),
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+            for unit in text.encode_utf16() {
+                output.extend_from_slice(&if encoding == TextEncoding::Utf16Le {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+        }
+        TextEncoding::Gbk | TextEncoding::Gb18030 | TextEncoding::ShiftJis => {
+            let descriptor = match encoding {
+                TextEncoding::Gbk => encoding_rs::GBK,
+                TextEncoding::Gb18030 => encoding_rs::GB18030,
+                TextEncoding::ShiftJis => encoding_rs::SHIFT_JIS,
+                _ => encoding_rs::UTF_8,
+            };
+            let (encoded, _, errors) = descriptor.encode(text);
+            assert!(!errors);
+            output.extend_from_slice(&encoded);
+        }
+    }
+    output
 }

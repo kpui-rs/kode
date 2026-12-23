@@ -2,11 +2,14 @@
 
 //! Document metadata, revision coordination, and edit entry points.
 
+mod external;
 pub mod index;
 mod metadata;
 pub mod mmap_paged;
 mod ops;
-pub use metadata::{DocumentMetadata, ExternalChange, LineEnding, SaveOutcome, TextEncoding};
+pub use metadata::{
+    DocumentMetadata, ExternalChange, LineEnding, SaveOutcome, SavePhase, TextEncoding,
+};
 pub use source::{ReadCancellation, ReadClass, SourceConsistencyPolicy};
 #[cfg(not(windows))]
 mod mmap_portable;
@@ -37,6 +40,10 @@ pub type BufferIoResult<T> = Result<T, BufferError>;
 pub struct TextBuffer {
     pub(crate) id: DocumentId,
     pub(crate) revision: DocumentRevision,
+    pub(crate) saved_revision: DocumentRevision,
+    pub(crate) queued_revision: DocumentRevision,
+    pub(crate) durable_revision: DocumentRevision,
+    pub(crate) save_phase: SavePhase,
     pub(crate) source_generation: SourceGeneration,
     pub(crate) metadata: DocumentMetadata,
     pub(crate) table: PieceTable,
@@ -89,13 +96,40 @@ impl TextBuffer {
         id: DocumentId,
         policy: Option<SourceConsistencyPolicy>,
     ) -> BufferIoResult<Self> {
-        let path = path.as_ref().to_path_buf();
+        Self::open_internal(path.as_ref(), id, policy, None)
+    }
+
+    /// Opens a file using a caller-selected persistent encoding.
+    pub fn open_with_encoding(
+        path: impl AsRef<Path>,
+        encoding: TextEncoding,
+    ) -> BufferIoResult<Self> {
+        Self::open_internal(
+            path.as_ref(),
+            DocumentId::new(NEXT_DOCUMENT_ID.fetch_add(1, Ordering::Relaxed)),
+            None,
+            Some(encoding),
+        )
+    }
+
+    /// Opens a file and constructs its decoded text with the requested policy and encoding.
+    fn open_internal(
+        path: &Path,
+        id: DocumentId,
+        policy: Option<SourceConsistencyPolicy>,
+        encoding: Option<TextEncoding>,
+    ) -> BufferIoResult<Self> {
+        let path = path.to_path_buf();
         let file_len = std::fs::metadata(&path)
             .map_err(|_| BufferError::IoFailure)?
             .len();
         let strategy = BufferStrategy::select_for_file_size(file_len);
-        let detected = persistence::detect_document_with_policy(&path, strategy, policy)
-            .map_err(|_| BufferError::IoFailure)?;
+        let detected = if let Some(encoding) = encoding {
+            persistence::detect_document_with_encoding(&path, strategy, encoding)
+        } else {
+            persistence::detect_document_with_policy(&path, strategy, policy)
+        }
+        .map_err(|_| BufferError::IoFailure)?;
         let table = if let Some(source) = detected.source {
             PieceTable::from_source(source).map_err(|_| BufferError::IoFailure)?
         } else {
@@ -105,6 +139,10 @@ impl TextBuffer {
         Ok(Self {
             id,
             revision: DocumentRevision::INITIAL,
+            saved_revision: DocumentRevision::INITIAL,
+            queued_revision: DocumentRevision::INITIAL,
+            durable_revision: DocumentRevision::INITIAL,
+            save_phase: SavePhase::Idle,
             source_generation: SourceGeneration::INITIAL,
             metadata: DocumentMetadata {
                 id,
@@ -139,14 +177,13 @@ impl TextBuffer {
         let Some(path) = buffer.metadata.path.as_deref() else {
             return Ok(buffer);
         };
-        if let Some(snapshot) =
-            persistence::load_wal(path, id).map_err(|_| BufferError::IoFailure)?
+        if let Some(revision) =
+            persistence::load_wal(path, id, buffer.external_fingerprint, &mut buffer.table)
+                .map_err(|_| BufferError::IoFailure)?
         {
-            buffer.table = PieceTable::from_text(&snapshot).map_err(|_| BufferError::IoFailure)?;
-            buffer.revision = buffer
-                .revision
-                .next()
-                .ok_or(BufferError::RevisionExhausted)?;
+            buffer.revision = revision;
+            buffer.queued_revision = revision;
+            buffer.durable_revision = revision;
             buffer.dirty = true;
         }
         Ok(buffer)
@@ -163,6 +200,10 @@ impl TextBuffer {
         Ok(Self {
             id,
             revision: DocumentRevision::INITIAL,
+            saved_revision: DocumentRevision::INITIAL,
+            queued_revision: DocumentRevision::INITIAL,
+            durable_revision: DocumentRevision::INITIAL,
+            save_phase: SavePhase::Idle,
             source_generation: SourceGeneration::INITIAL,
             metadata: DocumentMetadata {
                 id,
@@ -191,6 +232,26 @@ impl TextBuffer {
     #[must_use]
     pub const fn revision(&self) -> DocumentRevision {
         self.revision
+    }
+    /// Returns the last revision confirmed as saved to the target file.
+    #[must_use]
+    pub const fn saved_revision(&self) -> DocumentRevision {
+        self.saved_revision
+    }
+    /// Returns the newest edit revision accepted by the persistence queue.
+    #[must_use]
+    pub const fn queued_revision(&self) -> DocumentRevision {
+        self.queued_revision
+    }
+    /// Returns the newest edit revision confirmed durable in recovery storage.
+    #[must_use]
+    pub const fn durable_revision(&self) -> DocumentRevision {
+        self.durable_revision
+    }
+    /// Returns the phase of the most recent save operation.
+    #[must_use]
+    pub const fn save_phase(&self) -> SavePhase {
+        self.save_phase
     }
     /// Returns the current source replacement generation.
     #[must_use]
@@ -346,12 +407,20 @@ impl TextBuffer {
             }
         }
         if let Some(path) = self.metadata.path.as_deref() {
-            let snapshot = candidate.read_text()?;
-            persistence::append_wal(path, self.id, &snapshot)
-                .map_err(|_| BufferError::IoFailure)?;
+            persistence::append_wal(
+                path,
+                self.id,
+                self.external_fingerprint,
+                next_revision,
+                edits,
+                &candidate,
+            )
+            .map_err(|_| BufferError::IoFailure)?;
         }
         self.table = candidate;
         self.revision = next_revision;
+        self.queued_revision = next_revision;
+        self.durable_revision = next_revision;
         self.dirty = true;
         Ok(inverse)
     }
@@ -403,72 +472,12 @@ impl TextBuffer {
             Some(SourceConsistencyPolicy::StableHandle),
         )?;
         snapshot.revision = self.revision;
+        snapshot.saved_revision = self.revision;
+        snapshot.queued_revision = self.revision;
+        snapshot.durable_revision = self.revision;
         snapshot.source_generation = next_generation;
         *self = snapshot;
         Ok(snapshot_path)
-    }
-
-    /// Saves the document using the platform durability commit boundary.
-    pub fn save(&mut self) -> BufferIoResult<SaveOutcome> {
-        self.save_with_hooks(&persistence::SaveFaults::default())
-    }
-
-    /// Saves with a deterministic storage hook for fault-injection tests.
-    pub fn save_with_hooks(
-        &mut self,
-        hooks: &dyn persistence::SaveHooks,
-    ) -> BufferIoResult<SaveOutcome> {
-        if self.metadata.source_policy == SourceConsistencyPolicy::LiveReadOnly {
-            return Err(BufferError::ReadOnlySource);
-        }
-        if matches!(
-            self.check_external_change()?,
-            ExternalChange::Conflict { .. }
-        ) {
-            return Err(BufferError::ExternalConflict);
-        }
-        persistence::save(self, hooks)
-    }
-
-    /// Retries a post-commit remap and clears recovery data when it succeeds.
-    pub fn retry_remap(&mut self) -> BufferIoResult<()> {
-        persistence::retry_remap(self)
-    }
-
-    /// Checks external identity changes, reloading clean buffers and preserving dirty conflicts.
-    pub fn check_external_change(&mut self) -> BufferIoResult<ExternalChange> {
-        let Some(path) = self.metadata.path.clone() else {
-            return Ok(ExternalChange::Unchanged);
-        };
-        if self.remap_pending {
-            return Err(BufferError::IoFailure);
-        }
-        if self.external_fingerprint.is_none() {
-            if path.exists() {
-                let disk = mmap_win32::fingerprint(&path).map_err(|_| BufferError::IoFailure)?;
-                return Ok(ExternalChange::Conflict { disk });
-            }
-            return Ok(ExternalChange::Unchanged);
-        }
-        let disk = mmap_win32::fingerprint(&path).map_err(|_| BufferError::IoFailure)?;
-        if self.external_fingerprint == Some(disk) {
-            return Ok(ExternalChange::Unchanged);
-        }
-        if self.dirty {
-            return Ok(ExternalChange::Conflict { disk });
-        }
-        let next_revision = self.revision.next().ok_or(BufferError::RevisionExhausted)?;
-        let next_generation = self
-            .source_generation
-            .next()
-            .ok_or(BufferError::RevisionExhausted)?;
-        let mut reloaded = Self::open_with_id(&path, self.id)?;
-        reloaded.revision = next_revision;
-        reloaded.source_generation = next_generation;
-        *self = reloaded;
-        Ok(ExternalChange::Reloaded {
-            revision: next_revision,
-        })
     }
 
     /// Returns the recovery journal path when this document is disk-backed.

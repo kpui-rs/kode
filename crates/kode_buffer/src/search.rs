@@ -1,13 +1,18 @@
 // @author kongweiguang
 
-//! Cancellable literal and small regular-expression search over document snapshots.
+//! Cancellable literal and full regular-expression search over document snapshots.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use regex_automata::meta::Regex;
+
 use crate::{
     BufferError, ByteOffset, DocumentRevision, Edit, EditTransaction, TextBuffer, UndoTree,
 };
+
+const SEARCH_WINDOW_BYTES: u64 = 64 * 1024;
+const REGEX_OVERLAP_BYTES: u64 = 64 * 1024;
 
 /// Shared cancellation flag for background search tasks.
 #[derive(Clone, Debug, Default)]
@@ -19,10 +24,12 @@ impl CancelToken {
     pub fn new() -> Self {
         Self::default()
     }
+
     /// Requests cancellation of all clones of this token.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
+
     /// Returns whether cancellation has been requested.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
@@ -37,7 +44,7 @@ pub enum SearchDirection {
     Backward,
 }
 
-/// Search request with literal or minimal regular-expression matching.
+/// Search request with literal or regular-expression matching.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SearchQuery {
     /// Substring search.
@@ -47,7 +54,7 @@ pub enum SearchQuery {
         /// Match letter case exactly.
         case_sensitive: bool,
     },
-    /// Regex with `.`, `?`, `^`, `$`, and backslash escapes.
+    /// Full Unicode regular-expression search.
     Regex {
         /// Pattern text.
         pattern: String,
@@ -70,11 +77,13 @@ impl SearchMatch {
     pub const fn revision(self) -> DocumentRevision {
         self.revision
     }
+
     /// Returns the match start byte offset.
     #[must_use]
     pub const fn start(self) -> ByteOffset {
         self.start
     }
+
     /// Returns the match end byte offset.
     #[must_use]
     pub const fn end(self) -> ByteOffset {
@@ -91,19 +100,34 @@ impl SearchQuery {
         cancel: &CancelToken,
     ) -> Result<Vec<SearchMatch>, BufferError> {
         ensure_current(buffer, revision)?;
-        let mut matches = match self {
+        if cancel.is_cancelled() {
+            return Err(BufferError::Cancelled);
+        }
+        let found = match self {
             Self::Literal {
                 needle,
-                case_sensitive,
-            } => literal_matches(buffer, needle, *case_sensitive, revision, cancel)?,
+                case_sensitive: true,
+            } => literal_matches(buffer, needle, revision, cancel)?,
+            Self::Literal {
+                needle,
+                case_sensitive: false,
+            } => regex_matches(
+                buffer,
+                &format!("(?i:{})", escape_regex(needle)),
+                revision,
+                cancel,
+            )?,
             Self::Regex {
                 pattern,
-                case_sensitive,
-            } => regex_matches(buffer, pattern, *case_sensitive, revision, cancel)?,
+                case_sensitive: true,
+            } => regex_matches(buffer, pattern, revision, cancel)?,
+            Self::Regex {
+                pattern,
+                case_sensitive: false,
+            } => regex_matches(buffer, &format!("(?i:{pattern})"), revision, cancel)?,
         };
         ensure_current(buffer, revision)?;
-        matches.sort_by_key(|found| found.start);
-        Ok(matches)
+        Ok(found)
     }
 
     /// Finds the nearest match at or beyond `from` in the requested direction.
@@ -148,6 +172,35 @@ impl SearchQuery {
     }
 }
 
+/// Escapes regex syntax so a literal needle can use Unicode-aware case folding.
+fn escape_regex(literal: &str) -> String {
+    let mut output = String::with_capacity(literal.len());
+    for character in literal.chars() {
+        if matches!(
+            character,
+            '\\' | '.'
+                | '+'
+                | '*'
+                | '?'
+                | '('
+                | ')'
+                | '|'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '^'
+                | '$'
+                | '#'
+        ) {
+            output.push('\\');
+        }
+        output.push(character);
+    }
+    output
+}
+
+/// Creates one transaction after verifying every match belongs to the current revision.
 fn replacement_transaction(
     buffer: &TextBuffer,
     matches: &[SearchMatch],
@@ -167,6 +220,7 @@ fn replacement_transaction(
     Ok(EditTransaction::new(revision, edits, None, None))
 }
 
+/// Rejects a search request after its document revision becomes stale.
 fn ensure_current(buffer: &TextBuffer, expected: DocumentRevision) -> Result<(), BufferError> {
     if buffer.revision() == expected {
         Ok(())
@@ -178,10 +232,10 @@ fn ensure_current(buffer: &TextBuffer, expected: DocumentRevision) -> Result<(),
     }
 }
 
+/// Searches exact UTF-8 bytes with `memmem` and retains a small overlap at each window edge.
 fn literal_matches(
     buffer: &TextBuffer,
     needle: &str,
-    case_sensitive: bool,
     revision: DocumentRevision,
     cancel: &CancelToken,
 ) -> Result<Vec<SearchMatch>, BufferError> {
@@ -189,28 +243,28 @@ fn literal_matches(
         return Ok(Vec::new());
     }
     let document_len = buffer.len();
-    let character_count = needle.chars().count();
-    let overlap = character_count.saturating_mul(4) as u64;
+    let overlap = needle.len().saturating_sub(1) as u64;
     let mut found = Vec::new();
     let mut core_start = 0_u64;
     let mut next_allowed = 0_u64;
     while core_start < document_len {
-        let mut core_end = core_start.saturating_add(64 * 1024).min(document_len);
-        while core_end > core_start && !buffer.is_boundary(ByteOffset(core_end))? {
-            core_end -= 1;
+        if cancel.is_cancelled() {
+            return Err(BufferError::Cancelled);
         }
-        if core_end == core_start {
-            return Err(BufferError::InvalidUtf8Boundary {
-                offset: ByteOffset(core_start),
-            });
-        }
-        let mut window_end = core_end.saturating_add(overlap).min(document_len);
-        while window_end > core_end && !buffer.is_boundary(ByteOffset(window_end))? {
-            window_end -= 1;
-        }
+        let core_end = next_boundary(
+            buffer,
+            core_start,
+            core_start + SEARCH_WINDOW_BYTES,
+            document_len,
+        )?;
+        let window_end = next_boundary(
+            buffer,
+            core_start,
+            core_end.saturating_add(overlap),
+            document_len,
+        )?;
         let bytes = buffer.read_range(ByteOffset(core_start), ByteOffset(window_end))?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| BufferError::InvalidText)?;
-        for (local_start, _) in text.char_indices() {
+        for local_start in memchr::memmem::find_iter(&bytes, needle.as_bytes()) {
             let start = core_start + local_start as u64;
             if start >= core_end {
                 break;
@@ -221,12 +275,7 @@ fn literal_matches(
             if cancel.is_cancelled() {
                 return Err(BufferError::Cancelled);
             }
-            let Some(local_end) =
-                literal_end(text, local_start, needle, character_count, case_sensitive)
-            else {
-                continue;
-            };
-            let end = core_start + local_end as u64;
+            let end = start + needle.len() as u64;
             found.push(SearchMatch {
                 revision,
                 start: ByteOffset(start),
@@ -239,110 +288,52 @@ fn literal_matches(
     Ok(found)
 }
 
-fn literal_end(
-    text: &str,
-    start: usize,
-    needle: &str,
-    character_count: usize,
-    case_sensitive: bool,
-) -> Option<usize> {
-    if case_sensitive {
-        let end = start.checked_add(needle.len())?;
-        return (text.get(start..end)? == needle).then_some(end);
-    }
-    let candidate = text.get(start..)?;
-    let end = candidate
-        .char_indices()
-        .nth(character_count.checked_sub(1)?)
-        .map(|(offset, character)| start + offset + character.len_utf8())?;
-    let candidate = text.get(start..end)?;
-    let matches = candidate
-        .chars()
-        .flat_map(char::to_lowercase)
-        .eq(needle.chars().flat_map(char::to_lowercase));
-    matches.then_some(end)
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Atom {
-    Literal(char),
-    Any,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Quantifier {
-    One,
-    Optional,
-}
-#[derive(Clone, Copy, Debug)]
-struct Token {
-    atom: Atom,
-    quantifier: Quantifier,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct MatchOptions {
-    case_sensitive: bool,
-    anchored_end: bool,
-    document_start: u64,
-    document_len: u64,
-}
-
+/// Searches one-byte-safe UTF-8 windows with the regex automata engine.
 fn regex_matches(
     buffer: &TextBuffer,
     pattern: &str,
-    case_sensitive: bool,
     revision: DocumentRevision,
     cancel: &CancelToken,
 ) -> Result<Vec<SearchMatch>, BufferError> {
-    let (anchored_start, anchored_end, tokens) = compile_pattern(pattern)?;
-    if tokens.is_empty() {
-        return Ok(Vec::new());
-    }
+    let regex = Regex::new(pattern).map_err(|_| BufferError::InvalidPattern)?;
     let document_len = buffer.len();
-    let overlap = tokens.len().saturating_mul(4) as u64;
     let mut found = Vec::new();
     let mut core_start = 0_u64;
+    let mut next_allowed = 0_u64;
     while core_start < document_len {
-        let mut core_end = core_start.saturating_add(64 * 1024).min(document_len);
-        while core_end > core_start && !buffer.is_boundary(ByteOffset(core_end))? {
-            core_end -= 1;
+        if cancel.is_cancelled() {
+            return Err(BufferError::Cancelled);
         }
-        if core_end == core_start {
-            return Err(BufferError::InvalidUtf8Boundary {
-                offset: ByteOffset(core_start),
-            });
-        }
-        let mut window_end = core_end.saturating_add(overlap).min(document_len);
-        while window_end > core_end && !buffer.is_boundary(ByteOffset(window_end))? {
-            window_end -= 1;
-        }
-        let bytes = buffer.read_range(ByteOffset(core_start), ByteOffset(window_end))?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| BufferError::InvalidText)?;
-        let options = MatchOptions {
-            case_sensitive,
-            anchored_end,
-            document_start: core_start,
+        let core_end = next_boundary(
+            buffer,
+            core_start,
+            core_start + SEARCH_WINDOW_BYTES,
             document_len,
-        };
-        for (start, _) in text.char_indices() {
-            let absolute_start = core_start + start as u64;
-            if absolute_start >= core_end {
-                break;
-            }
-            if anchored_start && absolute_start != 0 {
-                break;
-            }
+        )?;
+        let window_end = next_boundary(
+            buffer,
+            core_start,
+            core_end.saturating_add(REGEX_OVERLAP_BYTES),
+            document_len,
+        )?;
+        let bytes = buffer.read_range(ByteOffset(core_start), ByteOffset(window_end))?;
+        let search = regex.find_iter(&bytes);
+        for found_match in search {
             if cancel.is_cancelled() {
                 return Err(BufferError::Cancelled);
             }
-            if let Some(end) = match_tokens(&tokens, 0, text, start, options)
-                && end > start
-            {
+            let start = core_start + found_match.start() as u64;
+            let end = core_start + found_match.end() as u64;
+            if start >= core_end {
+                break;
+            }
+            if start >= next_allowed && end > start {
                 found.push(SearchMatch {
                     revision,
-                    start: ByteOffset(absolute_start),
-                    end: ByteOffset(core_start + end as u64),
+                    start: ByteOffset(start),
+                    end: ByteOffset(end),
                 });
+                next_allowed = end;
             }
         }
         core_start = core_end;
@@ -350,98 +341,23 @@ fn regex_matches(
     Ok(found)
 }
 
-fn compile_pattern(pattern: &str) -> Result<(bool, bool, Vec<Token>), BufferError> {
-    let mut chars = pattern.chars().peekable();
-    let anchored_start = chars.peek() == Some(&'^');
-    if anchored_start {
-        chars.next();
+/// Advances an absolute byte boundary to a valid UTF-8 boundary inside the requested window.
+fn next_boundary(
+    buffer: &TextBuffer,
+    start: u64,
+    requested_end: u64,
+    document_len: u64,
+) -> Result<u64, BufferError> {
+    let mut end = requested_end.min(document_len);
+    while end > start && !buffer.is_boundary(ByteOffset(end))? {
+        end -= 1;
     }
-    let collected: Vec<char> = chars.collect();
-    let anchored_end = collected.last() == Some(&'$') && !collected.ends_with(&['\\', '$']);
-    let end = collected.len().saturating_sub(usize::from(anchored_end));
-    let mut tokens = Vec::new();
-    let mut at = 0;
-    while at < end {
-        let current = collected[at];
-        let atom = if current == '\\' {
-            at += 1;
-            if at >= end {
-                return Err(BufferError::InvalidPattern);
-            }
-            Atom::Literal(collected[at])
-        } else if current == '.' {
-            Atom::Any
-        } else if matches!(current, '*' | '+' | '?') {
-            return Err(BufferError::InvalidPattern);
-        } else {
-            Atom::Literal(current)
-        };
-        at += 1;
-        let quantifier = match collected.get(at) {
-            Some('?') => {
-                at += 1;
-                Quantifier::Optional
-            }
-            Some('*' | '+') => return Err(BufferError::InvalidPattern),
-            _ => Quantifier::One,
-        };
-        tokens.push(Token { atom, quantifier });
+    if end == start && start < document_len {
+        return Err(BufferError::InvalidUtf8Boundary {
+            offset: ByteOffset(start),
+        });
     }
-    Ok((anchored_start, anchored_end, tokens))
-}
-
-fn match_tokens(
-    tokens: &[Token],
-    token_at: usize,
-    text: &str,
-    byte_at: usize,
-    options: MatchOptions,
-) -> Option<usize> {
-    if token_at == tokens.len() {
-        return (!options.anchored_end
-            || options.document_start + byte_at as u64 == options.document_len)
-            .then_some(byte_at);
-    }
-    let token = tokens[token_at];
-    let character = text.get(byte_at..)?.chars().next();
-    match token.quantifier {
-        Quantifier::One => {
-            let matched = character
-                .is_some_and(|value| matches_atom(token.atom, value, options.case_sensitive));
-            matched.then(|| {
-                match_tokens(
-                    tokens,
-                    token_at + 1,
-                    text,
-                    byte_at + character?.len_utf8(),
-                    options,
-                )
-            })?
-        }
-        Quantifier::Optional => {
-            if let Some(value) = character
-                && matches_atom(token.atom, value, options.case_sensitive)
-                && let Some(end) = match_tokens(
-                    tokens,
-                    token_at + 1,
-                    text,
-                    byte_at + value.len_utf8(),
-                    options,
-                )
-            {
-                return Some(end);
-            }
-            match_tokens(tokens, token_at + 1, text, byte_at, options)
-        }
-    }
-}
-
-fn matches_atom(atom: Atom, character: char, case_sensitive: bool) -> bool {
-    match atom {
-        Atom::Any => true,
-        Atom::Literal(expected) if case_sensitive => expected == character,
-        Atom::Literal(expected) => expected.to_lowercase().eq(character.to_lowercase()),
-    }
+    Ok(end)
 }
 
 #[cfg(test)]
@@ -449,21 +365,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn regex_matcher_advances_over_multibyte_wildcards() {
-        let (_, anchored_end, tokens) = compile_pattern("b.c").unwrap_or_default();
-        let options = MatchOptions {
-            case_sensitive: true,
-            anchored_end,
-            document_start: 0,
-            document_len: 6,
+    fn literal_search_uses_exact_byte_matching_and_unicode_case_folding() {
+        let buffer =
+            TextBuffer::new("Straße STRASSE Ωμέγα ωΜΈΓΑ").unwrap_or_else(|error| panic!("{error}"));
+        let revision = buffer.revision();
+        let sharp_s = SearchQuery::Literal {
+            needle: "straße".to_owned(),
+            case_sensitive: false,
         };
-        assert_eq!(tokens.len(), 3);
-        assert!(matches_atom(tokens[0].atom, 'b', true));
-        assert!(matches_atom(tokens[1].atom, '🦀', true));
-        assert!(matches_atom(tokens[2].atom, 'c', true));
-        assert_eq!(match_tokens(&tokens, 3, "b🦀c", 6, options), Some(6));
-        assert_eq!(match_tokens(&tokens, 2, "b🦀c", 5, options), Some(6));
-        assert_eq!(match_tokens(&tokens, 1, "b🦀c", 1, options), Some(6));
-        assert_eq!(match_tokens(&tokens, 0, "b🦀c", 0, options), Some(6));
+        let greek = SearchQuery::Literal {
+            needle: "ωμέγα".to_owned(),
+            case_sensitive: false,
+        };
+        assert_eq!(
+            sharp_s
+                .find_all(&buffer, revision, &CancelToken::new())
+                .unwrap_or_default()
+                .len(),
+            1
+        );
+        assert_eq!(
+            greek
+                .find_all(&buffer, revision, &CancelToken::new())
+                .unwrap_or_default()
+                .len(),
+            2
+        );
+        let exact = SearchQuery::Literal {
+            needle: "STRASSE".to_owned(),
+            case_sensitive: true,
+        };
+        assert_eq!(
+            exact
+                .find_all(&buffer, revision, &CancelToken::new())
+                .unwrap_or_default()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn regular_expression_supports_quantifiers_classes_alternation_and_unicode_case() {
+        let buffer =
+            TextBuffer::new("abbb ax ab AXY Ελληνικά").unwrap_or_else(|error| panic!("{error}"));
+        let revision = buffer.revision();
+        for (pattern, expected) in [("ab*", 4), ("ab+", 2), ("[a-z]+", 4), ("ab|ax", 4)] {
+            let query = SearchQuery::Regex {
+                pattern: pattern.to_owned(),
+                case_sensitive: false,
+            };
+            assert_eq!(
+                query
+                    .find_all(&buffer, revision, &CancelToken::new())
+                    .unwrap_or_default()
+                    .len(),
+                expected,
+                "{pattern}"
+            );
+        }
+        let unicode = SearchQuery::Regex {
+            pattern: "ελληνικά".to_owned(),
+            case_sensitive: false,
+        };
+        assert_eq!(
+            unicode
+                .find_all(&buffer, revision, &CancelToken::new())
+                .unwrap_or_default()
+                .len(),
+            1
+        );
     }
 }

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::buffer::mmap_paged::FileFingerprint;
-use crate::{BufferStrategy, DocumentId, DocumentRevision, SourceConsistencyPolicy};
+use crate::{BufferError, BufferStrategy, DocumentId, DocumentRevision, SourceConsistencyPolicy};
 
 /// Text encoding preserved by a document save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,12 @@ pub enum TextEncoding {
     Utf16Le,
     /// Big-endian UTF-16 text.
     Utf16Be,
+    /// Windows code page 936 text.
+    Gbk,
+    /// Windows code page 54936 text.
+    Gb18030,
+    /// Shift-JIS text.
+    ShiftJis,
 }
 
 /// Dominant line ending recorded when a file is opened.
@@ -104,17 +110,48 @@ impl DocumentMetadata {
     }
 }
 
-/// Outcome after a save reaches its durable replacement boundary.
+/// Phase of the save state machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavePhase {
+    Idle,
+    Preparing,
+    Writing,
+    Validating,
+    Conflict,
+    Publishing,
+    Reconciling,
+    Committed,
+    Adopting,
+    RemapPending,
+    Aborted,
+    RecoveryRequired,
+}
+
+/// Outcome after a save crosses or aborts its durable replacement boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveOutcome {
+    /// The requested publication did not commit.
+    Aborted {
+        /// Last phase reached before aborting.
+        phase: SavePhase,
+        /// Reason publication stopped.
+        error: BufferError,
+    },
     /// The replacement and remap completed, and the recovery journal was cleared.
     Committed {
-        /// New document revision.
+        /// Saved document revision.
         revision: DocumentRevision,
     },
     /// The replacement is durable, but remapping or recovery cleanup must be retried.
     CommittedRemapPending {
-        /// New document revision.
+        /// Saved document revision.
+        revision: DocumentRevision,
+        /// Saved file path.
+        path: PathBuf,
+    },
+    /// The replacement result or recovery state is indeterminate and needs intervention.
+    RecoveryRequired {
+        /// Saved document revision.
         revision: DocumentRevision,
         /// Saved file path.
         path: PathBuf,

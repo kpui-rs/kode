@@ -3,7 +3,7 @@
 //! Edit validation and bounded source snapshot helpers.
 
 use super::{BufferIoResult, TextBuffer, ValidatedEdits};
-use crate::{BufferError, ByteOffset, Edit, LineEnding};
+use crate::{BufferError, ByteOffset, Edit};
 use std::path::Path;
 
 impl TextBuffer {
@@ -41,7 +41,7 @@ impl TextBuffer {
         }
         let inserted = edits
             .iter()
-            .map(|edit| normalize_line_endings(edit.replacement(), self.metadata.line_ending))
+            .map(|edit| edit.replacement().to_owned())
             .collect();
         Ok(ValidatedEdits {
             edits,
@@ -72,23 +72,4 @@ pub(super) fn copy_live_source(source: &Path, destination: &Path) -> BufferIoRes
             .map_err(|_| BufferError::IoFailure)?;
     }
     output.sync_all().map_err(|_| BufferError::IoFailure)
-}
-
-/// Normalizes inserted line endings to the document's preferred convention.
-pub(super) fn normalize_line_endings(text: &str, line_ending: LineEnding) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(character) = chars.next() {
-        if character == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            output.push_str(line_ending.as_str());
-        } else if character == '\n' {
-            output.push_str(line_ending.as_str());
-        } else {
-            output.push(character);
-        }
-    }
-    output
 }
