@@ -139,7 +139,10 @@ pub(super) fn tokenize_fragment(
         if bytes[cursor] == b'\'' || bytes[cursor] == b'"' || bytes[cursor] == b'`' {
             if bytes[cursor] == b'`'
                 && language != Language::Go
-                && !matches!(language, Language::JavaScript | Language::TypeScript)
+                && !matches!(
+                    language,
+                    Language::JavaScript | Language::TypeScript | Language::Jsx | Language::Tsx
+                )
             {
                 cursor += 1;
                 continue;

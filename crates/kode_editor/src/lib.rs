@@ -12,13 +12,26 @@
 use kode_buffer::{ByteOffset, DocumentRevision};
 
 pub mod folding;
+pub mod grammars;
 pub mod minimap;
 pub mod modal;
+pub mod navigation;
+pub mod symbols;
 pub mod syntax;
 pub mod view;
 
 pub use folding::{FoldKind, FoldRegion, FoldingMap};
+pub use grammars::{
+    GrammarEngine, GrammarError, GrammarMode, GrammarRegistry, GrammarState, LanguageDefinition,
+    MAX_CONCURRENT_COMPILATIONS, MAX_DEFINITION_BYTES, MAX_DFA_CACHE_BYTES, MAX_GRAMMAR_MATCHERS,
+    MAX_GRAMMAR_MODES, MAX_MODE_STACK_DEPTH, MAX_NFA_BYTES, MAX_PATTERN_BYTES, MAX_REGEX_NESTING,
+    MAX_WORKSPACE_GRAMMAR_CACHE_BYTES, MatcherDefinition, ModeAction, SemanticRole, SemanticToken,
+    Snippet, SnippetEngine, SnippetExpansion, SnippetVariables, SyntaxProvider,
+    SyntaxProviderAdapter, Tabstop, TokenizeReport,
+};
 pub use minimap::{DEFAULT_MINIMAP_BLOCK_LIMIT, MiniBlock, MiniColor, MinimapSnapshot};
+pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
+pub use symbols::LocalSymbolIndex;
 pub use syntax::{
     FastLexer, HighlightCache, Language, MAX_LEX_LINES_PER_STEP, MAX_LINE_SLICE_BYTES, SyntaxEdit,
     SyntaxError, SyntaxMetrics, SyntaxProgress, SyntaxSource, TOKEN_COMMENT, TOKEN_KEYWORD,

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Deterministic extension and file-name lookup for the built-in fast lexers.
+//! Exact extension and special-file lookup for built-in language lexers.
 
 /// Built-in source language selected by a stable extension or well-known file name.
 #[non_exhaustive]
@@ -16,6 +16,10 @@ pub enum Language {
     JavaScript,
     /// `TypeScript` source files.
     TypeScript,
+    /// `JavaScript` with JSX markup.
+    Jsx,
+    /// `TypeScript` with JSX markup and type syntax.
+    Tsx,
     /// Python source files.
     Python,
     /// Go source files.
@@ -30,21 +34,53 @@ pub enum Language {
     Shell,
     /// SQL source files.
     Sql,
-    /// CSS stylesheets.
+    /// CSS and compatible stylesheet files.
     Css,
     /// HTML and XML documents.
     Html,
+    /// Docker build instructions.
+    Dockerfile,
+    /// Make and GNU Make build descriptions.
+    Makefile,
+    /// `CMake` build descriptions.
+    CMake,
 }
 
 impl Language {
-    /// Selects a language from a path, matching common names before file extensions.
+    /// Stable built-in language inventory used to seed a grammar registry.
+    pub const ALL: [Self; 19] = [
+        Self::Rust,
+        Self::C,
+        Self::Cpp,
+        Self::JavaScript,
+        Self::TypeScript,
+        Self::Jsx,
+        Self::Tsx,
+        Self::Python,
+        Self::Go,
+        Self::Json,
+        Self::Toml,
+        Self::Markdown,
+        Self::Shell,
+        Self::Sql,
+        Self::Css,
+        Self::Html,
+        Self::Dockerfile,
+        Self::Makefile,
+        Self::CMake,
+    ];
+
+    /// Selects a language from a path, matching exact special names before extensions.
     #[must_use]
     pub fn from_path(path: &str) -> Option<Self> {
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
         let lower = name.to_ascii_lowercase();
         match lower.as_str() {
-            "dockerfile" | "makefile" | ".bashrc" | ".zshrc" => return Some(Self::Shell),
-            "cmakelists.txt" => return Some(Self::Cpp),
+            "dockerfile" => return Some(Self::Dockerfile),
+            _ if lower.starts_with("dockerfile.") => return Some(Self::Dockerfile),
+            "makefile" | "gnumakefile" | "bsdmakefile" => return Some(Self::Makefile),
+            "cmakelists.txt" => return Some(Self::CMake),
+            ".bashrc" | ".zshrc" => return Some(Self::Shell),
             _ => {}
         }
         let extension = lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
@@ -52,8 +88,10 @@ impl Language {
             "rs" => Some(Self::Rust),
             "c" | "h" => Some(Self::C),
             "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => Some(Self::Cpp),
-            "js" | "mjs" | "cjs" | "jsx" => Some(Self::JavaScript),
-            "ts" | "mts" | "cts" | "tsx" => Some(Self::TypeScript),
+            "js" | "mjs" | "cjs" => Some(Self::JavaScript),
+            "jsx" => Some(Self::Jsx),
+            "ts" | "mts" | "cts" => Some(Self::TypeScript),
+            "tsx" => Some(Self::Tsx),
             "py" | "pyi" => Some(Self::Python),
             "go" => Some(Self::Go),
             "json" | "jsonc" => Some(Self::Json),
@@ -63,11 +101,12 @@ impl Language {
             "sql" => Some(Self::Sql),
             "css" | "scss" | "less" => Some(Self::Css),
             "html" | "htm" | "xml" | "xhtml" | "svg" => Some(Self::Html),
+            "cmake" => Some(Self::CMake),
             _ => None,
         }
     }
 
-    /// Returns the stable lowercase identifier used by `SyntaxBackend`.
+    /// Returns the stable lowercase identifier used by syntax providers.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -76,6 +115,8 @@ impl Language {
             Self::Cpp => "cpp",
             Self::JavaScript => "javascript",
             Self::TypeScript => "typescript",
+            Self::Jsx => "jsx",
+            Self::Tsx => "tsx",
             Self::Python => "python",
             Self::Go => "go",
             Self::Json => "json",
@@ -85,6 +126,9 @@ impl Language {
             Self::Sql => "sql",
             Self::Css => "css",
             Self::Html => "html",
+            Self::Dockerfile => "dockerfile",
+            Self::Makefile => "makefile",
+            Self::CMake => "cmake",
         }
     }
 
@@ -94,7 +138,7 @@ impl Language {
     }
 
     /// Reports whether this language has C-style line comments.
-    pub(super) const fn has_slash_line_comments(self) -> bool {
+    pub(crate) const fn has_slash_line_comments(self) -> bool {
         matches!(
             self,
             Self::Rust
@@ -102,14 +146,24 @@ impl Language {
                 | Self::Cpp
                 | Self::JavaScript
                 | Self::TypeScript
+                | Self::Jsx
+                | Self::Tsx
                 | Self::Go
                 | Self::Json
         )
     }
 
     /// Reports whether this language has hash-prefixed line comments.
-    pub(super) const fn has_hash_line_comments(self) -> bool {
-        matches!(self, Self::Python | Self::Toml | Self::Shell)
+    pub(crate) const fn has_hash_line_comments(self) -> bool {
+        matches!(
+            self,
+            Self::Python
+                | Self::Toml
+                | Self::Shell
+                | Self::Dockerfile
+                | Self::Makefile
+                | Self::CMake
+        )
     }
 }
 
@@ -123,10 +177,13 @@ pub(super) fn is_keyword(language: Language, word: &str) -> bool {
             "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Bool _Complex"
         }
         Language::Cpp => {
-            "alignas auto bool break case catch char class const constexpr continue decltype delete do double else enum explicit export extern false float for friend if inline int long namespace new noexcept nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while"
+            "alignas auto bool break case catch char class const constexpr continue decltype delete do double else enum explicit export extern false float for friend if inline int long namespace new noexcept nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union using virtual void volatile while"
         }
-        Language::JavaScript | Language::TypeScript => {
-            "async await break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while with yield interface type enum implements public private protected readonly declare namespace"
+        Language::JavaScript | Language::Jsx => {
+            "async await break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while with yield"
+        }
+        Language::TypeScript | Language::Tsx => {
+            "async await break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof interface let namespace new null of private protected public readonly return static super switch this throw true try type typeof undefined var void while with yield"
         }
         Language::Python => {
             "and as assert async await break class continue def del elif else except False finally for from global if import in is lambda nonlocal not or pass raise return True try while with yield None"
@@ -139,6 +196,15 @@ pub(super) fn is_keyword(language: Language, word: &str) -> bool {
         Language::Markdown => "",
         Language::Shell => {
             "case do done elif else esac fi for function if in select then time until while"
+        }
+        Language::Dockerfile => {
+            "add arg cmd copy entrypoint env expose from healthcheck label maintainer onbuild run shell stop_signal user volume workdir"
+        }
+        Language::Makefile => {
+            "define endef else endif export ifdef ifeq ifndef ifneq include override private sinclude undefine unexport vpath"
+        }
+        Language::CMake => {
+            "add_compile_definitions add_executable add_library add_subdirectory cmake_minimum_required configure_file find_package include install message project set target_compile_definitions target_include_directories target_link_libraries"
         }
         Language::Sql => {
             "all alter and as asc begin between by case cast check column commit constraint create cross current_date current_time database default delete desc distinct drop else end except exists false fetch for foreign from full grant group having in index inner insert intersect into is join left like limit not null offset on or order outer primary references right rollback select set table then true union unique update using values view when where with"
@@ -188,7 +254,7 @@ pub(super) fn is_type(language: Language, word: &str) -> bool {
                 | "void"
                 | "wchar_t"
         ),
-        Language::JavaScript | Language::TypeScript => matches!(
+        Language::JavaScript | Language::TypeScript | Language::Jsx | Language::Tsx => matches!(
             word,
             "Array"
                 | "BigInt"
@@ -230,15 +296,55 @@ pub(super) fn is_type(language: Language, word: &str) -> bool {
 mod tests {
     use super::Language;
 
-    /// Locks extension and special-file lookup to deterministic language choices.
+    /// Locks extension lookup and special names to distinct grammar identities.
     #[test]
-    fn file_lookup_is_case_insensitive_and_handles_special_names() {
+    fn file_lookup_keeps_special_and_markup_languages_distinct() {
         assert_eq!(Language::from_path("src/main.RS"), Some(Language::Rust));
-        assert_eq!(Language::from_path("Dockerfile"), Some(Language::Shell));
+        assert_eq!(
+            Language::from_path("Dockerfile"),
+            Some(Language::Dockerfile)
+        );
+        assert_eq!(
+            Language::from_path("Dockerfile.dev"),
+            Some(Language::Dockerfile)
+        );
+        assert_eq!(Language::from_path("Makefile"), Some(Language::Makefile));
+        assert_eq!(Language::from_path("CMakeLists.txt"), Some(Language::CMake));
+        assert_eq!(Language::from_path("src/view.jsx"), Some(Language::Jsx));
+        assert_eq!(Language::from_path("src/view.tsx"), Some(Language::Tsx));
+        assert_eq!(
+            Language::from_path("src/view.js"),
+            Some(Language::JavaScript)
+        );
+        assert_eq!(
+            Language::from_path("src/view.ts"),
+            Some(Language::TypeScript)
+        );
         assert_eq!(
             Language::from_path("docs/ReadMe.MD"),
             Some(Language::Markdown)
         );
         assert_eq!(Language::from_path("unknown.bin"), None);
+    }
+
+    /// Checks the full required extension sample stays mapped to stable language identifiers.
+    #[test]
+    fn required_extensions_resolve_without_generic_fallbacks() {
+        let cases = [
+            ("a.rs", Language::Rust),
+            ("a.ts", Language::TypeScript),
+            ("a.py", Language::Python),
+            ("a.go", Language::Go),
+            ("a.c", Language::C),
+            ("a.cpp", Language::Cpp),
+            ("a.toml", Language::Toml),
+            ("a.json", Language::Json),
+            ("a.md", Language::Markdown),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(Language::from_path(path), Some(expected));
+        }
+        assert_ne!(Language::from_path("a.jsx"), Language::from_path("a.js"));
+        assert_ne!(Language::from_path("a.tsx"), Language::from_path("a.ts"));
     }
 }

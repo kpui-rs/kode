@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use crate::grammars::{GrammarError, SemanticToken, SyntaxProvider};
+
 /// Reason a source range can be folded.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,32 +81,16 @@ impl FoldingMap {
         map
     }
 
-    /// Discovers brace pairs and indentation blocks from a source-line iterator.
+    /// Discovers indentation blocks only when a language-aware token stream is unavailable.
     #[must_use]
     pub fn from_lines(lines: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
         let mut map = Self::new(0);
-        let mut brace_stack = Vec::new();
         let mut indent_stack: Vec<(u64, u32)> = Vec::new();
         let mut previous_nonblank: Option<(u64, u32)> = None;
         for (index, line) in lines.into_iter().enumerate() {
             let line = line.as_ref();
             let line_number = index as u64;
             map.line_count = line_number.saturating_add(1);
-            for byte in line.bytes() {
-                if byte == b'{' {
-                    brace_stack.push(line_number);
-                } else if byte == b'}'
-                    && let Some(start) = brace_stack.pop()
-                    && line_number > start.saturating_add(1)
-                {
-                    map.regions.push(FoldRegion {
-                        start_line: start,
-                        end_line: line_number,
-                        kind: FoldKind::Brace,
-                        collapsed: false,
-                    });
-                }
-            }
             let indent = indentation_columns(line);
             if line.trim().is_empty() {
                 continue;
@@ -141,6 +127,66 @@ impl FoldingMap {
                 });
             }
         }
+        map.regions
+            .sort_by_key(|region| (region.start_line, region.end_line));
+        map.regions.dedup_by(|left, right| {
+            left.start_line == right.start_line && left.end_line == right.end_line
+        });
+        map.rebuild_projection();
+        map
+    }
+
+    /// Builds structural folds from provider spans, ignoring braces inside strings and comments.
+    pub fn from_provider(
+        provider: &dyn SyntaxProvider,
+        source: &str,
+    ) -> Result<Self, GrammarError> {
+        let tokens = provider.tokenize(source)?;
+        Self::from_tokenized_source(source, &tokens)
+    }
+
+    /// Combines indentation fallback with brace pairs outside excluded semantic token spans.
+    pub fn from_tokenized_source(
+        source: &str,
+        tokens: &[SemanticToken],
+    ) -> Result<Self, GrammarError> {
+        let mut map = Self::from_lines(source.split('\n'));
+        let mut brace_stack = Vec::new();
+        let mut token_index = 0_usize;
+        let mut line_number = 0_u64;
+        for (offset, character) in source.char_indices() {
+            let byte_offset = u64::try_from(offset).map_err(|_| GrammarError::OffsetOverflow)?;
+            while tokens
+                .get(token_index)
+                .is_some_and(|token| token.range().end <= byte_offset)
+            {
+                token_index = token_index.saturating_add(1);
+            }
+            let excluded = tokens.get(token_index).is_some_and(|token| {
+                let range = token.range();
+                range.start <= byte_offset
+                    && byte_offset < range.end
+                    && token.role().hides_structure()
+            });
+            if !excluded {
+                if character == '{' {
+                    brace_stack.push(line_number);
+                } else if character == '}'
+                    && let Some(start) = brace_stack.pop()
+                    && line_number > start.saturating_add(1)
+                {
+                    map.regions.push(FoldRegion {
+                        start_line: start,
+                        end_line: line_number,
+                        kind: FoldKind::Brace,
+                        collapsed: false,
+                    });
+                }
+            }
+            if character == '\n' {
+                line_number = line_number.saturating_add(1);
+            }
+        }
         while let Some(start) = brace_stack.pop() {
             if map.line_count > start.saturating_add(1) {
                 map.regions.push(FoldRegion {
@@ -157,7 +203,7 @@ impl FoldingMap {
             left.start_line == right.start_line && left.end_line == right.end_line
         });
         map.rebuild_projection();
-        map
+        Ok(map)
     }
 
     /// Returns the number of source physical lines.
@@ -338,3 +384,7 @@ fn shift_line(line: u64, delta: i128) -> u64 {
     let shifted = i128::from(line).saturating_add(delta);
     shifted.clamp(0, i128::from(u64::MAX)) as u64
 }
+
+#[cfg(test)]
+#[path = "folding/tests.rs"]
+mod tests;

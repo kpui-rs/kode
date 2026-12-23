@@ -168,7 +168,11 @@ pub(super) fn raw_string_open(
             return Some((quote + 1 - cursor, b'"', quote - hashes_start));
         }
     }
-    if (language == Language::Go || matches!(language, Language::JavaScript | Language::TypeScript))
+    if (language == Language::Go
+        || matches!(
+            language,
+            Language::JavaScript | Language::TypeScript | Language::Jsx | Language::Tsx
+        ))
         && bytes.get(cursor) == Some(&b'`')
     {
         return Some((1, b'`', 0));
