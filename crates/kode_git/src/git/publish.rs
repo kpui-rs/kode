@@ -173,9 +173,7 @@ fn publish_locked(
             ));
         }
     };
-    if observation.index_fingerprint != prepared.expected_fingerprint
-        || observation.head_oid != identity.head_oid
-    {
+    if !matches_published_observation(&observation, identity, &prepared.expected_fingerprint) {
         return Err(restore_after_verification_failure(
             repo,
             identity,
@@ -188,6 +186,16 @@ fn publish_locked(
         ));
     }
     Ok(observation)
+}
+
+/// Keeps the final index and `HEAD` guards together before the published snapshot is accepted.
+fn matches_published_observation(
+    observation: &RepoObservation,
+    identity: &GitSnapshotIdentity,
+    expected_fingerprint: &IndexFingerprint,
+) -> bool {
+    observation.index_fingerprint == *expected_fingerprint
+        && observation.head_oid == identity.head_oid
 }
 
 /// Checks the optimistic repository identity before spending time on temporary-index work.
