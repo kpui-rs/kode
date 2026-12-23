@@ -2,6 +2,7 @@
 
 //! Bounded offline raster header inspection, SVG structure checks, and canvas transforms.
 
+mod decode;
 mod sniff;
 mod svg;
 mod transform;
@@ -9,6 +10,7 @@ mod transform;
 #[cfg(test)]
 mod tests;
 
+pub use decode::{DecodedImage, decode_image};
 pub use sniff::{ImageDimensions, ImageFormat, sniff_image_dimensions};
 pub use svg::{SvgValidation, validate_svg};
 pub use transform::PreviewTransform;
@@ -33,6 +35,14 @@ pub enum MediaError {
     SvgNestingExceeded,
     /// Pan or zoom input contains a non-finite or non-positive value.
     InvalidTransform,
+    /// Raster bytes are truncated, malformed, or unsupported by the selected decoder.
+    DecodeFailed,
+    /// The requested raster format is recognized for inspection but has no pixel decoder.
+    UnsupportedDecodeFormat,
+    /// Animated PNG input is not accepted by the single-frame preview API.
+    AnimatedPng,
+    /// The decoded image buffer could not be reserved within the validated budget.
+    AllocationFailed,
 }
 
 impl core::fmt::Display for MediaError {
@@ -46,6 +56,10 @@ impl core::fmt::Display for MediaError {
             Self::SvgComplexityExceeded => f.write_str("SVG node and path budget exceeded"),
             Self::SvgNestingExceeded => f.write_str("SVG nesting depth exceeded"),
             Self::InvalidTransform => f.write_str("preview transform input is invalid"),
+            Self::DecodeFailed => f.write_str("image pixel data is malformed or unsupported"),
+            Self::UnsupportedDecodeFormat => f.write_str("image format has no pixel decoder"),
+            Self::AnimatedPng => f.write_str("animated PNG is not supported by the preview"),
+            Self::AllocationFailed => f.write_str("image pixel buffer allocation failed"),
         }
     }
 }

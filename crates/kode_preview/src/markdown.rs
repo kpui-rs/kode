@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Streaming Markdown blocks with virtual rows and source-line navigation.
+//! `CommonMark` preview blocks with virtual rows and bidirectional source navigation.
 
 use core::ops::Range;
 
@@ -8,40 +8,42 @@ use kpui::layout::{RowSource, VirtualIndex, VirtualIndexError};
 use kpui::types::{DocPx, Revision, RowKey};
 
 mod parse;
+mod render;
 mod tokenizer;
-
-use parse::{
-    BlockBuilder, FenceState, could_be_table_header, heading_level, is_fence_close,
-    is_table_separator, list_item, parse_fence, task_item,
-};
 
 #[cfg(test)]
 mod tests;
 
-pub use tokenizer::{CodeSpan, CodeSpanKind, PreviewCodeTokenizer, SimpleCodeTokenizer};
+use parse::parse_blocks;
+pub use render::render_markdown_html;
+pub use tokenizer::{
+    CodeSpan, CodeSpanKind, PlainSyntaxProvider, PreviewCodeTokenizer, PreviewSyntaxProvider,
+    SimpleCodeTokenizer,
+};
 
 /// One logical Markdown block category in the preview stream.
-#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownBlockKind {
-    /// ATX heading with a level from one through six.
+    /// ATX or setext heading with a level from one through six.
     Heading { level: u8 },
-    /// Consecutive prose lines.
+    /// A `CommonMark` paragraph.
     Paragraph,
-    /// Consecutive bullet or ordered list items.
+    /// A bullet or ordered list and all of its items.
     List { ordered: bool },
-    /// Consecutive quoted source lines.
+    /// A block quote and all nested blocks.
     Blockquote,
-    /// Pipe-delimited table lines, including the separator row.
+    /// A pipe-delimited table, including its header and body rows.
     Table,
-    /// Fenced source lines and the language hint from the opening fence.
+    /// A fenced or indented code block and its language hint.
     FencedCode { language: String },
 }
 
-/// One source line retained inside a virtual Markdown block.
+/// One display line retained inside a virtual Markdown block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkdownLine {
     source_line: u64,
+    source_range: Range<usize>,
     text: String,
     task: Option<bool>,
 }
@@ -51,6 +53,12 @@ impl MarkdownLine {
     #[must_use]
     pub const fn source_line(&self) -> u64 {
         self.source_line
+    }
+
+    /// Returns the source byte range associated with this display line.
+    #[must_use]
+    pub fn source_range(&self) -> Range<usize> {
+        self.source_range.clone()
     }
 
     /// Returns the block-local display text for the source line.
@@ -70,6 +78,7 @@ impl MarkdownLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkdownBlock {
     kind: MarkdownBlockKind,
+    source_range: Range<usize>,
     source_lines: Range<u64>,
     lines: Vec<MarkdownLine>,
 }
@@ -79,6 +88,12 @@ impl MarkdownBlock {
     #[must_use]
     pub const fn kind(&self) -> &MarkdownBlockKind {
         &self.kind
+    }
+
+    /// Returns the exact half-open source byte range from the pulldown-cmark offset stream.
+    #[must_use]
+    pub fn source_range(&self) -> Range<usize> {
+        self.source_range.clone()
     }
 
     /// Returns the one-based source-line range, with an exclusive end.
@@ -95,6 +110,7 @@ impl MarkdownBlock {
 }
 
 /// Failure while constructing the Markdown virtual block index.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkdownError {
     /// KPUI rejected the virtual row count or estimated block height.
@@ -109,15 +125,10 @@ impl core::fmt::Display for MarkdownError {
 
 impl core::error::Error for MarkdownError {}
 
-/// Incremental parser retaining only a partial input line and flattened preview blocks.
+/// Chunk-accepting parser that delegates all Markdown structure to pulldown-cmark.
 #[derive(Debug)]
 pub struct MarkdownParser {
-    pending: String,
-    next_line: u64,
-    blocks: Vec<MarkdownBlock>,
-    active: Option<BlockBuilder>,
-    pending_table_header: Option<MarkdownLine>,
-    fence: Option<FenceState>,
+    source: String,
     estimated_height: DocPx,
 }
 
@@ -129,209 +140,61 @@ impl Default for MarkdownParser {
 }
 
 impl MarkdownParser {
-    /// Creates an empty streaming parser with the supplied finite positive row estimate.
+    /// Creates an empty parser with the supplied finite positive row estimate.
     #[must_use]
     pub fn new(estimated_height: DocPx) -> Self {
         Self {
-            pending: String::new(),
-            next_line: 1,
-            blocks: Vec::new(),
-            active: None,
-            pending_table_header: None,
-            fence: None,
+            source: String::new(),
             estimated_height,
         }
     }
 
-    /// Appends a UTF-8 chunk and processes every complete physical source line.
+    /// Appends one UTF-8 source chunk for parsing at finish time.
     pub fn push_chunk(&mut self, chunk: &str) {
-        self.pending.push_str(chunk);
-        let mut line_start = 0_usize;
-        while let Some(relative_end) = self
-            .pending
-            .as_bytes()
-            .get(line_start..)
-            .and_then(|tail| tail.iter().position(|byte| *byte == b'\n'))
-        {
-            let line_end = line_start.saturating_add(relative_end);
-            let line = self
-                .pending
-                .get(line_start..line_end)
-                .unwrap_or_default()
-                .trim_end_matches('\r')
-                .to_owned();
-            self.process_text_line(&line);
-            line_start = line_end.saturating_add(1);
-        }
-        if line_start > 0 {
-            self.pending.drain(..line_start);
-        }
+        self.source.push_str(chunk);
     }
 
-    /// Finishes the stream and creates the virtual preview row index.
-    pub fn finish(mut self) -> Result<MarkdownPreview, MarkdownError> {
-        if !self.pending.is_empty() {
-            let trailing = core::mem::take(&mut self.pending);
-            self.process_text_line(trailing.trim_end_matches('\r'));
-        }
-        if let Some(header) = self.pending_table_header.take() {
-            self.process_normal_line(header);
-        }
-        if let Some(active) = self.active.as_mut() {
-            self.fence = None;
-            active.end_line = self.next_line.saturating_sub(1).max(active.end_line);
-        }
-        self.flush_active();
-        MarkdownPreview::new(
-            self.blocks,
-            self.estimated_height,
-            self.next_line.saturating_sub(1),
-        )
-    }
-
-    /// Processes one complete source line and advances the physical line counter.
-    fn process_text_line(&mut self, text: &str) {
-        let source_line = self.next_line;
-        self.next_line = self.next_line.saturating_add(1);
-        let line = MarkdownLine {
-            source_line,
-            text: text.to_owned(),
-            task: None,
-        };
-        if let Some(fence) = self.fence.clone() {
-            if is_fence_close(text, fence.marker, fence.length) {
-                if let Some(active) = self.active.as_mut() {
-                    active.end_line = source_line;
-                }
-                self.fence = None;
-                self.flush_active();
-            } else if let Some(active) = self.active.as_mut() {
-                active.append(line);
-            }
-            return;
-        }
-        if let Some(header) = self.pending_table_header.take() {
-            if is_table_separator(text) {
-                self.flush_active();
-                let mut table = BlockBuilder::new(MarkdownBlockKind::Table, header.source_line);
-                table.append(header);
-                table.append(line);
-                self.active = Some(table);
-                return;
-            }
-            self.process_normal_line(header);
-        }
-        if could_be_table_header(text) {
-            self.pending_table_header = Some(line);
-        } else {
-            self.process_normal_line(line);
-        }
-    }
-
-    /// Opens, extends, or flushes an ordinary non-fenced Markdown block.
-    fn process_normal_line(&mut self, mut line: MarkdownLine) {
-        let trimmed = line.text.trim();
-        if trimmed.is_empty() {
-            self.flush_active();
-            return;
-        }
-        if let Some((marker, length, language)) = parse_fence(trimmed) {
-            self.flush_active();
-            self.fence = Some(FenceState { marker, length });
-            self.active = Some(BlockBuilder::new(
-                MarkdownBlockKind::FencedCode { language },
-                line.source_line,
-            ));
-            return;
-        }
-        if let Some(level) = heading_level(trimmed) {
-            self.flush_active();
-            line.text = trimmed.to_owned();
-            let mut block =
-                BlockBuilder::new(MarkdownBlockKind::Heading { level }, line.source_line);
-            block.append(line);
-            self.blocks.push(block.finish());
-            return;
-        }
-        if let Some(content) = trimmed.strip_prefix('>') {
-            let content = content.strip_prefix(' ').unwrap_or(content);
-            line.text = content.to_owned();
-            self.extend_block(MarkdownBlockKind::Blockquote, line);
-            return;
-        }
-        if let Some((ordered, content)) = list_item(trimmed) {
-            let (content, task) = task_item(content);
-            line.text = content.to_owned();
-            line.task = task;
-            self.extend_block(MarkdownBlockKind::List { ordered }, line);
-            return;
-        }
-        if matches!(
-            self.active.as_ref().map(|block| &block.kind),
-            Some(MarkdownBlockKind::Table)
-        ) && trimmed.contains('|')
-        {
-            self.append_active(line);
-            return;
-        }
-        self.extend_block(MarkdownBlockKind::Paragraph, line);
-    }
-
-    /// Extends a block of the same kind or closes it before opening the requested kind.
-    fn extend_block(&mut self, kind: MarkdownBlockKind, line: MarkdownLine) {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.kind == kind)
-        {
-            self.append_active(line);
-        } else {
-            self.flush_active();
-            self.active = Some(BlockBuilder::new(kind, line.source_line));
-            self.append_active(line);
-        }
-    }
-
-    /// Appends one line to the active block when it exists.
-    fn append_active(&mut self, line: MarkdownLine) {
-        if let Some(active) = self.active.as_mut() {
-            active.append(line);
-        }
-    }
-
-    /// Publishes the active block into the flat preview stream.
-    fn flush_active(&mut self) {
-        if let Some(active) = self.active.take() {
-            self.blocks.push(active.finish());
-        }
+    /// Parses the accumulated `CommonMark` source and creates its virtual block index.
+    pub fn finish(self) -> Result<MarkdownPreview, MarkdownError> {
+        let blocks = parse_blocks(&self.source);
+        MarkdownPreview::new(self.source, blocks, self.estimated_height)
     }
 }
 
-/// Finished virtual block stream with bidirectional line mapping and optional code tokenization.
+/// Finished Markdown block stream with byte/line navigation and injected code syntax.
 #[derive(Debug)]
 pub struct MarkdownPreview {
+    source: String,
     blocks: Vec<MarkdownBlock>,
     index: VirtualIndex,
     estimated_height: DocPx,
-    source_line_count: u64,
 }
 
 impl MarkdownPreview {
-    /// Creates a preview and one shared virtual index for all rendered blocks.
+    /// Creates one immutable preview and a shared virtual index for its blocks.
     fn new(
+        source: String,
         blocks: Vec<MarkdownBlock>,
         estimated_height: DocPx,
-        source_line_count: u64,
     ) -> Result<Self, MarkdownError> {
-        let index =
-            VirtualIndex::with_revision(blocks.len() as u64, estimated_height, Revision::ZERO)
-                .map_err(|_error: VirtualIndexError| MarkdownError::InvalidVirtualIndex)?;
+        let index = VirtualIndex::with_revision(
+            u64::try_from(blocks.len()).map_err(|_| MarkdownError::InvalidVirtualIndex)?,
+            estimated_height,
+            Revision::ZERO,
+        )
+        .map_err(|_error: VirtualIndexError| MarkdownError::InvalidVirtualIndex)?;
         Ok(Self {
+            source,
             blocks,
             index,
             estimated_height,
-            source_line_count,
         })
+    }
+
+    /// Returns the original Markdown source.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
     }
 
     /// Returns the flattened virtual block list.
@@ -346,19 +209,26 @@ impl MarkdownPreview {
         &self.index
     }
 
-    /// Maps a one-based physical source line to its containing preview block.
+    /// Maps a one-based physical source line to its containing or nearest preview block.
     #[must_use]
     pub fn block_for_source_line(&self, source_line: u64) -> Option<u64> {
-        if source_line == 0 || source_line > self.source_line_count || self.blocks.is_empty() {
+        let offset = self.offset_for_source_line(source_line)?;
+        self.block_for_source_offset(offset)
+    }
+
+    /// Maps a source byte offset to its containing or nearest preview block.
+    #[must_use]
+    pub fn block_for_source_offset(&self, source_offset: usize) -> Option<u64> {
+        if source_offset > self.source.len() || self.blocks.is_empty() {
             return None;
         }
         let index = self
             .blocks
-            .partition_point(|block| block.source_lines.end <= source_line);
+            .partition_point(|block| block.source_range.end <= source_offset);
         if self
             .blocks
             .get(index)
-            .is_some_and(|block| block.source_lines.contains(&source_line))
+            .is_some_and(|block| block.source_range.contains(&source_offset))
         {
             return Some(index as u64);
         }
@@ -370,9 +240,8 @@ impl MarkdownPreview {
         }
         let previous = self.blocks.get(index - 1)?;
         let next = self.blocks.get(index)?;
-        let previous_line = previous.source_lines.end.saturating_sub(1);
-        let previous_distance = source_line.saturating_sub(previous_line);
-        let next_distance = next.source_lines.start.saturating_sub(source_line);
+        let previous_distance = source_offset.saturating_sub(previous.source_range.end);
+        let next_distance = next.source_range.start.saturating_sub(source_offset);
         Some(if previous_distance <= next_distance {
             (index - 1) as u64
         } else {
@@ -389,7 +258,22 @@ impl MarkdownPreview {
             .map(|block| block.source_lines.start)
     }
 
-    /// Tokenizes one line in a fenced-code block through a supplied built-in or custom hook.
+    /// Maps a preview block index to its first source byte offset.
+    #[must_use]
+    pub fn source_offset_for_block(&self, block_index: u64) -> Option<usize> {
+        usize::try_from(block_index)
+            .ok()
+            .and_then(|index| self.blocks.get(index))
+            .map(|block| block.source_range.start)
+    }
+
+    /// Renders `CommonMark` HTML and delegates fenced-code spans to an injected provider.
+    #[must_use]
+    pub fn render_html(&self, provider: &dyn PreviewSyntaxProvider) -> String {
+        render_markdown_html(&self.source, provider)
+    }
+
+    /// Tokenizes one code line through an injected provider for custom preview rows.
     #[must_use]
     pub fn tokenize_code_line(
         &self,
@@ -403,6 +287,21 @@ impl MarkdownPreview {
         };
         let line = block.lines.get(line_index)?;
         Some(tokenizer.tokenize_line(language, &line.text))
+    }
+
+    /// Finds the source byte offset at the start of a one-based physical line.
+    fn offset_for_source_line(&self, source_line: u64) -> Option<usize> {
+        if source_line == 0 {
+            return None;
+        }
+        if source_line == 1 {
+            return Some(0);
+        }
+        let target = usize::try_from(source_line.saturating_sub(1)).ok()?;
+        self.source
+            .match_indices('\n')
+            .nth(target.saturating_sub(1))
+            .map(|(offset, _)| offset.saturating_add(1))
     }
 }
 
@@ -436,9 +335,8 @@ impl RowSource for MarkdownPreview {
     }
 }
 
-/// Parses a complete Markdown string using the streaming parser.
+/// Parses a complete Markdown string using pulldown-cmark's offset-aware parser.
 pub fn parse_markdown(source: &str) -> Result<MarkdownPreview, MarkdownError> {
-    let mut parser = MarkdownParser::default();
-    parser.push_chunk(source);
-    parser.finish()
+    let blocks = parse_blocks(source);
+    MarkdownPreview::new(source.to_owned(), blocks, DocPx(24.0))
 }

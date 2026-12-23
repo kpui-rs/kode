@@ -7,17 +7,27 @@
 use core::fmt;
 
 pub mod csv;
+pub mod hex;
 pub mod markdown;
 pub mod media;
 
-pub use csv::{CsvCheckpoint, CsvDataTable, CsvRecord, CsvRecordIter, CsvRow, CsvTableIndex};
+pub use csv::{
+    CsvCheckpoint, CsvDataTable, CsvFileSource, CsvReaderSource, CsvRecord, CsvRecordIter, CsvRow,
+    CsvSource, CsvTableIndex, MAX_CSV_COLUMNS, MAX_CSV_PAGE_BYTES, MAX_CSV_PAGE_ROWS,
+    MAX_CSV_RECORD_BYTES, MemoryCsvSource, parse_csv_record,
+};
+pub use hex::{
+    FileHexSource, HEX_PAGE_BYTES, HexError, HexPage, HexSource, HexViewer, SparseHexSource,
+    format_hex_page,
+};
 pub use markdown::{
     CodeSpan, CodeSpanKind, MarkdownBlock, MarkdownBlockKind, MarkdownError, MarkdownLine,
-    MarkdownParser, MarkdownPreview, PreviewCodeTokenizer, SimpleCodeTokenizer, parse_markdown,
+    MarkdownParser, MarkdownPreview, PlainSyntaxProvider, PreviewCodeTokenizer,
+    PreviewSyntaxProvider, SimpleCodeTokenizer, parse_markdown, render_markdown_html,
 };
 pub use media::{
-    ImageDimensions, ImageFormat, MediaError, PreviewTransform, SvgValidation,
-    sniff_image_dimensions, validate_svg,
+    DecodedImage, ImageDimensions, ImageFormat, MediaError, PreviewTransform, SvgValidation,
+    decode_image, sniff_image_dimensions, validate_svg,
 };
 
 /// Largest decoded raster dimension on either axis.
@@ -65,6 +75,30 @@ pub enum PreviewError {
     InvalidCsvRecord,
     /// A parsed CSV or TSV cell is not valid UTF-8.
     CsvInvalidUtf8,
+    /// A raw CSV or TSV record exceeds the 8 MiB source-byte cap.
+    CsvRecordTooLarge {
+        /// Observed raw record size in bytes.
+        bytes: usize,
+    },
+    /// A CSV or TSV record exceeds the maximum accepted field count.
+    CsvTooManyColumns {
+        /// Observed number of columns.
+        columns: usize,
+    },
+    /// A CSV source read, seek, or length operation failed.
+    CsvIoError,
+    /// A bounded CSV index, page, or record allocation could not be reserved.
+    CsvAllocationFailed,
+    /// A CSV page request exceeds the maximum row count.
+    CsvPageTooLarge {
+        /// Requested page row count.
+        rows: usize,
+    },
+    /// A materialized CSV page exceeds its retained-memory byte cap.
+    CsvPageMemoryExceeded {
+        /// Estimated retained page allocation in bytes.
+        bytes: usize,
+    },
     /// The delimited table metadata could not be represented by the shared data model.
     CsvTableInvalid,
 }
@@ -82,6 +116,24 @@ impl fmt::Display for PreviewError {
             ),
             Self::InvalidCsvRecord => f.write_str("CSV record has invalid quoting or delimiters"),
             Self::CsvInvalidUtf8 => f.write_str("CSV cell is not valid UTF-8"),
+            Self::CsvRecordTooLarge { bytes } => write!(
+                f,
+                "CSV record size ({bytes} bytes) exceeds safety limit (8 MiB)"
+            ),
+            Self::CsvTooManyColumns { columns } => write!(
+                f,
+                "CSV column count ({columns}) exceeds safety limit (16,384)"
+            ),
+            Self::CsvIoError => f.write_str("CSV source read or seek failed"),
+            Self::CsvAllocationFailed => f.write_str("CSV bounded allocation failed"),
+            Self::CsvPageTooLarge { rows } => write!(
+                f,
+                "CSV page row count ({rows}) exceeds safety limit (1,024)"
+            ),
+            Self::CsvPageMemoryExceeded { bytes } => write!(
+                f,
+                "CSV page size ({bytes} bytes) exceeds safety limit (16 MiB)"
+            ),
             Self::CsvTableInvalid => f.write_str("CSV table dimensions are not supported"),
         }
     }
@@ -97,8 +149,13 @@ pub const fn validate_preview_image_dimensions(
     if width == 0 || height == 0 || width > MAX_IMAGE_SIDE_PX || height > MAX_IMAGE_SIDE_PX {
         return Err(PreviewError::ImageBudgetExceeded { width, height });
     }
-    let pixels = (width as u64) * (height as u64);
-    if pixels * 4 > MAX_IMAGE_RGBA_BYTES {
+    let Some(pixels) = (width as u64).checked_mul(height as u64) else {
+        return Err(PreviewError::ImageBudgetExceeded { width, height });
+    };
+    let Some(rgba_bytes) = pixels.checked_mul(4) else {
+        return Err(PreviewError::ImageBudgetExceeded { width, height });
+    };
+    if rgba_bytes > MAX_IMAGE_RGBA_BYTES {
         return Err(PreviewError::ImageBudgetExceeded { width, height });
     }
     Ok(pixels)

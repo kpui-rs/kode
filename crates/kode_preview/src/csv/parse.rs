@@ -1,38 +1,47 @@
 // @author kongweiguang
 
-//! Bounded RFC-4180 logical-record decoding.
+//! Capped RFC-4180 cell decoding after bounded record acquisition.
 
-use crate::{MAX_CSV_CELL_BYTES, PreviewError};
+use crate::{MAX_CSV_CELL_BYTES, MAX_CSV_COLUMNS, MAX_CSV_RECORD_BYTES, PreviewError};
 
-/// Decodes one CSV or TSV record after enforcing delimiters, quoting, UTF-8, and cell limits.
+/// Decodes one CSV or TSV record after enforcing record, column, quoting, and cell limits.
 pub fn parse_csv_record(record: &[u8], delimiter: u8) -> Result<Vec<String>, PreviewError> {
     if delimiter != b',' && delimiter != b'\t' {
         return Err(PreviewError::InvalidCsvRecord);
+    }
+    if record.len() > MAX_CSV_RECORD_BYTES {
+        return Err(PreviewError::CsvRecordTooLarge {
+            bytes: record.len(),
+        });
     }
     let record = strip_record_ending(record);
     let mut cells = Vec::new();
     let mut cursor = 0_usize;
     loop {
-        if cursor == record.len() {
-            cells.push(String::new());
-            break;
+        if cells.len() >= MAX_CSV_COLUMNS {
+            return Err(PreviewError::CsvTooManyColumns {
+                columns: cells.len().saturating_add(1),
+            });
         }
-        if record[cursor] == b'"' {
-            let (cell, next) = parse_quoted_cell(record, cursor + 1, delimiter)?;
-            cells.push(cell);
-            cursor = next;
+        cells
+            .try_reserve(1)
+            .map_err(|_| PreviewError::CsvAllocationFailed)?;
+        let (cell, next) = if cursor == record.len() {
+            (String::new(), cursor)
+        } else if record.get(cursor) == Some(&b'"') {
+            parse_quoted_cell(record, cursor.saturating_add(1), delimiter)?
         } else {
-            let (cell, next) = parse_plain_cell(record, cursor, delimiter)?;
-            cells.push(cell);
-            cursor = next;
-        }
+            parse_plain_cell(record, cursor, delimiter)?
+        };
+        cells.push(cell);
+        cursor = next;
         if cursor == record.len() {
             break;
         }
-        if record[cursor] != delimiter {
+        if record.get(cursor) != Some(&delimiter) {
             return Err(PreviewError::InvalidCsvRecord);
         }
-        cursor += 1;
+        cursor = cursor.saturating_add(1);
     }
     Ok(cells)
 }
@@ -50,7 +59,7 @@ fn strip_record_ending(record: &[u8]) -> &[u8] {
     }
 }
 
-/// Parses a quoted cell, decoding doubled quotes without allocating past the cell budget.
+/// Parses one quoted cell and decodes doubled quotes without exceeding the cell budget.
 fn parse_quoted_cell(
     record: &[u8],
     mut cursor: usize,
@@ -63,33 +72,39 @@ fn parse_quoted_cell(
             return Err(PreviewError::InvalidCsvRecord);
         };
         if byte != b'"' {
-            cursor += 1;
+            cursor = cursor.saturating_add(1);
             continue;
         }
         append_utf8_segment(
             &mut cell,
-            record.get(segment_start..cursor).unwrap_or_default(),
+            record
+                .get(segment_start..cursor)
+                .ok_or(PreviewError::InvalidCsvRecord)?,
         )?;
-        if record.get(cursor + 1) == Some(&b'"') {
-            if cell.len() >= MAX_CSV_CELL_BYTES {
-                return Err(PreviewError::CsvCellTooLarge {
-                    bytes: cell.len().saturating_add(1),
-                });
+        if record.get(cursor.saturating_add(1)) == Some(&b'"') {
+            let next_size = cell
+                .len()
+                .checked_add(1)
+                .ok_or(PreviewError::CsvCellTooLarge { bytes: usize::MAX })?;
+            if next_size > MAX_CSV_CELL_BYTES {
+                return Err(PreviewError::CsvCellTooLarge { bytes: next_size });
             }
+            cell.try_reserve(1)
+                .map_err(|_| PreviewError::CsvAllocationFailed)?;
             cell.push('"');
-            cursor += 2;
+            cursor = cursor.saturating_add(2);
             segment_start = cursor;
             continue;
         }
-        cursor += 1;
-        if cursor < record.len() && record[cursor] != delimiter {
+        cursor = cursor.saturating_add(1);
+        if cursor < record.len() && record.get(cursor) != Some(&delimiter) {
             return Err(PreviewError::InvalidCsvRecord);
         }
         return Ok((cell, cursor));
     }
 }
 
-/// Parses an unquoted cell and rejects quotes or oversized content before copying it.
+/// Parses one unquoted field while rejecting embedded quotes and oversized content.
 fn parse_plain_cell(
     record: &[u8],
     start: usize,
@@ -103,23 +118,34 @@ fn parse_plain_cell(
         if byte == b'"' {
             return Err(PreviewError::InvalidCsvRecord);
         }
-        end += 1;
+        end = end.saturating_add(1);
     }
-    let cell = record.get(start..end).unwrap_or_default();
-    if cell.len() > MAX_CSV_CELL_BYTES {
-        return Err(PreviewError::CsvCellTooLarge { bytes: cell.len() });
+    let bytes = record
+        .get(start..end)
+        .ok_or(PreviewError::InvalidCsvRecord)?;
+    if bytes.len() > MAX_CSV_CELL_BYTES {
+        return Err(PreviewError::CsvCellTooLarge { bytes: bytes.len() });
     }
-    let text = core::str::from_utf8(cell).map_err(|_| PreviewError::CsvInvalidUtf8)?;
-    Ok((text.to_owned(), end))
+    let text = core::str::from_utf8(bytes).map_err(|_| PreviewError::CsvInvalidUtf8)?;
+    let mut cell = String::new();
+    cell.try_reserve_exact(bytes.len())
+        .map_err(|_| PreviewError::CsvAllocationFailed)?;
+    cell.push_str(text);
+    Ok((cell, end))
 }
 
-/// Appends a validated UTF-8 fragment only while the decoded cell remains within its cap.
+/// Appends a validated UTF-8 segment only while the decoded cell remains within its cap.
 fn append_utf8_segment(cell: &mut String, bytes: &[u8]) -> Result<(), PreviewError> {
-    let next_size = cell.len().saturating_add(bytes.len());
+    let next_size = cell
+        .len()
+        .checked_add(bytes.len())
+        .ok_or(PreviewError::CsvCellTooLarge { bytes: usize::MAX })?;
     if next_size > MAX_CSV_CELL_BYTES {
         return Err(PreviewError::CsvCellTooLarge { bytes: next_size });
     }
     let fragment = core::str::from_utf8(bytes).map_err(|_| PreviewError::CsvInvalidUtf8)?;
+    cell.try_reserve(bytes.len())
+        .map_err(|_| PreviewError::CsvAllocationFailed)?;
     cell.push_str(fragment);
     Ok(())
 }
