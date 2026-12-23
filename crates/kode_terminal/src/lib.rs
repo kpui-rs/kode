@@ -1,5 +1,7 @@
 // @author kongweiguang
 
+#![deny(unsafe_code)]
+
 //! Windows native `ConPTY` pseudo-terminal model, exact 16-byte fixed character grid, and frame-paced immutable delta snapshot contract.
 //!
 //! Concurrency ownership and anti-flood design (Worker-Owned Grid + Frame-Paced Immutable Delta Publication):
@@ -9,6 +11,23 @@
 //!    and publishes an immutable `GridDelta` plus `TerminalSnapshotMeta` carrying a monotonic `TerminalRevision` to the UI mailbox at most once per display frame (`4.16 ms` / `8.33 ms`);
 //! 3. **16-byte aligned `TermCell`**: separate 32-bit `RGBA8` foreground/background colors, 16-bit glyph and wide-char continuation flags, and a 16-bit `OSC-8` hyperlink / grapheme-cluster generation tag,
 //!    with zero implicit padding and natural 128-bit SIMD copy alignment.
+
+pub mod conpty_win32;
+pub mod driver;
+pub mod grid;
+pub mod session;
+pub mod utf8_stream;
+pub mod vt_parser;
+
+pub use conpty_win32::{ConPty, ConPtyError};
+pub use driver::{TerminalDriver, TerminalProps, TerminalViewState};
+pub use grid::TermGrid;
+pub use session::{TerminalCommand, TerminalSession};
+pub use utf8_stream::{Utf8Output, Utf8StreamDecoder};
+pub use vt_parser::{VtParser, VtSink, sanitize_osc_link};
+
+#[cfg(test)]
+mod integration_tests;
 
 /// Terminal cell visual/wide-character attribute flag: bold.
 pub const TERM_ATTR_BOLD: u16 = 1 << 0;
