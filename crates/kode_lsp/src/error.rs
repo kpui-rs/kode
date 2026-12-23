@@ -35,6 +35,21 @@ pub enum LspError {
     StaleResponseDropped,
     /// A source coordinate was outside the selected encoding's scalar boundaries.
     Position(PositionError),
+    /// The server returned a JSON-RPC error for a feature request.
+    ServerResponse {
+        /// The server-defined numeric error code.
+        code: i64,
+        /// The server's explanation.
+        message: String,
+        /// Optional server-provided error details.
+        data: Option<serde_json::Value>,
+    },
+    /// A required source snapshot for converting a server range is unavailable.
+    MissingDocumentText(String),
+    /// A workspace edit contains ranges that overlap in one document.
+    OverlappingEdits(String),
+    /// An external formatter cannot run until the workspace is trusted.
+    WorkspaceTrustRequired,
     /// The requested document is not eligible for full-text synchronization.
     SyncIneligible(SyncIneligibilityReason),
     /// The monotonically increasing request identifier space was exhausted.

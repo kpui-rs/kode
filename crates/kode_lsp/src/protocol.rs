@@ -9,8 +9,13 @@ use kode_core::services::{DocumentId, RequestId};
 
 use crate::error::LspError;
 
+mod lifecycle;
 mod params;
 
+pub use lifecycle::{
+    DidChangeIncrementalParams, DidCloseParams, DidSaveParams, LspPosition, LspRange,
+    TextDocumentContentChangeEvent,
+};
 pub use params::{CancelRequestParams, DiagnosticsParams, DidChangeParams, DidOpenParams};
 
 /// JSON-RPC identifier accepted on the wire.

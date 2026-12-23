@@ -5,6 +5,7 @@
 
 mod dispatch;
 mod initialize;
+mod lifecycle;
 mod state;
 
 pub use state::{StampedDiagnostics, StampedResponse};
@@ -234,6 +235,11 @@ impl LspSession {
             },
         );
         Ok(())
+    }
+
+    /// Returns whether a complete analysis stamp is still active and synchronized.
+    pub fn validate_active_stamp(&self, stamp: AnalysisStamp) -> Result<(), LspError> {
+        validate_current_stamp(&lock_recover(&self.inner.state), stamp)
     }
 
     /// Builds the negotiated position codec for one operation or cache key.

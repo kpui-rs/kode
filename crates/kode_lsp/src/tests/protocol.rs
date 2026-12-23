@@ -4,9 +4,10 @@
 use serde_json::json;
 
 use crate::{
-    CancelRequestParams, ChannelTransport, DiagnosticsParams, DidChangeParams, DidOpenParams,
-    FrameError, JsonRpcError, JsonRpcMessage, JsonRpcResponse, LspError, LspTransport,
-    MAX_BODY_BYTES, RequestId, RpcId,
+    CancelRequestParams, ChannelTransport, DiagnosticsParams, DidChangeIncrementalParams,
+    DidChangeParams, DidCloseParams, DidOpenParams, DidSaveParams, FrameError, JsonRpcError,
+    JsonRpcMessage, JsonRpcResponse, LspError, LspPosition, LspRange, LspTransport, MAX_BODY_BYTES,
+    RequestId, RpcId, TextDocumentContentChangeEvent,
 };
 
 /// Checks a typed envelope through the Value-only JSON boundary in both directions.
@@ -102,6 +103,52 @@ fn typed_diagnostics_and_error_response_round_trip() {
             data: Some(json!({"method": "workspace/example"})),
         }),
     }));
+}
+
+/// Round-trips incremental change, save, and close lifecycle payloads through typed values.
+#[test]
+fn typed_incremental_save_and_close_round_trip() {
+    let incremental = DidChangeIncrementalParams {
+        uri: "file:///sample.rs".into(),
+        version: 2,
+        changes: vec![TextDocumentContentChangeEvent {
+            range: Some(LspRange {
+                start: LspPosition {
+                    line: 0,
+                    character: 1,
+                },
+                end: LspPosition {
+                    line: 0,
+                    character: 2,
+                },
+            }),
+            range_length: Some(1),
+            text: "x".into(),
+        }],
+    };
+    let decoded = DidChangeIncrementalParams::from_value(&incremental.to_value())
+        .unwrap_or_else(|error| panic!("incremental decode failed: {error:?}"));
+    assert_eq!(decoded.uri, incremental.uri);
+    assert_eq!(decoded.version, incremental.version);
+    assert_eq!(decoded.changes.len(), 1);
+    assert_eq!(decoded.changes[0].range_length, Some(1));
+    assert_eq!(decoded.changes[0].text, "x");
+
+    let saved = DidSaveParams {
+        uri: "file:///sample.rs".into(),
+        text: Some("saved".into()),
+    };
+    let decoded = DidSaveParams::from_value(&saved.to_value())
+        .unwrap_or_else(|error| panic!("save decode failed: {error:?}"));
+    assert_eq!(decoded.uri, saved.uri);
+    assert_eq!(decoded.text.as_deref(), Some("saved"));
+
+    let closed = DidCloseParams {
+        uri: "file:///sample.rs".into(),
+    };
+    let decoded = DidCloseParams::from_value(&closed.to_value())
+        .unwrap_or_else(|error| panic!("close decode failed: {error:?}"));
+    assert_eq!(decoded.uri, closed.uri);
 }
 
 /// Accepts unknown notification method names while keeping the typed envelope valid.
