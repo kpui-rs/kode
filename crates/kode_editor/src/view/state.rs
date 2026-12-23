@@ -2,6 +2,9 @@
 
 //! Explicit component state checkpoints and rebuildable virtual editor indices.
 
+mod revision;
+pub(super) use revision::sync_ime_context;
+
 use super::{EditorDocument, EditorProps, VisualProjection, WrapMode, geometry};
 use crate::{FoldingMap, MAX_LINE_SLICE_BYTES};
 use kode_buffer::{ByteOffset, CursorSelection, DocumentRevision};
@@ -16,6 +19,7 @@ pub struct EditorCheckpoint {
     projection: VisualProjection,
     wrap_mode: WrapMode,
     scroll_top: DocPx,
+    horizontal_scroll_px: DocPx,
     selections: Vec<CursorSelection>,
     caret: ByteOffset,
     text_session: TextSession,
@@ -83,6 +87,7 @@ pub struct EditorState {
     pub(super) index: Option<VirtualIndex>,
     pub(super) wrap_mode: WrapMode,
     pub(super) scroll_top: DocPx,
+    pub(super) horizontal_scroll_px: DocPx,
     pub(super) selections: Vec<CursorSelection>,
     pub(super) caret: ByteOffset,
     pub(super) text_session: TextSession,
@@ -111,6 +116,7 @@ impl EditorState {
             index,
             wrap_mode: props.wrap_mode,
             scroll_top: props.scroll_top,
+            horizontal_scroll_px: DocPx(0.0),
             selections: vec![CursorSelection::caret(ByteOffset::ZERO)],
             caret: ByteOffset::ZERO,
             text_session,
@@ -132,6 +138,12 @@ impl EditorState {
     #[must_use]
     pub const fn scroll_top(&self) -> DocPx {
         self.scroll_top
+    }
+
+    /// Returns the current horizontal logical-pixel scroll coordinate.
+    #[must_use]
+    pub const fn horizontal_scroll_px(&self) -> DocPx {
+        self.horizontal_scroll_px
     }
 
     /// Returns the framework virtual index when its source row count was accepted.
@@ -205,40 +217,6 @@ impl EditorState {
             .ime_target_snapshot(caret, caret, world_offset)
     }
 
-    /// Replaces document-derived projection after props advance to another source revision.
-    pub(super) fn reset_for_props(&mut self, props: &EditorProps) {
-        self.projection = projection_with_wrap(
-            &props.document,
-            FoldingMap::new(props.document.line_count()),
-            props.wrap_mode,
-        );
-        self.wrap_mode = props.wrap_mode;
-        self.index = make_index(&self.projection, props);
-        self.document_revision = props.document.revision();
-        self.line_height_px = props.line_height_px;
-        self.scroll_top = props.scroll_top;
-        self.selections.retain(|selection| {
-            selection.anchor().0 <= props.document.byte_len()
-                && selection.head().0 <= props.document.byte_len()
-        });
-        if self.selections.is_empty() {
-            self.selections
-                .push(CursorSelection::caret(ByteOffset::ZERO));
-        }
-        let context = props
-            .document
-            .read_line_window(0, 0, MAX_LINE_SLICE_BYTES)
-            .map(|window| (window.base(), window.text().to_owned()))
-            .unwrap_or((ByteOffset::ZERO, String::new()));
-        self.text_session = TextSession::new(context.1);
-        let _ = self.text_session.set_selection(Selection::new(0, 0));
-        self.ime_context_base = context.0;
-        self.caret = self
-            .selections
-            .last()
-            .map_or(ByteOffset::ZERO, |selection| selection.head());
-    }
-
     /// Rebuilds the `VirtualIndex` after fold or wrap projection changes.
     pub(super) fn rebuild_index(&mut self, props: &EditorProps) {
         self.index = make_index(&self.projection, props);
@@ -254,6 +232,7 @@ impl StoreState for EditorState {
             projection: self.projection.clone(),
             wrap_mode: self.wrap_mode,
             scroll_top: self.scroll_top,
+            horizontal_scroll_px: self.horizontal_scroll_px,
             selections: self.selections.clone(),
             caret: self.caret,
             text_session: self.text_session.clone(),
@@ -283,6 +262,7 @@ impl StoreState for EditorState {
             index,
             wrap_mode: checkpoint.wrap_mode,
             scroll_top: checkpoint.scroll_top,
+            horizontal_scroll_px: checkpoint.horizontal_scroll_px,
             selections: checkpoint.selections.clone(),
             caret: checkpoint.caret,
             text_session: checkpoint.text_session.clone(),
@@ -297,7 +277,8 @@ impl StoreState for EditorState {
 
 /// Builds a framework B+Tree index from the projected `RowSource` contract.
 fn make_index(projection: &VisualProjection, props: &EditorProps) -> Option<VirtualIndex> {
-    let rows = projection.row_source(
+    let rows = projection.row_source_for_document(
+        &props.document,
         Revision(props.document.revision().raw()),
         DocPx(f64::from(props.line_height_px)),
     );
@@ -315,8 +296,13 @@ pub(super) fn projection_with_wrap(
         WrapMode::SoftWrap {
             viewport_width_px,
             column_width_px,
-        } => VisualProjection::soft(document, folding, viewport_width_px, column_width_px)
-            .unwrap_or_else(|_| VisualProjection::hard(FoldingMap::new(document.line_count()))),
+        } => VisualProjection::soft(
+            document,
+            folding.clone(),
+            viewport_width_px,
+            column_width_px,
+        )
+        .unwrap_or_else(|_| VisualProjection::hard(folding)),
     }
 }
 

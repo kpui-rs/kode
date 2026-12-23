@@ -128,6 +128,26 @@ impl EditorDocument {
         Ok(LineWindow { base: start, text })
     }
 
+    /// Hashes a full logical line in bounded reads for sparse row-identity reconciliation.
+    pub(super) fn line_fingerprint(&self, line: u64) -> Result<u64, ViewError> {
+        let (start, end) = self.line_range(line)?;
+        let mut cursor = start;
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        while cursor < end {
+            let next = ByteOffset(cursor.0.saturating_add(MAX_LINE_SLICE_BYTES).min(end.0));
+            let bytes = self.source.read_range(cursor, next)?;
+            if bytes.is_empty() {
+                return Err(ViewError::InvalidUtf8(cursor));
+            }
+            for byte in bytes {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0100_0000_01b3);
+            }
+            cursor = next;
+        }
+        Ok(hash)
+    }
+
     /// Finds a physical line and byte column for a 64-bit document offset in logarithmic time.
     pub fn line_column(&self, offset: ByteOffset) -> Result<(u64, u64), ViewError> {
         if self.line_count() == 0 {

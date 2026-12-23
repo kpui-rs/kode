@@ -4,6 +4,7 @@
 
 use super::EditorDocument;
 use crate::HighlightCache;
+use kode_buffer::ByteOffset;
 use kpui::types::DocPx;
 use std::sync::Arc;
 
@@ -24,6 +25,16 @@ pub enum WrapMode {
 }
 
 impl WrapMode {
+    /// Returns validated wrap cells and the configured average advance for shaped line geometry.
+    pub(super) fn columns_and_width(self) -> Option<(u32, f32)> {
+        match self {
+            Self::HardNoWrap => None,
+            Self::SoftWrap {
+                column_width_px, ..
+            } => Some((self.columns().unwrap_or(1), column_width_px.max(1.0))),
+        }
+    }
+
     /// Returns the effective byte-column width for soft wrap, or `None` for hard nowrap.
     #[must_use]
     pub fn columns(self) -> Option<u32> {
@@ -86,6 +97,16 @@ impl GitLineChange {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DocumentEdit {
+    pub(super) old_line_start: u64,
+    pub(super) old_line_end: u64,
+    pub(super) inserted_lines: u64,
+    pub(super) byte_start: ByteOffset,
+    pub(super) byte_end: ByteOffset,
+    pub(super) inserted_bytes: u64,
+}
+
 /// Evolving editor configuration consumed by the component driver.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
@@ -101,6 +122,7 @@ pub struct EditorProps {
     pub(super) wrap_mode: WrapMode,
     pub(super) git_changes: Vec<GitLineChange>,
     pub(super) highlights: Option<Arc<HighlightCache>>,
+    pub(super) document_edit: Option<DocumentEdit>,
 }
 
 impl PartialEq for EditorProps {
@@ -124,6 +146,7 @@ impl PartialEq for EditorProps {
             && self.wrap_mode == other.wrap_mode
             && self.git_changes == other.git_changes
             && same_highlights
+            && self.document_edit == other.document_edit
     }
 }
 
@@ -143,6 +166,7 @@ impl EditorProps {
             wrap_mode: WrapMode::HardNoWrap,
             git_changes: Vec::new(),
             highlights: None,
+            document_edit: None,
         }
     }
 
@@ -198,6 +222,28 @@ impl EditorProps {
     #[must_use]
     pub const fn with_overscan_rows(mut self, overscan_rows: u32) -> Self {
         self.overscan_rows = overscan_rows;
+        self
+    }
+
+    /// Attaches line and byte splice metadata for one document revision transition.
+    #[must_use]
+    pub fn with_document_edit(
+        mut self,
+        old_line_start: u64,
+        old_line_end: u64,
+        inserted_lines: u64,
+        byte_start: ByteOffset,
+        byte_end: ByteOffset,
+        inserted_bytes: u64,
+    ) -> Self {
+        self.document_edit = Some(DocumentEdit {
+            old_line_start,
+            old_line_end,
+            inserted_lines,
+            byte_start,
+            byte_end,
+            inserted_bytes,
+        });
         self
     }
 

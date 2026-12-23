@@ -77,6 +77,10 @@ pub enum SyntaxError {
     EmptySourceRead(ByteOffset),
     /// A source or line coordinate exceeded the 64-bit document domain.
     OffsetOverflow,
+    /// The source revision advanced before a syntax result could be published.
+    StaleRevision,
+    /// One bounded slice could not admit a complete token fragment within its output cap.
+    OutputBudgetExceeded,
 }
 
 impl From<BufferError> for SyntaxError {

@@ -5,7 +5,8 @@
 use super::{EditorProps, EditorState, VisualPosition};
 use crate::HighlightSpan;
 use kpui::kernel::{ReadCtx, SlotWriter};
-use kpui::types::{NodeKey, RowKey, StyleId};
+use kpui::prelude::RowSource;
+use kpui::types::{DocPx, NodeKey, Revision, StyleId};
 
 /// Emits the viewport plus configured overscan while keeping off-screen text unmaterialized.
 pub(super) fn emit_view(
@@ -32,15 +33,37 @@ pub(super) fn emit_view(
         .saturating_add(viewport_rows)
         .saturating_add(overscan)
         .min(row_count);
+    let row_source = state.projection.row_source_for_document(
+        &props.document,
+        Revision(props.document.revision().raw()),
+        DocPx(f64::from(props.line_height_px)),
+    );
     for visual_row in start..end {
         let Some(position) = state.projection.position(visual_row) else {
             continue;
         };
         let columns = state.wrap_mode.columns();
-        let window_offset = columns.map_or(0, |width| {
-            position.wrap_segment.saturating_mul(u64::from(width))
-        });
-        let window_bytes = columns.map_or(4096, u64::from);
+        let wrapped_offset = state
+            .projection
+            .wrap_start_byte(position.physical_line, position.wrap_segment);
+        let window_offset = if columns.is_some() {
+            wrapped_offset
+        } else {
+            let display_column =
+                (state.horizontal_scroll_px.0 / f64::from(props.column_width_px)).max(0.0) as u64;
+            let line_start = props
+                .document
+                .line_range(position.physical_line)
+                .map(|range| range.0)
+                .unwrap_or_default();
+            super::geometry::byte_at_display_column(
+                &props.document,
+                position.physical_line,
+                display_column,
+            )
+            .map_or(0, |byte| byte.0.saturating_sub(line_start.0))
+        };
+        let window_bytes = crate::MAX_LINE_SLICE_BYTES;
         let Ok(window) =
             props
                 .document
@@ -48,7 +71,7 @@ pub(super) fn emit_view(
         else {
             continue;
         };
-        let Some(row_key) = RowKey::new(visual_row.saturating_add(1)) else {
+        let Some(row_key) = row_source.key_at(visual_row) else {
             continue;
         };
         ui.begin_row(row_key, StyleId::DEFAULT);

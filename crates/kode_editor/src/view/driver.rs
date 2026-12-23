@@ -2,7 +2,7 @@
 
 //! Full `ComponentDriver` lifecycle, reducer messages, IME transaction checks, and scene caret paint.
 
-use super::state::{projection_with_wrap, session_selection};
+use super::state::{projection_with_wrap, sync_ime_context};
 use super::{CommittedImeEdit, EditorProps, EditorState};
 use kode_buffer::{ByteOffset, CursorSelection, DocumentRevision};
 use kpui::kernel::{
@@ -13,7 +13,6 @@ use kpui::text::session::{ImeCancelPolicy, ImeSessionId};
 use kpui::types::{Color, Revision, TopicId};
 
 const TOPIC_EDITOR: TopicId = TopicId(0x4b45);
-const MAX_IME_CONTEXT_BYTES: u64 = 512;
 
 /// Local reducer messages accepted by the stateless editor driver.
 #[non_exhaustive]
@@ -25,6 +24,10 @@ pub enum EditorMsg {
     SetSelections(Vec<CursorSelection>),
     /// Changes the document scroll coordinate.
     ScrollTo(kpui::types::DocPx),
+    /// Changes the horizontal text scroll coordinate in hard-nowrap mode.
+    ScrollHorizontallyTo(kpui::types::DocPx),
+    /// Places the caret at the shaped display cell under one component-local point.
+    HitTestCaret { x_px: f32, y_px: f32 },
     /// Rebuilds the visual index for a new wrap policy.
     SetWrapMode(super::WrapMode),
     /// Expands or collapses a fold at a physical line.
@@ -81,7 +84,7 @@ impl ComponentDriver for EditorDriver {
     /// Creates compact fold state, one virtual B+Tree, and only a small local IME context.
     fn mount(props: &Self::Props, _cx: &mut MountCtx) -> Result<Self::State, ComponentError> {
         let mut state = EditorState::from_props(props);
-        refresh_ime_context(&mut state, props);
+        sync_ime_context(&mut state, props);
         Ok(state)
     }
 
@@ -92,11 +95,15 @@ impl ComponentDriver for EditorDriver {
         new_props: &Self::Props,
         _tx: &mut Tx,
     ) -> Result<PropsChangeOutcome, ComponentError> {
-        if old_props.document.revision() != new_props.document.revision()
+        if state.document_revision() != new_props.document.revision()
             || old_props.wrap_mode != new_props.wrap_mode
+            || old_props.line_height_px != new_props.line_height_px
         {
-            state.reset_for_props(new_props);
-            refresh_ime_context(state, new_props);
+            state.update_for_props(old_props, new_props);
+            sync_ime_context(state, new_props);
+        } else if old_props.scroll_top != new_props.scroll_top {
+            state.scroll_top = new_props.scroll_top;
+            state.measure_visible_projection(new_props);
         }
         Ok(PropsChangeOutcome::ReEmit)
     }
@@ -152,6 +159,17 @@ fn reduce_editor_message(state: &mut EditorState, props: &EditorProps, msg: Edit
         EditorMsg::ScrollTo(offset) => {
             if offset.0.is_finite() && offset.0 >= 0.0 {
                 state.scroll_top = offset;
+                state.measure_visible_projection(props);
+            }
+        }
+        EditorMsg::ScrollHorizontallyTo(offset) => {
+            if offset.0.is_finite() && offset.0 >= 0.0 {
+                state.horizontal_scroll_px = offset;
+            }
+        }
+        EditorMsg::HitTestCaret { x_px, y_px } => {
+            if let Some(offset) = super::geometry::hit_test_offset(state, props, x_px, y_px) {
+                set_caret(state, props, offset);
             }
         }
         EditorMsg::SetWrapMode(mode) => set_wrap_mode(state, props, mode),
@@ -195,6 +213,9 @@ fn reduce_editor_message(state: &mut EditorState, props: &EditorProps, msg: Edit
         } => {
             state.last_ime_accepted = document_revision == props.document.revision()
                 && state.text_session.cancel_composition(session_id).is_ok();
+            if state.last_ime_accepted {
+                sync_ime_context(state, props);
+            }
         }
         EditorMsg::FocusLost(policy) => {
             state.text_session.on_focus_lost(policy);
@@ -206,12 +227,13 @@ fn reduce_editor_message(state: &mut EditorState, props: &EditorProps, msg: Edit
 /// Moves the caret only when the byte offset is in range and on a UTF-8 boundary.
 fn set_caret(state: &mut EditorState, props: &EditorProps, offset: ByteOffset) {
     if offset.0 <= props.document.byte_len()
-        && props.document.source.is_boundary(offset).unwrap_or(false)
+        && let Some(snapped) =
+            super::geometry::snap_grapheme_boundary(&props.document, offset, false)
     {
-        state.caret = offset;
+        state.caret = snapped;
         state.selections.clear();
-        state.selections.push(CursorSelection::caret(offset));
-        refresh_ime_context(state, props);
+        state.selections.push(CursorSelection::caret(snapped));
+        sync_ime_context(state, props);
     }
 }
 
@@ -220,22 +242,29 @@ fn set_selections(state: &mut EditorState, props: &EditorProps, selections: Vec<
     let in_bounds = |selection: &CursorSelection| {
         selection.anchor().0 <= props.document.byte_len()
             && selection.head().0 <= props.document.byte_len()
-            && props
-                .document
-                .source
-                .is_boundary(selection.anchor())
-                .unwrap_or(false)
-            && props
-                .document
-                .source
-                .is_boundary(selection.head())
-                .unwrap_or(false)
     };
     if selections.iter().all(in_bounds) {
-        state.selections = selections;
+        state.selections = selections
+            .into_iter()
+            .map(|selection| {
+                let anchor = super::geometry::snap_grapheme_boundary(
+                    &props.document,
+                    selection.anchor(),
+                    false,
+                )
+                .unwrap_or(selection.anchor());
+                let head = super::geometry::snap_grapheme_boundary(
+                    &props.document,
+                    selection.head(),
+                    true,
+                )
+                .unwrap_or(selection.head());
+                CursorSelection::new(anchor, head)
+            })
+            .collect();
         if let Some(primary) = state.selections.last() {
             state.caret = primary.head();
-            refresh_ime_context(state, props);
+            sync_ime_context(state, props);
         }
     }
 }
@@ -249,7 +278,11 @@ fn set_fold(state: &mut EditorState, props: &EditorProps, start_line: u64, colla
         folding.unfold(start_line)
     };
     if changed {
-        state.projection = projection_with_wrap(&props.document, folding, state.wrap_mode);
+        let previous = state.projection.clone();
+        let mut projection = projection_with_wrap(&props.document, folding, state.wrap_mode);
+        projection.adopt_row_keys(&previous);
+        state.projection = projection;
+        state.measure_visible_projection(props);
         state.rebuild_index(props);
     }
 }
@@ -273,9 +306,13 @@ fn apply_ime_preedit(
 
 /// Builds the requested wrap projection and atomically replaces the virtual index on success.
 fn set_wrap_mode(state: &mut EditorState, props: &EditorProps, mode: super::WrapMode) {
-    state.projection =
+    let previous = state.projection.clone();
+    let mut projection =
         projection_with_wrap(&props.document, state.projection.folding().clone(), mode);
+    projection.adopt_row_keys(&previous);
+    state.projection = projection;
     state.wrap_mode = mode;
+    state.measure_visible_projection(props);
     state.rebuild_index(props);
 }
 
@@ -318,34 +355,6 @@ fn commit_ime(
     state.caret = document_start
         .checked_add(text.len() as u64)
         .unwrap_or(document_start);
+    state.selections = vec![CursorSelection::caret(state.caret)];
     true
-}
-
-/// Refreshes the bounded IME text context when the caret moves, invalidating older platform sessions.
-fn refresh_ime_context(state: &mut EditorState, props: &EditorProps) {
-    let Ok((line, column)) = props.document.line_column(state.caret) else {
-        return;
-    };
-    let context_start = column.saturating_sub(MAX_IME_CONTEXT_BYTES / 2);
-    let Ok(window) = props
-        .document
-        .read_line_window(line, context_start, MAX_IME_CONTEXT_BYTES)
-    else {
-        return;
-    };
-    if state.text_session.preedit().is_some() {
-        let session = state.text_session.session_id();
-        let _ = state.text_session.cancel_composition(session);
-    }
-    state
-        .text_session
-        .on_focus_lost(ImeCancelPolicy::CancelActive);
-    state.text_session.on_external_edit(window.text());
-    state.ime_context_base = window.base();
-    let local_caret = usize::try_from(state.caret.0.saturating_sub(window.base().0))
-        .unwrap_or(window.text().len())
-        .min(window.text().len());
-    let _ = state
-        .text_session
-        .set_selection(session_selection(local_caret, local_caret));
 }

@@ -7,6 +7,7 @@ mod driver;
 mod emit;
 mod geometry;
 mod props;
+mod row_keys;
 mod rows;
 mod state;
 

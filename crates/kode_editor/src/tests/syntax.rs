@@ -48,6 +48,58 @@ fn assert_semantic_cache_equal(left: &HighlightCache, right: &HighlightCache, li
     }
 }
 
+/// Compares sampled lexer states throughout the full sparse checkpoint range.
+fn assert_checkpoint_states_equal(left: &HighlightCache, right: &HighlightCache, line_count: u64) {
+    for line in (0..line_count).step_by(64) {
+        let left_states = left.checkpoint_states_at(line);
+        let right_states = right.checkpoint_states_at(line);
+        assert!(
+            left_states.is_some(),
+            "missing left checkpoint at line {line}"
+        );
+        assert!(
+            right_states.is_some(),
+            "missing right checkpoint at line {line}"
+        );
+        assert_eq!(left_states, right_states, "checkpoint line {line}");
+    }
+}
+
+/// Enforces the K3-05 total cache budget on one completed cache snapshot.
+fn assert_cache_memory_within_k3_05(cache: &HighlightCache) {
+    assert!(
+        cache.memory_stats().total_bytes <= 8_388_608,
+        "syntax cache exceeded the K3-05 8-MiB budget: {:?}",
+        cache.memory_stats()
+    );
+}
+
+/// Compares far-line window output using independently sampled checkpoint input states.
+fn assert_far_lex_window_equal(
+    left: &HighlightCache,
+    right: &HighlightCache,
+    source: &TextBuffer,
+    backend: &FastLexer,
+) {
+    for line in [50_000, 100_000, 199_999] {
+        let left_states = left
+            .checkpoint_states_at(line)
+            .unwrap_or_else(|| panic!("missing left checkpoint at line {line}"));
+        let right_states = right
+            .checkpoint_states_at(line)
+            .unwrap_or_else(|| panic!("missing right checkpoint at line {line}"));
+        assert_eq!(left_states, right_states, "checkpoint line {line}");
+        let left_window =
+            HighlightCache::lex_window(source, backend, line, 0, u64::MAX, left_states.0).unwrap();
+        let right_window =
+            HighlightCache::lex_window(source, backend, line, 0, u64::MAX, right_states.0).unwrap();
+        assert_eq!(left_window.line_base, right_window.line_base, "line {line}");
+        assert_eq!(left_window.state_in, right_window.state_in, "line {line}");
+        assert_eq!(left_window.state_out, right_window.state_out, "line {line}");
+        assert_eq!(left_window.spans, right_window.spans, "line {line}");
+    }
+}
+
 /// Inserts and removes cross-line comment and raw-string delimiters, then compares incremental and full reference output.
 #[allow(
     clippy::too_many_lines,
@@ -59,6 +111,7 @@ fn two_hundred_thousand_line_comment_and_raw_string_edits_converge() {
     let lexer = FastLexer::new(Language::Rust);
     let mut cache = HighlightCache::new();
     cache.full_relex(&buffer, &lexer).unwrap();
+    assert_cache_memory_within_k3_05(&cache);
     let before_revision = buffer.revision();
     let (open_start, open_end) = source_line_range(&buffer, OPEN_LINE);
     let (close_start, _) = source_line_range(&buffer, CLOSE_LINE);
@@ -106,7 +159,11 @@ fn two_hundred_thousand_line_comment_and_raw_string_edits_converge() {
     assert!(processed <= 400);
     let mut reference = HighlightCache::new();
     reference.full_relex(&buffer, &lexer).unwrap();
-    assert_semantic_cache_equal(&cache, &reference, LARGE_LINE_COUNT as u64);
+    assert_cache_memory_within_k3_05(&cache);
+    assert_cache_memory_within_k3_05(&reference);
+    assert_semantic_cache_equal(&cache, &reference, 1_024);
+    assert_checkpoint_states_equal(&cache, &reference, LARGE_LINE_COUNT as u64);
+    assert_far_lex_window_equal(&cache, &reference, &buffer, &lexer);
 
     let current_revision = buffer.revision();
     let (new_open_start, new_open_end) = source_line_range(&buffer, OPEN_LINE);
@@ -167,7 +224,11 @@ fn two_hundred_thousand_line_comment_and_raw_string_edits_converge() {
     }
     let mut deleted_reference = HighlightCache::new();
     deleted_reference.full_relex(&buffer, &lexer).unwrap();
-    assert_semantic_cache_equal(&cache, &deleted_reference, LARGE_LINE_COUNT as u64);
+    assert_cache_memory_within_k3_05(&cache);
+    assert_cache_memory_within_k3_05(&deleted_reference);
+    assert_semantic_cache_equal(&cache, &deleted_reference, 1_024);
+    assert_checkpoint_states_equal(&cache, &deleted_reference, LARGE_LINE_COUNT as u64);
+    assert_far_lex_window_equal(&cache, &deleted_reference, &buffer, &lexer);
     assert!(deletion_lines <= 400);
     report_convergence_lines(processed, deletion_lines);
 }
