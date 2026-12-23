@@ -15,7 +15,7 @@ use crate::buffer::source::{BackingSource, FileSource, SliceSource};
 use crate::buffer::{SaveOutcome, TextBuffer, TextEncoding};
 use crate::{BufferError, ByteOffset, DocumentId};
 
-pub(super) use self::encoding::detect_document;
+pub(super) use self::encoding::detect_document_with_policy;
 use self::encoding::file_fingerprint;
 pub(super) use self::journal::{append_wal, clear_wal, journal_path, load_wal};
 
@@ -63,12 +63,19 @@ pub(crate) fn save(
     buffer: &mut TextBuffer,
     hooks: &dyn SaveHooks,
 ) -> Result<SaveOutcome, BufferError> {
+    if buffer.metadata.source_policy == crate::SourceConsistencyPolicy::LiveReadOnly {
+        return Err(BufferError::ReadOnlySource);
+    }
     if buffer.metadata.binary_protected {
         return Err(BufferError::ContentProtected);
     }
     let target = buffer.metadata.path.clone().ok_or(BufferError::IoFailure)?;
     let next_revision = buffer
         .revision
+        .next()
+        .ok_or(BufferError::RevisionExhausted)?;
+    let next_source_generation = buffer
+        .source_generation
         .next()
         .ok_or(BufferError::RevisionExhausted)?;
     let temporary = temporary_path(&target, buffer.id);
@@ -92,7 +99,7 @@ pub(crate) fn save(
         let _ = fs::remove_file(&temporary);
         return Err(BufferError::IoFailure);
     }
-    finish_committed_save(buffer, target, next_revision, hooks)
+    finish_committed_save(buffer, target, next_revision, next_source_generation, hooks)
 }
 
 fn write_and_flush(
@@ -111,9 +118,11 @@ fn finish_committed_save(
     buffer: &mut TextBuffer,
     target: PathBuf,
     revision: crate::DocumentRevision,
+    source_generation: crate::SourceGeneration,
     hooks: &dyn SaveHooks,
 ) -> Result<SaveOutcome, BufferError> {
     buffer.revision = revision;
+    buffer.source_generation = source_generation;
     buffer.dirty = false;
     buffer.metadata.original_len =
         fs::metadata(&target).map_or(buffer.table.len(), |item| item.len());
@@ -133,6 +142,12 @@ fn finish_committed_save(
         Ok((table, fingerprint)) => {
             buffer.table = table;
             buffer.external_fingerprint = Some(fingerprint);
+            buffer.metadata.source_policy =
+                if buffer.metadata.strategy == crate::BufferStrategy::PagedReadOnlyMmap {
+                    crate::SourceConsistencyPolicy::StableHandle
+                } else {
+                    crate::SourceConsistencyPolicy::OwnedMemory
+                };
             if clear_wal(&target, buffer.id).is_err() {
                 buffer.remap_pending = true;
                 return Ok(SaveOutcome::CommittedRemapPending {
@@ -169,6 +184,12 @@ pub(crate) fn retry_remap(buffer: &mut TextBuffer) -> Result<(), BufferError> {
     clear_wal(&target, buffer.id).map_err(|_| BufferError::IoFailure)?;
     buffer.table = table;
     buffer.external_fingerprint = Some(fingerprint);
+    buffer.metadata.source_policy =
+        if buffer.metadata.strategy == crate::BufferStrategy::PagedReadOnlyMmap {
+            crate::SourceConsistencyPolicy::StableHandle
+        } else {
+            crate::SourceConsistencyPolicy::OwnedMemory
+        };
     buffer.remap_pending = false;
     Ok(())
 }

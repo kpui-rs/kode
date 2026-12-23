@@ -5,6 +5,9 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::buffer::index::{
+    IndexProgress, IndexRequirement, ProgressiveSparseIndex, Resolution, SourceError,
+};
 use crate::buffer::source::BackingSource;
 use crate::{ByteOffset, PieceSummary};
 
@@ -28,10 +31,12 @@ pub struct LinePosition {
 }
 
 /// Append-only text pieces over one immutable source and one append buffer.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PieceTable {
     root: Link,
     add: Arc<AppendSource>,
+    index: Option<Arc<ProgressiveSparseIndex>>,
+    index_source: Option<Arc<dyn BackingSource>>,
 }
 
 impl PieceTable {
@@ -41,17 +46,21 @@ impl PieceTable {
         Self {
             root: None,
             add: Arc::new(AppendSource::default()),
+            index: None,
+            index_source: None,
         }
     }
 
     /// Creates a table over an immutable source.
     pub fn from_source(source: Arc<dyn BackingSource>) -> std::io::Result<Self> {
         let len = source.len();
+        let index = source.progressive_index();
+        let index_source = index.as_ref().map(|_| Arc::clone(&source));
         let add = Arc::new(AppendSource::default());
         let root = if len == 0 {
             None
         } else {
-            let index = if len <= INDEX_LIMIT_BYTES {
+            let piece_index = if index.is_none() && len <= INDEX_LIMIT_BYTES {
                 Some(Arc::new(PieceIndex::build(Arc::clone(&source))?))
             } else {
                 None
@@ -60,11 +69,16 @@ impl PieceTable {
                 source,
                 start: 0,
                 len,
-                index,
+                index: piece_index,
             };
-            Some(Box::new(Node::new(piece)?))
+            Some(Arc::new(Node::new(piece)?))
         };
-        Ok(Self { root, add })
+        Ok(Self {
+            root,
+            add,
+            index,
+            index_source,
+        })
     }
 
     /// Creates a table from UTF-8 text.
@@ -85,10 +99,85 @@ impl PieceTable {
         self.len() == 0
     }
 
-    /// Returns the whole-document aggregate summary.
+    /// Returns the whole-document aggregate summary, which may be marked pending for large files.
     #[must_use]
     pub fn summary(&self) -> PieceSummary {
         node_summary(&self.root)
+    }
+
+    /// Returns an exact summary or identifies the index work still required.
+    pub fn resolve_summary(&self) -> Resolution<PieceSummary> {
+        let summary = self.summary();
+        if summary.is_complete() {
+            return Resolution::Ready(summary);
+        }
+        if let Some(exact) = self
+            .index
+            .as_ref()
+            .and_then(|index| index.summary_if_ready(0, self.len()))
+        {
+            return Resolution::Ready(exact);
+        }
+        Resolution::Pending(IndexRequirement::Complete)
+    }
+
+    /// Returns the currently published sparse-index prefix and total source length.
+    pub fn index_progress(&self) -> IndexProgress {
+        self.index
+            .as_ref()
+            .and_then(|index| index.progress().ok())
+            .unwrap_or_else(|| IndexProgress::complete(self.len()))
+    }
+
+    /// Returns the current source-index epoch without changing document content revision.
+    #[must_use]
+    pub fn index_epoch(&self) -> u64 {
+        self.index.as_ref().map_or(0, |index| index.epoch())
+    }
+
+    /// Publishes up to `max_blocks` coarse blocks from the backing source.
+    pub fn advance_index(&self, max_blocks: usize) -> Result<IndexProgress, crate::BufferError> {
+        let (Some(index), Some(source)) = (&self.index, &self.index_source) else {
+            return Ok(IndexProgress::complete(self.len()));
+        };
+        let mut progress = index
+            .progress()
+            .map_err(|_| crate::BufferError::IoFailure)?;
+        for _ in 0..max_blocks {
+            if progress.is_complete() {
+                break;
+            }
+            progress = index
+                .index_next(source.as_ref())
+                .map_err(|error| match error {
+                    SourceError::InvalidUtf8 => crate::BufferError::InvalidText,
+                    SourceError::Cancelled => crate::BufferError::Cancelled,
+                    _ => crate::BufferError::IoFailure,
+                })?;
+        }
+        Ok(progress)
+    }
+
+    /// Warms one bounded 4 KiB summary page in the Tier 2 micro-cache.
+    pub fn cache_micro_page(&self, page_number: u64) -> Result<(), crate::BufferError> {
+        let (Some(index), Some(source)) = (&self.index, &self.index_source) else {
+            return Ok(());
+        };
+        index
+            .cache_micro_page(source.as_ref(), page_number)
+            .map_err(|error| match error {
+                SourceError::InvalidUtf8 => crate::BufferError::InvalidText,
+                SourceError::Cancelled => crate::BufferError::Cancelled,
+                _ => crate::BufferError::IoFailure,
+            })
+    }
+
+    /// Captures an immutable root handle that remains valid after later edits.
+    #[must_use]
+    pub fn snapshot(&self) -> PieceTreeSnapshot {
+        PieceTreeSnapshot {
+            root: self.root.clone(),
+        }
     }
 
     /// Reads a byte interval into a newly allocated vector.
@@ -155,8 +244,8 @@ impl PieceTable {
         }
         let removed = String::from_utf8(self.read_range(start, end)?)
             .map_err(|_| crate::BufferError::InvalidText)?;
-        let root = self.root.take();
-        let (left, rest) = split(root, start.0).map_err(|_| crate::BufferError::IoFailure)?;
+        let (left, rest) =
+            split(self.root.clone(), start.0).map_err(|_| crate::BufferError::IoFailure)?;
         let (_, right) = split(rest, end.0 - start.0).map_err(|_| crate::BufferError::IoFailure)?;
         let middle = if inserted.is_empty() {
             None
@@ -171,15 +260,16 @@ impl PieceTable {
                 len: inserted.len() as u64,
                 index: None,
             };
-            Some(Box::new(
+            Some(Arc::new(
                 Node::new(piece).map_err(|_| crate::BufferError::IoFailure)?,
             ))
         };
-        self.root = merge(
+        let candidate = merge(
             merge(left, middle).map_err(|_| crate::BufferError::IoFailure)?,
             right,
         )
         .map_err(|_| crate::BufferError::IoFailure)?;
+        self.root = candidate;
         Ok(removed)
     }
 
@@ -217,10 +307,14 @@ impl PieceTable {
 
     /// Returns the byte offset at the start of a zero-based logical line.
     pub fn line_to_offset(&self, line: u64) -> Result<ByteOffset, crate::BufferError> {
+        let summary = self.summary();
+        if !summary.is_complete() {
+            return Err(crate::BufferError::IndexPending);
+        }
         if line == 0 {
             return Ok(ByteOffset::ZERO);
         }
-        if line > self.summary().line_breaks() {
+        if line > summary.line_breaks() {
             return Err(crate::BufferError::SelectionOutOfBounds {
                 offset: ByteOffset(line),
                 doc_len: ByteOffset(self.summary().line_breaks()),
@@ -256,6 +350,9 @@ impl PieceTable {
         line: u64,
         column: u64,
     ) -> Result<ByteOffset, crate::BufferError> {
+        if !self.summary().is_complete() {
+            return Err(crate::BufferError::IndexPending);
+        }
         let start = self.line_to_offset(line)?.0;
         let mut low = start;
         let mut high = self.len();
@@ -331,7 +428,62 @@ impl PieceTable {
                 doc_len: ByteOffset(self.len()),
             });
         }
-        query_node(&self.root, start, end).map_err(|_| crate::BufferError::IoFailure)
+        let summary =
+            query_node(&self.root, start, end).map_err(|_| crate::BufferError::IoFailure)?;
+        if summary.is_complete() {
+            Ok(summary)
+        } else {
+            Err(crate::BufferError::IndexPending)
+        }
+    }
+}
+
+/// Immutable copy-on-write tree root retained across later table edits.
+#[derive(Clone, Debug)]
+pub struct PieceTreeSnapshot {
+    root: Link,
+}
+
+impl PieceTreeSnapshot {
+    /// Returns the byte length held by this immutable root.
+    #[must_use]
+    pub fn len(&self) -> u64 {
+        node_summary(&self.root).bytes()
+    }
+
+    /// Returns whether this snapshot contains no bytes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Returns the cached summary, including its exactness state.
+    #[must_use]
+    pub fn summary(&self) -> PieceSummary {
+        node_summary(&self.root)
+    }
+
+    /// Copies a snapshot range without observing subsequent edits.
+    pub fn read_range(
+        &self,
+        start: ByteOffset,
+        end: ByteOffset,
+    ) -> Result<Vec<u8>, crate::BufferError> {
+        if start.0 > end.0 || end.0 > self.len() {
+            return Err(crate::BufferError::SelectionOutOfBounds {
+                offset: end,
+                doc_len: ByteOffset(self.len()),
+            });
+        }
+        let size =
+            usize::try_from(end.0 - start.0).map_err(|_| crate::BufferError::OffsetOverflow)?;
+        let mut output = Vec::with_capacity(size);
+        read_node(&self.root, start.0, end.0, &mut output)
+            .map_err(|_| crate::BufferError::IoFailure)?;
+        if output.len() != size {
+            return Err(crate::BufferError::IoFailure);
+        }
+        Ok(output)
     }
 }
 

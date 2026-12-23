@@ -25,6 +25,10 @@ homepage = "https://github.com/kpui-rs/kode"
 kpui = { path = "../kpui/crates/kpui", version = "0.1.0", default-features = false }
 kpui_test = { path = "../kpui/crates/kpui_test", version = "0.1.0" }
 windows-sys = { version = "=0.61.2", default-features = false }
+memchr = "=2.8.4"
+encoding_rs = "=0.8.44"
+chardetng = "=0.1.17"
+regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "syntax", "meta", "nfa-thompson", "nfa-pikevm", "hybrid", "dfa-onepass", "perf-literal", "unicode-case", "unicode-perl"] }
 
 kode_core = { path = "crates/kode_core", version = "0.1.0" }
 kode_buffer = { path = "crates/kode_buffer", version = "0.1.0" }
@@ -86,7 +90,18 @@ incremental = false
 
 [profile.release.package."*"]
 opt-level = "s"
-# Add hot-path opt-level = 2 overrides alongside their dependencies in KH-02..KH-10.
+
+[profile.release.package.memchr]
+opt-level = 2
+
+[profile.release.package.encoding_rs]
+opt-level = 2
+
+[profile.release.package.regex-automata]
+opt-level = 2
+
+[profile.release.package.aho-corasick]
+opt-level = 2
 
 [profile.dist-size]
 inherits = "release"

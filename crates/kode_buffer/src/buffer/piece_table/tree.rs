@@ -184,7 +184,7 @@ impl PieceIndex {
     }
 }
 
-pub(super) type Link = Option<Box<Node>>;
+pub(super) type Link = Option<Arc<Node>>;
 type SplitRoots = (Link, Link);
 
 #[derive(Debug)]
@@ -197,6 +197,7 @@ pub(super) struct Node {
 }
 
 impl Node {
+    /// Creates a leaf node with a cached source summary.
     pub(super) fn new(piece: Piece) -> std::io::Result<Self> {
         let summary = piece.summary()?;
         Ok(Self {
@@ -208,106 +209,146 @@ impl Node {
         })
     }
 
+    /// Rebuilds an immutable node from shared children and refreshed metrics.
     fn with_children(piece: Piece, left: Link, right: Link) -> std::io::Result<Self> {
-        let mut node = Self {
+        let summary = node_summary(&left)
+            .combine(piece.summary()?)
+            .combine(node_summary(&right));
+        let height = 1 + height(&left).max(height(&right));
+        Ok(Self {
             piece,
             left,
             right,
-            summary: PieceSummary::empty(),
-            height: 1,
-        };
-        node.update()?;
-        Ok(node)
-    }
-
-    fn update(&mut self) -> std::io::Result<()> {
-        self.summary = node_summary(&self.left)
-            .combine(self.piece.summary()?)
-            .combine(node_summary(&self.right));
-        self.height = 1 + height(&self.left).max(height(&self.right));
-        Ok(())
+            summary,
+            height,
+        })
     }
 }
 
+/// Returns the AVL height of an optional shared root.
 fn height(root: &Link) -> u32 {
     root.as_ref().map_or(0, |node| node.height)
 }
 
+/// Returns the cached summary of an optional shared root.
 pub(super) fn node_summary(root: &Link) -> PieceSummary {
     root.as_ref()
         .map_or(PieceSummary::empty(), |node| node.summary)
 }
 
-fn rotate_left(mut root: Box<Node>) -> std::io::Result<Box<Node>> {
-    let Some(mut pivot) = root.right.take() else {
+/// Rotates a shared root left while rebuilding only the affected path.
+fn rotate_left(root: Arc<Node>) -> std::io::Result<Arc<Node>> {
+    let Some(pivot) = root.right.as_ref() else {
         return Ok(root);
     };
-    root.right = pivot.left.take();
-    root.update()?;
-    pivot.left = Some(root);
-    pivot.update()?;
-    Ok(pivot)
+    let left = Arc::new(Node::with_children(
+        root.piece.clone(),
+        root.left.clone(),
+        pivot.left.clone(),
+    )?);
+    Ok(Arc::new(Node::with_children(
+        pivot.piece.clone(),
+        Some(left),
+        pivot.right.clone(),
+    )?))
 }
 
-fn rotate_right(mut root: Box<Node>) -> std::io::Result<Box<Node>> {
-    let Some(mut pivot) = root.left.take() else {
+/// Rotates a shared root right while rebuilding only the affected path.
+fn rotate_right(root: Arc<Node>) -> std::io::Result<Arc<Node>> {
+    let Some(pivot) = root.left.as_ref() else {
         return Ok(root);
     };
-    root.left = pivot.right.take();
-    root.update()?;
-    pivot.right = Some(root);
-    pivot.update()?;
-    Ok(pivot)
+    let right = Arc::new(Node::with_children(
+        root.piece.clone(),
+        pivot.right.clone(),
+        root.right.clone(),
+    )?);
+    Ok(Arc::new(Node::with_children(
+        pivot.piece.clone(),
+        pivot.left.clone(),
+        Some(right),
+    )?))
 }
 
-fn rebalance(mut root: Box<Node>) -> std::io::Result<Box<Node>> {
-    root.update()?;
+/// Builds and balances one immutable AVL node from candidate children.
+fn rebalance(piece: Piece, left: Link, right: Link) -> std::io::Result<Arc<Node>> {
+    let root = Arc::new(Node::with_children(piece, left, right)?);
     let skew = height(&root.left) as i64 - height(&root.right) as i64;
     if skew > 1 {
-        let left = root
+        let pivot = root
             .left
-            .take()
+            .as_ref()
+            .cloned()
             .ok_or_else(|| std::io::Error::other("missing left tree during rebalance"))?;
-        root.left = if height(&left.left) < height(&left.right) {
-            Some(rotate_left(left)?)
+        let adjusted = if height(&pivot.left) < height(&pivot.right) {
+            rotate_left(pivot)?
         } else {
-            Some(left)
+            pivot
         };
-        return rotate_right(root);
+        let new_right = Arc::new(Node::with_children(
+            root.piece.clone(),
+            adjusted.right.clone(),
+            root.right.clone(),
+        )?);
+        return Ok(Arc::new(Node::with_children(
+            adjusted.piece.clone(),
+            adjusted.left.clone(),
+            Some(new_right),
+        )?));
     }
     if skew < -1 {
-        let right = root
+        let pivot = root
             .right
-            .take()
+            .as_ref()
+            .cloned()
             .ok_or_else(|| std::io::Error::other("missing right tree during rebalance"))?;
-        root.right = if height(&right.right) < height(&right.left) {
-            Some(rotate_right(right)?)
+        let adjusted = if height(&pivot.right) < height(&pivot.left) {
+            rotate_right(pivot)?
         } else {
-            Some(right)
+            pivot
         };
-        return rotate_left(root);
+        let new_left = Arc::new(Node::with_children(
+            root.piece.clone(),
+            root.left.clone(),
+            adjusted.left.clone(),
+        )?);
+        return Ok(Arc::new(Node::with_children(
+            adjusted.piece.clone(),
+            Some(new_left),
+            adjusted.right.clone(),
+        )?));
     }
     Ok(root)
 }
 
+/// Joins two shared trees around one piece without mutating either input root.
 fn join_with_piece(left: Link, piece: Piece, right: Link) -> std::io::Result<Link> {
     if height(&left) > height(&right) + 1 {
-        let Some(mut root) = left else {
-            return Err(std::io::Error::other("missing left tree during join"));
-        };
-        root.right = join_with_piece(root.right.take(), piece, right)?;
-        return Ok(Some(rebalance(root)?));
+        let root = left
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("missing left tree during join"))?;
+        let joined = join_with_piece(root.right.clone(), piece, right)?;
+        return Ok(Some(rebalance(
+            root.piece.clone(),
+            root.left.clone(),
+            joined,
+        )?));
     }
     if height(&right) > height(&left) + 1 {
-        let Some(mut root) = right else {
-            return Err(std::io::Error::other("missing right tree during join"));
-        };
-        root.left = join_with_piece(left, piece, root.left.take())?;
-        return Ok(Some(rebalance(root)?));
+        let root = right
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("missing right tree during join"))?;
+        let joined = join_with_piece(left, piece, root.left.clone())?;
+        return Ok(Some(rebalance(
+            root.piece.clone(),
+            joined,
+            root.right.clone(),
+        )?));
     }
-    Ok(Some(Box::new(Node::with_children(piece, left, right)?)))
+    Ok(Some(Arc::new(Node::with_children(piece, left, right)?)))
 }
 
+/// Merges two ordered shared trees while preserving all prior snapshots.
 pub(super) fn merge(left: Link, right: Link) -> std::io::Result<Link> {
     match (left, right) {
         (None, tree) | (tree, None) => Ok(tree),
@@ -318,45 +359,53 @@ pub(super) fn merge(left: Link, right: Link) -> std::io::Result<Link> {
     }
 }
 
-fn take_min(mut root: Box<Node>) -> std::io::Result<(Piece, Link)> {
-    let Some(left) = root.left.take() else {
-        return Ok((root.piece, root.right.take()));
+/// Removes the leftmost piece from a shared tree and rebuilds its search path.
+fn take_min(root: Arc<Node>) -> std::io::Result<(Piece, Link)> {
+    let Some(left) = root.left.as_ref() else {
+        return Ok((root.piece.clone(), root.right.clone()));
     };
-    let (piece, remaining) = take_min(left)?;
-    root.left = remaining;
-    Ok((piece, Some(rebalance(root)?)))
+    let (piece, remaining) = take_min(Arc::clone(left))?;
+    Ok((
+        piece,
+        Some(rebalance(
+            root.piece.clone(),
+            remaining,
+            root.right.clone(),
+        )?),
+    ))
 }
 
+/// Splits a shared tree at one byte offset without changing the original root.
 pub(super) fn split(root: Link, offset: u64) -> std::io::Result<SplitRoots> {
-    let Some(mut node) = root else {
+    let Some(node) = root else {
         return Ok((None, None));
     };
     let left_len = node_summary(&node.left).bytes();
     let piece_end = left_len + node.piece.len;
     if offset < left_len {
-        let (left, middle) = split(node.left.take(), offset)?;
+        let (left, middle) = split(node.left.clone(), offset)?;
         return Ok((
             left,
-            join_with_piece(middle, node.piece, node.right.take())?,
+            join_with_piece(middle, node.piece.clone(), node.right.clone())?,
         ));
     }
     if offset > piece_end {
-        let (middle, right) = split(node.right.take(), offset - piece_end)?;
+        let (middle, right) = split(node.right.clone(), offset - piece_end)?;
         return Ok((
-            join_with_piece(node.left.take(), node.piece, middle)?,
+            join_with_piece(node.left.clone(), node.piece.clone(), middle)?,
             right,
         ));
     }
     if offset == left_len {
         return Ok((
-            node.left.take(),
-            join_with_piece(None, node.piece, node.right.take())?,
+            node.left.clone(),
+            join_with_piece(None, node.piece.clone(), node.right.clone())?,
         ));
     }
     if offset == piece_end {
         return Ok((
-            join_with_piece(node.left.take(), node.piece, None)?,
-            node.right.take(),
+            join_with_piece(node.left.clone(), node.piece.clone(), None)?,
+            node.right.clone(),
         ));
     }
     let local = offset - left_len;
@@ -368,14 +417,15 @@ pub(super) fn split(root: Link, offset: u64) -> std::io::Result<SplitRoots> {
     }
     let mut first = node.piece.clone();
     first.len = local;
-    let mut second = node.piece;
+    let mut second = node.piece.clone();
     second.start += local;
     second.len -= local;
-    let left = join_with_piece(node.left.take(), first, None)?;
-    let right = join_with_piece(None, second, node.right.take())?;
+    let left = join_with_piece(node.left.clone(), first, None)?;
+    let right = join_with_piece(None, second, node.right.clone())?;
     Ok((left, right))
 }
 
+/// Queries a cached or source-backed summary from an immutable tree range.
 pub(super) fn query_node(root: &Link, start: u64, end: u64) -> std::io::Result<PieceSummary> {
     let Some(node) = root else {
         return Ok(PieceSummary::empty());
@@ -404,47 +454,5 @@ pub(super) fn query_node(root: &Link, start: u64, end: u64) -> std::io::Result<P
     Ok(summary)
 }
 
-pub(super) fn read_node(
-    root: &Link,
-    start: u64,
-    end: u64,
-    output: &mut Vec<u8>,
-) -> std::io::Result<()> {
-    let Some(node) = root else {
-        return Ok(());
-    };
-    let left_len = node_summary(&node.left).bytes();
-    let piece_end = left_len + node.piece.len;
-    if start < left_len {
-        read_node(&node.left, start, end.min(left_len), output)?;
-    }
-    if start < piece_end && end > left_len {
-        let local_start = start.saturating_sub(left_len);
-        let local_end = end.min(piece_end) - left_len;
-        let mut cursor = node.piece.start + local_start;
-        let finish = node.piece.start + local_end;
-        let mut chunk = vec![0_u8; 64 * 1024];
-        while cursor < finish {
-            let requested =
-                usize::try_from((finish - cursor).min(chunk.len() as u64)).unwrap_or(chunk.len());
-            let count = node.piece.source.read_at(cursor, &mut chunk[..requested])?;
-            if count == 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "piece source changed while reading",
-                ));
-            }
-            output.extend_from_slice(&chunk[..count]);
-            cursor += count as u64;
-        }
-    }
-    if end > piece_end {
-        read_node(
-            &node.right,
-            start.saturating_sub(piece_end),
-            end - piece_end,
-            output,
-        )?;
-    }
-    Ok(())
-}
+mod read;
+pub(super) use read::read_node;

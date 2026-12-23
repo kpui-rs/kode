@@ -110,7 +110,7 @@ fn truncating_a_live_paged_file_returns_an_error_without_dereferencing_a_view() 
     let directory = TempDir::new();
     let path = directory.file("truncate.txt");
     write_ascii(&path, 32 * MIB);
-    let buffer = TextBuffer::open(&path).unwrap_or_else(|error| panic!("{error}"));
+    let buffer = TextBuffer::open_live_read_only(&path).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(buffer.strategy(), BufferStrategy::PagedReadOnlyMmap);
     fs::OpenOptions::new()
         .write(true)

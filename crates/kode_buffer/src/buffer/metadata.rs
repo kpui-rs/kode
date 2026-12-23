@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::buffer::mmap_paged::FileFingerprint;
-use crate::{BufferStrategy, DocumentId, DocumentRevision};
+use crate::{BufferStrategy, DocumentId, DocumentRevision, SourceConsistencyPolicy};
 
 /// Text encoding preserved by a document save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +51,7 @@ pub struct DocumentMetadata {
     pub(super) has_bom: bool,
     pub(super) binary_protected: bool,
     pub(super) strategy: BufferStrategy,
+    pub(super) source_policy: SourceConsistencyPolicy,
     pub(super) original_len: u64,
 }
 
@@ -90,6 +91,12 @@ impl DocumentMetadata {
     pub const fn strategy(&self) -> BufferStrategy {
         self.strategy
     }
+    /// Returns the selected source-consistency policy.
+    #[must_use]
+    pub const fn source_policy(&self) -> SourceConsistencyPolicy {
+        self.source_policy
+    }
+
     /// Returns the original on-disk file size in bytes.
     #[must_use]
     pub const fn original_len(&self) -> u64 {

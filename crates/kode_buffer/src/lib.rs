@@ -15,10 +15,14 @@ pub mod undo;
 
 use core::fmt;
 
+pub use buffer::index::{
+    CoarseBlock, IndexProgress, IndexRequirement, ProgressiveSparseIndex, Resolution, SourceError,
+};
 pub use buffer::persistence::{SaveFaultPoint, SaveFaults, SaveHooks};
+pub use buffer::piece_table::PieceTreeSnapshot;
 pub use buffer::{
-    BufferIoResult, DocumentMetadata, ExternalChange, LineEnding, SaveOutcome, TextBuffer,
-    TextEncoding,
+    BufferIoResult, DocumentMetadata, ExternalChange, LineEnding, ReadCancellation, ReadClass,
+    SaveOutcome, SourceConsistencyPolicy, TextBuffer, TextEncoding,
 };
 pub use cursor::SelectionSet;
 pub use search::{CancelToken, SearchDirection, SearchMatch, SearchQuery};
@@ -89,6 +93,56 @@ impl DocumentId {
     #[must_use]
     pub const fn is_defined(self) -> bool {
         self.0 != 0
+    }
+}
+
+/// Monotonically increasing source replacement generation.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceGeneration(u64);
+
+impl SourceGeneration {
+    /// Baseline generation for the initial source.
+    pub const INITIAL: Self = Self(0);
+
+    /// Constructs a source generation from a sequence number.
+    #[must_use]
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the underlying generation number.
+    #[must_use]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// Produces the next generation without wrapping.
+    #[must_use]
+    pub const fn next(self) -> Option<Self> {
+        match self.0.checked_add(1) {
+            Some(next) => Some(Self(next)),
+            None => None,
+        }
+    }
+}
+
+/// Monotonically increasing sparse-index publication generation.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IndexEpoch(u64);
+
+impl IndexEpoch {
+    /// Constructs an index epoch from a sequence number.
+    #[must_use]
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the underlying epoch number.
+    #[must_use]
+    pub const fn raw(self) -> u64 {
+        self.0
     }
 }
 
@@ -181,6 +235,10 @@ pub enum BufferError {
     InvalidPattern,
     /// Search was cancelled.
     Cancelled,
+    /// An exact coordinate or summary is waiting for progressive indexing.
+    IndexPending,
+    /// The current source is live and remains read-only until snapshotted.
+    ReadOnlySource,
 }
 
 impl fmt::Display for BufferError {
@@ -210,6 +268,8 @@ impl fmt::Display for BufferError {
             }
             Self::InvalidPattern => f.write_str("search pattern is malformed"),
             Self::Cancelled => f.write_str("operation was cancelled"),
+            Self::IndexPending => f.write_str("exact result is pending sparse indexing"),
+            Self::ReadOnlySource => f.write_str("live source must be snapshotted before editing"),
         }
     }
 }

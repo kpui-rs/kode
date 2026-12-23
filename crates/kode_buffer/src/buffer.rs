@@ -2,10 +2,17 @@
 
 //! Document metadata, revision coordination, and edit entry points.
 
+pub mod index;
 mod metadata;
 pub mod mmap_paged;
+mod ops;
 pub use metadata::{DocumentMetadata, ExternalChange, LineEnding, SaveOutcome, TextEncoding};
+pub use source::{ReadCancellation, ReadClass, SourceConsistencyPolicy};
+#[cfg(not(windows))]
+mod mmap_portable;
 mod mmap_win32;
+#[cfg(windows)]
+mod mmap_win32_helpers;
 pub mod persistence;
 pub mod piece_table;
 mod source;
@@ -17,7 +24,7 @@ use crate::buffer::mmap_paged::FileFingerprint;
 use crate::buffer::piece_table::{LinePosition, PieceTable};
 use crate::{
     BufferError, BufferStrategy, ByteOffset, CursorSelection, DocumentId, DocumentRevision, Edit,
-    EditTransaction, PieceSummary,
+    EditTransaction, IndexEpoch, IndexProgress, PieceSummary, Resolution, SourceGeneration,
 };
 
 static NEXT_DOCUMENT_ID: AtomicU64 = AtomicU64::new(1);
@@ -30,6 +37,7 @@ pub type BufferIoResult<T> = Result<T, BufferError>;
 pub struct TextBuffer {
     pub(crate) id: DocumentId,
     pub(crate) revision: DocumentRevision,
+    pub(crate) source_generation: SourceGeneration,
     pub(crate) metadata: DocumentMetadata,
     pub(crate) table: PieceTable,
     pub(crate) dirty: bool,
@@ -72,13 +80,22 @@ impl TextBuffer {
 
     /// Opens a file using a caller-supplied stable ID, useful for recovery after restart.
     pub fn open_with_id(path: impl AsRef<Path>, id: DocumentId) -> BufferIoResult<Self> {
+        Self::open_with_consistency_policy(path, id, None)
+    }
+
+    /// Opens a file under an explicitly selected source-consistency policy.
+    pub fn open_with_consistency_policy(
+        path: impl AsRef<Path>,
+        id: DocumentId,
+        policy: Option<SourceConsistencyPolicy>,
+    ) -> BufferIoResult<Self> {
         let path = path.as_ref().to_path_buf();
         let file_len = std::fs::metadata(&path)
             .map_err(|_| BufferError::IoFailure)?
             .len();
         let strategy = BufferStrategy::select_for_file_size(file_len);
-        let detected =
-            persistence::detect_document(&path, strategy).map_err(|_| BufferError::IoFailure)?;
+        let detected = persistence::detect_document_with_policy(&path, strategy, policy)
+            .map_err(|_| BufferError::IoFailure)?;
         let table = if let Some(source) = detected.source {
             PieceTable::from_source(source).map_err(|_| BufferError::IoFailure)?
         } else {
@@ -88,6 +105,7 @@ impl TextBuffer {
         Ok(Self {
             id,
             revision: DocumentRevision::INITIAL,
+            source_generation: SourceGeneration::INITIAL,
             metadata: DocumentMetadata {
                 id,
                 path: Some(path),
@@ -96,6 +114,7 @@ impl TextBuffer {
                 has_bom: detected.has_bom,
                 binary_protected: detected.binary_protected,
                 strategy,
+                source_policy: detected.source_policy,
                 original_len: file_len,
             },
             table,
@@ -103,6 +122,15 @@ impl TextBuffer {
             external_fingerprint: Some(detected.fingerprint),
             remap_pending: false,
         })
+    }
+
+    /// Opens an externally changing file as a read-only live source.
+    pub fn open_live_read_only(path: impl AsRef<Path>) -> BufferIoResult<Self> {
+        Self::open_with_consistency_policy(
+            path,
+            DocumentId::new(NEXT_DOCUMENT_ID.fetch_add(1, Ordering::Relaxed)),
+            Some(SourceConsistencyPolicy::LiveReadOnly),
+        )
     }
 
     /// Opens a file and applies the newest complete journal snapshot when present.
@@ -135,6 +163,7 @@ impl TextBuffer {
         Ok(Self {
             id,
             revision: DocumentRevision::INITIAL,
+            source_generation: SourceGeneration::INITIAL,
             metadata: DocumentMetadata {
                 id,
                 path: None,
@@ -143,6 +172,7 @@ impl TextBuffer {
                 has_bom: false,
                 binary_protected: false,
                 strategy: BufferStrategy::InMemoryPieceTable,
+                source_policy: SourceConsistencyPolicy::OwnedMemory,
                 original_len: text.len() as u64,
             },
             table: PieceTable::from_text(text).map_err(|_| BufferError::IoFailure)?,
@@ -161,6 +191,29 @@ impl TextBuffer {
     #[must_use]
     pub const fn revision(&self) -> DocumentRevision {
         self.revision
+    }
+    /// Returns the current source replacement generation.
+    #[must_use]
+    pub const fn source_generation(&self) -> SourceGeneration {
+        self.source_generation
+    }
+    /// Returns the current sparse-index publication generation.
+    #[must_use]
+    pub fn index_epoch(&self) -> IndexEpoch {
+        IndexEpoch::new(self.table.index_epoch())
+    }
+    /// Returns the indexed prefix and total source lengths.
+    #[must_use]
+    pub fn index_progress(&self) -> IndexProgress {
+        self.table.index_progress()
+    }
+    /// Advances sparse indexing without changing the document revision.
+    pub fn advance_index(&self, max_blocks: usize) -> BufferIoResult<IndexProgress> {
+        self.table.advance_index(max_blocks)
+    }
+    /// Returns the exact document summary or the work required to produce it.
+    pub fn resolve_summary(&self) -> Resolution<PieceSummary> {
+        self.table.resolve_summary()
     }
     /// Returns the document metadata.
     #[must_use]
@@ -247,6 +300,9 @@ impl TextBuffer {
         if self.metadata.binary_protected {
             return Err(BufferError::ContentProtected);
         }
+        if self.metadata.source_policy == SourceConsistencyPolicy::LiveReadOnly {
+            return Err(BufferError::ReadOnlySource);
+        }
         if self.remap_pending {
             return Err(BufferError::IoFailure);
         }
@@ -277,67 +333,27 @@ impl TextBuffer {
             displacement +=
                 i128::from(replacement.len() as u64) - i128::from(edit.end().0 - edit.start().0);
         }
+        let mut candidate = self.table.clone();
         for ((edit, deleted), replacement) in edits
             .iter()
             .zip(&validated.removed)
             .zip(&validated.inserted)
             .rev()
         {
-            let old = self.table.replace(edit.start(), edit.end(), replacement)?;
+            let old = candidate.replace(edit.start(), edit.end(), replacement)?;
             if &old != deleted {
                 return Err(BufferError::ExternalConflict);
             }
         }
-        self.revision = next_revision;
-        self.dirty = true;
         if let Some(path) = self.metadata.path.as_deref() {
-            let snapshot = self.table.read_text()?;
+            let snapshot = candidate.read_text()?;
             persistence::append_wal(path, self.id, &snapshot)
                 .map_err(|_| BufferError::IoFailure)?;
         }
+        self.table = candidate;
+        self.revision = next_revision;
+        self.dirty = true;
         Ok(inverse)
-    }
-
-    fn validate_edits(&self, source: &[Edit]) -> BufferIoResult<ValidatedEdits> {
-        let mut edits = source.to_vec();
-        edits.sort_by_key(Edit::start);
-        let mut previous: Option<&Edit> = None;
-        let mut removed = Vec::with_capacity(edits.len());
-        for edit in &edits {
-            if edit.start().0 > edit.end().0 || edit.end().0 > self.len() {
-                return Err(BufferError::SelectionOutOfBounds {
-                    offset: edit.end(),
-                    doc_len: ByteOffset(self.len()),
-                });
-            }
-            if let Some(prior) = previous
-                && (edit.start().0 < prior.end().0 || edit.start() == prior.start())
-            {
-                return Err(BufferError::ExternalConflict);
-            }
-            for offset in [edit.start(), edit.end()] {
-                if !self.table.is_boundary(offset)? {
-                    return Err(BufferError::InvalidUtf8Boundary { offset });
-                }
-            }
-            removed.push(
-                self.table
-                    .read_range(edit.start(), edit.end())
-                    .and_then(|bytes| {
-                        String::from_utf8(bytes).map_err(|_| BufferError::InvalidText)
-                    })?,
-            );
-            previous = Some(edit);
-        }
-        let inserted = edits
-            .iter()
-            .map(|edit| normalize_line_endings(edit.replacement(), self.metadata.line_ending))
-            .collect();
-        Ok(ValidatedEdits {
-            edits,
-            removed,
-            inserted,
-        })
     }
 
     /// Builds a selection set validated against this document revision and UTF-8 boundaries.
@@ -346,6 +362,50 @@ impl TextBuffer {
         selections: Vec<CursorSelection>,
     ) -> BufferIoResult<crate::SelectionSet> {
         crate::SelectionSet::new(self.revision, selections, &self.table)
+    }
+
+    /// Returns a copy-on-write root handle for concurrent readers and downstream snapshots.
+    #[must_use]
+    pub fn piece_tree_snapshot(&self) -> crate::PieceTreeSnapshot {
+        self.table.snapshot()
+    }
+
+    /// Creates a stable editable sibling snapshot of a live read-only source.
+    pub fn create_editable_snapshot(&mut self) -> BufferIoResult<PathBuf> {
+        if self.metadata.source_policy != SourceConsistencyPolicy::LiveReadOnly {
+            return self.metadata.path.clone().ok_or(BufferError::IoFailure);
+        }
+        let source_path = self.metadata.path.clone().ok_or(BufferError::IoFailure)?;
+        let next_generation = self
+            .source_generation
+            .next()
+            .ok_or(BufferError::RevisionExhausted)?;
+        let name = source_path
+            .file_name()
+            .ok_or(BufferError::IoFailure)?
+            .to_string_lossy();
+        let snapshot_path =
+            source_path.with_file_name(format!(".{name}.kode-{}.base", self.id.raw()));
+        let before = mmap_win32::fingerprint(&source_path).map_err(|_| BufferError::IoFailure)?;
+        let copy_result = ops::copy_live_source(&source_path, &snapshot_path);
+        if let Err(error) = copy_result {
+            let _ = std::fs::remove_file(&snapshot_path);
+            return Err(error);
+        }
+        let after = mmap_win32::fingerprint(&source_path).map_err(|_| BufferError::IoFailure)?;
+        if before != after {
+            let _ = std::fs::remove_file(&snapshot_path);
+            return Err(BufferError::ExternalConflict);
+        }
+        let mut snapshot = Self::open_with_consistency_policy(
+            &snapshot_path,
+            self.id,
+            Some(SourceConsistencyPolicy::StableHandle),
+        )?;
+        snapshot.revision = self.revision;
+        snapshot.source_generation = next_generation;
+        *self = snapshot;
+        Ok(snapshot_path)
     }
 
     /// Saves the document using the platform durability commit boundary.
@@ -358,6 +418,9 @@ impl TextBuffer {
         &mut self,
         hooks: &dyn persistence::SaveHooks,
     ) -> BufferIoResult<SaveOutcome> {
+        if self.metadata.source_policy == SourceConsistencyPolicy::LiveReadOnly {
+            return Err(BufferError::ReadOnlySource);
+        }
         if matches!(
             self.check_external_change()?,
             ExternalChange::Conflict { .. }
@@ -395,8 +458,13 @@ impl TextBuffer {
             return Ok(ExternalChange::Conflict { disk });
         }
         let next_revision = self.revision.next().ok_or(BufferError::RevisionExhausted)?;
+        let next_generation = self
+            .source_generation
+            .next()
+            .ok_or(BufferError::RevisionExhausted)?;
         let mut reloaded = Self::open_with_id(&path, self.id)?;
         reloaded.revision = next_revision;
+        reloaded.source_generation = next_generation;
         *self = reloaded;
         Ok(ExternalChange::Reloaded {
             revision: next_revision,
@@ -413,22 +481,4 @@ impl TextBuffer {
             })
             .transpose()
     }
-}
-
-fn normalize_line_endings(text: &str, line_ending: LineEnding) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(character) = chars.next() {
-        if character == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            output.push_str(line_ending.as_str());
-        } else if character == '\n' {
-            output.push_str(line_ending.as_str());
-        } else {
-            output.push(character);
-        }
-    }
-    output
 }

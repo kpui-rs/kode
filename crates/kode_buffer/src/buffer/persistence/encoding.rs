@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Encoding, BOM, binary, and line-ending detection for disk documents.
+//! Bounded encoding detection and immutable small-file capture.
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::buffer::mmap_paged::{self, FileFingerprint};
-use crate::buffer::source::{BackingSource, FileSource, SliceSource};
+use crate::buffer::source::{BackingSource, SliceSource, SourceConsistencyPolicy};
 use crate::buffer::{LineEnding, TextEncoding};
 
 /// Detected file representation used when constructing a text buffer.
@@ -21,141 +21,185 @@ pub(crate) struct DetectedDocument {
     pub(crate) has_bom: bool,
     pub(crate) binary_protected: bool,
     pub(crate) fingerprint: FileFingerprint,
+    pub(crate) source_policy: SourceConsistencyPolicy,
 }
 
-/// Detects byte-order marks, UTF-8 validity, binary bytes, and dominant line ending.
-pub(crate) fn detect_document(
+/// Detects a file with an optional explicit live-source policy.
+pub(crate) fn detect_document_with_policy(
     path: &Path,
     strategy: crate::BufferStrategy,
+    requested_policy: Option<SourceConsistencyPolicy>,
 ) -> std::io::Result<DetectedDocument> {
-    let mut prefix = [0_u8; 4];
-    let mut file = File::open(path)?;
-    let prefix_len = file.read(&mut prefix)?;
-    let bytes = &prefix[..prefix_len];
-    let metadata = fs::metadata(path)?;
-    let (encoding, bom_bytes, has_bom) = if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
-        (TextEncoding::Utf8, 3_u64, true)
-    } else if bytes.starts_with(&[0xff, 0xfe]) {
-        (TextEncoding::Utf16Le, 2, true)
-    } else if bytes.starts_with(&[0xfe, 0xff]) {
-        (TextEncoding::Utf16Be, 2, true)
-    } else {
-        (TextEncoding::Utf8, 0, false)
-    };
-    if encoding != TextEncoding::Utf8 {
-        let raw = fs::read(path)?;
-        let payload = raw.get(bom_bytes as usize..).unwrap_or_default();
-        let words: Vec<u16> = payload
-            .chunks_exact(2)
-            .map(|pair| {
-                if encoding == TextEncoding::Utf16Le {
-                    u16::from_le_bytes([pair[0], pair[1]])
-                } else {
-                    u16::from_be_bytes([pair[0], pair[1]])
-                }
-            })
-            .collect();
-        let text = String::from_utf16_lossy(&words);
-        return Ok(DetectedDocument {
-            source: None,
-            line_ending: dominant_line_ending(text.as_bytes()),
-            text: Some(text),
-            encoding,
-            has_bom,
-            binary_protected: payload.len() % 2 != 0,
-            fingerprint: file_fingerprint(path, metadata.len())?,
-        });
+    let file_len = fs::metadata(path)?.len();
+    if strategy == crate::BufferStrategy::InMemoryPieceTable
+        && requested_policy.is_none_or(|policy| policy == SourceConsistencyPolicy::OwnedMemory)
+    {
+        return capture_owned_memory(path, file_len);
     }
+    open_positional_source(path, file_len, requested_policy)
+}
 
-    let (valid_text, has_nul, line_ending) = scan_utf8(path)?;
-    if valid_text && !has_nul {
-        let source: Arc<dyn BackingSource> = if strategy == crate::BufferStrategy::PagedReadOnlyMmap
-        {
-            mmap_paged::open_paged_source(path)?.0
-        } else {
-            Arc::new(FileSource::open(path)?)
-        };
-        let source: Arc<dyn BackingSource> = if bom_bytes == 0 {
-            source
-        } else {
-            Arc::new(SliceSource::new(
-                source,
-                bom_bytes,
-                metadata.len().saturating_sub(bom_bytes),
-            )?)
-        };
-        return Ok(DetectedDocument {
-            source: Some(source),
-            text: None,
-            encoding,
-            line_ending,
-            has_bom,
-            binary_protected: false,
-            fingerprint: file_fingerprint(path, metadata.len())?,
-        });
+/// Captures a small file into immutable memory and checks its identity before and after reading.
+fn capture_owned_memory(path: &Path, file_len: u64) -> std::io::Result<DetectedDocument> {
+    let before = file_fingerprint(path, file_len)?;
+    let mut file = File::open(path)?;
+    let mut raw = Vec::with_capacity(usize::try_from(file_len).map_err(|_| {
+        std::io::Error::other("small source does not fit the current address space")
+    })?);
+    file.read_to_end(&mut raw)?;
+    drop(file);
+    let after = file_fingerprint(path, fs::metadata(path)?.len())?;
+    if before != after || raw.len() as u64 != file_len {
+        return Err(std::io::Error::other(
+            "source changed while owned memory was captured",
+        ));
     }
-    let raw = fs::read(path)?;
+    let (encoding, bom_bytes, has_bom) = detect_bom(&raw[..raw.len().min(4)]);
     let payload = raw.get(bom_bytes as usize..).unwrap_or_default();
+    let (text, binary_protected) = decode_small_payload(payload, encoding);
+    let line_ending = dominant_line_ending(text.as_bytes());
     Ok(DetectedDocument {
         source: None,
-        text: Some(String::from_utf8_lossy(payload).into_owned()),
+        text: Some(text),
         encoding,
         line_ending,
         has_bom,
-        binary_protected: true,
-        fingerprint: file_fingerprint(path, metadata.len())?,
+        binary_protected,
+        fingerprint: after,
+        source_policy: SourceConsistencyPolicy::OwnedMemory,
     })
 }
 
-fn scan_utf8(path: &Path) -> std::io::Result<(bool, bool, LineEnding)> {
-    let mut file = File::open(path)?;
-    let mut chunk = vec![0_u8; 64 * 1024];
-    let mut carry = Vec::new();
-    let mut counts = [0_u64; 3];
-    let mut pending_cr = false;
-    let mut has_nul = false;
-    loop {
-        let count = file.read(&mut chunk)?;
-        if count == 0 {
-            break;
-        }
-        has_nul |= chunk[..count].contains(&0);
-        let mut joined = Vec::with_capacity(carry.len() + count);
-        joined.extend_from_slice(&carry);
-        joined.extend_from_slice(&chunk[..count]);
-        carry.clear();
-        let valid_len = match std::str::from_utf8(&joined) {
-            Ok(_) => joined.len(),
-            Err(error) if error.error_len().is_none() => error.valid_up_to(),
-            Err(_) => return Ok((false, has_nul, dominant_counts(counts))),
-        };
-        for byte in &joined[..valid_len] {
-            if pending_cr {
-                if *byte == b'\n' {
-                    counts[1] += 1;
-                    pending_cr = false;
-                    continue;
-                }
-                counts[2] += 1;
-                pending_cr = false;
-            }
-            match byte {
-                b'\r' => pending_cr = true,
-                b'\n' => counts[0] += 1,
-                _ => {}
-            }
-        }
-        carry.extend_from_slice(&joined[valid_len..]);
+/// Opens a positional source and inspects only a bounded prefix for large files.
+fn open_positional_source(
+    path: &Path,
+    file_len: u64,
+    requested_policy: Option<SourceConsistencyPolicy>,
+) -> std::io::Result<DetectedDocument> {
+    let (mut source, fingerprint) = match requested_policy {
+        Some(policy) => mmap_paged::open_source_with_policy(path, policy)?,
+        None => mmap_paged::open_source(path)?,
+    };
+    let prefix_len = file_len.min(64 * 1024 + 4) as usize;
+    let mut prefix = vec![0_u8; prefix_len];
+    read_source_exact(source.as_ref(), 0, &mut prefix)?;
+    let (encoding, bom_bytes, has_bom) = detect_bom(&prefix[..prefix.len().min(4)]);
+    let payload = prefix.get(bom_bytes as usize..).unwrap_or_default();
+    let (sample_text, sample_invalid) = decode_prefix(payload, encoding);
+    let has_nul = memchr::memchr(0, payload).is_some();
+    let binary_protected = sample_invalid || has_nul || encoding != TextEncoding::Utf8;
+    let line_ending = dominant_line_ending(sample_text.as_bytes());
+    if bom_bytes > 0 {
+        source = Arc::new(SliceSource::new(
+            source,
+            bom_bytes,
+            file_len.saturating_sub(bom_bytes),
+        )?);
     }
-    if !carry.is_empty() {
-        return Ok((false, has_nul, dominant_counts(counts)));
-    }
-    if pending_cr {
-        counts[2] += 1;
-    }
-    Ok((true, has_nul, dominant_counts(counts)))
+    Ok(DetectedDocument {
+        source: Some(source.clone()),
+        text: None,
+        encoding,
+        line_ending,
+        has_bom,
+        binary_protected,
+        fingerprint,
+        source_policy: source.consistency_policy(),
+    })
 }
 
+/// Reads a bounded prefix completely through a source's positional API.
+fn read_source_exact(
+    source: &dyn BackingSource,
+    offset: u64,
+    destination: &mut [u8],
+) -> std::io::Result<()> {
+    let mut copied = 0;
+    while copied < destination.len() {
+        let count = source.read_at(offset + copied as u64, &mut destination[copied..])?;
+        if count == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "source ended while reading its detection prefix",
+            ));
+        }
+        copied += count;
+    }
+    Ok(())
+}
+
+/// Detects the supported byte-order marks in a short prefix.
+fn detect_bom(prefix: &[u8]) -> (TextEncoding, u64, bool) {
+    if prefix.starts_with(&[0xef, 0xbb, 0xbf]) {
+        (TextEncoding::Utf8, 3, true)
+    } else if prefix.starts_with(&[0xff, 0xfe]) {
+        (TextEncoding::Utf16Le, 2, true)
+    } else if prefix.starts_with(&[0xfe, 0xff]) {
+        (TextEncoding::Utf16Be, 2, true)
+    } else {
+        (TextEncoding::Utf8, 0, false)
+    }
+}
+
+/// Decodes a complete small payload and marks lossy or binary content protected.
+fn decode_small_payload(payload: &[u8], encoding: TextEncoding) -> (String, bool) {
+    match encoding {
+        TextEncoding::Utf8 => match std::str::from_utf8(payload) {
+            Ok(text) => (text.to_owned(), payload.contains(&0)),
+            Err(_) => {
+                let mut detector = chardetng::EncodingDetector::new();
+                detector.feed(payload, true);
+                let guessed = detector.guess(None, true);
+                let (text, _, _had_errors) = guessed.decode(payload);
+                (text.into_owned(), true)
+            }
+        },
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+            let decoder = if encoding == TextEncoding::Utf16Le {
+                encoding_rs::UTF_16LE
+            } else {
+                encoding_rs::UTF_16BE
+            };
+            let (text, had_errors) = decoder.decode_without_bom_handling(payload);
+            (
+                text.into_owned(),
+                had_errors || !payload.len().is_multiple_of(2),
+            )
+        }
+    }
+}
+
+/// Decodes a bounded prefix while allowing a UTF-8 scalar to continue past its end.
+fn decode_prefix(payload: &[u8], encoding: TextEncoding) -> (String, bool) {
+    match encoding {
+        TextEncoding::Utf8 => match std::str::from_utf8(payload) {
+            Ok(text) => (text.to_owned(), false),
+            Err(error) if error.error_len().is_none() => {
+                let prefix = &payload[..error.valid_up_to()];
+                (String::from_utf8_lossy(prefix).into_owned(), false)
+            }
+            Err(_) => {
+                let mut detector = chardetng::EncodingDetector::new();
+                detector.feed(payload, false);
+                let guessed = detector.guess(None, false);
+                let (text, _, _) = guessed.decode(payload);
+                (text.into_owned(), true)
+            }
+        },
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+            let decoder = if encoding == TextEncoding::Utf16Le {
+                encoding_rs::UTF_16LE
+            } else {
+                encoding_rs::UTF_16BE
+            };
+            let even_len = payload.len() & !1;
+            let (text, _) = decoder.decode_without_bom_handling(&payload[..even_len]);
+            (text.into_owned(), false)
+        }
+    }
+}
+
+/// Returns the dominant line ending in the available source prefix.
 fn dominant_line_ending(bytes: &[u8]) -> LineEnding {
     let mut counts = [0_u64; 3];
     let mut at = 0;
@@ -176,10 +220,6 @@ fn dominant_line_ending(bytes: &[u8]) -> LineEnding {
             _ => at += 1,
         }
     }
-    dominant_counts(counts)
-}
-
-fn dominant_counts(counts: [u64; 3]) -> LineEnding {
     if counts[1] >= counts[0] && counts[1] >= counts[2] && counts[1] > 0 {
         LineEnding::CrLf
     } else if counts[2] > counts[0] && counts[2] > 0 {
@@ -189,8 +229,21 @@ fn dominant_counts(counts: [u64; 3]) -> LineEnding {
     }
 }
 
+/// Returns the platform file fingerprint used to verify source capture.
 pub(crate) fn file_fingerprint(path: &Path, file_size: u64) -> std::io::Result<FileFingerprint> {
     let mut fingerprint = mmap_paged::open_source(path)?.1;
     fingerprint.file_size = file_size;
     Ok(fingerprint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf8_prefix_detection_accepts_a_scalar_split_at_the_sample_end() {
+        let (text, invalid) = decode_prefix(&[b'a', 0xf0, 0x9f], TextEncoding::Utf8);
+        assert_eq!(text, "a");
+        assert!(!invalid);
+    }
 }

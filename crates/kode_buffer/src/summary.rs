@@ -3,7 +3,7 @@
 //! Text metric summaries for `PieceTable` `B-Tree` internal and leaf nodes (monoid combine contract).
 
 /// Text metric summary for a `PieceTable` `B-Tree` node (associative; supports exact line counts across split `CRLF` and untruncated 64-bit line widths).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PieceSummary {
     bytes: u64,
     utf16_units: u64,
@@ -13,6 +13,14 @@ pub struct PieceSummary {
     last_line_bytes: u64,
     starts_with_lf: bool,
     ends_with_cr: bool,
+    complete: bool,
+}
+
+impl Default for PieceSummary {
+    /// Creates the exact empty identity summary.
+    fn default() -> Self {
+        Self::empty()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,7 +42,37 @@ impl PieceSummary {
             last_line_bytes: 0,
             starts_with_lf: false,
             ends_with_cr: false,
+            complete: true,
         }
+    }
+
+    /// Creates a byte-exact placeholder while indexed text metrics are pending.
+    #[must_use]
+    pub(crate) const fn pending(bytes: u64) -> Self {
+        Self {
+            bytes,
+            utf16_units: 0,
+            line_breaks: 0,
+            max_line_bytes: 0,
+            first_line_bytes: 0,
+            last_line_bytes: 0,
+            starts_with_lf: false,
+            ends_with_cr: false,
+            complete: false,
+        }
+    }
+
+    /// Replaces the UTF-16 count on a compact block summary.
+    #[must_use]
+    pub(crate) const fn with_utf16_units(mut self, units: u64) -> Self {
+        self.utf16_units = units;
+        self
+    }
+
+    /// Returns whether every text metric in this summary is exact.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.complete
     }
 
     /// Constructs a summary for a single-byte `ASCII` span containing no line breaks (`\r` or `\n`).
@@ -53,6 +91,7 @@ impl PieceSummary {
             last_line_bytes: bytes,
             starts_with_lf: false,
             ends_with_cr: false,
+            complete: true,
         }
     }
 
@@ -78,6 +117,7 @@ impl PieceSummary {
             last_line_bytes,
             starts_with_lf: edges.starts_with_lf,
             ends_with_cr: edges.ends_with_cr,
+            complete: true,
         }
     }
 
@@ -130,6 +170,7 @@ impl PieceSummary {
             last_line_bytes: current_line_bytes,
             starts_with_lf: raw[0] == b'\n',
             ends_with_cr: raw[raw.len() - 1] == b'\r',
+            complete: true,
         }
     }
 
@@ -144,6 +185,9 @@ impl PieceSummary {
             return self;
         }
 
+        if !self.complete || !rhs.complete {
+            return Self::pending(self.bytes.saturating_add(rhs.bytes));
+        }
         let crlf_deduct = if self.ends_with_cr && rhs.starts_with_lf {
             1
         } else {
@@ -180,6 +224,7 @@ impl PieceSummary {
             last_line_bytes,
             starts_with_lf: self.starts_with_lf,
             ends_with_cr: rhs.ends_with_cr,
+            complete: true,
         }
     }
 

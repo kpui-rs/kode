@@ -5,9 +5,8 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-#[cfg(not(windows))]
-use crate::buffer::source::FileSource;
 pub use crate::buffer::source::{BackingSource, SparseAsciiSource};
+use crate::buffer::source::{FileSource, SourceConsistencyPolicy};
 use crate::{BufferError, PieceSummary};
 
 /// File identity and mutation fingerprint used to reconcile external changes.
@@ -23,31 +22,55 @@ pub struct FileFingerprint {
     pub last_write_time: u64,
 }
 
-/// Opens the read-only source used for a paged document.
+/// Opens the default source policy selected for a file's size.
 pub fn open_source(path: &Path) -> std::io::Result<(Arc<dyn BackingSource>, FileFingerprint)> {
+    let length = std::fs::metadata(path)?.len();
+    #[cfg(windows)]
+    if length >= crate::MMAP_STRATEGY_THRESHOLD_BYTES {
+        let source = Arc::new(super::mmap_win32::NativeFile::open(path)?);
+        let fingerprint = source.fingerprint();
+        return Ok((source, fingerprint));
+    }
+    let source = Arc::new(FileSource::open(path)?);
+    let fingerprint = portable_fingerprint(path, length)?;
+    Ok((source, fingerprint))
+}
+
+/// Opens a source under an explicitly requested consistency policy.
+pub(crate) fn open_source_with_policy(
+    path: &Path,
+    policy: SourceConsistencyPolicy,
+) -> std::io::Result<(Arc<dyn BackingSource>, FileFingerprint)> {
     #[cfg(windows)]
     {
-        let source = Arc::new(super::mmap_win32::NativeFile::open(path)?);
+        let source = Arc::new(super::mmap_win32::NativeFile::open_with_policy(
+            path, policy,
+        )?);
         let fingerprint = source.fingerprint();
         Ok((source, fingerprint))
     }
     #[cfg(not(windows))]
     {
-        let source = Arc::new(FileSource::open(path)?);
-        let metadata = std::fs::metadata(path)?;
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |duration| duration.as_nanos() as u64);
-        let fingerprint = FileFingerprint {
-            volume_serial: 0,
-            file_index: 0,
-            file_size: metadata.len(),
-            last_write_time: modified,
-        };
+        let source = Arc::new(FileSource::open_with_policy(path, policy)?);
+        let fingerprint = portable_fingerprint(path, source.len())?;
         Ok((source, fingerprint))
     }
+}
+
+/// Builds a platform-neutral timestamp and length fingerprint when no Win32 identity is available.
+fn portable_fingerprint(path: &Path, file_size: u64) -> std::io::Result<FileFingerprint> {
+    let metadata = std::fs::metadata(path)?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| duration.as_nanos() as u64);
+    Ok(FileFingerprint {
+        volume_serial: 0,
+        file_index: 0,
+        file_size,
+        last_write_time: modified,
+    })
 }
 
 /// Opens a source wrapped in the copied-window lease manager.

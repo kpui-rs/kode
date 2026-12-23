@@ -4,9 +4,48 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
+use super::index::{MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex};
 use crate::PieceSummary;
+
+/// Source consistency mode selected while capturing or opening a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SourceConsistencyPolicy {
+    /// Immutable, owned bytes captured from a small file.
+    OwnedMemory,
+    /// A stable file identity opened without write sharing.
+    StableHandle,
+    /// A source that may change externally and must remain read-only.
+    LiveReadOnly,
+}
+
+/// Priority class for a bounded positional source read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadClass {
+    /// Background sparse-index work uses only its two reserved slots.
+    Background,
+    /// Interactive work uses its two reserved slots.
+    Interactive,
+}
+
+/// Cancellation signal observed while a positional read is pending.
+#[derive(Clone, Debug, Default)]
+pub struct ReadCancellation(Arc<AtomicBool>);
+
+impl ReadCancellation {
+    /// Requests cancellation of reads using this signal.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Returns whether cancellation has been requested.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
 
 /// Read-only byte source whose ranges are addressed with 64-bit offsets.
 pub trait BackingSource: Send + Sync + std::fmt::Debug {
@@ -26,6 +65,43 @@ pub trait BackingSource: Send + Sync + std::fmt::Debug {
 
     /// Reports whether the byte offset is a UTF-8 scalar boundary.
     fn is_boundary(&self, offset: u64) -> std::io::Result<bool>;
+
+    /// Copies a positional range using the requested reservation class.
+    fn read_at_with_class(
+        &self,
+        offset: u64,
+        destination: &mut [u8],
+        _class: ReadClass,
+    ) -> std::io::Result<usize> {
+        self.read_at(offset, destination)
+    }
+
+    /// Copies a positional range while observing a caller-owned cancellation signal.
+    fn read_at_cancellable(
+        &self,
+        offset: u64,
+        destination: &mut [u8],
+        class: ReadClass,
+        cancellation: &ReadCancellation,
+    ) -> std::io::Result<usize> {
+        if cancellation.is_cancelled() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "positional read cancelled",
+            ));
+        }
+        self.read_at_with_class(offset, destination, class)
+    }
+
+    /// Returns the source consistency policy represented by this source.
+    fn consistency_policy(&self) -> SourceConsistencyPolicy {
+        SourceConsistencyPolicy::OwnedMemory
+    }
+
+    /// Returns the progressive index attached to this source, when present.
+    fn progressive_index(&self) -> Option<Arc<ProgressiveSparseIndex>> {
+        None
+    }
 }
 
 /// File-backed source with copied reads and a serialized seek/read pair.
@@ -33,16 +109,35 @@ pub trait BackingSource: Send + Sync + std::fmt::Debug {
 pub(crate) struct FileSource {
     file: Mutex<File>,
     len: u64,
+    index: Option<Arc<ProgressiveSparseIndex>>,
+    policy: SourceConsistencyPolicy,
 }
 
 impl FileSource {
     /// Opens a file as a read-only source and captures its current length.
     pub(crate) fn open(path: &std::path::Path) -> std::io::Result<Self> {
+        Self::open_with_policy(path, SourceConsistencyPolicy::StableHandle)
+    }
+
+    /// Opens a portable read-only source with the requested policy identity.
+    pub(crate) fn open_with_policy(
+        path: &std::path::Path,
+        policy: SourceConsistencyPolicy,
+    ) -> std::io::Result<Self> {
         let file = File::open(path)?;
         let len = file.metadata()?.len();
+        let index = if len >= crate::MMAP_STRATEGY_THRESHOLD_BYTES
+            || policy == SourceConsistencyPolicy::LiveReadOnly
+        {
+            Some(Arc::new(ProgressiveSparseIndex::new(len)?))
+        } else {
+            None
+        };
         Ok(Self {
             file: Mutex::new(file),
             len,
+            index,
+            policy,
         })
     }
 }
@@ -73,59 +168,17 @@ impl BackingSource for FileSource {
                 "source summary range out of bounds",
             ));
         }
-        let mut cursor = start;
-        let mut result = PieceSummary::empty();
-        let mut bytes = vec![0_u8; 4096 + 4];
-        while cursor < end {
-            let wanted = usize::try_from((end - cursor).min(4096)).unwrap_or(4096);
-            let count = self.read_at(cursor, &mut bytes[..wanted])?;
-            if count == 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "source changed during summary",
-                ));
-            }
-            let mut valid = count;
-            while valid > 0 && std::str::from_utf8(&bytes[..valid]).is_err() {
-                valid -= 1;
-            }
-            if valid == 0 {
-                let mut extended = count;
-                while extended < bytes.len() && cursor + (extended as u64) < end {
-                    let extra =
-                        self.read_at(cursor + extended as u64, &mut bytes[extended..extended + 1])?;
-                    if extra == 0 {
-                        break;
-                    }
-                    extended += extra;
-                    if std::str::from_utf8(&bytes[..extended]).is_ok() {
-                        valid = extended;
-                        break;
-                    }
-                }
-            }
-            if valid == 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "source contains invalid UTF-8",
-                ));
-            }
-            let text = std::str::from_utf8(&bytes[..valid]).map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "source contains invalid UTF-8",
-                )
-            })?;
-            result = result.combine(PieceSummary::from_utf8(text));
-            cursor += valid as u64;
+        if let Some(summary) = self
+            .index
+            .as_ref()
+            .and_then(|index| index.summary_if_ready(start, end))
+        {
+            return Ok(summary);
         }
-        if cursor != end {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "summary endpoint splits a UTF-8 scalar",
-            ));
+        if end - start > MAX_POSITIONAL_READ_BYTES as u64 && self.index.is_some() {
+            return Ok(PieceSummary::pending(end - start));
         }
-        Ok(result)
+        summarize_source(self, start, end)
     }
 
     fn is_boundary(&self, offset: u64) -> std::io::Result<bool> {
@@ -141,20 +194,72 @@ impl BackingSource for FileSource {
         }
         Ok(byte[0] & 0b1100_0000 != 0b1000_0000)
     }
+
+    fn consistency_policy(&self) -> SourceConsistencyPolicy {
+        self.policy
+    }
+
+    fn progressive_index(&self) -> Option<Arc<ProgressiveSparseIndex>> {
+        self.index.as_ref().map(Arc::clone)
+    }
+}
+
+/// Summarizes a bounded range without traversing the rest of its source.
+pub(super) fn summarize_source(
+    source: &dyn BackingSource,
+    start: u64,
+    end: u64,
+) -> std::io::Result<PieceSummary> {
+    let mut cursor = start;
+    let mut summary = PieceSummary::empty();
+    let mut bytes = vec![0_u8; MAX_POSITIONAL_READ_BYTES + 4];
+    while cursor < end {
+        let wanted = (end - cursor).min(MAX_POSITIONAL_READ_BYTES as u64) as usize;
+        let count = source.read_at(cursor, &mut bytes[..wanted])?;
+        if count == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "source changed during summary",
+            ));
+        }
+        let mut valid = count;
+        while valid > 0 && std::str::from_utf8(&bytes[..valid]).is_err() {
+            valid -= 1;
+        }
+        if valid == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "source contains invalid UTF-8",
+            ));
+        }
+        let text = std::str::from_utf8(&bytes[..valid]).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "source contains invalid UTF-8",
+            )
+        })?;
+        summary = summary.combine(PieceSummary::from_utf8(text));
+        cursor += valid as u64;
+    }
+    if cursor != end {
+        return Ok(PieceSummary::pending(end - start));
+    }
+    Ok(summary)
 }
 
 /// A bounded view over another source, used to hide an encoding BOM from document coordinates.
 #[derive(Debug)]
 pub(crate) struct SliceSource {
-    source: std::sync::Arc<dyn BackingSource>,
+    source: Arc<dyn BackingSource>,
     start: u64,
     len: u64,
+    index: Option<Arc<ProgressiveSparseIndex>>,
 }
 
 impl SliceSource {
     /// Creates a source view over `start..start + len` after validating its bounds.
     pub(crate) fn new(
-        source: std::sync::Arc<dyn BackingSource>,
+        source: Arc<dyn BackingSource>,
         start: u64,
         len: u64,
     ) -> std::io::Result<Self> {
@@ -164,7 +269,17 @@ impl SliceSource {
                 "source slice is out of bounds",
             ));
         }
-        Ok(Self { source, start, len })
+        let index = if source.progressive_index().is_some() {
+            Some(Arc::new(ProgressiveSparseIndex::new(len)?))
+        } else {
+            None
+        };
+        Ok(Self {
+            source,
+            start,
+            len,
+            index,
+        })
     }
 }
 
@@ -173,10 +288,14 @@ impl BackingSource for SliceSource {
         self.len
     }
     fn read_at(&self, offset: u64, destination: &mut [u8]) -> std::io::Result<usize> {
-        if offset > self.len {
+        if offset >= self.len || destination.is_empty() {
             return Ok(0);
         }
-        self.source.read_at(self.start + offset, destination)
+        let amount = destination
+            .len()
+            .min(usize::try_from(self.len - offset).unwrap_or(usize::MAX));
+        self.source
+            .read_at(self.start + offset, &mut destination[..amount])
     }
     fn summarize(&self, start: u64, end: u64) -> std::io::Result<PieceSummary> {
         if start > end || end > self.len {
@@ -185,10 +304,61 @@ impl BackingSource for SliceSource {
                 "source slice summary range is out of bounds",
             ));
         }
+        if let Some(summary) = self
+            .index
+            .as_ref()
+            .and_then(|index| index.summary_if_ready(start, end))
+        {
+            return Ok(summary);
+        }
+        if self.index.is_some() && end - start > MAX_POSITIONAL_READ_BYTES as u64 {
+            return Ok(PieceSummary::pending(end - start));
+        }
         self.source.summarize(self.start + start, self.start + end)
     }
     fn is_boundary(&self, offset: u64) -> std::io::Result<bool> {
         Ok(offset <= self.len && self.source.is_boundary(self.start + offset)?)
+    }
+    fn read_at_with_class(
+        &self,
+        offset: u64,
+        destination: &mut [u8],
+        class: ReadClass,
+    ) -> std::io::Result<usize> {
+        if offset > self.len {
+            return Ok(0);
+        }
+        let amount = destination
+            .len()
+            .min(usize::try_from(self.len - offset).unwrap_or(usize::MAX));
+        self.source
+            .read_at_with_class(self.start + offset, &mut destination[..amount], class)
+    }
+    fn read_at_cancellable(
+        &self,
+        offset: u64,
+        destination: &mut [u8],
+        class: ReadClass,
+        cancellation: &ReadCancellation,
+    ) -> std::io::Result<usize> {
+        if offset >= self.len {
+            return Ok(0);
+        }
+        let amount = destination
+            .len()
+            .min(usize::try_from(self.len - offset).unwrap_or(usize::MAX));
+        self.source.read_at_cancellable(
+            self.start + offset,
+            &mut destination[..amount],
+            class,
+            cancellation,
+        )
+    }
+    fn consistency_policy(&self) -> SourceConsistencyPolicy {
+        self.source.consistency_policy()
+    }
+    fn progressive_index(&self) -> Option<Arc<ProgressiveSparseIndex>> {
+        self.index.as_ref().map(Arc::clone)
     }
 }
 

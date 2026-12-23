@@ -159,7 +159,7 @@ impl UndoTree {
 
     /// Applies the newest inverse transaction, if any.
     pub fn undo(&mut self, buffer: &mut TextBuffer) -> Result<bool, BufferError> {
-        let Some(entry) = self.undo.pop() else {
+        let Some(entry) = self.undo.last().cloned() else {
             return Ok(false);
         };
         let transaction = EditTransaction::new(
@@ -169,6 +169,7 @@ impl UndoTree {
             entry.before.clone(),
         );
         let inverse = buffer.apply_transaction(&transaction)?;
+        let _ = self.undo.pop();
         self.redo.push(HistoryEntry {
             forward: entry.forward,
             inverse,
@@ -181,7 +182,7 @@ impl UndoTree {
 
     /// Reapplies the newest undone transaction, if any.
     pub fn redo(&mut self, buffer: &mut TextBuffer) -> Result<bool, BufferError> {
-        let Some(entry) = self.redo.pop() else {
+        let Some(entry) = self.redo.last().cloned() else {
             return Ok(false);
         };
         let transaction = EditTransaction::new(
@@ -191,6 +192,7 @@ impl UndoTree {
             entry.after.clone(),
         );
         let inverse = buffer.apply_transaction(&transaction)?;
+        let _ = self.redo.pop();
         self.undo.push(HistoryEntry {
             forward: entry.forward,
             inverse,
