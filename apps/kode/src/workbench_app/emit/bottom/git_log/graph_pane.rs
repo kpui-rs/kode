@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Center Git Log pane: full filter bar + paginated commit rows with lane-colored graph dots.
+//! Center Git Log pane: localized filter bar, paginated commit rows, and lane-colored dots.
 
 use kode_git::GitLogCommit;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
@@ -28,7 +28,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             writer.text_static(
                 node.child(3),
                 context.styles.text.dim,
-                "Open a Git repository to inspect history.",
+                "打开 Git 仓库以查看提交历史",
             );
             return;
         }
@@ -36,7 +36,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             writer.text_static(
                 node.child(4),
                 context.styles.text.dim,
-                "No commits match the active filter.",
+                "没有匹配当前筛选条件的提交",
             );
         } else {
             let rows = node.child(20);
@@ -58,6 +58,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     });
 }
 
+/// Emits compact localized pagination without duplicating a Next button beside the Load More button.
 fn emit_pagination_footer(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -72,23 +73,29 @@ fn emit_pagination_footer(
             let prev = node.child(1);
             writer.begin_container(prev, styles.diff_badge);
             writer.on_click(g3_action(context, G3Command::GitLogGraphPageUp));
-            writer.text_static(prev.child(1), context.styles.text.accent, "Prev Commits");
-            writer.end();
-        }
-        if end < data.commits.len() {
-            let next = node.child(2);
-            writer.begin_container(next, styles.diff_badge);
-            writer.on_click(g3_action(context, G3Command::GitLogGraphPageDown));
-            writer.text_static(next.child(1), context.styles.text.accent, "Next Commits");
+            writer.text_static(prev.child(1), context.styles.text.accent, "上一页");
             writer.end();
         }
         if data.has_more {
             let more = node.child(3);
-            writer.begin_container(more, styles.diff_fold_bar);
+            writer.begin_container(more, styles.diff_badge);
             writer.on_click(g3_action(context, G3Command::GitLogLoadMore));
             writer.text_static(more.child(1), context.styles.text.accent, "加载更多提交…");
             writer.end();
+        } else if end < data.commits.len() {
+            let next = node.child(2);
+            writer.begin_container(next, styles.diff_badge);
+            writer.on_click(g3_action(context, G3Command::GitLogGraphPageDown));
+            writer.text_static(next.child(1), context.styles.text.accent, "下一页");
+            writer.end();
         }
+        spacer(writer, context, node.child(4));
+        let count_text = if data.commits.is_empty() {
+            "0".to_owned()
+        } else {
+            format!("{}-{}/{}", start + 1, end, data.commits.len())
+        };
+        writer.text_styled(node.child(5), context.styles.text.dim, &count_text);
     });
 }
 
@@ -98,7 +105,7 @@ fn emit_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     writer.container(node, styles.log_filter_bar, |writer| {
         writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
         let query_label = if filter.query.trim().is_empty() {
-            "Text or hash"
+            "搜索提交或哈希…"
         } else {
             filter.query.as_str()
         };
@@ -119,19 +126,19 @@ fn emit_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             filter.case_sensitive,
             G3Command::GitLogToggleCase,
         );
-        let branch = filter.branch.as_deref().unwrap_or("All");
+        let branch = filter.branch.as_deref().unwrap_or("全部");
         writer.container(node.child(5), styles.log_chip, |writer| {
             writer.text_styled(node.child(5).child(1), context.styles.text.muted, branch);
         });
-        let author = filter.author.as_deref().unwrap_or("Author");
+        let author = filter.author.as_deref().unwrap_or("作者");
         writer.container(node.child(6), styles.log_chip, |writer| {
             writer.text_styled(node.child(6).child(1), context.styles.text.muted, author);
         });
-        let date = filter.date_from.as_deref().unwrap_or("Date");
+        let date = filter.date_from.as_deref().unwrap_or("日期");
         writer.container(node.child(7), styles.log_chip, |writer| {
             writer.text_styled(node.child(7).child(1), context.styles.text.muted, date);
         });
-        let path = filter.path.as_deref().unwrap_or("Path");
+        let path = filter.path.as_deref().unwrap_or("路径");
         writer.container(node.child(8), styles.log_chip, |writer| {
             writer.text_styled(node.child(8).child(1), context.styles.text.muted, path);
         });
@@ -224,32 +231,68 @@ fn emit_commit_row(
             }
         },
     );
-    if let Some(first_ref) = commit.refs.first() {
-        let short_ref = truncate_chars(first_ref, 16);
+    let ref_budget = commit.refs.first().map_or(0.0, |first_ref| {
+        let short = truncate_width(first_ref, 14);
+        let cols = display_width(&short) as f32;
         writer.container(node.child(2), styles.log_chip_active, |writer| {
-            writer.text_styled(
-                node.child(2).child(1),
-                context.styles.text.accent,
-                &short_ref,
-            );
+            writer.text_styled(node.child(2).child(1), context.styles.text.accent, &short);
         });
-    }
-    let short_subject = truncate_chars(&commit.subject, 46);
-    let short_author = truncate_chars(&commit.author, 12);
+        cols * 7.0 + 18.0
+    });
+    let subject_cols = commit_subject_budget_cols(context, lanes, ref_budget);
+    let short_subject = truncate_width(&commit.subject, subject_cols);
+    let short_author = truncate_width(&commit.author, 10);
+    let short_date = compact_date(&commit.date);
     writer.text_styled(node.child(3), context.styles.text.body, &short_subject);
     spacer(writer, context, node.child(4));
     writer.text_styled(node.child(5), context.styles.text.dim, &short_author);
-    writer.text_styled(node.child(6), context.styles.text.dim, &commit.date);
+    writer.text_styled(node.child(6), context.styles.text.dim, &short_date);
     writer.end();
 }
 
-/// Truncates text cleanly by Unicode scalar values and appends `…` when clipped.
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let prefix: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{prefix}…")
+/// Computes responsive display-column budget for the commit subject so author and date never overlap.
+fn commit_subject_budget_cols(context: &RenderContext<'_>, lanes: usize, ref_px: f32) -> usize {
+    let rail_and_refs = if context.shell.git_tree_collapsed {
+        28.0 + 1.0
     } else {
-        prefix
+        28.0 + 164.0 + 2.0
+    };
+    let center_w =
+        (context.viewport.width.0 - 76.0 - 18.0 - rail_and_refs - 300.0 - 1.0).max(240.0);
+    let reserved = lanes as f32 * 12.0 + ref_px + 76.0 + 76.0 + 40.0;
+    let usable = (center_w - reserved).max(110.0);
+    (usable / 7.2).floor().clamp(16.0, 46.0) as usize
+}
+
+/// Returns the display column width (`1` for ASCII, `2` for wide Unicode scalars).
+pub(super) fn display_width(text: &str) -> usize {
+    text.chars()
+        .map(|ch| if ch.is_ascii() { 1 } else { 2 })
+        .sum()
+}
+
+/// Keeps the compact date token (`YYYY-MM-DD`) so long timestamps never crowd the subject column.
+fn compact_date(raw: &str) -> String {
+    let token = raw.split_whitespace().next().unwrap_or(raw);
+    truncate_width(token, 10)
+}
+
+/// Truncates text by display column width (`1` ASCII, `2` CJK/wide) and appends `…` when clipped.
+pub(super) fn truncate_width(text: &str, max_cols: usize) -> String {
+    if max_cols == 0 || display_width(text) <= max_cols {
+        return text.to_owned();
     }
+    let limit = max_cols.saturating_sub(1);
+    let mut used = 0_usize;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let w = if ch.is_ascii() { 1 } else { 2 };
+        if used + w > limit {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push('…');
+    out
 }

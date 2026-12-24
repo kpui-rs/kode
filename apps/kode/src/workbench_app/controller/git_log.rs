@@ -18,6 +18,7 @@ use kode_git::{
     build_commit_file_tree, flatten_commit_files, load_commit_details, load_refs,
 };
 
+use self::diff::DEFAULT_DIFF_VISIBLE_ROWS;
 pub(crate) use self::types::{DiffViewData, GitLogViewData};
 
 const DEFAULT_PAGE_SIZE: usize = 30;
@@ -42,6 +43,7 @@ pub(crate) struct GitLogController {
     diff_active_hunk: usize,
     diff_active_hunk_id: Option<HunkId>,
     diff_scroll_row: usize,
+    diff_visible_rows: usize,
     diff_file_list: Vec<(String, Option<String>)>,
     diff_file_index: usize,
     diff_snapshot_seq: u64,
@@ -50,18 +52,34 @@ pub(crate) struct GitLogController {
 }
 
 impl GitLogController {
-    /// Maximum diff rows emitted inside one virtual viewport window.
-    pub(crate) const MAX_RENDERED_DIFF_ROWS: usize = 200;
+    /// Single source of truth for diff content rows, half-panes, gutters, and fold bars.
+    pub(crate) const DIFF_ROW_HEIGHT_PX: f64 = diff::DIFF_ROW_HEIGHT_PX;
+    /// Single source of truth for the Side-by-Side revision header bar height.
+    pub(crate) const DIFF_HEADER_HEIGHT_PX: f64 = diff::DIFF_HEADER_HEIGHT_PX;
     /// Maximum commit graph rows emitted inside one virtual viewport window.
     pub(crate) const MAX_VISIBLE_GRAPH_COMMITS: usize = 8;
     /// Maximum changed-file detail rows emitted inside one virtual viewport window.
     pub(crate) const MAX_VISIBLE_DETAIL_ROWS: usize = 48;
 
+    /// Computes the measured visible diff row budget from viewport height, drawer mode, and layout.
+    pub(crate) fn visible_diff_rows(
+        viewport_height: f32,
+        drawer: crate::workbench_app::shell_state::DrawerMode,
+        layout: DiffViewLayout,
+    ) -> usize {
+        diff::visible_diff_rows(viewport_height, drawer, layout)
+    }
+
+    /// Computes the maximum legal top-row offset so the diff surface never scrolls into blank space.
+    pub(crate) const fn max_diff_scroll_row(total_rows: usize, visible_rows: usize) -> usize {
+        diff::max_diff_scroll_row(total_rows, visible_rows)
+    }
+
     /// Returns the shared viewport page size used identically by projection, emit, and paging.
     pub(crate) const fn diff_page_size(layout: DiffViewLayout) -> usize {
         match layout {
-            DiffViewLayout::SideBySide | DiffViewLayout::Unified => Self::MAX_RENDERED_DIFF_ROWS,
-            DiffViewLayout::TopBottom => Self::MAX_RENDERED_DIFF_ROWS / 2,
+            DiffViewLayout::SideBySide | DiffViewLayout::Unified => DEFAULT_DIFF_VISIBLE_ROWS,
+            DiffViewLayout::TopBottom => DEFAULT_DIFF_VISIBLE_ROWS / 2,
         }
     }
 
@@ -91,6 +109,7 @@ impl GitLogController {
             diff_active_hunk: 0,
             diff_active_hunk_id: None,
             diff_scroll_row: 0,
+            diff_visible_rows: DEFAULT_DIFF_VISIBLE_ROWS,
             diff_file_list: Vec::new(),
             diff_file_index: 0,
             diff_snapshot_seq: 1,

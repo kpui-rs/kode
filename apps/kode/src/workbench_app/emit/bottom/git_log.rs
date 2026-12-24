@@ -5,11 +5,14 @@
 mod details_pane;
 mod graph_pane;
 
-use kode_git::GitRefKind;
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kode_git::{GitRefEntry, GitRefKind};
+use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
 
-use super::super::common::{RenderContext, g3_action, icon_button, key};
-use crate::workbench_app::messages::G3Command;
+use super::super::common::{RenderContext, command_action, g3_action, icon_button, key, spacer};
+use crate::workbench_app::messages::{Command, G3Command};
+use crate::workbench_app::shell_state::{DrawerMode, ListViewport, split_bottom_height};
+
+const REF_ROW_HEIGHT_PX: f32 = 22.0;
 
 /// Emits the complete 3-pane Git Log workbench inside the bottom `Git` tool body.
 pub(super) fn emit_log(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -40,8 +43,9 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
             writer.text_static(
                 root.child(1).child(1),
                 context.styles.text.muted,
-                "Git Console (Redacted Audit Log)",
+                "Git 控制台（已脱敏审计日志）",
             );
+            spacer(writer, context, root.child(1).child(3));
             icon_button(
                 writer,
                 root.child(1).child(2),
@@ -55,11 +59,7 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
         writer.end();
         let entries = &context.view.git_log.console_entries;
         if entries.is_empty() {
-            writer.text_static(
-                root.child(3),
-                context.styles.text.dim,
-                "No Git commands recorded yet.",
-            );
+            writer.text_static(root.child(3), context.styles.text.dim, "暂无 Git 执行记录");
             return;
         }
         for entry in entries.iter().rev().take(60) {
@@ -90,25 +90,49 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
     });
 }
 
-/// Emits the far-left 28px vertical 8-icon utility rail.
+/// Emits the far-left 28px vertical 8-icon utility rail matching the v7 specification.
 fn emit_vertical_rail(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
-    let icons = [
-        (IconId::CollapseAll, G3Command::GitLogToggleTreeCollapse),
-        (IconId::GitBranch, G3Command::GitLogLocateHead),
-        (IconId::Refresh, G3Command::GitLogRefresh),
-        (IconId::GitPull, G3Command::GitLogFetch),
-        (IconId::Search, G3Command::GitLogToggleFilterBar),
-        (IconId::Sliders, G3Command::GitLogToggleOptions),
-        (IconId::ExpandAll, G3Command::GitLogExpandAll),
-        (IconId::Settings, G3Command::GitLogCollapseAll),
+    let icons: [(IconId, bool, BoundAction); 8] = [
+        (
+            IconId::CollapseAll,
+            context.shell.git_tree_collapsed,
+            g3_action(context, G3Command::GitLogToggleTreeCollapse),
+        ),
+        (
+            IconId::Plus,
+            false,
+            command_action(context, Command::ToggleBranchPopup),
+        ),
+        (
+            IconId::GitPull,
+            false,
+            g3_action(context, G3Command::GitLogFetch),
+        ),
+        (IconId::Trash, false, command_action(context, Command::Noop)),
+        (
+            IconId::Locate,
+            false,
+            g3_action(context, G3Command::GitLogLocateHead),
+        ),
+        (
+            IconId::Settings,
+            context.shell.git_options_open,
+            g3_action(context, G3Command::GitLogToggleOptions),
+        ),
+        (
+            IconId::ExpandAll,
+            false,
+            g3_action(context, G3Command::GitLogExpandAll),
+        ),
+        (
+            IconId::CollapseAll,
+            false,
+            g3_action(context, G3Command::GitLogCollapseAll),
+        ),
     ];
     writer.container(node, styles.log_rail, |writer| {
-        for (idx, (icon, cmd)) in icons.iter().enumerate() {
-            let active = (*cmd == G3Command::GitLogToggleTreeCollapse
-                && context.shell.git_tree_collapsed)
-                || (*cmd == G3Command::GitLogToggleFilterBar && context.shell.git_filter_bar_open)
-                || (*cmd == G3Command::GitLogToggleOptions && context.shell.git_options_open);
+        for (idx, (icon, active, action)) in icons.into_iter().enumerate() {
             let btn_style = if active {
                 styles.diff_icon_btn_active
             } else {
@@ -123,71 +147,213 @@ fn emit_vertical_rail(writer: &mut SlotWriter, context: &RenderContext<'_>, node
                 writer,
                 node.child(idx as u64 + 1),
                 btn_style,
-                *icon,
+                icon,
                 fg,
-                g3_action(context, *cmd),
+                action,
             );
         }
     });
 }
 
-/// Emits the searchable branch/tag tree pane (HEAD, Local, Remote, Tags with ahead/behind).
+enum RefRow<'a> {
+    Header(&'static str, u64),
+    Entry(usize, &'a GitRefEntry),
+}
+
+/// Emits the virtualized branch/tag tree pane (HEAD, local, remote, and tags with ahead/behind).
 fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
+    let flat_rows = collect_ref_rows(&data.refs);
+    let visible_rows = refs_visible_rows(context);
+    let vp = ListViewport::new(
+        context.shell.w6.scroll.git_refs,
+        visible_rows,
+        0,
+        flat_rows.len(),
+    );
+    let track_px = visible_rows as f32 * REF_ROW_HEIGHT_PX;
     writer.container(node, styles.log_refs_pane, |writer| {
         let heading = format!("分支 / 标签 · {}", data.refs.len());
         writer.text_styled(node.child(1), context.styles.text.dim, &heading);
-        let groups = [
-            (GitRefKind::Head, "HEAD"),
-            (GitRefKind::Local, "Local"),
-            (GitRefKind::Remote, "Remote"),
-            (GitRefKind::Tag, "Tags"),
-        ];
-        let mut group_id = 10_u64;
-        for (kind, title) in groups {
-            let items: Vec<(usize, &kode_git::GitRefEntry)> = data
-                .refs
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| entry.kind == kind)
-                .collect();
-            if items.is_empty() {
-                continue;
-            }
-            writer.text_styled(node.child(group_id), context.styles.text.dim, title);
-            group_id += 1;
-            for (index, entry) in items.into_iter().take(12) {
-                let row_node = node.child(100 + index as u64);
-                let selected = data.filter.branch.as_deref() == Some(entry.name.as_str())
-                    || (kind == GitRefKind::Head && data.filter.branch.is_none());
-                let style = if selected {
-                    styles.log_row_selected
-                } else {
-                    styles.log_row
-                };
-                writer.begin_container(row_node, style);
-                writer.on_click(context.routes.git_log_select_branch.bind(index as u64));
-                let icon = match kind {
-                    GitRefKind::Tag => IconId::Tag,
-                    _ => IconId::GitBranch,
-                };
-                writer.icon(row_node.child(1), icon, context.styles.text.muted);
-                writer.text_styled(
-                    row_node.child(2),
-                    if entry.is_current {
-                        context.styles.text.accent
-                    } else {
-                        context.styles.text.body
-                    },
-                    &entry.name,
-                );
-                if entry.ahead > 0 || entry.behind > 0 {
-                    let diverge = format!("+{} -{}", entry.ahead, entry.behind);
-                    writer.text_styled(row_node.child(3), context.styles.text.dim, &diverge);
+        if context.shell.git_options_open {
+            emit_options_popover(writer, context, node.child(2));
+        }
+        let body_row = node.child(3);
+        writer.container(body_row, styles.diff_body_row, |writer| {
+            let list = body_row.child(1);
+            writer.container(list, styles.log_center_pane, |writer| {
+                for row in &flat_rows[vp.visible_range()] {
+                    match row {
+                        RefRow::Header(title, gid) => {
+                            writer.text_styled(list.child(*gid), context.styles.text.dim, title);
+                        }
+                        RefRow::Entry(index, entry) => {
+                            emit_ref_entry(
+                                writer,
+                                context,
+                                list.child(100 + *index as u64),
+                                *index,
+                                entry,
+                            );
+                        }
+                    }
                 }
-                writer.end();
+            });
+            if let Some((top_px, thumb_px)) = vp.scrollbar_thumb(track_px) {
+                let travel = (track_px - thumb_px).max(1.0);
+                let progress = (top_px / travel).clamp(0.0, 1.0);
+                let track = if progress < 0.33 {
+                    styles.scroll_track_top
+                } else if progress > 0.66 {
+                    styles.scroll_track_bot
+                } else {
+                    styles.scroll_track_mid
+                };
+                writer.container(body_row.child(2), track, |writer| {
+                    writer.begin_container(
+                        body_row.child(2).child(1),
+                        context.styles.shell.dock.scrollbar_thumb,
+                    );
+                    writer.end();
+                });
+            }
+        });
+    });
+}
+
+fn collect_ref_rows(refs: &[GitRefEntry]) -> Vec<RefRow<'_>> {
+    let groups = [
+        (GitRefKind::Head, "HEAD", 10_u64),
+        (GitRefKind::Local, "本地", 11_u64),
+        (GitRefKind::Remote, "远程", 12_u64),
+        (GitRefKind::Tag, "标签", 13_u64),
+    ];
+    let mut rows = Vec::new();
+    for (kind, title, gid) in groups {
+        let mut has_any = false;
+        for (index, entry) in refs.iter().enumerate() {
+            if entry.kind == kind {
+                if !has_any {
+                    rows.push(RefRow::Header(title, gid));
+                    has_any = true;
+                }
+                rows.push(RefRow::Entry(index, entry));
             }
         }
+    }
+    rows
+}
+
+fn emit_ref_entry(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row_node: NodeKey,
+    index: usize,
+    entry: &GitRefEntry,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let data = &context.view.git_log;
+    let selected = data.filter.branch.as_deref() == Some(entry.name.as_str())
+        || (entry.kind == GitRefKind::Head && data.filter.branch.is_none());
+    let style = if selected {
+        styles.log_row_selected
+    } else {
+        styles.log_row
+    };
+    let has_diverge = entry.ahead > 0 || entry.behind > 0;
+    let max_cols = if has_diverge { 10 } else { 15 };
+    let label = graph_pane::truncate_width(&entry.name, max_cols);
+    writer.begin_container(row_node, style);
+    writer.on_click(context.routes.git_log_select_branch.bind(index as u64));
+    let icon = match entry.kind {
+        GitRefKind::Tag => IconId::Tag,
+        _ => IconId::GitBranch,
+    };
+    writer.icon(row_node.child(1), icon, context.styles.text.muted);
+    writer.text_styled(
+        row_node.child(2),
+        if entry.is_current {
+            context.styles.text.accent
+        } else {
+            context.styles.text.body
+        },
+        &label,
+    );
+    if has_diverge {
+        let diverge = format!("+{} -{}", entry.ahead, entry.behind);
+        writer.text_styled(row_node.child(3), context.styles.text.dim, &diverge);
+    }
+    writer.end();
+}
+
+/// Renders the branch-view options popover when `git_options_open` is active.
+fn emit_options_popover(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let styles = &context.styles.shell.git_diff;
+    let tree_mode = context.view.git_log.tree_mode;
+    writer.container(node, styles.log_options_bar, |writer| {
+        writer.container(
+            node.child(1),
+            context.styles.shell.frame.fit_row,
+            |writer| {
+                writer.text_static(
+                    node.child(1).child(1),
+                    context.styles.text.title,
+                    "分支视图选项",
+                );
+                spacer(writer, context, node.child(1).child(2));
+                let close = node.child(1).child(3);
+                writer.begin_container(close, styles.log_chip);
+                writer.on_click(g3_action(context, G3Command::GitLogToggleOptions));
+                writer.text_static(close.child(1), context.styles.text.muted, "关闭");
+                writer.end();
+            },
+        );
+        writer.text_static(
+            node.child(2),
+            context.styles.text.dim,
+            "点击分支：筛选提交图",
+        );
+        let group_btn = node.child(3);
+        let group_label = if tree_mode {
+            "目录分组：开启"
+        } else {
+            "目录分组：平铺"
+        };
+        writer.begin_container(
+            group_btn,
+            if tree_mode {
+                styles.log_chip_active
+            } else {
+                styles.log_chip
+            },
+        );
+        writer.on_click(g3_action(context, G3Command::GitLogToggleTreeFlat));
+        writer.text_static(
+            group_btn.child(1),
+            if tree_mode {
+                context.styles.text.accent
+            } else {
+                context.styles.text.muted
+            },
+            group_label,
+        );
+        writer.end();
+        writer.text_static(node.child(4), context.styles.text.dim, "显示标签：已启用");
     });
+}
+
+fn refs_visible_rows(context: &RenderContext<'_>) -> usize {
+    let bottom_h = match context.drawer {
+        DrawerMode::Hidden => 0.0,
+        DrawerMode::Split => split_bottom_height(context.viewport.height.0, context.diff_toolbar),
+        DrawerMode::FullBody => (context.viewport.height.0 - 66.0).max(120.0),
+    };
+    let options_h = if context.shell.git_options_open {
+        92.0
+    } else {
+        0.0
+    };
+    let available = (bottom_h - 32.0 - 28.0 - options_h).max(REF_ROW_HEIGHT_PX * 3.0);
+    (available / REF_ROW_HEIGHT_PX).floor().max(3.0) as usize
 }
