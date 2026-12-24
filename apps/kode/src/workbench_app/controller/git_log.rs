@@ -29,6 +29,8 @@ pub(crate) struct DiffViewData {
     pub(crate) layout: DiffViewLayout,
     pub(crate) ignore_whitespace: bool,
     pub(crate) allows_stage: bool,
+    pub(crate) allows_revert: bool,
+    pub(crate) is_commit_diff: bool,
     pub(crate) added_lines: u64,
     pub(crate) removed_lines: u64,
     pub(crate) hunk_count: usize,
@@ -91,9 +93,17 @@ impl GitLogController {
     /// Maximum diff rows emitted inside one virtual viewport window.
     pub(crate) const MAX_RENDERED_DIFF_ROWS: usize = 200;
     /// Maximum commit graph rows emitted inside one virtual viewport window.
-    pub(crate) const MAX_VISIBLE_GRAPH_COMMITS: usize = 30;
+    pub(crate) const MAX_VISIBLE_GRAPH_COMMITS: usize = 8;
     /// Maximum changed-file detail rows emitted inside one virtual viewport window.
     pub(crate) const MAX_VISIBLE_DETAIL_ROWS: usize = 48;
+
+    /// Returns the shared viewport page size used identically by projection, emit, and paging.
+    pub(crate) const fn diff_page_size(layout: DiffViewLayout) -> usize {
+        match layout {
+            DiffViewLayout::SideBySide | DiffViewLayout::Unified => Self::MAX_RENDERED_DIFF_ROWS,
+            DiffViewLayout::TopBottom => Self::MAX_RENDERED_DIFF_ROWS / 2,
+        }
+    }
 
     /// Initializes the controller lazily without blocking startup on full history scans.
     pub(crate) fn new(root: PathBuf) -> Self {

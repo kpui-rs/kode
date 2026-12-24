@@ -404,3 +404,65 @@ fn revert_hunk_allowed_for_index_and_head_vs_index_only() {
             .is_err()
     );
 }
+
+#[test]
+fn historical_rename_diff_uses_old_path_for_parent_blob() {
+    let temp = TempGitRepo::new("rename-old-path");
+    let old_path = "文档/示例.txt";
+    let new_path = "文档/重命名.txt";
+    temp.write(
+        old_path,
+        "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\n",
+    );
+    temp.git(&["add", "-A"]);
+    temp.git(&["commit", "-m", "add original utf8 file"]);
+    let parent_oid_str = temp.git(&["rev-parse", "HEAD"]);
+
+    temp.git(&["mv", old_path, new_path]);
+    temp.write(
+        new_path,
+        "line 1\nline 2\nline 3 edited\nline 4\nline 5\nline 6\nline 7\nline 8\n",
+    );
+    temp.git(&["add", "-A"]);
+    temp.git(&["commit", "-m", "rename with one edited line"]);
+    let commit_oid_str = temp.git(&["rev-parse", "HEAD"]);
+
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+    let parent_oid = crate::git::GitObjectId::parse(parent_oid_str, repo.object_format())
+        .unwrap_or_else(|e| panic!("parse parent oid failed: {e}"));
+    let commit_oid = crate::git::GitObjectId::parse(commit_oid_str, repo.object_format())
+        .unwrap_or_else(|e| panic!("parse commit oid failed: {e}"));
+
+    let details = crate::log_graph::load_commit_details(&repo, &commit_oid, 0)
+        .unwrap_or_else(|e| panic!("load details failed: {e}"));
+    assert_eq!(details.files.len(), 1);
+    assert_eq!(details.files[0].old_path.as_deref(), Some(old_path));
+
+    let doc = super::compute_repo_diff_document_with_request(
+        &repo,
+        super::RepoDiffRequest {
+            snapshot_id: 99,
+            relative_path: &details.files[0].path,
+            old_relative_path: details.files[0].old_path.as_deref(),
+            mode: DiffCompareMode::CommitVsParent {
+                commit: commit_oid,
+                parent: Some(parent_oid),
+            },
+            whitespace_policy: DiffWhitespacePolicy::Exact,
+            repository_revision: RepositoryRevision::new(1),
+            document_revision: DocumentRevision::new(1),
+        },
+    )
+    .unwrap_or_else(|e| panic!("rename diff failed: {e}"));
+    assert_eq!(doc.path(), new_path);
+    assert_eq!(
+        doc.added_lines(),
+        1,
+        "rename with 1 edited line must show 1 added line, not 8"
+    );
+    assert_eq!(
+        doc.removed_lines(),
+        1,
+        "rename with 1 edited line must show 1 removed line"
+    );
+}

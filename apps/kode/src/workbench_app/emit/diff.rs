@@ -29,15 +29,16 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &
     });
 }
 
-/// Emits the single-row 34px icon-only toolbar (`↑↓`, `←→`, badges, `+N -M`, 3 layouts, ws, close).
+/// Emits the single-row 34px toolbar (`↑↓`, `←→`, badges, mode toggles, Stage/Revert, layout, close).
 fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
     let styles = &context.styles.shell.git_diff;
     let bar = key("kode/diff/toolbar");
     writer.container(bar, styles.diff_toolbar, |writer| {
         emit_nav_group(writer, context, diff, bar.child(1));
         emit_badges_group(writer, context, diff, bar.child(2));
-        spacer(writer, context, bar.child(3));
-        emit_layout_group(writer, context, diff, bar.child(4));
+        emit_actions_group(writer, context, diff, bar.child(3));
+        spacer(writer, context, bar.child(4));
+        emit_layout_group(writer, context, diff, bar.child(5));
     });
 }
 
@@ -118,12 +119,88 @@ fn emit_badges_group(
         let removed = format!("-{}", diff.removed_lines);
         writer.text_styled(node.child(5), context.styles.text.git_a, &added);
         writer.text_styled(node.child(6), context.styles.text.git_d, &removed);
-        if !diff.allows_stage {
+        if !diff.allows_stage && !diff.allows_revert {
             writer.container(node.child(7), styles.diff_badge, |writer| {
                 writer.text_static(node.child(7).child(1), context.styles.text.dim, "Read-Only");
             });
         }
     });
+}
+
+/// Emits compare-mode toggles (outside `CommitVsParent`) and Stage/Revert hunk buttons when allowed.
+fn emit_actions_group(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    node: NodeKey,
+) {
+    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
+        if !diff.is_commit_diff {
+            let wt_active = diff.left_badge == "Index" && diff.right_badge == "Worktree";
+            let idx_active = diff.left_badge == "HEAD" && diff.right_badge == "Index";
+            toolbar_chip(
+                writer,
+                context,
+                key("kode/diff/mode_worktree"),
+                "工作区",
+                wt_active,
+                G3Command::DiffModeIndexVsWorktree,
+            );
+            toolbar_chip(
+                writer,
+                context,
+                key("kode/diff/mode_index"),
+                "暂存区",
+                idx_active,
+                G3Command::DiffModeHeadVsIndex,
+            );
+        }
+        if diff.allows_stage {
+            toolbar_chip(
+                writer,
+                context,
+                key("kode/diff/stage_hunk"),
+                "Stage",
+                false,
+                G3Command::DiffStageActiveHunk,
+            );
+        }
+        if diff.allows_revert {
+            toolbar_chip(
+                writer,
+                context,
+                key("kode/diff/revert_hunk"),
+                "Revert",
+                false,
+                G3Command::DiffRevertActiveHunk,
+            );
+        }
+    });
+}
+
+fn toolbar_chip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    active: bool,
+    command: G3Command,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let style = if active {
+        styles.log_chip_active
+    } else {
+        styles.log_chip
+    };
+    let fg = if active {
+        context.styles.text.accent
+    } else {
+        context.styles.text.muted
+    };
+    writer.begin_container(node, style);
+    writer.on_click(g3_action(context, command));
+    writer.text_styled(node.child(1), fg, label);
+    writer.end();
 }
 
 /// Emits the icon-only layout toggle (`SideBySide | TopBottom | Unified`), whitespace, and close.

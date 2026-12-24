@@ -29,6 +29,10 @@ pub(crate) struct GitDiffStyles {
     pub(crate) diff_gutter: StyleId,
     pub(crate) diff_divider_v: StyleId,
     pub(crate) diff_divider_h: StyleId,
+    pub(crate) diff_connector_add: StyleId,
+    pub(crate) diff_connector_del: StyleId,
+    pub(crate) diff_connector_mod: StyleId,
+    pub(crate) diff_connector_bar: StyleId,
     pub(crate) log_root: StyleId,
     pub(crate) log_rail: StyleId,
     pub(crate) log_refs_pane: StyleId,
@@ -70,6 +74,10 @@ pub(crate) fn register(
         diff_gutter: diff.gutter,
         diff_divider_v: diff.divider_v,
         diff_divider_h: diff.divider_h,
+        diff_connector_add: diff.connector_add,
+        diff_connector_del: diff.connector_del,
+        diff_connector_mod: diff.connector_mod,
+        diff_connector_bar: diff.connector_bar,
         log_root: log.root,
         log_rail: log.rail,
         log_refs_pane: log.refs_pane,
@@ -105,6 +113,10 @@ struct DiffStyleGroup {
     gutter: StyleId,
     divider_v: StyleId,
     divider_h: StyleId,
+    connector_add: StyleId,
+    connector_del: StyleId,
+    connector_mod: StyleId,
+    connector_bar: StyleId,
 }
 
 struct LogStyleGroup {
@@ -177,6 +189,18 @@ fn register_diff_styles(
     )?;
     let dv = container(setup, div_v_l, colors.divider, colors.divider, Px(10.0))?;
     let dh = container(setup, div_h_l, colors.divider, colors.divider, Px(10.0))?;
+    let conn_l = column(fixed(4.0), grow(), no_padding(), AlignItems::Stretch);
+    let conn_bar_l = row(grow(), fixed(4.0), no_padding(), AlignItems::Center).with_gap(Px(2.0));
+    let conn_add = container(setup, conn_l, colors.git_a, colors.git_a, Px(10.0))?;
+    let conn_del = container(setup, conn_l, colors.git_d, colors.git_d, Px(10.0))?;
+    let conn_mod = container(setup, conn_l, colors.git_m, colors.git_m, Px(10.0))?;
+    let conn_bar = container(
+        setup,
+        conn_bar_l,
+        colors.card_elevated,
+        colors.divider,
+        Px(10.0),
+    )?;
     Ok(DiffStyleGroup {
         toolbar: tb,
         icon_btn: compact_icon(setup, Color::TRANSPARENT, colors.text_muted)?,
@@ -193,6 +217,10 @@ fn register_diff_styles(
         gutter: gt,
         divider_v: dv,
         divider_h: dh,
+        connector_add: conn_add,
+        connector_del: conn_del,
+        connector_mod: conn_mod,
+        connector_bar: conn_bar,
     })
 }
 
@@ -233,7 +261,7 @@ fn register_log_styles(
         lane_dot_style(setup, lp[5])?,
     ];
     let rail = pad_col(fixed(28.0), grow_min_zero(), 4.0, 0.0, 2.0, true);
-    let refs = pad_col(fixed(176.0), grow_min_zero(), 4.0, 6.0, 2.0, false);
+    let refs = pad_col(fixed(164.0), grow_min_zero(), 4.0, 6.0, 2.0, false);
     let center = column(
         grow_min_zero(),
         grow_min_zero(),

@@ -136,7 +136,7 @@ fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
     writer.container(node, styles.log_refs_pane, |writer| {
-        let heading = format!("分支 / 标签 · {}", context.view.changes);
+        let heading = format!("分支 / 标签 · {}", data.refs.len());
         writer.text_styled(node.child(1), context.styles.text.dim, &heading);
         let groups = [
             (GitRefKind::Head, "HEAD"),
@@ -183,7 +183,7 @@ fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
                     &entry.name,
                 );
                 if entry.ahead > 0 || entry.behind > 0 {
-                    let diverge = format!("↑{} ↓{}", entry.ahead, entry.behind);
+                    let diverge = format!("+{} -{}", entry.ahead, entry.behind);
                     writer.text_styled(row_node.child(3), context.styles.text.dim, &diverge);
                 }
                 writer.end();

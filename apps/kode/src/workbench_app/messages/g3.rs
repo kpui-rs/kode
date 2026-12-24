@@ -234,11 +234,9 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
             c.refresh_git_state();
             Ok(())
         }),
-        G3Command::DiffRevertActiveHunk => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().revert_active_hunk()?;
-            c.refresh_git_state();
-            Ok(())
-        }),
+        G3Command::DiffRevertActiveHunk => {
+            super::reduce::with_controller(state, |c| c.revert_active_diff_hunk())
+        }
         other => reduce_git_log_command(state, other),
     }
 }
@@ -247,15 +245,17 @@ fn reduce_diff_scroll_command(
     state: &mut super::WorkbenchState,
     cmd: G3Command,
 ) -> Result<(), String> {
-    let page = crate::workbench_app::controller::GitLogController::MAX_RENDERED_DIFF_ROWS as isize;
-    let delta = match cmd {
-        G3Command::DiffScrollUp => -10,
-        G3Command::DiffScrollDown => 10,
-        G3Command::DiffPageUp => -page,
-        G3Command::DiffPageDown => page,
-        _ => return Ok(()),
-    };
     super::reduce::with_controller(state, |c| {
+        let page = crate::workbench_app::controller::GitLogController::diff_page_size(
+            c.git_log().diff_layout(),
+        ) as isize;
+        let delta = match cmd {
+            G3Command::DiffScrollUp => -10,
+            G3Command::DiffScrollDown => 10,
+            G3Command::DiffPageUp => -page,
+            G3Command::DiffPageDown => page,
+            _ => return Ok(()),
+        };
         c.git_log_mut().scroll_diff(delta);
         Ok(())
     })

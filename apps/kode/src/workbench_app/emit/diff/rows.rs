@@ -2,14 +2,14 @@
 
 //! Bounded Side-by-Side (1:1), Top-Bottom, and Unified row emission with expandable folds.
 
-use kode_git::{DiffLine, DiffRow, DiffViewLayout, DiffViewRow};
+use kode_git::{ConnectorKind, DiffLine, DiffRow, DiffViewLayout, DiffViewRow};
 use kpui::prelude::{IconId, NodeKey, SlotWriter, StyleId};
 
 use super::super::common::{RenderContext, g3_action};
 use crate::workbench_app::controller::{DiffViewData, GitLogController};
 use crate::workbench_app::messages::G3Command;
 
-const MAX_RENDERED_DIFF_ROWS: usize = GitLogController::MAX_RENDERED_DIFF_ROWS;
+const DIFF_ROW_HEIGHT_PX: f64 = 20.0;
 
 /// Dispatches viewport-windowed row emission while preserving snapshot-stable `DiffRowId` keys.
 pub(super) fn emit_rows(
@@ -19,11 +19,7 @@ pub(super) fn emit_rows(
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let window = if diff.layout == DiffViewLayout::TopBottom {
-        MAX_RENDERED_DIFF_ROWS / 2
-    } else {
-        MAX_RENDERED_DIFF_ROWS
-    };
+    let window = GitLogController::diff_page_size(diff.layout);
     let start = diff.scroll_row.min(diff.rows.len().saturating_sub(1));
     writer.container(parent, styles.diff_scroll, |writer| {
         if diff.rows.is_empty() {
@@ -36,11 +32,13 @@ pub(super) fn emit_rows(
         }
         let body = parent.child(20);
         writer.container(body, styles.diff_scroll, |writer| match diff.layout {
-            DiffViewLayout::SideBySide => emit_side_by_side(writer, context, diff, start, body),
+            DiffViewLayout::SideBySide => {
+                emit_side_by_side(writer, context, diff, start, window, body);
+            }
             DiffViewLayout::TopBottom => {
                 emit_top_bottom(writer, context, diff, start, window, body);
             }
-            DiffViewLayout::Unified => emit_unified(writer, context, diff, start, body),
+            DiffViewLayout::Unified => emit_unified(writer, context, diff, start, window, body),
         });
         if start > 0 || start + window < diff.total_rows || !diff.connectors.is_empty() {
             emit_scroll_footer(writer, context, diff, start, window, parent.child(21));
@@ -90,10 +88,11 @@ fn emit_side_by_side(
     context: &RenderContext<'_>,
     diff: &DiffViewData,
     start: usize,
+    window: usize,
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    for row in diff.rows.iter().skip(start).take(MAX_RENDERED_DIFF_ROWS) {
+    for (local_idx, row) in diff.rows.iter().skip(start).take(window).enumerate() {
         let node = parent.child(row.id().raw());
         match row {
             DiffViewRow::UnchangedFold {
@@ -109,9 +108,10 @@ fn emit_side_by_side(
             } => {
                 let (left, right, left_bg, right_bg) =
                     split_row_panes(styles, content, *whitespace_ignored);
+                let divider_style = connector_style_for_row(styles, &diff.connectors, local_idx);
                 writer.container(node, styles.diff_row, |writer| {
                     emit_pane(writer, context, node.child(1), left, left_bg);
-                    writer.begin_container(node.child(2), styles.diff_divider_v);
+                    writer.begin_container(node.child(2), divider_style);
                     writer.end();
                     emit_pane(writer, context, node.child(3), right, right_bg);
                 });
@@ -142,8 +142,19 @@ fn emit_top_bottom(
             emit_single_side_row(writer, context, top_node.child(2), row, true);
         }
     });
-    writer.begin_container(parent.child(11), styles.diff_divider_h);
-    writer.end();
+    if diff.connectors.is_empty() {
+        writer.begin_container(parent.child(11), styles.diff_divider_h);
+        writer.end();
+    } else {
+        let strip = parent.child(11);
+        writer.container(strip, styles.diff_connector_bar, |writer| {
+            for (idx, band) in diff.connectors.iter().enumerate() {
+                let seg_style = connector_kind_style(styles, band.kind);
+                writer.begin_container(strip.child(idx as u64 + 1), seg_style);
+                writer.end();
+            }
+        });
+    }
     let bot_node = parent.child(12);
     writer.container(bot_node, styles.diff_scroll, |writer| {
         writer.container(bot_node.child(1), styles.diff_fold_bar, |writer| {
@@ -164,10 +175,11 @@ fn emit_unified(
     context: &RenderContext<'_>,
     diff: &DiffViewData,
     start: usize,
+    window: usize,
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    for row in diff.rows.iter().skip(start).take(MAX_RENDERED_DIFF_ROWS) {
+    for row in diff.rows.iter().skip(start).take(window) {
         let node = parent.child(row.id().raw());
         match row {
             DiffViewRow::UnchangedFold {
@@ -402,5 +414,32 @@ fn split_row_panes<'a>(
             )
         }
         DiffRow::Gap => (None, None, styles.diff_row_gap, styles.diff_row_gap),
+    }
+}
+
+/// Maps viewport-relative connector band coordinates onto each side-by-side divider row.
+fn connector_style_for_row(
+    styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
+    connectors: &[kode_git::DiffConnectorBand],
+    local_row_index: usize,
+) -> StyleId {
+    let top = local_row_index as f64 * DIFF_ROW_HEIGHT_PX;
+    let bottom = top + DIFF_ROW_HEIGHT_PX;
+    connectors
+        .iter()
+        .find(|band| band.left_top < bottom && band.left_bottom > top)
+        .map_or(styles.diff_divider_v, |band| {
+            connector_kind_style(styles, band.kind)
+        })
+}
+
+const fn connector_kind_style(
+    styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
+    kind: ConnectorKind,
+) -> StyleId {
+    match kind {
+        ConnectorKind::Added => styles.diff_connector_add,
+        ConnectorKind::Removed => styles.diff_connector_del,
+        ConnectorKind::Modified => styles.diff_connector_mod,
     }
 }

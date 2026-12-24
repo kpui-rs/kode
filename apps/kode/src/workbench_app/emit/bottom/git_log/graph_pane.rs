@@ -225,17 +225,31 @@ fn emit_commit_row(
         },
     );
     if let Some(first_ref) = commit.refs.first() {
+        let short_ref = truncate_chars(first_ref, 16);
         writer.container(node.child(2), styles.log_chip_active, |writer| {
             writer.text_styled(
                 node.child(2).child(1),
                 context.styles.text.accent,
-                first_ref,
+                &short_ref,
             );
         });
     }
-    writer.text_styled(node.child(3), context.styles.text.body, &commit.subject);
+    let short_subject = truncate_chars(&commit.subject, 46);
+    let short_author = truncate_chars(&commit.author, 12);
+    writer.text_styled(node.child(3), context.styles.text.body, &short_subject);
     spacer(writer, context, node.child(4));
-    writer.text_styled(node.child(5), context.styles.text.dim, &commit.author);
+    writer.text_styled(node.child(5), context.styles.text.dim, &short_author);
     writer.text_styled(node.child(6), context.styles.text.dim, &commit.date);
     writer.end();
+}
+
+/// Truncates text cleanly by Unicode scalar values and appends `…` when clipped.
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
 }
