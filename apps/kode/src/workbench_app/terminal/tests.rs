@@ -391,3 +391,63 @@ fn terminal_slot_keeps_scroll_offset_isolated_per_session() {
         Some(0)
     );
 }
+
+#[test]
+fn mirror_preserves_alt_screen_rows_and_drops_absorbed_capped_scrollback() {
+    let mut mirror = TermScreenMirror::new(6, 3);
+    let r0 = TerminalRevision::INITIAL;
+    let r1 = TerminalRevision::new(1);
+    let mut alt_init = GridDelta::new(
+        r0,
+        TerminalSnapshotMeta::new(r1, 6, 3).with_alternate_screen(true),
+    )
+    .with_full_repaint(true);
+    assert!(alt_init.push_dirty_row(0, &ascii_row("top", 6)));
+    assert!(alt_init.push_dirty_row(1, &ascii_row("mid", 6)));
+    assert!(alt_init.push_dirty_row(2, &ascii_row("bot", 6)));
+    assert!(mirror.apply_delta(&alt_init));
+
+    let r2 = TerminalRevision::new(2);
+    let mut alt_patch = GridDelta::new(
+        r1,
+        TerminalSnapshotMeta::new(r2, 6, 3).with_alternate_screen(true),
+    );
+    assert!(alt_patch.push_dirty_row(1, &ascii_row("edit", 6)));
+    assert!(mirror.apply_delta(&alt_patch));
+    assert_eq!(mirror.screen_lines(), &["top", "edit", "bot"]);
+
+    // Accumulate 205 history lines (200 retained), then grow height by 5 rows.
+    let mut primary = TermScreenMirror::new(6, 2);
+    let mut prev = TerminalRevision::INITIAL;
+    let mut init = GridDelta::new(
+        prev,
+        TerminalSnapshotMeta::new(TerminalRevision::new(1), 6, 2),
+    )
+    .with_full_repaint(true);
+    assert!(init.push_dirty_row(0, &ascii_row("L0", 6)));
+    assert!(init.push_dirty_row(1, &ascii_row("L1", 6)));
+    assert!(primary.apply_delta(&init));
+    prev = TerminalRevision::new(1);
+    for step in 1..=(MAX_SCROLLBACK_LINES + 5) {
+        let next = TerminalRevision::new(prev.raw() + 1);
+        let mut d = GridDelta::new(
+            prev,
+            TerminalSnapshotMeta::new(next, 6, 2).with_scrollback_lines(step as u32),
+        )
+        .with_full_repaint(true);
+        assert!(d.push_dirty_row(0, &ascii_row(&format!("L{step}"), 6)));
+        assert!(d.push_dirty_row(1, &ascii_row(&format!("L{}", step + 1), 6)));
+        assert!(primary.apply_delta(&d));
+        prev = next;
+    }
+    assert_eq!(primary.scrollback_len(), MAX_SCROLLBACK_LINES);
+    let next = TerminalRevision::new(prev.raw() + 1);
+    let mut expanded = GridDelta::new(
+        prev,
+        TerminalSnapshotMeta::new(next, 6, 7).with_scrollback_lines(MAX_SCROLLBACK_LINES as u32),
+    )
+    .with_full_repaint(true);
+    assert!(expanded.push_dirty_row(0, &ascii_row("L200", 6)));
+    assert!(primary.apply_delta(&expanded));
+    assert_eq!(primary.scrollback_len(), MAX_SCROLLBACK_LINES - 5);
+}

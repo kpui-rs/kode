@@ -274,15 +274,24 @@ impl TermScreenMirror {
         let meta = delta.meta();
         let new_cols = meta.cols().max(1);
         let new_rows = usize::from(meta.rows().max(1));
-        if new_cols != self.cols || meta.is_alternate_screen() {
+        let alt_transition = meta.is_alternate_screen() != self.alternate_screen;
+        if new_cols != self.cols || alt_transition {
             self.lines.clear();
             self.lines.resize_with(new_rows, String::new);
             self.scroll_offset = 0;
             return;
         }
-        let target_prefix = (meta.scrollback_lines() as usize).min(MAX_SCROLLBACK_LINES);
         let current_prefix = self.screen_start();
-        let keep = current_prefix.min(target_prefix);
+        let keep = if meta.is_alternate_screen() {
+            0
+        } else {
+            let shrunk_by = self
+                .last_scrollback_lines
+                .saturating_sub(meta.scrollback_lines()) as usize;
+            let after_shrink = current_prefix.saturating_sub(shrunk_by);
+            let target_prefix = (meta.scrollback_lines() as usize).min(MAX_SCROLLBACK_LINES);
+            after_shrink.min(target_prefix)
+        };
         if !delta.is_full_repaint() && new_rows == usize::from(self.rows) {
             if keep < current_prefix {
                 self.lines.drain(0..(current_prefix - keep));
