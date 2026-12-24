@@ -2,7 +2,9 @@
 
 //! Pure 1:1 IDEA Diff viewer with a single-row 34px icon-only toolbar and NO left file list.
 
+mod highlight;
 mod rows;
+mod unified;
 
 use kode_git::DiffViewLayout;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
@@ -124,7 +126,7 @@ fn emit_badges_group(
         writer.text_styled(node.child(6), context.styles.text.git_d, &removed);
         if !diff.allows_stage && !diff.allows_revert {
             writer.container(node.child(7), styles.diff_badge, |writer| {
-                writer.text_static(node.child(7).child(1), context.styles.text.dim, "Read-Only");
+                writer.text_static(node.child(7).child(1), context.styles.text.dim, "只读");
             });
         }
     });
@@ -139,8 +141,8 @@ fn emit_actions_group(
 ) {
     writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
         if !diff.is_commit_diff {
-            let wt_active = diff.left_badge == "Index" && diff.right_badge == "Worktree";
-            let idx_active = diff.left_badge == "HEAD" && diff.right_badge == "Index";
+            let wt_active = diff.left_badge == "暂存区" && diff.right_badge == "工作区";
+            let idx_active = diff.left_badge == "HEAD" && diff.right_badge == "暂存区";
             toolbar_chip(
                 writer,
                 context,
@@ -163,7 +165,7 @@ fn emit_actions_group(
                 writer,
                 context,
                 key("kode/diff/stage_hunk"),
-                "Stage",
+                "暂存块",
                 false,
                 G3Command::DiffStageActiveHunk,
             );
@@ -173,7 +175,7 @@ fn emit_actions_group(
                 writer,
                 context,
                 key("kode/diff/revert_hunk"),
-                "Revert",
+                "还原块",
                 false,
                 G3Command::DiffRevertActiveHunk,
             );

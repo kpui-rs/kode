@@ -1,17 +1,19 @@
 // @author kongweiguang
 
-//! Right Git Log pane: commit metadata ON TOP, collapsible folder tree with diffstat ON BOTTOM.
+//! Right Git Log pane: commit metadata ON TOP, collapsible folder tree with file-only diffstat.
 
 use kode_git::{CommitDetails, CommitFileTreeNode, DiffstatBlock};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, g3_action, icon_button, spacer};
+use super::graph_pane::truncate_width;
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::G3Command;
 
 const MAX_VISIBLE_DETAIL_ROWS: usize = GitLogController::MAX_VISIBLE_DETAIL_ROWS;
+const META_MAX_COLS: usize = 38;
 
-/// Emits metadata on top and changed-files tree (`+N -M` + 5-block diffstat) on bottom.
+/// Emits metadata on top and changed-files tree (diffstat on file rows only) on bottom.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
@@ -20,7 +22,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             writer.text_static(
                 node.child(1),
                 context.styles.text.dim,
-                "Select a commit to inspect details.",
+                "选择一次提交以查看详情",
             );
             return;
         };
@@ -31,7 +33,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     });
 }
 
-/// Emits commit hash, full message, author, timestamp, selectable parents, and containing branches.
+/// Emits commit hash, message, author, date, selectable parents, and bounded branch chips.
 fn emit_metadata_top(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -40,24 +42,37 @@ fn emit_metadata_top(
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, styles.log_meta_box, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.title, &details.subject);
+        let subject = truncate_width(&details.subject, META_MAX_COLS);
+        writer.text_styled(node.child(1), context.styles.text.title, &subject);
         if !details.body.is_empty() {
-            writer.text_styled(node.child(2), context.styles.text.muted, &details.body);
+            let body_line = details
+                .body
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or("");
+            if !body_line.is_empty() {
+                let clipped_body = truncate_width(body_line, META_MAX_COLS + 2);
+                writer.text_styled(node.child(2), context.styles.text.muted, &clipped_body);
+            }
         }
-        let author_line = format!(
-            "{} <{}> · {}",
-            details.author, details.author_email, details.author_date
-        );
+        let date_short = details
+            .author_date
+            .split_whitespace()
+            .next()
+            .unwrap_or(&details.author_date);
+        let author_raw = format!("{} · {}", details.author, date_short);
+        let author_line = truncate_width(&author_raw, META_MAX_COLS + 2);
         writer.text_styled(node.child(3), context.styles.text.dim, &author_line);
-        let hash_line = format!("Hash: {}", details.short_oid);
+        let hash_line = format!("哈希: {}", details.short_oid);
         writer.text_styled(node.child(4), context.styles.text.dim, &hash_line);
         if !details.parents.is_empty() {
             writer.container(
                 node.child(5),
                 context.styles.shell.frame.fit_row,
                 |writer| {
-                    writer.text_static(node.child(5).child(1), context.styles.text.dim, "Parents:");
-                    for (index, parent) in details.parents.iter().enumerate() {
+                    writer.text_static(node.child(5).child(1), context.styles.text.dim, "父提交:");
+                    for (index, parent) in details.parents.iter().take(3).enumerate() {
                         let chip = node.child(5).child(10 + index as u64);
                         let active = index == details.selected_parent_index;
                         let chip_style = if active {
@@ -83,13 +98,14 @@ fn emit_metadata_top(
             );
         }
         if !details.containing_branches.is_empty() {
-            let branches = details.containing_branches.join(", ");
+            let branches_raw = details.containing_branches.join(", ");
+            let branches = truncate_width(&branches_raw, META_MAX_COLS);
             writer.text_styled(node.child(6), context.styles.text.accent, &branches);
         }
     });
 }
 
-/// Emits the tree/flat header toggle and collapsible changed-file rows with `+N -M` and 5-block bars.
+/// Emits the tree/flat header toggle and collapsible changed-file rows.
 fn emit_files_bottom(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -138,7 +154,7 @@ fn emit_files_bottom(
                     let prev = footer.child(1);
                     writer.begin_container(prev, styles.diff_badge);
                     writer.on_click(g3_action(context, G3Command::GitLogDetailsScrollUp));
-                    writer.text_static(prev.child(1), context.styles.text.accent, "Prev Files");
+                    writer.text_static(prev.child(1), context.styles.text.accent, "上一页");
                     writer.end();
                 }
                 let range = format!("{}-{}/{}", start + 1, end, data.file_nodes.len());
@@ -147,7 +163,7 @@ fn emit_files_bottom(
                     let next = footer.child(3);
                     writer.begin_container(next, styles.diff_badge);
                     writer.on_click(g3_action(context, G3Command::GitLogDetailsScrollDown));
-                    writer.text_static(next.child(1), context.styles.text.accent, "Next Files");
+                    writer.text_static(next.child(1), context.styles.text.accent, "下一页");
                     writer.end();
                 }
             });
@@ -170,7 +186,8 @@ fn emit_file_tree_row(
     } else if let Some(file_idx) = details.files.iter().position(|f| f.path == item.path) {
         writer.on_click(context.routes.git_log_open_file.bind(file_idx as u64));
     }
-    let indent = "  ".repeat(item.depth.min(6));
+    let depth = item.depth.min(5);
+    let indent = "  ".repeat(depth);
     if !indent.is_empty() {
         writer.text_styled(node.child(1), context.styles.text.dim, &indent);
     }
@@ -184,7 +201,7 @@ fn emit_file_tree_row(
         IconId::File
     };
     writer.icon(node.child(2), icon, context.styles.text.muted);
-    if !item.status.is_empty() {
+    if !item.is_dir && !item.status.is_empty() {
         let st_style = match item.status.as_str() {
             "A" => context.styles.text.git_a,
             "D" => context.styles.text.git_d,
@@ -194,17 +211,52 @@ fn emit_file_tree_row(
             writer.text_styled(node.child(3).child(1), st_style, &item.status);
         });
     }
-    writer.text_styled(node.child(4), context.styles.text.body, &item.label);
-    spacer(writer, context, node.child(5));
     let add_text = format!("+{}", item.added);
     let del_text = format!("-{}", item.removed);
-    writer.text_styled(node.child(6), context.styles.text.git_a, &add_text);
-    writer.text_styled(node.child(7), context.styles.text.git_d, &del_text);
-    emit_diffstat_bars(writer, context, item.bars, node.child(8));
+    let label = if item.is_dir {
+        let cols = 32_usize.saturating_sub(depth * 2).max(12);
+        truncate_path_tail_cols(&item.label, cols)
+    } else {
+        let stat_cols = add_text.len() + del_text.len() + 6;
+        let cols = 30_usize
+            .saturating_sub(depth * 2)
+            .saturating_sub(stat_cols)
+            .max(10);
+        truncate_path_tail_cols(&item.label, cols)
+    };
+    writer.text_styled(node.child(4), context.styles.text.body, &label);
+    if !item.is_dir {
+        spacer(writer, context, node.child(5));
+        writer.text_styled(node.child(6), context.styles.text.git_a, &add_text);
+        writer.text_styled(node.child(7), context.styles.text.git_d, &del_text);
+        emit_diffstat_bars(writer, context, item.bars, node.child(8));
+    }
     writer.end();
 }
 
-/// Emits the 5-block proportional diffstat bar beside each tree or flat file row.
+/// Truncates long directory chains or flat paths from the left while preserving the trailing segment.
+fn truncate_path_tail_cols(text: &str, max_cols: usize) -> String {
+    let total: usize = text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+    if total <= max_cols || max_cols <= 1 {
+        return text.to_owned();
+    }
+    let limit = max_cols.saturating_sub(1);
+    let mut used = 0_usize;
+    let mut kept: Vec<char> = Vec::new();
+    for ch in text.chars().rev() {
+        let w = if ch.is_ascii() { 1 } else { 2 };
+        if used + w > limit {
+            break;
+        }
+        kept.push(ch);
+        used += w;
+    }
+    kept.reverse();
+    let tail: String = kept.into_iter().collect();
+    format!("…{tail}")
+}
+
+/// Emits the 5-block proportional diffstat bar strictly beside changed file rows.
 fn emit_diffstat_bars(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

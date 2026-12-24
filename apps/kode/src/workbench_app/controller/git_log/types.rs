@@ -13,6 +13,8 @@ pub(crate) struct DiffViewData {
     pub(crate) path: String,
     pub(crate) left_badge: &'static str,
     pub(crate) right_badge: &'static str,
+    pub(crate) left_header: String,
+    pub(crate) right_header: String,
     pub(crate) layout: DiffViewLayout,
     pub(crate) ignore_whitespace: bool,
     pub(crate) allows_stage: bool,
@@ -28,7 +30,6 @@ pub(crate) struct DiffViewData {
     pub(crate) total_rows: usize,
     pub(crate) summary_notice: Option<String>,
     pub(crate) rows: Vec<kode_git::DiffViewRow>,
-    pub(crate) scroll_anchors: Vec<kode_git::DiffAnchorPoint>,
     pub(crate) connectors: Vec<kode_git::DiffConnectorBand>,
 }
 

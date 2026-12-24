@@ -2,14 +2,18 @@
 
 //! Theme-tokenized styles for the 1:1 Diff viewer and 3-pane bottom Git Log panel.
 
+mod log_styles;
+
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, DisplayMode, Edges, Px, Sizing, StyleEntry, StyleId, ValueState,
+    AppSetup, ColorVal, DisplayMode, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId,
+    ValueState,
 };
 use kpui::style::{AlignItems, JustifyContent, PaintStyle, ScrollGutterPolicy};
 use kpui::types::{Color, Corners};
 
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
+use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::{ThemeColors, rgba};
 
@@ -21,11 +25,17 @@ pub(crate) struct GitDiffStyles {
     pub(crate) diff_icon_btn_active: StyleId,
     pub(crate) diff_badge: StyleId,
     pub(crate) diff_scroll: StyleId,
+    pub(crate) diff_body_row: StyleId,
+    pub(crate) diff_header_row: StyleId,
+    pub(crate) diff_half_header: StyleId,
     pub(crate) diff_row: StyleId,
     pub(crate) diff_row_add: StyleId,
     pub(crate) diff_row_del: StyleId,
-    pub(crate) diff_row_mod: StyleId,
-    pub(crate) diff_row_gap: StyleId,
+    pub(crate) diff_half_pane: StyleId,
+    pub(crate) diff_half_pane_add: StyleId,
+    pub(crate) diff_half_pane_del: StyleId,
+    pub(crate) diff_half_pane_mod: StyleId,
+    pub(crate) diff_half_pane_gap: StyleId,
     pub(crate) diff_fold_bar: StyleId,
     pub(crate) diff_pane: StyleId,
     pub(crate) diff_gutter: StyleId,
@@ -35,12 +45,16 @@ pub(crate) struct GitDiffStyles {
     pub(crate) diff_connector_del: StyleId,
     pub(crate) diff_connector_mod: StyleId,
     pub(crate) diff_connector_bar: StyleId,
+    pub(crate) scroll_track_top: StyleId,
+    pub(crate) scroll_track_mid: StyleId,
+    pub(crate) scroll_track_bot: StyleId,
     pub(crate) log_root: StyleId,
     pub(crate) log_rail: StyleId,
     pub(crate) log_refs_pane: StyleId,
     pub(crate) log_center_pane: StyleId,
     pub(crate) log_details_pane: StyleId,
     pub(crate) log_filter_bar: StyleId,
+    pub(crate) log_options_bar: StyleId,
     pub(crate) log_row: StyleId,
     pub(crate) log_row_selected: StyleId,
     pub(crate) log_meta_box: StyleId,
@@ -54,39 +68,127 @@ pub(crate) struct GitDiffStyles {
     pub(crate) log_status_badge: StyleId,
 }
 
+/// Shared layout geometry for every 50/50 side-by-side half pane (`min: 0` enforces equal split).
+pub(crate) fn half_pane_layout() -> LayoutStyle {
+    row(
+        grow_min_zero(),
+        fixed(GitLogController::DIFF_ROW_HEIGHT_PX as f32),
+        Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)),
+        AlignItems::Center,
+    )
+}
+
+/// Shared layout geometry for diff fold bars matching `DIFF_ROW_HEIGHT_PX`.
+pub(crate) fn fold_bar_layout() -> LayoutStyle {
+    pad_row(
+        grow(),
+        GitLogController::DIFF_ROW_HEIGHT_PX as f32,
+        10.0,
+        10.0,
+        6.0,
+    )
+}
+
+/// Shared 1px vertical divider layout used on equal Side-by-Side rows and headers.
+pub(crate) fn divider_v_layout() -> LayoutStyle {
+    column(fixed(1.0), grow(), no_padding(), AlignItems::Stretch)
+}
+
+/// Shared 1px vertical connector layout keeping changed rows flush with equal rows.
+pub(crate) fn connector_v_layout() -> LayoutStyle {
+    column(fixed(1.0), grow(), no_padding(), AlignItems::Stretch)
+}
+
+/// Shared layout for the Side-by-Side revision header row (`left_header | 1px | right_header`).
+pub(crate) fn header_row_layout() -> LayoutStyle {
+    row(
+        grow(),
+        fixed(GitLogController::DIFF_HEADER_HEIGHT_PX as f32),
+        no_padding(),
+        AlignItems::Stretch,
+    )
+}
+
+/// Shared 50/50 layout for each Side-by-Side revision header cell.
+pub(crate) fn half_header_layout() -> LayoutStyle {
+    pad_row(
+        grow_min_zero(),
+        GitLogController::DIFF_HEADER_HEIGHT_PX as f32,
+        8.0,
+        8.0,
+        6.0,
+    )
+}
+
+struct DiffStyleGroup {
+    toolbar: StyleId,
+    icon_btn: StyleId,
+    icon_btn_active: StyleId,
+    badge: StyleId,
+    scroll: StyleId,
+    body_row: StyleId,
+    header_row: StyleId,
+    half_header: StyleId,
+    row: StyleId,
+    row_add: StyleId,
+    row_del: StyleId,
+    half_pane: StyleId,
+    half_pane_add: StyleId,
+    half_pane_del: StyleId,
+    half_pane_mod: StyleId,
+    half_pane_gap: StyleId,
+    fold_bar: StyleId,
+    pane: StyleId,
+    gutter: StyleId,
+    divider_v: StyleId,
+    divider_h: StyleId,
+}
+
 /// Registers every Diff and Git Log style using active Dark or Light theme tokens.
 pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<GitDiffStyles, RegisterError> {
     let diff = register_diff_styles(setup, colors)?;
-    let log = register_log_styles(setup, colors)?;
+    let (conn_add, conn_del, conn_mod, conn_bar) = register_connector_styles(setup, colors)?;
+    let (track_top, track_mid, track_bot) = register_scroll_tracks(setup)?;
+    let log = log_styles::register_log_styles(setup, colors)?;
     Ok(GitDiffStyles {
         diff_toolbar: diff.toolbar,
         diff_icon_btn: diff.icon_btn,
         diff_icon_btn_active: diff.icon_btn_active,
         diff_badge: diff.badge,
         diff_scroll: diff.scroll,
+        diff_body_row: diff.body_row,
+        diff_header_row: diff.header_row,
+        diff_half_header: diff.half_header,
         diff_row: diff.row,
         diff_row_add: diff.row_add,
         diff_row_del: diff.row_del,
-        diff_row_mod: diff.row_mod,
-        diff_row_gap: diff.row_gap,
+        diff_half_pane: diff.half_pane,
+        diff_half_pane_add: diff.half_pane_add,
+        diff_half_pane_del: diff.half_pane_del,
+        diff_half_pane_mod: diff.half_pane_mod,
+        diff_half_pane_gap: diff.half_pane_gap,
         diff_fold_bar: diff.fold_bar,
         diff_pane: diff.pane,
         diff_gutter: diff.gutter,
         diff_divider_v: diff.divider_v,
         diff_divider_h: diff.divider_h,
-        diff_connector_add: diff.connector_add,
-        diff_connector_del: diff.connector_del,
-        diff_connector_mod: diff.connector_mod,
-        diff_connector_bar: diff.connector_bar,
+        diff_connector_add: conn_add,
+        diff_connector_del: conn_del,
+        diff_connector_mod: conn_mod,
+        diff_connector_bar: conn_bar,
+        scroll_track_top: track_top,
+        scroll_track_mid: track_mid,
+        scroll_track_bot: track_bot,
         log_root: log.root,
         log_rail: log.rail,
         log_refs_pane: log.refs_pane,
         log_center_pane: log.center_pane,
         log_details_pane: log.details_pane,
         log_filter_bar: log.filter_bar,
+        log_options_bar: log.options_bar,
         log_row: log.row,
         log_row_selected: log.row_selected,
         log_meta_box: log.meta_box,
@@ -101,122 +203,57 @@ pub(crate) fn register(
     })
 }
 
-struct DiffStyleGroup {
-    toolbar: StyleId,
-    icon_btn: StyleId,
-    icon_btn_active: StyleId,
-    badge: StyleId,
-    scroll: StyleId,
-    row: StyleId,
-    row_add: StyleId,
-    row_del: StyleId,
-    row_mod: StyleId,
-    row_gap: StyleId,
-    fold_bar: StyleId,
-    pane: StyleId,
-    gutter: StyleId,
-    divider_v: StyleId,
-    divider_h: StyleId,
-    connector_add: StyleId,
-    connector_del: StyleId,
-    connector_mod: StyleId,
-    connector_bar: StyleId,
-}
-
-struct LogStyleGroup {
-    root: StyleId,
-    rail: StyleId,
-    refs_pane: StyleId,
-    center_pane: StyleId,
-    details_pane: StyleId,
-    filter_bar: StyleId,
-    row: StyleId,
-    row_selected: StyleId,
-    meta_box: StyleId,
-    files_box: StyleId,
-    stat_add: StyleId,
-    stat_del: StyleId,
-    stat_empty: StyleId,
-    lane_colors: [StyleId; 6],
-    chip: StyleId,
-    chip_active: StyleId,
-    status_badge: StyleId,
-}
-
 fn register_diff_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<DiffStyleGroup, RegisterError> {
+    let row_h = GitLogController::DIFF_ROW_HEIGHT_PX as f32;
     let add_bg = tint(colors.git_a, 34);
     let del_bg = tint(colors.git_d, 34);
     let mod_bg = tint(colors.git_m, 28);
     let gap_bg = tint(colors.text_dim, 16);
-    let toolbar_l = pad_row(grow(), 34.0, 8.0, 8.0, 6.0);
-    let badge_l = pad_row(Sizing::FitContent, 20.0, 6.0, 6.0, 0.0);
-    let fold_l = pad_row(grow(), 22.0, 10.0, 10.0, 6.0);
-    let pane_l = pad_row(grow_min_zero(), 21.0, 4.0, 6.0, 0.0);
+    let pane_l = pad_row(grow_min_zero(), row_h, 4.0, 6.0, 0.0);
     let gutter_l =
-        pad_row(fixed(42.0), 21.0, 4.0, 6.0, 0.0).with_justify_content(JustifyContent::End);
+        pad_row(fixed(42.0), row_h, 4.0, 6.0, 0.0).with_justify_content(JustifyContent::End);
     let scroll_l = column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch)
         .with_display(DisplayMode::Scroll)
         .with_scroll_gutter(ScrollGutterPolicy::Overlay);
-    let div_v_l = column(fixed(1.0), grow(), no_padding(), AlignItems::Stretch);
+    let body_row_l = row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
     let div_h_l = row(grow(), fixed(1.0), no_padding(), AlignItems::Stretch);
-    let tb = container(setup, toolbar_l, colors.dock, colors.text_body, Px(12.0))?;
-    let bd = card(
-        setup,
-        badge_l,
-        colors.card_elevated,
-        colors.text_muted,
-        Px(11.0),
-        colors.divider,
-        Px(4.0),
-    )?;
-    let fl = container(
-        setup,
-        fold_l,
-        colors.card_elevated,
-        colors.text_muted,
-        Px(11.5),
-    )?;
-    let sc = container(setup, scroll_l, colors.card, colors.text_body, Px(12.5))?;
-    let pn = container(
-        setup,
-        pane_l,
-        Color::TRANSPARENT,
-        colors.text_body,
-        Px(12.5),
-    )?;
-    let gt = container(
-        setup,
-        gutter_l,
-        Color::TRANSPARENT,
-        colors.gutter_dim,
-        Px(11.5),
-    )?;
-    let dv = container(setup, div_v_l, colors.divider, colors.divider, Px(10.0))?;
-    let dh = container(setup, div_h_l, colors.divider, colors.divider, Px(10.0))?;
-    let (conn_add, conn_del, conn_mod, conn_bar) = register_connector_styles(setup, colors)?;
+    let tb_l = pad_row(grow(), 34.0, 8.0, 8.0, 6.0);
+    let bd_l = pad_row(Sizing::FitContent, 20.0, 6.0, 6.0, 0.0);
+    let fg = colors.text_body;
+    let muted = colors.text_muted;
+    let elev = colors.card_elevated;
+    let div = colors.divider;
     Ok(DiffStyleGroup {
-        toolbar: tb,
-        icon_btn: compact_icon(setup, Color::TRANSPARENT, colors.text_muted)?,
+        toolbar: container(setup, tb_l, colors.dock, fg, Px(12.0))?,
+        icon_btn: compact_icon(setup, Color::TRANSPARENT, muted)?,
         icon_btn_active: compact_icon(setup, colors.accent_soft, colors.accent)?,
-        badge: bd,
-        scroll: sc,
-        row: row_style(setup, Color::TRANSPARENT, colors.text_body, 21.0)?,
-        row_add: row_style(setup, add_bg, colors.text_body, 21.0)?,
-        row_del: row_style(setup, del_bg, colors.text_body, 21.0)?,
-        row_mod: row_style(setup, mod_bg, colors.text_body, 21.0)?,
-        row_gap: row_style(setup, gap_bg, colors.text_dim, 21.0)?,
-        fold_bar: fl,
-        pane: pn,
-        gutter: gt,
-        divider_v: dv,
-        divider_h: dh,
-        connector_add: conn_add,
-        connector_del: conn_del,
-        connector_mod: conn_mod,
-        connector_bar: conn_bar,
+        badge: card(setup, bd_l, elev, muted, Px(11.0), div, Px(4.0))?,
+        scroll: container(setup, scroll_l, colors.card, fg, Px(12.5))?,
+        body_row: container(setup, body_row_l, colors.card, fg, Px(12.5))?,
+        header_row: container(setup, header_row_layout(), elev, muted, Px(11.5))?,
+        half_header: container(setup, half_header_layout(), elev, muted, Px(11.5))?,
+        row: row_style(setup, Color::TRANSPARENT, fg, row_h)?,
+        row_add: row_style(setup, add_bg, fg, row_h)?,
+        row_del: row_style(setup, del_bg, fg, row_h)?,
+        half_pane: half_pane_style(setup, Color::TRANSPARENT, fg)?,
+        half_pane_add: half_pane_style(setup, add_bg, fg)?,
+        half_pane_del: half_pane_style(setup, del_bg, fg)?,
+        half_pane_mod: half_pane_style(setup, mod_bg, fg)?,
+        half_pane_gap: half_pane_style(setup, gap_bg, colors.text_dim)?,
+        fold_bar: container(setup, fold_bar_layout(), elev, muted, Px(11.5))?,
+        pane: container(setup, pane_l, Color::TRANSPARENT, fg, Px(12.5))?,
+        gutter: container(
+            setup,
+            gutter_l,
+            Color::TRANSPARENT,
+            colors.gutter_dim,
+            Px(11.5),
+        )?,
+        divider_v: container(setup, divider_v_layout(), div, div, Px(10.0))?,
+        divider_h: container(setup, div_h_l, div, div, Px(10.0))?,
     })
 }
 
@@ -224,7 +261,7 @@ fn register_connector_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let conn_l = column(fixed(4.0), grow(), no_padding(), AlignItems::Stretch);
+    let conn_l = connector_v_layout();
     let conn_bar_l = row(grow(), fixed(4.0), no_padding(), AlignItems::Center).with_gap(Px(2.0));
     Ok((
         container(setup, conn_l, colors.git_a, colors.git_a, Px(10.0))?,
@@ -240,13 +277,34 @@ fn register_connector_styles(
     ))
 }
 
-fn pad_row(
-    width: Sizing,
-    height: f32,
-    left: f32,
-    right: f32,
-    gap: f32,
-) -> kpui::prelude::LayoutStyle {
+fn register_scroll_tracks(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+) -> Result<(StyleId, StyleId, StyleId), RegisterError> {
+    let make = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+                justify: JustifyContent| {
+        let layout = column(
+            fixed(6.0),
+            grow_min_zero(),
+            no_padding(),
+            AlignItems::Center,
+        )
+        .with_justify_content(justify);
+        container(
+            setup,
+            layout,
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            Px(10.0),
+        )
+    };
+    Ok((
+        make(setup, JustifyContent::Start)?,
+        make(setup, JustifyContent::Center)?,
+        make(setup, JustifyContent::End)?,
+    ))
+}
+
+fn pad_row(width: Sizing, height: f32, left: f32, right: f32, gap: f32) -> LayoutStyle {
     row(
         width,
         fixed(height),
@@ -254,105 +312,6 @@ fn pad_row(
         AlignItems::Center,
     )
     .with_gap(Px(gap))
-}
-
-fn register_log_styles(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<LogStyleGroup, RegisterError> {
-    let lp = [
-        colors.accent,
-        colors.git_a,
-        colors.warn,
-        colors.git_d,
-        colors.syn_num,
-        colors.syn_type,
-    ];
-    let lane_colors = [
-        lane_dot_style(setup, lp[0])?,
-        lane_dot_style(setup, lp[1])?,
-        lane_dot_style(setup, lp[2])?,
-        lane_dot_style(setup, lp[3])?,
-        lane_dot_style(setup, lp[4])?,
-        lane_dot_style(setup, lp[5])?,
-    ];
-    let rail = pad_col(fixed(28.0), grow_min_zero(), 4.0, 0.0, 2.0, true);
-    let refs = pad_col(fixed(164.0), grow_min_zero(), 4.0, 6.0, 2.0, false);
-    let center = column(
-        grow_min_zero(),
-        grow_min_zero(),
-        no_padding(),
-        AlignItems::Stretch,
-    );
-    let details = column(
-        fixed(300.0),
-        grow_min_zero(),
-        no_padding(),
-        AlignItems::Stretch,
-    );
-    let filter = row(
-        grow(),
-        fixed(28.0),
-        Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
-        AlignItems::Center,
-    )
-    .with_gap(Px(4.0));
-    let meta = pad_col(grow(), Sizing::FitContent, 6.0, 8.0, 3.0, false);
-    let files = pad_col(grow(), grow_min_zero(), 4.0, 6.0, 1.0, false);
-    let root_layout = row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
-    Ok(LogStyleGroup {
-        root: container(setup, root_layout, colors.dock, colors.text_body, Px(12.0))?,
-        rail: container(setup, rail, colors.card, colors.text_muted, Px(12.0))?,
-        refs_pane: container(setup, refs, colors.dock, colors.text_body, Px(12.0))?,
-        center_pane: container(setup, center, colors.card, colors.text_body, Px(12.0))?,
-        details_pane: container(setup, details, colors.dock, colors.text_body, Px(12.0))?,
-        filter_bar: container(setup, filter, colors.dock, colors.text_muted, Px(11.5))?,
-        row: row_style(setup, Color::TRANSPARENT, colors.text_body, 22.0)?,
-        row_selected: row_style(setup, colors.active_row, colors.text_body, 22.0)?,
-        meta_box: container(
-            setup,
-            meta,
-            colors.card_elevated,
-            colors.text_body,
-            Px(11.5),
-        )?,
-        files_box: container(setup, files, colors.dock, colors.text_body, Px(11.5))?,
-        stat_add: stat_block(setup, colors.git_a)?,
-        stat_del: stat_block(setup, colors.git_d)?,
-        stat_empty: stat_block(setup, tint(colors.text_dim, 60))?,
-        lane_colors,
-        chip: chip_style(setup, Color::TRANSPARENT, colors.text_muted, colors.divider)?,
-        chip_active: chip_style(setup, colors.accent_soft, colors.accent, colors.accent)?,
-        status_badge: container(
-            setup,
-            row(
-                fixed(18.0),
-                fixed(18.0),
-                Edges::new(Px(0.0), Px(2.0), Px(0.0), Px(2.0)),
-                AlignItems::Center,
-            )
-            .with_justify_content(JustifyContent::Center),
-            Color::TRANSPARENT,
-            colors.text_muted,
-            Px(11.0),
-        )?,
-    })
-}
-
-fn pad_col(
-    width: Sizing,
-    height: Sizing,
-    v: f32,
-    h: f32,
-    gap: f32,
-    center: bool,
-) -> kpui::prelude::LayoutStyle {
-    let align = if center {
-        AlignItems::Center
-    } else {
-        AlignItems::Stretch
-    };
-    column(width, height, Edges::new(Px(v), Px(h), Px(v), Px(h)), align).with_gap(Px(gap))
 }
 
 fn tint(base: Color, alpha: u8) -> Color {
@@ -368,17 +327,19 @@ fn row_style(
 ) -> Result<StyleId, RegisterError> {
     container(
         setup,
-        row(
-            grow(),
-            fixed(height),
-            Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(4.0)),
-            AlignItems::Center,
-        )
-        .with_gap(Px(4.0)),
+        pad_row(grow(), height, 4.0, 4.0, 4.0),
         background,
         foreground,
         Px(12.0),
     )
+}
+
+fn half_pane_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    background: Color,
+    foreground: Color,
+) -> Result<StyleId, RegisterError> {
+    container(setup, half_pane_layout(), background, foreground, Px(12.0))
 }
 
 fn compact_icon(
@@ -403,66 +364,5 @@ fn compact_icon(
     )
 }
 
-fn chip_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    background: Color,
-    foreground: Color,
-    border: Color,
-) -> Result<StyleId, RegisterError> {
-    card(
-        setup,
-        row(
-            Sizing::FitContent,
-            fixed(20.0),
-            Edges::new(Px(0.0), Px(5.0), Px(0.0), Px(5.0)),
-            AlignItems::Center,
-        ),
-        background,
-        foreground,
-        Px(11.0),
-        border,
-        Px(4.0),
-    )
-}
-
-fn stat_block(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    color: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(row(
-                fixed(5.0),
-                fixed(8.0),
-                no_padding(),
-                AlignItems::Center,
-            ))
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(color))
-                    .with_corner_radii(Corners::all(Px(1.0))),
-            ),
-    )
-}
-
-fn lane_dot_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    color: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(row(
-                fixed(8.0),
-                fixed(8.0),
-                no_padding(),
-                AlignItems::Center,
-            ))
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(color))
-                    .with_corner_radii(Corners::all(Px(4.0))),
-            ),
-    )
-}
+#[cfg(test)]
+mod tests;

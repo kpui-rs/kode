@@ -198,13 +198,30 @@ fn emit_file_tree_dir(
         return;
     };
     for (name, full_path) in &node.dirs {
-        let child = dirs.get(full_path);
+        // Compact single-child intermediate directory chains (0 files, 1 subdir) unless collapsed.
+        let mut curr_path = full_path.clone();
+        let mut label = name.clone();
+        while !collapsed_dirs.contains(&curr_path) {
+            let Some(curr) = dirs.get(&curr_path) else {
+                break;
+            };
+            if !curr.files.is_empty() || curr.dirs.len() != 1 {
+                break;
+            }
+            let Some((next_name, next_path)) = curr.dirs.iter().next() else {
+                break;
+            };
+            label.push('/');
+            label.push_str(next_name);
+            curr_path = next_path.clone();
+        }
+        let child = dirs.get(&curr_path);
         let added = child.map_or(0, |d| d.added);
         let removed = child.map_or(0, |d| d.removed);
-        let collapsed = collapsed_dirs.contains(full_path);
+        let collapsed = collapsed_dirs.contains(&curr_path);
         out.push(CommitFileTreeNode {
-            path: full_path.clone(),
-            label: name.clone(),
+            path: curr_path.clone(),
+            label,
             depth,
             is_dir: true,
             collapsed,
@@ -214,7 +231,7 @@ fn emit_file_tree_dir(
             bars: compute_diffstat_bars(added, removed),
         });
         if !collapsed {
-            emit_file_tree_dir(full_path, depth + 1, dirs, files, collapsed_dirs, out);
+            emit_file_tree_dir(&curr_path, depth + 1, dirs, files, collapsed_dirs, out);
         }
     }
     for &idx in &node.files {
@@ -446,3 +463,6 @@ fn load_containing_branches(repo: &GitCliRepo, oid: &GitOid) -> Vec<String> {
         })
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests;

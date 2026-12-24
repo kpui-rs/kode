@@ -13,8 +13,93 @@ use kode_git::{
 
 use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
 use super::{DiffViewData, GitLogController};
+use crate::workbench_app::shell_state::{
+    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
+    VERTICAL_CHROME_GAPS_PX, split_bottom_height,
+};
 
-pub(crate) const DIFF_ROW_HEIGHT_PX: f64 = 20.0;
+/// Single source of truth for diff content rows, half-panes, gutters, and fold bars.
+pub(crate) const DIFF_ROW_HEIGHT_PX: f64 = 21.0;
+/// Single source of truth for the Side-by-Side revision header bar height.
+pub(crate) const DIFF_HEADER_HEIGHT_PX: f64 = 24.0;
+/// Fallback viewport row budget before the first frame supplies live viewport dimensions.
+pub(crate) const DEFAULT_DIFF_VISIBLE_ROWS: usize = 34;
+
+/// Computes the measured visible diff row budget from viewport height, drawer mode, and layout.
+pub(crate) fn visible_diff_rows(
+    viewport_height: f32,
+    drawer: DrawerMode,
+    layout: DiffViewLayout,
+) -> usize {
+    if !viewport_height.is_finite() || drawer == DrawerMode::FullBody {
+        return 1;
+    }
+    let bottom_h = if drawer == DrawerMode::Split {
+        split_bottom_height(viewport_height, true)
+    } else {
+        0.0
+    };
+    let header_overhead = match layout {
+        DiffViewLayout::SideBySide => DIFF_HEADER_HEIGHT_PX as f32 + 1.0,
+        DiffViewLayout::TopBottom => (DIFF_ROW_HEIGHT_PX as f32) * 2.0 + 4.0,
+        DiffViewLayout::Unified => 0.0,
+    };
+    let reserved = TOPBAR_HEIGHT_PX
+        + STATUSBAR_HEIGHT_PX
+        + TABBAR_HEIGHT_PX
+        + DIFF_TOOLBAR_HEIGHT_PX
+        + VERTICAL_CHROME_GAPS_PX
+        + bottom_h
+        + header_overhead;
+    let available = (viewport_height - reserved).max(DIFF_ROW_HEIGHT_PX as f32);
+    let total = (available as f64 / DIFF_ROW_HEIGHT_PX).floor().max(1.0) as usize;
+    match layout {
+        DiffViewLayout::SideBySide | DiffViewLayout::Unified => total,
+        DiffViewLayout::TopBottom => (total / 2).max(1),
+    }
+}
+
+/// Computes the maximum legal top-row offset so the diff surface never scrolls into blank space.
+pub(crate) const fn max_diff_scroll_row(total_rows: usize, visible_rows: usize) -> usize {
+    let page = if visible_rows == 0 { 1 } else { visible_rows };
+    total_rows.saturating_sub(page)
+}
+
+/// Produces localized toolbar badges and revision header labels for the active comparison mode.
+fn localized_diff_sides(mode: &DiffCompareMode) -> (&'static str, &'static str, String, String) {
+    match mode {
+        DiffCompareMode::IndexVsWorktree => (
+            "暂存区",
+            "工作区",
+            "暂存区 (Index)".to_owned(),
+            "工作区 (Worktree)".to_owned(),
+        ),
+        DiffCompareMode::HeadVsIndex => (
+            "HEAD",
+            "暂存区",
+            "HEAD".to_owned(),
+            "暂存区 (Index)".to_owned(),
+        ),
+        DiffCompareMode::HeadVsWorktree => (
+            "HEAD",
+            "工作区",
+            "HEAD".to_owned(),
+            "工作区 (Worktree)".to_owned(),
+        ),
+        DiffCompareMode::CommitVsParent { commit, parent } => {
+            let right: String = commit.as_str().chars().take(7).collect();
+            let left = parent.as_ref().map_or_else(
+                || "空提交".to_owned(),
+                |oid| oid.as_str().chars().take(7).collect(),
+            );
+            ("父提交", "当前提交", left, right)
+        }
+        _ => {
+            let (left, right) = mode.side_badges();
+            (left, right, left.to_owned(), right.to_owned())
+        }
+    }
+}
 
 impl GitLogController {
     /// Returns whether the 1:1 Diff viewer is currently active in the center editor card.
@@ -146,7 +231,7 @@ impl GitLogController {
         let prev_idx = self.diff_active_hunk;
         if let Some(doc) = self.diff_doc.as_mut() {
             doc.set_whitespace_policy(policy);
-            let max_row = doc.visible_rows().len().saturating_sub(1);
+            let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
             self.diff_scroll_row = self.diff_scroll_row.min(max_row);
         }
         self.reconcile_active_hunk(prev_id, prev_idx);
@@ -158,18 +243,28 @@ impl GitLogController {
         let prev_idx = self.diff_active_hunk;
         if let Some(doc) = self.diff_doc.as_mut() {
             let _ = doc.toggle_fold(fold_id);
-            let max_row = doc.visible_rows().len().saturating_sub(1);
+            let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
             self.diff_scroll_row = self.diff_scroll_row.min(max_row);
         }
         self.reconcile_active_hunk(prev_id, prev_idx);
     }
 
-    /// Scrolls the active diff viewport offset by `delta` visible rows.
+    /// Updates the measured viewport row capacity used to clamp `diff_scroll_row`.
+    #[cfg(test)]
+    pub(crate) fn set_diff_viewport_rows(&mut self, rows: usize) {
+        self.diff_visible_rows = rows.max(1);
+        if let Some(doc) = &self.diff_doc {
+            let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
+            self.diff_scroll_row = self.diff_scroll_row.min(max_row);
+        }
+    }
+
+    /// Scrolls the active diff viewport offset by `delta` visible rows, clamped to full viewports.
     pub(crate) fn scroll_diff(&mut self, delta: isize) {
         let Some(doc) = &self.diff_doc else {
             return;
         };
-        let max_row = doc.visible_rows().len().saturating_sub(1);
+        let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
         let next = self.diff_scroll_row.saturating_add_signed(delta);
         self.diff_scroll_row = next.min(max_row);
     }
@@ -195,7 +290,7 @@ impl GitLogController {
         self.diff_active_hunk = next;
         self.diff_active_hunk_id = Some(target_id);
         let target_row = doc.visible_hunk_row_position(target_id).unwrap_or(0);
-        let max_row = doc.visible_rows().len().saturating_sub(1);
+        let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
         self.diff_scroll_row = target_row.min(max_row);
     }
 
@@ -312,7 +407,7 @@ impl GitLogController {
         if let (Some(doc), Some(active_id)) = (&self.diff_doc, self.diff_active_hunk_id)
             && let Some(row_idx) = doc.visible_hunk_row_position(active_id)
         {
-            let max_row = doc.visible_rows().len().saturating_sub(1);
+            let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
             self.diff_scroll_row = row_idx.min(max_row);
         }
         Ok(())
@@ -346,27 +441,30 @@ impl GitLogController {
     /// Projects the active Diff viewer snapshot for emission with scroll anchors and connectors.
     pub(crate) fn diff_projection(&self) -> Option<DiffViewData> {
         let doc = self.diff_doc.as_ref()?;
-        let (left_badge, right_badge) = doc.mode().side_badges();
+        let (left_badge, right_badge, left_header, right_header) = localized_diff_sides(doc.mode());
         let summary_notice = doc.summary().map(|summary| {
             format!(
-                "Diff summary fallback: {:?} (old {} B / new {} B)",
+                "差异摘要回退：{:?}（旧 {} B / 新 {} B）",
                 summary.reason, summary.old_bytes, summary.new_bytes
             )
         });
         let rows = doc.visible_rows();
         let total_rows = rows.len();
-        let scroll_row = self.diff_scroll_row.min(total_rows.saturating_sub(1));
-        let window_rows = Self::diff_page_size(self.diff_layout);
+        let window_rows = self.diff_visible_rows.max(1);
+        let scroll_row = self
+            .diff_scroll_row
+            .min(max_diff_scroll_row(total_rows, window_rows));
         let viewport_top = scroll_row as f64 * DIFF_ROW_HEIGHT_PX;
         let viewport_bottom = (scroll_row + window_rows) as f64 * DIFF_ROW_HEIGHT_PX;
         let connectors =
             compute_visible_connectors(&rows, DIFF_ROW_HEIGHT_PX, viewport_top, viewport_bottom)
                 .unwrap_or_default();
-        let scroll_anchors = doc.scroll_map().anchors().to_vec();
         Some(DiffViewData {
             path: doc.path().to_owned(),
             left_badge,
             right_badge,
+            left_header,
+            right_header,
             layout: self.diff_layout,
             ignore_whitespace: self.ignore_whitespace,
             allows_stage: doc.mode().allows_stage_hunk(),
@@ -382,8 +480,10 @@ impl GitLogController {
             total_rows,
             summary_notice,
             rows,
-            scroll_anchors,
             connectors,
         })
     }
 }
+
+#[cfg(test)]
+mod tests;
