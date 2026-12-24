@@ -184,3 +184,50 @@ fn jsonc_edit_invalid_literal_reports_literal_location() {
     };
     assert_eq!((error.line(), error.column()), (2, 2));
 }
+
+/// Confirms a replacement comment cannot swallow the following setting.
+#[test]
+fn jsonc_edit_rejects_trailing_comment_without_dropping_neighbor() {
+    let source = "{\"a\":1,\"b\":2\n}";
+    let error = match update_jsonc_setting(source, "a", "3 // keep") {
+        Ok(_) => panic!("commented replacement was accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), JsoncErrorKind::UnexpectedToken);
+    let parsed = match JsoncParser.parse(source) {
+        Ok(parsed) => parsed,
+        Err(error) => panic!("valid source fixture failed: {error}"),
+    };
+    assert_eq!(parsed.get("b").and_then(JsonValue::as_i64), Some(2));
+}
+
+/// Confirms strict replacements reject JSONC extensions but not markers inside strings.
+#[test]
+fn jsonc_edit_replacement_is_pure_json() {
+    for literal in [
+        "/* keep */ 3",
+        "3 /* keep */",
+        "3 true",
+        "[1,]",
+        r#"{"nested":1,}"#,
+    ] {
+        assert!(
+            update_jsonc_setting("{\"a\":1,\"b\":2}", "a", literal).is_err(),
+            "JSONC replacement was accepted: {literal}"
+        );
+    }
+    let updated =
+        match update_jsonc_setting("{\"a\":1,\"b\":2}", "a", "\"3 // keep /* literal */\"") {
+            Ok(updated) => updated,
+            Err(error) => panic!("pure JSON string was rejected: {error}"),
+        };
+    let parsed = match JsoncParser.parse(&updated) {
+        Ok(parsed) => parsed,
+        Err(error) => panic!("edited JSONC is invalid: {error}"),
+    };
+    assert_eq!(
+        parsed.get("a").and_then(JsonValue::as_str),
+        Some("3 // keep /* literal */")
+    );
+    assert_eq!(parsed.get("b").and_then(JsonValue::as_i64), Some(2));
+}

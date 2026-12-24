@@ -27,7 +27,7 @@ pub fn update_jsonc_setting(
     if key.is_empty() || key.chars().any(|character| character <= '\u{001f}') {
         return Err(error_at(source, 0, JsoncErrorKind::InvalidString));
     }
-    JsoncParser.parse(new_json_literal)?;
+    parse_replacement_literal(new_json_literal)?;
     let literal = new_json_literal.trim();
     let root = scan_root(source)?;
     let mut output = String::with_capacity(
@@ -47,6 +47,56 @@ pub fn update_jsonc_setting(
     }
     JsoncParser.parse(&output)?;
     Ok(output)
+}
+
+/// Validates a UI-owned replacement as strict JSON rather than JSONC.
+///
+/// The shared parser supplies JSON grammar and limits; this boundary separately rejects JSONC
+/// comments and trailing commas so replacement trivia cannot consume neighboring settings.
+fn parse_replacement_literal(literal: &str) -> Result<(), JsoncError> {
+    reject_jsonc_extensions(literal)?;
+    JsoncParser.parse(literal)?;
+    Ok(())
+}
+
+/// Rejects JSONC-only tokens outside strings while preserving comment-like string content.
+fn reject_jsonc_extensions(source: &str) -> Result<(), JsoncError> {
+    let bytes = source.as_bytes();
+    let mut offset = 0_usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    while offset < bytes.len() {
+        let byte = bytes[offset];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            offset += 1;
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'/' if matches!(bytes.get(offset + 1).copied(), Some(b'/' | b'*')) => {
+                return Err(error_at(source, offset, JsoncErrorKind::UnexpectedToken));
+            }
+            b',' => {
+                let next = bytes[offset + 1..]
+                    .iter()
+                    .copied()
+                    .find(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'));
+                if matches!(next, Some(b'}' | b']')) {
+                    return Err(error_at(source, offset, JsoncErrorKind::UnexpectedToken));
+                }
+            }
+            _ => {}
+        }
+        offset += 1;
+    }
+    Ok(())
 }
 
 #[derive(Debug)]
