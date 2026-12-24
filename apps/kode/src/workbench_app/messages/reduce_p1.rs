@@ -111,6 +111,9 @@ fn reduce_service_settings(
                 .settings
                 .apply_jsonc_update("terminal.confirmClose", &literal)?;
             state.shell.settings.confirm_close = choice;
+            if let Ok(mut controller) = controller_mut(state) {
+                controller.set_terminal_confirm_close(choice);
+            }
             Ok(())
         }
         WorkbenchMsg::SettingsToggleIgnoreRules => {

@@ -73,6 +73,20 @@ pub(super) fn reduce_tool_message(
             state.shell.active_input = ActiveInput::Commit;
             Ok(())
         }
+        WorkbenchMsg::FocusTerminal => {
+            state.shell.activate_panel(PanelId::Terminal);
+            let command = state.shell.settings.terminal_shell.command();
+            let _ = with_controller(state, |c| c.ensure_default_terminal(command));
+            state.shell.active_input = ActiveInput::Terminal;
+            Ok(())
+        }
+        WorkbenchMsg::FocusGitLogFilter => {
+            state.shell.git_console = false;
+            state.shell.git_filter_bar_open = true;
+            state.shell.activate_panel(PanelId::Git);
+            state.shell.active_input = ActiveInput::GitLogFilter;
+            Ok(())
+        }
         other => reduce_tool_view_message(state, other),
     }
 }
@@ -126,6 +140,57 @@ pub(super) fn reduce_new_entry(
     }
 }
 
+/// Resolves an additive path identity before entering the controller boundary.
+fn interned_path(state: &WorkbenchState, id: u64) -> Result<String, String> {
+    state
+        .paths
+        .try_borrow()
+        .map_err(|_| "path interner is already borrowed".to_string())?
+        .get(id)
+        .map(str::to_string)
+        .ok_or_else(|| "the requested path is no longer available".to_string())
+}
+
+/// Opens a file by interned path ID, clearing any active Diff overlay first.
+pub(super) fn open_file(state: &WorkbenchState, id: u64) -> Result<(), String> {
+    let path = interned_path(state, id)?;
+    with_controller(state, |controller| {
+        if controller.is_diff_toolbar_active() {
+            controller.git_log_mut().close_diff();
+            controller.sync_diff_active();
+        }
+        controller.open_file(&path).map(|_| ())
+    })
+}
+
+/// Opens a file at a 1-based `(line, col)` target, clearing any active Diff overlay first.
+pub(super) fn open_location(state: &WorkbenchState, id: u64) -> Result<(), String> {
+    let target = state
+        .paths
+        .try_borrow()
+        .map_err(|_| "path interner is already borrowed".to_string())?
+        .get_location(id)
+        .cloned()
+        .ok_or_else(|| "the requested location is no longer available".to_string())?;
+    with_controller(state, |controller| {
+        if controller.is_diff_toolbar_active() {
+            controller.git_log_mut().close_diff();
+            controller.sync_diff_active();
+        }
+        controller
+            .open_file_at(&target.path, target.line, target.col)
+            .map(|_| ())
+    })
+}
+
+/// Toggles an Explorer directory by interned path ID.
+pub(super) fn toggle_directory(state: &WorkbenchState, id: u64) -> Result<(), String> {
+    let path = interned_path(state, id)?;
+    with_controller(state, |controller| {
+        controller.toggle_directory(&path).map(|_| ())
+    })
+}
+
 /// Applies dock toggles, idempotent Open actions, Commit grouping, and tool subtabs.
 fn reduce_tool_view_message(
     state: &mut WorkbenchState,
@@ -145,6 +210,11 @@ fn reduce_tool_view_message(
                 });
             }
             state.shell.bottom.open = !state.shell.bottom.open;
+            if state.shell.bottom.open && state.shell.bottom.active == PanelId::Terminal {
+                let command = state.shell.settings.terminal_shell.command();
+                let _ = with_controller(state, |c| c.ensure_default_terminal(command));
+                state.shell.active_input = ActiveInput::Terminal;
+            }
         }
         WorkbenchMsg::OpenGitLog => {
             state.shell.close_popup();

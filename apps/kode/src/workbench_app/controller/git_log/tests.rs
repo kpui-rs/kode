@@ -268,23 +268,41 @@ fn step_hunk_updates_scroll_row_and_large_diff_exposes_rows_past_200() {
         jumped_texts.iter().any(|t| t == "row_240_modified"),
         "expected row_240_modified after step_hunk"
     );
-    assert!(jumped_texts.iter().any(|t| t == "Prev Rows"));
-
-    // Scroll back to top and reach rows past 200 using DiffPageDown command.
-    session
-        .dispatch_message(WorkbenchMsg::G3(G3Command::DiffPageUp))
-        .unwrap_or_else(|e| panic!("page up failed: {e}"));
-    session
-        .dispatch_message(WorkbenchMsg::G3(G3Command::DiffPageUp))
-        .unwrap_or_else(|e| panic!("page up failed: {e}"));
-    session
-        .dispatch_message(WorkbenchMsg::G3(G3Command::DiffPageDown))
-        .unwrap_or_else(|e| panic!("page down failed: {e}"));
-    let paged_texts = subtree_texts(&session, NodeKey::from_str("kode/diff/root"));
     assert!(
-        paged_texts.iter().any(|t| t == "row_240_modified"),
-        "DiffPageDown must expose rows past row 200"
+        !jumped_texts.iter().any(|t| t == "Prev Rows"),
+        "raw English debug footer must stay removed"
     );
+
+    verify_diff_page_navigation(&mut session);
+}
+
+fn verify_diff_page_navigation(session: &mut WorkbenchSession<HeadlessHost>) {
+    for _ in 0..12 {
+        session
+            .dispatch_message(WorkbenchMsg::G3(G3Command::DiffPageUp))
+            .unwrap_or_else(|e| panic!("page up failed: {e}"));
+    }
+    assert_eq!(
+        session
+            .controller
+            .borrow()
+            .git_log()
+            .diff_projection()
+            .map(|d| d.scroll_row),
+        Some(0)
+    );
+    let mut reached_240 = false;
+    for _ in 0..12 {
+        session
+            .dispatch_message(WorkbenchMsg::G3(G3Command::DiffPageDown))
+            .unwrap_or_else(|e| panic!("page down failed: {e}"));
+        let paged_texts = subtree_texts(session, NodeKey::from_str("kode/diff/root"));
+        if paged_texts.iter().any(|t| t == "row_240_modified") {
+            reached_240 = true;
+            break;
+        }
+    }
+    assert!(reached_240, "DiffPageDown must expose rows past row 200");
 }
 
 #[test]

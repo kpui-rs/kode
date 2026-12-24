@@ -16,6 +16,7 @@ use crate::workbench_app::shell_state::{DockArea, DrawerMode, PanelId, PathInter
 #[derive(Clone, Copy)]
 pub(crate) struct RenderContext<'a> {
     pub(crate) styles: &'a ChromeStyles,
+    pub(crate) editor_font_tier: &'a crate::workbench_app::chrome::EditorFontTier,
     pub(crate) routes: &'a WorkbenchRoutes,
     pub(crate) view: &'a WorkbenchView,
     pub(crate) shell: &'a ShellState,
@@ -35,6 +36,14 @@ impl RenderContext<'_> {
         self.paths
             .try_borrow_mut()
             .map(|mut paths| paths.intern(path))
+            .unwrap_or(0)
+    }
+
+    /// Interns a `(path, line, col)` jump target for Search/Outline/Problems rows.
+    pub(crate) fn intern_location(&self, path: &str, line: u64, col: u64) -> u64 {
+        self.paths
+            .try_borrow_mut()
+            .map(|mut paths| paths.intern_location(path, line, col))
             .unwrap_or(0)
     }
 }

@@ -18,9 +18,9 @@ use kode_terminal::{
 };
 
 pub(crate) use self::keymap::encode_terminal_key;
-pub(crate) use self::mirror::{
-    MAX_SCROLLBACK_LINES, TermScreenMirror, TerminalScreenView, TerminalTabView,
-};
+#[cfg(test)]
+pub(crate) use self::mirror::MAX_SCROLLBACK_LINES;
+pub(crate) use self::mirror::{TermScreenMirror, TerminalScreenView, TerminalTabView};
 use crate::fixture::host::AsyncWakeHandle;
 
 /// Maximum input bytes sent directly via `feed_bytes` before switching to chunked paste thread.
@@ -36,6 +36,7 @@ pub(crate) struct TerminalSlot {
     wake: SharedWakeSlot,
     mirrors: BTreeMap<TerminalSessionId, TermScreenMirror>,
     last_summary_fingerprint: SummaryFingerprint,
+    confirm_close: TerminalConfirmClose,
 }
 
 impl TerminalSlot {
@@ -54,7 +55,18 @@ impl TerminalSlot {
             wake,
             mirrors: BTreeMap::new(),
             last_summary_fingerprint: Vec::new(),
+            confirm_close: TerminalConfirmClose::Running,
         }
+    }
+
+    /// Updates the close-confirmation policy applied during window close negotiation.
+    pub(crate) fn set_confirm_close(&mut self, policy: TerminalConfirmClose) {
+        self.confirm_close = policy;
+    }
+
+    /// Returns sessions requiring close confirmation under the live user policy.
+    pub(crate) fn active_close_blockers(&self) -> Vec<TerminalSessionSummary> {
+        self.confirm_close_blockers(self.confirm_close)
     }
 
     /// Installs or replaces the host wake handle so PTY output interrupts idle event waits.
@@ -318,6 +330,7 @@ impl TerminalSlot {
     }
 
     /// Returns only sessions whose lifecycle requires B04 close confirmation.
+    #[cfg(test)]
     pub(crate) fn running_close_blockers(&self) -> Vec<TerminalSessionSummary> {
         self.confirm_close_blockers(TerminalConfirmClose::Running)
     }

@@ -57,6 +57,9 @@ pub(super) fn editor_owns_input(state: &super::WorkbenchState) -> bool {
 
 /// Returns whether a Ctrl editing shortcut targets the hidden source buffer while Diff/Preview owns center.
 pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_key: u32) -> bool {
+    if state.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Terminal {
+        return false;
+    }
     matches!(virtual_key, 0x56 | 0x58 | 0x59 | 0x5A) && !editor_owns_input(state)
 }
 
@@ -378,6 +381,7 @@ mod tests {
                 .git_log_mut()
                 .open_diff_path("main.rs", kode_git::DiffCompareMode::IndexVsWorktree)
                 .unwrap_or_else(|e| panic!("open diff: {e}"));
+            controller.git_log_mut().set_diff_viewport_rows(4);
             controller.sync_diff_active();
         }
         let editor_before = session.controller.borrow().active_view_state().scroll_line;

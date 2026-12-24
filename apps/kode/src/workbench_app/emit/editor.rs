@@ -73,6 +73,9 @@ fn emit_tabbar(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     };
                     emit_tab(writer, context, tab, node.child(1), per_tab_cap);
                 }
+                if let Some(diff) = &context.view.diff {
+                    tabs::emit_diff_tab(writer, context, diff, node.child(1).child(998_000));
+                }
                 if hidden > 0 {
                     let badge = format!("+{hidden}");
                     text_button(
@@ -136,6 +139,9 @@ fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         lines_node,
         context.styles.shell.editor.lines_col,
         |writer| {
+            if context.shell.w6.find_open {
+                emit_find_bar(writer, context, lines_node.child(5));
+            }
             if !context.view.has_active_document {
                 writer.text_static(
                     lines_node.child(1),
@@ -185,11 +191,8 @@ fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             .editor_lines
             .first()
             .map_or(0, |line| line.number.saturating_sub(1) as usize);
-        let total_hint = first_line
-            .saturating_add(context.view.editor_lines.len())
-            .saturating_add(usize::from(
-                visible_lines > 0 && context.view.editor_lines.len() >= visible_lines,
-            ));
+        let total_hint = (context.view.editor_total_lines as usize)
+            .max(first_line.saturating_add(context.view.editor_lines.len()));
         if total_hint > visible_lines && visible_lines > 0 {
             emit_scrollbar(
                 writer,
@@ -201,11 +204,33 @@ fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             );
         }
     }
-    let _reserved_styles = (
-        context.styles.shell.editor.selection_bg,
-        context.styles.shell.editor.find_bar,
-    );
+    let _reserved_styles = context.styles.shell.editor.selection_bg;
     writer.end();
+}
+
+/// Emits the inline `Ctrl+F` find bar above visible editor lines.
+fn emit_find_bar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    find_node: kpui::prelude::NodeKey,
+) {
+    writer.container(find_node, context.styles.shell.editor.find_bar, |writer| {
+        let query = if context.shell.w6.find_query.is_empty() {
+            "查找… (Enter 下一个 · Shift+Enter 上一个 · Esc 关闭)"
+        } else {
+            context.shell.w6.find_query.as_str()
+        };
+        let fg = if context.shell.w6.find_query.is_empty() {
+            context.styles.text.dim
+        } else {
+            context.styles.text.body
+        };
+        writer.text_styled(find_node.child(1), fg, query);
+        if let Some(status) = &context.shell.w6.find_match_status {
+            super::common::spacer(writer, context, find_node.child(2));
+            writer.text_styled(find_node.child(3), context.styles.text.muted, status);
+        }
+    });
 }
 
 /// Emits one physical line (or bounded wrapped segments) with active-line caret splitting.
@@ -297,9 +322,9 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
             if row.show_number && context.shell.settings.line_numbers {
                 let number = row.line_number.to_string();
                 let style = if row.active {
-                    context.styles.text.gutter_active
+                    context.editor_font_tier.gutter_active
                 } else {
-                    context.styles.text.gutter_dim
+                    context.editor_font_tier.gutter_dim
                 };
                 writer.text_styled(row.node.child(2), style, &number);
             }
@@ -316,7 +341,7 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
                     row.node.child(4),
                     split.prefix,
                     &split.prefix_spans,
-                    &context.styles.syntax,
+                    &context.editor_font_tier.syntax,
                 );
                 writer.begin_container(row.node.child(5), context.styles.shell.editor.caret);
                 writer.end();
@@ -325,17 +350,17 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
                     row.node.child(6),
                     split.suffix,
                     &split.suffix_spans,
-                    &context.styles.syntax,
+                    &context.editor_font_tier.syntax,
                 );
             } else if row.text.is_empty() {
-                writer.text_static(row.node.child(4), context.styles.syntax.body, "");
+                writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
             } else {
                 emit_styled_text(
                     writer,
                     row.node.child(4),
                     row.text,
                     row.spans,
-                    &context.styles.syntax,
+                    &context.editor_font_tier.syntax,
                 );
             }
         },

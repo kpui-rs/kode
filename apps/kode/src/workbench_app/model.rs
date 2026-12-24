@@ -179,6 +179,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) title: String,
     pub(crate) explorer_rows: Vec<ExplorerRow>,
     pub(crate) editor_lines: Vec<EditorLineView>,
+    pub(crate) editor_total_lines: u64,
     pub(crate) editor_error: Option<String>,
     #[cfg(test)]
     pub(crate) editor_scroll_line: u64,
@@ -198,7 +199,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) vim_badge: Option<&'static str>,
     pub(crate) preview_label: &'static str,
     pub(crate) preview_snapshot: Option<crate::workbench_app::preview::PreviewSnapshot>,
-    pub(crate) terminal_label: String,
+    pub(crate) terminal: crate::workbench_app::terminal::TerminalScreenView,
     pub(crate) search: SearchView,
     pub(crate) outline: Vec<OutlineRow>,
     pub(crate) commit_entries: Vec<ChangeTreeEntry>,

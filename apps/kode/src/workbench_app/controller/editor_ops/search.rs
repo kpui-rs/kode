@@ -6,6 +6,7 @@
 use kode_buffer::{ByteOffset, TextBuffer};
 
 use super::super::super::util::floor_utf8_boundary;
+#[cfg(test)]
 use super::super::cursor::line_end_offset;
 
 /// Chunk size used by bounded literal document search.
@@ -15,9 +16,11 @@ const MAX_FIND_SCAN_BYTES: u64 = 16 * 1024 * 1024;
 /// Maximum matches collected by one interactive `find_in_active` call.
 const MAX_FIND_MATCHES: usize = 10_000;
 /// Maximum local bytes read on each side when double-clicking a word.
+#[cfg(test)]
 const WORD_SCAN_WINDOW_BYTES: u64 = 4 * 1024;
 
 /// Computes the word (or non-whitespace) byte range around `offset` inside a bounded line window.
+#[cfg(test)]
 pub(super) fn word_range_at(buffer: &TextBuffer, offset: u64) -> Option<(u64, u64)> {
     let doc_len = buffer.len();
     if doc_len == 0 {
@@ -85,6 +88,7 @@ pub(super) fn word_range_at(buffer: &TextBuffer, offset: u64) -> Option<(u64, u6
 }
 
 /// Returns whether `ch` belongs to an identifier word token.
+#[cfg(test)]
 fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }

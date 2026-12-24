@@ -54,12 +54,11 @@ fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                 format_outline_row_parts(symbol.kind, &symbol.name, symbol.line);
             writer.begin_container(row, context.styles.shell.dock.tree_row);
             if !context.view.active_path.is_empty() {
-                writer.on_click(
-                    context
-                        .routes
-                        .open_file
-                        .bind(context.intern(&context.view.active_path)),
-                );
+                writer.on_click(context.routes.open_location.bind(context.intern_location(
+                    &context.view.active_path,
+                    symbol.line,
+                    1,
+                )));
             }
             writer.text_styled(row.child(1), context.styles.syntax.function, &kind_label);
             writer.text_styled(row.child(2), context.styles.text.body, &name_label);

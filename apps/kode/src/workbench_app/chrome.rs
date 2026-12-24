@@ -16,11 +16,26 @@ use kpui::types::{Color, Corners};
 use super::messages::{WorkbenchMsg, WorkbenchState};
 use super::theme::UiTheme;
 
+/// Minimum and maximum pre-registered live editor font size tiers in logical pixels.
+const MIN_EDITOR_FONT_PX: u8 = 10;
+const MAX_EDITOR_FONT_PX: u8 = 24;
+const EDITOR_FONT_TIER_COUNT: usize = (MAX_EDITOR_FONT_PX - MIN_EDITOR_FONT_PX + 1) as usize;
+
+/// Syntax and gutter style tier for one integer editor font size.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EditorFontTier {
+    pub(crate) syntax: text::SyntaxStyles,
+    pub(crate) gutter_dim: StyleId,
+    pub(crate) gutter_active: StyleId,
+}
+
 /// Both appearances are registered up front so a theme click only swaps style sets.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ThemeStyleSets {
     pub(crate) dark: ChromeStyles,
     pub(crate) light: ChromeStyles,
+    dark_tiers: [EditorFontTier; EDITOR_FONT_TIER_COUNT],
+    light_tiers: [EditorFontTier; EDITOR_FONT_TIER_COUNT],
 }
 
 impl ThemeStyleSets {
@@ -29,6 +44,16 @@ impl ThemeStyleSets {
         match theme {
             UiTheme::Dark => &self.dark,
             UiTheme::Light => &self.light,
+        }
+    }
+
+    /// Selects the pre-registered syntax and gutter tier matching live `editor.fontSize`.
+    pub(crate) fn editor_font_tier(&self, theme: UiTheme, font_size: u8) -> &EditorFontTier {
+        let clamped = font_size.clamp(MIN_EDITOR_FONT_PX, MAX_EDITOR_FONT_PX);
+        let idx = (clamped - MIN_EDITOR_FONT_PX) as usize;
+        match theme {
+            UiTheme::Dark => &self.dark_tiers[idx],
+            UiTheme::Light => &self.light_tiers[idx],
         }
     }
 }
@@ -46,10 +71,34 @@ pub(crate) fn register_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     font_size: Px,
 ) -> Result<ThemeStyleSets, RegisterError> {
+    let dark = register_theme(setup, UiTheme::Dark, font_size)?;
+    let light = register_theme(setup, UiTheme::Light, font_size)?;
+    let dark_tiers = register_font_tiers(setup, UiTheme::Dark)?;
+    let light_tiers = register_font_tiers(setup, UiTheme::Light)?;
     Ok(ThemeStyleSets {
-        dark: register_theme(setup, UiTheme::Dark, font_size)?,
-        light: register_theme(setup, UiTheme::Light, font_size)?,
+        dark,
+        light,
+        dark_tiers,
+        light_tiers,
     })
+}
+
+/// Pre-registers syntax and gutter styles for `10..=24` px so `editor.fontSize` updates live.
+fn register_font_tiers(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    theme: UiTheme,
+) -> Result<[EditorFontTier; EDITOR_FONT_TIER_COUNT], RegisterError> {
+    let colors = theme.colors();
+    let mut tiers = Vec::with_capacity(EDITOR_FONT_TIER_COUNT);
+    for size in MIN_EDITOR_FONT_PX..=MAX_EDITOR_FONT_PX {
+        let px = Px(f32::from(size));
+        tiers.push(EditorFontTier {
+            syntax: text::register_syntax(setup, colors, px)?,
+            gutter_dim: text(setup, colors.gutter_dim, px)?,
+            gutter_active: text(setup, colors.gutter_active, px)?,
+        });
+    }
+    tiers.try_into().map_err(|_| RegisterError::RegistryFull)
 }
 
 /// Registers one complete token set without sharing literal colors across appearances.

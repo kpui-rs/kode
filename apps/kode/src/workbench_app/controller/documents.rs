@@ -38,10 +38,6 @@ impl KodeWorkbench {
     }
 
     /// Opens `relative_path` and positions the active caret at 1-based `(line, col)`.
-    #[allow(
-        dead_code,
-        reason = "Stage 6C Search, Outline, Problems, and Quick Open jump via this entry point."
-    )]
     pub(crate) fn open_file_at(
         &mut self,
         relative_path: &str,
@@ -140,7 +136,7 @@ impl KodeWorkbench {
         }
     }
 
-    /// Applies one editor transaction without spawning synchronous Git processes.
+    /// Applies one editor transaction through the document's tracked undo history.
     #[allow(
         dead_code,
         reason = "The interactive editor host routes validated document edits through this owner."
@@ -151,34 +147,7 @@ impl KodeWorkbench {
         end: ByteOffset,
         replacement: &str,
     ) -> Result<(), String> {
-        let document_id = self
-            .registry
-            .active_document_id()
-            .ok_or_else(|| "there is no active document".to_string())?;
-        let (next_offset, file_backed) = {
-            let tab = self
-                .registry
-                .document_mut(document_id)
-                .ok_or_else(|| "active document state is unavailable".to_string())?;
-            tab.buffer_mut()
-                .apply_edit(start, end, replacement)
-                .map_err(|error| format!("document edit was rejected: {error}"))?;
-            let next_offset = start
-                .0
-                .saturating_add(replacement.len() as u64)
-                .min(tab.buffer().len());
-            self.editor.refresh(tab)?;
-            let grammar_generation = self.editor.grammar_generation();
-            self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
-            let file_backed = tab.buffer().metadata().path().is_some();
-            (next_offset, file_backed)
-        };
-        self.transform_views_for_edit(document_id, start.0, end.0, replacement.len() as u64);
-        self.set_active_cursor_offset(next_offset);
-        if file_backed {
-            self.git_refresh_dirty = true;
-        }
-        Ok(())
+        self.apply_tracked_edit(start, end, replacement, true)
     }
 
     /// Saves the current target through the same reconciliation path as deferred commands.

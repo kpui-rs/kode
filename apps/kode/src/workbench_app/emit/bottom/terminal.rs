@@ -3,7 +3,9 @@
 
 //! Interactive terminal dock body with session tab chips, bounded grid rows, and block cursor.
 
-use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter, TextPaintSpan, validate_text_paint_spans};
+use kpui::prelude::{
+    BoundAction, NodeKey, Route, SlotWriter, TextPaintSpan, validate_text_paint_spans,
+};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::super::common::{RenderContext, key, text_button};

@@ -156,12 +156,26 @@ impl Application for WorkbenchApp {
             let lines =
                 controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
             controller.set_viewport_metrics(lines, cols);
-            let view = controller.view_for_viewport(viewport, drawer);
+            let diff_layout = controller.git_log().diff_layout();
+            let diff_rows = controller::GitLogController::visible_diff_rows(
+                viewport.height.0,
+                drawer,
+                diff_layout,
+            );
+            controller.git_log_mut().set_diff_viewport_rows(diff_rows);
+            let view = controller.view_for_viewport_with_scroll(
+                viewport,
+                drawer,
+                None,
+                state.0.shell.w6.scroll.terminal,
+            );
             (view, drawer, diff_toolbar, service_error)
         };
         let notice = state.0.shell.notice.as_deref().or(service_error.as_deref());
         let context = RenderContext {
             styles: style_sets.get(state.0.shell.theme),
+            editor_font_tier: style_sets
+                .editor_font_tier(state.0.shell.theme, state.0.shell.settings.font_size),
             routes,
             view: &view,
             shell: &state.0.shell,
@@ -228,6 +242,25 @@ impl Application for WorkbenchApp {
             let lines =
                 controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
             controller.set_viewport_metrics(lines, cols);
+            let diff_layout = controller.git_log().diff_layout();
+            let diff_rows = controller::GitLogController::visible_diff_rows(
+                viewport.height.0,
+                drawer,
+                diff_layout,
+            );
+            controller.git_log_mut().set_diff_viewport_rows(diff_rows);
+            let term_cols = (viewport.width.0 / 8.5).floor().clamp(40.0, 240.0) as u16;
+            let term_rows = match drawer {
+                DrawerMode::FullBody => ((viewport.height.0 - 120.0) / 18.0).floor(),
+                DrawerMode::Split => {
+                    ((shell_state::split_bottom_height(viewport.height.0, diff_toolbar) - 64.0)
+                        / 18.0)
+                        .floor()
+                }
+                DrawerMode::Hidden => 24.0,
+            }
+            .clamp(6.0, 80.0) as u16;
+            controller.resize_terminal(term_cols, term_rows);
         }
         let compact = viewport.width.0 < 680.0;
         let next_key = (

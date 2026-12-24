@@ -95,7 +95,7 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     assert!(
         console_text
             .iter()
-            .any(|t| t.contains("Git Console (Redacted Audit Log)"))
+            .any(|t| t.contains("Git 控制台（已脱敏审计日志）"))
     );
     assert!(
         console_text.iter().any(|t| t.contains("git log")),
@@ -172,8 +172,8 @@ fn diff_viewer_has_icon_only_toolbar_and_rejects_head_worktree_stage() {
     }
     let toolbar_text = texts(&session, &toolbar);
     assert!(toolbar_text.iter().any(|t| t == "HEAD"));
-    assert!(toolbar_text.iter().any(|t| t == "Worktree"));
-    assert!(toolbar_text.iter().any(|t| t == "Read-Only"));
+    assert!(toolbar_text.iter().any(|t| t == "工作区"));
+    assert!(toolbar_text.iter().any(|t| t == "只读"));
     assert!(
         !toolbar_text
             .iter()

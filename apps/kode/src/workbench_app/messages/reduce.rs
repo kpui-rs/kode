@@ -30,6 +30,7 @@ pub(crate) fn reduce_workbench(
         | WorkbenchMsg::MovePanel(_, _)
         | WorkbenchMsg::ToggleOverflow(_)) => reduce_panel_message(&mut state.0, message),
         message @ (WorkbenchMsg::OpenFile(_)
+        | WorkbenchMsg::OpenLocation(_)
         | WorkbenchMsg::ToggleDir(_)
         | WorkbenchMsg::ActivateTab(_)
         | WorkbenchMsg::CloseTab(_)
@@ -54,12 +55,21 @@ pub(crate) fn reduce_workbench(
         WorkbenchMsg::NewTerminal => {
             let command = state.0.shell.settings.terminal_shell.command();
             state.0.shell.activate_panel(PanelId::Terminal);
+            state.0.shell.active_input = ActiveInput::Terminal;
             with_controller(&state.0, |controller| controller.open_terminal(command))
         }
         WorkbenchMsg::CloseTerminal => with_controller(&state.0, |controller| {
             controller.close_terminal();
             Ok(())
         }),
+        WorkbenchMsg::SwitchTerminalSession(raw_id) => {
+            state.0.shell.active_input = ActiveInput::Terminal;
+            with_controller(&state.0, |controller| {
+                let id = kode_terminal::TerminalSessionId::new(raw_id);
+                let _ = controller.switch_terminal_session(id);
+                Ok(())
+            })
+        }
         message @ (WorkbenchMsg::ToggleSearchCase
         | WorkbenchMsg::ToggleSearchWholeWord
         | WorkbenchMsg::ToggleSearchRegex
@@ -123,6 +133,10 @@ fn reduce_panel_message(state: &mut WorkbenchState, message: WorkbenchMsg) -> Re
                 state.shell.active_input = ActiveInput::Search;
             } else if panel == PanelId::Commit && state.shell.is_active(PanelId::Commit) {
                 state.shell.active_input = ActiveInput::Commit;
+            } else if panel == PanelId::Terminal && state.shell.is_active(PanelId::Terminal) {
+                let command = state.shell.settings.terminal_shell.command();
+                let _ = with_controller(state, |c| c.ensure_default_terminal(command));
+                state.shell.active_input = ActiveInput::Terminal;
             }
             Ok(())
         }
@@ -145,14 +159,26 @@ fn reduce_document_message(
             state.shell.close_popup();
             state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
-            open_file(state, id)
+            super::reduce_tools::open_file(state, id)
         }
-        WorkbenchMsg::ToggleDir(id) => toggle_directory(state, id),
+        WorkbenchMsg::OpenLocation(id) => {
+            state.shell.close_popup();
+            state.shell.preview_active = false;
+            state.shell.active_input = ActiveInput::Editor;
+            super::reduce_tools::open_location(state, id)
+        }
+        WorkbenchMsg::ToggleDir(id) => super::reduce_tools::toggle_directory(state, id),
         WorkbenchMsg::ActivateTab(view) => {
             state.shell.close_popup();
             state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
-            with_controller(state, |controller| controller.activate_view(view))
+            with_controller(state, |controller| {
+                if controller.is_diff_toolbar_active() {
+                    controller.git_log_mut().close_diff();
+                    controller.sync_diff_active();
+                }
+                controller.activate_view(view)
+            })
         }
         WorkbenchMsg::CloseTab(view) => {
             state.shell.tab_overflow_page = 0;
@@ -282,6 +308,10 @@ fn toggle_in_area(
             state.shell.active_input = ActiveInput::Search;
         } else if panel == PanelId::Commit && state.shell.is_active(PanelId::Commit) {
             state.shell.active_input = ActiveInput::Commit;
+        } else if panel == PanelId::Terminal && state.shell.is_active(PanelId::Terminal) {
+            let command = state.shell.settings.terminal_shell.command();
+            let _ = with_controller(state, |c| c.ensure_default_terminal(command));
+            state.shell.active_input = ActiveInput::Terminal;
         }
     }
     Ok(())
@@ -302,29 +332,6 @@ pub(super) fn with_controller(
 ) -> Result<(), String> {
     let mut controller = controller_mut(state)?;
     action(&mut controller)
-}
-
-/// Resolves an additive path identity before entering the controller boundary.
-fn interned_path(state: &WorkbenchState, id: u64) -> Result<String, String> {
-    state
-        .paths
-        .try_borrow()
-        .map_err(|_| "path interner is already borrowed".to_string())?
-        .get(id)
-        .map(str::to_string)
-        .ok_or_else(|| "the requested path is no longer available".to_string())
-}
-
-fn open_file(state: &WorkbenchState, id: u64) -> Result<(), String> {
-    let path = interned_path(state, id)?;
-    with_controller(state, |controller| controller.open_file(&path).map(|_| ()))
-}
-
-fn toggle_directory(state: &WorkbenchState, id: u64) -> Result<(), String> {
-    let path = interned_path(state, id)?;
-    with_controller(state, |controller| {
-        controller.toggle_directory(&path).map(|_| ())
-    })
 }
 
 fn run_search(state: &WorkbenchState) -> Result<(), String> {

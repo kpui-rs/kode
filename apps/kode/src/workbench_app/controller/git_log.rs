@@ -345,6 +345,14 @@ impl GitLogController {
         self.refresh_page_only()
     }
 
+    /// Updates the Git log message/hash text filter and reloads the first page.
+    pub(crate) fn set_text_filter(&mut self, query: &str) -> Result<(), String> {
+        let mut filter = self.paginator.filter().clone();
+        filter.query = query.trim().to_owned();
+        self.paginator.reset_with_filter(filter);
+        self.refresh_page_only()
+    }
+
     fn refresh_page_only(&mut self) -> Result<(), String> {
         let started = Instant::now();
         self.graph_scroll_offset = 0;

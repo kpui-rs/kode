@@ -87,12 +87,10 @@ impl KodeWorkbench {
         )
     }
 
-    /// Collects one blocker per running, starting, or uncertain terminal session.
-    ///
-    /// Exited and failed sessions never veto close negotiation.
+    /// Collects one blocker per terminal session requiring confirmation under user policy.
     fn active_terminal_blockers(&self) -> Vec<CloseBlocker> {
         self.terminal
-            .running_close_blockers()
+            .active_close_blockers()
             .into_iter()
             .map(|summary| {
                 CloseBlocker::new(

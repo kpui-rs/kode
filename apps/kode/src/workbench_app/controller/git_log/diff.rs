@@ -250,7 +250,6 @@ impl GitLogController {
     }
 
     /// Updates the measured viewport row capacity used to clamp `diff_scroll_row`.
-    #[cfg(test)]
     pub(crate) fn set_diff_viewport_rows(&mut self, rows: usize) {
         self.diff_visible_rows = rows.max(1);
         if let Some(doc) = &self.diff_doc {

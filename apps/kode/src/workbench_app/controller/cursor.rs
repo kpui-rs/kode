@@ -89,8 +89,25 @@ impl KodeWorkbench {
         self.visible_cols = visible_cols.max(12);
     }
 
+    /// Returns the active view identity, if any tab is open.
+    pub(crate) fn active_view_id(&self) -> Option<ViewId> {
+        self.registry.active_view()
+    }
+
+    /// Selects `[start, end]` bytes in the active view and scrolls the caret into view.
+    pub(crate) fn select_byte_range(&mut self, start: u64, end: u64) {
+        let Some(view_id) = self.registry.active_view() else {
+            return;
+        };
+        let mut state = self.active_view_state();
+        state.selection_anchor = Some(start);
+        state.offset = end;
+        state.preferred_col = None;
+        self.view_states.insert(view_id, state);
+        self.set_active_cursor_offset(end);
+    }
+
     /// Returns the currently selected UTF-8 text in the active view, if non-empty.
-    #[cfg(test)]
     pub(crate) fn active_selected_text(&self) -> Option<String> {
         let (start, end) = self.active_view_state().selection_range()?;
         let tab = self.active_tab()?;
@@ -227,7 +244,6 @@ impl KodeWorkbench {
     }
 
     /// Extends the active selection on grapheme/CRLF boundaries from the current anchor.
-    #[cfg(test)]
     pub(crate) fn extend_cursor_selection(&mut self, delta_line: i64, delta_col: i64) {
         self.move_cursor_inner(delta_line, delta_col, true);
     }

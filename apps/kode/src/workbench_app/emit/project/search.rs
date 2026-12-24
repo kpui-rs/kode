@@ -85,7 +85,12 @@ fn emit_hits(writer: &mut SlotWriter, context: &RenderContext<'_>, node: kpui::p
         );
         let label = truncate_search_label(&raw_label, 48);
         writer.begin_container(row_node, context.styles.shell.dock.tree_row);
-        writer.on_click(context.routes.open_file.bind(context.intern(&hit.path)));
+        writer.on_click(
+            context
+                .routes
+                .open_location
+                .bind(context.intern_location(&hit.path, hit.line, hit.column)),
+        );
         writer.icon(row_node.child(1), IconId::File, context.styles.text.muted);
         writer.text_styled(row_node.child(2), context.styles.text.muted, &label);
         writer.end();

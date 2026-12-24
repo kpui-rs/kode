@@ -19,7 +19,8 @@ pub(super) fn emit_tab(
     label_cap: usize,
 ) {
     let node = parent.child(tab.view_id.raw());
-    let style = if tab.active {
+    let is_active = tab.active && context.view.diff.is_none();
+    let style = if is_active {
         context.styles.shell.editor.tab_active
     } else {
         context.styles.shell.editor.tab
@@ -27,7 +28,7 @@ pub(super) fn emit_tab(
     let display_label = truncate_tab_label(&tab.label, label_cap);
     writer.begin_container(node, style);
     writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
-    let accent = if tab.active {
+    let accent = if is_active {
         context.styles.shell.editor.tab_accent
     } else {
         context.styles.shell.editor.tab_accent_idle
@@ -41,7 +42,7 @@ pub(super) fn emit_tab(
             writer.icon(node.child(3), IconId::File, context.styles.text.muted);
             writer.text_styled(
                 node.child(4),
-                if tab.active {
+                if is_active {
                     context.styles.text.body
                 } else {
                     context.styles.text.muted
@@ -62,6 +63,44 @@ pub(super) fn emit_tab(
                 IconId::Close,
                 context.styles.text.dim,
                 context.routes.close_tab.bind(tab.view_id.raw()),
+            );
+        },
+    );
+    writer.end();
+}
+
+/// Emits the active Diff tab inside the center tab rail with close bound to `DiffClose`.
+pub(super) fn emit_diff_tab(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &crate::workbench_app::controller::DiffViewData,
+    node: NodeKey,
+) {
+    let file_name = diff.path.rsplit(['/', '\\']).next().unwrap_or(&diff.path);
+    let label = truncate_tab_label(&format!("差异 · {file_name}"), 28);
+    writer.begin_container(node, context.styles.shell.editor.tab_active);
+    writer.begin_container(node.child(1), context.styles.shell.editor.tab_accent);
+    writer.end();
+    writer.container(
+        node.child(2),
+        context.styles.shell.editor.tab_content,
+        |writer| {
+            writer.icon(
+                node.child(3),
+                IconId::DiffSideBySide,
+                context.styles.text.accent,
+            );
+            writer.text_styled(node.child(4), context.styles.text.body, &label);
+            super::super::common::icon_button(
+                writer,
+                node.child(5),
+                context.styles.shell.editor.tab_close,
+                IconId::Close,
+                context.styles.text.dim,
+                super::super::common::g3_action(
+                    context,
+                    crate::workbench_app::messages::G3Command::DiffClose,
+                ),
             );
         },
     );

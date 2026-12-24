@@ -19,6 +19,7 @@ impl KodeWorkbench {
         self.explorer.set_wake_handle(wake.clone());
         self.search.set_wake_handle(wake.clone());
         self.lsp.set_wake_handle(wake.clone());
+        self.terminal.set_wake_handle(wake.clone());
         self.wake = Some(wake);
     }
 
@@ -34,7 +35,47 @@ impl KodeWorkbench {
         let _ = self.set_ignored_files_visible(!settings.respect_ignore_rules);
         self.git_auto_refresh = settings.git_auto_refresh;
         self.lsp.set_enabled(settings.lsp_enabled);
+        self.set_terminal_confirm_close(settings.confirm_close);
         self.startup_settings = Some(settings);
+    }
+
+    /// Maps the Settings confirm-close choice into the terminal manager policy.
+    pub(crate) fn set_terminal_confirm_close(
+        &mut self,
+        choice: crate::workbench_app::shell_state::ConfirmCloseChoice,
+    ) {
+        use crate::workbench_app::shell_state::ConfirmCloseChoice;
+        let policy = match choice {
+            ConfirmCloseChoice::Running => kode_terminal::TerminalConfirmClose::Running,
+            ConfirmCloseChoice::Always => kode_terminal::TerminalConfirmClose::Always,
+            ConfirmCloseChoice::Never => kode_terminal::TerminalConfirmClose::Never,
+        };
+        self.terminal.set_confirm_close(policy);
+    }
+
+    /// Opens the default native shell session when no terminal sessions are open.
+    pub(crate) fn ensure_default_terminal(&mut self, command: &str) -> Result<(), String> {
+        self.terminal.ensure_default_session(command)
+    }
+
+    /// Switches the active terminal session without tearing down existing PTYs.
+    pub(crate) fn switch_terminal_session(&self, id: kode_terminal::TerminalSessionId) -> bool {
+        self.terminal.switch_session(id)
+    }
+
+    /// Resizes the active terminal session grid non-blockingly.
+    pub(crate) fn resize_terminal(&self, cols: u16, rows: u16) {
+        self.terminal.resize_active(cols, rows);
+    }
+
+    /// Writes raw encoded terminal bytes to the active session.
+    pub(crate) fn write_terminal_bytes(&self, bytes: &[u8]) -> Result<(), String> {
+        self.terminal.write_active_bytes(bytes)
+    }
+
+    /// Sends clipboard text into the active terminal without blocking the UI thread.
+    pub(crate) fn paste_terminal_async(&self, text: String) {
+        self.terminal.paste_active_async(text);
     }
 
     /// Consumes staged startup settings on the first reducer pass after runtime creation.
@@ -65,10 +106,12 @@ impl KodeWorkbench {
         let diagnostics_applied = self.lsp.poll_diagnostics();
         let explorer_applied = self.poll_explorer();
         let search_changed = self.poll_search_changed();
+        let terminal_changed = self.terminal.poll_deltas();
         let has_error = self.oldest_service_error().is_some();
         diagnostics_applied > 0
             || explorer_applied > 0
             || search_changed
+            || terminal_changed
             || (!had_error && has_error)
     }
 

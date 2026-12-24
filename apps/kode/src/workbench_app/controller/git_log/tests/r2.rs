@@ -258,26 +258,25 @@ fn top_bottom_paging_steps_100_rows_without_skipping_and_emits_connectors() {
         .sync_palette()
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
 
-    let expected_windows = [
-        "Rows 1-100/350",
-        "Rows 101-200/350",
-        "Rows 201-300/350",
-        "Rows 301-350/350",
-    ];
-    for (step, expected) in expected_windows.iter().enumerate() {
+    let expected_offsets = [0_usize, 17, 34, 51];
+    for (step, expected_scroll) in expected_offsets.iter().enumerate() {
         if step > 0 {
             session
                 .dispatch_message(WorkbenchMsg::G3(G3Command::DiffPageDown))
                 .unwrap_or_else(|e| panic!("page down failed: {e}"));
         }
+        let actual_scroll = session
+            .controller
+            .borrow()
+            .git_log()
+            .diff_projection()
+            .map(|d| d.scroll_row)
+            .unwrap_or(0);
+        assert_eq!(actual_scroll, *expected_scroll, "step {step} scroll offset");
         let texts = subtree_texts(&session, NodeKey::from_str("kode/diff/root"));
         assert!(
-            texts.iter().any(|t| t.contains(expected)),
-            "step {step} expected footer '{expected}', got: {:?}",
-            texts
-                .iter()
-                .filter(|t| t.starts_with("Rows "))
-                .collect::<Vec<_>>()
+            !texts.iter().any(|t| t.starts_with("Rows ")),
+            "raw English debug footer must stay removed"
         );
     }
 

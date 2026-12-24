@@ -103,13 +103,29 @@ fn emit_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     let styles = &context.styles.shell.git_diff;
     let filter = &context.view.git_log.filter;
     writer.container(node, styles.log_filter_bar, |writer| {
-        writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
-        let query_label = if filter.query.trim().is_empty() {
-            "搜索提交或哈希…"
+        let query_node = node.child(2);
+        writer.begin_container(query_node, styles.log_chip);
+        writer.on_click(super::super::super::common::command_action(
+            context,
+            crate::workbench_app::messages::Command::FocusGitLogFilter,
+        ));
+        writer.icon(
+            query_node.child(1),
+            IconId::Search,
+            context.styles.text.muted,
+        );
+        let live_query = if !context.shell.w6.git_log_query.is_empty() {
+            context.shell.w6.git_log_query.as_str()
         } else {
             filter.query.as_str()
         };
-        writer.text_styled(node.child(2), context.styles.text.dim, query_label);
+        let (query_label, query_style) = if live_query.trim().is_empty() {
+            ("搜索提交或哈希…", context.styles.text.dim)
+        } else {
+            (live_query, context.styles.text.body)
+        };
+        writer.text_styled(query_node.child(2), query_style, query_label);
+        writer.end();
         chip_toggle(
             writer,
             context,

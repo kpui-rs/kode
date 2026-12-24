@@ -207,8 +207,7 @@ impl KodeWorkbench {
         self.terminal.open_count()
     }
 
-    /// Exposes the managed terminal slot for lifecycle acceptance assertions.
-    #[cfg(test)]
+    /// Exposes the managed terminal slot for input routing and lifecycle assertions.
     pub(crate) const fn terminal_slot(&self) -> &TerminalSlot {
         &self.terminal
     }

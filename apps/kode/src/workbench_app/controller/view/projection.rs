@@ -33,15 +33,16 @@ impl KodeWorkbench {
         viewport: Size<Px>,
         drawer: DrawerMode,
     ) -> WorkbenchView {
-        self.view_for_viewport_scrolled(viewport, drawer, None)
+        self.view_for_viewport_with_scroll(viewport, drawer, None, 0)
     }
 
-    /// Builds chrome starting at one explicit vertical editor scroll line.
-    pub(crate) fn view_for_viewport_scrolled(
+    /// Builds chrome with explicit editor and terminal scrollback offsets.
+    pub(crate) fn view_for_viewport_with_scroll(
         &self,
         viewport: Size<Px>,
         drawer: DrawerMode,
         scroll_line_override: Option<u64>,
+        terminal_scroll_offset: usize,
     ) -> WorkbenchView {
         let active = self.active_tab();
         let active_path = active
@@ -73,6 +74,7 @@ impl KodeWorkbench {
             title: self.workspace_title(),
             explorer_rows: self.explorer_projection(viewport.height.0, drawer, diff_toolbar),
             editor_lines,
+            editor_total_lines: active.map_or(0, |tab| tab.buffer().line_count()),
             editor_error,
             #[cfg(test)]
             editor_scroll_line: clamped_scroll_line,
@@ -92,7 +94,10 @@ impl KodeWorkbench {
             vim_badge: self.editor.vim_enabled().then_some("NORMAL"),
             preview_label: self.preview.active_label(),
             preview_snapshot: self.preview_snapshot(),
-            terminal_label: self.terminal_projection(),
+            terminal: self.terminal.screen_view(
+                terminal_scroll_offset,
+                terminal_visible_rows(viewport.height.0, drawer, diff_toolbar),
+            ),
             search: self.search_projection(),
             outline: self.outline_projection(),
             commit_entries: self.git.commit_entries().to_vec(),
@@ -189,11 +194,6 @@ impl KodeWorkbench {
                 .collect()
         })
     }
-
-    /// Returns a useful non-sensitive terminal lifecycle label.
-    fn terminal_projection(&self) -> String {
-        self.terminal.status_label()
-    }
 }
 
 /// Reads the active visible line slice and contains failures as recoverable editor feedback.
@@ -254,6 +254,19 @@ fn approx_visible_cols(viewport_width: f32) -> usize {
         return 120;
     }
     ((viewport_width / 7.0).ceil().max(40.0) as usize).min(512)
+}
+
+/// Computes how many terminal grid rows fit in the active drawer allocation.
+fn terminal_visible_rows(viewport_height: f32, drawer: DrawerMode, diff_toolbar: bool) -> usize {
+    if !viewport_height.is_finite() || drawer == DrawerMode::Hidden {
+        return 12;
+    }
+    let body_height = if drawer == DrawerMode::FullBody {
+        (viewport_height - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX - 64.0).max(18.0)
+    } else {
+        (split_bottom_height(viewport_height, diff_toolbar) - 64.0).max(18.0)
+    };
+    ((body_height / 18.0).floor().max(4.0) as usize).min(48)
 }
 
 /// Computes the count of Explorer rows that fit fully inside the allocated panel body.

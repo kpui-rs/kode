@@ -51,6 +51,9 @@ pub(crate) enum ActiveInput {
     Editor,
     Search,
     Commit,
+    Terminal,
+    GitLogFilter,
+    EditorFind,
     BranchFilter,
     NewBranch,
 }
@@ -371,6 +374,19 @@ impl ShellState {
                 self.active_input = ActiveInput::Editor;
             }
             ActiveInput::Commit if !self.is_active(PanelId::Commit) => {
+                self.active_input = ActiveInput::Editor;
+            }
+            ActiveInput::Terminal if !self.is_active(PanelId::Terminal) => {
+                self.active_input = ActiveInput::Editor;
+            }
+            ActiveInput::GitLogFilter
+                if !self.is_active(PanelId::Git)
+                    || self.git_console
+                    || !self.git_filter_bar_open =>
+            {
+                self.active_input = ActiveInput::Editor;
+            }
+            ActiveInput::EditorFind if !self.w6.find_open => {
                 self.active_input = ActiveInput::Editor;
             }
             ActiveInput::BranchFilter | ActiveInput::NewBranch

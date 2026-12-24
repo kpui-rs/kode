@@ -4,38 +4,33 @@
 //! Daily editor operations: selection replacement, delete forward, undo/redo, bounded find,
 //! mouse hit-testing, word selection, line moves, and safe auto-save.
 
-#[cfg(test)]
 mod search;
 
-use kode_buffer::{BufferError, ByteOffset, EditTransaction, UndoTree};
-#[cfg(test)]
-use kode_buffer::{SearchDirection, TextBuffer};
-#[cfg(test)]
+use kode_buffer::{
+    BufferError, ByteOffset, EditTransaction, SearchDirection, TextBuffer, UndoTree,
+};
 use kode_core::services::DocumentId;
-#[cfg(test)]
 use kode_editor::commands::{move_lines_down, move_lines_up};
 
+use self::search::collect_bounded_matches;
 #[cfg(test)]
-use self::search::{collect_bounded_matches, word_range_at};
+use self::search::word_range_at;
+use super::super::grapheme::next_editing_boundary;
 #[cfg(test)]
-use super::super::grapheme::{next_editing_boundary, offset_at_grapheme_col};
-#[cfg(test)]
+use super::super::grapheme::offset_at_grapheme_col;
 use super::super::util::floor_utf8_boundary;
 use super::KodeWorkbench;
 #[cfg(test)]
 use super::cursor::line_end_offset;
 
 /// Maximum document bytes eligible for whole-buffer `kode_editor::commands` line moves.
-#[cfg(test)]
 const MAX_LINE_MOVE_BYTES: u64 = 1024 * 1024;
 
 /// Per-document undo tree paired with lockstep before/after cursor offsets.
 #[derive(Debug, Default)]
 pub(super) struct DocumentUndoState {
     tree: UndoTree,
-    #[cfg(test)]
     undo_cursors: Vec<(u64, u64)>,
-    #[cfg(test)]
     redo_cursors: Vec<(u64, u64)>,
 }
 
@@ -84,10 +79,7 @@ impl KodeWorkbench {
                 .0
                 .saturating_add(replacement.len() as u64)
                 .min(tab.buffer().len());
-            #[cfg(test)]
             record_cursor_transition(entry, prev_depth, reset_history, before_offset, next_offset);
-            #[cfg(not(test))]
-            let _ = (prev_depth, reset_history, before_offset);
             self.editor.refresh(tab)?;
             let grammar_generation = self.editor.grammar_generation();
             self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
@@ -103,7 +95,6 @@ impl KodeWorkbench {
     }
 
     /// Deletes the active selection or the single CRLF/grapheme cluster after the caret.
-    #[cfg(test)]
     pub(crate) fn delete_forward_at_cursor(&mut self) -> Result<bool, String> {
         let (start, end) = {
             let Some(tab) = self.active_tab() else {
@@ -143,19 +134,16 @@ impl KodeWorkbench {
     }
 
     /// Reverts the newest undo entry for the active document and refreshes editor/LSP state.
-    #[cfg(test)]
     pub(crate) fn undo_active(&mut self) -> Result<bool, String> {
         self.apply_history_step(true)
     }
 
     /// Reapplies the newest undone entry for the active document and refreshes editor/LSP state.
-    #[cfg(test)]
     pub(crate) fn redo_active(&mut self) -> Result<bool, String> {
         self.apply_history_step(false)
     }
 
     /// Shared undo/redo execution path keeping cursor clamping and projections synchronized.
-    #[cfg(test)]
     fn apply_history_step(&mut self, is_undo: bool) -> Result<bool, String> {
         let Some(document_id) = self.registry.active_document_id() else {
             return Ok(false);
@@ -206,7 +194,6 @@ impl KodeWorkbench {
     }
 
     /// Clamps every view's cursor and selection anchor to valid UTF-8 boundaries of `document_id`.
-    #[cfg(test)]
     fn clamp_views_for_document(&mut self, document_id: DocumentId) {
         let Some(doc) = self.registry.document(document_id) else {
             return;
@@ -225,7 +212,6 @@ impl KodeWorkbench {
     }
 
     /// Selects the entire active document (`selection_anchor = Some(0)`, `offset = len`).
-    #[cfg(test)]
     pub(crate) fn select_all_active(&mut self) {
         let Some(view_id) = self.registry.active_view() else {
             return;
@@ -241,7 +227,6 @@ impl KodeWorkbench {
 
     /// Searches the active buffer with bounded chunked scans and returns
     /// `(match_start, match_end, active_index, total_count)`.
-    #[cfg(test)]
     pub(crate) fn find_in_active(
         &self,
         query: &str,
@@ -335,19 +320,16 @@ impl KodeWorkbench {
     }
 
     /// Moves the active line or selected line range up by one line using `kode_editor::commands`.
-    #[cfg(test)]
     pub(crate) fn move_active_lines_up(&mut self) -> Result<bool, String> {
         self.move_active_lines(true)
     }
 
     /// Moves the active line or selected line range down by one line using `kode_editor::commands`.
-    #[cfg(test)]
     pub(crate) fn move_active_lines_down(&mut self) -> Result<bool, String> {
         self.move_active_lines(false)
     }
 
     /// Shared implementation for moving lines up or down within bounded document size.
-    #[cfg(test)]
     fn move_active_lines(&mut self, up: bool) -> Result<bool, String> {
         let (doc_len, new_text, new_cursor) = {
             let Some(tab) = self.active_tab() else {
@@ -380,7 +362,6 @@ impl KodeWorkbench {
     }
 
     /// Saves dirty file-backed documents silently, skipping Welcome and Untitled tabs.
-    #[cfg(test)]
     pub(crate) fn auto_save_dirty_file_backed(&mut self) -> Result<usize, String> {
         let targets: Vec<(DocumentId, kode_core::services::ResourceId)> = self
             .registry
@@ -407,7 +388,6 @@ impl KodeWorkbench {
 }
 
 /// Computes the 0-based inclusive line range targeted by a line-move command.
-#[cfg(test)]
 fn active_line_range(buffer: &TextBuffer, state: super::cursor::ViewCursorState) -> (u64, u64) {
     let Some((sel_start, sel_end)) = state.selection_range() else {
         let line = buffer
@@ -428,7 +408,6 @@ fn active_line_range(buffer: &TextBuffer, state: super::cursor::ViewCursorState)
 }
 
 /// Keeps per-entry cursor history aligned with `UndoTree` push, coalesce, and reset transitions.
-#[cfg(test)]
 fn record_cursor_transition(
     entry: &mut DocumentUndoState,
     prev_depth: usize,
@@ -451,7 +430,6 @@ fn record_cursor_transition(
 }
 
 /// Transfers one `(before, after)` cursor pair between undo and redo stacks on history step.
-#[cfg(test)]
 fn pop_cursor_transition(entry: &mut DocumentUndoState, is_undo: bool) -> Option<u64> {
     if is_undo {
         let pair = entry.undo_cursors.pop()?;

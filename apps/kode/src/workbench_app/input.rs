@@ -3,7 +3,9 @@
 //! Normalized keyboard, wheel, text, and IME event routing for `WorkbenchApp`.
 
 mod branch;
+mod editor;
 mod filter;
+mod terminal;
 mod wheel;
 
 use kode_core::search::SearchQuery;
@@ -53,8 +55,13 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
             ..
         } => handle_key_down(state, *virtual_key, *modifiers),
         PlatformEvent::TextInput { text, .. } => handle_text_input(state, text),
+        PlatformEvent::ClipboardText { text, .. } => editor::handle_clipboard_text(state, text),
         // Preedit composition updates are transient UI state and must never commit document edits.
         PlatformEvent::ImeComposition { .. } => false,
+        PlatformEvent::Focused { focused: false, .. } => {
+            editor::handle_focus_lost_auto_save(state);
+            wheel::handle_pointer_lifecycle(state, event)
+        }
         PlatformEvent::PointerMoved { .. }
         | PlatformEvent::PointerLeft { .. }
         | PlatformEvent::PointerCaptureLost { .. }
@@ -108,7 +115,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
 
     // Inline New File / New Folder naming prompt owns all keys while open beneath no close dialog.
     if state.shell.new_entry_prompt.is_some() {
-        return handle_prompt_key_down(state, virtual_key);
+        return editor::handle_prompt_key_down(state, virtual_key);
     }
     if branch::handle_branch_popup_key(state, virtual_key) {
         return true;
@@ -131,10 +138,26 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         return true;
     }
     if exact_mods == MOD_CONTROL {
+        if handle_ctrl_shortcut(state, virtual_key) {
+            return true;
+        }
+        if let Some(handled) = editor::handle_editor_key(state, virtual_key, exact_mods) {
+            return handled;
+        }
         if is_blocked_editor_ctrl_key(state, virtual_key) {
             return false;
         }
-        return handle_ctrl_shortcut(state, virtual_key);
+        return editor::route_terminal_key(state, virtual_key, exact_mods);
+    }
+    if state.shell.active_input == ActiveInput::Terminal
+        && state
+            .shell
+            .is_panel_effectively_visible(PanelId::Terminal, diff_toolbar_active(state))
+    {
+        return editor::route_terminal_key(state, virtual_key, exact_mods);
+    }
+    if let Some(handled) = editor::handle_editor_key(state, virtual_key, exact_mods) {
+        return handled;
     }
     if exact_mods & (MOD_CONTROL | MOD_ALT | MOD_META) != 0 {
         return false;
@@ -142,7 +165,6 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     match virtual_key {
         VK_ESCAPE => dismiss_overlays(state),
         VK_BACK => handle_backspace(state),
-        0x2E => false,
         VK_RETURN => handle_enter(state),
         VK_TAB => handle_tab(state),
         VK_UP => move_cursor(state, -1, 0),
@@ -153,46 +175,6 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         VK_NEXT => move_cursor(state, PAGE_STEP_LINES, 0),
         VK_HOME => move_cursor_edge(state, false),
         VK_END => move_cursor_edge(state, true),
-        _ => false,
-    }
-}
-
-/// Handles Escape, Backspace, and Enter inside the inline New File / New Folder prompt.
-fn handle_prompt_key_down(state: &mut WorkbenchState, virtual_key: u32) -> bool {
-    match virtual_key {
-        VK_ESCAPE => {
-            state.shell.new_entry_prompt = None;
-            true
-        }
-        VK_BACK => {
-            if let Some(prompt) = state.shell.new_entry_prompt.as_mut() {
-                prompt.error = None;
-                return prompt.input.pop().is_some();
-            }
-            false
-        }
-        VK_RETURN => {
-            let Some(prompt) = state.shell.new_entry_prompt.clone() else {
-                return false;
-            };
-            let result = state
-                .controller
-                .try_borrow_mut()
-                .map_err(|_| "workbench controller is already borrowed".to_string())
-                .and_then(|mut c| c.create_entry(&prompt.base_dir, &prompt.input, prompt.is_dir));
-            match result {
-                Ok(_) => {
-                    state.shell.new_entry_prompt = None;
-                    state.shell.active_input = ActiveInput::Editor;
-                }
-                Err(error) => {
-                    if let Some(active) = state.shell.new_entry_prompt.as_mut() {
-                        active.error = Some(error);
-                    }
-                }
-            }
-            true
-        }
         _ => false,
     }
 }
@@ -229,6 +211,11 @@ fn handle_ctrl_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> bool {
                 controller.detach_terminal_view();
             }
             state.shell.bottom.open = !state.shell.bottom.open;
+            if state.shell.bottom.open && state.shell.bottom.active == PanelId::Terminal {
+                let command = state.shell.settings.terminal_shell.command();
+                let _ = with_notice(state, |c| c.ensure_default_terminal(command));
+                state.shell.active_input = ActiveInput::Terminal;
+            }
             state.shell.reconcile_active_input();
             true
         }
@@ -397,7 +384,20 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
 
     let diff = diff_toolbar_active(state);
     state.shell.reconcile_active_input_with_diff(diff);
+    if let Some(handled) = editor::handle_aux_text_input(state, text) {
+        return handled;
+    }
     match state.shell.active_input {
+        ActiveInput::Terminal
+            if state
+                .shell
+                .is_panel_effectively_visible(PanelId::Terminal, diff) =>
+        {
+            let Ok(controller) = state.controller.try_borrow() else {
+                return false;
+            };
+            terminal::send_text(controller.terminal_slot(), text).is_ok()
+        }
         ActiveInput::Search
             if state
                 .shell

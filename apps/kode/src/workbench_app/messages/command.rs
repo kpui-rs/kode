@@ -50,6 +50,8 @@ pub(crate) enum Command {
     FocusEditor,
     FocusSearch,
     FocusCommit,
+    FocusTerminal,
+    FocusGitLogFilter,
     DismissNotice,
     DiscardAndApproveClose,
     ConfirmNewEntry,
@@ -163,6 +165,8 @@ impl Command {
             Self::ToggleTabOverflow => 48,
             Self::TabOverflowPrev => 49,
             Self::TabOverflowNext => 50,
+            Self::FocusTerminal => 51,
+            Self::FocusGitLogFilter => 52,
             Self::SettingsCategory(index) => 1_000 + index as u64,
             _ => 0,
         }
@@ -294,6 +298,8 @@ impl Command {
             48 => WorkbenchMsg::TogglePopup(PopupKind::TabOverflow),
             49 => WorkbenchMsg::TabOverflowPrev,
             50 => WorkbenchMsg::TabOverflowNext,
+            51 => WorkbenchMsg::FocusTerminal,
+            52 => WorkbenchMsg::FocusGitLogFilter,
             _ => WorkbenchMsg::Noop,
         }
     }

@@ -3,8 +3,8 @@
 
 //! Terminal key encoding, UTF-8 text forwarding, and non-blocking paste helpers.
 
-pub(crate) use crate::workbench_app::terminal::encode_terminal_key;
 use crate::workbench_app::terminal::TerminalSlot;
+pub(crate) use crate::workbench_app::terminal::encode_terminal_key;
 
 /// Maximum inline byte count forwarded synchronously before switching to chunked async paste.
 const INLINE_TEXT_LIMIT_BYTES: usize = 64 * 1024;

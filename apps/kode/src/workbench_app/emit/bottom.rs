@@ -3,6 +3,7 @@
 //! Independent bottom tool window with per-tool headers and dynamic full-body mode.
 
 mod git_log;
+mod terminal;
 
 use kpui::prelude::{IconId, SlotWriter};
 
@@ -193,10 +194,14 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
             }
         }
         PanelId::Terminal => {
-            writer.text_styled(
-                node.child(1),
-                context.styles.text.body,
-                &context.view.terminal_label,
+            terminal::emit(
+                writer,
+                context,
+                &context.view.terminal,
+                context.shell.active_input
+                    == crate::workbench_app::shell_state::ActiveInput::Terminal,
+                command_action(context, Command::FocusTerminal),
+                Some(context.routes.switch_terminal_session),
             );
         }
         PanelId::Problems => {
@@ -235,7 +240,15 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                     } else {
                         context.styles.text.warn
                     };
-                    writer.text_styled(node.child(10 + index as u64), style, &row);
+                    let row_node = node.child(10 + index as u64);
+                    writer.begin_container(row_node, context.styles.shell.dock.tree_row);
+                    writer.on_click(context.routes.open_location.bind(context.intern_location(
+                        &item.path,
+                        item.line,
+                        item.column,
+                    )));
+                    writer.text_styled(row_node.child(1), style, &row);
+                    writer.end();
                 }
             }
         }

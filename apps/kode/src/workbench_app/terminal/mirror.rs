@@ -71,41 +71,49 @@ impl TermScreenMirror {
     }
 
     /// Returns the mirrored grid width in terminal cell columns.
+    #[cfg(test)]
     pub(crate) const fn cols(&self) -> u16 {
         self.cols
     }
 
     /// Returns the mirrored visible screen height in rows.
+    #[cfg(test)]
     pub(crate) const fn rows(&self) -> u16 {
         self.rows
     }
 
     /// Returns the active cursor column (`0..cols`).
+    #[cfg(test)]
     pub(crate) const fn cursor_col(&self) -> u16 {
         self.cursor_col
     }
 
     /// Returns the active cursor row (`0..rows`).
+    #[cfg(test)]
     pub(crate) const fn cursor_row(&self) -> u16 {
         self.cursor_row
     }
 
     /// Returns the latest applied `TerminalRevision`.
+    #[cfg(test)]
     pub(crate) const fn last_revision(&self) -> TerminalRevision {
         self.last_revision
     }
 
     /// Returns the number of scrollback lines retained before the active screen region.
+    #[cfg(test)]
     pub(crate) fn scrollback_len(&self) -> usize {
         self.lines.len().saturating_sub(usize::from(self.rows))
     }
 
     /// Returns whether the mirror currently represents an alternate screen buffer.
+    #[cfg(test)]
     pub(crate) const fn is_alternate_screen(&self) -> bool {
         self.alternate_screen
     }
 
     /// Returns the active screen rows (excluding retained scrollback history).
+    #[cfg(test)]
     pub(crate) fn screen_lines(&self) -> &[String] {
         let start = self.screen_start();
         &self.lines[start..]
