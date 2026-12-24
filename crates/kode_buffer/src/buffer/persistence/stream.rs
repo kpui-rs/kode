@@ -224,13 +224,15 @@ impl RecoveryStream {
                 (manifest, present)
             }
             None => {
-                if let Some(predecessor) = savepoint.as_ref().and_then(|opts| opts.supersedes) {
-                    open::reject_supersession_cycle(
-                        paths.directory(),
-                        target,
-                        recovery_id,
-                        predecessor,
-                    )?;
+                // A freshly generated OS-random recovery_id cannot already be referenced as a
+                // predecessor by any existing manifest, so only a self-loop is possible here;
+                // avoiding a sibling scan also keeps rollback alive when the old manifest is locked.
+                if let Some(predecessor) = savepoint.as_ref().and_then(|opts| opts.supersedes)
+                    && predecessor == recovery_id
+                {
+                    return Err(RecoveryError::InvalidState(
+                        "recovery stream cannot supersede itself".to_string(),
+                    ));
                 }
                 let mut manifest = match savepoint.as_ref() {
                     Some(opts) => RecoveryManifest::at_savepoint(
