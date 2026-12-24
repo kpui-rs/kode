@@ -303,7 +303,7 @@ fn emit_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
         }
         writer.end();
 
-        writer.begin_container(node.child(3), context.styles.shell.frame.topbar_group);
+        writer.begin_container(node.child(3), context.styles.shell.frame.fit_row);
         writer.on_click(command_action(context, Command::ToggleAmend));
         let amend_glyph = if context.shell.commit_amend {
             "☑"
@@ -316,7 +316,7 @@ fn emit_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
             context.styles.text.muted
         };
         writer.text_static(node.child(4), amend_style, amend_glyph);
-        writer.text_static(node.child(5), context.styles.text.body, "Amend");
+        writer.text_static(node.child(5), context.styles.text.body, " Amend");
         writer.end();
 
         writer.container(

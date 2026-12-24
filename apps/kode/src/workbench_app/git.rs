@@ -11,8 +11,7 @@ use kode_core::workspace::GitFileStatus;
 use kode_git::{
     BranchList, ChangeTreeEntry, CommitPreflightSnapshot, FolderStateSummary, GitCliRepo,
     GitCommitOutcome, GitDiffSnapshot, HunkId, RepoOpState, SideBySideView,
-    aggregate_folder_states, build_change_entries, capture_commit_preflight, detect_repo_op_state,
-    list_branches,
+    aggregate_folder_states, build_change_entries, detect_repo_op_state, list_branches,
 };
 use kpui::types::DocPx;
 
@@ -99,25 +98,33 @@ impl GitPanel {
             self.repo_op_state = RepoOpState::Normal;
             return;
         };
-        if let Ok(snapshot) = repo.status() {
-            let entries = build_change_entries(snapshot.entries());
-            self.folder_summaries = aggregate_folder_states(&entries);
-            self.commit_entries = entries;
-            if let Some(head) = snapshot.branch().head() {
-                self.branch = match head {
-                    kode_git::GitHeadState::Branch(name) => name.clone(),
-                    kode_git::GitHeadState::Detached => String::from("detached"),
-                    _ => self.branch.clone(),
-                };
+        // Publish commit entries, folder summaries, and preflight atomically from one validated capture.
+        let mut next_branch = None;
+        match CommitPreflightSnapshot::capture_reviewed(repo) {
+            Ok((entries, preflight)) => {
+                next_branch = branch_label_from_preflight(&preflight);
+                self.folder_summaries = aggregate_folder_states(&entries);
+                self.commit_entries = entries;
+                self.reviewed_preflight = Some(preflight);
+            }
+            Err(_) => {
+                // Clear on failure (unmerged conflicts or unstable index) so stale snapshots cannot commit.
+                self.reviewed_preflight = None;
+                if let Ok(snapshot) = repo.status() {
+                    let entries = build_change_entries(snapshot.entries());
+                    self.folder_summaries = aggregate_folder_states(&entries);
+                    self.commit_entries = entries;
+                    next_branch = branch_label_from_head(snapshot.branch().head());
+                }
             }
         }
-        // Bind the reviewed preflight snapshot to the exact commit model displayed in the UI.
-        // Clear on failure (for example unmerged conflicts) so stale snapshots cannot commit.
-        self.reviewed_preflight = capture_commit_preflight(repo).ok();
         if let Ok(list) = list_branches(repo) {
             self.branches = list;
         }
         self.repo_op_state = detect_repo_op_state(repo);
+        if let Some(branch) = next_branch {
+            self.branch = branch;
+        }
     }
 
     /// Exposes the live repository handle for commit, push, update, and branch flows.
@@ -376,6 +383,24 @@ fn parse_changed_files(status: &str) -> Vec<GitChangedFile> {
             })
         })
         .collect()
+}
+
+/// Extracts a display branch label from the validated preflight snapshot's symbolic `HEAD`.
+fn branch_label_from_preflight(preflight: &CommitPreflightSnapshot) -> Option<String> {
+    if let Some(sym) = preflight.symbolic_ref() {
+        let name = sym.strip_prefix("refs/heads/").unwrap_or(sym);
+        return Some(name.to_owned());
+    }
+    preflight.head_oid().map(|_| String::from("detached"))
+}
+
+/// Extracts a display branch label from one porcelain v2 `HEAD` state.
+fn branch_label_from_head(head: Option<&kode_git::GitHeadState>) -> Option<String> {
+    match head? {
+        kode_git::GitHeadState::Branch(name) => Some(name.clone()),
+        kode_git::GitHeadState::Detached => Some(String::from("detached")),
+        _ => None,
+    }
 }
 
 /// Runs one bounded Git command and rejects failed or non-UTF-8 status output.

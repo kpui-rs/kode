@@ -178,3 +178,178 @@ fn post_commit_parent_ancestry_drift_pauses_auto_push() {
             .is_some_and(|text| text.contains("parent ancestry"))
     );
 }
+
+#[test]
+fn reviewed_commit_view_retries_and_converges_on_mid_capture_index_change() {
+    let temp = TempRepository::new();
+    temp.write("a.txt", b"a1\n");
+    commit_all(&temp);
+
+    let repo = must(GitCliRepo::open(&temp.root));
+    temp.write("a.txt", b"a2\n");
+    must(stage_whole_files(&repo, &["a.txt"]));
+
+    // Capture the expected tree OID only after the concurrent `git add b.txt` completes.
+    let mut attempts = 0usize;
+    let view = must(commit::capture_reviewed_commit_view_with_hook(
+        &repo,
+        3,
+        |attempt| {
+            attempts = attempts.saturating_add(1);
+            if attempt == 0 {
+                temp.write("b.txt", b"b1\n");
+                temp.git_checked(&["add", "b.txt"]);
+            }
+        },
+    ));
+    let expected_tree = String::from_utf8_lossy(&temp.git_checked(&["write-tree"]))
+        .trim()
+        .to_owned();
+
+    assert_eq!(attempts, 2, "capture must retry once after attempt 0 drift");
+    assert_eq!(view.preflight().reviewed_tree_oid().as_str(), expected_tree);
+    assert_eq!(view.preflight().staged_file_count(), 2);
+    assert!(
+        view.entries().iter().any(|entry| entry.path() == "a.txt")
+            && view.entries().iter().any(|entry| entry.path() == "b.txt"),
+        "converged entries must include the newly staged file alongside its matching preflight"
+    );
+    assert_eq!(
+        view.folder_summaries()[""].state(),
+        StageCheckState::FullyStaged
+    );
+}
+
+#[test]
+fn reviewed_commit_view_errors_when_index_remains_unstable() {
+    let temp = TempRepository::new();
+    temp.write("a.txt", b"v0\n");
+    commit_all(&temp);
+
+    let repo = must(GitCliRepo::open(&temp.root));
+    let mut attempts = 0usize;
+    let result = commit::capture_reviewed_commit_view_with_hook(&repo, 3, |attempt| {
+        attempts = attempts.saturating_add(1);
+        let rel = format!("churn-{attempt}.txt");
+        temp.write(&rel, format!("payload-{attempt}\n").as_bytes());
+        temp.git_checked(&["add", &rel]);
+    });
+
+    assert_eq!(
+        attempts, 4,
+        "capture must run initial attempt plus 3 retries"
+    );
+    assert!(
+        matches!(result, Err(GitError::CommandFailed { .. })),
+        "unstable mid-capture repository must return Err, got {result:?}"
+    );
+}
+
+#[test]
+fn post_commit_same_tree_amend_with_rewritten_message_pauses_auto_push() {
+    let temp = TempRepository::new();
+    temp.write("file.txt", b"v1\n");
+    commit_all(&temp);
+
+    write_hook(
+        &temp,
+        "post-commit",
+        b"#!/bin/sh\nif [ ! -f .git/hook_ran ]; then\n  touch .git/hook_ran\n  git commit --amend -m \"rewritten\" --no-verify -q\nfi\n",
+    );
+
+    let repo = must(GitCliRepo::open(&temp.root));
+    temp.write("file.txt", b"v2\n");
+    must(stage_whole_files(&repo, &["file.txt"]));
+
+    let preflight = must(capture_commit_preflight(&repo));
+    assert!(preflight.reflog_enabled());
+    assert!(preflight.reflog_count() >= 1);
+
+    let result = must(commit_checked(
+        &repo,
+        &preflight,
+        "feat: original message",
+        false,
+    ));
+    // Same tree, same parents, same symbolic branch — only reflog count and message prove drift.
+    assert!(!result.tree_modified_by_hook());
+    assert!(!result.head_ref_drifted());
+    assert!(!result.parent_drifted());
+    assert!(result.reflog_drifted());
+    assert!(result.message_drifted());
+    assert!(!result.auto_push_allowed());
+    assert!(
+        result
+            .warning()
+            .is_some_and(|text| text.contains("reflog depth") && text.contains("commit message")),
+        "unexpected warning: {:?}",
+        result.warning()
+    );
+}
+
+#[test]
+fn post_commit_same_tree_same_message_amend_detected_by_reflog() {
+    let temp = TempRepository::new();
+    temp.write("file.txt", b"v1\n");
+    commit_all(&temp);
+
+    write_hook(
+        &temp,
+        "post-commit",
+        b"#!/bin/sh\nif [ ! -f .git/hook_ran ]; then\n  touch .git/hook_ran\n  git commit --amend --no-edit --no-verify -q\nfi\n",
+    );
+
+    let repo = must(GitCliRepo::open(&temp.root));
+    temp.write("file.txt", b"v2\n");
+    must(stage_whole_files(&repo, &["file.txt"]));
+
+    let preflight = must(capture_commit_preflight(&repo));
+    let result = must(commit_checked(&repo, &preflight, "feat: exact", false));
+    assert!(!result.tree_modified_by_hook());
+    assert!(!result.head_ref_drifted());
+    assert!(!result.parent_drifted());
+    assert!(result.reflog_drifted());
+    assert!(!result.message_drifted());
+    assert!(!result.auto_push_allowed());
+}
+
+#[test]
+fn reflog_disabled_still_detects_rewritten_commit_message() {
+    let temp = TempRepository::new();
+    temp.git_checked(&["config", "core.logAllRefUpdates", "false"]);
+    temp.write("file.txt", b"v1\n");
+    commit_all(&temp);
+
+    let repo = must(GitCliRepo::open(&temp.root));
+    temp.write("file.txt", b"v2\n");
+    must(stage_whole_files(&repo, &["file.txt"]));
+    let clean_preflight = must(capture_commit_preflight(&repo));
+    assert!(!clean_preflight.reflog_enabled());
+    assert_eq!(clean_preflight.reflog_count(), 0);
+    let clean_result = must(commit_checked(
+        &repo,
+        &clean_preflight,
+        "feat: clean",
+        false,
+    ));
+    assert!(!clean_result.reflog_drifted());
+    assert!(!clean_result.message_drifted());
+    assert!(clean_result.auto_push_allowed());
+
+    write_hook(
+        &temp,
+        "post-commit",
+        b"#!/bin/sh\nif [ ! -f .git/hook_ran ]; then\n  touch .git/hook_ran\n  git commit --amend -m \"rewritten\" --no-verify -q\nfi\n",
+    );
+    temp.write("file.txt", b"v3\n");
+    must(stage_whole_files(&repo, &["file.txt"]));
+    let drift_preflight = must(capture_commit_preflight(&repo));
+    let drift_result = must(commit_checked(
+        &repo,
+        &drift_preflight,
+        "feat: original",
+        false,
+    ));
+    assert!(drift_result.message_drifted());
+    assert!(!drift_result.auto_push_allowed());
+}

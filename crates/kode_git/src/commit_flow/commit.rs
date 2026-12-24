@@ -1,11 +1,20 @@
 // @author kongweiguang
 
-//! Commit preflight capture, optimistic verification, and hook-modified tree detection.
+//! Commit preflight capture, optimistic verification, and post-commit drift detection.
+
+mod reviewed;
+mod verify;
 
 use std::path::{Path, PathBuf};
 
-use crate::git::command::{args, checked, command_error, run, single_line};
+use crate::git::command::{args, checked, run, single_line};
 use crate::git::{GitCliRepo, GitError, GitObjectId, IndexFingerprint};
+
+#[cfg(test)]
+pub(super) use self::reviewed::capture_reviewed_commit_view_with_hook;
+use self::reviewed::{ReviewedCommitView, capture_reviewed_commit_view};
+use self::verify::{finalize_commit_result, read_commit_parents};
+use super::ChangeTreeEntry;
 
 /// Ongoing repository multi-step operation state that constrains commits and checkouts.
 #[non_exhaustive]
@@ -52,9 +61,20 @@ pub struct CommitPreflightSnapshot {
     reviewed_tree_oid: GitObjectId,
     repo_op_state: RepoOpState,
     staged_file_count: usize,
+    reflog_count: u64,
+    reflog_enabled: bool,
 }
 
 impl CommitPreflightSnapshot {
+    /// Captures status entries and a bound preflight from one stable index window
+    /// (retries up to 3 times on mid-capture drift).
+    pub fn capture_reviewed(repo: &GitCliRepo) -> Result<(Vec<ChangeTreeEntry>, Self), GitError> {
+        capture_reviewed_commit_view(repo).map(|view| {
+            let (entries, _summaries, preflight) = view.into_parts();
+            (entries, preflight)
+        })
+    }
+
     /// Returns the canonical worktree root bound to this preflight snapshot.
     #[must_use]
     pub fn worktree_dir(&self) -> &Path {
@@ -96,9 +116,21 @@ impl CommitPreflightSnapshot {
     pub const fn staged_file_count(&self) -> usize {
         self.staged_file_count
     }
+
+    /// Returns the pre-commit `HEAD` reflog depth (`0` for unborn `HEAD` or absent reflog).
+    #[must_use]
+    pub const fn reflog_count(&self) -> u64 {
+        self.reflog_count
+    }
+
+    /// Reports whether `core.logAllRefUpdates` was enabled when this preflight was captured.
+    #[must_use]
+    pub const fn reflog_enabled(&self) -> bool {
+        self.reflog_enabled
+    }
 }
 
-/// Outcome of a verified commit, including hook-tampering and HEAD/ancestry drift detection.
+/// Outcome of a verified commit, including hook-tampering, ancestry, reflog, and message drift.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitResult {
     oid: GitObjectId,
@@ -109,6 +141,8 @@ pub struct CommitResult {
     expected_symbolic_ref: Option<String>,
     head_ref_drifted: bool,
     parent_drifted: bool,
+    reflog_drifted: bool,
+    message_drifted: bool,
     amended: bool,
     warning: Option<String>,
 }
@@ -162,6 +196,18 @@ impl CommitResult {
         self.parent_drifted
     }
 
+    /// Returns `true` when the `HEAD` reflog depth did not advance cleanly for this commit.
+    #[must_use]
+    pub const fn reflog_drifted(&self) -> bool {
+        self.reflog_drifted
+    }
+
+    /// Returns `true` when the recorded commit message differs from the submitted message.
+    #[must_use]
+    pub const fn message_drifted(&self) -> bool {
+        self.message_drifted
+    }
+
     /// Returns `true` when the commit amended the previous `HEAD`.
     #[must_use]
     pub const fn amended(&self) -> bool {
@@ -177,7 +223,11 @@ impl CommitResult {
     /// Reports whether automatic push may safely proceed without manual review.
     #[must_use]
     pub const fn auto_push_allowed(&self) -> bool {
-        !self.tree_modified_by_hook && !self.head_ref_drifted && !self.parent_drifted
+        !self.tree_modified_by_hook
+            && !self.head_ref_drifted
+            && !self.parent_drifted
+            && !self.reflog_drifted
+            && !self.message_drifted
     }
 }
 
@@ -212,29 +262,10 @@ pub fn detect_repo_op_state(repo: &GitCliRepo) -> RepoOpState {
 
 /// Captures the exact repository identity, index fingerprint, and reviewed tree OID before commit.
 pub fn capture_commit_preflight(repo: &GitCliRepo) -> Result<CommitPreflightSnapshot, GitError> {
-    let head_oid = repo.head_oid()?;
-    let symbolic_ref = read_symbolic_head(repo)?;
-    let repo_op_state = detect_repo_op_state(repo);
-    let status = repo.status()?;
-    let staged_file_count = super::build_change_entries(status.entries())
-        .into_iter()
-        .filter(super::ChangeTreeEntry::has_staged_changes)
-        .count();
-    // Run `git write-tree` before hashing the index because it may populate cache-tree bytes.
-    let reviewed_tree_oid = write_index_tree(repo)?;
-    let index_fingerprint = repo.index_fingerprint()?;
-    Ok(CommitPreflightSnapshot {
-        worktree_dir: repo.worktree_dir().to_path_buf(),
-        head_oid,
-        symbolic_ref,
-        index_fingerprint,
-        reviewed_tree_oid,
-        repo_op_state,
-        staged_file_count,
-    })
+    capture_reviewed_commit_view(repo).map(ReviewedCommitView::into_preflight)
 }
 
-/// Commits only if repository state matches `preflight`, then verifies tree, HEAD ref, and parents.
+/// Commits only if repository state matches `preflight`, then verifies tree, HEAD ref, parents, reflog, and message.
 pub fn commit_checked(
     repo: &GitCliRepo,
     preflight: &CommitPreflightSnapshot,
@@ -267,7 +298,7 @@ pub fn commit_checked(
         Some(&input),
         "git commit",
     )?;
-    finalize_commit_result(repo, preflight, amend, &expected_parents)
+    finalize_commit_result(repo, preflight, message, amend, &expected_parents)
 }
 
 /// Validates message, worktree identity, op state, HEAD, symbolic ref, index, and tree OID.
@@ -326,113 +357,6 @@ fn verify_preflight(
     Ok(())
 }
 
-/// Verifies the resulting commit's tree OID, symbolic HEAD ref, and parent ancestry.
-fn finalize_commit_result(
-    repo: &GitCliRepo,
-    preflight: &CommitPreflightSnapshot,
-    amend: bool,
-    expected_parents: &[GitObjectId],
-) -> Result<CommitResult, GitError> {
-    let created_oid = repo.head_oid()?.ok_or(GitError::InvalidGitOutput {
-        command: "rev-parse HEAD",
-    })?;
-    let actual_tree = read_commit_tree_oid(repo, &created_oid)?;
-    let actual_symbolic_ref = read_symbolic_head(repo)?;
-    let actual_parents = read_commit_parents(repo, &created_oid)?;
-
-    let tree_modified_by_hook = actual_tree != preflight.reviewed_tree_oid;
-    let head_ref_drifted = actual_symbolic_ref != preflight.symbolic_ref;
-    let parent_drifted = !parents_match(
-        preflight.repo_op_state(),
-        amend,
-        preflight.head_oid(),
-        expected_parents,
-        &actual_parents,
-    );
-
-    let mut reasons = Vec::new();
-    if tree_modified_by_hook {
-        reasons.push(format!(
-            "tree ({}) differs from reviewed tree ({})",
-            short_oid(&actual_tree),
-            short_oid(&preflight.reviewed_tree_oid),
-        ));
-    }
-    if head_ref_drifted {
-        reasons.push(format!(
-            "symbolic HEAD ({}) differs from expected ({})",
-            actual_symbolic_ref.as_deref().unwrap_or("detached"),
-            preflight.symbolic_ref.as_deref().unwrap_or("detached"),
-        ));
-    }
-    if parent_drifted {
-        reasons.push("parent ancestry differs from expected parent".to_owned());
-    }
-    let warning = (!reasons.is_empty()).then(|| {
-        format!(
-            "commit {} {}; auto-push paused for review",
-            short_oid(&created_oid),
-            reasons.join("; "),
-        )
-    });
-    Ok(CommitResult {
-        oid: created_oid,
-        tree_oid: actual_tree,
-        expected_tree_oid: preflight.reviewed_tree_oid.clone(),
-        tree_modified_by_hook,
-        symbolic_ref: actual_symbolic_ref,
-        expected_symbolic_ref: preflight.symbolic_ref.clone(),
-        head_ref_drifted,
-        parent_drifted,
-        amended: amend,
-        warning,
-    })
-}
-
-/// Checks whether the resulting commit's parents match the pre-commit expectation.
-fn parents_match(
-    op_state: RepoOpState,
-    amend: bool,
-    preflight_head: Option<&GitObjectId>,
-    expected_parents: &[GitObjectId],
-    actual_parents: &[GitObjectId],
-) -> bool {
-    if amend || op_state == RepoOpState::Normal {
-        actual_parents == expected_parents
-    } else {
-        actual_parents.first() == preflight_head
-    }
-}
-
-/// Reads the ordered parent commit OIDs of a specific commit via `git rev-list --parents`.
-fn read_commit_parents(
-    repo: &GitCliRepo,
-    commit_oid: &GitObjectId,
-) -> Result<Vec<GitObjectId>, GitError> {
-    let output = checked(
-        repo.worktree_dir(),
-        &args(&["rev-list", "--parents", "-n", "1", commit_oid.as_str()]),
-        None,
-        None,
-        "git rev-list --parents",
-    )?;
-    let line = single_line(&output, "git rev-list --parents")?;
-    let mut parts = line.split_whitespace();
-    let Some(first) = parts.next() else {
-        return Err(GitError::InvalidGitOutput {
-            command: "git rev-list --parents",
-        });
-    };
-    if first != commit_oid.as_str() {
-        return Err(GitError::InvalidGitOutput {
-            command: "git rev-list --parents",
-        });
-    }
-    parts
-        .map(|raw| GitObjectId::parse(raw.to_owned(), repo.object_format()))
-        .collect()
-}
-
 /// Constructs a structured preflight rejection error for `git commit`.
 fn commit_msg_error(detail: impl Into<String>) -> GitError {
     GitError::CommandFailed {
@@ -457,11 +381,14 @@ pub(super) fn read_symbolic_head(repo: &GitCliRepo) -> Result<Option<String>, Gi
     if output.status.code() == Some(1) {
         return Ok(None);
     }
-    Err(command_error("symbolic-ref HEAD", &output))
+    Err(crate::git::command::command_error(
+        "symbolic-ref HEAD",
+        &output,
+    ))
 }
 
 /// Writes the current index tree object and returns its OID (fails on unmerged conflicts).
-fn write_index_tree(repo: &GitCliRepo) -> Result<GitObjectId, GitError> {
+pub(super) fn write_index_tree(repo: &GitCliRepo) -> Result<GitObjectId, GitError> {
     let output = checked(
         repo.worktree_dir(),
         &args(&["write-tree"]),
@@ -471,25 +398,6 @@ fn write_index_tree(repo: &GitCliRepo) -> Result<GitObjectId, GitError> {
     )?;
     GitObjectId::parse(
         single_line(&output, "git write-tree")?,
-        repo.object_format(),
-    )
-}
-
-/// Reads the tree object OID recorded by a specific commit.
-fn read_commit_tree_oid(
-    repo: &GitCliRepo,
-    commit_oid: &GitObjectId,
-) -> Result<GitObjectId, GitError> {
-    let spec = format!("{}^{{tree}}", commit_oid.as_str());
-    let output = checked(
-        repo.worktree_dir(),
-        &args(&["rev-parse", "--verify", &spec]),
-        None,
-        None,
-        "rev-parse commit tree",
-    )?;
-    GitObjectId::parse(
-        single_line(&output, "rev-parse commit tree")?,
         repo.object_format(),
     )
 }
