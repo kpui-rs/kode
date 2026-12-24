@@ -201,7 +201,7 @@ fn emit_branch_row(
     row: NodeKey,
     branch: &BranchEntry,
 ) {
-    let name_id = context.intern(branch.name());
+    let ref_id = context.intern(branch.full_ref());
     let name_style = if branch.is_current() {
         context.styles.text.accent
     } else if branch.occupied_by_other_worktree() {
@@ -211,7 +211,7 @@ fn emit_branch_row(
     };
     writer.begin_container(row, context.styles.shell.controls.menu_item);
     if !branch.is_current() {
-        writer.on_click(context.routes.checkout_branch.bind(name_id));
+        writer.on_click(context.routes.checkout_branch.bind(ref_id));
     }
     let marker = if branch.is_current() { "●" } else { " " };
     writer.text_static(row.child(1), name_style, marker);

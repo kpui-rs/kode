@@ -3,11 +3,14 @@
 //! Controller operations for tri-state staging, oid-bound commit/push, updates, and branches.
 
 mod reduce;
+#[cfg(test)]
+mod tests;
 
+use kode_buffer::SaveOutcome;
 use kode_git::{
-    GitObjectId, PushOutcome, StageCheckState, UpdateOutcome, capture_commit_preflight,
-    checkout_branch, commit_checked, create_branch, push_commit_oid, resolve_default_push_target,
-    stage_folder, stage_whole_files, unstage_folder, unstage_whole_files, update_project,
+    GitObjectId, PushOutcome, StageCheckState, UpdateOutcome, checkout_branch, commit_checked,
+    create_branch, push_commit_oid, resolve_default_push_target, stage_folder, stage_whole_files,
+    unstage_folder, unstage_whole_files, update_project,
 };
 
 pub(crate) use self::reduce::reduce_git_commit_message;
@@ -79,7 +82,7 @@ impl KodeWorkbench {
         Ok(())
     }
 
-    /// Saves the open dirty buffer matching `relative_path` and stages the resulting disk bytes.
+    /// Saves the open dirty buffer matching `relative_path` and stages only on confirmed commit.
     pub(crate) fn save_and_stage_file(&mut self, relative_path: &str) -> Result<(), String> {
         let normalized = relative_path.replace('\\', "/");
         let target_doc = self
@@ -98,6 +101,7 @@ impl KodeWorkbench {
                     .map_err(|error| format!("save before stage failed: {error}"))?
             };
             self.record_save_outcome(doc_id, res_id, &outcome);
+            ensure_save_outcome_stageable(&outcome)?;
         }
         self.stage_file_disk(relative_path)
     }
@@ -126,42 +130,58 @@ impl KodeWorkbench {
         Ok(())
     }
 
-    /// Captures preflight state, executes a checked commit, and optionally pushes that exact OID.
+    /// Commits against the reviewed UI preflight snapshot and optionally pushes to its pre-captured target.
     pub(crate) fn commit_and_optionally_push(
         &mut self,
         message: &str,
         amend: bool,
         push_mode: CommitPushMode,
     ) -> Result<CommitExecution, String> {
+        let Some(reviewed) = self.git.reviewed_preflight().cloned() else {
+            self.refresh_git_state();
+            return Err(
+                "no reviewed commit snapshot is available; refresh and review before committing"
+                    .to_owned(),
+            );
+        };
         let repo = self
             .git
             .repo()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        let preflight = capture_commit_preflight(repo)
-            .map_err(|error| format!("commit preflight failed: {error}"))?;
-        let committed = commit_checked(repo, &preflight, message, amend)
-            .map_err(|error| format!("commit failed: {error}"))?;
-        if committed.tree_modified_by_hook() {
+        // Capture intended remote/branch BEFORE running `git commit` so post-commit drift cannot retarget push.
+        let planned_push_target =
+            (push_mode == CommitPushMode::CommitAndPush).then(|| resolve_default_push_target(repo));
+        let committed = match commit_checked(repo, &reviewed, message, amend) {
+            Ok(result) => result,
+            Err(error) => {
+                self.refresh_git_state();
+                return Err(format!("commit failed: {error}"));
+            }
+        };
+        let oid = committed.oid().clone();
+        if !committed.auto_push_allowed() {
             let warning = committed
                 .warning()
-                .unwrap_or("commit tree was modified by a hook; auto-push paused")
+                .unwrap_or("commit state drifted during commit; auto-push paused for review")
                 .to_owned();
-            let oid = committed.oid().clone();
             self.refresh_git_state();
             return Ok(CommitExecution::HookModified { oid, warning });
         }
-        let oid = committed.oid().clone();
-        if push_mode == CommitPushMode::CommitOnly {
+        let Some(target_result) = planned_push_target else {
             self.refresh_git_state();
             return Ok(CommitExecution::Committed { oid, pushed: false });
-        }
-        let execution = self.push_after_commit(&oid);
+        };
+        let execution = self.push_after_commit(&oid, target_result);
         self.refresh_git_state();
         Ok(execution)
     }
 
-    /// Attempts an oid-bound push right after a clean verified commit.
-    fn push_after_commit(&self, oid: &GitObjectId) -> CommitExecution {
+    /// Attempts an oid-bound push right after a clean verified commit using the pre-captured target.
+    fn push_after_commit(
+        &self,
+        oid: &GitObjectId,
+        target_result: Result<(String, String), kode_git::GitError>,
+    ) -> CommitExecution {
         let Some(repo) = self.git.repo() else {
             return CommitExecution::CommittedPushPending {
                 oid: oid.clone(),
@@ -171,7 +191,7 @@ impl KodeWorkbench {
                 rejected: false,
             };
         };
-        let (remote, branch) = match resolve_default_push_target(repo) {
+        let (remote, branch) = match target_result {
             Ok(target) => target,
             Err(error) => {
                 return CommitExecution::CommittedPushPending {
@@ -290,20 +310,63 @@ impl KodeWorkbench {
         Ok(name.trim().to_owned())
     }
 
-    /// Switches to `target` branch, refusing cleanly on active ops or worktree occupation.
+    /// Switches to `target` branch (full ref preferred), refusing stale or ambiguous targets.
     pub(crate) fn checkout_branch_named(&mut self, target: &str) -> Result<String, String> {
+        let trimmed = target.trim();
+        let resolved_target = if trimmed.starts_with("refs/") {
+            trimmed.to_owned()
+        } else {
+            let matches: Vec<&str> = self
+                .git
+                .branches()
+                .local()
+                .iter()
+                .chain(self.git.branches().remote().iter())
+                .filter(|entry| entry.name() == trimmed)
+                .map(kode_git::BranchEntry::full_ref)
+                .collect();
+            match matches.as_slice() {
+                [single] => (*single).to_owned(),
+                [] => trimmed.to_owned(),
+                _ => {
+                    return Err(format!(
+                        "checkout failed: branch '{trimmed}' is ambiguous; refresh and select by full ref"
+                    ));
+                }
+            }
+        };
         let repo = self
             .git
             .repo()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        checkout_branch(repo, target).map_err(|error| format!("checkout failed: {error}"))?;
+        checkout_branch(repo, &resolved_target)
+            .map_err(|error| format!("checkout failed: {error}"))?;
         self.refresh_git_state();
-        Ok(target.trim().to_owned())
+        Ok(self.git.branch().to_owned())
     }
 
     /// Refreshes both short status and full tri-state commit/branch metadata.
     pub(crate) fn refresh_git_state(&mut self) {
         let _ = self.git.refresh();
         self.refresh_git_boundary();
+    }
+}
+
+/// Ensures disk staging proceeds only after confirmed durable save publication.
+fn ensure_save_outcome_stageable(outcome: &SaveOutcome) -> Result<(), String> {
+    match outcome {
+        SaveOutcome::Committed { .. } => Ok(()),
+        SaveOutcome::Aborted { phase, error } => Err(format!(
+            "save aborted at {phase:?} ({error}); file was not staged"
+        )),
+        SaveOutcome::CommittedRemapPending { .. } => {
+            Err("save remap is pending; resolve before staging".to_owned())
+        }
+        SaveOutcome::CommittedDurabilityUncertain { .. } => {
+            Err("save durability is uncertain; retry save before staging".to_owned())
+        }
+        SaveOutcome::RecoveryRequired { .. } => {
+            Err("save requires recovery; file was not staged".to_owned())
+        }
     }
 }
