@@ -6,6 +6,7 @@ mod diff;
 mod hunk_ops;
 #[cfg(test)]
 mod tests;
+mod types;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -13,55 +14,13 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use kode_git::{
     CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument,
-    DiffViewLayout, GitCliRepo, GitConsoleEntry, GitConsoleLog, GitLogCommit, GitLogFilter,
-    GitRefEntry, GraphPaginator, build_commit_file_tree, flatten_commit_files, load_commit_details,
-    load_refs,
+    DiffViewLayout, GitCliRepo, GitConsoleLog, GitLogFilter, GitRefEntry, GraphPaginator, HunkId,
+    build_commit_file_tree, flatten_commit_files, load_commit_details, load_refs,
 };
 
+pub(crate) use self::types::{DiffViewData, GitLogViewData};
+
 const DEFAULT_PAGE_SIZE: usize = 30;
-
-/// Projection bundle passed to the Diff viewer emitter without exposing mutable internals.
-#[derive(Clone, Debug)]
-pub(crate) struct DiffViewData {
-    pub(crate) path: String,
-    pub(crate) left_badge: &'static str,
-    pub(crate) right_badge: &'static str,
-    pub(crate) layout: DiffViewLayout,
-    pub(crate) ignore_whitespace: bool,
-    pub(crate) allows_stage: bool,
-    pub(crate) allows_revert: bool,
-    pub(crate) is_commit_diff: bool,
-    pub(crate) added_lines: u64,
-    pub(crate) removed_lines: u64,
-    pub(crate) hunk_count: usize,
-    pub(crate) active_hunk: usize,
-    pub(crate) file_index: usize,
-    pub(crate) file_count: usize,
-    pub(crate) scroll_row: usize,
-    pub(crate) total_rows: usize,
-    pub(crate) summary_notice: Option<String>,
-    pub(crate) rows: Vec<kode_git::DiffViewRow>,
-    pub(crate) scroll_anchors: Vec<kode_git::DiffAnchorPoint>,
-    pub(crate) connectors: Vec<kode_git::DiffConnectorBand>,
-}
-
-/// Projection bundle passed to the 3-pane bottom Git Log and Console emitter.
-#[derive(Clone, Debug)]
-pub(crate) struct GitLogViewData {
-    pub(crate) available: bool,
-    pub(crate) refs: Vec<GitRefEntry>,
-    pub(crate) filter: GitLogFilter,
-    pub(crate) commits: Vec<GitLogCommit>,
-    pub(crate) has_more: bool,
-    pub(crate) max_lanes: usize,
-    pub(crate) graph_scroll_offset: usize,
-    pub(crate) details_scroll_offset: usize,
-    pub(crate) selected_handle: Option<CommitHandle>,
-    pub(crate) selected_details: Option<CommitDetails>,
-    pub(crate) tree_mode: bool,
-    pub(crate) file_nodes: Vec<CommitFileTreeNode>,
-    pub(crate) console_entries: Vec<GitConsoleEntry>,
-}
 
 /// Owns live Git log pagination, ref tree, selected commit details, console ring, and diff doc.
 #[derive(Debug)]
@@ -81,8 +40,9 @@ pub(crate) struct GitLogController {
     diff_doc: Option<DiffDocument>,
     diff_layout: DiffViewLayout,
     diff_active_hunk: usize,
+    diff_active_hunk_id: Option<HunkId>,
     diff_scroll_row: usize,
-    diff_file_list: Vec<String>,
+    diff_file_list: Vec<(String, Option<String>)>,
     diff_file_index: usize,
     diff_snapshot_seq: u64,
     ignore_whitespace: bool,
@@ -129,6 +89,7 @@ impl GitLogController {
             diff_doc: None,
             diff_layout: DiffViewLayout::SideBySide,
             diff_active_hunk: 0,
+            diff_active_hunk_id: None,
             diff_scroll_row: 0,
             diff_file_list: Vec::new(),
             diff_file_index: 0,

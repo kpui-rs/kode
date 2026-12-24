@@ -39,11 +39,11 @@ impl GitLogFilter {
             && self.path.as_deref().is_none_or(str::is_empty)
     }
 
-    /// Appends literal, shell-free `git log` filter arguments using pinned tip OIDs when provided.
+    /// Appends literal, shell-free `git log` filter arguments, reading pinned tip OIDs via `--stdin`.
     pub(super) fn append_git_log_args_with_tips(
         &self,
         args: &mut Vec<OsString>,
-        pinned_tips: Option<&[super::GitOid]>,
+        use_stdin_tips: bool,
     ) {
         if let Some(author) = self.author.as_deref().filter(|s| !s.trim().is_empty()) {
             args.push(OsString::from(format!("--author={}", author.trim())));
@@ -57,10 +57,8 @@ impl GitLogFilter {
         if let Some(to) = self.date_to.as_deref().filter(|s| !s.trim().is_empty()) {
             args.push(OsString::from(format!("--until={}", to.trim())));
         }
-        if let Some(tips) = pinned_tips.filter(|tips| !tips.is_empty()) {
-            for tip in tips {
-                args.push(OsString::from(tip.as_str()));
-            }
+        if use_stdin_tips {
+            args.push(OsString::from("--stdin"));
         } else if let Some(branch) = self.branch.as_deref().filter(|s| !s.trim().is_empty()) {
             args.push(OsString::from(branch.trim()));
         } else {

@@ -7,7 +7,7 @@ use std::time::Instant;
 use kode_buffer::DocumentRevision;
 use kode_git::diff_engine::{RepoDiffRequest, compute_repo_diff_document_with_request};
 use kode_git::{
-    DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, RepositoryRevision,
+    DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, HunkId, RepositoryRevision,
     compute_visible_connectors,
 };
 
@@ -42,7 +42,11 @@ impl GitLogController {
         let Some(file) = details.files.get(index) else {
             return Err("selected commit file is unavailable".to_owned());
         };
-        self.diff_file_list = details.files.iter().map(|f| f.path.clone()).collect();
+        self.diff_file_list = details
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.old_path.clone()))
+            .collect();
         self.diff_file_index = index;
         let mode = DiffCompareMode::CommitVsParent {
             commit: details.oid.clone(),
@@ -92,12 +96,12 @@ impl GitLogController {
             Ok(doc) => {
                 self.record_console("git diff", started, Some(0), "");
                 if self.diff_file_list.is_empty() {
-                    self.diff_file_list = vec![path.to_owned()];
+                    self.diff_file_list = vec![(path.to_owned(), old_path.map(ToOwned::to_owned))];
                     self.diff_file_index = 0;
                 }
-                self.diff_active_hunk = 0;
                 self.diff_scroll_row = 0;
                 self.diff_doc = Some(doc);
+                self.reconcile_active_hunk(None, 0);
                 Ok(())
             }
             Err(error) => {
@@ -120,6 +124,8 @@ impl GitLogController {
     /// Closes the 1:1 Diff viewer and restores the normal editor surface.
     pub(crate) fn close_diff(&mut self) {
         self.diff_doc = None;
+        self.diff_active_hunk = 0;
+        self.diff_active_hunk_id = None;
         self.diff_scroll_row = 0;
     }
 
@@ -136,18 +142,26 @@ impl GitLogController {
         } else {
             DiffWhitespacePolicy::Exact
         };
+        let prev_id = self.diff_active_hunk_id;
+        let prev_idx = self.diff_active_hunk;
         if let Some(doc) = self.diff_doc.as_mut() {
             doc.set_whitespace_policy(policy);
+            let max_row = doc.visible_rows().len().saturating_sub(1);
+            self.diff_scroll_row = self.diff_scroll_row.min(max_row);
         }
+        self.reconcile_active_hunk(prev_id, prev_idx);
     }
 
     /// Expands or collapses one unchanged fold block without changing stable row IDs.
     pub(crate) fn toggle_diff_fold(&mut self, fold_id: u64) {
+        let prev_id = self.diff_active_hunk_id;
+        let prev_idx = self.diff_active_hunk;
         if let Some(doc) = self.diff_doc.as_mut() {
             let _ = doc.toggle_fold(fold_id);
             let max_row = doc.visible_rows().len().saturating_sub(1);
             self.diff_scroll_row = self.diff_scroll_row.min(max_row);
         }
+        self.reconcile_active_hunk(prev_id, prev_idx);
     }
 
     /// Scrolls the active diff viewport offset by `delta` visible rows.
@@ -165,28 +179,22 @@ impl GitLogController {
         let Some(doc) = &self.diff_doc else {
             return;
         };
-        let count = doc.hunk_count();
-        if count == 0 {
+        let visible_ids = doc.visible_hunk_ids();
+        if visible_ids.is_empty() {
             self.diff_active_hunk = 0;
+            self.diff_active_hunk_id = None;
             self.diff_scroll_row = 0;
             return;
         }
-        let current = self.diff_active_hunk as isize;
-        let next = (current + delta).rem_euclid(count as isize) as usize;
+        let current = self
+            .diff_active_hunk_id
+            .and_then(|id| visible_ids.iter().position(|candidate| *candidate == id))
+            .unwrap_or_else(|| self.diff_active_hunk.min(visible_ids.len() - 1));
+        let next = (current as isize + delta).rem_euclid(visible_ids.len() as isize) as usize;
+        let target_id = visible_ids[next];
         self.diff_active_hunk = next;
-        let positions = doc.hunk_row_positions();
-        let target_row = doc
-            .exact_snapshot()
-            .hunks()
-            .get(next)
-            .and_then(|hunk| {
-                positions
-                    .iter()
-                    .find(|(id, _)| *id == hunk.header().id())
-                    .map(|(_, row_idx)| *row_idx)
-            })
-            .or_else(|| positions.get(next).map(|(_, row_idx)| *row_idx))
-            .unwrap_or(0);
+        self.diff_active_hunk_id = Some(target_id);
+        let target_row = doc.visible_hunk_row_position(target_id).unwrap_or(0);
         let max_row = doc.visible_rows().len().saturating_sub(1);
         self.diff_scroll_row = target_row.min(max_row);
     }
@@ -203,8 +211,8 @@ impl GitLogController {
             .diff_doc
             .as_ref()
             .map_or(DiffCompareMode::IndexVsWorktree, |d| d.mode().clone());
-        let path = self.diff_file_list[next].clone();
-        self.open_diff_path(&path, mode)
+        let (path, old_path) = self.diff_file_list[next].clone();
+        self.open_diff_path_with_old_path(&path, old_path.as_deref(), mode)
     }
 
     /// Enforces `DiffCompareMode` stage safety before staging any hunk.
@@ -229,7 +237,7 @@ impl GitLogController {
             };
             let path = doc.path().to_owned();
             let mode = doc.mode().clone();
-            let res = execute_stage_hunk(repo, doc, self.diff_active_hunk);
+            let res = execute_stage_hunk(repo, doc, self.diff_active_hunk_id);
             (path, mode, self.diff_active_hunk, res)
         };
         match result {
@@ -256,7 +264,7 @@ impl GitLogController {
             };
             let path = doc.path().to_owned();
             let mode = doc.mode().clone();
-            let res = execute_revert_hunk(repo, doc, self.diff_active_hunk);
+            let res = execute_revert_hunk(repo, doc, self.diff_active_hunk_id);
             (path, mode, self.diff_active_hunk, res)
         };
         match result {
@@ -278,22 +286,39 @@ impl GitLogController {
         prev_hunk: usize,
     ) -> Result<(), String> {
         self.open_diff_path(path, mode)?;
-        if let Some(doc) = &self.diff_doc {
-            let count = doc.hunk_count();
-            self.diff_active_hunk = if count == 0 {
-                0
-            } else {
-                prev_hunk.min(count - 1)
-            };
-            if count > 0 {
-                let positions = doc.hunk_row_positions();
-                if let Some((_, row_idx)) = positions.get(self.diff_active_hunk) {
-                    let max_row = doc.visible_rows().len().saturating_sub(1);
-                    self.diff_scroll_row = (*row_idx).min(max_row);
-                }
-            }
+        self.reconcile_active_hunk(None, prev_hunk);
+        if let (Some(doc), Some(active_id)) = (&self.diff_doc, self.diff_active_hunk_id)
+            && let Some(row_idx) = doc.visible_hunk_row_position(active_id)
+        {
+            let max_row = doc.visible_rows().len().saturating_sub(1);
+            self.diff_scroll_row = row_idx.min(max_row);
         }
         Ok(())
+    }
+
+    /// Reconciles `diff_active_hunk_id` and its visible index after open, filter, fold, or mutate.
+    fn reconcile_active_hunk(&mut self, preferred_id: Option<HunkId>, preferred_index: usize) {
+        let Some(doc) = &self.diff_doc else {
+            self.diff_active_hunk = 0;
+            self.diff_active_hunk_id = None;
+            return;
+        };
+        let visible_ids = doc.visible_hunk_ids();
+        if visible_ids.is_empty() {
+            self.diff_active_hunk = 0;
+            self.diff_active_hunk_id = None;
+            return;
+        }
+        if let Some(id) = preferred_id
+            && let Some(idx) = visible_ids.iter().position(|candidate| *candidate == id)
+        {
+            self.diff_active_hunk = idx;
+            self.diff_active_hunk_id = Some(id);
+            return;
+        }
+        let idx = preferred_index.min(visible_ids.len() - 1);
+        self.diff_active_hunk = idx;
+        self.diff_active_hunk_id = Some(visible_ids[idx]);
     }
 
     /// Projects the active Diff viewer snapshot for emission with scroll anchors and connectors.
@@ -327,7 +352,7 @@ impl GitLogController {
             is_commit_diff: matches!(doc.mode(), DiffCompareMode::CommitVsParent { .. }),
             added_lines: doc.added_lines(),
             removed_lines: doc.removed_lines(),
-            hunk_count: doc.hunk_count(),
+            hunk_count: doc.visible_hunk_ids().len(),
             active_hunk: self.diff_active_hunk,
             file_index: self.diff_file_index,
             file_count: self.diff_file_list.len().max(1),

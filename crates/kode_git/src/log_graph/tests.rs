@@ -13,6 +13,8 @@ use super::{
 };
 use crate::git::GitCliRepo;
 
+mod stdin;
+
 struct TempGitRepo {
     dir: PathBuf,
 }

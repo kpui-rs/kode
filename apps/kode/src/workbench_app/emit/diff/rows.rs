@@ -10,6 +10,8 @@ use crate::workbench_app::controller::{DiffViewData, GitLogController};
 use crate::workbench_app::messages::G3Command;
 
 const DIFF_ROW_HEIGHT_PX: f64 = 20.0;
+const MAX_SIDE_BY_SIDE_CHARS: usize = 54;
+const MAX_SINGLE_PANE_CHARS: usize = 108;
 
 /// Dispatches viewport-windowed row emission while preserving snapshot-stable `DiffRowId` keys.
 pub(super) fn emit_rows(
@@ -110,10 +112,24 @@ fn emit_side_by_side(
                     split_row_panes(styles, content, *whitespace_ignored);
                 let divider_style = connector_style_for_row(styles, &diff.connectors, local_idx);
                 writer.container(node, styles.diff_row, |writer| {
-                    emit_pane(writer, context, node.child(1), left, left_bg);
+                    emit_pane(
+                        writer,
+                        context,
+                        node.child(1),
+                        left,
+                        left_bg,
+                        MAX_SIDE_BY_SIDE_CHARS,
+                    );
                     writer.begin_container(node.child(2), divider_style);
                     writer.end();
-                    emit_pane(writer, context, node.child(3), right, right_bg);
+                    emit_pane(
+                        writer,
+                        context,
+                        node.child(3),
+                        right,
+                        right_bg,
+                        MAX_SIDE_BY_SIDE_CHARS,
+                    );
                 });
             }
         }
@@ -275,9 +291,16 @@ fn emit_single_side_row(
             let (left, right, left_bg, right_bg) =
                 split_row_panes(styles, content, *whitespace_ignored);
             if left_side {
-                emit_pane(writer, context, node, left, left_bg);
+                emit_pane(writer, context, node, left, left_bg, MAX_SINGLE_PANE_CHARS);
             } else {
-                emit_pane(writer, context, node, right, right_bg);
+                emit_pane(
+                    writer,
+                    context,
+                    node,
+                    right,
+                    right_bg,
+                    MAX_SINGLE_PANE_CHARS,
+                );
             }
         }
     }
@@ -313,6 +336,7 @@ fn emit_pane(
     node: NodeKey,
     cell: PaneCell<'_>,
     bg_style: StyleId,
+    max_chars: usize,
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, bg_style, |writer| {
@@ -326,7 +350,8 @@ fn emit_pane(
         });
         writer.container(node.child(2), styles.diff_pane, |writer| {
             let text = cell.map_or("", |(item, _)| item.text());
-            writer.text_styled(node.child(2).child(1), context.styles.syntax.body, text);
+            let clipped = truncate_line(text, max_chars);
+            writer.text_styled(node.child(2).child(1), context.styles.syntax.body, &clipped);
         });
     });
 }
@@ -353,13 +378,20 @@ fn emit_unified_line(
         };
         writer.text_styled(node.child(2), marker_style, marker);
         writer.container(node.child(3), styles.diff_pane, |writer| {
-            writer.text_styled(
-                node.child(3).child(1),
-                context.styles.syntax.body,
-                line.text(),
-            );
+            let clipped = truncate_line(line.text(), MAX_SINGLE_PANE_CHARS);
+            writer.text_styled(node.child(3).child(1), context.styles.syntax.body, &clipped);
         });
     });
+}
+
+fn truncate_line(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let prefix: String = chars.by_ref().take(max_chars.saturating_sub(1)).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        text.to_owned()
+    }
 }
 
 fn split_row_panes<'a>(

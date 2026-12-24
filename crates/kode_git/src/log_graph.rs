@@ -252,9 +252,27 @@ impl GraphPaginator {
             OsString::from(format!("--skip={}", self.next_skip)),
             OsString::from(format!("--max-count={}", self.page_size)),
         ];
+        let stdin_tips = self
+            .pinned_tips
+            .as_deref()
+            .filter(|tips| !tips.is_empty())
+            .map(|tips| {
+                let mut buf = Vec::with_capacity(tips.len().saturating_mul(65));
+                for tip in tips {
+                    buf.extend_from_slice(tip.as_str().as_bytes());
+                    buf.push(b'\n');
+                }
+                buf
+            });
         self.filter
-            .append_git_log_args_with_tips(&mut args, self.pinned_tips.as_deref());
-        let raw = repo.run_readonly_checked(&args, "git log")?;
+            .append_git_log_args_with_tips(&mut args, stdin_tips.is_some());
+        let raw = crate::git::command::checked(
+            repo.worktree_dir(),
+            &args,
+            None,
+            stdin_tips.as_deref(),
+            "git log",
+        )?;
         let text = String::from_utf8_lossy(&raw);
         let parsed = parse_log_records(&text, repo.object_format())?;
         let fetched = parsed.len();
