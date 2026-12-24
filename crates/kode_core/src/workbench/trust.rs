@@ -1,20 +1,52 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Explicit workspace trust state backed by the frozen KH-01 trust contract.
+//! Explicit workspace trust, capability checks, and revocation reconciliation.
 
+use std::fmt;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::services::{TaskDescriptor, TaskError, WorkspaceTrust};
 
-/// Shared trust state; only an explicit host action changes an untrusted workspace.
-#[derive(Clone, Debug)]
+mod capability;
+mod report;
+
+pub use capability::{
+    CapabilityAuthorizationError, RESTRICTED_CAPABILITY_KEYS, RESTRICTED_KEYS,
+    RESTRICTED_SETTING_KEYS, authorize_capability, authorize_capability_for,
+    is_allowed_in_untrusted_workspace, is_restricted_capability, is_restricted_key,
+    is_restricted_setting,
+};
+pub use report::TrustRevocationReport;
+
+/// Listener callback invoked after the trust state has already become untrusted.
+type RevocationListener = Arc<dyn Fn(&TrustRevocationReport) + Send + Sync + 'static>;
+
+struct TrustState {
+    current: WorkspaceTrust,
+    next_listener_id: u64,
+    listeners: Vec<(u64, RevocationListener)>,
+    queued_tasks: Vec<String>,
+    published_actions: Vec<String>,
+}
+
+/// Shared trust state; only explicit host actions change the workspace decision.
+#[derive(Clone)]
 pub struct WorkspaceTrustManager {
-    state: Arc<RwLock<WorkspaceTrust>>,
+    state: Arc<RwLock<TrustState>>,
+}
+
+impl fmt::Debug for WorkspaceTrustManager {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WorkspaceTrustManager")
+            .field("current", &self.current())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for WorkspaceTrustManager {
-    /// Creates a manager that blocks executable contributions by default.
+    /// Creates a manager that blocks restricted capabilities by default.
     fn default() -> Self {
         Self::new(WorkspaceTrust::Untrusted)
     }
@@ -25,29 +57,170 @@ impl WorkspaceTrustManager {
     #[must_use]
     pub fn new(initial: WorkspaceTrust) -> Self {
         Self {
-            state: Arc::new(RwLock::new(initial)),
+            state: Arc::new(RwLock::new(TrustState {
+                current: initial,
+                next_listener_id: 1,
+                listeners: Vec::new(),
+                queued_tasks: Vec::new(),
+                published_actions: Vec::new(),
+            })),
         }
     }
 
     /// Returns the current host trust decision.
     #[must_use]
     pub fn current(&self) -> WorkspaceTrust {
-        *read(&self.state)
+        read(&self.state).current
     }
 
-    /// Records explicit user approval for executable workspace contributions.
+    /// Records explicit user approval for restricted workspace capabilities.
     pub fn trust_workspace(&self) {
-        *write(&self.state) = WorkspaceTrust::Trusted;
+        write(&self.state).current = WorkspaceTrust::Trusted;
     }
 
-    /// Revokes trust and immediately blocks later task authorization checks.
-    pub fn revoke_trust(&self) {
-        *write(&self.state) = WorkspaceTrust::Untrusted;
+    /// Revokes trust, drains queued work, and notifies listeners after releasing the state lock.
+    ///
+    /// Published action IDs remain registered for reconciliation. They are reported as external
+    /// effects to verify or compensate, never as operations that were automatically rolled back.
+    pub fn revoke_trust(&self) -> TrustRevocationReport {
+        let (report, listeners) = {
+            let mut state = write(&self.state);
+            state.current = WorkspaceTrust::Untrusted;
+            let report = TrustRevocationReport::new(
+                std::mem::take(&mut state.queued_tasks),
+                state.published_actions.clone(),
+            );
+            let listeners = state
+                .listeners
+                .iter()
+                .map(|(_, listener)| Arc::clone(listener))
+                .collect::<Vec<_>>();
+            (report, listeners)
+        };
+        for listener in listeners {
+            listener(&report);
+        }
+        report
     }
 
-    /// Applies the frozen task contract without launching a process.
+    /// Registers a queued operation so revocation can explicitly cancel it.
+    pub fn register_queued_task(&self, id: impl Into<String>) {
+        push_unique(&mut write(&self.state).queued_tasks, id.into());
+    }
+
+    /// Registers an already-published external action for later reconciliation.
+    pub fn register_published_action(&self, id: impl Into<String>) {
+        push_unique(&mut write(&self.state).published_actions, id.into());
+    }
+
+    /// Authorizes and records a queued task while holding the same lock used by revocation.
+    pub fn queue_task(&self, id: impl Into<String>) -> Result<(), CapabilityAuthorizationError> {
+        let id = id.into();
+        let mut state = write(&self.state);
+        authorize_capability("tasks.*", state.current)?;
+        push_unique(&mut state.queued_tasks, id);
+        Ok(())
+    }
+
+    /// Registers operation sets before revoking, useful for host adapters with explicit queues.
+    pub fn revoke_trust_with(
+        &self,
+        queued_tasks: Vec<String>,
+        published_actions: Vec<String>,
+    ) -> TrustRevocationReport {
+        for id in queued_tasks {
+            self.register_queued_task(id);
+        }
+        for id in published_actions {
+            self.register_published_action(id);
+        }
+        self.revoke_trust()
+    }
+
+    /// Adds a revocation listener and returns its stable registration identifier.
+    pub fn on_revocation<F>(&self, listener: F) -> u64
+    where
+        F: Fn(&TrustRevocationReport) + Send + Sync + 'static,
+    {
+        let mut state = write(&self.state);
+        let id = state.next_listener_id;
+        state.next_listener_id = state.next_listener_id.saturating_add(1);
+        state.listeners.push((id, Arc::new(listener)));
+        id
+    }
+
+    /// Alias for host code that names listener registration explicitly.
+    pub fn add_revocation_listener<F>(&self, listener: F) -> u64
+    where
+        F: Fn(&TrustRevocationReport) + Send + Sync + 'static,
+    {
+        self.on_revocation(listener)
+    }
+
+    /// Alias for host code that uses registry terminology.
+    pub fn register_revocation_listener<F>(&self, listener: F) -> u64
+    where
+        F: Fn(&TrustRevocationReport) + Send + Sync + 'static,
+    {
+        self.on_revocation(listener)
+    }
+
+    /// Removes a listener and reports whether its registration existed.
+    pub fn remove_revocation_listener(&self, id: u64) -> bool {
+        let mut state = write(&self.state);
+        let previous_len = state.listeners.len();
+        state.listeners.retain(|(candidate, _)| *candidate != id);
+        state.listeners.len() != previous_len
+    }
+
+    /// Marks one published action as reconciled without changing its historical report.
+    pub fn acknowledge_reconciliation(&self, id: &str) {
+        write(&self.state)
+            .published_actions
+            .retain(|candidate| candidate != id);
+    }
+
+    /// Returns currently queued operation identifiers.
+    #[must_use]
+    pub fn queued_tasks(&self) -> Vec<String> {
+        read(&self.state).queued_tasks.clone()
+    }
+
+    /// Returns published operation identifiers still awaiting reconciliation.
+    #[must_use]
+    pub fn published_actions(&self) -> Vec<String> {
+        read(&self.state).published_actions.clone()
+    }
+
+    /// Checks a capability against the current trust decision without executing it.
+    pub fn authorize_capability(
+        &self,
+        capability: &str,
+    ) -> Result<(), CapabilityAuthorizationError> {
+        authorize_capability(capability, self.current())
+    }
+
+    /// Checks a capability against an explicit trust snapshot.
+    pub fn authorize_capability_with(
+        &self,
+        capability: &str,
+        trust: WorkspaceTrust,
+    ) -> Result<(), CapabilityAuthorizationError> {
+        authorize_capability(capability, trust)
+    }
+
+    /// Applies the frozen task contract through the canonical restricted-capability policy.
     pub fn authorize_task(&self, descriptor: &TaskDescriptor) -> Result<(), TaskError> {
-        descriptor.authorize_launch(self.current())
+        let trust = self.current();
+        authorize_capability("tasks.*", trust).map_err(|_| TaskError::WorkspaceTrustRequired)?;
+        descriptor.authorize_launch(trust)
+    }
+}
+
+/// Adds an identifier once while preserving host registration order.
+fn push_unique(values: &mut Vec<String>, id: String) {
+    if !values.contains(&id) {
+        values.push(id);
     }
 }
 
@@ -66,14 +239,15 @@ fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     /// Confirms parsing a descriptor does not grant trust or authorize execution.
     #[test]
     fn untrusted_workspace_requires_explicit_trust_for_task_authorization() {
         let task = TaskDescriptor {
-            id: "build".to_owned(),
-            executable: "cargo".to_owned(),
-            arguments: vec!["build".to_owned()],
+            id: String::from("build"),
+            executable: String::from("cargo"),
+            arguments: vec![String::from("build")],
         };
         let manager = WorkspaceTrustManager::default();
         assert_eq!(
@@ -86,6 +260,41 @@ mod tests {
         assert_eq!(
             manager.authorize_task(&task),
             Err(TaskError::WorkspaceTrustRequired)
+        );
+    }
+
+    /// Confirms revocation notifies listeners and separates cancellation from reconciliation.
+    #[test]
+    fn revocation_notifies_and_preserves_published_reconciliation() {
+        let manager = WorkspaceTrustManager::new(WorkspaceTrust::Trusted);
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let listener_observed = Arc::clone(&observed);
+        manager.on_revocation(move |report| {
+            listener_observed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(report.clone());
+        });
+        manager.register_queued_task(String::from("build"));
+        manager.register_published_action(String::from("push-7"));
+        let report = manager.revoke_trust();
+        assert_eq!(report.cancelled_queued_tasks(), &[String::from("build")]);
+        assert_eq!(report.published_actions(), &[String::from("push-7")]);
+        assert!(report.has_queued_cancellations());
+        assert!(report.needs_reconciliation());
+        assert_eq!(manager.queued_tasks(), Vec::<String>::new());
+        assert_eq!(manager.published_actions(), vec![String::from("push-7")]);
+        assert_eq!(
+            manager.authorize_capability("terminal.shell"),
+            Err(CapabilityAuthorizationError::WorkspaceTrustRequired)
+        );
+        assert_eq!(manager.authorize_capability("editor.fontSize"), Ok(()));
+        assert_eq!(
+            observed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            1
         );
     }
 }

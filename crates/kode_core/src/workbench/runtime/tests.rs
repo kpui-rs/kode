@@ -301,3 +301,59 @@ fn lsp_and_formatter_descriptors_require_workspace_trust() {
         Ok(())
     );
 }
+
+/// Confirms every restricted workspace key is ignored without hiding the user tier.
+#[test]
+fn untrusted_workspace_blocks_all_restricted_setting_families() {
+    let store = WorkbenchConfigStore::default();
+    for key in [
+        "terminal.shell",
+        "lsp.rust",
+        "formatter.rustfmt",
+        "tasks.build",
+        "git.path",
+        "git.hooks",
+        "plugins.autoActivate",
+        "preview.externalViewer",
+    ] {
+        let user = format!("{{\"settings\":{{\"{key}\":\"user\"}}}}");
+        let workspace = format!("{{\"settings\":{{\"{key}\":\"workspace\"}}}}");
+        let report = store
+            .reload(
+                vec![
+                    source("user", ConfigTier::User, &user),
+                    source("workspace", ConfigTier::TrustedWorkspace, &workspace),
+                ],
+                WorkspaceTrust::Untrusted,
+            )
+            .unwrap_or_else(|error| panic!("restricted reload failed: {error:?}"));
+        assert!(
+            report
+                .diagnostics()
+                .iter()
+                .any(|item| item.severity() == DiagnosticSeverity::Warning)
+        );
+        let resolved = store.snapshot().setting(key);
+        assert_eq!(
+            resolved.as_ref().map(ResolvedSetting::tier),
+            Some(ConfigTier::User)
+        );
+        assert_eq!(
+            resolved
+                .and_then(|item| item.value().as_str().map(String::from))
+                .as_deref(),
+            Some("user")
+        );
+    }
+}
+
+/// Confirms the runtime execution point uses current trust after revocation.
+#[test]
+fn runtime_capability_authorization_changes_immediately_after_revocation() {
+    let runtime = WorkbenchRuntime::default();
+    runtime.trust().trust_workspace();
+    assert_eq!(runtime.authorize_capability("terminal.shell"), Ok(()));
+    runtime.trust().revoke_trust();
+    assert!(runtime.authorize_capability("terminal.shell").is_err());
+    assert_eq!(runtime.authorize_capability("editor.fontSize"), Ok(()));
+}

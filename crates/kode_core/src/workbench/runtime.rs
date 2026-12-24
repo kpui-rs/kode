@@ -23,7 +23,7 @@ use super::registry::{
     DockPresetRegistry, ExecutableRegistry, KeymapRegistry, TaskRegistry, ThemeRegistry,
 };
 use super::session::{RecoveryManager, SessionStore};
-use super::trust::WorkspaceTrustManager;
+use super::trust::{CapabilityAuthorizationError, WorkspaceTrustManager};
 
 /// Maximum source files accepted in one complete discovery pass.
 pub const MAX_CONFIG_PACKS: usize = 64;
@@ -287,6 +287,14 @@ impl WorkbenchRuntime {
     #[must_use]
     pub fn trust(&self) -> WorkspaceTrustManager {
         self.trust.clone()
+    }
+
+    /// Authorizes a capability at the execution boundary using current workspace trust.
+    pub fn authorize_capability(
+        &self,
+        capability: &str,
+    ) -> Result<(), CapabilityAuthorizationError> {
+        self.trust.authorize_capability(capability)
     }
 
     /// Returns the shared persistent session store.

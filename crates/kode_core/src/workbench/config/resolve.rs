@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::services::{ContributionSnapshot, TaskDescriptor};
 use crate::workbench::theme::Theme;
 
+use super::super::trust::is_restricted_setting;
 use super::{
     ConfigTier, DockPreset, ExecutableDescriptor, ExecutableKind, KeymapBinding, Stamped,
     WorkbenchConfigSnapshot, WorkbenchPack,
@@ -64,6 +65,12 @@ fn resolve_settings(
     trusted: bool,
 ) {
     for item in &pack.settings {
+        if pack.source.tier == ConfigTier::TrustedWorkspace
+            && !trusted
+            && is_restricted_setting(&item.value.0)
+        {
+            continue;
+        }
         resolved.settings.insert(
             item.value.0.clone(),
             Stamped {

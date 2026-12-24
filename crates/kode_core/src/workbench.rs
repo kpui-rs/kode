@@ -19,11 +19,17 @@ pub mod trust;
 pub use config::{
     ConfigDiagnostic, ConfigSource, ConfigTier, DiagnosticSeverity, ExecutableDescriptor,
     ExecutableKind, ReloadError, ReloadStage, ResolvedSetting, WorkbenchConfigSnapshot,
+    native_user_settings_path, native_user_settings_path_for, native_user_settings_path_for_os,
+    native_user_settings_path_with, native_user_settings_path_with_os, workspace_settings_path,
 };
-pub use dock::{DockError, DockPane, DockPreset, MAX_DOCK_PANELS, is_known_panel};
+pub use dock::{
+    DockError, DockPane, DockPreset, EDITOR_PANEL_ID, LAYOUT_COMPAT_PANEL_IDS, LEGACY_PANEL_IDS,
+    MAX_DOCK_PANELS, PANEL_IDS, PLACEHOLDER_PANEL_PREFIX, PLUGIN_PANEL_PREFIX, is_known_panel,
+    is_legacy_panel, is_placeholder_panel, is_plugin_panel, is_session_panel, is_stable_panel,
+};
 pub use jsonc::{
     JsonValue, JsonValueKind, JsoncError, JsoncErrorKind, JsoncParser, MAX_JSONC_BYTES,
-    MAX_JSONC_DEPTH,
+    MAX_JSONC_DEPTH, update_jsonc_setting,
 };
 pub use keymap::{KeySequence, KeyStroke, KeymapBinding, KeymapError, TargetOsProfile};
 pub use palette::{CommandPalette, CommandPaletteItem, CommandPaletteView};
@@ -35,9 +41,18 @@ pub use runtime::{
     MAX_CONFIG_PACKS, MAX_RELOAD_BYTES, MAX_RELOAD_CONTRIBUTIONS, MAX_RELOAD_DIAGNOSTICS,
     ReloadReport, WorkbenchConfigStore, WorkbenchRuntime, is_process_spawning_kind,
 };
+pub use session::migrate::{
+    PanelMigration, classify_panel_migration, is_runtime_scope_id, is_runtime_scope_key,
+    migrate_panel_id, migrate_session_v1_to_v2, migrate_v1_to_v2, migrate_v1_to_v2_jsonc,
+};
 pub use session::{
     MAX_RECOVERY_ENTRIES, MAX_SESSION_SPLITS, MAX_SESSION_TABS, RecoveryEntry, RecoveryManager,
     RecoveryPrompt, RecoveryReason, SessionError, SessionSnapshot, SessionSplit, SessionStore,
 };
 pub use theme::{DEFAULT_DESIGN_TOKENS, DesignTokens, Theme, ThemeError, TokenColorRule};
-pub use trust::WorkspaceTrustManager;
+pub use trust::{
+    CapabilityAuthorizationError, RESTRICTED_CAPABILITY_KEYS, RESTRICTED_KEYS,
+    RESTRICTED_SETTING_KEYS, TrustRevocationReport, WorkspaceTrustManager, authorize_capability,
+    authorize_capability_for, is_allowed_in_untrusted_workspace, is_restricted_capability,
+    is_restricted_key, is_restricted_setting,
+};

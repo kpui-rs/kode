@@ -10,6 +10,7 @@ use super::dock::DockPreset;
 use super::keymap::{KeySequence, KeymapBinding, TargetOsProfile};
 use super::runtime::WorkbenchConfigStore;
 use super::theme::Theme;
+use super::trust::{CapabilityAuthorizationError, authorize_capability as check_capability};
 
 /// Theme lookup and palette snapshots from the current config generation.
 #[derive(Clone, Debug)]
@@ -168,9 +169,18 @@ impl TaskRegistry {
 
     /// Checks the frozen KH-01 trust contract; no process is started here.
     pub fn authorize_launch(&self, id: &str, trust: WorkspaceTrust) -> Result<(), TaskError> {
-        self.get(id)
-            .ok_or(TaskError::ProviderFailed)?
-            .authorize_launch(trust)
+        let descriptor = self.get(id).ok_or(TaskError::ProviderFailed)?;
+        check_capability("tasks.*", trust).map_err(|_| TaskError::WorkspaceTrustRequired)?;
+        descriptor.authorize_launch(trust)
+    }
+
+    /// Checks an arbitrary task capability at the execution boundary.
+    pub fn authorize_capability(
+        &self,
+        capability: &str,
+        trust: WorkspaceTrust,
+    ) -> Result<(), CapabilityAuthorizationError> {
+        check_capability(capability, trust)
     }
 }
 
@@ -245,10 +255,21 @@ impl ExecutableRegistry {
         if self.get(kind, id).is_none() {
             return Err(ProcessAuthorizationError::MissingDescriptor);
         }
-        if trust == WorkspaceTrust::Untrusted {
-            return Err(ProcessAuthorizationError::WorkspaceTrustRequired);
-        }
-        Ok(())
+        let capability = match kind {
+            ExecutableKind::LanguageServer => "lsp.*",
+            ExecutableKind::Formatter => "formatter.*",
+        };
+        check_capability(capability, trust)
+            .map_err(|_| ProcessAuthorizationError::WorkspaceTrustRequired)
+    }
+
+    /// Checks an arbitrary process capability at the execution boundary.
+    pub fn authorize_capability(
+        &self,
+        capability: &str,
+        trust: WorkspaceTrust,
+    ) -> Result<(), CapabilityAuthorizationError> {
+        check_capability(capability, trust)
     }
 }
 

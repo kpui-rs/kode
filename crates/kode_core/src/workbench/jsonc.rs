@@ -6,7 +6,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+mod edit;
 mod parser;
+
+pub use edit::update_jsonc_setting;
 
 /// Maximum UTF-8 source accepted by the parser.
 pub const MAX_JSONC_BYTES: usize = 2 * 1024 * 1024;
