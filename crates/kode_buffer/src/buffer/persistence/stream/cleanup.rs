@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::buffer::persistence::manifest::{WalGeneration, read_manifest};
 
+use super::super::journal;
 use super::super::stream_lock::StreamLock;
 use super::{RecoveryResult, RecoveryStream};
 
@@ -76,8 +77,25 @@ pub fn cleanup_stale_directory(directory: &Path) -> io::Result<CleanupReport> {
             continue;
         };
         let active = generation_name(prefix, manifest.active_generation());
+        let active_path = directory.join(&active);
+        if preserve_fallback(&active_path) {
+            report.skipped += 1;
+            drop(lock);
+            continue;
+        }
+        let quarantined: Vec<String> = manifest
+            .quarantined_generations()
+            .iter()
+            .map(|raw| generation_name(prefix, WalGeneration::new(*raw)))
+            .collect();
         for candidate in generation_candidates(directory, prefix)? {
             if candidate.file_name().and_then(|name| name.to_str()) == Some(active.as_str()) {
+                continue;
+            }
+            if quarantined.iter().any(|quarantined| {
+                candidate.file_name().and_then(|name| name.to_str()) == Some(quarantined.as_str())
+            }) {
+                report.skipped += 1;
                 continue;
             }
             if is_legacy(&candidate)? {
@@ -95,6 +113,18 @@ pub fn cleanup_stale_directory(directory: &Path) -> io::Result<CleanupReport> {
     Ok(report)
 }
 
+/// Returns whether a damaged active generation needs its fallback preserved.
+fn preserve_fallback(path: &Path) -> bool {
+    match fs::File::open(path) {
+        Ok(file) => matches!(
+            journal::scan_file_any(&file),
+            Err(error) if journal::is_incomplete_header(&error)
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
+}
+
 fn generation_candidates(directory: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
     let mut output = Vec::new();
     for entry in fs::read_dir(directory)? {
@@ -110,14 +140,14 @@ fn generation_candidates(directory: &Path, prefix: &str) -> io::Result<Vec<PathB
 }
 
 fn generation_name(prefix: &str, generation: WalGeneration) -> String {
-    format!("{prefix}-{:016x}.journal", generation.raw())
+    format!("{prefix}.gen-{:016x}.wal", generation.raw())
 }
 
 fn generation_name_for_file(prefix: &str, name: &str) -> Option<WalGeneration> {
     let suffix = name
         .strip_prefix(prefix)?
-        .strip_prefix('-')?
-        .strip_suffix(".journal")?;
+        .strip_prefix(".gen-")?
+        .strip_suffix(".wal")?;
     if suffix.len() != 16 || !suffix.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }

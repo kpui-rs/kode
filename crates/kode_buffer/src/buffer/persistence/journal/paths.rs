@@ -21,6 +21,15 @@ pub(crate) fn journal_has_records(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Returns whether an artifact contains edits or a damaged/incomplete header.
+pub(crate) fn journal_needs_recovery(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.len() != frame::HEADER_BYTES as u64),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Returns whether a path exists, propagating errors other than `NotFound`.
 pub(crate) fn path_exists(path: &Path) -> io::Result<bool> {
     match fs::metadata(path) {

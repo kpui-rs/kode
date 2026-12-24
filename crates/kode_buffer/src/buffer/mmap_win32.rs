@@ -3,42 +3,37 @@
     unsafe_code,
     reason = "Win32 file handles and overlapped buffers are confined to this adapter"
 )]
-
 //! Win32 positional file reads, handle consistency, and save publication calls.
-
 #[cfg(windows)]
 mod platform {
+    use crate::buffer::index::{MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex};
+    use crate::buffer::mmap_paged::FileFingerprint;
+    use crate::buffer::mmap_win32_helpers::wide_path;
+    use crate::buffer::source::{ReadCancellation, SourceConsistencyPolicy};
     use std::fmt;
     use std::io::{self, ErrorKind};
     use std::path::Path;
     use std::sync::{Arc, Mutex, MutexGuard};
-
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_IO_PENDING, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
-        WAIT_TIMEOUT,
+        CloseHandle, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+        WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED,
+        BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL,
+        FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
         FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FlushFileBuffers, GetFileInformationByHandle, MOVEFILE_REPLACE_EXISTING,
-        MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING, ReadFile,
+        FileDispositionInfo, FlushFileBuffers, GetFileInformationByHandle,
+        GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
+        REPLACEFILE_IGNORE_MERGE_ERRORS, ReadFile, ReplaceFileW, SetFileInformationByHandle,
+        VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::IO::{
         CancelIoEx, GetOverlappedResult, OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0,
     };
     use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
-
-    use crate::buffer::index::{MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex};
-    use crate::buffer::mmap_paged::{
-        FNV_OFFSET, FileFingerprint, fnv1a_update, mix_mutation_stamp,
-    };
-    use crate::buffer::mmap_win32_helpers::{fingerprint_from_info, wide_path};
-    use crate::buffer::source::{BackingSource, ReadCancellation, SourceConsistencyPolicy};
-
     /// Owned Win32 handle closed exactly once.
     #[derive(Debug)]
-    struct OwnedHandle(isize);
-
+    pub(crate) struct OwnedHandle(pub(crate) isize);
     impl Drop for OwnedHandle {
         /// Closes the handle acquired by the matching Win32 constructor.
         fn drop(&mut self) {
@@ -50,15 +45,12 @@ mod platform {
             }
         }
     }
-
     pub(crate) struct ReadSlotState {
         overlapped: OVERLAPPED,
         buffer: Box<[u8]>,
     }
-
     // SAFETY: The state is only accessed behind its slot mutex, and the lock stays held until any kernel I/O using its pointers has completed.
     unsafe impl Send for ReadSlotState {}
-
     impl fmt::Debug for ReadSlotState {
         /// Formats slot metadata without exposing its scratch bytes.
         fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -68,16 +60,14 @@ mod platform {
                 .finish_non_exhaustive()
         }
     }
-
     #[derive(Debug)]
     pub(crate) struct ReadSlot {
         event: OwnedHandle,
         pub(crate) state: Mutex<ReadSlotState>,
     }
-
     impl ReadSlot {
         /// Allocates one manual-reset event and its stable 256 KiB scratch buffer.
-        fn new() -> io::Result<Self> {
+        pub(crate) fn new() -> io::Result<Self> {
             // SAFETY: Null attributes and name request a private manual-reset event with no initial signal.
             let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
             if event.is_null() {
@@ -96,9 +86,9 @@ mod platform {
     /// Overlapped file source with two indexing and two interactive read slots.
     #[derive(Debug)]
     pub(crate) struct NativeFile {
-        handle: OwnedHandle,
+        pub(crate) handle: OwnedHandle,
         pub(crate) length: u64,
-        fingerprint: FileFingerprint,
+        pub(crate) fingerprint: FileFingerprint,
         pub(crate) policy: SourceConsistencyPolicy,
         pub(crate) slots: Vec<ReadSlot>,
         pub(crate) index: Option<Arc<ProgressiveSparseIndex>>,
@@ -136,35 +126,7 @@ mod platform {
                 return Err(io::Error::last_os_error());
             }
             let handle = OwnedHandle(raw as isize);
-            let info = query_information(handle.0 as HANDLE)?;
-            let length = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
-            let fingerprint = fingerprint_from_info(&info, length);
-            let slots = (0..4)
-                .map(|_| ReadSlot::new())
-                .collect::<io::Result<Vec<_>>>()?;
-            let index = if policy != SourceConsistencyPolicy::OwnedMemory {
-                Some(Arc::new(ProgressiveSparseIndex::new(length)?))
-            } else {
-                None
-            };
-            let mut source = Self {
-                handle,
-                length,
-                fingerprint,
-                policy,
-                slots,
-                index,
-            };
-            if length < crate::MMAP_STRATEGY_THRESHOLD_BYTES {
-                let digest = hash_small_source(&source)?;
-                let after = query_information(source.handle.0 as HANDLE)?;
-                if !same_mutation(&info, &after) {
-                    return Err(io::Error::other("file changed while opening"));
-                }
-                source.fingerprint.last_write_time =
-                    mix_mutation_stamp(source.fingerprint.last_write_time, digest);
-            }
-            Ok(source)
+            Self::from_owned_handle(handle, policy)
         }
 
         /// Returns the file identity and size fingerprint captured from the open handle.
@@ -257,25 +219,29 @@ mod platform {
         }
     }
 
-    /// Hashes a small source through its own handle so identity and digest stay paired.
-    fn hash_small_source(source: &NativeFile) -> io::Result<u64> {
-        let mut hash = FNV_OFFSET;
-        let mut offset = 0_u64;
-        let mut buffer = vec![0_u8; 64 * 1024];
-        while offset < source.length {
-            let wanted = usize::try_from((source.length - offset).min(buffer.len() as u64))
-                .map_err(|_| io::Error::other("small source window does not fit"))?;
-            let count = source.read_at(offset, &mut buffer[..wanted])?;
-            if count == 0 {
-                return Err(io::Error::new(
-                    ErrorKind::UnexpectedEof,
-                    "small source ended while hashing",
-                ));
-            }
-            hash = fnv1a_update(hash, &buffer[..count]);
-            offset += count as u64;
+    /// Creates a temporary file whose retained handle supports bound cleanup.
+    pub(crate) fn create_temp_file(path: &Path) -> io::Result<std::fs::File> {
+        use std::os::windows::io::FromRawHandle;
+
+        let wide = wide_path(path);
+        // SAFETY: `wide` is NUL-terminated and all optional CreateFileW pointers are null.
+        let raw = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE | DELETE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
         }
-        Ok(hash)
+        let handle = std::mem::ManuallyDrop::new(OwnedHandle(raw as isize));
+        // SAFETY: ManuallyDrop prevents a second close while ownership moves once into File.
+        Ok(unsafe { std::fs::File::from_raw_handle(handle.0 as _) })
     }
 
     /// Cancels one request and blocks until Windows reports its final completion.
@@ -290,7 +256,56 @@ mod platform {
             GetOverlappedResult(handle, overlapped, &mut transferred, 1);
         }
     }
+    /// Opens a WAL handle whose read-only sharing excludes every other writer.
+    pub(crate) fn open_wal_exclusive(path: &Path, write_access: bool) -> io::Result<std::fs::File> {
+        use std::os::windows::io::FromRawHandle;
 
+        let wide = wide_path(path);
+        // SAFETY: `wide` is NUL-terminated and optional pointers are null; the returned handle is live.
+        let raw = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                if write_access {
+                    GENERIC_READ | GENERIC_WRITE
+                } else {
+                    GENERIC_READ
+                },
+                FILE_SHARE_READ,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let handle = std::mem::ManuallyDrop::new(OwnedHandle(raw as isize));
+        // SAFETY: ManuallyDrop prevents a second close while ownership moves once into File.
+        Ok(unsafe { std::fs::File::from_raw_handle(handle.0 as _) })
+    }
+    /// Calls the system-preferred RNG for one chunk of at most `u32::MAX` bytes.
+    pub(crate) fn bcrypt_gen_random(output: &mut [u8]) -> i32 {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(
+                algorithm: *mut core::ffi::c_void,
+                output: *mut u8,
+                length: u32,
+                flags: u32,
+            ) -> i32;
+        }
+
+        // SAFETY: The chunk is writable and a null algorithm is required with flag two.
+        unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                output.as_mut_ptr(),
+                output.len() as u32,
+                2,
+            )
+        }
+    }
     /// Flushes a file while its Rust owner retains the underlying handle.
     pub(crate) fn flush_file(file: &std::fs::File) -> io::Result<()> {
         use std::os::windows::io::AsRawHandle;
@@ -302,20 +317,87 @@ mod platform {
             Ok(())
         }
     }
-
-    /// Replaces an existing target with a flushed sibling file.
-    ///
-    /// `MoveFileExW` with replace-existing keeps same-volume atomic publication while allowing
-    /// the owned temporary handle to remain open until its identity-checked drop.
-    pub(crate) fn replace_file(target: &Path, replacement: &Path) -> io::Result<()> {
-        let target = wide_path(target);
-        let replacement = wide_path(replacement);
-        // SAFETY: Both NUL-terminated path buffers stay alive for the duration of MoveFileExW.
+    /// Replaces an existing target through `ReplaceFileW` with a controlled backup.
+    pub(crate) fn replace_file(
+        target: &Path,
+        replacement: &Path,
+        expected_target_identity: Option<FileFingerprint>,
+    ) -> io::Result<Option<std::path::PathBuf>> {
+        crate::buffer::mmap_paged::verify_target_identity(target, expected_target_identity)?;
+        let backup = crate::buffer::mmap_paged::controlled_backup_path(target);
+        let target_wide = wide_path(target);
+        let replacement_wide = wide_path(replacement);
+        let backup_wide = wide_path(&backup);
+        // SAFETY: All paths remain live and optional exclude/reserved pointers are null.
         let result = unsafe {
-            MoveFileExW(
-                replacement.as_ptr(),
-                target.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            ReplaceFileW(
+                target_wide.as_ptr(),
+                replacement_wide.as_ptr(),
+                backup_wide.as_ptr(),
+                REPLACEFILE_IGNORE_MERGE_ERRORS,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if result == 0 {
+            let error = io::Error::last_os_error();
+            return if backup.exists() {
+                Err(crate::buffer::mmap_paged::recovery_required_error())
+            } else {
+                Err(error)
+            };
+        }
+        let verified = expected_target_identity
+            .map(|expected| {
+                crate::buffer::mmap_win32_safe::fingerprint(&backup)
+                    .is_ok_and(|actual| actual == expected)
+            })
+            .unwrap_or(true);
+        if !verified {
+            return Err(crate::buffer::mmap_paged::recovery_required_error());
+        }
+        Ok(Some(backup))
+    }
+    /// Returns the current path named by a retained handle, not a reopened path.
+    pub(crate) fn handle_path(file: &std::fs::File) -> io::Result<std::path::PathBuf> {
+        use std::os::windows::io::AsRawHandle;
+
+        let mut buffer = vec![0_u16; 32_768];
+        // SAFETY: The handle remains open and the UTF-16 buffer is writable for its full length.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle() as HANDLE,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                VOLUME_NAME_DOS,
+            )
+        };
+        if length == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let length = usize::try_from(length)
+            .map_err(|_| io::Error::other("handle path exceeds address space"))?;
+        if length >= buffer.len() {
+            return Err(io::Error::other("handle path exceeds the fixed buffer"));
+        }
+        Ok(std::path::PathBuf::from(
+            String::from_utf16(&buffer[..length])
+                .map_err(|_| io::Error::other("handle path is not valid UTF-16"))?,
+        ))
+    }
+
+    /// Marks the retained handle itself for deletion, never a replacement directory entry.
+    pub(crate) fn delete_owned_handle(file: &std::fs::File) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: The handle is live and `disposition` is a valid read-only input struct.
+        let result = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle() as HANDLE,
+                FileDispositionInfo,
+                &disposition as *const _ as *const core::ffi::c_void,
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
             )
         };
         if result == 0 {
@@ -326,7 +408,12 @@ mod platform {
     }
 
     /// Publishes a new file without replacing a target that appeared concurrently.
-    pub(crate) fn move_new_file(target: &Path, replacement: &Path) -> io::Result<()> {
+    pub(crate) fn move_new_file(
+        target: &Path,
+        replacement: &Path,
+        expected_target_identity: Option<FileFingerprint>,
+    ) -> io::Result<()> {
+        crate::buffer::mmap_paged::verify_target_identity(target, expected_target_identity)?;
         let target = wide_path(target);
         let replacement = wide_path(replacement);
         // SAFETY: Both path buffers are NUL-terminated and remain live through this call.
@@ -344,109 +431,39 @@ mod platform {
         }
     }
 
-    /// Opens a lightweight synchronous handle for identity queries and hashing.
-    fn open_identity_handle(path: &Path) -> io::Result<OwnedHandle> {
-        let wide = wide_path(path);
-        // SAFETY: `wide` is NUL-terminated and optional pointers are null as required by CreateFileW.
+    /// Flushes the parent directory after a namespace publication.
+    pub(crate) fn sync_parent_dir(path: &Path) -> io::Result<()> {
+        let parent = path
+            .parent()
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let wide = wide_path(parent);
+        // SAFETY: `wide` is live and backup semantics permit this directory handle.
         let raw = unsafe {
             CreateFileW(
                 wide.as_ptr(),
-                GENERIC_READ | FILE_READ_ATTRIBUTES,
+                GENERIC_READ | GENERIC_WRITE,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 std::ptr::null(),
                 OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS,
                 std::ptr::null_mut(),
             )
         };
         if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let handle = OwnedHandle(raw as isize);
+        // SAFETY: The live directory handle remains owned until after the flush returns.
+        if unsafe { FlushFileBuffers(handle.0 as HANDLE) } == 0 {
             Err(io::Error::last_os_error())
         } else {
-            Ok(OwnedHandle(raw as isize))
+            Ok(())
         }
-    }
-
-    /// Returns a content-strengthened fingerprint for a path.
-    pub(crate) fn fingerprint_path(path: &Path) -> io::Result<FileFingerprint> {
-        let handle = open_identity_handle(path)?;
-        let info = query_information(handle.0 as HANDLE)?;
-        let length = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
-        let fingerprint = fingerprint_from_info(&info, length);
-        if length >= crate::MMAP_STRATEGY_THRESHOLD_BYTES {
-            return Ok(fingerprint);
-        }
-        let digest = hash_handle(handle.0 as HANDLE, length)?;
-        let after = query_information(handle.0 as HANDLE)?;
-        if !same_mutation(&info, &after) {
-            return Err(io::Error::other("file changed while fingerprinting"));
-        }
-        Ok(FileFingerprint {
-            last_write_time: mix_mutation_stamp(fingerprint.last_write_time, digest),
-            ..fingerprint
-        })
-    }
-
-    /// Returns the raw physical identity of an open file without hashing its contents.
-    pub(crate) fn fingerprint_file(file: &std::fs::File) -> io::Result<FileFingerprint> {
-        use std::os::windows::io::AsRawHandle;
-        let info = query_information(file.as_raw_handle() as HANDLE)?;
-        let length = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
-        Ok(fingerprint_from_info(&info, length))
-    }
-
-    /// Returns the hard-link count recorded by the file system.
-    pub(crate) fn hardlink_count(path: &Path) -> io::Result<u32> {
-        let handle = open_identity_handle(path)?;
-        Ok(query_information(handle.0 as HANDLE)?.nNumberOfLinks)
-    }
-
-    /// Streams an FNV-1a digest through a synchronous handle.
-    fn hash_handle(handle: HANDLE, length: u64) -> io::Result<u64> {
-        let mut hash = FNV_OFFSET;
-        let mut remaining = length;
-        let mut buffer = vec![0_u8; 64 * 1024];
-        while remaining > 0 {
-            let wanted = u32::try_from(remaining.min(buffer.len() as u64))
-                .map_err(|_| io::Error::other("hash window exceeds u32"))?;
-            let mut read = 0_u32;
-            // SAFETY: The handle is synchronous and open for read; the buffer is writable for `wanted` bytes.
-            let succeeded = unsafe {
-                ReadFile(
-                    handle,
-                    buffer.as_mut_ptr(),
-                    wanted,
-                    &mut read,
-                    std::ptr::null_mut(),
-                )
-            };
-            if succeeded == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if read == 0 {
-                return Err(io::Error::new(
-                    ErrorKind::UnexpectedEof,
-                    "file ended while hashing its fingerprint",
-                ));
-            }
-            hash = fnv1a_update(hash, &buffer[..read as usize]);
-            remaining -= u64::from(read);
-        }
-        Ok(hash)
-    }
-
-    /// Returns whether two handle queries observed the same size and write timestamp.
-    fn same_mutation(
-        left: &BY_HANDLE_FILE_INFORMATION,
-        right: &BY_HANDLE_FILE_INFORMATION,
-    ) -> bool {
-        left.nFileSizeHigh == right.nFileSizeHigh
-            && left.nFileSizeLow == right.nFileSizeLow
-            && left.ftLastWriteTime.dwHighDateTime == right.ftLastWriteTime.dwHighDateTime
-            && left.ftLastWriteTime.dwLowDateTime == right.ftLastWriteTime.dwLowDateTime
     }
 
     /// Queries the identity and file length from an open handle.
-    fn query_information(handle: HANDLE) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+    pub(crate) fn query_information(handle: HANDLE) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
         // SAFETY: Zero is a valid initialization state for this plain Win32 output structure.
         let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: `info` is writable output memory and `handle` remains open for the call.
@@ -460,24 +477,24 @@ mod platform {
 }
 
 #[cfg(windows)]
-pub(crate) use platform::NativeFile;
+pub(crate) use platform::{NativeFile, OwnedHandle, ReadSlot};
 
 #[cfg(windows)]
-pub(crate) use platform::{fingerprint_file, fingerprint_path, hardlink_count};
+pub(crate) use super::mmap_win32_safe::fingerprint_open_file;
+#[cfg(windows)]
+pub(crate) use platform::query_information;
 
 #[cfg(windows)]
 pub(crate) use super::mmap_win32_safe::{fingerprint, fingerprint_of_file, has_multiple_hardlinks};
 
 #[cfg(windows)]
-pub(crate) use platform::{flush_file, move_new_file, replace_file};
-
-#[cfg(windows)]
-pub(crate) fn sync_parent_dir(_path: &std::path::Path) -> std::io::Result<()> {
-    Ok(())
-}
+pub(crate) use platform::{
+    bcrypt_gen_random, create_temp_file, delete_owned_handle, flush_file, handle_path,
+    move_new_file, open_wal_exclusive, replace_file, sync_parent_dir,
+};
 
 #[cfg(not(windows))]
 pub(crate) use crate::buffer::mmap_portable::{
-    fingerprint, fingerprint_of_file, flush_file, has_multiple_hardlinks, move_new_file,
-    replace_file, sync_parent_dir,
+    create_temp_file, fingerprint, fingerprint_of_file, fingerprint_open_file, flush_file,
+    has_multiple_hardlinks, move_new_file, open_wal_exclusive, replace_file, sync_parent_dir,
 };

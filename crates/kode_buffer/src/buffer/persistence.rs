@@ -10,6 +10,21 @@ pub mod manifest;
 #[path = "persistence/manifest_tests.rs"]
 mod manifest_tests;
 pub mod recovery_id;
+#[cfg(test)]
+#[path = "persistence/rw3_replay_tests.rs"]
+mod rw3_replay_tests;
+#[cfg(test)]
+#[path = "persistence/rw3_support.rs"]
+mod rw3_support;
+#[cfg(test)]
+#[path = "persistence/rw3_tests.rs"]
+mod rw3_tests;
+#[cfg(test)]
+#[path = "persistence/rw4_commit_tests.rs"]
+mod rw4_commit_tests;
+#[cfg(test)]
+#[path = "persistence/rw4_tests.rs"]
+mod rw4_tests;
 mod save;
 #[cfg(test)]
 #[path = "persistence/save_recovery_tests.rs"]
@@ -29,19 +44,21 @@ pub use recovery_id::{FillRandom, ParseRecoveryIdError, RecoveryId};
 pub use save::{SaveCompletion, SaveFaultPoint, SaveFaults, SaveHooks, SaveSession};
 pub use stream::cleanup::{CleanupReport, cleanup_stale_directory};
 pub use stream::recovery::RecoveryReport;
-pub use stream::{RecoveryError, RecoveryResult, RecoveryStream};
+pub use stream::{RecoveryCandidate, RecoveryError, RecoveryResult, RecoveryStream};
 pub use stream_lock::StreamLock;
 pub use worker::{
     MAX_RECOVERY_QUEUE_BYTES, RECOVERY_QUEUE_BUDGET_BYTES, RecoveryQueueError, RecoveryTask,
     RecoveryWorker, RecoveryWorkerStatus,
 };
 
-use crate::buffer::mmap_paged::FileFingerprint;
 use crate::{BufferError, BufferIoResult, SaveOutcome};
 
 pub(super) use self::encoding::{detect_document_with_encoding, detect_document_with_policy};
+pub use self::journal::CheckpointPhase;
 pub(super) use self::journal::journal_path;
+pub(crate) use self::journal::validate_transaction_edits as validate_recovery_transaction;
 pub(super) use self::save::{prepare_save, reconcile_save, retry_remap};
+pub(crate) use self::save::{source_bom_len, table_from_handle};
 pub(crate) use self::worker::{WalTask, recovery_transaction_bytes};
 
 /// Maps a recovery coordination failure without discarding its typed category.
@@ -49,12 +66,33 @@ pub(crate) fn recovery_to_buffer(error: RecoveryError) -> BufferError {
     match error {
         RecoveryError::StreamLocked(_) => BufferError::StreamLocked,
         RecoveryError::LegacyV2ConfirmationRequired(_) => BufferError::RecoveryConfirmationRequired,
+        RecoveryError::ManualRecoveryRequired {
+            valid_prefix_end,
+            corrupt_offset,
+            ..
+        } => BufferError::ManualRecoveryRequired {
+            valid_prefix_end,
+            corrupt_offset,
+        },
         RecoveryError::Queue(error) => queue_to_buffer(&error),
+        RecoveryError::BaselineMismatch => BufferError::ExternalConflict,
+        RecoveryError::RecoveryRequired => BufferError::RecoveryRequired,
+        RecoveryError::DurabilityUncertain | RecoveryError::ManifestDurabilityUncertain => {
+            BufferError::DurabilityUncertain
+        }
+        RecoveryError::ManifestBackupCleanup(_) => BufferError::RecoveryRequired,
+        RecoveryError::ManifestPrePublish(_) => BufferError::IoFailure,
+        RecoveryError::CheckpointDegraded(_) => BufferError::CheckpointDegraded,
+        RecoveryError::Io(error) if save::is_target_mismatch(&error) => {
+            BufferError::ExternalConflict
+        }
+        RecoveryError::Io(error) if save::is_recovery_required(&error) => {
+            BufferError::RecoveryRequired
+        }
         RecoveryError::Io(_)
         | RecoveryError::IdentityMismatch
         | RecoveryError::InvalidState(_)
-        | RecoveryError::Discarded
-        | RecoveryError::RecoveryRequired => BufferError::IoFailure,
+        | RecoveryError::Discarded => BufferError::IoFailure,
     }
 }
 
@@ -70,27 +108,39 @@ pub(crate) fn queue_to_buffer(error: &RecoveryQueueError) -> BufferError {
     }
 }
 
-/// Returns a stable file fingerprint for save adoption and recovery rebasing.
-pub(crate) fn file_fingerprint(
-    path: &std::path::Path,
-    file_size: u64,
-) -> std::io::Result<FileFingerprint> {
-    encoding::file_fingerprint(path, file_size)
-}
-
 impl crate::buffer::TextBuffer {
     /// Opens the lazy per-user stream and its worker before the first disk edit.
     pub(crate) fn ensure_recovery(&mut self) -> BufferIoResult<std::sync::Arc<RecoveryStream>> {
-        if let Some(stream) = self.recovery_stream.as_ref() {
+        let discarded = self
+            .recovery_stream
+            .as_ref()
+            .filter(|stream| stream.is_discarded())
+            .map(|stream| stream.manifest());
+        if let Some(manifest) = discarded {
+            if self.revision != manifest.saved_rev()
+                || self.current_state != manifest.saved_history_state()
+                || self.pending_completion.is_some()
+            {
+                return Err(BufferError::RecoveryRequired);
+            }
+            if let Some(worker) = self.recovery_worker.take() {
+                let _ = worker.shutdown(std::time::Duration::from_secs(2));
+            }
+            self.recovery_stream = None;
+            self.pending_streaming_retry = None;
+            self.checkpoint_degraded = false;
+            self.save_operation = None;
+        } else if let Some(stream) = self.recovery_stream.as_ref() {
             return Ok(std::sync::Arc::clone(stream));
         }
         let path = self.metadata.path.clone().ok_or(BufferError::IoFailure)?;
         let stream = std::sync::Arc::new(
-            RecoveryStream::open_existing_with_savepoint(
+            RecoveryStream::open_fresh_with_savepoint(
                 &path,
                 self.id,
                 self.revision,
                 self.current_state,
+                self.external_fingerprint,
             )
             .map_err(recovery_to_buffer)?,
         );
@@ -102,6 +152,9 @@ impl crate::buffer::TextBuffer {
 
     /// Flushes accepted recovery work without changing the live document revision.
     pub fn flush_recovery(&self) -> BufferIoResult<()> {
+        if self.pending_streaming_retry.is_some() {
+            return Err(BufferError::CheckpointDegraded);
+        }
         match self.recovery_worker.as_ref() {
             Some(worker) => worker.flush().map_err(|error| queue_to_buffer(&error)),
             None => Ok(()),
@@ -133,11 +186,15 @@ impl crate::buffer::TextBuffer {
 
     /// Pins an immutable snapshot that may be published on a worker while this buffer keeps editing.
     pub fn begin_save(&mut self) -> BufferIoResult<SaveSession> {
+        if self.save_active.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(BufferError::SaveInProgress);
+        }
         if self.metadata.path.is_some() {
             self.ensure_recovery()?;
             self.flush_recovery()?;
         }
         let session = prepare_save(self)?;
+        self.save_operation = Some(session.save_operation_id());
         self.save_phase = crate::SavePhase::Preparing;
         Ok(session)
     }
@@ -150,5 +207,64 @@ impl crate::buffer::TextBuffer {
     /// Retries a post-commit remap and retains concurrent edits during recovery cleanup.
     pub fn retry_remap(&mut self) -> BufferIoResult<()> {
         retry_remap(self)
+    }
+
+    /// Applies the latest recovered logical delta's inverse as one new edit transaction.
+    pub fn undo_recovered(&mut self) -> BufferIoResult<bool> {
+        let Some(transaction) = self.recovered_undo.take() else {
+            return Ok(false);
+        };
+        let state = self
+            .recovered_undo_state
+            .ok_or(BufferError::RecoveryRequired)?;
+        match self.apply_history_transaction(&transaction, state) {
+            Ok(_) => {
+                self.recovered_undo_state = None;
+                self.recovered_forward_edits.clear();
+                self.recovered_undo_unavailable_reason = Some("recovered undo consumed");
+                Ok(true)
+            }
+            Err(error) => {
+                self.recovered_undo = Some(transaction);
+                self.recovered_undo_state = Some(state);
+                Err(error)
+            }
+        }
+    }
+
+    /// Retries retained WAL work after an explicit durability recovery action.
+    pub fn retry_recovery(&mut self) -> BufferIoResult<()> {
+        if let Some(task) = self.pending_streaming_retry.take() {
+            match task.execute() {
+                Ok(()) => {
+                    let revision = task.revision();
+                    if let Some(worker) = self.recovery_worker.as_ref() {
+                        worker.seed_durable(revision);
+                    }
+                    if self.durable_revision.raw() < revision.raw() {
+                        self.durable_revision = revision;
+                    }
+                    self.checkpoint_degraded = false;
+                    if let Some(stream) = self.recovery_stream.as_ref() {
+                        stream.clear_checkpoint_degraded();
+                    }
+                }
+                Err(error) => {
+                    self.pending_streaming_retry = Some(task);
+                    return Err(recovery_to_buffer(error));
+                }
+            }
+        }
+        let worker = self
+            .recovery_worker
+            .as_ref()
+            .ok_or(BufferError::IoFailure)?;
+        worker.retry().map_err(|error| queue_to_buffer(&error))?;
+        worker.flush().map_err(|error| queue_to_buffer(&error))?;
+        self.checkpoint_degraded = false;
+        if let Some(stream) = self.recovery_stream.as_ref() {
+            stream.clear_checkpoint_degraded();
+        }
+        Ok(())
     }
 }

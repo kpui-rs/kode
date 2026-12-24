@@ -9,9 +9,7 @@ use std::time::Duration;
 
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::buffer::persistence::journal;
-use crate::buffer::persistence::manifest::{
-    ContentDigest, SaveIntent, WalGeneration, write_manifest,
-};
+use crate::buffer::persistence::manifest::{ContentDigest, SaveIntent, WalGeneration};
 use crate::buffer::persistence::worker::RecoveryWorker;
 
 use super::{RecoveryError, RecoveryResult, RecoveryStream, remove_if_exists};
@@ -48,9 +46,13 @@ impl RecoveryStream {
     }
 
     pub(crate) fn lock_admission(&self) -> RecoveryResult<MutexGuard<'_, ()>> {
-        self.admission.lock().map_err(|_| {
+        let admission = self.admission.lock().map_err(|_| {
             RecoveryError::InvalidState("recovery stream admission is poisoned".to_string())
-        })
+        })?;
+        let mut state = self.lock_state()?;
+        self.reconcile_manifest_if_unresolved(&mut state)?;
+        drop(state);
+        Ok(admission)
     }
 }
 
@@ -80,10 +82,26 @@ pub(crate) struct Rotation {
     pub(crate) copied_groups: u64,
 }
 
-impl PublicationGuard<'_> {
+impl<'a> PublicationGuard<'a> {
+    /// Wraps guards already held by recovery, without an unlock/relock gap.
+    pub(super) fn from_locked(
+        stream: &'a RecoveryStream,
+        operation: MutexGuard<'a, ()>,
+        admission: MutexGuard<'a, ()>,
+    ) -> Self {
+        Self {
+            stream,
+            _operation: operation,
+            _admission: admission,
+        }
+    }
+
     /// Writes the journal intent first and then the pending manifest entry.
     pub(crate) fn persist_save_intent(&self, intent: &SaveIntent) -> RecoveryResult<()> {
         let mut state = self.stream.lock_state()?;
+        if state.discarded || state.manifest.discard().is_some() {
+            return Err(RecoveryError::Discarded);
+        }
         if state.manifest.active_generation() != intent.old_generation()
             || state.manifest.recovery_id() != intent.recovery_id()
         {
@@ -92,29 +110,84 @@ impl PublicationGuard<'_> {
             ));
         }
         let path = self.stream.paths.journal_path(intent.old_generation());
-        journal::append_save_intent_file(&path, intent)?;
+        self.stream.invalidate_append_cache()?;
+        journal::append_save_intent_file(&path, intent)
+            .map_err(|error| journal::recovery_error(&path, error))?;
         state.journal_present = true;
         let manifest = state.manifest.clone().with_pending_save(intent.clone());
-        write_manifest(
-            &self.stream.paths.manifest_path(),
-            &manifest,
-            self.stream.id,
-        )?;
-        state.manifest = manifest;
-        Ok(())
+        self.stream.publish_manifest_locked(&mut state, manifest)
     }
 
     /// Adds the revalidated file identity to the pending intent without rotating early.
     pub(crate) fn mark_published(&self, identity: FileFingerprint) -> RecoveryResult<()> {
         let mut state = self.stream.lock_state()?;
         let manifest = state.manifest.clone().with_expected_identity(identity);
-        write_manifest(
-            &self.stream.paths.manifest_path(),
-            &manifest,
-            self.stream.id,
-        )?;
-        state.manifest = manifest;
-        Ok(())
+        self.stream.publish_manifest_locked(&mut state, manifest)
+    }
+
+    /// Finishes a pending rotation or reconstructs an authoritative published receipt.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Save identity, generation, and history lineage remain explicit retry inputs."
+    )]
+    pub(crate) fn ensure_rotation(
+        &self,
+        identity: FileFingerprint,
+        digest: ContentDigest,
+        old_generation: WalGeneration,
+        saved_rev: crate::DocumentRevision,
+        saved_history_state: crate::HistoryStateId,
+        intent: Option<&SaveIntent>,
+    ) -> RecoveryResult<Rotation> {
+        let existing = {
+            let state = self.stream.lock_state()?;
+            let manifest = &state.manifest;
+            if manifest.active_generation() == old_generation {
+                None
+            } else {
+                let previous_matches = intent.is_none_or(|expected| {
+                    manifest.previous_save().is_some_and(|previous| {
+                        previous.recovery_id() == expected.recovery_id()
+                            && previous.old_generation() == old_generation
+                            && previous.saved_rev() == saved_rev
+                            && previous.saved_history_state() == saved_history_state
+                    })
+                });
+                let matches = manifest.pending_save().is_none()
+                    && manifest.baseline() == Some(identity)
+                    && manifest.saved_rev() == saved_rev
+                    && manifest.saved_history_state() == saved_history_state
+                    && manifest.saved_digest() == Some(digest)
+                    && previous_matches;
+                if !matches {
+                    return Err(RecoveryError::RecoveryRequired);
+                }
+                let new_generation = manifest.active_generation();
+                let old_path = self.stream.paths.journal_path(old_generation);
+                let new_path = self.stream.paths.journal_path(new_generation);
+                let copied_groups = match std::fs::File::open(&new_path) {
+                    Ok(file) => {
+                        journal::scan_file_any(&file)
+                            .map_err(|error| journal::recovery_error(&new_path, error))?
+                            .doc_group_count
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+                    Err(error) => return Err(RecoveryError::Io(error)),
+                };
+                Some(Rotation {
+                    old_generation,
+                    new_generation,
+                    old_path,
+                    new_path,
+                    copied_groups,
+                })
+            }
+        };
+        if let Some(rotation) = existing {
+            return Ok(rotation);
+        }
+        self.mark_published(identity)?;
+        self.rotate(identity, digest)
     }
 
     /// Writes a new generation, then atomically points the manifest to it.
@@ -124,6 +197,9 @@ impl PublicationGuard<'_> {
         digest: ContentDigest,
     ) -> RecoveryResult<Rotation> {
         let mut state = self.stream.lock_state()?;
+        if state.discarded || state.manifest.discard().is_some() {
+            return Err(RecoveryError::Discarded);
+        }
         let intent = state.manifest.pending_save().cloned().ok_or_else(|| {
             RecoveryError::InvalidState("rotation requires a durable save intent".to_string())
         })?;
@@ -144,7 +220,9 @@ impl PublicationGuard<'_> {
             new_path = self.stream.paths.journal_path(new_generation);
         }
         let receipt =
-            journal::rotate_generation(&old_path, &new_path, Some(identity), intent.saved_rev())?;
+            journal::rotate_generation(&old_path, &new_path, Some(identity), intent.saved_rev())
+                .map_err(|error| journal::recovery_error(&new_path, error))?;
+        self.stream.invalidate_append_cache()?;
         let manifest = state.manifest.clone().with_rotation(
             new_generation,
             Some(identity),
@@ -153,12 +231,7 @@ impl PublicationGuard<'_> {
             digest,
         );
         // This is the commit point: old cleanup is forbidden before this write succeeds.
-        write_manifest(
-            &self.stream.paths.manifest_path(),
-            &manifest,
-            self.stream.id,
-        )?;
-        state.manifest = manifest;
+        self.stream.publish_manifest_locked(&mut state, manifest)?;
         state.journal_present = true;
         self.stream
             .checkpoint_degraded
@@ -180,6 +253,7 @@ impl PublicationGuard<'_> {
                 "cleanup refused because the manifest changed".to_string(),
             ));
         }
+        self.stream.invalidate_append_cache()?;
         if policy == CleanupPolicy::RetireOldAndEmpty
             && rotation.old_generation != rotation.new_generation
         {

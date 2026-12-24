@@ -4,7 +4,6 @@
 //! Caller-visible 128-bit recovery identities with an injectable randomness seam.
 
 use std::fmt;
-use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::str::FromStr;
 
@@ -45,13 +44,14 @@ impl RecoveryId {
         Ok(Self::from_bytes(bytes))
     }
 
-    /// Generates an identity using the safe standard-library random seeding seam.
-    ///
-    /// Security-sensitive embedders should prefer `generate_with` with their OS
-    /// CSPRNG. The standard seed is used here only to avoid a dependency edge from
-    /// `kode_buffer` to the platform crate.
+    /// Generates an identity directly from the operating system CSPRNG.
+    pub fn generate_os() -> io::Result<Self> {
+        Self::generate_with(fill_os_random_bytes)
+    }
+
+    /// Generates an identity using the operating system CSPRNG.
     pub fn generate() -> io::Result<Self> {
-        Self::generate_with(fill_std_random_bytes)
+        Self::generate_os()
     }
 
     /// Returns the canonical 32-character lowercase hexadecimal representation.
@@ -155,16 +155,32 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-/// Uses independently seeded standard hashers as a safe, dependency-free entropy seam.
-fn fill_std_random_bytes(output: &mut [u8]) -> io::Result<()> {
-    for chunk in output.chunks_mut(8) {
-        let length = chunk.len();
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write(b"kode-recovery-id-v1");
-        let random = hasher.finish().to_le_bytes();
-        chunk.copy_from_slice(&random[..length]);
+/// Fills identity bytes from the OS without emulating cryptographic randomness.
+#[cfg(windows)]
+fn fill_os_random_bytes(output: &mut [u8]) -> io::Result<()> {
+    for chunk in output.chunks_mut(u32::MAX as usize) {
+        if crate::buffer::mmap_win32::bcrypt_gen_random(chunk) != 0 {
+            return Err(io::Error::other("BCryptGenRandom failed"));
+        }
     }
     Ok(())
+}
+
+/// Reads the kernel random device directly on Unix targets.
+#[cfg(unix)]
+fn fill_os_random_bytes(output: &mut [u8]) -> io::Result<()> {
+    use std::io::Read;
+
+    std::fs::File::open("/dev/urandom")?.read_exact(output)
+}
+
+/// Platforms without an OS random-byte adapter must inject one explicitly.
+#[cfg(not(any(windows, unix)))]
+fn fill_os_random_bytes(_output: &mut [u8]) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "OS random bytes require an injectable FillRandom provider",
+    ))
 }
 
 #[cfg(test)]
@@ -188,6 +204,11 @@ mod tests {
         });
         let id = id.unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(id.into_bytes(), [7_u8; 16]);
+    }
+
+    #[test]
+    fn os_random_source_is_available() {
+        assert!(RecoveryId::generate_os().is_ok());
     }
 
     #[test]

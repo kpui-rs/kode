@@ -4,11 +4,12 @@
 //! Encoding detection, bounded capture, and canonical text codec selection.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::buffer::mmap_paged::{self, FileFingerprint};
+use crate::buffer::piece_table::PieceTable;
 use crate::buffer::source::{BackingSource, SliceSource, SourceConsistencyPolicy};
 use crate::buffer::{LineEnding, TextEncoding};
 
@@ -429,6 +430,21 @@ fn dominant_line_ending(bytes: &[u8]) -> LineEnding {
     } else {
         LineEnding::Lf
     }
+}
+
+/// Decodes one verified baseline handle without reopening a path.
+pub(crate) fn table_from_verified_handle(file: &File) -> std::io::Result<PieceTable> {
+    let length = file.metadata()?.len();
+    let prefix_len = usize::try_from(length.min(64 * 1024 + 4))
+        .map_err(|_| std::io::Error::other("prefix exceeds address space"))?;
+    let mut probe = file.try_clone()?;
+    probe.seek(SeekFrom::Start(0))?;
+    let mut prefix = vec![0_u8; prefix_len];
+    if prefix_len > 0 {
+        probe.read_exact(&mut prefix)?;
+    }
+    let detection = detect_encoding(&prefix, prefix_len as u64 == length, None);
+    super::save::table_from_handle(file, detection.encoding, detection.has_bom)
 }
 
 /// Returns the platform file fingerprint used to verify source capture.

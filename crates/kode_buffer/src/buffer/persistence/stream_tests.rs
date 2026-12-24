@@ -52,14 +52,66 @@ fn open(root: &Path, target: &Path, id: DocumentId, byte: u8) -> RecoveryStream 
 }
 
 fn append(stream: &RecoveryStream, before: &str, after: &str) {
+    append_revision(stream, 1, before, after);
+}
+
+fn append_revision(stream: &RecoveryStream, revision: u64, before: &str, after: &str) {
     let mut current = ok(PieceTable::from_text(before));
     let edit = Edit::new(ByteOffset(0), ByteOffset(before.len() as u64), after);
     ok(current.replace(edit.start(), edit.end(), edit.replacement()));
-    ok(stream.append_transaction(DocumentRevision::new(1), &[edit], &current));
+    ok(stream.append_transaction(DocumentRevision::new(revision), &[edit], &current));
 }
 
 #[test]
-fn j14_contending_stream_is_locked_without_touching_the_owner() {
+fn j13_retry_resyncs_only_the_exact_committed_payload() {
+    let directory = TestDir::new();
+    let target = directory.file("doc.txt");
+    ok(fs::write(&target, b"a"));
+    let stream = open(&directory.0, &target, DocumentId::new(8_205), 9);
+    append(&stream, "a", "b");
+    let journal = stream.journal_path();
+    let committed_len = ok(fs::metadata(&journal)).len();
+
+    let mut different = ok(PieceTable::from_text("a"));
+    let edit = Edit::new(ByteOffset(0), ByteOffset(1), "x");
+    ok(different.replace(edit.start(), edit.end(), edit.replacement()));
+    assert!(
+        stream
+            .append_transaction(
+                DocumentRevision::new(1),
+                std::slice::from_ref(&edit),
+                &different
+            )
+            .is_err()
+    );
+    assert_eq!(ok(fs::metadata(&journal)).len(), committed_len);
+
+    let mut matching = ok(PieceTable::from_text("a"));
+    let edit = Edit::new(ByteOffset(0), ByteOffset(1), "b");
+    ok(matching.replace(edit.start(), edit.end(), edit.replacement()));
+    ok(stream.append_transaction(DocumentRevision::new(1), &[edit], &matching));
+    assert_eq!(ok(fs::metadata(&journal)).len(), committed_len);
+}
+
+#[test]
+fn p21_append_cache_avoids_full_rescans_on_hot_path() {
+    let directory = TestDir::new();
+    let target = directory.file("doc.txt");
+    ok(fs::write(&target, b"a"));
+    let stream = open(&directory.0, &target, DocumentId::new(8_206), 10);
+    append(&stream, "a", "b");
+    let before = super::journal::production_scan_count();
+    append_revision(&stream, 2, "b", "c");
+    append_revision(&stream, 3, "c", "d");
+    let after = super::journal::production_scan_count();
+    #[cfg(windows)]
+    assert_eq!(after, before);
+    #[cfg(not(windows))]
+    assert!(after > before, "portable appends must rescan safely");
+}
+
+#[test]
+fn j14_independent_streams_open_the_same_target_without_interference() {
     let directory = TestDir::new();
     let target = directory.file("doc.txt");
     ok(fs::write(&target, b"a"));
@@ -67,14 +119,26 @@ fn j14_contending_stream_is_locked_without_touching_the_owner() {
     let first = open(&directory.0, &target, id, 1);
     append(&first, "a", "b");
     let before = ok(fs::read(first.journal_path()));
-    let second =
-        RecoveryStream::open_with_root(&directory.0, &target, id, RecoveryId::from_bytes([2; 16]));
-    assert!(matches!(second, Err(RecoveryError::StreamLocked(_))));
+    let second = open(&directory.0, &target, id, 2);
+    assert_ne!(first.paths().lock_path(), second.paths().lock_path());
+    assert_ne!(first.journal_path(), second.journal_path());
+    append(&second, "a", "second");
     assert_eq!(ok(fs::read(first.journal_path())), before);
-    let mut table = ok(PieceTable::from_text("a"));
-    let status = ok(first.recover(&mut table));
-    assert!(matches!(status, RecoveryStatus::RecoveryAvailable { .. }));
-    assert_eq!(ok(table.read_text()), "b");
+
+    let mut first_table = ok(PieceTable::from_text("a"));
+    let first_status = ok(first.recover(&mut first_table));
+    assert!(matches!(
+        first_status,
+        RecoveryStatus::RecoveryAvailable { .. }
+    ));
+    assert_eq!(ok(first_table.read_text()), "b");
+    let mut second_table = ok(PieceTable::from_text("a"));
+    let second_status = ok(second.recover(&mut second_table));
+    assert!(matches!(
+        second_status,
+        RecoveryStatus::RecoveryAvailable { .. }
+    ));
+    assert_eq!(ok(second_table.read_text()), "second");
 }
 
 #[test]
@@ -129,7 +193,7 @@ fn j17b_legacy_is_detected_even_when_a_manifest_exists() {
 }
 
 #[test]
-fn j18_discard_intent_survives_crash_before_journal_delete() {
+fn j18_discard_is_terminal_and_reopen_uses_a_fresh_recovery_id() {
     let directory = TestDir::new();
     let target = directory.file("doc.txt");
     ok(fs::write(&target, b"a"));
@@ -137,20 +201,27 @@ fn j18_discard_intent_survives_crash_before_journal_delete() {
     let stream = open(&directory.0, &target, id, 4);
     append(&stream, "a", "b");
     let journal = stream.journal_path();
+    let discarded_id = stream.recovery_id();
     let _intent = ok(stream.persist_discard_intent());
+    let discarded_bytes = ok(fs::read(&journal));
     assert!(journal.exists());
     drop(stream);
+
+    let exact = RecoveryStream::open_with_root(&directory.0, &target, id, discarded_id);
+    assert!(matches!(exact, Err(RecoveryError::Discarded)));
     let reopened = ok(RecoveryStream::open_existing_with_root(
         &directory.0,
         &target,
         id,
     ));
+    assert_ne!(reopened.recovery_id(), discarded_id);
+    assert_ne!(reopened.journal_path(), journal);
     let mut table = ok(PieceTable::from_text("a"));
     let report = ok(reopened.recover_report(&mut table));
-    assert!(matches!(report.status(), RecoveryStatus::Discarded { .. }));
+    assert!(matches!(report.status(), RecoveryStatus::Clean));
     assert_eq!(ok(table.read_text()), "a");
     assert_eq!(report.revision().raw(), 0);
-    assert!(journal.exists());
+    assert_eq!(ok(fs::read(&journal)), discarded_bytes);
 }
 
 #[test]

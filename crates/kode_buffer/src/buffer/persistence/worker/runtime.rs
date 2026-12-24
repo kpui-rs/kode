@@ -37,7 +37,6 @@ pub(super) fn worker_main(shared: Arc<Shared>) {
             Err(_) => {
                 state.queue.push_front(task);
                 state.degraded = true;
-                state.retry_requested = false;
                 shared.degraded.store(true, Ordering::Release);
                 if state.shutdown && shutdown_retry_used {
                     state.finished = true;
@@ -69,6 +68,9 @@ fn next_task(shared: &Arc<Shared>) -> Result<Option<Box<dyn RecoveryTask>>, ()> 
         }
         if let Some(task) = state.queue.pop_front() {
             state.active = true;
+            // Consume a retry only when execution actually starts. A request that
+            // arrives while this task is running remains pending for the next attempt.
+            state.retry_requested = false;
             return Ok(Some(task));
         }
         if state.shutdown {

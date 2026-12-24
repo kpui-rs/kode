@@ -70,6 +70,24 @@ fn queue_budget_is_four_mib_and_overflow_is_typed() {
 }
 
 #[test]
+fn reservation_releases_capacity_when_a_candidate_fails() {
+    let worker = RecoveryWorker::with_budget(8);
+    let reservation = worker.reserve(8).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(worker.status().queued_bytes(), 8);
+    assert!(matches!(
+        worker.reserve(1),
+        Err(RecoveryQueueError::QueueFull { .. })
+    ));
+    drop(reservation);
+    assert_eq!(worker.status().queued_bytes(), 0);
+    let reservation = worker.reserve(8).unwrap_or_else(|error| panic!("{error}"));
+    drop(reservation);
+    worker
+        .shutdown(Duration::from_secs(1))
+        .unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[test]
 fn successful_tasks_release_bytes_and_advance_durable_revision() {
     let worker = RecoveryWorker::new();
     let output = Arc::new(Mutex::new(Vec::new()));

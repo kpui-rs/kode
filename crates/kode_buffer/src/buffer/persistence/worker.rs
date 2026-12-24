@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 
 use crate::DocumentRevision;
 
+mod reservation;
 mod runtime;
 mod wal;
 
-pub(crate) use self::wal::{WalTask, recovery_transaction_bytes};
+pub(crate) use self::wal::{WalOperationId, WalTask, recovery_transaction_bytes};
 
 /// Hard recovery queue budget: exactly 4 MiB of acknowledged task payload bytes.
 pub const RECOVERY_QUEUE_BUDGET_BYTES: usize = 4 * 1024 * 1024;
@@ -123,6 +124,7 @@ impl RecoveryWorkerStatus {
 struct State {
     queue: VecDeque<Box<dyn RecoveryTask>>,
     queued_bytes: usize,
+    reservations: usize,
     active: bool,
     accepting: bool,
     shutdown: bool,
@@ -136,6 +138,7 @@ impl State {
         Self {
             queue: VecDeque::new(),
             queued_bytes: 0,
+            reservations: 0,
             active: false,
             accepting: true,
             shutdown: false,
@@ -269,8 +272,8 @@ impl RecoveryWorker {
     pub fn flush_timeout(&self, timeout: Duration) -> Result<(), RecoveryQueueError> {
         let deadline = Instant::now() + timeout;
         let mut state = self.lock_state()?;
-        while state.active || !state.queue.is_empty() {
-            if state.degraded && !state.retry_requested {
+        while state.active || !state.queue.is_empty() || state.reservations > 0 {
+            if state.degraded && !state.retry_requested && !state.active {
                 return Err(RecoveryQueueError::CheckpointDegraded);
             }
             let now = Instant::now();
@@ -283,11 +286,13 @@ impl RecoveryWorker {
                 .wait_timeout(state, deadline.saturating_duration_since(now))
                 .map_err(|_| RecoveryQueueError::Poisoned)?;
             state = next;
-            if wait.timed_out() && (state.active || !state.queue.is_empty()) {
+            if wait.timed_out()
+                && (state.active || !state.queue.is_empty() || state.reservations > 0)
+            {
                 return Err(RecoveryQueueError::Timeout);
             }
         }
-        if state.degraded && !state.retry_requested {
+        if state.degraded && !state.retry_requested && !state.active {
             Err(RecoveryQueueError::CheckpointDegraded)
         } else {
             Ok(())
@@ -306,7 +311,7 @@ impl RecoveryWorker {
         let deadline = Instant::now() + timeout;
         let mut state = self.lock_state()?;
         while self.durable_revision().raw() < revision.raw() {
-            if state.degraded && !state.retry_requested {
+            if state.degraded && !state.retry_requested && !state.active {
                 return Err(RecoveryQueueError::CheckpointDegraded);
             }
             let now = Instant::now();
@@ -386,7 +391,7 @@ impl RecoveryWorker {
         state.shutdown = true;
         state.retry_requested = true;
         self.shared.changed.notify_all();
-        while !state.finished {
+        while !state.finished || state.reservations > 0 {
             let now = Instant::now();
             if now >= deadline {
                 return Err(RecoveryQueueError::Timeout);

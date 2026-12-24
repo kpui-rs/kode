@@ -8,7 +8,8 @@ pub mod index;
 mod lifecycle;
 mod metadata;
 pub mod mmap_paged;
-mod ops;
+pub(crate) mod ops;
+pub(crate) use metadata::MetadataSnapshot;
 pub use metadata::{
     DocumentMetadata, ExternalChange, HistoryStateId, LineEnding, SaveOutcome, SavePhase,
     TextEncoding,
@@ -25,8 +26,10 @@ pub mod persistence;
 pub mod piece_table;
 mod source;
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
 
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::buffer::piece_table::{LinePosition, PieceTable};
@@ -36,6 +39,9 @@ use crate::{
 };
 
 static NEXT_DOCUMENT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Shared savepoint pins used by sessions and history coalescing checks.
+pub(crate) type InflightPins = Arc<Mutex<BTreeMap<HistoryStateId, usize>>>;
 
 /// Result type used by document operations.
 pub type BufferIoResult<T> = Result<T, BufferError>;
@@ -50,6 +56,7 @@ pub struct TextBuffer {
     pub(crate) durable_revision: DocumentRevision,
     pub(crate) save_phase: SavePhase,
     pub(crate) source_generation: SourceGeneration,
+    pub(crate) history_epoch: SourceGeneration,
     pub(crate) metadata: DocumentMetadata,
     pub(crate) table: PieceTable,
     pub(crate) dirty: bool,
@@ -57,22 +64,31 @@ pub struct TextBuffer {
     pub(crate) saved_state: Option<HistoryStateId>,
     pub(crate) saved_state_revision: DocumentRevision,
     pub(crate) next_state: Option<HistoryStateId>,
-    pub(crate) meta_dirty: bool,
-    pub(crate) meta_dirty_revision: DocumentRevision,
+    pub(crate) saved_metadata: MetadataSnapshot,
     pub(crate) orphaned_deleted: bool,
     pub(crate) external_fingerprint: Option<FileFingerprint>,
+    pub(crate) backing_path: Option<PathBuf>,
+    pub(crate) backing_fingerprint: Option<FileFingerprint>,
     pub(crate) remap_pending: bool,
     pub(crate) recovery_stream: Option<Arc<persistence::RecoveryStream>>,
     pub(crate) recovery_worker: Option<Arc<persistence::RecoveryWorker>>,
     pub(crate) checkpoint_degraded: bool,
     pub(crate) pending_completion: Option<persistence::SaveCompletion>,
+    pub(crate) save_operation: Option<persistence::SaveOperationId>,
+    pub(crate) save_active: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) pending_streaming_retry: Option<persistence::WalTask>,
+    pub(crate) inflight_pins: InflightPins,
+    pub(crate) recovered_undo: Option<EditTransaction>,
+    pub(crate) recovered_forward_edits: Vec<Edit>,
+    pub(crate) recovered_undo_unavailable_reason: Option<&'static str>,
+    pub(crate) recovered_undo_state: Option<HistoryStateId>,
 }
 
 #[derive(Debug)]
-struct ValidatedEdits {
-    edits: Vec<Edit>,
-    removed: Vec<String>,
-    inserted: Vec<String>,
+pub(crate) struct ValidatedEdits {
+    pub(crate) edits: Vec<Edit>,
+    pub(crate) removed: Vec<String>,
+    pub(crate) inserted: Vec<String>,
 }
 
 impl TextBuffer {
@@ -119,6 +135,7 @@ impl TextBuffer {
     #[must_use]
     pub fn checkpoint_degraded(&self) -> bool {
         self.checkpoint_degraded
+            || self.pending_streaming_retry.is_some()
             || self
                 .recovery_worker
                 .as_ref()
@@ -133,10 +150,28 @@ impl TextBuffer {
     pub const fn save_phase(&self) -> SavePhase {
         self.save_phase
     }
+    /// Returns the private editable backing path without reopening it.
+    #[must_use]
+    pub fn backing_path(&self) -> Option<&Path> {
+        self.backing_path.as_deref()
+    }
+
+    /// Returns the identity captured from the private backing handle.
+    #[must_use]
+    pub const fn backing_fingerprint(&self) -> Option<FileFingerprint> {
+        self.backing_fingerprint
+    }
+
     /// Returns the current source replacement generation.
     #[must_use]
     pub const fn source_generation(&self) -> SourceGeneration {
         self.source_generation
+    }
+
+    /// Returns the reload epoch used to reject history from a different source.
+    #[must_use]
+    pub(crate) const fn history_epoch(&self) -> SourceGeneration {
+        self.history_epoch
     }
     /// Returns the current sparse-index publication generation.
     #[must_use]
@@ -173,6 +208,31 @@ impl TextBuffer {
             || self.orphaned_deleted
             || self.effective_saved_state() != Some(self.current_state)
     }
+    /// Returns whether an active save session pins this exact history state.
+    pub(crate) fn is_inflight_pinned(&self, state: HistoryStateId) -> bool {
+        self.inflight_pins
+            .lock()
+            .map_or(true, |pins| pins.contains_key(&state))
+    }
+
+    /// Returns why recovered undo is unavailable, when applicable.
+    #[must_use]
+    pub const fn recovered_undo_unavailable_reason(&self) -> Option<&'static str> {
+        self.recovered_undo_unavailable_reason
+    }
+
+    /// Returns original forward edits for `UndoTree` integration.
+    pub(crate) fn recovered_forward_edits(&self) -> &[Edit] {
+        &self.recovered_forward_edits
+    }
+
+    /// Returns normalized inverse edits for `UndoTree` integration.
+    pub(crate) fn recovered_inverse_edits(&self) -> &[Edit] {
+        self.recovered_undo
+            .as_ref()
+            .map_or(&[], |transaction| transaction.edits())
+    }
+
     /// Returns the monotonic identity of the current content state.
     #[must_use]
     pub const fn history_state_id(&self) -> HistoryStateId {
@@ -262,6 +322,10 @@ impl TextBuffer {
         self.apply_transaction_inner(transaction, Some(state))
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Validation, bounded admission, and candidate publication form one atomic edit."
+    )]
     fn apply_transaction_inner(
         &mut self,
         transaction: &EditTransaction,
@@ -276,12 +340,17 @@ impl TextBuffer {
         if self.remap_pending {
             return Err(BufferError::IoFailure);
         }
+        if self.checkpoint_degraded() {
+            return Err(BufferError::CheckpointDegraded);
+        }
         if transaction.base_revision() != self.revision {
             return Err(BufferError::StaleRevision {
                 expected: transaction.base_revision(),
                 actual: self.revision,
             });
         }
+        persistence::validate_recovery_transaction(transaction.edits())
+            .map_err(|_| BufferError::QueueFull)?;
         let next_revision = self.revision.next().ok_or(BufferError::RevisionExhausted)?;
         let next_state = match restore_state {
             Some(state) => state,
@@ -290,6 +359,45 @@ impl TextBuffer {
         let validated = self.validate_edits(transaction.edits())?;
         let inverse = ops::inverse_edits(&validated)?;
         let edits = &validated.edits;
+        let required = if self.metadata.path.is_some() {
+            persistence::recovery_transaction_bytes(edits).ok_or(BufferError::QueueFull)?
+        } else {
+            0
+        };
+        let streaming = required >= persistence::RECOVERY_QUEUE_BUDGET_BYTES;
+        let recovery = if self.metadata.path.is_some() {
+            let stream = self.ensure_recovery()?;
+            let worker = self
+                .recovery_worker
+                .as_ref()
+                .map(Arc::clone)
+                .ok_or(BufferError::IoFailure)?;
+            Some((stream, worker))
+        } else {
+            None
+        };
+        let _admission = match recovery.as_ref() {
+            Some((stream, _)) => Some(
+                stream
+                    .admission()
+                    .map_err(persistence::recovery_to_buffer)?,
+            ),
+            None => None,
+        };
+        let reservation = match recovery.as_ref() {
+            Some((_, worker)) if !streaming => Some(
+                worker
+                    .reserve(required)
+                    .map_err(|error| persistence::queue_to_buffer(&error))?,
+            ),
+            Some((_, worker)) => {
+                worker
+                    .flush()
+                    .map_err(|error| persistence::queue_to_buffer(&error))?;
+                None
+            }
+            None => None,
+        };
         let mut candidate = self.table.clone();
         for ((edit, deleted), replacement) in edits
             .iter()
@@ -302,37 +410,49 @@ impl TextBuffer {
                 return Err(BufferError::ExternalConflict);
             }
         }
-        if self.metadata.path.is_some() {
-            let stream = self.ensure_recovery()?;
-            let worker = self
-                .recovery_worker
-                .as_ref()
-                .ok_or(BufferError::IoFailure)?;
-            let task =
-                persistence::WalTask::new(Arc::clone(&stream), next_revision, edits, &candidate);
-            let _admission = stream
-                .admission()
-                .map_err(persistence::recovery_to_buffer)?;
-            if let Err(error) = worker.push(task) {
-                let mapped = persistence::queue_to_buffer(&error);
-                if mapped == BufferError::CheckpointDegraded {
+        if let Some((stream, worker)) = recovery.as_ref() {
+            if streaming {
+                let task =
+                    persistence::WalTask::new(Arc::clone(stream), next_revision, edits, &candidate);
+                let needs_retry = match task.execute() {
+                    Ok(()) => stream.checkpoint_degraded(),
+                    Err(
+                        persistence::RecoveryError::CheckpointDegraded(_)
+                        | persistence::RecoveryError::DurabilityUncertain,
+                    ) => true,
+                    Err(error) => return Err(persistence::recovery_to_buffer(error)),
+                };
+                if needs_retry {
+                    self.pending_streaming_retry = Some(task);
                     self.checkpoint_degraded = true;
+                } else {
+                    worker.seed_durable(next_revision);
+                    self.durable_revision = next_revision;
                 }
-                return Err(mapped);
+            } else {
+                let task =
+                    persistence::WalTask::new(Arc::clone(stream), next_revision, edits, &candidate);
+                let reservation = reservation.ok_or(BufferError::IoFailure)?;
+                if let Err(error) = worker.push_reserved(task, reservation) {
+                    let mapped = persistence::queue_to_buffer(&error);
+                    if mapped == BufferError::CheckpointDegraded {
+                        self.checkpoint_degraded = true;
+                    }
+                    return Err(mapped);
+                }
             }
         }
-        let meta_dirty = self.effective_meta_dirty();
         self.table = candidate;
         self.revision = next_revision;
         self.queued_revision = next_revision;
         if self.metadata.path.is_none() {
             self.durable_revision = next_revision;
         }
-        self.meta_dirty = meta_dirty;
-        if !meta_dirty {
-            self.meta_dirty_revision = self.saved_revision;
-        }
         self.current_state = next_state;
+        self.recovered_undo = None;
+        self.recovered_forward_edits.clear();
+        self.recovered_undo_state = None;
+        self.recovered_undo_unavailable_reason = Some("recovered history invalidated");
         if restore_state.is_none() {
             self.next_state = next_state.next();
         }

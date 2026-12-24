@@ -9,7 +9,7 @@ use crate::buffer::mmap_win32;
 use crate::buffer::{BufferIoResult, ExternalChange, TextBuffer};
 
 impl TextBuffer {
-    /// Reloads a clean buffer on external replacement and preserves dirty conflicts.
+    /// Reloads a clean buffer on external replacement and preserves live dirty conflicts.
     pub fn check_external_change(&mut self) -> BufferIoResult<ExternalChange> {
         let Some(path) = self.metadata.path.clone() else {
             return Ok(ExternalChange::Unchanged);
@@ -28,12 +28,16 @@ impl TextBuffer {
         if self.external_fingerprint == Some(disk) {
             return Ok(ExternalChange::Unchanged);
         }
-        if self.dirty {
+        if self.is_dirty() {
             return Ok(ExternalChange::Conflict { disk });
         }
         let next_revision = self.revision.next().ok_or(BufferError::RevisionExhausted)?;
         let next_generation = self
             .source_generation
+            .next()
+            .ok_or(BufferError::RevisionExhausted)?;
+        let next_history_epoch = self
+            .history_epoch
             .next()
             .ok_or(BufferError::RevisionExhausted)?;
         // A clean reload starts a new recovery epoch; dirty conflicts never reach this path.
@@ -54,6 +58,7 @@ impl TextBuffer {
         reloaded.queued_revision = next_revision;
         reloaded.durable_revision = next_revision;
         reloaded.source_generation = next_generation;
+        reloaded.history_epoch = next_history_epoch;
         *self = reloaded;
         Ok(ExternalChange::Reloaded {
             revision: next_revision,

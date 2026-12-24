@@ -18,7 +18,8 @@ use super::frame::{
     write_payload_shards,
 };
 use super::invalid_data;
-use super::scan::{ScanOutcome, scan_file_any};
+use super::scan::ScanOutcome;
+use super::scan_file_any;
 use super::status::JournalStatus;
 
 /// A validated intent attached to a committed scanner prefix.
@@ -44,14 +45,6 @@ pub(crate) fn append_save_intent_file(journal: &Path, intent: &SaveIntent) -> io
         &payload,
     )?;
     Ok(journal.to_path_buf())
-}
-
-/// Appends an explicit-discard barrier before any journal cleanup is attempted.
-pub(crate) fn append_discard_intent_file(
-    journal: &Path,
-    intent: &DiscardIntent,
-) -> io::Result<PathBuf> {
-    append_discard_intent_file_with_source(journal, intent, None)
 }
 
 /// Appends a discard barrier with the baseline needed for a newly created generation.
@@ -92,6 +85,9 @@ fn append_intent(
         if report.source != source && kind == KIND_SAVE_INTENT {
             return Err(JournalStatus::SourceMismatch.into_io());
         }
+        if report.last_discard_intent.is_some() {
+            return Err(JournalStatus::DiscardedGeneration.into_io());
+        }
         let (offset, truncate) = write_point(&report)?;
         let sequence = report
             .committed_sequence
@@ -106,7 +102,8 @@ fn append_intent(
         }
         file.seek(SeekFrom::Start(offset))?;
         write_payload_shards(&mut file, kind, doc_rev, group, sequence, payload)?;
-        file.sync_all()?;
+        file.sync_all()
+            .map_err(|_| JournalStatus::DurabilityUncertain.into_io())?;
         return Ok(());
     }
     let mut file = OpenOptions::new()
@@ -117,11 +114,14 @@ fn append_intent(
     file.write_all(&encode_header(source))?;
     write_payload_shards(&mut file, kind, doc_rev, 1, 1, payload)?;
     file.sync_all()
+        .map_err(|_| JournalStatus::DurabilityUncertain.into_io())?;
+    crate::buffer::mmap_win32::sync_parent_dir(journal)
+        .map_err(|_| JournalStatus::DurabilityUncertain.into_io())
 }
 
 fn write_point(report: &super::scan::ScanReport) -> io::Result<(u64, bool)> {
     match report.outcome {
-        ScanOutcome::Clean => Ok((report.physical_valid_end, false)),
+        ScanOutcome::Clean => Ok((report.committed_group_end, false)),
         ScanOutcome::TruncatedTail {
             committed_group_end,
             ..
@@ -129,7 +129,7 @@ fn write_point(report: &super::scan::ScanReport) -> io::Result<(u64, bool)> {
         ScanOutcome::InteriorCorruption {
             valid_prefix_end,
             corrupt_offset,
-        } => Err(JournalStatus::InteriorCorruption {
+        } => Err(JournalStatus::ManualRecoveryRequired {
             valid_prefix_end,
             corrupt_offset,
         }

@@ -5,6 +5,7 @@
 
 mod codec;
 mod paths;
+mod write;
 
 use std::path::PathBuf;
 
@@ -13,11 +14,18 @@ use crate::{DocumentRevision, HistoryStateId};
 
 pub(crate) use self::codec::{
     decode_discard_intent, decode_save_intent, encode_discard_intent, encode_save_intent,
-    read_manifest, write_manifest,
+    read_manifest,
 };
 pub use self::paths::{RecoveryPaths, default_recovery_root, recovery_root_with, workspace_hash};
+pub(crate) use self::write::{
+    ManifestWriteError, ManifestWriteOptions, ManifestWritePhase, write_manifest,
+    write_manifest_with_options,
+};
 
 use super::recovery_id::RecoveryId;
+
+/// Bound on retained quarantined-generation identities.
+pub(crate) const MAX_QUARANTINED_GENERATIONS: usize = 64;
 
 /// Monotonic identity of one save attempt within a recovery stream.
 #[repr(transparent)]
@@ -262,6 +270,8 @@ pub struct RecoveryManifest {
     saved_history_state: HistoryStateId,
     saved_digest: Option<ContentDigest>,
     pending_save: Option<SaveIntent>,
+    previous_save: Option<SaveIntent>,
+    quarantined_generations: Vec<u64>,
     discard: Option<DiscardIntent>,
 }
 
@@ -277,6 +287,8 @@ impl RecoveryManifest {
             saved_history_state: HistoryStateId::INITIAL,
             saved_digest: None,
             pending_save: None,
+            previous_save: None,
+            quarantined_generations: Vec::new(),
             discard: None,
         }
     }
@@ -298,6 +310,8 @@ impl RecoveryManifest {
             saved_history_state,
             saved_digest: None,
             pending_save: None,
+            previous_save: None,
+            quarantined_generations: Vec::new(),
             discard: None,
         }
     }
@@ -333,6 +347,25 @@ impl RecoveryManifest {
         self.saved_digest
     }
     #[must_use]
+    /// Returns the save lineage used by the active generation.
+    pub const fn previous_save(&self) -> Option<&SaveIntent> {
+        self.previous_save.as_ref()
+    }
+
+    /// Returns the damaged generation preserved for diagnosis.
+    pub fn quarantined_generation(&self) -> Option<WalGeneration> {
+        self.quarantined_generations
+            .last()
+            .copied()
+            .map(WalGeneration::new)
+    }
+
+    /// Returns all bounded, deduplicated generations retained as damaged artifacts.
+    #[must_use]
+    pub fn quarantined_generations(&self) -> &[u64] {
+        &self.quarantined_generations
+    }
+
     /// Returns a save intent whose publication or rotation may be incomplete.
     pub const fn pending_save(&self) -> Option<&SaveIntent> {
         self.pending_save.as_ref()
@@ -347,7 +380,6 @@ impl RecoveryManifest {
     #[must_use]
     pub fn with_pending_save(mut self, intent: SaveIntent) -> Self {
         self.pending_save = Some(intent);
-        self.discard = None;
         self
     }
 
@@ -375,8 +407,33 @@ impl RecoveryManifest {
         self.saved_rev = saved_rev;
         self.saved_history_state = saved_history_state;
         self.saved_digest = Some(saved_digest);
+        self.previous_save = self.pending_save.take();
+        self
+    }
+
+    /// Returns a copy pointing to a rebuilt generation and quarantines the damaged one.
+    #[must_use]
+    pub fn with_rebuilt_generation(
+        mut self,
+        generation: WalGeneration,
+        quarantined: WalGeneration,
+        saved_digest: ContentDigest,
+    ) -> Self {
+        self.active_generation = generation;
+        self.saved_digest = Some(saved_digest);
         self.pending_save = None;
-        self.discard = None;
+        self.previous_save = None;
+        let raw = quarantined.raw();
+        if !self.quarantined_generations.contains(&raw) {
+            self.quarantined_generations.push(raw);
+        }
+        let excess = self
+            .quarantined_generations
+            .len()
+            .saturating_sub(MAX_QUARANTINED_GENERATIONS);
+        if excess > 0 {
+            self.quarantined_generations.drain(..excess);
+        }
         self
     }
 

@@ -3,14 +3,17 @@
 
 //! Regression tests for owned temporary files, digest adoption, and hardlink identity.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::owned_temp::{OwnedTempFile, preserved_foreign_drops};
+use super::owned_temp::OwnedTempFile;
 use crate::buffer::mmap_paged;
-use crate::{BufferError, ByteOffset, SaveFaults, SaveOutcome, SavePhase, TextBuffer};
+use crate::{
+    BufferError, ByteOffset, SaveFaults, SaveOutcome, SavePhase, SourceConsistencyPolicy,
+    TextBuffer,
+};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 
@@ -66,8 +69,9 @@ fn create_at_preserves_a_preexisting_foreign_candidate() {
     assert_eq!(read(&candidate), b"foreign");
 }
 
+/// Verifies foreign pathname preservation and platform-specific owned-inode cleanup.
 #[test]
-fn drop_preserves_an_externally_replaced_path() {
+fn drop_preserves_foreign_path_and_deletes_the_owned_handle() {
     let directory = TestDir::new("replaced");
     let target = directory.file("document.txt");
     write(&target, b"target");
@@ -77,13 +81,14 @@ fn drop_preserves_an_externally_replaced_path() {
     let moved = directory.file("moved-owner.tmp");
     fs::rename(&owner_path, &moved).unwrap_or_else(|error| panic!("{error}"));
     write(&owner_path, b"foreign-replacement");
-    let before = preserved_foreign_drops();
 
     drop(owner);
 
     assert_eq!(read(&owner_path), b"foreign-replacement");
-    assert!(preserved_foreign_drops() > before);
-    assert!(moved.exists());
+    #[cfg(windows)]
+    assert!(!moved.exists());
+    #[cfg(unix)]
+    assert_eq!(read(&moved), b"");
 }
 
 #[test]
@@ -95,6 +100,7 @@ fn drop_removes_the_owned_temp_when_identity_matches() {
     let mut owner = OwnedTempFile::create_at(&candidate).unwrap_or_else(|error| panic!("{error}"));
     owner
         .file_mut()
+        .unwrap_or_else(|error| panic!("{error}"))
         .write_all(b"temporary")
         .unwrap_or_else(|error| panic!("{error}"));
     let owner_path = owner.path().to_path_buf();
@@ -133,7 +139,7 @@ fn snapshot_copy_never_clobbers_an_existing_destination() {
     fs::remove_file(&destination).unwrap_or_else(|error| panic!("{error}"));
     let created = mmap_paged::copy_editable_snapshot(&source, &destination)
         .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(created, destination);
+    assert_eq!(created.path(), destination.as_path());
     assert_eq!(read(&destination), b"live-content");
 
     let again = mmap_paged::copy_editable_snapshot(&source, &destination);
@@ -225,6 +231,120 @@ fn new_file_save_publishes_without_temp_leftovers() {
         .unwrap_or_else(|error| panic!("{error}"))
         .count();
     assert_eq!(entries, 1);
+}
+
+#[test]
+fn foreign_temp_replacement_never_becomes_the_document() {
+    let directory = TestDir::new("foreign-publish");
+    let target = directory.file("document.txt");
+    write(&target, b"target");
+    let candidate = directory.file("owned.tmp");
+    let mut owner = OwnedTempFile::create_at(&candidate).unwrap_or_else(|error| panic!("{error}"));
+    owner
+        .file_mut()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .write_all(b"owned")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let moved = directory.file("moved-owned.tmp");
+    fs::rename(&candidate, &moved).unwrap_or_else(|error| panic!("{error}"));
+    write(&candidate, b"foreign");
+
+    let expected =
+        super::owned_temp::target_identity(&target).unwrap_or_else(|error| panic!("{error}"));
+    let result = owner.publish(&target, super::owned_temp::PublishMode::Replace, expected);
+    match result {
+        Ok(mut publication) => {
+            assert_eq!(read(&target), b"owned");
+            publication
+                .commit()
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        Err(_) => assert_eq!(read(&target), b"target"),
+    }
+    assert_eq!(read(&candidate), b"foreign");
+    assert_ne!(read(&target), b"foreign");
+}
+
+#[test]
+fn large_same_size_same_mtime_edit_is_a_conflict() {
+    let directory = TestDir::new("large-digest");
+    let path = directory.file("large.txt");
+    write(&path, &vec![b'a'; 32 * 1024 * 1024]);
+    let original_modified = modified(&path);
+    let mut buffer = TextBuffer::open_with_consistency_policy(
+        &path,
+        crate::DocumentId::new(77),
+        Some(SourceConsistencyPolicy::OwnedMemory),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    buffer
+        .apply_edit(ByteOffset(0), ByteOffset(1), "z")
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    let mut file = OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap_or_else(|error| panic!("{error}"));
+    file.seek(SeekFrom::Start(16 * 1024 * 1024))
+        .unwrap_or_else(|error| panic!("{error}"));
+    file.write_all(b"b")
+        .unwrap_or_else(|error| panic!("{error}"));
+    file.set_modified(original_modified)
+        .unwrap_or_else(|error| panic!("{error}"));
+    drop(file);
+
+    let outcome = buffer.save().unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(
+        outcome,
+        SaveOutcome::Aborted {
+            phase: SavePhase::Conflict,
+            error: BufferError::ExternalConflict
+        }
+    ));
+}
+
+#[test]
+fn large_stable_handle_save_adopts_the_verified_root() {
+    let directory = TestDir::new("large-adopt");
+    let path = directory.file("large.txt");
+    write(&path, &vec![b'a'; 32 * 1024 * 1024]);
+    #[cfg(unix)]
+    {
+        let live = TextBuffer::open(&path).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            live.metadata().source_policy(),
+            SourceConsistencyPolicy::LiveReadOnly
+        );
+    }
+    #[cfg(unix)]
+    let mut buffer = TextBuffer::open_with_consistency_policy(
+        &path,
+        crate::DocumentId::new(78),
+        Some(SourceConsistencyPolicy::OwnedMemory),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    #[cfg(not(unix))]
+    let mut buffer = TextBuffer::open(&path).unwrap_or_else(|error| panic!("{error}"));
+    buffer
+        .apply_edit(ByteOffset(0), ByteOffset(1), "z")
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    let outcome = buffer.save().unwrap_or_else(|error| panic!("{error}"));
+    assert!(
+        matches!(outcome, SaveOutcome::Committed { .. }),
+        "outcome: {outcome:?}"
+    );
+    assert_eq!(
+        buffer
+            .read_range(ByteOffset(0), ByteOffset(1))
+            .unwrap_or_else(|error| panic!("{error}")),
+        b"z"
+    );
+    let mut file = File::open(&path).unwrap_or_else(|error| panic!("{error}"));
+    let mut first = [0_u8; 1];
+    file.read_exact(&mut first)
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(&first, b"z");
 }
 
 #[test]
