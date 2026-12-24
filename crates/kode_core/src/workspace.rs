@@ -3,15 +3,39 @@
 //! Workspace filesystem projection, Gitignore matching, and quick-open indexing.
 
 mod debounce;
+mod file_ops;
+mod generations;
 mod gitignore;
+mod identity;
 mod io;
+mod paging;
+mod pool;
 mod quick_open;
 mod tree;
 mod types;
 
-pub use debounce::FsChangeDebouncer;
-pub use gitignore::GitignoreMatcher;
-pub use io::{PreparedDirectory, WorkspaceIoContext};
+pub use debounce::{
+    DEFAULT_MAX_LATENCY, DEFAULT_QUIET_PERIOD, FsBatch, FsChangeDebouncer, MAX_PENDING_EVENTS,
+};
+pub use file_ops::{
+    CopyOutcome, CreateKind, DeleteMode, DeleteOutcome, DeleteTarget, DirtyDocumentDelete,
+    FileOpError, FileOpInterceptor, FileOpLifecycle, FileOperation, MoveCompletion, MoveOutcome,
+    MoveRetention, NoopFileOpInterceptor, PathValidationError, PathValidationReason,
+    PermanentDeleteConfirmation, RecoveryState, RenameOutcome, SharedFileOpInterceptor,
+    deduplicate_delete_paths, rename_stem_selection, validate_dirty_delete_decision,
+    validate_relative_path,
+};
+pub use generations::{DirectoryGeneration, DirectoryGenerationError, DirectoryGenerationTracker};
+pub use gitignore::{GitignoreMatcher, IgnoreTraversal};
+pub use identity::{FileIdentity, FileKind, PhysicalFileId, TargetIdentitySnapshot};
+pub use io::{DirectoryExpansionRequest, PreparedDirectory, WorkspaceIoContext};
+pub use paging::{
+    DEFAULT_DIRECTORY_PAGE_SIZE, DirectoryCursor, DirectoryPage, MAX_DIRECTORY_PAGE_SIZE,
+    NativeFsEntry, enumerate_page,
+};
+pub use pool::{
+    MAX_PENDING_WORKSPACE_JOBS, MAX_WORKSPACE_POOL_THREADS, WorkspacePool, WorkspacePoolError,
+};
 pub use quick_open::{QuickOpenError, QuickOpenIndex, QuickOpenMatch};
 pub use tree::WorkspaceTree;
 pub use types::{

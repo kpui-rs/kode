@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 
 use kpui::data::{TreeNodeData, VirtualTree};
@@ -11,8 +12,9 @@ use kpui::types::RowKey;
 
 use crate::search::SearchSource;
 
-use super::gitignore::GitignoreMatcher;
-use super::io::{PreparedDirectory, WorkspaceIoContext};
+use super::generations::DirectoryGenerationTracker;
+use super::gitignore::{GitignoreMatcher, IgnoreTraversal};
+use super::io::{DirectoryExpansionRequest, PreparedDirectory, WorkspaceIoContext};
 use super::types::{
     FsChangeEvent, FsEntry, GitFileStatus, WorkspaceEntry, WorkspaceError, join_relative,
     normalize_relative_path, parent_relative,
@@ -31,6 +33,8 @@ pub struct WorkspaceTree {
     loaded_dirs: HashSet<String>,
     git_status: HashMap<String, GitFileStatus>,
     matcher: GitignoreMatcher,
+    generations: DirectoryGenerationTracker,
+    ignore_traversal: IgnoreTraversal,
 }
 
 impl fmt::Debug for WorkspaceTree {
@@ -62,6 +66,8 @@ impl WorkspaceTree {
             loaded_dirs: HashSet::new(),
             git_status: HashMap::new(),
             matcher: GitignoreMatcher::new(),
+            generations: DirectoryGenerationTracker::new(),
+            ignore_traversal: IgnoreTraversal::RespectRules,
         };
         let root_key = result.key_for("");
         result.root_key = root_key;
@@ -150,6 +156,8 @@ impl WorkspaceTree {
         WorkspaceIoContext {
             fs: self.fs.clone(),
             matcher: self.matcher.clone(),
+            generations: self.generations.clone(),
+            traversal: self.ignore_traversal,
         }
     }
 
@@ -159,15 +167,54 @@ impl WorkspaceTree {
         Arc::clone(&self.fs)
     }
 
+    /// Sets the shared Explorer ignore policy used by subsequent I/O snapshots.
+    pub fn set_ignore_traversal(&mut self, traversal: IgnoreTraversal) {
+        self.ignore_traversal = traversal;
+    }
+
+    /// Returns the current Explorer ignore policy.
+    #[must_use]
+    pub const fn ignore_traversal(&self) -> IgnoreTraversal {
+        self.ignore_traversal
+    }
+
+    /// Captures a request-time generation before asynchronous directory work starts.
+    pub fn begin_expansion(
+        &self,
+        directory: &str,
+    ) -> Result<DirectoryExpansionRequest, WorkspaceError> {
+        let directory = normalize_relative_path(directory)?;
+        let generation = self.generations.begin(Path::new(&directory))?;
+        Ok(DirectoryExpansionRequest::new(
+            self.io_context(),
+            directory,
+            generation,
+        ))
+    }
+
     /// Loads or refreshes exactly one directory's direct children.
     pub fn expand_dir(&mut self, directory: &str) -> Result<(), WorkspaceError> {
-        let prepared = self.io_context().prepare_expansion(directory)?;
+        let prepared = self.begin_expansion(directory)?.prepare()?;
         self.apply_prepared(prepared)
     }
 
-    /// Applies a prepared direct listing on the model thread without performing filesystem I/O.
+    /// Applies a prepared listing, silently discarding stale asynchronous results.
     pub fn apply_prepared(&mut self, prepared: PreparedDirectory) -> Result<(), WorkspaceError> {
+        let _ = self.apply_prepared_if_current(prepared)?;
+        Ok(())
+    }
+
+    /// Returns `false` without mutation when a newer directory request supersedes this result.
+    pub fn apply_prepared_if_current(
+        &mut self,
+        prepared: PreparedDirectory,
+    ) -> Result<bool, WorkspaceError> {
         let directory = normalize_relative_path(&prepared.directory)?;
+        let current = self.generations.current(Path::new(&directory));
+        let generation = prepared.generation;
+        if current != Some(generation) && !(generation.is_legacy() && current.is_none()) {
+            return Ok(false);
+        }
         let Some(directory_key) = self.path_keys.get(&directory).copied() else {
             return Err(WorkspaceError::InvalidRelativePath(directory));
         };
@@ -191,7 +238,7 @@ impl WorkspaceTree {
         {
             self.tree.expand(directory_key)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Applies a filesystem event batch to already loaded parent directories only.
@@ -211,9 +258,8 @@ impl WorkspaceTree {
                 FsChangeEvent::Renamed { from, to } => {
                     let from = normalize_relative_path(from)?;
                     let to = normalize_relative_path(to)?;
-                    if let Some(status) = self.git_status.remove(&from) {
-                        self.git_status.insert(to.clone(), status);
-                    }
+                    self.git_status.remove(&from);
+                    self.git_status.remove(&to);
                     affected.insert(parent_relative(&from).to_owned());
                     affected.insert(parent_relative(&to).to_owned());
                 }
@@ -223,7 +269,7 @@ impl WorkspaceTree {
             if !self.loaded_dirs.contains(&directory) {
                 continue;
             }
-            let prepared = self.io_context().prepare_expansion(&directory)?;
+            let prepared = self.begin_expansion(&directory)?.prepare()?;
             self.apply_prepared(prepared)?;
         }
         Ok(())
@@ -371,6 +417,7 @@ impl WorkspaceTree {
             self.children.remove(&path);
             self.loaded_dirs.remove(&path);
             self.git_status.remove(&path);
+            self.generations.forget(Path::new(&path));
         }
     }
 }

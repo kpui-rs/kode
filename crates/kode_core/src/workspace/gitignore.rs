@@ -1,6 +1,19 @@
 // @author kongweiguang
 
-//! Pure Rust `.gitignore` parsing and nested path matching.
+//! Shared Explorer/Search ignore parsing, configurable defaults, and explicit browse opt-in.
+
+use std::collections::BTreeSet;
+
+/// Traversal policy for product defaults and parsed ignore rules.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum IgnoreTraversal {
+    /// Apply `.gitignore` rules and configurable product-default directories.
+    #[default]
+    RespectRules,
+    /// Allow explicit browsing of ignored directories; `.git` remains protected.
+    BrowseIgnored,
+}
 
 /// One parsed ignore rule scoped to the directory containing its source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,17 +25,59 @@ struct IgnoreRule {
     match_component: bool,
 }
 
-/// Ordered ignore rules loaded from root and nested `.gitignore` files.
-#[derive(Clone, Debug, Default)]
+/// Ordered ignore rules plus configurable product-default directory names.
+#[derive(Clone, Debug)]
 pub struct GitignoreMatcher {
     rules: Vec<IgnoreRule>,
+    default_directories: BTreeSet<String>,
+}
+
+impl Default for GitignoreMatcher {
+    /// Creates the shared standard configuration with `target` and `node_modules` defaults.
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl GitignoreMatcher {
-    /// Creates a matcher with the mandatory `.git/` exclusion.
+    /// Creates a matcher with standard product defaults and mandatory `.git` exclusion.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        let mut matcher = Self::empty();
+        matcher.default_directories.insert("target".to_string());
+        matcher
+            .default_directories
+            .insert("node_modules".to_string());
+        matcher
+    }
+
+    /// Creates a matcher with no product-default directories; `.git` is still excluded.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            rules: Vec::new(),
+            default_directories: BTreeSet::new(),
+        }
+    }
+
+    /// Adds one direct-child directory name to the configurable product defaults.
+    pub fn add_default_directory(&mut self, name: &str) -> Result<(), super::WorkspaceError> {
+        let normalized = super::types::normalize_relative_path(name)?;
+        if normalized.is_empty() || normalized.contains('/') {
+            return Err(super::WorkspaceError::InvalidRelativePath(name.to_string()));
+        }
+        self.default_directories.insert(normalized);
+        Ok(())
+    }
+
+    /// Removes one product default and returns whether it was present.
+    pub fn remove_default_directory(&mut self, name: &str) -> bool {
+        self.default_directories.remove(name.trim_end_matches('/'))
+    }
+
+    /// Iterates over configured product-default directory names in deterministic order.
+    pub fn default_directories(&self) -> impl Iterator<Item = &str> {
+        self.default_directories.iter().map(String::as_str)
     }
 
     /// Replaces rules previously loaded for `directory` and appends the new file's rules.
@@ -61,7 +116,7 @@ impl GitignoreMatcher {
             let match_component = !anchored && !pattern.contains('/');
             self.rules.push(IgnoreRule {
                 base: base.clone(),
-                pattern: pattern.to_owned(),
+                pattern: pattern.to_string(),
                 negated,
                 directory_only,
                 match_component,
@@ -77,18 +132,46 @@ impl GitignoreMatcher {
         Ok(())
     }
 
-    /// Returns whether a normalized path is ignored by the last applicable rule.
+    /// Returns whether a normalized path is ignored under `RespectRules`.
     #[must_use]
     pub fn is_ignored(&self, path: &str, is_dir: bool) -> bool {
+        self.is_ignored_with_policy(path, is_dir, IgnoreTraversal::RespectRules)
+    }
+
+    /// Applies the selected traversal policy while always protecting Git metadata.
+    #[must_use]
+    pub fn is_ignored_with_policy(
+        &self,
+        path: &str,
+        is_dir: bool,
+        policy: IgnoreTraversal,
+    ) -> bool {
         let Ok(path) = super::types::normalize_relative_path(path) else {
             return true;
         };
         if path.split('/').any(|component| component == ".git") {
             return true;
         }
-        if path.is_empty() {
+        if path.is_empty() || policy == IgnoreTraversal::BrowseIgnored {
             return false;
         }
+        if self.is_default_ignored(&path, is_dir) {
+            return true;
+        }
+        self.is_ignored_by_rules(&path, is_dir)
+    }
+
+    /// Checks configurable directory defaults before ordered `.gitignore` rules.
+    fn is_default_ignored(&self, path: &str, is_dir: bool) -> bool {
+        let components: Vec<_> = path.split('/').collect();
+        components.iter().enumerate().any(|(index, component)| {
+            self.default_directories.contains(*component)
+                && (index + 1 < components.len() || is_dir)
+        })
+    }
+
+    /// Evaluates ordered rules for every directory prefix and the final path.
+    fn is_ignored_by_rules(&self, path: &str, is_dir: bool) -> bool {
         let components: Vec<_> = path.split('/').collect();
         for end in 1..=components.len() {
             let prefix = components[..end].join("/");
@@ -186,7 +269,7 @@ fn glob_matches(pattern: &[u8], text: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::GitignoreMatcher;
+    use super::{GitignoreMatcher, IgnoreTraversal};
 
     /// Covers comments, negation, anchoring, directory rules, globstars, nested bases, and `.git`.
     #[test]
@@ -223,5 +306,31 @@ mod tests {
             .unwrap_or_else(|error| panic!("nested rules were rejected: {error}"));
         assert!(matcher.is_ignored("src/private.txt", false));
         assert!(!matcher.is_ignored("tests/private.txt", false));
+    }
+
+    /// Verifies configurable product defaults and explicit ignored-directory browsing.
+    #[test]
+    fn defaults_are_configurable_and_explicit_browsing_still_protects_git() {
+        let mut matcher = GitignoreMatcher::new();
+        assert!(matcher.is_ignored("target/output.rs", false));
+        assert!(matcher.is_ignored("src/node_modules", true));
+        assert!(!matcher.is_ignored("target", false));
+        assert!(!matcher.is_ignored_with_policy(
+            "node_modules/package/index.js",
+            false,
+            IgnoreTraversal::BrowseIgnored,
+        ));
+        assert!(matcher.is_ignored_with_policy(
+            ".git/config",
+            false,
+            IgnoreTraversal::BrowseIgnored,
+        ));
+        assert!(matcher.remove_default_directory("target/"));
+        assert!(!matcher.is_ignored("target/output.rs", false));
+        matcher
+            .add_default_directory("target")
+            .unwrap_or_else(|error| panic!("default rejected: {error}"));
+        assert!(matcher.is_ignored("target/output.rs", false));
+        assert!(!GitignoreMatcher::empty().is_ignored("node_modules/package", false));
     }
 }
