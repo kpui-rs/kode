@@ -77,10 +77,19 @@ pub(crate) struct EditorStyles {
     pub(crate) tab_close: StyleId,
     pub(crate) tab_actions: StyleId,
     pub(crate) surface: StyleId,
+    pub(crate) lines_col: StyleId,
     pub(crate) row: StyleId,
     pub(crate) row_active: StyleId,
     pub(crate) gutter: StyleId,
     pub(crate) code_layer: StyleId,
+    pub(crate) caret: StyleId,
+    pub(crate) selection_bg: StyleId,
+    pub(crate) dirty_dot: StyleId,
+    pub(crate) minimap_rail: StyleId,
+    pub(crate) minimap_bar: StyleId,
+    pub(crate) scrollbar_track: StyleId,
+    pub(crate) scrollbar_thumb: StyleId,
+    pub(crate) find_bar: StyleId,
 }
 
 #[derive(Clone, Copy, Debug)]
