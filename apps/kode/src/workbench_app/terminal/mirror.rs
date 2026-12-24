@@ -48,6 +48,10 @@ pub(crate) struct TermScreenMirror {
     last_revision: TerminalRevision,
     lines: Vec<String>,
     scroll_offset: usize,
+    saved_primary_scrollback: Vec<String>,
+    saved_primary_cols: u16,
+    saved_primary_scroll_offset: usize,
+    saved_primary_scrollback_lines: u32,
     last_scrollback_lines: u32,
     alternate_screen: bool,
     has_applied_frame: bool,
@@ -66,6 +70,10 @@ impl TermScreenMirror {
             last_revision: TerminalRevision::INITIAL,
             lines: vec![String::new(); usize::from(safe_rows)],
             scroll_offset: 0,
+            saved_primary_scrollback: Vec::new(),
+            saved_primary_cols: safe_cols,
+            saved_primary_scroll_offset: 0,
+            saved_primary_scrollback_lines: 0,
             last_scrollback_lines: 0,
             alternate_screen: false,
             has_applied_frame: false,
@@ -161,22 +169,30 @@ impl TermScreenMirror {
         let new_rows = meta.rows().max(1);
         let new_rows_usize = usize::from(new_rows);
         let old_rows_usize = usize::from(self.rows);
-        let scrollback_grew = meta.scrollback_lines() > self.last_scrollback_lines;
+        let scrollback_delta = meta
+            .scrollback_lines()
+            .saturating_sub(self.last_scrollback_lines) as usize;
+        let height_shrank_rows = old_rows_usize.saturating_sub(new_rows_usize);
         let full_screen_update =
             delta.is_full_repaint() || delta.dirty_rows().len() == new_rows_usize;
-
-        if self.has_applied_frame
+        let same_width_primary = self.has_applied_frame
             && !self.alternate_screen
             && !meta.is_alternate_screen()
             && new_cols == self.cols
-            && scrollback_grew
             && full_screen_update
-        {
-            let scrolled = meta
-                .scrollback_lines()
-                .saturating_sub(self.last_scrollback_lines) as usize;
-            let retain_from_screen = scrolled.min(old_rows_usize);
-            self.promote_top_rows_to_scrollback(retain_from_screen, new_rows_usize);
+            && meta.scrollback_lines() > 0;
+        let promote_rows = if same_width_primary {
+            scrollback_delta.max(height_shrank_rows).min(old_rows_usize)
+        } else {
+            0
+        };
+
+        if promote_rows > 0 {
+            let max_prefix = MAX_SCROLLBACK_LINES.min(meta.scrollback_lines() as usize);
+            self.promote_top_rows_to_scrollback(promote_rows, new_rows_usize, max_prefix);
+            if new_rows_usize != old_rows_usize {
+                self.scroll_offset = self.scroll_offset.min(self.screen_start());
+            }
         } else {
             self.reconcile_resized_region(delta);
         }
@@ -257,25 +273,65 @@ impl TermScreenMirror {
     }
 
     /// Promotes displaced top rows into the bounded scrollback prefix and allocates fresh screen rows.
-    fn promote_top_rows_to_scrollback(&mut self, retain_from_screen: usize, new_rows: usize) {
+    fn promote_top_rows_to_scrollback(
+        &mut self,
+        retain_from_screen: usize,
+        new_rows: usize,
+        max_prefix: usize,
+    ) {
         let old_screen_start = self.screen_start();
         let new_prefix_len = old_screen_start.saturating_add(retain_from_screen);
         self.lines.truncate(new_prefix_len);
-        if self.lines.len() > MAX_SCROLLBACK_LINES {
-            let overflow = self.lines.len() - MAX_SCROLLBACK_LINES;
+        let cap = max_prefix.min(MAX_SCROLLBACK_LINES);
+        if self.lines.len() > cap {
+            let overflow = self.lines.len() - cap;
             self.lines.drain(0..overflow);
         }
         self.lines
             .resize_with(self.lines.len().saturating_add(new_rows), String::new);
     }
 
-    /// Reconciles retained scrollback against resized grid metadata so reflow never duplicates rows.
+    /// Reconciles retained scrollback against resized grid metadata and alt-screen transitions.
     fn reconcile_resized_region(&mut self, delta: &GridDelta) {
         let meta = delta.meta();
         let new_cols = meta.cols().max(1);
         let new_rows = usize::from(meta.rows().max(1));
-        let alt_transition = meta.is_alternate_screen() != self.alternate_screen;
-        if new_cols != self.cols || alt_transition {
+        if !self.alternate_screen && meta.is_alternate_screen() {
+            let prefix_end = self.screen_start().min(MAX_SCROLLBACK_LINES);
+            self.saved_primary_scrollback = self.lines[..prefix_end].to_vec();
+            self.saved_primary_cols = self.cols;
+            self.saved_primary_scroll_offset = self.scroll_offset;
+            self.saved_primary_scrollback_lines = self.last_scrollback_lines;
+            self.lines.clear();
+            self.lines.resize_with(new_rows, String::new);
+            self.scroll_offset = 0;
+            return;
+        }
+        if self.alternate_screen && !meta.is_alternate_screen() {
+            let saved = std::mem::take(&mut self.saved_primary_scrollback);
+            if new_cols == self.saved_primary_cols && meta.scrollback_lines() > 0 {
+                let shrunk_by =
+                    self.saved_primary_scrollback_lines
+                        .saturating_sub(meta.scrollback_lines()) as usize;
+                let keep = saved
+                    .len()
+                    .saturating_sub(shrunk_by)
+                    .min((meta.scrollback_lines() as usize).min(MAX_SCROLLBACK_LINES));
+                self.lines = saved.into_iter().take(keep).collect();
+                self.lines
+                    .resize_with(keep.saturating_add(new_rows), String::new);
+                self.scroll_offset = self.saved_primary_scroll_offset.min(keep);
+            } else {
+                self.lines.clear();
+                self.lines.resize_with(new_rows, String::new);
+                self.scroll_offset = 0;
+            }
+            self.saved_primary_scroll_offset = 0;
+            self.saved_primary_scrollback_lines = 0;
+            return;
+        }
+        if new_cols != self.cols {
+            self.saved_primary_scrollback.clear();
             self.lines.clear();
             self.lines.resize_with(new_rows, String::new);
             self.scroll_offset = 0;
