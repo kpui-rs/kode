@@ -1,0 +1,62 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Pure virtual-key to VT/ANSI escape-sequence encoding for interactive terminal input.
+
+const MOD_SHIFT: u16 = 1;
+const MOD_CONTROL: u16 = 2;
+const MOD_ALT: u16 = 4;
+const MOD_META: u16 = 8;
+
+const VK_BACK: u32 = 0x08;
+const VK_TAB: u32 = 0x09;
+const VK_RETURN: u32 = 0x0D;
+const VK_ESCAPE: u32 = 0x1B;
+const VK_PRIOR: u32 = 0x21;
+const VK_NEXT: u32 = 0x22;
+const VK_END: u32 = 0x23;
+const VK_HOME: u32 = 0x24;
+const VK_LEFT: u32 = 0x25;
+const VK_UP: u32 = 0x26;
+const VK_RIGHT: u32 = 0x27;
+const VK_DOWN: u32 = 0x28;
+const VK_DELETE: u32 = 0x2E;
+const VK_C: u32 = 0x43;
+const VK_D: u32 = 0x44;
+const VK_L: u32 = 0x4C;
+const VK_Z: u32 = 0x5A;
+
+/// Encodes one normalized virtual-key press into VT/ANSI terminal input bytes.
+///
+/// Shared between `input/terminal.rs` and unit tests so key encoding has a single owner.
+pub(crate) const fn encode_terminal_key(virtual_key: u32, modifiers: u16) -> Option<&'static [u8]> {
+    let exact_mods = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
+    if exact_mods == MOD_CONTROL {
+        return match virtual_key {
+            VK_C => Some(b"\x03"),
+            VK_D => Some(b"\x04"),
+            VK_L => Some(b"\x0c"),
+            VK_Z => Some(b"\x1a"),
+            _ => None,
+        };
+    }
+    if exact_mods != 0 {
+        return None;
+    }
+    match virtual_key {
+        VK_RETURN => Some(b"\r"),
+        VK_BACK => Some(b"\x7f"),
+        VK_TAB => Some(b"\t"),
+        VK_ESCAPE => Some(b"\x1b"),
+        VK_UP => Some(b"\x1b[A"),
+        VK_DOWN => Some(b"\x1b[B"),
+        VK_RIGHT => Some(b"\x1b[C"),
+        VK_LEFT => Some(b"\x1b[D"),
+        VK_HOME => Some(b"\x1b[H"),
+        VK_END => Some(b"\x1b[F"),
+        VK_DELETE => Some(b"\x1b[3~"),
+        VK_PRIOR => Some(b"\x1b[5~"),
+        VK_NEXT => Some(b"\x1b[6~"),
+        _ => None,
+    }
+}

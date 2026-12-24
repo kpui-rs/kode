@@ -1,0 +1,277 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Client-side bounded terminal screen mirror and view projection types.
+
+use kode_terminal::{
+    GridDelta, TERM_ATTR_WIDE_SPACER, TermCell, TerminalRevision, TerminalSessionId,
+};
+
+/// Maximum historical scrollback lines retained in the UI mirror to bound text cache usage.
+pub(crate) const MAX_SCROLLBACK_LINES: usize = 200;
+
+/// High-bit tag identifying an interned grapheme-cluster reference inside `TermCell`.
+const CLUSTER_TAG_BIT: u32 = 0x8000_0000;
+
+/// Concise session tab metadata projected to the terminal panel header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalTabView {
+    pub(crate) id: TerminalSessionId,
+    pub(crate) label: String,
+    pub(crate) active: bool,
+}
+
+/// Bounded terminal screen projection consumed by `emit/bottom/terminal.rs`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TerminalScreenView {
+    pub(crate) status_label: String,
+    pub(crate) sessions: Vec<TerminalTabView>,
+    pub(crate) lines: Vec<String>,
+    pub(crate) cursor: Option<(usize, usize)>,
+    pub(crate) is_starting: bool,
+    pub(crate) is_exited: bool,
+    pub(crate) has_live_session: bool,
+    pub(crate) failure_reason: Option<String>,
+}
+
+/// Client-side mirror of one terminal session's active grid and bounded scrollback history.
+///
+/// Stores scrollback lines and live screen rows contiguously inside `lines` so
+/// `visible_lines` can return a zero-allocation slice spanning both regions while strictly
+/// capping memory to `MAX_SCROLLBACK_LINES + rows`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TermScreenMirror {
+    cols: u16,
+    rows: u16,
+    cursor_col: u16,
+    cursor_row: u16,
+    last_revision: TerminalRevision,
+    lines: Vec<String>,
+    last_scrollback_lines: u32,
+    alternate_screen: bool,
+    has_applied_frame: bool,
+}
+
+impl TermScreenMirror {
+    /// Creates an empty screen mirror sized to at least `1x1`.
+    pub(crate) fn new(cols: u16, rows: u16) -> Self {
+        let safe_cols = cols.max(1);
+        let safe_rows = rows.max(1);
+        Self {
+            cols: safe_cols,
+            rows: safe_rows,
+            cursor_col: 0,
+            cursor_row: 0,
+            last_revision: TerminalRevision::INITIAL,
+            lines: vec![String::new(); usize::from(safe_rows)],
+            last_scrollback_lines: 0,
+            alternate_screen: false,
+            has_applied_frame: false,
+        }
+    }
+
+    /// Returns the mirrored grid width in terminal cell columns.
+    pub(crate) const fn cols(&self) -> u16 {
+        self.cols
+    }
+
+    /// Returns the mirrored visible screen height in rows.
+    pub(crate) const fn rows(&self) -> u16 {
+        self.rows
+    }
+
+    /// Returns the active cursor column (`0..cols`).
+    pub(crate) const fn cursor_col(&self) -> u16 {
+        self.cursor_col
+    }
+
+    /// Returns the active cursor row (`0..rows`).
+    pub(crate) const fn cursor_row(&self) -> u16 {
+        self.cursor_row
+    }
+
+    /// Returns the latest applied `TerminalRevision`.
+    pub(crate) const fn last_revision(&self) -> TerminalRevision {
+        self.last_revision
+    }
+
+    /// Returns the number of scrollback lines retained before the active screen region.
+    pub(crate) fn scrollback_len(&self) -> usize {
+        self.lines.len().saturating_sub(usize::from(self.rows))
+    }
+
+    /// Returns whether the mirror currently represents an alternate screen buffer.
+    pub(crate) const fn is_alternate_screen(&self) -> bool {
+        self.alternate_screen
+    }
+
+    /// Returns the active screen rows (excluding retained scrollback history).
+    pub(crate) fn screen_lines(&self) -> &[String] {
+        let start = self.screen_start();
+        &self.lines[start..]
+    }
+
+    /// Applies one immutable `GridDelta` published by the PTY worker.
+    ///
+    /// Returns `false` without mutating state when `delta.base_revision()` does not match
+    /// `self.last_revision` and `delta.is_full_repaint()` is `false`, signaling the caller to
+    /// invoke `session.request_full_sync()`.
+    pub(crate) fn apply_delta(&mut self, delta: &GridDelta) -> bool {
+        if delta.base_revision() != self.last_revision && !delta.is_full_repaint() {
+            return false;
+        }
+        let meta = delta.meta();
+        let new_cols = meta.cols().max(1);
+        let new_rows = meta.rows().max(1);
+        let new_rows_usize = usize::from(new_rows);
+        let old_rows_usize = usize::from(self.rows);
+        let scrollback_grew = meta.scrollback_lines() > self.last_scrollback_lines;
+        let full_screen_update =
+            delta.is_full_repaint() || delta.dirty_rows().len() == new_rows_usize;
+
+        if self.has_applied_frame
+            && !self.alternate_screen
+            && !meta.is_alternate_screen()
+            && new_cols == self.cols
+            && new_rows == self.rows
+            && scrollback_grew
+            && full_screen_update
+        {
+            let scrolled = meta
+                .scrollback_lines()
+                .saturating_sub(self.last_scrollback_lines) as usize;
+            let retain_from_screen = scrolled.min(old_rows_usize);
+            self.promote_top_rows_to_scrollback(retain_from_screen, new_rows_usize);
+        } else {
+            self.resize_active_region(new_rows_usize);
+        }
+
+        let screen_start = self.lines.len().saturating_sub(new_rows_usize);
+        if delta.is_full_repaint() {
+            for row in &mut self.lines[screen_start..] {
+                row.clear();
+            }
+        }
+        for (slot, &row_index) in delta.dirty_rows().iter().enumerate() {
+            let row_usize = usize::from(row_index);
+            if row_usize >= new_rows_usize {
+                continue;
+            }
+            if let Some(cells) = delta.dirty_row_cells(slot) {
+                self.lines[screen_start + row_usize] = decode_row_cells(cells, delta);
+            }
+        }
+
+        self.cols = new_cols;
+        self.rows = new_rows;
+        self.cursor_col = meta.cursor_col();
+        self.cursor_row = meta.cursor_row();
+        self.last_revision = delta.target_revision();
+        self.last_scrollback_lines = meta.scrollback_lines();
+        self.alternate_screen = meta.is_alternate_screen();
+        self.has_applied_frame = true;
+        true
+    }
+
+    /// Returns a bounded slice of lines to render and the cursor `(row, col)` inside that slice.
+    ///
+    /// When `scroll_offset == 0` and the viewport is shorter than `self.rows`, the window anchors
+    /// so the active cursor row stays visible. Non-zero `scroll_offset` steps back into retained
+    /// scrollback history.
+    pub(crate) fn visible_lines(
+        &self,
+        scroll_offset: usize,
+        max_rows: usize,
+    ) -> (&[String], Option<(usize, usize)>) {
+        let total = self.lines.len();
+        if max_rows == 0 || total == 0 {
+            return (&[], None);
+        }
+        let screen_rows = usize::from(self.rows);
+        let screen_start = total.saturating_sub(screen_rows);
+        let abs_cursor_row = screen_start
+            .saturating_add(usize::from(self.cursor_row))
+            .min(total - 1);
+
+        let (start, end) = if scroll_offset > 0 {
+            let clamped_offset = scroll_offset.min(total.saturating_sub(max_rows));
+            let end = total.saturating_sub(clamped_offset);
+            let start = end.saturating_sub(max_rows);
+            (start, end)
+        } else if total <= max_rows {
+            (0, total)
+        } else if max_rows >= screen_rows {
+            (total.saturating_sub(max_rows), total)
+        } else {
+            let end = abs_cursor_row
+                .saturating_add(1)
+                .max(screen_start.saturating_add(max_rows))
+                .min(total);
+            let start = end.saturating_sub(max_rows);
+            (start, end)
+        };
+
+        let cursor = (abs_cursor_row >= start && abs_cursor_row < end)
+            .then_some((abs_cursor_row - start, usize::from(self.cursor_col)));
+        (&self.lines[start..end], cursor)
+    }
+
+    /// Computes the starting index of the active screen region within `self.lines`.
+    fn screen_start(&self) -> usize {
+        self.lines.len().saturating_sub(usize::from(self.rows))
+    }
+
+    /// Promotes displaced top rows into the bounded scrollback prefix and allocates fresh screen rows.
+    fn promote_top_rows_to_scrollback(&mut self, retain_from_screen: usize, new_rows: usize) {
+        let old_screen_start = self.screen_start();
+        let new_prefix_len = old_screen_start.saturating_add(retain_from_screen);
+        self.lines.truncate(new_prefix_len);
+        if self.lines.len() > MAX_SCROLLBACK_LINES {
+            let overflow = self.lines.len() - MAX_SCROLLBACK_LINES;
+            self.lines.drain(0..overflow);
+        }
+        self.lines
+            .resize_with(self.lines.len().saturating_add(new_rows), String::new);
+    }
+
+    /// Keeps the bounded scrollback prefix intact while resizing only the active screen region.
+    fn resize_active_region(&mut self, new_rows: usize) {
+        let prefix_len = self.screen_start().min(MAX_SCROLLBACK_LINES);
+        let current_prefix = self.screen_start();
+        if current_prefix > MAX_SCROLLBACK_LINES {
+            let overflow = current_prefix - MAX_SCROLLBACK_LINES;
+            self.lines.drain(0..overflow);
+        }
+        let target_len = prefix_len.saturating_add(new_rows);
+        self.lines.resize_with(target_len, String::new);
+    }
+}
+
+/// Decodes one row of 16-byte `TermCell` slots into a display string without spacer duplication.
+///
+/// Trailing ASCII spaces are trimmed so empty lines remain cheap for text shaping and layout.
+fn decode_row_cells(cells: &[TermCell], delta: &GridDelta) -> String {
+    let mut text = String::with_capacity(cells.len());
+    for cell in cells {
+        if cell.attr_flags & TERM_ATTR_WIDE_SPACER != 0 {
+            continue;
+        }
+        if cell.scalar_or_cluster_id & CLUSTER_TAG_BIT != 0 {
+            if let Some(cluster) = delta.grapheme_text(cell) {
+                text.push_str(cluster);
+            } else {
+                text.push(' ');
+            }
+            continue;
+        }
+        if cell.scalar_or_cluster_id == 0 {
+            text.push(' ');
+        } else {
+            text.push(char::from_u32(cell.scalar_or_cluster_id).unwrap_or(' '));
+        }
+    }
+    while text.ends_with(' ') {
+        text.pop();
+    }
+    text
+}
