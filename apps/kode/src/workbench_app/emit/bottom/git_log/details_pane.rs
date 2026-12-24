@@ -190,7 +190,9 @@ fn emit_file_tree_row(
             "D" => context.styles.text.git_d,
             _ => context.styles.text.git_m,
         };
-        writer.text_styled(node.child(3), st_style, &item.status);
+        writer.container(node.child(3), styles.log_status_badge, |writer| {
+            writer.text_styled(node.child(3).child(1), st_style, &item.status);
+        });
     }
     writer.text_styled(node.child(4), context.styles.text.body, &item.label);
     spacer(writer, context, node.child(5));

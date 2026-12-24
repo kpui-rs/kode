@@ -11,6 +11,8 @@ use super::common::{RenderContext, g3_action, icon_button, key, spacer};
 use crate::workbench_app::controller::DiffViewData;
 use crate::workbench_app::messages::G3Command;
 
+const MAX_TOOLBAR_PATH_CHARS: usize = 26;
+
 /// Emits the pure 1:1 Diff viewer (34px icon-only toolbar + synchronized diff surface).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
     let styles = &context.styles.shell.git_diff;
@@ -114,7 +116,8 @@ fn emit_badges_group(
                 diff.right_badge,
             );
         });
-        writer.text_styled(node.child(4), context.styles.text.body, &diff.path);
+        let short_path = truncate_path_tail(&diff.path, MAX_TOOLBAR_PATH_CHARS);
+        writer.text_styled(node.child(4), context.styles.text.body, &short_path);
         let added = format!("+{}", diff.added_lines);
         let removed = format!("-{}", diff.removed_lines);
         writer.text_styled(node.child(5), context.styles.text.git_a, &added);
@@ -282,4 +285,20 @@ fn layout_icon(
         fg,
         g3_action(context, command),
     );
+}
+
+/// Truncates long paths from the left while preserving the filename tail and directory boundary.
+fn truncate_path_tail(path: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max_chars || max_chars <= 1 {
+        return path.to_owned();
+    }
+    let keep = max_chars - 1;
+    let tail_start = chars.len() - keep;
+    let aligned_start = chars[tail_start..]
+        .iter()
+        .position(|ch| *ch == '/' || *ch == '\\')
+        .map_or(tail_start, |offset| tail_start + offset);
+    let tail: String = chars[aligned_start..].iter().collect();
+    format!("…{tail}")
 }

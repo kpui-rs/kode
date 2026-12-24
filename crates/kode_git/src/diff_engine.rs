@@ -211,6 +211,23 @@ impl DiffDocument {
         align::project_visible_rows(&self.all_rows, &self.fold_entries, &self.expanded_folds)
     }
 
+    /// Returns the exact `HunkId`s currently visible after whitespace-policy filtering.
+    #[must_use]
+    pub fn visible_hunk_ids(&self) -> Vec<HunkId> {
+        self.hunk_row_positions()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Returns the visible row index for `hunk_id` when it remains visible after filtering.
+    #[must_use]
+    pub fn visible_hunk_row_position(&self, hunk_id: HunkId) -> Option<usize> {
+        self.hunk_row_positions()
+            .into_iter()
+            .find_map(|(id, index)| (id == hunk_id).then_some(index))
+    }
+
     /// Returns the visible row index of each exact hunk's first changed line for navigation.
     #[must_use]
     pub fn hunk_row_positions(&self) -> Vec<(HunkId, usize)> {

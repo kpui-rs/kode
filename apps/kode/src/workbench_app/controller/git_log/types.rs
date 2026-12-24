@@ -1,0 +1,51 @@
+// @author kongweiguang
+
+//! Read-only view projection structs passed from `GitLogController` to Diff and Git Log emitters.
+
+use kode_git::{
+    CommitDetails, CommitFileTreeNode, CommitHandle, DiffViewLayout, GitConsoleEntry, GitLogCommit,
+    GitLogFilter, GitRefEntry,
+};
+
+/// Projection bundle passed to the Diff viewer emitter without exposing mutable internals.
+#[derive(Clone, Debug)]
+pub(crate) struct DiffViewData {
+    pub(crate) path: String,
+    pub(crate) left_badge: &'static str,
+    pub(crate) right_badge: &'static str,
+    pub(crate) layout: DiffViewLayout,
+    pub(crate) ignore_whitespace: bool,
+    pub(crate) allows_stage: bool,
+    pub(crate) allows_revert: bool,
+    pub(crate) is_commit_diff: bool,
+    pub(crate) added_lines: u64,
+    pub(crate) removed_lines: u64,
+    pub(crate) hunk_count: usize,
+    pub(crate) active_hunk: usize,
+    pub(crate) file_index: usize,
+    pub(crate) file_count: usize,
+    pub(crate) scroll_row: usize,
+    pub(crate) total_rows: usize,
+    pub(crate) summary_notice: Option<String>,
+    pub(crate) rows: Vec<kode_git::DiffViewRow>,
+    pub(crate) scroll_anchors: Vec<kode_git::DiffAnchorPoint>,
+    pub(crate) connectors: Vec<kode_git::DiffConnectorBand>,
+}
+
+/// Projection bundle passed to the 3-pane bottom Git Log and Console emitter.
+#[derive(Clone, Debug)]
+pub(crate) struct GitLogViewData {
+    pub(crate) available: bool,
+    pub(crate) refs: Vec<GitRefEntry>,
+    pub(crate) filter: GitLogFilter,
+    pub(crate) commits: Vec<GitLogCommit>,
+    pub(crate) has_more: bool,
+    pub(crate) max_lanes: usize,
+    pub(crate) graph_scroll_offset: usize,
+    pub(crate) details_scroll_offset: usize,
+    pub(crate) selected_handle: Option<CommitHandle>,
+    pub(crate) selected_details: Option<CommitDetails>,
+    pub(crate) tree_mode: bool,
+    pub(crate) file_nodes: Vec<CommitFileTreeNode>,
+    pub(crate) console_entries: Vec<GitConsoleEntry>,
+}

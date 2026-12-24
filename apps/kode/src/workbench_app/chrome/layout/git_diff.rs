@@ -3,8 +3,10 @@
 //! Theme-tokenized styles for the 1:1 Diff viewer and 3-pane bottom Git Log panel.
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{AppSetup, ColorVal, Edges, Px, Sizing, StyleEntry, StyleId, ValueState};
-use kpui::style::{AlignItems, JustifyContent, PaintStyle};
+use kpui::prelude::{
+    AppSetup, ColorVal, DisplayMode, Edges, Px, Sizing, StyleEntry, StyleId, ValueState,
+};
+use kpui::style::{AlignItems, JustifyContent, PaintStyle, ScrollGutterPolicy};
 use kpui::types::{Color, Corners};
 
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
@@ -49,6 +51,7 @@ pub(crate) struct GitDiffStyles {
     pub(crate) log_lane_colors: [StyleId; 6],
     pub(crate) log_chip: StyleId,
     pub(crate) log_chip_active: StyleId,
+    pub(crate) log_status_badge: StyleId,
 }
 
 /// Registers every Diff and Git Log style using active Dark or Light theme tokens.
@@ -94,6 +97,7 @@ pub(crate) fn register(
         log_lane_colors: log.lane_colors,
         log_chip: log.chip,
         log_chip_active: log.chip_active,
+        log_status_badge: log.status_badge,
     })
 }
 
@@ -136,6 +140,7 @@ struct LogStyleGroup {
     lane_colors: [StyleId; 6],
     chip: StyleId,
     chip_active: StyleId,
+    status_badge: StyleId,
 }
 
 fn register_diff_styles(
@@ -152,7 +157,9 @@ fn register_diff_styles(
     let pane_l = pad_row(grow_min_zero(), 21.0, 4.0, 6.0, 0.0);
     let gutter_l =
         pad_row(fixed(42.0), 21.0, 4.0, 6.0, 0.0).with_justify_content(JustifyContent::End);
-    let scroll_l = column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
+    let scroll_l = column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch)
+        .with_display(DisplayMode::Scroll)
+        .with_scroll_gutter(ScrollGutterPolicy::Overlay);
     let div_v_l = column(fixed(1.0), grow(), no_padding(), AlignItems::Stretch);
     let div_h_l = row(grow(), fixed(1.0), no_padding(), AlignItems::Stretch);
     let tb = container(setup, toolbar_l, colors.dock, colors.text_body, Px(12.0))?;
@@ -189,18 +196,7 @@ fn register_diff_styles(
     )?;
     let dv = container(setup, div_v_l, colors.divider, colors.divider, Px(10.0))?;
     let dh = container(setup, div_h_l, colors.divider, colors.divider, Px(10.0))?;
-    let conn_l = column(fixed(4.0), grow(), no_padding(), AlignItems::Stretch);
-    let conn_bar_l = row(grow(), fixed(4.0), no_padding(), AlignItems::Center).with_gap(Px(2.0));
-    let conn_add = container(setup, conn_l, colors.git_a, colors.git_a, Px(10.0))?;
-    let conn_del = container(setup, conn_l, colors.git_d, colors.git_d, Px(10.0))?;
-    let conn_mod = container(setup, conn_l, colors.git_m, colors.git_m, Px(10.0))?;
-    let conn_bar = container(
-        setup,
-        conn_bar_l,
-        colors.card_elevated,
-        colors.divider,
-        Px(10.0),
-    )?;
+    let (conn_add, conn_del, conn_mod, conn_bar) = register_connector_styles(setup, colors)?;
     Ok(DiffStyleGroup {
         toolbar: tb,
         icon_btn: compact_icon(setup, Color::TRANSPARENT, colors.text_muted)?,
@@ -222,6 +218,26 @@ fn register_diff_styles(
         connector_mod: conn_mod,
         connector_bar: conn_bar,
     })
+}
+
+fn register_connector_styles(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
+    let conn_l = column(fixed(4.0), grow(), no_padding(), AlignItems::Stretch);
+    let conn_bar_l = row(grow(), fixed(4.0), no_padding(), AlignItems::Center).with_gap(Px(2.0));
+    Ok((
+        container(setup, conn_l, colors.git_a, colors.git_a, Px(10.0))?,
+        container(setup, conn_l, colors.git_d, colors.git_d, Px(10.0))?,
+        container(setup, conn_l, colors.git_m, colors.git_m, Px(10.0))?,
+        container(
+            setup,
+            conn_bar_l,
+            colors.card_elevated,
+            colors.divider,
+            Px(10.0),
+        )?,
+    ))
 }
 
 fn pad_row(
@@ -307,6 +323,19 @@ fn register_log_styles(
         lane_colors,
         chip: chip_style(setup, Color::TRANSPARENT, colors.text_muted, colors.divider)?,
         chip_active: chip_style(setup, colors.accent_soft, colors.accent, colors.accent)?,
+        status_badge: container(
+            setup,
+            row(
+                fixed(18.0),
+                fixed(18.0),
+                Edges::new(Px(0.0), Px(2.0), Px(0.0), Px(2.0)),
+                AlignItems::Center,
+            )
+            .with_justify_content(JustifyContent::Center),
+            Color::TRANSPARENT,
+            colors.text_muted,
+            Px(11.0),
+        )?,
     })
 }
 

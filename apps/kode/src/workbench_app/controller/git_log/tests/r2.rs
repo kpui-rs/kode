@@ -56,7 +56,8 @@ fn revert_worktree_hunk_refuses_concurrent_external_write_and_preserves_bytes() 
 
     let external_bytes = b"EXTERNAL CONCURRENT WRITE\nline_2_external\n";
     let file_path = temp.dir.join("race.txt");
-    let err = revert_worktree_hunk_with_hook(&repo, &doc, 0, || {
+    let first_hunk = doc.visible_hunk_ids().first().copied();
+    let err = revert_worktree_hunk_with_hook(&repo, &doc, first_hunk, || {
         std::fs::write(&file_path, external_bytes)
             .unwrap_or_else(|e| panic!("external write failed: {e}"));
     })
