@@ -85,56 +85,59 @@ impl WorkspaceTrustManager {
     pub fn revoke_trust(&self) -> TrustRevocationReport {
         let (report, listeners) = {
             let mut state = write(&self.state);
-            state.current = WorkspaceTrust::Untrusted;
-            let report = TrustRevocationReport::new(
-                std::mem::take(&mut state.queued_tasks),
-                state.published_actions.clone(),
-            );
-            let listeners = state
-                .listeners
-                .iter()
-                .map(|(_, listener)| Arc::clone(listener))
-                .collect::<Vec<_>>();
-            (report, listeners)
+            revoke_state(&mut state)
         };
-        for listener in listeners {
-            listener(&report);
-        }
+        notify_listeners(listeners, &report);
         report
     }
 
-    /// Registers a queued operation so revocation can explicitly cancel it.
-    pub fn register_queued_task(&self, id: impl Into<String>) {
-        push_unique(&mut write(&self.state).queued_tasks, id.into());
+    /// Registers queued work only if trust still holds under the revocation write lock.
+    ///
+    /// Revocation either drains this insertion or wins first and returns `WorkspaceTrustRequired`.
+    pub fn register_queued_task(&self, id: impl Into<String>) -> Result<(), TaskError> {
+        let mut state = write(&self.state);
+        enqueue_trusted_task(&mut state, id.into())
     }
 
-    /// Registers an already-published external action for later reconciliation.
+    /// Registers an already-published external action and retires any queued work with its ID.
     pub fn register_published_action(&self, id: impl Into<String>) {
-        push_unique(&mut write(&self.state).published_actions, id.into());
+        let mut state = write(&self.state);
+        publish_action(&mut state, id.into());
+    }
+
+    /// Authorizes and records a queued task through the canonical task error contract.
+    pub fn enqueue_authorized_task(&self, id: impl Into<String>) -> Result<(), TaskError> {
+        let mut state = write(&self.state);
+        enqueue_trusted_task(&mut state, id.into())
     }
 
     /// Authorizes and records a queued task while holding the same lock used by revocation.
     pub fn queue_task(&self, id: impl Into<String>) -> Result<(), CapabilityAuthorizationError> {
-        let id = id.into();
         let mut state = write(&self.state);
-        authorize_capability("tasks.*", state.current)?;
-        push_unique(&mut state.queued_tasks, id);
-        Ok(())
+        enqueue_trusted_task(&mut state, id.into())
+            .map_err(|_| CapabilityAuthorizationError::WorkspaceTrustRequired)
     }
 
-    /// Registers operation sets before revoking, useful for host adapters with explicit queues.
+    /// Atomically merges historical host operation sets and revokes them.
+    ///
+    /// Supplied IDs are not a new authorization path; the merge and drain share one critical section.
     pub fn revoke_trust_with(
         &self,
         queued_tasks: Vec<String>,
         published_actions: Vec<String>,
     ) -> TrustRevocationReport {
-        for id in queued_tasks {
-            self.register_queued_task(id);
-        }
-        for id in published_actions {
-            self.register_published_action(id);
-        }
-        self.revoke_trust()
+        let (report, listeners) = {
+            let mut state = write(&self.state);
+            for id in queued_tasks {
+                push_unique(&mut state.queued_tasks, id);
+            }
+            for id in published_actions {
+                publish_action(&mut state, id);
+            }
+            revoke_state(&mut state)
+        };
+        notify_listeners(listeners, &report);
+        report
     }
 
     /// Adds a revocation listener and returns its stable registration identifier.
@@ -217,6 +220,43 @@ impl WorkspaceTrustManager {
     }
 }
 
+/// Revokes and drains state while the caller holds the write lock.
+fn revoke_state(state: &mut TrustState) -> (TrustRevocationReport, Vec<RevocationListener>) {
+    state.current = WorkspaceTrust::Untrusted;
+    let report = TrustRevocationReport::new(
+        std::mem::take(&mut state.queued_tasks),
+        state.published_actions.clone(),
+    );
+    let listeners = state
+        .listeners
+        .iter()
+        .map(|(_, listener)| Arc::clone(listener))
+        .collect::<Vec<_>>();
+    (report, listeners)
+}
+
+/// Notifies outside the state lock so listeners can safely re-enter manager methods.
+fn notify_listeners(listeners: Vec<RevocationListener>, report: &TrustRevocationReport) {
+    for listener in listeners {
+        listener(report);
+    }
+}
+
+/// Checks trust and enqueues in one critical section so revocation cannot leave orphaned work.
+fn enqueue_trusted_task(state: &mut TrustState, id: String) -> Result<(), TaskError> {
+    if state.current != WorkspaceTrust::Trusted {
+        return Err(TaskError::WorkspaceTrustRequired);
+    }
+    push_unique(&mut state.queued_tasks, id);
+    Ok(())
+}
+
+/// Moves an ID from pending cancellation to published reconciliation atomically.
+fn publish_action(state: &mut TrustState, id: String) {
+    state.queued_tasks.retain(|candidate| candidate != &id);
+    push_unique(&mut state.published_actions, id);
+}
+
 /// Adds an identifier once while preserving host registration order.
 fn push_unique(values: &mut Vec<String>, id: String) {
     if !values.contains(&id) {
@@ -275,7 +315,7 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(report.clone());
         });
-        manager.register_queued_task(String::from("build"));
+        assert_eq!(manager.register_queued_task(String::from("build")), Ok(()));
         manager.register_published_action(String::from("push-7"));
         let report = manager.revoke_trust();
         assert_eq!(report.cancelled_queued_tasks(), &[String::from("build")]);
@@ -295,6 +335,61 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .len(),
             1
+        );
+    }
+
+    /// Confirms authorization cannot be reused to enqueue after revocation has drained the queue.
+    #[test]
+    fn authorize_revoke_then_register_queued_task_is_rejected() {
+        let manager = WorkspaceTrustManager::new(WorkspaceTrust::Trusted);
+        let task = TaskDescriptor {
+            id: String::from("build"),
+            executable: String::from("cargo"),
+            arguments: vec![String::from("build")],
+        };
+        assert_eq!(manager.authorize_task(&task), Ok(()));
+        manager.revoke_trust();
+        assert_eq!(
+            manager.register_queued_task(String::from("build")),
+            Err(TaskError::WorkspaceTrustRequired)
+        );
+        assert_eq!(
+            manager.enqueue_authorized_task(String::from("build")),
+            Err(TaskError::WorkspaceTrustRequired)
+        );
+        assert_eq!(
+            manager.queue_task(String::from("build")),
+            Err(CapabilityAuthorizationError::WorkspaceTrustRequired)
+        );
+        assert!(manager.queued_tasks().is_empty());
+        assert!(manager.revoke_trust().cancelled_queued_tasks().is_empty());
+    }
+
+    /// Confirms publication retires matching queued work before revocation reports the ID.
+    #[test]
+    fn published_action_retires_matching_queued_task_before_revocation() {
+        let manager = WorkspaceTrustManager::new(WorkspaceTrust::Trusted);
+        assert_eq!(manager.register_queued_task(String::from("build")), Ok(()));
+        manager.register_published_action(String::from("build"));
+        let report = manager.revoke_trust();
+        assert!(report.cancelled_queued_tasks().is_empty());
+        assert_eq!(report.published_actions(), &[String::from("build")]);
+        assert!(manager.queued_tasks().is_empty());
+        assert_eq!(manager.published_actions(), vec![String::from("build")]);
+    }
+
+    /// Confirms the bulk host adapter applies the same disjoint publication invariant.
+    #[test]
+    fn bulk_revocation_retires_published_ids_from_supplied_queue() {
+        let manager = WorkspaceTrustManager::new(WorkspaceTrust::Trusted);
+        let report = manager.revoke_trust_with(
+            vec![String::from("build"), String::from("test")],
+            vec![String::from("build"), String::from("push-7")],
+        );
+        assert_eq!(report.cancelled_queued_tasks(), &[String::from("test")]);
+        assert_eq!(
+            report.published_actions(),
+            &[String::from("build"), String::from("push-7")]
         );
     }
 }
