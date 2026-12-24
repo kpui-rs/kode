@@ -13,7 +13,12 @@ use super::jsonc::JsonValue;
 use super::keymap::KeymapBinding;
 use super::theme::Theme;
 
+mod paths;
 mod resolve;
+pub use paths::{
+    native_user_settings_path, native_user_settings_path_for, native_user_settings_path_for_os,
+    native_user_settings_path_with, native_user_settings_path_with_os, workspace_settings_path,
+};
 pub(super) use resolve::resolve_packs;
 
 /// Stable settings and contribution precedence from lowest to highest authority.

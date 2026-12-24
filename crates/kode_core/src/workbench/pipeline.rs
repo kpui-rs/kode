@@ -18,6 +18,7 @@ use super::pack::{MAX_CONTRIBUTIONS_PER_PACK, SchemaError};
 use super::runtime::{
     MAX_CONFIG_PACKS, MAX_RELOAD_BYTES, MAX_RELOAD_CONTRIBUTIONS, MAX_RELOAD_DIAGNOSTICS,
 };
+use super::trust::is_restricted_setting;
 
 /// Checks source count, total bytes, and stable pack-file identity before parsing.
 pub(super) fn discover(sources: &[ConfigSource]) -> Vec<ConfigDiagnostic> {
@@ -180,6 +181,7 @@ pub(super) fn append_trust_warnings(
     let mut task_ids = BTreeSet::new();
     let mut executable_ids = BTreeSet::new();
     for pack in packs {
+        append_restricted_warnings(pack, diagnostics);
         for item in &pack.tasks {
             if pack.source.tier == ConfigTier::TrustedWorkspace && task_ids.contains(&item.value.id)
             {
@@ -214,6 +216,51 @@ pub(super) fn append_trust_warnings(
             }
             executable_ids.insert(identity);
         }
+    }
+}
+
+/// Emits non-blocking diagnostics for each restricted untrusted workspace contribution.
+fn append_restricted_warnings(pack: &WorkbenchPack, diagnostics: &mut Vec<ConfigDiagnostic>) {
+    if pack.source.tier != ConfigTier::TrustedWorkspace {
+        return;
+    }
+    for item in &pack.settings {
+        if is_restricted_setting(&item.value.0) {
+            push_diagnostic(
+                diagnostics,
+                trust_warning(
+                    pack,
+                    &item.field_path,
+                    item.line,
+                    item.column,
+                    "untrusted workspace setting is restricted",
+                ),
+            );
+        }
+    }
+    for item in &pack.tasks {
+        push_diagnostic(
+            diagnostics,
+            trust_warning(
+                pack,
+                &item.field_path,
+                item.line,
+                item.column,
+                "untrusted workspace task requires explicit trust",
+            ),
+        );
+    }
+    for item in &pack.executables {
+        push_diagnostic(
+            diagnostics,
+            trust_warning(
+                pack,
+                &item.field_path,
+                item.line,
+                item.column,
+                "untrusted workspace executable requires explicit trust",
+            ),
+        );
     }
 }
 

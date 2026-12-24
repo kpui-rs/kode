@@ -1,26 +1,37 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Validated dock layout presets with a closed set of host panel identifiers.
+//! Validated dock layout presets and stable workbench panel identities.
 
 use std::collections::BTreeSet;
 use std::fmt;
 
 /// Maximum panel entries accepted in one dock preset.
 pub const MAX_DOCK_PANELS: usize = 16;
-
-const KNOWN_PANELS: &[&str] = &[
-    "editor",
-    "explorer",
-    "extensions",
-    "output",
-    "preview",
-    "problems",
-    "run",
+/// Stable version-seven tool-window catalog; editor documents are not tool-window duplicates.
+pub const PANEL_IDS: &[&str] = &[
+    "project",
     "search",
-    "source-control",
+    "commit",
+    "outline",
+    "git",
     "terminal",
+    "problems",
+    "output",
+    "plugins",
+    "notifications",
+    "preview",
 ];
+/// Editor identity retained only for layout compatibility and migration handling.
+pub const EDITOR_PANEL_ID: &str = "editor";
+/// Version-one identifiers accepted at the session migration boundary.
+pub const LEGACY_PANEL_IDS: &[&str] = &["explorer", "extensions", "source-control", "run"];
+/// Prefix used for a preserved slot whose implementation is temporarily unavailable.
+pub const PLACEHOLDER_PANEL_PREFIX: &str = "placeholder:";
+/// Prefix used for extension-owned panel identities.
+pub const PLUGIN_PANEL_PREFIX: &str = "plugin:";
+/// Layout-compatible IDs in addition to the stable tool-window catalog.
+pub const LAYOUT_COMPAT_PANEL_IDS: &[&str] = &[EDITOR_PANEL_ID];
 
 /// One visible dock panel and its normalized share of a dock region.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,7 +45,7 @@ impl DockPane {
     /// Creates a panel placement after validating its host identifier and ratio.
     pub fn new(panel_id: impl Into<String>, ratio: f64) -> Result<Self, DockError> {
         let panel_id = panel_id.into();
-        if !KNOWN_PANELS.contains(&panel_id.as_str()) {
+        if !is_known_panel(&panel_id) {
             return Err(DockError::UnknownPanel);
         }
         if !ratio.is_finite() || ratio <= 0.0 || ratio > 1.0 {
@@ -123,10 +134,55 @@ impl fmt::Display for DockError {
 
 impl std::error::Error for DockError {}
 
-/// Returns whether a stable panel id belongs to the built-in host panel set.
+/// Returns whether an ID belongs to the stable v7 tool-window catalog.
+#[must_use]
+pub fn is_stable_panel(panel_id: &str) -> bool {
+    PANEL_IDS.contains(&panel_id)
+}
+
+/// Returns whether an ID is a legacy v1 panel name handled by session migration.
+#[must_use]
+pub fn is_legacy_panel(panel_id: &str) -> bool {
+    LEGACY_PANEL_IDS.contains(&panel_id)
+}
+
+/// Returns whether an ID is a non-empty extension-owned panel identity.
+#[must_use]
+pub fn is_plugin_panel(panel_id: &str) -> bool {
+    valid_prefixed_id(panel_id, PLUGIN_PANEL_PREFIX)
+}
+
+/// Returns whether an ID explicitly marks a preserved placeholder slot.
+#[must_use]
+pub fn is_placeholder_panel(panel_id: &str) -> bool {
+    valid_prefixed_id(panel_id, PLACEHOLDER_PANEL_PREFIX)
+}
+
+/// Returns whether a panel can be retained in a persisted session layout.
+#[must_use]
+pub fn is_session_panel(panel_id: &str) -> bool {
+    is_known_panel(panel_id) || is_legacy_panel(panel_id)
+}
+
+/// Returns whether a stable, compatibility, plugin, or placeholder panel is host-visible.
 #[must_use]
 pub fn is_known_panel(panel_id: &str) -> bool {
-    KNOWN_PANELS.contains(&panel_id)
+    is_stable_panel(panel_id)
+        || panel_id == EDITOR_PANEL_ID
+        || is_plugin_panel(panel_id)
+        || is_placeholder_panel(panel_id)
+}
+
+/// Validates the suffix of a namespaced persistent panel ID.
+fn valid_prefixed_id(panel_id: &str, prefix: &str) -> bool {
+    let Some(suffix) = panel_id.strip_prefix(prefix) else {
+        return false;
+    };
+    !suffix.is_empty()
+        && panel_id.len() <= 128
+        && !suffix
+            .chars()
+            .any(|character| character.is_whitespace() || character <= '\u{001f}')
 }
 
 #[cfg(test)]
@@ -162,5 +218,32 @@ mod tests {
             duplicate_error,
             Err(DockError::PanelCountExceeded)
         ));
+    }
+
+    /// Confirms the v7 catalog is stable while legacy names require migration.
+    #[test]
+    fn stable_catalog_and_compatibility_ids_are_distinct() {
+        for panel in [
+            "project",
+            "search",
+            "commit",
+            "outline",
+            "git",
+            "terminal",
+            "problems",
+            "output",
+            "plugins",
+            "notifications",
+            "preview",
+        ] {
+            assert!(is_stable_panel(panel));
+            assert!(is_known_panel(panel));
+        }
+        assert!(!is_stable_panel("editor"));
+        assert!(is_known_panel("editor"));
+        assert!(!is_known_panel("explorer"));
+        assert!(is_session_panel("explorer"));
+        assert!(is_plugin_panel("plugin:example"));
+        assert!(is_placeholder_panel("placeholder:run"));
     }
 }
