@@ -23,8 +23,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use kode_core::WorkbenchSettings;
-use kpui::prelude::{AppSetup, Application, SlotWriter, ValueState};
-use kpui::types::ScopeId;
+use kpui::prelude::{AppSetup, Application, CloseDecision, SlotWriter, ValueState};
+use kpui::types::{ScopeId, WindowId};
 
 use self::chrome::ChromeStyles;
 pub(crate) use self::controller::KodeWorkbench;
@@ -95,6 +95,15 @@ impl Application for WorkbenchApp {
     /// Retains a no-op framework reducer because all domain transactions use their own services.
     fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
         reduce_noop
+    }
+
+    /// Vetoes unapproved destructive close while any workbench domain still has a blocker.
+    fn on_close_requested(&mut self, _state: &mut Self::State, _window: WindowId) -> CloseDecision {
+        self.controller
+            .try_borrow_mut()
+            .map_or(CloseDecision::Veto, |mut controller| {
+                controller.resolve_close(false)
+            })
     }
 }
 

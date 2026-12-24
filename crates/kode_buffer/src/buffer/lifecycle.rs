@@ -27,6 +27,12 @@ impl TextBuffer {
             text,
         )
     }
+
+    /// Creates an in-memory document with an identity allocated by the owning registry.
+    pub fn new_with_id(text: &str, id: DocumentId) -> BufferIoResult<Self> {
+        Self::from_text_with_id(id, text)
+    }
+
     /// Creates a new disk-backed UTF-8 document that does not exist yet.
     pub fn create(path: impl AsRef<Path>, text: &str) -> BufferIoResult<Self> {
         let path = path.as_ref().to_path_buf();

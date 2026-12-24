@@ -156,6 +156,12 @@ impl TextBuffer {
         self.backing_path.as_deref()
     }
 
+    /// Rebinds only the logical save target after a rename, preserving content and history.
+    /// The pinned source fingerprint still prevents a different file from being overwritten.
+    pub fn rebind_logical_path(&mut self, new_path: impl AsRef<Path>) {
+        self.metadata.path = Some(new_path.as_ref().to_path_buf());
+    }
+
     /// Returns the identity captured from the private backing handle.
     #[must_use]
     pub const fn backing_fingerprint(&self) -> Option<FileFingerprint> {

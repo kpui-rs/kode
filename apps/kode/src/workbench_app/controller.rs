@@ -3,19 +3,22 @@
 //! Stateful product controller joining workspace, documents, services, and preview panels.
 
 mod actions;
+mod close;
 mod documents;
 mod view;
 mod workspace;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
 use kode_buffer::TextBuffer;
 use kode_core::search::GlobalSearchEngine;
 use kode_core::services::CommandOwnerLease;
 use kode_core::services::{
-    CommandContext, CommandId, CommandRegistry, ContextKeyService, InputDisposition, InputEvent,
+    CloseNegotiationReport, CommandContext, CommandId, CommandRegistry, ContextKeyService,
+    DocumentId, DocumentRegistry, InputDisposition, InputEvent, SaveStatusRecord,
 };
 #[cfg(test)]
 use kode_core::workbench::ConfigSource;
@@ -23,8 +26,12 @@ use kode_core::workbench::WorkbenchRuntime;
 use kode_core::workspace::{StdWorkspaceFs, WorkspaceTree};
 use kode_terminal::driver::TerminalTransport;
 
-use super::commands::{CommandRuntime, WorkbenchAction, create_command_runtime};
-use super::editor::{DocumentTab, EditorComposition};
+#[cfg(test)]
+use super::commands::CommandDispatchState;
+use super::commands::{
+    CommandRuntime, DispatchTargetGuard, PendingCommand, create_command_runtime,
+};
+use super::editor::EditorComposition;
 use super::git::GitPanel;
 use super::lsp::LspIntegration;
 use super::preview::PreviewRouter;
@@ -43,15 +50,18 @@ pub(crate) struct KodeWorkbench {
     explorer: ExplorerController,
     search: SearchPanelController,
     runtime: WorkbenchRuntime,
-    #[allow(
-        dead_code,
-        reason = "The interactive workbench host dispatches commands through this registry."
-    )]
     commands: CommandRegistry,
     command_leases: Vec<CommandOwnerLease>,
-    pending_actions: Arc<Mutex<Vec<WorkbenchAction>>>,
-    documents: BTreeMap<String, DocumentTab>,
-    active_document: Option<String>,
+    pending_actions: Arc<Mutex<VecDeque<PendingCommand>>>,
+    #[cfg(test)]
+    command_dispatch: Arc<Mutex<CommandDispatchState>>,
+    registry: DocumentRegistry,
+    save_issues: BTreeMap<DocumentId, SaveStatusRecord>,
+    last_save_status: Option<SaveStatusRecord>,
+    pending_close_report: Option<CloseNegotiationReport>,
+    git_refresh_dirty: bool,
+    #[cfg(test)]
+    forced_pending_wal: std::collections::BTreeSet<DocumentId>,
     editor: EditorComposition,
     terminal: TerminalSlot,
     git: GitPanel,
@@ -86,22 +96,19 @@ impl KodeWorkbench {
             registry: commands,
             leases: command_leases,
             pending_actions,
+            dispatch: _command_dispatch,
         } = create_command_runtime()?;
-        let mut editor = EditorComposition::new()?;
-        let buffer = TextBuffer::new(DEFAULT_DOCUMENT)
+        let mut registry = DocumentRegistry::new();
+        registry
+            .open_welcome(DEFAULT_DOCUMENT)
             .map_err(|error| format!("welcome document could not be created: {error}"))?;
-        let tab = DocumentTab::new("main.rs", buffer);
-        editor.refresh(&tab)?;
-        let mut documents = BTreeMap::new();
-        documents.insert(tab.display_path().to_owned(), tab);
+        let mut editor = EditorComposition::new()?;
         let terminal = TerminalSlot::new();
         let git = GitPanel::new(root.clone());
         let preview = PreviewRouter::default();
         let trust = runtime.trust().current();
         let mut lsp = LspIntegration::new(trust)?;
-        if let Some(tab) = documents.values().next() {
-            lsp.refresh_stamp(tab.buffer(), editor.grammar_generation())?;
-        }
+        refresh_initial_document(&registry, &mut editor, &mut lsp)?;
         let _service_views = (
             runtime.themes(),
             runtime.keymaps(),
@@ -110,12 +117,7 @@ impl KodeWorkbench {
             runtime.sessions(),
             runtime.recovery(),
         );
-        let initial_directory = explorer
-            .snapshot()
-            .rows
-            .into_iter()
-            .find(|row| row.depth == 1 && row.has_children)
-            .map(|row| row.path);
+        let initial_directory = first_expandable_directory(&explorer);
         let mut workbench = Self {
             root,
             explorer,
@@ -124,8 +126,15 @@ impl KodeWorkbench {
             commands,
             command_leases,
             pending_actions,
-            documents,
-            active_document: Some("main.rs".to_owned()),
+            #[cfg(test)]
+            command_dispatch: _command_dispatch,
+            registry,
+            save_issues: BTreeMap::new(),
+            last_save_status: None,
+            pending_close_report: None,
+            git_refresh_dirty: false,
+            #[cfg(test)]
+            forced_pending_wal: std::collections::BTreeSet::new(),
             editor,
             terminal,
             git,
@@ -257,13 +266,16 @@ impl KodeWorkbench {
     )]
     pub(crate) fn execute_command(&mut self, id: &str) -> Result<(), String> {
         let command_id = CommandId::new(id);
-        self.commands
-            .execute(
+        let target = self.command_target();
+        let execution = {
+            let _target_guard = DispatchTargetGuard::new(target);
+            self.commands.execute(
                 &command_id,
                 &CommandContext::default(),
                 &ContextKeyService::default(),
             )
-            .map_err(|error| format!("workbench command failed: {error:?}"))?;
+        };
+        execution.map_err(|error| format!("workbench command failed: {error:?}"))?;
         self.apply_queued_actions()
     }
 
@@ -296,6 +308,30 @@ impl KodeWorkbench {
         self.git
             .unstage_first_hunk(tab.display_path(), tab.buffer())
     }
+}
+
+/// Finds the first directory that startup should expand without scanning the full tree.
+fn first_expandable_directory(explorer: &ExplorerController) -> Option<String> {
+    explorer
+        .snapshot()
+        .rows
+        .into_iter()
+        .find(|row| row.depth == 1 && row.has_children)
+        .map(|row| row.path)
+}
+
+/// Builds the first editor and language projections from the registry-owned welcome document.
+fn refresh_initial_document(
+    registry: &DocumentRegistry,
+    editor: &mut EditorComposition,
+    lsp: &mut LspIntegration,
+) -> Result<(), String> {
+    let tab = registry
+        .active_document()
+        .ok_or_else(|| "welcome document is unavailable".to_owned())?;
+    editor.refresh(tab)?;
+    lsp.refresh_stamp(tab.buffer(), editor.grammar_generation())
+        .map(|_| ())
 }
 
 /// Recovers poisoned controller locks without discarding the last owned state.
