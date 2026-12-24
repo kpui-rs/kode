@@ -13,8 +13,8 @@ use kode_buffer::{
 use kode_core::services::DocumentId;
 use kode_editor::commands::{move_lines_down, move_lines_up};
 
-use self::history::CursorHistoryEntry;
 pub(super) use self::history::DocumentUndoState;
+use self::history::{CursorHistoryEntry, minimal_byte_diff};
 use self::search::collect_bounded_matches;
 #[cfg(test)]
 use self::search::word_range_at;
@@ -412,14 +412,18 @@ impl KodeWorkbench {
             .collect();
         let mut saved = 0_usize;
         for (doc_id, resource_id) in targets {
-            let outcome = {
+            let (before_gen, outcome, after_gen) = {
                 let tab = self
                     .registry
                     .document_mut(doc_id)
                     .ok_or_else(|| "dirty document state is unavailable".to_string())?;
-                tab.buffer_mut()
+                let before_gen = tab.buffer().source_generation();
+                let outcome = tab
+                    .buffer_mut()
                     .save()
-                    .map_err(|error| format!("auto-save failed: {error}"))?
+                    .map_err(|error| format!("auto-save failed: {error}"))?;
+                let after_gen = tab.buffer().source_generation();
+                (before_gen, outcome, after_gen)
             };
             let published = matches!(
                 outcome,
@@ -428,51 +432,26 @@ impl KodeWorkbench {
                     | SaveOutcome::CommittedDurabilityUncertain { .. }
             );
             self.record_save_outcome(doc_id, resource_id, &outcome);
-            if published {
-                if active_doc_id == Some(doc_id)
-                    && let Some(tab) = self.registry.document(doc_id)
-                {
+            // Invalidate/refresh LSP whenever source_generation actually advanced (including
+            // RecoveryRequired after digest adoption), independent of committed-save count.
+            if (published || after_gen != before_gen)
+                && let Some(tab) = self.registry.document(doc_id)
+            {
+                if active_doc_id == Some(doc_id) {
                     let _ = self.editor.refresh(tab);
                     let grammar_generation = self.editor.grammar_generation();
                     let _ = self.lsp.refresh_stamp(tab.buffer(), grammar_generation);
-                } else if let Some(tab) = self.registry.document(doc_id) {
+                } else {
                     self.lsp
                         .invalidate_document_diagnostics(tab.buffer().id().raw());
                 }
+            }
+            if published {
                 saved = saved.saturating_add(1);
             }
         }
         Ok(saved)
     }
-}
-
-/// Computes the narrowest UTF-8-aligned byte replacement converting `old` into `new`.
-fn minimal_byte_diff<'a>(old: &str, new: &'a str) -> (u64, u64, &'a str) {
-    let old_b = old.as_bytes();
-    let new_b = new.as_bytes();
-    let mut prefix = 0_usize;
-    let max_prefix = old_b.len().min(new_b.len());
-    while prefix < max_prefix && old_b[prefix] == new_b[prefix] {
-        prefix += 1;
-    }
-    while prefix > 0 && (!old.is_char_boundary(prefix) || !new.is_char_boundary(prefix)) {
-        prefix -= 1;
-    }
-    let mut suffix = 0_usize;
-    let max_suffix = (old_b.len() - prefix).min(new_b.len() - prefix);
-    while suffix < max_suffix && old_b[old_b.len() - 1 - suffix] == new_b[new_b.len() - 1 - suffix]
-    {
-        suffix += 1;
-    }
-    while suffix > 0
-        && (!old.is_char_boundary(old_b.len() - suffix)
-            || !new.is_char_boundary(new_b.len() - suffix))
-    {
-        suffix -= 1;
-    }
-    let old_end = old_b.len() - suffix;
-    let new_end = new_b.len() - suffix;
-    (prefix as u64, old_end as u64, &new[prefix..new_end])
 }
 
 /// Computes the 0-based inclusive line range targeted by a line-move command.

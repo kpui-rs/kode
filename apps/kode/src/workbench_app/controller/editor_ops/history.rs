@@ -153,6 +153,35 @@ impl KodeWorkbench {
     }
 }
 
+/// Computes the narrowest UTF-8-aligned byte replacement converting `old` into `new`.
+pub(super) fn minimal_byte_diff<'a>(old: &str, new: &'a str) -> (u64, u64, &'a str) {
+    let old_b = old.as_bytes();
+    let new_b = new.as_bytes();
+    let mut prefix = 0_usize;
+    let max_prefix = old_b.len().min(new_b.len());
+    while prefix < max_prefix && old_b[prefix] == new_b[prefix] {
+        prefix += 1;
+    }
+    while prefix > 0 && (!old.is_char_boundary(prefix) || !new.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+    let mut suffix = 0_usize;
+    let max_suffix = (old_b.len() - prefix).min(new_b.len() - prefix);
+    while suffix < max_suffix && old_b[old_b.len() - 1 - suffix] == new_b[new_b.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    while suffix > 0
+        && (!old.is_char_boundary(old_b.len() - suffix)
+            || !new.is_char_boundary(new_b.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    let old_end = old_b.len() - suffix;
+    let new_end = new_b.len() - suffix;
+    (prefix as u64, old_end as u64, &new[prefix..new_end])
+}
+
 /// Maps one byte offset across a replacement `[start, from_end)` -> `[start, to_end)`.
 fn map_offset(offset: u64, start: u64, from_end: u64, to_end: u64) -> u64 {
     if offset <= start {

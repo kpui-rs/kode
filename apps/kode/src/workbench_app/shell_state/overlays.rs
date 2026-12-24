@@ -59,7 +59,6 @@ pub(crate) struct Wave6ShellState {
     pub(crate) find_match_status: Option<String>,
     pub(crate) git_log_query: String,
     pub(crate) pending_paste: VecDeque<PendingPasteTarget>,
-    pub(crate) queued_pastes: u8,
     pub(crate) pending_cut: Option<PendingCutTarget>,
     pub(crate) pending_explorer_reveal: bool,
 }

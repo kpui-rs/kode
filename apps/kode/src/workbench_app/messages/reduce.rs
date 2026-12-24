@@ -221,6 +221,10 @@ fn reduce_document_message(
             } else {
                 with_controller(state, KodeWorkbench::preview_active_markdown)?;
                 state.shell.preview_active = true;
+                state.shell.w6.find_open = false;
+                if state.shell.active_input == ActiveInput::EditorFind {
+                    state.shell.active_input = ActiveInput::Editor;
+                }
                 Ok(())
             }
         }

@@ -37,7 +37,7 @@ use self::cursor::ViewCursorState;
 pub(crate) use self::git_log::{DiffViewData, GitLogController, GitLogViewData};
 #[cfg(test)]
 pub(crate) use self::view::explorer_visible_rows;
-pub(crate) use self::view::{editor_line_budget, terminal_visible_rows};
+pub(crate) use self::view::{editor_line_budget, terminal_visible_rows_for_area};
 use super::clipboard::FileClipboard;
 #[cfg(test)]
 use super::commands::CommandDispatchState;

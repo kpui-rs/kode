@@ -69,6 +69,27 @@ impl KodeWorkbench {
         drawer: DrawerMode,
         panes: &crate::workbench_app::shell_state::PaneScrollOffsets,
     ) -> WorkbenchView {
+        self.view_for_viewport_with_terminal_rows(
+            viewport,
+            drawer,
+            panes,
+            terminal_visible_rows_for_area(
+                viewport.height.0,
+                drawer,
+                self.is_diff_toolbar_active(),
+                crate::workbench_app::shell_state::DockArea::Bottom,
+            ),
+        )
+    }
+
+    /// Builds chrome with an explicit terminal row budget derived from the terminal's actual dock.
+    pub(crate) fn view_for_viewport_with_terminal_rows(
+        &self,
+        viewport: Size<Px>,
+        drawer: DrawerMode,
+        panes: &crate::workbench_app::shell_state::PaneScrollOffsets,
+        term_rows: usize,
+    ) -> WorkbenchView {
         let active = self.active_tab();
         let active_path = active
             .map(|tab| tab.display_path().to_string())
@@ -122,10 +143,7 @@ impl KodeWorkbench {
             vim_badge: self.editor.vim_enabled().then_some("NORMAL"),
             preview_label: self.preview.active_label(),
             preview_snapshot: self.preview_snapshot(),
-            terminal: self.terminal.screen_view(
-                panes.terminal,
-                terminal_visible_rows(viewport.height.0, drawer, diff_toolbar),
-            ),
+            terminal: self.terminal.screen_view(panes.terminal, term_rows),
             search: self.search_projection(viewport.height.0, drawer, diff_toolbar, panes.search),
             outline,
             outline_total,
@@ -320,17 +338,37 @@ pub(crate) const TERMINAL_CHROME_OVERHEAD_PX: f32 = 108.0;
 /// Fixed rendered height of each monospace terminal row.
 pub(crate) const TERMINAL_ROW_HEIGHT_PX: f32 = 22.0;
 
-/// Computes how many complete 22px terminal grid rows fit in the active drawer allocation.
-/// Returns `0` when the drawer leaves less than one complete row so emit/resize never clip.
-pub(crate) fn terminal_visible_rows(
+/// Computes visible 22px terminal rows from the terminal's actual dock placement.
+pub(crate) fn terminal_visible_rows_for_area(
     viewport_height: f32,
     drawer: DrawerMode,
     diff_toolbar: bool,
+    area: crate::workbench_app::shell_state::DockArea,
 ) -> usize {
-    if !viewport_height.is_finite() || drawer == DrawerMode::Hidden {
+    if !viewport_height.is_finite() {
         return 0;
     }
-    let body_height = if drawer == DrawerMode::FullBody {
+    let body_height = if area != crate::workbench_app::shell_state::DockArea::Bottom {
+        let bottom_h = if drawer == DrawerMode::Split {
+            split_bottom_height(viewport_height, diff_toolbar)
+        } else {
+            0.0
+        };
+        let diff_extra = if drawer == DrawerMode::Split && diff_toolbar {
+            DIFF_TOOLBAR_HEIGHT_PX
+        } else {
+            0.0
+        };
+        viewport_height
+            - TOPBAR_HEIGHT_PX
+            - STATUSBAR_HEIGHT_PX
+            - VERTICAL_CHROME_GAPS_PX
+            - bottom_h
+            - diff_extra
+            - TERMINAL_CHROME_OVERHEAD_PX
+    } else if drawer == DrawerMode::Hidden {
+        return 0;
+    } else if drawer == DrawerMode::FullBody {
         viewport_height - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX - TERMINAL_CHROME_OVERHEAD_PX
     } else {
         split_bottom_height(viewport_height, diff_toolbar) - TERMINAL_CHROME_OVERHEAD_PX

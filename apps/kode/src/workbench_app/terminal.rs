@@ -38,6 +38,7 @@ pub(crate) struct TerminalSlot {
     last_summary_fingerprint: SummaryFingerprint,
     confirm_close: TerminalConfirmClose,
     desired_size: (u16, u16),
+    last_synced_resize: Option<(TerminalSessionId, u16, u16)>,
 }
 
 impl TerminalSlot {
@@ -58,6 +59,7 @@ impl TerminalSlot {
             last_summary_fingerprint: Vec::new(),
             confirm_close: TerminalConfirmClose::Running,
             desired_size: (80, 24),
+            last_synced_resize: None,
         }
     }
 
@@ -199,6 +201,13 @@ impl TerminalSlot {
         let closed = self.manager.close_session(active).is_ok();
         if closed {
             self.mirrors.remove(&active);
+            self.last_synced_resize = None;
+            if let Some(next_id) = self.manager.active_session_id()
+                && let Some(session) = self.manager.session(next_id)
+            {
+                let _ = session.resize(self.desired_size.0, self.desired_size.1);
+                self.last_synced_resize = Some((next_id, self.desired_size.0, self.desired_size.1));
+            }
         }
         closed
     }
@@ -240,15 +249,19 @@ impl TerminalSlot {
         switched
     }
 
-    /// Persists desired drawer dimensions and queues a non-blocking resize on the active session.
+    /// Persists desired drawer dimensions and resizes the active PTY only when changed.
     pub(crate) fn resize_active(&mut self, cols: u16, rows: u16) {
         let next = (cols.max(1), rows.max(1));
         self.desired_size = next;
         let Some(active) = self.manager.active_session_id() else {
             return;
         };
+        if self.last_synced_resize == Some((active, next.0, next.1)) {
+            return;
+        }
         if let Some(session) = self.manager.session(active) {
             let _ = session.resize(next.0, next.1);
+            self.last_synced_resize = Some((active, next.0, next.1));
         }
     }
 

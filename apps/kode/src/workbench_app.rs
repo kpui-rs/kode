@@ -163,8 +163,19 @@ impl Application for WorkbenchApp {
                 diff_layout,
             );
             controller.git_log_mut().set_diff_viewport_rows(diff_rows);
-            let view =
-                controller.view_for_viewport_with_panes(viewport, drawer, &state.0.shell.w6.scroll);
+            let term_rows = sync_terminal_geometry(
+                &mut controller,
+                &state.0.shell,
+                viewport,
+                drawer,
+                diff_toolbar,
+            );
+            let view = controller.view_for_viewport_with_terminal_rows(
+                viewport,
+                drawer,
+                &state.0.shell.w6.scroll,
+                term_rows,
+            );
             (view, drawer, diff_toolbar, service_error)
         };
         let notice = state.0.shell.notice.as_deref().or(service_error.as_deref());
@@ -245,12 +256,13 @@ impl Application for WorkbenchApp {
                 diff_layout,
             );
             controller.git_log_mut().set_diff_viewport_rows(diff_rows);
-            let term_cols = (viewport.width.0 / 8.5).floor().clamp(40.0, 240.0) as u16;
-            let term_rows =
-                controller::terminal_visible_rows(viewport.height.0, drawer, diff_toolbar);
-            if term_rows > 0 {
-                controller.resize_terminal(term_cols, term_rows as u16);
-            }
+            let _ = sync_terminal_geometry(
+                &mut controller,
+                &state.0.shell,
+                viewport,
+                drawer,
+                diff_toolbar,
+            );
         }
         let compact = viewport.width.0 < 680.0;
         let next_key = (
@@ -302,6 +314,32 @@ impl Application for WorkbenchApp {
         }
         commands
     }
+}
+
+/// Computes exact terminal row budget from its live dock placement and syncs PTY dimensions.
+fn sync_terminal_geometry(
+    controller: &mut KodeWorkbench,
+    shell: &shell_state::ShellState,
+    viewport: Size<Px>,
+    drawer: DrawerMode,
+    diff_toolbar: bool,
+) -> usize {
+    let area = shell
+        .placement(shell_state::PanelId::Terminal)
+        .zone
+        .dock_area();
+    let term_rows =
+        controller::terminal_visible_rows_for_area(viewport.height.0, drawer, diff_toolbar, area);
+    if term_rows > 0 {
+        let rail_w = if area != shell_state::DockArea::Bottom {
+            270.0_f32
+        } else {
+            (viewport.width.0 - 76.0).max(160.0)
+        };
+        let term_cols = (rail_w / 8.5).floor().clamp(20.0, 240.0) as u16;
+        controller.resize_terminal(term_cols, term_rows as u16);
+    }
+    term_rows
 }
 
 /// Builds one redacted semantic summary without creating a native window.

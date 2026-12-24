@@ -58,8 +58,8 @@ fn emit_session_tabs(
             node.child(1),
             context.styles.shell.frame.topbar_group,
             |writer| {
-                let cap = terminal_tab_capacity(context);
-                let (tab_window, start_idx) = visible_terminal_tabs(sessions, cap);
+                let (tab_window, start_idx) =
+                    visible_terminal_tabs_for_width(sessions, terminal_rail_budget_px(context));
                 if start_idx > 0
                     && let Some(route) = switch_session_route
                 {
@@ -119,37 +119,78 @@ fn emit_session_tabs(
     });
 }
 
-/// Computes how many session pills fit inside the live rail width after reserving `‹` and `›`.
-fn terminal_tab_capacity(context: &RenderContext<'_>) -> usize {
-    let left_dock = if context.left_visible
-        && context.drawer != crate::workbench_app::shell_state::DrawerMode::FullBody
-    {
-        270.0
-    } else {
-        0.0
-    };
-    let right_dock = if context.right_visible
-        && context.drawer != crate::workbench_app::shell_state::DrawerMode::FullBody
-    {
-        286.0
-    } else {
-        0.0
-    };
-    let available = (context.viewport.width.0 - 76.0 - left_dock - right_dock - 72.0).max(88.0);
-    (available / 88.0).floor().clamp(1.0, 12.0) as usize
+/// Computes the allocated pixel width for the terminal session tab rail.
+fn terminal_rail_budget_px(context: &RenderContext<'_>) -> f32 {
+    let in_side = context
+        .shell
+        .placement(crate::workbench_app::shell_state::PanelId::Terminal)
+        .zone
+        .dock_area()
+        != crate::workbench_app::shell_state::DockArea::Bottom;
+    if in_side {
+        return 250.0;
+    }
+    (context.viewport.width.0 - 76.0 - 20.0).max(88.0)
 }
 
-/// Returns a bounded tab slice centered on the active session plus its starting index.
-fn visible_terminal_tabs(sessions: &[TerminalTabView], cap: usize) -> (&[TerminalTabView], usize) {
-    if sessions.len() <= cap || cap == 0 {
+/// Conservatively matches the `ControlStyles::button_for` tier width plus inter-pill gap.
+fn estimate_chip_width_px(label: &str) -> f32 {
+    let chars = label.chars().count();
+    let pill = if chars <= 4 {
+        64.0
+    } else if chars <= 6 {
+        76.0
+    } else if chars <= 8 {
+        92.0
+    } else {
+        112.0
+    };
+    pill + 6.0
+}
+
+/// Fits actual session-pill widths around the active tab after reserving both `‹` and `›`.
+fn visible_terminal_tabs_for_width(
+    sessions: &[TerminalTabView],
+    rail_width_px: f32,
+) -> (&[TerminalTabView], usize) {
+    if sessions.is_empty() {
+        return (&[], 0);
+    }
+    let total_width: f32 = sessions
+        .iter()
+        .map(|s| estimate_chip_width_px(&s.label))
+        .sum();
+    if total_width <= rail_width_px {
         return (sessions, 0);
     }
+    let budget = (rail_width_px - 88.0).max(64.0);
     let active = sessions.iter().position(|t| t.active).unwrap_or(0);
-    let start = active
-        .saturating_add(1)
-        .saturating_sub(cap)
-        .min(sessions.len().saturating_sub(cap));
-    (&sessions[start..start + cap], start)
+    let mut start = active;
+    let mut end = active + 1;
+    let mut used = estimate_chip_width_px(&sessions[active].label);
+    loop {
+        let mut grew = false;
+        if end < sessions.len() {
+            let w = estimate_chip_width_px(&sessions[end].label);
+            if used + w <= budget {
+                used += w;
+                end += 1;
+                grew = true;
+            }
+        }
+        if start > 0 {
+            let w = estimate_chip_width_px(&sessions[start - 1].label);
+            if used + w <= budget {
+                used += w;
+                start -= 1;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    (&sessions[start..end], start)
 }
 
 /// Emits either lifecycle empty guidance or bounded monospace rows with a visible block cursor.
@@ -180,10 +221,16 @@ fn emit_grid_body(
             return;
         }
         if screen.lines.is_empty() {
-            let msg = if crate::workbench_app::controller::terminal_visible_rows(
+            let area = context
+                .shell
+                .placement(crate::workbench_app::shell_state::PanelId::Terminal)
+                .zone
+                .dock_area();
+            let msg = if crate::workbench_app::controller::terminal_visible_rows_for_area(
                 context.viewport.height.0,
                 context.drawer,
                 context.diff_toolbar,
+                area,
             ) == 0
             {
                 "高度不足"

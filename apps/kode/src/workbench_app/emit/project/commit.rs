@@ -295,11 +295,14 @@ fn emit_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
         if context.shell.commit_message.is_empty() {
             writer.text_static(node.child(2), context.styles.text.dim, "提交信息…");
         } else {
-            writer.text_styled(
-                node.child(2),
-                context.styles.text.body,
-                &context.shell.commit_message,
-            );
+            let msg = &context.shell.commit_message;
+            let count = msg.chars().count();
+            let display: String = if count > 1024 {
+                format!("…{}", msg.chars().skip(count - 1023).collect::<String>())
+            } else {
+                msg.clone()
+            };
+            writer.text_styled(node.child(2), context.styles.text.body, &display);
         }
         writer.end();
 

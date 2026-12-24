@@ -11,10 +11,32 @@ use super::super::{diff_toolbar_active, has_blocking_overlay, with_notice};
 use super::run_find;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::overlays::PendingPasteTarget;
-use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+use crate::workbench_app::shell_state::{
+    ActiveCenterSurface, ActiveInput, CenterSurfaceInputs, PanelId,
+};
 
 /// Maximum single-line query length accepted into Find, Search, and Git Log Filter inputs.
 const MAX_QUERY_BYTES: usize = 1024;
+/// Maximum commit-message length accepted via clipboard paste.
+const MAX_COMMIT_BYTES: usize = 16 * 1024;
+/// Maximum queued sequential paste targets retained before surfacing backpressure notice.
+pub(super) const MAX_PENDING_PASTES: usize = 64;
+
+/// Returns whether the center Editor surface owns input (excluding Preview and Diff).
+fn editor_surface_is_active(state: &WorkbenchState) -> bool {
+    if has_blocking_overlay(state) {
+        return false;
+    }
+    let (diff_active, has_preview_snapshot) =
+        state.controller.try_borrow().map_or((true, true), |c| {
+            (c.is_diff_toolbar_active(), c.has_preview_snapshot())
+        });
+    state.shell.active_center_surface(CenterSurfaceInputs {
+        diff_active,
+        has_preview_snapshot,
+    }) == ActiveCenterSurface::Editor
+        && state.shell.is_editor_effectively_visible(diff_active)
+}
 
 /// Captures the originating sink identity only when visible, focused, and unblocked.
 pub(super) fn capture_paste_target(state: &WorkbenchState) -> Option<PendingPasteTarget> {
@@ -54,9 +76,7 @@ pub(super) fn capture_paste_target(state: &WorkbenchState) -> Option<PendingPast
                 selection_anchor,
             })
         }
-        ActiveInput::EditorFind
-            if state.shell.w6.find_open && state.shell.is_editor_effectively_visible(diff) =>
-        {
+        ActiveInput::EditorFind if state.shell.w6.find_open && editor_surface_is_active(state) => {
             Some(PendingPasteTarget::EditorFind { window_raw })
         }
         ActiveInput::GitLogFilter
@@ -84,7 +104,7 @@ pub(super) fn capture_paste_target(state: &WorkbenchState) -> Option<PendingPast
     }
 }
 
-/// Routes pasted clipboard text only when window, focus, visibility, and overlay state match.
+/// Routes pasted clipboard text only when event window, focus, and visibility match.
 pub(in crate::workbench_app::input) fn handle_clipboard_text(
     state: &mut WorkbenchState,
     event_window_raw: u64,
@@ -107,23 +127,75 @@ pub(in crate::workbench_app::input) fn handle_clipboard_text(
     } else {
         false
     };
-    // Serialize queued rapid pastes so each captures the freshly updated revision and caret.
-    if state.shell.w6.queued_pastes > 0 {
-        state.shell.w6.queued_pastes -= 1;
-        if let Some(next_target) = capture_paste_target(state)
-            && state.window_id.is_defined()
-        {
-            state.shell.w6.pending_paste.push_back(next_target);
-            state
-                .pending_commands
-                .push(PlatformCommand::RequestClipboardText {
-                    window: state.window_id,
-                });
-        } else {
-            state.shell.w6.queued_pastes = 0;
-        }
+    if applied
+        && let PendingPasteTarget::Editor {
+            window_raw,
+            view_raw,
+            revision,
+            offset,
+            selection_anchor,
+        } = target
+    {
+        advance_next_editor_paste(
+            state,
+            window_raw,
+            view_raw,
+            revision,
+            offset,
+            selection_anchor,
+        );
+    }
+    if let Some(next) = state.shell.w6.pending_paste.front().copied()
+        && state.window_id.is_defined()
+        && state.window_id.raw() == target_window_raw(next)
+    {
+        state
+            .pending_commands
+            .push(PlatformCommand::RequestClipboardText {
+                window: state.window_id,
+            });
     }
     applied
+}
+
+/// Advances the next queued paste only if it targeted the exact same editor snapshot.
+fn advance_next_editor_paste(
+    state: &mut WorkbenchState,
+    prev_win: u64,
+    prev_view: u64,
+    prev_rev: u64,
+    prev_offset: u64,
+    prev_anchor: Option<u64>,
+) {
+    let Some(fresh) = state.controller.try_borrow().ok().and_then(|c| {
+        let (view_id, rev) = c.active_document_identity()?;
+        let view = c.active_view_state();
+        Some((view_id.raw(), rev, view.offset, view.selection_anchor))
+    }) else {
+        return;
+    };
+    for entry in &mut state.shell.w6.pending_paste {
+        if let PendingPasteTarget::Editor {
+            window_raw,
+            view_raw,
+            revision,
+            offset,
+            selection_anchor,
+        } = entry
+            && *window_raw == prev_win
+            && *view_raw == prev_view
+            && *revision == prev_rev
+            && *offset == prev_offset
+            && *selection_anchor == prev_anchor
+            && fresh.0 == prev_view
+        {
+            *revision = fresh.1;
+            *offset = fresh.2;
+            *selection_anchor = fresh.3;
+        } else {
+            break;
+        }
+    }
 }
 
 fn target_window_raw(target: PendingPasteTarget) -> u64 {
@@ -171,9 +243,9 @@ fn dispatch_paste_target(
         PendingPasteTarget::EditorFind { .. }
             if state.shell.active_input == ActiveInput::EditorFind
                 && state.shell.w6.find_open
-                && state.shell.is_editor_effectively_visible(diff) =>
+                && editor_surface_is_active(state) =>
         {
-            if !append_bounded_query(&mut state.shell.w6.find_query, text) {
+            if !append_bounded(&mut state.shell.w6.find_query, text, MAX_QUERY_BYTES, false) {
                 return false;
             }
             run_find(state, SearchDirection::Forward)
@@ -184,7 +256,12 @@ fn dispatch_paste_target(
                 && !state.shell.git_console
                 && state.shell.git_filter_bar_open =>
         {
-            if !append_bounded_query(&mut state.shell.w6.git_log_query, text) {
+            if !append_bounded(
+                &mut state.shell.w6.git_log_query,
+                text,
+                MAX_QUERY_BYTES,
+                false,
+            ) {
                 return false;
             }
             let query = state.shell.w6.git_log_query.clone();
@@ -196,12 +273,12 @@ fn dispatch_paste_target(
                     .shell
                     .is_panel_effectively_visible(PanelId::Commit, diff) =>
         {
-            let normalized = normalize_multiline_text(text);
-            if normalized.is_empty() {
-                return false;
-            }
-            state.shell.commit_message.push_str(&normalized);
-            true
+            append_bounded(
+                &mut state.shell.commit_message,
+                text,
+                MAX_COMMIT_BYTES,
+                true,
+            )
         }
         PendingPasteTarget::Search { .. }
             if state.shell.active_input == ActiveInput::Search
@@ -209,7 +286,7 @@ fn dispatch_paste_target(
                     .shell
                     .is_panel_effectively_visible(PanelId::Search, diff) =>
         {
-            if !append_bounded_query(&mut state.shell.search_query, text) {
+            if !append_bounded(&mut state.shell.search_query, text, MAX_QUERY_BYTES, false) {
                 return false;
             }
             super::super::restart_search(state);
@@ -219,11 +296,16 @@ fn dispatch_paste_target(
     }
 }
 
-/// Appends filtered single-line text strictly within `MAX_QUERY_BYTES` on UTF-8 boundaries.
-fn append_bounded_query(target: &mut String, text: &str) -> bool {
+/// Appends filtered text strictly within `limit` bytes on valid UTF-8 boundaries.
+fn append_bounded(target: &mut String, text: &str, limit: usize, multiline: bool) -> bool {
+    let source = if multiline {
+        normalize_multiline_text(text)
+    } else {
+        text.chars().filter(|ch| !ch.is_control()).collect()
+    };
     let mut appended = false;
-    for ch in text.chars().filter(|ch| !ch.is_control()) {
-        if target.len().saturating_add(ch.len_utf8()) > MAX_QUERY_BYTES {
+    for ch in source.chars() {
+        if target.len().saturating_add(ch.len_utf8()) > limit {
             break;
         }
         target.push(ch);

@@ -141,16 +141,18 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
             state.shell.suppress_ctrl_char = Some('v');
             if let Some(target) = clipboard::capture_paste_target(state) {
                 if state.window_id.is_defined() {
-                    if state.shell.w6.pending_paste.is_empty() {
-                        state.shell.w6.pending_paste.push_back(target);
+                    if state.shell.w6.pending_paste.len() >= clipboard::MAX_PENDING_PASTES {
+                        state.shell.notice = Some("粘贴队列已满，请稍后再试".to_string());
+                        return Some(true);
+                    }
+                    let should_send = state.shell.w6.pending_paste.is_empty();
+                    state.shell.w6.pending_paste.push_back(target);
+                    if should_send {
                         state
                             .pending_commands
                             .push(PlatformCommand::RequestClipboardText {
                                 window: state.window_id,
                             });
-                    } else {
-                        state.shell.w6.queued_pastes =
-                            state.shell.w6.queued_pastes.saturating_add(1).min(8);
                     }
                 }
                 return Some(true);
