@@ -250,7 +250,7 @@ impl SettingsState {
             self.last_error = Some(msg.clone());
             return Err(msg);
         }
-        // Serialize the full read-modify-publish cycle across windows via a sibling lockfile.
+        // Serialize the full read-modify-publish cycle across windows via an OS file lock.
         let _write_lock = match self.file_path.as_deref() {
             Some(path) => Some(SettingsWriteLock::acquire(path).inspect_err(|error| {
                 self.last_error = Some(error.clone());
@@ -428,13 +428,16 @@ pub(crate) fn category_matches_query(index: usize, label: &str, query: &str) -> 
         .is_some_and(|words| words.to_ascii_lowercase().contains(&trimmed))
 }
 
-/// Advisory sibling lockfile guard that serializes cross-window settings writes.
+/// OS-managed exclusive sibling lockfile guard that serializes cross-window settings writes.
 struct SettingsWriteLock {
-    path: PathBuf,
+    file: std::fs::File,
 }
 
 impl SettingsWriteLock {
-    /// Creates `<path>.lock` exclusively with bounded retry so writers never clobber each other.
+    /// Acquires an exclusive OS lock on `<path>.lock` with bounded retry.
+    ///
+    /// Keeps `<path>.lock` on disk after drop so concurrent writers always contend on the same
+    /// file identity while the OS releases the lock automatically on drop or process exit.
     fn acquire(settings_path: &Path) -> Result<Self, String> {
         if let Some(parent) = settings_path.parent()
             && !parent.as_os_str().is_empty()
@@ -445,24 +448,26 @@ impl SettingsWriteLock {
         let mut os = settings_path.as_os_str().to_os_string();
         os.push(".lock");
         let lock_path = PathBuf::from(os);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|error| format!("settings lock open failed: {error}"))?;
         const MAX_ATTEMPTS: usize = 25;
         const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(10);
         for attempt in 0..MAX_ATTEMPTS {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&lock_path)
-            {
-                Ok(mut file) => {
-                    let _ = writeln!(file, "{}", std::process::id());
-                    return Ok(Self { path: lock_path });
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { file }),
+                Err(std::fs::TryLockError::WouldBlock) => {
                     if attempt + 1 < MAX_ATTEMPTS {
                         std::thread::sleep(RETRY_DELAY);
                     }
                 }
-                Err(error) => return Err(format!("settings lock acquire failed: {error}")),
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(format!("settings lock acquire failed: {error}"));
+                }
             }
         }
         Err(format!(
@@ -474,7 +479,7 @@ impl SettingsWriteLock {
 
 impl Drop for SettingsWriteLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = self.file.unlock();
     }
 }
 

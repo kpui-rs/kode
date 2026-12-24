@@ -119,7 +119,40 @@ fn concurrent_window_updates_serialize_and_preserve_both_keys() {
         Some(2)
     );
     let lock_path = path.with_file_name("settings.jsonc.lock");
-    assert!(!lock_path.exists(), "lockfile must be removed on drop");
+    let probe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .unwrap_or_else(|e| panic!("open lockfile failed: {e}"));
+    assert!(
+        probe.try_lock().is_ok(),
+        "OS lock must be released once writers drop"
+    );
+    drop(probe);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stale_lockfile_on_disk_does_not_block_settings_save() {
+    let dir = std::env::temp_dir().join(format!(
+        "kode-settings-stale-{}-{}",
+        std::process::id(),
+        NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    let path = dir.join("settings.jsonc");
+    std::fs::write(&path, DEFAULT_JSONC).unwrap_or_else(|e| panic!("seed write failed: {e}"));
+    let lock_path = path.with_file_name("settings.jsonc.lock");
+    std::fs::write(&lock_path, "crashed-pid\n").unwrap_or_else(|e| panic!("lock write: {e}"));
+
+    let mut settings =
+        SettingsState::load_from_file(&path).unwrap_or_else(|e| panic!("load failed: {e}"));
+    settings
+        .apply_jsonc_update("editor.fontSize", "18")
+        .unwrap_or_else(|e| panic!("stale lockfile must not block save: {e}"));
+    let persisted = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(persisted.contains("\"editor.fontSize\": 18"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -135,17 +168,27 @@ fn contended_lockfile_returns_conflict_without_clobbering() {
     let path = dir.join("settings.jsonc");
     std::fs::write(&path, DEFAULT_JSONC).unwrap_or_else(|e| panic!("seed write failed: {e}"));
     let lock_path = path.with_file_name("settings.jsonc.lock");
-    std::fs::write(&lock_path, "other-window\n").unwrap_or_else(|e| panic!("lock write: {e}"));
+    let holder = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap_or_else(|e| panic!("open holder lockfile failed: {e}"));
+    holder
+        .try_lock()
+        .unwrap_or_else(|e| panic!("acquire holder lock failed: {e}"));
 
     let mut settings =
         SettingsState::load_from_file(&path).unwrap_or_else(|e| panic!("load failed: {e}"));
     let err = settings
         .apply_jsonc_update("editor.fontSize", "18")
         .err()
-        .unwrap_or_else(|| panic!("expected conflict error when lockfile is held"));
+        .unwrap_or_else(|| panic!("expected conflict error when OS lock is held"));
     assert!(err.contains("conflict"), "unexpected error: {err}");
     assert!(lock_path.exists(), "foreign lockfile must not be removed");
     let persisted = std::fs::read_to_string(&path).unwrap_or_default();
     assert_eq!(persisted, DEFAULT_JSONC);
+    drop(holder);
     let _ = std::fs::remove_dir_all(&dir);
 }
