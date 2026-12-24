@@ -29,8 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::atomic::{AtomicU8, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::buffer::mmap_paged::FileFingerprint;
-use crate::{DocumentId, DocumentRevision, HistoryStateId};
+use crate::{DocumentId, DocumentRevision};
 
 use super::journal;
 use super::manifest::{
@@ -128,26 +127,6 @@ impl RecoveryStream {
         Self::open_existing_with_root(&default_recovery_root()?, target, id)
     }
 
-    /// Creates a fresh lazy stream bound to the fingerprint captured at document open.
-    pub(crate) fn open_fresh_with_savepoint(
-        target: &Path,
-        id: DocumentId,
-        saved_rev: DocumentRevision,
-        saved_history_state: HistoryStateId,
-        baseline: Option<FileFingerprint>,
-    ) -> RecoveryResult<Self> {
-        let recovery_id = RecoveryId::generate_os()?;
-        let paths = RecoveryPaths::for_stream(&default_recovery_root()?, target, id, recovery_id)?;
-        Self::open_inner_with_savepoint(
-            target,
-            id,
-            paths,
-            recovery_id,
-            Some((saved_rev, saved_history_state)),
-            Some(baseline),
-        )
-    }
-
     /// Opens one unlocked candidate, starts fresh when none exists, or reports ambiguity.
     pub fn open_existing_with_root(
         root: &Path,
@@ -185,7 +164,7 @@ impl RecoveryStream {
         paths: RecoveryPaths,
         recovery_id: RecoveryId,
     ) -> RecoveryResult<Self> {
-        Self::open_inner_with_savepoint(target, id, paths, recovery_id, None, None)
+        Self::open_inner_with_savepoint(target, id, paths, recovery_id, None)
     }
 
     #[allow(
@@ -197,12 +176,10 @@ impl RecoveryStream {
         id: DocumentId,
         paths: RecoveryPaths,
         recovery_id: RecoveryId,
-        savepoint: Option<(DocumentRevision, HistoryStateId)>,
-        baseline_override: Option<Option<FileFingerprint>>,
+        savepoint: Option<open::SavepointOpen>,
     ) -> RecoveryResult<Self> {
-        if savepoint.is_some()
-            && baseline_override
-                .is_some_and(|expected| fingerprint_or_none(target).ok() != Some(expected))
+        if let Some(opts) = savepoint.as_ref()
+            && fingerprint_or_none(target).ok() != Some(opts.baseline)
         {
             return Err(RecoveryError::BaselineMismatch);
         }
@@ -237,8 +214,8 @@ impl RecoveryStream {
                 Err(error) => return Err(journal::recovery_error(&active, error)),
             }
         }
-        let baseline = match baseline_override {
-            Some(baseline) => baseline,
+        let baseline = match savepoint.as_ref() {
+            Some(opts) => opts.baseline,
             None => fingerprint_or_none(target)?,
         };
         let (manifest, journal_present) = match existing {
@@ -247,16 +224,27 @@ impl RecoveryStream {
                 (manifest, present)
             }
             None => {
-                let manifest = match savepoint {
-                    Some((revision, history)) => RecoveryManifest::at_savepoint(
+                if let Some(predecessor) = savepoint.as_ref().and_then(|opts| opts.supersedes) {
+                    open::reject_supersession_cycle(
+                        paths.directory(),
+                        target,
+                        recovery_id,
+                        predecessor,
+                    )?;
+                }
+                let mut manifest = match savepoint.as_ref() {
+                    Some(opts) => RecoveryManifest::at_savepoint(
                         recovery_id,
                         baseline,
                         WalGeneration::FIRST,
-                        revision,
-                        history,
+                        opts.saved_rev,
+                        opts.saved_history_state,
                     ),
                     None => RecoveryManifest::new(recovery_id, baseline),
                 };
+                if let Some(predecessor) = savepoint.as_ref().and_then(|opts| opts.supersedes) {
+                    manifest = manifest.with_supersedes_recovery_id(predecessor);
+                }
                 let mut present = false;
                 if let Some(legacy) = find_legacy_v3(target, id, &paths)? {
                     let generation = paths.journal_path(WalGeneration::FIRST);
@@ -264,7 +252,9 @@ impl RecoveryStream {
                         &legacy,
                         &generation,
                         baseline,
-                        savepoint.map_or(DocumentRevision::INITIAL, |value| value.0),
+                        savepoint
+                            .as_ref()
+                            .map_or(DocumentRevision::INITIAL, |opts| opts.saved_rev),
                     )?;
                     present = true;
                 }

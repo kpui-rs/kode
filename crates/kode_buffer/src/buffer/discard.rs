@@ -50,7 +50,8 @@ impl TextBuffer {
     /// Re-initializes live crash recovery from the in-memory document after an aborted multi-file discard.
     ///
     /// Preserves the buffer's current content, revision, history state, and dirty flag. Always opens
-    /// a fresh successor, durably checkpoints dirty content, records the supersession link, and
+    /// a fresh successor whose initial manifest declares supersession of the live predecessor,
+    /// durably checkpoints dirty content as the single atomic discovery-visible commit point, and
     /// only then installs the successor and retires this buffer's own predecessor stream.
     pub fn restore_recovery_after_aborted_discard(&mut self) -> BufferIoResult<()> {
         let Some(path) = self.metadata.path.clone() else {
@@ -67,37 +68,33 @@ impl TextBuffer {
         if !needs_fresh_stream && !worker_dead {
             return Ok(());
         }
-        // Step 1: Open the successor and persist its full checkpoint before touching the old
-        // stream so any failure leaves the predecessor intact and recoverable.
+        // Step 1: Open the successor already declaring supersession in its initial manifest, then
+        // persist its full checkpoint before touching the old stream so discovery flips atomically
+        // with checkpoint durability and any failure leaves the predecessor recoverable.
         let old_stream = self.recovery_stream.clone();
+        let needs_checkpoint = self.revision.raw() > self.saved_revision.raw();
+        let supersedes = old_stream
+            .as_ref()
+            .filter(|prev| !prev.is_discarded())
+            .map(|prev| prev.recovery_id());
         let saved_state = self.saved_state.unwrap_or(self.current_state);
         let new_stream = std::sync::Arc::new(
-            crate::buffer::persistence::RecoveryStream::open_fresh_with_savepoint(
+            crate::buffer::persistence::RecoveryStream::open_fresh_superseding_with_savepoint(
                 &path,
                 self.id,
                 self.saved_revision,
                 saved_state,
                 self.external_fingerprint,
+                supersedes,
             )
             .map_err(recovery_to_buffer)?,
         );
-        let needs_checkpoint = self.revision.raw() > self.saved_revision.raw();
         if needs_checkpoint {
             new_stream
                 .persist_checkpoint(self.revision, &self.table)
                 .map_err(recovery_to_buffer)?;
         }
-        // Step 2: Durably record the supersession link before swapping or retiring the
-        // predecessor so crashes before discard never cause ambiguity or resurrection.
-        if let Some(prev) = old_stream.as_ref()
-            && !prev.is_discarded()
-            && needs_checkpoint
-        {
-            new_stream
-                .record_supersedes(prev.recovery_id())
-                .map_err(recovery_to_buffer)?;
-        }
-        // Step 3: Install the successor and live worker, transfer deferred retirements, and
+        // Step 2: Install the successor and live worker, transfer deferred retirements, and
         // retire the predecessor; retain it for retry if its discard fails.
         if let Some(worker) = self.recovery_worker.take()
             && worker.is_accepting()
