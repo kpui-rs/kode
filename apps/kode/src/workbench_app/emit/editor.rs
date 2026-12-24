@@ -9,6 +9,7 @@ use super::common::{RenderContext, command_action, icon_button, key, text_button
 use crate::workbench_app::chrome::text::SyntaxStyles;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::{EditorLineView, TabView};
+use crate::workbench_app::shell_state::{ActiveCenterSurface, CenterSurfaceInputs};
 
 /// Emits the flexible center editor island and its independent 34px tab bar.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -17,14 +18,22 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context.styles.shell.editor.card,
         |writer| {
             emit_tabbar(writer, context);
-            if let Some(diff_data) = &context.view.diff {
-                super::diff::emit(writer, context, diff_data);
-            } else if context.shell.preview_active
-                && let Some(snapshot) = context.view.preview_snapshot.as_ref()
-            {
-                super::preview::emit(writer, context, snapshot);
-            } else {
-                emit_code(writer, context);
+            let inputs = CenterSurfaceInputs {
+                diff_active: context.view.diff.is_some(),
+                has_preview_snapshot: context.view.preview_snapshot.is_some(),
+            };
+            match context.shell.active_center_surface(inputs) {
+                ActiveCenterSurface::Diff => {
+                    if let Some(diff_data) = &context.view.diff {
+                        super::diff::emit(writer, context, diff_data);
+                    }
+                }
+                ActiveCenterSurface::Preview => {
+                    if let Some(snapshot) = context.view.preview_snapshot.as_ref() {
+                        super::preview::emit(writer, context, snapshot);
+                    }
+                }
+                ActiveCenterSurface::Editor => emit_code(writer, context),
             }
         },
     );
@@ -201,16 +210,15 @@ fn emit_line(
         node.child(1),
         context.styles.shell.editor.gutter,
         |writer| {
-            let number = line.number.to_string();
-            writer.text_styled(
-                node.child(2),
-                if active {
+            if context.shell.settings.line_numbers {
+                let number = line.number.to_string();
+                let style = if active {
                     context.styles.text.gutter_active
                 } else {
                     context.styles.text.gutter_dim
-                },
-                &number,
-            );
+                };
+                writer.text_styled(node.child(2), style, &number);
+            }
         },
     );
     let max_cols = visible_editor_columns(context);

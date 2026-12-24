@@ -9,8 +9,9 @@ use kode_core::search::SearchQuery;
 use kpui::platform::PlatformEvent;
 
 use self::filter::{
-    handle_async_wake, handle_settings_search_key, handle_settings_search_text,
-    is_single_control_char, is_suppressed_chord_text, normalize_multiline_text,
+    editor_owns_input, handle_async_wake, handle_settings_search_key, handle_settings_search_text,
+    is_blocked_editor_ctrl_key, is_single_control_char, is_suppressed_chord_text,
+    normalize_multiline_text,
 };
 
 use super::controller::KodeWorkbench;
@@ -124,18 +125,19 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     if branch::handle_git_shortcut(state, virtual_key, exact_mods, MOD_CONTROL, MOD_SHIFT) {
         return true;
     }
-    // Exact Ctrl-only shortcuts (never match Ctrl+Shift+S or Ctrl+Alt+S / AltGr).
     if exact_mods == MOD_CONTROL {
+        if is_blocked_editor_ctrl_key(state, virtual_key) {
+            return false;
+        }
         return handle_ctrl_shortcut(state, virtual_key);
     }
-
     if exact_mods & (MOD_CONTROL | MOD_ALT | MOD_META) != 0 {
         return false;
     }
-
     match virtual_key {
         VK_ESCAPE => dismiss_overlays(state),
         VK_BACK => handle_backspace(state),
+        0x2E => false,
         VK_RETURN => handle_enter(state),
         VK_TAB => handle_tab(state),
         VK_UP => move_cursor(state, -1, 0),
@@ -293,7 +295,7 @@ fn handle_backspace(state: &mut WorkbenchState) -> bool {
         {
             state.shell.commit_message.pop().is_some()
         }
-        ActiveInput::Editor if state.shell.is_editor_effectively_visible(diff) => {
+        ActiveInput::Editor if editor_owns_input(state) => {
             let result = state
                 .controller
                 .try_borrow_mut()
@@ -329,7 +331,7 @@ fn handle_enter(state: &mut WorkbenchState) -> bool {
             state.shell.commit_message.push('\n');
             true
         }
-        ActiveInput::Editor if state.shell.is_editor_effectively_visible(diff) => {
+        ActiveInput::Editor if editor_owns_input(state) => {
             with_notice(state, KodeWorkbench::insert_newline_at_cursor)
         }
         _ => false,
@@ -340,12 +342,15 @@ fn handle_enter(state: &mut WorkbenchState) -> bool {
 fn handle_tab(state: &mut WorkbenchState) -> bool {
     let diff = diff_toolbar_active(state);
     state.shell.reconcile_active_input_with_diff(diff);
-    if state.shell.active_input != ActiveInput::Editor
-        || !state.shell.is_editor_effectively_visible(diff)
-    {
+    if !editor_owns_input(state) {
         return false;
     }
-    with_notice(state, |c| c.insert_tab_at_cursor(DEFAULT_TAB_SPACES))
+    let tab_spaces = match state.shell.settings.tab_size {
+        2 => 2,
+        8 => 8,
+        _ => DEFAULT_TAB_SPACES,
+    };
+    with_notice(state, |c| c.insert_tab_at_cursor(tab_spaces))
 }
 
 /// Routes committed scalar text once while dropping Win32 translated control chars.
@@ -413,7 +418,7 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
             state.shell.commit_message.push_str(&filtered);
             true
         }
-        ActiveInput::Editor if state.shell.is_editor_effectively_visible(diff) => {
+        ActiveInput::Editor if editor_owns_input(state) => {
             let filtered = normalize_multiline_text(text);
             if filtered.is_empty() {
                 return false;

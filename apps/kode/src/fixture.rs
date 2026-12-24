@@ -73,14 +73,41 @@ pub(crate) fn create_workbench_runtime<H: HitTestHostExt>(
     root: impl AsRef<Path>,
     window_id: WindowId,
 ) -> Result<WorkbenchSession<H>, String> {
+    let loaded_settings = crate::workbench_app::shell_state::SettingsState::load_startup();
+    create_workbench_runtime_with_settings(settings, loaded_settings, host, root, window_id)
+}
+
+/// Builds a workbench runtime using an explicit `SettingsState` (used by startup and tests).
+pub(crate) fn create_workbench_runtime_with_settings<H: HitTestHostExt>(
+    settings: &WorkbenchSettings,
+    loaded_settings: crate::workbench_app::shell_state::SettingsState,
+    host: H,
+    root: impl AsRef<Path>,
+    window_id: WindowId,
+) -> Result<WorkbenchSession<H>, String> {
+    let _ = settings;
+    let effective_settings = WorkbenchSettings::new()
+        .with_font_size_px(f32::from(loaded_settings.font_size))
+        .with_tab_spaces(loaded_settings.tab_size);
     let controller = Rc::new(RefCell::new(KodeWorkbench::new(root)?));
     let host = WorkbenchHost::new(host, window_id);
+    {
+        let mut wb = controller
+            .try_borrow_mut()
+            .map_err(|_| "workbench controller is already borrowed".to_string())?;
+        wb.set_wake_handle(host.wake_handle());
+        wb.set_startup_settings(loaded_settings);
+    }
     let viewport = host.viewport();
     let shared = host.viewport_share();
-    let app = WorkbenchApp::new(Rc::clone(&controller), settings)
+    let app = WorkbenchApp::new(Rc::clone(&controller), &effective_settings)
         .with_host_context(viewport, shared, window_id);
     let mut runtime = AppRuntime::new(app, host)
         .map_err(|error| format!("workbench app registration failed: {error}"))?;
+    // Hydrate persisted SettingsState into ShellState before reading palette or building frame 0.
+    runtime
+        .dispatch_message(WorkbenchMsg::Noop)
+        .map_err(|error| format!("workbench settings hydration failed: {error}"))?;
     let theme = runtime
         .state()
         .map_err(|error| format!("initial workbench state failed: {error}"))?

@@ -20,6 +20,7 @@ pub(crate) fn reduce_workbench(
     message: WorkbenchMsg,
     transaction: &mut Tx,
 ) -> Result<(), ReduceError> {
+    hydrate_startup_settings(&mut state.0);
     let result = match message {
         message @ (WorkbenchMsg::ToggleLeftPanel(_)
         | WorkbenchMsg::ToggleRightPanel(_)
@@ -51,8 +52,9 @@ pub(crate) fn reduce_workbench(
         WorkbenchMsg::DiscardAndApproveClose => discard_and_approve_close(&state.0, transaction),
         WorkbenchMsg::WindowAction(action) => window_action(&mut state.0, action, transaction),
         WorkbenchMsg::NewTerminal => {
+            let command = state.0.shell.settings.terminal_shell.command();
             state.0.shell.activate_panel(PanelId::Terminal);
-            with_controller(&state.0, |controller| controller.open_terminal("cmd.exe"))
+            with_controller(&state.0, |controller| controller.open_terminal(command))
         }
         WorkbenchMsg::CloseTerminal => with_controller(&state.0, |controller| {
             controller.close_terminal();
@@ -221,6 +223,15 @@ fn reduce_settings_message(
         }
         WorkbenchMsg::SetTheme(theme) => {
             state.shell.theme = theme;
+            state.shell.settings.theme = theme;
+            let literal = match theme {
+                crate::workbench_app::theme::UiTheme::Light => "\"light\"",
+                crate::workbench_app::theme::UiTheme::Dark => "\"dark\"",
+            };
+            state
+                .shell
+                .settings
+                .apply_jsonc_update("workbench.theme", literal)?;
             state.shell.close_popup();
         }
         WorkbenchMsg::ReturnToEditor => {
@@ -416,4 +427,25 @@ fn queue_close_if_allowed(
     }
     transaction.effect(Effect::new(action.effect_tag(), window.raw()));
     Ok(())
+}
+
+/// Applies staged startup settings from the controller into `ShellState` once.
+fn hydrate_startup_settings(state: &mut WorkbenchState) {
+    let loaded = state
+        .controller
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut controller| {
+            let settings = controller.take_startup_settings()?;
+            let trusted = controller.is_workspace_trusted();
+            let lsp_status = controller.lsp_status_label();
+            Some((settings, trusted, lsp_status))
+        });
+    if let Some((mut settings, trusted, lsp_status)) = loaded {
+        settings.workspace_trusted = trusted;
+        settings.lsp_status_label = lsp_status;
+        state.shell.theme = settings.theme;
+        state.shell.show_ignored_files = !settings.respect_ignore_rules;
+        state.shell.settings = settings;
+    }
 }

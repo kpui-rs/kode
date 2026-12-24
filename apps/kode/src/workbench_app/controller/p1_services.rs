@@ -7,11 +7,68 @@ use kode_core::services::WorkspaceTrust;
 use kode_core::workspace::IgnoreTraversal;
 
 use super::KodeWorkbench;
+use crate::fixture::host::AsyncWakeHandle;
 use crate::workbench_app::clipboard::ClipboardBatchOutcome;
+use crate::workbench_app::shell_state::SettingsState;
 
 const MAX_IMAGE_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 
 impl KodeWorkbench {
+    /// Installs the host coalesced wake handle used by background producers.
+    pub(crate) fn set_wake_handle(&mut self, wake: AsyncWakeHandle) {
+        self.wake = Some(wake);
+    }
+
+    /// Signals the host event loop to wake and poll completed background work.
+    pub(crate) fn notify_wake(&self) {
+        if let Some(wake) = self.wake.as_ref() {
+            wake.notify();
+        }
+    }
+
+    /// Stages persisted startup settings for one-shot hydration into `ShellState`.
+    pub(crate) fn set_startup_settings(&mut self, settings: SettingsState) {
+        let _ = self.set_ignored_files_visible(!settings.respect_ignore_rules);
+        self.git_auto_refresh = settings.git_auto_refresh;
+        self.lsp.set_enabled(settings.lsp_enabled);
+        self.startup_settings = Some(settings);
+    }
+
+    /// Consumes staged startup settings on the first reducer pass after runtime creation.
+    pub(crate) fn take_startup_settings(&mut self) -> Option<SettingsState> {
+        self.startup_settings.take()
+    }
+
+    /// Updates whether background Git status refresh is enabled.
+    pub(crate) fn set_git_auto_refresh(&mut self, enabled: bool) {
+        self.git_auto_refresh = enabled;
+        self.notify_wake();
+    }
+
+    /// Returns whether background Git status refresh is enabled.
+    #[cfg(test)]
+    pub(crate) const fn git_auto_refresh(&self) -> bool {
+        self.git_auto_refresh
+    }
+
+    /// Returns whether a rich preview snapshot is currently mounted in the center card.
+    pub(crate) fn has_preview_snapshot(&self) -> bool {
+        self.preview.snapshot().is_some()
+    }
+
+    /// Polls Explorer, Search, Terminal, and LSP diagnostics, returning whether redraw is needed.
+    pub(crate) fn poll_async_services(&mut self) -> bool {
+        let had_error = self.oldest_service_error().is_some();
+        let diagnostics_applied = self.lsp.poll_diagnostics();
+        let explorer_applied = self.poll_explorer();
+        let search_applied = self.poll_search();
+        let has_error = self.oldest_service_error().is_some();
+        diagnostics_applied > 0
+            || explorer_applied > 0
+            || search_applied > 0
+            || (!had_error && has_error)
+    }
+
     /// Sets Explorer ignore traversal policy explicitly (used by Settings -> Search).
     pub(crate) fn set_ignored_files_visible(&mut self, show_ignored: bool) -> Result<(), String> {
         self.show_ignored_files = show_ignored;
@@ -33,6 +90,7 @@ impl KodeWorkbench {
     /// Enables or disables external LSP servers cleanly.
     pub(crate) fn set_lsp_enabled(&mut self, enabled: bool) {
         self.lsp.set_enabled(enabled);
+        self.notify_wake();
     }
 
     /// Returns the concise localized LSP status label for Settings.
@@ -159,5 +217,18 @@ impl KodeWorkbench {
         &self,
     ) -> Option<crate::workbench_app::preview::PreviewSnapshot> {
         self.preview.snapshot()
+    }
+
+    /// Publishes one freshness-gated diagnostics notification in unit tests.
+    #[cfg(test)]
+    pub(crate) fn inject_diagnostics_for_test(
+        &mut self,
+        notification: &kode_lsp::StampedDiagnostics,
+        uri: &str,
+        version: u64,
+        source: &str,
+    ) -> Result<bool, String> {
+        self.lsp
+            .publish_diagnostics_checked(notification, uri, version, source)
     }
 }

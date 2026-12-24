@@ -3,13 +3,18 @@
 
 //! Live nine-category Settings state backed by comment-preserving JSONC editing.
 
-#[cfg(test)]
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use kode_core::workbench::{is_restricted_setting, update_jsonc_setting};
+use kode_core::workbench::{JsoncParser, is_restricted_setting, update_jsonc_setting};
+
+use crate::workbench_app::theme::UiTheme;
 
 /// Default comment-preserving settings document mutated through `update_jsonc_setting`.
-const DEFAULT_JSONC: &str = "{\n  // Kode user preferences (comments are preserved on save)\n  \"editor.fontSize\": 13,\n  \"editor.tabSize\": 4,\n  \"editor.wordWrap\": false,\n  \"editor.lineNumbers\": true,\n  \"terminal.confirmClose\": \"running\",\n  \"search.respectIgnoreFiles\": true,\n  \"git.autoRefresh\": true,\n  \"lsp.enabled\": true,\n  \"plugins.autoActivate\": false\n}\n";
+const DEFAULT_JSONC: &str = "{\n  // Kode user preferences (comments are preserved on save)\n  \"workbench.theme\": \"dark\",\n  \"editor.fontSize\": 13,\n  \"editor.tabSize\": 4,\n  \"editor.wordWrap\": false,\n  \"editor.lineNumbers\": true,\n  \"terminal.confirmClose\": \"running\",\n  \"search.respectIgnoreFiles\": true,\n  \"git.autoRefresh\": true,\n  \"lsp.enabled\": true,\n  \"plugins.autoActivate\": false\n}\n";
+
+static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Terminal shell options surfaced in Settings -> Terminal (restricted key).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +78,7 @@ impl ConfirmCloseChoice {
 pub(crate) struct SettingsState {
     pub(crate) search_query: String,
     pub(crate) search_focused: bool,
+    pub(crate) theme: UiTheme,
     pub(crate) font_size: u8,
     pub(crate) tab_size: u8,
     pub(crate) word_wrap: bool,
@@ -88,6 +94,7 @@ pub(crate) struct SettingsState {
     pub(crate) workspace_trusted: bool,
     pub(crate) lsp_status_label: String,
     pub(crate) jsonc_source: String,
+    pub(crate) file_path: Option<PathBuf>,
     pub(crate) last_updated_key: Option<String>,
     pub(crate) last_error: Option<String>,
 }
@@ -98,6 +105,7 @@ impl Default for SettingsState {
         Self {
             search_query: String::new(),
             search_focused: false,
+            theme: UiTheme::Dark,
             font_size: 13,
             tab_size: 4,
             word_wrap: false,
@@ -117,6 +125,7 @@ impl Default for SettingsState {
             workspace_trusted: false,
             lsp_status_label: "未启动（内置会话）".to_string(),
             jsonc_source: DEFAULT_JSONC.to_string(),
+            file_path: None,
             last_updated_key: None,
             last_error: None,
         }
@@ -124,12 +133,93 @@ impl Default for SettingsState {
 }
 
 impl SettingsState {
+    /// Resolves the production user settings path without ever writing inside the workspace repo.
+    ///
+    /// Under `cfg(test)`, only an explicit `KODE_SETTINGS_PATH` override is honored so unit tests
+    /// never read, race on, or pollute the developer's real user configuration directory.
+    pub(crate) fn default_settings_path() -> Option<PathBuf> {
+        if let Some(override_path) = std::env::var_os("KODE_SETTINGS_PATH")
+            && !override_path.is_empty()
+        {
+            return Some(PathBuf::from(override_path));
+        }
+        #[cfg(test)]
+        {
+            None
+        }
+        #[cfg(not(test))]
+        {
+            if cfg!(windows) {
+                let appdata = std::env::var_os("APPDATA")?;
+                if appdata.is_empty() {
+                    return None;
+                }
+                return Some(PathBuf::from(appdata).join("kode").join("settings.jsonc"));
+            }
+            if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+                && !xdg.is_empty()
+            {
+                return Some(PathBuf::from(xdg).join("kode").join("settings.jsonc"));
+            }
+            let home = std::env::var_os("HOME")?;
+            if home.is_empty() {
+                return None;
+            }
+            Some(
+                PathBuf::from(home)
+                    .join(".config")
+                    .join("kode")
+                    .join("settings.jsonc"),
+            )
+        }
+    }
+
+    /// Attaches a persistence path so subsequent mutations save atomically to disk.
+    pub(crate) fn with_file_path(mut self, path: PathBuf) -> Self {
+        self.file_path = Some(path);
+        self
+    }
+
+    /// Loads and hydrates user settings from a comment-preserving JSONC file.
+    pub(crate) fn load_from_file(path: &Path) -> Result<Self, String> {
+        let source = std::fs::read_to_string(path)
+            .map_err(|error| format!("settings read failed: {error}"))?;
+        let parsed = JsoncParser
+            .parse(&source)
+            .map_err(|error| format!("settings JSONC parse failed: {error}"))?;
+        let mut settings = Self {
+            jsonc_source: source,
+            file_path: Some(path.to_path_buf()),
+            ..Self::default()
+        };
+        hydrate_from_json(&mut settings, &parsed);
+        Ok(settings)
+    }
+
+    /// Loads user settings from `default_settings_path()` when configured, preserving the path.
+    pub(crate) fn load_startup() -> Self {
+        let Some(path) = Self::default_settings_path() else {
+            return Self::default();
+        };
+        if !path.exists() {
+            return Self::default().with_file_path(path);
+        }
+        match Self::load_from_file(&path) {
+            Ok(settings) => settings,
+            Err(error) => {
+                let mut fallback = Self::default().with_file_path(path);
+                fallback.last_error = Some(error);
+                fallback
+            }
+        }
+    }
+
     /// Returns whether `key` is locked because it is restricted and the workspace is untrusted.
     pub(crate) fn is_locked(&self, key: &str) -> bool {
         !self.workspace_trusted && is_restricted_setting(key)
     }
 
-    /// Updates one JSONC key in-place while preserving comments and enforcing Workspace Trust.
+    /// Updates one JSONC key in-place while preserving comments, enforcing trust, and persisting.
     pub(crate) fn apply_jsonc_update(
         &mut self,
         key: &str,
@@ -142,24 +232,117 @@ impl SettingsState {
         }
         let updated = update_jsonc_setting(&self.jsonc_source, key, json_literal)
             .map_err(|error| format!("JSONC update failed for '{key}': {error:?}"))?;
-        self.jsonc_source = updated;
+        let previous = std::mem::replace(&mut self.jsonc_source, updated);
+        if let Err(error) = self.persist_if_configured() {
+            self.jsonc_source = previous;
+            self.last_error = Some(error.clone());
+            return Err(error);
+        }
         self.last_updated_key = Some(key.to_string());
         self.last_error = None;
         Ok(())
     }
 
-    /// Atomically persists the comment-preserving JSONC buffer to disk via sibling temp + rename.
-    #[cfg(test)]
+    /// Persists immediately when a production or test settings file path is configured.
+    pub(crate) fn persist_if_configured(&self) -> Result<(), String> {
+        match self.file_path.as_deref() {
+            Some(path) => self.persist_to_file(path),
+            None => Ok(()),
+        }
+    }
+
+    /// Atomically persists the comment-preserving JSONC buffer via unique sibling temp + rename.
     pub(crate) fn persist_to_file(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("settings directory creation failed: {error}"))?;
         }
-        let tmp = path.with_extension("jsonc.tmp");
-        std::fs::write(&tmp, self.jsonc_source.as_bytes())
-            .map_err(|error| format!("settings temp write failed: {error}"))?;
-        std::fs::rename(&tmp, path)
-            .map_err(|error| format!("settings atomic publish failed: {error}"))
+        let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("settings.jsonc");
+        let tmp = path.with_file_name(format!("{file_name}.{}.{seq}.tmp", std::process::id()));
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(self.jsonc_source.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("settings temp write failed: {error}"));
+        }
+        if let Err(error) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("settings atomic publish failed: {error}"));
+        }
+        Ok(())
+    }
+}
+
+/// Hydrates all supported typed fields from a parsed JSONC root object.
+fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::JsonValue) {
+    if let Some(theme) = root.get("workbench.theme").and_then(|v| v.as_str()) {
+        settings.theme = if theme.eq_ignore_ascii_case("light") {
+            UiTheme::Light
+        } else {
+            UiTheme::Dark
+        };
+    }
+    if let Some(font) = root.get("editor.fontSize").and_then(|v| v.as_u64()) {
+        settings.font_size = font.clamp(10, 24) as u8;
+    }
+    if let Some(tab) = root.get("editor.tabSize").and_then(|v| v.as_u64()) {
+        settings.tab_size = match tab {
+            2 => 2,
+            8 => 8,
+            _ => 4,
+        };
+    }
+    if let Some(v) = root.get("editor.wordWrap").and_then(|v| v.as_bool()) {
+        settings.word_wrap = v;
+    }
+    if let Some(v) = root.get("editor.lineNumbers").and_then(|v| v.as_bool()) {
+        settings.line_numbers = v;
+    }
+    if let Some(v) = root.get("editor.minimap").and_then(|v| v.as_bool()) {
+        settings.minimap = v;
+    }
+    if let Some(v) = root.get("files.autoSave").and_then(|v| v.as_bool()) {
+        settings.auto_save = v;
+    }
+    if let Some(shell) = root.get("terminal.shell").and_then(|v| v.as_str()) {
+        settings.terminal_shell = match shell.to_ascii_lowercase().as_str() {
+            "pwsh" | "pwsh.exe" => TerminalShellChoice::Pwsh,
+            "cmd" | "cmd.exe" => TerminalShellChoice::Cmd,
+            "sh" | "/bin/sh" => TerminalShellChoice::Sh,
+            _ => settings.terminal_shell,
+        };
+    }
+    if let Some(confirm) = root.get("terminal.confirmClose").and_then(|v| v.as_str()) {
+        settings.confirm_close = match confirm.to_ascii_lowercase().as_str() {
+            "always" => ConfirmCloseChoice::Always,
+            "never" => ConfirmCloseChoice::Never,
+            _ => ConfirmCloseChoice::Running,
+        };
+    }
+    if let Some(v) = root
+        .get("search.respectIgnoreFiles")
+        .and_then(|v| v.as_bool())
+    {
+        settings.respect_ignore_rules = v;
+    }
+    if let Some(v) = root.get("git.autoRefresh").and_then(|v| v.as_bool()) {
+        settings.git_auto_refresh = v;
+    }
+    if let Some(v) = root.get("lsp.enabled").and_then(|v| v.as_bool()) {
+        settings.lsp_enabled = v;
+    }
+    if let Some(v) = root.get("plugins.autoActivate").and_then(|v| v.as_bool()) {
+        settings.plugins_auto_activate = v;
     }
 }
 
