@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod c4;
 mod k3_07;
 
 use crate::search::{GlobalSearchEngine, SearchBatch, SearchQuery};
@@ -187,10 +188,12 @@ fn cancellation_unblocks_full_channel_and_drops_stale_generations() {
         .close_panel()
         .unwrap_or_else(|error| panic!("backpressured search did not cancel: {error}"));
     assert!(cancel_start.elapsed() < Duration::from_secs(1));
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while engine.active_workers() > 0 && Instant::now() < deadline {
-        thread::yield_now();
-    }
+    // Use the deterministic idle wait instead of polling active_workers(), which raced
+    // with spawned threads that had not yet entered their worker guard.
+    assert!(
+        engine.wait_for_idle(Duration::from_secs(5)),
+        "workers did not become idle after cancellation"
+    );
     assert_eq!(engine.active_workers(), 0);
     assert_eq!(engine.workers_started(), engine.workers_finished());
 
@@ -218,10 +221,10 @@ fn cancellation_unblocks_full_channel_and_drops_stale_generations() {
     }
     assert!(subscriptions.iter().any(|item| item.stale_dropped() > 0));
     drop(first);
-    let worker_deadline = Instant::now() + Duration::from_secs(2);
-    while engine.active_workers() > 0 && Instant::now() < worker_deadline {
-        thread::yield_now();
-    }
+    assert!(
+        engine.wait_for_idle(Duration::from_secs(5)),
+        "workers did not become idle after rapid-generation shutdown"
+    );
     assert_eq!(engine.active_workers(), 0);
     assert_eq!(engine.workers_started(), engine.workers_finished());
 }

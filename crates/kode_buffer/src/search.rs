@@ -2,6 +2,9 @@
 
 //! Cancellable literal and full regular-expression search over document snapshots.
 
+#[cfg(test)]
+mod tests;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,6 +13,15 @@ use regex_automata::meta::Regex;
 use crate::{
     BufferError, ByteOffset, DocumentRevision, Edit, EditTransaction, TextBuffer, UndoTree,
 };
+
+/// Maximum logical text size for exact full-document regular-expression search.
+pub const MAX_EXACT_REGEX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Maximum number of matches accepted by one replace-all operation.
+pub const MAX_REPLACE_MATCHES: usize = 100_000;
+
+/// Maximum retained output bytes for one replace-all operation.
+pub const MAX_REPLACE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 const SEARCH_WINDOW_BYTES: u64 = 64 * 1024;
 const REGEX_OVERLAP_BYTES: u64 = 64 * 1024;
@@ -93,6 +105,10 @@ impl SearchMatch {
 
 impl SearchQuery {
     /// Finds all matches in ascending document order, checking cancellation and revision freshness.
+    ///
+    /// Regular-expression queries on documents at or below [`MAX_EXACT_REGEX_BYTES`] run one
+    /// exact full-document pass so multiline patterns and zero-length advances are correct.
+    /// Larger documents retain the bounded overlapping-window streaming path.
     pub fn find_all(
         &self,
         buffer: &TextBuffer,
@@ -206,14 +222,22 @@ fn replacement_transaction(
     matches: &[SearchMatch],
     replacement: &str,
 ) -> Result<EditTransaction, BufferError> {
+    if matches.len() > MAX_REPLACE_MATCHES {
+        return Err(BufferError::QueueFull);
+    }
     let revision = buffer.revision();
     let mut edits = Vec::with_capacity(matches.len());
+    let mut output_bytes = 0_usize;
     for found in matches {
         if found.revision != revision {
             return Err(BufferError::StaleRevision {
                 expected: found.revision,
                 actual: revision,
             });
+        }
+        output_bytes = output_bytes.saturating_add(replacement.len());
+        if output_bytes > MAX_REPLACE_OUTPUT_BYTES {
+            return Err(BufferError::QueueFull);
         }
         edits.push(Edit::new(found.start, found.end, replacement));
     }
@@ -288,7 +312,7 @@ fn literal_matches(
     Ok(found)
 }
 
-/// Searches one-byte-safe UTF-8 windows with the regex automata engine.
+/// Dispatches regex matching to an exact full-document pass or bounded streaming windows.
 fn regex_matches(
     buffer: &TextBuffer,
     pattern: &str,
@@ -296,6 +320,64 @@ fn regex_matches(
     cancel: &CancelToken,
 ) -> Result<Vec<SearchMatch>, BufferError> {
     let regex = Regex::new(pattern).map_err(|_| BufferError::InvalidPattern)?;
+    if buffer.len() <= MAX_EXACT_REGEX_BYTES {
+        exact_regex_matches(&regex, buffer, revision, cancel)
+    } else {
+        streaming_regex_matches(&regex, buffer, revision, cancel)
+    }
+}
+
+/// Runs one exact full-document regex pass, advancing zero-length matches by one scalar.
+fn exact_regex_matches(
+    regex: &Regex,
+    buffer: &TextBuffer,
+    revision: DocumentRevision,
+    cancel: &CancelToken,
+) -> Result<Vec<SearchMatch>, BufferError> {
+    let bytes = buffer.read_range(ByteOffset(0), ByteOffset(buffer.len()))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| BufferError::InvalidText)?;
+    let mut found = Vec::new();
+    let mut next_allowed = 0_usize;
+    for found_match in regex.find_iter(text) {
+        if cancel.is_cancelled() {
+            return Err(BufferError::Cancelled);
+        }
+        if found_match.start() < next_allowed {
+            continue;
+        }
+        found.push(SearchMatch {
+            revision,
+            start: ByteOffset(found_match.start() as u64),
+            end: ByteOffset(found_match.end() as u64),
+        });
+        next_allowed = if found_match.end() > found_match.start() {
+            found_match.end()
+        } else {
+            next_char_boundary(text, found_match.start())
+        };
+    }
+    Ok(found)
+}
+
+/// Returns the next UTF-8 scalar boundary strictly after `offset`.
+fn next_char_boundary(text: &str, offset: usize) -> usize {
+    if offset >= text.len() {
+        return text.len();
+    }
+    let mut next = offset + 1;
+    while next < text.len() && !text.is_char_boundary(next) {
+        next += 1;
+    }
+    next
+}
+
+/// Searches one-byte-safe UTF-8 windows with the regex automata engine.
+fn streaming_regex_matches(
+    regex: &Regex,
+    buffer: &TextBuffer,
+    revision: DocumentRevision,
+    cancel: &CancelToken,
+) -> Result<Vec<SearchMatch>, BufferError> {
     let document_len = buffer.len();
     let mut found = Vec::new();
     let mut core_start = 0_u64;
@@ -317,8 +399,8 @@ fn regex_matches(
             document_len,
         )?;
         let bytes = buffer.read_range(ByteOffset(core_start), ByteOffset(window_end))?;
-        let search = regex.find_iter(&bytes);
-        for found_match in search {
+        let text = std::str::from_utf8(&bytes).map_err(|_| BufferError::InvalidText)?;
+        for found_match in regex.find_iter(text) {
             if cancel.is_cancelled() {
                 return Err(BufferError::Cancelled);
             }
@@ -327,14 +409,19 @@ fn regex_matches(
             if start >= core_end {
                 break;
             }
-            if start >= next_allowed && end > start {
-                found.push(SearchMatch {
-                    revision,
-                    start: ByteOffset(start),
-                    end: ByteOffset(end),
-                });
-                next_allowed = end;
+            if start < next_allowed {
+                continue;
             }
+            found.push(SearchMatch {
+                revision,
+                start: ByteOffset(start),
+                end: ByteOffset(end),
+            });
+            next_allowed = if end > start {
+                end
+            } else {
+                core_start + next_char_boundary(text, found_match.start()) as u64
+            };
         }
         core_start = core_end;
     }
@@ -358,81 +445,4 @@ fn next_boundary(
         });
     }
     Ok(end)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn literal_search_uses_exact_byte_matching_and_unicode_case_folding() {
-        let buffer =
-            TextBuffer::new("Straße STRASSE Ωμέγα ωΜΈΓΑ").unwrap_or_else(|error| panic!("{error}"));
-        let revision = buffer.revision();
-        let sharp_s = SearchQuery::Literal {
-            needle: "straße".to_owned(),
-            case_sensitive: false,
-        };
-        let greek = SearchQuery::Literal {
-            needle: "ωμέγα".to_owned(),
-            case_sensitive: false,
-        };
-        assert_eq!(
-            sharp_s
-                .find_all(&buffer, revision, &CancelToken::new())
-                .unwrap_or_default()
-                .len(),
-            1
-        );
-        assert_eq!(
-            greek
-                .find_all(&buffer, revision, &CancelToken::new())
-                .unwrap_or_default()
-                .len(),
-            2
-        );
-        let exact = SearchQuery::Literal {
-            needle: "STRASSE".to_owned(),
-            case_sensitive: true,
-        };
-        assert_eq!(
-            exact
-                .find_all(&buffer, revision, &CancelToken::new())
-                .unwrap_or_default()
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn regular_expression_supports_quantifiers_classes_alternation_and_unicode_case() {
-        let buffer =
-            TextBuffer::new("abbb ax ab AXY Ελληνικά").unwrap_or_else(|error| panic!("{error}"));
-        let revision = buffer.revision();
-        for (pattern, expected) in [("ab*", 4), ("ab+", 2), ("[a-z]+", 4), ("ab|ax", 4)] {
-            let query = SearchQuery::Regex {
-                pattern: pattern.to_owned(),
-                case_sensitive: false,
-            };
-            assert_eq!(
-                query
-                    .find_all(&buffer, revision, &CancelToken::new())
-                    .unwrap_or_default()
-                    .len(),
-                expected,
-                "{pattern}"
-            );
-        }
-        let unicode = SearchQuery::Regex {
-            pattern: "ελληνικά".to_owned(),
-            case_sensitive: false,
-        };
-        assert_eq!(
-            unicode
-                .find_all(&buffer, revision, &CancelToken::new())
-                .unwrap_or_default()
-                .len(),
-            1
-        );
-    }
 }

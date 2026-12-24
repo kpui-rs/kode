@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kode_buffer::{TextBuffer, search::SearchQuery as BufferSearchQuery};
 
@@ -214,10 +214,30 @@ impl GlobalSearchEngine {
             sender,
             metrics: Arc::clone(&self.metrics),
         };
-        let join = thread::Builder::new()
+        // Increment before spawn so wait_for_idle cannot miss an in-flight thread.
+        self.metrics
+            .spawned_not_finished
+            .fetch_add(1, Ordering::AcqRel);
+        let metrics = Arc::clone(&self.metrics);
+        let join = match thread::Builder::new()
             .name(format!("kode-search-{}", generation.0))
-            .spawn(move || run_generation(run))
-            .map_err(SearchError::ThreadSpawn)?;
+            .spawn(move || {
+                run_generation(run);
+                // Decrement after the thread function returns for any exit path.
+                if metrics.spawned_not_finished.fetch_sub(1, Ordering::AcqRel) == 1
+                    && let Ok(_guard) = metrics.idle_lock.lock()
+                {
+                    metrics.idle_condvar.notify_all();
+                }
+            }) {
+            Ok(join) => join,
+            Err(error) => {
+                self.metrics
+                    .spawned_not_finished
+                    .fetch_sub(1, Ordering::AcqRel);
+                return Err(SearchError::ThreadSpawn(error));
+            }
+        };
         let mut state = self.state.lock().map_err(|_| SearchError::LockPoisoned)?;
         state.running.push(RunningSearch {
             cancel: token.clone(),
@@ -283,6 +303,37 @@ impl GlobalSearchEngine {
     #[must_use]
     pub fn backpressure_events(&self) -> usize {
         self.metrics.backpressure_events.load(Ordering::Acquire)
+    }
+
+    /// Blocks until all spawned search workers have returned, or `timeout` elapses.
+    ///
+    /// Returns `true` when every spawned thread has exited. This closes the race where
+    /// a spawned thread has not yet entered its worker guard, making shutdown
+    /// verification deterministic in tests.
+    pub fn wait_for_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let Ok(mut guard) = self.metrics.idle_lock.lock() else {
+            return false;
+        };
+        loop {
+            if self.metrics.spawned_not_finished.load(Ordering::Acquire) == 0 {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            let (new_guard, wait_result) = self
+                .metrics
+                .idle_condvar
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard = new_guard;
+            if wait_result.timed_out() {
+                return self.metrics.spawned_not_finished.load(Ordering::Acquire) == 0;
+            }
+        }
     }
 }
 
@@ -380,7 +431,7 @@ impl SearchSubscription {
         &self,
         timeout: Duration,
     ) -> Result<Option<SearchBatch>, mpsc::RecvTimeoutError> {
-        let started_at = std::time::Instant::now();
+        let started_at = Instant::now();
         loop {
             let remaining = timeout.saturating_sub(started_at.elapsed());
             let batch = match self.receiver.recv_timeout(remaining) {
