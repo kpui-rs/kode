@@ -2,6 +2,8 @@
 
 //! Workspace projection and persistent row-key tests.
 
+mod generation_tests;
+
 use super::{FsChangeEvent, FsEntry, GitFileStatus, WorkspaceTree};
 use crate::workspace::WorkspaceFs;
 use std::collections::HashMap;
@@ -130,9 +132,9 @@ fn expands_only_requested_directory_and_keeps_keys_after_incremental_updates() {
     );
 }
 
-/// Verifies rename synchronization, Git status movement, and stable keys after path recreation.
+/// Verifies rename invalidates Git badges and stable keys survive path recreation.
 #[test]
-fn rename_sync_moves_status_and_reuses_path_keys_on_recreation() {
+fn rename_sync_invalidates_status_and_reuses_path_keys_on_recreation() {
     let fs = Arc::new(MemoryFs::default());
     if let Ok(mut dirs) = fs.dirs.lock() {
         dirs.insert(String::new(), vec![FsEntry::new("a.txt", false, 1)]);
@@ -157,7 +159,7 @@ fn rename_sync_moves_status_and_reuses_path_keys_on_recreation() {
     assert_ne!(workspace.row_key("b.txt"), original);
     assert_eq!(
         workspace.entry("b.txt").map(|entry| entry.status()),
-        Some(GitFileStatus::Modified)
+        Some(GitFileStatus::Clean)
     );
     fs.add_file("", "a.txt");
     workspace

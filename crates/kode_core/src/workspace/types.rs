@@ -342,6 +342,8 @@ pub enum WorkspaceError {
     },
     /// The virtual tree rejected a validated projection edit.
     Tree(kpui::data::DataError),
+    /// A directory request generation reached its non-wrapping upper bound.
+    Generation(super::generations::DirectoryGenerationError),
 }
 
 impl WorkspaceError {
@@ -361,6 +363,7 @@ impl fmt::Display for WorkspaceError {
             Self::InvalidRelativePath(path) => write!(f, "invalid workspace path: {path}"),
             Self::Io { path, source } => write!(f, "workspace I/O failed for {path}: {source}"),
             Self::Tree(source) => write!(f, "workspace tree update failed: {source}"),
+            Self::Generation(source) => source.fmt(f),
         }
     }
 }
@@ -371,8 +374,16 @@ impl std::error::Error for WorkspaceError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Tree(source) => Some(source),
+            Self::Generation(source) => Some(source),
             Self::InvalidRelativePath(_) => None,
         }
+    }
+}
+
+impl From<super::generations::DirectoryGenerationError> for WorkspaceError {
+    /// Preserves directory-generation exhaustion as a typed workspace failure.
+    fn from(error: super::generations::DirectoryGenerationError) -> Self {
+        Self::Generation(error)
     }
 }
 
