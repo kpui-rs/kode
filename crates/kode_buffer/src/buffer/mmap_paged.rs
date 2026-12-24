@@ -1,10 +1,14 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Segmented copied-read facade and 64-bit sparse line checkpoints.
 
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::buffer::index::ProgressiveSparseIndex;
 pub use crate::buffer::source::{BackingSource, SparseAsciiSource};
 use crate::buffer::source::{FileSource, SourceConsistencyPolicy};
 use crate::{BufferError, PieceSummary};
@@ -12,27 +16,59 @@ use crate::{BufferError, PieceSummary};
 /// File identity and mutation fingerprint used to reconcile external changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FileFingerprint {
-    /// Volume serial number, or zero when unavailable.
+    /// Volume serial number on Windows, or device ID on Unix.
     pub volume_serial: u64,
-    /// Stable file index, or zero when unavailable.
+    /// Stable file index on Windows, or inode number on Unix.
     pub file_index: u64,
     /// Captured file byte size.
     pub file_size: u64,
-    /// Last-write timestamp encoded as a platform-neutral integer.
+    /// Mutation stamp combining the write timestamp with a small-file content digest.
     pub last_write_time: u64,
+}
+
+/// FNV-1a offset basis shared by file fingerprints and save digests.
+pub(crate) const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// Updates an FNV-1a digest with one byte slice.
+pub(crate) fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes {
+        hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Mixes a content digest into the platform mutation timestamp.
+pub(crate) fn mix_mutation_stamp(modified: u64, digest: u64) -> u64 {
+    modified ^ digest.rotate_left(29).wrapping_add(0x9e37_79b9_7f4a_7c15)
+}
+
+/// Returns whether `path` has multiple hard links, or `None` when unsupported.
+///
+/// Atomic replacement publishes a new file identity and therefore breaks hardlink sharing.
+pub fn has_multiple_hardlinks(path: &Path) -> Option<bool> {
+    super::mmap_win32::has_multiple_hardlinks(path)
+}
+
+/// Compares only stable physical identity, never size or mutation stamps.
+pub(crate) fn same_physical_identity(actual: &FileFingerprint, expected: &FileFingerprint) -> bool {
+    (expected.volume_serial != 0 || expected.file_index != 0)
+        && actual.volume_serial == expected.volume_serial
+        && actual.file_index == expected.file_index
 }
 
 /// Opens the default source policy selected for a file's size.
 pub fn open_source(path: &Path) -> std::io::Result<(Arc<dyn BackingSource>, FileFingerprint)> {
-    let length = std::fs::metadata(path)?.len();
     #[cfg(windows)]
-    if length >= crate::MMAP_STRATEGY_THRESHOLD_BYTES {
-        let source = Arc::new(super::mmap_win32::NativeFile::open(path)?);
-        let fingerprint = source.fingerprint();
-        return Ok((source, fingerprint));
+    {
+        let length = std::fs::metadata(path)?.len();
+        if length >= crate::MMAP_STRATEGY_THRESHOLD_BYTES {
+            let source = Arc::new(super::mmap_win32::NativeFile::open(path)?);
+            let fingerprint = source.fingerprint();
+            return Ok((source, fingerprint));
+        }
     }
     let source = Arc::new(FileSource::open(path)?);
-    let fingerprint = portable_fingerprint(path, length)?;
+    let fingerprint = super::mmap_win32::fingerprint(path)?;
     Ok((source, fingerprint))
 }
 
@@ -52,25 +88,9 @@ pub(crate) fn open_source_with_policy(
     #[cfg(not(windows))]
     {
         let source = Arc::new(FileSource::open_with_policy(path, policy)?);
-        let fingerprint = portable_fingerprint(path, source.len())?;
+        let fingerprint = super::mmap_win32::fingerprint(path)?;
         Ok((source, fingerprint))
     }
-}
-
-/// Builds a platform-neutral timestamp and length fingerprint when no Win32 identity is available.
-fn portable_fingerprint(path: &Path, file_size: u64) -> std::io::Result<FileFingerprint> {
-    let metadata = std::fs::metadata(path)?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |duration| duration.as_nanos() as u64);
-    Ok(FileFingerprint {
-        volume_serial: 0,
-        file_index: 0,
-        file_size,
-        last_write_time: modified,
-    })
 }
 
 /// Opens a source wrapped in the copied-window lease manager.
@@ -82,6 +102,104 @@ pub fn open_paged_source(
         Arc::new(PagedReadOnlyMmap::from_source(source, fingerprint)),
         fingerprint,
     ))
+}
+
+/// Opens a paged source under an explicitly requested consistency policy.
+pub(crate) fn open_paged_source_with_policy(
+    path: &Path,
+    policy: SourceConsistencyPolicy,
+) -> std::io::Result<(Arc<dyn BackingSource>, FileFingerprint)> {
+    let (source, fingerprint) = open_source_with_policy(path, policy)?;
+    Ok((
+        Arc::new(PagedReadOnlyMmap::from_source(source, fingerprint)),
+        fingerprint,
+    ))
+}
+
+/// Copies a live source into a create-new editable snapshot without clobbering foreigners.
+///
+/// This is the collision-safe primitive for `TextBuffer::create_editable_snapshot`.
+/// An `AlreadyExists` destination is reported as `ExternalConflict` and is never removed.
+/// The source identity is checked before and after the copy.
+pub fn copy_editable_snapshot(source: &Path, destination: &Path) -> Result<PathBuf, BufferError> {
+    let before = super::mmap_win32::fingerprint(source).map_err(|_| BufferError::IoFailure)?;
+    let mut input = File::open(source).map_err(|_| BufferError::IoFailure)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(destination)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                BufferError::ExternalConflict
+            } else {
+                BufferError::IoFailure
+            }
+        })?;
+    let identity =
+        super::mmap_win32::fingerprint_of_file(&file).map_err(|_| BufferError::IoFailure)?;
+    let mut guard = SnapshotGuard {
+        path: destination.to_path_buf(),
+        file,
+        identity,
+        armed: true,
+    };
+    let mut chunk = vec![0_u8; 256 * 1024];
+    loop {
+        let count = input.read(&mut chunk).map_err(|_| BufferError::IoFailure)?;
+        if count == 0 {
+            break;
+        }
+        guard
+            .file_mut()
+            .write_all(&chunk[..count])
+            .map_err(|_| BufferError::IoFailure)?;
+    }
+    guard
+        .file_mut()
+        .flush()
+        .map_err(|_| BufferError::IoFailure)?;
+    super::mmap_win32::flush_file(guard.file()).map_err(|_| BufferError::IoFailure)?;
+    let after = super::mmap_win32::fingerprint(source).map_err(|_| BufferError::IoFailure)?;
+    if before != after {
+        return Err(BufferError::ExternalConflict);
+    }
+    guard.armed = false;
+    Ok(destination.to_path_buf())
+}
+
+/// Identity-checked owner for an editable snapshot copy.
+#[derive(Debug)]
+struct SnapshotGuard {
+    path: PathBuf,
+    file: File,
+    identity: FileFingerprint,
+    armed: bool,
+}
+
+impl SnapshotGuard {
+    fn file(&self) -> &File {
+        &self.file
+    }
+
+    fn file_mut(&mut self) -> &mut File {
+        &mut self.file
+    }
+}
+
+impl Drop for SnapshotGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let same = File::open(&self.path)
+            .ok()
+            .and_then(|file| super::mmap_win32::fingerprint_of_file(&file).ok())
+            .is_some_and(|actual| same_physical_identity(&actual, &self.identity));
+        if same {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 /// A copied read lease over one bounded portion of a file.
@@ -314,5 +432,11 @@ impl BackingSource for PagedReadOnlyMmap {
     }
     fn is_boundary(&self, offset: u64) -> std::io::Result<bool> {
         self.source.is_boundary(offset)
+    }
+    fn consistency_policy(&self) -> SourceConsistencyPolicy {
+        self.source.consistency_policy()
+    }
+    fn progressive_index(&self) -> Option<Arc<ProgressiveSparseIndex>> {
+        self.source.progressive_index()
     }
 }

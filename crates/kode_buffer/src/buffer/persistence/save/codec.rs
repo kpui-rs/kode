@@ -1,40 +1,37 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Canonical byte encoding and saved-file adoption for save sessions.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::buffer::TextEncoding;
-use crate::buffer::mmap_paged::{self, FileFingerprint};
+use crate::buffer::mmap_paged::{self, FNV_OFFSET, FileFingerprint, fnv1a_update};
 use crate::buffer::piece_table::PieceTable;
-use crate::buffer::source::{BackingSource, FileSource, SliceSource};
-use crate::{BufferError, ByteOffset};
+use crate::buffer::source::{BackingSource, SliceSource};
+use crate::{BufferError, ByteOffset, SourceConsistencyPolicy};
 
+use super::owned_temp::OwnedTempFile;
 use super::{SaveFaultPoint, SaveHooks, SaveSession};
 
 const SAVE_CHUNK_BYTES: u64 = 64 * 1024;
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct EncodedFile {
-    pub(super) hash: u64,
-    pub(super) length: u64,
+/// Streaming content identity captured while writing or reopening a saved file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EncodedFile {
+    pub(crate) hash: u64,
+    pub(crate) length: u64,
 }
 
-/// Writes and durably flushes a unique sibling temporary file.
+/// Writes and durably flushes an already-created owned sibling temporary file.
 pub(super) fn write_and_flush(
     session: &SaveSession,
     hooks: &dyn SaveHooks,
-    temporary: &Path,
+    temporary: &mut OwnedTempFile,
 ) -> Result<EncodedFile, BufferError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temporary)
-        .map_err(|_| BufferError::IoFailure)?;
     if hooks.fail_at(SaveFaultPoint::BeforeWrite) {
         return Err(BufferError::IoFailure);
     }
@@ -43,7 +40,7 @@ pub(super) fn write_and_flush(
         length: 0,
     };
     write_bom(
-        &mut file,
+        temporary.file_mut(),
         session.metadata.encoding,
         session.metadata.has_bom,
         &mut digest,
@@ -64,7 +61,7 @@ pub(super) fn write_and_flush(
             .read_range(ByteOffset(start), ByteOffset(end))?;
         let text = std::str::from_utf8(&bytes).map_err(|_| BufferError::InvalidText)?;
         write_encoded(
-            &mut file,
+            temporary.file_mut(),
             text,
             &bytes,
             session.metadata.encoding,
@@ -72,8 +69,11 @@ pub(super) fn write_and_flush(
         )?;
         start = end;
     }
-    file.flush().map_err(|_| BufferError::IoFailure)?;
-    crate::buffer::mmap_win32::flush_file(&file).map_err(|_| BufferError::IoFailure)?;
+    temporary
+        .file_mut()
+        .flush()
+        .map_err(|_| BufferError::IoFailure)?;
+    crate::buffer::mmap_win32::flush_file(temporary.file()).map_err(|_| BufferError::IoFailure)?;
     Ok(digest)
 }
 
@@ -144,13 +144,13 @@ fn write_counted(
     digest: &mut EncodedFile,
 ) -> Result<(), BufferError> {
     file.write_all(bytes).map_err(|_| BufferError::IoFailure)?;
-    digest.hash = fnv64_update(digest.hash, bytes);
+    digest.hash = fnv1a_update(digest.hash, bytes);
     digest.length = digest.length.saturating_add(bytes.len() as u64);
     Ok(())
 }
 
 /// Hashes a file in bounded chunks for post-publication reconciliation.
-pub(super) fn file_hash(path: &Path) -> Option<EncodedFile> {
+pub(crate) fn file_hash(path: &Path) -> Option<EncodedFile> {
     let mut file = File::open(path).ok()?;
     let mut digest = EncodedFile {
         hash: FNV_OFFSET,
@@ -162,47 +162,43 @@ pub(super) fn file_hash(path: &Path) -> Option<EncodedFile> {
         if count == 0 {
             return Some(digest);
         }
-        digest.hash = fnv64_update(digest.hash, &bytes[..count]);
+        digest.hash = fnv1a_update(digest.hash, &bytes[..count]);
         digest.length = digest.length.saturating_add(count as u64);
     }
 }
 
-/// Returns the saved file as a piece table with its new source fingerprint.
+/// Returns the saved file as a piece table with its fingerprint and actual backing policy.
 pub(super) fn table_from_saved_file(
     path: &Path,
     encoding: TextEncoding,
     has_bom: bool,
     strategy: crate::BufferStrategy,
-) -> std::io::Result<(PieceTable, FileFingerprint)> {
-    let metadata = fs::metadata(path)?;
-    let fingerprint = crate::buffer::persistence::file_fingerprint(path, metadata.len())?;
-    if encoding == TextEncoding::Utf8 {
-        let (source, _) = if strategy == crate::BufferStrategy::PagedReadOnlyMmap {
-            mmap_paged::open_paged_source(path)?
-        } else {
-            (
-                Arc::new(FileSource::open(path)?) as Arc<dyn BackingSource>,
-                fingerprint,
-            )
-        };
-        let skip = if has_bom { 3 } else { 0 };
+    preferred_policy: SourceConsistencyPolicy,
+) -> std::io::Result<(PieceTable, FileFingerprint, SourceConsistencyPolicy)> {
+    if strategy == crate::BufferStrategy::PagedReadOnlyMmap
+        && encoding == TextEncoding::Utf8
+        && preferred_policy != SourceConsistencyPolicy::OwnedMemory
+    {
+        let (source, fingerprint) =
+            mmap_paged::open_paged_source_with_policy(path, preferred_policy)?;
+        let source_len = source.len();
+        let skip = bom_len(encoding, has_bom);
         let source: Arc<dyn BackingSource> = if skip == 0 {
             source
         } else {
             Arc::new(SliceSource::new(
                 source,
                 skip,
-                metadata.len().saturating_sub(skip),
+                source_len.saturating_sub(skip),
             )?)
         };
-        return Ok((PieceTable::from_source(source)?, fingerprint));
+        let policy = source.consistency_policy();
+        return Ok((PieceTable::from_source(source)?, fingerprint, policy));
     }
     let raw = fs::read(path)?;
-    let skip = if has_bom && matches!(encoding, TextEncoding::Utf16Le | TextEncoding::Utf16Be) {
-        2
-    } else {
-        0
-    };
+    let metadata = fs::metadata(path)?;
+    let fingerprint = crate::buffer::persistence::file_fingerprint(path, metadata.len())?;
+    let skip = bom_len(encoding, has_bom) as usize;
     let payload = raw.get(skip..).unwrap_or_default();
     let (text, had_errors) = decode_payload(payload, encoding);
     if had_errors {
@@ -211,26 +207,40 @@ pub(super) fn table_from_saved_file(
             "saved file could not be decoded without loss",
         ));
     }
-    Ok((PieceTable::from_text(&text)?, fingerprint))
+    Ok((
+        PieceTable::from_text(&text)?,
+        fingerprint,
+        SourceConsistencyPolicy::OwnedMemory,
+    ))
 }
 
-/// Decodes a saved non-UTF-8 payload using the same codec used by the writer.
+/// Returns the byte-order-mark width for an encoding, or zero when absent.
+fn bom_len(encoding: TextEncoding, has_bom: bool) -> u64 {
+    if !has_bom {
+        return 0;
+    }
+    match encoding {
+        TextEncoding::Utf8 => 3,
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => 2,
+        TextEncoding::Gbk | TextEncoding::Gb18030 | TextEncoding::ShiftJis => 0,
+    }
+}
+
+/// Decodes a saved payload using the same codec used by the writer.
 fn decode_payload(payload: &[u8], encoding: TextEncoding) -> (String, bool) {
-    let decoder = match encoding {
+    let decoder = legacy_decoder(encoding);
+    let (text, errors) = decoder.decode_without_bom_handling(payload);
+    (text.into_owned(), errors)
+}
+
+/// Selects the decoder paired with a supported persistent encoding.
+fn legacy_decoder(encoding: TextEncoding) -> &'static encoding_rs::Encoding {
+    match encoding {
         TextEncoding::Utf8 => encoding_rs::UTF_8,
         TextEncoding::Utf16Le => encoding_rs::UTF_16LE,
         TextEncoding::Utf16Be => encoding_rs::UTF_16BE,
         TextEncoding::Gbk => encoding_rs::GBK,
         TextEncoding::Gb18030 => encoding_rs::GB18030,
         TextEncoding::ShiftJis => encoding_rs::SHIFT_JIS,
-    };
-    let (text, errors) = decoder.decode_without_bom_handling(payload);
-    (text.into_owned(), errors)
-}
-
-/// Updates FNV-1a over a byte slice while preserving the supplied running digest.
-fn fnv64_update(hash: u64, bytes: &[u8]) -> u64 {
-    bytes.iter().fold(hash, |current, byte| {
-        (current ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
+    }
 }

@@ -1,4 +1,5 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Copy-based source readers used by the piece tree and paged buffer.
 
@@ -117,9 +118,12 @@ pub(crate) struct FileSource {
 }
 
 impl FileSource {
-    /// Opens a file as a read-only source and captures its current length.
+    /// Opens a file as a live read-only source and captures its current length.
+    ///
+    /// The standard handle permits external writers, so mutable-inode reads must not claim
+    /// stable identity. Callers with a private immutable copy can request `StableHandle`.
     pub(crate) fn open(path: &std::path::Path) -> std::io::Result<Self> {
-        Self::open_with_policy(path, SourceConsistencyPolicy::StableHandle)
+        Self::open_with_policy(path, SourceConsistencyPolicy::LiveReadOnly)
     }
 
     /// Opens a portable read-only source with the requested policy identity.

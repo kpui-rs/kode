@@ -1,4 +1,5 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Owner-thread save reconciliation for successful, aborted, and pending writes.
 
@@ -86,12 +87,6 @@ fn adopt_committed_metadata(buffer: &mut TextBuffer, completion: &SaveCompletion
     buffer.external_fingerprint = completion.fingerprint;
     buffer.metadata.original_len =
         fs::metadata(&completion.target).map_or(buffer.table.len(), |item| item.len());
-    buffer.metadata.source_policy =
-        if buffer.metadata.strategy == crate::BufferStrategy::PagedReadOnlyMmap {
-            crate::SourceConsistencyPolicy::StableHandle
-        } else {
-            crate::SourceConsistencyPolicy::OwnedMemory
-        };
 }
 
 /// Rebases recovery data while retaining newer edits in the live piece table.
@@ -137,21 +132,38 @@ fn adopt_saved_root(
     completion: &SaveCompletion,
 ) -> Result<SaveOutcome, BufferError> {
     buffer.save_phase = SavePhase::Adopting;
+    if let Some(expected) = completion.published_digest
+        && expected.length < crate::MMAP_STRATEGY_THRESHOLD_BYTES
+    {
+        let verified =
+            codec::file_hash(&completion.target).is_some_and(|actual| actual == expected);
+        if !verified {
+            return Ok(recovery_required(buffer, completion));
+        }
+    }
     let adopted = codec::table_from_saved_file(
         &completion.target,
         buffer.metadata.encoding,
         buffer.metadata.has_bom,
         buffer.metadata.strategy,
+        buffer.metadata.source_policy,
     );
-    let Ok((table, fingerprint)) = adopted else {
+    let Ok((table, fingerprint, source_policy)) = adopted else {
         return Ok(remap_pending(
             buffer,
             completion.revision,
             &completion.target,
         ));
     };
+    if completion
+        .fingerprint
+        .is_some_and(|expected| expected != fingerprint)
+    {
+        return Ok(recovery_required(buffer, completion));
+    }
     buffer.table = table;
     buffer.external_fingerprint = Some(fingerprint);
+    buffer.metadata.source_policy = source_policy;
     if super::super::journal::clear_wal(&completion.target, buffer.id).is_err() {
         return Ok(remap_pending(
             buffer,
