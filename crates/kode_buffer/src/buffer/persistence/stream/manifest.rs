@@ -6,12 +6,45 @@
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 
+use super::super::journal;
 use super::super::manifest::{
     ManifestWriteOptions, RecoveryManifest, read_manifest, write_manifest_with_options,
 };
+use super::super::recovery_id::RecoveryId;
 use super::{RecoveryError, RecoveryResult, RecoveryStream, StreamState};
 
 impl RecoveryStream {
+    /// Atomically publishes `supersedes_recovery_id = Some(predecessor)` into this stream's
+    /// manifest only after a full checkpoint has been durably written to its active WAL.
+    pub fn record_supersedes(&self, predecessor: RecoveryId) -> RecoveryResult<()> {
+        let _admission = self.lock_admission()?;
+        let _operation = self.lock_operation()?;
+        let mut state = self.lock_state()?;
+        self.reconcile_manifest_if_unresolved(&mut state)?;
+        if state.discarded || state.manifest.discard().is_some() {
+            return Err(RecoveryError::Discarded);
+        }
+        if predecessor == state.manifest.recovery_id() {
+            return Err(RecoveryError::InvalidState(
+                "recovery stream cannot supersede itself".to_string(),
+            ));
+        }
+        if state.manifest.supersedes_recovery_id() == Some(predecessor) {
+            return Ok(());
+        }
+        let active_journal = self.paths.journal_path(state.manifest.active_generation());
+        if !state.journal_present || !journal::journal_has_records(&active_journal)? {
+            return Err(RecoveryError::InvalidState(
+                "cannot record supersession before successor checkpoint is durable".to_string(),
+            ));
+        }
+        let manifest = state
+            .manifest
+            .clone()
+            .with_supersedes_recovery_id(predecessor);
+        self.publish_manifest_locked(&mut state, manifest)
+    }
+
     /// Publishes a manifest and reconciles memory with the authoritative disk state.
     pub(super) fn publish_manifest_locked(
         &self,

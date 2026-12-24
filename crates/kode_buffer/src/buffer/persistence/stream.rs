@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU8, AtomicU64};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::{DocumentId, DocumentRevision, HistoryStateId};
@@ -93,6 +93,7 @@ pub struct RecoveryStream {
     operation: Mutex<()>,
     admission: Mutex<()>,
     append_cache: Mutex<Option<journal::AppendCache>>,
+    pending_retired: Mutex<Vec<Arc<Self>>>,
     #[cfg(test)]
     fail_next_sync: AtomicU8,
     #[cfg(test)]
@@ -286,6 +287,7 @@ impl RecoveryStream {
             operation: Mutex::new(()),
             admission: Mutex::new(()),
             append_cache: Mutex::new(None),
+            pending_retired: Mutex::new(Vec::new()),
             #[cfg(test)]
             fail_next_sync: AtomicU8::new(0),
             #[cfg(test)]
@@ -433,6 +435,56 @@ impl RecoveryStream {
         })?;
         *cache = None;
         Ok(())
+    }
+
+    /// Retains a predecessor whose discard failed so later cleanup retries it under its lock.
+    pub(crate) fn retain_retired_stream(&self, stream: Arc<Self>) {
+        if let Ok(mut pending) = self.pending_retired.lock() {
+            pending.push(stream);
+        }
+    }
+
+    /// Drains predecessors retained for deferred discard retry.
+    pub(crate) fn take_retired_streams(&self) -> Vec<Arc<Self>> {
+        self.pending_retired
+            .lock()
+            .map_or_else(|_| Vec::new(), |mut pending| std::mem::take(&mut *pending))
+    }
+
+    /// Retries discarding every retained predecessor, keeping only those that still fail.
+    pub(crate) fn retry_retired_streams(&self) -> RecoveryResult<()> {
+        let streams = self.take_retired_streams();
+        let mut first_error = None;
+        let mut remaining = Vec::new();
+        for stream in streams {
+            if !stream.is_discarded() || stream.has_pending_journal_cleanup() {
+                match stream.discard() {
+                    Ok(_) | Err(RecoveryError::Discarded) => {}
+                    Err(error) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                        remaining.push(stream);
+                    }
+                }
+            }
+        }
+        if !remaining.is_empty()
+            && let Ok(mut pending) = self.pending_retired.lock()
+        {
+            pending.extend(remaining);
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_retired_count(&self) -> usize {
+        self.pending_retired
+            .lock()
+            .map_or(0, |pending| pending.len())
     }
 }
 

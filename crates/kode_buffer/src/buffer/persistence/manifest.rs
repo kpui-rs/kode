@@ -16,6 +16,8 @@ pub(crate) use self::codec::{
     decode_discard_intent, decode_save_intent, encode_discard_intent, encode_save_intent,
     read_manifest,
 };
+#[cfg(test)]
+pub(super) use self::codec::{decode_manifest, encode_manifest};
 pub use self::paths::{RecoveryPaths, default_recovery_root, recovery_root_with, workspace_hash};
 pub(crate) use self::write::{
     ManifestWriteError, ManifestWriteOptions, ManifestWritePhase, write_manifest,
@@ -273,6 +275,7 @@ pub struct RecoveryManifest {
     previous_save: Option<SaveIntent>,
     quarantined_generations: Vec<u64>,
     discard: Option<DiscardIntent>,
+    supersedes_recovery_id: Option<RecoveryId>,
 }
 
 impl RecoveryManifest {
@@ -290,6 +293,7 @@ impl RecoveryManifest {
             previous_save: None,
             quarantined_generations: Vec::new(),
             discard: None,
+            supersedes_recovery_id: None,
         }
     }
 
@@ -313,6 +317,7 @@ impl RecoveryManifest {
             previous_save: None,
             quarantined_generations: Vec::new(),
             discard: None,
+            supersedes_recovery_id: None,
         }
     }
 
@@ -374,6 +379,17 @@ impl RecoveryManifest {
     /// Returns the durable explicit-discard barrier when present.
     pub const fn discard(&self) -> Option<&DiscardIntent> {
         self.discard.as_ref()
+    }
+    #[must_use]
+    /// Returns the predecessor lineage durably superseded by this manifest.
+    pub const fn supersedes_recovery_id(&self) -> Option<RecoveryId> {
+        self.supersedes_recovery_id
+    }
+    /// Returns a copy marking `predecessor` as durably superseded by this stream.
+    #[must_use]
+    pub const fn with_supersedes_recovery_id(mut self, predecessor: RecoveryId) -> Self {
+        self.supersedes_recovery_id = Some(predecessor);
+        self
     }
 
     /// Returns a copy with a durable pending save intent.
