@@ -289,3 +289,77 @@ fn prompt_view_hunk_opens_index_vs_worktree_diff_viewer() {
         "IndexVsWorktree diff should allow hunk staging"
     );
 }
+
+#[test]
+fn commit_and_push_pauses_when_post_commit_hook_amends_same_tree() {
+    let remote = TempGitDir::empty("remote-amend");
+    remote.init_bare_remote();
+    let repo = TempGitDir::new_repo();
+    let branch = repo.git(&["branch", "--show-current"]);
+    let url = remote.root.to_string_lossy().into_owned();
+    repo.git(&["remote", "add", "origin", &url]);
+    repo.git(&["push", "-u", "origin", &branch]);
+    let remote_before = git_checked(
+        &remote.root,
+        &["rev-parse", &format!("refs/heads/{branch}")],
+    );
+
+    repo.write_hook(
+        "post-commit",
+        b"#!/bin/sh\nif [ ! -f .git/hook_ran ]; then\n  touch .git/hook_ran\n  git commit --amend -m \"rewritten\" --no-verify -q\nfi\n",
+    );
+
+    let mut wb = open_workbench(&repo.root);
+    repo.write("app.txt", b"same-tree-amend-test\n");
+    wb.stage_file_disk("app.txt")
+        .unwrap_or_else(|error| panic!("stage app.txt: {error}"));
+
+    let outcome = wb
+        .commit_and_optionally_push("feat: original", false, CommitPushMode::CommitAndPush)
+        .unwrap_or_else(|error| panic!("commit returned unexpected error: {error}"));
+    assert!(
+        matches!(outcome, CommitExecution::HookModified { .. }),
+        "same-tree post-commit amend must pause auto-push"
+    );
+
+    let remote_after = git_checked(
+        &remote.root,
+        &["rev-parse", &format!("refs/heads/{branch}")],
+    );
+    assert_eq!(
+        remote_after, remote_before,
+        "auto-push must not push a same-tree rewritten amend"
+    );
+}
+
+#[test]
+fn refresh_commit_metadata_clears_preflight_on_unmerged_conflict() {
+    let repo = TempGitDir::new_repo();
+    let branch = repo.git(&["branch", "--show-current"]);
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    repo.write("app.txt", b"side\n");
+    repo.git(&["commit", "-qam", "side"]);
+    repo.git(&["checkout", "-q", &branch]);
+    repo.write("app.txt", b"main\n");
+    repo.git(&["commit", "-qam", "main"]);
+    let merge = Command::new("git")
+        .current_dir(&repo.root)
+        .args(["merge", "--no-commit", "side"])
+        .output()
+        .unwrap_or_else(|error| panic!("run merge: {error}"));
+    assert!(!merge.status.success());
+
+    let mut wb = open_workbench(&repo.root);
+    wb.refresh_git_state();
+    assert!(
+        wb.git.reviewed_preflight().is_none(),
+        "unmerged conflict must clear reviewed_preflight"
+    );
+    assert!(
+        wb.git
+            .commit_entries()
+            .iter()
+            .any(|entry| entry.path() == "app.txt"),
+        "conflict entry must still be displayed for user resolution"
+    );
+}

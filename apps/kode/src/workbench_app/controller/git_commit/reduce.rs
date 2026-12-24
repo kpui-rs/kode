@@ -247,7 +247,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
             state.shell.commit_warning = Some(warning);
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
             state.shell.notice = Some(format!(
-                "已提交 {short}（Hook 修改了提交树，已暂停自动推送）"
+                "已提交 {short}（提交状态异常或被 Hook 修改，已暂停自动推送）"
             ));
         }
         CommitExecution::CommittedPushPending {
