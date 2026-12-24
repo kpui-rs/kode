@@ -387,7 +387,7 @@ mod platform {
             crate::buffer::mmap_win32_safe::build_rename_info_buffer(target, replace_if_exists)?;
         let base_ptr = buffer.as_mut_ptr().cast::<u8>();
         let handle = file.as_raw_handle() as HANDLE;
-        // SAFETY: `buffer` is aligned for `FILE_RENAME_INFO` and sized for its header plus path.
+        // SAFETY: `buffer` is aligned for `FILE_RENAME_INFO` and sized for its header, path, and trailing NUL.
         unsafe {
             if SetFileInformationByHandle(handle, FileRenameInfoEx, base_ptr.cast(), total_u32) != 0
             {

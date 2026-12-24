@@ -366,8 +366,12 @@ pub(super) fn build_rename_info_buffer(
     let name_len = u32::try_from(name_bytes)
         .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "rename target path too long"))?;
     let header_offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    // `kernelbase.dll` scans `FileName` as a NUL-terminated UTF-16 string even though
+    // `FileNameLength` is explicit; without a trailing NUL inside `dwBufferSize`, lengths
+    // where `(header_offset + name_bytes) % 8 == 0` read past the `Vec<u64>` allocation.
     let total_bytes = header_offset
         .checked_add(name_bytes)
+        .and_then(|len| len.checked_add(size_of::<u16>()))
         .map(|len| len.max(size_of::<FILE_RENAME_INFO>()))
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "rename target path too long"))?;
     let total_u32 = u32::try_from(total_bytes)
@@ -399,13 +403,19 @@ pub(super) fn build_rename_info_buffer(
 
 /// Converts a Windows rename target path to backslash-separated verbatim form for `FileRenameInfo*`.
 ///
-/// `SetFileInformationByHandle` requires `\` separators and a `\\?\` (or `\\?\UNC\`) prefix when
-/// passed a full path with `RootDirectory == NULL`; uncanonicalized paths (e.g. a not-yet-created
-/// `.git/index` reported by Git with `/`) otherwise fail with `ERROR_INVALID_NAME`.
+/// `SetFileInformationByHandle` requires `\` separators and a `\\?\` (or `\\?\UNC\`) prefix for
+/// full paths with `RootDirectory == NULL` (including paths longer than `MAX_PATH`); embedded
+/// NUL code units are rejected before packing the NUL-terminated `FileName` buffer.
 fn rename_target_wide(target: &Path) -> io::Result<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
 
     let mut units: Vec<u16> = target.as_os_str().encode_wide().collect();
+    if units.contains(&0) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "rename target path contains an embedded NUL",
+        ));
+    }
     for unit in &mut units {
         if *unit == u16::from(b'/') {
             *unit = u16::from(b'\\');

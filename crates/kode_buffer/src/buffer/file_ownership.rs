@@ -262,4 +262,69 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn rename_owned_handle_succeeds_across_all_length_residues_and_long_paths() {
+        use std::io::Write;
+
+        let base = std::env::temp_dir().join(format!("kode-rename-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        for extra in 0..8 {
+            let sub = base.join("d".repeat(4 + extra));
+            std::fs::create_dir_all(&sub).unwrap();
+            let src = sub.join("index.lock");
+            let dst = sub.join("index");
+
+            // Test both missing target and replacing an existing target with plain and verbatim forms.
+            for replace_existing in [false, true] {
+                if replace_existing {
+                    std::fs::write(&dst, b"old").unwrap();
+                } else {
+                    let _ = std::fs::remove_file(&dst);
+                }
+                let mut file = create_exclusive_owned_file(&src).unwrap();
+                file.write_all(b"new").unwrap();
+                file.sync_all().unwrap();
+                let target = if replace_existing {
+                    std::fs::canonicalize(&dst).unwrap()
+                } else {
+                    PathBuf::from(dst.to_string_lossy().replace('\\', "/"))
+                };
+                rename_owned_handle(&file, &target, true).unwrap();
+                drop(file);
+                assert!(!src.exists());
+                assert_eq!(std::fs::read(&dst).unwrap(), b"new");
+            }
+        }
+
+        // Verify extended-length (> 260 chars) rename works via verbatim prefix.
+        let mut long_dir = base.clone();
+        for _ in 0..6 {
+            long_dir = long_dir.join("a".repeat(45));
+        }
+        let long_verb = PathBuf::from(format!(r"\\?\{}", long_dir.display()));
+        std::fs::create_dir_all(&long_verb).unwrap();
+        let long_src = long_verb.join("index.lock");
+        let long_dst = long_verb.join("index");
+        let mut file = create_exclusive_owned_file(&long_src).unwrap();
+        file.write_all(b"long").unwrap();
+        file.sync_all().unwrap();
+        rename_owned_handle(&file, &long_dst, true).unwrap();
+        drop(file);
+        assert_eq!(std::fs::read(&long_dst).unwrap(), b"long");
+
+        // Verify embedded NUL in the rename target is rejected cleanly before calling Win32.
+        let err = crate::buffer::mmap_win32_safe::build_rename_info_buffer(
+            Path::new("C:\\tmp\\bad\0name"),
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        let base_verb = PathBuf::from(format!(r"\\?\{}", base.display()));
+        let _ = std::fs::remove_dir_all(&base_verb);
+    }
 }
