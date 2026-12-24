@@ -5,6 +5,7 @@
 mod console;
 mod details;
 mod filter;
+mod parse;
 mod refs;
 
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod tests;
 use std::collections::HashMap;
 use std::ffi::OsString;
 
+use self::parse::{parse_log_records, resolve_pinned_tips};
 use crate::git::{GitCliRepo, GitError, GitObjectId};
 
 pub use self::console::{
@@ -23,6 +25,7 @@ pub use self::details::{
     compute_diffstat_bars, flatten_commit_files, load_commit_details,
 };
 pub use self::filter::GitLogFilter;
+pub use self::parse::RawCommitRecord;
 pub use self::refs::{GitRefEntry, GitRefKind, load_refs};
 
 /// Canonical full-length Git commit object ID (supports both SHA-1 and SHA-256).
@@ -148,6 +151,7 @@ pub struct GraphPaginator {
     page_size: usize,
     next_skip: usize,
     has_more: bool,
+    pinned_tips: Option<Vec<GitOid>>,
     handles: CommitHandleMap,
     commits: Vec<GitLogCommit>,
     active_lanes: Vec<Option<GitOid>>,
@@ -165,6 +169,7 @@ impl GraphPaginator {
             page_size: page_size.clamp(1, 500),
             next_skip: 0,
             has_more: true,
+            pinned_tips: None,
             handles: CommitHandleMap::default(),
             commits: Vec::new(),
             active_lanes: Vec::new(),
@@ -185,6 +190,7 @@ impl GraphPaginator {
         self.filter = filter;
         self.next_skip = 0;
         self.has_more = true;
+        self.pinned_tips = None;
         self.handles = CommitHandleMap::default();
         self.commits.clear();
         self.active_lanes.clear();
@@ -228,6 +234,15 @@ impl GraphPaginator {
         if !self.has_more {
             return Ok(0);
         }
+        if self.pinned_tips.is_none() {
+            let tips = resolve_pinned_tips(repo, &self.filter)?;
+            if tips.is_empty() {
+                self.pinned_tips = Some(Vec::new());
+                self.has_more = false;
+                return Ok(0);
+            }
+            self.pinned_tips = Some(tips);
+        }
         let format_spec = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ad%x1f%s%x1f%D%x1e";
         let mut args = vec![
             OsString::from("log"),
@@ -237,7 +252,8 @@ impl GraphPaginator {
             OsString::from(format!("--skip={}", self.next_skip)),
             OsString::from(format!("--max-count={}", self.page_size)),
         ];
-        self.filter.append_git_log_args(&mut args);
+        self.filter
+            .append_git_log_args_with_tips(&mut args, self.pinned_tips.as_deref());
         let raw = repo.run_readonly_checked(&args, "git log")?;
         let text = String::from_utf8_lossy(&raw);
         let parsed = parse_log_records(&text, repo.object_format())?;
@@ -246,7 +262,8 @@ impl GraphPaginator {
         self.has_more = fetched == self.page_size;
         let mut appended = 0_usize;
         for record in parsed {
-            if !self.filter.matches_record(&record) {
+            if !self.filter.matches_record(&record) || self.handles.handle_of(&record.oid).is_some()
+            {
                 continue;
             }
             let laid_out = self.layout_commit(record);
@@ -406,67 +423,4 @@ impl GraphPaginator {
         self.lane_colors.push(color);
         lane
     }
-}
-
-/// Raw parsed commit record before lane layout assignment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RawCommitRecord {
-    /// Full validated commit OID.
-    pub oid: GitOid,
-    /// Full validated parent OIDs.
-    pub parents: Vec<GitOid>,
-    /// Author name.
-    pub author: String,
-    /// Author email.
-    pub author_email: String,
-    /// Unix timestamp in seconds.
-    pub timestamp: i64,
-    /// Display date string.
-    pub date: String,
-    /// Commit subject line.
-    pub subject: String,
-    /// Decorated refs attached to the commit.
-    pub refs: Vec<String>,
-}
-
-/// Parses unit-separator/record-separator delimited `git log` output safely.
-fn parse_log_records(
-    raw: &str,
-    format: crate::git::ObjectFormat,
-) -> Result<Vec<RawCommitRecord>, GitError> {
-    let mut records = Vec::new();
-    for entry in raw.split('\x1e') {
-        let trimmed = entry.trim_start_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            continue;
-        }
-        let fields: Vec<&str> = trimmed.split('\x1f').collect();
-        if fields.len() < 8 {
-            return Err(GitError::InvalidGitOutput { command: "git log" });
-        }
-        let oid = GitObjectId::parse(fields[0].trim().to_owned(), format)?;
-        let parents = fields[1]
-            .split_whitespace()
-            .filter(|part| !part.is_empty())
-            .map(|part| GitObjectId::parse(part.to_owned(), format))
-            .collect::<Result<Vec<_>, _>>()?;
-        let timestamp = fields[4].trim().parse::<i64>().unwrap_or(0);
-        let refs = fields[7]
-            .split(',')
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-            .map(ToOwned::to_owned)
-            .collect();
-        records.push(RawCommitRecord {
-            oid,
-            parents,
-            author: fields[2].to_owned(),
-            author_email: fields[3].to_owned(),
-            timestamp,
-            date: fields[5].to_owned(),
-            subject: fields[6].to_owned(),
-            refs,
-        });
-    }
-    Ok(records)
 }

@@ -25,6 +25,7 @@ pub enum DiffSide {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffLine {
     line_number: u64,
+    paired_line_number: Option<u64>,
     text: String,
     line_ending: String,
 }
@@ -35,15 +36,36 @@ impl DiffLine {
         let (text, line_ending) = split_terminator(raw_line);
         Self {
             line_number,
+            paired_line_number: None,
             text: text.to_owned(),
             line_ending: line_ending.to_owned(),
         }
     }
 
-    /// Returns the one-based source line number.
+    /// Creates an equal display line preserving independent old-side and new-side line numbers.
+    pub(super) fn with_paired_line(old_line: u64, new_line: u64, raw_line: &str) -> Self {
+        let (text, line_ending) = split_terminator(raw_line);
+        Self {
+            line_number: old_line,
+            paired_line_number: (new_line != old_line).then_some(new_line),
+            text: text.to_owned(),
+            line_ending: line_ending.to_owned(),
+        }
+    }
+
+    /// Returns the one-based source line number (left-side line number for equal rows).
     #[must_use]
     pub const fn line_number(&self) -> u64 {
         self.line_number
+    }
+
+    /// Returns the right-side one-based line number for equal rows, falling back to `line_number`.
+    #[must_use]
+    pub const fn new_line_number(&self) -> u64 {
+        match self.paired_line_number {
+            Some(line) => line,
+            None => self.line_number,
+        }
     }
 
     /// Returns line text without its line terminator.

@@ -132,3 +132,44 @@ fn binary_and_huge_single_line_inputs_return_summary_cards() {
     );
     assert!(huge.hunks().is_empty());
 }
+
+#[test]
+fn equal_rows_preserve_independent_old_and_new_line_numbers_after_insert_and_delete() {
+    let old = "a\nb\nc\nd\ne\nf\n";
+    let new = "ins1\nins2\na\nb\nd\ne\nf\n";
+    let diff = snapshot(old, new);
+
+    let equal_a = diff
+        .aligned_rows()
+        .iter()
+        .find_map(|row| match row {
+            DiffRow::Equal(line) if line.text() == "a" => Some(line),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("equal row 'a' missing"));
+    assert_eq!(equal_a.line_number(), 1);
+    assert_eq!(equal_a.new_line_number(), 3);
+
+    let equal_d = diff
+        .aligned_rows()
+        .iter()
+        .find_map(|row| match row {
+            DiffRow::Equal(line) if line.text() == "d" => Some(line),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("equal row 'd' missing"));
+    assert_eq!(equal_d.line_number(), 4);
+    assert_eq!(equal_d.new_line_number(), 5);
+
+    let hunk_equal_a = diff
+        .hunks()
+        .iter()
+        .flat_map(|h| h.rows())
+        .find_map(|row| match row {
+            DiffRow::Equal(line) if line.text() == "a" => Some(line),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("hunk equal row 'a' missing"));
+    assert_eq!(hunk_equal_a.line_number(), 1);
+    assert_eq!(hunk_equal_a.new_line_number(), 3);
+}

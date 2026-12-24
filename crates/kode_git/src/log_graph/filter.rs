@@ -39,8 +39,12 @@ impl GitLogFilter {
             && self.path.as_deref().is_none_or(str::is_empty)
     }
 
-    /// Appends literal, shell-free `git log` filter arguments.
-    pub(super) fn append_git_log_args(&self, args: &mut Vec<OsString>) {
+    /// Appends literal, shell-free `git log` filter arguments using pinned tip OIDs when provided.
+    pub(super) fn append_git_log_args_with_tips(
+        &self,
+        args: &mut Vec<OsString>,
+        pinned_tips: Option<&[super::GitOid]>,
+    ) {
         if let Some(author) = self.author.as_deref().filter(|s| !s.trim().is_empty()) {
             args.push(OsString::from(format!("--author={}", author.trim())));
             if !self.case_sensitive {
@@ -53,7 +57,11 @@ impl GitLogFilter {
         if let Some(to) = self.date_to.as_deref().filter(|s| !s.trim().is_empty()) {
             args.push(OsString::from(format!("--until={}", to.trim())));
         }
-        if let Some(branch) = self.branch.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(tips) = pinned_tips.filter(|tips| !tips.is_empty()) {
+            for tip in tips {
+                args.push(OsString::from(tip.as_str()));
+            }
+        } else if let Some(branch) = self.branch.as_deref().filter(|s| !s.trim().is_empty()) {
             args.push(OsString::from(branch.trim()));
         } else {
             args.push(OsString::from("--all"));

@@ -316,3 +316,91 @@ fn budget_fallbacks_trigger_for_oversized_text_and_single_line() {
         Some(DiffSummaryReason::TextBudgetExceeded)
     );
 }
+
+#[test]
+fn repo_diff_distinguishes_absent_blob_from_git_failure_and_supports_utf8_paths() {
+    let temp = TempGitRepo::new("errors-utf8");
+    let utf8_path = "文档/示例.txt";
+    temp.write(utf8_path, "first\nsecond\n");
+    temp.git(&["add", "-A"]);
+    temp.git(&["commit", "-m", "add utf8 file"]);
+    let commit_oid_str = temp.git(&["rev-parse", "HEAD"]);
+    temp.write(utf8_path, "first\nsecond_mod\n");
+
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+    let rev = RepositoryRevision::new(1);
+    let doc_rev = DocumentRevision::new(1);
+
+    // Unborn-like absent path on a new file succeeds cleanly with empty old side.
+    temp.write("new_only.txt", "hello\n");
+    let new_doc = compute_repo_diff_document(
+        &repo,
+        10,
+        "new_only.txt",
+        DiffCompareMode::HeadVsWorktree,
+        DiffWhitespacePolicy::Exact,
+        rev,
+        doc_rev,
+    )
+    .unwrap_or_else(|e| panic!("absent HEAD path should succeed: {e}"));
+    assert_eq!(new_doc.added_lines(), 1);
+    assert_eq!(new_doc.removed_lines(), 0);
+
+    // Non-ASCII UTF-8 filename loads cleanly from both HEAD and worktree.
+    let utf8_doc = compute_repo_diff_document(
+        &repo,
+        11,
+        utf8_path,
+        DiffCompareMode::HeadVsWorktree,
+        DiffWhitespacePolicy::Exact,
+        rev,
+        doc_rev,
+    )
+    .unwrap_or_else(|e| panic!("utf8 path diff failed: {e}"));
+    assert_eq!(utf8_doc.added_lines(), 1);
+    assert_eq!(utf8_doc.removed_lines(), 1);
+
+    // Bogus commit OID must propagate a real Git error instead of silently returning "".
+    let bogus_hex = "0".repeat(repo.object_format().hex_len());
+    let bogus_oid = crate::git::GitObjectId::parse(bogus_hex, repo.object_format())
+        .unwrap_or_else(|e| panic!("parse bogus oid failed: {e}"));
+    let real_oid = crate::git::GitObjectId::parse(commit_oid_str, repo.object_format())
+        .unwrap_or_else(|e| panic!("parse real oid failed: {e}"));
+    let err = compute_repo_diff_document(
+        &repo,
+        12,
+        utf8_path,
+        DiffCompareMode::CommitVsParent {
+            commit: bogus_oid,
+            parent: Some(real_oid),
+        },
+        DiffWhitespacePolicy::Exact,
+        rev,
+        doc_rev,
+    )
+    .expect_err("missing commit object must return Git error");
+    assert!(matches!(
+        err,
+        DiffEngineError::Git(crate::git::GitError::CommandFailed {
+            command: "git show",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn revert_hunk_allowed_for_index_and_head_vs_index_only() {
+    assert!(DiffCompareMode::IndexVsWorktree.allows_revert_hunk());
+    assert!(DiffCompareMode::HeadVsIndex.allows_revert_hunk());
+    assert!(!DiffCompareMode::HeadVsWorktree.allows_revert_hunk());
+    assert!(
+        DiffCompareMode::HeadVsIndex
+            .validate_revert_allowed()
+            .is_ok()
+    );
+    assert!(
+        DiffCompareMode::HeadVsWorktree
+            .validate_revert_allowed()
+            .is_err()
+    );
+}
