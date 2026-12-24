@@ -75,6 +75,9 @@ pub(super) struct Hooks {
     pub(super) fail_rename_to: Mutex<Option<PathBuf>>,
     pub(super) fail_rollback_to: Mutex<Option<PathBuf>>,
     pub(super) recreate_on_failure: Mutex<Option<(PathBuf, PathBuf)>>,
+    pub(super) recreate_on_rollback: Mutex<Option<(PathBuf, Vec<u8>)>>,
+    pub(super) recreate_empty_dir_on_rollback: Mutex<Option<PathBuf>>,
+    pub(super) recreate_on_restore: Mutex<Option<(PathBuf, Vec<u8>)>>,
     pub(super) cross_volume: Mutex<Option<(PathBuf, PathBuf)>>,
     pub(super) trash_outcome: Mutex<Option<TrashOutcome>>,
     pub(super) modify_on_remove: Mutex<Option<(OsString, Vec<u8>)>>,
@@ -136,6 +139,34 @@ impl FileOpInterceptor for Hooks {
             .is_some_and(|name| name.to_string_lossy().starts_with(".kode-case-"));
         if staged && lock(&self.fail_rollback_to).as_deref() == Some(to) {
             return Err(io::Error::other("injected rollback failure"));
+        }
+        if staged {
+            let recreation = lock(&self.recreate_on_rollback).clone();
+            if let Some((original, contents)) = recreation
+                && to == original
+            {
+                std::fs::write(&original, contents)?;
+                *lock(&self.recreate_on_rollback) = None;
+            }
+            let recreation = lock(&self.recreate_empty_dir_on_rollback).clone();
+            if let Some(original) = recreation
+                && to == original
+            {
+                std::fs::create_dir(&original)?;
+                *lock(&self.recreate_empty_dir_on_rollback) = None;
+            }
+        }
+        let restoring = from
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(".kode-source-"));
+        if restoring {
+            let recreation = lock(&self.recreate_on_restore).clone();
+            if let Some((original, contents)) = recreation
+                && to == original
+            {
+                std::fs::write(&original, contents)?;
+                *lock(&self.recreate_on_restore) = None;
+            }
         }
         Ok(())
     }

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::identity::{TargetIdentitySnapshot, same_file};
 use super::FileOpLifecycle;
+use super::publication::publish_no_replace_checked;
 use super::types::{FileOpError, FileOperation, RecoveryState, RenameOutcome};
 
 /// Attempts native rename first, then stages only ASCII case-only changes.
@@ -203,7 +204,7 @@ fn rollback_staged(
             ),
         ));
     }
-    let rollback = native_rename(
+    let rollback = publish_no_replace_checked(
         lifecycle,
         &temporary,
         &old_path,

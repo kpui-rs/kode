@@ -9,6 +9,7 @@ use super::super::FileOpLifecycle;
 use super::super::delete::remove_verified_tree;
 use super::super::digest::{ContentVerification, VerificationDiff};
 use super::super::outcomes::{MoveCompletion, MoveOutcome};
+use super::super::publication::publish_no_replace_checked;
 use super::super::rename::{capture as capture_snapshot, capture_present, native_rename};
 use super::super::transfer::{capture_missing, publish_staged, stage_copy, verify_published};
 use super::super::types::FileOpError;
@@ -198,7 +199,7 @@ fn restore_retained_name(
             );
         }
     };
-    if let Err(error) = native_rename(
+    if let Err(error) = publish_no_replace_checked(
         lifecycle,
         &context.retention,
         &context.source,

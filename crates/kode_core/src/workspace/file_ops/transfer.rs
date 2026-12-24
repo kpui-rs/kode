@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use super::super::identity::{FileIdentity, FileKind, TargetIdentitySnapshot};
 use super::digest::{ContentVerification, DirectoryTrail, capture};
 use super::outcomes::CopyOutcome;
-use super::rename::{capture as capture_snapshot, capture_present, native_rename};
+use super::publication::publish_no_replace_checked;
+use super::rename::{capture as capture_snapshot, capture_present};
 use super::types::{CreateKind, FileOpError, FileOperation, RecoveryState};
 use super::{FileOpLifecycle, path_starts_with};
 
@@ -84,7 +85,7 @@ pub(super) fn stage_copy(
     })
 }
 
-/// Publishes a staged copy only after both endpoint identities are re-verified.
+/// Publishes a staged copy without replacing a destination created during staging.
 pub(super) fn publish_staged(
     lifecycle: &FileOpLifecycle,
     temporary: &Path,
@@ -92,7 +93,7 @@ pub(super) fn publish_staged(
     temporary_expected: &TargetIdentitySnapshot,
     destination_expected: &TargetIdentitySnapshot,
 ) -> Result<(), FileOpError> {
-    native_rename(
+    publish_no_replace_checked(
         lifecycle,
         temporary,
         destination,

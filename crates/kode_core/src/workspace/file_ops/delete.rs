@@ -202,9 +202,7 @@ fn remove_directory(
     for entry in entries {
         let entry = entry.map_err(|error| FileOpError::io(FileOperation::Delete, path, error))?;
         let child = entry.path();
-        super::protection::ensure_entry(lifecycle, &child)?;
-        let identity = FileIdentity::capture(&child)
-            .map_err(|error| FileOpError::io(FileOperation::Identity, &child, error))?;
+        let identity = super::protection::capture_entry(lifecycle, &child)?;
         match identity.kind() {
             FileKind::Directory => remove_directory(lifecycle, &child, depth + 1)?,
             FileKind::Symlink => remove_link(lifecycle, &child)?,
