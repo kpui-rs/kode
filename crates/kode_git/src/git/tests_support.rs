@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_REPOSITORY_ID: AtomicU64 = AtomicU64::new(1);
 
-pub(super) struct TempRepository {
-    pub(super) root: PathBuf,
+pub(crate) struct TempRepository {
+    pub(crate) root: PathBuf,
 }
 
 impl TempRepository {
     /// Creates a real isolated Git repository with deterministic local identity and EOL settings.
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let id = NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("kode-git-kh09-{}-{id}", std::process::id()));
         std::fs::create_dir_all(&root)
@@ -30,7 +30,7 @@ impl TempRepository {
     }
 
     /// Runs one Git command directly through `std::process::Command`.
-    pub(super) fn git(&self, arguments: &[&str]) -> Output {
+    pub(crate) fn git(&self, arguments: &[&str]) -> Output {
         Command::new("git")
             .current_dir(&self.root)
             .args(arguments)
@@ -48,7 +48,7 @@ impl TempRepository {
     }
 
     /// Requires a Git command to succeed and includes its captured diagnostic on failure.
-    pub(super) fn git_checked(&self, arguments: &[&str]) -> Vec<u8> {
+    pub(crate) fn git_checked(&self, arguments: &[&str]) -> Vec<u8> {
         let output = self.git(arguments);
         if !output.status.success() {
             panic!(
@@ -61,7 +61,7 @@ impl TempRepository {
     }
 
     /// Writes exact worktree bytes without newline conversion.
-    pub(super) fn write(&self, path: &str, bytes: &[u8]) {
+    pub(crate) fn write(&self, path: &str, bytes: &[u8]) {
         let target = self.root.join(path);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
@@ -138,7 +138,7 @@ impl Drop for TempRepository {
 }
 
 /// Creates one initial commit after staging every file in the isolated repository.
-pub(super) fn commit_all(repository: &TempRepository) {
+pub(crate) fn commit_all(repository: &TempRepository) {
     repository.git_checked(&["add", "-A", "--"]);
     repository.git_checked(&["commit", "--quiet", "-m", "initial"]);
 }
@@ -149,6 +149,6 @@ pub(super) fn absolute(path: &Path) -> String {
 }
 
 /// Returns a test `Result` value or panics with the full structured failure.
-pub(super) fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
+pub(crate) fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|error| panic!("unexpected failure: {error:?}"))
 }

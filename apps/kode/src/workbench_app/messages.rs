@@ -2,6 +2,7 @@
 
 //! Typed workbench messages and closure-free KPUI route payloads.
 
+mod command;
 mod reduce;
 mod reduce_tools;
 
@@ -13,6 +14,7 @@ use kpui::kernel::RegisterError;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{AppSetup, Route, ValueState, WindowId};
 
+pub(crate) use self::command::Command;
 pub(crate) use self::reduce::reduce_workbench;
 use super::controller::KodeWorkbench;
 use super::shell_state::{DockArea, PanelId, PathInterner, PopupKind, ShellState, StripeZone};
@@ -124,173 +126,33 @@ pub(crate) enum WorkbenchMsg {
     DiscardAndApproveClose,
     ConfirmNewEntry,
     CancelNewEntry,
+    ToggleStageFile(u64),
+    ToggleStageFolder(u64),
+    ToggleCommitFolder(u64),
+    CheckoutBranch(u64),
+    CommitSelected,
+    CommitAndPush,
+    RetryPendingPush,
+    ToggleAmend,
+    CommitExpandAll,
+    CommitCollapseAll,
+    CommitRefresh,
+    PromptStageRemaining,
+    PromptUnstageAll,
+    PromptViewHunk,
+    PromptSaveAndStage,
+    PromptStageDiskOnly,
+    DismissCommitPrompt,
+    DismissPushBanner,
+    DismissUpdatePrompt,
+    UpdateProject,
+    PushCurrentBranch,
+    FocusBranchFilter,
+    ToggleNewBranchInput,
+    ConfirmNewBranch,
+    CancelNewBranch,
+    ToggleNewBranchCheckout,
     Noop,
-}
-
-/// Unit-like commands share one route while retaining a typed public message enum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Command {
-    CollapseAllDirs,
-    RefreshExplorer,
-    LocateActiveFile,
-    ToggleSettings,
-    ReturnToEditor,
-    CloseVetoCancel,
-    NewTerminal,
-    CloseTerminal,
-    ToggleSearchCase,
-    ToggleSearchWholeWord,
-    ToggleSearchRegex,
-    NewFile,
-    NewFolder,
-    NewTab,
-    SplitEditor,
-    TogglePreview,
-    CommitStub,
-    GroupByStatus,
-    GroupByDir,
-    GroupByFlat,
-    GitLog,
-    GitConsole,
-    ProblemsCurrent,
-    ProblemsProject,
-    SaveAndApproveClose,
-    ToggleMenuPopup,
-    ToggleProjectPopup,
-    ToggleBranchPopup,
-    ToggleExplorerMenu,
-    ToggleTabOverflow,
-    TabOverflowPrev,
-    TabOverflowNext,
-    CloseOverlays,
-    ToggleIgnoredFiles,
-    SaveActive,
-    ToggleLeftDock,
-    ToggleBottomDock,
-    OpenGitLog,
-    OpenCommit,
-    FocusEditor,
-    FocusSearch,
-    FocusCommit,
-    DismissNotice,
-    DiscardAndApproveClose,
-    ConfirmNewEntry,
-    CancelNewEntry,
-    SettingsCategory(usize),
-    Noop,
-}
-
-impl Command {
-    /// Encodes a command into its lossless integer route payload.
-    pub(crate) const fn raw(self) -> u64 {
-        match self {
-            Self::CollapseAllDirs => 1,
-            Self::RefreshExplorer => 2,
-            Self::LocateActiveFile => 3,
-            Self::ToggleSettings => 4,
-            Self::ReturnToEditor => 5,
-            Self::CloseVetoCancel => 6,
-            Self::NewTerminal => 8,
-            Self::CloseTerminal => 9,
-            Self::ToggleSearchCase => 10,
-            Self::ToggleSearchWholeWord => 11,
-            Self::ToggleSearchRegex => 12,
-            Self::NewFile => 14,
-            Self::NewFolder => 15,
-            Self::NewTab => 16,
-            Self::SplitEditor => 17,
-            Self::TogglePreview => 18,
-            Self::CommitStub => 19,
-            Self::GroupByStatus => 22,
-            Self::GroupByDir => 23,
-            Self::GroupByFlat => 24,
-            Self::GitLog => 25,
-            Self::GitConsole => 26,
-            Self::ProblemsCurrent => 27,
-            Self::ProblemsProject => 28,
-            Self::SaveAndApproveClose => 29,
-            Self::ToggleMenuPopup => 30,
-            Self::ToggleProjectPopup => 31,
-            Self::ToggleBranchPopup => 32,
-            Self::ToggleExplorerMenu => 33,
-            Self::CloseOverlays => 34,
-            Self::ToggleIgnoredFiles => 35,
-            Self::SaveActive => 36,
-            Self::ToggleLeftDock => 37,
-            Self::ToggleBottomDock => 38,
-            Self::OpenGitLog => 39,
-            Self::OpenCommit => 40,
-            Self::FocusEditor => 41,
-            Self::FocusSearch => 42,
-            Self::FocusCommit => 43,
-            Self::DismissNotice => 44,
-            Self::DiscardAndApproveClose => 45,
-            Self::ConfirmNewEntry => 46,
-            Self::CancelNewEntry => 47,
-            Self::ToggleTabOverflow => 48,
-            Self::TabOverflowPrev => 49,
-            Self::TabOverflowNext => 50,
-            Self::SettingsCategory(index) => 1_000 + index as u64,
-            Self::Noop => 0,
-        }
-    }
-
-    /// Decodes a shared command payload and maps it to the public message.
-    pub(crate) const fn decode(raw: u64) -> WorkbenchMsg {
-        match raw {
-            1 => WorkbenchMsg::CollapseAllDirs,
-            2 => WorkbenchMsg::RefreshExplorer,
-            3 => WorkbenchMsg::LocateActiveFile,
-            4 => WorkbenchMsg::ToggleSettings,
-            5 => WorkbenchMsg::ReturnToEditor,
-            6 => WorkbenchMsg::CloseVetoCancel,
-            7 => WorkbenchMsg::CloseVetoApprove,
-            8 => WorkbenchMsg::NewTerminal,
-            9 => WorkbenchMsg::CloseTerminal,
-            10 => WorkbenchMsg::ToggleSearchCase,
-            11 => WorkbenchMsg::ToggleSearchWholeWord,
-            12 => WorkbenchMsg::ToggleSearchRegex,
-            13 => WorkbenchMsg::RunSearch,
-            14 => WorkbenchMsg::NewFile,
-            15 => WorkbenchMsg::NewFolder,
-            16 => WorkbenchMsg::NewTab,
-            17 => WorkbenchMsg::SplitEditor,
-            18 => WorkbenchMsg::TogglePreview,
-            19 => WorkbenchMsg::CommitStub,
-            22 => WorkbenchMsg::GroupByStatus,
-            23 => WorkbenchMsg::GroupByDir,
-            24 => WorkbenchMsg::GroupByFlat,
-            25 => WorkbenchMsg::GitLog,
-            26 => WorkbenchMsg::GitConsole,
-            27 => WorkbenchMsg::ProblemsCurrent,
-            28 => WorkbenchMsg::ProblemsProject,
-            29 => WorkbenchMsg::SaveAndApproveClose,
-            30 => WorkbenchMsg::TogglePopup(PopupKind::Menu),
-            31 => WorkbenchMsg::TogglePopup(PopupKind::Project),
-            32 => WorkbenchMsg::TogglePopup(PopupKind::Branch),
-            33 => WorkbenchMsg::TogglePopup(PopupKind::ExplorerMore),
-            34 => WorkbenchMsg::CloseOverlays,
-            35 => WorkbenchMsg::ToggleIgnoredFiles,
-            36 => WorkbenchMsg::SaveActive,
-            37 => WorkbenchMsg::ToggleLeftDock,
-            38 => WorkbenchMsg::ToggleBottomDock,
-            39 => WorkbenchMsg::OpenGitLog,
-            40 => WorkbenchMsg::OpenCommit,
-            41 => WorkbenchMsg::FocusEditor,
-            42 => WorkbenchMsg::FocusSearch,
-            43 => WorkbenchMsg::FocusCommit,
-            44 => WorkbenchMsg::DismissNotice,
-            45 => WorkbenchMsg::DiscardAndApproveClose,
-            46 => WorkbenchMsg::ConfirmNewEntry,
-            47 => WorkbenchMsg::CancelNewEntry,
-            48 => WorkbenchMsg::TogglePopup(PopupKind::TabOverflow),
-            49 => WorkbenchMsg::TabOverflowPrev,
-            50 => WorkbenchMsg::TabOverflowNext,
-            0 => WorkbenchMsg::Noop,
-            value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
-            _ => WorkbenchMsg::Noop,
-        }
-    }
 }
 
 /// Application-owned state sharing the existing domain controller and additive path interner.
@@ -333,6 +195,10 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) toggle_overflow: Route<u64>,
     pub(crate) set_theme: Route<u64>,
     pub(crate) window_action: Route<u64>,
+    pub(crate) toggle_stage_file: Route<u64>,
+    pub(crate) toggle_stage_folder: Route<u64>,
+    pub(crate) toggle_commit_folder: Route<u64>,
+    pub(crate) checkout_branch: Route<u64>,
 }
 
 impl WorkbenchRoutes {
@@ -355,6 +221,10 @@ impl WorkbenchRoutes {
             toggle_overflow: setup.route(decode_toggle_overflow)?,
             set_theme: setup.route(|raw| WorkbenchMsg::SetTheme(UiTheme::from_raw(raw)))?,
             window_action: setup.route(decode_window_action)?,
+            toggle_stage_file: setup.route(WorkbenchMsg::ToggleStageFile)?,
+            toggle_stage_folder: setup.route(WorkbenchMsg::ToggleStageFolder)?,
+            toggle_commit_folder: setup.route(WorkbenchMsg::ToggleCommitFolder)?,
+            checkout_branch: setup.route(WorkbenchMsg::CheckoutBranch)?,
         })
     }
 }

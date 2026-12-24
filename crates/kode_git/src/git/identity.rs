@@ -18,7 +18,7 @@ impl GitObjectId {
     }
 
     /// Creates an identifier only after validating its format-specific hexadecimal width.
-    pub(super) fn parse(value: String, format: ObjectFormat) -> Result<Self, GitError> {
+    pub(crate) fn parse(value: String, format: ObjectFormat) -> Result<Self, GitError> {
         if value.len() != format.hex_len() || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(GitError::InvalidGitOutput {
                 command: "object-id",

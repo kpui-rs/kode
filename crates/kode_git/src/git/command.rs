@@ -42,7 +42,7 @@ impl OutputLimits {
 }
 
 /// Runs Git with repository-local discovery, literal pathspecs, and concurrent pipe draining.
-pub(super) fn run(
+pub(crate) fn run(
     directory: &Path,
     arguments: &[OsString],
     index_file: Option<&Path>,
@@ -287,7 +287,7 @@ fn read_pipe_bounded(mut pipe: impl Read, limit: usize) -> std::io::Result<(Vec<
 }
 
 /// Runs a Git command and converts a nonzero exit into a structured error.
-pub(super) fn checked(
+pub(crate) fn checked(
     directory: &Path,
     arguments: &[OsString],
     index_file: Option<&Path>,
@@ -328,7 +328,7 @@ pub(super) fn checked_bounded(
 }
 
 /// Converts failed Git process output into a structured error without parsing human text.
-pub(super) fn command_error(command: &'static str, output: &Output) -> GitError {
+pub(crate) fn command_error(command: &'static str, output: &Output) -> GitError {
     GitError::CommandFailed {
         command,
         status: output.status.code(),
@@ -337,12 +337,12 @@ pub(super) fn command_error(command: &'static str, output: &Output) -> GitError 
 }
 
 /// Builds a checked command argument vector from static strings.
-pub(super) fn args(values: &[&str]) -> Vec<OsString> {
+pub(crate) fn args(values: &[&str]) -> Vec<OsString> {
     values.iter().map(OsString::from).collect()
 }
 
 /// Parses a single Git line while removing exactly its protocol newline, not path whitespace.
-pub(super) fn single_line(output: &[u8], command_name: &'static str) -> Result<String, GitError> {
+pub(crate) fn single_line(output: &[u8], command_name: &'static str) -> Result<String, GitError> {
     let Some(value) = output.strip_suffix(b"\n") else {
         return Err(GitError::InvalidGitOutput {
             command: command_name,

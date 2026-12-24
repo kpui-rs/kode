@@ -251,7 +251,7 @@ impl GitCliRepo {
     ///
     /// Damaged loose refs, dangling symlinks, refs pointing at missing/non-commit objects, and
     /// corrupt packed refs propagate as errors instead of being misclassified as unborn.
-    pub(super) fn head_oid(&self) -> Result<Option<GitObjectId>, GitError> {
+    pub(crate) fn head_oid(&self) -> Result<Option<GitObjectId>, GitError> {
         let output = self.git(
             &args(&["rev-parse", "--verify", "HEAD^{commit}"]),
             None,
@@ -302,7 +302,7 @@ impl GitCliRepo {
     }
 
     /// Hashes raw index bytes with Git while retaining missing-index state explicitly.
-    pub(super) fn index_fingerprint(&self) -> Result<IndexFingerprint, GitError> {
+    pub(crate) fn index_fingerprint(&self) -> Result<IndexFingerprint, GitError> {
         let bytes = super::command::read_optional(&self.index_path)?;
         let object_id = bytes
             .as_deref()

@@ -2,6 +2,7 @@
 
 //! Normalized keyboard, wheel, text, and IME event routing for `WorkbenchApp`.
 
+mod branch;
 mod filter;
 
 use kode_core::search::SearchQuery;
@@ -99,6 +100,9 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     if state.shell.new_entry_prompt.is_some() {
         return handle_prompt_key_down(state, virtual_key);
     }
+    if branch::handle_branch_popup_key(state, virtual_key) {
+        return true;
+    }
 
     // Blocking overlays swallow non-Escape keys so typing/Backspace never leaks underneath.
     if has_blocking_overlay(state) {
@@ -113,6 +117,9 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         return false;
     }
 
+    if branch::handle_git_shortcut(state, virtual_key, exact_mods, MOD_CONTROL, MOD_SHIFT) {
+        return true;
+    }
     // Exact Ctrl-only shortcuts (never match Ctrl+Shift+S or Ctrl+Alt+S / AltGr).
     if exact_mods == MOD_CONTROL {
         return handle_ctrl_shortcut(state, virtual_key);
@@ -366,6 +373,9 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
         return true;
     }
 
+    if branch::handle_branch_popup_text(state, text) {
+        return true;
+    }
     // Never leak text input underneath Settings, popups, or overflow menus.
     if has_blocking_overlay(state) {
         return false;

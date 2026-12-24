@@ -2,6 +2,7 @@
 
 //! Native overflow, Settings, and close-negotiation overlay composition.
 
+mod branch;
 mod close;
 mod menu;
 mod prompt;
