@@ -133,14 +133,14 @@ impl LineGeometry {
         &self,
         columns: u64,
         initial_fill: u64,
-    ) -> (Vec<u64>, u64) {
+    ) -> (Vec<usize>, u64) {
         let limit = columns.max(1);
         let mut breaks = Vec::new();
         let mut row_fill = initial_fill.min(limit);
         for cluster in &self.clusters {
             let width = cluster.column_end.saturating_sub(cluster.column_start);
             if row_fill > 0 && row_fill.saturating_add(width) > limit {
-                breaks.push(cluster.byte_start as u64);
+                breaks.push(cluster.byte_start);
                 row_fill = 0;
             }
             row_fill = row_fill.saturating_add(width);

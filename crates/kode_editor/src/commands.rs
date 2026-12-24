@@ -6,7 +6,13 @@
 //! Every helper is a pure function over text and cursor state so the document owner
 //! can apply the resulting edit through the single `kode_buffer` transaction pipeline.
 
+mod lines;
+
 use kode_buffer::ByteOffset;
+use lines::{
+    CommandLine, join_command_lines, preferred_line_ending, split_command_lines, swap_line_content,
+};
+use std::borrow::Cow;
 
 /// Indentation unit policy for indent/outdent commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,8 +134,8 @@ pub fn move_lines_down(text: &str, start_line: u64, end_line: u64) -> Option<Lin
 }
 
 fn move_lines(text: &str, start_line: u64, end_line: u64, up: bool) -> Option<LineMoveResult> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let line_count = lines.len() as u64;
+    let mut owned = split_command_lines(text);
+    let line_count = owned.len() as u64;
     if start_line >= line_count || end_line >= line_count || start_line > end_line {
         return None;
     }
@@ -139,19 +145,18 @@ fn move_lines(text: &str, start_line: u64, end_line: u64, up: bool) -> Option<Li
     if !up && end_line + 1 >= line_count {
         return None;
     }
-    let mut owned: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
     let (new_start, _new_end) = if up {
         for line in start_line..=end_line {
-            owned.swap(line as usize, (line - 1) as usize);
+            swap_line_content(&mut owned, line as usize, (line - 1) as usize);
         }
         (start_line - 1, end_line - 1)
     } else {
         for line in (start_line..=end_line).rev() {
-            owned.swap(line as usize, (line + 1) as usize);
+            swap_line_content(&mut owned, line as usize, (line + 1) as usize);
         }
         (start_line + 1, end_line + 1)
     };
-    let new_text = owned.join("\n");
+    let new_text = join_command_lines(&owned);
     let cursor_byte = line_start_offset(&new_text, new_start);
     Some(LineMoveResult {
         text: new_text,
@@ -163,18 +168,31 @@ fn move_lines(text: &str, start_line: u64, end_line: u64, up: bool) -> Option<Li
 /// Duplicates the selected line range directly below itself.
 #[must_use]
 pub fn duplicate_lines(text: &str, start_line: u64, end_line: u64) -> Option<LineMoveResult> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let line_count = lines.len() as u64;
+    let mut owned = split_command_lines(text);
+    let line_count = owned.len() as u64;
     if start_line >= line_count || end_line >= line_count || start_line > end_line {
         return None;
     }
-    let mut owned: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
-    let duplicated: Vec<String> = owned[start_line as usize..=end_line as usize].to_vec();
+    let duplicated: Vec<Cow<'_, str>> = owned[start_line as usize..=end_line as usize]
+        .iter()
+        .map(|line| line.content.clone())
+        .collect();
     let insert_at = (end_line + 1) as usize;
-    for (offset, line) in duplicated.into_iter().enumerate() {
-        owned.insert(insert_at + offset, line);
+    let inserting_at_end = insert_at == owned.len();
+    let inserted_ending = preferred_line_ending(text);
+    if inserting_at_end && let Some(last) = owned.last_mut() {
+        last.ending = inserted_ending;
     }
-    let new_text = owned.join("\n");
+    let duplicated_len = duplicated.len();
+    for (offset, content) in duplicated.into_iter().enumerate() {
+        let ending = if inserting_at_end && offset + 1 == duplicated_len {
+            ""
+        } else {
+            inserted_ending
+        };
+        owned.insert(insert_at + offset, CommandLine { content, ending });
+    }
+    let new_text = join_command_lines(&owned);
     let cursor_line = end_line + 1;
     let cursor_byte = line_start_offset(&new_text, cursor_line);
     Some(LineMoveResult {
@@ -233,17 +251,16 @@ fn transform_lines(
     end_line: u64,
     transform: impl Fn(&str) -> String,
 ) -> Option<LineMoveResult> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let line_count = lines.len() as u64;
+    let mut owned = split_command_lines(text);
+    let line_count = owned.len() as u64;
     if start_line >= line_count || end_line >= line_count || start_line > end_line {
         return None;
     }
-    let mut owned: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
     for line in start_line..=end_line {
         let index = line as usize;
-        owned[index] = transform(&owned[index]);
+        owned[index].content = Cow::Owned(transform(&owned[index].content));
     }
-    let new_text = owned.join("\n");
+    let new_text = join_command_lines(&owned);
     let cursor_byte = line_start_offset(&new_text, start_line);
     Some(LineMoveResult {
         text: new_text,
@@ -256,13 +273,13 @@ fn transform_lines(
 #[must_use]
 pub fn line_start_offset(text: &str, line: u64) -> ByteOffset {
     let mut offset = 0_u64;
-    for (index, segment) in text.split('\n').enumerate() {
+    for (index, segment) in split_command_lines(text).iter().enumerate() {
         if index as u64 == line {
             return ByteOffset(offset);
         }
         offset = offset
-            .saturating_add(segment.len() as u64)
-            .saturating_add(1);
+            .saturating_add(segment.content.len() as u64)
+            .saturating_add(segment.ending.len() as u64);
     }
     ByteOffset(text.len() as u64)
 }

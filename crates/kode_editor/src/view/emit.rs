@@ -43,11 +43,16 @@ pub(super) fn emit_view(
             continue;
         };
         let columns = state.wrap_mode.columns();
-        let wrapped_offset = state
-            .projection
-            .wrap_start_byte(position.physical_line, position.wrap_segment);
-        let window_offset = if columns.is_some() {
-            wrapped_offset
+        let window_offset = if let Some(columns) = columns {
+            let Some(offset) = state.projection.wrap_start_byte(
+                &props.document,
+                position.physical_line,
+                position.wrap_segment,
+                u64::from(columns),
+            ) else {
+                continue;
+            };
+            offset
         } else {
             let display_column =
                 (state.horizontal_scroll_px.0 / f64::from(props.column_width_px)).max(0.0) as u64;
