@@ -86,6 +86,14 @@ pub(crate) struct EditorStyles {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ControlStyles {
     pub(crate) scrim: StyleId,
+    pub(crate) popup_scrim: StyleId,
+    pub(crate) popup_anchor_menu: StyleId,
+    pub(crate) popup_anchor_project: StyleId,
+    pub(crate) popup_anchor_branch: StyleId,
+    pub(crate) popup_anchor_explorer: StyleId,
+    pub(crate) popup_anchor_tab_overflow: StyleId,
+    pub(crate) popup_anchor_stripe_left: StyleId,
+    pub(crate) popup_anchor_stripe_right: StyleId,
     pub(crate) settings_card: StyleId,
     pub(crate) settings_body: StyleId,
     pub(crate) dialog: StyleId,

@@ -5,7 +5,7 @@
 use kode_git::BranchEntry;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, text_button};
+use super::super::common::{RenderContext, command_action, spacer, text_button};
 use crate::workbench_app::messages::Command;
 
 /// Emits the complete interactive Branch popup inside the shared popup menu surface.
@@ -23,8 +23,7 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
     let title = if let Some(current) = branches.current_branch() {
         current.to_owned()
     } else if let Some(oid) = branches.detached_head_oid() {
-        let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-        format!("HEAD detached @ {short}")
+        format_detached_head(oid.as_str())
     } else {
         context.view.branch.clone()
     };
@@ -78,7 +77,10 @@ fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node
         writer.on_click(command_action(context, command));
         writer.icon(row.child(1), icon, context.styles.text.muted);
         writer.text_static(row.child(2), context.styles.text.body, label);
-        writer.text_static(row.child(3), context.styles.text.dim, shortcut);
+        if !shortcut.is_empty() {
+            spacer(writer, context, row.child(3));
+            writer.text_static(row.child(4), context.styles.text.dim, shortcut);
+        }
         writer.end();
     }
 }
@@ -213,15 +215,61 @@ fn emit_branch_row(
     if !branch.is_current() {
         writer.on_click(context.routes.checkout_branch.bind(ref_id));
     }
+    let has_sync = branch.ahead() > 0 || branch.behind() > 0;
+    let has_wt = branch.occupied_by_other_worktree();
+    let max_name_chars = match (has_sync, has_wt) {
+        (true, true) => 16,
+        (true, false) | (false, true) => 22,
+        (false, false) => 30,
+    };
+    let display_name = truncate_branch_name(branch.name(), max_name_chars);
     let marker = if branch.is_current() { "●" } else { " " };
     writer.text_static(row.child(1), name_style, marker);
-    writer.text_styled(row.child(2), name_style, branch.name());
-    if branch.ahead() > 0 || branch.behind() > 0 {
-        let sync = format!("↑{} ↓{}", branch.ahead(), branch.behind());
-        writer.text_styled(row.child(3), context.styles.text.muted, &sync);
+    writer.text_styled(row.child(2), name_style, &display_name);
+    if has_sync || has_wt {
+        spacer(writer, context, row.child(3));
     }
-    if branch.occupied_by_other_worktree() {
-        writer.text_static(row.child(4), context.styles.text.warn, "WT");
+    if has_sync {
+        let sync = format!("↑{} ↓{}", branch.ahead(), branch.behind());
+        writer.text_styled(row.child(4), context.styles.text.muted, &sync);
+    }
+    if has_wt {
+        writer.text_static(row.child(5), context.styles.text.warn, "WT");
     }
     writer.end();
+}
+
+/// Formats a detached `HEAD` label in localized Chinese with a 7-character short OID.
+fn format_detached_head(oid: &str) -> String {
+    let short = oid.get(..7).unwrap_or(oid);
+    format!("游离 HEAD @ {short}")
+}
+
+/// Truncates a long branch name cleanly at Unicode character boundaries to prevent badge overlap.
+fn truncate_branch_name(name: &str, max_chars: usize) -> String {
+    if name.chars().count() <= max_chars {
+        return name.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = name.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_detached_head_and_truncates_long_branch_names() {
+        assert_eq!(
+            format_detached_head("abcdef1234567890"),
+            "游离 HEAD @ abcdef1"
+        );
+        assert_eq!(truncate_branch_name("main", 16), "main");
+        assert_eq!(
+            truncate_branch_name("feature/very-long-branch-name-here", 16),
+            "feature/very-lo…"
+        );
+    }
 }

@@ -123,20 +123,28 @@ fn option(
     );
 }
 
-/// Formats only bounded search lifecycle metadata.
+/// Formats only bounded search lifecycle metadata, keeping total hits independent of the slice.
 fn metadata(context: &RenderContext<'_>) -> String {
-    match context.view.search.state {
-        PanelState::Closed => "Ready".to_string(),
-        PanelState::Searching => "Searching…".to_string(),
+    format_metadata(
+        context.view.search.state,
+        context.view.search.total_hits,
+        context.view.search.files_scanned,
+        context.view.search.truncated,
+    )
+}
+
+fn format_metadata(
+    state: PanelState,
+    total_hits: usize,
+    files_scanned: usize,
+    truncated: bool,
+) -> String {
+    match state {
+        PanelState::Closed => "就绪".to_string(),
+        PanelState::Searching => "搜索中…".to_string(),
         PanelState::Complete => format!(
-            "{} 条匹配 · {} 个文件{}",
-            context.view.search.total_hits,
-            context.view.search.files_scanned,
-            if context.view.search.truncated {
-                " · 已截断"
-            } else {
-                ""
-            }
+            "{total_hits} 条匹配 · {files_scanned} 个文件{}",
+            if truncated { " · 已截断" } else { "" }
         ),
     }
 }
@@ -160,11 +168,25 @@ mod repro_tests {
     use kpui::platform::PlatformEvent;
     use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
 
+    use super::{PanelState, format_metadata};
     use crate::fixture::create_workbench_runtime_with_settings;
     use crate::search_panel::SearchPanelState;
     use crate::workbench_app::input::handle_platform_event;
     use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
     use crate::workbench_app::shell_state::{ActiveInput, PanelId, SettingsState};
+
+    #[test]
+    fn formats_localized_search_metadata() {
+        assert_eq!(format_metadata(PanelState::Closed, 0, 0, false), "就绪");
+        assert_eq!(
+            format_metadata(PanelState::Searching, 0, 0, false),
+            "搜索中…"
+        );
+        assert_eq!(
+            format_metadata(PanelState::Complete, 1234, 42, true),
+            "1234 条匹配 · 42 个文件 · 已截断"
+        );
+    }
 
     #[test]
     fn search_main_repro() {
