@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 mod explorer;
 mod fixture;
+pub mod plugin_host;
 mod search_panel;
 mod workbench_app;
 
@@ -94,6 +95,19 @@ fn main() -> ExitCode {
         };
     }
 
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|argument| argument == "--kode-ext-reference-plugin")
+    {
+        return match plugin_host::run_reference_plugin_stdio() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Kode reference plugin failed: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match dispatch_cli(&args) {
         Ok(summary) => {
@@ -157,20 +171,23 @@ mod tests {
         assert!(error.contains("Usage: kode"));
     }
 
-    /// Checks that the single-binary PTY helper runs before every public CLI mode.
+    /// Checks that the single-binary PTY helper remains the earliest private dispatch.
     #[test]
-    fn pty_helper_dispatch_precedes_user_cli_dispatch() {
+    fn pty_helper_dispatch_precedes_reference_plugin_and_user_cli() {
         let source = include_str!("main.rs");
         let main_body = source
             .split_once("fn main() -> ExitCode {")
             .map(|(_, body)| body)
             .unwrap_or_else(|| panic!("main entry point source was not found"));
-        let helper_call = main_body
+        let pty = main_body
             .find("maybe_run_pty_helper_from_args")
             .unwrap_or_else(|| panic!("early PTY helper dispatch was not found"));
-        let cli_dispatch = main_body
+        let reference = main_body
+            .find("--kode-ext-reference-plugin")
+            .unwrap_or_else(|| panic!("reference plugin dispatch was not found"));
+        let cli = main_body
             .find("dispatch_cli(&args)")
             .unwrap_or_else(|| panic!("user CLI dispatch was not found"));
-        assert!(helper_call < cli_dispatch);
+        assert!(pty < reference && reference < cli);
     }
 }
