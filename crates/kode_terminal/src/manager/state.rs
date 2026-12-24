@@ -10,7 +10,6 @@ use crate::session::{TerminalEventHook, TerminalSessionEvent};
 use crate::{TerminalSession, TerminalSessionState};
 use kpui::platform::CoalescedWaker;
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
@@ -19,17 +18,6 @@ pub(crate) struct ManagerInner {
     pub(crate) changed: Condvar,
     pub(crate) wake: TerminalWakeNotifier,
     pub(crate) wake_latch: CoalescedWaker,
-    pub(crate) reaper_sender: Sender<ReaperCommand>,
-    pub(crate) reaper_join: Mutex<Option<JoinHandle<()>>>,
-}
-
-pub(crate) enum ReaperCommand {
-    Teardown {
-        id: TerminalSessionId,
-        session: TerminalSession,
-    },
-    /// Stops the reaper after all previously queued teardown records are drained.
-    Stop,
 }
 
 pub(crate) struct ManagerState {
@@ -40,8 +28,8 @@ pub(crate) struct ManagerState {
     pub(crate) pending_spawns: usize,
     pub(crate) pending_teardowns: usize,
     pub(crate) completed_teardowns: VecDeque<TerminalSessionId>,
-    pub(crate) reaper_stop_requested: bool,
-    pub(crate) reaper_finished: bool,
+    pub(crate) reaper_joins: Vec<JoinHandle<()>>,
+    pub(crate) pending_reaper_registrations: usize,
 }
 
 pub(crate) struct SessionEntry {

@@ -4,13 +4,12 @@
 
 use super::super::TerminalSessionManager;
 use super::super::state::{
-    ClosePlan, ManagerInner, ManagerState, ReaperCommand, fallback_active_locked, lock_recover,
+    ClosePlan, ManagerInner, ManagerState, fallback_active_locked, lock_recover,
 };
 use super::super::types::{TerminalSessionId, TerminalSessionLifecycle};
 use crate::TerminalSession;
 use std::io;
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,7 +26,7 @@ impl TerminalSessionManager {
 
     /// Starts explicit teardown for every entry and stops accepting new sessions.
     ///
-    /// This method only enqueues work. Use `wait_all_for_shutdown` when deterministic joining is needed.
+    /// This method only starts asynchronous work. Use `wait_all_for_shutdown` to join it.
     pub fn shutdown_all(&self) {
         self.inner.shutdown_all();
     }
@@ -38,15 +37,14 @@ impl TerminalSessionManager {
         self.inner.drain_completed()
     }
 
-    /// Waits until all startup and teardown work is complete and every entry is closed.
+    /// Waits until all startup and teardown work is complete and every reaper handle is joined.
     ///
-    /// After `shutdown_all`, this also stops and joins the reaper. It returns `false` on timeout;
-    /// without `shutdown_all`, the reaper remains available for subsequent independent closes.
+    /// Returns `false` on timeout. Independent closes remain available unless `shutdown_all` was called.
     pub fn wait_all_for_shutdown(&self, timeout: Duration) -> bool {
         self.inner.wait_all(timeout)
     }
 
-    /// Returns the number of teardown operations still owned by the reaper.
+    /// Returns the number of teardown operations still awaiting transport cleanup.
     #[must_use]
     pub fn pending_teardown_count(&self) -> usize {
         lock_recover(&self.inner.state).pending_teardowns
@@ -161,41 +159,51 @@ impl ManagerInner {
         self.notify_wake();
     }
 
-    /// Uses an unbounded handoff so the caller never waits for reaper capacity or a child join.
+    /// Starts an independent named reaper without waiting for its transport or worker join.
     pub(super) fn send_reserved_teardown(
         self: &Arc<Self>,
         id: TerminalSessionId,
         session: TerminalSession,
     ) {
-        let command = ReaperCommand::Teardown { id, session };
-        if let Err(error) = self.reaper_sender.send(command) {
-            let ReaperCommand::Teardown { id, session } = error.0 else {
-                return;
-            };
-            let weak = Arc::downgrade(self);
-            let spawned = thread::Builder::new()
-                .name(format!("kode-terminal-reaper-fallback-{}", id.raw()))
-                .spawn(move || {
-                    let result = session.shutdown();
-                    if let Some(inner) = weak.upgrade() {
-                        let _ = inner.complete_teardown(id, result);
-                    }
-                });
-            if spawned.is_err() {
-                // Thread creation failure is exceptional; retain a deterministic terminal state.
+        {
+            let mut state = lock_recover(&self.state);
+            join_finished_reapers_locked(&mut state);
+            state.pending_reaper_registrations =
+                state.pending_reaper_registrations.saturating_add(1);
+        }
+        let weak = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name(format!("kode-term-reap-{}", id.raw()))
+            .spawn(move || {
+                let result = session.shutdown();
+                if let Some(inner) = weak.upgrade() {
+                    let _ = inner.complete_teardown(id, result);
+                }
+            });
+        let mut state = lock_recover(&self.state);
+        state.pending_reaper_registrations = state.pending_reaper_registrations.saturating_sub(1);
+        match spawned {
+            Ok(handle) => state.reaper_joins.push(handle),
+            Err(error) => {
+                drop(state);
                 let _ = self.complete_teardown(
                     id,
-                    Err(io::Error::other("terminal reaper thread could not start")),
+                    Err(io::Error::other(format!(
+                        "terminal reaper thread could not start: {error}"
+                    ))),
                 );
+                return;
             }
         }
+        drop(state);
+        self.changed.notify_all();
     }
 
     /// Publishes the final tombstone and completion only after the reaper has finished the handle.
     fn complete_teardown(&self, id: TerminalSessionId, result: io::Result<()>) -> io::Result<()> {
         let lifecycle = match &result {
             Ok(()) => TerminalSessionLifecycle::Exited { code: None },
-            Err(error) => TerminalSessionLifecycle::Failed(error.to_string()),
+            Err(error) => TerminalSessionLifecycle::Failed(format!("shutdown failed: {error}")),
         };
         {
             let mut state = lock_recover(&self.state);
@@ -225,87 +233,56 @@ impl ManagerInner {
             .collect()
     }
 
-    /// Waits on the state condition variable, then stops and joins the reaper after explicit shutdown.
+    /// Waits for drained state and joins finished handles without blocking past the deadline.
     fn wait_all(&self, timeout: Duration) -> bool {
         let deadline = Instant::now()
             .checked_add(timeout)
             .unwrap_or_else(Instant::now);
         let mut state = lock_recover(&self.state);
         loop {
-            if drained(&state) {
-                if state.accepting {
-                    return true;
-                }
-                if state.reaper_finished {
-                    drop(state);
-                    self.join_reaper();
-                    return true;
-                }
-                if !state.reaper_stop_requested {
-                    state.reaper_stop_requested = true;
-                    drop(state);
-                    if self.reaper_sender.send(ReaperCommand::Stop).is_err() {
-                        self.mark_reaper_finished();
-                    }
-                    state = lock_recover(&self.state);
-                    continue;
-                }
+            join_finished_reapers_locked(&mut state);
+            if drained(&state) && state.reaper_joins.is_empty() {
+                return true;
             }
             let now = Instant::now();
             if now >= deadline {
                 return false;
             }
             let remaining = deadline.saturating_duration_since(now);
+            let wait_for = if state.reaper_joins.is_empty() {
+                remaining
+            } else {
+                remaining.min(Duration::from_millis(2))
+            };
             let (next, _) = self
                 .changed
-                .wait_timeout(state, remaining)
+                .wait_timeout(state, wait_for)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state = next;
         }
     }
+}
 
-    /// Records reaper termination and wakes waiters without holding the state lock during notification.
-    fn mark_reaper_finished(&self) {
-        let mut state = lock_recover(&self.state);
-        state.reaper_stop_requested = true;
-        state.reaper_finished = true;
-        drop(state);
-        self.changed.notify_all();
-    }
-
-    /// Serializes concurrent waiters while taking and joining the single reaper handle.
-    fn join_reaper(&self) {
-        let mut slot = lock_recover(&self.reaper_join);
-        if let Some(handle) = slot.take() {
+/// Joins only finished handles so the state lock is never held during blocking cleanup.
+fn join_finished_reapers_locked(state: &mut ManagerState) {
+    let mut index = 0;
+    while index < state.reaper_joins.len() {
+        if state.reaper_joins[index].is_finished() {
+            let handle = state.reaper_joins.swap_remove(index);
             let _ = handle.join();
+        } else {
+            index += 1;
         }
     }
 }
 
-/// Defines shutdown completion in terms of both pending work and closed ownership records.
+/// Defines shutdown completion in terms of pending work, registration, and closed ownership.
 fn drained(state: &ManagerState) -> bool {
     state.pending_spawns == 0
         && state.pending_teardowns == 0
+        && state.pending_reaper_registrations == 0
         && state
             .sessions
             .values()
             .all(|entry| !entry.open && entry.session.is_none())
-}
-
-/// Owns blocking transport shutdown off the UI thread and stops only after prior queue records drain.
-pub(crate) fn reaper_main(receiver: Receiver<ReaperCommand>, weak: Weak<ManagerInner>) {
-    while let Ok(command) = receiver.recv() {
-        match command {
-            ReaperCommand::Teardown { id, session } => {
-                let result = session.shutdown();
-                if let Some(inner) = weak.upgrade() {
-                    let _ = inner.complete_teardown(id, result);
-                }
-            }
-            ReaperCommand::Stop => break,
-        }
-    }
-    if let Some(inner) = weak.upgrade() {
-        inner.mark_reaper_finished();
-    }
 }

@@ -101,13 +101,15 @@ struct SessionInner {
     sender: SyncSender<WorkerCommand>,
     published: Arc<PublishedState>,
     credit: Arc<CreditLedger>,
-    join: Mutex<Option<JoinHandle<()>>>,
+    join: Mutex<Option<JoinHandle<io::Result<()>>>>,
+    shutdown_error: Mutex<Option<(io::ErrorKind, String)>>,
     paste_lock: Mutex<()>,
     next_sequence: AtomicU64,
     stopped: AtomicBool,
 }
 
 impl SessionInner {
+    /// Stops the worker once and preserves its cleanup error for every clone and later caller.
     fn stop(&self) -> io::Result<()> {
         if !self.stopped.swap(true, Ordering::AcqRel) {
             self.published.running.store(false, Ordering::Release);
@@ -116,12 +118,21 @@ impl SessionInner {
             self.published.ready.notify_all();
         }
         let mut join = lock_recover(&self.join);
-        if let Some(worker) = join.take() {
-            worker
-                .join()
-                .map_err(|_| io::Error::other("terminal worker panicked"))?;
+        if let Some((kind, message)) = lock_recover(&self.shutdown_error).clone() {
+            return Err(io::Error::new(kind, message));
         }
-        Ok(())
+        let result = if let Some(worker) = join.take() {
+            match worker.join() {
+                Ok(result) => result,
+                Err(_) => Err(io::Error::other("terminal worker panicked")),
+            }
+        } else {
+            Ok(())
+        };
+        if let Err(error) = &result {
+            *lock_recover(&self.shutdown_error) = Some((error.kind(), error.to_string()));
+        }
+        result
     }
 }
 
@@ -241,6 +252,7 @@ impl TerminalSession {
                     published,
                     credit,
                     join: Mutex::new(Some(worker)),
+                    shutdown_error: Mutex::new(None),
                     paste_lock: Mutex::new(()),
                     next_sequence: AtomicU64::new(1),
                     stopped: AtomicBool::new(false),
@@ -278,6 +290,7 @@ impl TerminalSession {
                 }),
                 credit,
                 join: Mutex::new(None),
+                shutdown_error: Mutex::new(None),
                 paste_lock: Mutex::new(()),
                 next_sequence: AtomicU64::new(1),
                 stopped: AtomicBool::new(true),
@@ -336,7 +349,7 @@ impl TerminalSession {
             && lock_recover(&self.inner.join).is_none()
     }
 
-    /// Stops the worker, closes native handles, and waits for its bounded cleanup path.
+    /// Stops the worker, closes native handles, and returns any transport cleanup failure.
     pub fn shutdown(&self) -> io::Result<()> {
         self.inner.stop()
     }
