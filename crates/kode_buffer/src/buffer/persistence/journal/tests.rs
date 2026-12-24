@@ -18,8 +18,9 @@ use super::scan::{ScanOutcome, scan_file};
 use super::status::JournalStatus;
 use super::test_support::*;
 use super::{
-    AppendHooks, append_wal, append_wal_with, clear_wal, journal_path, load_wal,
-    rewrite_checkpoint_for_save, rewrite_checkpoint_for_save_with,
+    AppendBasis, AppendHooks, CheckpointDegradedError, append_wal, append_wal_file_with_base,
+    append_wal_with, clear_wal, journal_path, load_wal, rewrite_checkpoint_for_save,
+    rewrite_checkpoint_for_save_with,
 };
 
 #[test]
@@ -216,6 +217,37 @@ fn j12_delta_survives_checkpoint_failure() {
         },
     ));
     assert!(journal.exists());
+    assert_eq!(load_text(&doc, id, "old"), ("changed".to_string(), 1));
+}
+
+#[test]
+fn j12b_checkpoint_failure_is_typed_after_the_delta_is_durable() {
+    let directory = TempDir::new();
+    let doc = directory.file("doc.txt");
+    let id = DocumentId::new(9_107);
+    let journal = ok(journal_path(&doc, id));
+    let current = ok(PieceTable::from_text("changed"));
+    let error = io_err(append_wal_file_with_base(
+        journal,
+        None,
+        AppendBasis {
+            base_revision: Some(DocumentRevision::INITIAL),
+            strict_checkpoint: true,
+        },
+        DocumentRevision::new(1),
+        &[Edit::new(ByteOffset(0), ByteOffset(3), "changed")],
+        &current,
+        AppendHooks {
+            compaction_threshold_bytes: 1,
+            replace: &fail_replace,
+        },
+    ));
+    assert!(
+        error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<CheckpointDegradedError>())
+            .is_some()
+    );
     assert_eq!(load_text(&doc, id, "old"), ("changed".to_string(), 1));
 }
 

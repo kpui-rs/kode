@@ -1,4 +1,5 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Disk persistence, external change, and recovery tests.
 
@@ -175,6 +176,10 @@ fn delta_wal_is_compact_and_ignores_a_truncated_tail_checksum() {
     assert!(first_record_end - header_bytes <= 256);
     buffer
         .apply_edit(ByteOffset(1), ByteOffset(2), "B")
+        .unwrap_or_else(|error| panic!("{error}"));
+    // The worker is asynchronous; flush before deliberately truncating its tail.
+    buffer
+        .flush_recovery()
         .unwrap_or_else(|error| panic!("{error}"));
     let total = fs::metadata(&journal)
         .unwrap_or_else(|error| panic!("{error}"))

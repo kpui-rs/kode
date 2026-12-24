@@ -24,7 +24,7 @@ const CHECKPOINT_GROUP_ID: u64 = 1;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
 /// Replacement seam used by production and deterministic fault-injection tests.
-pub(super) type ReplaceFn<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
+pub(crate) type ReplaceFn<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
 /// Replaces an existing journal or publishes a new one without overwriting a racer.
 pub(super) fn replace_journal(target: &Path, replacement: &Path) -> io::Result<()> {

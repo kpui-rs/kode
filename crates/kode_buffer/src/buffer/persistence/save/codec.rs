@@ -168,7 +168,7 @@ pub(crate) fn file_hash(path: &Path) -> Option<EncodedFile> {
 }
 
 /// Returns the saved file as a piece table with its fingerprint and actual backing policy.
-pub(super) fn table_from_saved_file(
+pub(crate) fn table_from_saved_file(
     path: &Path,
     encoding: TextEncoding,
     has_bom: bool,

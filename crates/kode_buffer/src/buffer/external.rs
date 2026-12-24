@@ -1,7 +1,9 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! External file identity checks and clean-buffer reloads.
 
+use super::persistence;
 use crate::BufferError;
 use crate::buffer::mmap_win32;
 use crate::buffer::{BufferIoResult, ExternalChange, TextBuffer};
@@ -34,6 +36,18 @@ impl TextBuffer {
             .source_generation
             .next()
             .ok_or(BufferError::RevisionExhausted)?;
+        // A clean reload starts a new recovery epoch; dirty conflicts never reach this path.
+        self.pending_completion = None;
+        if let Some(worker) = self.recovery_worker.take() {
+            worker
+                .flush()
+                .map_err(|error| persistence::queue_to_buffer(&error))?;
+            drop(worker);
+        }
+        if let Some(stream) = self.recovery_stream.take() {
+            stream.discard().map_err(persistence::recovery_to_buffer)?;
+            drop(stream);
+        }
         let mut reloaded = Self::open_with_id(&path, self.id)?;
         reloaded.revision = next_revision;
         reloaded.saved_revision = next_revision;

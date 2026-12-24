@@ -1,36 +1,54 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Save snapshot publication and revision-aware reconciliation.
+//! Save snapshot types, durable completion metadata, and publication coordination.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::buffer::piece_table::PieceTable;
 use crate::buffer::{DocumentMetadata, SaveOutcome, SavePhase, TextBuffer};
-use crate::{BufferError, DocumentId, DocumentRevision, SourceGeneration};
+use crate::{BufferError, DocumentId, DocumentRevision, HistoryStateId, SourceGeneration};
+
+use super::manifest::{SaveIntent, SaveOperationId, WalGeneration};
+use super::recovery_id::RecoveryId;
+use super::stream::{RecoveryStream, Rotation};
+use super::worker::RecoveryWorker;
 
 mod codec;
 mod owned_temp;
 #[cfg(test)]
 mod owned_temp_tests;
+mod publish;
 mod reconcile;
 
-use self::codec::{EncodedFile, file_hash, table_from_saved_file, write_and_flush};
-use self::owned_temp::OwnedTempFile;
-pub(crate) use self::reconcile::reconcile_save;
+pub(crate) use self::codec::{EncodedFile, file_hash, table_from_saved_file};
+pub(crate) use self::owned_temp::OwnedTempFile;
+pub(crate) use self::reconcile::{reconcile_save, retry_remap};
 
-/// Fault point used by deterministic atomic-save tests and storage wrappers.
+/// Fault point used by deterministic atomic-save and rotation tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SaveFaultPoint {
     /// Fail after creating the sibling temporary file and before writing content.
     BeforeWrite,
     /// Fail after flushing the temporary file and before replacement.
     BeforeReplace,
+    /// Fail before writing the durable save intent.
+    BeforeSaveIntent,
+    /// Fail after the save intent and before file replacement.
+    AfterSaveIntentBeforeReplace,
     /// Simulate failure after replacement but before syncing its parent directory.
     AfterReplaceBeforeDirSync,
     /// Report a durable save while simulating immediate remap contention.
     AfterReplaceBeforeRemap,
+    /// Stop after file revalidation and before manifest rotation.
+    BeforeManifestRotation,
+    /// Stop after manifest rotation and before old-generation cleanup.
+    AfterManifestRotationBeforeCleanup,
+    /// Stop before retiring a generation after rotation.
+    BeforeJournalDelete,
 }
 
 /// Save fault-injection seam.
@@ -65,12 +83,18 @@ pub struct SaveSession {
     id: DocumentId,
     target: PathBuf,
     revision: DocumentRevision,
+    history_state_id: HistoryStateId,
     source_generation: SourceGeneration,
     next_source_generation: SourceGeneration,
     source_fingerprint: Option<FileFingerprint>,
     table: PieceTable,
     metadata: DocumentMetadata,
     phase: SavePhase,
+    recovery: Option<Arc<RecoveryStream>>,
+    worker: Option<Arc<RecoveryWorker>>,
+    recovery_id: RecoveryId,
+    operation: SaveOperationId,
+    old_generation: WalGeneration,
 }
 
 impl SaveSession {
@@ -80,158 +104,28 @@ impl SaveSession {
         self.revision
     }
 
+    /// Returns the exact history savepoint pinned by this save snapshot.
+    #[must_use]
+    pub const fn history_state_id(&self) -> HistoryStateId {
+        self.history_state_id
+    }
+
     /// Returns the latest state-machine phase reached by this session.
     #[must_use]
     pub const fn phase(&self) -> SavePhase {
         self.phase
     }
 
-    /// Writes, validates, and atomically publishes the pinned snapshot.
-    pub fn publish(mut self, hooks: &dyn SaveHooks) -> SaveCompletion {
-        self.phase = SavePhase::Writing;
-        let mut temporary = match OwnedTempFile::create(&self.target, self.id) {
-            Ok(temporary) => temporary,
-            Err(error) => return SaveCompletion::aborted(&self, SavePhase::Writing, error),
-        };
-        let encoded = match write_and_flush(&self, hooks, &mut temporary) {
-            Ok(encoded) => encoded,
-            Err(error) => {
-                return SaveCompletion::aborted(&self, SavePhase::Writing, error);
-            }
-        };
-        if hooks.fail_at(SaveFaultPoint::BeforeReplace) {
-            return SaveCompletion::aborted(&self, SavePhase::Publishing, BufferError::IoFailure);
-        }
-        self.phase = SavePhase::Validating;
-        if let Err(error) = validate_target(&self) {
-            return SaveCompletion::aborted(&self, SavePhase::Conflict, error);
-        }
-        self.phase = SavePhase::Publishing;
-        match publish_target(&self, temporary.path(), encoded) {
-            PublicationState::Committed => {
-                temporary.disarm();
-                committed_completion(&self, hooks, encoded)
-            }
-            PublicationState::Conflict => {
-                SaveCompletion::aborted(&self, SavePhase::Conflict, BufferError::ExternalConflict)
-            }
-            PublicationState::Aborted => {
-                SaveCompletion::aborted(&self, SavePhase::Aborted, BufferError::IoFailure)
-            }
-            PublicationState::Indeterminate => recovery_required_completion(&self),
-        }
+    /// Returns the recovery stream identity assigned to this save.
+    #[must_use]
+    pub const fn recovery_id(&self) -> RecoveryId {
+        self.recovery_id
     }
-}
 
-/// Publishes a validated temporary file and resolves ambiguous replacement errors.
-fn publish_target(
-    session: &SaveSession,
-    temporary: &Path,
-    encoded: EncodedFile,
-) -> PublicationState {
-    let publication = if session.source_fingerprint.is_some() {
-        crate::buffer::mmap_win32::replace_file(&session.target, temporary)
-    } else {
-        crate::buffer::mmap_win32::move_new_file(&session.target, temporary)
-    };
-    if publication.is_ok() {
-        return PublicationState::Committed;
-    }
-    if session.source_fingerprint.is_none() {
-        return if session.target.exists() {
-            PublicationState::Conflict
-        } else {
-            PublicationState::Aborted
-        };
-    }
-    reconcile_failed_publication(session, encoded)
-}
-
-/// Converts a confirmed replacement into a committed completion or a remap-pending result.
-fn committed_completion(
-    session: &SaveSession,
-    hooks: &dyn SaveHooks,
-    encoded: EncodedFile,
-) -> SaveCompletion {
-    let directory_synced = !hooks.fail_at(SaveFaultPoint::AfterReplaceBeforeDirSync)
-        && crate::buffer::mmap_win32::sync_parent_dir(&session.target).is_ok();
-    if !directory_synced {
-        let fingerprint = crate::buffer::mmap_win32::fingerprint(&session.target).ok();
-        return match fingerprint {
-            Some(fingerprint) => durability_uncertain_completion(session, fingerprint, encoded),
-            None => recovery_required_completion(session),
-        };
-    }
-    let fingerprint = crate::buffer::mmap_win32::fingerprint(&session.target).ok();
-    if fingerprint.is_none() {
-        return recovery_required_completion(session);
-    }
-    let phase = if hooks.fail_at(SaveFaultPoint::AfterReplaceBeforeRemap) {
-        SavePhase::RemapPending
-    } else {
-        SavePhase::Committed
-    };
-    let outcome = if phase == SavePhase::RemapPending {
-        SaveOutcome::CommittedRemapPending {
-            revision: session.revision,
-            path: session.target.clone(),
-        }
-    } else {
-        SaveOutcome::Committed {
-            revision: session.revision,
-        }
-    };
-    SaveCompletion {
-        id: session.id,
-        target: session.target.clone(),
-        revision: session.revision,
-        source_generation: session.source_generation,
-        next_source_generation: session.next_source_generation,
-        fingerprint,
-        published_digest: Some(encoded),
-        outcome,
-        phase,
-    }
-}
-
-/// Preserves the committed revision while leaving its recovery journal for a later directory sync.
-fn durability_uncertain_completion(
-    session: &SaveSession,
-    fingerprint: FileFingerprint,
-    encoded: EncodedFile,
-) -> SaveCompletion {
-    SaveCompletion {
-        id: session.id,
-        target: session.target.clone(),
-        revision: session.revision,
-        source_generation: session.source_generation,
-        next_source_generation: session.next_source_generation,
-        fingerprint: Some(fingerprint),
-        published_digest: Some(encoded),
-        outcome: SaveOutcome::CommittedDurabilityUncertain {
-            saved_revision: session.revision,
-            current_revision: session.revision,
-            dirty: false,
-        },
-        phase: SavePhase::RemapPending,
-    }
-}
-
-/// Marks an ambiguous replacement as recovery-required so a committed file is never called rolled back.
-fn recovery_required_completion(session: &SaveSession) -> SaveCompletion {
-    SaveCompletion {
-        id: session.id,
-        target: session.target.clone(),
-        revision: session.revision,
-        source_generation: session.source_generation,
-        next_source_generation: session.next_source_generation,
-        fingerprint: None,
-        published_digest: None,
-        outcome: SaveOutcome::RecoveryRequired {
-            revision: session.revision,
-            path: session.target.clone(),
-        },
-        phase: SavePhase::RecoveryRequired,
+    /// Returns the save operation identity.
+    #[must_use]
+    pub const fn save_operation_id(&self) -> SaveOperationId {
+        self.operation
     }
 }
 
@@ -241,12 +135,21 @@ pub struct SaveCompletion {
     id: DocumentId,
     target: PathBuf,
     revision: DocumentRevision,
+    saved_history_state: HistoryStateId,
     source_generation: SourceGeneration,
     next_source_generation: SourceGeneration,
     fingerprint: Option<FileFingerprint>,
     published_digest: Option<EncodedFile>,
     outcome: SaveOutcome,
     phase: SavePhase,
+    recovery: Option<Arc<RecoveryStream>>,
+    worker: Option<Arc<RecoveryWorker>>,
+    recovery_id: RecoveryId,
+    operation: SaveOperationId,
+    old_generation: WalGeneration,
+    save_intent: Option<SaveIntent>,
+    rotation: Option<Rotation>,
+    preserve_old: bool,
 }
 
 impl SaveCompletion {
@@ -262,18 +165,63 @@ impl SaveCompletion {
         self.phase
     }
 
+    /// Returns the history savepoint that reconciliation must pin directly.
+    #[must_use]
+    pub const fn saved_history_state(&self) -> HistoryStateId {
+        self.saved_history_state
+    }
+
+    /// Alias for `saved_history_state` using the session terminology.
+    #[must_use]
+    pub const fn history_state_id(&self) -> HistoryStateId {
+        self.saved_history_state
+    }
+
+    /// Returns the recovery identity associated with this completion.
+    #[must_use]
+    pub const fn recovery_id(&self) -> RecoveryId {
+        self.recovery_id
+    }
+
+    /// Returns the save operation identity associated with this completion.
+    #[must_use]
+    pub const fn save_operation_id(&self) -> SaveOperationId {
+        self.operation
+    }
+
+    /// Returns the generation that was active when this save began.
+    #[must_use]
+    pub const fn old_generation(&self) -> WalGeneration {
+        self.old_generation
+    }
+
+    /// Returns the durable intent captured before publication, when one was written.
+    #[must_use]
+    pub const fn save_intent(&self) -> Option<&SaveIntent> {
+        self.save_intent.as_ref()
+    }
+
     /// Builds a pre-commit result without changing the target file.
     fn aborted(session: &SaveSession, phase: SavePhase, error: BufferError) -> Self {
         Self {
             id: session.id,
             target: session.target.clone(),
             revision: session.revision,
+            saved_history_state: session.history_state_id,
             source_generation: session.source_generation,
             next_source_generation: session.next_source_generation,
             fingerprint: None,
             published_digest: None,
             outcome: SaveOutcome::Aborted { phase, error },
             phase,
+            recovery: session.recovery.clone(),
+            worker: session.worker.clone(),
+            recovery_id: session.recovery_id,
+            operation: session.operation,
+            old_generation: session.old_generation,
+            save_intent: None,
+            rotation: None,
+            preserve_old: false,
         }
     }
 }
@@ -291,70 +239,37 @@ pub(crate) fn prepare_save(buffer: &TextBuffer) -> Result<SaveSession, BufferErr
         .source_generation
         .next()
         .ok_or(BufferError::RevisionExhausted)?;
+    let recovery = buffer.recovery_stream.clone();
+    let worker = buffer.recovery_worker.clone();
+    let (recovery_id, operation, old_generation) = match recovery.as_ref() {
+        Some(stream) => (
+            stream.recovery_id(),
+            stream.next_operation().map_err(super::recovery_to_buffer)?,
+            stream.manifest().active_generation(),
+        ),
+        None => (
+            RecoveryId::from_bytes([0; 16]),
+            SaveOperationId::new(1),
+            WalGeneration::FIRST,
+        ),
+    };
     Ok(SaveSession {
         id: buffer.id,
         target,
         revision: buffer.revision,
+        history_state_id: buffer.current_state,
         source_generation: buffer.source_generation,
         next_source_generation,
         source_fingerprint: buffer.external_fingerprint,
         table: buffer.table.clone(),
         metadata: buffer.metadata.clone(),
         phase: SavePhase::Preparing,
+        recovery,
+        worker,
+        recovery_id,
+        operation,
+        old_generation,
     })
-}
-
-/// Retries a post-commit remap and recovery cleanup after the durable replacement point.
-pub(crate) fn retry_remap(buffer: &mut TextBuffer) -> Result<(), BufferError> {
-    if !buffer.remap_pending {
-        return Ok(());
-    }
-    let target = buffer.metadata.path.clone().ok_or(BufferError::IoFailure)?;
-    crate::buffer::mmap_win32::sync_parent_dir(&target).map_err(|_| BufferError::IoFailure)?;
-    if buffer.revision != buffer.saved_revision {
-        let text = buffer
-            .table
-            .read_text()
-            .map_err(|_| BufferError::IoFailure)?;
-        super::journal::rewrite_checkpoint_for_save(
-            &target,
-            buffer.id,
-            buffer.external_fingerprint,
-            buffer.revision,
-            &text,
-        )
-        .map_err(|_| BufferError::IoFailure)?;
-        buffer.queued_revision = buffer.revision;
-        buffer.durable_revision = buffer.revision;
-        buffer.remap_pending = false;
-        buffer.dirty = true;
-        buffer.save_phase = SavePhase::Idle;
-        return Ok(());
-    }
-    let (table, fingerprint, source_policy) = table_from_saved_file(
-        &target,
-        buffer.metadata.encoding,
-        buffer.metadata.has_bom,
-        buffer.metadata.strategy,
-        buffer.metadata.source_policy,
-    )
-    .map_err(|_| BufferError::IoFailure)?;
-    if buffer
-        .external_fingerprint
-        .is_some_and(|expected| expected != fingerprint)
-    {
-        return Err(BufferError::ExternalConflict);
-    }
-    super::journal::clear_wal(&target, buffer.id).map_err(|_| BufferError::IoFailure)?;
-    buffer.table = table;
-    buffer.external_fingerprint = Some(fingerprint);
-    buffer.metadata.source_policy = source_policy;
-    buffer.remap_pending = false;
-    buffer.dirty = false;
-    buffer.queued_revision = buffer.revision;
-    buffer.durable_revision = buffer.revision;
-    buffer.save_phase = SavePhase::Idle;
-    Ok(())
 }
 
 /// Validates that the target still matches its captured identity immediately before publication.
@@ -373,26 +288,4 @@ fn validate_target(session: &SaveSession) -> Result<(), BufferError> {
         (None, Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         (None, Err(_)) => Err(BufferError::IoFailure),
     }
-}
-
-/// Distinguishes a committed replacement from an intact old file after an ambiguous OS error.
-fn reconcile_failed_publication(session: &SaveSession, expected: EncodedFile) -> PublicationState {
-    if file_hash(&session.target).is_some_and(|actual| actual == expected) {
-        return PublicationState::Committed;
-    }
-    if session.source_fingerprint.is_some_and(|source| {
-        crate::buffer::mmap_win32::fingerprint(&session.target).ok() == Some(source)
-    }) {
-        PublicationState::Aborted
-    } else {
-        PublicationState::Indeterminate
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PublicationState {
-    Committed,
-    Conflict,
-    Aborted,
-    Indeterminate,
 }

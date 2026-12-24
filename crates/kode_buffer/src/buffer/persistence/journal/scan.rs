@@ -10,13 +10,16 @@ use std::io;
 use crate::buffer::mmap_paged::FileFingerprint;
 
 use super::frame::{
-    HEADER_BYTES, KIND_CHECKPOINT, KIND_TX_SHARD, RECORD_HEADER_BYTES, RecordHeader, TX_END,
-    TX_START, decode_header, decode_record_header, frame_end, payload_crc_matches, read_exact_at,
+    HEADER_BYTES, KIND_CHECKPOINT, KIND_DISCARD_INTENT, KIND_SAVE_INTENT, KIND_TX_SHARD,
+    RECORD_HEADER_BYTES, RecordHeader, TX_END, TX_START, decode_header, decode_record_header,
+    frame_end, payload_crc_matches, read_exact_at,
 };
+use super::intent::{IntentRecord, read_intent};
 use super::resync::{
     Following, GroupExpectation, RESYNC_WINDOW_BYTES, analyze_following, find_next_valid_frame,
 };
 use super::status::JournalStatus;
+use crate::buffer::persistence::manifest::{DiscardIntent, SaveIntent};
 
 /// Classification of everything after the last completely committed group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +41,9 @@ pub(crate) enum ScanOutcome {
 /// Result of one read-only streaming scan.
 #[derive(Clone, Debug)]
 pub(crate) struct ScanReport {
+    pub(crate) source: Option<FileFingerprint>,
+    pub(crate) last_save_intent: Option<SaveIntent>,
+    pub(crate) last_discard_intent: Option<DiscardIntent>,
     pub(crate) outcome: ScanOutcome,
     pub(crate) physical_valid_end: u64,
     pub(crate) committed_group_end: u64,
@@ -55,8 +61,11 @@ struct OpenGroup {
     next_shard: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Progress {
+    source: Option<FileFingerprint>,
+    last_save_intent: Option<SaveIntent>,
+    last_discard_intent: Option<DiscardIntent>,
     physical_valid_end: u64,
     committed_group_end: u64,
     committed_sequence: u64,
@@ -66,8 +75,11 @@ struct Progress {
 }
 
 impl Progress {
-    fn new() -> Self {
+    fn new(source: Option<FileFingerprint>) -> Self {
         Self {
+            source,
+            last_save_intent: None,
+            last_discard_intent: None,
             physical_valid_end: HEADER_BYTES as u64,
             committed_group_end: HEADER_BYTES as u64,
             committed_sequence: 0,
@@ -79,6 +91,9 @@ impl Progress {
 
     fn report(self, outcome: ScanOutcome) -> ScanReport {
         ScanReport {
+            source: self.source,
+            last_save_intent: self.last_save_intent,
+            last_discard_intent: self.last_discard_intent,
             outcome,
             physical_valid_end: self.physical_valid_end,
             committed_group_end: self.committed_group_end,
@@ -90,16 +105,18 @@ impl Progress {
     }
 
     fn truncated(self, file_len: u64) -> ScanReport {
-        let discarded_tail_bytes = file_len.saturating_sub(self.committed_group_end);
+        let committed_group_end = self.committed_group_end;
+        let discarded_tail_bytes = file_len.saturating_sub(committed_group_end);
         self.report(ScanOutcome::TruncatedTail {
-            committed_group_end: self.committed_group_end,
+            committed_group_end,
             discarded_tail_bytes,
         })
     }
 
     fn interior(self, corrupt_offset: u64) -> ScanReport {
+        let valid_prefix_end = self.committed_group_end;
         self.report(ScanOutcome::InteriorCorruption {
-            valid_prefix_end: self.committed_group_end,
+            valid_prefix_end,
             corrupt_offset,
         })
     }
@@ -110,6 +127,18 @@ pub(crate) fn scan_file(
     file: &File,
     expected_source: Option<FileFingerprint>,
 ) -> io::Result<ScanReport> {
+    scan_file_inner(file, Some(expected_source))
+}
+
+/// Scans a generation without assuming which baseline the current disk file has.
+pub(crate) fn scan_file_any(file: &File) -> io::Result<ScanReport> {
+    scan_file_inner(file, None)
+}
+
+fn scan_file_inner(
+    file: &File,
+    expected_source: Option<Option<FileFingerprint>>,
+) -> io::Result<ScanReport> {
     let file_len = file.metadata()?.len();
     let header_len = usize::try_from(file_len.min(HEADER_BYTES as u64))
         .map_err(|_| io::Error::other("journal header exceeds address space"))?;
@@ -118,14 +147,18 @@ pub(crate) fn scan_file(
         read_exact_at(file, 0, &mut header_bytes)?;
     }
     let header = decode_header(&header_bytes).map_err(JournalStatus::into_io)?;
-    if header.source != expected_source {
+    if expected_source.is_some_and(|expected| header.source != expected) {
         return Err(JournalStatus::SourceMismatch.into_io());
     }
-    scan_records(file, file_len)
+    scan_records(file, file_len, header.source)
 }
 
-fn scan_records(file: &File, file_len: u64) -> io::Result<ScanReport> {
-    let mut progress = Progress::new();
+fn scan_records(
+    file: &File,
+    file_len: u64,
+    source: Option<FileFingerprint>,
+) -> io::Result<ScanReport> {
+    let mut progress = Progress::new(source);
     let mut expected_seq = 1_u64;
     let mut open: Option<OpenGroup> = None;
     let mut seen_groups = HashSet::new();
@@ -174,7 +207,26 @@ fn scan_records(file: &File, file_len: u64) -> io::Result<ScanReport> {
         if !payload_crc_matches(file, &raw, &header, payload_offset)? {
             return classify_payload_crc(file, file_len, position, end, &header, open, progress);
         }
-        if accept_frame(&header, end, &mut open, &mut seen_groups, &mut progress).is_err() {
+        let intent = if header.record_kind == KIND_SAVE_INTENT
+            || header.record_kind == KIND_DISCARD_INTENT
+        {
+            match read_intent(file, &header, payload_offset) {
+                Ok(intent) => Some(intent),
+                Err(_) => return Ok(progress.interior(position)),
+            }
+        } else {
+            None
+        };
+        if accept_frame(
+            &header,
+            end,
+            &mut open,
+            &mut seen_groups,
+            &mut progress,
+            intent,
+        )
+        .is_err()
+        {
             return Ok(progress.interior(position));
         }
         let Some(next_seq) = expected_seq.checked_add(1) else {
@@ -213,7 +265,8 @@ fn valid_group_header(
                 progress.committed_doc_rev.checked_add(1) == Some(header.doc_rev)
             }
         }
-        _ => true,
+        KIND_SAVE_INTENT | KIND_DISCARD_INTENT => header.tx_flags == (TX_START | TX_END),
+        _ => false,
     }
 }
 
@@ -223,12 +276,13 @@ fn accept_frame(
     open: &mut Option<OpenGroup>,
     seen_groups: &mut HashSet<u64>,
     progress: &mut Progress,
+    intent: Option<IntentRecord>,
 ) -> Result<(), ()> {
     progress.physical_valid_end = end;
     let completes = header.tx_flags & TX_END != 0;
     if let Some(group) = open.as_mut() {
         if completes {
-            commit(header, end, progress);
+            commit(header, end, progress, intent);
             *open = None;
         } else {
             group.next_shard = group.next_shard.checked_add(1).ok_or(())?;
@@ -238,7 +292,7 @@ fn accept_frame(
     seen_groups.insert(header.tx_group_id);
     progress.max_tx_group_id = progress.max_tx_group_id.max(header.tx_group_id);
     if completes {
-        commit(header, end, progress);
+        commit(header, end, progress, intent);
     } else {
         *open = Some(OpenGroup {
             kind: header.record_kind,
@@ -250,12 +304,17 @@ fn accept_frame(
     Ok(())
 }
 
-fn commit(header: &RecordHeader, end: u64, progress: &mut Progress) {
+fn commit(header: &RecordHeader, end: u64, progress: &mut Progress, intent: Option<IntentRecord>) {
     progress.committed_group_end = end;
     progress.committed_sequence = header.journal_seq;
     if header.record_kind == KIND_CHECKPOINT || header.record_kind == KIND_TX_SHARD {
         progress.committed_doc_rev = header.doc_rev;
         progress.doc_group_count += 1;
+    }
+    match intent {
+        Some(IntentRecord::Save(intent)) => progress.last_save_intent = Some(intent),
+        Some(IntentRecord::Discard(intent)) => progress.last_discard_intent = Some(intent),
+        None => {}
     }
 }
 

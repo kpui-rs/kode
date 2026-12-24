@@ -7,8 +7,13 @@ mod checkpoint;
 mod crc32c;
 mod delta;
 mod frame;
+mod intent;
+#[cfg(test)]
+mod legacy;
+mod paths;
 mod replay;
 mod resync;
+mod rotate;
 mod scan;
 mod status;
 #[cfg(test)]
@@ -24,26 +29,60 @@ use crate::DocumentId;
 use crate::DocumentRevision;
 use crate::Edit;
 use crate::buffer::mmap_paged::FileFingerprint;
+use crate::buffer::persistence::manifest::{DiscardIntent, SaveIntent};
 use crate::buffer::piece_table::PieceTable;
 
-pub(crate) use self::scan::ScanOutcome;
+pub(crate) use self::intent::{
+    append_discard_intent_file, append_discard_intent_file_with_source, append_save_intent_file,
+};
+#[cfg(test)]
+#[allow(
+    unused_imports,
+    reason = "Legacy journal test API is retained for compatibility."
+)]
+pub(crate) use self::legacy::{
+    append_wal, append_wal_file_with, append_wal_with, load_wal, load_wal_file,
+};
+pub(crate) use self::paths::{journal_has_records, journal_path, path_exists};
+pub(crate) use self::rotate::rotate_generation;
+pub(crate) use self::scan::{ScanOutcome, scan_file_any};
 pub(crate) use self::status::JournalStatus;
 
 const MAX_QUEUED_EDIT_BYTES: usize = 4 * 1024 * 1024;
 const COMPACTION_THRESHOLD_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Compaction and publication seams used by deterministic append tests.
-pub(super) struct AppendHooks<'a> {
-    pub(super) compaction_threshold_bytes: u64,
-    pub(super) replace: checkpoint::ReplaceFn<'a>,
+pub(crate) struct AppendHooks<'a> {
+    pub(crate) compaction_threshold_bytes: u64,
+    pub(crate) replace: checkpoint::ReplaceFn<'a>,
 }
 
 struct AppendContext<'a> {
     journal: &'a Path,
     source: Option<FileFingerprint>,
+    base_revision: Option<DocumentRevision>,
     revision: DocumentRevision,
     current: &'a PieceTable,
     hooks: AppendHooks<'a>,
+    strict_checkpoint: bool,
+}
+
+/// Indicates that the delta is durable but its optional compaction checkpoint failed.
+#[derive(Debug)]
+pub(crate) struct CheckpointDegradedError;
+
+impl std::fmt::Display for CheckpointDegradedError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("recovery delta is durable but checkpoint compaction failed")
+    }
+}
+
+impl std::error::Error for CheckpointDegradedError {}
+
+#[derive(Clone, Copy)]
+struct AppendBasis {
+    base_revision: Option<DocumentRevision>,
+    strict_checkpoint: bool,
 }
 
 struct PreparedAppend {
@@ -53,19 +92,22 @@ struct PreparedAppend {
     truncate: bool,
 }
 
-/// Appends one revisioned edit transaction and compacts a large journal to a checkpoint.
-pub(crate) fn append_wal(
-    path: &Path,
-    id: DocumentId,
+/// Appends to an exact generation with its manifest baseline revision.
+pub(crate) fn append_wal_file_at_baseline(
+    journal: &Path,
     source: Option<FileFingerprint>,
+    base_revision: DocumentRevision,
     revision: DocumentRevision,
     edits: &[Edit],
     current: &PieceTable,
 ) -> io::Result<PathBuf> {
-    append_wal_with(
-        path,
-        id,
+    append_wal_file_with_base(
+        journal.to_path_buf(),
         source,
+        AppendBasis {
+            base_revision: Some(base_revision),
+            strict_checkpoint: true,
+        },
         revision,
         edits,
         current,
@@ -76,22 +118,17 @@ pub(crate) fn append_wal(
     )
 }
 
-/// Append implementation with explicit compaction and replacement seams for tests.
-pub(super) fn append_wal_with(
-    path: &Path,
-    id: DocumentId,
+fn append_wal_file_with_base(
+    journal: PathBuf,
     source: Option<FileFingerprint>,
+    basis: AppendBasis,
     revision: DocumentRevision,
     edits: &[Edit],
     current: &PieceTable,
     hooks: AppendHooks<'_>,
 ) -> io::Result<PathBuf> {
-    let queued_bytes = edits.iter().try_fold(0_usize, |total, edit| {
-        total
-            .checked_add(20)
-            .and_then(|bytes| bytes.checked_add(edit.replacement().len()))
-    });
-    let queued_bytes = queued_bytes.ok_or_else(|| invalid_data("journal queue size overflow"))?;
+    let queued_bytes = super::recovery_transaction_bytes(edits)
+        .ok_or_else(|| invalid_data("journal queue size overflow"))?;
     if queued_bytes > MAX_QUEUED_EDIT_BYTES {
         return Err(invalid_data(
             "edit transaction exceeds the recovery queue cap",
@@ -105,27 +142,28 @@ pub(super) fn append_wal_with(
         .into_io());
     }
     let payload = delta::encode_delta_payload(edits).map_err(JournalStatus::into_io)?;
-    let journal = journal_path(path, id)?;
     if let Some(parent) = journal.parent() {
         fs::create_dir_all(parent)?;
     }
     let context = AppendContext {
         journal: &journal,
         source,
+        base_revision: basis.base_revision,
         revision,
         current,
         hooks,
+        strict_checkpoint: basis.strict_checkpoint,
     };
     if path_exists(&journal)? {
         let mut file = OpenOptions::new().read(true).write(true).open(&journal)?;
         let prepared = prepare_append(&file, &context)?;
         let length = write_prepared(&mut file, &context, &prepared, &payload)?;
         drop(file);
-        maybe_compact(&context, length);
+        maybe_compact(&context, length)?;
         return Ok(journal);
     }
     let length = create_journal(&context, &payload)?;
-    maybe_compact(&context, length);
+    maybe_compact(&context, length)?;
     Ok(journal)
 }
 
@@ -148,21 +186,13 @@ fn prepare_append(file: &fs::File, context: &AppendContext<'_>) -> io::Result<Pr
             .into_io());
         }
     };
-    if report.doc_group_count != 0 {
-        let expected = report.committed_doc_rev.checked_add(1).ok_or_else(|| {
-            JournalStatus::RevisionMismatch {
-                expected: u64::MAX,
-                actual: context.revision.raw(),
-            }
-            .into_io()
-        })?;
-        if context.revision.raw() != expected {
-            return Err(JournalStatus::RevisionMismatch {
-                expected,
-                actual: context.revision.raw(),
-            }
-            .into_io());
+    let expected = expected_next_revision(context, &report)?;
+    if context.revision.raw() != expected {
+        return Err(JournalStatus::RevisionMismatch {
+            expected,
+            actual: context.revision.raw(),
         }
+        .into_io());
     }
     let next_seq = report
         .committed_sequence
@@ -177,6 +207,31 @@ fn prepare_append(file: &fs::File, context: &AppendContext<'_>) -> io::Result<Pr
         next_group,
         truncate,
     })
+}
+
+fn expected_next_revision(
+    context: &AppendContext<'_>,
+    report: &scan::ScanReport,
+) -> io::Result<u64> {
+    if report.doc_group_count != 0 {
+        return report.committed_doc_rev.checked_add(1).ok_or_else(|| {
+            JournalStatus::RevisionMismatch {
+                expected: u64::MAX,
+                actual: context.revision.raw(),
+            }
+            .into_io()
+        });
+    }
+    match context.base_revision {
+        Some(base) => base.raw().checked_add(1).ok_or_else(|| {
+            JournalStatus::RevisionMismatch {
+                expected: u64::MAX,
+                actual: context.revision.raw(),
+            }
+            .into_io()
+        }),
+        None => Ok(context.revision.raw()),
+    }
 }
 
 fn write_prepared(
@@ -203,6 +258,22 @@ fn write_prepared(
 }
 
 fn create_journal(context: &AppendContext<'_>, payload: &[u8]) -> io::Result<u64> {
+    if let Some(base) = context.base_revision {
+        let expected = base.raw().checked_add(1).ok_or_else(|| {
+            JournalStatus::RevisionMismatch {
+                expected: u64::MAX,
+                actual: context.revision.raw(),
+            }
+            .into_io()
+        })?;
+        if context.revision.raw() != expected {
+            return Err(JournalStatus::RevisionMismatch {
+                expected,
+                actual: context.revision.raw(),
+            }
+            .into_io());
+        }
+    }
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -221,15 +292,20 @@ fn create_journal(context: &AppendContext<'_>, payload: &[u8]) -> io::Result<u64
     Ok(file.metadata()?.len())
 }
 
-fn maybe_compact(context: &AppendContext<'_>, length: u64) {
-    if length > context.hooks.compaction_threshold_bytes {
-        let _ = checkpoint::write_checkpoint_table(
-            context.journal,
-            context.source,
-            context.revision,
-            context.current,
-            context.hooks.replace,
-        );
+fn maybe_compact(context: &AppendContext<'_>, length: u64) -> io::Result<()> {
+    if length <= context.hooks.compaction_threshold_bytes {
+        return Ok(());
+    }
+    match checkpoint::write_checkpoint_table(
+        context.journal,
+        context.source,
+        context.revision,
+        context.current,
+        context.hooks.replace,
+    ) {
+        Ok(()) => Ok(()),
+        Err(_) if context.strict_checkpoint => Err(io::Error::other(CheckpointDegradedError)),
+        Err(_) => Ok(()),
     }
 }
 
@@ -265,45 +341,42 @@ pub(super) fn rewrite_checkpoint_for_save_with(
     Ok(journal)
 }
 
-/// Replays every complete, checksummed transaction onto the captured source table.
-pub(crate) fn load_wal(
-    path: &Path,
-    id: DocumentId,
-    source: Option<FileFingerprint>,
+/// Replays only document groups newer than `skip_through` from an exact file.
+pub(crate) fn load_wal_file_filtered(
+    journal: &Path,
     table: &mut PieceTable,
+    skip_through: DocumentRevision,
 ) -> io::Result<Option<DocumentRevision>> {
-    let journal = journal_path(path, id)?;
-    let file = match fs::File::open(&journal) {
+    let file = match fs::File::open(journal) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let report = scan::scan_file(&file, source)?;
-    if let ScanOutcome::InteriorCorruption {
-        valid_prefix_end,
-        corrupt_offset,
-    } = report.outcome
-    {
-        return Err(JournalStatus::InteriorCorruption {
-            valid_prefix_end,
-            corrupt_offset,
-        }
-        .into_io());
+    let report = scan_file_any(&file)?;
+    if report.last_discard_intent.is_some() {
+        return Ok(None);
     }
-    replay::replay_committed(&file, &report, table)
+    replay::replay_committed_filtered(&file, &report, table, skip_through)
 }
 
-/// Returns the journal path associated with a document and recovery ID.
-pub(crate) fn journal_path(path: &Path, id: DocumentId) -> io::Result<PathBuf> {
-    let parent = path.parent().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "document has no parent directory",
-        )
-    })?;
-    Ok(parent
-        .join(".kode-recovery")
-        .join(format!("{}.journal", id.raw())))
+/// Appends a save intent through the legacy document/ID path entry point.
+pub(crate) fn append_save_intent(
+    path: &Path,
+    id: DocumentId,
+    intent: &SaveIntent,
+) -> io::Result<PathBuf> {
+    let journal = journal_path(path, id)?;
+    append_save_intent_file(&journal, intent)
+}
+
+/// Appends a discard intent through the legacy document/ID path entry point.
+pub(crate) fn append_discard_intent(
+    path: &Path,
+    id: DocumentId,
+    intent: &DiscardIntent,
+) -> io::Result<PathBuf> {
+    let journal = journal_path(path, id)?;
+    append_discard_intent_file(&journal, intent)
 }
 
 /// Clears a journal only after replacement and remapping have both succeeded.
@@ -343,12 +416,4 @@ pub(super) fn buffer_to_io(error: crate::BufferError) -> io::Error {
 /// Creates a consistent invalid-data error for malformed journal bytes.
 pub(super) fn invalid_data(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
-fn path_exists(path: &Path) -> io::Result<bool> {
-    match fs::metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
 }

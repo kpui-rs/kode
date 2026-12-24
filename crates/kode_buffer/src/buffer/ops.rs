@@ -5,7 +5,6 @@
 
 use super::{BufferIoResult, TextBuffer, ValidatedEdits};
 use crate::{BufferError, ByteOffset, Edit};
-use std::path::Path;
 
 impl TextBuffer {
     /// Validates transaction ranges and captures removed text before candidate edits begin.
@@ -104,27 +103,4 @@ fn normalize_inverse_edits(edits: Vec<Edit>) -> Vec<Edit> {
         }
     }
     normalized
-}
-
-/// Copies a changing source through a bounded scratch buffer into a create-new sibling.
-pub(super) fn copy_live_source(source: &Path, destination: &Path) -> BufferIoResult<()> {
-    use std::io::{Read, Write};
-
-    let mut input = std::fs::File::open(source).map_err(|_| BufferError::IoFailure)?;
-    let mut output = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)
-        .map_err(|_| BufferError::IoFailure)?;
-    let mut chunk = vec![0_u8; 256 * 1024];
-    loop {
-        let count = input.read(&mut chunk).map_err(|_| BufferError::IoFailure)?;
-        if count == 0 {
-            break;
-        }
-        output
-            .write_all(&chunk[..count])
-            .map_err(|_| BufferError::IoFailure)?;
-    }
-    output.sync_all().map_err(|_| BufferError::IoFailure)
 }

@@ -25,6 +25,7 @@ pub mod persistence;
 pub mod piece_table;
 mod source;
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use crate::buffer::mmap_paged::FileFingerprint;
@@ -56,12 +57,15 @@ pub struct TextBuffer {
     pub(crate) saved_state: Option<HistoryStateId>,
     pub(crate) saved_state_revision: DocumentRevision,
     pub(crate) next_state: Option<HistoryStateId>,
-    pub(crate) state_timeline: Vec<(DocumentRevision, HistoryStateId)>,
     pub(crate) meta_dirty: bool,
     pub(crate) meta_dirty_revision: DocumentRevision,
     pub(crate) orphaned_deleted: bool,
     pub(crate) external_fingerprint: Option<FileFingerprint>,
     pub(crate) remap_pending: bool,
+    pub(crate) recovery_stream: Option<Arc<persistence::RecoveryStream>>,
+    pub(crate) recovery_worker: Option<Arc<persistence::RecoveryWorker>>,
+    pub(crate) checkpoint_degraded: bool,
+    pub(crate) pending_completion: Option<persistence::SaveCompletion>,
 }
 
 #[derive(Debug)]
@@ -87,6 +91,11 @@ impl TextBuffer {
     pub const fn saved_revision(&self) -> DocumentRevision {
         self.saved_revision
     }
+    /// Returns the newest edit revision accepted into the live document.
+    #[must_use]
+    pub const fn accepted_revision(&self) -> DocumentRevision {
+        self.revision
+    }
     /// Returns the newest edit revision accepted by the persistence queue.
     #[must_use]
     pub const fn queued_revision(&self) -> DocumentRevision {
@@ -94,8 +103,30 @@ impl TextBuffer {
     }
     /// Returns the newest edit revision confirmed durable in recovery storage.
     #[must_use]
-    pub const fn durable_revision(&self) -> DocumentRevision {
-        self.durable_revision
+    pub fn durable_revision(&self) -> DocumentRevision {
+        self.recovery_worker
+            .as_ref()
+            .map_or(self.durable_revision, |worker| {
+                let durable = worker.durable_revision();
+                if durable.raw() > self.durable_revision.raw() {
+                    durable
+                } else {
+                    self.durable_revision
+                }
+            })
+    }
+    /// Returns whether a recovery checkpoint needs explicit retry.
+    #[must_use]
+    pub fn checkpoint_degraded(&self) -> bool {
+        self.checkpoint_degraded
+            || self
+                .recovery_worker
+                .as_ref()
+                .is_some_and(|worker| worker.checkpoint_degraded())
+            || self
+                .recovery_stream
+                .as_ref()
+                .is_some_and(|stream| stream.checkpoint_degraded())
     }
     /// Returns the phase of the most recent save operation.
     #[must_use]
@@ -271,25 +302,32 @@ impl TextBuffer {
                 return Err(BufferError::ExternalConflict);
             }
         }
-        if let Some(path) = self.metadata.path.as_deref() {
-            persistence::append_wal(
-                path,
-                self.id,
-                self.external_fingerprint,
-                next_revision,
-                edits,
-                &candidate,
-            )
-            .map_err(|_| BufferError::IoFailure)?;
+        if self.metadata.path.is_some() {
+            let stream = self.ensure_recovery()?;
+            let worker = self
+                .recovery_worker
+                .as_ref()
+                .ok_or(BufferError::IoFailure)?;
+            let task =
+                persistence::WalTask::new(Arc::clone(&stream), next_revision, edits, &candidate);
+            let _admission = stream
+                .admission()
+                .map_err(persistence::recovery_to_buffer)?;
+            if let Err(error) = worker.push(task) {
+                let mapped = persistence::queue_to_buffer(&error);
+                if mapped == BufferError::CheckpointDegraded {
+                    self.checkpoint_degraded = true;
+                }
+                return Err(mapped);
+            }
         }
-        let saved_state = self.effective_saved_state();
         let meta_dirty = self.effective_meta_dirty();
         self.table = candidate;
         self.revision = next_revision;
         self.queued_revision = next_revision;
-        self.durable_revision = next_revision;
-        self.saved_state = saved_state;
-        self.saved_state_revision = self.saved_revision;
+        if self.metadata.path.is_none() {
+            self.durable_revision = next_revision;
+        }
         self.meta_dirty = meta_dirty;
         if !meta_dirty {
             self.meta_dirty_revision = self.saved_revision;
@@ -298,7 +336,6 @@ impl TextBuffer {
         if restore_state.is_none() {
             self.next_state = next_state.next();
         }
-        self.state_timeline.push((next_revision, next_state));
         self.refresh_dirty();
         Ok(inverse)
     }

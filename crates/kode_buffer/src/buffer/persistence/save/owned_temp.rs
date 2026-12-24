@@ -18,7 +18,7 @@ static PRESERVED_FOREIGN_DROPS: AtomicU64 = AtomicU64::new(0);
 
 /// A created sibling file that only deletes its own path when identity still matches.
 #[derive(Debug)]
-pub(super) struct OwnedTempFile {
+pub(crate) struct OwnedTempFile {
     path: PathBuf,
     file: File,
     identity: FileFingerprint,
@@ -27,7 +27,7 @@ pub(super) struct OwnedTempFile {
 
 impl OwnedTempFile {
     /// Creates a randomized sibling temp file with bounded create-new retries.
-    pub(super) fn create(target: &Path, id: DocumentId) -> Result<Self, BufferError> {
+    pub(crate) fn create(target: &Path, id: DocumentId) -> Result<Self, BufferError> {
         for attempt in 0..MAX_CREATE_ATTEMPTS {
             let candidate = candidate_path(target, id, attempt);
             match Self::create_at(&candidate) {
@@ -40,7 +40,7 @@ impl OwnedTempFile {
     }
 
     /// Opens one exact candidate with create-new semantics and captures its physical identity.
-    pub(super) fn create_at(candidate: &Path) -> io::Result<Self> {
+    pub(crate) fn create_at(candidate: &Path) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -56,22 +56,22 @@ impl OwnedTempFile {
     }
 
     /// Returns the sibling path owned by this guard.
-    pub(super) fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
     /// Returns the retained read/write handle.
-    pub(super) fn file(&self) -> &File {
+    pub(crate) fn file(&self) -> &File {
         &self.file
     }
 
     /// Returns the retained handle for writing.
-    pub(super) fn file_mut(&mut self) -> &mut File {
+    pub(crate) fn file_mut(&mut self) -> &mut File {
         &mut self.file
     }
 
     /// Disarms cleanup after atomic publication consumed the sibling path.
-    pub(super) fn disarm(mut self) {
+    pub(crate) fn disarm(mut self) {
         self.armed = false;
     }
 }

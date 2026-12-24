@@ -18,7 +18,13 @@ use core::fmt;
 pub use buffer::index::{
     CoarseBlock, IndexProgress, IndexRequirement, ProgressiveSparseIndex, Resolution, SourceError,
 };
-pub use buffer::persistence::{SaveCompletion, SaveFaultPoint, SaveFaults, SaveHooks, SaveSession};
+pub use buffer::persistence::{
+    ContentDigest, DiscardIntent, FillRandom, ParseRecoveryIdError, RECOVERY_QUEUE_BUDGET_BYTES,
+    RecoveryError, RecoveryId, RecoveryManifest, RecoveryPaths, RecoveryReport, RecoveryResult,
+    RecoveryStatus, RecoveryStream, RecoveryWorker, RecoveryWorkerStatus, SaveCompletion,
+    SaveFaultPoint, SaveFaults, SaveHooks, SaveIntent, SaveOperationId, SaveSession, StreamLock,
+    WalGeneration,
+};
 pub use buffer::piece_table::PieceTreeSnapshot;
 pub use buffer::{
     BufferIoResult, DocumentMetadata, ExternalChange, HistoryStateId, LineEnding, ReadCancellation,
@@ -241,6 +247,14 @@ pub enum BufferError {
     IndexPending,
     /// The current source is live and remains read-only until snapshotted.
     ReadOnlySource,
+    /// The bounded recovery queue cannot admit another edit without data loss.
+    QueueFull,
+    /// A prior recovery checkpoint failed and requires explicit retry.
+    CheckpointDegraded,
+    /// Another live process owns the recovery stream lock.
+    StreamLocked,
+    /// A legacy recovery journal requires explicit user confirmation.
+    RecoveryConfirmationRequired,
 }
 
 impl fmt::Display for BufferError {
@@ -275,6 +289,14 @@ impl fmt::Display for BufferError {
             Self::Cancelled => f.write_str("operation was cancelled"),
             Self::IndexPending => f.write_str("exact result is pending sparse indexing"),
             Self::ReadOnlySource => f.write_str("live source must be snapshotted before editing"),
+            Self::QueueFull => f.write_str("recovery queue is full; edit was not accepted"),
+            Self::CheckpointDegraded => {
+                f.write_str("recovery checkpoint is degraded; accepted edits were retained")
+            }
+            Self::StreamLocked => f.write_str("recovery stream is locked by another process"),
+            Self::RecoveryConfirmationRequired => {
+                f.write_str("legacy recovery journal requires explicit confirmation")
+            }
         }
     }
 }

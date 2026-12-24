@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use super::{
     BufferIoResult, DocumentMetadata, LineEnding, NEXT_DOCUMENT_ID, SavePhase,
-    SourceConsistencyPolicy, TextBuffer, mmap_win32, ops, persistence,
+    SourceConsistencyPolicy, TextBuffer, mmap_paged, persistence,
 };
 use crate::buffer::piece_table::PieceTable;
 use crate::{
@@ -120,12 +120,15 @@ impl TextBuffer {
             saved_state: Some(HistoryStateId::INITIAL),
             saved_state_revision: DocumentRevision::INITIAL,
             next_state: HistoryStateId::INITIAL.next(),
-            state_timeline: vec![(DocumentRevision::INITIAL, HistoryStateId::INITIAL)],
             meta_dirty: false,
             meta_dirty_revision: DocumentRevision::INITIAL,
             orphaned_deleted: false,
             external_fingerprint: Some(detected.fingerprint),
             remap_pending: false,
+            recovery_stream: None,
+            recovery_worker: None,
+            checkpoint_degraded: false,
+            pending_completion: None,
         })
     }
 
@@ -140,19 +143,40 @@ impl TextBuffer {
 
     /// Opens a file and applies the newest complete journal snapshot when present.
     pub fn open_recovering(path: impl AsRef<Path>, id: DocumentId) -> BufferIoResult<Self> {
-        let mut buffer = Self::open_with_id(path, id)?;
-        let Some(path) = buffer.metadata.path.as_deref() else {
-            return Ok(buffer);
-        };
-        if let Some(revision) =
-            persistence::load_wal(path, id, buffer.external_fingerprint, &mut buffer.table)
-                .map_err(|_| BufferError::IoFailure)?
-        {
-            buffer.revision = revision;
-            buffer.queued_revision = revision;
-            buffer.durable_revision = revision;
-            buffer.note_recovered_history();
+        let path = path.as_ref().to_path_buf();
+        let mut buffer = Self::open_with_id(&path, id)?;
+        let stream = std::sync::Arc::new(
+            persistence::RecoveryStream::open_existing(&path, id)
+                .map_err(persistence::recovery_to_buffer)?,
+        );
+        let mut table = buffer.table.clone();
+        let report = stream
+            .recover_report(&mut table)
+            .map_err(persistence::recovery_to_buffer)?;
+        if matches!(
+            report.status(),
+            persistence::RecoveryStatus::LegacyV2ConfirmationRequired { .. }
+        ) {
+            return Err(BufferError::RecoveryConfirmationRequired);
         }
+        buffer.table = table;
+        buffer.revision = report.revision();
+        buffer.saved_revision = report.saved_revision();
+        buffer.queued_revision = report.revision();
+        buffer.durable_revision = report.revision();
+        buffer.current_state = report.saved_history_state();
+        buffer.saved_state = Some(report.saved_history_state());
+        buffer.saved_state_revision = buffer.saved_revision;
+        buffer.next_state = buffer.current_state.next();
+        if report.replayed() || report.revision() > report.saved_revision() {
+            buffer.note_recovered_history();
+        } else {
+            buffer.refresh_dirty();
+        }
+        let worker = std::sync::Arc::new(persistence::RecoveryWorker::new());
+        worker.seed_durable(report.revision());
+        buffer.recovery_stream = Some(stream);
+        buffer.recovery_worker = Some(worker);
         Ok(buffer)
     }
 
@@ -190,12 +214,15 @@ impl TextBuffer {
             saved_state: Some(HistoryStateId::INITIAL),
             saved_state_revision: DocumentRevision::INITIAL,
             next_state: HistoryStateId::INITIAL.next(),
-            state_timeline: vec![(DocumentRevision::INITIAL, HistoryStateId::INITIAL)],
             meta_dirty: false,
             meta_dirty_revision: DocumentRevision::INITIAL,
             orphaned_deleted: false,
             external_fingerprint: None,
             remap_pending: false,
+            recovery_stream: None,
+            recovery_worker: None,
+            checkpoint_degraded: false,
+            pending_completion: None,
         })
     }
 
@@ -215,17 +242,7 @@ impl TextBuffer {
             .to_string_lossy();
         let snapshot_path =
             source_path.with_file_name(format!(".{name}.kode-{}.base", self.id.raw()));
-        let before = mmap_win32::fingerprint(&source_path).map_err(|_| BufferError::IoFailure)?;
-        let copy_result = ops::copy_live_source(&source_path, &snapshot_path);
-        if let Err(error) = copy_result {
-            let _ = std::fs::remove_file(&snapshot_path);
-            return Err(error);
-        }
-        let after = mmap_win32::fingerprint(&source_path).map_err(|_| BufferError::IoFailure)?;
-        if before != after {
-            let _ = std::fs::remove_file(&snapshot_path);
-            return Err(BufferError::ExternalConflict);
-        }
+        let _ = mmap_paged::copy_editable_snapshot(&source_path, &snapshot_path)?;
         let mut snapshot = Self::open_with_consistency_policy(
             &snapshot_path,
             self.id,
@@ -240,7 +257,6 @@ impl TextBuffer {
         snapshot.next_state = self.next_state;
         snapshot.saved_state = Some(self.current_state);
         snapshot.saved_state_revision = snapshot.saved_revision;
-        snapshot.state_timeline = vec![(snapshot.revision, self.current_state)];
         snapshot.meta_dirty = false;
         snapshot.meta_dirty_revision = snapshot.saved_revision;
         snapshot.orphaned_deleted = false;
@@ -306,15 +322,6 @@ impl TextBuffer {
 
     /// Returns the effective savepoint after observing any completed file save.
     pub(crate) fn effective_saved_state(&self) -> Option<HistoryStateId> {
-        if self.saved_revision != self.saved_state_revision {
-            if self.saved_revision == self.revision {
-                return Some(self.current_state);
-            }
-            if let Some(state) = self.state_at_revision(self.saved_revision) {
-                return Some(state);
-            }
-            return self.saved_state;
-        }
         if self.saved_state.is_none() && !self.dirty && self.saved_revision == self.revision {
             // A newly created file can be saved before its first edit, leaving revision unchanged.
             return Some(self.current_state);
@@ -348,30 +355,19 @@ impl TextBuffer {
         };
         self.current_state = next;
         self.next_state = next.next();
-        self.state_timeline.push((self.revision, next));
-        self.saved_state = Some(HistoryStateId::INITIAL);
-        self.saved_state_revision = self.saved_revision;
         self.meta_dirty = false;
         self.meta_dirty_revision = self.saved_revision;
         self.orphaned_deleted = false;
         self.refresh_dirty();
     }
 
-    /// Finds the state recorded at `revision`, or the nearest earlier recorded state.
-    fn state_at_revision(&self, revision: DocumentRevision) -> Option<HistoryStateId> {
-        if revision == self.revision {
-            return Some(self.current_state);
-        }
-        for (at, state) in self.state_timeline.iter().rev() {
-            if *at <= revision {
-                return Some(*state);
-            }
-        }
-        None
-    }
-
     /// Returns the recovery journal path when this document is disk-backed.
     pub fn recovery_path(&self) -> BufferIoResult<Option<PathBuf>> {
+        if let Some(stream) = self.recovery_stream.as_ref() {
+            // Path inspection is an explicit barrier for tools that truncate or copy WAL files.
+            self.flush_recovery()?;
+            return Ok(Some(stream.journal_path()));
+        }
         self.metadata
             .path
             .as_deref()
