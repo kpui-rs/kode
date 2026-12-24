@@ -11,12 +11,11 @@ mod platform {
     use std::fmt;
     use std::io::{self, ErrorKind};
     use std::path::Path;
-    use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
-    use std::thread;
+    use std::sync::{Arc, Mutex, MutexGuard};
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_IO_PENDING, ERROR_SHARING_VIOLATION, GENERIC_READ, HANDLE,
-        INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, ERROR_IO_PENDING, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED,
@@ -29,13 +28,10 @@ mod platform {
     };
     use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
 
-    use crate::PieceSummary;
     use crate::buffer::index::{MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex};
     use crate::buffer::mmap_paged::FileFingerprint;
     use crate::buffer::mmap_win32_helpers::{fingerprint_from_info, wide_path};
-    use crate::buffer::source::{
-        BackingSource, ReadCancellation, ReadClass, SourceConsistencyPolicy, summarize_source,
-    };
+    use crate::buffer::source::{ReadCancellation, SourceConsistencyPolicy};
 
     /// Owned Win32 handle closed exactly once.
     #[derive(Debug)]
@@ -53,7 +49,7 @@ mod platform {
         }
     }
 
-    struct ReadSlotState {
+    pub(crate) struct ReadSlotState {
         overlapped: OVERLAPPED,
         buffer: Box<[u8]>,
     }
@@ -72,9 +68,9 @@ mod platform {
     }
 
     #[derive(Debug)]
-    struct ReadSlot {
+    pub(crate) struct ReadSlot {
         event: OwnedHandle,
-        state: Mutex<ReadSlotState>,
+        pub(crate) state: Mutex<ReadSlotState>,
     }
 
     impl ReadSlot {
@@ -99,25 +95,14 @@ mod platform {
     #[derive(Debug)]
     pub(crate) struct NativeFile {
         handle: OwnedHandle,
-        length: u64,
+        pub(crate) length: u64,
         fingerprint: FileFingerprint,
-        policy: SourceConsistencyPolicy,
-        slots: Vec<ReadSlot>,
-        index: Option<Arc<ProgressiveSparseIndex>>,
+        pub(crate) policy: SourceConsistencyPolicy,
+        pub(crate) slots: Vec<ReadSlot>,
+        pub(crate) index: Option<Arc<ProgressiveSparseIndex>>,
     }
 
     impl NativeFile {
-        /// Opens a stable handle or falls back to live read-only on sharing violation.
-        pub(crate) fn open(path: &Path) -> io::Result<Self> {
-            match Self::open_with_policy(path, SourceConsistencyPolicy::StableHandle) {
-                Ok(source) => Ok(source),
-                Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
-                    Self::open_with_policy(path, SourceConsistencyPolicy::LiveReadOnly)
-                }
-                Err(error) => Err(error),
-            }
-        }
-
         /// Opens an explicitly selected read-only consistency policy.
         pub(crate) fn open_with_policy(
             path: &Path,
@@ -177,7 +162,7 @@ mod platform {
         }
 
         /// Executes one read while holding its dedicated overlapped slot through completion.
-        fn read_in_slot(
+        pub(crate) fn read_in_slot(
             &self,
             slot: &ReadSlot,
             mut state: MutexGuard<'_, ReadSlotState>,
@@ -258,129 +243,6 @@ mod platform {
                 return Ok(count);
             }
         }
-
-        /// Selects a reserved slot and waits for its prior request to finish before reuse.
-        fn read_with_class(
-            &self,
-            offset: u64,
-            destination: &mut [u8],
-            class: ReadClass,
-            cancellation: Option<&ReadCancellation>,
-        ) -> io::Result<usize> {
-            if offset >= self.length || destination.is_empty() {
-                return Ok(0);
-            }
-            if cancellation.is_some_and(ReadCancellation::is_cancelled) {
-                return Err(io::Error::new(
-                    ErrorKind::Interrupted,
-                    "positional read cancelled",
-                ));
-            }
-            let candidates: [usize; 2] = match class {
-                ReadClass::Background => [0, 1],
-                ReadClass::Interactive => [2, 3],
-            };
-            loop {
-                for index in candidates {
-                    let slot = &self.slots[index];
-                    match slot.state.try_lock() {
-                        Ok(state) => {
-                            return self.read_in_slot(
-                                slot,
-                                state,
-                                offset,
-                                destination,
-                                cancellation,
-                            );
-                        }
-                        Err(TryLockError::Poisoned(_)) => {
-                            return Err(io::Error::other("overlapped read slot poisoned"));
-                        }
-                        Err(TryLockError::WouldBlock) => {}
-                    }
-                }
-                thread::yield_now();
-            }
-        }
-    }
-
-    impl BackingSource for NativeFile {
-        /// Returns the stable file length captured at open time.
-        fn len(&self) -> u64 {
-            self.length
-        }
-
-        /// Copies at most one 256 KiB interactive positional read.
-        fn read_at(&self, offset: u64, destination: &mut [u8]) -> io::Result<usize> {
-            self.read_with_class(offset, destination, ReadClass::Interactive, None)
-        }
-
-        /// Copies a bounded positional range using the requested slot reservation.
-        fn read_at_with_class(
-            &self,
-            offset: u64,
-            destination: &mut [u8],
-            class: ReadClass,
-        ) -> io::Result<usize> {
-            self.read_with_class(offset, destination, class, None)
-        }
-
-        /// Copies a bounded range and drains cancelled I/O before returning its buffer.
-        fn read_at_cancellable(
-            &self,
-            offset: u64,
-            destination: &mut [u8],
-            class: ReadClass,
-            cancellation: &ReadCancellation,
-        ) -> io::Result<usize> {
-            self.read_with_class(offset, destination, class, Some(cancellation))
-        }
-
-        /// Returns an exact summary, a bounded local summary, or an index-pending placeholder.
-        fn summarize(&self, start: u64, end: u64) -> io::Result<PieceSummary> {
-            if start > end || end > self.length {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidInput,
-                    "summary range out of bounds",
-                ));
-            }
-            if let Some(summary) = self
-                .index
-                .as_ref()
-                .and_then(|index| index.summary_if_ready(start, end))
-            {
-                return Ok(summary);
-            }
-            if end - start > MAX_POSITIONAL_READ_BYTES as u64 && self.index.is_some() {
-                return Ok(PieceSummary::pending(end - start));
-            }
-            summarize_source(self, start, end)
-        }
-
-        /// Checks the UTF-8 continuation-byte boundary at one source offset.
-        fn is_boundary(&self, offset: u64) -> io::Result<bool> {
-            if offset > self.length {
-                return Ok(false);
-            }
-            if offset == 0 || offset == self.length {
-                return Ok(true);
-            }
-            let mut byte = [0_u8; 1];
-            if self.read_at(offset, &mut byte)? == 0 {
-                return Ok(false);
-            }
-            Ok(byte[0] & 0b1100_0000 != 0b1000_0000)
-        }
-
-        /// Returns the consistency mode captured when the handle was opened.
-        fn consistency_policy(&self) -> SourceConsistencyPolicy {
-            self.policy
-        }
-
-        /// Returns the progressive index attached to this file source.
-        fn progressive_index(&self) -> Option<Arc<ProgressiveSparseIndex>> {
-            self.index.as_ref().map(Arc::clone)
-        }
     }
 
     /// Cancels one request and blocks until Windows reports its final completion.
@@ -449,25 +311,6 @@ mod platform {
         }
     }
 
-    /// Returns a file identity by opening and querying a read-only source.
-    pub(crate) fn fingerprint(path: &Path) -> io::Result<FileFingerprint> {
-        let metadata = std::fs::metadata(path)?;
-        if metadata.len() < crate::MMAP_STRATEGY_THRESHOLD_BYTES {
-            let last_write_time = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |duration| duration.as_nanos() as u64);
-            return Ok(FileFingerprint {
-                volume_serial: 0,
-                file_index: 0,
-                file_size: metadata.len(),
-                last_write_time,
-            });
-        }
-        Ok(NativeFile::open(path)?.fingerprint())
-    }
-
     /// Queries the identity and file length from an open handle.
     fn query_information(handle: HANDLE) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
         // SAFETY: Zero is a valid initialization state for this plain Win32 output structure.
@@ -486,7 +329,10 @@ mod platform {
 pub(crate) use platform::NativeFile;
 
 #[cfg(windows)]
-pub(crate) use platform::{fingerprint, flush_file, move_new_file, replace_file};
+pub(crate) use super::mmap_win32_safe::fingerprint;
+
+#[cfg(windows)]
+pub(crate) use platform::{flush_file, move_new_file, replace_file};
 
 #[cfg(windows)]
 pub(crate) fn sync_parent_dir(_path: &std::path::Path) -> std::io::Result<()> {

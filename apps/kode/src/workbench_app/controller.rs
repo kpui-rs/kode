@@ -3,14 +3,16 @@
 //! Stateful product controller joining workspace, documents, services, and preview panels.
 
 mod actions;
+mod documents;
 mod view;
+mod workspace;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use kode_buffer::{ByteOffset, SaveOutcome, TextBuffer};
-use kode_core::search::{GlobalSearchEngine, SearchQuery};
+use kode_buffer::TextBuffer;
+use kode_core::search::GlobalSearchEngine;
 use kode_core::services::CommandOwnerLease;
 use kode_core::services::{
     CommandContext, CommandId, CommandRegistry, ContextKeyService, InputDisposition, InputEvent,
@@ -27,7 +29,7 @@ use super::git::GitPanel;
 use super::lsp::LspIntegration;
 use super::preview::PreviewRouter;
 use super::terminal::TerminalSlot;
-use super::util::{cursor_coordinates, next_document_id, startup_entry_file};
+use super::util::startup_entry_file;
 use crate::explorer::ExplorerController;
 use crate::search_panel::SearchPanelController;
 
@@ -139,144 +141,6 @@ impl KodeWorkbench {
             workbench.open_file(path)?;
         }
         Ok(workbench)
-    }
-
-    /// Queues an asynchronous folder expansion for the next workbench frame.
-    pub(crate) fn expand_directory(&mut self, relative_directory: &str) -> Result<(), String> {
-        self.explorer
-            .request_expand(relative_directory.to_owned())
-            .map_err(|error| format!("explorer expansion could not start: {error}"))
-    }
-
-    /// Polls completed explorer and search generations on the app-owned frame boundary.
-    pub(crate) fn poll_services(&mut self) -> (usize, usize) {
-        (self.poll_explorer(), self.poll_search())
-    }
-
-    /// Applies watcher batches after the interactive host receives filesystem notifications.
-    #[allow(
-        dead_code,
-        reason = "The native workbench host connects filesystem notifications to this handler."
-    )]
-    pub(crate) fn apply_workspace_changes(
-        &mut self,
-        events: &[kode_core::workspace::FsChangeEvent],
-    ) -> Result<(), String> {
-        self.explorer
-            .apply_changes(events)
-            .map_err(|error| format!("workspace changes could not be applied: {error}"))
-    }
-
-    /// Applies completed explorer work without joining any still-running directory worker.
-    pub(crate) fn poll_explorer(&mut self) -> usize {
-        self.explorer
-            .poll_updates()
-            .into_iter()
-            .filter(Result::is_ok)
-            .count()
-    }
-
-    /// Starts a generation-aware global search over the workspace source.
-    pub(crate) fn search(&mut self, query: impl Into<String>) -> Result<(), String> {
-        self.search
-            .update_query(SearchQuery::new(query))
-            .map(|_| ())
-            .map_err(|error| format!("workspace search could not start: {error}"))
-    }
-
-    /// Polls only ready search batches and returns the newly accepted result count.
-    pub(crate) fn poll_search(&mut self) -> usize {
-        self.search.poll_updates()
-    }
-
-    /// Opens one canonical file beneath the workspace root and recovers its latest complete WAL.
-    pub(crate) fn open_file(&mut self, relative_path: &str) -> Result<(), String> {
-        let requested = self.root.join(relative_path);
-        let path = std::fs::canonicalize(&requested)
-            .map_err(|error| format!("document could not be opened: {error}"))?;
-        if !path.starts_with(&self.root) || !path.is_file() {
-            return Err("document path is outside the active workspace".to_owned());
-        }
-        let id = next_document_id();
-        let buffer = TextBuffer::open_recovering(&path, id)
-            .map_err(|error| format!("document buffer could not be opened: {error}"))?;
-        let relative = path
-            .strip_prefix(&self.root)
-            .map_err(|_| "document path is outside the active workspace".to_owned())?
-            .to_string_lossy()
-            .replace('\\', "/");
-        self.documents
-            .entry(relative.clone())
-            .or_insert_with(|| DocumentTab::new(relative.clone(), buffer));
-        self.active_document = Some(relative);
-        self.refresh_active_document()
-    }
-
-    /// Applies one editor transaction and republishes dependent revisions from the host input path.
-    #[allow(
-        dead_code,
-        reason = "The interactive editor host routes validated document edits through this owner."
-    )]
-    pub(crate) fn edit_active(
-        &mut self,
-        start: ByteOffset,
-        end: ByteOffset,
-        replacement: &str,
-    ) -> Result<(), String> {
-        let key = self
-            .active_document
-            .clone()
-            .ok_or_else(|| "there is no active document".to_owned())?;
-        let cursor = {
-            let tab = self
-                .documents
-                .get_mut(&key)
-                .ok_or_else(|| "active document state is unavailable".to_owned())?;
-            tab.buffer_mut()
-                .apply_edit(start, end, replacement)
-                .map_err(|error| format!("document edit was rejected: {error}"))?;
-            let cursor = cursor_coordinates(
-                tab.buffer(),
-                start.0.saturating_add(replacement.len() as u64),
-            );
-            self.editor.refresh(tab)?;
-            let grammar_generation = self.editor.grammar_generation();
-            self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
-            if tab.buffer().metadata().path().is_some() {
-                let _ = self.git.refresh_diff(tab.display_path(), tab.buffer());
-            }
-            cursor
-        };
-        if let Some((line, column)) = cursor {
-            self.cursor_line = line;
-            self.cursor_column = column;
-        }
-        self.git.refresh();
-        Ok(())
-    }
-
-    /// Saves the active buffer through its delta WAL and five-phase durable publication state machine.
-    pub(crate) fn save_active(&mut self) -> Result<SaveOutcome, String> {
-        let key = self
-            .active_document
-            .clone()
-            .ok_or_else(|| "there is no active document".to_owned())?;
-        let outcome = {
-            let tab = self
-                .documents
-                .get_mut(&key)
-                .ok_or_else(|| "active document state is unavailable".to_owned())?;
-            let outcome = tab
-                .buffer_mut()
-                .save()
-                .map_err(|error| format!("document save failed: {error}"))?;
-            if tab.buffer().metadata().path().is_some() {
-                let _ = self.git.refresh_diff(tab.display_path(), tab.buffer());
-            }
-            outcome
-        };
-        self.git.refresh();
-        Ok(outcome)
     }
 
     /// Opens an actual terminal-driver state over the isolated single-binary helper transport.
@@ -431,28 +295,6 @@ impl KodeWorkbench {
             .ok_or_else(|| "active buffer is unavailable".to_owned())?;
         self.git
             .unstage_first_hunk(tab.display_path(), tab.buffer())
-    }
-
-    /// Refreshes all active-document projections after an open or a successful save.
-    fn refresh_active_document(&mut self) -> Result<(), String> {
-        let key = self
-            .active_document
-            .clone()
-            .ok_or_else(|| "there is no active document".to_owned())?;
-        {
-            let tab = self
-                .documents
-                .get(&key)
-                .ok_or_else(|| "active document state is unavailable".to_owned())?;
-            self.editor.refresh(tab)?;
-            let grammar_generation = self.editor.grammar_generation();
-            self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
-            if tab.buffer().metadata().path().is_some() {
-                let _ = self.git.refresh_diff(tab.display_path(), tab.buffer());
-            }
-        }
-        self.git.refresh();
-        Ok(())
     }
 }
 
