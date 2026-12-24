@@ -5,9 +5,11 @@
 mod create;
 mod delete;
 mod digest;
+mod manifest;
 mod move_ops;
 mod outcomes;
 mod path;
+mod protection;
 mod rename;
 mod transfer;
 mod types;

@@ -39,7 +39,7 @@ pub(super) fn copy(
         &destination_expected,
     )
     .map_err(|error| preserved_copy_error(&source, &destination, &staged.temporary, error))?;
-    verify_published(&destination, staged.verification)
+    verify_published(&destination, &staged.verification)
         .map_err(|error| preserved_copy_error(&source, &destination, &staged.temporary, error))?;
     Ok(CopyOutcome::new(source, destination))
 }
@@ -114,16 +114,20 @@ pub(super) fn capture_missing(path: &Path) -> Result<TargetIdentitySnapshot, Fil
 /// Re-reads a published tree and compares it with the verified staging digest.
 pub(super) fn verify_published(
     destination: &Path,
-    expected: ContentVerification,
+    expected: &ContentVerification,
 ) -> Result<(), FileOpError> {
     let actual = capture(destination)?;
-    if actual == expected {
+    let diff = expected.compare_content(&actual);
+    if diff.is_empty() {
         Ok(())
     } else {
         Err(FileOpError::RecoveryRequired(RecoveryState::new(
             FileOperation::Copy,
             vec![destination.to_path_buf()],
-            "published copy verification mismatch; the artifact was preserved",
+            format!(
+                "published copy verification mismatch; the artifact was preserved: {}",
+                diff.describe()
+            ),
         )))
     }
 }

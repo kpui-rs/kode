@@ -254,7 +254,7 @@ fn partial_directory_delete_restores_full_source_and_preserves_destination() {
         .unwrap_or_else(|error| panic!("move: {error}"));
     match outcome {
         MoveOutcome::PartialSourceRetained(retention) => {
-            assert!(retention.is_rollback_completed());
+            assert!(retention.is_rollback_completed(), "{}", retention.message());
             assert!(retention.message().contains(".kode-source-"));
         }
         other => panic!("unexpected move outcome: {other:?}"),
@@ -300,10 +300,10 @@ fn directory_and_cross_volume_moves_complete_with_verified_identities() {
     let moved = lifecycle
         .move_path(Path::new("source.rs"), Path::new("destination.rs"))
         .unwrap_or_else(|error| panic!("cross-volume move: {error}"));
-    assert!(matches!(
-        moved,
-        MoveOutcome::Completed(ref completion) if completion.is_cross_volume()
-    ));
+    match moved {
+        MoveOutcome::Completed(ref completion) if completion.is_cross_volume() => {}
+        other => panic!("unexpected cross-volume outcome: {other:?}"),
+    }
     assert!(!temp.join("source.rs").exists());
     assert_eq!(
         std::fs::read(temp.join("destination.rs")).unwrap_or_else(|error| panic!("read: {error}")),

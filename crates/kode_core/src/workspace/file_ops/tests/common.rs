@@ -74,8 +74,12 @@ pub(super) struct Hooks {
     pub(super) fail_first_rename: Mutex<Option<(PathBuf, PathBuf)>>,
     pub(super) fail_rename_to: Mutex<Option<PathBuf>>,
     pub(super) fail_rollback_to: Mutex<Option<PathBuf>>,
+    pub(super) recreate_on_failure: Mutex<Option<(PathBuf, PathBuf)>>,
     pub(super) cross_volume: Mutex<Option<(PathBuf, PathBuf)>>,
     pub(super) trash_outcome: Mutex<Option<TrashOutcome>>,
+    pub(super) modify_on_remove: Mutex<Option<(OsString, Vec<u8>)>>,
+    pub(super) fail_remove_named: Mutex<Option<OsString>>,
+    pub(super) recreate_source_on_remove: Mutex<Option<(PathBuf, Vec<u8>)>>,
     pub(super) fail_source_removal: AtomicBool,
     pub(super) removals: AtomicUsize,
 }
@@ -110,13 +114,18 @@ impl FileOpInterceptor for Hooks {
     fn before_rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         if lock(&self.cross_volume).as_ref() == Some(&(from.to_path_buf(), to.to_path_buf())) {
             *lock(&self.cross_volume) = None;
-            return Err(io::Error::from_raw_os_error(17));
+            return Err(cross_volume_error());
         }
         if lock(&self.fail_first_rename).as_ref() == Some(&(from.to_path_buf(), to.to_path_buf())) {
             *lock(&self.fail_first_rename) = None;
             return Err(io::Error::other("injected native rename failure"));
         }
         if lock(&self.fail_rename_to).as_deref() == Some(to) {
+            if let Some((destination, original)) = lock(&self.recreate_on_failure).clone()
+                && destination == to
+            {
+                std::fs::write(original, b"recreated")?;
+            }
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "injected destination conflict",
@@ -134,6 +143,31 @@ impl FileOpInterceptor for Hooks {
     /// Fails source-retention removal while counting every permanent removal attempt.
     fn before_remove(&self, path: &Path, _kind: FileKind) -> io::Result<()> {
         self.removals.fetch_add(1, Ordering::AcqRel);
+        let recreation = lock(&self.recreate_source_on_remove).clone();
+        if let Some((target, contents)) = recreation {
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(target, contents)?;
+            *lock(&self.recreate_source_on_remove) = None;
+        }
+        let modification = lock(&self.modify_on_remove).clone();
+        if let Some((name, contents)) = modification
+            && path.file_name() == Some(name.as_os_str())
+        {
+            std::fs::write(path, contents)?;
+            *lock(&self.modify_on_remove) = None;
+        }
+        let named_failure = lock(&self.fail_remove_named).clone();
+        if let Some(name) = named_failure
+            && path.file_name() == Some(name.as_os_str())
+        {
+            *lock(&self.fail_remove_named) = None;
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "injected named remove failure",
+            ));
+        }
         let retention = path
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with(".kode-source-"));
@@ -156,6 +190,17 @@ impl FileOpInterceptor for Hooks {
     fn recovery_entropy(&self) -> Result<[u8; 16], FileOpError> {
         Ok([0x5a; 16])
     }
+}
+
+/// Builds the native cross-volume error for the current test host.
+fn cross_volume_error() -> io::Error {
+    #[cfg(windows)]
+    let code = 17;
+    #[cfg(unix)]
+    let code = 18;
+    #[cfg(not(any(windows, unix)))]
+    let code = 17;
+    io::Error::from_raw_os_error(code)
 }
 
 /// Recovers test mutex state after a panic so failures remain readable.

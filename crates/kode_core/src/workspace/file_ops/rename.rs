@@ -164,6 +164,7 @@ fn staged_case_rename(
             old_path,
             new_path,
             temporary,
+            &old_expected,
             staged_expected,
             error,
         );
@@ -177,10 +178,31 @@ fn rollback_staged(
     old_path: PathBuf,
     new_path: PathBuf,
     temporary: PathBuf,
+    original_expected: &TargetIdentitySnapshot,
     staged_expected: TargetIdentitySnapshot,
     step_two_error: FileOpError,
 ) -> Result<RenameOutcome, FileOpError> {
-    let old_expected = capture(&old_path)?;
+    let old_expected = match capture(&old_path) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            return Err(rollback_recovery(
+                old_path,
+                new_path,
+                temporary,
+                format!("case-only rollback could not verify the original path: {error}"),
+            ));
+        }
+    };
+    if old_expected.exists() || staged_expected.identity() != original_expected.identity() {
+        return Err(rollback_recovery(
+            old_path,
+            new_path,
+            temporary,
+            format!(
+                "case-only rollback aborted to avoid overwriting a recreated original or changed staging identity: {step_two_error}"
+            ),
+        ));
+    }
     let rollback = native_rename(
         lifecycle,
         &temporary,
@@ -203,6 +225,24 @@ fn rollback_staged(
             format!("case-only rename and rollback failed: {step_two_error}; {rollback_error}"),
         ))),
     }
+}
+
+/// Reports both the recreated original and preserved staging artifact.
+fn rollback_recovery(
+    old_path: PathBuf,
+    new_path: PathBuf,
+    temporary: PathBuf,
+    message: String,
+) -> FileOpError {
+    FileOpError::RecoveryRequired(RecoveryState::new(
+        FileOperation::Rename,
+        vec![old_path.clone(), new_path, temporary.clone()],
+        format!(
+            "{message}; original={} staged={}",
+            old_path.display(),
+            temporary.display()
+        ),
+    ))
 }
 
 /// Converts a typed step-two failure to the OS error required by the rollback variant.
