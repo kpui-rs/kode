@@ -5,9 +5,32 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use kode_buffer::TextBuffer;
+use kode_buffer::{ByteOffset, TextBuffer};
+use kode_core::workspace::GitFileStatus;
 use kode_git::{GitCliRepo, GitCommitOutcome, GitDiffSnapshot, HunkId, SideBySideView};
 use kpui::types::DocPx;
+
+/// Maximum buffer size materialized for synchronous worktree Git diffing.
+pub(crate) const MAX_GIT_DIFF_BYTES: u64 = 1024 * 1024;
+/// Maximum single-line byte span admitted to synchronous worktree Git diffing.
+const MAX_GIT_DIFF_LINE_BYTES: u64 = 64 * 1024;
+
+/// One live changed path projected from Git's porcelain status output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GitChangedFile {
+    pub(crate) path: String,
+    pub(crate) status: GitFileStatus,
+}
+
+impl GitChangedFile {
+    /// Returns the compact Explorer and Commit badge for this status.
+    pub(crate) const fn badge(&self) -> &'static str {
+        match self.status.badge_text() {
+            Some(badge) => badge,
+            None => "M",
+        }
+    }
+}
 
 /// Repository panel state retained independently from the editor buffer.
 #[derive(Debug)]
@@ -16,6 +39,7 @@ pub(crate) struct GitPanel {
     repo: Option<GitCliRepo>,
     branch: String,
     change_count: usize,
+    changed_files: Vec<GitChangedFile>,
     diff: Option<GitDiffSnapshot>,
     diff_rows: u64,
     last_warning: Option<String>,
@@ -31,6 +55,7 @@ impl GitPanel {
             repo,
             branch: String::from("No repository"),
             change_count: 0,
+            changed_files: Vec::new(),
             diff: None,
             diff_rows: 0,
             last_warning: None,
@@ -52,7 +77,8 @@ impl GitPanel {
         } else {
             branch
         };
-        self.change_count = status.lines().filter(|line| !line.is_empty()).count();
+        self.changed_files = parse_changed_files(&status);
+        self.change_count = self.changed_files.len();
         Ok(())
     }
 
@@ -66,7 +92,7 @@ impl GitPanel {
         self.last_warning.as_deref()
     }
 
-    /// Computes and retains one exact worktree diff, exposing its shared virtual-row projection.
+    /// Computes and retains one exact worktree diff, deferring oversized buffers without reading them.
     pub(crate) fn refresh_diff(
         &mut self,
         relative_path: &str,
@@ -76,6 +102,22 @@ impl GitPanel {
             .repo
             .as_ref()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        let doc_len = buffer.len();
+        if doc_len > MAX_GIT_DIFF_BYTES {
+            self.diff = None;
+            self.diff_rows = 0;
+            return Err(format!(
+                "Git diff deferred for large file ({doc_len} bytes exceeds {MAX_GIT_DIFF_BYTES} byte limit)"
+            ));
+        }
+        if let Some(oversized) = find_oversized_line_len(buffer, doc_len, MAX_GIT_DIFF_LINE_BYTES)?
+        {
+            self.diff = None;
+            self.diff_rows = 0;
+            return Err(format!(
+                "Git diff deferred for oversized line ({oversized} bytes exceeds {MAX_GIT_DIFF_LINE_BYTES} byte limit)"
+            ));
+        }
         let text = buffer
             .read_text()
             .map_err(|error| format!("Git diff source could not be read: {error}"))?;
@@ -157,6 +199,19 @@ impl GitPanel {
         self.change_count
     }
 
+    /// Returns the live changed-path projection used by Explorer and the Commit shell.
+    pub(crate) fn changed_files(&self) -> &[GitChangedFile] {
+        &self.changed_files
+    }
+
+    /// Resolves one path's current badge without maintaining a second Git status cache.
+    pub(crate) fn status_for(&self, path: &str) -> Option<GitFileStatus> {
+        self.changed_files
+            .iter()
+            .find(|file| file.path == path)
+            .map(|file| file.status)
+    }
+
     /// Returns the active hunk identity for the interactive diff row action.
     #[allow(
         dead_code,
@@ -197,6 +252,67 @@ impl GitPanel {
     pub(crate) const fn is_available(&self) -> bool {
         self.repo.is_some()
     }
+}
+
+/// Scans logical line lengths in bounded chunks so no oversized line is materialized for diff.
+fn find_oversized_line_len(
+    buffer: &TextBuffer,
+    doc_len: u64,
+    limit: u64,
+) -> Result<Option<u64>, String> {
+    let chunk_size = limit.max(4 * 1024);
+    let mut pos = 0_u64;
+    let mut current_line = 0_u64;
+    while pos < doc_len {
+        let end = pos.saturating_add(chunk_size).min(doc_len);
+        let bytes = buffer
+            .read_range(ByteOffset(pos), ByteOffset(end))
+            .map_err(|error| format!("Git diff line-length check failed: {error}"))?;
+        if bytes.is_empty() {
+            break;
+        }
+        for byte in bytes {
+            if byte == b'\n' || byte == b'\r' {
+                current_line = 0;
+            } else {
+                current_line = current_line.saturating_add(1);
+                if current_line > limit {
+                    return Ok(Some(current_line));
+                }
+            }
+        }
+        pos = end;
+    }
+    Ok(None)
+}
+
+/// Parses portable short-status rows while preserving the last good projection on command failure.
+fn parse_changed_files(status: &str) -> Vec<GitChangedFile> {
+    status
+        .lines()
+        .filter_map(|line| {
+            let code = line.get(..2)?;
+            let raw_path = line.get(3..)?.trim();
+            if raw_path.is_empty() {
+                return None;
+            }
+            let path = raw_path
+                .rsplit_once(" -> ")
+                .map_or(raw_path, |(_, destination)| destination);
+            let status = match code {
+                "??" => GitFileStatus::Untracked,
+                "!!" => GitFileStatus::Ignored,
+                "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => GitFileStatus::Conflict,
+                _ if code.contains('D') => GitFileStatus::Deleted,
+                _ if code.contains('A') => GitFileStatus::Added,
+                _ => GitFileStatus::Modified,
+            };
+            Some(GitChangedFile {
+                path: path.to_string(),
+                status,
+            })
+        })
+        .collect()
 }
 
 /// Runs one bounded Git command and rejects failed or non-UTF-8 status output.

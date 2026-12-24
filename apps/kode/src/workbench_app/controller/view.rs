@@ -2,9 +2,15 @@
 
 //! Semantic summaries and bounded visible projections for the shared workbench controller.
 
+mod projection;
+mod tabs;
+
+pub(crate) use self::projection::editor_line_budget;
+#[cfg(test)]
+pub(crate) use self::projection::explorer_visible_rows;
+
 use super::super::editor::DocumentTab;
-use super::super::model::{InspectSummary, WorkbenchView, encoding_label};
-use super::super::util::visible_lines;
+use super::super::model::InspectSummary;
 use super::KodeWorkbench;
 
 impl KodeWorkbench {
@@ -47,54 +53,6 @@ impl KodeWorkbench {
             save_status: self
                 .last_save_status()
                 .map_or("none", |record| record.status().label()),
-        }
-    }
-
-    /// Builds chrome from a bounded viewport snapshot without scanning a complete large document.
-    pub(crate) fn view(&mut self) -> WorkbenchView {
-        let root_label = self
-            .root
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or("workspace");
-        let explorer_rows = if self.explorer.is_mounted() {
-            self.explorer
-                .snapshot()
-                .rows
-                .into_iter()
-                .map(|row| (row.key, row.label, row.depth))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let active = self.active_tab();
-        let editor_lines = active.map_or_else(Vec::new, visible_lines);
-        let encoding = active.map_or("UTF-8", |tab| {
-            encoding_label(tab.buffer().metadata().encoding())
-        });
-        let terminal_label =
-            self.terminal
-                .state
-                .as_ref()
-                .map_or("Terminal session ready", |state| {
-                    if state.meta().is_some() {
-                        "Terminal session running"
-                    } else {
-                        "Terminal session starting"
-                    }
-                });
-        WorkbenchView {
-            title: root_label.to_owned(),
-            explorer_rows,
-            editor_lines,
-            branch: self.git.branch().to_owned(),
-            changes: self.git.change_count(),
-            cursor_line: self.cursor_line,
-            cursor_column: self.cursor_column,
-            encoding,
-            vim_badge: self.editor.vim_enabled().then_some("NORMAL"),
-            preview_label: self.preview.active_label(),
-            terminal_label,
         }
     }
 

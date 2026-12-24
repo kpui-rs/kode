@@ -1,0 +1,477 @@
+// @author kongweiguang
+
+//! Normalized keyboard, wheel, text, and IME event routing for `WorkbenchApp`.
+
+mod filter;
+
+use kode_core::search::SearchQuery;
+use kpui::platform::PlatformEvent;
+
+use self::filter::{is_single_control_char, is_suppressed_chord_text, normalize_multiline_text};
+
+use super::controller::KodeWorkbench;
+use super::messages::WorkbenchState;
+use super::shell_state::{ActiveInput, PanelId};
+
+const MOD_SHIFT: u16 = 1;
+const MOD_CONTROL: u16 = 2;
+const MOD_ALT: u16 = 4;
+const MOD_META: u16 = 8;
+
+const VK_BACK: u32 = 0x08;
+const VK_TAB: u32 = 0x09;
+const VK_RETURN: u32 = 0x0D;
+const VK_ESCAPE: u32 = 0x1B;
+const VK_PRIOR: u32 = 0x21;
+const VK_NEXT: u32 = 0x22;
+const VK_END: u32 = 0x23;
+const VK_HOME: u32 = 0x24;
+const VK_LEFT: u32 = 0x25;
+const VK_UP: u32 = 0x26;
+const VK_RIGHT: u32 = 0x27;
+const VK_DOWN: u32 = 0x28;
+const VK_B: u32 = 0x42;
+const VK_J: u32 = 0x4A;
+const VK_S: u32 = 0x53;
+const VK_OEM_COMMA: u32 = 0xBC;
+const PAGE_STEP_LINES: i64 = 24;
+const DEFAULT_TAB_SPACES: u8 = 4;
+
+/// Applies one platform event to live workbench state and returns whether re-emit is required.
+pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
+    match event {
+        PlatformEvent::KeyInput {
+            virtual_key,
+            pressed: true,
+            modifiers,
+            ..
+        } => handle_key_down(state, *virtual_key, *modifiers),
+        PlatformEvent::TextInput { text, .. } => handle_text_input(state, text),
+        // Preedit composition updates are transient UI state and must never commit document edits.
+        PlatformEvent::ImeComposition { .. } => false,
+        PlatformEvent::PointerWheel { delta, .. } => handle_wheel(state, delta.y.0),
+        _ => false,
+    }
+}
+
+/// Returns whether the native close negotiation dialog currently owns topmost focus.
+fn has_pending_close(state: &WorkbenchState) -> bool {
+    state
+        .controller
+        .try_borrow()
+        .is_ok_and(|controller| controller.pending_close_report().is_some())
+}
+
+/// Returns whether the active document currently shows the Diff toolbar.
+fn diff_toolbar_active(state: &WorkbenchState) -> bool {
+    state
+        .controller
+        .try_borrow()
+        .is_ok_and(|controller| controller.is_diff_toolbar_active())
+}
+
+/// Returns whether any blocking modal or popup currently owns keyboard focus.
+fn has_blocking_overlay(state: &WorkbenchState) -> bool {
+    state.shell.settings_open
+        || state.shell.open_popup.is_some()
+        || state.shell.overflow_zone.is_some()
+        || state.shell.new_entry_prompt.is_some()
+        || has_pending_close(state)
+}
+
+/// Routes modal input first (matching paint order), then shortcuts, then visible-field editing.
+fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -> bool {
+    state.shell.suppress_ctrl_char = None;
+    let exact_mods = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
+
+    // Close confirmation paints topmost and always takes precedence over every other modal.
+    if has_pending_close(state) {
+        if virtual_key == VK_ESCAPE
+            && let Ok(mut controller) = state.controller.try_borrow_mut()
+        {
+            controller.cancel_pending_close();
+            return true;
+        }
+        return false;
+    }
+
+    // Inline New File / New Folder naming prompt owns all keys while open beneath no close dialog.
+    if state.shell.new_entry_prompt.is_some() {
+        return handle_prompt_key_down(state, virtual_key);
+    }
+
+    // Blocking overlays swallow non-Escape keys so typing/Backspace never leaks underneath.
+    if has_blocking_overlay(state) {
+        if virtual_key == VK_ESCAPE {
+            return dismiss_overlays(state);
+        }
+        if exact_mods == MOD_CONTROL && virtual_key == VK_OEM_COMMA && state.shell.settings_open {
+            state.shell.settings_open = false;
+            state.shell.suppress_ctrl_char = Some(',');
+            return true;
+        }
+        return false;
+    }
+
+    // Exact Ctrl-only shortcuts (never match Ctrl+Shift+S or Ctrl+Alt+S / AltGr).
+    if exact_mods == MOD_CONTROL {
+        return handle_ctrl_shortcut(state, virtual_key);
+    }
+
+    if exact_mods & (MOD_CONTROL | MOD_ALT | MOD_META) != 0 {
+        return false;
+    }
+
+    match virtual_key {
+        VK_ESCAPE => dismiss_overlays(state),
+        VK_BACK => handle_backspace(state),
+        VK_RETURN => handle_enter(state),
+        VK_TAB => handle_tab(state),
+        VK_UP => move_cursor(state, -1, 0),
+        VK_DOWN => move_cursor(state, 1, 0),
+        VK_LEFT => move_cursor(state, 0, -1),
+        VK_RIGHT => move_cursor(state, 0, 1),
+        VK_PRIOR => move_cursor(state, -PAGE_STEP_LINES, 0),
+        VK_NEXT => move_cursor(state, PAGE_STEP_LINES, 0),
+        VK_HOME => move_cursor_edge(state, false),
+        VK_END => move_cursor_edge(state, true),
+        _ => false,
+    }
+}
+
+/// Handles Escape, Backspace, and Enter inside the inline New File / New Folder prompt.
+fn handle_prompt_key_down(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+    match virtual_key {
+        VK_ESCAPE => {
+            state.shell.new_entry_prompt = None;
+            true
+        }
+        VK_BACK => {
+            if let Some(prompt) = state.shell.new_entry_prompt.as_mut() {
+                prompt.error = None;
+                return prompt.input.pop().is_some();
+            }
+            false
+        }
+        VK_RETURN => {
+            let Some(prompt) = state.shell.new_entry_prompt.clone() else {
+                return false;
+            };
+            let result = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "workbench controller is already borrowed".to_string())
+                .and_then(|mut c| c.create_entry(&prompt.base_dir, &prompt.input, prompt.is_dir));
+            match result {
+                Ok(_) => {
+                    state.shell.new_entry_prompt = None;
+                    state.shell.active_input = ActiveInput::Editor;
+                }
+                Err(error) => {
+                    if let Some(active) = state.shell.new_entry_prompt.as_mut() {
+                        active.error = Some(error);
+                    }
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Dispatches exact Ctrl-chord workbench shortcuts and suppresses trailing Win32 `WM_CHAR`.
+fn handle_ctrl_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+    match virtual_key {
+        VK_S => {
+            state.shell.suppress_ctrl_char = Some('s');
+            with_notice(state, |c| c.execute_command("kode.save"))
+        }
+        VK_OEM_COMMA => {
+            state.shell.suppress_ctrl_char = Some(',');
+            state.shell.open_popup = None;
+            state.shell.overflow_zone = None;
+            state.shell.settings_open = !state.shell.settings_open;
+            state.shell.settings_category = 0;
+            true
+        }
+        VK_B => {
+            state.shell.suppress_ctrl_char = Some('b');
+            state.shell.open_popup = None;
+            state.shell.left.open = !state.shell.left.open;
+            state.shell.reconcile_active_input();
+            true
+        }
+        VK_J => {
+            state.shell.suppress_ctrl_char = Some('j');
+            state.shell.open_popup = None;
+            if state.shell.bottom.open
+                && state.shell.bottom.active == PanelId::Terminal
+                && let Ok(controller) = state.controller.try_borrow()
+            {
+                controller.detach_terminal_view();
+            }
+            state.shell.bottom.open = !state.shell.bottom.open;
+            state.shell.reconcile_active_input();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Dismisses the topmost active modal, prompt, popup, or Settings overlay.
+fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
+    if let Ok(mut controller) = state.controller.try_borrow_mut()
+        && controller.pending_close_report().is_some()
+    {
+        controller.cancel_pending_close();
+        return true;
+    }
+    if state.shell.new_entry_prompt.take().is_some() {
+        return true;
+    }
+    let mut changed = false;
+    if state.shell.open_popup.take().is_some() {
+        changed = true;
+    }
+    if state.shell.overflow_zone.take().is_some() {
+        changed = true;
+    }
+    if state.shell.settings_open {
+        state.shell.settings_open = false;
+        changed = true;
+    }
+    changed
+}
+
+/// Runs one controller closure, recording any error inside `state.shell.notice`.
+fn with_notice(
+    state: &mut WorkbenchState,
+    action: impl FnOnce(&mut KodeWorkbench) -> Result<(), String>,
+) -> bool {
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_string())
+        .and_then(|mut controller| action(&mut controller));
+    if let Err(error) = result {
+        state.shell.notice = Some(error);
+    }
+    true
+}
+
+/// Removes one character from the visible focused input field or editor buffer.
+fn handle_backspace(state: &mut WorkbenchState) -> bool {
+    let diff = diff_toolbar_active(state);
+    state.shell.reconcile_active_input_with_diff(diff);
+    match state.shell.active_input {
+        ActiveInput::Search
+            if state
+                .shell
+                .is_panel_effectively_visible(PanelId::Search, diff) =>
+        {
+            let popped = state.shell.search_query.pop().is_some();
+            if popped {
+                restart_search(state);
+            }
+            popped
+        }
+        ActiveInput::Commit
+            if state
+                .shell
+                .is_panel_effectively_visible(PanelId::Commit, diff) =>
+        {
+            state.shell.commit_message.pop().is_some()
+        }
+        ActiveInput::Editor if state.shell.is_editor_effectively_visible(diff) => {
+            let result = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "workbench controller is already borrowed".to_string())
+                .and_then(|mut controller| controller.backspace_at_cursor());
+            result.unwrap_or_else(|error| {
+                state.shell.notice = Some(error);
+                true
+            })
+        }
+        _ => false,
+    }
+}
+
+/// Handles Enter for Search execution, Commit newlines, or Editor newline transactions.
+fn handle_enter(state: &mut WorkbenchState) -> bool {
+    let diff = diff_toolbar_active(state);
+    state.shell.reconcile_active_input_with_diff(diff);
+    match state.shell.active_input {
+        ActiveInput::Search
+            if state
+                .shell
+                .is_panel_effectively_visible(PanelId::Search, diff) =>
+        {
+            restart_search(state);
+            true
+        }
+        ActiveInput::Commit
+            if state
+                .shell
+                .is_panel_effectively_visible(PanelId::Commit, diff) =>
+        {
+            state.shell.commit_message.push('\n');
+            true
+        }
+        ActiveInput::Editor if state.shell.is_editor_effectively_visible(diff) => {
+            with_notice(state, KodeWorkbench::insert_newline_at_cursor)
+        }
+        _ => false,
+    }
+}
+
+/// Inserts tab indentation spaces inside the visible active Editor document.
+fn handle_tab(state: &mut WorkbenchState) -> bool {
+    let diff = diff_toolbar_active(state);
+    state.shell.reconcile_active_input_with_diff(diff);
+    if state.shell.active_input != ActiveInput::Editor
+        || !state.shell.is_editor_effectively_visible(diff)
+    {
+        return false;
+    }
+    with_notice(state, |c| c.insert_tab_at_cursor(DEFAULT_TAB_SPACES))
+}
+
+/// Routes committed scalar text once while dropping Win32 translated control chars.
+fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
+    // Suppress trailing character event generated by a just-handled Ctrl chord (e.g. Ctrl+, / Ctrl+J).
+    if let Some(suppressed) = state.shell.suppress_ctrl_char.take()
+        && is_suppressed_chord_text(text, suppressed)
+    {
+        return true;
+    }
+    // Single-character control inputs (\r, \n, \t, \x08, \x7f, etc.) are owned by KeyInput.
+    if is_single_control_char(text) {
+        return false;
+    }
+
+    // Close confirmation paints topmost and blocks text routed to underlying prompts or fields.
+    if has_pending_close(state) {
+        return false;
+    }
+
+    // Inline New File / New Folder prompt captures single-line text exclusively.
+    if let Some(prompt) = state.shell.new_entry_prompt.as_mut() {
+        let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if filtered.is_empty() {
+            return false;
+        }
+        prompt.error = None;
+        prompt.input.push_str(&filtered);
+        return true;
+    }
+
+    // Never leak text input underneath Settings, popups, or overflow menus.
+    if has_blocking_overlay(state) {
+        return false;
+    }
+
+    let diff = diff_toolbar_active(state);
+    state.shell.reconcile_active_input_with_diff(diff);
+    match state.shell.active_input {
+        ActiveInput::Search
+            if state
+                .shell
+                .is_panel_effectively_visible(PanelId::Search, diff) =>
+        {
+            let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+            if filtered.is_empty() {
+                return false;
+            }
+            state.shell.search_query.push_str(&filtered);
+            restart_search(state);
+            true
+        }
+        ActiveInput::Commit
+            if state
+                .shell
+                .is_panel_effectively_visible(PanelId::Commit, diff) =>
+        {
+            let filtered = normalize_multiline_text(text);
+            if filtered.is_empty() {
+                return false;
+            }
+            state.shell.commit_message.push_str(&filtered);
+            true
+        }
+        ActiveInput::Editor if state.shell.is_editor_effectively_visible(diff) => {
+            let filtered = normalize_multiline_text(text);
+            if filtered.is_empty() {
+                return false;
+            }
+            with_notice(state, |c| c.insert_text_at_cursor(&filtered))
+        }
+        _ => false,
+    }
+}
+
+/// Scrolls the active editor view in discrete lines within document bounds.
+fn handle_wheel(state: &mut WorkbenchState, delta_y: f32) -> bool {
+    if !delta_y.is_finite() || delta_y == 0.0 || has_blocking_overlay(state) {
+        return false;
+    }
+    let step = (-delta_y / 40.0).round() as i64;
+    let delta = if step == 0 {
+        if delta_y > 0.0 { -1 } else { 1 }
+    } else {
+        step
+    };
+    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    let changed = controller.scroll_active_vertical(delta);
+    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+    changed
+}
+
+/// Moves the active document cursor and keeps the viewport scrolled around it.
+fn move_cursor(state: &mut WorkbenchState, delta_line: i64, delta_col: i64) -> bool {
+    let diff = diff_toolbar_active(state);
+    state.shell.reconcile_active_input_with_diff(diff);
+    if state.shell.active_input != ActiveInput::Editor
+        || !state.shell.is_editor_effectively_visible(diff)
+    {
+        return false;
+    }
+    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    controller.move_cursor(delta_line, delta_col);
+    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+    true
+}
+
+/// Moves the active document cursor to the start (`Home`) or end (`End`) of its line.
+fn move_cursor_edge(state: &mut WorkbenchState, to_end: bool) -> bool {
+    let diff = diff_toolbar_active(state);
+    state.shell.reconcile_active_input_with_diff(diff);
+    if state.shell.active_input != ActiveInput::Editor
+        || !state.shell.is_editor_effectively_visible(diff)
+    {
+        return false;
+    }
+    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    controller.set_cursor_column_edge(to_end);
+    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+    true
+}
+
+/// Starts or clears the workspace search generation from the live shell fields.
+fn restart_search(state: &mut WorkbenchState) {
+    let query = SearchQuery::new(state.shell.search_query.clone())
+        .with_case_sensitive(state.shell.search_case_sensitive)
+        .with_whole_word(state.shell.search_whole_word)
+        .with_regex(state.shell.search_regex);
+    if let Ok(mut controller) = state.controller.try_borrow_mut()
+        && let Err(error) = controller.search_with_options(query)
+    {
+        state.shell.notice = Some(error);
+    }
+}

@@ -90,6 +90,11 @@ impl LspIntegration {
         self.active_stamp
     }
 
+    /// Clears the active projection when no registry view remains open.
+    pub(crate) fn clear_stamp(&mut self) {
+        self.active_stamp = None;
+    }
+
     /// Rejects stale results before the interactive language-service host publishes them.
     #[allow(
         dead_code,
@@ -108,6 +113,25 @@ impl LspIntegration {
                 .snapshot(stamp.document_id, stamp)
                 .map_or(0, |(_, diagnostics, _)| diagnostics.len())
         })
+    }
+
+    /// Returns LSP error and warning totals from the same freshness-gated snapshot.
+    pub(crate) fn diagnostic_counts(&self) -> (usize, usize) {
+        let Some(stamp) = self.active_stamp else {
+            return (0, 0);
+        };
+        let Some((_, diagnostics, _)) = self.diagnostics.snapshot(stamp.document_id, stamp) else {
+            return (0, 0);
+        };
+        let errors = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity() == Some(1))
+            .count();
+        let warnings = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity() == Some(2))
+            .count();
+        (errors, warnings)
     }
 
     /// Returns whether the configured formatter passes the interactive trust gate.

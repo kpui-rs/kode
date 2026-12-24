@@ -1,0 +1,347 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Per-view authoritative byte-offset cursor, viewport scroll, and editor text mutations.
+
+use kode_buffer::{ByteOffset, TextBuffer};
+use kode_core::services::{DocumentId, ViewId};
+
+use super::super::grapheme::{
+    grapheme_column_on_range, next_editing_boundary, offset_at_grapheme_col, prev_editing_boundary,
+};
+use super::super::util::{cursor_coordinates, floor_utf8_boundary};
+use super::KodeWorkbench;
+
+/// Authoritative cursor and scroll offsets retained independently per `ViewId`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ViewCursorState {
+    pub(crate) offset: u64,
+    pub(crate) scroll_line: u64,
+    pub(crate) scroll_col: usize,
+    pub(crate) preferred_col: Option<usize>,
+}
+
+impl KodeWorkbench {
+    /// Returns the active view's persisted cursor and scroll snapshot.
+    pub(crate) fn active_view_state(&self) -> ViewCursorState {
+        let Some(view_id) = self.registry.active_view() else {
+            return ViewCursorState::default();
+        };
+        let mut state = self.view_states.get(&view_id).copied().unwrap_or_default();
+        if let Some(tab) = self.active_tab() {
+            state.offset = floor_utf8_boundary(tab.buffer(), state.offset.min(tab.buffer().len()))
+                .unwrap_or(0);
+            let max_scroll = tab.buffer().line_count().saturating_sub(1);
+            state.scroll_line = state.scroll_line.min(max_scroll);
+        } else {
+            state = ViewCursorState::default();
+        }
+        state
+    }
+
+    /// Persists and clamps cursor/scroll state for the active view.
+    pub(super) fn sync_cursor_from_active_view(&mut self) {
+        let Some(view_id) = self.registry.active_view() else {
+            self.cursor_line = 1;
+            self.cursor_column = 1;
+            return;
+        };
+        let state = self.active_view_state();
+        self.view_states.insert(view_id, state);
+        if let Some(tab) = self.active_tab()
+            && let Some((line, column)) = cursor_coordinates(tab.buffer(), state.offset)
+        {
+            self.cursor_line = line;
+            self.cursor_column = column;
+        } else {
+            self.cursor_line = 1;
+            self.cursor_column = 1;
+        }
+    }
+
+    /// Updates the measured editor viewport dimensions used for caret following.
+    pub(crate) fn set_viewport_metrics(&mut self, visible_lines: u64, visible_cols: usize) {
+        self.visible_lines = visible_lines.max(1);
+        self.visible_cols = visible_cols.max(12);
+    }
+
+    /// Records the latest authoritative byte offset after an accepted edit transaction.
+    pub(super) fn set_active_cursor_offset(&mut self, offset: u64) {
+        self.set_active_cursor_offset_inner(offset, None);
+    }
+
+    /// Records the latest cursor offset and updates horizontal scroll using grapheme columns.
+    fn set_active_cursor_offset_inner(&mut self, offset: u64, preferred_col: Option<usize>) {
+        let Some(view_id) = self.registry.active_view() else {
+            return;
+        };
+        let (clamped, coords, grapheme_col, line_count) = {
+            let Some(tab) = self.active_tab() else {
+                return;
+            };
+            let clamped =
+                floor_utf8_boundary(tab.buffer(), offset.min(tab.buffer().len())).unwrap_or(0);
+            let coords = cursor_coordinates(tab.buffer(), clamped).unwrap_or((1, 1));
+            let line_zero = coords.0.saturating_sub(1);
+            let g_col = grapheme_column_on_line(tab.buffer(), line_zero, clamped);
+            (clamped, coords, g_col, tab.buffer().line_count())
+        };
+        let mut state = self.view_states.get(&view_id).copied().unwrap_or_default();
+        state.offset = clamped;
+        state.preferred_col = preferred_col;
+        self.cursor_line = coords.0;
+        self.cursor_column = coords.1;
+        scroll_into_view(
+            &mut state,
+            coords.0,
+            grapheme_col,
+            line_count,
+            self.visible_lines,
+            self.visible_cols,
+        );
+        self.view_states.insert(view_id, state);
+    }
+
+    /// Transforms every inactive view cursor attached to `document_id` across an accepted edit.
+    pub(super) fn transform_views_for_edit(
+        &mut self,
+        document_id: DocumentId,
+        edit_start: u64,
+        edit_end: u64,
+        replacement_len: u64,
+    ) {
+        let active_view = self.registry.active_view();
+        let views = self.registry.views_for_document(document_id);
+        let new_len = self
+            .registry
+            .document(document_id)
+            .map_or(0, |doc| doc.buffer().len());
+        let edit_new_end = edit_start.saturating_add(replacement_len);
+        let old_span = edit_end.saturating_sub(edit_start);
+        for view_id in views {
+            if Some(view_id) == active_view {
+                continue;
+            }
+            if let Some(state) = self.view_states.get_mut(&view_id) {
+                state.offset = if state.offset <= edit_start {
+                    state.offset
+                } else if state.offset >= edit_end {
+                    if replacement_len >= old_span {
+                        state.offset.saturating_add(replacement_len - old_span)
+                    } else {
+                        state.offset.saturating_sub(old_span - replacement_len)
+                    }
+                } else {
+                    edit_new_end
+                }
+                .min(new_len);
+                state.preferred_col = None;
+            }
+        }
+    }
+
+    /// Scrolls the active view vertically by `delta` lines within document bounds.
+    pub(crate) fn scroll_active_vertical(&mut self, delta: i64) -> bool {
+        let Some(view_id) = self.registry.active_view() else {
+            return false;
+        };
+        let max_scroll = self.active_line_count().saturating_sub(1);
+        let mut state = self.active_view_state();
+        let previous = state.scroll_line;
+        state.scroll_line = if delta < 0 {
+            state
+                .scroll_line
+                .saturating_sub(delta.unsigned_abs())
+                .min(max_scroll)
+        } else {
+            state
+                .scroll_line
+                .saturating_add(delta as u64)
+                .min(max_scroll)
+        };
+        self.view_states.insert(view_id, state);
+        state.scroll_line != previous
+    }
+
+    /// Moves the active cursor on grapheme/CRLF boundaries and preserves logical vertical columns.
+    pub(crate) fn move_cursor(&mut self, delta_line: i64, delta_col: i64) {
+        let Some(view_id) = self.registry.active_view() else {
+            return;
+        };
+        let current_state = self.active_view_state();
+        let (next_offset, next_preferred) = {
+            let Some(tab) = self.active_tab() else {
+                return;
+            };
+            let buffer = tab.buffer();
+            let current = current_state.offset;
+            if delta_line != 0 {
+                let cur_line = buffer
+                    .offset_to_line_col(ByteOffset(current))
+                    .map_or(0, |pos| pos.line);
+                let preferred = current_state
+                    .preferred_col
+                    .unwrap_or_else(|| grapheme_column_on_line(buffer, cur_line, current));
+                let max_line = buffer.line_count().saturating_sub(1);
+                let target_line = if delta_line < 0 {
+                    cur_line.saturating_sub(delta_line.unsigned_abs())
+                } else {
+                    cur_line.saturating_add(delta_line as u64).min(max_line)
+                };
+                let start = buffer
+                    .line_to_offset(target_line)
+                    .unwrap_or(ByteOffset::ZERO);
+                let line_end = line_end_offset(buffer, target_line, start.0);
+                let (target, _) = offset_at_grapheme_col(buffer, start.0, line_end, preferred);
+                (target, Some(preferred))
+            } else if delta_col < 0 {
+                let mut offset = current;
+                for _ in 0..delta_col.unsigned_abs() {
+                    if offset == 0 {
+                        break;
+                    }
+                    offset = prev_editing_boundary(buffer, offset);
+                }
+                (offset, None)
+            } else {
+                let mut offset = current;
+                let doc_len = buffer.len();
+                for _ in 0..delta_col as u64 {
+                    if offset >= doc_len {
+                        break;
+                    }
+                    offset = next_editing_boundary(buffer, offset, doc_len);
+                }
+                (offset, None)
+            }
+        };
+        self.set_active_cursor_offset_inner(next_offset, next_preferred);
+        let _ = view_id;
+    }
+
+    /// Moves the cursor to the start (`Home`) or exact end (`End`) of the active line.
+    pub(crate) fn set_cursor_column_edge(&mut self, to_end: bool) {
+        let next_offset = {
+            let Some(tab) = self.active_tab() else {
+                return;
+            };
+            let buffer = tab.buffer();
+            let current = self.active_view_state().offset;
+            let cur_line = buffer
+                .offset_to_line_col(ByteOffset(current))
+                .map_or(0, |pos| pos.line);
+            let start = buffer.line_to_offset(cur_line).unwrap_or(ByteOffset::ZERO);
+            if !to_end {
+                start.0
+            } else {
+                line_end_offset(buffer, cur_line, start.0)
+            }
+        };
+        self.set_active_cursor_offset_inner(next_offset, None);
+    }
+
+    /// Inserts committed text at the authoritative document byte offset.
+    pub(crate) fn insert_text_at_cursor(&mut self, text: &str) -> Result<(), String> {
+        if self.active_tab().is_none() {
+            return Err("no active document accepts text input".to_string());
+        }
+        let offset = ByteOffset(self.active_view_state().offset);
+        self.edit_active(offset, offset, text)
+    }
+
+    /// Deletes the single CRLF sequence or Unicode grapheme cluster immediately before the caret.
+    pub(crate) fn backspace_at_cursor(&mut self) -> Result<bool, String> {
+        let (start, end) = {
+            let Some(tab) = self.active_tab() else {
+                return Ok(false);
+            };
+            let current = self.active_view_state().offset;
+            if current == 0 {
+                return Ok(false);
+            }
+            let prev = prev_editing_boundary(tab.buffer(), current);
+            (ByteOffset(prev), ByteOffset(current))
+        };
+        self.edit_active(start, end, "")?;
+        Ok(true)
+    }
+
+    /// Inserts a newline transaction at the active cursor.
+    pub(crate) fn insert_newline_at_cursor(&mut self) -> Result<(), String> {
+        self.insert_text_at_cursor("\n")
+    }
+
+    /// Inserts tab indentation spaces at the active cursor.
+    pub(crate) fn insert_tab_at_cursor(&mut self, tab_spaces: u8) -> Result<(), String> {
+        let spaces = " ".repeat(usize::from(tab_spaces.max(1)));
+        self.insert_text_at_cursor(&spaces)
+    }
+
+    /// Drops retained view cursor/scroll state when a view is closed.
+    pub(super) fn remove_view_state(&mut self, view_id: ViewId) {
+        self.view_states.remove(&view_id);
+    }
+
+    /// Initializes fresh cursor state for a newly created document view.
+    pub(super) fn reset_active_view_state(&mut self) {
+        if let Some(view_id) = self.registry.active_view() {
+            self.view_states.insert(view_id, ViewCursorState::default());
+        }
+        self.cursor_line = 1;
+        self.cursor_column = 1;
+    }
+}
+
+/// Computes the exact end-of-line byte offset before `\r`/`\n` in O(1) without scan caps.
+fn line_end_offset(buffer: &TextBuffer, line: u64, line_start: u64) -> u64 {
+    let raw_end = buffer
+        .line_to_offset(line.saturating_add(1))
+        .map_or(buffer.len(), |offset| offset.0);
+    if raw_end <= line_start {
+        return line_start;
+    }
+    let tail_start = raw_end.saturating_sub(2).max(line_start);
+    let trimmed = buffer
+        .read_range(ByteOffset(tail_start), ByteOffset(raw_end))
+        .map(|tail| {
+            tail.iter()
+                .rev()
+                .take_while(|b| **b == b'\n' || **b == b'\r')
+                .count() as u64
+        })
+        .unwrap_or(0);
+    raw_end.saturating_sub(trimmed)
+}
+
+/// Computes the exact 0-based grapheme column on `line` using bounded chunked scans.
+fn grapheme_column_on_line(buffer: &TextBuffer, line: u64, offset: u64) -> usize {
+    let start = buffer.line_to_offset(line).unwrap_or(ByteOffset::ZERO).0;
+    grapheme_column_on_range(buffer, start, offset)
+}
+
+/// Adjusts vertical and horizontal viewport offsets using measured editor dimensions.
+fn scroll_into_view(
+    state: &mut ViewCursorState,
+    line: u64,
+    grapheme_col_zero: usize,
+    line_count: u64,
+    visible_lines: u64,
+    visible_cols: usize,
+) {
+    let lines = visible_lines.max(1);
+    let cols = visible_cols.max(8);
+    let line_zero = line.saturating_sub(1);
+    if line_zero < state.scroll_line {
+        state.scroll_line = line_zero;
+    } else if line_zero >= state.scroll_line.saturating_add(lines) {
+        state.scroll_line = line_zero
+            .saturating_add(1)
+            .saturating_sub(lines)
+            .min(line_count.saturating_sub(1));
+    }
+    if grapheme_col_zero < state.scroll_col {
+        state.scroll_col = grapheme_col_zero;
+    } else if grapheme_col_zero >= state.scroll_col.saturating_add(cols) {
+        state.scroll_col = grapheme_col_zero.saturating_add(1).saturating_sub(cols);
+    }
+}

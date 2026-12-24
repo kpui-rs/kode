@@ -1,0 +1,190 @@
+// @author kongweiguang
+
+//! Stable panel identities, physical stripe zones, and dock placement values.
+
+use kpui::prelude::IconId;
+
+/// Stable `PANEL_IDS` shared by stripes, docks, overflow menus, and session migration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum PanelId {
+    Project,
+    Search,
+    Commit,
+    Outline,
+    Git,
+    Terminal,
+    Problems,
+    Output,
+    Plugins,
+    Notifications,
+    Preview,
+}
+
+impl PanelId {
+    pub(crate) const ALL: [Self; 11] = [
+        Self::Project,
+        Self::Search,
+        Self::Commit,
+        Self::Outline,
+        Self::Git,
+        Self::Terminal,
+        Self::Problems,
+        Self::Output,
+        Self::Plugins,
+        Self::Notifications,
+        Self::Preview,
+    ];
+
+    /// Returns the stable numeric identity used in integer-only click routes.
+    pub(crate) const fn raw(self) -> u64 {
+        match self {
+            Self::Project => 0,
+            Self::Search => 1,
+            Self::Commit => 2,
+            Self::Outline => 3,
+            Self::Git => 4,
+            Self::Terminal => 5,
+            Self::Problems => 6,
+            Self::Output => 7,
+            Self::Plugins => 8,
+            Self::Notifications => 9,
+            Self::Preview => 10,
+        }
+    }
+
+    /// Decodes a panel identity, rejecting unknown values instead of aliasing Project.
+    pub(crate) const fn from_raw(raw: u64) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Project),
+            1 => Some(Self::Search),
+            2 => Some(Self::Commit),
+            3 => Some(Self::Outline),
+            4 => Some(Self::Git),
+            5 => Some(Self::Terminal),
+            6 => Some(Self::Problems),
+            7 => Some(Self::Output),
+            8 => Some(Self::Plugins),
+            9 => Some(Self::Notifications),
+            10 => Some(Self::Preview),
+            _ => None,
+        }
+    }
+
+    /// Returns the localized v7 dock title.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Project => "项目",
+            Self::Search => "搜索",
+            Self::Commit => "提交",
+            Self::Outline => "大纲",
+            Self::Git => "Git",
+            Self::Terminal => "终端",
+            Self::Problems => "问题",
+            Self::Output => "输出",
+            Self::Plugins => "插件",
+            Self::Notifications => "通知",
+            Self::Preview => "预览",
+        }
+    }
+
+    /// Returns the original Kode Icon Set v1 vector identifier.
+    pub(crate) const fn icon(self) -> IconId {
+        match self {
+            Self::Project => IconId::Project,
+            Self::Search => IconId::Search,
+            Self::Commit => IconId::GitCommit,
+            Self::Outline => IconId::Outline,
+            Self::Git => IconId::GitBranch,
+            Self::Terminal => IconId::Terminal,
+            Self::Problems => IconId::Problems,
+            Self::Output => IconId::Output,
+            Self::Plugins => IconId::Plugins,
+            Self::Notifications => IconId::Notifications,
+            Self::Preview => IconId::Preview,
+        }
+    }
+
+    /// Returns the requested v7 default stripe zone.
+    pub(crate) const fn default_zone(self) -> StripeZone {
+        match self {
+            Self::Project | Self::Search | Self::Commit => StripeZone::LeftTop,
+            Self::Git | Self::Terminal | Self::Problems | Self::Output => StripeZone::LeftBottom,
+            Self::Outline | Self::Plugins | Self::Preview => StripeZone::RightTop,
+            Self::Notifications => StripeZone::RightBottom,
+        }
+    }
+}
+
+/// Logical dock destination, independent from the stripe's physical zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DockArea {
+    Left,
+    Right,
+    Bottom,
+}
+
+impl DockArea {
+    pub(crate) const ALL: [Self; 3] = [Self::Left, Self::Right, Self::Bottom];
+
+    /// Returns the stable route representation.
+    pub(crate) const fn raw(self) -> u64 {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+            Self::Bottom => 2,
+        }
+    }
+
+    /// Decodes a dock destination without panicking on invalid input.
+    pub(crate) const fn from_raw(raw: u64) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Left),
+            1 => Some(Self::Right),
+            2 => Some(Self::Bottom),
+            _ => None,
+        }
+    }
+}
+
+/// Physical stripe zone. `LeftBottom` intentionally maps to the independent bottom dock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StripeZone {
+    LeftTop,
+    LeftBottom,
+    RightTop,
+    RightBottom,
+}
+
+impl StripeZone {
+    /// Maps a physical zone to its dock destination using the v7 prototype contract.
+    pub(crate) const fn dock_area(self) -> DockArea {
+        match self {
+            Self::LeftTop => DockArea::Left,
+            Self::RightTop | Self::RightBottom => DockArea::Right,
+            Self::LeftBottom => DockArea::Bottom,
+        }
+    }
+}
+
+/// One panel's persistent stripe placement and hidden state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PanelPlacement {
+    pub(crate) zone: StripeZone,
+    pub(crate) hidden: bool,
+}
+
+/// Open state and active tool for one independent dock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DockState {
+    pub(crate) open: bool,
+    pub(crate) active: PanelId,
+}
+
+/// Commit list grouping preview retained for the Wave 5 WP-G2 implementation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CommitGroup {
+    #[default]
+    Status,
+    Directory,
+    Flat,
+}

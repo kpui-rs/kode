@@ -1,0 +1,297 @@
+// @author kongweiguang
+
+//! Real `WorkbenchMsg` and committed-button dispatch acceptance for the v7 shell.
+
+use std::collections::BTreeSet;
+
+use kode_buffer::ByteOffset;
+use kpui::prelude::{CloseDecision, NodeKey, WindowId};
+
+use super::TempWorkspace;
+use super::support::{Session, activate_key, key, new_session, subtree, texts};
+use crate::workbench_app::messages::WorkbenchMsg;
+use crate::workbench_app::shell_state::PanelId;
+
+#[test]
+fn stripe_clicks_switch_and_collapse_without_killing_terminal() {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    session
+        .controller
+        .borrow_mut()
+        .open_loopback_terminal()
+        .unwrap_or_else(|error| panic!("loopback terminal failed: {error}"));
+    let terminal = key("kode/panel").child(PanelId::Terminal.raw());
+    assert!(
+        activate_key(&mut session, terminal)
+            .unwrap_or_else(|error| panic!("terminal stripe click failed: {error}"))
+    );
+    {
+        let state = session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("state read failed: {error}"));
+        assert!(state.0.shell.bottom.open);
+        assert_eq!(state.0.shell.bottom.active, PanelId::Terminal);
+    }
+    assert!(session.controller.borrow().domain_summary().2);
+
+    let project = key("kode/panel").child(PanelId::Project.raw());
+    assert!(
+        activate_key(&mut session, project)
+            .unwrap_or_else(|error| panic!("project stripe click failed: {error}"))
+    );
+    assert!(
+        activate_key(&mut session, terminal)
+            .unwrap_or_else(|error| panic!("terminal collapse failed: {error}"))
+    );
+    assert!(
+        !session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("state read failed: {error}"))
+            .0
+            .shell
+            .bottom
+            .open
+    );
+    assert!(session.controller.borrow().domain_summary().2);
+}
+
+#[test]
+fn explorer_click_opens_real_file_and_welcome_never_shadows_main() {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    let row_key = session
+        .controller
+        .borrow_mut()
+        .view()
+        .explorer_rows
+        .iter()
+        .find(|row| row.path == "README.md")
+        .map(|row| row.key)
+        .unwrap_or_else(|| panic!("README Explorer row missing"));
+    assert!(
+        activate_key(&mut session, NodeKey::from_row(row_key))
+            .unwrap_or_else(|error| panic!("Explorer file click failed: {error}"))
+    );
+    let view = session.controller.borrow_mut().view();
+    assert_eq!(view.active_path, "README.md");
+    let labels: BTreeSet<&str> = view.tabs.iter().map(|tab| tab.label.as_str()).collect();
+    assert_eq!(labels.len(), view.tabs.len());
+    assert!(labels.contains("main.rs"));
+    assert!(labels.contains("Welcome"));
+    assert!(labels.contains("README.md"));
+    assert_ne!(view.active_path, "Welcome");
+}
+
+#[test]
+fn tab_close_button_closes_the_real_registry_view() {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    let view_id = session
+        .controller
+        .borrow()
+        .document_registry()
+        .active_view()
+        .unwrap_or_else(|| panic!("active view missing"));
+    let close = key("kode/editor/tabbar")
+        .child(1)
+        .child(view_id.raw())
+        .child(5);
+    assert!(
+        activate_key(&mut session, close)
+            .unwrap_or_else(|error| panic!("tab close click failed: {error}"))
+    );
+    assert!(
+        session
+            .controller
+            .borrow()
+            .document_registry()
+            .view(view_id)
+            .is_none()
+    );
+}
+
+#[test]
+fn settings_overlay_lists_all_nine_categories() {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
+    let mut session = new_session(&workspace, 960.0, 600.0);
+    assert!(
+        activate_key(&mut session, key("kode/topbar/settings"))
+            .unwrap_or_else(|error| panic!("settings click failed: {error}"))
+    );
+    let card = subtree(&session, key("kode/settings/card"));
+    let labels = texts(&session, &card);
+    for category in [
+        "外观",
+        "编辑器",
+        "终端",
+        "快捷键",
+        "搜索",
+        "Git",
+        "LSP",
+        "插件",
+        "关于",
+    ] {
+        assert!(
+            labels.iter().any(|text| text == category),
+            "missing {category}"
+        );
+    }
+}
+
+#[test]
+fn bottom_headers_never_share_cross_tool_tabs() {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Git))
+        .unwrap_or_else(|error| panic!("Git open failed: {error}"));
+    let git = texts(&session, &subtree(&session, key("kode/bottom").child(2)));
+    assert!(git.iter().any(|text| text == "Git"));
+    assert!(git.iter().any(|text| text == "日志"));
+    assert!(git.iter().any(|text| text == "控制台"));
+    for forbidden in ["Terminal", "Problems", "Output", "终端", "问题", "输出"] {
+        assert!(
+            !git.iter().any(|text| text == forbidden),
+            "shared {forbidden}"
+        );
+    }
+
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
+        .unwrap_or_else(|error| panic!("Terminal open failed: {error}"));
+    let terminal = texts(&session, &subtree(&session, key("kode/bottom").child(2)));
+    assert!(terminal.iter().any(|text| text == "终端"));
+    assert!(
+        !terminal
+            .iter()
+            .any(|text| text == "日志" || text == "控制台")
+    );
+
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Problems))
+        .unwrap_or_else(|error| panic!("Problems open failed: {error}"));
+    let problems = texts(&session, &subtree(&session, key("kode/bottom").child(2)));
+    assert!(problems.iter().any(|text| text == "问题"));
+    assert!(problems.iter().any(|text| text == "当前文件"));
+    assert!(problems.iter().any(|text| text == "项目"));
+
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Output))
+        .unwrap_or_else(|error| panic!("Output open failed: {error}"));
+    let output = texts(&session, &subtree(&session, key("kode/bottom").child(2)));
+    assert!(output.iter().any(|text| text == "输出"));
+}
+
+#[test]
+fn close_veto_emits_four_categories_and_cancel_preserves_domains() {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    let offset = session
+        .controller
+        .borrow()
+        .active_buffer()
+        .map(kode_buffer::TextBuffer::len)
+        .unwrap_or_else(|| panic!("active buffer missing"));
+    session
+        .controller
+        .borrow_mut()
+        .edit_active(
+            ByteOffset(offset),
+            ByteOffset(offset),
+            "\n// dirty close fixture\n",
+        )
+        .unwrap_or_else(|error| panic!("dirty edit failed: {error}"));
+    session
+        .controller
+        .borrow_mut()
+        .open_loopback_terminal()
+        .unwrap_or_else(|error| panic!("terminal open failed: {error}"));
+    let decision = session
+        .runtime
+        .negotiate_close(WindowId::INVALID)
+        .unwrap_or_else(|error| panic!("close negotiation failed: {error}"));
+    assert_eq!(decision, CloseDecision::Veto);
+    session
+        .sync_palette()
+        .unwrap_or_else(|error| panic!("close overlay frame failed: {error}"));
+    let dialog = texts(&session, &subtree(&session, key("kode/close/dialog")));
+    for category in ["未保存文档", "待发布保存", "活动终端", "待落盘恢复写入"]
+    {
+        assert!(dialog.iter().any(|text| text.contains(category)));
+    }
+    assert!(dialog.iter().any(|text| text == "保存并关闭"));
+    assert!(dialog.iter().any(|text| text == "取消"));
+    assert!(session.controller.borrow().domain_summary().2);
+
+    assert!(
+        activate_key(&mut session, key("kode/close/dialog").child(32))
+            .unwrap_or_else(|error| panic!("close cancel failed: {error}"))
+    );
+    assert!(session.controller.borrow().pending_close_report().is_none());
+    assert!(session.controller.borrow().domain_summary().2);
+}
+
+#[test]
+fn save_and_approve_saves_all_dirty_file_backed_documents() {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    append_dirty(&mut session, "README.md");
+    append_dirty(&mut session, "src/main.rs");
+    let decision = session
+        .runtime
+        .negotiate_close(WindowId::INVALID)
+        .unwrap_or_else(|error| panic!("close negotiation failed: {error}"));
+    assert_eq!(decision, CloseDecision::Veto);
+    session
+        .sync_palette()
+        .unwrap_or_else(|error| panic!("close overlay frame failed: {error}"));
+
+    assert!(
+        activate_key(&mut session, key("kode/close/dialog").child(31))
+            .unwrap_or_else(|error| panic!("save-and-approve click failed: {error}"))
+    );
+    {
+        let controller = session.controller.borrow();
+        let registry = controller.document_registry();
+        let main = registry
+            .documents()
+            .find(|document| document.display_path() == "src/main.rs")
+            .unwrap_or_else(|| panic!("main document missing"));
+        let readme = registry
+            .documents()
+            .find(|document| document.display_path() == "README.md")
+            .unwrap_or_else(|| panic!("README document missing"));
+        assert!(!main.buffer().is_dirty());
+        assert!(!readme.buffer().is_dirty());
+        assert!(controller.pending_close_report().is_none());
+    }
+}
+
+/// Appends one real dirty edit through the active document's production entry point.
+fn append_dirty(session: &mut Session, path: &str) {
+    let mut controller = session.controller.borrow_mut();
+    controller
+        .open_file(path)
+        .unwrap_or_else(|error| panic!("dirty fixture open failed: {error}"));
+    let offset = controller
+        .active_buffer()
+        .map(kode_buffer::TextBuffer::len)
+        .unwrap_or_else(|| panic!("active buffer missing"));
+    controller
+        .edit_active(
+            ByteOffset(offset),
+            ByteOffset(offset),
+            "\n// dirty close fixture\n",
+        )
+        .unwrap_or_else(|error| panic!("dirty edit failed: {error}"));
+}

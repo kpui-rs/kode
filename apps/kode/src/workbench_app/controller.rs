@@ -4,6 +4,7 @@
 
 mod actions;
 mod close;
+mod cursor;
 mod documents;
 mod view;
 mod workspace;
@@ -18,14 +19,20 @@ use kode_core::search::GlobalSearchEngine;
 use kode_core::services::CommandOwnerLease;
 use kode_core::services::{
     CloseNegotiationReport, CommandContext, CommandId, CommandRegistry, ContextKeyService,
-    DocumentId, DocumentRegistry, InputDisposition, InputEvent, SaveStatusRecord,
+    DocumentId, DocumentRegistry, InputDisposition, InputEvent, SaveStatusRecord, ViewId,
 };
 #[cfg(test)]
 use kode_core::workbench::ConfigSource;
 use kode_core::workbench::WorkbenchRuntime;
-use kode_core::workspace::{StdWorkspaceFs, WorkspaceTree};
+use kode_core::workspace::{
+    CreateKind, FileOpLifecycle, IgnoreTraversal, StdWorkspaceFs, WorkspaceTree,
+};
 use kode_terminal::driver::TerminalTransport;
 
+use self::cursor::ViewCursorState;
+pub(crate) use self::view::editor_line_budget;
+#[cfg(test)]
+pub(crate) use self::view::explorer_visible_rows;
 #[cfg(test)]
 use super::commands::CommandDispatchState;
 use super::commands::{
@@ -47,6 +54,8 @@ const DEFAULT_DOCUMENT: &str =
 #[derive(Debug)]
 pub(crate) struct KodeWorkbench {
     root: PathBuf,
+    file_ops: FileOpLifecycle,
+    show_ignored_files: bool,
     explorer: ExplorerController,
     search: SearchPanelController,
     runtime: WorkbenchRuntime,
@@ -59,6 +68,7 @@ pub(crate) struct KodeWorkbench {
     save_issues: BTreeMap<DocumentId, SaveStatusRecord>,
     last_save_status: Option<SaveStatusRecord>,
     pending_close_report: Option<CloseNegotiationReport>,
+    diff_view_active: bool,
     git_refresh_dirty: bool,
     #[cfg(test)]
     forced_pending_wal: std::collections::BTreeSet<DocumentId>,
@@ -67,8 +77,12 @@ pub(crate) struct KodeWorkbench {
     git: GitPanel,
     preview: PreviewRouter,
     lsp: LspIntegration,
+    view_states: BTreeMap<ViewId, ViewCursorState>,
+    service_errors: VecDeque<String>,
     cursor_line: u64,
     cursor_column: u64,
+    visible_lines: u64,
+    visible_cols: usize,
 }
 
 impl KodeWorkbench {
@@ -76,21 +90,7 @@ impl KodeWorkbench {
     pub(crate) fn new(root: impl AsRef<Path>) -> Result<Self, String> {
         let root = std::fs::canonicalize(root.as_ref())
             .map_err(|error| format!("workspace root could not be opened: {error}"))?;
-        let workspace_fs = Arc::new(StdWorkspaceFs::new(root.clone()));
-        let root_label = root
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .filter(|label| !label.is_empty())
-            .unwrap_or("workspace");
-        let mut workspace = WorkspaceTree::new(root_label, workspace_fs)
-            .map_err(|error| format!("workspace tree could not be created: {error}"))?;
-        workspace
-            .expand_dir("")
-            .map_err(|error| format!("workspace root could not be projected: {error}"))?;
-        let explorer = ExplorerController::mount(workspace.clone())
-            .map_err(|error| format!("explorer controller could not be mounted: {error}"))?;
-        let engine = GlobalSearchEngine::from_source(workspace.search_source(), 2);
-        let search = SearchPanelController::mount(engine);
+        let (explorer, search) = mount_workspace_projections(&root)?;
         let CommandRuntime {
             runtime,
             registry: commands,
@@ -103,11 +103,7 @@ impl KodeWorkbench {
             .open_welcome(DEFAULT_DOCUMENT)
             .map_err(|error| format!("welcome document could not be created: {error}"))?;
         let mut editor = EditorComposition::new()?;
-        let terminal = TerminalSlot::new();
-        let git = GitPanel::new(root.clone());
-        let preview = PreviewRouter::default();
-        let trust = runtime.trust().current();
-        let mut lsp = LspIntegration::new(trust)?;
+        let mut lsp = LspIntegration::new(runtime.trust().current())?;
         refresh_initial_document(&registry, &mut editor, &mut lsp)?;
         let _service_views = (
             runtime.themes(),
@@ -118,8 +114,12 @@ impl KodeWorkbench {
             runtime.recovery(),
         );
         let initial_directory = first_expandable_directory(&explorer);
+        let file_ops = FileOpLifecycle::new(root.clone());
         let mut workbench = Self {
+            git: GitPanel::new(root.clone()),
             root,
+            file_ops,
+            show_ignored_files: false,
             explorer,
             search,
             runtime,
@@ -132,16 +132,20 @@ impl KodeWorkbench {
             save_issues: BTreeMap::new(),
             last_save_status: None,
             pending_close_report: None,
+            diff_view_active: false,
             git_refresh_dirty: false,
             #[cfg(test)]
             forced_pending_wal: std::collections::BTreeSet::new(),
             editor,
-            terminal,
-            git,
-            preview,
+            terminal: TerminalSlot::new(),
+            preview: PreviewRouter::default(),
             lsp,
+            view_states: BTreeMap::new(),
+            service_errors: VecDeque::new(),
             cursor_line: 1,
             cursor_column: 1,
+            visible_lines: 24,
+            visible_cols: 60,
         };
         if let Some(directory) = initial_directory {
             workbench.expand_directory(&directory)?;
@@ -154,20 +158,120 @@ impl KodeWorkbench {
 
     /// Opens an actual terminal-driver state over the isolated single-binary helper transport.
     pub(crate) fn open_terminal(&mut self, command: impl Into<String>) -> Result<(), String> {
-        self.terminal.open(TerminalTransport::Helper {
-            command: command.into(),
-        })
+        self.terminal
+            .open(TerminalTransport::Helper {
+                command: command.into(),
+            })
+            .map(|_| ())
     }
 
     /// Mounts the same terminal driver through its deterministic test transport.
     #[cfg(test)]
-    pub(crate) fn open_loopback_terminal(&mut self) -> Result<(), String> {
+    pub(crate) fn open_loopback_terminal(
+        &mut self,
+    ) -> Result<kode_terminal::TerminalSessionId, String> {
         self.terminal.open(TerminalTransport::LoopbackForTests)
     }
 
     /// Closes the active terminal session and releases its helper-owned resources.
     pub(crate) fn close_terminal(&mut self) {
-        self.terminal.close();
+        let _ = self.terminal.close_active();
+    }
+
+    /// Detaches terminal view metadata when the dock hides or moves without dropping sessions.
+    pub(crate) fn detach_terminal_view(&self) {
+        self.terminal.detach_active_view();
+    }
+
+    /// Returns the number of live managed terminal sessions.
+    #[cfg(test)]
+    pub(crate) fn terminal_session_count(&self) -> usize {
+        self.terminal.open_count()
+    }
+
+    /// Exposes the managed terminal slot for lifecycle acceptance assertions.
+    #[cfg(test)]
+    pub(crate) const fn terminal_slot(&self) -> &TerminalSlot {
+        &self.terminal
+    }
+
+    /// Returns the active document line count for keyboard and wheel bounds.
+    pub(crate) fn active_line_count(&self) -> u64 {
+        self.active_tab()
+            .map_or(1, |tab| tab.buffer().line_count().max(1))
+    }
+
+    /// Returns whether the bottom Diff toolbar is currently visible for drawer threshold math.
+    pub(crate) const fn is_diff_toolbar_active(&self) -> bool {
+        self.diff_view_active
+    }
+
+    /// Toggles explicit Diff toolbar presentation independent of background Git diff rows.
+    #[cfg(test)]
+    pub(crate) fn set_diff_view_active(&mut self, active: bool) {
+        self.diff_view_active = active;
+    }
+
+    /// Returns the active directory base path used as default parent for new file/folder prompts.
+    pub(crate) fn active_entry_base_dir(&self) -> String {
+        let Some(selected) = self.explorer.selected_path() else {
+            return String::new();
+        };
+        if let Some((parent, _)) = selected.rsplit_once('/') {
+            parent.to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Validates and creates one file or directory beneath `base_dir`, refreshing Explorer.
+    pub(crate) fn create_entry(
+        &mut self,
+        base_dir: &str,
+        relative_input: &str,
+        is_dir: bool,
+    ) -> Result<String, String> {
+        let trimmed = relative_input.trim().replace('\\', "/");
+        if trimmed.is_empty() {
+            return Err("entry path cannot be empty".to_string());
+        }
+        if trimmed.starts_with('/') || trimmed.split('/').any(|seg| seg == ".." || seg.is_empty()) {
+            return Err(
+                "entry path must be a valid relative path inside the workspace".to_string(),
+            );
+        }
+        let full_rel = if base_dir.trim().is_empty() {
+            trimmed
+        } else {
+            format!("{}/{trimmed}", base_dir.trim_matches('/'))
+        };
+        let kind = if is_dir {
+            CreateKind::Directory
+        } else {
+            CreateKind::File
+        };
+        self.file_ops
+            .create(Path::new(&full_rel), kind)
+            .map_err(|error| format!("entry creation failed: {error}"))?;
+        self.refresh_workspace()?;
+        if !is_dir {
+            self.open_file(&full_rel)?;
+        }
+        Ok(full_rel)
+    }
+
+    /// Toggles Explorer ignore traversal between `RespectRules` and `BrowseIgnored`.
+    pub(crate) fn toggle_ignored_files(&mut self) -> Result<bool, String> {
+        self.show_ignored_files = !self.show_ignored_files;
+        let policy = if self.show_ignored_files {
+            IgnoreTraversal::BrowseIgnored
+        } else {
+            IgnoreTraversal::RespectRules
+        };
+        self.explorer
+            .set_ignore_traversal(policy)
+            .map_err(|error| format!("explorer ignore policy update failed: {error}"))?;
+        Ok(self.show_ignored_files)
     }
 
     /// Enables or disables modal interception without changing the normal input path.
@@ -308,6 +412,27 @@ impl KodeWorkbench {
         self.git
             .unstage_first_hunk(tab.display_path(), tab.buffer())
     }
+}
+
+/// Builds the initial Explorer tree and global search engine over one workspace root.
+fn mount_workspace_projections(
+    root: &Path,
+) -> Result<(ExplorerController, SearchPanelController), String> {
+    let workspace_fs = Arc::new(StdWorkspaceFs::new(root.to_path_buf()));
+    let root_label = root
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|label| !label.is_empty())
+        .unwrap_or("workspace");
+    let mut workspace = WorkspaceTree::new(root_label, workspace_fs)
+        .map_err(|error| format!("workspace tree could not be created: {error}"))?;
+    workspace
+        .expand_dir("")
+        .map_err(|error| format!("workspace root could not be projected: {error}"))?;
+    let explorer = ExplorerController::mount(workspace.clone())
+        .map_err(|error| format!("explorer controller could not be mounted: {error}"))?;
+    let engine = GlobalSearchEngine::from_source(workspace.search_source(), 2);
+    Ok((explorer, SearchPanelController::mount(engine)))
 }
 
 /// Finds the first directory that startup should expand without scanning the full tree.

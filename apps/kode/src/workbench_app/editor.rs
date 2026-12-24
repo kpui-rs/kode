@@ -63,7 +63,11 @@ impl EditorComposition {
 
     /// Rebuilds syntax, folding, outline, and driver props from a bounded active-document snapshot.
     pub(crate) fn refresh(&mut self, tab: &DocumentTab) -> Result<(), String> {
-        let language = Language::from_path(tab.display_path()).unwrap_or(Language::Rust);
+        let Some(language) = Language::from_path(tab.display_path()) else {
+            self.clear();
+            self.folding = FoldingMap::new(tab.buffer().line_count());
+            return Ok(());
+        };
         let language_id = language.id();
         let text = if tab.buffer().len() <= MAX_EAGER_EDITOR_SNAPSHOT_BYTES {
             Some(
@@ -101,6 +105,13 @@ impl EditorComposition {
                 }),
         );
         Ok(())
+    }
+
+    /// Clears active projections when the final view closes or Plain Text needs no grammar.
+    pub(crate) fn clear(&mut self) {
+        self.props = None;
+        self.folding = FoldingMap::default();
+        self.symbols = None;
     }
 
     /// Returns whether the active source currently has a bounded component-driver snapshot.

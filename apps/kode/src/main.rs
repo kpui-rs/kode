@@ -32,6 +32,7 @@ fn build_startup_window_config(settings: &WorkbenchSettings) -> Result<WindowCon
         .validate()
         .map_err(|error| format!("Kode startup settings rejected: {error}"))?;
     WindowConfig::try_new(WINDOW_TITLE, DEFAULT_VIEWPORT)
+        .map(|config| config.with_decorations(false))
         .map_err(|error| format!("Kode window descriptor rejected: {error}"))
 }
 
@@ -192,6 +193,15 @@ mod tests {
         };
         assert!(error.contains("unknown argument '--unknown'"));
         assert!(error.contains("Usage: kode"));
+    }
+
+    /// Verifies startup window uses borderless chrome without a duplicate OS caption.
+    #[test]
+    fn startup_window_config_is_borderless() {
+        let settings = WorkbenchSettings::new();
+        let config = build_startup_window_config(&settings)
+            .unwrap_or_else(|error| panic!("startup window config failed: {error}"));
+        assert!(!config.decorations());
     }
 
     /// Checks that the single-binary PTY helper remains the earliest private dispatch.

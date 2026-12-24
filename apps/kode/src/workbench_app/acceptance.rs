@@ -23,9 +23,11 @@ use super::KodeWorkbench;
 
 mod close_negotiation;
 mod command_queue;
+mod matrix;
 mod os_primitives;
 mod registry;
 mod save_reconciliation;
+mod v7;
 
 static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(1);
 const ONE_PIXEL_PNG: &[u8] = &[
