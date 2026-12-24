@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::tests::{dirty_with_dead_worker, ok, temp_file};
-use crate::buffer::persistence::{RecoveryCandidate, RecoveryId, RecoveryStream};
+use crate::buffer::persistence::manifest::{RecoveryManifest, RecoveryPaths, write_manifest};
+use crate::buffer::persistence::{RecoveryCandidate, RecoveryError, RecoveryId, RecoveryStream};
 use crate::buffer::piece_table::PieceTable;
 use crate::{BufferError, ByteOffset, DocumentId, DocumentRevision, Edit, TextBuffer};
 
@@ -264,5 +265,185 @@ fn self_supersession_and_missing_checkpoint_are_rejected_on_stream() {
     assert_eq!(successor.manifest().supersedes_recovery_id(), Some(pred));
     ok(successor.record_supersedes(pred), "idempotent supersedes");
     drop(successor);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn atomic_superseding_open_recovers_only_successor_after_checkpoint() {
+    let id = DocumentId::new(88_018);
+    let (dir, file, mut buffer, old_wal, dead_worker) =
+        dirty_with_dead_worker("atomic-superseding-checkpoint", id);
+    let old_stream = buffer
+        .recovery_stream
+        .as_ref()
+        .cloned()
+        .unwrap_or_else(|| panic!("expected predecessor stream"));
+    ok(
+        buffer
+            .table
+            .replace(ByteOffset(0), ByteOffset(buffer.table.len()), "atomic-next"),
+        "table edit failed",
+    );
+    let next_rev = buffer
+        .revision
+        .next()
+        .unwrap_or_else(|| panic!("revision overflow"));
+    let saved_state = buffer.saved_state.unwrap_or(buffer.current_state);
+    let successor = Arc::new(ok(
+        RecoveryStream::open_fresh_superseding_with_savepoint(
+            &file,
+            id,
+            buffer.saved_revision,
+            saved_state,
+            buffer.external_fingerprint,
+            Some(old_stream.recovery_id()),
+        ),
+        "open superseding successor failed",
+    ));
+    assert_eq!(
+        successor.manifest().supersedes_recovery_id(),
+        Some(old_stream.recovery_id())
+    );
+    ok(
+        successor.persist_checkpoint(next_rev, &buffer.table),
+        "persist successor checkpoint failed",
+    );
+    assert!(old_wal.exists());
+    assert!(!old_stream.is_discarded());
+    // Crash immediately after checkpoint without calling record_supersedes or old_stream.discard().
+    drop(successor);
+    drop(old_stream);
+    drop(dead_worker);
+    drop(buffer);
+    let recovered = ok(
+        TextBuffer::open_recovering(&file, id),
+        "atomic successor must be the sole recovery candidate",
+    );
+    assert!(recovered.is_dirty());
+    assert_eq!(ok(recovered.read_text(), "read"), "atomic-next");
+    drop(recovered);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn atomic_superseding_open_dropped_before_checkpoint_recovers_predecessor() {
+    let id = DocumentId::new(88_019);
+    let (dir, file, buffer, old_wal, dead_worker) =
+        dirty_with_dead_worker("atomic-superseding-unestablished", id);
+    let old_stream = buffer
+        .recovery_stream
+        .as_ref()
+        .cloned()
+        .unwrap_or_else(|| panic!("expected predecessor stream"));
+    let saved_state = buffer.saved_state.unwrap_or(buffer.current_state);
+    let successor = Arc::new(ok(
+        RecoveryStream::open_fresh_superseding_with_savepoint(
+            &file,
+            id,
+            buffer.saved_revision,
+            saved_state,
+            buffer.external_fingerprint,
+            Some(old_stream.recovery_id()),
+        ),
+        "open superseding successor failed",
+    ));
+    assert_eq!(
+        successor.manifest().supersedes_recovery_id(),
+        Some(old_stream.recovery_id())
+    );
+    assert!(old_wal.exists());
+    // Drop both before writing any WAL checkpoint on successor.
+    drop(successor);
+    drop(old_stream);
+    drop(dead_worker);
+    drop(buffer);
+    let recovered = ok(
+        TextBuffer::open_recovering(&file, id),
+        "unestablished successor must never hide predecessor",
+    );
+    assert!(recovered.is_dirty());
+    assert_eq!(ok(recovered.read_text(), "read"), "draft-baseline");
+    drop(recovered);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn record_supersedes_rejects_cyclic_lineage() {
+    let (dir, file) = temp_file("reject-cycle-record");
+    let root = dir.join("recovery");
+    let doc_id = DocumentId::new(88_020);
+    let id_a = RecoveryId::from_bytes([0x61; 16]);
+    let id_b = RecoveryId::from_bytes([0x62; 16]);
+    let stream_a = ok(
+        RecoveryStream::open_with_root(&root, &file, doc_id, id_a),
+        "open A",
+    );
+    let stream_b = ok(
+        RecoveryStream::open_with_root(&root, &file, doc_id, id_b),
+        "open B",
+    );
+    append_stream(&stream_a, 1, "saved-baseline", "draft-a");
+    append_stream(&stream_b, 1, "saved-baseline", "draft-b");
+    ok(stream_a.record_supersedes(id_b), "A -> B");
+    let err = stream_b
+        .record_supersedes(id_a)
+        .err()
+        .unwrap_or_else(|| panic!("expected cycle rejection"));
+    assert!(matches!(err, RecoveryError::InvalidState(_)));
+    assert_eq!(stream_b.manifest().supersedes_recovery_id(), None);
+    drop(stream_b);
+    drop(stream_a);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn discover_returns_invalid_state_on_cyclic_manifests_and_preserves_artifacts() {
+    let (dir, file) = temp_file("discover-cycle-artifacts");
+    let root = dir.join("recovery");
+    let doc_id = DocumentId::new(88_021);
+    let id_a = RecoveryId::from_bytes([0x71; 16]);
+    let id_b = RecoveryId::from_bytes([0x72; 16]);
+    let stream_a = ok(
+        RecoveryStream::open_with_root(&root, &file, doc_id, id_a),
+        "open A",
+    );
+    let stream_b = ok(
+        RecoveryStream::open_with_root(&root, &file, doc_id, id_b),
+        "open B",
+    );
+    append_stream(&stream_a, 1, "saved-baseline", "draft-a");
+    append_stream(&stream_b, 1, "saved-baseline", "draft-b");
+    let wal_a = stream_a.journal_path();
+    let wal_b = stream_b.journal_path();
+    let paths_a = ok(
+        RecoveryPaths::for_stream(&root, &file, doc_id, id_a),
+        "paths A",
+    );
+    let paths_b = ok(
+        RecoveryPaths::for_stream(&root, &file, doc_id, id_b),
+        "paths B",
+    );
+    let manifest_a = RecoveryManifest::new(id_a, stream_a.manifest().baseline())
+        .with_supersedes_recovery_id(id_b);
+    let manifest_b = RecoveryManifest::new(id_b, stream_b.manifest().baseline())
+        .with_supersedes_recovery_id(id_a);
+    drop(stream_b);
+    drop(stream_a);
+    ok(
+        write_manifest(&paths_a.manifest_path(), &manifest_a, doc_id),
+        "write cyclic manifest A",
+    );
+    ok(
+        write_manifest(&paths_b.manifest_path(), &manifest_b, doc_id),
+        "write cyclic manifest B",
+    );
+    let err = RecoveryStream::discover_with_root(&root, &file, doc_id)
+        .err()
+        .unwrap_or_else(|| panic!("expected InvalidState for cyclic lineage"));
+    assert!(matches!(err, RecoveryError::InvalidState(_)));
+    assert!(paths_a.manifest_path().exists());
+    assert!(paths_b.manifest_path().exists());
+    assert!(wal_a.exists());
+    assert!(wal_b.exists());
     let _ = fs::remove_dir_all(dir);
 }

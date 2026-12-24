@@ -3,13 +3,13 @@
 
 //! Stream-opening identity, legacy detection, and clean-reload helpers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use crate::DocumentId;
 use crate::buffer::mmap_paged::FileFingerprint;
+use crate::{DocumentId, DocumentRevision, HistoryStateId};
 
 use super::super::journal;
 use super::super::manifest::{
@@ -47,7 +47,62 @@ impl RecoveryCandidate {
     }
 }
 
+/// Savepoint metadata and optional predecessor link for opening a fresh lazy stream.
+pub(super) struct SavepointOpen {
+    pub(super) saved_rev: DocumentRevision,
+    pub(super) saved_history_state: HistoryStateId,
+    pub(super) baseline: Option<FileFingerprint>,
+    pub(super) supersedes: Option<RecoveryId>,
+}
+
 impl RecoveryStream {
+    /// Creates a fresh lazy stream bound to the fingerprint captured at document open.
+    pub(crate) fn open_fresh_with_savepoint(
+        target: &Path,
+        id: DocumentId,
+        saved_rev: DocumentRevision,
+        saved_history_state: HistoryStateId,
+        baseline: Option<FileFingerprint>,
+    ) -> RecoveryResult<Self> {
+        Self::open_fresh_superseding_with_savepoint(
+            target,
+            id,
+            saved_rev,
+            saved_history_state,
+            baseline,
+            None,
+        )
+    }
+
+    /// Creates a fresh lazy stream whose initial manifest already declares `supersedes`.
+    ///
+    /// Rejects self-supersession and any cycle before writing the manifest. Because discovery
+    /// ignores unestablished successors with no durable WAL records, `supersedes` becomes
+    /// discovery-visible atomically with the successor's first CRC-valid checkpoint.
+    pub(crate) fn open_fresh_superseding_with_savepoint(
+        target: &Path,
+        id: DocumentId,
+        saved_rev: DocumentRevision,
+        saved_history_state: HistoryStateId,
+        baseline: Option<FileFingerprint>,
+        supersedes: Option<RecoveryId>,
+    ) -> RecoveryResult<Self> {
+        let recovery_id = RecoveryId::generate_os()?;
+        let paths = RecoveryPaths::for_stream(&default_recovery_root()?, target, id, recovery_id)?;
+        Self::open_inner_with_savepoint(
+            target,
+            id,
+            paths,
+            recovery_id,
+            Some(SavepointOpen {
+                saved_rev,
+                saved_history_state,
+                baseline,
+                supersedes,
+            }),
+        )
+    }
+
     /// Returns every validated pending candidate without hiding ambiguous lineages.
     pub fn discover(target: &Path, id: DocumentId) -> RecoveryResult<Vec<RecoveryCandidate>> {
         Self::discover_with_root(&default_recovery_root()?, target, id)
@@ -78,6 +133,7 @@ pub(crate) fn discover_recovery_candidates(
     };
     let actual_identity = fingerprint_or_none(target)?;
     let actual_digest = save::file_hash(target);
+    let mut supersedes_edges = BTreeMap::new();
     let mut superseded_ids = BTreeSet::new();
     let mut pending = Vec::new();
     for entry in entries {
@@ -92,6 +148,9 @@ pub(crate) fn discover_recovery_candidates(
         })?;
         if !lineage_matches(&manifest, actual_identity, actual_digest) {
             continue;
+        }
+        if let Some(predecessor) = manifest.supersedes_recovery_id() {
+            supersedes_edges.insert(manifest.recovery_id(), predecessor);
         }
         let manifest_paths = RecoveryPaths::for_stream(root, target, id, manifest.recovery_id())?;
         let active_journal = manifest_paths.journal_path(manifest.active_generation());
@@ -123,6 +182,11 @@ pub(crate) fn discover_recovery_candidates(
             pending.push((path, manifest));
         }
     }
+    if has_supersession_cycle(&supersedes_edges) {
+        return Err(RecoveryError::InvalidState(
+            "cyclic recovery lineage supersession detected".to_string(),
+        ));
+    }
     let mut candidates = Vec::new();
     for (path, manifest) in pending {
         if superseded_ids.contains(&manifest.recovery_id()) {
@@ -139,6 +203,76 @@ pub(crate) fn discover_recovery_candidates(
         candidates.push(RecoveryCandidate { manifest, locked });
     }
     Ok(candidates)
+}
+
+/// Rejects self-supersession or any cycle created by adding `source -> predecessor`.
+pub(super) fn reject_supersession_cycle(
+    directory: &Path,
+    target: &Path,
+    source: RecoveryId,
+    predecessor: RecoveryId,
+) -> RecoveryResult<()> {
+    if predecessor == source {
+        return Err(RecoveryError::InvalidState(
+            "recovery stream cannot supersede itself".to_string(),
+        ));
+    }
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(RecoveryError::Io(error)),
+    };
+    let actual_identity = fingerprint_or_none(target)?;
+    let actual_digest = save::file_hash(target);
+    let mut edges = BTreeMap::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("manifest") {
+            continue;
+        }
+        let Some(manifest) = read_manifest(&path)? else {
+            continue;
+        };
+        if !lineage_matches(&manifest, actual_identity, actual_digest) {
+            continue;
+        }
+        if let Some(existing_pred) = manifest.supersedes_recovery_id() {
+            edges.insert(manifest.recovery_id(), existing_pred);
+        }
+    }
+    edges.insert(source, predecessor);
+    if has_supersession_cycle(&edges) {
+        return Err(RecoveryError::InvalidState(
+            "cyclic recovery lineage supersession rejected".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Returns whether `edges` contains any directed cycle, including self-loops.
+fn has_supersession_cycle(edges: &BTreeMap<RecoveryId, RecoveryId>) -> bool {
+    let mut verified = BTreeSet::new();
+    for &start in edges.keys() {
+        if verified.contains(&start) {
+            continue;
+        }
+        let mut path = BTreeSet::new();
+        let mut current = start;
+        loop {
+            if verified.contains(&current) {
+                break;
+            }
+            if !path.insert(current) {
+                return true;
+            }
+            let Some(&next) = edges.get(&current) else {
+                break;
+            };
+            current = next;
+        }
+        verified.extend(path);
+    }
+    false
 }
 
 /// Matches target identity first and published content digest second.

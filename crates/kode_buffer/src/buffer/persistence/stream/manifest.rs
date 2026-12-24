@@ -38,6 +38,12 @@ impl RecoveryStream {
                 "cannot record supersession before successor checkpoint is durable".to_string(),
             ));
         }
+        super::open::reject_supersession_cycle(
+            self.paths.directory(),
+            &self.target,
+            state.manifest.recovery_id(),
+            predecessor,
+        )?;
         let manifest = state
             .manifest
             .clone()
