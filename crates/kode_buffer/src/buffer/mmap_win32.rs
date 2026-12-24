@@ -10,7 +10,6 @@ mod platform {
     use crate::buffer::mmap_paged::FileFingerprint;
     use crate::buffer::mmap_win32_helpers::wide_path;
     use crate::buffer::source::{ReadCancellation, SourceConsistencyPolicy};
-    use std::fmt;
     use std::io::{self, ErrorKind};
     use std::path::Path;
     use std::sync::{Arc, Mutex, MutexGuard};
@@ -21,11 +20,11 @@ mod platform {
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL,
         FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FileDispositionInfo, FlushFileBuffers, GetFileInformationByHandle,
-        GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
-        REPLACEFILE_IGNORE_MERGE_ERRORS, ReadFile, ReplaceFileW, SetFileInformationByHandle,
-        VOLUME_NAME_DOS,
+        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FileDispositionInfo, FileRenameInfo, FileRenameInfoEx, FlushFileBuffers,
+        GetFileInformationByHandle, GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        OPEN_EXISTING, REPLACEFILE_IGNORE_MERGE_ERRORS, ReadFile, ReplaceFileW,
+        SetFileInformationByHandle, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::IO::{
         CancelIoEx, GetOverlappedResult, OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0,
@@ -47,19 +46,10 @@ mod platform {
     }
     pub(crate) struct ReadSlotState {
         overlapped: OVERLAPPED,
-        buffer: Box<[u8]>,
+        pub(crate) buffer: Box<[u8]>,
     }
     // SAFETY: The state is only accessed behind its slot mutex, and the lock stays held until any kernel I/O using its pointers has completed.
     unsafe impl Send for ReadSlotState {}
-    impl fmt::Debug for ReadSlotState {
-        /// Formats slot metadata without exposing its scratch bytes.
-        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter
-                .debug_struct("ReadSlotState")
-                .field("buffer_bytes", &self.buffer.len())
-                .finish_non_exhaustive()
-        }
-    }
     #[derive(Debug)]
     pub(crate) struct ReadSlot {
         event: OwnedHandle,
@@ -127,12 +117,6 @@ mod platform {
             }
             let handle = OwnedHandle(raw as isize);
             Self::from_owned_handle(handle, policy)
-        }
-
-        /// Returns the file identity and size fingerprint captured from the open handle.
-        #[must_use]
-        pub(crate) const fn fingerprint(&self) -> FileFingerprint {
-            self.fingerprint
         }
 
         /// Executes one read while holding its dedicated overlapped slot through completion.
@@ -317,17 +301,15 @@ mod platform {
             Ok(())
         }
     }
-    /// Replaces an existing target through `ReplaceFileW` with a controlled backup.
-    pub(crate) fn replace_file(
+    /// Invokes `ReplaceFileW` for a target, replacement, and backup path.
+    pub(crate) fn replace_file_raw(
         target: &Path,
         replacement: &Path,
-        expected_target_identity: Option<FileFingerprint>,
-    ) -> io::Result<Option<std::path::PathBuf>> {
-        crate::buffer::mmap_paged::verify_target_identity(target, expected_target_identity)?;
-        let backup = crate::buffer::mmap_paged::controlled_backup_path(target);
+        backup: &Path,
+    ) -> io::Result<()> {
         let target_wide = wide_path(target);
         let replacement_wide = wide_path(replacement);
-        let backup_wide = wide_path(&backup);
+        let backup_wide = wide_path(backup);
         // SAFETY: All paths remain live and optional exclude/reserved pointers are null.
         let result = unsafe {
             ReplaceFileW(
@@ -340,23 +322,10 @@ mod platform {
             )
         };
         if result == 0 {
-            let error = io::Error::last_os_error();
-            return if backup.exists() {
-                Err(crate::buffer::mmap_paged::recovery_required_error())
-            } else {
-                Err(error)
-            };
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
         }
-        let verified = expected_target_identity
-            .map(|expected| {
-                crate::buffer::mmap_win32_safe::fingerprint(&backup)
-                    .is_ok_and(|actual| actual == expected)
-            })
-            .unwrap_or(true);
-        if !verified {
-            return Err(crate::buffer::mmap_paged::recovery_required_error());
-        }
-        Ok(Some(backup))
     }
     /// Returns the current path named by a retained handle, not a reopened path.
     pub(crate) fn handle_path(file: &std::fs::File) -> io::Result<std::path::PathBuf> {
@@ -404,6 +373,38 @@ mod platform {
             Err(io::Error::last_os_error())
         } else {
             Ok(())
+        }
+    }
+
+    /// Renames the retained handle itself to `target`, keeping the handle alive across publication.
+    pub(crate) fn rename_owned_handle(
+        file: &std::fs::File,
+        target: &Path,
+        replace_if_exists: bool,
+    ) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        let (mut buffer, total_u32) =
+            crate::buffer::mmap_win32_safe::build_rename_info_buffer(target, replace_if_exists)?;
+        let base_ptr = buffer.as_mut_ptr().cast::<u8>();
+        let handle = file.as_raw_handle() as HANDLE;
+        // SAFETY: `buffer` is aligned for `FILE_RENAME_INFO` and sized for its header plus path.
+        unsafe {
+            if SetFileInformationByHandle(handle, FileRenameInfoEx, base_ptr.cast(), total_u32) != 0
+            {
+                return Ok(());
+            }
+            let ex_err = io::Error::last_os_error();
+            if !matches!(ex_err.raw_os_error(), Some(87 | 50)) {
+                return Err(ex_err);
+            }
+            let info = base_ptr.cast::<FILE_RENAME_INFO>();
+            (*info).Anonymous.Flags = 0;
+            (*info).Anonymous.ReplaceIfExists = replace_if_exists;
+            if SetFileInformationByHandle(handle, FileRenameInfo, base_ptr.cast(), total_u32) == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -477,20 +478,14 @@ mod platform {
 }
 
 #[cfg(windows)]
-pub(crate) use platform::{NativeFile, OwnedHandle, ReadSlot};
-
-#[cfg(windows)]
-pub(crate) use super::mmap_win32_safe::fingerprint_open_file;
-#[cfg(windows)]
-pub(crate) use platform::query_information;
-
-#[cfg(windows)]
-pub(crate) use super::mmap_win32_safe::{fingerprint, fingerprint_of_file, has_multiple_hardlinks};
-
+pub(crate) use super::mmap_win32_safe::{
+    fingerprint, fingerprint_of_file, fingerprint_open_file, has_multiple_hardlinks, replace_file,
+};
 #[cfg(windows)]
 pub(crate) use platform::{
-    bcrypt_gen_random, create_temp_file, delete_owned_handle, flush_file, handle_path,
-    move_new_file, open_wal_exclusive, replace_file, sync_parent_dir,
+    NativeFile, OwnedHandle, ReadSlot, ReadSlotState, bcrypt_gen_random, create_temp_file,
+    delete_owned_handle, flush_file, handle_path, move_new_file, open_wal_exclusive,
+    query_information, rename_owned_handle, replace_file_raw, sync_parent_dir,
 };
 
 #[cfg(not(windows))]

@@ -7,7 +7,9 @@ use std::path::Path;
 
 use crate::{DiffSnapshot, DocumentRevision, HunkId};
 
-use super::command::{args, checked, normalize_repo_path, single_line};
+use super::command::{
+    OutputLimits, args, checked, checked_bounded, normalize_repo_path, single_line,
+};
 use super::error::GitError;
 use super::identity::{
     GitDiffKind, GitDiffSnapshot, GitFileMode, GitObjectId, GitSnapshotIdentity,
@@ -171,7 +173,18 @@ impl GitCliRepo {
         }
         let mut blob_args = args(&["cat-file", "blob"]);
         blob_args.push(OsString::from(object_id.as_str()));
-        let bytes = checked(&self.worktree_dir, &blob_args, None, None, "cat-file blob")?;
+        let blob_limit = MAX_CANONICAL_DIFF_BLOB as usize;
+        let bytes = checked_bounded(
+            &self.worktree_dir,
+            &blob_args,
+            None,
+            None,
+            OutputLimits {
+                stdout: blob_limit,
+                stderr: super::command::DEFAULT_MAX_STDERR_BYTES,
+            },
+            "cat-file blob",
+        )?;
         if bytes.len() as u64 != size {
             return Err(GitError::InvalidGitOutput {
                 command: "cat-file blob",

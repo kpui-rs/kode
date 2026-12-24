@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Worktree discovery, object-format detection, and repository revision tracking.
+//! Worktree discovery, object-format detection, status queries, and repository revision tracking.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -8,14 +8,19 @@ use std::sync::Mutex;
 
 use crate::{HunkId, RepositoryRevision};
 
-use super::command::{append_suffix, args, checked, hash_bytes, output_path, run, single_line};
+use super::command::{
+    append_suffix, args, checked, hash_bytes, normalize_repo_path_os, output_path, run, single_line,
+};
 use super::error::GitError;
 use super::identity::{GitObjectId, IndexFingerprint, ObjectFormat};
+use super::status::{GitHeadState, GitStatusSnapshot, IgnoredEntries, parse_porcelain_v2_z};
 
-/// Real Git command adapter bound to one worktree and its resolved index path.
+/// Real Git command adapter bound to one worktree and its resolved Git metadata directories.
 #[derive(Debug)]
 pub struct GitCliRepo {
     pub(super) worktree_dir: PathBuf,
+    pub(super) git_dir: PathBuf,
+    pub(super) common_dir: PathBuf,
     pub(super) index_path: PathBuf,
     pub(super) object_format: ObjectFormat,
     revisions: Mutex<RevisionTracker>,
@@ -50,41 +55,31 @@ impl GitCliRepo {
         if !root_output.status.success() {
             return Err(GitError::NotRepository);
         }
-        let root = output_path(&root_output.stdout, "rev-parse --show-toplevel", start_path)?;
-        let worktree_dir = root;
-        let index_output = checked(
+        let worktree_dir = canonicalize_or_keep(output_path(
+            &root_output.stdout,
+            "rev-parse --show-toplevel",
+            start_path,
+        )?);
+        let git_dir = resolve_git_path(
             &worktree_dir,
-            &args(&["rev-parse", "--path-format=absolute", "--git-path", "index"]),
-            None,
-            None,
+            &["rev-parse", "--path-format=absolute", "--git-dir"],
+            "rev-parse --git-dir",
+        )?;
+        let common_dir = resolve_git_path(
+            &worktree_dir,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            "rev-parse --git-common-dir",
+        )?;
+        let index_path = resolve_git_path(
+            &worktree_dir,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
             "rev-parse --git-path index",
         )?;
-        let index_candidate =
-            output_path(&index_output, "rev-parse --git-path index", &worktree_dir)?;
-        let index_path = if index_candidate.is_absolute() {
-            index_candidate
-        } else {
-            worktree_dir.join(index_candidate)
-        };
-        let format_output = checked(
-            &worktree_dir,
-            &args(&["rev-parse", "--show-object-format"]),
-            None,
-            None,
-            "rev-parse --show-object-format",
-        )?;
-        let format_name = single_line(&format_output, "rev-parse --show-object-format")?;
-        let object_format = match format_name.as_str() {
-            "sha1" => ObjectFormat::Sha1,
-            "sha256" => ObjectFormat::Sha256,
-            _ => {
-                return Err(GitError::UnsupportedObjectFormat {
-                    format: format_name,
-                });
-            }
-        };
+        let object_format = detect_object_format(&worktree_dir)?;
         Ok(Self {
             worktree_dir,
+            git_dir,
+            common_dir,
             index_path,
             object_format,
             revisions: Mutex::new(RevisionTracker::default()),
@@ -97,6 +92,24 @@ impl GitCliRepo {
         &self.worktree_dir
     }
 
+    /// Returns the worktree-specific Git directory (`.git` or `.git/worktrees/<name>`).
+    #[must_use]
+    pub fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    /// Returns the shared common Git directory across a main repo and its linked worktrees.
+    #[must_use]
+    pub fn common_dir(&self) -> &Path {
+        &self.common_dir
+    }
+
+    /// Returns `true` when this repository is a linked `git worktree` rather than the main tree.
+    #[must_use]
+    pub fn is_linked_worktree(&self) -> bool {
+        self.git_dir != self.common_dir
+    }
+
     /// Returns the absolute index path resolved by Git for this worktree.
     #[must_use]
     pub fn index_path(&self) -> &Path {
@@ -107,6 +120,100 @@ impl GitCliRepo {
     #[must_use]
     pub const fn object_format(&self) -> ObjectFormat {
         self.object_format
+    }
+
+    /// Reads the repository status via `git status --porcelain=v2 -z --branch`.
+    pub fn status(&self) -> Result<GitStatusSnapshot, GitError> {
+        self.status_with_ignored(IgnoredEntries::Exclude)
+    }
+
+    /// Reads the repository status with explicit control over ignored entry reporting.
+    pub fn status_with_ignored(
+        &self,
+        ignored: IgnoredEntries,
+    ) -> Result<GitStatusSnapshot, GitError> {
+        let mut command = args(&[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=all",
+        ]);
+        if ignored == IgnoredEntries::Matching {
+            command.push(OsString::from("--ignored=matching"));
+        }
+        command.push(OsString::from("--"));
+        let output = checked(
+            &self.worktree_dir,
+            &command,
+            None,
+            None,
+            "status --porcelain=v2",
+        )?;
+        let mut snapshot = parse_porcelain_v2_z(&output, self.object_format)?;
+        if snapshot.branch().head() == Some(&GitHeadState::Detached) {
+            self.disambiguate_detached_head(&mut snapshot)?;
+        }
+        Ok(snapshot)
+    }
+
+    /// Distinguishes a real branch literally named `(detached)` from an actual detached `HEAD`.
+    fn disambiguate_detached_head(&self, snapshot: &mut GitStatusSnapshot) -> Result<(), GitError> {
+        let symbolic = self.git(
+            &args(&["symbolic-ref", "--quiet", "HEAD"]),
+            None,
+            None,
+            "symbolic-ref HEAD",
+        )?;
+        if !symbolic.status.success() {
+            if symbolic.status.code() == Some(1) {
+                return Ok(());
+            }
+            return Err(super::command::command_error(
+                "symbolic-ref HEAD",
+                &symbolic,
+            ));
+        }
+        let Some(ref_bytes) = symbolic.stdout.strip_suffix(b"\n") else {
+            return Ok(());
+        };
+        let branch_bytes = ref_bytes.strip_prefix(b"refs/heads/").unwrap_or(ref_bytes);
+        let branch_name = String::from_utf8_lossy(branch_bytes).into_owned();
+        snapshot.set_branch_head(
+            GitHeadState::Branch(branch_name),
+            Some(branch_bytes.to_vec()),
+        );
+        Ok(())
+    }
+
+    /// Stages whole literal worktree paths via `git add --`, preserving attributes and filters.
+    pub fn stage_paths<P: AsRef<Path>>(&self, paths: &[P]) -> Result<(), GitError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut command = args(&["add", "--"]);
+        for path in paths {
+            command.push(normalize_repo_path_os(path.as_ref())?);
+        }
+        checked(&self.worktree_dir, &command, None, None, "git add")?;
+        Ok(())
+    }
+
+    /// Unstages whole literal paths atomically without altering worktree bytes.
+    ///
+    /// Uses a single path-limited `git reset -q --` invocation so unborn `HEAD`, existing `HEAD`,
+    /// and a concurrent first commit are handled identically without risking `git rm --cached -f`
+    /// deleting a newly committed path.
+    pub fn unstage_paths<P: AsRef<Path>>(&self, paths: &[P]) -> Result<(), GitError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut command = args(&["reset", "-q", "--"]);
+        for path in paths {
+            command.push(normalize_repo_path_os(path.as_ref())?);
+        }
+        checked(&self.worktree_dir, &command, None, None, "git reset")?;
+        Ok(())
     }
 
     /// Runs Git in this worktree while optionally selecting a temporary index file.
@@ -140,7 +247,10 @@ impl GitCliRepo {
         }
     }
 
-    /// Resolves `HEAD`, treating a symbolic branch with no commit as a valid unborn state.
+    /// Resolves `HEAD`, returning `Ok(None)` only for a genuinely unborn symbolic branch.
+    ///
+    /// Damaged loose refs, dangling symlinks, refs pointing at missing/non-commit objects, and
+    /// corrupt packed refs propagate as errors instead of being misclassified as unborn.
     pub(super) fn head_oid(&self) -> Result<Option<GitObjectId>, GitError> {
         let output = self.git(
             &args(&["rev-parse", "--verify", "HEAD^{commit}"]),
@@ -158,10 +268,37 @@ impl GitCliRepo {
             None,
             "symbolic-ref HEAD",
         )?;
-        if symbolic.status.success() {
-            return Ok(None);
+        if !symbolic.status.success() {
+            return Err(super::command::command_error("rev-parse HEAD", &output));
         }
-        Err(super::command::command_error("rev-parse HEAD", &output))
+        let Some(raw_ref) = symbolic.stdout.strip_suffix(b"\n") else {
+            return Err(super::command::command_error("rev-parse HEAD", &output));
+        };
+        if !raw_ref.starts_with(b"refs/") {
+            return Err(super::command::command_error("rev-parse HEAD", &output));
+        }
+        let ref_rel = ref_relative_path(raw_ref)
+            .ok_or_else(|| super::command::command_error("rev-parse HEAD", &output))?;
+        for base in [&self.git_dir, &self.common_dir] {
+            let loose = base.join(&ref_rel);
+            match std::fs::symlink_metadata(&loose) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) | Err(_) => {
+                    return Err(super::command::command_error("rev-parse HEAD", &output));
+                }
+            }
+        }
+        let mut show_ref_args = args(&["show-ref", "--verify", "--quiet"]);
+        show_ref_args.push(ref_rel.into_os_string());
+        let ref_check = self.git(&show_ref_args, None, None, "show-ref HEAD")?;
+        if ref_check.status.success() {
+            // The ref exists (e.g. packed-refs or reftable) yet HEAD^{commit} failed.
+            return Err(super::command::command_error("rev-parse HEAD", &output));
+        }
+        if ref_check.status.code() != Some(1) {
+            return Err(super::command::command_error("show-ref HEAD", &ref_check));
+        }
+        Ok(None)
     }
 
     /// Hashes raw index bytes with Git while retaining missing-index state explicitly.
@@ -235,4 +372,72 @@ impl GitCliRepo {
             state_fingerprint,
         })
     }
+}
+
+/// Resolves and canonicalizes a Git-reported absolute path (supporting linked worktrees).
+fn resolve_git_path(
+    worktree_dir: &Path,
+    rev_parse_args: &[&str],
+    command_name: &'static str,
+) -> Result<PathBuf, GitError> {
+    let output = checked(
+        worktree_dir,
+        &args(rev_parse_args),
+        None,
+        None,
+        command_name,
+    )?;
+    Ok(canonicalize_or_keep(output_path(
+        &output,
+        command_name,
+        worktree_dir,
+    )?))
+}
+
+/// Queries the repository's configured object hash format (`sha1` or `sha256`).
+fn detect_object_format(worktree_dir: &Path) -> Result<ObjectFormat, GitError> {
+    let format_output = checked(
+        worktree_dir,
+        &args(&["rev-parse", "--show-object-format"]),
+        None,
+        None,
+        "rev-parse --show-object-format",
+    )?;
+    let format_name = single_line(&format_output, "rev-parse --show-object-format")?;
+    match format_name.as_str() {
+        "sha1" => Ok(ObjectFormat::Sha1),
+        "sha256" => Ok(ObjectFormat::Sha256),
+        _ => Err(GitError::UnsupportedObjectFormat {
+            format: format_name,
+        }),
+    }
+}
+
+/// Canonicalizes an existing path while retaining its native platform representation.
+///
+/// Any Windows `\\?\` verbatim stripping is deferred to the Git subprocess boundary.
+pub(super) fn canonicalize_or_keep(path: PathBuf) -> PathBuf {
+    std::fs::canonicalize(&path).unwrap_or(path)
+}
+
+/// Converts a Git `refs/...` byte slice into a safe relative filesystem path.
+fn ref_relative_path(raw_ref: &[u8]) -> Option<PathBuf> {
+    use std::path::Component;
+
+    #[cfg(unix)]
+    let path = {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(OsStr::from_bytes(raw_ref))
+    };
+    #[cfg(not(unix))]
+    let path = PathBuf::from(std::str::from_utf8(raw_ref).ok()?);
+    if path.is_absolute()
+        || !path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(path)
 }
