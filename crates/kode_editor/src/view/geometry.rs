@@ -10,6 +10,10 @@ use crate::view::EditorDocument;
 use kode_buffer::{ByteOffset, CursorSelection};
 use kpui::types::{Px, Rect};
 
+/// Bytes of context read before a target offset so grapheme clusters spanning the
+/// window edge are shaped whole rather than split.
+const GRAPHEME_CONTEXT_BYTES: u64 = 16;
+
 /// Returns the caret rectangle in component-local logical pixels.
 pub(super) fn caret_rect(state: &EditorState, props: &EditorProps) -> Rect<Px> {
     let Ok((line, byte_column)) = props.document.line_column(state.caret) else {
@@ -121,18 +125,31 @@ fn append_selection_rects(
     }
 }
 
-/// Builds shaped geometry for a bounded line prefix that includes the target byte boundary.
-pub(super) fn geometry_for_line_prefix(
+/// Builds shaped geometry for a bounded window around the target byte column.
+///
+/// Reads a slice centered on `byte_column` (not from line start) so a `>= 1 MiB`
+/// single line only materializes the visible neighborhood with exact UTF-8 and
+/// grapheme boundaries. Returns the geometry plus the window's absolute base offset
+/// and the line-start-relative offset of that base.
+pub(super) fn geometry_around_byte(
     document: &EditorDocument,
     line: u64,
     byte_column: u64,
-    _column_width: f32,
-) -> Option<LineGeometry> {
-    let max_bytes = byte_column
+) -> Option<(LineGeometry, ByteOffset, u64)> {
+    let (line_start, line_end) = document.line_range(line).ok()?;
+    let line_len = line_end.0.saturating_sub(line_start.0);
+    let target = byte_column.min(line_len);
+    let window_offset = target.saturating_sub(GRAPHEME_CONTEXT_BYTES);
+    let max_bytes = GRAPHEME_CONTEXT_BYTES
+        .saturating_mul(2)
         .saturating_add(8)
-        .clamp(1, crate::MAX_LINE_SLICE_BYTES);
-    let window = document.read_line_window(line, 0, max_bytes).ok()?;
-    Some(LineGeometry::new(window.text(), 0))
+        .min(crate::MAX_LINE_SLICE_BYTES);
+    let window = document
+        .read_line_window(line, window_offset, max_bytes)
+        .ok()?;
+    let base_relative = window.base().0.saturating_sub(line_start.0);
+    let geometry = LineGeometry::new(window.text(), 0);
+    Some((geometry, window.base(), base_relative))
 }
 
 /// Snaps a document offset to a complete grapheme boundary while retaining UTF-8 validity.
@@ -145,20 +162,9 @@ pub(super) fn snap_grapheme_boundary(
         return None;
     }
     let (line, byte_column) = document.line_column(offset).ok()?;
-    let window = document
-        .read_line_window(
-            line,
-            byte_column.saturating_sub(8),
-            byte_column
-                .saturating_add(16)
-                .min(crate::MAX_LINE_SLICE_BYTES),
-        )
-        .ok()?;
-    let geometry = LineGeometry::new(window.text(), 0);
-    let local = usize::try_from(offset.0.saturating_sub(window.base().0)).ok()?;
-    window
-        .base()
-        .checked_add(geometry.snap_byte(local, forward) as u64)
+    let (geometry, window_base, base_relative) = geometry_around_byte(document, line, byte_column)?;
+    let local = usize::try_from(byte_column.saturating_sub(base_relative)).ok()?;
+    window_base.checked_add(geometry.snap_byte(local, forward) as u64)
 }
 
 /// Converts a component-local point to a safe document byte boundary through shaped line geometry.
@@ -195,17 +201,73 @@ pub(super) fn hit_test_offset(
 }
 
 /// Maps a shaped horizontal display column back to a safe UTF-8 grapheme boundary.
+///
+/// For huge single lines, walks bounded windows from the line start until the target
+/// display column is reached, so memory stays bounded by one slice at a time.
 pub(super) fn byte_at_display_column(
     document: &EditorDocument,
     line: u64,
     display_column: u64,
 ) -> Option<ByteOffset> {
-    let window = document
-        .read_line_window(line, 0, crate::MAX_LINE_SLICE_BYTES)
-        .ok()?;
-    let geometry = LineGeometry::new(window.text(), 0);
-    let byte = geometry.byte_at_column(display_column, false);
-    window.base().checked_add(byte as u64)
+    let (line_start, line_end) = document.line_range(line).ok()?;
+    let line_len = line_end.0.saturating_sub(line_start.0);
+    if line_len == 0 {
+        return Some(line_start);
+    }
+    let mut offset = 0_u64;
+    let mut column = 0_u64;
+    while offset < line_len {
+        let window = document
+            .read_line_window(line, offset, crate::MAX_LINE_SLICE_BYTES)
+            .ok()?;
+        if window.text().is_empty() {
+            break;
+        }
+        let geometry = LineGeometry::new(window.text(), column);
+        if display_column <= geometry.end_column() {
+            let local_byte = geometry.byte_at_column(display_column, false);
+            return window.base().checked_add(local_byte as u64);
+        }
+        column = geometry.end_column();
+        offset = window.base().0.saturating_sub(line_start.0) + window.text().len() as u64;
+    }
+    Some(line_end)
+}
+
+/// Computes the display column of a byte offset within one line by walking bounded
+/// windows from the line start. Used for hard-no-wrap caret and hit-test geometry.
+pub(super) fn display_column_at_byte(
+    document: &EditorDocument,
+    line: u64,
+    byte_column: u64,
+) -> Option<u64> {
+    let (line_start, line_end) = document.line_range(line).ok()?;
+    let line_len = line_end.0.saturating_sub(line_start.0);
+    let target = byte_column.min(line_len);
+    if target == 0 {
+        return Some(0);
+    }
+    let mut offset = 0_u64;
+    let mut column = 0_u64;
+    while offset < target {
+        let window = document
+            .read_line_window(line, offset, crate::MAX_LINE_SLICE_BYTES)
+            .ok()?;
+        if window.text().is_empty() {
+            break;
+        }
+        let base_relative = window.base().0.saturating_sub(line_start.0);
+        let geometry = LineGeometry::new(window.text(), column);
+        let local_target = usize::try_from(target.saturating_sub(base_relative))
+            .ok()?
+            .min(geometry.text_len());
+        if base_relative.saturating_add(geometry.text_len() as u64) >= target {
+            return Some(geometry.column_at_byte(local_target, false));
+        }
+        column = geometry.end_column();
+        offset = base_relative.saturating_add(window.text().len() as u64);
+    }
+    Some(column)
 }
 
 /// Resolves the first row and intra-row scroll offset from the framework's virtual index.
@@ -226,4 +288,76 @@ fn fallback_caret(state: &EditorState, props: &EditorProps) -> Rect<Px> {
         1.0,
         props.line_height_px.max(1.0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{byte_at_display_column, display_column_at_byte, snap_grapheme_boundary};
+    use crate::EditorDocument;
+    use kode_buffer::ByteOffset;
+
+    /// Verifies a `>= 1 MiB` single line shapes only bounded windows with exact
+    /// grapheme boundaries at slice edges, never reading the whole line.
+    #[test]
+    fn huge_single_line_geometry_uses_bounded_windows() {
+        let chunk = "x".repeat(64 * 1024);
+        let mut text = String::with_capacity(1024 * 1024 + 64);
+        for _ in 0..16 {
+            text.push_str(&chunk);
+        }
+        text.push('中');
+        text.push_str("tail");
+        let document = EditorDocument::from_text("huge.rs", &text).unwrap();
+        assert!(document.byte_len() > 1024 * 1024);
+
+        // Snap a grapheme boundary in the middle of the huge line.
+        let mid = ByteOffset(512 * 1024);
+        let snapped = snap_grapheme_boundary(&document, mid, false).unwrap();
+        assert!(snapped.0 <= mid.0);
+        assert!(mid.0 - snapped.0 < 64 * 1024);
+
+        // Display-column lookup walks bounded windows from the line start.
+        let byte_at = byte_at_display_column(&document, 0, 1000).unwrap();
+        assert!(byte_at.0 <= 1000 + 8);
+
+        // Display column at a byte deep in the line accumulates across windows.
+        let column = display_column_at_byte(&document, 0, 512 * 1024).unwrap();
+        assert!(column >= 512 * 1024 - 8);
+
+        // The CJK character near the end maps to a double-width cell.
+        let cjk_byte = document.byte_len() - 7; // CJK char is 3 bytes + "tail" is 4 bytes.
+        let cjk_column = display_column_at_byte(&document, 0, cjk_byte).unwrap();
+        let after_cjk = display_column_at_byte(&document, 0, cjk_byte + 3).unwrap();
+        assert_eq!(after_cjk - cjk_column, 2);
+    }
+
+    /// Verifies caret stepping across CRLF, CJK, combining marks, and Emoji ZWJ.
+    #[test]
+    fn grapheme_stepping_covers_crlf_cjk_combining_and_zwj() {
+        let document =
+            EditorDocument::from_text("test.rs", "a\r\nb中e\u{301}👩\u{200d}💻z").unwrap();
+
+        // CRLF is a single line break; line 0 content is "a".
+        let (line0, _) = document.line_range(0).unwrap();
+        let (line1, _) = document.line_range(1).unwrap();
+        assert_eq!(line1.0 - line0.0, 3); // 'a' + '\r\n'
+
+        // Snap forward from inside the CJK character lands on its far boundary.
+        let cjk_start = line1.0 + 1; // after 'b'
+        let snapped_back = snap_grapheme_boundary(&document, ByteOffset(cjk_start + 1), false);
+        let snapped_fwd = snap_grapheme_boundary(&document, ByteOffset(cjk_start + 1), true);
+        assert_eq!(snapped_back, Some(ByteOffset(cjk_start)));
+        assert_eq!(snapped_fwd, Some(ByteOffset(cjk_start + 3)));
+
+        // Combining mark sequence snaps as one cluster.
+        let combining_start = cjk_start + 3; // after the CJK character
+        let snap_combining =
+            snap_grapheme_boundary(&document, ByteOffset(combining_start + 2), false);
+        assert_eq!(snap_combining, Some(ByteOffset(combining_start)));
+
+        // Emoji ZWJ sequence snaps as one cluster spanning 11 bytes.
+        let emoji_start = combining_start + 3; // after 'e\u{301}'
+        let snap_emoji = snap_grapheme_boundary(&document, ByteOffset(emoji_start + 5), true);
+        assert_eq!(snap_emoji, Some(ByteOffset(emoji_start + 11)));
+    }
 }

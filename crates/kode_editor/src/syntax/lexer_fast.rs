@@ -5,7 +5,7 @@
 mod engine;
 mod language;
 
-pub use language::Language;
+pub use language::{Language, LanguageResolution};
 
 use crate::{HighlightSpan, LexerState, SyntaxBackend};
 use engine::tokenize_fragment;

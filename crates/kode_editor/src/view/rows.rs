@@ -193,17 +193,68 @@ impl VisualProjection {
         forward: bool,
     ) -> Option<(u64, u64)> {
         let first = self.first_row_for_line(physical_line)?;
-        let (columns, column_width) = self.wrap_mode.columns_and_width()?;
-        let geometry = super::geometry::geometry_for_line_prefix(
-            document,
-            physical_line,
-            byte_column,
-            column_width,
-        )?;
-        let prefix = usize::try_from(byte_column).ok()?.min(geometry.text_len());
-        let (segment, in_row) =
-            geometry.wrapped_position_with_affinity(prefix, u64::from(columns), forward);
-        Some((first.saturating_add(segment), in_row))
+        match self.wrap_mode.columns_and_width() {
+            Some((columns, _)) => self.row_for_wrapped_column(
+                document,
+                physical_line,
+                byte_column,
+                forward,
+                first,
+                u64::from(columns),
+            ),
+            None => {
+                let column =
+                    super::geometry::display_column_at_byte(document, physical_line, byte_column)?;
+                Some((first, column))
+            }
+        }
+    }
+
+    /// Resolves a byte column within a soft-wrapped line using measured sparse breaks.
+    fn row_for_wrapped_column(
+        &self,
+        document: &EditorDocument,
+        physical_line: u64,
+        byte_column: u64,
+        forward: bool,
+        first_row: u64,
+        columns: u64,
+    ) -> Option<(u64, u64)> {
+        let record = self
+            .measured
+            .binary_search_by_key(&physical_line, |record| record.physical_line)
+            .ok()
+            .and_then(|index| self.measured.get(index));
+        let Some(record) = record else {
+            let column =
+                super::geometry::display_column_at_byte(document, physical_line, byte_column)?;
+            return Some((first_row, column.min(columns.saturating_sub(1))));
+        };
+        let segment = record
+            .byte_breaks
+            .partition_point(|boundary| *boundary <= byte_column) as u64;
+        let segment_start = if segment == 0 {
+            0
+        } else {
+            record
+                .byte_breaks
+                .get(segment as usize - 1)
+                .copied()
+                .unwrap_or(0)
+        };
+        let local_in_segment = byte_column.saturating_sub(segment_start);
+        let window = document
+            .read_line_window(physical_line, segment_start, crate::MAX_LINE_SLICE_BYTES)
+            .ok()?;
+        let geometry = super::geometry::LineGeometry::new(window.text(), 0);
+        let local_byte = usize::try_from(local_in_segment)
+            .ok()?
+            .min(geometry.text_len());
+        let in_row = geometry.column_at_byte(local_byte, forward);
+        Some((
+            first_row.saturating_add(segment),
+            in_row.min(columns.saturating_sub(1)),
+        ))
     }
 
     /// Keeps the prior wrapped-row handle registry when a projection is rebuilt for a revision or fold change.
@@ -373,17 +424,14 @@ pub struct VisualRowSource<'a> {
 }
 
 impl RowSource for VisualRowSource<'_> {
-    /// Returns the document revision represented by this projected row set.
     fn revision(&self) -> Revision {
         self.revision
     }
 
-    /// Returns the number of visible folded and measured wrapped rows.
     fn row_count(&self) -> u64 {
         self.projection.row_count()
     }
 
-    /// Returns a persistent logical-line key independent of the visual index.
     fn key_at(&self, index: u64) -> Option<RowKey> {
         let position = self.projection.position(index)?;
         let signature = self.document.and_then(|document| {
@@ -396,12 +444,10 @@ impl RowSource for VisualRowSource<'_> {
         self.projection.key_for_position(position, signature)
     }
 
-    /// Resolves a persistent line-and-wrap key after insertions, folds, and viewport movement.
     fn index_of(&self, key: RowKey) -> Option<u64> {
         self.projection.index_for_key(key)
     }
 
-    /// Returns the stable estimated line height used to seed `VirtualIndex`.
     fn estimated_height(&self) -> DocPx {
         self.estimated_height
     }
@@ -450,36 +496,4 @@ fn measure_line(
         expanded_end: 0,
         prefix_extra: 0,
     })
-}
-
-/// Converts finite viewport and shaped glyph widths to at least one display cell per visual row.
-#[cfg(test)]
-fn wrap_columns(viewport_width_px: f32, column_width_px: f32) -> u32 {
-    if !viewport_width_px.is_finite() || !column_width_px.is_finite() || column_width_px <= 0.0 {
-        return 1;
-    }
-    (viewport_width_px / column_width_px)
-        .floor()
-        .clamp(1.0, u32::MAX as f32) as u32
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{VisualProjection, wrap_columns};
-    use crate::{EditorDocument, FoldingMap};
-    use kpui::prelude::RowSource;
-    use kpui::types::{DocPx, Revision};
-
-    /// Keeps wrap-width conversion finite and confirms a sparse first viewport is measured.
-    #[test]
-    fn sparse_soft_wrap_measures_shaped_initial_lines() {
-        assert_eq!(wrap_columns(16.0, 8.0), 2);
-        let document = EditorDocument::from_text("main.rs", "abcdef\nxy\n123456789").unwrap();
-        let projection =
-            VisualProjection::soft(&document, FoldingMap::new(document.line_count()), 16.0, 8.0)
-                .unwrap();
-        assert_eq!(projection.row_count(), 9);
-        let source = projection.row_source(Revision::INITIAL, DocPx(20.0));
-        assert_eq!(source.row_count(), 9);
-    }
 }

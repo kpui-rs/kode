@@ -2,6 +2,7 @@
 
 //! Acceptance tests for grammar budgets, generation publication, and semantic roles.
 
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 
 use super::{
@@ -11,6 +12,21 @@ use super::{
     MatcherDefinition, ModeAction, SemanticRole, SyntaxProvider, workspace_cache_bytes,
 };
 use crate::Language;
+
+/// Process-wide lock serializing tests that mutate the shared grammar budget atomics.
+///
+/// `WORKSPACE_BYTES` and `GLOBAL_COMPILATIONS` are process-global, so parallel tests
+/// that reserve or exhaust them can starve each other and flake. Every test that calls
+/// `reload_when_slot_opens` or asserts on `workspace_cache_bytes` must hold this lock.
+static GRAMMAR_BUDGET_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Acquires the grammar-budget test lock, recovering from poisoning so a panicked
+/// test never cascades failures into unrelated tests.
+fn lock_grammar_budget() -> MutexGuard<'static, ()> {
+    GRAMMAR_BUDGET_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// Repeats a failed only-when-busy compilation without hiding any other structured error.
 fn reload_when_slot_opens(
@@ -64,6 +80,7 @@ fn distinct_language_mappings_cover_source_markup_and_build_files() {
 /// Checks input bytes, mode and matcher counts, pattern length, and regex nesting hard limits.
 #[test]
 fn definition_budgets_reject_each_oversized_input_shape() {
+    let _lock = lock_grammar_budget();
     let oversized = LanguageDefinition::new("x".repeat(MAX_DEFINITION_BYTES + 1));
     assert!(matches!(
         reload_when_slot_opens(&GrammarRegistry::new(), &oversized),
@@ -135,6 +152,7 @@ fn definition_budgets_reject_each_oversized_input_shape() {
 /// Verifies the compiled NFA and active lazy-DFA cache remain inside their independent limits.
 #[test]
 fn hybrid_dfa_compilation_enforces_nfa_and_cache_budgets() {
+    let _lock = lock_grammar_budget();
     let registry = GrammarRegistry::new();
     let definition = LanguageDefinition::builtin(Language::Rust);
     reload_when_slot_opens(&registry, &definition).unwrap();
@@ -164,6 +182,7 @@ fn hybrid_dfa_compilation_enforces_nfa_and_cache_budgets() {
 /// Proves workspace cache accounting includes live and retired grammar generations.
 #[test]
 fn workspace_compiled_cache_never_exceeds_four_mib() {
+    let _lock = lock_grammar_budget();
     let registry = GrammarRegistry::new();
     let mut final_error = None;
     for index in 0..128 {
@@ -189,6 +208,7 @@ fn workspace_compiled_cache_never_exceeds_four_mib() {
 /// Ensures a bad candidate leaves the last successful engine and generation published unchanged.
 #[test]
 fn failed_hot_reload_preserves_the_previous_generation() {
+    let _lock = lock_grammar_budget();
     let registry = GrammarRegistry::new();
     let valid = LanguageDefinition::new("atomic").with_matcher(MatcherDefinition::new(
         "word",
@@ -215,6 +235,7 @@ fn failed_hot_reload_preserves_the_previous_generation() {
 /// Confirms empty and zero-width patterns make scalar progress and terminate cleanly.
 #[test]
 fn zero_width_patterns_advance_one_utf8_scalar_or_finish() {
+    let _lock = lock_grammar_budget();
     let registry = GrammarRegistry::new();
     let definition = LanguageDefinition::new("zero-width")
         .with_matcher(MatcherDefinition::new("empty", "", SemanticRole::Keyword))
@@ -235,6 +256,7 @@ fn zero_width_patterns_advance_one_utf8_scalar_or_finish() {
 /// Exercises nested mode pushes and proves the 32-entry runtime stack limit is enforced.
 #[test]
 fn mode_stack_depth_is_checked_before_push() {
+    let _lock = lock_grammar_budget();
     let mut definition = LanguageDefinition::new("stack");
     for index in 1..=MAX_MODE_STACK_DEPTH {
         definition = definition.with_mode(GrammarMode::new(format!("mode-{index}")));
@@ -278,6 +300,7 @@ fn semantic_roles_are_theme_independent() {
 /// Confirms every built-in grammar compiles under the same NFA, DFA, and workspace admission rules.
 #[test]
 fn every_builtin_language_definition_compiles_within_budget() {
+    let _lock = lock_grammar_budget();
     let registry = GrammarRegistry::new();
     for language in Language::ALL {
         reload_when_slot_opens(&registry, &LanguageDefinition::builtin(language)).unwrap();
@@ -289,6 +312,7 @@ fn every_builtin_language_definition_compiles_within_budget() {
 /// Verifies built-in JSX, TSX, and build-file grammars emit distinct role-specific rules.
 #[test]
 fn built_in_grammars_keep_jsx_tsx_and_build_rules_distinct() {
+    let _lock = lock_grammar_budget();
     let registry = GrammarRegistry::new();
     for language in [
         Language::Dockerfile,

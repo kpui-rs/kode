@@ -11,6 +11,7 @@
 
 use kode_buffer::{ByteOffset, DocumentRevision};
 
+pub mod commands;
 pub mod folding;
 pub mod grammars;
 pub mod minimap;
@@ -20,6 +21,11 @@ pub mod symbols;
 pub mod syntax;
 pub mod view;
 
+pub use commands::{
+    IndentUnit, LineMoveResult, UndoGroupKind, classify_undo_group, duplicate_lines, indent_lines,
+    line_start_offset, move_lines_down, move_lines_up, outdent_lines, smart_home_column,
+    toggle_fold, undo_groups_merge,
+};
 pub use folding::{FoldKind, FoldRegion, FoldingMap};
 pub use grammars::{
     GrammarEngine, GrammarError, GrammarMode, GrammarRegistry, GrammarState, LanguageDefinition,
@@ -33,15 +39,17 @@ pub use minimap::{DEFAULT_MINIMAP_BLOCK_LIMIT, MiniBlock, MiniColor, MinimapSnap
 pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
 pub use symbols::LocalSymbolIndex;
 pub use syntax::{
-    FastLexer, HighlightCache, Language, MAX_LEX_LINES_PER_STEP, MAX_LINE_SLICE_BYTES, SyntaxEdit,
-    SyntaxError, SyntaxMetrics, SyntaxProgress, SyntaxSource, TOKEN_COMMENT, TOKEN_KEYWORD,
-    TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
+    FastLexer, HighlightCache, Language, LanguageResolution, MAX_LEX_LINES_PER_STEP,
+    MAX_LINE_SLICE_BYTES, SyntaxEdit, SyntaxError, SyntaxMetrics, SyntaxProgress, SyntaxSource,
+    TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG,
+    TOKEN_TYPE,
 };
 pub use view::{
-    CommittedImeEdit, EditorCheckpoint, EditorDocument, EditorDriver, EditorImeCancelPolicy,
-    EditorImeSessionId, EditorMsg, EditorProps, EditorState, EditorTextSource, GitChangeKind,
-    GitLineChange, LineWindow, ViewError, VisualPosition, VisualProjection, VisualRowSource,
-    WrapMode,
+    AnchorAffinity, AnchorEdit, CommittedImeEdit, EditorCheckpoint, EditorDocument, EditorDriver,
+    EditorImeCancelPolicy, EditorImeSessionId, EditorMsg, EditorProps, EditorState,
+    EditorTextSource, GitChangeKind, GitLineChange, LineWindow, SelectionAnchor, ViewAnchor,
+    ViewError, VisualPosition, VisualProjection, VisualRowSource, WrapMode, remap_line_number,
+    remap_offset,
 };
 
 /// Line-relative syntax highlight span record (exact 12 bytes; offsets are relative to the owning `LineHighlight::line_base`).

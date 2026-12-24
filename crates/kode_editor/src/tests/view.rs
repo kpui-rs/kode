@@ -120,3 +120,43 @@ fn editor_document_keeps_byte_offsets_wider_than_u32() {
     let (line, column) = document.line_column(ByteOffset(8)).unwrap();
     assert_eq!((line, column), (1, 2));
 }
+
+/// Verifies a `>= 1 MiB` single line reads only bounded viewport windows, never the
+/// whole line, and that UTF-8 boundaries stay exact at slice edges.
+#[test]
+fn huge_single_line_reads_only_bounded_windows() {
+    let chunk = "x".repeat(64 * 1024);
+    let mut text = String::with_capacity(1024 * 1024 + 64);
+    for _ in 0..16 {
+        text.push_str(&chunk);
+    }
+    text.push('中');
+    text.push_str("tail");
+    let document = EditorDocument::from_text("huge.rs", &text).unwrap();
+    assert_eq!(document.line_count(), 1);
+    assert!(document.byte_len() > 1024 * 1024);
+
+    // Read a window near the middle of the huge line; only bounded bytes come back.
+    let mid = 512 * 1024;
+    let window = document.read_line_window(0, mid, 4096).unwrap();
+    assert!(window.text().len() <= 4096 + 8);
+    assert!(window.base().0 >= mid.saturating_sub(8));
+
+    // Read a window near the end where the CJK character lives.
+    let end_window = document
+        .read_line_window(0, document.byte_len().saturating_sub(32), 64)
+        .unwrap();
+    assert!(end_window.text().contains('中'));
+}
+
+/// Verifies sparse soft-wrap measurement covers only the initial viewport neighborhood.
+#[test]
+fn sparse_soft_wrap_measures_shaped_initial_lines() {
+    let document = EditorDocument::from_text("main.rs", "abcdef\nxy\n123456789").unwrap();
+    let projection =
+        VisualProjection::soft(&document, FoldingMap::new(document.line_count()), 16.0, 8.0)
+            .unwrap();
+    assert_eq!(projection.row_count(), 9);
+    let source = projection.row_source(Revision::INITIAL, DocPx(20.0));
+    assert_eq!(source.row_count(), 9);
+}

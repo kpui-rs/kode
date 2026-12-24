@@ -1,18 +1,22 @@
 // @author kongweiguang
 
 //! Shaped grapheme-cluster byte and display-cell geometry shared by editor view paths.
+//!
+//! Cluster boundaries come from `kpui::types::text_span::compute_grapheme_boundaries`
+//! (Unicode 16 UAX #29), so CRLF, Emoji ZWJ sequences, combining marks, regional
+//! indicator pairs, and `BiDi` control embeddings are never split. Display widths
+//! follow editor cell semantics: CJK/emoji wide cells, four-column tab stops, and
+//! zero-width combining clusters.
 
+use kpui::types::text_span::compute_grapheme_boundaries;
+
+/// One shaped grapheme cluster with byte range and display-cell span.
 #[derive(Clone, Copy, Debug, Default)]
 struct Cluster {
     byte_start: usize,
     byte_end: usize,
     column_start: u64,
     column_end: u64,
-    has_base: bool,
-    wide: bool,
-    emoji: bool,
-    regional_count: u8,
-    tab: bool,
 }
 
 /// Bounded geometry for one UTF-8 window, with byte-safe grapheme-cluster boundaries.
@@ -25,61 +29,31 @@ pub(in crate::view) struct LineGeometry {
 
 impl LineGeometry {
     /// Shapes one visible UTF-8 window into display cells using four-column tab stops.
+    ///
+    /// `start_column` seeds the display column so a window sliced from the middle of a
+    /// huge logical line keeps correct tab-stop alignment relative to the line origin.
     pub(in crate::view) fn new(text: &str, start_column: u64) -> Self {
-        let mut geometry = Self {
-            clusters: Vec::new(),
-            text_len: text.len(),
-            end_column: start_column,
-        };
+        let boundaries = compute_grapheme_boundaries(text);
+        let mut clusters = Vec::with_capacity(boundaries.len().saturating_sub(1));
         let mut column = start_column;
-        let mut join_next = false;
-        for (byte, character) in text.char_indices() {
-            let end = byte.saturating_add(character.len_utf8());
-            let combining = is_extend(character);
-            let regional = is_regional_indicator(character);
-            let extends_previous = !geometry.clusters.is_empty()
-                && (combining
-                    || character == '\u{200d}'
-                    || join_next
-                    || (regional
-                        && geometry
-                            .clusters
-                            .last()
-                            .is_some_and(|cluster| cluster.regional_count == 1)));
-            if extends_previous {
-                if let Some(cluster) = geometry.clusters.last_mut() {
-                    cluster.byte_end = end;
-                    cluster.wide |= is_wide(character);
-                    cluster.emoji |= is_emoji(character) || regional;
-                    if regional {
-                        cluster.regional_count = cluster.regional_count.saturating_add(1);
-                    }
-                    if !combining && character != '\u{200d}' {
-                        cluster.has_base = true;
-                    }
-                    cluster.column_end = cluster_width_end(*cluster, cluster.column_start);
-                    column = cluster.column_end;
-                }
-            } else {
-                let mut cluster = Cluster {
-                    byte_start: byte,
-                    byte_end: end,
-                    column_start: column,
-                    column_end: column,
-                    has_base: !combining && character != '\u{200d}',
-                    wide: is_wide(character),
-                    emoji: is_emoji(character) || regional,
-                    regional_count: u8::from(regional),
-                    tab: character == '\t',
-                };
-                cluster.column_end = cluster_width_end(cluster, column);
-                column = cluster.column_end;
-                geometry.clusters.push(cluster);
-            }
-            join_next = character == '\u{200d}';
+        for pair in boundaries.windows(2) {
+            let byte_start = pair[0];
+            let byte_end = pair[1];
+            let slice = &text[byte_start..byte_end];
+            let width = cluster_width(slice, column);
+            clusters.push(Cluster {
+                byte_start,
+                byte_end,
+                column_start: column,
+                column_end: column.saturating_add(width),
+            });
+            column = column.saturating_add(width);
         }
-        geometry.end_column = column;
-        geometry
+        Self {
+            clusters,
+            text_len: text.len(),
+            end_column: column,
+        }
     }
 
     /// Returns the complete-window byte length.
@@ -154,11 +128,6 @@ impl LineGeometry {
         self.text_len
     }
 
-    /// Returns byte offsets where shaped content crosses a soft-wrap cell limit.
-    pub(in crate::view) fn wrap_breaks(&self, columns: u64) -> Vec<u64> {
-        self.wrap_breaks_after(columns, 0).0
-    }
-
     /// Continues wrap measurement from one bounded fragment into the next.
     pub(in crate::view) fn wrap_breaks_after(
         &self,
@@ -178,35 +147,27 @@ impl LineGeometry {
         }
         (breaks, row_fill)
     }
-
-    /// Maps an endpoint to a wrapped row while respecting forward or backward cluster affinity.
-    pub(in crate::view) fn wrapped_position_with_affinity(
-        &self,
-        byte: usize,
-        columns: u64,
-        forward: bool,
-    ) -> (u64, u64) {
-        let target = self.snap_byte(byte, forward);
-        let column = self.column_at_byte(target, forward);
-        let breaks = self.wrap_breaks(columns);
-        let segment = breaks.partition_point(|boundary| *boundary <= target as u64) as u64;
-        let segment_start_byte = breaks
-            .get(segment.saturating_sub(1) as usize)
-            .copied()
-            .unwrap_or(0) as usize;
-        let start_column = self.column_at_byte(segment_start_byte, false);
-        (segment, column.saturating_sub(start_column))
-    }
 }
 
-fn cluster_width_end(cluster: Cluster, column: u64) -> u64 {
-    if cluster.byte_start < cluster.byte_end && cluster.has_base {
-        if cluster.tab {
-            return column.saturating_add(4 - column % 4);
-        }
-        return column.saturating_add(if cluster.wide || cluster.emoji { 2 } else { 1 });
+/// Computes the display-cell width of one grapheme cluster at the given start column.
+fn cluster_width(slice: &str, column: u64) -> u64 {
+    if slice.is_empty() {
+        return 0;
     }
-    column
+    let first_char = slice.chars().next();
+    if first_char == Some('\t') {
+        return 4 - column % 4;
+    }
+    // Control characters (CR, LF, etc.) occupy no display cell.
+    if first_char.is_some_and(|ch| ch.is_control()) {
+        return 0;
+    }
+    // A cluster of only combining marks or ZWJ has no base cell.
+    let has_base = slice.chars().any(|ch| !is_extend(ch) && ch != '\u{200d}');
+    if !has_base {
+        return 0;
+    }
+    if slice.chars().any(is_wide) { 2 } else { 1 }
 }
 
 fn is_extend(character: char) -> bool {
@@ -223,15 +184,6 @@ fn is_extend(character: char) -> bool {
             | 0xe0100..=0xe01ef
             | 0x1f3fb..=0x1f3ff
     )
-}
-
-fn is_regional_indicator(character: char) -> bool {
-    (0x1f1e6..=0x1f1ff).contains(&(character as u32))
-}
-
-fn is_emoji(character: char) -> bool {
-    let value = character as u32;
-    matches!(value, 0x1f000..=0x1faff | 0x2600..=0x27bf)
 }
 
 fn is_wide(character: char) -> bool {
@@ -277,6 +229,7 @@ fn is_wide(character: char) -> bool {
             | 0xfe30..=0xfe6f
             | 0xff01..=0xff60
             | 0xffe0..=0xffe6
+            | 0x1f000..=0x1faff
             | 0x20000..=0x3fffd
     )
 }
@@ -285,25 +238,52 @@ fn is_wide(character: char) -> bool {
 mod tests {
     use super::LineGeometry;
 
-    /// Keeps ASCII, CJK, marks, joined emoji, and tabs on their shaped cell boundaries.
+    /// Keeps ASCII, CJK, marks, joined emoji, CRLF, and tabs on shaped cell boundaries.
     #[test]
     fn shaped_geometry_round_trips_supported_graphemes() {
-        let samples = [
+        let samples: [(&str, Vec<usize>, u64); 6] = [
             ("abc", vec![0, 1, 2, 3], 3),
             ("中", vec![0, 3], 2),
             ("e\u{301}", vec![0, 3], 1),
             ("👩\u{200d}💻", vec![0, 11], 2),
             ("a\tb", vec![0, 1, 2, 3], 5),
+            ("\r\n", vec![0, 2], 0),
         ];
         for (text, boundaries, width) in samples {
             let geometry = LineGeometry::new(text, 0);
-            assert_eq!(geometry.end_column(), width);
+            assert_eq!(geometry.end_column(), width, "{text:?}");
             for boundary in boundaries {
-                assert_eq!(geometry.snap_byte(boundary, false), boundary);
+                assert_eq!(geometry.snap_byte(boundary, false), boundary, "{text:?}");
             }
         }
         let combining = LineGeometry::new("e\u{301}", 0);
         assert_eq!(combining.snap_byte(1, false), 0);
         assert_eq!(combining.snap_byte(1, true), 3);
+    }
+
+    /// Verifies CRLF is one cluster and ZWJ emoji is one cluster with correct widths.
+    #[test]
+    fn crlf_and_zwj_are_single_clusters() {
+        let crlf = LineGeometry::new("a\r\nb", 0);
+        assert_eq!(crlf.snap_byte(2, false), 1);
+        assert_eq!(crlf.snap_byte(2, true), 3);
+
+        let zwj = LineGeometry::new("👩\u{200d}💻x", 0);
+        assert_eq!(zwj.snap_byte(5, false), 0);
+        assert_eq!(zwj.snap_byte(5, true), 11);
+        assert_eq!(zwj.end_column(), 3);
+    }
+
+    /// Confirms soft-wrap breaks fall on grapheme boundaries across bounded fragments.
+    #[test]
+    fn soft_wrap_breaks_respect_grapheme_boundaries() {
+        // Clusters: a(0..1,w1) b(1..2,w1) CJK(2..5,w2) c(5..6,w1) d(6..7,w1).
+        // At 3 columns: a+b fill 2 cells, CJK needs 2 more (2+2>3) so break at byte 2.
+        // Then CJK+c fill 3 cells, d needs 1 more (3+1>3) so break at byte 6.
+        let geometry = LineGeometry::new("ab中cd", 0);
+        let (breaks, _) = geometry.wrap_breaks_after(3, 0);
+        assert_eq!(breaks, vec![2, 6]);
+        let (breaks, fill) = geometry.wrap_breaks_after(3, 2);
+        assert!(!breaks.is_empty() || fill > 0);
     }
 }
