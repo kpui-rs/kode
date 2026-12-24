@@ -3,7 +3,7 @@
 //! Transport pumping, receipt completion, and worker publication helpers.
 
 use super::super::credit::{CreditLedger, WriteReceipt};
-use super::super::{PublishedState, TerminalSessionState};
+use super::super::{PublishedState, TerminalSessionEvent, TerminalSessionState};
 use super::PendingWrite;
 use crate::GridDelta;
 use crate::PtyTransport;
@@ -132,10 +132,6 @@ pub(super) fn mark_faulted(
     pending: &mut VecDeque<PendingWrite>,
     helper_pending: &mut HashMap<u64, (usize, Arc<WriteReceipt>)>,
 ) {
-    published.status.store(
-        TerminalSessionState::Faulted as u8,
-        std::sync::atomic::Ordering::Release,
-    );
     for write in pending.drain(..) {
         write.receipt.fail();
     }
@@ -143,6 +139,7 @@ pub(super) fn mark_faulted(
         receipt.fail();
     }
     credit.fail();
+    published.transition(TerminalSessionState::Faulted);
 }
 
 /// Publishes one immutable delta and notifies the UI only on an empty-to-full mailbox transition.
@@ -162,6 +159,7 @@ pub(super) fn publish(
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         wake();
     }
+    published.emit(TerminalSessionEvent::DeltaPublished);
 }
 
 pub(super) struct ParserTarget<'a> {

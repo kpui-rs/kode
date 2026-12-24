@@ -9,7 +9,7 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
-use crate::GridDelta;
+use crate::{GridDelta, PtyTransport};
 use credit::{CreditLedger, lock_recover};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -20,6 +20,18 @@ use std::time::Duration;
 use worker::{TransportSpec, WorkerCommand};
 
 pub use credit::{CancellationToken, WRITE_CREDIT_BYTES, WriteReport};
+
+/// Internal worker notifications used by the decoupled session manager.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TerminalSessionEvent {
+    /// A new immutable delta is available in the session mailbox.
+    DeltaPublished,
+    /// The worker published a new supervised lifecycle state.
+    StateChanged(TerminalSessionState),
+}
+
+/// Type-erased internal listener; the callback never owns the session or manager.
+pub(crate) type TerminalEventHook = Arc<dyn Fn(TerminalSessionEvent) + Send + Sync>;
 
 const COMMAND_CAPACITY: usize = 64;
 
@@ -48,13 +60,41 @@ pub enum TerminalSessionState {
     Faulted = 2,
 }
 
-#[derive(Debug)]
 pub(super) struct PublishedState {
     pub(super) latest: Mutex<Option<GridDelta>>,
     pub(super) ready: Condvar,
     pub(super) running: AtomicBool,
     pub(super) status: AtomicU8,
     pub(super) notification_count: AtomicU64,
+    events: Mutex<Option<TerminalEventHook>>,
+}
+
+impl core::fmt::Debug for PublishedState {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("PublishedState")
+            .field("running", &self.running.load(Ordering::Acquire))
+            .field("status", &self.status.load(Ordering::Acquire))
+            .finish_non_exhaustive()
+    }
+}
+
+impl PublishedState {
+    /// Emits after releasing mailbox locks so listeners can safely call back into the manager.
+    pub(crate) fn emit(&self, event: TerminalSessionEvent) {
+        let hook = lock_recover(&self.events).clone();
+        if let Some(hook) = hook {
+            hook(event);
+        }
+    }
+
+    /// Publishes only real status edges, including faults raised before teardown starts.
+    pub(crate) fn transition(&self, state: TerminalSessionState) {
+        let previous = self.status.swap(state as u8, Ordering::AcqRel);
+        if previous != state as u8 {
+            self.emit(TerminalSessionEvent::StateChanged(state));
+        }
+    }
 }
 
 struct SessionInner {
@@ -155,6 +195,16 @@ impl TerminalSession {
         Self::start(cols, rows, TransportSpec::Helper(command.into()), wake)
     }
 
+    /// Starts a session around an injected transport for deterministic loopback and mock tests.
+    pub fn spawn_with_transport(
+        cols: u16,
+        rows: u16,
+        transport: Box<dyn PtyTransport>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
+        Self::start(cols, rows, TransportSpec::InjectedPty(transport), wake)
+    }
+
     fn start(
         cols: u16,
         rows: u16,
@@ -168,6 +218,7 @@ impl TerminalSession {
             running: AtomicBool::new(true),
             status: AtomicU8::new(TerminalSessionState::Running as u8),
             notification_count: AtomicU64::new(0),
+            events: Mutex::new(None),
         });
         let credit = Arc::new(CreditLedger::new());
         let worker_state = Arc::clone(&published);
@@ -223,6 +274,7 @@ impl TerminalSession {
                     running: AtomicBool::new(false),
                     status: AtomicU8::new(TerminalSessionState::Exited as u8),
                     notification_count: AtomicU64::new(0),
+                    events: Mutex::new(None),
                 }),
                 credit,
                 join: Mutex::new(None),
@@ -231,6 +283,11 @@ impl TerminalSession {
                 stopped: AtomicBool::new(true),
             }),
         }
+    }
+
+    /// Attaches an internal listener without changing the legacy wake callback.
+    pub(crate) fn set_event_hook(&self, hook: TerminalEventHook) {
+        *lock_recover(&self.inner.published.events) = Some(hook);
     }
 
     /// Takes the latest published delta, if one is waiting.

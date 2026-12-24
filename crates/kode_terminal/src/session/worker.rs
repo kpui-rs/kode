@@ -38,7 +38,6 @@ pub(super) enum TransportSpec {
     LoopbackDelayed(Duration),
     #[cfg(test)]
     InjectedHelper(PtyHelperClient),
-    #[cfg(test)]
     InjectedPty(Box<dyn PtyTransport>),
 }
 
@@ -130,11 +129,8 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<()>> {
                     published
                         .running
                         .store(false, std::sync::atomic::Ordering::Release);
-                    published.status.store(
-                        TerminalSessionState::Faulted as u8,
-                        std::sync::atomic::Ordering::Release,
-                    );
                     credit.fail();
+                    published.transition(TerminalSessionState::Faulted);
                     published.ready.notify_all();
                     return;
                 }
@@ -165,22 +161,21 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<()>> {
 impl Drop for WorkerExitGuard {
     /// Converts an unexpected worker unwind into a transport fault and wakes waiters.
     fn drop(&mut self) {
-        if self
+        let faulted = self
             .published
             .status
             .load(std::sync::atomic::Ordering::Acquire)
-            == TerminalSessionState::Running as u8
-        {
-            self.published.status.store(
-                TerminalSessionState::Faulted as u8,
-                std::sync::atomic::Ordering::Release,
-            );
+            == TerminalSessionState::Running as u8;
+        if faulted {
             self.credit.fail();
         }
         self.published
             .running
             .store(false, std::sync::atomic::Ordering::Release);
         self.published.ready.notify_all();
+        if faulted {
+            self.published.transition(TerminalSessionState::Faulted);
+        }
     }
 }
 
@@ -200,7 +195,6 @@ fn create_backend(transport: TransportSpec, cols: u16, rows: u16) -> io::Result<
             .map_err(helper_io_error),
         #[cfg(test)]
         TransportSpec::InjectedHelper(client) => Ok(WorkerBackend::Helper(client)),
-        #[cfg(test)]
         TransportSpec::InjectedPty(pty) => Ok(WorkerBackend::Pty(pty)),
     }
 }
@@ -446,12 +440,10 @@ impl WorkerContext {
             TerminalSessionState::Exited
         };
         self.published
-            .status
-            .store(status as u8, std::sync::atomic::Ordering::Release);
-        self.published
             .running
             .store(false, std::sync::atomic::Ordering::Release);
         self.published.ready.notify_all();
+        self.published.transition(status);
     }
 
     /// Fails queued receipts and write credit after an explicit transport error.

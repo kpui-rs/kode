@@ -16,6 +16,7 @@ pub mod conpty_win32;
 pub mod driver;
 pub mod grid;
 pub mod helper;
+pub mod manager;
 pub mod pty_unix;
 pub mod session;
 pub mod utf8_stream;
@@ -25,6 +26,7 @@ pub use conpty_win32::{ConPty, ConPtyError};
 pub use driver::{TerminalDriver, TerminalProps, TerminalViewState};
 pub use grid::{ScrollbackBudget, TermGrid, global_scrollback_budget};
 pub use helper::{HelperError, HelperMessage, PtyHelperClient, maybe_run_pty_helper_from_args};
+pub use manager::*;
 #[cfg(unix)]
 pub use pty_unix::UnixPty;
 pub use pty_unix::UnixPtyError;
