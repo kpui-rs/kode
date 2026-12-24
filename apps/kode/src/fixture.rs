@@ -2,50 +2,101 @@
 
 //! Shared native and headless runtime construction for the stateful Kode workbench.
 
+mod host;
+
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
 use kode_core::WorkbenchSettings;
 use kpui::host::RuntimeHost;
-use kpui::prelude::{AppRuntime, HeadlessHost, ThemeTokens, WindowConfig};
+use kpui::prelude::{AppRuntime, HeadlessHost, WindowConfig, WindowId};
 use kpui::types::ScopeId;
 
+use self::host::WorkbenchHost;
+use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::{KodeWorkbench, WorkbenchApp};
 
-pub(crate) const WINDOW_TITLE: &str = "kode  Project / File  Quick Open";
+pub(crate) const WINDOW_TITLE: &str = "Kode";
 pub(crate) const DEFAULT_VIEWPORT: kpui::types::Size<kpui::prelude::Px> =
     kpui::types::Size::new(kpui::prelude::Px(1440.0), kpui::prelude::Px(900.0));
 
 /// Holds the concrete runtime and controller handle so tests and automation inspect the same state.
 pub(crate) struct WorkbenchSession<H: RuntimeHost> {
-    pub(crate) runtime: AppRuntime<WorkbenchApp, H>,
+    pub(crate) runtime: AppRuntime<WorkbenchApp, WorkbenchHost<H>>,
     pub(crate) scope: ScopeId,
     pub(crate) controller: Rc<RefCell<KodeWorkbench>>,
 }
 
+impl<H: RuntimeHost> WorkbenchSession<H> {
+    /// Dispatches a typed action and synchronizes the active v7 runtime palette.
+    pub(crate) fn dispatch_message(&mut self, message: WorkbenchMsg) -> Result<(), String> {
+        self.runtime
+            .dispatch_message(message)
+            .map_err(|error| format!("workbench message dispatch failed: {error}"))?;
+        self.sync_palette()
+    }
+
+    /// Activates one committed native slot and synchronizes the active v7 runtime palette.
+    pub(crate) fn activate(&mut self, slot_index: usize) -> Result<(), String> {
+        let scope = self.scope;
+        self.runtime
+            .activate(scope, slot_index)
+            .map_err(|error| format!("workbench slot activation failed: {error}"))?;
+        self.sync_palette()
+    }
+
+    /// Applies the current theme to KPUI's palette and presents a fresh derived frame.
+    pub(crate) fn sync_palette(&mut self) -> Result<(), String> {
+        let theme = self
+            .runtime
+            .state()
+            .map_err(|error| format!("workbench state read failed: {error}"))?
+            .0
+            .shell
+            .theme;
+        self.runtime.set_palette(theme.palette());
+        self.runtime
+            .rebuild_frame()
+            .map_err(|error| format!("workbench palette frame failed: {error}"))?;
+        Ok(())
+    }
+}
+
 /// Builds the stateful controller, shared app facade, root scope, and first planned frame.
-fn create_workbench_runtime<H: RuntimeHost>(
+pub(crate) fn create_workbench_runtime<H: RuntimeHost>(
     settings: &WorkbenchSettings,
     host: H,
     root: impl AsRef<Path>,
+    window_id: WindowId,
 ) -> Result<WorkbenchSession<H>, String> {
     let controller = Rc::new(RefCell::new(KodeWorkbench::new(root)?));
-    let app = WorkbenchApp::new(Rc::clone(&controller), settings);
+    let host = WorkbenchHost::new(host, window_id);
+    let viewport = host.viewport();
+    let shared = host.viewport_share();
+    let app = WorkbenchApp::new(Rc::clone(&controller), settings)
+        .with_host_context(viewport, shared, window_id);
     let mut runtime = AppRuntime::new(app, host)
         .map_err(|error| format!("workbench app registration failed: {error}"))?;
-    runtime.set_palette(ThemeTokens::dark().to_palette());
+    let theme = runtime
+        .state()
+        .map_err(|error| format!("initial workbench state failed: {error}"))?
+        .0
+        .shell
+        .theme;
+    runtime.set_palette(theme.palette());
     let scope = runtime
         .create_scope()
         .map_err(|error| format!("workbench root scope failed: {error}"))?;
-    runtime
-        .rebuild_frame()
-        .map_err(|error| format!("workbench first frame failed: {error}"))?;
-    Ok(WorkbenchSession {
+    let mut session = WorkbenchSession {
         runtime,
         scope,
         controller,
-    })
+    };
+    session
+        .sync_palette()
+        .map_err(|error| format!("workbench first frame failed: {error}"))?;
+    Ok(session)
 }
 
 /// Builds a real workbench frame and verifies committed text plus visible scene geometry.
@@ -55,13 +106,27 @@ pub(crate) fn fixture_smoke_summary(
     root: impl AsRef<Path>,
 ) -> Result<String, String> {
     let host = HeadlessHost::new(descriptor.initial_size());
-    let session = create_workbench_runtime(settings, host, root)
+    let mut session = create_workbench_runtime(settings, host, root, WindowId::INVALID)
         .map_err(|error| format!("headless workbench frame build failed: {error}"))?;
+    let menu_slot = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .and_then(|slots| {
+            slots.iter().position(|slot| {
+                slot.key == kpui::prelude::NodeKey::from_str("kode/topbar/menu")
+                    && slot.binding != kpui::prelude::Slot::NONE_INDEX
+            })
+        });
+    if let Some(index) = menu_slot {
+        session.activate(index)?;
+    }
+    session.dispatch_message(WorkbenchMsg::Noop)?;
     let slots = session
         .runtime
         .kernel()
         .committed_scope_slots(session.scope)
-        .ok_or_else(|| "workbench root scope was not committed".to_owned())?;
+        .ok_or_else(|| "workbench root scope was not committed".to_string())?;
     let text_nodes = slots
         .iter()
         .filter(|slot| {
@@ -74,15 +139,15 @@ pub(crate) fn fixture_smoke_summary(
         .count();
     let frame = session.runtime.frame_plan();
     if text_nodes == 0 || frame.quads().is_empty() || frame.damage().is_empty() {
-        return Err("headless workbench frame did not emit real text and chrome quads".to_owned());
+        return Err("headless workbench frame did not emit real text and chrome quads".to_string());
     }
     if frame.viewport().width.0 <= 0 || frame.viewport().height.0 <= 0 {
-        return Err("headless workbench frame has an invalid viewport".to_owned());
+        return Err("headless workbench frame has an invalid viewport".to_string());
     }
     let semantic = session
         .controller
         .try_borrow()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?
+        .map_err(|_| "workbench controller is already borrowed".to_string())?
         .inspect_summary()
         .to_json();
     Ok(format!(
@@ -114,11 +179,12 @@ pub(crate) fn run_native_workbench(
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = (settings, descriptor, root);
-        return Err("native Kode desktop launch is unsupported on this target".to_owned());
+        return Err("native Kode desktop launch is unsupported on this target".to_string());
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let mut session = create_workbench_runtime(settings, host, root)
+        let window_id = host.window();
+        let mut session = create_workbench_runtime(settings, host, root, window_id)
             .map_err(|error| format!("native workbench composition failed: {error}"))?;
         session
             .runtime
@@ -141,5 +207,10 @@ mod tests {
         assert!(summary.contains("\"text_nodes\":"));
         assert!(summary.contains("\"quads\":"));
         assert!(summary.contains("\"zero_panic\":true"));
+    }
+
+    #[test]
+    fn native_window_title_is_clean() {
+        assert_eq!(WINDOW_TITLE, "Kode");
     }
 }

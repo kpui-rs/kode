@@ -1,10 +1,13 @@
 // @author kongweiguang
 
-//! Redacted semantic and presentation snapshots for the workbench controller.
+//! Redacted semantic snapshots and bounded v7 presentation projections.
 
-use kode_buffer::SavePhase;
-use kode_buffer::TextEncoding;
-use kpui::types::RowKey;
+use kode_buffer::{SavePhase, TextEncoding};
+use kode_core::services::{CloseNegotiationReport, ViewId};
+use kode_core::workspace::GitFileStatus;
+
+use crate::explorer::ExplorerRow;
+use crate::search_panel::SearchPanelState;
 
 /// Redacted state exposed to MCP and CLI automation without document bodies or local paths.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,20 +55,143 @@ impl InspectSummary {
     }
 }
 
-/// Workbench values needed by chrome emission; file contents are limited to visible editor lines.
+/// One grapheme-safe syntax range; emission maps its semantic kind to a themed `StyleId`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SyntaxSpanView {
+    pub(crate) start_byte: u32,
+    pub(crate) end_byte: u32,
+    pub(crate) kind: SyntaxKind,
+}
+
+/// Semantic syntax colors shared by Dark and Light token tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SyntaxKind {
+    Body,
+    Comment,
+    Keyword,
+    Type,
+    Function,
+    String,
+    Number,
+    Attribute,
+    Tag,
+    MarkdownCode,
+}
+
+/// One visible physical editor line read through `line_to_offset` and `read_range`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EditorLineView {
+    pub(crate) number: u64,
+    pub(crate) text: String,
+    pub(crate) spans: Vec<SyntaxSpanView>,
+}
+
+/// One real registry view shown as a tab, with a display label unique among open tabs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TabView {
+    pub(crate) view_id: ViewId,
+    pub(crate) label: String,
+    pub(crate) path: String,
+    pub(crate) active: bool,
+    pub(crate) dirty: bool,
+    pub(crate) markdown: bool,
+}
+
+/// One bounded global-search result row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SearchHitView {
+    pub(crate) path: String,
+    pub(crate) line: u64,
+    pub(crate) column: u64,
+    pub(crate) matched_text: String,
+}
+
+/// Search controller state projected without exposing worker or generation internals.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SearchView {
+    pub(crate) state: SearchPanelState,
+    pub(crate) hits: Vec<SearchHitView>,
+    pub(crate) files_scanned: usize,
+    pub(crate) truncated: bool,
+}
+
+/// One live local declaration in the Outline dock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutlineRow {
+    pub(crate) name: String,
+    pub(crate) kind: &'static str,
+    pub(crate) line: u64,
+}
+
+/// One changed path retained by the live Git panel for the Wave 5 Commit shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CommitFileView {
+    pub(crate) path: String,
+    pub(crate) badge: &'static str,
+    pub(crate) status: GitFileStatus,
+}
+
+/// Error and warning totals safe to show in the branchless statusbar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DiagnosticCounts {
+    pub(crate) errors: usize,
+    pub(crate) warnings: usize,
+}
+
+/// One of the four close-veto categories and its bounded human-readable details.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloseCategoryView {
+    pub(crate) label: &'static str,
+    pub(crate) count: usize,
+    pub(crate) details: Vec<String>,
+}
+
+/// Complete native in-window close confirmation projection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloseView {
+    pub(crate) categories: [CloseCategoryView; 4],
+}
+
+impl CloseView {
+    /// Projects all four categories, including empty ones, so approval never hides a blocker class.
+    pub(crate) fn from_report(report: &CloseNegotiationReport) -> Self {
+        Self {
+            categories: [
+                category("未保存文档", report.dirty_documents()),
+                category("待发布保存", report.pending_publications()),
+                category("活动终端", report.active_terminals()),
+                category("待落盘恢复写入", report.pending_wal_writes()),
+            ],
+        }
+    }
+}
+
+/// Workbench values needed by chrome emission; contents are limited to visible viewports.
+#[derive(Clone, Debug)]
 pub(crate) struct WorkbenchView {
     pub(crate) title: String,
-    pub(crate) explorer_rows: Vec<(RowKey, String, u16)>,
-    pub(crate) editor_lines: Vec<String>,
+    pub(crate) explorer_rows: Vec<ExplorerRow>,
+    pub(crate) editor_lines: Vec<EditorLineView>,
+    pub(crate) editor_error: Option<String>,
+    pub(crate) tabs: Vec<TabView>,
+    pub(crate) active_path: String,
+    pub(crate) breadcrumb: String,
+    pub(crate) has_active_document: bool,
     pub(crate) branch: String,
     pub(crate) changes: usize,
     pub(crate) cursor_line: u64,
     pub(crate) cursor_column: u64,
     pub(crate) encoding: &'static str,
+    pub(crate) eol: &'static str,
+    pub(crate) language: &'static str,
     pub(crate) vim_badge: Option<&'static str>,
     pub(crate) preview_label: &'static str,
-    pub(crate) terminal_label: &'static str,
+    pub(crate) terminal_label: String,
+    pub(crate) search: SearchView,
+    pub(crate) outline: Vec<OutlineRow>,
+    pub(crate) commit_files: Vec<CommitFileView>,
+    pub(crate) diagnostics: DiagnosticCounts,
+    pub(crate) close: Option<CloseView>,
 }
 
 /// Uses stable encoding labels in product chrome rather than implementation debug strings.
@@ -77,5 +203,21 @@ pub(crate) const fn encoding_label(encoding: TextEncoding) -> &'static str {
         TextEncoding::Gbk => "GBK",
         TextEncoding::Gb18030 => "GB18030",
         TextEncoding::ShiftJis => "Shift-JIS",
+    }
+}
+
+/// Converts one close category while bounding detail text to the first four blockers.
+fn category(
+    label: &'static str,
+    blockers: &[kode_core::services::CloseBlocker],
+) -> CloseCategoryView {
+    CloseCategoryView {
+        label,
+        count: blockers.len(),
+        details: blockers
+            .iter()
+            .take(4)
+            .map(|blocker| blocker.detail().to_string())
+            .collect(),
     }
 }

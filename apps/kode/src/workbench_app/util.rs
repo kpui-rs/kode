@@ -4,35 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kode_buffer::{ByteOffset, TextBuffer};
-
-use super::editor::DocumentTab;
-
-const MAX_VISIBLE_LINES: u64 = 20;
-const MAX_VISIBLE_LINE_BYTES: u64 = 4096;
-
-/// Reads one bounded first viewport and truncates long lines at valid UTF-8 boundaries.
-pub(crate) fn visible_lines(tab: &DocumentTab) -> Vec<String> {
-    let buffer = tab.buffer();
-    let count = buffer.line_count().min(MAX_VISIBLE_LINES);
-    let mut lines = Vec::new();
-    for line in 0..count {
-        let Ok(start) = buffer.line_to_offset(line) else {
-            break;
-        };
-        let end = buffer
-            .line_to_offset(line.saturating_add(1))
-            .unwrap_or(ByteOffset(buffer.len()));
-        let bounded_end = ByteOffset(start.0.saturating_add(MAX_VISIBLE_LINE_BYTES).min(end.0));
-        let Ok(bytes) = buffer.read_range(start, bounded_end) else {
-            continue;
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let line_text = text.trim_end_matches(['\r', '\n']);
-        lines.push(line_text.chars().take(240).collect());
-    }
-    lines
-}
+use kode_buffer::TextBuffer;
 
 /// Resolves the process workspace root for default native launch and CLI modes.
 pub(crate) fn current_workspace_root() -> Result<PathBuf, String> {

@@ -6,8 +6,26 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use kode_buffer::TextBuffer;
+use kode_core::workspace::GitFileStatus;
 use kode_git::{GitCliRepo, GitCommitOutcome, GitDiffSnapshot, HunkId, SideBySideView};
 use kpui::types::DocPx;
+
+/// One live changed path projected from Git's porcelain status output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GitChangedFile {
+    pub(crate) path: String,
+    pub(crate) status: GitFileStatus,
+}
+
+impl GitChangedFile {
+    /// Returns the compact Explorer and Commit badge for this status.
+    pub(crate) const fn badge(&self) -> &'static str {
+        match self.status.badge_text() {
+            Some(badge) => badge,
+            None => "M",
+        }
+    }
+}
 
 /// Repository panel state retained independently from the editor buffer.
 #[derive(Debug)]
@@ -16,6 +34,7 @@ pub(crate) struct GitPanel {
     repo: Option<GitCliRepo>,
     branch: String,
     change_count: usize,
+    changed_files: Vec<GitChangedFile>,
     diff: Option<GitDiffSnapshot>,
     diff_rows: u64,
     last_warning: Option<String>,
@@ -31,6 +50,7 @@ impl GitPanel {
             repo,
             branch: String::from("No repository"),
             change_count: 0,
+            changed_files: Vec::new(),
             diff: None,
             diff_rows: 0,
             last_warning: None,
@@ -52,7 +72,8 @@ impl GitPanel {
         } else {
             branch
         };
-        self.change_count = status.lines().filter(|line| !line.is_empty()).count();
+        self.changed_files = parse_changed_files(&status);
+        self.change_count = self.changed_files.len();
         Ok(())
     }
 
@@ -157,6 +178,19 @@ impl GitPanel {
         self.change_count
     }
 
+    /// Returns the live changed-path projection used by Explorer and the Commit shell.
+    pub(crate) fn changed_files(&self) -> &[GitChangedFile] {
+        &self.changed_files
+    }
+
+    /// Resolves one path's current badge without maintaining a second Git status cache.
+    pub(crate) fn status_for(&self, path: &str) -> Option<GitFileStatus> {
+        self.changed_files
+            .iter()
+            .find(|file| file.path == path)
+            .map(|file| file.status)
+    }
+
     /// Returns the active hunk identity for the interactive diff row action.
     #[allow(
         dead_code,
@@ -197,6 +231,35 @@ impl GitPanel {
     pub(crate) const fn is_available(&self) -> bool {
         self.repo.is_some()
     }
+}
+
+/// Parses portable short-status rows while preserving the last good projection on command failure.
+fn parse_changed_files(status: &str) -> Vec<GitChangedFile> {
+    status
+        .lines()
+        .filter_map(|line| {
+            let code = line.get(..2)?;
+            let raw_path = line.get(3..)?.trim();
+            if raw_path.is_empty() {
+                return None;
+            }
+            let path = raw_path
+                .rsplit_once(" -> ")
+                .map_or(raw_path, |(_, destination)| destination);
+            let status = match code {
+                "??" => GitFileStatus::Untracked,
+                "!!" => GitFileStatus::Ignored,
+                "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => GitFileStatus::Conflict,
+                _ if code.contains('D') => GitFileStatus::Deleted,
+                _ if code.contains('A') => GitFileStatus::Added,
+                _ => GitFileStatus::Modified,
+            };
+            Some(GitChangedFile {
+                path: path.to_string(),
+                status,
+            })
+        })
+        .collect()
 }
 
 /// Runs one bounded Git command and rejects failed or non-UTF-8 status output.

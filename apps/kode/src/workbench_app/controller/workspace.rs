@@ -15,6 +15,40 @@ impl KodeWorkbench {
             .map_err(|error| format!("explorer expansion could not start: {error}"))
     }
 
+    /// Toggles one real Explorer directory through the app-owned collapsed projection.
+    pub(crate) fn toggle_directory(&mut self, relative_directory: &str) -> Result<bool, String> {
+        self.explorer
+            .toggle_directory(relative_directory)
+            .map_err(|error| format!("explorer toggle could not start: {error}"))
+    }
+
+    /// Collapses all projected directories without discarding their stable row identities.
+    pub(crate) fn collapse_all_directories(&mut self) {
+        self.explorer.collapse_all();
+    }
+
+    /// Refreshes loaded Explorer directories and the explicit Git projection boundary.
+    pub(crate) fn refresh_workspace(&mut self) -> Result<(), String> {
+        self.explorer
+            .refresh_loaded()
+            .map_err(|error| format!("explorer refresh could not start: {error}"))?;
+        self.refresh_git_boundary();
+        Ok(())
+    }
+
+    /// Expands only the active file's ancestors and selects its stable Explorer row.
+    pub(crate) fn locate_active_file(&mut self) -> Result<(), String> {
+        let Some(path) = self.active_tab().map(|tab| tab.display_path().to_string()) else {
+            return Ok(());
+        };
+        if path == "Welcome" {
+            return Ok(());
+        }
+        self.explorer
+            .locate(&path)
+            .map_err(|error| format!("active file could not be located: {error}"))
+    }
+
     /// Polls completed explorer and search generations on the app-owned frame boundary.
     pub(crate) fn poll_services(&mut self) -> (usize, usize) {
         (self.poll_explorer(), self.poll_search())
@@ -45,8 +79,19 @@ impl KodeWorkbench {
 
     /// Starts a generation-aware global search over the workspace source.
     pub(crate) fn search(&mut self, query: impl Into<String>) -> Result<(), String> {
+        self.search_with_options(SearchQuery::new(query))
+    }
+
+    /// Starts a generation with the panel's current case, word-boundary, and regex options.
+    pub(crate) fn search_with_options(&mut self, query: SearchQuery) -> Result<(), String> {
+        if query.pattern.trim().is_empty() {
+            self.search
+                .close_panel()
+                .map_err(|error| format!("workspace search could not close: {error}"))?;
+            return Ok(());
+        }
         self.search
-            .update_query(SearchQuery::new(query))
+            .update_query(query)
             .map(|_| ())
             .map_err(|error| format!("workspace search could not start: {error}"))
     }

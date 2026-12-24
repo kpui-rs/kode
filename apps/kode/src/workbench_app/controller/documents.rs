@@ -4,13 +4,16 @@
 //! Registry-owned document open, edit, target-bound save, and projection operations.
 
 use kode_buffer::{ByteOffset, SaveOutcome};
-#[cfg(test)]
 use kode_core::services::ViewId;
-use kode_core::services::{DocumentId, OpenDocument, ResourceId, SaveStatus, SaveStatusRecord};
+use kode_core::services::{
+    DocumentId, OpenDocument, ResourceId, ResourceKey, SaveStatus, SaveStatusRecord,
+};
 
 use super::super::commands::CommandTarget;
 use super::super::util::cursor_coordinates;
 use super::KodeWorkbench;
+
+const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 
 impl KodeWorkbench {
     /// Opens one canonical file beneath the workspace root and focuses its authoritative view.
@@ -32,6 +35,60 @@ impl KodeWorkbench {
             .map_err(|error| format!("document buffer could not be opened: {error}"))?;
         self.refresh_active_document()?;
         Ok(opened)
+    }
+
+    /// Focuses one real registry view and refreshes every active-document projection.
+    pub(crate) fn activate_view(&mut self, view_id: ViewId) -> Result<(), String> {
+        self.registry
+            .focus_view(view_id)
+            .map_err(|error| format!("view activation failed: {error}"))?;
+        self.refresh_active_document()
+    }
+
+    /// Opens a fresh untitled view through the registry's independent resource namespace.
+    pub(crate) fn new_untitled(&mut self) -> Result<(), String> {
+        let serial = self.registry.document_count() as u64 + 1;
+        self.registry
+            .open_untitled(serial, "")
+            .map_err(|error| format!("untitled document could not be created: {error}"))?;
+        self.refresh_active_document()
+    }
+
+    /// Duplicates only the active view's resource edge, preserving its authoritative buffer.
+    pub(crate) fn split_active(&mut self) -> Result<(), String> {
+        let (key, display) = {
+            let tab = self
+                .active_tab()
+                .ok_or_else(|| "there is no active document to split".to_string())?;
+            (tab.resource_key().clone(), tab.display_path().to_string())
+        };
+        let opened = match key {
+            ResourceKey::File(path) => self.registry.open_file(path, display),
+            ResourceKey::Welcome => self.registry.open_welcome(""),
+            ResourceKey::Untitled(serial) => self.registry.open_untitled(serial, ""),
+            _ => return Err("this resource does not support an editor split".to_string()),
+        };
+        opened.map_err(|error| format!("editor split failed: {error}"))?;
+        self.refresh_active_document()
+    }
+
+    /// Opens the active Markdown buffer through the existing preview router.
+    pub(crate) fn preview_active_markdown(&mut self) -> Result<(), String> {
+        let source = {
+            let tab = self
+                .active_tab()
+                .ok_or_else(|| "there is no active Markdown document".to_string())?;
+            if !super::super::syntax::is_markdown_path(tab.display_path()) {
+                return Err("Markdown preview requires a .md or .markdown tab".to_string());
+            }
+            if tab.buffer().len() > MAX_PREVIEW_BYTES {
+                return Err("Markdown preview is limited to 1 MiB in this shell".to_string());
+            }
+            tab.buffer()
+                .read_text()
+                .map_err(|error| format!("Markdown preview source failed: {error}"))?
+        };
+        self.preview.open_markdown(&source)
     }
 
     /// Captures the current view, resource, document, and source generation for dispatch.
@@ -170,10 +227,11 @@ impl KodeWorkbench {
 
     /// Refreshes editor, LSP, and explicit Git projections after an open or view switch.
     fn refresh_active_document(&mut self) -> Result<(), String> {
-        let document_id = self
-            .registry
-            .active_document_id()
-            .ok_or_else(|| "there is no active document".to_string())?;
+        let Some(document_id) = self.registry.active_document_id() else {
+            self.editor.clear();
+            self.lsp.clear_stamp();
+            return Ok(());
+        };
         {
             let tab = self
                 .registry
@@ -185,6 +243,13 @@ impl KodeWorkbench {
         }
         self.refresh_git_document(document_id);
         Ok(())
+    }
+
+    /// Reuses the explicit open/save Git boundary for the Explorer refresh action.
+    pub(super) fn refresh_git_boundary(&mut self) {
+        if let Some(document_id) = self.registry.active_document_id() {
+            self.refresh_git(document_id);
+        }
     }
 
     /// Refreshes the saved document rather than whichever view became active later.
@@ -226,8 +291,7 @@ impl KodeWorkbench {
             });
     }
 
-    /// Closes one view in acceptance flows while retaining its document until negotiation.
-    #[cfg(test)]
+    /// Closes one view while retaining its document and dirty state until close negotiation.
     pub(crate) fn close_view(&mut self, view_id: ViewId) -> Result<(), String> {
         self.registry
             .close_view(view_id)

@@ -7,6 +7,7 @@
 
 //! Asynchronous explorer controller and immutable row snapshots for the Kode workbench.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +39,8 @@ pub struct ExplorerRow {
     pub status: GitFileStatus,
     /// Compact badge text or `None` for clean rows.
     pub badge: Option<&'static str>,
+    /// Whether this path is the current Explorer selection.
+    pub selected: bool,
 }
 
 /// Read-only explorer projection produced without filesystem access.
@@ -102,6 +105,8 @@ pub struct ExplorerController {
     workspace: WorkspaceTree,
     quick_open: QuickOpenIndex,
     pending: Vec<PendingExpansion>,
+    collapsed: BTreeSet<String>,
+    selected: Option<String>,
     mounted: bool,
 }
 
@@ -111,6 +116,8 @@ impl std::fmt::Debug for ExplorerController {
         f.debug_struct("ExplorerController")
             .field("mounted", &self.mounted)
             .field("pending_expansions", &self.pending.len())
+            .field("collapsed", &self.collapsed)
+            .field("selected", &self.selected)
             .field("workspace", &self.workspace)
             .finish_non_exhaustive()
     }
@@ -129,6 +136,8 @@ impl ExplorerController {
             workspace,
             quick_open,
             pending: Vec::new(),
+            collapsed: BTreeSet::new(),
+            selected: None,
             mounted: true,
         })
     }
@@ -205,19 +214,122 @@ impl ExplorerController {
             .iter()
             .filter_map(|flat| {
                 let entry = self.workspace.entry_by_key(flat.key())?;
+                let path = entry.path();
+                if self.hidden_by_collapsed_ancestor(path) {
+                    return None;
+                }
                 Some(ExplorerRow {
                     key: flat.key(),
-                    path: entry.path().to_owned(),
-                    label: entry.label().to_owned(),
+                    path: path.to_string(),
+                    label: entry.label().to_string(),
                     depth: flat.depth(),
-                    expanded: flat.is_expanded(),
+                    expanded: entry.is_dir()
+                        && self.workspace.is_loaded(path)
+                        && !self.collapsed.contains(path),
                     has_children: flat.has_children(),
                     status: entry.status(),
                     badge: entry.badge_text(),
+                    selected: self.selected.as_deref() == Some(path),
                 })
             })
             .collect();
         ExplorerSnapshot { rows }
+    }
+
+    /// Toggles one directory, starting lazy I/O only when a collapsed directory first opens.
+    pub fn toggle_directory(&mut self, directory: &str) -> Result<bool, ExplorerError> {
+        let entry = self
+            .workspace
+            .entry(directory)
+            .ok_or_else(|| WorkspaceError::InvalidRelativePath(directory.to_string()))?;
+        if !entry.is_dir() {
+            return Err(WorkspaceError::InvalidRelativePath(directory.to_string()).into());
+        }
+        let expanded = self.workspace.is_loaded(directory) && !self.collapsed.contains(directory);
+        if expanded {
+            self.collapsed.insert(directory.to_string());
+            return Ok(false);
+        }
+        self.collapsed.remove(directory);
+        if !self.workspace.is_loaded(directory) {
+            self.request_expand(directory)?;
+        }
+        Ok(true)
+    }
+
+    /// Collapses every projected directory while retaining stable identities for restoration.
+    pub fn collapse_all(&mut self) {
+        self.collapsed = self
+            .workspace
+            .known_paths()
+            .into_iter()
+            .filter(|path| {
+                !path.is_empty()
+                    && self
+                        .workspace
+                        .entry(path)
+                        .is_some_and(|entry| entry.is_dir())
+            })
+            .collect();
+    }
+
+    /// Reveals one path's ancestors and selects it without scanning unrelated directories.
+    pub fn locate(&mut self, path: &str) -> Result<(), ExplorerError> {
+        if self.workspace.entry(path).is_none() {
+            return Err(WorkspaceError::InvalidRelativePath(path.to_string()).into());
+        }
+        self.selected = Some(path.to_string());
+        let mut ancestor = path.to_string();
+        while let Some((parent, _)) = ancestor.rsplit_once('/') {
+            ancestor = parent.to_string();
+            self.collapsed.remove(&ancestor);
+            if !self.workspace.is_loaded(&ancestor) {
+                self.request_expand(&ancestor)?;
+            }
+        }
+        self.collapsed.remove("");
+        if !self.workspace.is_loaded("") {
+            self.request_expand("")?;
+        }
+        Ok(())
+    }
+
+    /// Re-reads only directories already loaded by the current Explorer projection.
+    pub fn refresh_loaded(&mut self) -> Result<(), ExplorerError> {
+        let directories: Vec<String> = self
+            .workspace
+            .known_paths()
+            .into_iter()
+            .filter(|path| {
+                self.workspace.is_loaded(path)
+                    && self
+                        .workspace
+                        .entry(path)
+                        .is_some_and(|entry| entry.is_dir())
+            })
+            .collect();
+        for directory in directories {
+            self.request_expand(directory)?;
+        }
+        Ok(())
+    }
+
+    /// Returns whether a collapsed ancestor hides this path from the flat projection.
+    fn hidden_by_collapsed_ancestor(&self, path: &str) -> bool {
+        if path.is_empty() {
+            return false;
+        }
+        if self.collapsed.contains("") {
+            return true;
+        }
+        let mut ancestor = path;
+        while let Some((parent, _)) = ancestor.rsplit_once('/') {
+            if self.collapsed.contains(parent) {
+                return true;
+            }
+            ancestor = parent;
+        }
+        false
     }
 
     /// Returns ranked quick-open paths from the current in-memory workspace projection.
@@ -255,6 +367,8 @@ impl ExplorerController {
             pending.cancel.store(true, Ordering::Release);
         }
         self.quick_open = QuickOpenIndex::default();
+        self.collapsed.clear();
+        self.selected = None;
     }
 
     /// Rebuilds the contiguous quick-open arena from paths already projected in memory.
