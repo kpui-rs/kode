@@ -5,20 +5,33 @@
 use std::time::Instant;
 
 use kode_buffer::DocumentRevision;
+use kode_git::diff_engine::{RepoDiffRequest, compute_repo_diff_document_with_request};
 use kode_git::{
     DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, RepositoryRevision,
-    compute_repo_diff_document, compute_visible_connectors,
+    compute_visible_connectors,
 };
 
 use super::hunk_ops::{execute_revert_hunk, execute_stage_hunk};
 use super::{DiffViewData, GitLogController};
 
-const DIFF_ROW_HEIGHT_PX: f64 = 20.0;
+pub(crate) const DIFF_ROW_HEIGHT_PX: f64 = 20.0;
 
 impl GitLogController {
     /// Returns whether the 1:1 Diff viewer is currently active in the center editor card.
     pub(crate) const fn is_diff_active(&self) -> bool {
         self.diff_doc.is_some()
+    }
+
+    /// Returns the currently selected visual layout for the Diff viewer.
+    pub(crate) const fn diff_layout(&self) -> DiffViewLayout {
+        self.diff_layout
+    }
+
+    /// Returns the active diff path and mode when a diff document is open.
+    pub(crate) fn active_diff_target(&self) -> Option<(String, DiffCompareMode)> {
+        self.diff_doc
+            .as_ref()
+            .map(|doc| (doc.path().to_owned(), doc.mode().clone()))
     }
 
     /// Opens one file from the selected commit inside the 1:1 Diff viewer.
@@ -35,13 +48,23 @@ impl GitLogController {
             commit: details.oid.clone(),
             parent: details.parents.get(details.selected_parent_index).cloned(),
         };
-        self.open_diff_path(&file.path, mode)
+        self.open_diff_path_with_old_path(&file.path, file.old_path.as_deref(), mode)
     }
 
     /// Opens a worktree/index/HEAD diff inside the 1:1 Diff viewer for the supplied mode.
     pub(crate) fn open_diff_path(
         &mut self,
         path: &str,
+        mode: DiffCompareMode,
+    ) -> Result<(), String> {
+        self.open_diff_path_with_old_path(path, None, mode)
+    }
+
+    /// Opens a diff document while retaining `old_path` for historical rename/copy comparisons.
+    pub(crate) fn open_diff_path_with_old_path(
+        &mut self,
+        path: &str,
+        old_path: Option<&str>,
         mode: DiffCompareMode,
     ) -> Result<(), String> {
         let started = Instant::now();
@@ -54,14 +77,17 @@ impl GitLogController {
         } else {
             DiffWhitespacePolicy::Exact
         };
-        match compute_repo_diff_document(
+        match compute_repo_diff_document_with_request(
             repo,
-            self.diff_snapshot_seq,
-            path,
-            mode,
-            policy,
-            RepositoryRevision::new(self.diff_snapshot_seq),
-            DocumentRevision::new(1),
+            RepoDiffRequest {
+                snapshot_id: self.diff_snapshot_seq,
+                relative_path: path,
+                old_relative_path: old_path,
+                mode,
+                whitespace_policy: policy,
+                repository_revision: RepositoryRevision::new(self.diff_snapshot_seq),
+                document_revision: DocumentRevision::new(1),
+            },
         ) {
             Ok(doc) => {
                 self.record_console("git diff", started, Some(0), "");
@@ -283,11 +309,7 @@ impl GitLogController {
         let rows = doc.visible_rows();
         let total_rows = rows.len();
         let scroll_row = self.diff_scroll_row.min(total_rows.saturating_sub(1));
-        let window_rows = if self.diff_layout == DiffViewLayout::TopBottom {
-            Self::MAX_RENDERED_DIFF_ROWS / 2
-        } else {
-            Self::MAX_RENDERED_DIFF_ROWS
-        };
+        let window_rows = Self::diff_page_size(self.diff_layout);
         let viewport_top = scroll_row as f64 * DIFF_ROW_HEIGHT_PX;
         let viewport_bottom = (scroll_row + window_rows) as f64 * DIFF_ROW_HEIGHT_PX;
         let connectors =
@@ -301,6 +323,8 @@ impl GitLogController {
             layout: self.diff_layout,
             ignore_whitespace: self.ignore_whitespace,
             allows_stage: doc.mode().allows_stage_hunk(),
+            allows_revert: doc.mode().allows_revert_hunk(),
+            is_commit_diff: matches!(doc.mode(), DiffCompareMode::CommitVsParent { .. }),
             added_lines: doc.added_lines(),
             removed_lines: doc.removed_lines(),
             hunk_count: doc.hunk_count(),

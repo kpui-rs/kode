@@ -20,7 +20,9 @@ use crate::{DiffError, HunkId, RepositoryRevision};
 pub use self::geometry::{
     ConnectorKind, DiffAnchorPoint, DiffConnectorBand, DiffScrollMap, compute_visible_connectors,
 };
-pub use self::repo_diff::compute_repo_diff_document;
+pub use self::repo_diff::{
+    RepoDiffRequest, compute_repo_diff_document, compute_repo_diff_document_with_request,
+};
 pub use self::types::{
     DEFAULT_FOLD_CONTEXT_LINES, DiffCompareMode, DiffEngineError, DiffFoldMeta, DiffRowId,
     DiffViewLayout, DiffViewRow, DiffWhitespacePolicy, MIN_FOLD_RUN_LINES,

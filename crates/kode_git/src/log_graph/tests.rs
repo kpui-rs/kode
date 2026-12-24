@@ -303,6 +303,7 @@ fn commit_details_parses_non_ascii_utf8_and_renamed_paths_without_quoting() {
         .unwrap_or_else(|e| panic!("load rename details failed: {e}"));
     assert_eq!(mv_details.files.len(), 1);
     assert_eq!(mv_details.files[0].path, renamed);
+    assert_eq!(mv_details.files[0].old_path.as_deref(), Some(orig));
     assert_eq!(mv_details.files[0].status, "R");
 }
 
@@ -355,4 +356,86 @@ fn pinned_pagination_prevents_duplicates_when_new_commit_arrives_between_pages()
             .iter()
             .any(|c| c.oid.as_str() == concurrent_oid)
     );
+}
+
+#[test]
+fn for_each_ref_pins_unmerged_side_branch_and_tag_only_commit_across_pages() {
+    let temp = TempGitRepo::new("all-refs-pinned");
+    temp.write("base.txt", "base\n");
+    let _base_oid = temp.commit("base");
+
+    // Create an unmerged side branch commit that is NOT reachable from HEAD.
+    temp.git(&["checkout", "-b", "side/unmerged"]);
+    temp.write("side.txt", "side\n");
+    let side_oid = temp.commit("side-unmerged-commit");
+
+    // Create a detached tag-only commit that is NOT reachable from any branch or HEAD.
+    temp.git(&["checkout", "--detach", "main"]);
+    temp.write("tag.txt", "tag\n");
+    let tag_oid = temp.commit("tag-only-commit");
+    temp.git(&["tag", "-a", "v-orphan", "-m", "annotated orphan tag"]);
+
+    // Advance main with enough commits to span multiple pages.
+    temp.git(&["checkout", "main"]);
+    for i in 1..=6 {
+        temp.write("main.txt", &format!("main {i}\n"));
+        temp.commit(&format!("main-commit-{i}"));
+    }
+
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+    let mut paginator = GraphPaginator::new(GitLogFilter::default(), 2);
+
+    let _ = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("page 1 failed: {e}"));
+
+    // Move main forward AND delete the side branch/tag AFTER page 1 to verify tips were pinned.
+    temp.write("main.txt", "main 7\n");
+    let late_oid = temp.commit("late-concurrent-commit");
+    temp.git(&["branch", "-D", "side/unmerged"]);
+    temp.git(&["tag", "-d", "v-orphan"]);
+
+    while paginator.has_more() {
+        let _ = paginator
+            .load_next_page(&repo)
+            .unwrap_or_else(|e| panic!("next page failed: {e}"));
+    }
+    let oids: BTreeSet<&str> = paginator.commits().iter().map(|c| c.oid.as_str()).collect();
+    assert!(
+        oids.contains(side_oid.as_str()),
+        "unmerged side branch commit must appear in default All history and stay pinned"
+    );
+    assert!(
+        oids.contains(tag_oid.as_str()),
+        "annotated tag-only commit must appear in default All history and stay pinned"
+    );
+    assert!(
+        !oids.contains(late_oid.as_str()),
+        "concurrent commit after page 1 must not leak into pinned pagination"
+    );
+}
+
+#[test]
+fn parse_pinned_tip_lines_fails_closed_on_malformed_records() {
+    let err = super::parse::parse_pinned_tip_lines(
+        "refs/heads/main%x1fcommit%x1fabc",
+        crate::git::ObjectFormat::Sha1,
+    )
+    .expect_err("literal %x1f malformed record must fail closed");
+    assert!(matches!(
+        err,
+        crate::git::GitError::InvalidGitOutput {
+            command: "git for-each-ref"
+        }
+    ));
+
+    let bad_oid_err = super::parse::parse_pinned_tip_lines(
+        "refs/heads/main\x1fcommit\x1fnot-a-valid-oid\x1f\x1f",
+        crate::git::ObjectFormat::Sha1,
+    )
+    .expect_err("invalid commit OID must fail closed");
+    assert!(matches!(
+        bad_oid_err,
+        crate::git::GitError::InvalidGitOutput { .. }
+    ));
 }

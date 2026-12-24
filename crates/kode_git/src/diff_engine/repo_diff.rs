@@ -10,6 +10,25 @@ use super::{DiffCompareMode, DiffDocument, DiffEngineError, DiffWhitespacePolicy
 use crate::RepositoryRevision;
 use crate::git::{GitCliRepo, GitError, GitObjectId};
 
+/// Request parameters for computing a repository-backed diff document including optional renames.
+#[derive(Clone, Debug)]
+pub struct RepoDiffRequest<'a> {
+    /// Snapshot identifier used to mint stable row IDs.
+    pub snapshot_id: u64,
+    /// Repository-relative target path (new path for rename/copy entries).
+    pub relative_path: &'a str,
+    /// Optional original repository-relative path for reading the parent blob on rename/copy.
+    pub old_relative_path: Option<&'a str>,
+    /// Comparison mode selecting both source sides and hunk mutation guards.
+    pub mode: DiffCompareMode,
+    /// View-only whitespace policy.
+    pub whitespace_policy: DiffWhitespacePolicy,
+    /// Optimistic repository revision bound to this snapshot.
+    pub repository_revision: RepositoryRevision,
+    /// Optimistic document revision bound to this snapshot.
+    pub document_revision: DocumentRevision,
+}
+
 /// Computes a diff document directly from a real `GitCliRepo` for any supported comparison mode.
 pub fn compute_repo_diff_document(
     repo: &GitCliRepo,
@@ -20,7 +39,39 @@ pub fn compute_repo_diff_document(
     repository_revision: RepositoryRevision,
     document_revision: DocumentRevision,
 ) -> Result<DiffDocument, DiffEngineError> {
+    compute_repo_diff_document_with_request(
+        repo,
+        RepoDiffRequest {
+            snapshot_id,
+            relative_path,
+            old_relative_path: None,
+            mode,
+            whitespace_policy,
+            repository_revision,
+            document_revision,
+        },
+    )
+}
+
+/// Computes a diff document from `request`, reading the parent blob from `old_relative_path` when set.
+pub fn compute_repo_diff_document_with_request(
+    repo: &GitCliRepo,
+    request: RepoDiffRequest<'_>,
+) -> Result<DiffDocument, DiffEngineError> {
+    let RepoDiffRequest {
+        snapshot_id,
+        relative_path,
+        old_relative_path,
+        mode,
+        whitespace_policy,
+        repository_revision,
+        document_revision,
+    } = request;
     let normalized = normalize_rel_path(relative_path)?;
+    let normalized_old = match old_relative_path {
+        Some(old) => Some(normalize_rel_path(old)?),
+        None => None,
+    };
     let (old_text, new_text) = match &mode {
         DiffCompareMode::IndexVsWorktree => (
             read_optional_git_text(repo, &format!(":{normalized}"))?,
@@ -34,10 +85,13 @@ pub fn compute_repo_diff_document(
             read_optional_git_text(repo, &format!("HEAD:{normalized}"))?,
             read_optional_worktree_text(repo, &normalized)?,
         ),
-        DiffCompareMode::CommitVsParent { commit, parent } => (
-            read_commit_file_text(repo, parent.as_ref(), &normalized)?,
-            read_commit_file_text(repo, Some(commit), &normalized)?,
-        ),
+        DiffCompareMode::CommitVsParent { commit, parent } => {
+            let parent_path = normalized_old.as_deref().unwrap_or(normalized.as_str());
+            (
+                read_commit_file_text(repo, parent.as_ref(), parent_path)?,
+                read_commit_file_text(repo, Some(commit), &normalized)?,
+            )
+        }
     };
     let mut doc = DiffDocument::compute(
         snapshot_id,

@@ -51,16 +51,33 @@ pub(super) fn resolve_pinned_tips(
         return Ok(vec![oid]);
     }
 
-    let mut unique = BTreeSet::new();
     let format =
-        "--format=%(refname)%x1f%(objecttype)%x1f%(objectname)%x1f%(*objecttype)%x1f%(*objectname)";
+        "--format=%(refname)%1f%(objecttype)%1f%(objectname)%1f%(*objecttype)%1f%(*objectname)";
     let args = [OsString::from("for-each-ref"), OsString::from(format)];
     let raw = repo.run_readonly_checked(&args, "git for-each-ref")?;
     let text = String::from_utf8_lossy(&raw);
+    let mut unique = parse_pinned_tip_lines(&text, repo.object_format())?;
+    if let Some(head) = repo.head_oid()? {
+        unique.insert(head);
+    }
+    Ok(unique.into_iter().collect())
+}
+
+/// Parses unit-separator delimited `git for-each-ref` lines and fails closed on malformed rows.
+pub(super) fn parse_pinned_tip_lines(
+    text: &str,
+    format: ObjectFormat,
+) -> Result<BTreeSet<GitOid>, GitError> {
+    let mut unique = BTreeSet::new();
     for line in text.lines() {
-        let fields: Vec<&str> = line.split('\x1f').collect();
-        if fields.len() < 5 {
+        if line.is_empty() {
             continue;
+        }
+        let fields: Vec<&str> = line.split('\x1f').collect();
+        if fields.len() != 5 {
+            return Err(GitError::InvalidGitOutput {
+                command: "git for-each-ref",
+            });
         }
         let ref_name = fields[0];
         if ref_name.starts_with("refs/notes/") || ref_name.starts_with("refs/bisect/") {
@@ -73,16 +90,17 @@ pub(super) fn resolve_pinned_tips(
         } else {
             None
         };
-        if let Some(raw_oid) = oid_str.filter(|s| !s.is_empty())
-            && let Ok(oid) = GitObjectId::parse(raw_oid.to_owned(), repo.object_format())
-        {
+        if let Some(raw_oid) = oid_str {
+            if raw_oid.is_empty() {
+                return Err(GitError::InvalidGitOutput {
+                    command: "git for-each-ref",
+                });
+            }
+            let oid = GitObjectId::parse(raw_oid.to_owned(), format)?;
             unique.insert(oid);
         }
     }
-    if let Some(head) = repo.head_oid()? {
-        unique.insert(head);
-    }
-    Ok(unique.into_iter().collect())
+    Ok(unique)
 }
 
 /// Parses unit-separator/record-separator delimited `git log` output safely.

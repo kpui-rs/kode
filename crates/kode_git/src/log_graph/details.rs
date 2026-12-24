@@ -21,6 +21,8 @@ pub enum DiffstatBlock {
 pub struct CommitChangedFile {
     /// Repository-relative slash-normalized path.
     pub path: String,
+    /// Original repository-relative path for rename (`R`) and copy (`C`) records.
+    pub old_path: Option<String>,
     /// Single-letter Git status badge (`A`, `M`, `D`, `R`, `C`).
     pub status: String,
     /// Added lines reported by `--numstat`.
@@ -337,7 +339,10 @@ fn load_changed_files(
 }
 
 /// Parses NUL-delimited `git diff-tree --numstat -z` records including rename/copy pairs.
-fn parse_numstat_z(raw: &[u8], status_map: &BTreeMap<String, String>) -> Vec<CommitChangedFile> {
+fn parse_numstat_z(
+    raw: &[u8],
+    status_map: &BTreeMap<String, (String, Option<String>)>,
+) -> Vec<CommitChangedFile> {
     let mut files = Vec::new();
     let mut records = raw.split(|&byte| byte == 0);
     while let Some(header) = records.next() {
@@ -351,25 +356,36 @@ fn parse_numstat_z(raw: &[u8], status_map: &BTreeMap<String, String>) -> Vec<Com
         else {
             continue;
         };
-        let path = if path_raw.is_empty() {
+        let (parsed_old_path, path) = if path_raw.is_empty() {
             // Rename/copy entries emit `<add>\t<del>\t\0<old_path>\0<new_path>\0` under `-z`.
-            let _old_path = records.next();
+            let Some(old_path_bytes) = records.next() else {
+                continue;
+            };
             let Some(new_path_bytes) = records.next() else {
                 continue;
             };
-            String::from_utf8_lossy(new_path_bytes).into_owned()
+            let old_text = String::from_utf8_lossy(old_path_bytes).into_owned();
+            let new_text = String::from_utf8_lossy(new_path_bytes).into_owned();
+            let old_opt = if old_text.is_empty() || old_text == new_text {
+                None
+            } else {
+                Some(old_text)
+            };
+            (old_opt, new_text)
         } else {
-            path_raw.to_owned()
+            (None, path_raw.to_owned())
         };
         let binary = add_raw == "-" || del_raw == "-";
         let added = add_raw.parse::<u64>().unwrap_or(0);
         let removed = del_raw.parse::<u64>().unwrap_or(0);
-        let status = status_map
-            .get(&path)
-            .cloned()
-            .unwrap_or_else(|| "M".to_owned());
+        let (status, status_old_path) = match status_map.get(&path) {
+            Some((code, old)) => (code.clone(), old.clone()),
+            None => ("M".to_owned(), None),
+        };
+        let old_path = parsed_old_path.or(status_old_path);
         files.push(CommitChangedFile {
             path,
+            old_path,
             status,
             added,
             removed,
@@ -381,7 +397,7 @@ fn parse_numstat_z(raw: &[u8], status_map: &BTreeMap<String, String>) -> Vec<Com
 }
 
 /// Parses NUL-delimited `git diff-tree --name-status -z` records including rename/copy pairs.
-fn parse_status_map_z(raw: &[u8]) -> BTreeMap<String, String> {
+fn parse_status_map_z(raw: &[u8]) -> BTreeMap<String, (String, Option<String>)> {
     let mut map = BTreeMap::new();
     let mut records = raw.split(|&byte| byte == 0);
     while let Some(status_bytes) = records.next() {
@@ -390,17 +406,22 @@ fn parse_status_map_z(raw: &[u8]) -> BTreeMap<String, String> {
         }
         let status_text = String::from_utf8_lossy(status_bytes);
         let code = status_text.chars().next().unwrap_or('M');
-        let path_bytes = if matches!(code, 'R' | 'C') {
-            let _old_path = records.next();
-            records.next()
+        let (old_path, path_bytes) = if matches!(code, 'R' | 'C') {
+            let old_bytes = records.next();
+            let new_bytes = records.next();
+            let old_opt = old_bytes
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .filter(|s| !s.is_empty());
+            (old_opt, new_bytes)
         } else {
-            records.next()
+            (None, records.next())
         };
         let Some(bytes) = path_bytes else {
             break;
         };
         let path = String::from_utf8_lossy(bytes).into_owned();
-        map.insert(path, code.to_string());
+        let old_filtered = old_path.filter(|old| old != &path);
+        map.insert(path, (code.to_string(), old_filtered));
     }
     map
 }

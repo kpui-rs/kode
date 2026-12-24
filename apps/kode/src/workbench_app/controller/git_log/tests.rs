@@ -14,6 +14,8 @@ use crate::fixture::{WorkbenchSession, create_workbench_runtime};
 use crate::workbench_app::messages::{G3Command, WorkbenchMsg};
 use crate::workbench_app::shell_state::PanelId;
 
+mod r2;
+
 struct TempRepo {
     dir: PathBuf,
 }
