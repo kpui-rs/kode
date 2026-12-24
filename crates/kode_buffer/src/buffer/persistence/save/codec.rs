@@ -3,8 +3,10 @@
 
 //! Canonical byte encoding and saved-file adoption for save sessions.
 
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs::File;
+#[cfg(not(any(windows, unix)))]
+use std::io::Read;
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -15,6 +17,7 @@ use crate::buffer::source::{BackingSource, SliceSource};
 use crate::{BufferError, ByteOffset, SourceConsistencyPolicy};
 
 use super::owned_temp::OwnedTempFile;
+use super::streaming_decode::{StreamingDecoder, bom_len, source_bom_len};
 use super::{SaveFaultPoint, SaveHooks, SaveSession};
 
 const SAVE_CHUNK_BYTES: u64 = 64 * 1024;
@@ -40,7 +43,7 @@ pub(super) fn write_and_flush(
         length: 0,
     };
     write_bom(
-        temporary.file_mut(),
+        temporary.file_mut()?,
         session.metadata.encoding,
         session.metadata.has_bom,
         &mut digest,
@@ -61,7 +64,7 @@ pub(super) fn write_and_flush(
             .read_range(ByteOffset(start), ByteOffset(end))?;
         let text = std::str::from_utf8(&bytes).map_err(|_| BufferError::InvalidText)?;
         write_encoded(
-            temporary.file_mut(),
+            temporary.file_mut()?,
             text,
             &bytes,
             session.metadata.encoding,
@@ -70,10 +73,10 @@ pub(super) fn write_and_flush(
         start = end;
     }
     temporary
-        .file_mut()
+        .file_mut()?
         .flush()
         .map_err(|_| BufferError::IoFailure)?;
-    crate::buffer::mmap_win32::flush_file(temporary.file()).map_err(|_| BufferError::IoFailure)?;
+    crate::buffer::mmap_win32::flush_file(temporary.file()?).map_err(|_| BufferError::IoFailure)?;
     Ok(digest)
 }
 
@@ -151,20 +154,65 @@ fn write_counted(
 
 /// Hashes a file in bounded chunks for post-publication reconciliation.
 pub(crate) fn file_hash(path: &Path) -> Option<EncodedFile> {
-    let mut file = File::open(path).ok()?;
+    file_hash_open(&File::open(path).ok()?)
+}
+
+/// Hashes from offset zero through the exact handle used for baseline verification.
+pub(crate) fn file_hash_open(file: &File) -> Option<EncodedFile> {
+    let length = file.metadata().ok()?.len();
     let mut digest = EncodedFile {
         hash: FNV_OFFSET,
         length: 0,
     };
+    let mut offset = 0_u64;
     let mut bytes = vec![0_u8; 64 * 1024];
-    loop {
-        let count = file.read(&mut bytes).ok()?;
+    while offset < length {
+        let wanted = bytes
+            .len()
+            .min(usize::try_from(length - offset).unwrap_or(usize::MAX));
+        let count = read_positional(file, offset, &mut bytes[..wanted]).ok()?;
         if count == 0 {
-            return Some(digest);
+            return None;
         }
         digest.hash = fnv1a_update(digest.hash, &bytes[..count]);
         digest.length = digest.length.saturating_add(count as u64);
+        offset += count as u64;
     }
+    Some(digest)
+}
+
+#[cfg(windows)]
+fn read_positional(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buffer, offset)
+}
+
+#[cfg(unix)]
+fn read_positional(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buffer, offset)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn read_positional(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+    use std::io::{Seek, SeekFrom};
+
+    let mut clone = file.try_clone()?;
+    clone.seek(SeekFrom::Start(offset))?;
+    clone.read(buffer)
+}
+
+/// Decodes an already verified file handle into a canonical UTF-8 piece table.
+pub(crate) fn table_from_handle(
+    file: &File,
+    encoding: TextEncoding,
+    has_bom: bool,
+) -> io::Result<PieceTable> {
+    let mut reader =
+        StreamingDecoder::new(file.try_clone()?, encoding, bom_len(encoding, has_bom))?;
+    let mut table = PieceTable::new();
+    table
+        .replace_from_reader(ByteOffset::ZERO, ByteOffset::ZERO, &mut reader)
+        .map_err(io::Error::other)?;
+    Ok(table)
 }
 
 /// Returns the saved file as a piece table with its fingerprint and actual backing policy.
@@ -174,7 +222,7 @@ pub(crate) fn table_from_saved_file(
     has_bom: bool,
     strategy: crate::BufferStrategy,
     preferred_policy: SourceConsistencyPolicy,
-) -> std::io::Result<(PieceTable, FileFingerprint, SourceConsistencyPolicy)> {
+) -> io::Result<(PieceTable, FileFingerprint, SourceConsistencyPolicy)> {
     if strategy == crate::BufferStrategy::PagedReadOnlyMmap
         && encoding == TextEncoding::Utf8
         && preferred_policy != SourceConsistencyPolicy::OwnedMemory
@@ -182,7 +230,7 @@ pub(crate) fn table_from_saved_file(
         let (source, fingerprint) =
             mmap_paged::open_paged_source_with_policy(path, preferred_policy)?;
         let source_len = source.len();
-        let skip = bom_len(encoding, has_bom);
+        let skip = source_bom_len(source.as_ref(), encoding, has_bom)?;
         let source: Arc<dyn BackingSource> = if skip == 0 {
             source
         } else {
@@ -195,52 +243,16 @@ pub(crate) fn table_from_saved_file(
         let policy = source.consistency_policy();
         return Ok((PieceTable::from_source(source)?, fingerprint, policy));
     }
-    let raw = fs::read(path)?;
-    let metadata = fs::metadata(path)?;
-    let fingerprint = crate::buffer::persistence::file_fingerprint(path, metadata.len())?;
-    let skip = bom_len(encoding, has_bom) as usize;
-    let payload = raw.get(skip..).unwrap_or_default();
-    let (text, had_errors) = decode_payload(payload, encoding);
-    if had_errors {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "saved file could not be decoded without loss",
-        ));
+    let file = File::open(path)?;
+    let before = crate::buffer::mmap_win32::fingerprint_open_file(&file)?;
+    let mut reader = StreamingDecoder::new(file, encoding, bom_len(encoding, has_bom))?;
+    let mut table = PieceTable::new();
+    table
+        .replace_from_reader(ByteOffset::ZERO, ByteOffset::ZERO, &mut reader)
+        .map_err(io::Error::other)?;
+    let after = crate::buffer::mmap_win32::fingerprint_open_file(reader.file())?;
+    if before != after {
+        return Err(io::Error::other("saved file changed while being adopted"));
     }
-    Ok((
-        PieceTable::from_text(&text)?,
-        fingerprint,
-        SourceConsistencyPolicy::OwnedMemory,
-    ))
-}
-
-/// Returns the byte-order-mark width for an encoding, or zero when absent.
-fn bom_len(encoding: TextEncoding, has_bom: bool) -> u64 {
-    if !has_bom {
-        return 0;
-    }
-    match encoding {
-        TextEncoding::Utf8 => 3,
-        TextEncoding::Utf16Le | TextEncoding::Utf16Be => 2,
-        TextEncoding::Gbk | TextEncoding::Gb18030 | TextEncoding::ShiftJis => 0,
-    }
-}
-
-/// Decodes a saved payload using the same codec used by the writer.
-fn decode_payload(payload: &[u8], encoding: TextEncoding) -> (String, bool) {
-    let decoder = legacy_decoder(encoding);
-    let (text, errors) = decoder.decode_without_bom_handling(payload);
-    (text.into_owned(), errors)
-}
-
-/// Selects the decoder paired with a supported persistent encoding.
-fn legacy_decoder(encoding: TextEncoding) -> &'static encoding_rs::Encoding {
-    match encoding {
-        TextEncoding::Utf8 => encoding_rs::UTF_8,
-        TextEncoding::Utf16Le => encoding_rs::UTF_16LE,
-        TextEncoding::Utf16Be => encoding_rs::UTF_16BE,
-        TextEncoding::Gbk => encoding_rs::GBK,
-        TextEncoding::Gb18030 => encoding_rs::GB18030,
-        TextEncoding::ShiftJis => encoding_rs::SHIFT_JIS,
-    }
+    Ok((table, after, SourceConsistencyPolicy::OwnedMemory))
 }

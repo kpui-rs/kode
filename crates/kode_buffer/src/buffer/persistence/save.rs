@@ -4,11 +4,12 @@
 //! Save snapshot types, durable completion metadata, and publication coordination.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::buffer::piece_table::PieceTable;
-use crate::buffer::{DocumentMetadata, SaveOutcome, SavePhase, TextBuffer};
+use crate::buffer::{DocumentMetadata, InflightPins, SaveOutcome, SavePhase, TextBuffer};
 use crate::{BufferError, DocumentId, DocumentRevision, HistoryStateId, SourceGeneration};
 
 use super::manifest::{SaveIntent, SaveOperationId, WalGeneration};
@@ -22,10 +23,74 @@ mod owned_temp;
 mod owned_temp_tests;
 mod publish;
 mod reconcile;
+mod streaming_decode;
 
-pub(crate) use self::codec::{EncodedFile, file_hash, table_from_saved_file};
-pub(crate) use self::owned_temp::OwnedTempFile;
+pub(crate) use self::codec::{
+    EncodedFile, file_hash, file_hash_open, table_from_handle, table_from_saved_file,
+};
+pub(crate) use self::owned_temp::{
+    OwnedPublication, OwnedTempFile, PublishMode, is_recovery_required, is_target_mismatch,
+    target_identity,
+};
 pub(crate) use self::reconcile::{reconcile_save, retry_remap};
+pub(crate) use self::streaming_decode::source_bom_len;
+
+/// A shared, idempotently released pin on one in-flight history savepoint.
+#[derive(Debug)]
+pub(crate) struct InflightPin {
+    pins: Weak<Mutex<std::collections::BTreeMap<HistoryStateId, usize>>>,
+    state: HistoryStateId,
+    released: AtomicBool,
+}
+
+impl InflightPin {
+    /// Registers one reference before a save session becomes visible to callers.
+    fn new(pins: &InflightPins, state: HistoryStateId) -> Result<Arc<Self>, BufferError> {
+        let mut guard = pins.lock().map_err(|_| BufferError::IoFailure)?;
+        let next = guard
+            .get(&state)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or(BufferError::RevisionExhausted)?;
+        guard.insert(state, next);
+        drop(guard);
+        Ok(Arc::new(Self {
+            pins: Arc::downgrade(pins),
+            state,
+            released: AtomicBool::new(false),
+        }))
+    }
+
+    /// Releases this save's reference without disturbing other sessions on the same state.
+    pub(crate) fn release(&self) {
+        if self.released.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let Some(pins) = self.pins.upgrade() else {
+            return;
+        };
+        let Ok(mut guard) = pins.lock() else {
+            return;
+        };
+        let remove = match guard.get_mut(&self.state) {
+            Some(count) => {
+                *count = count.saturating_sub(1);
+                *count == 0
+            }
+            None => false,
+        };
+        if remove {
+            guard.remove(&self.state);
+        }
+    }
+}
+
+impl Drop for InflightPin {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
 
 /// Fault point used by deterministic atomic-save and rotation tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +145,8 @@ impl SaveHooks for SaveFaults {
 /// Immutable document snapshot that can be written on a worker and reconciled later.
 #[derive(Debug)]
 pub struct SaveSession {
+    save_active: Arc<AtomicBool>,
+    handed_off: bool,
     id: DocumentId,
     target: PathBuf,
     revision: DocumentRevision,
@@ -92,6 +159,7 @@ pub struct SaveSession {
     phase: SavePhase,
     recovery: Option<Arc<RecoveryStream>>,
     worker: Option<Arc<RecoveryWorker>>,
+    inflight_pin: Option<Arc<InflightPin>>,
     recovery_id: RecoveryId,
     operation: SaveOperationId,
     old_generation: WalGeneration,
@@ -134,6 +202,7 @@ impl SaveSession {
 pub struct SaveCompletion {
     id: DocumentId,
     target: PathBuf,
+    metadata: DocumentMetadata,
     revision: DocumentRevision,
     saved_history_state: HistoryStateId,
     source_generation: SourceGeneration,
@@ -144,6 +213,7 @@ pub struct SaveCompletion {
     phase: SavePhase,
     recovery: Option<Arc<RecoveryStream>>,
     worker: Option<Arc<RecoveryWorker>>,
+    inflight_pin: Option<Arc<InflightPin>>,
     recovery_id: RecoveryId,
     operation: SaveOperationId,
     old_generation: WalGeneration,
@@ -153,6 +223,13 @@ pub struct SaveCompletion {
 }
 
 impl SaveCompletion {
+    /// Releases the session's history pin after reconciliation has pinned the saved state.
+    pub(crate) fn release_inflight(&self) {
+        if let Some(pin) = self.inflight_pin.as_ref() {
+            pin.release();
+        }
+    }
+
     /// Returns the publication result before the live buffer adopts the new baseline.
     #[must_use]
     pub const fn outcome(&self) -> &SaveOutcome {
@@ -206,6 +283,7 @@ impl SaveCompletion {
         Self {
             id: session.id,
             target: session.target.clone(),
+            metadata: session.metadata.clone(),
             revision: session.revision,
             saved_history_state: session.history_state_id,
             source_generation: session.source_generation,
@@ -216,6 +294,7 @@ impl SaveCompletion {
             phase,
             recovery: session.recovery.clone(),
             worker: session.worker.clone(),
+            inflight_pin: session.inflight_pin.clone(),
             recovery_id: session.recovery_id,
             operation: session.operation,
             old_generation: session.old_generation,
@@ -227,7 +306,7 @@ impl SaveCompletion {
 }
 
 /// Captures an immutable save snapshot while retaining the live buffer for concurrent edits.
-pub(crate) fn prepare_save(buffer: &TextBuffer) -> Result<SaveSession, BufferError> {
+pub(crate) fn prepare_save(buffer: &mut TextBuffer) -> Result<SaveSession, BufferError> {
     if buffer.metadata.source_policy == crate::SourceConsistencyPolicy::LiveReadOnly {
         return Err(BufferError::ReadOnlySource);
     }
@@ -253,7 +332,14 @@ pub(crate) fn prepare_save(buffer: &TextBuffer) -> Result<SaveSession, BufferErr
             WalGeneration::FIRST,
         ),
     };
+    let inflight_pin = Some(InflightPin::new(
+        &buffer.inflight_pins,
+        buffer.current_state,
+    )?);
+    buffer.save_active.store(true, Ordering::Release);
     Ok(SaveSession {
+        save_active: Arc::clone(&buffer.save_active),
+        handed_off: false,
         id: buffer.id,
         target,
         revision: buffer.revision,
@@ -266,6 +352,7 @@ pub(crate) fn prepare_save(buffer: &TextBuffer) -> Result<SaveSession, BufferErr
         phase: SavePhase::Preparing,
         recovery,
         worker,
+        inflight_pin,
         recovery_id,
         operation,
         old_generation,
@@ -273,6 +360,14 @@ pub(crate) fn prepare_save(buffer: &TextBuffer) -> Result<SaveSession, BufferErr
 }
 
 /// Validates that the target still matches its captured identity immediately before publication.
+impl Drop for SaveSession {
+    fn drop(&mut self) {
+        if !self.handed_off {
+            self.save_active.store(false, Ordering::Release);
+        }
+    }
+}
+
 fn validate_target(session: &SaveSession) -> Result<(), BufferError> {
     match (
         session.source_fingerprint,

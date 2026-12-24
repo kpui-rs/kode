@@ -45,6 +45,10 @@ pub(crate) struct ScanReport {
     pub(crate) last_save_intent: Option<SaveIntent>,
     pub(crate) last_discard_intent: Option<DiscardIntent>,
     pub(crate) outcome: ScanOutcome,
+    #[allow(
+        dead_code,
+        reason = "Physical end remains a diagnostic for scanner regression tests."
+    )]
     pub(crate) physical_valid_end: u64,
     pub(crate) committed_group_end: u64,
     pub(crate) committed_sequence: u64,

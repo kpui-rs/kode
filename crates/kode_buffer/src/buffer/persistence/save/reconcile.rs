@@ -34,7 +34,11 @@ fn reconcile_valid(
     buffer.save_phase = SavePhase::Reconciling;
     adopt_committed_metadata(buffer, &completion);
     // The completion carries the exact pinned state; no revision timeline is needed.
-    buffer.mark_saved(completion.saved_history_state);
+    buffer.mark_saved_with_metadata(
+        completion.saved_history_state,
+        completion.metadata.persistent_snapshot(),
+    );
+    completion.release_inflight();
     if matches!(
         &completion.outcome,
         SaveOutcome::CommittedDurabilityUncertain { .. }
@@ -50,22 +54,38 @@ fn reconcile_valid(
     adopt_saved_root(buffer, &completion)
 }
 
+/// Returns whether every ownership component of a completion matches this buffer.
+fn completion_owned(buffer: &TextBuffer, completion: &SaveCompletion) -> bool {
+    if completion.id != buffer.id
+        || buffer.save_operation != Some(completion.operation)
+        || (completion.source_generation != buffer.source_generation
+            && completion.next_source_generation != buffer.source_generation)
+        || buffer.metadata.path.as_deref() != Some(completion.target.as_path())
+    {
+        return false;
+    }
+    buffer
+        .recovery_stream
+        .as_ref()
+        .is_none_or(|stream| stream.recovery_id() == completion.recovery_id)
+}
+
 /// Rejects stale completions and returns any outcome that needs no further reconciliation.
 fn validate_completion(
     buffer: &mut TextBuffer,
     completion: &SaveCompletion,
 ) -> Result<Option<SaveOutcome>, BufferError> {
-    let same_target = completion.id == buffer.id
-        && buffer.metadata.path.as_deref() == Some(completion.target.as_path());
-    if !same_target {
-        if is_committed(&completion.outcome) {
-            return Ok(Some(recovery_required(buffer, completion)));
-        }
-        return Err(BufferError::ExternalConflict);
+    if !completion_owned(buffer, completion) {
+        return Err(BufferError::CompletionIdentityMismatch);
     }
     if let SaveOutcome::Aborted { phase, error } = &completion.outcome {
+        completion.release_inflight();
         buffer.save_phase = *phase;
         buffer.pending_completion = None;
+        buffer.save_operation = None;
+        buffer
+            .save_active
+            .store(false, std::sync::atomic::Ordering::Release);
         if *error == BufferError::CheckpointDegraded {
             buffer.checkpoint_degraded = true;
         }
@@ -74,8 +94,7 @@ fn validate_completion(
     if matches!(&completion.outcome, SaveOutcome::RecoveryRequired { .. }) {
         return Ok(Some(recovery_required(buffer, completion)));
     }
-    if completion.source_generation != buffer.source_generation
-        || buffer.revision < completion.revision
+    if buffer.revision < completion.revision
         || buffer
             .recovery_stream
             .as_ref()
@@ -84,17 +103,6 @@ fn validate_completion(
         return Ok(Some(recovery_required(buffer, completion)));
     }
     Ok(None)
-}
-
-/// Identifies outcomes that crossed the file replacement boundary.
-fn is_committed(outcome: &SaveOutcome) -> bool {
-    matches!(
-        outcome,
-        SaveOutcome::Committed { .. }
-            | SaveOutcome::CommittedRemapPending { .. }
-            | SaveOutcome::CommittedDurabilityUncertain { .. }
-            | SaveOutcome::RecoveryRequired { .. }
-    )
 }
 
 fn digest_still_matches(completion: &SaveCompletion) -> bool {
@@ -123,16 +131,12 @@ fn rebase_concurrent_edits(
     completion: &SaveCompletion,
 ) -> Result<SaveOutcome, BufferError> {
     if completion.rotation.is_none() && completion.recovery.is_none() {
-        let text = match buffer.table.read_text() {
-            Ok(text) => text,
-            Err(_) => return Ok(recovery_required(buffer, completion)),
-        };
-        if journal::rewrite_checkpoint_for_save(
+        if journal::rewrite_checkpoint_table_for_save(
             &completion.target,
             buffer.id,
             completion.fingerprint,
             buffer.revision,
-            &text,
+            &buffer.table,
         )
         .is_err()
         {
@@ -152,6 +156,10 @@ fn rebase_concurrent_edits(
     }
     buffer.remap_pending = false;
     buffer.pending_completion = None;
+    buffer.save_operation = None;
+    buffer
+        .save_active
+        .store(false, std::sync::atomic::Ordering::Release);
     buffer.save_phase = SavePhase::Idle;
     buffer.refresh_dirty();
     Ok(SaveOutcome::Committed {
@@ -167,10 +175,10 @@ fn adopt_saved_root(
     buffer.save_phase = SavePhase::Adopting;
     let adopted = table_from_saved_file(
         &completion.target,
-        buffer.metadata.encoding,
-        buffer.metadata.has_bom,
-        buffer.metadata.strategy,
-        buffer.metadata.source_policy,
+        completion.metadata.encoding,
+        completion.metadata.has_bom,
+        completion.metadata.strategy,
+        completion.metadata.source_policy,
     );
     let Ok((table, fingerprint, source_policy)) = adopted else {
         return Ok(remap_pending(buffer, completion));
@@ -186,6 +194,8 @@ fn adopt_saved_root(
     }
     buffer.table = table;
     buffer.external_fingerprint = Some(fingerprint);
+    buffer.backing_path = None;
+    buffer.backing_fingerprint = None;
     buffer.metadata.source_policy = source_policy;
     if buffer.queued_revision < completion.revision {
         buffer.queued_revision = completion.revision;
@@ -193,9 +203,16 @@ fn adopt_saved_root(
     if buffer.durable_revision < completion.revision {
         buffer.durable_revision = completion.revision;
     }
-    buffer.mark_saved(completion.saved_history_state);
+    buffer.mark_saved_with_metadata(
+        completion.saved_history_state,
+        completion.metadata.persistent_snapshot(),
+    );
     buffer.remap_pending = false;
     buffer.pending_completion = None;
+    buffer.save_operation = None;
+    buffer
+        .save_active
+        .store(false, std::sync::atomic::Ordering::Release);
     buffer.save_phase = SavePhase::Idle;
     buffer.refresh_dirty();
     Ok(SaveOutcome::Committed {
@@ -205,11 +222,11 @@ fn adopt_saved_root(
 
 /// Returns the committed revision and current dirty state without changing retained journals.
 fn durability_uncertain(buffer: &mut TextBuffer, completion: &SaveCompletion) -> SaveOutcome {
-    let dirty = buffer.revision != completion.revision;
     buffer.pending_completion = Some(completion.clone());
     buffer.remap_pending = true;
     buffer.save_phase = SavePhase::RemapPending;
     buffer.refresh_dirty();
+    let dirty = buffer.is_dirty();
     SaveOutcome::CommittedDurabilityUncertain {
         saved_revision: completion.revision,
         current_revision: buffer.revision,
@@ -255,12 +272,15 @@ fn ensure_retry_digest(
 /// Retries directory sync, any missing rotation, and owner-thread adoption after a pending save.
 pub(crate) fn retry_remap(buffer: &mut TextBuffer) -> Result<(), BufferError> {
     if !buffer.remap_pending {
-        return Ok(());
+        return Err(BufferError::CompletionIdentityMismatch);
     }
     let mut completion = buffer
         .pending_completion
         .clone()
-        .ok_or(BufferError::IoFailure)?;
+        .ok_or(BufferError::CompletionIdentityMismatch)?;
+    if !completion_owned(buffer, &completion) {
+        return Err(BufferError::CompletionIdentityMismatch);
+    }
     let recovery = completion.recovery.clone();
     let worker = completion.worker.clone();
     let publication = match recovery.as_ref() {
@@ -279,11 +299,15 @@ pub(crate) fn retry_remap(buffer: &mut TextBuffer) -> Result<(), BufferError> {
     {
         let identity = completion.fingerprint.ok_or(BufferError::IoFailure)?;
         let encoded = completion.published_digest.ok_or(BufferError::IoFailure)?;
-        guard
-            .mark_published(identity)
-            .map_err(super::super::recovery_to_buffer)?;
         let rotation = guard
-            .rotate(identity, ContentDigest::new(encoded.hash, encoded.length))
+            .ensure_rotation(
+                identity,
+                ContentDigest::new(encoded.hash, encoded.length),
+                completion.old_generation,
+                completion.revision,
+                completion.saved_history_state,
+                completion.save_intent.as_ref(),
+            )
             .map_err(super::super::recovery_to_buffer)?;
         completion.rotation = Some(rotation);
     }

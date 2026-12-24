@@ -3,9 +3,12 @@
 
 //! Segmented copied-read facade and 64-bit sparse line checkpoints.
 
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::File;
 use std::path::{Path, PathBuf};
+mod editable_snapshot;
+pub use self::editable_snapshot::{EditableSnapshot, copy_editable_snapshot};
+
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::buffer::index::ProgressiveSparseIndex;
@@ -28,6 +31,83 @@ pub struct FileFingerprint {
 
 /// FNV-1a offset basis shared by file fingerprints and save digests.
 pub(crate) const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+static NEXT_BACKUP_SERIAL: AtomicU64 = AtomicU64::new(1);
+
+/// Target identity changed before the platform mutation could begin.
+#[derive(Debug)]
+pub(crate) struct TargetMismatchError;
+
+impl std::fmt::Display for TargetMismatchError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("target identity changed before publication")
+    }
+}
+
+impl std::error::Error for TargetMismatchError {}
+
+/// Publication left ambiguous artifacts whose recovery requires explicit action.
+#[derive(Debug)]
+pub(crate) struct RecoveryRequiredError;
+
+impl std::fmt::Display for RecoveryRequiredError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("publication identity is uncertain; recovery is required")
+    }
+}
+
+impl std::error::Error for RecoveryRequiredError {}
+
+/// Builds the shared typed recovery-required publication error.
+pub(crate) fn recovery_required_error() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, RecoveryRequiredError)
+}
+
+/// Returns whether an I/O error denotes a preserved ambiguous publication.
+pub(crate) fn is_recovery_required_error(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<RecoveryRequiredError>())
+        .is_some()
+}
+
+pub(crate) fn target_mismatch_error() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, TargetMismatchError)
+}
+
+pub(crate) fn is_target_mismatch_error(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<TargetMismatchError>())
+        .is_some()
+}
+
+/// Revalidates the expected target identity immediately before a platform mutation.
+pub(crate) fn verify_target_identity(
+    path: &Path,
+    expected: Option<FileFingerprint>,
+) -> std::io::Result<()> {
+    let actual = match super::mmap_win32::fingerprint(path) {
+        Ok(identity) => Some(identity),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(target_mismatch_error())
+    }
+}
+
+/// Returns a unique sibling name reserved for one controlled publication backup.
+pub(crate) fn controlled_backup_path(target: &Path) -> PathBuf {
+    let serial = NEXT_BACKUP_SERIAL.fetch_add(1, Ordering::Relaxed);
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    target.with_file_name(format!(
+        ".{name}.kode-backup-{}-{serial}",
+        std::process::id()
+    ))
+}
 
 /// Updates an FNV-1a digest with one byte slice.
 pub(crate) fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -68,7 +148,7 @@ pub fn open_source(path: &Path) -> std::io::Result<(Arc<dyn BackingSource>, File
         }
     }
     let source = Arc::new(FileSource::open(path)?);
-    let fingerprint = super::mmap_win32::fingerprint(path)?;
+    let fingerprint = source.fingerprint();
     Ok((source, fingerprint))
 }
 
@@ -88,7 +168,7 @@ pub(crate) fn open_source_with_policy(
     #[cfg(not(windows))]
     {
         let source = Arc::new(FileSource::open_with_policy(path, policy)?);
-        let fingerprint = super::mmap_win32::fingerprint(path)?;
+        let fingerprint = source.fingerprint();
         Ok((source, fingerprint))
     }
 }
@@ -116,89 +196,28 @@ pub(crate) fn open_paged_source_with_policy(
     ))
 }
 
-/// Copies a live source into a create-new editable snapshot without clobbering foreigners.
-///
-/// This is the collision-safe primitive for `TextBuffer::create_editable_snapshot`.
-/// An `AlreadyExists` destination is reported as `ExternalConflict` and is never removed.
-/// The source identity is checked before and after the copy.
-pub fn copy_editable_snapshot(source: &Path, destination: &Path) -> Result<PathBuf, BufferError> {
-    let before = super::mmap_win32::fingerprint(source).map_err(|_| BufferError::IoFailure)?;
-    let mut input = File::open(source).map_err(|_| BufferError::IoFailure)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(destination)
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                BufferError::ExternalConflict
-            } else {
-                BufferError::IoFailure
-            }
-        })?;
-    let identity =
-        super::mmap_win32::fingerprint_of_file(&file).map_err(|_| BufferError::IoFailure)?;
-    let mut guard = SnapshotGuard {
-        path: destination.to_path_buf(),
-        file,
-        identity,
-        armed: true,
-    };
-    let mut chunk = vec![0_u8; 256 * 1024];
-    loop {
-        let count = input.read(&mut chunk).map_err(|_| BufferError::IoFailure)?;
-        if count == 0 {
-            break;
-        }
-        guard
-            .file_mut()
-            .write_all(&chunk[..count])
-            .map_err(|_| BufferError::IoFailure)?;
-    }
-    guard
-        .file_mut()
-        .flush()
-        .map_err(|_| BufferError::IoFailure)?;
-    super::mmap_win32::flush_file(guard.file()).map_err(|_| BufferError::IoFailure)?;
-    let after = super::mmap_win32::fingerprint(source).map_err(|_| BufferError::IoFailure)?;
-    if before != after {
-        return Err(BufferError::ExternalConflict);
-    }
-    guard.armed = false;
-    Ok(destination.to_path_buf())
-}
-
-/// Identity-checked owner for an editable snapshot copy.
-#[derive(Debug)]
-struct SnapshotGuard {
-    path: PathBuf,
+/// Opens a paged source directly from an existing verified handle.
+pub(crate) fn open_paged_source_from_file(
     file: File,
-    identity: FileFingerprint,
-    armed: bool,
-}
-
-impl SnapshotGuard {
-    fn file(&self) -> &File {
-        &self.file
+    policy: SourceConsistencyPolicy,
+) -> std::io::Result<(Arc<dyn BackingSource>, FileFingerprint)> {
+    #[cfg(windows)]
+    {
+        let source = Arc::new(super::mmap_win32::NativeFile::from_file(file, policy)?);
+        let fingerprint = source.fingerprint();
+        Ok((
+            Arc::new(PagedReadOnlyMmap::from_source(source, fingerprint)),
+            fingerprint,
+        ))
     }
-
-    fn file_mut(&mut self) -> &mut File {
-        &mut self.file
-    }
-}
-
-impl Drop for SnapshotGuard {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let same = File::open(&self.path)
-            .ok()
-            .and_then(|file| super::mmap_win32::fingerprint_of_file(&file).ok())
-            .is_some_and(|actual| same_physical_identity(&actual, &self.identity));
-        if same {
-            let _ = std::fs::remove_file(&self.path);
-        }
+    #[cfg(not(windows))]
+    {
+        let source = Arc::new(FileSource::from_file(file, policy)?);
+        let fingerprint = source.fingerprint();
+        Ok((
+            Arc::new(PagedReadOnlyMmap::from_source(source, fingerprint)),
+            fingerprint,
+        ))
     }
 }
 

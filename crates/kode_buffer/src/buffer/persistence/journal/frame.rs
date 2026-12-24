@@ -4,7 +4,7 @@
 //! Frozen KODEJ03 header and physical record wire layout.
 
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 use crate::buffer::mmap_paged::FileFingerprint;
 
@@ -240,6 +240,13 @@ pub(super) fn write_record<W: Write>(
     writer.write_all(&checksum.to_le_bytes())
 }
 
+/// Number of physical frames and the last sequence written for one logical group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ShardReceipt {
+    pub(super) shards: u64,
+    pub(super) last_sequence: u64,
+}
+
 /// Splits one logical payload into bounded physical shards of a single group.
 pub(super) fn write_payload_shards<W: Write>(
     writer: &mut W,
@@ -248,30 +255,36 @@ pub(super) fn write_payload_shards<W: Write>(
     tx_group_id: u64,
     first_seq: u64,
     payload: &[u8],
-) -> io::Result<()> {
-    let shard_count = if payload.is_empty() {
-        1
-    } else {
-        payload.len().div_ceil(MAX_FRAME_PAYLOAD_USIZE)
-    };
-    for index in 0..shard_count {
-        let start = index.saturating_mul(MAX_FRAME_PAYLOAD_USIZE);
-        let end = start
-            .saturating_add(MAX_FRAME_PAYLOAD_USIZE)
-            .min(payload.len());
-        let chunk = &payload[start..end];
-        let first = index == 0;
-        let last = index + 1 == shard_count;
+) -> io::Result<ShardReceipt> {
+    write_payload_shards_from_reader(
+        writer,
+        record_kind,
+        doc_rev,
+        tx_group_id,
+        first_seq,
+        &mut &payload[..],
+    )
+}
+
+/// Streams one logical payload through bounded frames without a contiguous group buffer.
+pub(super) fn write_payload_shards_from_reader<W: Write>(
+    writer: &mut W,
+    record_kind: u8,
+    doc_rev: u64,
+    tx_group_id: u64,
+    first_seq: u64,
+    reader: &mut dyn Read,
+) -> io::Result<ShardReceipt> {
+    let mut current = vec![0_u8; MAX_FRAME_PAYLOAD_USIZE];
+    let mut following = vec![0_u8; MAX_FRAME_PAYLOAD_USIZE];
+    let mut current_len = read_chunk(reader, &mut current)?;
+    let mut shard_index = 0_u32;
+    let mut journal_seq = first_seq;
+    loop {
+        let following_len = read_chunk(reader, &mut following)?;
+        let first = shard_index == 0;
+        let last = following_len == 0;
         let tx_flags = u8::from(first) * TX_START + u8::from(last) * TX_END;
-        let sequence_offset = u64::try_from(index)
-            .map_err(|_| io::Error::other("journal shard index exceeds u64"))?;
-        let journal_seq = first_seq
-            .checked_add(sequence_offset)
-            .ok_or_else(|| io::Error::other("journal sequence overflow"))?;
-        let shard_index = u32::try_from(index)
-            .map_err(|_| io::Error::other("journal shard index exceeds u32"))?;
-        let payload_len = u64::try_from(chunk.len())
-            .map_err(|_| io::Error::other("journal payload exceeds u64"))?;
         let header = RecordHeader {
             record_kind,
             tx_flags,
@@ -279,11 +292,38 @@ pub(super) fn write_payload_shards<W: Write>(
             doc_rev,
             tx_group_id,
             shard_index,
-            payload_len,
+            payload_len: current_len as u64,
         };
-        write_record(writer, &header, chunk)?;
+        write_record(writer, &header, &current[..current_len])?;
+        if last {
+            return Ok(ShardReceipt {
+                shards: u64::from(shard_index) + 1,
+                last_sequence: journal_seq,
+            });
+        }
+        std::mem::swap(&mut current, &mut following);
+        current_len = following_len;
+        shard_index = shard_index
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("journal shard index overflow"))?;
+        journal_seq = journal_seq
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("journal sequence overflow"))?;
     }
-    Ok(())
+}
+
+/// Fills one frame buffer or returns the final short/empty chunk.
+fn read_chunk(reader: &mut dyn Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut copied = 0;
+    while copied < buffer.len() {
+        match reader.read(&mut buffer[copied..]) {
+            Ok(0) => break,
+            Ok(count) => copied += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(copied)
 }
 
 #[cfg(windows)]

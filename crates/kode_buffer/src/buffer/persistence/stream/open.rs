@@ -7,32 +7,135 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use crate::DocumentId;
 use crate::buffer::mmap_paged::FileFingerprint;
-use crate::{DocumentId, DocumentRevision, HistoryStateId};
 
 use super::super::journal;
-use super::super::manifest::{RecoveryManifest, RecoveryPaths};
+use super::super::manifest::{
+    RecoveryManifest, RecoveryPaths, default_recovery_root, read_manifest,
+};
 use super::super::recovery_id::RecoveryId;
-use super::{RecoveryError, RecoveryResult};
+use super::super::save;
+use super::super::stream_lock::StreamLock;
+use super::{RecoveryError, RecoveryResult, RecoveryStream};
 
-pub(crate) fn fresh_after_discard(
-    previous: &RecoveryManifest,
-    baseline: Option<FileFingerprint>,
-    savepoint: Option<(DocumentRevision, HistoryStateId)>,
-) -> RecoveryResult<RecoveryManifest> {
-    let (saved_rev, history) = savepoint.ok_or_else(|| {
-        RecoveryError::InvalidState("a fresh stream requires a savepoint".to_string())
-    })?;
-    let generation = previous.active_generation().next().ok_or_else(|| {
-        RecoveryError::InvalidState("recovery generation counter exhausted".to_string())
-    })?;
-    Ok(RecoveryManifest::at_savepoint(
-        RecoveryId::generate()?,
-        baseline,
-        generation,
-        saved_rev,
-        history,
-    ))
+/// One validated recovery lineage and its current lock state.
+#[derive(Clone, Debug)]
+pub struct RecoveryCandidate {
+    manifest: RecoveryManifest,
+    locked: bool,
+}
+
+impl RecoveryCandidate {
+    /// Returns the validated manifest for this candidate.
+    #[must_use]
+    pub const fn manifest(&self) -> &RecoveryManifest {
+        &self.manifest
+    }
+
+    /// Returns the candidate's stable stream identity.
+    #[must_use]
+    pub const fn recovery_id(&self) -> RecoveryId {
+        self.manifest.recovery_id()
+    }
+
+    /// Returns whether another live stream currently owns the candidate lock.
+    #[must_use]
+    pub const fn is_locked(&self) -> bool {
+        self.locked
+    }
+}
+
+impl RecoveryStream {
+    /// Returns every validated pending candidate without hiding ambiguous lineages.
+    pub fn discover(target: &Path, id: DocumentId) -> RecoveryResult<Vec<RecoveryCandidate>> {
+        Self::discover_with_root(&default_recovery_root()?, target, id)
+    }
+
+    /// Returns every validated pending candidate beneath an explicit root.
+    pub fn discover_with_root(
+        root: &Path,
+        target: &Path,
+        id: DocumentId,
+    ) -> RecoveryResult<Vec<RecoveryCandidate>> {
+        discover_recovery_candidates(root, target, id)
+    }
+}
+
+/// Finds all compatible non-discarded lineages in the target-specific directory.
+pub(crate) fn discover_recovery_candidates(
+    root: &Path,
+    target: &Path,
+    id: DocumentId,
+) -> RecoveryResult<Vec<RecoveryCandidate>> {
+    let probe = RecoveryId::generate_os()?;
+    let paths = RecoveryPaths::for_stream(root, target, id, probe)?;
+    let entries = match fs::read_dir(paths.directory()) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(RecoveryError::Io(error)),
+    };
+    let actual_identity = fingerprint_or_none(target)?;
+    let actual_digest = save::file_hash(target);
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("manifest") {
+            continue;
+        }
+        let manifest = read_manifest(&path)?.ok_or_else(|| {
+            RecoveryError::InvalidState(
+                "recovery manifest disappeared during discovery".to_string(),
+            )
+        })?;
+        if manifest.discard().is_some()
+            || !lineage_matches(&manifest, actual_identity, actual_digest)
+        {
+            continue;
+        }
+        let manifest_paths = RecoveryPaths::for_stream(root, target, id, manifest.recovery_id())?;
+        let active_journal = manifest_paths.journal_path(manifest.active_generation());
+        match journal::generation_has_discard(&active_journal) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) if journal::is_incomplete_header(&error) => {}
+            Err(error) => return Err(journal::recovery_error(&active_journal, error)),
+        }
+        if manifest.pending_save().is_none() && !journal::journal_needs_recovery(&active_journal)? {
+            continue;
+        }
+        let locked = match StreamLock::acquire(&path.with_extension("lock")) {
+            Ok(lock) => {
+                drop(lock);
+                false
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+            Err(error) => return Err(RecoveryError::Io(error)),
+        };
+        candidates.push(RecoveryCandidate { manifest, locked });
+    }
+    Ok(candidates)
+}
+
+/// Matches target identity first and published content digest second.
+fn lineage_matches(
+    manifest: &RecoveryManifest,
+    identity: Option<FileFingerprint>,
+    digest: Option<save::EncodedFile>,
+) -> bool {
+    if manifest.baseline() == identity {
+        return true;
+    }
+    let digest_matches = |expected: crate::buffer::persistence::manifest::ContentDigest| {
+        digest.is_some_and(|actual| {
+            actual.hash == expected.hash() && actual.length == expected.length()
+        })
+    };
+    manifest.saved_digest().is_some_and(digest_matches)
+        || manifest.pending_save().is_some_and(|intent| {
+            intent.expected_identity() == identity && identity.is_some()
+                || digest_matches(intent.expected_digest())
+        })
 }
 
 pub(crate) fn fingerprint_or_none(path: &Path) -> RecoveryResult<Option<FileFingerprint>> {

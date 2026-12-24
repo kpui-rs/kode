@@ -293,7 +293,7 @@ fn failed_undo_has_zero_side_effects() {
     let before = snapshot(&buffer, &history);
     assert!(matches!(
         history.undo(&mut buffer),
-        Err(BufferError::SelectionOutOfBounds { .. })
+        Err(BufferError::StaleHistory)
     ));
     assert_eq!(snapshot(&buffer, &history), before);
 }
@@ -310,7 +310,7 @@ fn failed_redo_has_zero_side_effects() {
     let before = snapshot(&buffer, &history);
     assert!(matches!(
         history.redo(&mut buffer),
-        Err(BufferError::SelectionOutOfBounds { .. })
+        Err(BufferError::StaleHistory)
     ));
     assert_eq!(snapshot(&buffer, &history), before);
 }

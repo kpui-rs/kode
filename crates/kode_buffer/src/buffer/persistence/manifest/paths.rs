@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::DocumentId;
 use crate::buffer::mmap_paged::{FNV_OFFSET, fnv1a_update};
 
+use super::super::recovery_id::RecoveryId;
 use super::WalGeneration;
 
 /// Fully resolved paths for one document's exclusive recovery stream.
@@ -17,23 +18,43 @@ use super::WalGeneration;
 pub struct RecoveryPaths {
     directory: PathBuf,
     prefix: String,
+    legacy_journal: PathBuf,
 }
 
 impl RecoveryPaths {
-    /// Resolves paths beneath the current user's OS recovery directory.
+    /// Resolves a fresh stream beneath the current user's OS recovery directory.
     pub fn for_document(target: &Path, id: DocumentId) -> io::Result<Self> {
-        Self::with_root(&default_recovery_root()?, target, id)
+        let recovery_id = RecoveryId::generate_os()?;
+        Self::for_stream(&default_recovery_root()?, target, id, recovery_id)
     }
 
-    /// Resolves paths beneath an explicit recovery root, primarily for isolated tests.
+    /// Resolves a fresh stream beneath an explicit root, primarily for isolated tests.
     pub fn with_root(root: &Path, target: &Path, id: DocumentId) -> io::Result<Self> {
+        let recovery_id = RecoveryId::generate_os()?;
+        Self::for_stream(root, target, id, recovery_id)
+    }
+
+    /// Resolves active artifact paths only after the stream identity is known.
+    pub fn for_stream(
+        root: &Path,
+        target: &Path,
+        id: DocumentId,
+        recovery_id: RecoveryId,
+    ) -> io::Result<Self> {
         let absolute = absolute_normal(target)?;
         let workspace = absolute.parent().unwrap_or_else(|| Path::new("."));
-        let directory = root.join(hash_path(workspace));
+        let workspace_hash = hash_path(workspace);
         let document_hash = hash_path(&absolute);
+        let directory = root
+            .join(workspace_hash.clone())
+            .join(document_hash.clone());
+        let legacy_journal = root
+            .join(workspace_hash)
+            .join(format!("{}-{document_hash}.journal", id.raw()));
         Ok(Self {
             directory,
-            prefix: format!("{}-{document_hash}", id.raw()),
+            prefix: recovery_id.to_hex(),
+            legacy_journal,
         })
     }
 
@@ -59,7 +80,7 @@ impl RecoveryPaths {
     #[must_use]
     pub fn journal_path(&self, generation: WalGeneration) -> PathBuf {
         self.directory
-            .join(format!("{}-{:016x}.journal", self.prefix, generation.raw()))
+            .join(format!("{}.gen-{:016x}.wal", self.prefix, generation.raw()))
     }
 
     /// Alias for `journal_path` emphasizing the generation-numbered wire layout.
@@ -71,7 +92,34 @@ impl RecoveryPaths {
     /// Returns the unnumbered legacy path inspected for KODEJ02 migration prompts.
     #[must_use]
     pub fn legacy_journal_path(&self) -> PathBuf {
-        self.directory.join(format!("{}.journal", self.prefix))
+        self.legacy_journal.clone()
+    }
+
+    /// Lists generation numbers recorded by this stream's artifact namespace.
+    pub(crate) fn generation_candidates(&self) -> io::Result<Vec<WalGeneration>> {
+        let mut generations = Vec::new();
+        for entry in std::fs::read_dir(&self.directory)? {
+            let name = entry?.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some(suffix) = name
+                .strip_prefix(&self.prefix)
+                .and_then(|name| name.strip_prefix(".gen-"))
+                .and_then(|name| name.strip_suffix(".wal"))
+            else {
+                continue;
+            };
+            if suffix.len() == 16
+                && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && let Ok(raw) = u64::from_str_radix(suffix, 16)
+            {
+                generations.push(WalGeneration::new(raw));
+            }
+        }
+        generations.sort_unstable_by_key(|generation| generation.raw());
+        generations.reverse();
+        Ok(generations)
     }
 
     /// Creates the per-workspace directory without touching any stream file.
@@ -221,7 +269,7 @@ mod tests {
                 .journal_path(super::WalGeneration::FIRST)
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.ends_with("0000000000000001.journal"))
+                .is_some_and(|name| name.ends_with(".gen-0000000000000001.wal"))
         );
         assert_ne!(paths.manifest_path(), paths.lock_path());
     }

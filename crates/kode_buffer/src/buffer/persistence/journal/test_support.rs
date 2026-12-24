@@ -133,7 +133,11 @@ pub(super) fn load_text(doc: &Path, id: DocumentId, base: &str) -> (String, u64)
     (text, revision.map_or(0, |value| value.raw()))
 }
 
-pub(super) fn fail_replace(_: &Path, _: &Path) -> io::Result<()> {
+pub(super) fn fail_replace(
+    _: &Path,
+    _: &Path,
+    _: Option<crate::buffer::mmap_paged::FileFingerprint>,
+) -> io::Result<Option<PathBuf>> {
     Err(io::Error::other("injected checkpoint replacement failure"))
 }
 

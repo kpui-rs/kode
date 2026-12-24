@@ -11,7 +11,8 @@ use crate::{BufferError, DocumentRevision};
 
 use super::codec::{EncodedFile, file_hash, write_and_flush};
 use super::{
-    OwnedTempFile, SaveCompletion, SaveFaultPoint, SaveHooks, SaveSession, validate_target,
+    OwnedPublication, OwnedTempFile, PublishMode, SaveCompletion, SaveFaultPoint, SaveHooks,
+    SaveSession, is_recovery_required, is_target_mismatch, validate_target,
 };
 use crate::buffer::persistence::manifest::{ContentDigest, SaveIntent};
 use crate::buffer::persistence::stream::{CleanupPolicy, PublicationGuard, Rotation};
@@ -33,6 +34,7 @@ impl SaveSession {
         reason = "The durable intent-publication-rotation ordering must remain in one critical section."
     )]
     pub fn publish(mut self, hooks: &dyn SaveHooks) -> SaveCompletion {
+        self.handed_off = true;
         self.phase = SavePhase::Writing;
         let mut temporary = match OwnedTempFile::create(&self.target, self.id) {
             Ok(temporary) => temporary,
@@ -119,11 +121,15 @@ impl SaveSession {
                 SavePhase::Conflict,
             );
         }
-        match publish_target(&self, temporary.path(), encoded) {
-            PublicationState::Committed => {
-                temporary.disarm();
-                committed_completion(&self, hooks, encoded, publication.as_ref(), intent)
-            }
+        match publish_target(&self, temporary, encoded) {
+            PublicationState::Committed(owned_publication) => committed_completion(
+                &self,
+                hooks,
+                encoded,
+                publication.as_ref(),
+                intent,
+                owned_publication,
+            ),
             PublicationState::Conflict => completion(
                 &self,
                 &CompletionMetadata {
@@ -188,16 +194,22 @@ fn append_legacy_intent(session: &SaveSession, intent: &SaveIntent) -> Result<()
 /// Publishes a validated temporary file and resolves ambiguous replacement errors.
 fn publish_target(
     session: &SaveSession,
-    temporary: &Path,
+    temporary: OwnedTempFile,
     encoded: EncodedFile,
 ) -> PublicationState {
-    let publication = if session.source_fingerprint.is_some() {
-        crate::buffer::mmap_win32::replace_file(&session.target, temporary)
+    let mode = if session.source_fingerprint.is_some() {
+        PublishMode::Replace
     } else {
-        crate::buffer::mmap_win32::move_new_file(&session.target, temporary)
+        PublishMode::CreateNew
     };
-    if publication.is_ok() {
-        return PublicationState::Committed;
+    let publication = temporary.publish(&session.target, mode, session.source_fingerprint);
+    match publication {
+        Ok(publication) => return PublicationState::Committed(Some(publication)),
+        Err(error) if is_target_mismatch(&error) => return PublicationState::Conflict,
+        Err(error) if is_recovery_required(&error) => {
+            return PublicationState::Indeterminate;
+        }
+        Err(_) => {}
     }
     if session.source_fingerprint.is_none() {
         return if session.target.exists() {
@@ -220,6 +232,7 @@ fn committed_completion(
     encoded: EncodedFile,
     publication: Option<&PublicationGuard<'_>>,
     intent: SaveIntent,
+    mut owned_publication: Option<OwnedPublication>,
 ) -> SaveCompletion {
     let directory_synced = !hooks.fail_at(SaveFaultPoint::AfterReplaceBeforeDirSync)
         && crate::buffer::mmap_win32::sync_parent_dir(&session.target).is_ok();
@@ -254,6 +267,21 @@ fn committed_completion(
         };
         let outcome = outcome_for_phase(session.revision, &session.target, phase);
         metadata.preserve_old = phase == SavePhase::RemapPending;
+        if phase == SavePhase::Committed
+            && owned_publication
+                .as_mut()
+                .is_some_and(|publication| publication.commit().is_err())
+        {
+            return completion(
+                session,
+                &metadata,
+                SaveOutcome::CommittedRemapPending {
+                    revision: session.revision,
+                    path: session.target.clone(),
+                },
+                SavePhase::RemapPending,
+            );
+        }
         return completion(session, &metadata, outcome, phase);
     };
     if let Err(_error) = guard.mark_published(identity) {
@@ -356,6 +384,21 @@ fn committed_completion(
         SavePhase::Committed
     };
     let outcome = outcome_for_phase(session.revision, &session.target, phase);
+    if phase == SavePhase::Committed
+        && owned_publication
+            .as_mut()
+            .is_some_and(|publication| publication.commit().is_err())
+    {
+        return completion(
+            session,
+            &metadata,
+            SaveOutcome::CommittedRemapPending {
+                revision: session.revision,
+                path: session.target.clone(),
+            },
+            SavePhase::RemapPending,
+        );
+    }
     completion(session, &metadata, outcome, phase)
 }
 
@@ -406,6 +449,7 @@ fn completion(
     SaveCompletion {
         id: session.id,
         target: session.target.clone(),
+        metadata: session.metadata.clone(),
         revision: session.revision,
         saved_history_state: session.history_state_id,
         source_generation: session.source_generation,
@@ -416,6 +460,7 @@ fn completion(
         phase,
         recovery: session.recovery.clone(),
         worker: session.worker.clone(),
+        inflight_pin: session.inflight_pin.clone(),
         recovery_id: session.recovery_id,
         operation: session.operation,
         old_generation: session.old_generation,
@@ -428,7 +473,7 @@ fn completion(
 /// Distinguishes a committed replacement from an intact old file after an ambiguous OS error.
 fn reconcile_failed_publication(session: &SaveSession, expected: EncodedFile) -> PublicationState {
     if file_hash(&session.target).is_some_and(|actual| actual == expected) {
-        return PublicationState::Committed;
+        return PublicationState::Committed(None);
     }
     if session.source_fingerprint.is_some_and(|source| {
         crate::buffer::mmap_win32::fingerprint(&session.target).ok() == Some(source)
@@ -439,9 +484,9 @@ fn reconcile_failed_publication(session: &SaveSession, expected: EncodedFile) ->
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum PublicationState {
-    Committed,
+    Committed(Option<OwnedPublication>),
     Conflict,
     Aborted,
     Indeterminate,

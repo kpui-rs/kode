@@ -57,7 +57,7 @@ impl TextBuffer {
 ///
 /// Adjacent pure deletions collapse into one insertion at their shared post-edit offset. The
 /// merged replacement preserves original source order, so applying it restores the exact text.
-pub(super) fn inverse_edits(validated: &ValidatedEdits) -> BufferIoResult<Vec<Edit>> {
+pub(crate) fn inverse_edits(validated: &ValidatedEdits) -> BufferIoResult<Vec<Edit>> {
     let mut inverse = Vec::with_capacity(validated.edits.len());
     let mut displacement = 0_i128;
     for ((edit, deleted), inserted) in validated

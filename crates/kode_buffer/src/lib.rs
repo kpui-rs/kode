@@ -19,11 +19,11 @@ pub use buffer::index::{
     CoarseBlock, IndexProgress, IndexRequirement, ProgressiveSparseIndex, Resolution, SourceError,
 };
 pub use buffer::persistence::{
-    ContentDigest, DiscardIntent, FillRandom, ParseRecoveryIdError, RECOVERY_QUEUE_BUDGET_BYTES,
-    RecoveryError, RecoveryId, RecoveryManifest, RecoveryPaths, RecoveryReport, RecoveryResult,
-    RecoveryStatus, RecoveryStream, RecoveryWorker, RecoveryWorkerStatus, SaveCompletion,
-    SaveFaultPoint, SaveFaults, SaveHooks, SaveIntent, SaveOperationId, SaveSession, StreamLock,
-    WalGeneration,
+    CheckpointPhase, ContentDigest, DiscardIntent, FillRandom, ParseRecoveryIdError,
+    RECOVERY_QUEUE_BUDGET_BYTES, RecoveryCandidate, RecoveryError, RecoveryId, RecoveryManifest,
+    RecoveryPaths, RecoveryReport, RecoveryResult, RecoveryStatus, RecoveryStream, RecoveryWorker,
+    RecoveryWorkerStatus, SaveCompletion, SaveFaultPoint, SaveFaults, SaveHooks, SaveIntent,
+    SaveOperationId, SaveSession, StreamLock, WalGeneration,
 };
 pub use buffer::piece_table::PieceTreeSnapshot;
 pub use buffer::{
@@ -255,6 +255,23 @@ pub enum BufferError {
     StreamLocked,
     /// A legacy recovery journal requires explicit user confirmation.
     RecoveryConfirmationRequired,
+    /// Interior WAL corruption requires explicit manual recovery.
+    ManualRecoveryRequired {
+        /// Last fully committed prefix boundary.
+        valid_prefix_end: u64,
+        /// First corrupt byte offset.
+        corrupt_offset: u64,
+    },
+    /// A history entry no longer belongs to the live document state.
+    StaleHistory,
+    /// Recovery candidates are ambiguous or require an explicit decision.
+    RecoveryRequired,
+    /// A save completion belongs to a different document or operation.
+    CompletionIdentityMismatch,
+    /// Publication may have reached storage and requires exact retry.
+    DurabilityUncertain,
+    /// A save session is already active for this document.
+    SaveInProgress,
 }
 
 impl fmt::Display for BufferError {
@@ -297,11 +314,37 @@ impl fmt::Display for BufferError {
             Self::RecoveryConfirmationRequired => {
                 f.write_str("legacy recovery journal requires explicit confirmation")
             }
+            Self::ManualRecoveryRequired {
+                valid_prefix_end,
+                corrupt_offset,
+            } => write!(
+                f,
+                "manual recovery is required at WAL offset {corrupt_offset} after {valid_prefix_end}"
+            ),
+            Self::StaleHistory => {
+                f.write_str("history entry does not match the live document identity or state")
+            }
+            Self::RecoveryRequired => {
+                f.write_str("explicit recovery is required before continuing")
+            }
+            Self::CompletionIdentityMismatch => {
+                f.write_str("save completion does not belong to this document operation")
+            }
+            Self::DurabilityUncertain => {
+                f.write_str("publication durability is uncertain; exact retry is required")
+            }
+            Self::SaveInProgress => f.write_str("a save session is already in progress"),
         }
     }
 }
 
 impl core::error::Error for BufferError {}
+
+impl From<std::io::Error> for BufferError {
+    fn from(_error: std::io::Error) -> Self {
+        Self::IoFailure
+    }
+}
 
 #[cfg(test)]
 mod tests;

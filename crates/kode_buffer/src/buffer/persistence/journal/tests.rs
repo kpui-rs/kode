@@ -7,7 +7,10 @@ use std::fs::{self, File};
 use std::io;
 
 use crate::buffer::piece_table::PieceTable;
-use crate::{ByteOffset, DocumentId, DocumentRevision, Edit, SaveFaults, SaveOutcome, TextBuffer};
+use crate::{
+    ByteOffset, DocumentId, DocumentRevision, Edit, RecoveryError, RecoveryId, RecoveryStream,
+    SaveFaults, SaveOutcome, TextBuffer,
+};
 
 use super::crc32c::{Crc32c, crc32c};
 use super::frame::{
@@ -34,7 +37,7 @@ fn crc32c_rfc_vector_and_streaming_match() {
 }
 
 #[test]
-fn j01_incomplete_initial_header_is_preserved_and_rejected() {
+fn wire_incomplete_initial_header_is_preserved_and_rejected() {
     let directory = TempDir::new();
     let doc = directory.file("doc.txt");
     let id = DocumentId::new(9_001);
@@ -252,11 +255,18 @@ fn j12b_checkpoint_failure_is_typed_after_the_delta_is_durable() {
 }
 
 #[test]
-fn j15_interior_corruption_is_reported_and_preserved() {
+fn j15_production_recovery_requires_manual_decision_and_preserves_artifact() {
     let directory = TempDir::new();
     let doc = directory.file("doc.txt");
+    let root = directory.file("recovery");
     let id = DocumentId::new(9_108);
-    let journal = ok(journal_path(&doc, id));
+    let stream = ok(RecoveryStream::open_with_root(
+        &root,
+        &doc,
+        id,
+        RecoveryId::from_bytes([0x15; 16]),
+    ));
+    let journal = stream.journal_path();
     let mut bytes = encode_header(None).to_vec();
     let mut seq = append_group(&mut bytes, KIND_CHECKPOINT, 1, 1, 1, b"base");
     seq = append_group(&mut bytes, KIND_TX_SHARD, 2, 2, seq, &delta(0, 4, "two"));
@@ -266,35 +276,42 @@ fn j15_interior_corruption_is_reported_and_preserved() {
     flip(&journal, spans[1].0 + RECORD_HEADER_BYTES);
     let before = read(&journal);
     let report = scan(&journal);
-    match report.outcome {
-        ScanOutcome::InteriorCorruption {
+    assert!(matches!(
+        report.outcome,
+        ScanOutcome::InteriorCorruption { .. }
+    ));
+
+    let mut table = ok(PieceTable::from_text("base"));
+    let error = match stream.recover_report(&mut table) {
+        Ok(report) => panic!("unexpected partial recovery: {report:?}"),
+        Err(error) => error,
+    };
+    match error {
+        RecoveryError::ManualRecoveryRequired {
+            artifact,
             valid_prefix_end,
             corrupt_offset,
         } => {
+            assert_eq!(artifact, journal);
             assert_eq!(valid_prefix_end, spans[0].1 as u64);
             assert_eq!(corrupt_offset, spans[1].0 as u64);
         }
-        other => panic!("expected interior corruption, got {other:?}"),
+        other => panic!("expected manual recovery, got {other:?}"),
     }
-    assert_eq!(read(&journal), before);
-    let mut table = ok(PieceTable::from_text("base"));
-    let error = io_err(load_wal(&doc, id, None, &mut table));
-    assert!(matches!(
-        status_of(&error),
-        Some(JournalStatus::InteriorCorruption { .. })
-    ));
+    assert_eq!(ok(table.read_text()), "base");
+
     let current = ok(PieceTable::from_text("four"));
-    let error = io_err(append_wal(
-        &doc,
-        id,
-        None,
+    let error = match stream.append_transaction(
         DocumentRevision::new(4),
         &[Edit::new(ByteOffset(0), ByteOffset(4), "four")],
         &current,
-    ));
+    ) {
+        Ok(_) => panic!("corrupt journal accepted an append"),
+        Err(error) => error,
+    };
     assert!(matches!(
-        status_of(&error),
-        Some(JournalStatus::InteriorCorruption { .. })
+        error,
+        RecoveryError::ManualRecoveryRequired { .. }
     ));
     assert_eq!(read(&journal), before);
 }
@@ -339,7 +356,7 @@ fn j16_forged_huge_lengths_are_rejected_before_allocation() {
 }
 
 #[test]
-fn j20_large_paste_is_one_logical_transaction() {
+fn wire_large_payload_shards_share_one_group() {
     let id = DocumentId::new(9_110);
     let (_directory, doc, journal, huge) = large_case(id, None);
     let bytes = read(&journal);
@@ -363,6 +380,34 @@ fn j20_large_paste_is_one_logical_transaction() {
     let report = scan(&journal);
     assert_eq!(report.doc_group_count, 2);
     assert_eq!(load_text(&doc, id, "base"), (huge, 2));
+}
+
+#[test]
+fn p14_large_checkpoint_replays_through_bounded_pieces() {
+    let directory = TempDir::new();
+    let doc = directory.file("doc.txt");
+    let root = directory.file("recovery");
+    let stream = ok(RecoveryStream::open_with_root(
+        &root,
+        &doc,
+        DocumentId::new(9_111),
+        RecoveryId::from_bytes([0x14; 16]),
+    ));
+    let journal = stream.journal_path();
+    let huge = "a🦀".repeat(1_000_000);
+    let table = ok(PieceTable::from_text(&huge));
+    ok(super::checkpoint::write_checkpoint_table(
+        &journal,
+        None,
+        DocumentRevision::new(1),
+        &table,
+        &super::checkpoint::replace_journal,
+    ));
+
+    let mut recovered = ok(PieceTable::from_text(""));
+    let report = ok(stream.recover_report(&mut recovered));
+    assert_eq!(report.revision().raw(), 1);
+    assert_eq!(ok(recovered.read_text()), huge);
 }
 
 #[test]

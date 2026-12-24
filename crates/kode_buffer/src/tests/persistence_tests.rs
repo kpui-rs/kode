@@ -184,12 +184,12 @@ fn delta_wal_is_compact_and_ignores_a_truncated_tail_checksum() {
     let total = fs::metadata(&journal)
         .unwrap_or_else(|error| panic!("{error}"))
         .len();
+    drop(buffer);
     fs::OpenOptions::new()
         .write(true)
         .open(&journal)
         .and_then(|file| file.set_len(total - 4))
         .unwrap_or_else(|error| panic!("{error}"));
-    drop(buffer);
     let recovered =
         TextBuffer::open_recovering(&path, id).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(recovered.read_text().unwrap_or_default(), "Abc");

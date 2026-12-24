@@ -79,6 +79,28 @@ impl LineEnding {
     }
 }
 
+/// Immutable persistent metadata pinned by one save snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MetadataSnapshot {
+    pub(crate) encoding: TextEncoding,
+    pub(crate) has_bom: bool,
+    pub(crate) line_ending: LineEnding,
+}
+
+impl MetadataSnapshot {
+    pub(crate) const fn new(
+        encoding: TextEncoding,
+        has_bom: bool,
+        line_ending: LineEnding,
+    ) -> Self {
+        Self {
+            encoding,
+            has_bom,
+            line_ending,
+        }
+    }
+}
+
 /// Stable document properties and its selected backing strategy.
 #[derive(Clone, Debug)]
 pub struct DocumentMetadata {
@@ -94,6 +116,11 @@ pub struct DocumentMetadata {
 }
 
 impl DocumentMetadata {
+    /// Returns the persistent tuple used for encoding and dirty reconciliation.
+    pub(crate) const fn persistent_snapshot(&self) -> MetadataSnapshot {
+        MetadataSnapshot::new(self.encoding, self.has_bom, self.line_ending)
+    }
+
     /// Returns the stable identifier for this open document.
     #[must_use]
     pub const fn id(&self) -> DocumentId {

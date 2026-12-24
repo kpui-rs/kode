@@ -11,10 +11,10 @@ use std::thread;
 
 use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
 
-use super::mmap_win32::NativeFile;
+use super::mmap_win32::{NativeFile, OwnedHandle, ReadSlot};
 use crate::PieceSummary;
 use crate::buffer::index::{MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex};
-use crate::buffer::mmap_paged::FileFingerprint;
+use crate::buffer::mmap_paged::{FNV_OFFSET, FileFingerprint, fnv1a_update, mix_mutation_stamp};
 use crate::buffer::source::{
     BackingSource, ReadCancellation, ReadClass, SourceConsistencyPolicy, summarize_source,
 };
@@ -149,21 +149,158 @@ impl BackingSource for NativeFile {
     }
 }
 
+/// Hashes a small source through its own handle so identity and digest stay paired.
+pub(crate) fn hash_small_source(source: &NativeFile) -> io::Result<u64> {
+    let mut hash = FNV_OFFSET;
+    let mut offset = 0_u64;
+    let mut buffer = vec![0_u8; 64 * 1024];
+    while offset < source.length {
+        let wanted = usize::try_from((source.length - offset).min(buffer.len() as u64))
+            .map_err(|_| io::Error::other("small source window does not fit"))?;
+        let count = source.read_at(offset, &mut buffer[..wanted])?;
+        if count == 0 {
+            return Err(io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "small source ended while hashing",
+            ));
+        }
+        hash = fnv1a_update(hash, &buffer[..count]);
+        offset += count as u64;
+    }
+    Ok(hash)
+}
+
+impl NativeFile {
+    /// Transfers an existing verified file handle without a close/reopen window.
+    pub(crate) fn from_file(file: File, policy: SourceConsistencyPolicy) -> io::Result<Self> {
+        use std::os::windows::io::IntoRawHandle;
+
+        Self::from_owned_handle(OwnedHandle(file.into_raw_handle() as isize), policy)
+    }
+
+    /// Builds overlapped read state around one already-owned handle.
+    pub(crate) fn from_owned_handle(
+        handle: OwnedHandle,
+        policy: SourceConsistencyPolicy,
+    ) -> io::Result<Self> {
+        let info = super::mmap_win32::query_information(
+            handle.0 as windows_sys::Win32::Foundation::HANDLE,
+        )?;
+        let length = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+        let fingerprint = super::mmap_win32_helpers::fingerprint_from_info(&info, length);
+        let slots = (0..4)
+            .map(|_| ReadSlot::new())
+            .collect::<io::Result<Vec<_>>>()?;
+        let index = if policy != SourceConsistencyPolicy::OwnedMemory {
+            Some(Arc::new(ProgressiveSparseIndex::new(length)?))
+        } else {
+            None
+        };
+        let mut source = Self {
+            handle,
+            length,
+            fingerprint,
+            policy,
+            slots,
+            index,
+        };
+        let digest = hash_small_source(&source)?;
+        let after = super::mmap_win32::query_information(
+            source.handle.0 as windows_sys::Win32::Foundation::HANDLE,
+        )?;
+        if !super::mmap_win32_helpers::same_mutation(&info, &after) {
+            return Err(io::Error::other("file changed while opening"));
+        }
+        source.fingerprint.last_write_time =
+            mix_mutation_stamp(source.fingerprint.last_write_time, digest);
+        Ok(source)
+    }
+}
+
+/// Returns raw physical identity through one open handle.
+pub(crate) fn fingerprint_file(file: &File) -> io::Result<FileFingerprint> {
+    use std::os::windows::io::AsRawHandle;
+
+    let info = super::mmap_win32::query_information(
+        file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE
+    )?;
+    let length = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+    Ok(super::mmap_win32_helpers::fingerprint_from_info(
+        &info, length,
+    ))
+}
+
+/// Hashes every byte through the same handle used for identity verification.
+pub(crate) fn fingerprint_path(path: &Path) -> io::Result<FileFingerprint> {
+    fingerprint_open_file(&File::open(path)?)
+}
+
+/// Captures identity and content digest from one supplied handle.
+pub(crate) fn fingerprint_open_file(file: &File) -> io::Result<FileFingerprint> {
+    let fingerprint = fingerprint_file(file)?;
+    let digest = hash_file(file, fingerprint.file_size)?;
+    let after = fingerprint_file(file)?;
+    if fingerprint.file_size != after.file_size
+        || fingerprint.last_write_time != after.last_write_time
+        || fingerprint.volume_serial != after.volume_serial
+        || fingerprint.file_index != after.file_index
+    {
+        return Err(io::Error::other("file changed while fingerprinting"));
+    }
+    Ok(FileFingerprint {
+        last_write_time: mix_mutation_stamp(fingerprint.last_write_time, digest),
+        ..fingerprint
+    })
+}
+
+/// Streams a digest with positional reads and a fixed-size buffer.
+fn hash_file(file: &File, length: u64) -> io::Result<u64> {
+    use std::os::windows::fs::FileExt;
+
+    let mut hash = FNV_OFFSET;
+    let mut offset = 0_u64;
+    let mut buffer = vec![0_u8; 64 * 1024];
+    while offset < length {
+        let wanted = buffer
+            .len()
+            .min(usize::try_from(length - offset).unwrap_or(usize::MAX));
+        let count = file.seek_read(&mut buffer[..wanted], offset)?;
+        if count == 0 {
+            return Err(io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "file ended while hashing its fingerprint",
+            ));
+        }
+        hash = fnv1a_update(hash, &buffer[..count]);
+        offset += count as u64;
+    }
+    Ok(hash)
+}
+
+/// Returns the hard-link count recorded by the file system.
+pub(crate) fn hardlink_count(path: &Path) -> io::Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+
+    let file = File::open(path)?;
+    Ok(super::mmap_win32::query_information(
+        file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE
+    )?
+    .nNumberOfLinks)
+}
+
 /// Returns a content-strengthened identity for a path.
 pub(crate) fn fingerprint(path: &Path) -> io::Result<FileFingerprint> {
-    super::mmap_win32::fingerprint_path(path)
+    fingerprint_path(path)
 }
 
 /// Returns the raw physical identity of an open file without hashing its contents.
 pub(crate) fn fingerprint_of_file(file: &File) -> io::Result<FileFingerprint> {
-    super::mmap_win32::fingerprint_file(file)
+    fingerprint_file(file)
 }
 
 /// Returns whether a path has more than one hard link.
 ///
 /// Atomic replacement publishes a new identity and therefore breaks hardlink sharing.
 pub(crate) fn has_multiple_hardlinks(path: &Path) -> Option<bool> {
-    super::mmap_win32::hardlink_count(path)
-        .ok()
-        .map(|count| count > 1)
+    hardlink_count(path).ok().map(|count| count > 1)
 }

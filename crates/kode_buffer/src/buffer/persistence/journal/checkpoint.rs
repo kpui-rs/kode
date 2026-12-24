@@ -3,39 +3,51 @@
 
 //! Streaming checkpoint publication through an owned, identity-checked sibling file.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ByteOffset;
 use crate::DocumentRevision;
 use crate::buffer::mmap_paged::FileFingerprint;
+use crate::buffer::persistence::save::{OwnedTempFile, target_identity};
 use crate::buffer::piece_table::PieceTable;
 
 use super::frame::{
     KIND_CHECKPOINT, MAX_FRAME_PAYLOAD_BYTES, RecordHeader, TX_END, TX_START, encode_header,
     write_record,
 };
-use super::{buffer_to_io, invalid_data};
+use super::{CheckpointDegradedError, CheckpointPhase, buffer_to_io, invalid_data};
 
 const CHECKPOINT_CHUNK_BYTES: u64 = 256 * 1024;
 const CHECKPOINT_GROUP_ID: u64 = 1;
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
+
+/// Fault controls for checkpoint publication verification.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CheckpointOptions {
+    pub(crate) fail_dir_sync: bool,
+}
 
 /// Replacement seam used by production and deterministic fault-injection tests.
-pub(crate) type ReplaceFn<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
+pub(crate) type ReplaceFn<'a> =
+    &'a dyn Fn(&Path, &Path, Option<FileFingerprint>) -> io::Result<Option<PathBuf>>;
 
 /// Replaces an existing journal or publishes a new one without overwriting a racer.
-pub(super) fn replace_journal(target: &Path, replacement: &Path) -> io::Result<()> {
+pub(super) fn replace_journal(
+    target: &Path,
+    replacement: &Path,
+    expected_target_identity: Option<FileFingerprint>,
+) -> io::Result<Option<PathBuf>> {
     if target.exists() {
-        crate::buffer::mmap_win32::replace_file(target, replacement)
+        crate::buffer::mmap_win32::replace_file(target, replacement, expected_target_identity)
     } else {
-        crate::buffer::mmap_win32::move_new_file(target, replacement)
+        crate::buffer::mmap_win32::move_new_file(target, replacement, expected_target_identity)
+            .map(|()| None)
     }
 }
 
 /// Streams a string snapshot into a new checkpoint journal.
+#[cfg(test)]
 pub(super) fn write_checkpoint_text(
     journal: &Path,
     source: Option<FileFingerprint>,
@@ -43,7 +55,14 @@ pub(super) fn write_checkpoint_text(
     text: &str,
     replace: ReplaceFn<'_>,
 ) -> io::Result<()> {
-    write_checkpoint(journal, source, revision, ChunkSource::Text(text), replace)
+    write_checkpoint(
+        journal,
+        source,
+        revision,
+        ChunkSource::Text(text),
+        replace,
+        CheckpointOptions::default(),
+    )
 }
 
 /// Streams bounded `PieceTable` ranges into a new checkpoint journal.
@@ -54,17 +73,38 @@ pub(super) fn write_checkpoint_table(
     table: &PieceTable,
     replace: ReplaceFn<'_>,
 ) -> io::Result<()> {
+    write_checkpoint_table_with_options(
+        journal,
+        source,
+        revision,
+        table,
+        replace,
+        CheckpointOptions::default(),
+    )
+}
+
+/// Streams a table checkpoint with explicit publication fault controls.
+pub(crate) fn write_checkpoint_table_with_options(
+    journal: &Path,
+    source: Option<FileFingerprint>,
+    revision: DocumentRevision,
+    table: &PieceTable,
+    replace: ReplaceFn<'_>,
+    options: CheckpointOptions,
+) -> io::Result<()> {
     write_checkpoint(
         journal,
         source,
         revision,
         ChunkSource::Table(table),
         replace,
+        options,
     )
 }
 
 #[derive(Clone, Copy, Debug)]
 enum ChunkSource<'a> {
+    #[cfg(test)]
     Text(&'a str),
     Table(&'a PieceTable),
 }
@@ -72,6 +112,7 @@ enum ChunkSource<'a> {
 impl ChunkSource<'_> {
     fn len(self) -> u64 {
         match self {
+            #[cfg(test)]
             Self::Text(text) => text.len() as u64,
             Self::Table(table) => table.len(),
         }
@@ -84,6 +125,7 @@ impl ChunkSource<'_> {
         }
         let mut end = start.saturating_add(CHECKPOINT_CHUNK_BYTES).min(total);
         match self {
+            #[cfg(test)]
             Self::Text(text) => {
                 while end > start {
                     let index = usize::try_from(end)
@@ -130,18 +172,34 @@ fn write_checkpoint(
     revision: DocumentRevision,
     chunks: ChunkSource<'_>,
     replace: ReplaceFn<'_>,
+    options: CheckpointOptions,
 ) -> io::Result<()> {
     if let Some(parent) = journal.parent() {
         fs::create_dir_all(parent)?;
     }
     super::ensure_compatible_journal(journal)?;
-    let mut temporary = TempJournal::create(journal)?;
-    {
-        let file = temporary.file_mut()?;
-        file.write_all(&encode_header(source))?;
-        write_checkpoint_group(file, revision, chunks)?;
+    let expected_target_identity = target_identity(journal)?;
+    let mut temporary = OwnedTempFile::create_sibling(journal)?;
+    temporary.file_mut()?.write_all(&encode_header(source))?;
+    write_checkpoint_group(temporary.file_mut()?, revision, chunks)?;
+    let mut publication = temporary
+        .publish_with(journal, expected_target_identity, replace)
+        .map_err(|_error| {
+            io::Error::other(CheckpointDegradedError::new(CheckpointPhase::BeforeReplace))
+        })?;
+    if options.fail_dir_sync {
+        return Err(io::Error::other(CheckpointDegradedError::new(
+            CheckpointPhase::AfterReplaceBeforeDirSync,
+        )));
     }
-    temporary.publish(journal, replace)
+    crate::buffer::mmap_win32::sync_parent_dir(journal).map_err(|_error| {
+        io::Error::other(CheckpointDegradedError::new(
+            CheckpointPhase::AfterReplaceBeforeDirSync,
+        ))
+    })?;
+    publication.commit().map_err(|_error| {
+        io::Error::other(CheckpointDegradedError::new(CheckpointPhase::BackupCleanup))
+    })
 }
 
 fn write_checkpoint_group<W: Write>(
@@ -192,119 +250,4 @@ fn write_checkpoint_group<W: Write>(
             .checked_add(1)
             .ok_or_else(|| invalid_data("checkpoint sequence overflow"))?;
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileIdentity {
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-    #[cfg(windows)]
-    volume_serial: u64,
-    #[cfg(windows)]
-    file_index: u64,
-}
-
-#[derive(Debug)]
-struct TempJournal {
-    path: PathBuf,
-    file: Option<File>,
-    identity: FileIdentity,
-    armed: bool,
-}
-
-impl TempJournal {
-    fn create(journal: &Path) -> io::Result<Self> {
-        let parent = journal
-            .parent()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "journal has no parent"))?;
-        let name = journal.file_name().unwrap_or_default().to_string_lossy();
-        let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let path = parent.join(format!(
-            ".{name}.kode-j03-{}-{serial}.tmp",
-            std::process::id()
-        ));
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        let identity = match identity_of_path(&path) {
-            Ok(identity) => identity,
-            Err(error) => {
-                drop(file);
-                let _ = fs::remove_file(&path);
-                return Err(error);
-            }
-        };
-        Ok(Self {
-            path,
-            file: Some(file),
-            identity,
-            armed: true,
-        })
-    }
-
-    fn file_mut(&mut self) -> io::Result<&mut File> {
-        self.file
-            .as_mut()
-            .ok_or_else(|| io::Error::other("checkpoint temporary file is already closed"))
-    }
-
-    fn publish(mut self, target: &Path, replace: ReplaceFn<'_>) -> io::Result<()> {
-        if let Some(file) = self.file.take() {
-            file.sync_all()?;
-        }
-        if identity_of_path(&self.path)? != self.identity {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "checkpoint temporary file identity changed before publication",
-            ));
-        }
-        replace(target, &self.path)?;
-        self.armed = false;
-        Ok(())
-    }
-}
-
-impl Drop for TempJournal {
-    fn drop(&mut self) {
-        self.file.take();
-        if !self.armed {
-            return;
-        }
-        if let Ok(current) = identity_of_path(&self.path)
-            && current == self.identity
-        {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn identity_of_path(path: &Path) -> io::Result<FileIdentity> {
-    use std::os::unix::fs::MetadataExt;
-
-    let metadata = fs::metadata(path)?;
-    Ok(FileIdentity {
-        device: metadata.dev(),
-        inode: metadata.ino(),
-    })
-}
-
-#[cfg(windows)]
-fn identity_of_path(path: &Path) -> io::Result<FileIdentity> {
-    let native = crate::buffer::mmap_win32::NativeFile::open(path)?;
-    let fingerprint = native.fingerprint();
-    Ok(FileIdentity {
-        volume_serial: fingerprint.volume_serial,
-        file_index: fingerprint.file_index,
-    })
-}
-
-#[cfg(not(any(unix, windows)))]
-fn identity_of_path(path: &Path) -> io::Result<FileIdentity> {
-    let _ = fs::metadata(path)?;
-    Ok(FileIdentity {})
 }

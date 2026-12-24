@@ -26,16 +26,27 @@ pub(crate) enum JournalStatus {
     /// A record header violated its frozen encoding.
     InvalidRecord(&'static str),
     /// A transaction payload violated its frozen encoding.
+    #[cfg(test)]
     InvalidPayload(&'static str),
     /// The journal belongs to a different source fingerprint.
     SourceMismatch,
     /// A frame claimed more payload than the hard ceiling allows.
     FrameTooLarge { offset: u64, payload_len: u64 },
-    /// Corruption is not confined to a disposable trailing group.
+    /// Low-level scanner classification for corruption inside committed history.
+    #[cfg(test)]
     InteriorCorruption {
         valid_prefix_end: u64,
         corrupt_offset: u64,
     },
+    /// Production gate decision requiring explicit manual recovery.
+    ManualRecoveryRequired {
+        valid_prefix_end: u64,
+        corrupt_offset: u64,
+    },
+    /// A durable discard tombstone makes this generation terminal.
+    DiscardedGeneration,
+    /// A complete transaction may have reached storage and needs exact retry.
+    DurabilityUncertain,
     /// The next logical revision does not continue the committed history.
     RevisionMismatch { expected: u64, actual: u64 },
 }
@@ -59,6 +70,7 @@ impl fmt::Display for JournalStatus {
             }
             Self::InvalidHeader => formatter.write_str("invalid recovery journal header field"),
             Self::InvalidRecord(message) => write!(formatter, "invalid journal record: {message}"),
+            #[cfg(test)]
             Self::InvalidPayload(message) => {
                 write!(formatter, "invalid journal payload: {message}")
             }
@@ -72,6 +84,7 @@ impl fmt::Display for JournalStatus {
                 formatter,
                 "journal frame at {offset} claims {payload_len} payload bytes"
             ),
+            #[cfg(test)]
             Self::InteriorCorruption {
                 valid_prefix_end,
                 corrupt_offset,
@@ -79,6 +92,19 @@ impl fmt::Display for JournalStatus {
                 formatter,
                 "interior journal corruption at {corrupt_offset} after committed prefix {valid_prefix_end}"
             ),
+            Self::ManualRecoveryRequired {
+                valid_prefix_end,
+                corrupt_offset,
+            } => write!(
+                formatter,
+                "manual journal recovery is required at {corrupt_offset} after committed prefix {valid_prefix_end}"
+            ),
+            Self::DiscardedGeneration => {
+                formatter.write_str("generation has a durable discard tombstone")
+            }
+            Self::DurabilityUncertain => {
+                formatter.write_str("transaction durability is uncertain; exact retry is required")
+            }
             Self::RevisionMismatch { expected, actual } => write!(
                 formatter,
                 "journal revision mismatch: expected {expected}, found {actual}"

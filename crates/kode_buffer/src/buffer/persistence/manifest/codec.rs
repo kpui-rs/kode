@@ -4,14 +4,13 @@
 //! Strict versioned manifest and intent wire encoding with atomic publication.
 
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::Path;
 
 use crate::buffer::mmap_paged::{FNV_OFFSET, FileFingerprint, fnv1a_update};
-use crate::{DocumentId, DocumentRevision, HistoryStateId};
+use crate::{DocumentRevision, HistoryStateId};
 
 use super::super::recovery_id::RecoveryId;
-use super::super::save::OwnedTempFile;
 use super::{
     ContentDigest, DiscardIntent, RecoveryManifest, SaveIntent, SaveOperationId, WalGeneration,
 };
@@ -20,7 +19,6 @@ const MAGIC: &[u8; 8] = b"KODEM01\0";
 const VERSION: u16 = 1;
 const HEADER_BYTES: usize = 24;
 const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
-
 /// Reads and validates one manifest, returning `None` only for a missing file.
 pub(crate) fn read_manifest(path: &Path) -> io::Result<Option<RecoveryManifest>> {
     let file = match fs::File::open(path) {
@@ -36,32 +34,7 @@ pub(crate) fn read_manifest(path: &Path) -> io::Result<Option<RecoveryManifest>>
     }
     decode_manifest(&bytes).map(Some)
 }
-
-/// Writes and syncs a manifest through an identity-checked owned sibling file.
-pub(crate) fn write_manifest(
-    path: &Path,
-    manifest: &RecoveryManifest,
-    id: DocumentId,
-) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let bytes = encode_manifest(manifest)?;
-    let mut temporary = OwnedTempFile::create(path, id).map_err(io::Error::other)?;
-    temporary.file_mut().write_all(&bytes)?;
-    temporary.file().sync_all()?;
-    let publication = if path.exists() {
-        crate::buffer::mmap_win32::replace_file(path, temporary.path())
-    } else {
-        crate::buffer::mmap_win32::move_new_file(path, temporary.path())
-    };
-    publication?;
-    crate::buffer::mmap_win32::sync_parent_dir(path)?;
-    temporary.disarm();
-    Ok(())
-}
-
-fn encode_manifest(manifest: &RecoveryManifest) -> io::Result<Vec<u8>> {
+pub(super) fn encode_manifest(manifest: &RecoveryManifest) -> io::Result<Vec<u8>> {
     validate_manifest(manifest)?;
     let mut payload = Encoder::default();
     payload.bytes(manifest.recovery_id.as_bytes());
@@ -72,6 +45,8 @@ fn encode_manifest(manifest: &RecoveryManifest) -> io::Result<Vec<u8>> {
     payload.digest(manifest.saved_digest);
     payload.optional_intent(manifest.pending_save.as_ref(), true)?;
     payload.optional_intent(manifest.discard.as_ref(), false)?;
+    payload.optional_intent(manifest.previous_save.as_ref(), true)?;
+    payload.quarantined_generations(&manifest.quarantined_generations)?;
     if payload.bytes.len() > MAX_PAYLOAD_BYTES {
         return Err(invalid("manifest payload exceeds the fixed size ceiling"));
     }
@@ -88,7 +63,6 @@ fn encode_manifest(manifest: &RecoveryManifest) -> io::Result<Vec<u8>> {
     output.extend_from_slice(&payload.bytes);
     Ok(output)
 }
-
 fn decode_manifest(bytes: &[u8]) -> io::Result<RecoveryManifest> {
     if bytes.len() < HEADER_BYTES || bytes.get(..8) != Some(MAGIC.as_slice()) {
         return Err(invalid("invalid recovery manifest header"));
@@ -126,6 +100,23 @@ fn decode_manifest(bytes: &[u8]) -> io::Result<RecoveryManifest> {
         Some(Intent::Save(_)) => return Err(invalid("save intent in discard slot")),
         None => None,
     };
+    let (previous_save, quarantined_generations) = if input.is_empty() {
+        (None, Vec::new())
+    } else {
+        let previous_save = match input.optional_intent(true)? {
+            Some(Intent::Save(intent)) => Some(intent),
+            Some(Intent::Discard(_)) => {
+                return Err(invalid("discard intent in previous save slot"));
+            }
+            None => None,
+        };
+        let quarantined_generations = if input.is_empty() {
+            Vec::new()
+        } else {
+            input.quarantined_generations()?
+        };
+        (previous_save, quarantined_generations)
+    };
     input.finish()?;
     let manifest = RecoveryManifest {
         recovery_id,
@@ -135,12 +126,13 @@ fn decode_manifest(bytes: &[u8]) -> io::Result<RecoveryManifest> {
         saved_history_state,
         saved_digest,
         pending_save,
+        previous_save,
+        quarantined_generations,
         discard,
     };
     validate_manifest(&manifest)?;
     Ok(manifest)
 }
-
 fn validate_manifest(manifest: &RecoveryManifest) -> io::Result<()> {
     if manifest.active_generation.raw() == 0 || manifest.saved_history_state.raw() == 0 {
         return Err(invalid("manifest contains a reserved zero identity"));
@@ -161,9 +153,24 @@ fn validate_manifest(manifest: &RecoveryManifest) -> io::Result<()> {
     {
         return Err(invalid("discard intent does not match its manifest"));
     }
+    if let Some(intent) = manifest.previous_save()
+        && (intent.recovery_id() != manifest.recovery_id()
+            || intent.old_generation() >= manifest.active_generation()
+            || intent.save_operation_id().raw() == 0)
+    {
+        return Err(invalid("previous save lineage does not match its manifest"));
+    }
+    if manifest.quarantined_generations.len() > super::MAX_QUARANTINED_GENERATIONS {
+        return Err(invalid("quarantined generation list exceeds the ceiling"));
+    }
+    if manifest
+        .quarantined_generations
+        .contains(&manifest.active_generation().raw())
+    {
+        return Err(invalid("active generation cannot be quarantined"));
+    }
     Ok(())
 }
-
 /// Encodes one save intent for either a manifest or a KODEJ03 intent frame.
 pub(crate) fn encode_save_intent(intent: &SaveIntent) -> Vec<u8> {
     let mut output = Encoder::default();
@@ -177,7 +184,6 @@ pub(crate) fn encode_save_intent(intent: &SaveIntent) -> Vec<u8> {
     output.u64(intent.old_generation.raw());
     output.bytes
 }
-
 /// Decodes one complete save intent and rejects trailing bytes.
 pub(crate) fn decode_save_intent(bytes: &[u8]) -> io::Result<SaveIntent> {
     let mut input = Decoder::new(bytes);
@@ -212,7 +218,6 @@ pub(crate) fn decode_save_intent(bytes: &[u8]) -> io::Result<SaveIntent> {
         old_generation,
     })
 }
-
 /// Encodes one explicit-discard barrier for manifest and journal storage.
 pub(crate) fn encode_discard_intent(intent: &DiscardIntent) -> Vec<u8> {
     let mut output = Encoder::default();
@@ -281,6 +286,16 @@ impl Encoder {
             self.u64(value.hash());
             self.u64(value.length());
         }
+    }
+
+    fn quarantined_generations(&mut self, values: &[u64]) -> io::Result<()> {
+        let count = u8::try_from(values.len())
+            .map_err(|_| invalid("quarantined generation list exceeds u8"))?;
+        self.bytes.push(count);
+        for value in values {
+            self.u64(*value);
+        }
+        Ok(())
     }
 
     fn optional_intent<T>(&mut self, value: Option<&T>, save: bool) -> io::Result<()>
@@ -377,6 +392,24 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    fn quarantined_generations(&mut self) -> io::Result<Vec<u64>> {
+        let count = usize::from(self.take(1)?[0]);
+        if count > super::MAX_QUARANTINED_GENERATIONS {
+            return Err(invalid("quarantined generation list exceeds the ceiling"));
+        }
+        let mut generations = Vec::with_capacity(count);
+        for _ in 0..count {
+            let raw = self.u64()?;
+            if raw == 0 {
+                return Err(invalid("quarantined generation zero is reserved"));
+            }
+            if !generations.contains(&raw) {
+                generations.push(raw);
+            }
+        }
+        Ok(generations)
+    }
+
     fn optional_intent(&mut self, save: bool) -> io::Result<Option<Intent>> {
         match self.take(1)?[0] {
             0 => Ok(None),
@@ -395,6 +428,10 @@ impl<'a> Decoder<'a> {
             }
             _ => Err(invalid("invalid optional intent marker")),
         }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.at == self.bytes.len()
     }
 
     fn finish(&self) -> io::Result<()> {
@@ -438,4 +475,26 @@ fn read_u64(bytes: &[u8], offset: usize) -> io::Result<u64> {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_v1_payload_defaults_new_lineage_fields() {
+        let manifest = RecoveryManifest::new(RecoveryId::from_bytes([3; 16]), None);
+        let mut bytes = encode_manifest(&manifest).unwrap_or_else(|error| panic!("{error}"));
+        let payload_len = read_u32(&bytes, 12).unwrap_or_else(|error| panic!("{error}")) as usize;
+        assert_eq!(&bytes[bytes.len() - 2..], [0, 0]);
+        bytes.truncate(bytes.len() - 2);
+        bytes[12..16].copy_from_slice(&((payload_len - 2) as u32).to_le_bytes());
+        let mut checksum = fnv1a_update(FNV_OFFSET, &bytes[..16]);
+        checksum = fnv1a_update(checksum, &bytes[24..]);
+        bytes[16..24].copy_from_slice(&checksum.to_le_bytes());
+
+        let decoded = decode_manifest(&bytes).unwrap_or_else(|error| panic!("{error}"));
+        assert!(decoded.previous_save().is_none());
+        assert_eq!(decoded.quarantined_generation(), None);
+    }
 }

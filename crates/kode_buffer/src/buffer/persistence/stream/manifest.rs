@@ -1,0 +1,139 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Authoritative manifest publication and stream-state reconciliation.
+
+#[cfg(test)]
+use std::sync::atomic::Ordering;
+
+use super::super::manifest::{
+    ManifestWriteOptions, RecoveryManifest, read_manifest, write_manifest_with_options,
+};
+use super::{RecoveryError, RecoveryResult, RecoveryStream, StreamState};
+
+impl RecoveryStream {
+    /// Publishes a manifest and reconciles memory with the authoritative disk state.
+    pub(super) fn publish_manifest_locked(
+        &self,
+        state: &mut StreamState,
+        manifest: RecoveryManifest,
+    ) -> RecoveryResult<()> {
+        let path = self.paths.manifest_path();
+        let result =
+            write_manifest_with_options(&path, &manifest, self.id, self.manifest_write_options());
+        let reread = self.read_manifest_after_publish(&path);
+        match (result, reread) {
+            (Ok(()), Ok(Some(authoritative))) => {
+                state.manifest = authoritative;
+                state.manifest_unresolved = false;
+                state.discarded = state.manifest.discard().is_some();
+                Ok(())
+            }
+            (Ok(()), Ok(None) | Err(_)) => {
+                state.manifest_unresolved = true;
+                Err(RecoveryError::ManifestDurabilityUncertain)
+            }
+            (Err(error), Ok(Some(authoritative))) => {
+                state.manifest = authoritative;
+                state.manifest_unresolved = false;
+                state.discarded = state.manifest.discard().is_some();
+                Err(error.into())
+            }
+            (Err(error), Ok(None) | Err(_)) => {
+                state.manifest_unresolved = true;
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Reconciles an unresolved manifest from disk before any admission continues.
+    pub(super) fn reconcile_manifest_if_unresolved(
+        &self,
+        state: &mut StreamState,
+    ) -> RecoveryResult<()> {
+        if !state.manifest_unresolved {
+            return Ok(());
+        }
+        let Some(authoritative) = read_manifest(&self.paths.manifest_path()).ok().flatten() else {
+            return Err(RecoveryError::ManifestDurabilityUncertain);
+        };
+        if authoritative.recovery_id() != state.manifest.recovery_id() {
+            return Err(RecoveryError::IdentityMismatch);
+        }
+        state.manifest = authoritative;
+        state.manifest_unresolved = false;
+        state.discarded = state.manifest.discard().is_some();
+        state.journal_present = self
+            .paths
+            .journal_path(state.manifest.active_generation())
+            .exists();
+        Ok(())
+    }
+
+    /// Publishes a manifest outside an existing state critical section.
+    pub(super) fn publish_manifest(
+        &self,
+        manifest: RecoveryManifest,
+    ) -> RecoveryResult<RecoveryManifest> {
+        let mut state = self.lock_state()?;
+        self.publish_manifest_locked(&mut state, manifest)?;
+        Ok(state.manifest.clone())
+    }
+
+    #[cfg(test)]
+    fn manifest_write_options(&self) -> ManifestWriteOptions {
+        match self.manifest_failure.swap(0, Ordering::AcqRel) {
+            1 => ManifestWriteOptions {
+                fail_dir_sync: true,
+                fail_backup_cleanup: false,
+            },
+            2 => ManifestWriteOptions {
+                fail_dir_sync: false,
+                fail_backup_cleanup: true,
+            },
+            _ => ManifestWriteOptions::default(),
+        }
+    }
+
+    #[cfg(not(test))]
+    fn manifest_write_options(&self) -> ManifestWriteOptions {
+        ManifestWriteOptions::default()
+    }
+
+    /// Arms a post-replace manifest directory-sync failure.
+    #[cfg(test)]
+    pub(crate) fn fail_next_manifest_dir_sync(&self) {
+        self.manifest_failure.store(1, Ordering::Release);
+    }
+
+    /// Arms a manifest backup-cleanup failure.
+    #[cfg(test)]
+    pub(crate) fn fail_next_manifest_backup_cleanup(&self) {
+        self.manifest_failure.store(2, Ordering::Release);
+    }
+
+    /// Arms a failure of the authoritative post-publication manifest reread.
+    #[cfg(test)]
+    pub(crate) fn fail_next_manifest_reread(&self) {
+        self.manifest_reread_failure.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    fn read_manifest_after_publish(
+        &self,
+        path: &std::path::Path,
+    ) -> std::io::Result<Option<RecoveryManifest>> {
+        if self.manifest_reread_failure.swap(false, Ordering::AcqRel) {
+            return Err(std::io::Error::other("injected manifest reread failure"));
+        }
+        read_manifest(path)
+    }
+
+    #[cfg(not(test))]
+    fn read_manifest_after_publish(
+        &self,
+        path: &std::path::Path,
+    ) -> std::io::Result<Option<RecoveryManifest>> {
+        read_manifest(path)
+    }
+}

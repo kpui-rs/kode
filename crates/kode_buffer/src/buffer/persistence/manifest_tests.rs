@@ -187,7 +187,7 @@ fn j08_rotation_preserves_all_concurrent_transactions() {
 }
 
 #[test]
-fn j09_crash_after_replace_before_rotation_converges_on_old_manifest() {
+fn j09_crash_after_replace_before_rotation_finishes_rotation_on_recovery() {
     let directory = TestDir::new();
     let target = directory.path("doc.txt");
     ok(fs::write(&target, b"a"));
@@ -205,6 +205,72 @@ fn j09_crash_after_replace_before_rotation_converges_on_old_manifest() {
     assert_eq!(text, "c");
     assert_eq!(report.revision().raw(), 2);
     assert_eq!(report.saved_revision().raw(), 1);
+    assert!(report.manifest().pending_save().is_none());
+    assert!(report.manifest().active_generation() > WalGeneration::FIRST);
+
+    let stream = ok(RecoveryStream::open_existing_with_root(
+        &directory.0,
+        &target,
+        id,
+    ));
+    append(&stream, 3, "c", "d");
+    drop(stream);
+    let (text, report) = recover(&directory.0, &target, id, "b");
+    assert_eq!(text, "d");
+    assert_eq!(report.revision().raw(), 3);
+}
+
+#[test]
+fn j01_incomplete_active_header_falls_back_without_damaging_artifact() {
+    let directory = TestDir::new();
+    let target = directory.path("doc.txt");
+    ok(fs::write(&target, b"a"));
+    let id = DocumentId::new(8_135);
+    let stream = stream(&directory.0, &target, id);
+    append(&stream, 1, "a", "b");
+    append(&stream, 2, "b", "c");
+    let expected_path = directory.path("expected.txt");
+    ok(fs::write(&expected_path, b"b"));
+    let intent = intent(&stream, 1, digest(&expected_path));
+    let rotation = rotate_published(&stream, &target, "b", &intent);
+    let original = ok(fs::read(&rotation.new_path));
+    ok(fs::write(&rotation.new_path, &original[..20]));
+    let damaged = ok(fs::read(&rotation.new_path));
+    drop(stream);
+
+    let (text, report) = recover(&directory.0, &target, id, "b");
+    assert_eq!(text, "c");
+    assert_eq!(report.revision().raw(), 2);
+    assert!(matches!(
+        report.status(),
+        RecoveryStatus::RecoveryAvailable { generation, .. }
+            if *generation > rotation.new_generation
+    ));
+    assert_eq!(
+        report.manifest().quarantined_generation(),
+        Some(rotation.new_generation)
+    );
+    assert_eq!(ok(fs::read(&rotation.new_path)), damaged);
+
+    let stream = ok(RecoveryStream::open_existing_with_root(
+        &directory.0,
+        &target,
+        id,
+    ));
+    append(&stream, 3, "c", "d");
+    drop(stream);
+    let recovery_directory = rotation
+        .new_path
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let _ = ok(super::cleanup_stale_directory(&recovery_directory));
+    assert_eq!(ok(fs::read(&rotation.new_path)), damaged);
+
+    let (text, report) = recover(&directory.0, &target, id, "b");
+    assert_eq!(text, "d");
+    assert_eq!(report.revision().raw(), 3);
+    assert_eq!(ok(fs::read(&rotation.new_path)), damaged);
 }
 
 #[test]

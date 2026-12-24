@@ -1,22 +1,22 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Crash-safe copying of post-save transactions into a new WAL generation.
+//! Crash-safe, frame-streaming copy of post-save transactions into a new WAL generation.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::DocumentRevision;
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::buffer::persistence::save::OwnedTempFile;
 
 use super::frame::{
-    KIND_CHECKPOINT, KIND_TX_SHARD, MAX_FRAME_PAYLOAD_USIZE, encode_header, write_payload_shards,
+    HEADER_BYTES, KIND_CHECKPOINT, KIND_TX_SHARD, encode_header, write_payload_shards_from_reader,
 };
 use super::invalid_data;
-use super::replay::walk_committed_groups;
-use super::scan::{ScanOutcome, scan_file_any};
+use super::replay::GroupReader;
+use super::scan_file_any;
 use super::status::JournalStatus;
 
 /// Result of a completely written and synced generation copy.
@@ -30,8 +30,8 @@ pub(crate) struct RotationReceipt {
 
 /// Copies only transactions newer than the published revision into a create-new file.
 pub(crate) fn rotate_generation(
-    old_journal: &Path,
-    new_journal: &Path,
+    old_journal: &std::path::Path,
+    new_journal: &std::path::Path,
     new_source: Option<FileFingerprint>,
     saved_rev: DocumentRevision,
 ) -> io::Result<RotationReceipt> {
@@ -53,60 +53,60 @@ pub(crate) fn rotate_generation(
         Some(file) => Some(scan_file_any(file)?),
         None => None,
     };
-    if let Some(report) = report.as_ref()
-        && let ScanOutcome::InteriorCorruption {
-            valid_prefix_end,
-            corrupt_offset,
-        } = report.outcome
+    if report
+        .as_ref()
+        .is_some_and(|report| report.last_discard_intent.is_some())
     {
-        return Err(JournalStatus::InteriorCorruption {
-            valid_prefix_end,
-            corrupt_offset,
-        }
-        .into_io());
+        return Err(JournalStatus::DiscardedGeneration.into_io());
     }
-    let mut output = OwnedTempFile::create_at(new_journal)?;
-    output.file_mut().write_all(&encode_header(new_source))?;
+    let mut output = OwnedTempFile::create_sibling(new_journal)?;
+    output.file_mut()?.write_all(&encode_header(new_source))?;
+    let mut position = HEADER_BYTES as u64;
+    let mut expected_sequence = 1_u64;
     let mut next_sequence = 1_u64;
     let mut next_group = 1_u64;
     let mut copied_groups = 0_u64;
     if let (Some(file), Some(report)) = (old.as_ref(), report.as_ref()) {
-        walk_committed_groups(file, report, &mut |group| {
-            if (group.kind != KIND_CHECKPOINT && group.kind != KIND_TX_SHARD)
-                || group.doc_rev <= saved_rev.raw()
-            {
-                return Ok(());
-            }
-            write_payload_shards(
-                output.file_mut(),
-                group.kind,
-                group.doc_rev,
-                next_group,
-                next_sequence,
-                &group.payload,
+        while position < report.committed_group_end {
+            let mut reader = GroupReader::new(
+                file,
+                report.committed_group_end,
+                position,
+                expected_sequence,
             )?;
-            let shards = if group.payload.is_empty() {
-                1
-            } else {
-                group.payload.len().div_ceil(MAX_FRAME_PAYLOAD_USIZE)
-            };
-            let shard_count = u64::try_from(shards)
-                .map_err(|_| invalid_data("generation shard count exceeds u64"))?;
-            next_sequence = next_sequence
-                .checked_add(shard_count)
-                .ok_or_else(|| invalid_data("generation sequence exhausted"))?;
-            next_group = next_group
-                .checked_add(1)
-                .ok_or_else(|| invalid_data("generation group identifier exhausted"))?;
-            copied_groups = copied_groups
-                .checked_add(1)
-                .ok_or_else(|| invalid_data("generation group count exhausted"))?;
-            Ok(())
-        })?;
+            let kind = reader.kind();
+            let doc_rev = reader.doc_rev();
+            if (kind == KIND_CHECKPOINT || kind == KIND_TX_SHARD) && doc_rev > saved_rev.raw() {
+                let written = write_payload_shards_from_reader(
+                    output.file_mut()?,
+                    kind,
+                    doc_rev,
+                    next_group,
+                    next_sequence,
+                    &mut reader,
+                )?;
+                next_sequence = written
+                    .last_sequence
+                    .checked_add(1)
+                    .ok_or_else(|| invalid_data("generation sequence exhausted"))?;
+                next_group = next_group
+                    .checked_add(1)
+                    .ok_or_else(|| invalid_data("generation group identifier exhausted"))?;
+                copied_groups = copied_groups
+                    .checked_add(1)
+                    .ok_or_else(|| invalid_data("generation group count exhausted"))?;
+            }
+            let receipt = reader.finish()?;
+            position = receipt.end;
+            expected_sequence = receipt.next_sequence;
+        }
     }
-    output.file().sync_all()?;
+    output.file()?.sync_all()?;
+    let mut publication = output.publish_with(new_journal, None, |target, source, expected| {
+        crate::buffer::mmap_win32::move_new_file(target, source, expected).map(|()| None)
+    })?;
     crate::buffer::mmap_win32::sync_parent_dir(new_journal)?;
-    output.disarm();
+    publication.commit()?;
     Ok(RotationReceipt {
         path: new_journal.to_path_buf(),
         copied_groups,

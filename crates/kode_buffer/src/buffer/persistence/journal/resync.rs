@@ -7,8 +7,9 @@ use std::fs::File;
 use std::io;
 
 use super::frame::{
-    MAX_FRAME_PAYLOAD_BYTES, MIN_FRAME_BYTES, RECORD_HEADER_BYTES, RecordHeader, TX_END, TX_START,
-    decode_record_header, frame_end, payload_crc_matches, read_exact_at,
+    KIND_CHECKPOINT, KIND_DISCARD_INTENT, KIND_SAVE_INTENT, KIND_TX_SHARD, MAX_FRAME_PAYLOAD_BYTES,
+    MIN_FRAME_BYTES, RECORD_HEADER_BYTES, RecordHeader, TX_END, TX_START, decode_record_header,
+    frame_end, payload_crc_matches, read_exact_at,
 };
 
 /// Maximum byte distance searched for the next fully valid frame.
@@ -85,9 +86,23 @@ pub(super) fn find_next_valid_frame(
         return Ok(None);
     }
     let window_end = start.saturating_add(RESYNC_WINDOW_BYTES).min(max_start);
+    let read_len = window_end
+        .saturating_sub(start)
+        .saturating_add(MIN_FRAME_BYTES)
+        .min(file_len.saturating_sub(start));
+    let read_len = usize::try_from(read_len)
+        .map_err(|_| io::Error::other("journal resync window exceeds address space"))?;
+    let mut bytes = vec![0_u8; read_len];
+    read_exact_at(file, start, &mut bytes)?;
     let mut candidate = start;
     while candidate <= window_end {
-        if let Some(probe) = probe_at(file, file_len, candidate)? {
+        let index = usize::try_from(candidate - start)
+            .map_err(|_| io::Error::other("journal resync index exceeds address space"))?;
+        if bytes
+            .get(index..index.saturating_add(RECORD_HEADER_BYTES))
+            .is_some_and(|raw| plausible_header(raw, candidate, file_len))
+            && let Some(probe) = probe_at(file, file_len, candidate)?
+        {
             return Ok(Some(probe));
         }
         candidate = candidate
@@ -95,6 +110,36 @@ pub(super) fn find_next_valid_frame(
             .ok_or_else(|| io::Error::other("journal resync offset overflow"))?;
     }
     Ok(None)
+}
+
+/// Rejects impossible headers before paying for header and payload CRC32C reads.
+fn plausible_header(raw: &[u8], offset: u64, file_len: u64) -> bool {
+    if raw.len() != RECORD_HEADER_BYTES
+        || !matches!(
+            raw[0],
+            KIND_CHECKPOINT | KIND_TX_SHARD | KIND_SAVE_INTENT | KIND_DISCARD_INTENT
+        )
+        || raw[2] != 0
+        || raw[3] != 0
+        || raw[1] & !(TX_START | TX_END) != 0
+    {
+        return false;
+    }
+    let shard_index = u32::from_le_bytes([raw[28], raw[29], raw[30], raw[31]]);
+    if (shard_index == 0) != (raw[1] & TX_START != 0) {
+        return false;
+    }
+    let payload_len = u64::from_le_bytes([
+        raw[32], raw[33], raw[34], raw[35], raw[36], raw[37], raw[38], raw[39],
+    ]);
+    if payload_len > MAX_FRAME_PAYLOAD_BYTES {
+        return false;
+    }
+    offset
+        .checked_add(RECORD_HEADER_BYTES as u64)
+        .and_then(|value| value.checked_add(payload_len))
+        .and_then(|value| value.checked_add(4))
+        .is_some_and(|end| end <= file_len)
 }
 
 /// Walks contiguous valid frames and reports whether they stay in one expected group.

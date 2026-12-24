@@ -1,4 +1,5 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Safe Win32 path and file-identity conversions.
 
@@ -29,4 +30,15 @@ pub(super) fn wide_path(path: &Path) -> Vec<u16> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
+}
+
+/// Returns whether two handle queries observed the same size and write timestamp.
+pub(super) fn same_mutation(
+    left: &BY_HANDLE_FILE_INFORMATION,
+    right: &BY_HANDLE_FILE_INFORMATION,
+) -> bool {
+    left.nFileSizeHigh == right.nFileSizeHigh
+        && left.nFileSizeLow == right.nFileSizeLow
+        && left.ftLastWriteTime.dwHighDateTime == right.ftLastWriteTime.dwHighDateTime
+        && left.ftLastWriteTime.dwLowDateTime == right.ftLastWriteTime.dwLowDateTime
 }

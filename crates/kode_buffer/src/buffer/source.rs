@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::index::{MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex};
+use super::mmap_paged::FileFingerprint;
 use crate::PieceSummary;
 
 /// Source consistency mode selected while capturing or opening a file.
@@ -115,6 +116,7 @@ pub(crate) struct FileSource {
     len: u64,
     index: Option<Arc<ProgressiveSparseIndex>>,
     policy: SourceConsistencyPolicy,
+    fingerprint: FileFingerprint,
 }
 
 impl FileSource {
@@ -131,7 +133,12 @@ impl FileSource {
         path: &std::path::Path,
         policy: SourceConsistencyPolicy,
     ) -> std::io::Result<Self> {
-        let file = File::open(path)?;
+        Self::from_file(File::open(path)?, policy)
+    }
+
+    /// Transfers an existing verified handle without reopening its path.
+    pub(crate) fn from_file(file: File, policy: SourceConsistencyPolicy) -> std::io::Result<Self> {
+        let fingerprint = super::mmap_win32::fingerprint_open_file(&file)?;
         let len = file.metadata()?.len();
         let index = if len >= crate::MMAP_STRATEGY_THRESHOLD_BYTES
             || policy == SourceConsistencyPolicy::LiveReadOnly
@@ -145,7 +152,13 @@ impl FileSource {
             len,
             index,
             policy,
+            fingerprint,
         })
+    }
+
+    /// Returns the identity and digest captured from this source's own handle.
+    pub(crate) const fn fingerprint(&self) -> FileFingerprint {
+        self.fingerprint
     }
 }
 

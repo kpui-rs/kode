@@ -5,7 +5,10 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{BufferError, ByteOffset, DocumentRevision, HistoryStateId, SelectionSet, TextBuffer};
+use crate::{
+    BufferError, ByteOffset, DocumentId, DocumentRevision, HistoryStateId, SelectionSet,
+    SourceGeneration, TextBuffer,
+};
 
 /// One replacement in a transaction's original document coordinate space.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +109,9 @@ impl EditTransaction {
 
 #[derive(Clone, Debug)]
 struct HistoryEntry {
+    doc_id: DocumentId,
+    source_generation: SourceGeneration,
+    expected_rev: DocumentRevision,
     forward: Vec<Edit>,
     inverse: Vec<Edit>,
     before: Option<SelectionSet>,
@@ -118,6 +124,8 @@ struct HistoryEntry {
 /// Undo and redo history with a short coalescing window for sequential typing.
 #[derive(Debug)]
 pub struct UndoTree {
+    doc_id: Option<DocumentId>,
+    source_generation: Option<SourceGeneration>,
     undo: Vec<HistoryEntry>,
     redo: Vec<HistoryEntry>,
     coalescing_window: Duration,
@@ -130,6 +138,8 @@ impl UndoTree {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            doc_id: None,
+            source_generation: None,
             undo: Vec::new(),
             redo: Vec::new(),
             coalescing_window: Duration::from_millis(500),
@@ -178,10 +188,34 @@ impl UndoTree {
         buffer: &mut TextBuffer,
         transaction: EditTransaction,
     ) -> Result<(), BufferError> {
+        if self.doc_id.is_some_and(|id| id != buffer.id()) {
+            return Err(BufferError::StaleHistory);
+        }
         let before_state = buffer.history_state_id();
+        let before_rev = buffer.revision();
+        if let Some(previous) = self.undo.last_mut() {
+            if previous.after_state != before_state
+                || previous.expected_rev != before_rev
+                || !sync_entry_generation(buffer, previous, previous.after_state)
+            {
+                return Err(BufferError::StaleHistory);
+            }
+            self.source_generation = Some(buffer.history_epoch());
+        } else if self
+            .source_generation
+            .is_some_and(|generation| generation != buffer.history_epoch())
+        {
+            if !self.redo.is_empty() || buffer.saved_history_state_id() != Some(before_state) {
+                return Err(BufferError::StaleHistory);
+            }
+            self.source_generation = Some(buffer.history_epoch());
+        }
         let inverse = buffer.apply_transaction(&transaction)?;
         let after_state = buffer.history_state_id();
         let entry = HistoryEntry {
+            doc_id: buffer.id(),
+            source_generation: buffer.history_epoch(),
+            expected_rev: buffer.revision(),
             forward: transaction.edits,
             inverse,
             before: transaction.before,
@@ -190,21 +224,32 @@ impl UndoTree {
             after_state,
             committed_at: Instant::now(),
         };
+        self.doc_id = Some(buffer.id());
+        self.source_generation = Some(buffer.history_epoch());
         self.redo.clear();
         let saved_state = buffer.saved_history_state_id();
         let pinned_state = self.pinned_state;
-        if !self.coalesce(entry.clone(), saved_state, pinned_state) {
+        if !self.coalesce(entry.clone(), saved_state, pinned_state, buffer) {
             self.undo.push(entry);
         }
+        self.advance_history(buffer);
         self.coalescing_barrier = false;
         Ok(())
     }
 
     /// Applies the newest inverse transaction, if any, without side effects on failure.
     pub fn undo(&mut self, buffer: &mut TextBuffer) -> Result<bool, BufferError> {
-        let Some(entry) = self.undo.last().cloned() else {
+        let Some(mut entry) = self.undo.last().cloned() else {
             return Ok(false);
         };
+        let saved_state = entry.after_state;
+        if entry.doc_id != buffer.id()
+            || buffer.history_state_id() != saved_state
+            || buffer.revision() != entry.expected_rev
+            || !sync_entry_generation(buffer, &mut entry, saved_state)
+        {
+            return Err(BufferError::StaleHistory);
+        }
         let transaction = EditTransaction::new(
             buffer.revision(),
             entry.inverse.clone(),
@@ -214,15 +259,24 @@ impl UndoTree {
         let _ = buffer.apply_history_transaction(&transaction, entry.before_state)?;
         let _ = self.undo.pop();
         self.redo.push(entry);
+        self.advance_history(buffer);
         self.coalescing_barrier = true;
         Ok(true)
     }
 
     /// Reapplies the newest undone transaction, if any, without side effects on failure.
     pub fn redo(&mut self, buffer: &mut TextBuffer) -> Result<bool, BufferError> {
-        let Some(entry) = self.redo.last().cloned() else {
+        let Some(mut entry) = self.redo.last().cloned() else {
             return Ok(false);
         };
+        let saved_state = entry.before_state;
+        if entry.doc_id != buffer.id()
+            || buffer.history_state_id() != saved_state
+            || buffer.revision() != entry.expected_rev
+            || !sync_entry_generation(buffer, &mut entry, saved_state)
+        {
+            return Err(BufferError::StaleHistory);
+        }
         let transaction = EditTransaction::new(
             buffer.revision(),
             entry.forward.clone(),
@@ -232,8 +286,67 @@ impl UndoTree {
         let _ = buffer.apply_history_transaction(&transaction, entry.after_state)?;
         let _ = self.redo.pop();
         self.undo.push(entry);
+        self.advance_history(buffer);
         self.coalescing_barrier = true;
         Ok(true)
+    }
+
+    /// Seeds the original recovered entry and undoes it through the normal history path.
+    pub fn undo_recovered(&mut self, buffer: &mut TextBuffer) -> Result<bool, BufferError> {
+        if buffer.recovered_undo_unavailable_reason().is_some() {
+            return Ok(false);
+        }
+        let forward = buffer.recovered_forward_edits().to_vec();
+        let inverse = buffer.recovered_inverse_edits().to_vec();
+        if forward.is_empty() || inverse.is_empty() {
+            return Ok(false);
+        }
+        if self.doc_id.is_some_and(|id| id != buffer.id()) {
+            return Err(BufferError::StaleHistory);
+        }
+        let before_state = buffer
+            .recovered_undo_state
+            .ok_or(BufferError::StaleHistory)?;
+        let disk_savepoint = buffer.saved_history_state_id().unwrap_or(before_state);
+        let after_state = buffer.history_state_id();
+        let expected_rev = buffer.revision();
+        if let Some(previous) = self.undo.last() {
+            if previous.after_state != after_state
+                || previous.expected_rev != expected_rev
+                || previous.source_generation != buffer.history_epoch()
+            {
+                return Err(BufferError::StaleHistory);
+            }
+        } else if !self.redo.is_empty() {
+            return Err(BufferError::StaleHistory);
+        }
+        let entry = HistoryEntry {
+            doc_id: buffer.id(),
+            source_generation: buffer.history_epoch(),
+            expected_rev,
+            forward,
+            inverse,
+            before: None,
+            after: None,
+            before_state,
+            after_state,
+            committed_at: Instant::now(),
+        };
+        let old_doc = self.doc_id;
+        let old_generation = self.source_generation;
+        let old_pin = self.pinned_state;
+        self.undo.push(entry);
+        self.doc_id = Some(buffer.id());
+        self.source_generation = Some(buffer.history_epoch());
+        self.pinned_state = Some(disk_savepoint);
+        let result = self.undo(buffer);
+        if result.is_err() {
+            self.undo.pop();
+            self.doc_id = old_doc;
+            self.source_generation = old_generation;
+            self.pinned_state = old_pin;
+        }
+        result
     }
 
     /// Returns whether no undo operation is available.
@@ -247,6 +360,7 @@ impl UndoTree {
         mut next: HistoryEntry,
         saved_state: Option<HistoryStateId>,
         pinned_state: Option<HistoryStateId>,
+        buffer: &TextBuffer,
     ) -> bool {
         if self.coalescing_barrier {
             return false;
@@ -256,7 +370,11 @@ impl UndoTree {
         };
         // Merging retains the previous before-state but removes its after-state, so only the
         // removed intermediate node and the incoming boundaries need savepoint protection.
-        let is_pinned = |state| saved_state == Some(state) || pinned_state == Some(state);
+        let is_pinned = |state| {
+            saved_state == Some(state)
+                || pinned_state == Some(state)
+                || buffer.is_inflight_pinned(state)
+        };
         if is_pinned(previous.after_state)
             || is_pinned(next.before_state)
             || is_pinned(next.after_state)
@@ -286,10 +404,39 @@ impl UndoTree {
             String::new(),
         );
         previous.after_state = next.after_state;
+        previous.expected_rev = next.expected_rev;
+        previous.source_generation = next.source_generation;
         previous.after = next.after.take();
         previous.committed_at = next.committed_at;
         true
     }
+
+    /// Advances every entry after a successful operation to preserve strict continuity.
+    fn advance_history(&mut self, buffer: &TextBuffer) {
+        for entry in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            entry.expected_rev = buffer.revision();
+            entry.source_generation = buffer.history_epoch();
+        }
+        self.source_generation = Some(buffer.history_epoch());
+    }
+}
+
+/// Accepts a generation change only for a revision- and savepoint-identical transition.
+fn sync_entry_generation(
+    buffer: &TextBuffer,
+    entry: &mut HistoryEntry,
+    saved_state: HistoryStateId,
+) -> bool {
+    if entry.source_generation == buffer.history_epoch() {
+        return true;
+    }
+    if buffer.revision() == entry.expected_rev
+        && buffer.saved_history_state_id() == Some(saved_state)
+    {
+        entry.source_generation = buffer.history_epoch();
+        return true;
+    }
+    false
 }
 
 impl Default for UndoTree {
@@ -298,5 +445,7 @@ impl Default for UndoTree {
     }
 }
 
+#[cfg(test)]
+mod rework_tests;
 #[cfg(test)]
 mod tests;

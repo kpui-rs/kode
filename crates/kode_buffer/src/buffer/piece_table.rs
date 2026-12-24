@@ -1,4 +1,5 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Balanced piece tree with aggregate summaries and short local scans.
 
@@ -12,12 +13,10 @@ use crate::buffer::source::BackingSource;
 use crate::{ByteOffset, PieceSummary};
 
 mod append;
+mod replace;
 mod tree;
-use append::{AppendSource, MemorySource};
-use tree::{
-    INDEX_LIMIT_BYTES, Link, Node, Piece, PieceIndex, merge, node_summary, query_node, read_node,
-    split,
-};
+use append::MemorySource;
+use tree::{INDEX_LIMIT_BYTES, Link, Node, Piece, PieceIndex, node_summary, query_node, read_node};
 
 /// Exact line and column coordinates for a UTF-8 byte offset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,7 +33,6 @@ pub struct LinePosition {
 #[derive(Clone, Debug)]
 pub struct PieceTable {
     root: Link,
-    add: Arc<AppendSource>,
     index: Option<Arc<ProgressiveSparseIndex>>,
     index_source: Option<Arc<dyn BackingSource>>,
 }
@@ -45,7 +43,6 @@ impl PieceTable {
     pub fn new() -> Self {
         Self {
             root: None,
-            add: Arc::new(AppendSource::default()),
             index: None,
             index_source: None,
         }
@@ -56,7 +53,6 @@ impl PieceTable {
         let len = source.len();
         let index = source.progressive_index();
         let index_source = index.as_ref().map(|_| Arc::clone(&source));
-        let add = Arc::new(AppendSource::default());
         let root = if len == 0 {
             None
         } else {
@@ -75,7 +71,6 @@ impl PieceTable {
         };
         Ok(Self {
             root,
-            add,
             index,
             index_source,
         })
@@ -209,6 +204,32 @@ impl PieceTable {
         String::from_utf8(bytes).map_err(|_| crate::BufferError::InvalidText)
     }
 
+    /// Streams the logical UTF-8 bytes into a bounded FNV digest for baseline proof.
+    pub(crate) fn content_digest(&self) -> std::io::Result<(u64, u64)> {
+        let mut hash = crate::buffer::mmap_paged::FNV_OFFSET;
+        let total = self.len();
+        let mut offset = 0_u64;
+        while offset < total {
+            let mut end = (offset + 64 * 1024).min(total);
+            while end > offset
+                && !self
+                    .is_boundary(ByteOffset(end))
+                    .map_err(|error| std::io::Error::other(error.to_string()))?
+            {
+                end -= 1;
+            }
+            if end == offset {
+                return Err(std::io::Error::other("digest chunk is too small"));
+            }
+            let bytes = self
+                .read_range(ByteOffset(offset), ByteOffset(end))
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            hash = crate::buffer::mmap_paged::fnv1a_update(hash, &bytes);
+            offset = end;
+        }
+        Ok((hash, total))
+    }
+
     /// Checks whether an absolute byte offset is a UTF-8 scalar boundary.
     pub fn is_boundary(&self, offset: ByteOffset) -> Result<bool, crate::BufferError> {
         if offset.0 > self.len() {
@@ -221,56 +242,6 @@ impl PieceTable {
         Ok(byte
             .first()
             .is_some_and(|value| value & 0b1100_0000 != 0b1000_0000))
-    }
-
-    /// Atomically replaces a validated UTF-8 range and returns the removed text.
-    pub fn replace(
-        &mut self,
-        start: ByteOffset,
-        end: ByteOffset,
-        inserted: &str,
-    ) -> Result<String, crate::BufferError> {
-        if start.0 > end.0 || end.0 > self.len() {
-            return Err(crate::BufferError::SelectionOutOfBounds {
-                offset: end,
-                doc_len: ByteOffset(self.len()),
-            });
-        }
-        if !self.is_boundary(start)? {
-            return Err(crate::BufferError::InvalidUtf8Boundary { offset: start });
-        }
-        if !self.is_boundary(end)? {
-            return Err(crate::BufferError::InvalidUtf8Boundary { offset: end });
-        }
-        let removed = String::from_utf8(self.read_range(start, end)?)
-            .map_err(|_| crate::BufferError::InvalidText)?;
-        let (left, rest) =
-            split(self.root.clone(), start.0).map_err(|_| crate::BufferError::IoFailure)?;
-        let (_, right) = split(rest, end.0 - start.0).map_err(|_| crate::BufferError::IoFailure)?;
-        let middle = if inserted.is_empty() {
-            None
-        } else {
-            let source_start = self
-                .add
-                .append(inserted.as_bytes())
-                .map_err(|_| crate::BufferError::IoFailure)?;
-            let piece = Piece {
-                source: self.add.clone(),
-                start: source_start,
-                len: inserted.len() as u64,
-                index: None,
-            };
-            Some(Arc::new(
-                Node::new(piece).map_err(|_| crate::BufferError::IoFailure)?,
-            ))
-        };
-        let candidate = merge(
-            merge(left, middle).map_err(|_| crate::BufferError::IoFailure)?,
-            right,
-        )
-        .map_err(|_| crate::BufferError::IoFailure)?;
-        self.root = candidate;
-        Ok(removed)
     }
 
     /// Returns the line, byte column, and UTF-16 column for a document offset.
