@@ -4,6 +4,7 @@
 //! Document metadata, revision coordination, and edit entry points.
 
 mod external;
+pub mod file_ownership;
 pub mod index;
 mod lifecycle;
 mod metadata;

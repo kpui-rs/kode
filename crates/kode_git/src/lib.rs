@@ -21,9 +21,11 @@ pub use diff::{
     IntralineChange, SideBySideRowSource, SideBySideView, revert_hunk, stage_hunk,
 };
 pub use git::{
-    GitCliRepo, GitCommitOutcome, GitDiffKind, GitDiffSnapshot, GitError, GitFileMode, GitObjectId,
-    GitSnapshotIdentity, IndexFingerprint, ObjectFormat, StageHunkTransaction,
-    UnstageHunkTransaction,
+    GitBranchInfo, GitChangeEntry, GitCliRepo, GitCommitOutcome, GitConflictEntry, GitDiffKind,
+    GitDiffSnapshot, GitError, GitFileMode, GitHeadState, GitObjectId, GitSnapshotIdentity,
+    GitStatusCode, GitStatusEntry, GitStatusSnapshot, GitSubmoduleState, IgnoredEntries,
+    IndexFingerprint, ObjectFormat, RepoId, RepoInfo, RepoLocation, RepoRegistry,
+    StageHunkTransaction, UnstageHunkTransaction,
 };
 pub use graph::{CommitEdge, CommitGraph, CommitNode, PositionedCommit, build_commit_graph};
 

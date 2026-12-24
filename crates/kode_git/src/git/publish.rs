@@ -2,23 +2,27 @@
 
 //! Temporary-index preflight and exclusive atomic publication through Git's index lock.
 
+mod ownership;
 mod recovery;
 mod temp;
 
-use std::fs::{File, OpenOptions};
-use std::io::Write;
-use std::path::Path;
+#[cfg(test)]
+pub(in crate::git) use ownership::physical_identity_of_path;
+#[cfg(test)]
+pub(in crate::git) use recovery::{restore_original_index, verify_handle_bytes_unchanged};
+#[cfg(test)]
+pub(in crate::git) use temp::{TempArtifacts, fingerprint_bytes};
 
 use super::command::read_optional;
 use super::error::GitError;
 use super::identity::{GitFileMode, GitObjectId, GitSnapshotIdentity, IndexFingerprint};
 use super::index::{IndexEntry, index_entry};
 use super::repo::{GitCliRepo, RepoObservation};
+use ownership::{read_file_and_identity, read_file_and_identity_retained, same_physical_identity};
 use recovery::{resolve_failed_publish, restore_after_verification_failure};
-use temp::{
-    TempArtifacts, apply_update_to_temp_index, fingerprint_bytes, fingerprint_path, io_error,
-    prepare_temp_index,
-};
+#[cfg(not(test))]
+use temp::{TempArtifacts, fingerprint_bytes};
+use temp::{apply_update_to_temp_index, prepare_temp_index};
 
 /// The entry to publish into the preflight index, or `None` for a staged deletion.
 #[derive(Clone, Debug)]
@@ -49,11 +53,12 @@ pub(super) fn publish_index_update(
 struct PreparedIndex {
     artifacts: TempArtifacts,
     original_index: Option<Vec<u8>>,
+    verified_bytes: Vec<u8>,
     expected_entries: Vec<IndexEntry>,
     expected_fingerprint: IndexFingerprint,
 }
 
-/// Builds the temporary index and verifies its target and unrelated entries before locking.
+/// Builds the temporary index and captures verified bytes once before acquiring the real lock.
 fn prepare_preflight(
     repo: &GitCliRepo,
     identity: &GitSnapshotIdentity,
@@ -73,16 +78,34 @@ fn prepare_preflight(
         identity.staged_blob.as_ref(),
         identity.mode,
     )?;
-    let artifacts = TempArtifacts::new(&repo.index_path)?;
-    prepare_temp_index(repo, identity, original_index.as_deref(), &artifacts)?;
+    let mut artifacts = TempArtifacts::new(&repo.index_path)?;
+    prepare_temp_index(repo, identity, original_index.as_deref(), &mut artifacts)?;
     let copied_entries = repo.index_entries(Some(&artifacts.temp_index))?;
     if copied_entries != baseline_entries {
         return Err(GitError::Conflict {
             hunk: identity.hunk_id,
         });
     }
-    apply_update_to_temp_index(repo, identity, update, &artifacts.temp_index)?;
+    apply_update_to_temp_index(repo, identity, update, &mut artifacts)?;
+
+    // Capture verified temp-index bytes once and confirm identity and bytes stayed stable
+    // across Git's listing check so publication never re-reads an unverified path.
+    let (verified_bytes, temp_id) =
+        read_file_and_identity(&artifacts.temp_index)?.ok_or(GitError::InvalidGitOutput {
+            command: "temporary index",
+        })?;
+    let expected_fingerprint = fingerprint_bytes(repo, Some(&verified_bytes))?;
     let expected_entries = repo.index_entries(Some(&artifacts.temp_index))?;
+    let (after_file, after_bytes, after_id) =
+        read_file_and_identity_retained(&artifacts.temp_index)?.ok_or(GitError::Conflict {
+            hunk: identity.hunk_id,
+        })?;
+    if !same_physical_identity(&after_id, &temp_id) || after_bytes != verified_bytes {
+        return Err(GitError::Conflict {
+            hunk: identity.hunk_id,
+        });
+    }
+    artifacts.record_verified_temp_index(after_file, temp_id);
     verify_unrelated_entries(&baseline_entries, &expected_entries, identity)?;
     verify_target_entry(
         &expected_entries,
@@ -90,16 +113,16 @@ fn prepare_preflight(
         update.object_id.as_ref(),
         update.mode,
     )?;
-    let expected_fingerprint = fingerprint_path(repo, &artifacts.temp_index)?;
     Ok(PreparedIndex {
         artifacts,
         original_index,
+        verified_bytes,
         expected_entries,
         expected_fingerprint,
     })
 }
 
-/// Publishes a prepared index only after locked index, document, and `HEAD` guards pass.
+/// Publishes the exact verified bytes only after locked index, document, and `HEAD` guards pass.
 fn publish_locked(
     repo: &GitCliRepo,
     identity: &GitSnapshotIdentity,
@@ -107,7 +130,8 @@ fn publish_locked(
     prepared: &mut PreparedIndex,
     current_document_revision: impl FnOnce() -> crate::DocumentRevision,
 ) -> Result<RepoObservation, GitError> {
-    let mut lock_file = acquire_index_lock(repo, &mut prepared.artifacts)?;
+    repo.ensure_index_unlocked()?;
+    prepared.artifacts.acquire_exclusive_index_lock()?;
     let locked_original = validate_locked_snapshot(repo, identity)?;
     if locked_original != prepared.original_index {
         return Err(GitError::Conflict {
@@ -127,22 +151,38 @@ fn publish_locked(
             hunk: identity.hunk_id,
         });
     }
-    write_index_lock(&mut lock_file, &prepared.artifacts.temp_index)?;
-    prepared.artifacts.cleanup_temp_files()?;
-    drop(lock_file);
-    match std::fs::rename(&prepared.artifacts.index_lock, &repo.index_path) {
-        Ok(()) => prepared.artifacts.mark_index_lock_published(),
-        Err(error) => {
-            return Err(resolve_failed_publish(
-                repo,
-                identity,
-                &mut prepared.artifacts,
-                &prepared.original_index,
-                &prepared.expected_fingerprint,
-                error.to_string(),
-            ));
-        }
+    if fingerprint_bytes(repo, Some(&prepared.verified_bytes))? != prepared.expected_fingerprint {
+        return Err(GitError::Conflict {
+            hunk: identity.hunk_id,
+        });
     }
+    prepared
+        .artifacts
+        .write_index_lock_bytes(&prepared.verified_bytes)?;
+    prepared.artifacts.cleanup_temp_files()?;
+    if let Err(error) = prepared
+        .artifacts
+        .publish_owned_index_lock(&repo.index_path)
+    {
+        return Err(resolve_failed_publish(
+            repo,
+            identity,
+            &mut prepared.artifacts,
+            &prepared.original_index,
+            &prepared.expected_fingerprint,
+            error.to_string(),
+        ));
+    }
+    verify_and_observe_published(repo, identity, update, prepared)
+}
+
+/// Verifies published index bytes and returns the matching post-publish observation or recovers.
+fn verify_and_observe_published(
+    repo: &GitCliRepo,
+    identity: &GitSnapshotIdentity,
+    update: &IndexUpdate,
+    prepared: &mut PreparedIndex,
+) -> Result<RepoObservation, GitError> {
     let published = verify_published_index(
         repo,
         identity,
@@ -271,27 +311,6 @@ fn verify_target_entry(
     }
 }
 
-/// Acquires the real `<index>.lock` with create-new semantics and owns only that new file.
-fn acquire_index_lock(repo: &GitCliRepo, artifacts: &mut TempArtifacts) -> Result<File, GitError> {
-    repo.ensure_index_unlocked()?;
-    match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&artifacts.index_lock)
-    {
-        Ok(file) => {
-            artifacts.owns_index_lock = true;
-            Ok(file)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(GitError::ActiveIndexLock {
-                path: artifacts.index_lock.clone(),
-            })
-        }
-        Err(error) => Err(io_error("create index lock", &artifacts.index_lock, error)),
-    }
-}
-
 /// Rechecks raw index identity, staged target entry, and `HEAD` while the exclusive lock is held.
 fn validate_locked_snapshot(
     repo: &GitCliRepo,
@@ -315,17 +334,6 @@ fn validate_locked_snapshot(
         identity.mode,
     )?;
     Ok(bytes)
-}
-
-/// Writes the verified opaque temporary index bytes into the owned lock and flushes them durably.
-fn write_index_lock(lock_file: &mut File, temp_index: &Path) -> Result<(), GitError> {
-    let bytes = read_optional(temp_index)?.ok_or(GitError::InvalidGitOutput {
-        command: "temporary index",
-    })?;
-    lock_file
-        .write_all(&bytes)
-        .and_then(|()| lock_file.sync_all())
-        .map_err(|error| io_error("flush index lock", temp_index, error))
 }
 
 /// Checks the published index fingerprint, target entry, and unrelated entries after replacement.

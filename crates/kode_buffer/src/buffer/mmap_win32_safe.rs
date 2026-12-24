@@ -11,7 +11,7 @@ use std::thread;
 
 use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
 
-use super::mmap_win32::{NativeFile, OwnedHandle, ReadSlot};
+use super::mmap_win32::{NativeFile, OwnedHandle, ReadSlot, ReadSlotState};
 use crate::PieceSummary;
 use crate::buffer::index::{MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex};
 use crate::buffer::mmap_paged::{FNV_OFFSET, FileFingerprint, fnv1a_update, mix_mutation_stamp};
@@ -19,7 +19,23 @@ use crate::buffer::source::{
     BackingSource, ReadCancellation, ReadClass, SourceConsistencyPolicy, summarize_source,
 };
 
+impl std::fmt::Debug for ReadSlotState {
+    /// Formats slot metadata without exposing its scratch bytes.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ReadSlotState")
+            .field("buffer_bytes", &self.buffer.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl NativeFile {
+    /// Returns the file identity and size fingerprint captured from the open handle.
+    #[must_use]
+    pub(crate) const fn fingerprint(&self) -> FileFingerprint {
+        self.fingerprint
+    }
+
     /// Opens a stable handle or falls back to live read-only on sharing violation.
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
         match Self::open_with_policy(path, SourceConsistencyPolicy::StableHandle) {
@@ -303,4 +319,126 @@ pub(crate) fn fingerprint_of_file(file: &File) -> io::Result<FileFingerprint> {
 /// Atomic replacement publishes a new identity and therefore breaks hardlink sharing.
 pub(crate) fn has_multiple_hardlinks(path: &Path) -> Option<bool> {
     hardlink_count(path).ok().map(|count| count > 1)
+}
+
+/// Replaces an existing target through `ReplaceFileW` with pre/post identity verification.
+pub(crate) fn replace_file(
+    target: &Path,
+    replacement: &Path,
+    expected_target_identity: Option<FileFingerprint>,
+) -> io::Result<Option<std::path::PathBuf>> {
+    crate::buffer::mmap_paged::verify_target_identity(target, expected_target_identity)?;
+    let backup = crate::buffer::mmap_paged::controlled_backup_path(target);
+    if let Err(error) = super::mmap_win32::replace_file_raw(target, replacement, &backup) {
+        return if backup.exists() {
+            Err(crate::buffer::mmap_paged::recovery_required_error())
+        } else {
+            Err(error)
+        };
+    }
+    let verified = expected_target_identity
+        .map(|expected| fingerprint(&backup).is_ok_and(|actual| actual == expected))
+        .unwrap_or(true);
+    if !verified {
+        return Err(crate::buffer::mmap_paged::recovery_required_error());
+    }
+    Ok(Some(backup))
+}
+
+/// Packs an aligned `FILE_RENAME_INFO` buffer using safe byte writes for `FileRenameInfoEx`.
+pub(super) fn build_rename_info_buffer(
+    target: &Path,
+    replace_if_exists: bool,
+) -> io::Result<(Vec<u64>, u32)> {
+    use windows_sys::Win32::Storage::FileSystem::FILE_RENAME_INFO;
+
+    const FILE_RENAME_FLAG_REPLACE_IF_EXISTS: u32 = 0x0000_0001;
+    const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x0000_0002;
+    const {
+        assert!(align_of::<FILE_RENAME_INFO>() <= align_of::<u64>());
+    }
+    let units = rename_target_wide(target)?;
+    let name_bytes = units
+        .len()
+        .checked_mul(size_of::<u16>())
+        .filter(|&len| len > 0)
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "invalid rename target path"))?;
+    let name_len = u32::try_from(name_bytes)
+        .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "rename target path too long"))?;
+    let header_offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    let total_bytes = header_offset
+        .checked_add(name_bytes)
+        .map(|len| len.max(size_of::<FILE_RENAME_INFO>()))
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "rename target path too long"))?;
+    let total_u32 = u32::try_from(total_bytes)
+        .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "rename target path too long"))?;
+    let mut buffer = vec![0_u64; total_bytes.div_ceil(size_of::<u64>())];
+    let flags = if replace_if_exists {
+        FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
+    } else {
+        FILE_RENAME_FLAG_POSIX_SEMANTICS
+    };
+    let flags_bytes = flags.to_ne_bytes();
+    let name_len_offset = std::mem::offset_of!(FILE_RENAME_INFO, FileNameLength);
+    let name_len_bytes = name_len.to_ne_bytes();
+    let mut write_at = |offset: usize, src: &[u8]| {
+        for (idx, byte) in src.iter().copied().enumerate() {
+            let byte_pos = offset + idx;
+            let word = &mut buffer[byte_pos / 8];
+            let shift = (byte_pos % 8) * 8;
+            *word = (*word & !(0xff_u64 << shift)) | (u64::from(byte) << shift);
+        }
+    };
+    write_at(0, &flags_bytes);
+    write_at(name_len_offset, &name_len_bytes);
+    for (i, unit) in units.iter().enumerate() {
+        write_at(header_offset + i * 2, &unit.to_ne_bytes());
+    }
+    Ok((buffer, total_u32))
+}
+
+/// Converts a Windows rename target path to backslash-separated verbatim form for `FileRenameInfo*`.
+///
+/// `SetFileInformationByHandle` requires `\` separators and a `\\?\` (or `\\?\UNC\`) prefix when
+/// passed a full path with `RootDirectory == NULL`; uncanonicalized paths (e.g. a not-yet-created
+/// `.git/index` reported by Git with `/`) otherwise fail with `ERROR_INVALID_NAME`.
+fn rename_target_wide(target: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut units: Vec<u16> = target.as_os_str().encode_wide().collect();
+    for unit in &mut units {
+        if *unit == u16::from(b'/') {
+            *unit = u16::from(b'\\');
+        }
+    }
+    let bs = u16::from(b'\\');
+    let q = u16::from(b'?');
+    let colon = u16::from(b':');
+    if units.starts_with(&[bs, bs, q, bs]) {
+        return Ok(units);
+    }
+    if units.starts_with(&[bs, bs]) {
+        let mut out = vec![
+            bs,
+            bs,
+            q,
+            bs,
+            u16::from(b'U'),
+            u16::from(b'N'),
+            u16::from(b'C'),
+            bs,
+        ];
+        out.extend_from_slice(&units[2..]);
+        return Ok(out);
+    }
+    let is_drive = units.len() >= 3
+        && units[1] == colon
+        && units[2] == bs
+        && u8::try_from(units[0]).is_ok_and(|byte| byte.is_ascii_alphabetic());
+    if is_drive {
+        let mut out = vec![bs, bs, q, bs];
+        out.extend_from_slice(&units);
+        return Ok(out);
+    }
+    Ok(units)
 }

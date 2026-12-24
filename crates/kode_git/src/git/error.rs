@@ -20,6 +20,14 @@ pub enum GitError {
     },
     /// A Git command returned output that violated its documented machine format.
     InvalidGitOutput { command: &'static str },
+    /// A Git command produced more output than the configured safety bound.
+    OutputTooLarge {
+        command: &'static str,
+        stream: &'static str,
+        limit: u64,
+        status: Option<i32>,
+        stderr: String,
+    },
     /// The starting directory is outside a Git worktree.
     NotRepository,
     /// The requested repository path is absolute, empty, or escapes the worktree.
@@ -85,6 +93,7 @@ impl std::fmt::Display for GitError {
             Self::GitUnavailable { .. }
             | Self::CommandFailed { .. }
             | Self::InvalidGitOutput { .. }
+            | Self::OutputTooLarge { .. }
             | Self::NotRepository
             | Self::InvalidPath
             | Self::UnsupportedObjectFormat { .. }
@@ -127,6 +136,25 @@ fn fmt_git_input_error(
                 formatter,
                 "Git command {command} returned invalid machine output"
             )
+        }
+        GitError::OutputTooLarge {
+            command,
+            stream,
+            limit,
+            status,
+            stderr,
+        } => {
+            if stderr.is_empty() {
+                write!(
+                    formatter,
+                    "Git command {command} {stream} exceeded limit of {limit} bytes (status {status:?})"
+                )
+            } else {
+                write!(
+                    formatter,
+                    "Git command {command} {stream} exceeded limit of {limit} bytes (status {status:?}): {stderr}"
+                )
+            }
         }
         GitError::NotRepository => formatter.write_str("path is not inside a Git worktree"),
         GitError::InvalidPath => {
