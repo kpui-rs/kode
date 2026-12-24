@@ -160,3 +160,54 @@ fn sparse_soft_wrap_measures_shaped_initial_lines() {
     let source = projection.row_source(Revision::INITIAL, DocPx(20.0));
     assert_eq!(source.row_count(), 9);
 }
+
+/// Hit testing uses measured grapheme-aware row starts rather than row times columns.
+#[test]
+fn soft_wrap_hit_test_uses_actual_measured_row_start() {
+    let document = EditorDocument::from_text("main.rs", "ab中cd").unwrap();
+    let props = EditorProps::new(document)
+        .with_viewport(24.0, 60.0)
+        .with_metrics(20.0, 8.0, 0.0)
+        .with_wrap_mode(WrapMode::SoftWrap {
+            viewport_width_px: 24.0,
+            column_width_px: 8.0,
+        });
+    let mut mount = MountCtx::new(ScopeId::INVALID);
+    let mut state = EditorDriver::mount(&props, &mut mount).unwrap();
+
+    assert_eq!(hit_test(&mut state, &props, 0.0, 40.0), ByteOffset(6));
+    assert_eq!(hit_test(&mut state, &props, 16.0, 20.0), ByteOffset(5));
+    assert_eq!(hit_test(&mut state, &props, 800.0, 0.0), ByteOffset(2));
+
+    let empty = EditorDocument::from_text("empty.rs", "").unwrap();
+    let empty_props = EditorProps::new(empty)
+        .with_viewport(24.0, 60.0)
+        .with_metrics(20.0, 8.0, 0.0)
+        .with_wrap_mode(WrapMode::SoftWrap {
+            viewport_width_px: 24.0,
+            column_width_px: 8.0,
+        });
+    let mut empty_mount = MountCtx::new(ScopeId::INVALID);
+    let mut empty_state = EditorDriver::mount(&empty_props, &mut empty_mount).unwrap();
+    assert_eq!(
+        hit_test(&mut empty_state, &empty_props, 0.0, 0.0),
+        ByteOffset(0)
+    );
+}
+
+/// Runs the real driver hit-test entry and returns the snapped primary caret.
+fn hit_test(
+    state: &mut crate::EditorState,
+    props: &EditorProps,
+    x_px: f32,
+    y_px: f32,
+) -> ByteOffset {
+    EditorDriver::update(
+        state,
+        props,
+        EditorMsg::HitTestCaret { x_px, y_px },
+        &mut Tx::begin_mutable(),
+    )
+    .unwrap();
+    state.selections()[0].head()
+}

@@ -2,6 +2,8 @@
 
 //! Sparse fold and shaped soft-wrap projection with persistent logical row keys.
 
+mod wrap;
+
 use super::EditorDocument;
 use super::row_keys::{RowKeyRegistry, SharedRowKeyRegistry, lock_registry};
 use crate::FoldingMap;
@@ -29,6 +31,7 @@ struct MeasuredWrap {
     physical_line: u64,
     wraps: u64,
     byte_breaks: Vec<u64>,
+    last_break_column: u64,
     expanded_start: u64,
     expanded_end: u64,
     prefix_extra: u64,
@@ -220,41 +223,15 @@ impl VisualProjection {
         first_row: u64,
         columns: u64,
     ) -> Option<(u64, u64)> {
-        let record = self
-            .measured
-            .binary_search_by_key(&physical_line, |record| record.physical_line)
-            .ok()
-            .and_then(|index| self.measured.get(index));
-        let Some(record) = record else {
-            let column =
-                super::geometry::display_column_at_byte(document, physical_line, byte_column)?;
-            return Some((first_row, column.min(columns.saturating_sub(1))));
-        };
-        let segment = record
-            .byte_breaks
-            .partition_point(|boundary| *boundary <= byte_column) as u64;
-        let segment_start = if segment == 0 {
-            0
-        } else {
-            record
-                .byte_breaks
-                .get(segment as usize - 1)
-                .copied()
-                .unwrap_or(0)
-        };
-        let local_in_segment = byte_column.saturating_sub(segment_start);
-        let window = document
-            .read_line_window(physical_line, segment_start, crate::MAX_LINE_SLICE_BYTES)
-            .ok()?;
-        let geometry = super::geometry::LineGeometry::new(window.text(), 0);
-        let local_byte = usize::try_from(local_in_segment)
-            .ok()?
-            .min(geometry.text_len());
-        let in_row = geometry.column_at_byte(local_byte, forward);
-        Some((
-            first_row.saturating_add(segment),
-            in_row.min(columns.saturating_sub(1)),
-        ))
+        wrap::locate_byte(
+            self,
+            document,
+            physical_line,
+            byte_column,
+            forward,
+            first_row,
+            columns,
+        )
     }
 
     /// Keeps the prior wrapped-row handle registry when a projection is rebuilt for a revision or fold change.
@@ -276,19 +253,27 @@ impl VisualProjection {
         );
     }
 
-    /// Returns the byte start of one wrap segment from its measured sparse geometry.
-    pub(super) fn wrap_start_byte(&self, physical_line: u64, wrap_segment: u64) -> u64 {
-        self.measured
-            .binary_search_by_key(&physical_line, |record| record.physical_line)
-            .ok()
-            .and_then(|index| self.measured.get(index))
-            .and_then(|record| {
-                wrap_segment
-                    .checked_sub(1)
-                    .and_then(|index| usize::try_from(index).ok())
-                    .and_then(|index| record.byte_breaks.get(index).copied())
-            })
-            .unwrap_or(0)
+    /// Returns an exact wrap start, streaming from the last checkpoint when necessary.
+    pub(super) fn wrap_start_byte(
+        &self,
+        document: &EditorDocument,
+        physical_line: u64,
+        wrap_segment: u64,
+        columns: u64,
+    ) -> Option<u64> {
+        wrap::start_byte(self, document, physical_line, wrap_segment, columns)
+    }
+
+    /// Hit-tests one cell inside the actual measured wrap segment.
+    pub(super) fn wrap_hit_test(
+        &self,
+        document: &EditorDocument,
+        physical_line: u64,
+        wrap_segment: u64,
+        in_row: u64,
+        columns: u64,
+    ) -> Option<kode_buffer::ByteOffset> {
+        wrap::hit_test(self, document, physical_line, wrap_segment, in_row, columns)
     }
 
     /// Creates the original framework adapter without a document fingerprint provider.
@@ -331,7 +316,7 @@ impl VisualProjection {
             if self.folding.display_row(line).is_none() {
                 continue;
             }
-            let measured = measure_line(document, line, u64::from(columns), column_width)?;
+            let measured = wrap::measure_line(document, line, u64::from(columns), column_width)?;
             if let Some(existing) = self
                 .measured
                 .iter_mut()
@@ -453,47 +438,6 @@ impl RowSource for VisualRowSource<'_> {
     }
 }
 
-/// Measures one logical line with bounded source windows and records only sparse wrap boundaries.
-fn measure_line(
-    document: &EditorDocument,
-    physical_line: u64,
-    columns: u64,
-    column_width: f32,
-) -> Result<MeasuredWrap, crate::ViewError> {
-    let (start, end) = document.line_range(physical_line)?;
-    let line_len = end.0.saturating_sub(start.0);
-    let mut offset = 0_u64;
-    let mut display_column = 0_u64;
-    let mut row_fill = 0_u64;
-    let mut byte_breaks = Vec::new();
-    let mut wrap_count = 0_u64;
-    while offset < line_len {
-        let window =
-            document.read_line_window(physical_line, offset, crate::MAX_LINE_SLICE_BYTES)?;
-        if window.text().is_empty() {
-            break;
-        }
-        let local_base = window.base().0.saturating_sub(start.0);
-        let geometry = super::geometry::LineGeometry::new(window.text(), display_column);
-        let (breaks, final_fill) = geometry.wrap_breaks_after(columns, row_fill);
-        wrap_count = wrap_count.saturating_add(breaks.len() as u64);
-        for boundary in breaks {
-            if byte_breaks.len() < MAX_BREAKS_PER_LINE {
-                byte_breaks.push(local_base.saturating_add(boundary));
-            }
-        }
-        display_column = geometry.end_column();
-        row_fill = final_fill;
-        offset = local_base.saturating_add(window.text().len() as u64);
-    }
-    let wraps = wrap_count.saturating_add(1).max(1);
-    let _ = column_width;
-    Ok(MeasuredWrap {
-        physical_line,
-        wraps,
-        byte_breaks,
-        expanded_start: 0,
-        expanded_end: 0,
-        prefix_extra: 0,
-    })
-}
+#[cfg(test)]
+#[path = "rows/tests.rs"]
+mod tests;

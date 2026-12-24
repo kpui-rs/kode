@@ -2,6 +2,8 @@
 
 //! Bounded document sources and line-relative reads for the editor view.
 
+mod grapheme;
+
 use crate::{MAX_LINE_SLICE_BYTES, SyntaxError, SyntaxSource};
 use kode_buffer::{BufferError, ByteOffset, TextBuffer};
 use std::fmt;
@@ -93,7 +95,7 @@ impl EditorDocument {
         self.source.line_range(line).map_err(ViewError::Syntax)
     }
 
-    /// Copies at most 64 KiB from a line and returns the actual absolute fragment base.
+    /// Copies a bounded line window extended only to complete its edge grapheme clusters.
     pub fn read_line_window(
         &self,
         line: u64,
@@ -101,28 +103,13 @@ impl EditorDocument {
         max_bytes: u64,
     ) -> Result<LineWindow, ViewError> {
         let (line_start, line_end) = self.line_range(line)?;
-        let mut start = line_start
-            .checked_add(byte_offset)
-            .ok_or(ViewError::OffsetOverflow)?
-            .min(line_end);
-        for _ in 0..4 {
-            if start == line_start || self.source.is_boundary(start)? {
-                break;
-            }
-            start = start.checked_sub(1).ok_or(ViewError::OffsetOverflow)?;
-        }
-        let mut end = ByteOffset(
-            start
-                .0
-                .saturating_add(max_bytes.min(MAX_LINE_SLICE_BYTES))
-                .min(line_end.0),
-        );
-        for _ in 0..4 {
-            if end == line_end || self.source.is_boundary(end)? {
-                break;
-            }
-            end = end.checked_sub(1).ok_or(ViewError::OffsetOverflow)?;
-        }
+        let (start, end) = grapheme::read_window(
+            self.source.as_ref(),
+            line_start,
+            line_end,
+            byte_offset,
+            max_bytes,
+        )?;
         let bytes = self.source.read_range(start, end)?;
         let text = String::from_utf8(bytes).map_err(|_| ViewError::InvalidUtf8(start))?;
         Ok(LineWindow { base: start, text })
@@ -212,6 +199,8 @@ pub enum ViewError {
     RowCountOverflow,
     /// A 64-bit source coordinate overflowed.
     OffsetOverflow,
+    /// A grapheme cluster exceeded the safe window-extension memory guard.
+    GraphemeClusterTooLong(ByteOffset),
 }
 
 impl From<SyntaxError> for ViewError {

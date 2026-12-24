@@ -376,6 +376,9 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "tests/commands.rs"]
+mod command_acceptance;
+#[cfg(test)]
 #[path = "tests/host.rs"]
 mod host_acceptance;
 #[cfg(test)]

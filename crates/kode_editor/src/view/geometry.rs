@@ -10,9 +10,8 @@ use crate::view::EditorDocument;
 use kode_buffer::{ByteOffset, CursorSelection};
 use kpui::types::{Px, Rect};
 
-/// Bytes of context read before a target offset so grapheme clusters spanning the
-/// window edge are shaped whole rather than split.
-const GRAPHEME_CONTEXT_BYTES: u64 = 16;
+/// Initial context before a target; document windows extend it to whole edge clusters.
+const INITIAL_GRAPHEME_CONTEXT_BYTES: u64 = 16;
 
 /// Returns the caret rectangle in component-local logical pixels.
 pub(super) fn caret_rect(state: &EditorState, props: &EditorProps) -> Rect<Px> {
@@ -129,8 +128,8 @@ fn append_selection_rects(
 ///
 /// Reads a slice centered on `byte_column` (not from line start) so a `>= 1 MiB`
 /// single line only materializes the visible neighborhood with exact UTF-8 and
-/// grapheme boundaries. Returns the geometry plus the window's absolute base offset
-/// and the line-start-relative offset of that base.
+/// grapheme boundaries. Initial context is extended dynamically at incomplete edges.
+/// Returns the geometry plus the window's absolute base offset and relative base.
 pub(super) fn geometry_around_byte(
     document: &EditorDocument,
     line: u64,
@@ -139,8 +138,8 @@ pub(super) fn geometry_around_byte(
     let (line_start, line_end) = document.line_range(line).ok()?;
     let line_len = line_end.0.saturating_sub(line_start.0);
     let target = byte_column.min(line_len);
-    let window_offset = target.saturating_sub(GRAPHEME_CONTEXT_BYTES);
-    let max_bytes = GRAPHEME_CONTEXT_BYTES
+    let window_offset = target.saturating_sub(INITIAL_GRAPHEME_CONTEXT_BYTES);
+    let max_bytes = INITIAL_GRAPHEME_CONTEXT_BYTES
         .saturating_mul(2)
         .saturating_add(8)
         .min(crate::MAX_LINE_SLICE_BYTES);
@@ -167,7 +166,7 @@ pub(super) fn snap_grapheme_boundary(
     window_base.checked_add(geometry.snap_byte(local, forward) as u64)
 }
 
-/// Converts a component-local point to a safe document byte boundary through shaped line geometry.
+/// Converts a point through the actual measured row range, never an assumed byte column.
 pub(super) fn hit_test_offset(
     state: &EditorState,
     props: &EditorProps,
@@ -191,13 +190,17 @@ pub(super) fn hit_test_offset(
     let in_row = ((x_px - props.gutter_width_px + horizontal) / props.column_width_px)
         .floor()
         .max(0.0) as u64;
-    let target_column = state.wrap_mode.columns().map_or(in_row, |columns| {
-        position
-            .wrap_segment
-            .saturating_mul(u64::from(columns))
-            .saturating_add(in_row)
-    });
-    byte_at_display_column(&props.document, position.physical_line, target_column)
+    if let Some(columns) = state.wrap_mode.columns() {
+        state.projection.wrap_hit_test(
+            &props.document,
+            position.physical_line,
+            position.wrap_segment,
+            in_row,
+            u64::from(columns),
+        )
+    } else {
+        byte_at_display_column(&props.document, position.physical_line, in_row)
+    }
 }
 
 /// Maps a shaped horizontal display column back to a safe UTF-8 grapheme boundary.
@@ -359,5 +362,78 @@ mod tests {
         let emoji_start = combining_start + 3; // after 'e\u{301}'
         let snap_emoji = snap_grapheme_boundary(&document, ByteOffset(emoji_start + 5), true);
         assert_eq!(snap_emoji, Some(ByteOffset(emoji_start + 11)));
+    }
+
+    /// Keeps a ZWJ emoji intact when the requested 64 KiB seam follows its first scalar.
+    #[test]
+    fn window_extends_past_zwj_cluster_at_64_kib_seam() {
+        let mut text = "x".repeat(65_532);
+        text.push_str("👩\u{200d}💻");
+        let document = EditorDocument::from_text("emoji.rs", &text).unwrap();
+
+        let window = document.read_line_window(0, 65_532, 4).unwrap();
+        assert_eq!(window.base(), ByteOffset(65_532));
+        assert_eq!(window.text(), "👩\u{200d}💻");
+    }
+
+    /// Extends geometry context across combining runs larger than the old 16-byte snap.
+    #[test]
+    fn window_and_snap_keep_long_combining_run_intact() {
+        let cluster = format!("a{}", "\u{301}".repeat(24));
+        let text = format!("{cluster}b");
+        let document = EditorDocument::from_text("combining.rs", &text).unwrap();
+
+        let window = document.read_line_window(0, 0, 20).unwrap();
+        assert_eq!(window.text(), cluster);
+        assert_eq!(
+            snap_grapheme_boundary(&document, ByteOffset(10), false),
+            Some(ByteOffset(0))
+        );
+        assert_eq!(
+            snap_grapheme_boundary(&document, ByteOffset(10), true),
+            Some(ByteOffset(cluster.len() as u64))
+        );
+    }
+
+    /// Every returned edge matches full-line UAX #29 segmentation and covers the request.
+    #[test]
+    fn windows_match_full_line_grapheme_boundaries() {
+        use kpui::types::text_span::compute_grapheme_boundaries;
+
+        let text = format!("ab\u{600}x🇺🇸🇨🇦🇯🇵👩\u{200d}💻e{}中", "\u{301}".repeat(24));
+        let document = EditorDocument::from_text("unicode.rs", &text).unwrap();
+        let boundaries = compute_grapheme_boundaries(&text);
+        let floor = |mut offset| {
+            while !text.is_char_boundary(offset) {
+                offset -= 1;
+            }
+            offset
+        };
+        for offset in 0..=text.len() {
+            for max_bytes in [0, 1, 4, 16, 64] {
+                let window = document
+                    .read_line_window(0, offset as u64, max_bytes)
+                    .unwrap();
+                let start = window.base().0 as usize;
+                let end = start + window.text().len();
+                let requested_start = floor(offset);
+                let requested_end = floor((requested_start + max_bytes as usize).min(text.len()));
+                if max_bytes == 0 {
+                    assert_eq!(start, end, "zero-byte read at {offset}");
+                }
+                assert!(boundaries.contains(&start), "start {start} at {offset}");
+                assert!(boundaries.contains(&end), "end {end} at {offset}");
+                assert!(
+                    start <= requested_start,
+                    "start {start} exceeds {requested_start} at {offset}"
+                );
+                if max_bytes > 0 {
+                    assert!(
+                        end >= requested_end,
+                        "end {end} precedes {requested_end} at {offset}, max {max_bytes}"
+                    );
+                }
+            }
+        }
     }
 }
