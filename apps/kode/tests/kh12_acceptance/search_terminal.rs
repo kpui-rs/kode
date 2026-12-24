@@ -98,8 +98,17 @@ fn d7_streaming_search_with_ignore_overlay() -> Vec<Metric> {
         dirty,
     });
 
+    vec![
+        d7_dirty_overlay_search_metric(&source, source_bytes),
+        d7_hit_limit_metric(),
+        d7_byte_limit_metric(),
+    ]
+}
+
+/// Measures ignore-aware search while asserting dirty overlay and default retention behavior.
+fn d7_dirty_overlay_search_metric(source: &Arc<DiskOverlayFs>, source_bytes: u64) -> Metric {
     let search_started = Instant::now();
-    let engine = GlobalSearchEngine::new(Arc::clone(&source), 1);
+    let engine = GlobalSearchEngine::new(Arc::clone(source), 1);
     let batches = collect_search(
         &engine,
         SearchQuery::new("needle").with_case_sensitive(true),
@@ -118,6 +127,18 @@ fn d7_streaming_search_with_ignore_overlay() -> Vec<Metric> {
     assert!(completion.hit_count <= 100_000);
     assert!(completion.retained_bytes <= MAX_RETAINED_SEARCH_BYTES);
 
+    Metric::new(
+        "D7 streaming nested ignore and dirty overlay",
+        "retained_search_payload_bytes",
+        search_started,
+        source_bytes,
+        completion.retained_bytes as u64,
+        completion.hit_count as u64,
+    )
+}
+
+/// Measures the configured hit-count cap and checks its truncation reason.
+fn d7_hit_limit_metric() -> Metric {
     let cap_started = Instant::now();
     let cap_fs = Arc::new(CappedSearchFs::new());
     let cap_engine =
@@ -134,6 +155,18 @@ fn d7_streaming_search_with_ignore_overlay() -> Vec<Metric> {
         Some(SearchTruncationReason::HitLimit)
     );
 
+    Metric::new(
+        "D7 search hit cap",
+        "retained_search_payload_bytes_at_hit_cap",
+        cap_started,
+        b"needle needle needle\n".len() as u64,
+        capped.retained_bytes as u64,
+        capped.hit_count as u64,
+    )
+}
+
+/// Measures the configured byte cap and checks its truncation reason.
+fn d7_byte_limit_metric() -> Metric {
     let byte_started = Instant::now();
     let byte_budget = size_of::<SearchHit>() + "many.rs".len() + "needle".len();
     let byte_engine = GlobalSearchEngine::with_retention_budget(
@@ -154,32 +187,14 @@ fn d7_streaming_search_with_ignore_overlay() -> Vec<Metric> {
         Some(SearchTruncationReason::ByteLimit)
     );
 
-    vec![
-        Metric::new(
-            "D7 streaming nested ignore and dirty overlay",
-            "retained_search_payload_bytes",
-            search_started,
-            source_bytes,
-            completion.retained_bytes as u64,
-            completion.hit_count as u64,
-        ),
-        Metric::new(
-            "D7 search hit cap",
-            "retained_search_payload_bytes_at_hit_cap",
-            cap_started,
-            b"needle needle needle\n".len() as u64,
-            capped.retained_bytes as u64,
-            capped.hit_count as u64,
-        ),
-        Metric::new(
-            "D7 search byte cap",
-            "retained_search_payload_bytes_at_byte_cap",
-            byte_started,
-            b"needle needle needle\n".len() as u64,
-            byte_capped.retained_bytes as u64,
-            byte_capped.hit_count as u64,
-        ),
-    ]
+    Metric::new(
+        "D7 search byte cap",
+        "retained_search_payload_bytes_at_byte_cap",
+        byte_started,
+        b"needle needle needle\n".len() as u64,
+        byte_capped.retained_bytes as u64,
+        byte_capped.hit_count as u64,
+    )
 }
 
 /// Provides three matches to the cap check without needing a synthetic search framework.

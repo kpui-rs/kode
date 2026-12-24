@@ -74,17 +74,36 @@ fn d8_grapheme_geometry_round_trip() -> Metric {
         (20, 9),
     ];
 
-    for (byte, display_column) in boundaries {
+    assert_grapheme_boundary_round_trips(&mut state, &props, &boundaries);
+    assert_combining_mark_selection_snaps(&mut state, &props);
+
+    Metric::new(
+        "D8 CJK emoji combining tab geometry",
+        "round_trip_display_columns",
+        started,
+        text.len() as u64,
+        9,
+        boundaries.len() as u64,
+    )
+}
+
+/// Checks each public caret boundary by setting it and hit-testing its rendered geometry.
+fn assert_grapheme_boundary_round_trips(
+    state: &mut <EditorDriver as ComponentDriver>::State,
+    props: &EditorProps,
+    boundaries: &[(u64, u64)],
+) {
+    for &(byte, display_column) in boundaries {
         must(
             EditorDriver::update(
-                &mut state,
-                &props,
+                state,
+                props,
                 EditorMsg::SetCaret(ByteOffset(byte)),
                 &mut Tx::begin_mutable(),
             ),
             "set grapheme-boundary caret",
         );
-        let caret = state.completion_anchor_rect(&props);
+        let caret = state.completion_anchor_rect(props);
         assert_eq!(caret.origin.x.0, display_column as f32 * 8.0);
         assert_eq!(
             state.selections().last().map(|selection| selection.head()),
@@ -92,8 +111,8 @@ fn d8_grapheme_geometry_round_trip() -> Metric {
         );
         must(
             EditorDriver::update(
-                &mut state,
-                &props,
+                state,
+                props,
                 EditorMsg::HitTestCaret {
                     x_px: caret.origin.x.0,
                     y_px: 1.0,
@@ -107,11 +126,17 @@ fn d8_grapheme_geometry_round_trip() -> Metric {
             Some(ByteOffset(byte))
         );
     }
+}
 
+/// Preserves the distinct caret and selection snapping rules for a combining mark.
+fn assert_combining_mark_selection_snaps(
+    state: &mut <EditorDriver as ComponentDriver>::State,
+    props: &EditorProps,
+) {
     must(
         EditorDriver::update(
-            &mut state,
-            &props,
+            state,
+            props,
             EditorMsg::SetCaret(ByteOffset(5)),
             &mut Tx::begin_mutable(),
         ),
@@ -123,8 +148,8 @@ fn d8_grapheme_geometry_round_trip() -> Metric {
     );
     must(
         EditorDriver::update(
-            &mut state,
-            &props,
+            state,
+            props,
             EditorMsg::SetSelections(vec![CursorSelection::new(ByteOffset(5), ByteOffset(5))]),
             &mut Tx::begin_mutable(),
         ),
@@ -132,13 +157,4 @@ fn d8_grapheme_geometry_round_trip() -> Metric {
     );
     assert_eq!(state.selections()[0].anchor(), ByteOffset(4));
     assert_eq!(state.selections()[0].head(), ByteOffset(7));
-
-    Metric::new(
-        "D8 CJK emoji combining tab geometry",
-        "round_trip_display_columns",
-        started,
-        text.len() as u64,
-        9,
-        boundaries.len() as u64,
-    )
 }

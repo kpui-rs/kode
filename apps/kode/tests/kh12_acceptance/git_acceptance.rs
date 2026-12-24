@@ -43,23 +43,53 @@ fn d10_real_git_stage_and_faults() -> Metric {
     );
     let worktree_text = std::str::from_utf8(worktree)
         .unwrap_or_else(|error| panic!("mixed-EOL test bytes were not UTF-8: {error}"));
+    let expected_staged = b"head\r\nnew-a\nc1\r\nc2\nc3\r\nc4\nc5\r\nc6\nc7\r\nold-b\nlast-no-eof";
+
+    stage_first_mixed_eol_hunk(&temporary, &repo, worktree_text, expected_staged);
+    assert_external_index_race(&temporary, &repo, worktree_text, expected_staged);
+    assert_held_index_lock_preserves_index(&repo, worktree_text);
+
+    Metric::new(
+        "D10 real Git mixed-EOL stage and faults",
+        "published_target_blob_bytes",
+        started,
+        (original.len() + worktree.len()) as u64,
+        expected_staged.len() as u64,
+        1,
+    )
+}
+
+/// Publishes the first hunk while preserving the remaining mixed-EOL blob bytes.
+fn stage_first_mixed_eol_hunk(
+    temporary: &TempDir,
+    repo: &GitCliRepo,
+    worktree_text: &str,
+    expected_staged: &[u8],
+) {
     let diff = must(
         repo.diff_worktree(TARGET_PATH, worktree_text, DOCUMENT_REVISION),
         "compute mixed-EOL worktree diff",
     );
     assert_eq!(diff.snapshot().hunks().len(), 2);
     let first = first_hunk(&diff);
-    let first_transaction = must(
+    let transaction = must(
         diff.stage_hunk(first.header().id()),
         "bind first mixed-EOL hunk",
     );
     must(
-        first_transaction.execute(&repo, || DOCUMENT_REVISION),
+        transaction.execute(repo, || DOCUMENT_REVISION),
         "stage first mixed-EOL hunk",
     );
-    let expected_staged = b"head\r\nnew-a\nc1\r\nc2\nc3\r\nc4\nc5\r\nc6\nc7\r\nold-b\nlast-no-eof";
     assert_eq!(staged_bytes(temporary.path(), TARGET_PATH), expected_staged);
+}
 
+/// Confirms an external index update makes the captured hunk stale without losing either stage.
+fn assert_external_index_race(
+    temporary: &TempDir,
+    repo: &GitCliRepo,
+    worktree_text: &str,
+    expected_staged: &[u8],
+) {
     let stale_diff = must(
         repo.diff_worktree(TARGET_PATH, worktree_text, DOCUMENT_REVISION),
         "capture second hunk before external index change",
@@ -74,7 +104,7 @@ fn d10_real_git_stage_and_faults() -> Metric {
         "write external race file",
     );
     git_checked(temporary.path(), &["add", "--", "external.txt"]);
-    let stale_result = stale_transaction.execute(&repo, || DOCUMENT_REVISION);
+    let stale_result = stale_transaction.execute(repo, || DOCUMENT_REVISION);
     assert!(matches!(
         stale_result,
         Err(GitError::Conflict { .. } | GitError::StaleRepositoryRevision { .. })
@@ -84,7 +114,10 @@ fn d10_real_git_stage_and_faults() -> Metric {
         staged_bytes(temporary.path(), "external.txt"),
         b"external stage\n"
     );
+}
 
+/// Confirms a caller-owned index lock and the protected index contents survive the failure.
+fn assert_held_index_lock_preserves_index(repo: &GitCliRepo, worktree_text: &str) {
     let lock_diff = must(
         repo.diff_worktree(TARGET_PATH, worktree_text, DOCUMENT_REVISION),
         "capture hunk before held index-lock check",
@@ -104,7 +137,7 @@ fn d10_real_git_stage_and_faults() -> Metric {
         std::fs::write(&lock_path, sentinel),
         "create held Git index lock",
     );
-    let lock_result = lock_transaction.execute(&repo, || DOCUMENT_REVISION);
+    let lock_result = lock_transaction.execute(repo, || DOCUMENT_REVISION);
     assert!(matches!(lock_result, Err(GitError::ActiveIndexLock { .. })));
     assert_eq!(
         must(std::fs::read(&lock_path), "read held index lock"),
@@ -114,15 +147,6 @@ fn d10_real_git_stage_and_faults() -> Metric {
         must(std::fs::read(repo.index_path()), "read protected Git index"),
         index_before_lock
     );
-
-    Metric::new(
-        "D10 real Git mixed-EOL stage and faults",
-        "published_target_blob_bytes",
-        started,
-        (original.len() + worktree.len()) as u64,
-        expected_staged.len() as u64,
-        1,
-    )
 }
 
 /// Returns the first immutable hunk while keeping missing-change failures explicit.
