@@ -32,6 +32,13 @@ impl ViewCursorState {
         Some((anchor.min(self.offset), anchor.max(self.offset)))
     }
 
+    /// Anchors selection at the current caret when no selection is already active.
+    pub(crate) fn set_selection_from_current(&mut self) {
+        if self.selection_anchor.is_none() {
+            self.selection_anchor = Some(self.offset);
+        }
+    }
+
     /// Clears any active selection anchor without moving the caret.
     pub(crate) fn clear_selection(&mut self) {
         self.selection_anchor = None;
@@ -82,11 +89,8 @@ impl KodeWorkbench {
         self.visible_cols = visible_cols.max(12);
     }
 
-    /// Deletes any active selection and returns `true` when text was removed.
-    #[allow(
-        dead_code,
-        reason = "Stage 6C editor worktree invokes selection replacement across editing commands."
-    )]
+    /// Returns the currently selected UTF-8 text in the active view, if non-empty.
+    #[cfg(test)]
     pub(crate) fn active_selected_text(&self) -> Option<String> {
         let (start, end) = self.active_view_state().selection_range()?;
         let tab = self.active_tab()?;
@@ -98,10 +102,6 @@ impl KodeWorkbench {
     }
 
     /// Clears the active view's selection anchor without changing cursor offset.
-    #[allow(
-        dead_code,
-        reason = "Stage 6C editor worktree clears selection on plain navigation and edits."
-    )]
     pub(crate) fn clear_active_selection(&mut self) {
         let Some(view_id) = self.registry.active_view() else {
             return;
@@ -117,7 +117,11 @@ impl KodeWorkbench {
     }
 
     /// Records the latest cursor offset and updates horizontal scroll using grapheme columns.
-    fn set_active_cursor_offset_inner(&mut self, offset: u64, preferred_col: Option<usize>) {
+    pub(super) fn set_active_cursor_offset_inner(
+        &mut self,
+        offset: u64,
+        preferred_col: Option<usize>,
+    ) {
         let Some(view_id) = self.registry.active_view() else {
             return;
         };
@@ -169,18 +173,26 @@ impl KodeWorkbench {
                 continue;
             }
             if let Some(state) = self.view_states.get_mut(&view_id) {
-                state.offset = if state.offset <= edit_start {
-                    state.offset
-                } else if state.offset >= edit_end {
-                    if replacement_len >= old_span {
-                        state.offset.saturating_add(replacement_len - old_span)
-                    } else {
-                        state.offset.saturating_sub(old_span - replacement_len)
-                    }
-                } else {
-                    edit_new_end
-                }
-                .min(new_len);
+                state.offset = shift_offset_for_edit(
+                    state.offset,
+                    edit_start,
+                    edit_end,
+                    replacement_len,
+                    edit_new_end,
+                    old_span,
+                    new_len,
+                );
+                state.selection_anchor = state.selection_anchor.map(|anchor| {
+                    shift_offset_for_edit(
+                        anchor,
+                        edit_start,
+                        edit_end,
+                        replacement_len,
+                        edit_new_end,
+                        old_span,
+                        new_len,
+                    )
+                });
                 state.preferred_col = None;
             }
         }
@@ -209,12 +221,29 @@ impl KodeWorkbench {
         state.scroll_line != previous
     }
 
-    /// Moves the active cursor on grapheme/CRLF boundaries and preserves logical vertical columns.
+    /// Moves the active cursor on grapheme/CRLF boundaries, clearing any active selection.
     pub(crate) fn move_cursor(&mut self, delta_line: i64, delta_col: i64) {
+        self.move_cursor_inner(delta_line, delta_col, false);
+    }
+
+    /// Extends the active selection on grapheme/CRLF boundaries from the current anchor.
+    #[cfg(test)]
+    pub(crate) fn extend_cursor_selection(&mut self, delta_line: i64, delta_col: i64) {
+        self.move_cursor_inner(delta_line, delta_col, true);
+    }
+
+    /// Shared cursor movement implementation supporting both plain move and selection extension.
+    fn move_cursor_inner(&mut self, delta_line: i64, delta_col: i64, extend_selection: bool) {
         let Some(view_id) = self.registry.active_view() else {
             return;
         };
-        let current_state = self.active_view_state();
+        let mut current_state = self.active_view_state();
+        if extend_selection {
+            current_state.set_selection_from_current();
+        } else {
+            current_state.clear_selection();
+        }
+        self.view_states.insert(view_id, current_state);
         let (next_offset, next_preferred) = {
             let Some(tab) = self.active_tab() else {
                 return;
@@ -262,11 +291,11 @@ impl KodeWorkbench {
             }
         };
         self.set_active_cursor_offset_inner(next_offset, next_preferred);
-        let _ = view_id;
     }
 
     /// Moves the cursor to the start (`Home`) or exact end (`End`) of the active line.
     pub(crate) fn set_cursor_column_edge(&mut self, to_end: bool) {
+        self.clear_active_selection();
         let next_offset = {
             let Some(tab) = self.active_tab() else {
                 return;
@@ -286,29 +315,31 @@ impl KodeWorkbench {
         self.set_active_cursor_offset_inner(next_offset, None);
     }
 
-    /// Inserts committed text at the authoritative document byte offset.
+    /// Inserts committed text at the authoritative document byte offset, replacing selection.
     pub(crate) fn insert_text_at_cursor(&mut self, text: &str) -> Result<(), String> {
-        if self.active_tab().is_none() {
-            return Err("no active document accepts text input".to_string());
-        }
-        let offset = ByteOffset(self.active_view_state().offset);
-        self.edit_active(offset, offset, text)
+        self.replace_selection_or_insert(text)
     }
 
-    /// Deletes the single CRLF sequence or Unicode grapheme cluster immediately before the caret.
+    /// Deletes the active selection or the single CRLF/grapheme cluster before the caret.
     pub(crate) fn backspace_at_cursor(&mut self) -> Result<bool, String> {
         let (start, end) = {
             let Some(tab) = self.active_tab() else {
                 return Ok(false);
             };
-            let current = self.active_view_state().offset;
-            if current == 0 {
-                return Ok(false);
+            let state = self.active_view_state();
+            if let Some((sel_start, sel_end)) = state.selection_range() {
+                (ByteOffset(sel_start), ByteOffset(sel_end))
+            } else {
+                let current = state.offset;
+                if current == 0 {
+                    return Ok(false);
+                }
+                let prev = prev_editing_boundary(tab.buffer(), current);
+                (ByteOffset(prev), ByteOffset(current))
             }
-            let prev = prev_editing_boundary(tab.buffer(), current);
-            (ByteOffset(prev), ByteOffset(current))
         };
-        self.edit_active(start, end, "")?;
+        self.apply_tracked_edit(start, end, "", true)?;
+        self.clear_active_selection();
         Ok(true)
     }
 
@@ -338,8 +369,32 @@ impl KodeWorkbench {
     }
 }
 
+/// Adjusts one inactive-view byte offset across an accepted replacement edit.
+fn shift_offset_for_edit(
+    offset: u64,
+    edit_start: u64,
+    edit_end: u64,
+    replacement_len: u64,
+    edit_new_end: u64,
+    old_span: u64,
+    new_len: u64,
+) -> u64 {
+    if offset <= edit_start {
+        offset
+    } else if offset >= edit_end {
+        if replacement_len >= old_span {
+            offset.saturating_add(replacement_len - old_span)
+        } else {
+            offset.saturating_sub(old_span - replacement_len)
+        }
+    } else {
+        edit_new_end
+    }
+    .min(new_len)
+}
+
 /// Computes the exact end-of-line byte offset before `\r`/`\n` in O(1) without scan caps.
-fn line_end_offset(buffer: &TextBuffer, line: u64, line_start: u64) -> u64 {
+pub(super) fn line_end_offset(buffer: &TextBuffer, line: u64, line_start: u64) -> u64 {
     let raw_end = buffer
         .line_to_offset(line.saturating_add(1))
         .map_or(buffer.len(), |offset| offset.0);

@@ -1,14 +1,23 @@
 // @author kongweiguang
 
-//! Center editor card with real registry tabs, top-edge accent, and syntax paint spans.
+//! Center editor card with registry tabs, dirty dot, active caret, minimap, and scrollbar.
 
-use kpui::prelude::{IconId, SlotWriter, TextPaintSpan, validate_text_paint_spans};
+mod helpers;
+mod tabs;
+
+use kpui::prelude::{IconId, SlotWriter};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
+use self::helpers::{
+    caret_split_window, clip_line_window_with_bounds, emit_minimap, emit_scrollbar,
+    emit_styled_text, wrap_line_window_with_bounds,
+};
+use self::tabs::{emit_tab, max_tab_label_chars, tab_rail_budget_px};
+pub(crate) use self::tabs::{fit_tab_label_chars, hidden_tabs, visible_tab_window};
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
-use crate::workbench_app::chrome::text::SyntaxStyles;
+use crate::workbench_app::controller::editor_line_budget;
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::model::{EditorLineView, TabView};
+use crate::workbench_app::model::EditorLineView;
 use crate::workbench_app::shell_state::{ActiveCenterSurface, CenterSurfaceInputs};
 
 /// Emits the flexible center editor island and its independent 34px tab bar.
@@ -117,131 +126,217 @@ fn emit_tabbar(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     });
 }
 
-/// Emits one tab with a 2px top-edge active marker, bounded label, and uniform close gap.
-fn emit_tab(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    tab: &TabView,
-    parent: kpui::prelude::NodeKey,
-    label_cap: usize,
-) {
-    let node = parent.child(tab.view_id.raw());
-    let style = if tab.active {
-        context.styles.shell.editor.tab_active
-    } else {
-        context.styles.shell.editor.tab
-    };
-    let display_label = truncate_tab_label(&tab.label, label_cap);
-    writer.begin_container(node, style);
-    writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
-    let accent = if tab.active {
-        context.styles.shell.editor.tab_accent
-    } else {
-        context.styles.shell.editor.tab_accent_idle
-    };
-    writer.begin_container(node.child(1), accent);
-    writer.end();
-    writer.container(
-        node.child(2),
-        context.styles.shell.editor.tab_content,
-        |writer| {
-            writer.icon(node.child(3), IconId::File, context.styles.text.muted);
-            writer.text_styled(
-                node.child(4),
-                if tab.active {
-                    context.styles.text.body
-                } else {
-                    context.styles.text.muted
-                },
-                &display_label,
-            );
-            icon_button(
-                writer,
-                node.child(5),
-                context.styles.shell.editor.tab_close,
-                IconId::Close,
-                context.styles.text.dim,
-                context.routes.close_tab.bind(tab.view_id.raw()),
-            );
-        },
-    );
-    writer.end();
-}
-
-/// Emits only the controller-provided visible line slice and restores editor focus on click.
+/// Emits visible lines, empty states, optional minimap strip, and slim vertical scrollbar.
 fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/editor/surface");
     writer.begin_container(node, context.styles.shell.editor.surface);
     writer.on_click(command_action(context, Command::FocusEditor));
-    if !context.view.has_active_document {
-        writer.text_static(
-            node.child(1),
-            context.styles.text.dim,
-            "Open a file to begin.",
-        );
-    } else if let Some(error) = &context.view.editor_error {
-        writer.text_styled(node.child(2), context.styles.text.error, error);
-    } else if context.view.editor_lines.is_empty() {
-        writer.text_static(node.child(3), context.styles.text.dim, "Empty file");
-    } else {
-        for line in &context.view.editor_lines {
-            emit_line(writer, context, line, node);
+    let lines_node = node.child(10);
+    writer.container(
+        lines_node,
+        context.styles.shell.editor.lines_col,
+        |writer| {
+            if !context.view.has_active_document {
+                writer.text_static(
+                    lines_node.child(1),
+                    context.styles.text.dim,
+                    "打开文件以开始编辑",
+                );
+            } else if let Some(error) = &context.view.editor_error {
+                writer.text_styled(lines_node.child(2), context.styles.text.error, error);
+            } else if context.view.editor_lines.is_empty() {
+                writer.text_static(lines_node.child(3), context.styles.text.dim, "空文件");
+            } else {
+                let row_budget = editor_line_budget(
+                    context.viewport.height.0,
+                    context.drawer,
+                    context.diff_toolbar,
+                ) as usize;
+                let mut emitted_rows = 0_usize;
+                for line in &context.view.editor_lines {
+                    if row_budget > 0 && emitted_rows >= row_budget {
+                        break;
+                    }
+                    let remaining = if row_budget > 0 {
+                        row_budget.saturating_sub(emitted_rows)
+                    } else {
+                        usize::MAX
+                    };
+                    emitted_rows = emitted_rows
+                        .saturating_add(emit_line(writer, context, line, lines_node, remaining));
+                }
+            }
+        },
+    );
+    if context.view.has_active_document
+        && context.view.editor_error.is_none()
+        && !context.view.editor_lines.is_empty()
+    {
+        if context.shell.settings.minimap {
+            emit_minimap(writer, context, node.child(20));
+        }
+        let visible_lines = editor_line_budget(
+            context.viewport.height.0,
+            context.drawer,
+            context.diff_toolbar,
+        ) as usize;
+        let first_line = context
+            .view
+            .editor_lines
+            .first()
+            .map_or(0, |line| line.number.saturating_sub(1) as usize);
+        let total_hint = first_line
+            .saturating_add(context.view.editor_lines.len())
+            .saturating_add(usize::from(
+                visible_lines > 0 && context.view.editor_lines.len() >= visible_lines,
+            ));
+        if total_hint > visible_lines && visible_lines > 0 {
+            emit_scrollbar(
+                writer,
+                context,
+                node.child(30),
+                first_line,
+                visible_lines,
+                total_hint,
+            );
         }
     }
+    let _reserved_styles = (
+        context.styles.shell.editor.selection_bg,
+        context.styles.shell.editor.find_bar,
+    );
     writer.end();
 }
 
-/// Emits one 22px editor row with active-line background and validated syntax spans.
+/// Emits one physical line (or bounded wrapped segments) with active-line caret splitting.
 fn emit_line(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     line: &EditorLineView,
     parent: kpui::prelude::NodeKey,
-) {
+    max_rows: usize,
+) -> usize {
     let active = line.number == context.view.cursor_line;
-    let node = parent.child(100 + line.number);
-    let row_style = if active {
+    let max_cols = visible_editor_columns(context);
+    if context.shell.settings.word_wrap {
+        let segments = wrap_line_window_with_bounds(&line.text, &line.spans, max_cols);
+        let count = segments.len().min(max_rows.max(1));
+        for (seg_idx, segment) in segments.into_iter().take(count).enumerate() {
+            let local_cursor = active_caret_offset(line, segment.byte_start, segment.byte_end);
+            let row_node = parent.child(100 + line.number).child(seg_idx as u64);
+            emit_visual_row(
+                writer,
+                context,
+                RowEmission {
+                    node: row_node,
+                    line_number: line.number,
+                    active,
+                    show_number: seg_idx == 0,
+                    text: segment.text,
+                    spans: &segment.spans,
+                    local_cursor,
+                },
+            );
+        }
+        return count;
+    }
+    let scroll_col = resolve_line_scroll_col(line, context.view.editor_scroll_col, max_cols);
+    let (visible_text, visible_spans, local_cursor) = if line.cursor_in_slice.is_some() {
+        let (text, spans, byte_start, byte_end) =
+            clip_line_window_with_bounds(&line.text, &line.spans, scroll_col, max_cols);
+        (text, spans, active_caret_offset(line, byte_start, byte_end))
+    } else {
+        let (text, spans) = clip_line_window(&line.text, &line.spans, scroll_col, max_cols);
+        (text, spans, None)
+    };
+    emit_visual_row(
+        writer,
+        context,
+        RowEmission {
+            node: parent.child(100 + line.number),
+            line_number: line.number,
+            active,
+            show_number: true,
+            text: visible_text,
+            spans: &visible_spans,
+            local_cursor,
+        },
+    );
+    1
+}
+
+/// Parameters describing one emitted visual editor row.
+struct RowEmission<'a> {
+    node: kpui::prelude::NodeKey,
+    line_number: u64,
+    active: bool,
+    show_number: bool,
+    text: &'a str,
+    spans: &'a [crate::workbench_app::model::SyntaxSpanView],
+    local_cursor: Option<usize>,
+}
+
+/// Resolves the caret byte offset relative to `[byte_start, byte_end]` when inside that window.
+fn active_caret_offset(line: &EditorLineView, byte_start: usize, byte_end: usize) -> Option<usize> {
+    let cursor = line.cursor_in_slice?;
+    (cursor >= byte_start && cursor <= byte_end).then(|| cursor - byte_start)
+}
+
+/// Emits a single 22px editor row with gutter, syntax spans, and optional 2px accent caret bar.
+fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: RowEmission<'_>) {
+    let row_style = if row.active {
         context.styles.shell.editor.row_active
     } else {
         context.styles.shell.editor.row
     };
-    writer.begin_container(node, row_style);
+    writer.begin_container(row.node, row_style);
     writer.container(
-        node.child(1),
+        row.node.child(1),
         context.styles.shell.editor.gutter,
         |writer| {
-            if context.shell.settings.line_numbers {
-                let number = line.number.to_string();
-                let style = if active {
+            if row.show_number && context.shell.settings.line_numbers {
+                let number = row.line_number.to_string();
+                let style = if row.active {
                     context.styles.text.gutter_active
                 } else {
                     context.styles.text.gutter_dim
                 };
-                writer.text_styled(node.child(2), style, &number);
+                writer.text_styled(row.node.child(2), style, &number);
             }
         },
     );
-    let max_cols = visible_editor_columns(context);
-    let scroll_col = resolve_line_scroll_col(line, context.view.editor_scroll_col, max_cols);
-    let (visible_text, visible_spans) =
-        clip_line_window(&line.text, &line.spans, scroll_col, max_cols);
     writer.container(
-        node.child(3),
+        row.node.child(3),
         context.styles.shell.editor.code_layer,
         |writer| {
-            if visible_text.is_empty() {
-                writer.text_static(node.child(4), context.styles.syntax.body, "");
-            } else if let Some(spans) =
-                paint_spans(visible_text, &visible_spans, &context.styles.syntax)
-            {
-                writer.text_spans(
-                    node.child(4),
-                    visible_text,
-                    &spans,
-                    context.styles.syntax.body,
+            if let Some(cursor_byte) = row.local_cursor {
+                let split = caret_split_window(row.text, row.spans, cursor_byte);
+                emit_styled_text(
+                    writer,
+                    row.node.child(4),
+                    split.prefix,
+                    &split.prefix_spans,
+                    &context.styles.syntax,
                 );
+                writer.begin_container(row.node.child(5), context.styles.shell.editor.caret);
+                writer.end();
+                emit_styled_text(
+                    writer,
+                    row.node.child(6),
+                    split.suffix,
+                    &split.suffix_spans,
+                    &context.styles.syntax,
+                );
+            } else if row.text.is_empty() {
+                writer.text_static(row.node.child(4), context.styles.syntax.body, "");
             } else {
-                writer.text_styled(node.child(4), context.styles.syntax.body, visible_text);
+                emit_styled_text(
+                    writer,
+                    row.node.child(4),
+                    row.text,
+                    row.spans,
+                    &context.styles.syntax,
+                );
             }
         },
     );
@@ -250,8 +345,13 @@ fn emit_line(
 
 /// Estimates visible monospace column capacity from the live logical viewport width.
 pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
+    let minimap_w = if context.shell.settings.minimap {
+        56.0
+    } else {
+        0.0
+    };
     editor_columns_for(
-        context.viewport.width.0,
+        (context.viewport.width.0 - minimap_w).max(160.0),
         crate::workbench_app::shell_state::SideDockVisibility {
             left: context.left_visible,
             right: context.right_visible,
@@ -274,9 +374,6 @@ pub(crate) fn editor_columns_for(
 }
 
 /// Computes the horizontal grapheme scroll offset relative to a projected line slice.
-///
-/// When the active cursor lies inside a bounded slice shifted forward past `view_scroll_col`,
-/// advances the local clip offset so the active edit remains inside the emitted column window.
 pub(crate) fn resolve_line_scroll_col(
     line: &EditorLineView,
     view_scroll_col: usize,
@@ -308,131 +405,6 @@ pub(crate) fn resolve_line_scroll_col(
     base
 }
 
-/// Returns the tabs currently excluded from the visible rail window so `+N` can activate any of them.
-pub(crate) fn hidden_tabs<'a>(context: &'a RenderContext<'_>) -> Vec<&'a TabView> {
-    let tab_count = context.view.tabs.len().max(1);
-    let label_cap = max_tab_label_chars(context.viewport.width.0, tab_count);
-    let available = tab_rail_budget_px(context);
-    let (range, _) = visible_tab_window(&context.view.tabs, available, label_cap);
-    context
-        .view
-        .tabs
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !range.contains(index))
-        .map(|(_, tab)| tab)
-        .collect()
-}
-
-/// Estimates the tab-rail width available after stripes, docks, and trailing action icons.
-fn tab_rail_budget_px(context: &RenderContext<'_>) -> f32 {
-    let left_dock = if context.left_visible { 270.0 } else { 0.0 };
-    let right_dock = if context.right_visible { 286.0 } else { 0.0 };
-    let stripes_and_gaps = 76.0 + 18.0;
-    let has_md = context
-        .view
-        .tabs
-        .iter()
-        .any(|tab| tab.active && tab.markdown);
-    let actions = if has_md { 92.0 } else { 64.0 };
-    (context.viewport.width.0 - stripes_and_gaps - left_dock - right_dock - actions).max(80.0)
-}
-
-/// Computes a bounded visible tab range anchored on the active tab so actions never overflow.
-pub(crate) fn visible_tab_window(
-    tabs: &[TabView],
-    available_width: f32,
-    label_cap: usize,
-) -> (std::ops::Range<usize>, usize) {
-    if tabs.is_empty() {
-        return (0..0, 0);
-    }
-    let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
-    let widths: Vec<f32> = tabs
-        .iter()
-        .map(|tab| estimate_tab_width(&truncate_tab_label(&tab.label, label_cap)))
-        .collect();
-    let total: f32 = widths.iter().sum();
-    if total <= available_width {
-        return (0..tabs.len(), 0);
-    }
-    let budget = (available_width - 30.0).max(56.0);
-    let mut start = active;
-    let mut end = active + 1;
-    let mut used = widths[active];
-    loop {
-        let mut expanded = false;
-        if end < tabs.len() && used + widths[end] <= budget {
-            used += widths[end];
-            end += 1;
-            expanded = true;
-        }
-        if start > 0 && used + widths[start - 1] <= budget {
-            start -= 1;
-            used += widths[start];
-            expanded = true;
-        }
-        if !expanded {
-            break;
-        }
-    }
-    let shown = end - start;
-    (start..end, tabs.len().saturating_sub(shown))
-}
-
-/// Conservatively estimates one tab's intrinsic pixel width including icon, padding, and close.
-fn estimate_tab_width(display_label: &str) -> f32 {
-    let text: f32 = display_label
-        .chars()
-        .map(|ch| if ch.is_ascii() { 7.5 } else { 13.0 })
-        .sum();
-    56.0 + text
-}
-
-/// Computes a compact tab-label character cap so trailing actions remain inside narrow windows.
-fn max_tab_label_chars(viewport_width: f32, tab_count: usize) -> usize {
-    if viewport_width < 520.0 {
-        return (10_usize / tab_count.max(1)).max(4);
-    }
-    if viewport_width < 760.0 {
-        return (28_usize / tab_count.max(1)).max(8);
-    }
-    28
-}
-
-/// Constrains one tab label cap so the rendered tab stays within `max_tab_width_px`.
-pub(crate) fn fit_tab_label_chars(label: &str, max_chars: usize, max_tab_width_px: f32) -> usize {
-    let full_width = estimate_tab_width(&truncate_tab_label(label, max_chars));
-    if full_width <= max_tab_width_px {
-        return max_chars;
-    }
-    let chrome_px = 56.0;
-    let ellipsis_px = 13.0;
-    let usable = (max_tab_width_px - chrome_px - ellipsis_px).max(0.0);
-    let mut used = 0.0_f32;
-    let mut fit = 0_usize;
-    for ch in label.chars().take(max_chars.saturating_sub(1)) {
-        let width = if ch.is_ascii() { 7.5 } else { 13.0 };
-        if used + width > usable {
-            break;
-        }
-        used += width;
-        fit += 1;
-    }
-    fit.saturating_add(1).max(2).min(max_chars)
-}
-
-/// Truncates a tab label at a valid Unicode scalar boundary when constrained by viewport width.
-fn truncate_tab_label(label: &str, max_chars: usize) -> String {
-    if label.chars().count() <= max_chars {
-        return label.to_string();
-    }
-    let keep = max_chars.saturating_sub(1).max(1);
-    let mut out: String = label.chars().take(keep).collect();
-    out.push('…');
-    out
-}
-
 /// Slices a horizontal window `[start_col, start_col + max_cols)` cleanly on grapheme boundaries.
 pub(crate) fn clip_line_window<'a>(
     text: &'a str,
@@ -440,51 +412,6 @@ pub(crate) fn clip_line_window<'a>(
     start_col: usize,
     max_cols: usize,
 ) -> (&'a str, Vec<crate::workbench_app::model::SyntaxSpanView>) {
-    if start_col == 0 && text.chars().count() <= max_cols {
-        return (text, spans.to_vec());
-    }
-    let boundaries = compute_grapheme_boundaries(text);
-    let cluster_count = boundaries.len().saturating_sub(1);
-    let first = start_col.min(cluster_count);
-    let last = first.saturating_add(max_cols).min(cluster_count);
-    let byte_start = boundaries[first];
-    let byte_end = boundaries[last];
-    let clipped = &text[byte_start..byte_end];
-    let start_u32 = u32::try_from(byte_start).unwrap_or(u32::MAX);
-    let end_u32 = u32::try_from(byte_end).unwrap_or(u32::MAX);
-    let remapped = spans
-        .iter()
-        .filter_map(|span| {
-            if span.end_byte <= start_u32 || span.start_byte >= end_u32 {
-                return None;
-            }
-            let s = span.start_byte.max(start_u32).saturating_sub(start_u32);
-            let e = span.end_byte.min(end_u32).saturating_sub(start_u32);
-            if s >= e {
-                return None;
-            }
-            Some(crate::workbench_app::model::SyntaxSpanView {
-                start_byte: s,
-                end_byte: e,
-                kind: span.kind,
-            })
-        })
-        .collect();
+    let (clipped, remapped, _, _) = clip_line_window_with_bounds(text, spans, start_col, max_cols);
     (clipped, remapped)
-}
-
-/// Converts semantic ranges to the 12B ABI and independently validates every cluster edge.
-fn paint_spans(
-    text: &str,
-    source_spans: &[crate::workbench_app::model::SyntaxSpanView],
-    styles: &SyntaxStyles,
-) -> Option<Vec<TextPaintSpan>> {
-    let spans: Vec<TextPaintSpan> = source_spans
-        .iter()
-        .map(|span| TextPaintSpan::new(span.start_byte, span.end_byte, styles.get(span.kind)))
-        .collect();
-    let boundaries = compute_grapheme_boundaries(text);
-    validate_text_paint_spans(text, &spans, &boundaries)
-        .ok()
-        .map(|()| spans)
 }

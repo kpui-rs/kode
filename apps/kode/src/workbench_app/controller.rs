@@ -6,6 +6,7 @@ mod actions;
 mod close;
 mod cursor;
 mod documents;
+mod editor_ops;
 pub(crate) mod git_commit;
 mod git_log;
 mod p1_services;
@@ -88,6 +89,7 @@ pub(crate) struct KodeWorkbench {
     preview: PreviewRouter,
     lsp: LspIntegration,
     view_states: BTreeMap<ViewId, ViewCursorState>,
+    undo_history: BTreeMap<DocumentId, editor_ops::DocumentUndoState>,
     service_errors: VecDeque<String>,
     cursor_line: u64,
     cursor_column: u64,
@@ -156,6 +158,7 @@ impl KodeWorkbench {
             preview: PreviewRouter::default(),
             lsp,
             view_states: BTreeMap::new(),
+            undo_history: BTreeMap::new(),
             service_errors: VecDeque::new(),
             cursor_line: 1,
             cursor_column: 1,
