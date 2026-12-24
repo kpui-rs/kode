@@ -126,7 +126,10 @@ fn reduce_service_settings(
             Ok(())
         }
         WorkbenchMsg::SettingsToggleGitAutoRefresh => {
-            toggle_jsonc(state, "git.autoRefresh", |s| &mut s.git_auto_refresh)
+            toggle_jsonc(state, "git.autoRefresh", |s| &mut s.git_auto_refresh)?;
+            let next = state.shell.settings.git_auto_refresh;
+            controller_mut(state)?.set_git_auto_refresh(next);
+            Ok(())
         }
         WorkbenchMsg::SettingsToggleLspEnabled => {
             toggle_jsonc(state, "lsp.enabled", |s| &mut s.lsp_enabled)?;

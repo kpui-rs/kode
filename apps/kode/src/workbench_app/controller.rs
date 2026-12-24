@@ -76,6 +76,9 @@ pub(crate) struct KodeWorkbench {
     pending_close_report: Option<CloseNegotiationReport>,
     diff_view_active: bool,
     git_refresh_dirty: bool,
+    git_auto_refresh: bool,
+    wake: Option<crate::fixture::host::AsyncWakeHandle>,
+    startup_settings: Option<super::shell_state::SettingsState>,
     #[cfg(test)]
     forced_pending_wal: std::collections::BTreeSet<DocumentId>,
     editor: EditorComposition,
@@ -143,6 +146,9 @@ impl KodeWorkbench {
             pending_close_report: None,
             diff_view_active: false,
             git_refresh_dirty: false,
+            git_auto_refresh: true,
+            wake: None,
+            startup_settings: None,
             #[cfg(test)]
             forced_pending_wal: std::collections::BTreeSet::new(),
             editor,

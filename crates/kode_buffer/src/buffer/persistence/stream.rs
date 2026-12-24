@@ -6,6 +6,7 @@
 mod append;
 mod baseline;
 pub mod cleanup;
+mod discard;
 mod error;
 mod fallback;
 mod manifest;
@@ -13,6 +14,7 @@ mod open;
 mod publication;
 pub mod recovery;
 
+use self::discard::remove_if_exists;
 pub use self::error::{RecoveryError, RecoveryResult};
 pub use self::open::RecoveryCandidate;
 pub(super) use self::open::{
@@ -20,7 +22,6 @@ pub(super) use self::open::{
 };
 pub(crate) use self::publication::{CleanupPolicy, PublicationGuard, Rotation};
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,7 +51,9 @@ pub(super) struct StreamState {
     manifest: RecoveryManifest,
     journal_present: bool,
     discarded: bool,
+    manifest_discarded: bool,
     manifest_unresolved: bool,
+    pending_discard: Option<DiscardIntent>,
     next_operation: Option<SaveOperationId>,
 }
 
@@ -66,11 +69,14 @@ impl StreamState {
             .max(discard)
             .checked_add(1)
             .map(SaveOperationId::new);
+        let manifest_discarded = flags.discarded || manifest.discard().is_some();
         Self {
             manifest,
             journal_present: flags.journal_present,
             discarded: flags.discarded,
+            manifest_discarded,
             manifest_unresolved: false,
+            pending_discard: None,
             next_operation: next,
         }
     }
@@ -343,11 +349,6 @@ impl RecoveryStream {
         self.checkpoint_degraded.store(false, Ordering::Release);
     }
 
-    /// Returns whether either the manifest or WAL contains a terminal tombstone.
-    pub(crate) fn is_discarded(&self) -> bool {
-        self.state.lock().map_or(true, |state| state.discarded)
-    }
-
     /// Allocates a monotonic save/discard operation identity.
     pub fn next_operation(&self) -> RecoveryResult<SaveOperationId> {
         let mut state = self.lock_state()?;
@@ -361,42 +362,6 @@ impl RecoveryStream {
         self.state
             .lock()
             .map_or(true, |state| state.manifest_unresolved)
-    }
-
-    /// Persists an explicit discard intent and manifest barrier without deleting files.
-    pub fn persist_discard_intent(&self) -> RecoveryResult<DiscardIntent> {
-        self.discard_inner(false)
-    }
-
-    /// Persists an explicit discard intent before removing any generation file.
-    pub fn discard(&self) -> RecoveryResult<DiscardIntent> {
-        self.discard_inner(true)
-    }
-
-    fn discard_inner(&self, cleanup: bool) -> RecoveryResult<DiscardIntent> {
-        let _admission = self.lock_admission()?;
-        let _operation = self.lock_operation()?;
-        let mut state = self.lock_state()?;
-        let operation = allocate_operation(&mut state)?;
-        let intent = DiscardIntent::new(
-            state.manifest.recovery_id(),
-            operation,
-            state.manifest.active_generation(),
-            state.manifest.saved_rev(),
-            state.manifest.saved_history_state(),
-        );
-        let path = self.paths.journal_path(intent.generation());
-        self.invalidate_append_cache()?;
-        journal::append_discard_intent_file_with_source(&path, &intent, state.manifest.baseline())
-            .map_err(|error| journal::recovery_error(&path, error))?;
-        state.discarded = true;
-        let manifest = state.manifest.clone().with_discard(intent.clone());
-        self.publish_manifest_locked(&mut state, manifest)?;
-        if cleanup {
-            remove_if_exists(&path)?;
-            state.journal_present = false;
-        }
-        Ok(intent)
     }
 
     fn lock_state(&self) -> RecoveryResult<MutexGuard<'_, StreamState>> {
@@ -477,12 +442,4 @@ fn allocate_operation(state: &mut StreamState) -> RecoveryResult<SaveOperationId
     })?;
     state.next_operation = operation.next();
     Ok(operation)
-}
-
-fn remove_if_exists(path: &Path) -> RecoveryResult<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(RecoveryError::Io(error)),
-    }
 }

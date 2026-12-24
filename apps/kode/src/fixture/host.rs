@@ -6,33 +6,59 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kpui::host::{AtlasPageUpload, HostCapabilities, HostError, RuntimeHost};
-use kpui::platform::{CoalescedWaker, PlatformEvent, PlatformHost};
+use kpui::platform::{CoalescedWaker, Deadline, PlatformEvent, PlatformHost};
 use kpui::prelude::{Effect, FramePlan, HeadlessHost, Px, ScaleFactor, Size, WindowId};
 use kpui::text::TextBackend;
+#[cfg(any(target_os = "windows", test))]
 use kpui::types::{DevicePx, Point, Rect};
 
 use crate::workbench_app::ViewportShare;
 use crate::workbench_app::messages::WINDOW_CLOSE_EFFECT;
 
+#[cfg(any(target_os = "windows", test))]
 const TOPBAR_HEIGHT_PX: f32 = 40.0;
+#[cfg(any(target_os = "windows", test))]
 const RIGHT_CONTROLS_WIDTH_PX: f32 = 212.0;
+#[cfg(any(target_os = "windows", test))]
 const LEFT_CONTROLS_WIDE_PX: f32 = 260.0;
+#[cfg(any(target_os = "windows", test))]
 const LEFT_CONTROLS_COMPACT_PX: f32 = 160.0;
+#[cfg(any(target_os = "windows", test))]
 const COMPACT_BRANCH_THRESHOLD_PX: f32 = 560.0;
 const MAX_PHYSICAL_EXTENT: f64 = 16_384.0;
 const ASYNC_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+type NativeWakeFn = Box<dyn Fn() + Send + Sync>;
+
 /// Thread-safe coalesced completion wakeup shared between background services and `WorkbenchHost`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct AsyncWakeHandle {
     waker: Arc<CoalescedWaker>,
+    native_wake: Arc<std::sync::OnceLock<NativeWakeFn>>,
+}
+
+impl std::fmt::Debug for AsyncWakeHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AsyncWakeHandle")
+            .field("waker", &self.waker)
+            .field("has_native_wake", &self.native_wake.get().is_some())
+            .finish()
+    }
 }
 
 impl AsyncWakeHandle {
-    /// Arms a single coalesced wakeup event so idle hosts refresh without busy spinning.
-    #[cfg(test)]
+    /// Attaches a platform kernel wakeup callback so background signals interrupt idle waits.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn attach_native_wake(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let _ = self.native_wake.set(Box::new(wake));
+    }
+
+    /// Arms a single coalesced wakeup event and signals any attached native kernel wake handle.
     pub(crate) fn notify(&self) {
         let _ = self.waker.request_wake();
+        if let Some(wake) = self.native_wake.get() {
+            wake();
+        }
     }
 
     /// Consumes a pending coalesced wakeup latch if one was signaled.
@@ -41,10 +67,13 @@ impl AsyncWakeHandle {
     }
 }
 
-/// Host extension that publishes borderless caption exclusion rects on capable platforms.
+/// Host extension that publishes borderless caption exclusion rects and native wake hooks.
 pub(crate) trait HitTestHostExt: RuntimeHost {
     /// Updates borderless caption exclusions after viewport or DPI changes.
     fn apply_topbar_exclusions(&mut self, _viewport: Size<Px>, _scale_factor: ScaleFactor) {}
+
+    /// Connects a platform kernel wakeup callback to `wake` when supported by the host.
+    fn connect_wake_handle(&self, _wake: &AsyncWakeHandle) {}
 }
 
 impl HitTestHostExt for HeadlessHost {}
@@ -55,6 +84,14 @@ impl HitTestHostExt for kpui::host::windows::WindowsRuntimeHost {
         let rects = topbar_hit_test_exclusions(viewport, scale_factor);
         let _ = self.set_hit_test_exclusions(rects);
     }
+
+    fn connect_wake_handle(&self, wake: &AsyncWakeHandle) {
+        if let Ok(handle) = self.wake_handle() {
+            wake.attach_native_wake(move || {
+                let _ = handle.wake();
+            });
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -64,6 +101,7 @@ impl HitTestHostExt for kpui::host::macos::MacosRuntimeHost {}
 impl HitTestHostExt for kpui::host::linux::LinuxRuntimeHost {}
 
 /// Computes left and right topbar client-control rects in physical pixels.
+#[cfg(any(target_os = "windows", test))]
 pub(crate) fn topbar_hit_test_exclusions(
     viewport: Size<Px>,
     scale_factor: ScaleFactor,
@@ -125,6 +163,7 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
     last_valid_scale: ScaleFactor,
     window_id: WindowId,
     wake: AsyncWakeHandle,
+    started_at: Instant,
     last_async_poll: Instant,
 }
 
@@ -134,21 +173,35 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
         let initial = inner.viewport();
         let scale = inner.scale_factor();
         inner.apply_topbar_exclusions(initial, scale);
+        let wake = AsyncWakeHandle::default();
+        inner.connect_wake_handle(&wake);
+        let now = Instant::now();
         Self {
             inner,
             viewport: ViewportShare::new(std::cell::Cell::new(initial)),
             last_valid_size: initial,
             last_valid_scale: scale,
             window_id,
-            wake: AsyncWakeHandle::default(),
-            last_async_poll: Instant::now(),
+            wake,
+            started_at: now,
+            last_async_poll: now,
         }
     }
 
     /// Returns a cloneable coalesced wakeup handle for background workers.
-    #[cfg(test)]
     pub(crate) fn wake_handle(&self) -> AsyncWakeHandle {
         self.wake.clone()
+    }
+
+    /// Computes the next monotonic fallback poll deadline matching `NativeBootstrap`'s clock.
+    fn fallback_deadline(&self) -> Deadline {
+        let elapsed_ms = self
+            .started_at
+            .elapsed()
+            .as_millis()
+            .min(u128::from(u64::MAX)) as u64;
+        let interval_ms = ASYNC_POLL_INTERVAL.as_millis() as u64;
+        Deadline::from_millis(elapsed_ms.saturating_add(interval_ms))
     }
 
     /// Returns the shared cell consumed by `WorkbenchApp::emit`.
@@ -259,7 +312,28 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
     }
 
     fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
-        let event = self.inner.next_event()?;
+        if self.wake.take() {
+            self.last_async_poll = Instant::now();
+            return Ok(Some(PlatformEvent::WakeRequested));
+        }
+        let deadline = self.fallback_deadline();
+        let event = if let Some(platform) = self.inner.platform_host() {
+            let next = platform
+                .next_event(Some(deadline))
+                .map_err(HostError::Platform)?;
+            if matches!(
+                next,
+                PlatformEvent::Moved { .. }
+                    | PlatformEvent::Resized { .. }
+                    | PlatformEvent::ScaleFactorChanged { .. }
+            ) {
+                self.inner
+                    .apply_topbar_exclusions(self.last_valid_size, self.last_valid_scale);
+            }
+            Some(next)
+        } else {
+            self.inner.next_event()?
+        };
         if let Some(ref other) = event
             && *other != PlatformEvent::IdleTimeout
         {
@@ -313,5 +387,24 @@ mod tests {
         let recovered = Size::new(Px(960.0), Px(540.0));
         assert!(host.handle_resize(recovered, scale).is_ok());
         assert_eq!(host.viewport(), recovered);
+    }
+
+    #[test]
+    fn wake_handle_signals_immediately_from_background_thread() {
+        let inner = HeadlessHost::new(Size::new(Px(800.0), Px(600.0)));
+        let mut host = WorkbenchHost::new(inner, WindowId::INVALID);
+        let wake = host.wake_handle();
+        let handle = std::thread::Builder::new()
+            .name("test-wake-producer".to_string())
+            .spawn(move || wake.notify())
+            .unwrap_or_else(|error| panic!("thread spawn failed: {error}"));
+        handle
+            .join()
+            .unwrap_or_else(|_| panic!("wake thread panicked"));
+        assert_eq!(
+            host.next_event()
+                .unwrap_or_else(|error| panic!("next_event failed: {error}")),
+            Some(PlatformEvent::WakeRequested)
+        );
     }
 }

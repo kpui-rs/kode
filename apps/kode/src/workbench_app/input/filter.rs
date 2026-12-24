@@ -36,15 +36,36 @@ pub(super) fn normalize_multiline_text(text: &str) -> String {
         .collect()
 }
 
+/// Returns whether the active center Editor surface owns document editing input.
+pub(super) fn editor_owns_input(state: &super::WorkbenchState) -> bool {
+    if super::has_blocking_overlay(state)
+        || state.shell.active_input != crate::workbench_app::shell_state::ActiveInput::Editor
+    {
+        return false;
+    }
+    let (diff_active, has_preview_snapshot) =
+        state.controller.try_borrow().map_or((true, true), |c| {
+            (c.is_diff_toolbar_active(), c.has_preview_snapshot())
+        });
+    state
+        .shell
+        .is_editor_input_active(crate::workbench_app::shell_state::CenterSurfaceInputs {
+            diff_active,
+            has_preview_snapshot,
+        })
+}
+
+/// Returns whether a Ctrl editing shortcut targets the hidden source buffer while Diff/Preview owns center.
+pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_key: u32) -> bool {
+    matches!(virtual_key, 0x56 | 0x58 | 0x59 | 0x5A) && !editor_owns_input(state)
+}
+
 /// Polls background Explorer, Search, Terminal, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return false;
     };
-    let had_error = controller.oldest_service_error().is_some();
-    let (explorer_applied, search_applied) = controller.poll_services();
-    let has_error = controller.oldest_service_error().is_some();
-    explorer_applied > 0 || search_applied > 0 || (!had_error && has_error)
+    controller.poll_async_services()
 }
 
 /// Handles Backspace inside the Settings sidebar live search input when focused.
@@ -66,4 +87,253 @@ pub(super) fn handle_settings_search_text(state: &mut super::WorkbenchState, tex
     }
     state.shell.settings.search_query.push_str(&filtered);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use kode_core::WorkbenchSettings;
+    use kpui::platform::PlatformEvent;
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    use crate::fixture::create_workbench_runtime_with_settings;
+    use crate::workbench_app::input::handle_platform_event;
+    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+    use crate::workbench_app::shell_state::{SettingsState, TerminalShellChoice};
+    use crate::workbench_app::theme::UiTheme;
+
+    static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_workspace(label: &str) -> std::path::PathBuf {
+        let seq = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("kode-fix-p1-{label}-{}-{seq}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
+        fs::write(dir.join("README.md"), "# Title\n").unwrap_or_else(|e| panic!("write md: {e}"));
+        dir
+    }
+
+    fn key_down(vk: u32) -> PlatformEvent {
+        PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: vk,
+            pressed: true,
+            modifiers: 0,
+        }
+    }
+
+    #[test]
+    fn hidden_editor_buffer_ignores_edits_while_diff_or_preview_is_active() {
+        let dir = temp_workspace("surface-guard");
+        let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+        let settings = SettingsState::default();
+        let session = create_workbench_runtime_with_settings(
+            &WorkbenchSettings::new(),
+            settings,
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        let mut state =
+            WorkbenchState::new(std::rc::Rc::clone(&session.controller), WindowId::INVALID);
+        session
+            .controller
+            .borrow_mut()
+            .open_file("README.md")
+            .unwrap_or_else(|e| panic!("open md: {e}"));
+        let before = session
+            .controller
+            .borrow()
+            .active_buffer()
+            .unwrap_or_else(|| panic!("missing buffer"))
+            .read_text()
+            .unwrap_or_default();
+
+        // Activate Markdown Preview and send typing + Backspace + Delete + Tab.
+        session
+            .controller
+            .borrow_mut()
+            .preview_active_markdown()
+            .unwrap_or_else(|e| panic!("preview md: {e}"));
+        state.shell.preview_active = true;
+        let typing = PlatformEvent::TextInput {
+            window: WindowId::INVALID,
+            text: "X".to_string(),
+        };
+        assert!(!handle_platform_event(&mut state, &typing));
+        assert!(!handle_platform_event(&mut state, &key_down(0x08)));
+        assert!(!handle_platform_event(&mut state, &key_down(0x2E)));
+        assert!(!handle_platform_event(&mut state, &key_down(0x09)));
+
+        // Switch to Diff overlay active while preview closes.
+        state.shell.preview_active = false;
+        session.controller.borrow_mut().clear_preview();
+        session.controller.borrow_mut().set_diff_view_active(true);
+        assert!(!handle_platform_event(&mut state, &typing));
+        assert!(!handle_platform_event(&mut state, &key_down(0x08)));
+        assert!(!handle_platform_event(&mut state, &key_down(0x0D)));
+
+        let after = session
+            .controller
+            .borrow()
+            .active_buffer()
+            .unwrap_or_else(|| panic!("missing buffer"))
+            .read_text()
+            .unwrap_or_default();
+        assert_eq!(after, before);
+        assert!(
+            !session
+                .controller
+                .borrow()
+                .active_buffer()
+                .unwrap_or_else(|| panic!("missing buffer"))
+                .is_dirty()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_jsonc_roundtrip_hydrates_workbench_and_tab_uses_persisted_size() {
+        let dir = temp_workspace("settings-roundtrip");
+        let settings_path = dir.join("user-settings.jsonc");
+        let initial = SettingsState::default().with_file_path(settings_path.clone());
+        let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+        let mut session = create_workbench_runtime_with_settings(
+            &WorkbenchSettings::new(),
+            initial,
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsToggleWorkspaceTrust)
+            .unwrap_or_else(|e| panic!("trust failed: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsTabSize(2))
+            .unwrap_or_else(|e| panic!("tab size failed: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsSetShell(TerminalShellChoice::Cmd))
+            .unwrap_or_else(|e| panic!("shell failed: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SetTheme(UiTheme::Light))
+            .unwrap_or_else(|e| panic!("theme failed: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsToggleGitAutoRefresh)
+            .unwrap_or_else(|e| panic!("git auto refresh toggle failed: {e}"));
+        assert!(!session.controller.borrow().git_auto_refresh());
+
+        // Reload from the exact same isolated JSONC file (never touching real user AppData).
+        let reloaded = SettingsState::load_from_file(&settings_path)
+            .unwrap_or_else(|e| panic!("reload failed: {e}"));
+        assert_eq!(reloaded.tab_size, 2);
+        assert_eq!(reloaded.terminal_shell, TerminalShellChoice::Cmd);
+        assert_eq!(reloaded.theme, UiTheme::Light);
+
+        let host2 = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+        let session2 = create_workbench_runtime_with_settings(
+            &WorkbenchSettings::new(),
+            reloaded,
+            host2,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime2 init failed: {e}"));
+        let loaded_shell = session2
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("state read failed: {e}"))
+            .0
+            .shell
+            .clone();
+        assert_eq!(loaded_shell.theme, UiTheme::Light);
+        assert_eq!(loaded_shell.settings.tab_size, 2);
+        assert_eq!(
+            loaded_shell.settings.terminal_shell,
+            TerminalShellChoice::Cmd
+        );
+
+        let mut state2 =
+            WorkbenchState::new(std::rc::Rc::clone(&session2.controller), WindowId::INVALID);
+        state2.shell = loaded_shell;
+        let before = session2
+            .controller
+            .borrow()
+            .active_buffer()
+            .unwrap_or_else(|| panic!("missing buffer"))
+            .read_text()
+            .unwrap_or_default();
+        assert!(handle_platform_event(&mut state2, &key_down(0x09)));
+        let after = session2
+            .controller
+            .borrow()
+            .active_buffer()
+            .unwrap_or_else(|| panic!("missing buffer"))
+            .read_text()
+            .unwrap_or_default();
+        assert_eq!(after, format!("  {before}"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn async_wake_reports_redraw_on_diagnostics_update() {
+        let dir = temp_workspace("async-diag");
+        let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+        let session = create_workbench_runtime_with_settings(
+            &WorkbenchSettings::new(),
+            SettingsState::default(),
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        let mut state =
+            WorkbenchState::new(std::rc::Rc::clone(&session.controller), WindowId::INVALID);
+        // Drain any startup Explorer expansion completion before verifying idle state.
+        for _ in 0..8 {
+            if !handle_platform_event(&mut state, &PlatformEvent::WakeRequested) {
+                break;
+            }
+        }
+        // Idle poll with no updates returns false.
+        assert!(!handle_platform_event(
+            &mut state,
+            &PlatformEvent::WakeRequested
+        ));
+        let stamp = session
+            .controller
+            .borrow()
+            .active_stamp()
+            .unwrap_or_else(|| panic!("expected active LSP stamp"));
+        let source = session
+            .controller
+            .borrow()
+            .active_buffer()
+            .unwrap_or_else(|| panic!("missing buffer"))
+            .read_text()
+            .unwrap_or_default();
+        let notif = kode_lsp::StampedDiagnostics {
+            stamp,
+            params: kode_lsp::DiagnosticsParams {
+                uri: "file:///main.rs".to_string(),
+                version: Some(stamp.revision),
+                diagnostics: Vec::new(),
+            },
+        };
+        assert_eq!(
+            session.controller.borrow_mut().inject_diagnostics_for_test(
+                &notif,
+                "file:///main.rs",
+                stamp.revision,
+                &source
+            ),
+            Ok(true)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -174,14 +174,40 @@ impl KodeWorkbench {
         let affected_ids = collect_discard_document_ids(&self.registry, &current);
         // Keep the full registry, untitled/Welcome buffers, split views, and undo history intact
         // until every owned recovery stream has durably recorded its discard barrier.
+        let mut discarded_ids = Vec::new();
+        let mut first_error = None;
         for doc_id in &affected_ids {
             let Some(entry) = self.registry.document_mut(*doc_id) else {
                 continue;
             };
-            if let Err(error) = entry.buffer_mut().discard_recovery() {
-                self.pending_close_report = Some(current);
-                return Err(format!("recovery discard barrier failed: {error}"));
+            match entry.buffer_mut().discard_recovery() {
+                Ok(()) => discarded_ids.push(*doc_id),
+                Err(error) => {
+                    first_error = Some(format!("recovery discard barrier failed: {error}"));
+                    break;
+                }
             }
+        }
+        if let Some(error) = first_error {
+            // Roll back every buffer whose discard already succeeded so live recovery and
+            // ordinary `save()` remain functional while the window stays open.
+            let mut restore_errors = Vec::new();
+            for doc_id in discarded_ids {
+                if let Some(entry) = self.registry.document_mut(doc_id)
+                    && let Err(restore_err) =
+                        entry.buffer_mut().restore_recovery_after_aborted_discard()
+                {
+                    restore_errors.push(format!("doc {}: {restore_err}", doc_id.raw()));
+                }
+            }
+            self.pending_close_report = Some(current);
+            if restore_errors.is_empty() {
+                return Err(error);
+            }
+            return Err(format!(
+                "{error}; recovery restore also failed ({})",
+                restore_errors.join(", ")
+            ));
         }
         for doc_id in &affected_ids {
             self.save_issues.remove(doc_id);
@@ -351,3 +377,6 @@ fn save_phase_pending(phase: SavePhase) -> bool {
             | SavePhase::RecoveryRequired
     )
 }
+
+#[cfg(test)]
+mod tests;

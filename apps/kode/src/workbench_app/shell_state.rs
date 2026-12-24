@@ -48,6 +48,22 @@ pub(crate) enum ActiveInput {
     NewBranch,
 }
 
+/// Authoritative center card surface owning keyboard input when no modal overlay is active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ActiveCenterSurface {
+    #[default]
+    Editor,
+    Diff,
+    Preview,
+}
+
+/// Inputs describing whether Diff or Preview overlays currently occupy the center card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CenterSurfaceInputs {
+    pub(crate) diff_active: bool,
+    pub(crate) has_preview_snapshot: bool,
+}
+
 /// Active inline prompt for creating a file or directory before filesystem mutation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NewEntryPrompt {
@@ -308,6 +324,26 @@ impl ShellState {
     /// Returns whether the center editor surface is currently visible (not hidden by `FullBody`).
     pub(crate) fn is_editor_effectively_visible(&self, diff_toolbar: bool) -> bool {
         self.drawer_mode_with_diff(self.viewport_height, diff_toolbar) != DrawerMode::FullBody
+    }
+
+    /// Derives the authoritative center surface matching `emit/editor.rs` paint precedence.
+    pub(crate) const fn active_center_surface(
+        &self,
+        inputs: CenterSurfaceInputs,
+    ) -> ActiveCenterSurface {
+        if inputs.diff_active {
+            ActiveCenterSurface::Diff
+        } else if self.preview_active && inputs.has_preview_snapshot {
+            ActiveCenterSurface::Preview
+        } else {
+            ActiveCenterSurface::Editor
+        }
+    }
+
+    /// Returns whether the center Editor code surface is visible and owns center keyboard input.
+    pub(crate) fn is_editor_input_active(&self, inputs: CenterSurfaceInputs) -> bool {
+        self.active_center_surface(inputs) == ActiveCenterSurface::Editor
+            && self.is_editor_effectively_visible(inputs.diff_active)
     }
 
     /// Ensures keyboard focus never remains stuck inside a hidden or inactive tool panel.

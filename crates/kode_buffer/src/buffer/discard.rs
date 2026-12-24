@@ -33,12 +33,61 @@ impl TextBuffer {
                 }
             }
         }
-        if !stream.is_discarded() {
+        if !stream.is_discarded() || stream.has_pending_journal_cleanup() {
             match stream.discard() {
                 Ok(_) | Err(RecoveryError::Discarded) => {}
                 Err(error) => return Err(recovery_to_buffer(error)),
             }
         }
+        self.clear_discarded_flags();
+        Ok(())
+    }
+
+    /// Re-initializes live crash recovery from the in-memory document after an aborted multi-file discard.
+    ///
+    /// Preserves the buffer's current content, revision, history state, and dirty flag while opening
+    /// a fresh exclusive recovery lineage and persisting a full checkpoint if unsaved edits exist.
+    pub fn restore_recovery_after_aborted_discard(&mut self) -> BufferIoResult<()> {
+        let Some(path) = self.metadata.path.clone() else {
+            return Ok(());
+        };
+        if self
+            .recovery_stream
+            .as_ref()
+            .is_some_and(|stream| !stream.is_discarded())
+            && self.recovery_worker.is_some()
+        {
+            return Ok(());
+        }
+        if let Some(worker) = self.recovery_worker.take() {
+            let _ = worker.shutdown(DISCARD_WORKER_SHUTDOWN_TIMEOUT);
+        }
+        let saved_state = self.saved_state.unwrap_or(self.current_state);
+        let stream = std::sync::Arc::new(
+            crate::buffer::persistence::RecoveryStream::open_fresh_with_savepoint(
+                &path,
+                self.id,
+                self.saved_revision,
+                saved_state,
+                self.external_fingerprint,
+            )
+            .map_err(recovery_to_buffer)?,
+        );
+        if self.revision.raw() > self.saved_revision.raw() {
+            stream
+                .persist_checkpoint(self.revision, &self.table)
+                .map_err(recovery_to_buffer)?;
+        }
+        let worker = std::sync::Arc::new(crate::buffer::persistence::RecoveryWorker::new());
+        let durable = if self.revision.raw() > self.saved_revision.raw() {
+            self.revision
+        } else {
+            self.saved_revision
+        };
+        worker.seed_durable(durable);
+        self.durable_revision = durable;
+        self.recovery_stream = Some(stream);
+        self.recovery_worker = Some(worker);
         self.clear_discarded_flags();
         Ok(())
     }
@@ -163,6 +212,102 @@ mod tests {
         );
         drop(buf_b);
         drop(recovered_a);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restore_recovery_after_aborted_discard_keeps_dirty_state_and_save_live() {
+        let (dir, file) = temp_file("restore");
+        let id = DocumentId::new(88_004);
+        let mut buffer =
+            TextBuffer::open_with_id(&file, id).unwrap_or_else(|e| panic!("open failed: {e}"));
+        buffer
+            .apply_edit(ByteOffset(0), ByteOffset(5), "draft")
+            .unwrap_or_else(|e| panic!("edit failed: {e}"));
+        buffer
+            .flush_recovery()
+            .unwrap_or_else(|e| panic!("flush failed: {e}"));
+        buffer
+            .discard_recovery()
+            .unwrap_or_else(|e| panic!("discard failed: {e}"));
+
+        buffer
+            .restore_recovery_after_aborted_discard()
+            .unwrap_or_else(|e| panic!("restore failed: {e}"));
+        assert!(buffer.is_dirty());
+        let wal = buffer
+            .recovery_path()
+            .unwrap_or_else(|e| panic!("path failed: {e}"))
+            .unwrap_or_else(|| panic!("expected restored WAL"));
+        assert!(wal.exists());
+
+        // Subsequent edits and save() must succeed on the restored live stream.
+        buffer
+            .apply_edit(ByteOffset(5), ByteOffset(5), "!")
+            .unwrap_or_else(|e| panic!("post-restore edit failed: {e}"));
+        buffer
+            .save()
+            .unwrap_or_else(|e| panic!("post-restore save failed: {e}"));
+        assert!(!buffer.is_dirty());
+        assert_eq!(
+            fs::read_to_string(&file).unwrap_or_default(),
+            "draft!-baseline"
+        );
+        drop(buffer);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn discard_retry_finishes_cleanup_after_manifest_publish_failure() {
+        use crate::buffer::persistence::{RecoveryId, RecoveryStream};
+
+        let (dir, file) = temp_file("retry-manifest");
+        let recovery_root = dir.join("recovery");
+        let id = DocumentId::new(88_005);
+        let stream = RecoveryStream::open_with_root(
+            &recovery_root,
+            &file,
+            id,
+            RecoveryId::from_bytes([7; 16]),
+        )
+        .unwrap_or_else(|e| panic!("stream open failed: {e}"));
+        stream.fail_next_manifest_dir_sync();
+        assert!(stream.discard().is_err());
+        // Retry must finish any remaining manifest publication and WAL removal idempotently.
+        stream
+            .discard()
+            .unwrap_or_else(|e| panic!("discard retry failed: {e}"));
+        assert!(stream.is_discarded());
+        assert!(!stream.has_pending_journal_cleanup());
+        assert!(!stream.journal_path().exists());
+        drop(stream);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn discard_retry_does_not_mark_discarded_before_manifest_publish() {
+        use crate::buffer::persistence::{RecoveryId, RecoveryStream};
+
+        let (dir, file) = temp_file("retry-reread");
+        let recovery_root = dir.join("recovery");
+        let id = DocumentId::new(88_006);
+        let stream = RecoveryStream::open_with_root(
+            &recovery_root,
+            &file,
+            id,
+            RecoveryId::from_bytes([9; 16]),
+        )
+        .unwrap_or_else(|e| panic!("stream open failed: {e}"));
+        stream.fail_next_manifest_reread();
+        assert!(stream.discard().is_err());
+        assert!(!stream.is_discarded());
+        assert!(stream.journal_path().exists());
+        stream
+            .discard()
+            .unwrap_or_else(|e| panic!("retry after reread failure failed: {e}"));
+        assert!(stream.is_discarded());
+        assert!(!stream.journal_path().exists());
+        drop(stream);
         let _ = fs::remove_dir_all(dir);
     }
 }
