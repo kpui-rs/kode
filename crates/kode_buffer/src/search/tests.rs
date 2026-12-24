@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Search kernel tests for literal, exact regex, streaming regex, and zero-length advances.
+//! Search kernel tests for literal streaming, exact regex, and zero-length advances.
 
 use super::*;
 
@@ -145,4 +145,48 @@ fn replace_all_rejects_excessive_match_count() {
     };
     let mut buffer = buffer;
     assert!(query.replace_all(&mut buffer, &matches, "y").is_err());
+}
+
+#[test]
+fn regex_above_exact_budget_is_rejected() {
+    let mut text = "x".repeat(MAX_EXACT_REGEX_BYTES as usize + 1);
+    text.push_str("needle");
+    let buffer = TextBuffer::new(&text).unwrap_or_else(|error| panic!("{error}"));
+    let query = SearchQuery::Regex {
+        pattern: "^needle".to_string(),
+        case_sensitive: true,
+    };
+    let error = match query.find_all_checked(&buffer, buffer.revision(), &CancelToken::new()) {
+        Ok(_) => panic!("oversized regex returned matches"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(
+            error,
+            SearchError::RegexSizeLimitExceeded { document_bytes, limit }
+                if document_bytes > limit && limit == MAX_EXACT_REGEX_BYTES
+        ),
+        "expected an explicit size-limit error, got {error:?}"
+    );
+    assert!(
+        query
+            .find_all(&buffer, buffer.revision(), &CancelToken::new())
+            .is_err(),
+        "the compatibility API must reject oversized regex too"
+    );
+}
+
+#[test]
+fn case_insensitive_literal_streams_above_exact_budget() {
+    let mut text = "x".repeat(MAX_EXACT_REGEX_BYTES as usize + 1);
+    text.push_str("needle");
+    let buffer = TextBuffer::new(&text).unwrap_or_else(|error| panic!("{error}"));
+    let query = SearchQuery::Literal {
+        needle: "NEEDLE".to_string(),
+        case_sensitive: false,
+    };
+    let matches = query
+        .find_all(&buffer, buffer.revision(), &CancelToken::new())
+        .unwrap_or_else(|error| panic!("literal streaming failed: {error}"));
+    assert_eq!(matches.len(), 1);
 }

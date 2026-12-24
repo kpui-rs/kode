@@ -7,8 +7,9 @@ mod executor;
 pub use executor::{RegistryReplaceGuard, ReplaceAllExecutor, ReplaceOwnerGuard};
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use kode_buffer::buffer::mmap_paged::FileFingerprint;
 use kode_buffer::{LineEnding, TextEncoding};
 
 use crate::services::document::ResourceId;
@@ -43,8 +44,31 @@ pub struct DiskFingerprint {
     pub file_index: u64,
     /// Captured file byte size.
     pub file_size: u64,
-    /// Mutation stamp combining write timestamp with a content digest.
+    /// Content-strengthened mutation stamp mixing the modified timestamp with an FNV-1a digest.
     pub last_write_time: u64,
+}
+
+impl DiskFingerprint {
+    /// Captures physical identity, modified time, size, and content digest through one source handle.
+    ///
+    /// Reusing the buffer's verified source capture keeps planning and execution fingerprints
+    /// comparable even when a replacement has the same byte length and timestamp.
+    pub fn capture(path: impl AsRef<Path>) -> std::io::Result<Self> {
+        let (_, fingerprint) = kode_buffer::buffer::mmap_paged::open_source(path.as_ref())?;
+        Ok(Self::from(fingerprint))
+    }
+}
+
+impl From<FileFingerprint> for DiskFingerprint {
+    /// Converts the shared buffer fingerprint without discarding any identity or digest bits.
+    fn from(fingerprint: FileFingerprint) -> Self {
+        Self {
+            volume_serial: fingerprint.volume_serial,
+            file_index: fingerprint.file_index,
+            file_size: fingerprint.file_size,
+            last_write_time: fingerprint.last_write_time,
+        }
+    }
 }
 
 /// One planned replacement bound to the authoritative owner state at preview time.
