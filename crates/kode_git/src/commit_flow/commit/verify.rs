@@ -28,15 +28,22 @@ pub(super) fn read_reflog_enabled(repo: &GitCliRepo) -> bool {
     )
 }
 
-/// Reads `HEAD` reflog entry count, returning `0` for an unborn branch or absent reflog.
+/// Reads `HEAD` reflog entry count without synthesizing `0` on failure.
+///
+/// Returns `None` when reflog recording is disabled or the count cannot be read, and `Some(0)`
+/// only for a confirmed unborn `HEAD` or a successful zero count from Git.
 pub(super) fn read_reflog_count(
     repo: &GitCliRepo,
+    reflog_enabled: bool,
     head_oid: Option<&GitObjectId>,
-) -> Result<u64, GitError> {
-    if head_oid.is_none() {
-        return Ok(0);
+) -> Option<u64> {
+    if !reflog_enabled {
+        return None;
     }
-    Ok(read_optional_reflog_count(repo)?.unwrap_or(0))
+    if head_oid.is_none() {
+        return Some(0);
+    }
+    read_optional_reflog_count(repo).ok().flatten()
 }
 
 /// Reads the raw `HEAD` reflog entry count, returning `Ok(None)` when no reflog is available.
@@ -124,14 +131,21 @@ pub(super) fn finalize_commit_result(
 
 /// Checks whether the reflog depth proves exactly one commit occurred.
 ///
-/// Reflog must be enabled and the post-commit count must be readable and equal to `pre_count + 1`.
-/// Otherwise commit identity is treated as unverified so automatic push pauses while the local
-/// commit remains successful.
-fn reflog_count_drifted(reflog_enabled: bool, pre_count: u64, post_count: Option<u64>) -> bool {
-    let Some(post_count) = post_count else {
+/// Reflog must be enabled and both pre-commit and post-commit counts must be readable with
+/// `post_count == pre_count + 1`. Otherwise commit identity is treated as unverified so automatic
+/// push pauses while the local commit remains successful.
+pub(crate) fn reflog_count_drifted(
+    reflog_enabled: bool,
+    pre_count: Option<u64>,
+    post_count: Option<u64>,
+) -> bool {
+    if !reflog_enabled {
+        return true;
+    }
+    let (Some(pre_count), Some(post_count)) = (pre_count, post_count) else {
         return true;
     };
-    !reflog_enabled || Some(post_count) != pre_count.checked_add(1)
+    Some(post_count) != pre_count.checked_add(1)
 }
 
 /// Borrowed post-commit facts used to format one consolidated drift warning message.
@@ -178,10 +192,11 @@ fn build_drift_warning(input: &DriftWarningInput<'_>) -> Option<String> {
                 "HEAD reflog recording is disabled or unavailable; commit identity could not be verified"
                     .to_owned(),
             );
-        } else if let Some(post_count) = input.post_reflog_count {
+        } else if let (Some(pre_count), Some(post_count)) =
+            (input.preflight.reflog_count(), input.post_reflog_count)
+        {
             reasons.push(format!(
-                "HEAD reflog depth ({post_count}) did not increment by exactly 1 from {}",
-                input.preflight.reflog_count(),
+                "HEAD reflog depth ({post_count}) did not increment by exactly 1 from {pre_count}",
             ));
         } else {
             reasons.push(

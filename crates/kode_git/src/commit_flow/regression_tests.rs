@@ -263,7 +263,7 @@ fn post_commit_same_tree_amend_with_rewritten_message_pauses_auto_push() {
 
     let preflight = must(capture_commit_preflight(&repo));
     assert!(preflight.reflog_enabled());
-    assert!(preflight.reflog_count() >= 1);
+    assert!(preflight.reflog_count().is_some_and(|count| count >= 1));
 
     let result = must(commit_checked(
         &repo,
@@ -325,7 +325,7 @@ fn reflog_enabled_clean_commit_allows_auto_push() {
 
     let preflight = must(capture_commit_preflight(&repo));
     assert!(preflight.reflog_enabled());
-    assert!(preflight.reflog_count() >= 1);
+    assert!(preflight.reflog_count().is_some_and(|count| count >= 1));
 
     let result = must(commit_checked(&repo, &preflight, "feat: clean", false));
     assert!(!result.tree_modified_by_hook());
@@ -349,7 +349,7 @@ fn reflog_disabled_pauses_auto_push_and_still_detects_message_drift() {
     must(stage_whole_files(&repo, &["file.txt"]));
     let clean_preflight = must(capture_commit_preflight(&repo));
     assert!(!clean_preflight.reflog_enabled());
-    assert_eq!(clean_preflight.reflog_count(), 0);
+    assert_eq!(clean_preflight.reflog_count(), None);
     let clean_result = must(commit_checked(
         &repo,
         &clean_preflight,
@@ -391,4 +391,53 @@ fn reflog_disabled_pauses_auto_push_and_still_detects_message_drift() {
     assert!(drift_result.reflog_drifted());
     assert!(drift_result.message_drifted());
     assert!(!drift_result.auto_push_allowed());
+}
+
+#[test]
+fn missing_preflight_reflog_count_with_post_count_one_marks_reflog_drifted() {
+    // Direct unit check for P1-03: unknown pre-commit reflog count must never default to 0.
+    assert!(commit::reflog_count_drifted(true, None, Some(1)));
+    assert!(commit::reflog_count_drifted(true, None, None));
+    assert!(commit::reflog_count_drifted(false, Some(0), Some(1)));
+    assert!(commit::reflog_count_drifted(true, Some(u64::MAX), Some(0)));
+    assert!(!commit::reflog_count_drifted(true, Some(0), Some(1)));
+
+    // Unborn repository with reflog enabled yields a confirmed `Some(0)` preflight count.
+    let unborn = TempRepository::new();
+    unborn.write("file.txt", b"v1\n");
+    let repo = must(GitCliRepo::open(&unborn.root));
+    must(stage_whole_files(&repo, &["file.txt"]));
+
+    let mut preflight = must(capture_commit_preflight(&repo));
+    assert!(preflight.reflog_enabled());
+    assert_eq!(preflight.reflog_count(), Some(0));
+
+    // Simulate an unreadable preflight reflog count (`None`) followed by a real commit creating
+    // reflog depth `1` (`Some(1)`): `commit_checked` must pause auto-push.
+    preflight.set_reflog_count_for_test(None);
+    let result = must(commit_checked(
+        &repo,
+        &preflight,
+        "feat: missing pre-reflog",
+        false,
+    ));
+    let post_count = String::from_utf8_lossy(&unborn.git_checked(&[
+        "rev-list",
+        "--walk-reflogs",
+        "--count",
+        "HEAD",
+    ]))
+    .trim()
+    .to_owned();
+    assert_eq!(post_count, "1");
+    assert!(result.reflog_drifted());
+    assert!(!result.auto_push_allowed());
+    assert!(
+        result.warning().is_some_and(|text| {
+            text.contains("reflog recording is disabled or unavailable")
+                && text.contains("auto-push paused")
+        }),
+        "unexpected warning: {:?}",
+        result.warning()
+    );
 }
