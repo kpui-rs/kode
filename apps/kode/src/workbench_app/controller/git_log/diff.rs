@@ -1,0 +1,188 @@
+// @author kongweiguang
+
+//! Diff viewer lifecycle, layout, whitespace, fold, and navigation controller methods.
+
+use std::time::Instant;
+
+use kode_buffer::DocumentRevision;
+use kode_git::{
+    DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, RepositoryRevision,
+    compute_repo_diff_document,
+};
+
+use super::{DiffViewData, GitLogController};
+
+impl GitLogController {
+    /// Returns whether the 1:1 Diff viewer is currently active in the center editor card.
+    pub(crate) const fn is_diff_active(&self) -> bool {
+        self.diff_doc.is_some()
+    }
+
+    /// Opens one file from the selected commit inside the 1:1 Diff viewer.
+    pub(crate) fn open_commit_file_by_index(&mut self, index: usize) -> Result<(), String> {
+        let Some(details) = self.selected_details.clone() else {
+            return Err("no commit is selected".to_owned());
+        };
+        let Some(file) = details.files.get(index) else {
+            return Err("selected commit file is unavailable".to_owned());
+        };
+        self.diff_file_list = details.files.iter().map(|f| f.path.clone()).collect();
+        self.diff_file_index = index;
+        let mode = DiffCompareMode::CommitVsParent {
+            commit: details.oid.clone(),
+            parent: details.parents.get(details.selected_parent_index).cloned(),
+        };
+        self.open_diff_path(&file.path, mode)
+    }
+
+    /// Opens a worktree/index/HEAD diff inside the 1:1 Diff viewer for the supplied mode.
+    pub(crate) fn open_diff_path(
+        &mut self,
+        path: &str,
+        mode: DiffCompareMode,
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        let Some(repo) = self.repo.as_ref() else {
+            return Err("Git repository is unavailable".to_owned());
+        };
+        self.diff_snapshot_seq = self.diff_snapshot_seq.saturating_add(1);
+        let policy = if self.ignore_whitespace {
+            DiffWhitespacePolicy::IgnoreWhitespace
+        } else {
+            DiffWhitespacePolicy::Exact
+        };
+        match compute_repo_diff_document(
+            repo,
+            self.diff_snapshot_seq,
+            path,
+            mode,
+            policy,
+            RepositoryRevision::new(self.diff_snapshot_seq),
+            DocumentRevision::new(1),
+        ) {
+            Ok(doc) => {
+                self.record_console("git diff", started, Some(0), "");
+                if self.diff_file_list.is_empty() {
+                    self.diff_file_list = vec![path.to_owned()];
+                    self.diff_file_index = 0;
+                }
+                self.diff_active_hunk = 0;
+                self.diff_doc = Some(doc);
+                Ok(())
+            }
+            Err(error) => {
+                let msg = error.to_string();
+                self.record_console("git diff", started, Some(1), &msg);
+                Err(msg)
+            }
+        }
+    }
+
+    /// Switches the active Diff viewer comparison mode while keeping the same file open.
+    pub(crate) fn switch_diff_mode(&mut self, mode: DiffCompareMode) -> Result<(), String> {
+        let Some(current) = &self.diff_doc else {
+            return Ok(());
+        };
+        let path = current.path().to_owned();
+        self.open_diff_path(&path, mode)
+    }
+
+    /// Closes the 1:1 Diff viewer and restores the normal editor surface.
+    pub(crate) fn close_diff(&mut self) {
+        self.diff_doc = None;
+    }
+
+    /// Switches between side-by-side, top-bottom, and unified visual layouts.
+    pub(crate) fn set_diff_layout(&mut self, layout: DiffViewLayout) {
+        self.diff_layout = layout;
+    }
+
+    /// Toggles view-only `IgnoreWhitespace` without modifying exact patch source ranges.
+    pub(crate) fn toggle_ignore_whitespace(&mut self) {
+        self.ignore_whitespace = !self.ignore_whitespace;
+        let policy = if self.ignore_whitespace {
+            DiffWhitespacePolicy::IgnoreWhitespace
+        } else {
+            DiffWhitespacePolicy::Exact
+        };
+        if let Some(doc) = self.diff_doc.as_mut() {
+            doc.set_whitespace_policy(policy);
+        }
+    }
+
+    /// Expands or collapses one unchanged fold block without changing stable row IDs.
+    pub(crate) fn toggle_diff_fold(&mut self, fold_id: u64) {
+        if let Some(doc) = self.diff_doc.as_mut() {
+            let _ = doc.toggle_fold(fold_id);
+        }
+    }
+
+    /// Moves the active diff hunk indicator forward or backward.
+    pub(crate) fn step_hunk(&mut self, delta: isize) {
+        let Some(doc) = &self.diff_doc else {
+            return;
+        };
+        let count = doc.hunk_count();
+        if count == 0 {
+            self.diff_active_hunk = 0;
+            return;
+        }
+        let current = self.diff_active_hunk as isize;
+        let next = (current + delta).rem_euclid(count as isize) as usize;
+        self.diff_active_hunk = next;
+    }
+
+    /// Navigates to the previous or next file in the current diff session list.
+    pub(crate) fn step_file(&mut self, delta: isize) -> Result<(), String> {
+        if self.diff_file_list.is_empty() {
+            return Ok(());
+        }
+        let count = self.diff_file_list.len() as isize;
+        let next = (self.diff_file_index as isize + delta).rem_euclid(count) as usize;
+        self.diff_file_index = next;
+        let mode = self
+            .diff_doc
+            .as_ref()
+            .map_or(DiffCompareMode::IndexVsWorktree, |d| d.mode().clone());
+        let path = self.diff_file_list[next].clone();
+        self.open_diff_path(&path, mode)
+    }
+
+    /// Enforces `DiffCompareMode` stage safety before staging any hunk.
+    pub(crate) fn validate_stage_active_hunk(&self) -> Result<(), String> {
+        let Some(doc) = &self.diff_doc else {
+            return Err("no active diff view".to_owned());
+        };
+        doc.mode()
+            .validate_stage_allowed()
+            .map_err(|error| error.to_string())
+    }
+
+    /// Projects the active Diff viewer snapshot for emission.
+    pub(crate) fn diff_projection(&self) -> Option<DiffViewData> {
+        let doc = self.diff_doc.as_ref()?;
+        let (left_badge, right_badge) = doc.mode().side_badges();
+        let summary_notice = doc.summary().map(|summary| {
+            format!(
+                "Diff summary fallback: {:?} (old {} B / new {} B)",
+                summary.reason, summary.old_bytes, summary.new_bytes
+            )
+        });
+        Some(DiffViewData {
+            path: doc.path().to_owned(),
+            left_badge,
+            right_badge,
+            layout: self.diff_layout,
+            ignore_whitespace: self.ignore_whitespace,
+            allows_stage: doc.mode().allows_stage_hunk(),
+            added_lines: doc.added_lines(),
+            removed_lines: doc.removed_lines(),
+            hunk_count: doc.hunk_count(),
+            active_hunk: self.diff_active_hunk,
+            file_index: self.diff_file_index,
+            file_count: self.diff_file_list.len().max(1),
+            summary_notice,
+            rows: doc.visible_rows(),
+        })
+    }
+}

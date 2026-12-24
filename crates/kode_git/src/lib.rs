@@ -13,12 +13,19 @@
 use core::fmt;
 
 pub mod diff;
+pub mod diff_engine;
 pub mod git;
 pub mod graph;
+pub mod log_graph;
 
 pub use diff::{
     DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary, DiffSummaryReason,
     IntralineChange, SideBySideRowSource, SideBySideView, revert_hunk, stage_hunk,
+};
+pub use diff_engine::{
+    ConnectorKind, DiffAnchorPoint, DiffCompareMode, DiffConnectorBand, DiffDocument,
+    DiffEngineError, DiffFoldMeta, DiffRowId, DiffScrollMap, DiffViewLayout, DiffViewRow,
+    DiffWhitespacePolicy, compute_repo_diff_document, compute_visible_connectors,
 };
 pub use git::{
     GitBranchInfo, GitChangeEntry, GitCliRepo, GitCommitOutcome, GitConflictEntry, GitDiffKind,
@@ -28,6 +35,13 @@ pub use git::{
     StageHunkTransaction, UnstageHunkTransaction,
 };
 pub use graph::{CommitEdge, CommitGraph, CommitNode, PositionedCommit, build_commit_graph};
+pub use log_graph::{
+    CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, CommitHandleMap,
+    DEFAULT_CONSOLE_CAPACITY, DiffstatBlock, GitConsoleEntry, GitConsoleLog, GitLogCommit,
+    GitLogFilter, GitOid, GitRefEntry, GitRefKind, GraphPaginator, LaneEdge, RawCommitRecord,
+    build_commit_file_tree, compute_diffstat_bars, flatten_commit_files, load_commit_details,
+    load_refs, redact_sensitive_text,
+};
 
 pub use kode_buffer::DocumentRevision;
 

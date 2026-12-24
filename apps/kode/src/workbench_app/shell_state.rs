@@ -75,6 +75,9 @@ pub(crate) struct ShellState {
     pub(crate) commit_message: String,
     pub(crate) commit_group: CommitGroup,
     pub(crate) git_console: bool,
+    pub(crate) git_tree_collapsed: bool,
+    pub(crate) git_filter_bar_open: bool,
+    pub(crate) git_options_open: bool,
     pub(crate) problems_project: bool,
     pub(crate) notice: Option<String>,
 }
@@ -124,6 +127,9 @@ impl Default for ShellState {
             commit_message: String::new(),
             commit_group: CommitGroup::Status,
             git_console: false,
+            git_tree_collapsed: false,
+            git_filter_bar_open: true,
+            git_options_open: false,
             problems_project: false,
             notice: None,
         }

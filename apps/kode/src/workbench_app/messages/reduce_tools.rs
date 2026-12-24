@@ -162,10 +162,20 @@ fn reduce_tool_view_message(
         WorkbenchMsg::GroupByStatus => state.shell.commit_group = CommitGroup::Status,
         WorkbenchMsg::GroupByDir => state.shell.commit_group = CommitGroup::Directory,
         WorkbenchMsg::GroupByFlat => state.shell.commit_group = CommitGroup::Flat,
-        WorkbenchMsg::GitLog => state.shell.git_console = false,
+        WorkbenchMsg::GitLog => {
+            state.shell.git_console = false;
+            let _ = with_controller(state, |c| c.git_log_mut().refresh());
+        }
         WorkbenchMsg::GitConsole => state.shell.git_console = true,
         WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,
         WorkbenchMsg::ProblemsProject => state.shell.problems_project = true,
+        other @ (WorkbenchMsg::G3(_)
+        | WorkbenchMsg::DiffToggleFold(_)
+        | WorkbenchMsg::GitLogSelectCommit(_)
+        | WorkbenchMsg::GitLogSelectBranch(_)
+        | WorkbenchMsg::GitLogSelectParent(_)
+        | WorkbenchMsg::GitLogOpenCommitFile(_)
+        | WorkbenchMsg::GitLogToggleDir(_)) => return super::g3::reduce_g3(state, other),
         _ => {}
     }
     Ok(())

@@ -6,6 +6,9 @@ mod controls;
 mod docks;
 mod editor;
 mod frame;
+mod git_diff;
+
+pub(crate) use self::git_diff::GitDiffStyles;
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, StyleId, ValueState};
@@ -20,6 +23,7 @@ pub(crate) struct ShellStyles {
     pub(crate) dock: DockStyles,
     pub(crate) editor: EditorStyles,
     pub(crate) controls: ControlStyles,
+    pub(crate) git_diff: GitDiffStyles,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -135,5 +139,6 @@ pub(crate) fn register(
         dock: docks::register(setup, colors)?,
         editor: editor::register(setup, colors)?,
         controls: controls::register(setup, colors)?,
+        git_diff: git_diff::register(setup, colors)?,
     })
 }

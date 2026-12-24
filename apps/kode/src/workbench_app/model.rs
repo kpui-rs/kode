@@ -207,6 +207,8 @@ pub(crate) struct WorkbenchView {
     pub(crate) commit_files: Vec<CommitFileView>,
     pub(crate) diagnostics: DiagnosticCounts,
     pub(crate) close: Option<CloseView>,
+    pub(crate) diff: Option<crate::workbench_app::controller::DiffViewData>,
+    pub(crate) git_log: crate::workbench_app::controller::GitLogViewData,
 }
 
 /// Uses stable encoding labels in product chrome rather than implementation debug strings.

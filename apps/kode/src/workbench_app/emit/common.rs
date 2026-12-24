@@ -58,6 +58,14 @@ pub(crate) fn command_action(context: &RenderContext<'_>, command: Command) -> B
     context.routes.command.bind(command.raw())
 }
 
+/// Binds one WP-G3 command payload strictly inside raw IDs `140..=179`.
+pub(crate) fn g3_action(
+    context: &RenderContext<'_>,
+    command: crate::workbench_app::messages::G3Command,
+) -> BoundAction {
+    context.routes.command.bind(command.raw())
+}
+
 /// Emits an icon button whose full container, not only its glyph, owns the click binding.
 pub(crate) fn icon_button(
     writer: &mut SlotWriter,

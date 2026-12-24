@@ -2,6 +2,8 @@
 
 //! Independent bottom tool window with per-tool headers and dynamic full-body mode.
 
+mod git_log;
+
 use kpui::prelude::{IconId, SlotWriter};
 
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
@@ -185,12 +187,10 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
     writer.container(node, context.styles.shell.dock.body, |writer| match panel {
         PanelId::Git => {
             if context.shell.git_console {
-                writer.text_static(node.child(1), context.styles.text.title, "Console");
+                git_log::emit_console(writer, context);
             } else {
-                writer.text_static(node.child(1), context.styles.text.title, "日志");
+                git_log::emit_log(writer, context);
             }
-            let summary = format!("{} · {} changes", context.view.branch, context.view.changes);
-            writer.text_styled(node.child(2), context.styles.text.muted, &summary);
         }
         PanelId::Terminal => {
             writer.text_styled(

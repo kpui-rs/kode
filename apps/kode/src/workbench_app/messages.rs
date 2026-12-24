@@ -2,8 +2,11 @@
 
 //! Typed workbench messages and closure-free KPUI route payloads.
 
+mod g3;
 mod reduce;
 mod reduce_tools;
+
+pub(crate) use self::g3::G3Command;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -124,6 +127,13 @@ pub(crate) enum WorkbenchMsg {
     DiscardAndApproveClose,
     ConfirmNewEntry,
     CancelNewEntry,
+    G3(G3Command),
+    DiffToggleFold(u64),
+    GitLogSelectCommit(u64),
+    GitLogSelectBranch(u64),
+    GitLogSelectParent(u64),
+    GitLogOpenCommitFile(u64),
+    GitLogToggleDir(u64),
     Noop,
 }
 
@@ -287,6 +297,10 @@ impl Command {
             49 => WorkbenchMsg::TabOverflowPrev,
             50 => WorkbenchMsg::TabOverflowNext,
             0 => WorkbenchMsg::Noop,
+            value @ 140..=179 => match G3Command::decode(value) {
+                Some(message) => message,
+                None => WorkbenchMsg::Noop,
+            },
             value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
             _ => WorkbenchMsg::Noop,
         }
@@ -333,6 +347,12 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) toggle_overflow: Route<u64>,
     pub(crate) set_theme: Route<u64>,
     pub(crate) window_action: Route<u64>,
+    pub(crate) diff_toggle_fold: Route<u64>,
+    pub(crate) git_log_select_commit: Route<u64>,
+    pub(crate) git_log_select_branch: Route<u64>,
+    pub(crate) git_log_select_parent: Route<u64>,
+    pub(crate) git_log_open_file: Route<u64>,
+    pub(crate) git_log_toggle_dir: Route<u64>,
 }
 
 impl WorkbenchRoutes {
@@ -355,6 +375,12 @@ impl WorkbenchRoutes {
             toggle_overflow: setup.route(decode_toggle_overflow)?,
             set_theme: setup.route(|raw| WorkbenchMsg::SetTheme(UiTheme::from_raw(raw)))?,
             window_action: setup.route(decode_window_action)?,
+            diff_toggle_fold: setup.route(WorkbenchMsg::DiffToggleFold)?,
+            git_log_select_commit: setup.route(WorkbenchMsg::GitLogSelectCommit)?,
+            git_log_select_branch: setup.route(WorkbenchMsg::GitLogSelectBranch)?,
+            git_log_select_parent: setup.route(WorkbenchMsg::GitLogSelectParent)?,
+            git_log_open_file: setup.route(WorkbenchMsg::GitLogOpenCommitFile)?,
+            git_log_toggle_dir: setup.route(WorkbenchMsg::GitLogToggleDir)?,
         })
     }
 }

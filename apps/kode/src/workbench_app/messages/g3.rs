@@ -1,0 +1,274 @@
+// @author kongweiguang
+
+//! WP-G3 Diff viewer and 3-pane Git Log command payloads strictly in raw IDs `140..=179`.
+
+use super::WorkbenchMsg;
+
+/// Raw command IDs allocated exclusively to WP-G3 (`140..=179`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum G3Command {
+    DiffClose,
+    DiffLayoutSideBySide,
+    DiffLayoutTopBottom,
+    DiffLayoutUnified,
+    DiffToggleIgnoreWhitespace,
+    DiffPrevHunk,
+    DiffNextHunk,
+    DiffPrevFile,
+    DiffNextFile,
+    DiffModeIndexVsWorktree,
+    DiffModeHeadVsIndex,
+    DiffModeHeadVsWorktree,
+    DiffStageActiveHunk,
+    DiffRevertActiveHunk,
+    GitLogRefresh,
+    GitLogFetch,
+    GitLogLocateHead,
+    GitLogLoadMore,
+    GitLogToggleTreeCollapse,
+    GitLogExpandAll,
+    GitLogCollapseAll,
+    GitLogToggleRegex,
+    GitLogToggleCase,
+    GitLogToggleTreeFlat,
+    GitLogToggleFilterBar,
+    GitLogToggleOptions,
+    GitLogClearFilters,
+    GitLogClearConsole,
+}
+
+impl G3Command {
+    /// Returns the assigned lossless raw ID inside `140..=179`.
+    pub(crate) const fn raw(self) -> u64 {
+        match self {
+            Self::DiffClose => 140,
+            Self::DiffLayoutSideBySide => 141,
+            Self::DiffLayoutTopBottom => 142,
+            Self::DiffLayoutUnified => 143,
+            Self::DiffToggleIgnoreWhitespace => 144,
+            Self::DiffPrevHunk => 145,
+            Self::DiffNextHunk => 146,
+            Self::DiffPrevFile => 147,
+            Self::DiffNextFile => 148,
+            Self::DiffModeIndexVsWorktree => 149,
+            Self::DiffModeHeadVsIndex => 150,
+            Self::DiffModeHeadVsWorktree => 151,
+            Self::GitLogRefresh => 155,
+            Self::GitLogFetch => 156,
+            Self::GitLogLocateHead => 157,
+            Self::GitLogLoadMore => 158,
+            Self::GitLogToggleTreeCollapse => 159,
+            Self::GitLogExpandAll => 160,
+            Self::GitLogCollapseAll => 161,
+            Self::GitLogToggleRegex => 162,
+            Self::GitLogToggleCase => 163,
+            Self::GitLogToggleTreeFlat => 164,
+            Self::GitLogToggleFilterBar => 165,
+            Self::GitLogToggleOptions => 166,
+            Self::GitLogClearFilters => 167,
+            Self::GitLogClearConsole => 168,
+            Self::DiffStageActiveHunk => 171,
+            Self::DiffRevertActiveHunk => 172,
+        }
+    }
+
+    /// Decodes a raw command ID inside `140..=179` into its typed `WorkbenchMsg`.
+    pub(crate) const fn decode(raw: u64) -> Option<WorkbenchMsg> {
+        let cmd = match raw {
+            140 => Self::DiffClose,
+            141 => Self::DiffLayoutSideBySide,
+            142 => Self::DiffLayoutTopBottom,
+            143 => Self::DiffLayoutUnified,
+            144 => Self::DiffToggleIgnoreWhitespace,
+            145 => Self::DiffPrevHunk,
+            146 => Self::DiffNextHunk,
+            147 => Self::DiffPrevFile,
+            148 => Self::DiffNextFile,
+            149 => Self::DiffModeIndexVsWorktree,
+            150 => Self::DiffModeHeadVsIndex,
+            151 => Self::DiffModeHeadVsWorktree,
+            155 => Self::GitLogRefresh,
+            156 => Self::GitLogFetch,
+            157 => Self::GitLogLocateHead,
+            158 => Self::GitLogLoadMore,
+            159 => Self::GitLogToggleTreeCollapse,
+            160 => Self::GitLogExpandAll,
+            161 => Self::GitLogCollapseAll,
+            162 => Self::GitLogToggleRegex,
+            163 => Self::GitLogToggleCase,
+            164 => Self::GitLogToggleTreeFlat,
+            165 => Self::GitLogToggleFilterBar,
+            166 => Self::GitLogToggleOptions,
+            167 => Self::GitLogClearFilters,
+            168 => Self::GitLogClearConsole,
+            171 => Self::DiffStageActiveHunk,
+            172 => Self::DiffRevertActiveHunk,
+            _ => return None,
+        };
+        Some(WorkbenchMsg::G3(cmd))
+    }
+}
+
+/// Applies one WP-G3 Diff viewer or 3-pane Git Log message to workbench state.
+pub(super) fn reduce_g3(
+    state: &mut super::WorkbenchState,
+    message: WorkbenchMsg,
+) -> Result<(), String> {
+    use kode_git::CommitHandle;
+
+    match message {
+        WorkbenchMsg::G3(cmd) => reduce_g3_command(state, cmd),
+        WorkbenchMsg::DiffToggleFold(fold_id) => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().toggle_diff_fold(fold_id);
+            Ok(())
+        }),
+        WorkbenchMsg::GitLogSelectCommit(raw_handle) => {
+            super::reduce::with_controller(state, |c| {
+                c.git_log_mut().select_commit(CommitHandle::new(raw_handle))
+            })
+        }
+        WorkbenchMsg::GitLogSelectBranch(index) => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().select_ref_index(index as usize)
+        }),
+        WorkbenchMsg::GitLogSelectParent(index) => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().select_parent(index as usize))
+        }
+        WorkbenchMsg::GitLogOpenCommitFile(index) => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().open_commit_file_by_index(index as usize)?;
+            c.sync_diff_active();
+            Ok(())
+        }),
+        WorkbenchMsg::GitLogToggleDir(path_id) => toggle_log_dir(state, path_id),
+        _ => Ok(()),
+    }
+}
+
+fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Result<(), String> {
+    use kode_git::{DiffCompareMode, DiffViewLayout};
+
+    match cmd {
+        G3Command::DiffClose => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().close_diff();
+            c.sync_diff_active();
+            Ok(())
+        }),
+        G3Command::DiffLayoutSideBySide => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().set_diff_layout(DiffViewLayout::SideBySide);
+            Ok(())
+        }),
+        G3Command::DiffLayoutTopBottom => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().set_diff_layout(DiffViewLayout::TopBottom);
+            Ok(())
+        }),
+        G3Command::DiffLayoutUnified => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().set_diff_layout(DiffViewLayout::Unified);
+            Ok(())
+        }),
+        G3Command::DiffToggleIgnoreWhitespace => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().toggle_ignore_whitespace();
+            Ok(())
+        }),
+        G3Command::DiffPrevHunk => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().step_hunk(-1);
+            Ok(())
+        }),
+        G3Command::DiffNextHunk => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().step_hunk(1);
+            Ok(())
+        }),
+        G3Command::DiffPrevFile => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().step_file(-1))
+        }
+        G3Command::DiffNextFile => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().step_file(1))
+        }
+        G3Command::DiffModeIndexVsWorktree => super::reduce::with_controller(state, |c| {
+            c.git_log_mut()
+                .switch_diff_mode(DiffCompareMode::IndexVsWorktree)
+        }),
+        G3Command::DiffModeHeadVsIndex => super::reduce::with_controller(state, |c| {
+            c.git_log_mut()
+                .switch_diff_mode(DiffCompareMode::HeadVsIndex)
+        }),
+        G3Command::DiffModeHeadVsWorktree => super::reduce::with_controller(state, |c| {
+            c.git_log_mut()
+                .switch_diff_mode(DiffCompareMode::HeadVsWorktree)
+        }),
+        G3Command::DiffStageActiveHunk | G3Command::DiffRevertActiveHunk => {
+            super::reduce::with_controller(state, |c| c.git_log().validate_stage_active_hunk())
+        }
+        other => reduce_git_log_command(state, other),
+    }
+}
+
+fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Result<(), String> {
+    match cmd {
+        G3Command::GitLogRefresh => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().refresh())
+        }
+        G3Command::GitLogFetch => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().fetch())
+        }
+        G3Command::GitLogLocateHead => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().locate_head())
+        }
+        G3Command::GitLogLoadMore => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().load_more())
+        }
+        G3Command::GitLogToggleTreeCollapse => {
+            state.shell.git_tree_collapsed = !state.shell.git_tree_collapsed;
+            Ok(())
+        }
+        G3Command::GitLogExpandAll => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().expand_all_dirs();
+            Ok(())
+        }),
+        G3Command::GitLogCollapseAll => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().collapse_all_dirs();
+            Ok(())
+        }),
+        G3Command::GitLogToggleRegex => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().toggle_regex())
+        }
+        G3Command::GitLogToggleCase => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().toggle_case())
+        }
+        G3Command::GitLogToggleTreeFlat => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().toggle_tree_flat();
+            Ok(())
+        }),
+        G3Command::GitLogToggleFilterBar => {
+            state.shell.git_filter_bar_open = !state.shell.git_filter_bar_open;
+            Ok(())
+        }
+        G3Command::GitLogToggleOptions => {
+            state.shell.git_options_open = !state.shell.git_options_open;
+            Ok(())
+        }
+        G3Command::GitLogClearFilters => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().clear_filters())
+        }
+        G3Command::GitLogClearConsole => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().clear_console();
+            Ok(())
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn toggle_log_dir(state: &super::WorkbenchState, path_id: u64) -> Result<(), String> {
+    let path = state
+        .paths
+        .try_borrow()
+        .map_err(|_| "path interner is already borrowed".to_owned())?
+        .get(path_id)
+        .map(str::to_owned);
+    if let Some(dir) = path {
+        super::reduce::with_controller(state, |c| {
+            c.git_log_mut().toggle_dir(&dir);
+            Ok(())
+        })
+    } else {
+        Ok(())
+    }
+}
