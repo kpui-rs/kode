@@ -72,7 +72,13 @@ fn rejects_traversal_prefixes_devices_streams_and_trailing_characters() {
         ("C:foo", PathValidationReason::DriveRelative),
         ("CON.txt", PathValidationReason::ReservedDeviceName),
         ("COM1.log", PathValidationReason::ReservedDeviceName),
+        ("COM¹", PathValidationReason::ReservedDeviceName),
+        ("COM²", PathValidationReason::ReservedDeviceName),
+        ("COM³", PathValidationReason::ReservedDeviceName),
         ("LPT1", PathValidationReason::ReservedDeviceName),
+        ("LPT¹", PathValidationReason::ReservedDeviceName),
+        ("LPT²", PathValidationReason::ReservedDeviceName),
+        ("LPT³", PathValidationReason::ReservedDeviceName),
         ("PRN", PathValidationReason::ReservedDeviceName),
         ("AUX", PathValidationReason::ReservedDeviceName),
         ("NUL", PathValidationReason::ReservedDeviceName),
@@ -148,6 +154,55 @@ fn case_only_rename_rolls_back_when_step_two_conflicts() {
     assert_eq!(child_names(temp.path()), vec!["foo.rs"]);
     assert_eq!(
         std::fs::read(old).unwrap_or_else(|error| panic!("read failed: {error}")),
+        b"original"
+    );
+}
+
+/// Never overwrites an original recreated by another process during rollback.
+#[test]
+fn case_only_rollback_preserves_recreated_original_and_staging() {
+    let temp = TestDir::new("case-recreated");
+    let old = temp.join("foo.rs");
+    let new = temp.join("Foo.rs");
+    std::fs::write(&old, b"original").unwrap_or_else(|error| panic!("write failed: {error}"));
+    let hooks = Arc::new(Hooks::default());
+    *hooks
+        .fail_first_rename
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((old.clone(), new.clone()));
+    *hooks
+        .fail_rename_to
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(new.clone());
+    *hooks
+        .recreate_on_failure
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((new, old.clone()));
+    let lifecycle = FileOpLifecycle::new(temp.path()).with_interceptor(hooks);
+    let result = lifecycle.rename(Path::new("foo.rs"), Path::new("Foo.rs"));
+    match result {
+        Err(FileOpError::RecoveryRequired(state)) => {
+            assert!(state.paths().contains(&old));
+            assert!(state.paths().iter().any(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".kode-case-"))
+            }));
+            assert!(state.message().contains("rollback aborted"));
+        }
+        other => panic!("unexpected rename result: {other:?}"),
+    }
+    assert_eq!(
+        std::fs::read(&old).unwrap_or_else(|error| panic!("read failed: {error}")),
+        b"recreated"
+    );
+    let staged = child_names(temp.path())
+        .into_iter()
+        .filter(|name| name.to_string_lossy().starts_with(".kode-case-"))
+        .collect::<Vec<_>>();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(
+        std::fs::read(temp.join(&staged[0]))
+            .unwrap_or_else(|error| panic!("staged read failed: {error}")),
         b"original"
     );
 }

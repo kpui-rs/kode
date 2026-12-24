@@ -66,7 +66,14 @@ impl std::error::Error for DirectoryGenerationError {}
 /// Cloneable shared generation registry used by UI and worker snapshots.
 #[derive(Clone, Debug, Default)]
 pub struct DirectoryGenerationTracker {
-    generations: Arc<Mutex<HashMap<PathBuf, u64>>>,
+    state: Arc<Mutex<GenerationState>>,
+}
+
+/// Live directory generations plus a high-water mark retained across `forget`.
+#[derive(Debug, Default)]
+struct GenerationState {
+    current: HashMap<PathBuf, u64>,
+    next_generation: u64,
 }
 
 impl DirectoryGenerationTracker {
@@ -78,19 +85,24 @@ impl DirectoryGenerationTracker {
 
     /// Advances one directory and returns the generation owned by the new request.
     pub fn begin(&self, directory: &Path) -> Result<DirectoryGeneration, DirectoryGenerationError> {
-        let mut generations = lock(&self.generations);
-        let generation = generations.entry(generation_key(directory)).or_insert(0);
-        *generation = generation
+        let mut state = lock(&self.state);
+        state.next_generation = state
+            .next_generation
             .checked_add(1)
             .ok_or_else(|| DirectoryGenerationError::new(directory))?;
-        Ok(DirectoryGeneration(*generation))
+        let generation = DirectoryGeneration(state.next_generation);
+        state
+            .current
+            .insert(generation_key(directory), generation.raw());
+        Ok(generation)
     }
 
     /// Returns the current nonzero generation for a directory, if any request exists.
     #[must_use]
     pub fn current(&self, directory: &Path) -> Option<DirectoryGeneration> {
-        let generations = lock(&self.generations);
-        generations
+        let state = lock(&self.state);
+        state
+            .current
             .get(&generation_key(directory))
             .copied()
             .map(DirectoryGeneration)
@@ -103,9 +115,9 @@ impl DirectoryGenerationTracker {
         !generation.is_legacy() && self.current(directory) == Some(generation)
     }
 
-    /// Removes directory state so every outstanding result becomes stale.
+    /// Retires the live entry without rewinding the shared generation high-water mark.
     pub fn forget(&self, directory: &Path) {
-        let _ = lock(&self.generations).remove(&generation_key(directory));
+        let _ = lock(&self.state).current.remove(&generation_key(directory));
     }
 }
 
@@ -150,5 +162,22 @@ mod tests {
         assert!(tracker.is_current(Path::new("SRC"), second));
         tracker.forget(directory);
         assert!(!tracker.is_current(directory, second));
+    }
+
+    /// Verifies that remove-and-recreate cycles can never revive a stale generation.
+    #[test]
+    fn forget_preserves_the_generation_high_water_mark() {
+        let tracker = DirectoryGenerationTracker::new();
+        let directory = Path::new("src");
+        let retired = tracker
+            .begin(directory)
+            .unwrap_or_else(|error| panic!("generation failed: {error}"));
+        tracker.forget(directory);
+        let recreated = tracker
+            .begin(directory)
+            .unwrap_or_else(|error| panic!("generation failed: {error}"));
+        assert!(recreated.raw() > retired.raw());
+        assert!(!tracker.is_current(directory, retired));
+        assert!(tracker.is_current(directory, recreated));
     }
 }
