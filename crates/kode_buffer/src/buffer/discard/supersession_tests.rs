@@ -447,3 +447,51 @@ fn discover_returns_invalid_state_on_cyclic_manifests_and_preserves_artifacts() 
     assert!(wal_b.exists());
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn concurrent_reciprocal_supersession_never_creates_cycle() {
+    let (dir, file) = temp_file("concurrent-reciprocal-cycle");
+    let root = dir.join("recovery");
+    let doc_id = DocumentId::new(88_022);
+    let id_a = RecoveryId::from_bytes([0x81; 16]);
+    let id_b = RecoveryId::from_bytes([0x82; 16]);
+    let stream_a = Arc::new(ok(
+        RecoveryStream::open_with_root(&root, &file, doc_id, id_a),
+        "open A",
+    ));
+    let stream_b = Arc::new(ok(
+        RecoveryStream::open_with_root(&root, &file, doc_id, id_b),
+        "open B",
+    ));
+    append_stream(&stream_a, 1, "saved-baseline", "draft-a");
+    append_stream(&stream_b, 1, "saved-baseline", "draft-b");
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let (sa, ba) = (Arc::clone(&stream_a), Arc::clone(&barrier));
+    let (sb, bb) = (Arc::clone(&stream_b), Arc::clone(&barrier));
+    let ta = std::thread::Builder::new()
+        .name("supersede-a".to_owned())
+        .spawn(move || {
+            ba.wait();
+            sa.record_supersedes(id_b)
+        })
+        .unwrap_or_else(|e| panic!("spawn A: {e}"));
+    let tb = std::thread::Builder::new()
+        .name("supersede-b".to_owned())
+        .spawn(move || {
+            bb.wait();
+            sb.record_supersedes(id_a)
+        })
+        .unwrap_or_else(|e| panic!("spawn B: {e}"));
+    let ra = ta.join().unwrap_or_else(|_| panic!("join A"));
+    let rb = tb.join().unwrap_or_else(|_| panic!("join B"));
+    assert!(
+        ra.is_ok() ^ rb.is_ok(),
+        "expected one winner: {ra:?}/{rb:?}"
+    );
+    let found = ok(
+        RecoveryStream::discover_with_root(&root, &file, doc_id),
+        "discover",
+    );
+    assert_eq!(found.len(), 1);
+    let _ = fs::remove_dir_all(dir);
+}

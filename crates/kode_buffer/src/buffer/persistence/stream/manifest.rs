@@ -38,6 +38,7 @@ impl RecoveryStream {
                 "cannot record supersession before successor checkpoint is durable".to_string(),
             ));
         }
+        let _graph_lock = acquire_supersession_lock(self.paths.directory())?;
         super::open::reject_supersession_cycle(
             self.paths.directory(),
             &self.target,
@@ -175,4 +176,28 @@ impl RecoveryStream {
     ) -> std::io::Result<Option<RecoveryManifest>> {
         read_manifest(path)
     }
+}
+
+/// Acquires the target-directory exclusive OS lock serializing supersession graph checks and writes.
+fn acquire_supersession_lock(
+    directory: &std::path::Path,
+) -> RecoveryResult<super::super::stream_lock::StreamLock> {
+    let lock_path = directory.join("supersession.lock");
+    for attempt in 0..25_u8 {
+        match super::super::stream_lock::StreamLock::acquire(&lock_path) {
+            Ok(lock) => return Ok(lock),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && attempt < 24 => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                return Err(RecoveryError::InvalidState(
+                    "supersession graph lock is contended".to_string(),
+                ));
+            }
+            Err(error) => return Err(RecoveryError::Io(error)),
+        }
+    }
+    Err(RecoveryError::InvalidState(
+        "supersession graph lock is contended".to_string(),
+    ))
 }

@@ -62,6 +62,22 @@ pub(crate) use self::paths::{
     journal_has_records, journal_needs_recovery, journal_path, path_exists,
 };
 pub(crate) use self::recovery::ensure_compatible_journal;
+
+/// Atomically publishes a complete initial checkpoint without an intermediate empty transaction.
+pub(crate) fn write_initial_checkpoint(
+    journal: &Path,
+    source: Option<FileFingerprint>,
+    revision: DocumentRevision,
+    table: &PieceTable,
+) -> io::Result<()> {
+    checkpoint::write_checkpoint_table(
+        journal,
+        source,
+        revision,
+        table,
+        &checkpoint::replace_journal,
+    )
+}
 pub(crate) use self::recovery::{
     append_save_intent, clear_wal, replay_wal_file_filtered, rewrite_checkpoint_table_for_save,
 };

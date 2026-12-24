@@ -44,6 +44,9 @@ impl RecoveryStream {
     }
 
     /// Writes a full checkpoint snapshot of `table` at `revision` onto a fresh recovery stream.
+    ///
+    /// Streams directly into an owned sibling file and publishes atomically so discovery never
+    /// observes an intermediate empty transaction that could prematurely hide a predecessor.
     pub(crate) fn persist_checkpoint(
         &self,
         revision: DocumentRevision,
@@ -52,20 +55,8 @@ impl RecoveryStream {
         let _operation = self.lock_operation()?;
         let mut state = self.lock_state()?;
         let path = self.paths.journal_path(state.manifest.active_generation());
-        let base = DocumentRevision::new(revision.raw().saturating_sub(1));
-        let mut cache = None;
-        journal::append_wal_file_at_baseline(
-            &path,
-            state.manifest.baseline(),
-            base,
-            revision,
-            &[],
-            table,
-            &mut cache,
-            0,
-            0,
-        )
-        .map_err(|error| journal::recovery_error(&path, error))?;
+        journal::write_initial_checkpoint(&path, state.manifest.baseline(), revision, table)
+            .map_err(|error| journal::recovery_error(&path, error))?;
         state.journal_present = true;
         Ok(())
     }
