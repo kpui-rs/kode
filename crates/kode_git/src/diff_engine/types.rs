@@ -43,7 +43,7 @@ impl DiffCompareMode {
     /// Returns whether `Revert Hunk` is permitted under this comparison mode.
     #[must_use]
     pub const fn allows_revert_hunk(&self) -> bool {
-        matches!(self, Self::IndexVsWorktree)
+        matches!(self, Self::IndexVsWorktree | Self::HeadVsIndex)
     }
 
     /// Rejects `Stage Hunk` outside `IndexVsWorktree`, preventing mixed `HEAD <-> Worktree` staging.
@@ -57,7 +57,7 @@ impl DiffCompareMode {
         }
     }
 
-    /// Rejects `Revert Hunk` outside `IndexVsWorktree`.
+    /// Rejects `Revert Hunk` outside `IndexVsWorktree` and `HeadVsIndex`.
     pub fn validate_revert_allowed(&self) -> Result<(), DiffEngineError> {
         if self.allows_revert_hunk() {
             Ok(())

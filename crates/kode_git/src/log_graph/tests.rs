@@ -269,3 +269,90 @@ fn console_log_bounds_ring_buffer_and_redacts_secrets() {
     }
     assert!(sanitized.contains("[REDACTED]") || sanitized.contains("***@"));
 }
+
+#[test]
+fn commit_details_parses_non_ascii_utf8_and_renamed_paths_without_quoting() {
+    let temp = TempGitRepo::new("utf8-paths");
+    let orig = "文档/示例.txt";
+    let renamed = "文档/重命名.txt";
+    temp.write(
+        orig,
+        "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\n",
+    );
+    let add_oid_str = temp.commit("add non-ascii file");
+
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+    let add_oid = crate::git::GitObjectId::parse(add_oid_str, repo.object_format())
+        .unwrap_or_else(|e| panic!("parse oid failed: {e}"));
+    let add_details = load_commit_details(&repo, &add_oid, 0)
+        .unwrap_or_else(|e| panic!("load_commit_details failed: {e}"));
+    assert_eq!(add_details.files.len(), 1);
+    assert_eq!(add_details.files[0].path, orig);
+    assert_eq!(add_details.files[0].status, "A");
+    assert_eq!(add_details.files[0].added, 8);
+
+    temp.git(&["mv", orig, renamed]);
+    temp.write(
+        renamed,
+        "line 1\nline 2 modified\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\n",
+    );
+    let mv_oid_str = temp.commit("rename non-ascii file");
+    let mv_oid = crate::git::GitObjectId::parse(mv_oid_str, repo.object_format())
+        .unwrap_or_else(|e| panic!("parse oid failed: {e}"));
+    let mv_details = load_commit_details(&repo, &mv_oid, 0)
+        .unwrap_or_else(|e| panic!("load rename details failed: {e}"));
+    assert_eq!(mv_details.files.len(), 1);
+    assert_eq!(mv_details.files[0].path, renamed);
+    assert_eq!(mv_details.files[0].status, "R");
+}
+
+#[test]
+fn pinned_pagination_prevents_duplicates_when_new_commit_arrives_between_pages() {
+    let temp = TempGitRepo::new("pinned-pages");
+    for i in 1..=36 {
+        temp.write("history.txt", &format!("commit {i}\n"));
+        temp.commit(&format!("commit #{i:02}"));
+    }
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+    let mut paginator = GraphPaginator::new(GitLogFilter::default(), 30);
+
+    let first = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("page 1 failed: {e}"));
+    assert_eq!(first, 30);
+    assert!(paginator.has_more());
+
+    // Create a brand-new commit between page 1 and page 2.
+    temp.write("history.txt", "commit 37\n");
+    let concurrent_oid = temp.commit("concurrent commit #37");
+
+    let second = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("page 2 failed: {e}"));
+    assert_eq!(second, 6);
+    assert!(!paginator.has_more());
+
+    let unique: BTreeSet<&str> = paginator.commits().iter().map(|c| c.oid.as_str()).collect();
+    assert_eq!(
+        unique.len(),
+        36,
+        "pinned pagination must produce 0 duplicates"
+    );
+    assert!(
+        !unique.contains(concurrent_oid.as_str()),
+        "concurrent commit must not shift page 2"
+    );
+
+    // Refreshing unpins tips and picks up the new commit.
+    paginator.reset_with_filter(GitLogFilter::default());
+    let refreshed = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("refresh failed: {e}"));
+    assert_eq!(refreshed, 30);
+    assert!(
+        paginator
+            .commits()
+            .iter()
+            .any(|c| c.oid.as_str() == concurrent_oid)
+    );
+}

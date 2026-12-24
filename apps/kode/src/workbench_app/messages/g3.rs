@@ -19,6 +19,10 @@ pub(crate) enum G3Command {
     DiffModeIndexVsWorktree,
     DiffModeHeadVsIndex,
     DiffModeHeadVsWorktree,
+    DiffScrollUp,
+    DiffScrollDown,
+    DiffPageUp,
+    DiffPageDown,
     DiffStageActiveHunk,
     DiffRevertActiveHunk,
     GitLogRefresh,
@@ -35,6 +39,12 @@ pub(crate) enum G3Command {
     GitLogToggleOptions,
     GitLogClearFilters,
     GitLogClearConsole,
+    GitLogGraphScrollUp,
+    GitLogGraphScrollDown,
+    GitLogGraphPageUp,
+    GitLogGraphPageDown,
+    GitLogDetailsScrollUp,
+    GitLogDetailsScrollDown,
 }
 
 impl G3Command {
@@ -53,6 +63,9 @@ impl G3Command {
             Self::DiffModeIndexVsWorktree => 149,
             Self::DiffModeHeadVsIndex => 150,
             Self::DiffModeHeadVsWorktree => 151,
+            Self::DiffScrollUp => 152,
+            Self::DiffScrollDown => 153,
+            Self::DiffPageUp => 154,
             Self::GitLogRefresh => 155,
             Self::GitLogFetch => 156,
             Self::GitLogLocateHead => 157,
@@ -67,8 +80,15 @@ impl G3Command {
             Self::GitLogToggleOptions => 166,
             Self::GitLogClearFilters => 167,
             Self::GitLogClearConsole => 168,
+            Self::DiffPageDown => 169,
             Self::DiffStageActiveHunk => 171,
             Self::DiffRevertActiveHunk => 172,
+            Self::GitLogGraphScrollUp => 173,
+            Self::GitLogGraphScrollDown => 174,
+            Self::GitLogGraphPageUp => 175,
+            Self::GitLogGraphPageDown => 176,
+            Self::GitLogDetailsScrollUp => 177,
+            Self::GitLogDetailsScrollDown => 178,
         }
     }
 
@@ -87,6 +107,9 @@ impl G3Command {
             149 => Self::DiffModeIndexVsWorktree,
             150 => Self::DiffModeHeadVsIndex,
             151 => Self::DiffModeHeadVsWorktree,
+            152 => Self::DiffScrollUp,
+            153 => Self::DiffScrollDown,
+            154 => Self::DiffPageUp,
             155 => Self::GitLogRefresh,
             156 => Self::GitLogFetch,
             157 => Self::GitLogLocateHead,
@@ -101,8 +124,15 @@ impl G3Command {
             166 => Self::GitLogToggleOptions,
             167 => Self::GitLogClearFilters,
             168 => Self::GitLogClearConsole,
+            169 => Self::DiffPageDown,
             171 => Self::DiffStageActiveHunk,
             172 => Self::DiffRevertActiveHunk,
+            173 => Self::GitLogGraphScrollUp,
+            174 => Self::GitLogGraphScrollDown,
+            175 => Self::GitLogGraphPageUp,
+            176 => Self::GitLogGraphPageDown,
+            177 => Self::GitLogDetailsScrollUp,
+            178 => Self::GitLogDetailsScrollDown,
             _ => return None,
         };
         Some(WorkbenchMsg::G3(cmd))
@@ -194,11 +224,41 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
             c.git_log_mut()
                 .switch_diff_mode(DiffCompareMode::HeadVsWorktree)
         }),
-        G3Command::DiffStageActiveHunk | G3Command::DiffRevertActiveHunk => {
-            super::reduce::with_controller(state, |c| c.git_log().validate_stage_active_hunk())
-        }
+        G3Command::DiffScrollUp
+        | G3Command::DiffScrollDown
+        | G3Command::DiffPageUp
+        | G3Command::DiffPageDown => reduce_diff_scroll_command(state, cmd),
+        G3Command::DiffStageActiveHunk => super::reduce::with_controller(state, |c| {
+            c.git_log().validate_stage_active_hunk()?;
+            c.git_log_mut().stage_active_hunk()?;
+            c.refresh_git_state();
+            Ok(())
+        }),
+        G3Command::DiffRevertActiveHunk => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().revert_active_hunk()?;
+            c.refresh_git_state();
+            Ok(())
+        }),
         other => reduce_git_log_command(state, other),
     }
+}
+
+fn reduce_diff_scroll_command(
+    state: &mut super::WorkbenchState,
+    cmd: G3Command,
+) -> Result<(), String> {
+    let page = crate::workbench_app::controller::GitLogController::MAX_RENDERED_DIFF_ROWS as isize;
+    let delta = match cmd {
+        G3Command::DiffScrollUp => -10,
+        G3Command::DiffScrollDown => 10,
+        G3Command::DiffPageUp => -page,
+        G3Command::DiffPageDown => page,
+        _ => return Ok(()),
+    };
+    super::reduce::with_controller(state, |c| {
+        c.git_log_mut().scroll_diff(delta);
+        Ok(())
+    })
 }
 
 fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Result<(), String> {
@@ -250,6 +310,34 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
         }
         G3Command::GitLogClearConsole => super::reduce::with_controller(state, |c| {
             c.git_log_mut().clear_console();
+            Ok(())
+        }),
+        G3Command::GitLogGraphScrollUp => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().scroll_graph(-5);
+            Ok(())
+        }),
+        G3Command::GitLogGraphScrollDown => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().scroll_graph(5);
+            Ok(())
+        }),
+        G3Command::GitLogGraphPageUp => super::reduce::with_controller(state, |c| {
+            let page = crate::workbench_app::controller::GitLogController::MAX_VISIBLE_GRAPH_COMMITS
+                as isize;
+            c.git_log_mut().scroll_graph(-page);
+            Ok(())
+        }),
+        G3Command::GitLogGraphPageDown => super::reduce::with_controller(state, |c| {
+            let page = crate::workbench_app::controller::GitLogController::MAX_VISIBLE_GRAPH_COMMITS
+                as isize;
+            c.git_log_mut().scroll_graph(page);
+            Ok(())
+        }),
+        G3Command::GitLogDetailsScrollUp => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().scroll_details(-10);
+            Ok(())
+        }),
+        G3Command::GitLogDetailsScrollDown => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().scroll_details(10);
             Ok(())
         }),
         _ => Ok(()),

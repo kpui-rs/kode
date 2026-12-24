@@ -66,10 +66,66 @@ fn read_commit_file_text(
 fn read_optional_git_text(repo: &GitCliRepo, spec: &str) -> Result<String, DiffEngineError> {
     let args = [OsString::from("show"), OsString::from(spec)];
     let output = repo.run_readonly_output(&args, "git show")?;
-    if !output.status.success() {
+    if output.status.success() {
+        return Ok(decode_lossy_binary_safe(output.stdout));
+    }
+    if is_confirmed_absent_git_path(repo, spec) {
         return Ok(String::new());
     }
-    Ok(decode_lossy_binary_safe(output.stdout))
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Err(DiffEngineError::Git(GitError::CommandFailed {
+        command: "git show",
+        status: output.status.code(),
+        stderr,
+    }))
+}
+
+/// Returns `true` only when Git confirms the path does not exist at the target index or commit.
+fn is_confirmed_absent_git_path(repo: &GitCliRepo, spec: &str) -> bool {
+    let Some((rev, path)) = spec.split_once(':') else {
+        return false;
+    };
+    if rev.is_empty() {
+        let args = [
+            OsString::from("ls-files"),
+            OsString::from("--stage"),
+            OsString::from("-z"),
+            OsString::from("--"),
+            OsString::from(path),
+        ];
+        return repo
+            .run_readonly_output(&args, "git ls-files --stage")
+            .ok()
+            .is_some_and(|out| out.status.success() && out.stdout.is_empty());
+    }
+    if rev == "HEAD" && matches!(repo.head_oid(), Ok(None)) {
+        return true;
+    }
+    let verify_args = [
+        OsString::from("rev-parse"),
+        OsString::from("--verify"),
+        OsString::from("--quiet"),
+        OsString::from(format!("{rev}^{{commit}}")),
+    ];
+    let commit_exists = repo
+        .run_readonly_output(&verify_args, "git rev-parse --verify")
+        .ok()
+        .is_some_and(|out| out.status.success());
+    if !commit_exists {
+        return false;
+    }
+    let ls_tree_args = [
+        OsString::from("-c"),
+        OsString::from("core.quotepath=false"),
+        OsString::from("ls-tree"),
+        OsString::from("-z"),
+        OsString::from(rev),
+        OsString::from("--"),
+        OsString::from(path),
+    ];
+    repo.run_readonly_output(&ls_tree_args, "git ls-tree")
+        .ok()
+        .is_some_and(|out| out.status.success() && out.stdout.is_empty())
 }
 
 fn read_optional_worktree_text(

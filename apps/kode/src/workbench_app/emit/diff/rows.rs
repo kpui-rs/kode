@@ -5,12 +5,13 @@
 use kode_git::{DiffLine, DiffRow, DiffViewLayout, DiffViewRow};
 use kpui::prelude::{IconId, NodeKey, SlotWriter, StyleId};
 
-use super::super::common::RenderContext;
-use crate::workbench_app::controller::DiffViewData;
+use super::super::common::{RenderContext, g3_action};
+use crate::workbench_app::controller::{DiffViewData, GitLogController};
+use crate::workbench_app::messages::G3Command;
 
-const MAX_RENDERED_DIFF_ROWS: usize = 200;
+const MAX_RENDERED_DIFF_ROWS: usize = GitLogController::MAX_RENDERED_DIFF_ROWS;
 
-/// Dispatches row emission for the active layout while preserving snapshot-stable `DiffRowId` keys.
+/// Dispatches viewport-windowed row emission while preserving snapshot-stable `DiffRowId` keys.
 pub(super) fn emit_rows(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -18,6 +19,12 @@ pub(super) fn emit_rows(
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
+    let window = if diff.layout == DiffViewLayout::TopBottom {
+        MAX_RENDERED_DIFF_ROWS / 2
+    } else {
+        MAX_RENDERED_DIFF_ROWS
+    };
+    let start = diff.scroll_row.min(diff.rows.len().saturating_sub(1));
     writer.container(parent, styles.diff_scroll, |writer| {
         if diff.rows.is_empty() {
             writer.text_static(
@@ -27,10 +34,53 @@ pub(super) fn emit_rows(
             );
             return;
         }
-        match diff.layout {
-            DiffViewLayout::SideBySide => emit_side_by_side(writer, context, diff, parent),
-            DiffViewLayout::TopBottom => emit_top_bottom(writer, context, diff, parent),
-            DiffViewLayout::Unified => emit_unified(writer, context, diff, parent),
+        let body = parent.child(20);
+        writer.container(body, styles.diff_scroll, |writer| match diff.layout {
+            DiffViewLayout::SideBySide => emit_side_by_side(writer, context, diff, start, body),
+            DiffViewLayout::TopBottom => {
+                emit_top_bottom(writer, context, diff, start, window, body);
+            }
+            DiffViewLayout::Unified => emit_unified(writer, context, diff, start, body),
+        });
+        if start > 0 || start + window < diff.total_rows || !diff.connectors.is_empty() {
+            emit_scroll_footer(writer, context, diff, start, window, parent.child(21));
+        }
+    });
+}
+
+fn emit_scroll_footer(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    start: usize,
+    window: usize,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let end = (start + window).min(diff.total_rows);
+    writer.container(node, styles.diff_fold_bar, |writer| {
+        if start > 0 {
+            let prev = node.child(1);
+            writer.begin_container(prev, styles.diff_badge);
+            writer.on_click(g3_action(context, G3Command::DiffPageUp));
+            writer.text_static(prev.child(1), context.styles.text.accent, "Prev Rows");
+            writer.end();
+        }
+        let summary = format!(
+            "Rows {}-{}/{} ({} bands, {} anchors)",
+            start + 1,
+            end,
+            diff.total_rows,
+            diff.connectors.len(),
+            diff.scroll_anchors.len()
+        );
+        writer.text_styled(node.child(2), context.styles.text.dim, &summary);
+        if end < diff.total_rows {
+            let next = node.child(3);
+            writer.begin_container(next, styles.diff_badge);
+            writer.on_click(g3_action(context, G3Command::DiffPageDown));
+            writer.text_static(next.child(1), context.styles.text.accent, "Next Rows");
+            writer.end();
         }
     });
 }
@@ -39,10 +89,11 @@ fn emit_side_by_side(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     diff: &DiffViewData,
+    start: usize,
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    for row in diff.rows.iter().take(MAX_RENDERED_DIFF_ROWS) {
+    for row in diff.rows.iter().skip(start).take(MAX_RENDERED_DIFF_ROWS) {
         let node = parent.child(row.id().raw());
         match row {
             DiffViewRow::UnchangedFold {
@@ -73,10 +124,11 @@ fn emit_top_bottom(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     diff: &DiffViewData,
+    start: usize,
+    half: usize,
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let half = MAX_RENDERED_DIFF_ROWS / 2;
     let top_node = parent.child(10);
     writer.container(top_node, styles.diff_scroll, |writer| {
         writer.container(top_node.child(1), styles.diff_fold_bar, |writer| {
@@ -86,7 +138,7 @@ fn emit_top_bottom(
                 diff.left_badge,
             );
         });
-        for row in diff.rows.iter().take(half) {
+        for row in diff.rows.iter().skip(start).take(half) {
             emit_single_side_row(writer, context, top_node.child(2), row, true);
         }
     });
@@ -101,7 +153,7 @@ fn emit_top_bottom(
                 diff.right_badge,
             );
         });
-        for row in diff.rows.iter().take(half) {
+        for row in diff.rows.iter().skip(start).take(half) {
             emit_single_side_row(writer, context, bot_node.child(2), row, false);
         }
     });
@@ -111,10 +163,11 @@ fn emit_unified(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     diff: &DiffViewData,
+    start: usize,
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    for row in diff.rows.iter().take(MAX_RENDERED_DIFF_ROWS) {
+    for row in diff.rows.iter().skip(start).take(MAX_RENDERED_DIFF_ROWS) {
         let node = parent.child(row.id().raw());
         match row {
             DiffViewRow::UnchangedFold {
@@ -129,7 +182,15 @@ fn emit_unified(
                 ..
             } => match content {
                 DiffRow::Equal(line) => {
-                    emit_unified_line(writer, context, node, " ", line, styles.diff_row);
+                    emit_unified_line(
+                        writer,
+                        context,
+                        node,
+                        " ",
+                        line.new_line_number(),
+                        line,
+                        styles.diff_row,
+                    );
                 }
                 DiffRow::Added(line) => {
                     let bg = if *whitespace_ignored {
@@ -137,7 +198,7 @@ fn emit_unified(
                     } else {
                         styles.diff_row_add
                     };
-                    emit_unified_line(writer, context, node, "+", line, bg);
+                    emit_unified_line(writer, context, node, "+", line.line_number(), line, bg);
                 }
                 DiffRow::Removed(line) => {
                     let bg = if *whitespace_ignored {
@@ -145,7 +206,7 @@ fn emit_unified(
                     } else {
                         styles.diff_row_del
                     };
-                    emit_unified_line(writer, context, node, "-", line, bg);
+                    emit_unified_line(writer, context, node, "-", line.line_number(), line, bg);
                 }
                 DiffRow::Modified { old, new, .. } => {
                     let (del_bg, add_bg) = if *whitespace_ignored {
@@ -153,8 +214,24 @@ fn emit_unified(
                     } else {
                         (styles.diff_row_del, styles.diff_row_add)
                     };
-                    emit_unified_line(writer, context, node.child(1), "-", old, del_bg);
-                    emit_unified_line(writer, context, node.child(2), "+", new, add_bg);
+                    emit_unified_line(
+                        writer,
+                        context,
+                        node.child(1),
+                        "-",
+                        old.line_number(),
+                        old,
+                        del_bg,
+                    );
+                    emit_unified_line(
+                        writer,
+                        context,
+                        node.child(2),
+                        "+",
+                        new.line_number(),
+                        new,
+                        add_bg,
+                    );
                 }
                 DiffRow::Gap => {}
             },
@@ -216,17 +293,19 @@ fn emit_fold_bar(
     writer.end();
 }
 
+type PaneCell<'a> = Option<(&'a DiffLine, u64)>;
+
 fn emit_pane(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    line: Option<&DiffLine>,
+    cell: PaneCell<'_>,
     bg_style: StyleId,
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, bg_style, |writer| {
         writer.container(node.child(1), styles.diff_gutter, |writer| {
-            let number = line.map_or_else(String::new, |item| item.line_number().to_string());
+            let number = cell.map_or_else(String::new, |(_, line_no)| line_no.to_string());
             writer.text_styled(
                 node.child(1).child(1),
                 context.styles.text.gutter_dim,
@@ -234,7 +313,7 @@ fn emit_pane(
             );
         });
         writer.container(node.child(2), styles.diff_pane, |writer| {
-            let text = line.map_or("", DiffLine::text);
+            let text = cell.map_or("", |(item, _)| item.text());
             writer.text_styled(node.child(2).child(1), context.styles.syntax.body, text);
         });
     });
@@ -245,13 +324,14 @@ fn emit_unified_line(
     context: &RenderContext<'_>,
     node: NodeKey,
     marker: &str,
+    line_number: u64,
     line: &DiffLine,
     bg_style: StyleId,
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, bg_style, |writer| {
         writer.container(node.child(1), styles.diff_gutter, |writer| {
-            let num = line.line_number().to_string();
+            let num = line_number.to_string();
             writer.text_styled(node.child(1).child(1), context.styles.text.gutter_dim, &num);
         });
         let marker_style = match marker {
@@ -274,16 +354,26 @@ fn split_row_panes<'a>(
     styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
     row: &'a DiffRow,
     whitespace_ignored: bool,
-) -> (Option<&'a DiffLine>, Option<&'a DiffLine>, StyleId, StyleId) {
+) -> (PaneCell<'a>, PaneCell<'a>, StyleId, StyleId) {
     match row {
-        DiffRow::Equal(line) => (Some(line), Some(line), styles.diff_row, styles.diff_row),
+        DiffRow::Equal(line) => (
+            Some((line, line.line_number())),
+            Some((line, line.new_line_number())),
+            styles.diff_row,
+            styles.diff_row,
+        ),
         DiffRow::Added(line) => {
             let bg = if whitespace_ignored {
                 styles.diff_row
             } else {
                 styles.diff_row_add
             };
-            (None, Some(line), styles.diff_row_gap, bg)
+            (
+                None,
+                Some((line, line.line_number())),
+                styles.diff_row_gap,
+                bg,
+            )
         }
         DiffRow::Removed(line) => {
             let bg = if whitespace_ignored {
@@ -291,7 +381,12 @@ fn split_row_panes<'a>(
             } else {
                 styles.diff_row_del
             };
-            (Some(line), None, bg, styles.diff_row_gap)
+            (
+                Some((line, line.line_number())),
+                None,
+                bg,
+                styles.diff_row_gap,
+            )
         }
         DiffRow::Modified { old, new, .. } => {
             let bg = if whitespace_ignored {
@@ -299,7 +394,12 @@ fn split_row_panes<'a>(
             } else {
                 styles.diff_row_mod
             };
-            (Some(old), Some(new), bg, bg)
+            (
+                Some((old, old.line_number())),
+                Some((new, new.line_number())),
+                bg,
+                bg,
+            )
         }
         DiffRow::Gap => (None, None, styles.diff_row_gap, styles.diff_row_gap),
     }

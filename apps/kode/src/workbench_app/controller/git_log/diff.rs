@@ -7,10 +7,13 @@ use std::time::Instant;
 use kode_buffer::DocumentRevision;
 use kode_git::{
     DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, RepositoryRevision,
-    compute_repo_diff_document,
+    compute_repo_diff_document, compute_visible_connectors,
 };
 
+use super::hunk_ops::{execute_revert_hunk, execute_stage_hunk};
 use super::{DiffViewData, GitLogController};
+
+const DIFF_ROW_HEIGHT_PX: f64 = 20.0;
 
 impl GitLogController {
     /// Returns whether the 1:1 Diff viewer is currently active in the center editor card.
@@ -67,6 +70,7 @@ impl GitLogController {
                     self.diff_file_index = 0;
                 }
                 self.diff_active_hunk = 0;
+                self.diff_scroll_row = 0;
                 self.diff_doc = Some(doc);
                 Ok(())
             }
@@ -90,6 +94,7 @@ impl GitLogController {
     /// Closes the 1:1 Diff viewer and restores the normal editor surface.
     pub(crate) fn close_diff(&mut self) {
         self.diff_doc = None;
+        self.diff_scroll_row = 0;
     }
 
     /// Switches between side-by-side, top-bottom, and unified visual layouts.
@@ -114,10 +119,22 @@ impl GitLogController {
     pub(crate) fn toggle_diff_fold(&mut self, fold_id: u64) {
         if let Some(doc) = self.diff_doc.as_mut() {
             let _ = doc.toggle_fold(fold_id);
+            let max_row = doc.visible_rows().len().saturating_sub(1);
+            self.diff_scroll_row = self.diff_scroll_row.min(max_row);
         }
     }
 
-    /// Moves the active diff hunk indicator forward or backward.
+    /// Scrolls the active diff viewport offset by `delta` visible rows.
+    pub(crate) fn scroll_diff(&mut self, delta: isize) {
+        let Some(doc) = &self.diff_doc else {
+            return;
+        };
+        let max_row = doc.visible_rows().len().saturating_sub(1);
+        let next = self.diff_scroll_row.saturating_add_signed(delta);
+        self.diff_scroll_row = next.min(max_row);
+    }
+
+    /// Moves the active diff hunk indicator and jumps `diff_scroll_row` to that hunk's visible row.
     pub(crate) fn step_hunk(&mut self, delta: isize) {
         let Some(doc) = &self.diff_doc else {
             return;
@@ -125,11 +142,27 @@ impl GitLogController {
         let count = doc.hunk_count();
         if count == 0 {
             self.diff_active_hunk = 0;
+            self.diff_scroll_row = 0;
             return;
         }
         let current = self.diff_active_hunk as isize;
         let next = (current + delta).rem_euclid(count as isize) as usize;
         self.diff_active_hunk = next;
+        let positions = doc.hunk_row_positions();
+        let target_row = doc
+            .exact_snapshot()
+            .hunks()
+            .get(next)
+            .and_then(|hunk| {
+                positions
+                    .iter()
+                    .find(|(id, _)| *id == hunk.header().id())
+                    .map(|(_, row_idx)| *row_idx)
+            })
+            .or_else(|| positions.get(next).map(|(_, row_idx)| *row_idx))
+            .unwrap_or(0);
+        let max_row = doc.visible_rows().len().saturating_sub(1);
+        self.diff_scroll_row = target_row.min(max_row);
     }
 
     /// Navigates to the previous or next file in the current diff session list.
@@ -158,7 +191,86 @@ impl GitLogController {
             .map_err(|error| error.to_string())
     }
 
-    /// Projects the active Diff viewer snapshot for emission.
+    /// Stages the active exact hunk via a revision-checked transaction and refreshes the diff.
+    pub(crate) fn stage_active_hunk(&mut self) -> Result<(), String> {
+        let started = Instant::now();
+        let (path, mode, prev_hunk, result) = {
+            let Some(repo) = self.repo.as_ref() else {
+                return Err("Git repository is unavailable".to_owned());
+            };
+            let Some(doc) = self.diff_doc.as_ref() else {
+                return Err("no active diff view".to_owned());
+            };
+            let path = doc.path().to_owned();
+            let mode = doc.mode().clone();
+            let res = execute_stage_hunk(repo, doc, self.diff_active_hunk);
+            (path, mode, self.diff_active_hunk, res)
+        };
+        match result {
+            Ok(()) => {
+                self.record_console("git stage hunk", started, Some(0), "");
+                self.reopen_after_hunk_mutation(&path, mode, prev_hunk)
+            }
+            Err(msg) => {
+                self.record_console("git stage hunk", started, Some(1), &msg);
+                Err(msg)
+            }
+        }
+    }
+
+    /// Reverts the active exact hunk (`IndexVsWorktree` worktree restore or `HeadVsIndex` unstage).
+    pub(crate) fn revert_active_hunk(&mut self) -> Result<(), String> {
+        let started = Instant::now();
+        let (path, mode, prev_hunk, result) = {
+            let Some(repo) = self.repo.as_ref() else {
+                return Err("Git repository is unavailable".to_owned());
+            };
+            let Some(doc) = self.diff_doc.as_ref() else {
+                return Err("no active diff view".to_owned());
+            };
+            let path = doc.path().to_owned();
+            let mode = doc.mode().clone();
+            let res = execute_revert_hunk(repo, doc, self.diff_active_hunk);
+            (path, mode, self.diff_active_hunk, res)
+        };
+        match result {
+            Ok(()) => {
+                self.record_console("git revert hunk", started, Some(0), "");
+                self.reopen_after_hunk_mutation(&path, mode, prev_hunk)
+            }
+            Err(msg) => {
+                self.record_console("git revert hunk", started, Some(1), &msg);
+                Err(msg)
+            }
+        }
+    }
+
+    fn reopen_after_hunk_mutation(
+        &mut self,
+        path: &str,
+        mode: DiffCompareMode,
+        prev_hunk: usize,
+    ) -> Result<(), String> {
+        self.open_diff_path(path, mode)?;
+        if let Some(doc) = &self.diff_doc {
+            let count = doc.hunk_count();
+            self.diff_active_hunk = if count == 0 {
+                0
+            } else {
+                prev_hunk.min(count - 1)
+            };
+            if count > 0 {
+                let positions = doc.hunk_row_positions();
+                if let Some((_, row_idx)) = positions.get(self.diff_active_hunk) {
+                    let max_row = doc.visible_rows().len().saturating_sub(1);
+                    self.diff_scroll_row = (*row_idx).min(max_row);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Projects the active Diff viewer snapshot for emission with scroll anchors and connectors.
     pub(crate) fn diff_projection(&self) -> Option<DiffViewData> {
         let doc = self.diff_doc.as_ref()?;
         let (left_badge, right_badge) = doc.mode().side_badges();
@@ -168,6 +280,20 @@ impl GitLogController {
                 summary.reason, summary.old_bytes, summary.new_bytes
             )
         });
+        let rows = doc.visible_rows();
+        let total_rows = rows.len();
+        let scroll_row = self.diff_scroll_row.min(total_rows.saturating_sub(1));
+        let window_rows = if self.diff_layout == DiffViewLayout::TopBottom {
+            Self::MAX_RENDERED_DIFF_ROWS / 2
+        } else {
+            Self::MAX_RENDERED_DIFF_ROWS
+        };
+        let viewport_top = scroll_row as f64 * DIFF_ROW_HEIGHT_PX;
+        let viewport_bottom = (scroll_row + window_rows) as f64 * DIFF_ROW_HEIGHT_PX;
+        let connectors =
+            compute_visible_connectors(&rows, DIFF_ROW_HEIGHT_PX, viewport_top, viewport_bottom)
+                .unwrap_or_default();
+        let scroll_anchors = doc.scroll_map().anchors().to_vec();
         Some(DiffViewData {
             path: doc.path().to_owned(),
             left_badge,
@@ -181,8 +307,12 @@ impl GitLogController {
             active_hunk: self.diff_active_hunk,
             file_index: self.diff_file_index,
             file_count: self.diff_file_list.len().max(1),
+            scroll_row,
+            total_rows,
             summary_notice,
-            rows: doc.visible_rows(),
+            rows,
+            scroll_anchors,
+            connectors,
         })
     }
 }

@@ -212,7 +212,8 @@ fn first_line_number(row: &DiffViewRow, left: bool) -> Option<u64> {
         return None;
     };
     match (row, left) {
-        (DiffRow::Equal(line), _) => Some(line.line_number()),
+        (DiffRow::Equal(line), true) => Some(line.line_number()),
+        (DiffRow::Equal(line), false) => Some(line.new_line_number()),
         (DiffRow::Removed(line), true) => Some(line.line_number()),
         (DiffRow::Added(line), false) => Some(line.line_number()),
         (DiffRow::Modified { old, .. }, true) => Some(old.line_number()),
@@ -225,7 +226,7 @@ fn update_line_cursors(row: &DiffRow, left: &mut u64, right: &mut u64) {
     match row {
         DiffRow::Equal(line) => {
             *left = line.line_number().saturating_add(1);
-            *right = line.line_number().saturating_add(1);
+            *right = line.new_line_number().saturating_add(1);
         }
         DiffRow::Removed(line) => *left = line.line_number().saturating_add(1),
         DiffRow::Added(line) => *right = line.line_number().saturating_add(1),

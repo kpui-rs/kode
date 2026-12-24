@@ -6,7 +6,10 @@ use kode_git::{CommitDetails, CommitFileTreeNode, DiffstatBlock};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, g3_action, icon_button, spacer};
+use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::G3Command;
+
+const MAX_VISIBLE_DETAIL_ROWS: usize = GitLogController::MAX_VISIBLE_DETAIL_ROWS;
 
 /// Emits metadata on top and changed-files tree (`+N -M` + 5-block diffstat) on bottom.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
@@ -114,9 +117,40 @@ fn emit_files_bottom(
                 g3_action(context, G3Command::GitLogToggleTreeFlat),
             );
         });
-        for (row_idx, item) in data.file_nodes.iter().take(48).enumerate() {
-            let row_node = node.child(100 + row_idx as u64);
+        let start = data
+            .details_scroll_offset
+            .min(data.file_nodes.len().saturating_sub(1));
+        for (offset, item) in data
+            .file_nodes
+            .iter()
+            .skip(start)
+            .take(MAX_VISIBLE_DETAIL_ROWS)
+            .enumerate()
+        {
+            let row_node = node.child(100 + (start + offset) as u64);
             emit_file_tree_row(writer, context, details, item, row_node);
+        }
+        let end = (start + MAX_VISIBLE_DETAIL_ROWS).min(data.file_nodes.len());
+        if start > 0 || end < data.file_nodes.len() {
+            let footer = node.child(21);
+            writer.container(footer, styles.diff_fold_bar, |writer| {
+                if start > 0 {
+                    let prev = footer.child(1);
+                    writer.begin_container(prev, styles.diff_badge);
+                    writer.on_click(g3_action(context, G3Command::GitLogDetailsScrollUp));
+                    writer.text_static(prev.child(1), context.styles.text.accent, "Prev Files");
+                    writer.end();
+                }
+                let range = format!("{}-{}/{}", start + 1, end, data.file_nodes.len());
+                writer.text_styled(footer.child(2), context.styles.text.dim, &range);
+                if end < data.file_nodes.len() {
+                    let next = footer.child(3);
+                    writer.begin_container(next, styles.diff_badge);
+                    writer.on_click(g3_action(context, G3Command::GitLogDetailsScrollDown));
+                    writer.text_static(next.child(1), context.styles.text.accent, "Next Files");
+                    writer.end();
+                }
+            });
         }
     });
 }

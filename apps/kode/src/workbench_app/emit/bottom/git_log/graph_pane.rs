@@ -6,14 +6,18 @@ use kode_git::GitLogCommit;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, g3_action, icon_button, spacer};
+use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::G3Command;
 
-const MAX_VISIBLE_COMMITS: usize = 30;
+const MAX_VISIBLE_COMMITS: usize = GitLogController::MAX_VISIBLE_GRAPH_COMMITS;
 
-/// Emits the center commit graph pane with filter controls and pagination footer.
+/// Emits the center commit graph pane with filter controls and pinned pagination footer.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
+    let start = data
+        .graph_scroll_offset
+        .min(data.commits.len().saturating_sub(1));
     writer.container(node, styles.log_center_pane, |writer| {
         if context.shell.git_filter_bar_open {
             emit_filter_bar(writer, context, node.child(1));
@@ -34,18 +38,52 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
                 context.styles.text.dim,
                 "No commits match the active filter.",
             );
-            return;
+        } else {
+            let rows = node.child(20);
+            writer.container(rows, styles.log_center_pane, |writer| {
+                for commit in data.commits.iter().skip(start).take(MAX_VISIBLE_COMMITS) {
+                    emit_commit_row(
+                        writer,
+                        context,
+                        commit,
+                        rows.child(100 + commit.handle.raw()),
+                    );
+                }
+            });
         }
-        for commit in data.commits.iter().take(MAX_VISIBLE_COMMITS) {
-            emit_commit_row(
-                writer,
-                context,
-                commit,
-                node.child(100 + commit.handle.raw()),
-            );
+        let end = (start + MAX_VISIBLE_COMMITS).min(data.commits.len());
+        if start > 0 || end < data.commits.len() || data.has_more {
+            emit_pagination_footer(writer, context, start, end, node.child(21));
+        }
+    });
+}
+
+fn emit_pagination_footer(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    start: usize,
+    end: usize,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let data = &context.view.git_log;
+    writer.container(node, styles.diff_fold_bar, |writer| {
+        if start > 0 {
+            let prev = node.child(1);
+            writer.begin_container(prev, styles.diff_badge);
+            writer.on_click(g3_action(context, G3Command::GitLogGraphPageUp));
+            writer.text_static(prev.child(1), context.styles.text.accent, "Prev Commits");
+            writer.end();
+        }
+        if end < data.commits.len() {
+            let next = node.child(2);
+            writer.begin_container(next, styles.diff_badge);
+            writer.on_click(g3_action(context, G3Command::GitLogGraphPageDown));
+            writer.text_static(next.child(1), context.styles.text.accent, "Next Commits");
+            writer.end();
         }
         if data.has_more {
-            let more = node.child(99_999);
+            let more = node.child(3);
             writer.begin_container(more, styles.diff_fold_bar);
             writer.on_click(g3_action(context, G3Command::GitLogLoadMore));
             writer.text_static(more.child(1), context.styles.text.accent, "加载更多提交…");

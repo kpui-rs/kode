@@ -57,10 +57,14 @@ pub(super) fn build_aligned_rows(ops: &[DiffOp], old: &[&str], new: &[&str]) -> 
         match ops[cursor] {
             DiffOp::Equal {
                 old: old_index,
-                new: _new_index,
+                new: new_index,
             } => {
                 if let Some(line) = old.get(old_index) {
-                    rows.push(DiffRow::Equal(DiffLine::new(old_index as u64 + 1, line)));
+                    rows.push(DiffRow::Equal(DiffLine::with_paired_line(
+                        old_index as u64 + 1,
+                        new_index as u64 + 1,
+                        line,
+                    )));
                 }
                 cursor += 1;
             }
@@ -135,8 +139,9 @@ fn append_rows(
             } => {
                 if let (Some(old_line), Some(_new_line)) = (old.get(old_index), new.get(new_index))
                 {
-                    rows.push(DiffRow::Equal(DiffLine::new(
+                    rows.push(DiffRow::Equal(DiffLine::with_paired_line(
                         old_index as u64 + 1,
+                        new_index as u64 + 1,
                         old_line,
                     )));
                 }

@@ -296,10 +296,14 @@ fn load_changed_files(
     parent: Option<&GitOid>,
 ) -> Result<Vec<CommitChangedFile>, GitError> {
     let mut numstat_args = vec![
+        OsString::from("-c"),
+        OsString::from("core.quotepath=false"),
         OsString::from("diff-tree"),
         OsString::from("--no-commit-id"),
     ];
     let mut status_args = vec![
+        OsString::from("-c"),
+        OsString::from("core.quotepath=false"),
         OsString::from("diff-tree"),
         OsString::from("--no-commit-id"),
     ];
@@ -307,8 +311,18 @@ fn load_changed_files(
         numstat_args.push(OsString::from("--root"));
         status_args.push(OsString::from("--root"));
     }
-    numstat_args.extend([OsString::from("-r"), OsString::from("--numstat")]);
-    status_args.extend([OsString::from("-r"), OsString::from("--name-status")]);
+    numstat_args.extend([
+        OsString::from("-r"),
+        OsString::from("-M"),
+        OsString::from("--numstat"),
+        OsString::from("-z"),
+    ]);
+    status_args.extend([
+        OsString::from("-r"),
+        OsString::from("-M"),
+        OsString::from("--name-status"),
+        OsString::from("-z"),
+    ]);
     if let Some(p) = parent {
         numstat_args.push(OsString::from(p.as_str()));
         status_args.push(OsString::from(p.as_str()));
@@ -316,22 +330,40 @@ fn load_changed_files(
     numstat_args.push(OsString::from(commit.as_str()));
     status_args.push(OsString::from(commit.as_str()));
 
-    let status_map = parse_status_map(&String::from_utf8_lossy(
-        &repo.run_readonly_checked(&status_args, "git diff-tree --name-status")?,
-    ));
+    let status_raw = repo.run_readonly_checked(&status_args, "git diff-tree --name-status")?;
+    let status_map = parse_status_map_z(&status_raw);
     let numstat_raw = repo.run_readonly_checked(&numstat_args, "git diff-tree --numstat")?;
+    Ok(parse_numstat_z(&numstat_raw, &status_map))
+}
+
+/// Parses NUL-delimited `git diff-tree --numstat -z` records including rename/copy pairs.
+fn parse_numstat_z(raw: &[u8], status_map: &BTreeMap<String, String>) -> Vec<CommitChangedFile> {
     let mut files = Vec::new();
-    for line in String::from_utf8_lossy(&numstat_raw).lines() {
-        let mut parts = line.splitn(3, '\t');
+    let mut records = raw.split(|&byte| byte == 0);
+    while let Some(header) = records.next() {
+        if header.is_empty() {
+            continue;
+        }
+        let header_text = String::from_utf8_lossy(header);
+        let mut parts = header_text.splitn(3, '\t');
         let (Some(add_raw), Some(del_raw), Some(path_raw)) =
             (parts.next(), parts.next(), parts.next())
         else {
             continue;
         };
+        let path = if path_raw.is_empty() {
+            // Rename/copy entries emit `<add>\t<del>\t\0<old_path>\0<new_path>\0` under `-z`.
+            let _old_path = records.next();
+            let Some(new_path_bytes) = records.next() else {
+                continue;
+            };
+            String::from_utf8_lossy(new_path_bytes).into_owned()
+        } else {
+            path_raw.to_owned()
+        };
         let binary = add_raw == "-" || del_raw == "-";
         let added = add_raw.parse::<u64>().unwrap_or(0);
         let removed = del_raw.parse::<u64>().unwrap_or(0);
-        let path = path_raw.replace('\\', "/");
         let status = status_map
             .get(&path)
             .cloned()
@@ -345,18 +377,30 @@ fn load_changed_files(
             bars: compute_diffstat_bars(added, removed),
         });
     }
-    Ok(files)
+    files
 }
 
-fn parse_status_map(raw: &str) -> BTreeMap<String, String> {
+/// Parses NUL-delimited `git diff-tree --name-status -z` records including rename/copy pairs.
+fn parse_status_map_z(raw: &[u8]) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    for line in raw.lines() {
-        let parts: Vec<&str> = line.split('\t').collect();
-        if parts.len() >= 2 {
-            let badge = parts[0].chars().next().unwrap_or('M').to_string();
-            let path = parts[parts.len() - 1].replace('\\', "/");
-            map.insert(path, badge);
+    let mut records = raw.split(|&byte| byte == 0);
+    while let Some(status_bytes) = records.next() {
+        if status_bytes.is_empty() {
+            continue;
         }
+        let status_text = String::from_utf8_lossy(status_bytes);
+        let code = status_text.chars().next().unwrap_or('M');
+        let path_bytes = if matches!(code, 'R' | 'C') {
+            let _old_path = records.next();
+            records.next()
+        } else {
+            records.next()
+        };
+        let Some(bytes) = path_bytes else {
+            break;
+        };
+        let path = String::from_utf8_lossy(bytes).into_owned();
+        map.insert(path, code.to_string());
     }
     map
 }
