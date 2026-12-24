@@ -3,6 +3,7 @@
 //! Shared native and headless runtime construction for the stateful Kode workbench.
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 
 use kode_core::WorkbenchSettings;
@@ -10,7 +11,7 @@ use kpui::host::RuntimeHost;
 use kpui::prelude::{AppRuntime, HeadlessHost, ThemeTokens, WindowConfig};
 use kpui::types::ScopeId;
 
-use crate::workbench_app::{KodeWorkbench, WorkbenchApp, current_workspace_root};
+use crate::workbench_app::{KodeWorkbench, WorkbenchApp};
 
 pub(crate) const WINDOW_TITLE: &str = "kode  Project / File  Quick Open";
 pub(crate) const DEFAULT_VIEWPORT: kpui::types::Size<kpui::prelude::Px> =
@@ -27,8 +28,8 @@ pub(crate) struct WorkbenchSession<H: RuntimeHost> {
 fn create_workbench_runtime<H: RuntimeHost>(
     settings: &WorkbenchSettings,
     host: H,
+    root: impl AsRef<Path>,
 ) -> Result<WorkbenchSession<H>, String> {
-    let root = current_workspace_root()?;
     let controller = Rc::new(RefCell::new(KodeWorkbench::new(root)?));
     let app = WorkbenchApp::new(Rc::clone(&controller), settings);
     let mut runtime = AppRuntime::new(app, host)
@@ -51,9 +52,10 @@ fn create_workbench_runtime<H: RuntimeHost>(
 pub(crate) fn fixture_smoke_summary(
     settings: &WorkbenchSettings,
     descriptor: &WindowConfig,
+    root: impl AsRef<Path>,
 ) -> Result<String, String> {
     let host = HeadlessHost::new(descriptor.initial_size());
-    let session = create_workbench_runtime(settings, host)
+    let session = create_workbench_runtime(settings, host, root)
         .map_err(|error| format!("headless workbench frame build failed: {error}"))?;
     let slots = session
         .runtime
@@ -99,10 +101,11 @@ pub(crate) fn fixture_smoke_summary(
 pub(crate) fn run_native_workbench(
     settings: &WorkbenchSettings,
     descriptor: WindowConfig,
+    root: impl AsRef<Path>,
 ) -> Result<(), String> {
     let host = kpui::host::windows::WindowsRuntimeHost::new(descriptor)
         .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
-    let mut session = create_workbench_runtime(settings, host)
+    let mut session = create_workbench_runtime(settings, host, root)
         .map_err(|error| format!("native workbench composition failed: {error}"))?;
     session
         .runtime
@@ -115,6 +118,7 @@ pub(crate) fn run_native_workbench(
 pub(crate) fn run_native_workbench(
     _settings: &WorkbenchSettings,
     _descriptor: WindowConfig,
+    _root: impl AsRef<Path>,
 ) -> Result<(), String> {
     Err("native Kode desktop launch requires KPUI's Windows desktop host".to_owned())
 }
@@ -128,7 +132,7 @@ mod tests {
     fn fixture_smoke_emits_workbench_text_and_quads() {
         let settings = WorkbenchSettings::new();
         let descriptor = WindowConfig::new(WINDOW_TITLE, DEFAULT_VIEWPORT);
-        let summary = fixture_smoke_summary(&settings, &descriptor)
+        let summary = fixture_smoke_summary(&settings, &descriptor, env!("CARGO_MANIFEST_DIR"))
             .unwrap_or_else(|error| panic!("fixture smoke failed: {error}"));
         assert!(summary.contains("\"text_nodes\":"));
         assert!(summary.contains("\"quads\":"));

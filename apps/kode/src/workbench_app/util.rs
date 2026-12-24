@@ -2,7 +2,7 @@
 
 //! Small workspace path and visible-source helpers used at the application boundary.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kode_buffer::{ByteOffset, DocumentId, TextBuffer};
@@ -46,6 +46,27 @@ pub(crate) fn visible_lines(tab: &DocumentTab) -> Vec<String> {
 pub(crate) fn current_workspace_root() -> Result<PathBuf, String> {
     std::env::current_dir()
         .map_err(|error| format!("current workspace directory unavailable: {error}"))
+}
+
+/// Picks the first small UTF-8 entry file so new workspaces open real project source.
+pub(super) fn startup_entry_file(root: &Path) -> Option<&'static str> {
+    [
+        "apps/kode/src/main.rs",
+        "src/main.rs",
+        "src/lib.rs",
+        "Cargo.toml",
+        "README.md",
+    ]
+    .into_iter()
+    .find(|candidate| {
+        let path = root.join(candidate);
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            return false;
+        };
+        metadata.is_file()
+            && metadata.len() <= 256 * 1024
+            && std::fs::read(&path).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok())
+    })
 }
 
 /// Computes one-based line and Unicode-scalar column values for a bounded document offset.

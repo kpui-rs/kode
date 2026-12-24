@@ -54,9 +54,10 @@ pub(crate) struct ChromeStyles {
     pub(crate) code: StyleId,
     pub(crate) panel: StyleId,
     pub(crate) panel_tabs: StyleId,
+    pub(crate) panel_body: StyleId,
     pub(crate) panel_label: StyleId,
     pub(crate) statusbar: StyleId,
-    pub(crate) status_spacer: StyleId,
+    pub(crate) spacer: StyleId,
     pub(crate) status_item: StyleId,
 }
 
@@ -73,8 +74,9 @@ struct ChromeContainerStyles {
     editor_surface: StyleId,
     panel: StyleId,
     panel_tabs: StyleId,
+    panel_body: StyleId,
     statusbar: StyleId,
-    status_spacer: StyleId,
+    spacer: StyleId,
 }
 
 /// Groups the workspace shell styles so registration order remains explicit.
@@ -96,13 +98,14 @@ struct ChromeEditorPanelContainers {
     editor_surface: StyleId,
     panel: StyleId,
     panel_tabs: StyleId,
+    panel_body: StyleId,
 }
 
 /// Groups the status row and its flexible trailing spacer.
 #[derive(Clone, Copy, Debug)]
 struct ChromeStatusContainers {
     statusbar: StyleId,
-    status_spacer: StyleId,
+    spacer: StyleId,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,9 +150,10 @@ pub(crate) fn register_styles(
         code: text.code,
         panel: containers.panel,
         panel_tabs: containers.panel_tabs,
+        panel_body: containers.panel_body,
         panel_label: text.panel_label,
         statusbar: containers.statusbar,
-        status_spacer: containers.status_spacer,
+        spacer: containers.spacer,
         status_item: text.status_item,
     })
 }
@@ -175,8 +179,9 @@ fn register_containers(
         editor_surface: editor_panel.editor_surface,
         panel: editor_panel.panel,
         panel_tabs: editor_panel.panel_tabs,
+        panel_body: editor_panel.panel_body,
         statusbar: status.statusbar,
-        status_spacer: status.status_spacer,
+        spacer: status.spacer,
     })
 }
 
@@ -193,29 +198,39 @@ fn register_shell_containers(
             rgb(11, 14, 20),
             font_size,
         )?,
-        titlebar: container(
+        titlebar: container_with_border(
             setup,
-            row(grow(), Sizing::Fixed(tokens.titlebar_height), Px(16.0)),
+            row(grow(), Sizing::Fixed(tokens.titlebar_height), Px(16.0)).with_gap(Px(16.0)),
             rgb(17, 21, 32),
             font_size,
+            Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)),
         )?,
         body: container(
             setup,
-            row(grow(), grow(), Px(0.0)),
+            row(grow(), grow_min_zero(), Px(0.0)),
             rgb(11, 14, 20),
             font_size,
         )?,
-        activity: container(
+        activity: container_with_border(
             setup,
-            column(Sizing::Fixed(tokens.activity_width), grow(), Px(8.0)),
+            column(Sizing::Fixed(tokens.activity_width), grow(), Px(8.0))
+                .with_gap(Px(10.0))
+                .with_align_items(AlignItems::Center),
             rgb(17, 21, 32),
             font_size,
+            Edges::new(Px(0.0), Px(1.0), Px(0.0), Px(0.0)),
         )?,
-        explorer: container(
+        explorer: container_with_border(
             setup,
-            column(Sizing::Fixed(Px(248.0)), grow(), Px(12.0)),
+            LayoutStyle::new()
+                .with_display(DisplayMode::Scroll)
+                .with_width(Sizing::Fixed(Px(248.0)))
+                .with_height(grow_min_zero())
+                .with_padding(Edges::all(Px(12.0)))
+                .with_gap(Px(4.0)),
             rgb(19, 26, 38),
             font_size,
+            Edges::new(Px(0.0), Px(1.0), Px(0.0), Px(0.0)),
         )?,
         tree_row: container(
             setup,
@@ -235,32 +250,41 @@ fn register_editor_panel_containers(
     Ok(ChromeEditorPanelContainers {
         editor: container(
             setup,
-            column(grow(), grow(), Px(0.0)),
+            column(grow(), grow_min_zero(), Px(0.0)),
             rgb(11, 14, 20),
             font_size,
         )?,
-        tabbar: container(
+        tabbar: container_with_border(
             setup,
-            row(grow(), Sizing::Fixed(tokens.tabbar_height), Px(12.0)),
+            row(grow(), Sizing::Fixed(tokens.tabbar_height), Px(12.0)).with_gap(Px(16.0)),
             rgb(17, 21, 32),
             font_size,
+            Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)),
         )?,
         editor_surface: container(
             setup,
-            column(grow(), grow(), Px(20.0)),
+            column(grow(), grow_min_zero(), Px(20.0)).with_gap(Px(4.0)),
             rgb(11, 14, 20),
             font_size,
         )?,
-        panel: container(
+        panel: container_with_border(
             setup,
             column(grow(), Sizing::Fixed(Px(148.0)), Px(0.0)),
             rgb(17, 21, 32),
             font_size,
+            Edges::new(Px(1.0), Px(0.0), Px(0.0), Px(0.0)),
         )?,
-        panel_tabs: container(
+        panel_tabs: container_with_border(
             setup,
-            row(grow(), Sizing::Fixed(Px(32.0)), Px(12.0)),
+            row(grow(), Sizing::Fixed(Px(32.0)), Px(12.0)).with_gap(Px(16.0)),
             rgb(19, 26, 38),
+            font_size,
+            Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)),
+        )?,
+        panel_body: container(
+            setup,
+            column(grow(), grow_min_zero(), Px(12.0)),
+            rgb(17, 21, 32),
             font_size,
         )?,
     })
@@ -272,13 +296,14 @@ fn register_status_containers(
     tokens: WorkbenchLayoutTokens,
 ) -> Result<ChromeStatusContainers, RegisterError> {
     Ok(ChromeStatusContainers {
-        statusbar: container(
+        statusbar: container_with_border(
             setup,
-            row(grow(), Sizing::Fixed(tokens.statusbar_height), Px(12.0)),
+            row(grow(), Sizing::Fixed(tokens.statusbar_height), Px(12.0)).with_gap(Px(16.0)),
             rgb(31, 42, 58),
             Px(12.0),
+            Edges::new(Px(1.0), Px(0.0), Px(0.0), Px(0.0)),
         )?,
-        status_spacer: intern(
+        spacer: intern(
             setup,
             StyleEntry::new().with_layout(LayoutStyle::new().with_width(grow())),
         )?,
@@ -311,12 +336,25 @@ fn container(
     background: Color,
     font_size: Px,
 ) -> Result<StyleId, RegisterError> {
+    container_with_border(setup, layout, background, font_size, Edges::all(Px(0.0)))
+}
+
+/// Adds subtle hairline borders to structural chrome regions without altering their fill.
+fn container_with_border(
+    setup: &mut AppSetup<'_, ValueState<()>, ()>,
+    layout: LayoutStyle,
+    background: Color,
+    font_size: Px,
+    border_widths: Edges<Px>,
+) -> Result<StyleId, RegisterError> {
     intern(
         setup,
         StyleEntry::new().with_layout(layout).with_paint(
             PaintStyle::new()
                 .with_background(ColorVal::literal(background))
                 .with_foreground(ColorVal::literal(rgb(230, 234, 242)))
+                .with_border_color(ColorVal::literal(rgb(32, 42, 58)))
+                .with_border_widths(border_widths)
                 .with_font_size(font_size),
         ),
     )
@@ -378,6 +416,15 @@ const fn grow() -> Sizing {
     Sizing::Grow {
         weight: 1.0,
         min: None,
+        max: None,
+    }
+}
+
+/// Allows a flexible region to collapse below its content so fixed chrome stays visible.
+const fn grow_min_zero() -> Sizing {
+    Sizing::Grow {
+        weight: 1.0,
+        min: Some(Px(0.0)),
         max: None,
     }
 }

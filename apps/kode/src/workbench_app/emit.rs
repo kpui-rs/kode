@@ -25,7 +25,10 @@ pub(crate) fn emit_workbench(writer: &mut SlotWriter, styles: ChromeStyles, view
 fn emit_titlebar(writer: &mut SlotWriter, styles: ChromeStyles, view: &WorkbenchView) {
     writer.container(key("kode/titlebar"), styles.titlebar, |writer| {
         writer.text_static(key("kode/titlebar/brand"), styles.title, "kode");
-        writer.text(key("kode/titlebar/workspace"), &view.title);
+        writer.text_static(key("kode/titlebar/separator"), styles.detail, "/");
+        writer.text_styled(key("kode/titlebar/workspace"), styles.detail, &view.title);
+        writer.begin_container(key("kode/titlebar/spacer"), styles.spacer);
+        writer.end();
         writer.text_static(
             key("kode/titlebar/quick-open"),
             styles.detail,
@@ -121,7 +124,9 @@ fn emit_bottom_panel(writer: &mut SlotWriter, styles: ChromeStyles, view: &Workb
             );
             writer.text_static(key("kode/panel/tab/output"), styles.panel_label, "Output");
         });
-        writer.text(key("kode/panel/terminal-state"), view.terminal_label);
+        writer.container(key("kode/panel/body"), styles.panel_body, |writer| {
+            writer.text(key("kode/panel/terminal-state"), view.terminal_label);
+        });
     });
 }
 
@@ -131,7 +136,7 @@ fn emit_statusbar(writer: &mut SlotWriter, styles: ChromeStyles, view: &Workbenc
         writer.text_styled(key("kode/status/branch"), styles.status_item, &view.branch);
         let changes = format!("Changes {}", view.changes);
         writer.text_styled(key("kode/status/changes"), styles.status_item, &changes);
-        writer.begin_container(key("kode/status/spacer"), styles.status_spacer);
+        writer.begin_container(key("kode/status/spacer"), styles.spacer);
         writer.end();
         let cursor = format!("Ln {}, Col {}", view.cursor_line, view.cursor_column);
         writer.text_styled(key("kode/status/cursor"), styles.status_item, &cursor);

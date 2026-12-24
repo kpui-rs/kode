@@ -27,7 +27,7 @@ use super::git::GitPanel;
 use super::lsp::LspIntegration;
 use super::preview::PreviewRouter;
 use super::terminal::TerminalSlot;
-use super::util::{cursor_coordinates, next_document_id};
+use super::util::{cursor_coordinates, next_document_id, startup_entry_file};
 use crate::explorer::ExplorerController;
 use crate::search_panel::SearchPanelController;
 
@@ -135,10 +135,7 @@ impl KodeWorkbench {
         if let Some(directory) = initial_directory {
             workbench.expand_directory(&directory)?;
         }
-        let startup_document = ["apps/kode/src/main.rs", "src/main.rs"]
-            .into_iter()
-            .find(|candidate| workbench.root.join(candidate).is_file());
-        if let Some(path) = startup_document {
+        if let Some(path) = startup_entry_file(&workbench.root) {
             workbench.open_file(path)?;
         }
         Ok(workbench)

@@ -4,6 +4,7 @@
 
 //! Native Kode entry point with earliest PTY helper dispatch and clean product CLI modes.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 mod explorer;
@@ -17,9 +18,9 @@ use kode_core::WorkbenchSettings;
 use kpui::prelude::WindowConfig;
 use workbench_app::{current_workspace_root, inspect_summary_json};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum CliMode {
-    Launch,
+    Launch(Option<PathBuf>),
     FixtureSmoke,
     CheckConfig,
     InspectSummary,
@@ -37,14 +38,15 @@ fn build_startup_window_config(settings: &WorkbenchSettings) -> Result<WindowCon
 /// Parses public application flags after the private PTY helper switch was handled in `main`.
 fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
     match args {
-        [] => Ok(CliMode::Launch),
+        [] => Ok(CliMode::Launch(None)),
         [flag] if flag == "--fixture-smoke" => Ok(CliMode::FixtureSmoke),
         [flag] if flag == "--check-config" => Ok(CliMode::CheckConfig),
         [flag] if flag == "--inspect-summary" || flag == "--inspect" => {
             Ok(CliMode::InspectSummary)
         }
+        [path] if !path.starts_with('-') => Ok(CliMode::Launch(Some(PathBuf::from(path)))),
         [unknown] => Err(format!(
-            "unknown argument '{unknown}'. Usage: kode [--fixture-smoke|--check-config|--inspect-summary]"
+            "unknown argument '{unknown}'. Usage: kode [path] [--fixture-smoke|--check-config|--inspect-summary]"
         )),
         _ => Err(
             "expected at most one option. Usage: kode [--fixture-smoke|--check-config|--inspect-summary]"
@@ -67,10 +69,16 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             descriptor.initial_size().width.0,
             descriptor.initial_size().height.0,
         )),
-        CliMode::FixtureSmoke => fixture_smoke_summary(&settings, &descriptor),
+        CliMode::FixtureSmoke => {
+            fixture_smoke_summary(&settings, &descriptor, current_workspace_root()?)
+        }
         CliMode::InspectSummary => inspect_summary_json(current_workspace_root()?),
-        CliMode::Launch => {
-            run_native_workbench(&settings, descriptor)?;
+        CliMode::Launch(path) => {
+            let root = match path {
+                Some(path) => path,
+                None => current_workspace_root()?,
+            };
+            run_native_workbench(&settings, descriptor, root)?;
             Ok("Kode closed cleanly.".to_owned())
         }
     }
@@ -128,7 +136,7 @@ mod tests {
     /// Parses the absence of user flags as the real native launch mode.
     #[test]
     fn cli_defaults_to_native_launch_mode() {
-        assert_eq!(parse_cli_args(&[]), Ok(CliMode::Launch));
+        assert_eq!(parse_cli_args(&[]), Ok(CliMode::Launch(None)));
     }
 
     /// Parses the bounded one-frame headless smoke mode.
@@ -164,6 +172,21 @@ mod tests {
     #[test]
     fn cli_unknown_flag_returns_human_readable_usage() {
         let error = match parse_cli_args(&["--unknown".to_owned()]) {
+            Ok(mode) => panic!("unknown flag unexpectedly parsed as {mode:?}"),
+            Err(error) => error,
+        };
+        assert!(error.contains("unknown argument '--unknown'"));
+        assert!(error.contains("Usage: kode"));
+    }
+
+    /// Parses one positional workspace path while still rejecting unknown long flags.
+    #[test]
+    fn cli_parses_positional_workspace_path_and_rejects_unknown_flags() {
+        assert_eq!(
+            parse_cli_args(&[String::from("workspace")]),
+            Ok(CliMode::Launch(Some(PathBuf::from("workspace"))))
+        );
+        let error = match parse_cli_args(&[String::from("--unknown")]) {
             Ok(mode) => panic!("unknown flag unexpectedly parsed as {mode:?}"),
             Err(error) => error,
         };
