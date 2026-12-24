@@ -104,8 +104,8 @@ enum WorkerBackend {
     LoopbackDelayed(Duration),
 }
 
-/// Starts one terminal worker from a single ownership bundle.
-pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<()>> {
+/// Starts one worker whose join result carries transport cleanup failure after startup.
+pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<io::Result<()>>> {
     thread::Builder::new()
         .name("kode-terminal-pty".to_owned())
         .spawn(move || {
@@ -132,7 +132,8 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<()>> {
                     credit.fail();
                     published.transition(TerminalSessionState::Faulted);
                     published.ready.notify_all();
-                    return;
+                    // Startup errors use `ready`; established sessions return shutdown errors.
+                    return Ok(());
                 }
             };
             let _exit_guard = WorkerExitGuard {
@@ -154,7 +155,7 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<()>> {
                 last_revision: TerminalRevision::INITIAL,
                 next_frame: Instant::now() + FRAME_INTERVAL,
                 read_buffer: [0_u8; NATIVE_READ_CAPACITY],
-            });
+            })
         })
 }
 
@@ -221,13 +222,13 @@ fn spawn_platform_pty(_command: &str, _cols: u16, _rows: u16) -> io::Result<Box<
 }
 
 /// Runs the worker context while keeping the thread entry point argument bundle narrow.
-fn worker_loop(context: WorkerContext) {
-    context.run();
+fn worker_loop(context: WorkerContext) -> io::Result<()> {
+    context.run()
 }
 
 impl WorkerContext {
-    /// Runs transport polling, command handling, and frame publication until shutdown.
-    fn run(mut self) {
+    /// Runs transport polling and returns the final transport cleanup result.
+    fn run(mut self) -> io::Result<()> {
         loop {
             if !self
                 .published
@@ -265,7 +266,7 @@ impl WorkerContext {
                 self.publish_frame();
             }
         }
-        self.finish();
+        self.finish()
     }
 
     /// Pumps native output and pending input without holding the command receiver.
@@ -412,22 +413,21 @@ impl WorkerContext {
         self.next_frame = Instant::now() + FRAME_INTERVAL;
     }
 
-    /// Flushes decoder state and closes the selected transport before publishing exit status.
-    fn finish(&mut self) {
+    /// Flushes decoder state, closes the transport, and returns any cleanup failure.
+    fn finish(&mut self) -> io::Result<()> {
         self.decoder.finish(&mut ParserTarget {
             parser: &mut self.parser,
             sink: &mut self.grid,
         });
-        match &mut self.backend {
-            WorkerBackend::Pty(pty) => {
-                let _ = pty.shutdown();
-            }
-            WorkerBackend::Helper(client) => {
-                let _ = client.shutdown();
-            }
-            WorkerBackend::Loopback => {}
+        let shutdown_result = match &mut self.backend {
+            WorkerBackend::Pty(pty) => pty.shutdown(),
+            WorkerBackend::Helper(client) => client.shutdown().map_err(helper_io_error),
+            WorkerBackend::Loopback => Ok(()),
             #[cfg(test)]
-            WorkerBackend::LoopbackDelayed(_) => {}
+            WorkerBackend::LoopbackDelayed(_) => Ok(()),
+        };
+        if shutdown_result.is_err() {
+            self.mark_faulted();
         }
         let status = if self
             .published
@@ -444,6 +444,7 @@ impl WorkerContext {
             .store(false, std::sync::atomic::Ordering::Release);
         self.published.ready.notify_all();
         self.published.transition(status);
+        shutdown_result
     }
 
     /// Fails queued receipts and write credit after an explicit transport error.

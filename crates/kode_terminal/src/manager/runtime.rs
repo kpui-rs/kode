@@ -4,8 +4,6 @@
 
 mod teardown;
 
-pub(crate) use teardown::reaper_main;
-
 use super::TerminalSessionManager;
 use super::state::{
     ManagerInner, SessionEntry, allocate_id_locked, event_hook, fallback_active_locked,

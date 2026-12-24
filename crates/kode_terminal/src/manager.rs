@@ -16,6 +16,8 @@ mod types;
 #[cfg(test)]
 mod fault_tests;
 #[cfg(test)]
+mod rework_tests;
+#[cfg(test)]
 mod tests;
 
 pub use types::*;
@@ -24,9 +26,7 @@ use crate::{GridDelta, PtyTransport, TerminalSession};
 use kpui::platform::CoalescedWaker;
 use state::{ManagerInner, ManagerState, lock_recover};
 use std::io;
-use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 /// Owns independent terminal sessions and their non-owning view metadata.
 pub struct TerminalSessionManager {
@@ -37,7 +37,6 @@ impl TerminalSessionManager {
     /// Creates a manager with an injectable rising-edge wake notifier.
     #[must_use]
     pub fn new(wake: TerminalWakeNotifier) -> Self {
-        let (sender, receiver) = channel();
         let inner = Arc::new(ManagerInner {
             state: Mutex::new(ManagerState {
                 sessions: Default::default(),
@@ -47,22 +46,13 @@ impl TerminalSessionManager {
                 pending_spawns: 0,
                 pending_teardowns: 0,
                 completed_teardowns: Default::default(),
-                reaper_stop_requested: false,
-                reaper_finished: false,
+                reaper_joins: Vec::new(),
+                pending_reaper_registrations: 0,
             }),
             changed: Default::default(),
             wake,
             wake_latch: CoalescedWaker::new(),
-            reaper_sender: sender,
-            reaper_join: Mutex::new(None),
         });
-        let weak = Arc::downgrade(&inner);
-        let reaper = thread::Builder::new()
-            .name("kode-terminal-reaper".to_owned())
-            .spawn(move || runtime::reaper_main(receiver, weak));
-        if let Ok(handle) = reaper {
-            *lock_recover(&inner.reaper_join) = Some(handle);
-        }
         Self { inner }
     }
 
