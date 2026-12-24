@@ -100,7 +100,7 @@ where
         let before = capture_guard(repo)?;
         let repo_op_state = detect_repo_op_state(repo);
         let reflog_enabled = read_reflog_enabled(repo);
-        let reflog_count = read_reflog_count(repo, before.head_oid.as_ref())?;
+        let reflog_count = read_reflog_count(repo, reflog_enabled, before.head_oid.as_ref());
         let status = repo.status()?;
         on_after_status(attempt);
         if verify_guard_after(repo, &before)? {

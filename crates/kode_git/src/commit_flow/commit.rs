@@ -13,6 +13,8 @@ use crate::git::{GitCliRepo, GitError, GitObjectId, IndexFingerprint};
 #[cfg(test)]
 pub(super) use self::reviewed::capture_reviewed_commit_view_with_hook;
 use self::reviewed::{ReviewedCommitView, capture_reviewed_commit_view};
+#[cfg(test)]
+pub(super) use self::verify::reflog_count_drifted;
 use self::verify::{finalize_commit_result, read_commit_parents};
 use super::ChangeTreeEntry;
 
@@ -61,7 +63,7 @@ pub struct CommitPreflightSnapshot {
     reviewed_tree_oid: GitObjectId,
     repo_op_state: RepoOpState,
     staged_file_count: usize,
-    reflog_count: u64,
+    reflog_count: Option<u64>,
     reflog_enabled: bool,
 }
 
@@ -117,9 +119,10 @@ impl CommitPreflightSnapshot {
         self.staged_file_count
     }
 
-    /// Returns the pre-commit `HEAD` reflog depth (`0` for unborn `HEAD` or absent reflog).
+    /// Returns the pre-commit `HEAD` reflog depth, `Some(0)` for a confirmed unborn `HEAD` or
+    /// zero-entry reflog, or `None` when reflog is disabled or unreadable.
     #[must_use]
-    pub const fn reflog_count(&self) -> u64 {
+    pub const fn reflog_count(&self) -> Option<u64> {
         self.reflog_count
     }
 
@@ -127,6 +130,11 @@ impl CommitPreflightSnapshot {
     #[must_use]
     pub const fn reflog_enabled(&self) -> bool {
         self.reflog_enabled
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_reflog_count_for_test(&mut self, count: Option<u64>) {
+        self.reflog_count = count;
     }
 }
 
