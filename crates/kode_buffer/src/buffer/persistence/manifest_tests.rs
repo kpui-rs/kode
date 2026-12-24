@@ -14,8 +14,12 @@ use crate::{
     SaveIntent, WalGeneration,
 };
 
-use super::manifest::{ContentDigest, RecoveryStatus, SaveOperationId};
+use super::manifest::{
+    ContentDigest, RecoveryManifest, RecoveryStatus, SaveOperationId, decode_manifest,
+    encode_manifest,
+};
 use super::stream::{CleanupPolicy, Rotation};
+use crate::buffer::mmap_paged::{FNV_OFFSET, fnv1a_update};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 
@@ -367,4 +371,122 @@ fn operation_ids_are_monotonic_and_never_wrap() {
     let first = SaveOperationId::new(1);
     assert_eq!(first.next().map(|value| value.raw()), Some(2));
     assert_eq!(SaveOperationId::new(u64::MAX).next(), None);
+}
+
+#[test]
+fn original_v1_payload_defaults_new_lineage_fields() {
+    let manifest = RecoveryManifest::new(RecoveryId::from_bytes([3; 16]), None);
+    let mut bytes = ok(encode_manifest(&manifest));
+    let payload_len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+    assert_eq!(&bytes[bytes.len() - 3..], [0, 0, 0]);
+    bytes.truncate(bytes.len() - 3);
+    bytes[12..16].copy_from_slice(&((payload_len - 3) as u32).to_le_bytes());
+    let mut checksum = fnv1a_update(FNV_OFFSET, &bytes[..16]);
+    checksum = fnv1a_update(checksum, &bytes[24..]);
+    bytes[16..24].copy_from_slice(&checksum.to_le_bytes());
+
+    let decoded = ok(decode_manifest(&bytes));
+    assert!(decoded.previous_save().is_none());
+    assert_eq!(decoded.quarantined_generation(), None);
+    assert_eq!(decoded.supersedes_recovery_id(), None);
+}
+
+#[test]
+fn supersedes_recovery_id_round_trips_and_pre_supersession_v1_defaults_none() {
+    let pred = RecoveryId::from_bytes([0x11; 16]);
+    let manifest = RecoveryManifest::new(RecoveryId::from_bytes([0x22; 16]), None)
+        .with_supersedes_recovery_id(pred);
+    let bytes = ok(encode_manifest(&manifest));
+    let decoded = ok(decode_manifest(&bytes));
+    assert_eq!(decoded.supersedes_recovery_id(), Some(pred));
+
+    let empty = RecoveryManifest::new(RecoveryId::from_bytes([0x22; 16]), None);
+    let mut legacy = ok(encode_manifest(&empty));
+    let payload_len = u32::from_le_bytes([legacy[12], legacy[13], legacy[14], legacy[15]]) as usize;
+    assert_eq!(legacy.last().copied(), Some(0));
+    legacy.pop();
+    legacy[12..16].copy_from_slice(&((payload_len - 1) as u32).to_le_bytes());
+    let mut checksum = fnv1a_update(FNV_OFFSET, &legacy[..16]);
+    checksum = fnv1a_update(checksum, &legacy[24..]);
+    legacy[16..24].copy_from_slice(&checksum.to_le_bytes());
+    let decoded_legacy = ok(decode_manifest(&legacy));
+    assert_eq!(decoded_legacy.supersedes_recovery_id(), None);
+    let self_ref = RecoveryManifest::new(pred, None).with_supersedes_recovery_id(pred);
+    assert!(encode_manifest(&self_ref).is_err());
+}
+
+#[test]
+fn transitive_supersession_and_unestablished_successor_rules() {
+    let directory = TestDir::new();
+    let target = directory.path("doc.txt");
+    ok(fs::write(&target, b"a"));
+    let doc_id = DocumentId::new(8_180);
+    let (id_a, id_b, id_c, id_fake) = (
+        RecoveryId::from_bytes([0xA1; 16]),
+        RecoveryId::from_bytes([0xB2; 16]),
+        RecoveryId::from_bytes([0xC3; 16]),
+        RecoveryId::from_bytes([0xD4; 16]),
+    );
+    let stream_a = ok(RecoveryStream::open_with_root(
+        &directory.0,
+        &target,
+        doc_id,
+        id_a,
+    ));
+    append(&stream_a, 1, "a", "b");
+    let fake_paths = ok(super::manifest::RecoveryPaths::for_stream(
+        &directory.0,
+        &target,
+        doc_id,
+        id_fake,
+    ));
+    let fake = RecoveryManifest::new(id_fake, stream_a.manifest().baseline())
+        .with_supersedes_recovery_id(id_a);
+    ok(super::manifest::write_manifest(
+        &fake_paths.manifest_path(),
+        &fake,
+        doc_id,
+    ));
+    let found = ok(RecoveryStream::discover_with_root(
+        &directory.0,
+        &target,
+        doc_id,
+    ));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].recovery_id(), id_a);
+    let stream_b = ok(RecoveryStream::open_with_root(
+        &directory.0,
+        &target,
+        doc_id,
+        id_b,
+    ));
+    append(&stream_b, 1, "a", "bb");
+    ok(stream_b.record_supersedes(id_a));
+    ok(stream_b.discard());
+    drop(stream_b);
+    drop(stream_a);
+    assert!(
+        ok(RecoveryStream::discover_with_root(
+            &directory.0,
+            &target,
+            doc_id
+        ))
+        .is_empty()
+    );
+    let stream_c = ok(RecoveryStream::open_with_root(
+        &directory.0,
+        &target,
+        doc_id,
+        id_c,
+    ));
+    append(&stream_c, 1, "a", "cc");
+    ok(stream_c.record_supersedes(id_b));
+    drop(stream_c);
+    let found = ok(RecoveryStream::discover_with_root(
+        &directory.0,
+        &target,
+        doc_id,
+    ));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].recovery_id(), id_c);
 }

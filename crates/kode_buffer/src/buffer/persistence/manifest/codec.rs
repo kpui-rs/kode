@@ -34,7 +34,9 @@ pub(crate) fn read_manifest(path: &Path) -> io::Result<Option<RecoveryManifest>>
     }
     decode_manifest(&bytes).map(Some)
 }
-pub(super) fn encode_manifest(manifest: &RecoveryManifest) -> io::Result<Vec<u8>> {
+pub(in crate::buffer::persistence) fn encode_manifest(
+    manifest: &RecoveryManifest,
+) -> io::Result<Vec<u8>> {
     validate_manifest(manifest)?;
     let mut payload = Encoder::default();
     payload.bytes(manifest.recovery_id.as_bytes());
@@ -43,10 +45,11 @@ pub(super) fn encode_manifest(manifest: &RecoveryManifest) -> io::Result<Vec<u8>
     payload.u64(manifest.saved_rev.raw());
     payload.u64(manifest.saved_history_state.raw());
     payload.digest(manifest.saved_digest);
-    payload.optional_intent(manifest.pending_save.as_ref(), true)?;
-    payload.optional_intent(manifest.discard.as_ref(), false)?;
-    payload.optional_intent(manifest.previous_save.as_ref(), true)?;
+    payload.optional_bytes(manifest.pending_save.as_ref().map(encode_save_intent))?;
+    payload.optional_bytes(manifest.discard.as_ref().map(encode_discard_intent))?;
+    payload.optional_bytes(manifest.previous_save.as_ref().map(encode_save_intent))?;
     payload.quarantined_generations(&manifest.quarantined_generations)?;
+    payload.optional_recovery_id(manifest.supersedes_recovery_id);
     if payload.bytes.len() > MAX_PAYLOAD_BYTES {
         return Err(invalid("manifest payload exceeds the fixed size ceiling"));
     }
@@ -63,7 +66,9 @@ pub(super) fn encode_manifest(manifest: &RecoveryManifest) -> io::Result<Vec<u8>
     output.extend_from_slice(&payload.bytes);
     Ok(output)
 }
-fn decode_manifest(bytes: &[u8]) -> io::Result<RecoveryManifest> {
+pub(in crate::buffer::persistence) fn decode_manifest(
+    bytes: &[u8],
+) -> io::Result<RecoveryManifest> {
     if bytes.len() < HEADER_BYTES || bytes.get(..8) != Some(MAGIC.as_slice()) {
         return Err(invalid("invalid recovery manifest header"));
     }
@@ -90,32 +95,37 @@ fn decode_manifest(bytes: &[u8]) -> io::Result<RecoveryManifest> {
     let saved_rev = DocumentRevision::new(input.u64()?);
     let saved_history_state = HistoryStateId::new(input.u64()?);
     let saved_digest = input.digest()?;
-    let pending_save = match input.optional_intent(true)? {
-        Some(Intent::Save(intent)) => Some(intent),
-        Some(Intent::Discard(_)) => return Err(invalid("discard intent in save slot")),
-        None => None,
-    };
-    let discard = match input.optional_intent(false)? {
-        Some(Intent::Discard(intent)) => Some(intent),
-        Some(Intent::Save(_)) => return Err(invalid("save intent in discard slot")),
-        None => None,
-    };
-    let (previous_save, quarantined_generations) = if input.is_empty() {
-        (None, Vec::new())
+    let pending_save = input
+        .optional_bytes()?
+        .map(decode_save_intent)
+        .transpose()?;
+    let discard = input
+        .optional_bytes()?
+        .map(decode_discard_intent)
+        .transpose()?;
+    let (previous_save, quarantined_generations, supersedes_recovery_id) = if input.is_empty() {
+        (None, Vec::new(), None)
     } else {
-        let previous_save = match input.optional_intent(true)? {
-            Some(Intent::Save(intent)) => Some(intent),
-            Some(Intent::Discard(_)) => {
-                return Err(invalid("discard intent in previous save slot"));
-            }
-            None => None,
-        };
-        let quarantined_generations = if input.is_empty() {
-            Vec::new()
+        let previous_save = input
+            .optional_bytes()?
+            .map(decode_save_intent)
+            .transpose()?;
+        let (quarantined_generations, supersedes_recovery_id) = if input.is_empty() {
+            (Vec::new(), None)
         } else {
-            input.quarantined_generations()?
+            let quarantined = input.quarantined_generations()?;
+            let supersedes = if input.is_empty() {
+                None
+            } else {
+                input.optional_recovery_id()?
+            };
+            (quarantined, supersedes)
         };
-        (previous_save, quarantined_generations)
+        (
+            previous_save,
+            quarantined_generations,
+            supersedes_recovery_id,
+        )
     };
     input.finish()?;
     let manifest = RecoveryManifest {
@@ -129,6 +139,7 @@ fn decode_manifest(bytes: &[u8]) -> io::Result<RecoveryManifest> {
         previous_save,
         quarantined_generations,
         discard,
+        supersedes_recovery_id,
     };
     validate_manifest(&manifest)?;
     Ok(manifest)
@@ -168,6 +179,9 @@ fn validate_manifest(manifest: &RecoveryManifest) -> io::Result<()> {
         .contains(&manifest.active_generation().raw())
     {
         return Err(invalid("active generation cannot be quarantined"));
+    }
+    if manifest.supersedes_recovery_id == Some(manifest.recovery_id) {
+        return Err(invalid("manifest cannot supersede itself"));
     }
     Ok(())
 }
@@ -298,13 +312,9 @@ impl Encoder {
         Ok(())
     }
 
-    fn optional_intent<T>(&mut self, value: Option<&T>, save: bool) -> io::Result<()>
-    where
-        T: IntentEncoding,
-    {
+    fn optional_bytes(&mut self, value: Option<Vec<u8>>) -> io::Result<()> {
         self.bytes.push(u8::from(value.is_some()));
-        if let Some(value) = value {
-            let encoded = value.encode_intent(save)?;
+        if let Some(encoded) = value {
             let length =
                 u32::try_from(encoded.len()).map_err(|_| invalid("intent payload exceeds u32"))?;
             self.bytes.extend_from_slice(&length.to_le_bytes());
@@ -312,28 +322,11 @@ impl Encoder {
         }
         Ok(())
     }
-}
 
-trait IntentEncoding {
-    fn encode_intent(&self, save: bool) -> io::Result<Vec<u8>>;
-}
-
-impl IntentEncoding for SaveIntent {
-    fn encode_intent(&self, save: bool) -> io::Result<Vec<u8>> {
-        if save {
-            Ok(encode_save_intent(self))
-        } else {
-            Err(invalid("save intent used in discard slot"))
-        }
-    }
-}
-
-impl IntentEncoding for DiscardIntent {
-    fn encode_intent(&self, save: bool) -> io::Result<Vec<u8>> {
-        if save {
-            Err(invalid("discard intent used in save slot"))
-        } else {
-            Ok(encode_discard_intent(self))
+    fn optional_recovery_id(&mut self, value: Option<RecoveryId>) {
+        self.bytes.push(u8::from(value.is_some()));
+        if let Some(id) = value {
+            self.bytes.extend_from_slice(id.as_bytes());
         }
     }
 }
@@ -410,7 +403,7 @@ impl<'a> Decoder<'a> {
         Ok(generations)
     }
 
-    fn optional_intent(&mut self, save: bool) -> io::Result<Option<Intent>> {
+    fn optional_bytes(&mut self) -> io::Result<Option<&'a [u8]>> {
         match self.take(1)?[0] {
             0 => Ok(None),
             1 => {
@@ -419,14 +412,17 @@ impl<'a> Decoder<'a> {
                 if length > MAX_PAYLOAD_BYTES {
                     return Err(invalid("intent payload exceeds the size ceiling"));
                 }
-                let bytes = self.take(length)?;
-                if save {
-                    decode_save_intent(bytes).map(|value| Some(Intent::Save(value)))
-                } else {
-                    decode_discard_intent(bytes).map(|value| Some(Intent::Discard(value)))
-                }
+                self.take(length).map(Some)
             }
             _ => Err(invalid("invalid optional intent marker")),
+        }
+    }
+
+    fn optional_recovery_id(&mut self) -> io::Result<Option<RecoveryId>> {
+        match self.take(1)?[0] {
+            0 => Ok(None),
+            1 => Ok(Some(RecoveryId::from_bytes(self.array()?))),
+            _ => Err(invalid("invalid optional recovery id marker")),
         }
     }
 
@@ -441,13 +437,6 @@ impl<'a> Decoder<'a> {
             Err(invalid("trailing manifest payload bytes"))
         }
     }
-}
-
-/// Type-erased decoded intent used only inside the manifest decoder.
-#[derive(Clone, Debug)]
-enum Intent {
-    Save(SaveIntent),
-    Discard(DiscardIntent),
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> io::Result<u16> {
@@ -475,26 +464,4 @@ fn read_u64(bytes: &[u8], offset: usize) -> io::Result<u64> {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn original_v1_payload_defaults_new_lineage_fields() {
-        let manifest = RecoveryManifest::new(RecoveryId::from_bytes([3; 16]), None);
-        let mut bytes = encode_manifest(&manifest).unwrap_or_else(|error| panic!("{error}"));
-        let payload_len = read_u32(&bytes, 12).unwrap_or_else(|error| panic!("{error}")) as usize;
-        assert_eq!(&bytes[bytes.len() - 2..], [0, 0]);
-        bytes.truncate(bytes.len() - 2);
-        bytes[12..16].copy_from_slice(&((payload_len - 2) as u32).to_le_bytes());
-        let mut checksum = fnv1a_update(FNV_OFFSET, &bytes[..16]);
-        checksum = fnv1a_update(checksum, &bytes[24..]);
-        bytes[16..24].copy_from_slice(&checksum.to_le_bytes());
-
-        let decoded = decode_manifest(&bytes).unwrap_or_else(|error| panic!("{error}"));
-        assert!(decoded.previous_save().is_none());
-        assert_eq!(decoded.quarantined_generation(), None);
-    }
 }

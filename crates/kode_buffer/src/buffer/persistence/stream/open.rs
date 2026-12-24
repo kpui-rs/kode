@@ -3,6 +3,7 @@
 
 //! Stream-opening identity, legacy detection, and clean-reload helpers.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -77,7 +78,8 @@ pub(crate) fn discover_recovery_candidates(
     };
     let actual_identity = fingerprint_or_none(target)?;
     let actual_digest = save::file_hash(target);
-    let mut candidates = Vec::new();
+    let mut superseded_ids = BTreeSet::new();
+    let mut pending = Vec::new();
     for entry in entries {
         let path = entry?.path();
         if path.extension().and_then(|value| value.to_str()) != Some("manifest") {
@@ -88,20 +90,42 @@ pub(crate) fn discover_recovery_candidates(
                 "recovery manifest disappeared during discovery".to_string(),
             )
         })?;
-        if manifest.discard().is_some()
-            || !lineage_matches(&manifest, actual_identity, actual_digest)
-        {
+        if !lineage_matches(&manifest, actual_identity, actual_digest) {
             continue;
         }
         let manifest_paths = RecoveryPaths::for_stream(root, target, id, manifest.recovery_id())?;
         let active_journal = manifest_paths.journal_path(manifest.active_generation());
-        match journal::generation_has_discard(&active_journal) {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(error) if journal::is_incomplete_header(&error) => {}
-            Err(error) => return Err(journal::recovery_error(&active_journal, error)),
+        let wal_has_discard = if manifest.discard().is_some() {
+            false
+        } else {
+            match journal::generation_has_discard(&active_journal) {
+                Ok(has_discard) => has_discard,
+                Err(error) if journal::is_incomplete_header(&error) => false,
+                Err(error) => return Err(journal::recovery_error(&active_journal, error)),
+            }
+        };
+        let has_discard = manifest.discard().is_some() || wal_has_discard;
+        let needs_recovery = if has_discard {
+            false
+        } else {
+            manifest.pending_save().is_some() || journal::journal_needs_recovery(&active_journal)?
+        };
+        // A compatible successor suppresses its predecessor only once durably established via
+        // either a discard barrier or recoverable state, preventing discarded lineages from
+        // resurrecting older edits while ignoring unestablished empty manifests.
+        if (has_discard || needs_recovery)
+            && let Some(predecessor) = manifest.supersedes_recovery_id()
+            && predecessor != manifest.recovery_id()
+        {
+            superseded_ids.insert(predecessor);
         }
-        if manifest.pending_save().is_none() && !journal::journal_needs_recovery(&active_journal)? {
+        if !has_discard && needs_recovery {
+            pending.push((path, manifest));
+        }
+    }
+    let mut candidates = Vec::new();
+    for (path, manifest) in pending {
+        if superseded_ids.contains(&manifest.recovery_id()) {
             continue;
         }
         let locked = match StreamLock::acquire(&path.with_extension("lock")) {
