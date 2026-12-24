@@ -5,25 +5,26 @@
 use super::super::credit::{CreditLedger, WriteReceipt};
 use super::super::{PublishedState, TerminalSessionState};
 use super::PendingWrite;
+use crate::GridDelta;
+use crate::PtyTransport;
 use crate::grid::TermGrid;
 use crate::helper::{HelperMessage, PtyHelperClient};
 use crate::utf8_stream::{Utf8Output, Utf8StreamDecoder};
 use crate::vt_parser::VtParser;
-use crate::{ConPty, GridDelta};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::Arc;
 
 /// Reads bounded output from the native pseudo-console into the worker-owned parser.
 pub(super) fn pump_native_output(
-    pty: &mut ConPty,
+    pty: &mut dyn PtyTransport,
     buffer: &mut [u8],
     decoder: &mut Utf8StreamDecoder,
     parser: &mut VtParser,
     grid: &mut TermGrid,
 ) -> io::Result<()> {
     for _ in 0..8 {
-        let count = pty.try_read(buffer)?;
+        let count = pty.read_output(buffer)?;
         if count == 0 {
             break;
         }
@@ -34,7 +35,7 @@ pub(super) fn pump_native_output(
 
 /// Advances pending native writes and returns credit for each accepted byte range.
 pub(super) fn pump_native_pending(
-    pty: &mut ConPty,
+    pty: &mut dyn PtyTransport,
     pending: &mut VecDeque<PendingWrite>,
     pending_bytes: &mut usize,
     credit: &CreditLedger,
@@ -43,11 +44,11 @@ pub(super) fn pump_native_pending(
         let Some(write) = pending.front_mut() else {
             return Ok(());
         };
-        match pty.write_bytes(&write.bytes[write.offset..]) {
+        match pty.write_input(&write.bytes[write.offset..]) {
             Ok(0) => {
                 return Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
-                    "ConPTY input closed",
+                    "PTY input closed",
                 ));
             }
             Ok(count) => {

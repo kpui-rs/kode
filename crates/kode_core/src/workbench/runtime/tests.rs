@@ -5,9 +5,12 @@
 
 use super::*;
 use crate::services::{
-    CommandDefinition, CommandId, ContextKey, ContextKeyService, ContextPredicate, OwnerId,
+    CommandDefinition, CommandId, CommandOwnerLease, ContextKey, ContextKeyService,
+    ContextPredicate, OwnerId,
 };
-use crate::workbench::{ConfigTier, DiagnosticSeverity, KeySequence, ResolvedSetting};
+use crate::workbench::{
+    ConfigTier, DiagnosticSeverity, KeySequence, ResolvedSetting, TargetOsProfile,
+};
 
 /// Keeps test source identity construction consistent across pipeline fixtures.
 fn source(pack: &str, tier: ConfigTier, text: &str) -> ConfigSource {
@@ -165,27 +168,35 @@ fn theme_subset_parses_colors_tokens_and_semantic_palette() {
     assert_eq!(theme.semantic_token_colors()["class"], "#006060");
 }
 
+/// Registers one command namespace shared by workbench keymap tests.
+fn keymap_test_commands() -> (CommandRegistry, CommandOwnerLease) {
+    let commands = CommandRegistry::default();
+    let definitions = [
+        ("editor.old", "Old"),
+        ("editor.new", "New"),
+        ("editor.save", "Save"),
+        ("editor.terminal_interrupt", "Interrupt"),
+    ]
+    .into_iter()
+    .map(|(id, title)| {
+        CommandDefinition::new(
+            CommandId::new(id),
+            title,
+            ContextPredicate::All(Vec::new()),
+            |_| Ok(()),
+        )
+    })
+    .collect();
+    let lease = commands
+        .register_namespace("editor", OwnerId::new(7), definitions)
+        .unwrap_or_else(|error| panic!("command registration failed: {error:?}"));
+    (commands, lease)
+}
+
 /// Confirms a chord override applies only when the shared context service matches.
 #[test]
 fn keymap_chord_context_and_override_precedence_are_deterministic() {
-    let commands = CommandRegistry::default();
-    let definitions = vec![
-        CommandDefinition::new(
-            CommandId::new("editor.old"),
-            "Old",
-            ContextPredicate::All(Vec::new()),
-            |_| Ok(()),
-        ),
-        CommandDefinition::new(
-            CommandId::new("editor.new"),
-            "New",
-            ContextPredicate::All(Vec::new()),
-            |_| Ok(()),
-        ),
-    ];
-    let _lease = commands
-        .register_namespace("editor", OwnerId::new(7), definitions)
-        .unwrap_or_else(|error| panic!("command registration failed: {error:?}"));
+    let (commands, _lease) = keymap_test_commands();
     let store = WorkbenchConfigStore::new(commands);
     store
         .reload(
@@ -198,7 +209,7 @@ fn keymap_chord_context_and_override_precedence_are_deterministic() {
                 source(
                     "user",
                     ConfigTier::User,
-                    r#"{"keymaps":[{"key":"ctrl+k ctrl+p","command":"editor.new","when":"editor.focus"}]}"#,
+                    r#"{"keymaps":[{"key":"ctrl+k ctrl+p","command":"editor.new","when":"editor.focus"},{"key":"primary+s","command":"editor.save","when":"editor.focus"},{"key":"ctrl+c","command":"editor.terminal_interrupt","when":"editor.focus"}]}"#,
                 ),
             ],
             WorkspaceTrust::Trusted,
@@ -215,6 +226,38 @@ fn keymap_chord_context_and_override_precedence_are_deterministic() {
             .as_ref()
             .map(CommandId::as_str),
         Some("editor.new")
+    );
+    let registry = KeymapRegistry::new(store.clone());
+    let ctrl_s = KeySequence::parse("ctrl+s")
+        .unwrap_or_else(|error| panic!("Control shortcut failed: {error}"));
+    let meta_s = KeySequence::parse("meta+s")
+        .unwrap_or_else(|error| panic!("Meta shortcut failed: {error}"));
+    for target in [
+        TargetOsProfile::Windows,
+        TargetOsProfile::Linux,
+        TargetOsProfile::Macos,
+    ] {
+        let physical = if target == TargetOsProfile::Macos {
+            &meta_s
+        } else {
+            &ctrl_s
+        };
+        assert_eq!(
+            registry
+                .resolve_for_os(physical, &context, target)
+                .as_ref()
+                .map(CommandId::as_str),
+            Some("editor.save")
+        );
+    }
+    let physical_ctrl_c = KeySequence::parse("ctrl+c")
+        .unwrap_or_else(|error| panic!("terminal Control shortcut failed: {error}"));
+    assert_eq!(
+        registry
+            .resolve_for_os(&physical_ctrl_c, &context, TargetOsProfile::Macos)
+            .as_ref()
+            .map(CommandId::as_str),
+        Some("editor.terminal_interrupt")
     );
     context.remove(&focus);
     assert_eq!(

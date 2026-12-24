@@ -230,6 +230,49 @@ fn concurrent_edits_after_save_snapshot_remain_dirty_and_recoverable() {
 }
 
 #[test]
+fn directory_sync_failure_keeps_committed_snapshot_and_concurrent_edits() {
+    let directory = TempDir::new();
+    let path = directory.file("uncertain.txt");
+    fs::write(&path, b"start").unwrap_or_else(|error| panic!("{error}"));
+    let id = DocumentId::new(706);
+    let mut buffer = TextBuffer::open_with_id(&path, id).unwrap_or_else(|error| panic!("{error}"));
+    buffer
+        .apply_edit(ByteOffset(0), ByteOffset(5), "saved")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let journal = buffer
+        .recovery_path()
+        .unwrap_or_default()
+        .unwrap_or_default();
+    let session = buffer
+        .begin_save()
+        .unwrap_or_else(|error| panic!("{error}"));
+    buffer
+        .apply_edit(ByteOffset(5), ByteOffset(5), "-newer")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let completion = session.publish(&SaveFaults::at(SaveFaultPoint::AfterReplaceBeforeDirSync));
+    let result = buffer
+        .complete_save(completion)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let SaveOutcome::CommittedDurabilityUncertain {
+        saved_revision,
+        current_revision,
+        dirty,
+    } = result
+    else {
+        panic!("replacement should report uncertain directory durability");
+    };
+    assert_eq!(fs::read(&path).unwrap_or_default(), b"saved");
+    assert_eq!(buffer.read_text().unwrap_or_default(), "saved-newer");
+    assert_eq!(saved_revision, buffer.saved_revision());
+    assert_eq!(current_revision, buffer.revision());
+    assert!(saved_revision.raw() < current_revision.raw());
+    assert!(dirty);
+    assert!(buffer.is_dirty());
+    assert!(buffer.is_remap_pending());
+    assert!(journal.exists());
+}
+
+#[test]
 fn new_file_save_refuses_a_target_created_after_snapshot() {
     let directory = TempDir::new();
     let path = directory.file("new-file.txt");

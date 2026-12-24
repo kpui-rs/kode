@@ -7,6 +7,7 @@ mod transport;
 use super::credit::{CreditLedger, WriteReceipt};
 use super::{PublishedState, TerminalSessionState};
 use crate::ConPty;
+use crate::PtyTransport;
 use crate::TerminalRevision;
 use crate::grid::TermGrid;
 use crate::helper::PtyHelperClient;
@@ -30,12 +31,15 @@ const NATIVE_READ_CAPACITY: usize = 16 * 1024;
 #[derive(Debug)]
 pub(super) enum TransportSpec {
     Loopback,
+    Pty(String),
     ConPty(String),
     Helper(String),
     #[cfg(test)]
     LoopbackDelayed(Duration),
     #[cfg(test)]
     InjectedHelper(PtyHelperClient),
+    #[cfg(test)]
+    InjectedPty(Box<dyn PtyTransport>),
 }
 
 #[derive(Debug)]
@@ -95,7 +99,7 @@ struct WorkerExitGuard {
 #[derive(Debug)]
 enum WorkerBackend {
     Loopback,
-    ConPty(ConPty),
+    Pty(Box<dyn PtyTransport>),
     Helper(PtyHelperClient),
     #[cfg(test)]
     LoopbackDelayed(Duration),
@@ -186,14 +190,40 @@ fn create_backend(transport: TransportSpec, cols: u16, rows: u16) -> io::Result<
         #[cfg(test)]
         TransportSpec::LoopbackDelayed(delay) => Ok(WorkerBackend::LoopbackDelayed(delay)),
         TransportSpec::ConPty(command) => {
-            ConPty::spawn(&command, cols, rows).map(WorkerBackend::ConPty)
+            ConPty::spawn(&command, cols, rows).map(|pty| WorkerBackend::Pty(Box::new(pty)))
+        }
+        TransportSpec::Pty(command) => {
+            spawn_platform_pty(&command, cols, rows).map(WorkerBackend::Pty)
         }
         TransportSpec::Helper(command) => PtyHelperClient::spawn(&command, cols, rows)
             .map(WorkerBackend::Helper)
             .map_err(helper_io_error),
         #[cfg(test)]
         TransportSpec::InjectedHelper(client) => Ok(WorkerBackend::Helper(client)),
+        #[cfg(test)]
+        TransportSpec::InjectedPty(pty) => Ok(WorkerBackend::Pty(pty)),
     }
+}
+
+/// Starts the native PTY implementation selected by the host operating system.
+#[cfg(windows)]
+fn spawn_platform_pty(command: &str, cols: u16, rows: u16) -> io::Result<Box<dyn PtyTransport>> {
+    ConPty::spawn(command, cols, rows).map(|pty| Box::new(pty) as Box<dyn PtyTransport>)
+}
+
+/// Starts the POSIX PTY implementation selected by the host operating system.
+#[cfg(unix)]
+fn spawn_platform_pty(command: &str, cols: u16, rows: u16) -> io::Result<Box<dyn PtyTransport>> {
+    crate::UnixPty::spawn(command, cols, rows).map(|pty| Box::new(pty) as Box<dyn PtyTransport>)
+}
+
+/// Reports that this target has no native PTY implementation.
+#[cfg(not(any(windows, unix)))]
+fn spawn_platform_pty(_command: &str, _cols: u16, _rows: u16) -> io::Result<Box<dyn PtyTransport>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "native PTY transport is unavailable on this target",
+    ))
 }
 
 /// Runs the worker context while keeping the thread entry point argument bundle narrow.
@@ -250,8 +280,8 @@ impl WorkerContext {
             WorkerBackend::Loopback => Ok(()),
             #[cfg(test)]
             WorkerBackend::LoopbackDelayed(_) => Ok(()),
-            WorkerBackend::ConPty(pty) => pump_native_output(
-                pty,
+            WorkerBackend::Pty(pty) => pump_native_output(
+                pty.as_mut(),
                 &mut self.read_buffer,
                 &mut self.decoder,
                 &mut self.parser,
@@ -259,7 +289,7 @@ impl WorkerContext {
             )
             .and_then(|()| {
                 pump_native_pending(
-                    pty,
+                    pty.as_mut(),
                     &mut self.pending,
                     &mut self.pending_bytes,
                     &self.credit,
@@ -335,7 +365,7 @@ impl WorkerContext {
                     self.credit.acknowledge(bytes.len());
                     receipt.acknowledge(bytes.len());
                 }
-                WorkerBackend::ConPty(_) => {
+                WorkerBackend::Pty(_) => {
                     self.pending_bytes = self.pending_bytes.saturating_add(bytes.len());
                     self.pending.push_back(PendingWrite {
                         bytes,
@@ -357,7 +387,7 @@ impl WorkerContext {
             WorkerCommand::Resize { cols, rows } => {
                 self.grid.resize(cols, rows);
                 let result = match &mut self.backend {
-                    WorkerBackend::ConPty(pty) => pty.resize(cols, rows),
+                    WorkerBackend::Pty(pty) => pty.resize(cols, rows),
                     WorkerBackend::Helper(client) => {
                         client.resize(cols, rows).map_err(helper_io_error)
                     }
@@ -395,7 +425,7 @@ impl WorkerContext {
             sink: &mut self.grid,
         });
         match &mut self.backend {
-            WorkerBackend::ConPty(pty) => {
+            WorkerBackend::Pty(pty) => {
                 let _ = pty.shutdown();
             }
             WorkerBackend::Helper(client) => {

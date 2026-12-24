@@ -25,6 +25,8 @@ pub enum SaveFaultPoint {
     BeforeWrite,
     /// Fail after flushing the temporary file and before replacement.
     BeforeReplace,
+    /// Simulate failure after replacement but before syncing its parent directory.
+    AfterReplaceBeforeDirSync,
     /// Report a durable save while simulating immediate remap contention.
     AfterReplaceBeforeRemap,
 }
@@ -147,6 +149,15 @@ fn publish_target(
 
 /// Converts a confirmed replacement into a committed completion or a remap-pending result.
 fn committed_completion(session: &SaveSession, hooks: &dyn SaveHooks) -> SaveCompletion {
+    let directory_synced = !hooks.fail_at(SaveFaultPoint::AfterReplaceBeforeDirSync)
+        && crate::buffer::mmap_win32::sync_parent_dir(&session.target).is_ok();
+    if !directory_synced {
+        let fingerprint = crate::buffer::mmap_win32::fingerprint(&session.target).ok();
+        return match fingerprint {
+            Some(fingerprint) => durability_uncertain_completion(session, fingerprint),
+            None => recovery_required_completion(session),
+        };
+    }
     let fingerprint = crate::buffer::mmap_win32::fingerprint(&session.target).ok();
     if fingerprint.is_none() {
         return recovery_required_completion(session);
@@ -175,6 +186,27 @@ fn committed_completion(session: &SaveSession, hooks: &dyn SaveHooks) -> SaveCom
         fingerprint,
         outcome,
         phase,
+    }
+}
+
+/// Preserves the committed revision while leaving its recovery journal for a later directory sync.
+fn durability_uncertain_completion(
+    session: &SaveSession,
+    fingerprint: FileFingerprint,
+) -> SaveCompletion {
+    SaveCompletion {
+        id: session.id,
+        target: session.target.clone(),
+        revision: session.revision,
+        source_generation: session.source_generation,
+        next_source_generation: session.next_source_generation,
+        fingerprint: Some(fingerprint),
+        outcome: SaveOutcome::CommittedDurabilityUncertain {
+            saved_revision: session.revision,
+            current_revision: session.revision,
+            dirty: false,
+        },
+        phase: SavePhase::RemapPending,
     }
 }
 
@@ -268,6 +300,7 @@ pub(crate) fn retry_remap(buffer: &mut TextBuffer) -> Result<(), BufferError> {
         return Ok(());
     }
     let target = buffer.metadata.path.clone().ok_or(BufferError::IoFailure)?;
+    crate::buffer::mmap_win32::sync_parent_dir(&target).map_err(|_| BufferError::IoFailure)?;
     if buffer.revision != buffer.saved_revision {
         let text = buffer
             .table

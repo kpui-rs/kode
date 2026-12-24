@@ -218,6 +218,10 @@ fn cancellation_unblocks_full_channel_and_drops_stale_generations() {
     }
     assert!(subscriptions.iter().any(|item| item.stale_dropped() > 0));
     drop(first);
+    let worker_deadline = Instant::now() + Duration::from_secs(2);
+    while engine.active_workers() > 0 && Instant::now() < worker_deadline {
+        thread::yield_now();
+    }
     assert_eq!(engine.active_workers(), 0);
     assert_eq!(engine.workers_started(), engine.workers_finished());
 }

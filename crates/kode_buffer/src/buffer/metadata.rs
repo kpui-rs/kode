@@ -149,6 +149,15 @@ pub enum SaveOutcome {
         /// Saved file path.
         path: PathBuf,
     },
+    /// The replacement crossed rename, but its directory entry was not confirmed durable.
+    CommittedDurabilityUncertain {
+        /// Revision contained in the replaced file.
+        saved_revision: DocumentRevision,
+        /// Current live buffer revision after reconciliation.
+        current_revision: DocumentRevision,
+        /// Whether the live buffer contains edits beyond the replaced file.
+        dirty: bool,
+    },
     /// The replacement result or recovery state is indeterminate and needs intervention.
     RecoveryRequired {
         /// Saved document revision.

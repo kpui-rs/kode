@@ -3,7 +3,10 @@
 //! Copy-based source readers used by the piece tree and paged buffer.
 
 use std::fs::File;
+#[cfg(not(unix))]
 use std::io::{Read, Seek, SeekFrom};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -148,17 +151,24 @@ impl BackingSource for FileSource {
     }
 
     fn read_at(&self, offset: u64, destination: &mut [u8]) -> std::io::Result<usize> {
-        if offset >= self.len || destination.is_empty() {
+        let count = bounded_read_len(self.len, offset, destination.len());
+        if count == 0 {
             return Ok(0);
         }
-        let count = usize::try_from((self.len - offset).min(destination.len() as u64))
-            .unwrap_or(destination.len());
-        let mut file = self
+        let file = self
             .file
             .lock()
             .map_err(|_| std::io::Error::other("file source lock poisoned"))?;
-        file.seek(SeekFrom::Start(offset))?;
-        file.read(&mut destination[..count])
+        #[cfg(unix)]
+        {
+            file.read_at(offset, &mut destination[..count])
+        }
+        #[cfg(not(unix))]
+        {
+            let mut file = file;
+            file.seek(SeekFrom::Start(offset))?;
+            file.read(&mut destination[..count])
+        }
     }
 
     fn summarize(&self, start: u64, end: u64) -> std::io::Result<PieceSummary> {
@@ -201,6 +211,28 @@ impl BackingSource for FileSource {
 
     fn progressive_index(&self) -> Option<Arc<ProgressiveSparseIndex>> {
         self.index.as_ref().map(Arc::clone)
+    }
+}
+
+/// Clamps a positional read to the captured source length without overflowing offsets.
+fn bounded_read_len(source_len: u64, offset: u64, destination_len: usize) -> usize {
+    if offset >= source_len || destination_len == 0 {
+        return 0;
+    }
+    destination_len.min(usize::try_from(source_len - offset).unwrap_or(usize::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bounded_read_len;
+
+    /// Checks range clamping and offsets beyond the captured source length.
+    #[test]
+    fn bounded_read_window_clamps_offsets_and_lengths() {
+        assert_eq!(bounded_read_len(10, 7, 8), 3);
+        assert_eq!(bounded_read_len(10, 10, 8), 0);
+        assert_eq!(bounded_read_len(10, u64::MAX, 8), 0);
+        assert_eq!(bounded_read_len(10, 0, 0), 0);
     }
 }
 

@@ -4,10 +4,196 @@
 
 use super::worker::TransportSpec;
 use super::{CancellationToken, TerminalSession, TerminalSessionState, WRITE_CREDIT_BYTES};
+use crate::PtyTransport;
 use crate::helper::PtyHelperClient;
-use std::sync::Arc;
+use crate::pty_unix::{PollOutcome, UnixPtyError, classify_poll, shell_argv, validate_dimensions};
+use std::collections::VecDeque;
+use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Checks portable PTY dimension bounds and rejects zero-sized requests.
+#[test]
+fn unix_pty_dimensions_accept_the_u16_range() {
+    assert!(validate_dimensions(1, u16::MAX).is_ok());
+    assert_eq!(
+        validate_dimensions(0, 24),
+        Err(UnixPtyError::InvalidDimensions)
+    );
+}
+
+/// Checks shell argv quoting, defaults, and portable EAGAIN and EIO mappings.
+#[test]
+fn unix_pty_portable_helpers_map_commands_and_io_errors() {
+    assert_eq!(
+        shell_argv("sh -c 'echo two words' \"x y\"", None),
+        Ok(vec!["sh", "-c", "echo two words", "x y"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect())
+    );
+    assert_eq!(
+        shell_argv(" ", Some("/bin/zsh")),
+        Ok(vec!["/bin/zsh".to_owned()])
+    );
+    assert_eq!(
+        shell_argv("sh 'open", None),
+        Err(UnixPtyError::InvalidCommand)
+    );
+    assert_eq!(
+        UnixPtyError::from_os_error(Some(77), 77, 5),
+        UnixPtyError::WouldBlock
+    );
+    assert_eq!(
+        UnixPtyError::from_os_error(Some(5), 77, 5),
+        UnixPtyError::EndOfStream
+    );
+}
+
+/// Checks portable poll classification for readiness, idle, closure, and failure.
+#[test]
+fn unix_pty_poll_helper_classifies_nonblocking_events() {
+    assert_eq!(classify_poll(1, 1, 1, 0x18, 0x20), PollOutcome::Ready);
+    assert_eq!(classify_poll(0, 0, 1, 0x18, 0x20), PollOutcome::Idle);
+    assert_eq!(classify_poll(1, 0x10, 1, 0x18, 0x20), PollOutcome::Closed);
+    assert_eq!(classify_poll(1, 0x20, 1, 0x18, 0x20), PollOutcome::Failed);
+}
+
+#[derive(Debug, Default)]
+struct MockPtyTransport {
+    output: VecDeque<u8>,
+    input: Vec<u8>,
+    dimensions: (u16, u16),
+    stopped: bool,
+}
+
+impl PtyTransport for MockPtyTransport {
+    /// Copies deterministic queued output into the requested bounded buffer.
+    fn read_output(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = buffer.len().min(self.output.len());
+        for destination in &mut buffer[..count] {
+            if let Some(value) = self.output.pop_front() {
+                *destination = value;
+            }
+        }
+        Ok(count)
+    }
+
+    /// Records accepted bytes so the test can inspect worker-facing input semantics.
+    fn write_input(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.input.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    /// Records the last requested PTY dimensions.
+    fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        self.dimensions = (cols, rows);
+        Ok(())
+    }
+
+    /// Records transport shutdown without interacting with the host operating system.
+    fn shutdown(&mut self) -> io::Result<()> {
+        self.stopped = true;
+        Ok(())
+    }
+}
+
+/// Shares a mock transport with a session worker while letting the test inspect accepted calls.
+struct SharedMockPty(Arc<Mutex<MockPtyTransport>>);
+
+impl std::fmt::Debug for SharedMockPty {
+    /// Formats the shared mock identity without locking the test mutex.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SharedMockPty")
+            .finish_non_exhaustive()
+    }
+}
+
+impl PtyTransport for SharedMockPty {
+    /// Forwards non-blocking output reads to the shared mock.
+    fn read_output(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| io::Error::other("mock lock poisoned"))?
+            .read_output(buffer)
+    }
+
+    /// Forwards input writes to the shared mock.
+    fn write_input(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| io::Error::other("mock lock poisoned"))?
+            .write_input(bytes)
+    }
+
+    /// Forwards resize operations to the shared mock.
+    fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| io::Error::other("mock lock poisoned"))?
+            .resize(cols, rows)
+    }
+
+    /// Forwards shutdown operations to the shared mock.
+    fn shutdown(&mut self) -> io::Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| io::Error::other("mock lock poisoned"))?
+            .shutdown()
+    }
+}
+
+/// Confirms a session drives its transport contract without host-specific I/O.
+#[test]
+fn session_worker_routes_input_and_resize_through_a_mock_transport() {
+    let transport = Arc::new(Mutex::new(MockPtyTransport::default()));
+    let session = TerminalSession::start(
+        80,
+        24,
+        TransportSpec::InjectedPty(Box::new(SharedMockPty(Arc::clone(&transport)))),
+        Arc::new(|| {}),
+    )
+    .expect("mock PTY session");
+    session.feed_bytes(b"ping").expect("queue mock input");
+    session.resize(100, 40).expect("queue mock resize");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let mock = transport.lock().expect("mock transport lock");
+        if mock.input == b"ping" && mock.dimensions == (100, 40) {
+            break;
+        }
+        drop(mock);
+        assert!(
+            Instant::now() < deadline,
+            "mock transport did not receive commands"
+        );
+        std::thread::yield_now();
+    }
+    session.shutdown().expect("stop mock session");
+    assert!(transport.lock().expect("mock transport lock").stopped);
+    assert!(session.is_worker_joined());
+}
+
+/// Confirms the worker transport contract can be exercised through a deterministic mock.
+#[test]
+fn pty_transport_mock_covers_read_write_resize_and_shutdown() {
+    let mut transport = MockPtyTransport {
+        output: b"ready".iter().copied().collect(),
+        ..MockPtyTransport::default()
+    };
+    let native: &mut dyn PtyTransport = &mut transport;
+    let mut output = [0; 3];
+    assert_eq!(native.read_output(&mut output).expect("mock read"), 3);
+    assert_eq!(&output, b"rea");
+    assert_eq!(native.write_input(b"input").expect("mock write"), 5);
+    native.resize(100, 40).expect("mock resize");
+    native.shutdown().expect("mock shutdown");
+    assert_eq!(transport.input, b"input");
+    assert_eq!(transport.dimensions, (100, 40));
+    assert!(transport.stopped);
+}
 
 #[test]
 fn large_paste_is_chunked_acked_and_cancellable_without_dropped_bytes() {

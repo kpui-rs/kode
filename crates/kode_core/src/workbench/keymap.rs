@@ -7,6 +7,34 @@ use std::fmt;
 
 use crate::services::{CommandId, ContextPredicate};
 
+const MOD_CONTROL: u8 = 1;
+const MOD_ALT: u8 = 2;
+const MOD_SHIFT: u8 = 4;
+const MOD_META: u8 = 8;
+const MOD_PRIMARY: u8 = 16;
+
+/// Target operating system used to resolve the logical Primary shortcut modifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetOsProfile {
+    Windows,
+    Linux,
+    Macos,
+}
+
+impl TargetOsProfile {
+    /// Returns the compile target profile, mapping other Unix targets to Linux shortcuts.
+    #[must_use]
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Macos
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
 /// One normalized key stroke, including modifier bits and a lowercase key name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KeyStroke {
@@ -21,28 +49,50 @@ impl KeyStroke {
         &self.key
     }
 
+    /// Returns whether the logical Primary modifier is active.
+    #[must_use]
+    pub const fn primary(&self) -> bool {
+        self.modifiers & MOD_PRIMARY != 0
+    }
+
+    /// Resolves Primary to the physical platform modifier for shortcut matching.
+    #[must_use]
+    pub fn resolve_for_target(&self, target: TargetOsProfile) -> Self {
+        let mut modifiers = self.modifiers & !MOD_PRIMARY;
+        if self.primary() {
+            modifiers |= match target {
+                TargetOsProfile::Windows | TargetOsProfile::Linux => MOD_CONTROL,
+                TargetOsProfile::Macos => MOD_META,
+            };
+        }
+        Self {
+            modifiers,
+            key: self.key.clone(),
+        }
+    }
+
     /// Returns whether the Control modifier is active.
     #[must_use]
     pub const fn control(&self) -> bool {
-        self.modifiers & 1 != 0
+        self.modifiers & MOD_CONTROL != 0
     }
 
     /// Returns whether the Alt modifier is active.
     #[must_use]
     pub const fn alt(&self) -> bool {
-        self.modifiers & 2 != 0
+        self.modifiers & MOD_ALT != 0
     }
 
     /// Returns whether the Shift modifier is active.
     #[must_use]
     pub const fn shift(&self) -> bool {
-        self.modifiers & 4 != 0
+        self.modifiers & MOD_SHIFT != 0
     }
 
     /// Returns whether the Meta modifier is active.
     #[must_use]
     pub const fn meta(&self) -> bool {
-        self.modifiers & 8 != 0
+        self.modifiers & MOD_META != 0
     }
 }
 
@@ -63,6 +113,17 @@ impl KeySequence {
         Ok(Self(strokes))
     }
 
+    /// Returns the input sequence with Primary resolved for a target operating system.
+    #[must_use]
+    pub fn resolve_for_target(&self, target: TargetOsProfile) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|stroke| stroke.resolve_for_target(target))
+                .collect(),
+        )
+    }
+
     /// Returns all strokes in chord order.
     #[must_use]
     pub fn strokes(&self) -> &[KeyStroke] {
@@ -79,6 +140,7 @@ impl fmt::Display for KeySequence {
             }
             let mut first = true;
             for (enabled, name) in [
+                (stroke.primary(), "primary"),
                 (stroke.control(), "ctrl"),
                 (stroke.alt(), "alt"),
                 (stroke.shift(), "shift"),
@@ -170,10 +232,11 @@ fn parse_stroke(source: &str) -> Result<KeyStroke, KeymapError> {
     for part in parts {
         let normalized = part.to_ascii_lowercase();
         let mask = match normalized.as_str() {
-            "ctrl" | "control" => Some(1),
-            "alt" => Some(2),
-            "shift" => Some(4),
-            "meta" | "cmd" | "super" => Some(8),
+            "primary" => Some(MOD_PRIMARY),
+            "ctrl" | "control" => Some(MOD_CONTROL),
+            "alt" => Some(MOD_ALT),
+            "shift" => Some(MOD_SHIFT),
+            "meta" | "cmd" | "super" => Some(MOD_META),
             _ => None,
         };
         if let Some(mask) = mask {
@@ -197,6 +260,26 @@ fn parse_stroke(source: &str) -> Result<KeyStroke, KeymapError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Confirms Primary resolves per target while physical Ctrl remains distinct on macOS.
+    #[test]
+    fn primary_modifier_resolves_without_rewriting_physical_control() {
+        let primary = KeySequence::parse("primary+s")
+            .unwrap_or_else(|error| panic!("primary sequence failed: {error}"));
+        for (profile, expected) in [
+            (TargetOsProfile::Windows, "ctrl+s"),
+            (TargetOsProfile::Linux, "ctrl+s"),
+            (TargetOsProfile::Macos, "meta+s"),
+        ] {
+            assert_eq!(primary.resolve_for_target(profile).to_string(), expected);
+        }
+        let terminal_control = KeySequence::parse("ctrl+c")
+            .unwrap_or_else(|error| panic!("terminal sequence failed: {error}"));
+        assert_eq!(
+            terminal_control.resolve_for_target(TargetOsProfile::Macos),
+            terminal_control
+        );
+    }
 
     /// Confirms modifier ordering and chord boundaries normalize deterministically.
     #[test]

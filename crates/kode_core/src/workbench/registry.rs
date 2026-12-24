@@ -7,7 +7,7 @@ use crate::services::{CommandId, ContextKeyService, TaskDescriptor, TaskError, W
 
 use super::config::{ExecutableDescriptor, ExecutableKind};
 use super::dock::DockPreset;
-use super::keymap::{KeySequence, KeymapBinding};
+use super::keymap::{KeySequence, KeymapBinding, TargetOsProfile};
 use super::runtime::WorkbenchConfigStore;
 use super::theme::Theme;
 
@@ -89,12 +89,26 @@ impl KeymapRegistry {
         sequence: &KeySequence,
         context: &ContextKeyService,
     ) -> Option<CommandId> {
+        self.resolve_for_os(sequence, context, TargetOsProfile::current())
+    }
+
+    /// Resolves a physical chord against bindings normalized for the selected target OS.
+    #[must_use]
+    pub fn resolve_for_os(
+        &self,
+        sequence: &KeySequence,
+        context: &ContextKeyService,
+        target: TargetOsProfile,
+    ) -> Option<CommandId> {
         self.store
             .snapshot()
             .resolved
             .keymaps
             .iter()
-            .filter(|item| item.value.sequence() == sequence && context.evaluate(item.value.when()))
+            .filter(|item| {
+                item.value.sequence().resolve_for_target(target) == *sequence
+                    && context.evaluate(item.value.when())
+            })
             .max_by(|left, right| {
                 left.tier
                     .cmp(&right.tier)

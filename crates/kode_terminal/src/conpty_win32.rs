@@ -106,6 +106,9 @@ mod windows_impl {
         }
     }
 
+    // SAFETY: ConPty exclusively owns its Win32 handles and is transferred to one worker thread.
+    unsafe impl Send for ConPty {}
+
     /// Native pseudo-console and child-process handles, owned by one worker thread.
     #[derive(Debug)]
     pub struct ConPty {
@@ -442,5 +445,27 @@ impl ConPty {
     /// Completes an empty shutdown on unsupported hosts.
     pub fn shutdown(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+impl crate::PtyTransport for ConPty {
+    /// Adapts the compatibility read method to the worker transport contract.
+    fn read_output(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.try_read(buffer)
+    }
+
+    /// Adapts the compatibility write method to the worker transport contract.
+    fn write_input(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.write_bytes(bytes)
+    }
+
+    /// Resizes the existing ConPTY handle.
+    fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        Self::resize(self, cols, rows)
+    }
+
+    /// Shuts down the existing ConPTY handle and child process.
+    fn shutdown(&mut self) -> io::Result<()> {
+        Self::shutdown(self)
     }
 }

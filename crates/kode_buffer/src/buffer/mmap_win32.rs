@@ -488,7 +488,12 @@ pub(crate) use platform::NativeFile;
 #[cfg(windows)]
 pub(crate) use platform::{fingerprint, flush_file, move_new_file, replace_file};
 
+#[cfg(windows)]
+pub(crate) fn sync_parent_dir(_path: &std::path::Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 #[cfg(not(windows))]
 pub(crate) use crate::buffer::mmap_portable::{
-    fingerprint, flush_file, move_new_file, replace_file,
+    fingerprint, flush_file, move_new_file, replace_file, sync_parent_dir,
 };

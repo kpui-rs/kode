@@ -19,6 +19,12 @@ pub(crate) fn reconcile_save(
     }
     buffer.save_phase = SavePhase::Reconciling;
     adopt_committed_metadata(buffer, &completion);
+    if matches!(
+        &completion.outcome,
+        SaveOutcome::CommittedDurabilityUncertain { .. }
+    ) {
+        return Ok(durability_uncertain(buffer, &completion));
+    }
     if buffer.revision != completion.revision {
         return rebase_concurrent_edits(buffer, &completion);
     }
@@ -68,6 +74,7 @@ fn is_committed(outcome: &SaveOutcome) -> bool {
         outcome,
         SaveOutcome::Committed { .. }
             | SaveOutcome::CommittedRemapPending { .. }
+            | SaveOutcome::CommittedDurabilityUncertain { .. }
             | SaveOutcome::RecoveryRequired { .. }
     )
 }
@@ -160,6 +167,19 @@ fn adopt_saved_root(
     Ok(SaveOutcome::Committed {
         revision: completion.revision,
     })
+}
+
+/// Returns the committed revision and current dirty state without changing the retained journal.
+fn durability_uncertain(buffer: &mut TextBuffer, completion: &SaveCompletion) -> SaveOutcome {
+    let dirty = buffer.revision != completion.revision;
+    buffer.dirty = dirty;
+    buffer.remap_pending = true;
+    buffer.save_phase = SavePhase::RemapPending;
+    SaveOutcome::CommittedDurabilityUncertain {
+        saved_revision: completion.revision,
+        current_revision: buffer.revision,
+        dirty,
+    }
 }
 
 /// Marks a confirmed replacement as remap-pending without implying that it was rolled back.

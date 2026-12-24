@@ -123,6 +123,18 @@ impl TerminalSession {
         Self::loopback_for_tests(cols, rows, wake)
     }
 
+    /// Starts a native PTY session on Windows or Unix and waits for child creation to finish.
+    pub fn spawn_pty(
+        command: impl Into<String>,
+        cols: u16,
+        rows: u16,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
+        crate::pty_unix::validate_dimensions(cols, rows)
+            .map_err(crate::UnixPtyError::into_io_error)?;
+        Self::start(cols, rows, TransportSpec::Pty(command.into()), wake)
+    }
+
     /// Starts a Windows ConPTY session and waits for child creation to finish.
     pub fn spawn_conpty(
         command: impl Into<String>,

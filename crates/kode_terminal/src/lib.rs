@@ -16,6 +16,7 @@ pub mod conpty_win32;
 pub mod driver;
 pub mod grid;
 pub mod helper;
+pub mod pty_unix;
 pub mod session;
 pub mod utf8_stream;
 pub mod vt_parser;
@@ -24,12 +25,30 @@ pub use conpty_win32::{ConPty, ConPtyError};
 pub use driver::{TerminalDriver, TerminalProps, TerminalViewState};
 pub use grid::{ScrollbackBudget, TermGrid, global_scrollback_budget};
 pub use helper::{HelperError, HelperMessage, PtyHelperClient, maybe_run_pty_helper_from_args};
+#[cfg(unix)]
+pub use pty_unix::UnixPty;
+pub use pty_unix::UnixPtyError;
 pub use session::{
     CancellationToken, TerminalCommand, TerminalSession, TerminalSessionState, WRITE_CREDIT_BYTES,
     WriteReport,
 };
 pub use utf8_stream::{Utf8Output, Utf8StreamDecoder};
 pub use vt_parser::{VtParser, VtSink, sanitize_osc_link};
+
+/// Minimal blocking-free operations required by the terminal worker.
+pub trait PtyTransport: core::fmt::Debug + Send {
+    /// Reads currently available output without waiting for more bytes.
+    fn read_output(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>;
+
+    /// Writes a bounded input prefix and reports the number of accepted bytes.
+    fn write_input(&mut self, bytes: &[u8]) -> std::io::Result<usize>;
+
+    /// Resizes the terminal grid to the requested dimensions.
+    fn resize(&mut self, cols: u16, rows: u16) -> std::io::Result<()>;
+
+    /// Closes native handles and reaps the child process when one exists.
+    fn shutdown(&mut self) -> std::io::Result<()>;
+}
 
 #[cfg(test)]
 mod integration_tests;

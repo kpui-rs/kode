@@ -25,7 +25,7 @@ pub use jsonc::{
     JsonValue, JsonValueKind, JsoncError, JsoncErrorKind, JsoncParser, MAX_JSONC_BYTES,
     MAX_JSONC_DEPTH,
 };
-pub use keymap::{KeySequence, KeyStroke, KeymapBinding, KeymapError};
+pub use keymap::{KeySequence, KeyStroke, KeymapBinding, KeymapError, TargetOsProfile};
 pub use palette::{CommandPalette, CommandPaletteItem, CommandPaletteView};
 pub use registry::{
     DockPresetRegistry, ExecutableRegistry, KeymapRegistry, ProcessAuthorizationError,

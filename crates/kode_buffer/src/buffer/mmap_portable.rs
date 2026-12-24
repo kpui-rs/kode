@@ -28,6 +28,23 @@ pub(crate) fn flush_file(file: &std::fs::File) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Flushes the containing directory after a rename has published a file.
+pub(crate) fn sync_parent_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::File::open(parent)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 /// Replaces an existing target with a sibling file on non-Windows builds.
 pub(crate) fn replace_file(target: &Path, replacement: &Path) -> io::Result<()> {
     std::fs::rename(replacement, target)

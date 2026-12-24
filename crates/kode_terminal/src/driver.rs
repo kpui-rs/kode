@@ -52,7 +52,7 @@ impl TerminalProps {
 pub enum TerminalTransport {
     /// Deterministic in-memory parser transport for unit tests.
     LoopbackForTests,
-    /// Direct Windows ConPTY transport.
+    /// Direct native PTY transport.
     ConPty { command: String },
     /// Single-binary helper transport with process-level crash isolation.
     Helper { command: String },
@@ -266,7 +266,7 @@ impl TerminalDriver {
                 TerminalSession::loopback_for_tests(props.cols, props.rows, wake)
             }
             TerminalTransport::ConPty { command } => {
-                TerminalSession::spawn_conpty(command, props.cols, props.rows, wake)?
+                TerminalSession::spawn_pty(command, props.cols, props.rows, wake)?
             }
             TerminalTransport::Helper { command } => {
                 TerminalSession::spawn_helper_session(command, props.cols, props.rows, wake)?
