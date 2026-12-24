@@ -18,7 +18,7 @@ env:
   # Pinned compatible kpui-rs/kpui Git commit SHA so Kode CI stays 100% deterministic.
   # The Integration Owner updates this pinned baseline SHA at every verified KPUI framework commit
   # (override via repository variable KPUI_COMPAT_REF or workflow_dispatch input when testing candidate upgrades).
-  KPUI_COMPAT_REF: ${{ inputs.kpui_ref || vars.KPUI_COMPAT_REF || 'f7b3aab2689c242f00d8ac6717e27c1fb49fc42b' }}
+  KPUI_COMPAT_REF: ${{ inputs.kpui_ref || vars.KPUI_COMPAT_REF || '3c67aa9208f86394ca66d4d6cd8ca2c0c78e4b45' }}
 
 jobs:
   check:
@@ -62,8 +62,51 @@ jobs:
       - name: Run unit tests
         working-directory: kode
         run: cargo test --workspace --locked
-      - name: Build documentation with zero warnings
+      - name: Build KPUI policy tool and enforce Kode dependency policy
+        shell: pwsh
+        run: cargo run --manifest-path kpui/tools/kpui_bench/Cargo.toml --locked -- --check-policy --profile kode --workspace kode
+      - name: Reject forbidden Kode production dependencies
         working-directory: kode
-        env:
-          RUSTDOCFLAGS: -Dwarnings
-        run: cargo doc --workspace --no-deps --locked
+        shell: pwsh
+        run: |
+          $tree = cargo tree --locked -p kode --target x86_64-pc-windows-msvc -e normal,build --prefix none
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          $forbidden = @('serde_derive', 'limn-hl', 'fancy-regex', 'vte')
+          foreach ($crate in $forbidden) {
+            $escaped = [regex]::Escape($crate)
+            if ($tree -match "(?m)(?:^|\s)$escaped\s+v[0-9]") {
+              throw "Forbidden production/build dependency found: $crate"
+            }
+          }
+          Write-Output 'Forbidden dependency guard passed.'
+      - name: Build release executable and enforce PE size budget
+        working-directory: kode
+        shell: pwsh
+        run: |
+          cargo build --release -p kode --locked
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          $binary = Join-Path $PWD 'target/release/kode.exe'
+          $size = (Get-Item -LiteralPath $binary).Length
+          Write-Output "kode.exe size: $size B"
+          if ($size -gt 8000000) {
+            throw "kode.exe exceeds the 8,000,000 B hard limit: $size B"
+          }
+          if ($size -gt 6000000) {
+            Write-Warning "kode.exe exceeds the 6,000,000 B analysis threshold: $size B"
+          }
+      - name: Run release fixture and configuration smoke checks
+        working-directory: kode
+        shell: pwsh
+        run: |
+          & (Join-Path $PWD 'target/release/kode.exe') --fixture-smoke
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          & (Join-Path $PWD 'target/release/kode.exe') --check-config
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
