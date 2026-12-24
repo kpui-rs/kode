@@ -3,7 +3,10 @@
 //! Modal, Settings, menu, and button style registration.
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{AppSetup, ColorVal, Edges, Px, Sizing, StyleEntry, StyleId, ValueState};
+use kpui::prelude::{
+    AppSetup, ColorVal, DisplayMode, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId,
+    ValueState,
+};
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
 use kpui::types::{Color, Corners, StateMask};
 
@@ -28,6 +31,17 @@ type StyleTuple7 = (
     StyleId,
 );
 
+type StyleTuple8 = (
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+);
+
 /// Registers Settings, overlay, and button styles in bounded helpers.
 pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
@@ -35,6 +49,16 @@ pub(crate) fn register(
 ) -> Result<ControlStyles, RegisterError> {
     let (settings_card, settings_body) = register_settings(setup, colors)?;
     let (scrim, dialog, menu) = register_overlays(setup, colors)?;
+    let (
+        popup_scrim,
+        popup_anchor_menu,
+        popup_anchor_project,
+        popup_anchor_branch,
+        popup_anchor_explorer,
+        popup_anchor_tab_overflow,
+        popup_anchor_stripe_left,
+        popup_anchor_stripe_right,
+    ) = register_popup_anchors(setup, colors)?;
     let (
         button,
         icon_button,
@@ -47,6 +71,14 @@ pub(crate) fn register(
     let (button_tiers, button_primary_tiers) = register_button_tiers(setup, colors)?;
     Ok(ControlStyles {
         scrim,
+        popup_scrim,
+        popup_anchor_menu,
+        popup_anchor_project,
+        popup_anchor_branch,
+        popup_anchor_explorer,
+        popup_anchor_tab_overflow,
+        popup_anchor_stripe_left,
+        popup_anchor_stripe_right,
         settings_card,
         settings_body,
         dialog,
@@ -143,6 +175,86 @@ fn register_overlays(
             Px(8.0),
         )?,
     ))
+}
+
+/// Registers the transparent top-left scrim and quantized anchor styles for menus.
+fn register_popup_anchors(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleTuple8, RegisterError> {
+    let popup_scrim = container(
+        setup,
+        LayoutStyle::new()
+            .with_display(DisplayMode::Stack)
+            .with_width(grow())
+            .with_height(grow())
+            .with_padding(no_padding())
+            .with_align_items(AlignItems::Start)
+            .with_justify_content(JustifyContent::Start),
+        Color::TRANSPARENT,
+        colors.text_body,
+        Px(13.0),
+    )?;
+    Ok((
+        popup_scrim,
+        anchored_menu_card(setup, colors, 6.0, 42.0)?,
+        anchored_menu_card(setup, colors, 38.0, 42.0)?,
+        anchored_menu_card(setup, colors, 126.0, 42.0)?,
+        anchored_menu_card(setup, colors, 220.0, 74.0)?,
+        right_anchor_wrapper(setup, colors, 76.0, 48.0)?,
+        anchored_menu_card(setup, colors, 42.0, 42.0)?,
+        right_anchor_wrapper(setup, colors, 42.0, 42.0)?,
+    ))
+}
+
+/// Builds a popup card offset from the top-left corner via `DisplayMode::Stack` margins.
+fn anchored_menu_card(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    left_px: f32,
+    top_px: f32,
+) -> Result<StyleId, RegisterError> {
+    card(
+        setup,
+        column(
+            Sizing::MinMax {
+                min: Px(180.0),
+                max: Px(296.0),
+            },
+            Sizing::FitContent,
+            padding(6.0),
+            AlignItems::Stretch,
+        )
+        .with_gap(Px(2.0))
+        .with_margin(Edges::new(Px(top_px), Px(0.0), Px(0.0), Px(left_px))),
+        colors.popup,
+        colors.text_body,
+        Px(12.0),
+        colors.popup_border,
+        Px(8.0),
+    )
+}
+
+/// Builds a transparent full-viewport wrapper aligned to the right edge at any window width.
+fn right_anchor_wrapper(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    top_px: f32,
+    right_px: f32,
+) -> Result<StyleId, RegisterError> {
+    container(
+        setup,
+        column(
+            grow(),
+            grow(),
+            Edges::new(Px(top_px), Px(right_px), Px(0.0), Px(0.0)),
+            AlignItems::End,
+        )
+        .with_justify_content(JustifyContent::Start),
+        Color::TRANSPARENT,
+        colors.text_body,
+        Px(13.0),
+    )
 }
 
 /// Registers secondary, icon, window (with red close hover), menu, and badge controls.

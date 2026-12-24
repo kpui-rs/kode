@@ -4,21 +4,28 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use kode_core::workspace::GitFileStatus;
 use kode_git::{ChangeTreeEntry, FolderStateSummary, StageCheckState};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, git_style};
-use crate::workbench_app::shell_state::CommitGroup;
-use kode_core::workspace::GitFileStatus;
+use crate::workbench_app::shell_state::{CommitGroup, ListViewport, side_dock_visible_rows};
 
 /// Disjoint `LocalNodeKey` namespaces preventing collisions across headers, folders, and files.
 const STATUS_HEADER_KEY_BASE: u64 = 0x0100_0000;
 const FOLDER_KEY_BASE: u64 = 0x1000_0000;
 const FILE_KEY_BASE: u64 = 0x2000_0000;
+const COMMIT_HEADER_OVERHEAD_PX: f32 = 180.0;
+const COMMIT_ROW_HEIGHT_PX: f32 = 24.0;
 
-/// One flattened row produced by the top-down directory tree builder.
+/// One flattened row emitted through the shared bounded `ListViewport`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum DirTreeRow<'a> {
+enum CommitTreeRow<'a> {
+    StatusHeader {
+        title: &'static str,
+        count: usize,
+        key: u64,
+    },
     Folder {
         path: String,
         key: u64,
@@ -38,51 +45,92 @@ struct DirNode<'a> {
     files: Vec<(&'a str, &'a ChangeTreeEntry)>,
 }
 
-/// Emits the live tri-state change tree in the selected grouping without touching the Git index.
+/// Emits the live tri-state change tree in bounded `O(viewport)` time without touching Git index.
 pub(super) fn emit_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let entries = &context.view.commit_entries;
     if entries.is_empty() {
         writer.text_static(node.child(1), context.styles.text.dim, "无变更");
         return;
     }
-    match context.shell.commit_group {
-        CommitGroup::Flat => emit_flat(writer, context, node, entries),
-        CommitGroup::Status => emit_by_status(writer, context, node, entries),
-        CommitGroup::Directory => emit_by_dir(writer, context, node, entries),
+    let rows = match context.shell.commit_group {
+        CommitGroup::Flat => build_flat_rows(entries),
+        CommitGroup::Status => build_status_rows(entries),
+        CommitGroup::Directory => {
+            build_dir_tree_rows(entries, &context.shell.commit_collapsed_folders)
+        }
+    };
+    let visible_rows = side_dock_visible_rows(
+        context.viewport.height.0,
+        context.drawer,
+        context.diff_toolbar,
+        COMMIT_HEADER_OVERHEAD_PX,
+        COMMIT_ROW_HEIGHT_PX,
+    );
+    let vp = ListViewport::new(context.shell.w6.scroll.commit, visible_rows, 2, rows.len());
+    let range = vp.visible_range();
+    let has_scroll = vp
+        .scrollbar_thumb(visible_rows as f32 * COMMIT_ROW_HEIGHT_PX)
+        .is_some();
+
+    for row in &rows[range] {
+        match row {
+            CommitTreeRow::StatusHeader { title, count, key } => {
+                let header = node.child(*key);
+                let label = format!("{title} ({count})");
+                writer.container(header, context.styles.shell.dock.tree_row, |writer| {
+                    writer.text_styled(header.child(1), context.styles.text.dim, &label);
+                });
+            }
+            CommitTreeRow::Folder {
+                path,
+                key,
+                collapsed,
+            } => {
+                let summary = context
+                    .view
+                    .commit_folders
+                    .get(path)
+                    .copied()
+                    .unwrap_or_default();
+                emit_folder_row(writer, context, node.child(*key), path, summary, *collapsed);
+            }
+            CommitTreeRow::File {
+                entry,
+                display_name,
+                key,
+            } => emit_file_row(writer, context, node.child(*key), entry, display_name),
+        }
+    }
+    if has_scroll {
+        writer.begin_container(node.child(999), context.styles.shell.dock.scrollbar_track);
+        writer.begin_container(node.child(1000), context.styles.shell.dock.scrollbar_thumb);
+        writer.end();
+        writer.end();
     }
 }
 
-/// Emits all changed files as a flat sorted list with individual tri-state checkboxes.
-fn emit_flat(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    entries: &[ChangeTreeEntry],
-) {
-    for (index, entry) in entries.iter().enumerate() {
-        emit_file_row(
-            writer,
-            context,
-            node.child(FILE_KEY_BASE.saturating_add(index as u64)),
+/// Flattens changed files directly with individual tri-state checkboxes.
+fn build_flat_rows(entries: &[ChangeTreeEntry]) -> Vec<CommitTreeRow<'_>> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| CommitTreeRow::File {
             entry,
-            entry.path(),
-        );
-    }
+            display_name: entry.path(),
+            key: FILE_KEY_BASE.saturating_add(index as u64),
+        })
+        .collect()
 }
 
-/// Emits changed files grouped by staged/unstaged/conflict bucket without mutating index state.
-fn emit_by_status(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    entries: &[ChangeTreeEntry],
-) {
+/// Flattens changed files grouped by staged/unstaged/conflict bucket without mutating index state.
+fn build_status_rows(entries: &[ChangeTreeEntry]) -> Vec<CommitTreeRow<'_>> {
     let groups = [
         ("已暂存", StageCheckState::FullyStaged),
         ("部分暂存", StageCheckState::PartiallyStaged),
         ("冲突", StageCheckState::Conflict),
         ("未暂存", StageCheckState::Unstaged),
     ];
+    let mut rows = Vec::with_capacity(entries.len() + groups.len());
     let mut file_index = 0_u64;
     for (group_index, (title, target_state)) in groups.into_iter().enumerate() {
         let bucket: Vec<&ChangeTreeEntry> = entries
@@ -92,61 +140,28 @@ fn emit_by_status(
         if bucket.is_empty() {
             continue;
         }
-        let header = node.child(STATUS_HEADER_KEY_BASE.saturating_add(group_index as u64));
-        let label = format!("{title} ({})", bucket.len());
-        writer.container(header, context.styles.shell.dock.tree_row, |writer| {
-            writer.text_styled(header.child(1), context.styles.text.dim, &label);
+        rows.push(CommitTreeRow::StatusHeader {
+            title,
+            count: bucket.len(),
+            key: STATUS_HEADER_KEY_BASE.saturating_add(group_index as u64),
         });
         for entry in bucket {
-            emit_file_row(
-                writer,
-                context,
-                node.child(FILE_KEY_BASE.saturating_add(file_index)),
+            rows.push(CommitTreeRow::File {
                 entry,
-                entry.path(),
-            );
+                display_name: entry.path(),
+                key: FILE_KEY_BASE.saturating_add(file_index),
+            });
             file_index = file_index.saturating_add(1);
         }
     }
-}
-
-/// Emits an explicit top-down ancestor directory tree with disjoint folder and file keys.
-fn emit_by_dir(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    entries: &[ChangeTreeEntry],
-) {
-    let rows = build_dir_tree_rows(entries, &context.shell.commit_collapsed_folders);
-    for row in rows {
-        match row {
-            DirTreeRow::Folder {
-                path,
-                key,
-                collapsed,
-            } => {
-                let summary = context
-                    .view
-                    .commit_folders
-                    .get(&path)
-                    .copied()
-                    .unwrap_or_default();
-                emit_folder_row(writer, context, node.child(key), &path, summary, collapsed);
-            }
-            DirTreeRow::File {
-                entry,
-                display_name,
-                key,
-            } => emit_file_row(writer, context, node.child(key), entry, display_name),
-        }
-    }
+    rows
 }
 
 /// Builds visible directory rows top-down so collapsing an ancestor keeps the ancestor row visible.
 fn build_dir_tree_rows<'a>(
     entries: &'a [ChangeTreeEntry],
     collapsed: &BTreeSet<String>,
-) -> Vec<DirTreeRow<'a>> {
+) -> Vec<CommitTreeRow<'a>> {
     let mut root = DirNode::default();
     for entry in entries {
         let mut cursor = &mut root;
@@ -184,7 +199,7 @@ fn flatten_dir_node<'a>(
     collapsed: &BTreeSet<String>,
     next_folder_idx: &mut u64,
     next_file_idx: &mut u64,
-    rows: &mut Vec<DirTreeRow<'a>>,
+    rows: &mut Vec<CommitTreeRow<'a>>,
 ) {
     for (segment, child) in &node.folders {
         let path = if prefix.is_empty() {
@@ -195,7 +210,7 @@ fn flatten_dir_node<'a>(
         let is_collapsed = collapsed.contains(&path);
         let key = FOLDER_KEY_BASE.saturating_add(*next_folder_idx);
         *next_folder_idx = next_folder_idx.saturating_add(1);
-        rows.push(DirTreeRow::Folder {
+        rows.push(CommitTreeRow::Folder {
             path: path.clone(),
             key,
             collapsed: is_collapsed,
@@ -214,7 +229,7 @@ fn flatten_dir_node<'a>(
     for (display_name, entry) in &node.files {
         let key = FILE_KEY_BASE.saturating_add(*next_file_idx);
         *next_file_idx = next_file_idx.saturating_add(1);
-        rows.push(DirTreeRow::File {
+        rows.push(CommitTreeRow::File {
             entry,
             display_name,
             key,
@@ -337,7 +352,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(matches!(
             &rows[0],
-            DirTreeRow::Folder {
+            CommitTreeRow::Folder {
                 path,
                 collapsed: true,
                 key,
@@ -350,11 +365,11 @@ mod tests {
         assert_eq!(expanded_root.len(), 2);
         assert!(matches!(
             &expanded_root[0],
-            DirTreeRow::Folder { path, collapsed: false, .. } if path == "src"
+            CommitTreeRow::Folder { path, collapsed: false, .. } if path == "src"
         ));
         assert!(matches!(
             &expanded_root[1],
-            DirTreeRow::Folder { path, collapsed: true, .. } if path == "src/ui"
+            CommitTreeRow::Folder { path, collapsed: true, .. } if path == "src/ui"
         ));
     }
 
@@ -371,16 +386,35 @@ mod tests {
         let mut seen = BTreeSet::new();
         for row in rows {
             let key = match row {
-                DirTreeRow::Folder { key, .. } => {
+                CommitTreeRow::Folder { key, .. } => {
                     assert!((FOLDER_KEY_BASE..FILE_KEY_BASE).contains(&key));
                     key
                 }
-                DirTreeRow::File { key, .. } => {
+                CommitTreeRow::File { key, .. } => {
                     assert!(key >= FILE_KEY_BASE);
+                    key
+                }
+                CommitTreeRow::StatusHeader { key, .. } => {
+                    assert!((STATUS_HEADER_KEY_BASE..FOLDER_KEY_BASE).contains(&key));
                     key
                 }
             };
             assert!(seen.insert(key), "duplicate node key detected: {key:#x}");
         }
+    }
+
+    #[test]
+    fn commit_tree_viewport_bounds_over_512_changed_files() {
+        let paths: Vec<String> = (0..600).map(|idx| format!("file_{idx:04}.rs")).collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let entries = untracked_entries(&refs);
+        let rows = build_flat_rows(&entries);
+        assert_eq!(rows.len(), 600);
+
+        let vp = ListViewport::new(595, 24, 2, rows.len());
+        assert_eq!(vp.first_visible, 576);
+        let range = vp.visible_range();
+        assert_eq!(range.len(), 24);
+        assert!(vp.scrollbar_thumb(24.0 * COMMIT_ROW_HEIGHT_PX).is_some());
     }
 }

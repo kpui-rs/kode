@@ -4,6 +4,7 @@
 
 mod branch;
 mod close;
+pub(crate) mod context_menu;
 mod menu;
 mod prompt;
 mod settings;
