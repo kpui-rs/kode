@@ -150,4 +150,15 @@ impl KodeWorkbench {
     pub(crate) fn poll_search(&mut self) -> usize {
         self.search.poll_updates()
     }
+
+    /// Polls ready search batches and reports whether visible search state or metadata changed.
+    pub(crate) fn poll_search_changed(&mut self) -> bool {
+        self.search.poll_changed()
+    }
+
+    /// Returns the current global search panel lifecycle state for tests.
+    #[cfg(test)]
+    pub(crate) const fn search_state(&self) -> crate::search_panel::SearchPanelState {
+        self.search.state()
+    }
 }

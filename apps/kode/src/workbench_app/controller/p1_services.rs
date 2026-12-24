@@ -64,11 +64,11 @@ impl KodeWorkbench {
         let had_error = self.oldest_service_error().is_some();
         let diagnostics_applied = self.lsp.poll_diagnostics();
         let explorer_applied = self.poll_explorer();
-        let search_applied = self.poll_search();
+        let search_changed = self.poll_search_changed();
         let has_error = self.oldest_service_error().is_some();
         diagnostics_applied > 0
             || explorer_applied > 0
-            || search_applied > 0
+            || search_changed
             || (!had_error && has_error)
     }
 
@@ -233,5 +233,80 @@ impl KodeWorkbench {
     ) -> Result<bool, String> {
         self.lsp
             .publish_diagnostics_checked(notification, uri, version, source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    use kode_core::WorkbenchSettings;
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    use crate::fixture::create_workbench_runtime_with_settings;
+    use crate::search_panel::SearchPanelState;
+    use crate::workbench_app::shell_state::SettingsState;
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
+
+    #[test]
+    fn poll_async_services_requests_redraw_on_zero_hit_search_completion() {
+        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("kode-zero-hit-search-{}-{seq}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
+
+        let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+        let session = create_workbench_runtime_with_settings(
+            &WorkbenchSettings::new(),
+            SettingsState::default(),
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+
+        // Drain initial startup Explorer work so only our search completion triggers redraw.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            let mut controller = session.controller.borrow_mut();
+            if !controller.poll_async_services() && !controller.has_pending_async_work() {
+                break;
+            }
+            std::thread::yield_now();
+        }
+
+        session
+            .controller
+            .borrow_mut()
+            .search("zzzz-definitely-zero-hits-pattern")
+            .unwrap_or_else(|e| panic!("search start failed: {e}"));
+
+        let search_deadline = Instant::now() + Duration::from_secs(2);
+        let mut requested_redraw = false;
+        while Instant::now() < search_deadline {
+            let mut controller = session.controller.borrow_mut();
+            if controller.poll_async_services() {
+                requested_redraw = true;
+            }
+            if controller.search_state() == SearchPanelState::Complete {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            session.controller.borrow().search_state(),
+            SearchPanelState::Complete
+        );
+        assert!(
+            requested_redraw,
+            "zero-hit search completion must trigger poll_async_services() -> true"
+        );
+        assert!(!session.controller.borrow_mut().poll_async_services());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

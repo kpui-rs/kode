@@ -362,6 +362,15 @@ impl RecoveryWorker {
         self.shared.degraded.load(Ordering::Acquire)
     }
 
+    /// Returns whether this worker is still accepting new recovery tasks.
+    #[must_use]
+    pub(crate) fn is_accepting(&self) -> bool {
+        self.shared
+            .state
+            .lock()
+            .is_ok_and(|state| state.accepting && !state.shutdown)
+    }
+
     /// Returns a consistent diagnostic snapshot.
     #[must_use]
     pub fn status(&self) -> RecoveryWorkerStatus {

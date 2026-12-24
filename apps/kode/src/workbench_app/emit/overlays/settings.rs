@@ -55,10 +55,14 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
     writer.container(node, context.styles.shell.settings.header, |writer| {
         writer.container(
             node.child(1),
-            context.styles.shell.frame.topbar_group,
+            context.styles.shell.settings.header_group,
             |writer| {
                 writer.icon(node.child(2), IconId::Settings, context.styles.text.muted);
-                writer.text_static(node.child(3), context.styles.text.title, "设置");
+                writer.text_static(
+                    node.child(3),
+                    context.styles.shell.settings.header_title,
+                    "设置",
+                );
                 widgets::trust_badge(
                     writer,
                     context,

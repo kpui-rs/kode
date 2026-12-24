@@ -99,6 +99,15 @@ pub enum SearchPanelState {
     Complete,
 }
 
+/// Outcome of draining ready batches from the active search subscription.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchPollOutcome {
+    /// Newly accepted hits retained by the panel controller.
+    pub accepted_hits: usize,
+    /// Whether any visible projection metadata, hit count, or lifecycle state changed.
+    pub changed: bool,
+}
+
 /// Cumulative completion details displayed beside global search results.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SearchPanelMetadata {
@@ -223,9 +232,21 @@ impl SearchPanelController {
 
     /// Drains ready batches and accepts only the controller's latest generation and hard budget.
     pub fn poll_updates(&mut self) -> usize {
+        self.poll_outcome().accepted_hits
+    }
+
+    /// Drains ready batches and returns whether any visible search state or metadata changed.
+    pub fn poll_changed(&mut self) -> bool {
+        self.poll_outcome().changed
+    }
+
+    /// Drains ready batches and reports both accepted hits and any projection state transition.
+    pub fn poll_outcome(&mut self) -> SearchPollOutcome {
         let Some(subscription) = &self.subscription else {
-            return 0;
+            return SearchPollOutcome::default();
         };
+        let prev_state = self.state;
+        let prev_metadata = self.metadata;
         let mut accepted = 0_usize;
         while let Ok(Some(batch)) = subscription.try_recv() {
             if Some(batch.generation) != self.generation {
@@ -284,7 +305,11 @@ impl SearchPanelController {
                 self.state = SearchPanelState::Complete;
             }
         }
-        accepted
+        let changed = accepted > 0 || self.state != prev_state || self.metadata != prev_metadata;
+        SearchPollOutcome {
+            accepted_hits: accepted,
+            changed,
+        }
     }
 
     /// Returns the accepted hit snapshot to the interactive search panel view.
@@ -366,130 +391,4 @@ impl Drop for SearchPanelController {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{SearchPanelController, SearchPanelState};
-    use kode_core::search::{GlobalSearchEngine, SearchQuery, SearchTruncationReason};
-    use kode_core::workspace::{FsEntry, WorkspaceFs, WorkspaceTree};
-    use std::io;
-    use std::sync::Arc;
-    use std::thread;
-    use std::time::{Duration, Instant};
-
-    #[derive(Debug)]
-    struct MemoryFs;
-
-    impl WorkspaceFs for MemoryFs {
-        /// Returns a single fixed file for panel lifecycle assertions.
-        fn read_dir(&self, relative_dir: &str) -> io::Result<Vec<FsEntry>> {
-            if relative_dir.is_empty() {
-                Ok(vec![FsEntry::new("main.rs", false, 3)])
-            } else {
-                Ok(Vec::new())
-            }
-        }
-
-        /// Returns one deterministic searchable body.
-        fn read_file(&self, _relative_path: &str) -> io::Result<Vec<u8>> {
-            Ok(b"hit".to_vec())
-        }
-    }
-
-    /// Waits for a panel to reach a terminal state while polling only in-memory batches.
-    fn wait_for_complete(controller: &mut SearchPanelController) {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while controller.state() == SearchPanelState::Searching && Instant::now() < deadline {
-            controller.poll_updates();
-            thread::yield_now();
-        }
-    }
-
-    /// Checks mount, replacement, close, and unmount lifecycle transitions.
-    #[test]
-    fn panel_query_replacement_and_close_cancel_owned_generations() {
-        let engine = GlobalSearchEngine::new(Arc::new(MemoryFs), 2);
-        let mut panel = SearchPanelController::mount(engine);
-        assert_eq!(panel.state(), SearchPanelState::Closed);
-        let first = panel
-            .update_query(SearchQuery::new("hit"))
-            .unwrap_or_else(|error| panic!("first query was rejected: {error}"));
-        assert_eq!(panel.generation(), Some(first));
-        wait_for_complete(&mut panel);
-        assert_eq!(panel.state(), SearchPanelState::Complete);
-        assert_eq!(panel.hits().len(), 1);
-        let second = panel
-            .update_query(SearchQuery::new("missing"))
-            .unwrap_or_else(|error| panic!("replacement query was rejected: {error}"));
-        assert!(second > first);
-        wait_for_complete(&mut panel);
-        assert!(panel.hits().is_empty());
-        panel
-            .close_panel()
-            .unwrap_or_else(|error| panic!("panel did not close: {error}"));
-        assert_eq!(panel.state(), SearchPanelState::Closed);
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while panel.worker_counts().0 != panel.worker_counts().1 && Instant::now() < deadline {
-            thread::yield_now();
-        }
-        let (started, finished, active) = panel.worker_counts();
-        assert_eq!(started, finished);
-        assert_eq!(active, 0);
-        panel.unmount();
-        assert!(panel.update_query(SearchQuery::new("hit")).is_err());
-    }
-
-    /// Assembles the global search controller directly from the workspace tree's source.
-    #[test]
-    fn panel_mounts_from_workspace_tree_search_source() {
-        let workspace = WorkspaceTree::new("workspace", Arc::new(MemoryFs))
-            .unwrap_or_else(|error| panic!("workspace could not mount: {error}"));
-        let engine = GlobalSearchEngine::from_source(workspace.search_source(), 1);
-        let mut panel = SearchPanelController::mount(engine);
-        panel
-            .update_query(SearchQuery::new("hit"))
-            .unwrap_or_else(|error| panic!("workspace query was rejected: {error}"));
-        wait_for_complete(&mut panel);
-        assert_eq!(panel.hits().len(), 1);
-        assert_eq!(panel.hits()[0].path, "main.rs");
-    }
-
-    /// Exposes the hard hit budget and truncation reason through panel completion metadata.
-    #[test]
-    fn panel_surfaces_explicit_search_truncation_metadata() {
-        let engine = GlobalSearchEngine::with_retention_budget(Arc::new(MemoryFs), 1, 0, 0);
-        let mut panel = SearchPanelController::mount(engine);
-        panel
-            .update_query(SearchQuery::new("hit"))
-            .unwrap_or_else(|error| panic!("query was rejected: {error}"));
-        wait_for_complete(&mut panel);
-        assert!(panel.hits().is_empty());
-        assert!(panel.metadata().truncated);
-        assert_eq!(
-            panel.metadata().truncation_reason,
-            Some(SearchTruncationReason::HitLimit)
-        );
-    }
-
-    /// Verifies that installing `AsyncWakeHandle` signals wakeup on background search completion.
-    #[test]
-    fn search_completion_signals_async_wake_handle() {
-        let engine = GlobalSearchEngine::new(Arc::new(MemoryFs), 1);
-        let mut panel = SearchPanelController::mount(engine);
-        let wake = crate::fixture::host::AsyncWakeHandle::default();
-        panel.set_wake_handle(wake.clone());
-        panel
-            .update_query(SearchQuery::new("hit"))
-            .unwrap_or_else(|error| panic!("query was rejected: {error}"));
-        let deadline = Instant::now() + Duration::from_secs(1);
-        let mut woke = false;
-        while Instant::now() < deadline {
-            if wake.take() {
-                woke = true;
-                break;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        assert!(woke, "search completion must trigger AsyncWakeHandle");
-        wait_for_complete(&mut panel);
-        assert_eq!(panel.hits().len(), 1);
-    }
-}
+mod tests;

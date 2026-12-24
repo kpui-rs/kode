@@ -250,6 +250,13 @@ impl SettingsState {
             self.last_error = Some(msg.clone());
             return Err(msg);
         }
+        // Serialize the full read-modify-publish cycle across windows via a sibling lockfile.
+        let _write_lock = match self.file_path.as_deref() {
+            Some(path) => Some(SettingsWriteLock::acquire(path).inspect_err(|error| {
+                self.last_error = Some(error.clone());
+            })?),
+            None => None,
+        };
         let (base, merged_from_disk) = self.resolve_write_base().inspect_err(|error| {
             self.last_error = Some(error.clone());
         })?;
@@ -421,60 +428,55 @@ pub(crate) fn category_matches_query(index: usize, label: &str, query: &str) -> 
         .is_some_and(|words| words.to_ascii_lowercase().contains(&trimmed))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Advisory sibling lockfile guard that serializes cross-window settings writes.
+struct SettingsWriteLock {
+    path: PathBuf,
+}
 
-    #[test]
-    fn jsonc_update_preserves_comments_and_blocks_restricted_keys_when_untrusted() {
-        let mut settings = SettingsState::default();
-        assert!(settings.is_locked("terminal.shell"));
-        assert!(settings.is_locked("plugins.autoActivate"));
-        assert!(!settings.is_locked("editor.fontSize"));
-
-        // Restricted key must fail closed while untrusted.
-        assert!(
-            settings
-                .apply_jsonc_update("terminal.shell", "\"pwsh\"")
-                .is_err()
-        );
-
-        // Unrestricted key edits in place and preserves comments.
-        settings
-            .apply_jsonc_update("editor.fontSize", "16")
-            .unwrap_or_else(|e| panic!("fontSize update failed: {e}"));
-        assert!(settings.jsonc_source.contains("// Kode user preferences"));
-        assert!(settings.jsonc_source.contains("\"editor.fontSize\": 16"));
-
-        // Granting workspace trust unlocks restricted keys and persists atomically to disk.
-        settings.workspace_trusted = true;
-        assert!(!settings.is_locked("terminal.shell"));
-        settings
-            .apply_jsonc_update("terminal.shell", "\"pwsh\"")
-            .unwrap_or_else(|e| panic!("shell update failed after trust: {e}"));
-        assert!(
-            settings
-                .jsonc_source
-                .contains("\"terminal.shell\": \"pwsh\"")
-        );
-        let path = std::env::temp_dir().join(format!(
-            "kode-settings-persist-{}.jsonc",
-            std::process::id()
-        ));
-        settings
-            .persist_to_file(&path)
-            .unwrap_or_else(|e| panic!("settings persist failed: {e}"));
-        let saved = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(saved.contains("// Kode user preferences"));
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn category_search_filters_live() {
-        assert!(category_matches_query(0, "外观", ""));
-        assert!(category_matches_query(0, "外观", "dark"));
-        assert!(!category_matches_query(0, "外观", "lsp"));
-        assert!(category_matches_query(6, "LSP", "信任"));
-        assert!(category_matches_query(7, "插件", "trusted"));
+impl SettingsWriteLock {
+    /// Creates `<path>.lock` exclusively with bounded retry so writers never clobber each other.
+    fn acquire(settings_path: &Path) -> Result<Self, String> {
+        if let Some(parent) = settings_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("settings directory creation failed: {error}"))?;
+        }
+        let mut os = settings_path.as_os_str().to_os_string();
+        os.push(".lock");
+        let lock_path = PathBuf::from(os);
+        const MAX_ATTEMPTS: usize = 25;
+        const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(10);
+        for attempt in 0..MAX_ATTEMPTS {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(mut file) => {
+                    let _ = writeln!(file, "{}", std::process::id());
+                    return Ok(Self { path: lock_path });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if attempt + 1 < MAX_ATTEMPTS {
+                        std::thread::sleep(RETRY_DELAY);
+                    }
+                }
+                Err(error) => return Err(format!("settings lock acquire failed: {error}")),
+            }
+        }
+        Err(format!(
+            "settings write conflict: lockfile {} remained busy after {MAX_ATTEMPTS} attempts",
+            lock_path.display()
+        ))
     }
 }
+
+impl Drop for SettingsWriteLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests;

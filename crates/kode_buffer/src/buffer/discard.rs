@@ -28,6 +28,9 @@ impl TextBuffer {
             match worker.shutdown(DISCARD_WORKER_SHUTDOWN_TIMEOUT) {
                 Ok(()) | Err(RecoveryQueueError::CheckpointDegraded) => {}
                 Err(error) => {
+                    // Flag degraded state while keeping the stopped worker attached until
+                    // rollback/restore explicitly detaches it and opens a live replacement.
+                    self.checkpoint_degraded = true;
                     self.recovery_worker = Some(worker);
                     return Err(queue_to_buffer(&error));
                 }
@@ -52,17 +55,26 @@ impl TextBuffer {
         let Some(path) = self.metadata.path.clone() else {
             return Ok(());
         };
+        let worker_dead = self
+            .recovery_worker
+            .as_ref()
+            .is_none_or(|worker| !worker.is_accepting());
         let needs_fresh_stream = self
             .recovery_stream
             .as_ref()
             .is_none_or(|stream| stream.has_durable_discard_intent());
-        if !needs_fresh_stream && self.recovery_worker.is_some() {
+        if !needs_fresh_stream && !worker_dead {
             return Ok(());
         }
-        if let Some(worker) = self.recovery_worker.take() {
+        // Open a fresh recovery lineage whenever the prior worker is missing or stopped so
+        // any detached thread or outstanding WAL data cannot race with the live replacement.
+        let open_fresh_stream = needs_fresh_stream || worker_dead;
+        if let Some(worker) = self.recovery_worker.take()
+            && worker.is_accepting()
+        {
             let _ = worker.shutdown(DISCARD_WORKER_SHUTDOWN_TIMEOUT);
         }
-        let stream = if needs_fresh_stream {
+        let stream = if open_fresh_stream {
             let saved_state = self.saved_state.unwrap_or(self.current_state);
             std::sync::Arc::new(
                 crate::buffer::persistence::RecoveryStream::open_fresh_with_savepoint(
@@ -79,7 +91,7 @@ impl TextBuffer {
         } else {
             return Ok(());
         };
-        let needs_checkpoint = if needs_fresh_stream {
+        let needs_checkpoint = if open_fresh_stream {
             self.revision.raw() > self.saved_revision.raw()
         } else {
             self.revision.raw() > self.durable_revision.raw()
@@ -390,6 +402,69 @@ mod tests {
             "drafted-baseline"
         );
         drop(recovered);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restore_replaces_dead_worker_so_edit_flush_and_save_succeed() {
+        let (dir, file) = temp_file("dead-worker-restore");
+        let id = DocumentId::new(88_008);
+        let mut buffer =
+            TextBuffer::open_with_id(&file, id).unwrap_or_else(|e| panic!("open failed: {e}"));
+        buffer
+            .apply_edit(ByteOffset(0), ByteOffset(5), "draft")
+            .unwrap_or_else(|e| panic!("edit failed: {e}"));
+        buffer
+            .flush_recovery()
+            .unwrap_or_else(|e| panic!("flush failed: {e}"));
+        let old_wal = buffer
+            .recovery_path()
+            .unwrap_or_else(|e| panic!("path failed: {e}"))
+            .unwrap_or_else(|| panic!("expected original WAL"));
+
+        // Simulate a timed-out/shut-down worker still attached to the dirty buffer.
+        let dead_worker = buffer
+            .recovery_worker
+            .as_ref()
+            .cloned()
+            .unwrap_or_else(|| panic!("expected worker"));
+        dead_worker
+            .shutdown(super::DISCARD_WORKER_SHUTDOWN_TIMEOUT)
+            .unwrap_or_else(|e| panic!("shutdown failed: {e}"));
+        assert!(!dead_worker.is_accepting());
+        assert!(
+            buffer
+                .apply_edit(ByteOffset(5), ByteOffset(5), "x")
+                .is_err()
+        );
+
+        buffer
+            .restore_recovery_after_aborted_discard()
+            .unwrap_or_else(|e| panic!("restore failed: {e}"));
+        assert!(
+            buffer
+                .recovery_worker
+                .as_ref()
+                .is_some_and(|worker| worker.is_accepting())
+        );
+        assert!(old_wal.exists(), "original WAL must not be dropped");
+        assert!(buffer.is_dirty());
+        buffer
+            .apply_edit(ByteOffset(5), ByteOffset(5), "ed")
+            .unwrap_or_else(|e| panic!("post-restore edit failed: {e}"));
+        buffer
+            .flush_recovery()
+            .unwrap_or_else(|e| panic!("post-restore flush failed: {e}"));
+        buffer
+            .save()
+            .unwrap_or_else(|e| panic!("post-restore save failed: {e}"));
+        assert!(!buffer.is_dirty());
+        assert_eq!(
+            fs::read_to_string(&file).unwrap_or_default(),
+            "drafted-baseline"
+        );
+        drop(dead_worker);
+        drop(buffer);
         let _ = fs::remove_dir_all(dir);
     }
 }
