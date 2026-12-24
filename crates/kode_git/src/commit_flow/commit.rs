@@ -98,13 +98,17 @@ impl CommitPreflightSnapshot {
     }
 }
 
-/// Outcome of a verified commit, including explicit hook-modification detection.
+/// Outcome of a verified commit, including hook-tampering and HEAD/ancestry drift detection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitResult {
     oid: GitObjectId,
     tree_oid: GitObjectId,
     expected_tree_oid: GitObjectId,
     tree_modified_by_hook: bool,
+    symbolic_ref: Option<String>,
+    expected_symbolic_ref: Option<String>,
+    head_ref_drifted: bool,
+    parent_drifted: bool,
     amended: bool,
     warning: Option<String>,
 }
@@ -134,6 +138,30 @@ impl CommitResult {
         self.tree_modified_by_hook
     }
 
+    /// Returns the symbolic `HEAD` ref observed immediately after committing.
+    #[must_use]
+    pub fn symbolic_ref(&self) -> Option<&str> {
+        self.symbolic_ref.as_deref()
+    }
+
+    /// Returns the symbolic `HEAD` ref captured before committing.
+    #[must_use]
+    pub fn expected_symbolic_ref(&self) -> Option<&str> {
+        self.expected_symbolic_ref.as_deref()
+    }
+
+    /// Returns `true` when symbolic `HEAD` drifted away from the pre-commit branch.
+    #[must_use]
+    pub const fn head_ref_drifted(&self) -> bool {
+        self.head_ref_drifted
+    }
+
+    /// Returns `true` when the resulting commit's parent ancestry did not match expectations.
+    #[must_use]
+    pub const fn parent_drifted(&self) -> bool {
+        self.parent_drifted
+    }
+
     /// Returns `true` when the commit amended the previous `HEAD`.
     #[must_use]
     pub const fn amended(&self) -> bool {
@@ -149,7 +177,7 @@ impl CommitResult {
     /// Reports whether automatic push may safely proceed without manual review.
     #[must_use]
     pub const fn auto_push_allowed(&self) -> bool {
-        !self.tree_modified_by_hook
+        !self.tree_modified_by_hook && !self.head_ref_drifted && !self.parent_drifted
     }
 }
 
@@ -206,7 +234,7 @@ pub fn capture_commit_preflight(repo: &GitCliRepo) -> Result<CommitPreflightSnap
     })
 }
 
-/// Commits only if repository state matches `preflight`, then verifies the resulting tree OID.
+/// Commits only if repository state matches `preflight`, then verifies tree, HEAD ref, and parents.
 pub fn commit_checked(
     repo: &GitCliRepo,
     preflight: &CommitPreflightSnapshot,
@@ -214,6 +242,16 @@ pub fn commit_checked(
     amend: bool,
 ) -> Result<CommitResult, GitError> {
     verify_preflight(repo, preflight, message, amend)?;
+    let expected_parents = if amend {
+        let Some(old_head) = preflight.head_oid() else {
+            return Err(commit_msg_error(
+                "cannot amend an unborn branch with no commits",
+            ));
+        };
+        read_commit_parents(repo, old_head)?
+    } else {
+        preflight.head_oid().cloned().into_iter().collect()
+    };
     let mut command = args(&["commit", "-F", "-"]);
     if amend {
         command.push("--amend".into());
@@ -229,7 +267,7 @@ pub fn commit_checked(
         Some(&input),
         "git commit",
     )?;
-    finalize_commit_result(repo, preflight, amend)
+    finalize_commit_result(repo, preflight, amend, &expected_parents)
 }
 
 /// Validates message, worktree identity, op state, HEAD, symbolic ref, index, and tree OID.
@@ -288,23 +326,53 @@ fn verify_preflight(
     Ok(())
 }
 
-/// Verifies the resulting commit's tree OID and flags hook tampering to pause auto-push.
+/// Verifies the resulting commit's tree OID, symbolic HEAD ref, and parent ancestry.
 fn finalize_commit_result(
     repo: &GitCliRepo,
     preflight: &CommitPreflightSnapshot,
     amend: bool,
+    expected_parents: &[GitObjectId],
 ) -> Result<CommitResult, GitError> {
     let created_oid = repo.head_oid()?.ok_or(GitError::InvalidGitOutput {
         command: "rev-parse HEAD",
     })?;
     let actual_tree = read_commit_tree_oid(repo, &created_oid)?;
+    let actual_symbolic_ref = read_symbolic_head(repo)?;
+    let actual_parents = read_commit_parents(repo, &created_oid)?;
+
     let tree_modified_by_hook = actual_tree != preflight.reviewed_tree_oid;
-    let warning = tree_modified_by_hook.then(|| {
-        format!(
-            "commit {} tree ({}) differs from reviewed tree ({}); auto-push paused for review",
-            short_oid(&created_oid),
+    let head_ref_drifted = actual_symbolic_ref != preflight.symbolic_ref;
+    let parent_drifted = !parents_match(
+        preflight.repo_op_state(),
+        amend,
+        preflight.head_oid(),
+        expected_parents,
+        &actual_parents,
+    );
+
+    let mut reasons = Vec::new();
+    if tree_modified_by_hook {
+        reasons.push(format!(
+            "tree ({}) differs from reviewed tree ({})",
             short_oid(&actual_tree),
             short_oid(&preflight.reviewed_tree_oid),
+        ));
+    }
+    if head_ref_drifted {
+        reasons.push(format!(
+            "symbolic HEAD ({}) differs from expected ({})",
+            actual_symbolic_ref.as_deref().unwrap_or("detached"),
+            preflight.symbolic_ref.as_deref().unwrap_or("detached"),
+        ));
+    }
+    if parent_drifted {
+        reasons.push("parent ancestry differs from expected parent".to_owned());
+    }
+    let warning = (!reasons.is_empty()).then(|| {
+        format!(
+            "commit {} {}; auto-push paused for review",
+            short_oid(&created_oid),
+            reasons.join("; "),
         )
     });
     Ok(CommitResult {
@@ -312,9 +380,57 @@ fn finalize_commit_result(
         tree_oid: actual_tree,
         expected_tree_oid: preflight.reviewed_tree_oid.clone(),
         tree_modified_by_hook,
+        symbolic_ref: actual_symbolic_ref,
+        expected_symbolic_ref: preflight.symbolic_ref.clone(),
+        head_ref_drifted,
+        parent_drifted,
         amended: amend,
         warning,
     })
+}
+
+/// Checks whether the resulting commit's parents match the pre-commit expectation.
+fn parents_match(
+    op_state: RepoOpState,
+    amend: bool,
+    preflight_head: Option<&GitObjectId>,
+    expected_parents: &[GitObjectId],
+    actual_parents: &[GitObjectId],
+) -> bool {
+    if amend || op_state == RepoOpState::Normal {
+        actual_parents == expected_parents
+    } else {
+        actual_parents.first() == preflight_head
+    }
+}
+
+/// Reads the ordered parent commit OIDs of a specific commit via `git rev-list --parents`.
+fn read_commit_parents(
+    repo: &GitCliRepo,
+    commit_oid: &GitObjectId,
+) -> Result<Vec<GitObjectId>, GitError> {
+    let output = checked(
+        repo.worktree_dir(),
+        &args(&["rev-list", "--parents", "-n", "1", commit_oid.as_str()]),
+        None,
+        None,
+        "git rev-list --parents",
+    )?;
+    let line = single_line(&output, "git rev-list --parents")?;
+    let mut parts = line.split_whitespace();
+    let Some(first) = parts.next() else {
+        return Err(GitError::InvalidGitOutput {
+            command: "git rev-list --parents",
+        });
+    };
+    if first != commit_oid.as_str() {
+        return Err(GitError::InvalidGitOutput {
+            command: "git rev-list --parents",
+        });
+    }
+    parts
+        .map(|raw| GitObjectId::parse(raw.to_owned(), repo.object_format()))
+        .collect()
 }
 
 /// Constructs a structured preflight rejection error for `git commit`.

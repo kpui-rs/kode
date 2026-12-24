@@ -9,9 +9,10 @@ use std::process::Command;
 use kode_buffer::{ByteOffset, TextBuffer};
 use kode_core::workspace::GitFileStatus;
 use kode_git::{
-    BranchList, ChangeTreeEntry, FolderStateSummary, GitCliRepo, GitCommitOutcome, GitDiffSnapshot,
-    HunkId, RepoOpState, SideBySideView, aggregate_folder_states, build_change_entries,
-    detect_repo_op_state, list_branches,
+    BranchList, ChangeTreeEntry, CommitPreflightSnapshot, FolderStateSummary, GitCliRepo,
+    GitCommitOutcome, GitDiffSnapshot, HunkId, RepoOpState, SideBySideView,
+    aggregate_folder_states, build_change_entries, capture_commit_preflight, detect_repo_op_state,
+    list_branches,
 };
 use kpui::types::DocPx;
 
@@ -37,6 +38,7 @@ pub(crate) struct GitPanel {
     changed_files: Vec<GitChangedFile>,
     commit_entries: Vec<ChangeTreeEntry>,
     folder_summaries: BTreeMap<String, FolderStateSummary>,
+    reviewed_preflight: Option<CommitPreflightSnapshot>,
     branches: BranchList,
     repo_op_state: RepoOpState,
     diff: Option<GitDiffSnapshot>,
@@ -57,6 +59,7 @@ impl GitPanel {
             changed_files: Vec::new(),
             commit_entries: Vec::new(),
             folder_summaries: BTreeMap::new(),
+            reviewed_preflight: None,
             branches: BranchList::default(),
             repo_op_state: RepoOpState::Normal,
             diff: None,
@@ -91,6 +94,7 @@ impl GitPanel {
         let Some(repo) = self.repo.as_ref() else {
             self.commit_entries.clear();
             self.folder_summaries.clear();
+            self.reviewed_preflight = None;
             self.branches = BranchList::default();
             self.repo_op_state = RepoOpState::Normal;
             return;
@@ -107,6 +111,9 @@ impl GitPanel {
                 };
             }
         }
+        // Bind the reviewed preflight snapshot to the exact commit model displayed in the UI.
+        // Clear on failure (for example unmerged conflicts) so stale snapshots cannot commit.
+        self.reviewed_preflight = capture_commit_preflight(repo).ok();
         if let Ok(list) = list_branches(repo) {
             self.branches = list;
         }
@@ -126,6 +133,11 @@ impl GitPanel {
     /// Returns aggregated tri-state folder summaries (including collapsed subtrees).
     pub(crate) const fn folder_summaries(&self) -> &BTreeMap<String, FolderStateSummary> {
         &self.folder_summaries
+    }
+
+    /// Returns the commit preflight snapshot captured alongside the displayed commit model.
+    pub(crate) const fn reviewed_preflight(&self) -> Option<&CommitPreflightSnapshot> {
+        self.reviewed_preflight.as_ref()
     }
 
     /// Returns the live local/remote branch inventory for the Branch popup.

@@ -4,6 +4,8 @@
 
 mod branch;
 mod commit;
+#[cfg(test)]
+mod regression_tests;
 mod remote;
 #[cfg(test)]
 mod tests;

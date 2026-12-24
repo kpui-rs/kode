@@ -208,7 +208,10 @@ fn apply_commit_prompt(state: &mut WorkbenchState, op: PromptOp) -> Result<(), S
         PromptOp::UnstageAll => controller.unstage_file(&path),
         PromptOp::SaveAndStage => controller.save_and_stage_file(&path),
         PromptOp::ViewHunk => {
-            controller.open_file(&path)?;
+            controller
+                .git_log_mut()
+                .open_diff_path(&path, kode_git::DiffCompareMode::IndexVsWorktree)?;
+            controller.sync_diff_active();
             drop(controller);
             state.shell.activate_panel(PanelId::Git);
             Ok(())

@@ -279,72 +279,136 @@ pub fn create_branch(
     resolve_ref_oid(repo, &format!("refs/heads/{name}"))
 }
 
-/// Checks out a local or remote-tracking branch, refusing during active ops or worktree locks.
+/// Checks out a local or remote-tracking branch using `git switch` (never `git checkout`).
 pub fn checkout_branch(repo: &GitCliRepo, target: &str) -> Result<GitObjectId, GitError> {
     let target = target.trim();
     if target.is_empty() || target.starts_with('-') {
-        return Err(GitError::CommandFailed {
-            command: "git checkout",
-            status: None,
-            stderr: "invalid branch target".to_owned(),
-        });
+        return Err(checkout_error("invalid branch target"));
     }
     ensure_checkout_allowed(repo)?;
 
-    let short = target.strip_prefix("refs/heads/").unwrap_or(target);
-    let local_ref = format!("refs/heads/{short}");
+    let (resolved_ref, is_remote) = resolve_checkout_target(repo, target)?;
     let occupied = list_worktree_branches(repo)?;
     let current_wt = canonical_or_self(repo.worktree_dir());
-    if let Some(other_wt) = occupied.get(&local_ref)
-        && canonical_or_self(other_wt) != current_wt
-    {
-        return Err(GitError::CommandFailed {
-            command: "git checkout",
-            status: None,
-            stderr: format!(
-                "branch '{short}' is already checked out in worktree {}",
-                other_wt.display()
-            ),
-        });
-    }
 
-    let is_remote_ref =
-        ref_exists(repo, &format!("refs/remotes/{target}"))? && !ref_exists(repo, &local_ref)?;
-    if is_remote_ref {
-        if let Some((_, local_name)) = target.split_once('/') {
-            let tracked_local = format!("refs/heads/{local_name}");
-            if let Some(other_wt) = occupied.get(&tracked_local)
-                && canonical_or_self(other_wt) != current_wt
-            {
-                return Err(GitError::CommandFailed {
-                    command: "git checkout",
-                    status: None,
-                    stderr: format!(
-                        "branch '{local_name}' is already checked out in worktree {}",
-                        other_wt.display()
-                    ),
-                });
-            }
+    let expected_local_ref = if is_remote {
+        let (remote, local_name) = resolved_ref
+            .strip_prefix("refs/remotes/")
+            .and_then(|rest| rest.split_once('/'))
+            .ok_or_else(|| checkout_error(format!("invalid remote branch ref '{resolved_ref}'")))?;
+        if remote.is_empty()
+            || local_name.is_empty()
+            || local_name == "HEAD"
+            || local_name.starts_with('-')
+        {
+            return Err(checkout_error(format!(
+                "invalid remote branch ref '{resolved_ref}'"
+            )));
         }
+        let local_ref = format!("refs/heads/{local_name}");
+        ensure_not_occupied(&occupied, &current_wt, &local_ref, local_name)?;
         checked(
             repo.worktree_dir(),
-            &args(&["checkout", "--track", target]),
+            &args(&["switch", "-c", local_name, "--track", &resolved_ref]),
             None,
             None,
-            "git checkout --track",
+            "git switch --track",
         )?;
+        local_ref
     } else {
+        let short = resolved_ref
+            .strip_prefix("refs/heads/")
+            .filter(|s| !s.is_empty() && !s.starts_with('-'))
+            .ok_or_else(|| checkout_error(format!("invalid local branch ref '{resolved_ref}'")))?;
+        ensure_not_occupied(&occupied, &current_wt, &resolved_ref, short)?;
         checked(
             repo.worktree_dir(),
-            &args(&["checkout", short]),
+            &args(&["switch", "--no-guess", short]),
             None,
             None,
-            "git checkout",
+            "git switch --no-guess",
         )?;
+        resolved_ref
+    };
+
+    let symbolic_head = read_symbolic_head(repo)?;
+    if symbolic_head.as_deref() != Some(expected_local_ref.as_str()) {
+        return Err(checkout_error(format!(
+            "HEAD resolved to '{}' instead of expected '{expected_local_ref}'",
+            symbolic_head.as_deref().unwrap_or("detached")
+        )));
     }
     repo.head_oid()?.ok_or(GitError::InvalidGitOutput {
         command: "rev-parse HEAD",
     })
+}
+
+/// Resolves a full or short branch target to a verified existing `(full_ref, is_remote)` pair.
+fn resolve_checkout_target(repo: &GitCliRepo, target: &str) -> Result<(String, bool), GitError> {
+    if let Some((is_remote, kind)) = target
+        .starts_with("refs/heads/")
+        .then_some((false, "local"))
+        .or_else(|| {
+            target
+                .starts_with("refs/remotes/")
+                .then_some((true, "remote"))
+        })
+    {
+        if !ref_exists(repo, target)? {
+            return Err(checkout_error(format!(
+                "{kind} branch ref '{target}' no longer exists; refresh branches before switching"
+            )));
+        }
+        return Ok((target.to_owned(), is_remote));
+    }
+    if target.starts_with("refs/") {
+        return Err(checkout_error(format!(
+            "unsupported ref namespace: '{target}'"
+        )));
+    }
+
+    let local_ref = format!("refs/heads/{target}");
+    let remote_ref = format!("refs/remotes/{target}");
+    match (
+        ref_exists(repo, &local_ref)?,
+        ref_exists(repo, &remote_ref)?,
+    ) {
+        (true, true) => Err(checkout_error(format!(
+            "branch target '{target}' is ambiguous between local and remote refs"
+        ))),
+        (true, false) => Ok((local_ref, false)),
+        (false, true) => Ok((remote_ref, true)),
+        (false, false) => Err(checkout_error(format!(
+            "branch '{target}' no longer exists; refresh branches before switching"
+        ))),
+    }
+}
+
+/// Rejects switching to a local branch currently held by another linked worktree.
+fn ensure_not_occupied(
+    occupied: &BTreeMap<String, PathBuf>,
+    current_wt: &Path,
+    local_ref: &str,
+    short: &str,
+) -> Result<(), GitError> {
+    if let Some(other_wt) = occupied.get(local_ref)
+        && canonical_or_self(other_wt) != current_wt
+    {
+        return Err(checkout_error(format!(
+            "branch '{short}' is already checked out in worktree {}",
+            other_wt.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Constructs a structured checkout failure error.
+fn checkout_error(detail: impl Into<String>) -> GitError {
+    GitError::CommandFailed {
+        command: "git switch",
+        status: None,
+        stderr: detail.into(),
+    }
 }
 
 /// Refuses branch switches while a merge, rebase, cherry-pick, revert, or bisect is active.
