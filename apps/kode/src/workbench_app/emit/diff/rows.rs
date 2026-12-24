@@ -387,11 +387,10 @@ fn emit_unified_line(
 fn truncate_line(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
     let prefix: String = chars.by_ref().take(max_chars.saturating_sub(1)).collect();
-    if chars.next().is_some() {
-        format!("{prefix}…")
-    } else {
-        text.to_owned()
+    if chars.next().is_none() || (max_chars > 0 && chars.next().is_none()) {
+        return text.to_owned();
     }
+    format!("{prefix}…")
 }
 
 fn split_row_panes<'a>(
@@ -473,5 +472,25 @@ const fn connector_kind_style(
         ConnectorKind::Added => styles.diff_connector_add,
         ConnectorKind::Removed => styles.diff_connector_del,
         ConnectorKind::Modified => styles.diff_connector_mod,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_line;
+
+    #[test]
+    fn truncate_line_preserves_exact_boundary_and_truncates_overflow() {
+        let exact = "a".repeat(54);
+        assert_eq!(truncate_line(&exact, 54), exact);
+        assert_eq!(truncate_line(&"b".repeat(53), 54).len(), 53);
+        let over = truncate_line(&"c".repeat(55), 54);
+        assert!(over.ends_with('…') && over.chars().count() == 54);
+        assert_eq!(truncate_line("", 0), "");
+        assert_eq!(truncate_line("x", 0), "…");
+        assert_eq!(truncate_line("x", 1), "x");
+        assert_eq!(truncate_line("xy", 1), "…");
+        assert_eq!(truncate_line("你好世界", 4), "你好世界");
+        assert_eq!(truncate_line("你好世界啊", 4), "你好世…");
     }
 }

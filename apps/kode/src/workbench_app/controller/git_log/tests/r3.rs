@@ -311,3 +311,68 @@ fn diff_toolbar_and_rows_truncate_long_text_and_flat_details_separates_status_ba
         "expected dedicated status badge slot in flat details pane"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn revert_worktree_hunk_retains_conflict_backup_when_open_fd_mutates_after_displacement() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let temp = TempRepo::new("revert-backup-fd-race");
+    let base: String = (1..=10).map(|i| format!("line_{i}\n")).collect();
+    temp.write("fd_race.txt", &base);
+    temp.commit("initial");
+
+    let modified = base.replace("line_2\n", "line_2_local\n");
+    temp.write("fd_race.txt", &modified);
+    let file_path = temp.dir.join("fd_race.txt");
+    let mut open_writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&file_path)
+        .unwrap_or_else(|e| panic!("open writer failed: {e}"));
+
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+    let doc = kode_git::compute_repo_diff_document(
+        &repo,
+        1,
+        "fd_race.txt",
+        DiffCompareMode::IndexVsWorktree,
+        DiffWhitespacePolicy::Exact,
+        kode_git::RepositoryRevision::new(1),
+        kode_buffer::DocumentRevision::new(1),
+    )
+    .unwrap_or_else(|e| panic!("diff failed: {e}"));
+    let first_hunk = doc.visible_hunk_ids().first().copied();
+    let mutated = b"MUTATED_THROUGH_OPEN_FD\n";
+
+    let err = revert_worktree_hunk_with_hooks(
+        &repo,
+        &doc,
+        first_hunk,
+        || {},
+        || {
+            open_writer
+                .set_len(0)
+                .unwrap_or_else(|e| panic!("truncate failed: {e}"));
+            open_writer
+                .seek(SeekFrom::Start(0))
+                .unwrap_or_else(|e| panic!("seek failed: {e}"));
+            open_writer
+                .write_all(mutated)
+                .unwrap_or_else(|e| panic!("write mutated failed: {e}"));
+            open_writer
+                .sync_all()
+                .unwrap_or_else(|e| panic!("sync failed: {e}"));
+        },
+    )
+    .expect_err("mutated backup must abort and retain conflict backup");
+    assert!(err.contains("conflict backup preserved at "), "got: {err}");
+    let backup_path = err
+        .split("conflict backup preserved at ")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .unwrap_or_else(|| panic!("missing backup path in error: {err}"));
+    assert_eq!(
+        std::fs::read(backup_path).unwrap_or_else(|e| panic!("read backup failed: {e}")),
+        mutated
+    );
+}
