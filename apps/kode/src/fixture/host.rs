@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kpui::host::{AtlasPageUpload, HostCapabilities, HostError, RuntimeHost};
-use kpui::platform::{CoalescedWaker, Deadline, PlatformEvent, PlatformHost};
+use kpui::platform::{CoalescedWaker, PlatformEvent, PlatformHost};
 use kpui::prelude::{Effect, FramePlan, HeadlessHost, Px, ScaleFactor, Size, WindowId};
 use kpui::text::TextBackend;
 #[cfg(any(target_os = "windows", test))]
@@ -163,7 +163,6 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
     last_valid_scale: ScaleFactor,
     window_id: WindowId,
     wake: AsyncWakeHandle,
-    started_at: Instant,
     last_async_poll: Instant,
 }
 
@@ -183,7 +182,6 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
             last_valid_scale: scale,
             window_id,
             wake,
-            started_at: now,
             last_async_poll: now,
         }
     }
@@ -191,17 +189,6 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
     /// Returns a cloneable coalesced wakeup handle for background workers.
     pub(crate) fn wake_handle(&self) -> AsyncWakeHandle {
         self.wake.clone()
-    }
-
-    /// Computes the next monotonic fallback poll deadline matching `NativeBootstrap`'s clock.
-    fn fallback_deadline(&self) -> Deadline {
-        let elapsed_ms = self
-            .started_at
-            .elapsed()
-            .as_millis()
-            .min(u128::from(u64::MAX)) as u64;
-        let interval_ms = ASYNC_POLL_INTERVAL.as_millis() as u64;
-        Deadline::from_millis(elapsed_ms.saturating_add(interval_ms))
     }
 
     /// Returns the shared cell consumed by `WorkbenchApp::emit`.
@@ -316,19 +303,30 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
             self.last_async_poll = Instant::now();
             return Ok(Some(PlatformEvent::WakeRequested));
         }
-        let deadline = self.fallback_deadline();
         let event = if let Some(platform) = self.inner.platform_host() {
+            // Compute the fallback deadline from the platform host's own monotonic clock origin
+            // so late initialization never produces an expired 0ms idle busy loop.
+            let deadline = platform.deadline_after(ASYNC_POLL_INTERVAL.as_millis() as u64);
             let next = platform
                 .next_event(Some(deadline))
                 .map_err(HostError::Platform)?;
-            if matches!(
-                next,
-                PlatformEvent::Moved { .. }
-                    | PlatformEvent::Resized { .. }
-                    | PlatformEvent::ScaleFactorChanged { .. }
-            ) {
-                self.inner
-                    .apply_topbar_exclusions(self.last_valid_size, self.last_valid_scale);
+            match next {
+                PlatformEvent::Moved { .. } => {
+                    self.inner
+                        .apply_topbar_exclusions(self.last_valid_size, self.last_valid_scale);
+                }
+                PlatformEvent::Resized {
+                    size, scale_factor, ..
+                } if is_supported_extent(size, scale_factor) => {
+                    self.inner.apply_topbar_exclusions(size, scale_factor);
+                }
+                PlatformEvent::ScaleFactorChanged { scale_factor, .. }
+                    if is_supported_extent(self.last_valid_size, scale_factor) =>
+                {
+                    self.inner
+                        .apply_topbar_exclusions(self.last_valid_size, scale_factor);
+                }
+                _ => {}
             }
             Some(next)
         } else {
@@ -405,6 +403,97 @@ mod tests {
             host.next_event()
                 .unwrap_or_else(|error| panic!("next_event failed: {error}")),
             Some(PlatformEvent::WakeRequested)
+        );
+    }
+
+    #[test]
+    fn next_event_uses_platform_deadline_after_clock_origin() {
+        use kpui::platform::{Deadline, PlatformCommand, PlatformError, WindowConfig};
+
+        #[derive(Debug)]
+        struct OriginClockPlatform {
+            origin_ms: u64,
+            seen_deadline: Option<Deadline>,
+        }
+
+        impl PlatformHost for OriginClockPlatform {
+            fn create_window(&mut self, _config: WindowConfig) -> Result<WindowId, PlatformError> {
+                Ok(WindowId::INVALID)
+            }
+
+            fn deadline_after(&self, delay_ms: u64) -> Deadline {
+                Deadline::from_millis(self.origin_ms.saturating_add(delay_ms))
+            }
+
+            fn next_event(
+                &mut self,
+                deadline: Option<Deadline>,
+            ) -> Result<PlatformEvent, PlatformError> {
+                self.seen_deadline = deadline;
+                Ok(PlatformEvent::IdleTimeout)
+            }
+
+            fn request_wakeup(&self) -> Result<(), PlatformError> {
+                Ok(())
+            }
+
+            fn apply(&mut self, _command: PlatformCommand) -> Result<(), PlatformError> {
+                Ok(())
+            }
+
+            fn close_window(&mut self, _window: WindowId) -> Result<(), PlatformError> {
+                Ok(())
+            }
+        }
+
+        #[derive(Debug)]
+        struct ClockHost(OriginClockPlatform);
+
+        impl RuntimeHost for ClockHost {
+            fn window_id(&self) -> Option<WindowId> {
+                None
+            }
+            fn viewport(&self) -> Size<Px> {
+                Size::new(Px(800.0), Px(600.0))
+            }
+            fn scale_factor(&self) -> ScaleFactor {
+                ScaleFactor::STANDARD_1X
+            }
+            fn platform_host(&mut self) -> Option<&mut dyn PlatformHost> {
+                Some(&mut self.0)
+            }
+            fn handle_resize(&mut self, _: Size<Px>, _: ScaleFactor) -> Result<(), HostError> {
+                Ok(())
+            }
+            fn handle_scale_factor_changed(&mut self, _: ScaleFactor) -> Result<(), HostError> {
+                Ok(())
+            }
+            fn present(&mut self, _: &FramePlan) -> Result<(), HostError> {
+                Ok(())
+            }
+            fn capabilities(&self) -> HostCapabilities {
+                HostCapabilities::default()
+            }
+            fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
+                Ok(None)
+            }
+        }
+
+        impl HitTestHostExt for ClockHost {}
+
+        let mut host = WorkbenchHost::new(
+            ClockHost(OriginClockPlatform {
+                origin_ms: 90_000,
+                seen_deadline: None,
+            }),
+            WindowId::INVALID,
+        );
+        let _ = host
+            .next_event()
+            .unwrap_or_else(|error| panic!("next_event failed: {error}"));
+        assert_eq!(
+            host.inner.0.seen_deadline,
+            Some(Deadline::from_millis(90_050))
         );
     }
 }

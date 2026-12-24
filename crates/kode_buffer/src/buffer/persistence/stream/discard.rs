@@ -27,6 +27,22 @@ impl RecoveryStream {
         self.state.lock().is_ok_and(|state| state.journal_present)
     }
 
+    /// Returns whether this stream has any durable discard marker in manifest or active WAL.
+    pub(crate) fn has_durable_discard_intent(&self) -> bool {
+        let Ok(state) = self.state.lock() else {
+            return true;
+        };
+        if state.discarded
+            || state.manifest_discarded
+            || state.manifest.discard().is_some()
+            || state.pending_discard.is_some()
+        {
+            return true;
+        }
+        let path = self.paths.journal_path(state.manifest.active_generation());
+        matches!(journal::generation_has_discard(&path), Ok(true))
+    }
+
     /// Writes a full checkpoint snapshot of `table` at `revision` onto a fresh recovery stream.
     pub(crate) fn persist_checkpoint(
         &self,

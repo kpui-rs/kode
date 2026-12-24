@@ -11,7 +11,10 @@ mod refresh;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread;
 
 use kode_core::workspace::{
     FsChangeEvent, GitFileStatus, IgnoreTraversal, QuickOpenError, QuickOpenIndex, QuickOpenMatch,
@@ -23,6 +26,7 @@ use self::refresh::{
     PendingExpansion, collect_refresh_targets, drain_completed, enqueue_refresh_target,
     is_ancestor_or_self, normalize_dir_path, spawn_expansion,
 };
+use crate::fixture::host::AsyncWakeHandle;
 
 /// One explorer row ready for a KPUI `SlotWriter` emission pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,14 +89,11 @@ impl std::fmt::Display for ExplorerError {
 impl std::error::Error for ExplorerError {}
 
 impl From<WorkspaceError> for ExplorerError {
-    /// Preserves the originating workspace error.
     fn from(error: WorkspaceError) -> Self {
         Self::Workspace(error)
     }
 }
-
 impl From<QuickOpenError> for ExplorerError {
-    /// Preserves the quick-open arena error.
     fn from(error: QuickOpenError) -> Self {
         Self::QuickOpen(error)
     }
@@ -107,6 +108,7 @@ pub struct ExplorerController {
     collapsed: BTreeSet<String>,
     selected: Option<String>,
     pending_locate: Option<String>,
+    wake: Option<AsyncWakeHandle>,
     mounted: bool,
 }
 
@@ -126,12 +128,8 @@ impl std::fmt::Debug for ExplorerController {
 impl ExplorerController {
     /// Mounts a controller around an already-created root-only workspace projection.
     pub fn mount(workspace: WorkspaceTree) -> Result<Self, ExplorerError> {
-        let quick_open = QuickOpenIndex::new(
-            workspace
-                .known_paths()
-                .into_iter()
-                .filter(|path| !path.is_empty()),
-        )?;
+        let paths = workspace.known_paths();
+        let quick_open = QuickOpenIndex::new(paths.into_iter().filter(|p| !p.is_empty()))?;
         Ok(Self {
             workspace,
             quick_open,
@@ -140,8 +138,14 @@ impl ExplorerController {
             collapsed: BTreeSet::new(),
             selected: None,
             pending_locate: None,
+            wake: None,
             mounted: true,
         })
+    }
+
+    /// Installs the coalesced wake handle signaled after directory expansion enqueues results.
+    pub(crate) fn set_wake_handle(&mut self, wake: AsyncWakeHandle) {
+        self.wake = Some(wake);
     }
 
     /// Queues one direct-directory read, deferring behind pending or ancestor refreshes.
@@ -167,7 +171,7 @@ impl ExplorerController {
         self.request_expand_internal(raw, false)
     }
 
-    /// Spawns one directory worker tagged with whether it advances the topological refresh queue.
+    /// Spawns one directory worker that signals `wake` immediately after enqueuing results.
     fn request_expand_internal(
         &mut self,
         directory: impl Into<String>,
@@ -176,8 +180,37 @@ impl ExplorerController {
         if !self.mounted {
             return Err(ExplorerError::Unmounted);
         }
-        let item = spawn_expansion(&self.workspace, directory.into(), is_refresh)?;
-        self.pending.push(item);
+        let directory = directory.into();
+        let Some(wake) = self.wake.clone() else {
+            self.pending
+                .push(spawn_expansion(&self.workspace, directory, is_refresh)?);
+            return Ok(());
+        };
+        let tracked_dir = normalize_dir_path(&directory);
+        let request = self.workspace.begin_expansion(&directory)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let (sender, receiver) = mpsc::channel();
+        let join = thread::Builder::new()
+            .name("kode-explorer-expand".to_owned())
+            .spawn(move || {
+                if !worker_cancel.load(Ordering::Acquire) {
+                    let prepared = request.prepare();
+                    if !worker_cancel.load(Ordering::Acquire) {
+                        let _ = sender.send(prepared);
+                        wake.notify();
+                    }
+                }
+            })
+            .map_err(ExplorerError::ThreadSpawn)?;
+        self.pending.push(PendingExpansion {
+            directory: tracked_dir,
+            receiver,
+            cancel,
+            cancelled: false,
+            is_refresh,
+            join,
+        });
         Ok(())
     }
 
@@ -262,13 +295,7 @@ impl ExplorerController {
             .workspace
             .known_paths()
             .into_iter()
-            .filter(|path| {
-                !path.is_empty()
-                    && self
-                        .workspace
-                        .entry(path)
-                        .is_some_and(|entry| entry.is_dir())
-            })
+            .filter(|p| !p.is_empty() && self.workspace.entry(p).is_some_and(|e| e.is_dir()))
             .collect();
     }
 
@@ -322,15 +349,10 @@ impl ExplorerController {
         {
             return Ok(());
         }
-        while let Some(directory) = self.pending_refresh.pop_front() {
-            if !self
-                .workspace
-                .entry(&directory)
-                .is_some_and(|entry| entry.is_dir())
-            {
-                continue;
+        while let Some(dir) = self.pending_refresh.pop_front() {
+            if self.workspace.entry(&dir).is_some_and(|e| e.is_dir()) {
+                return self.request_expand_internal(dir, true);
             }
-            return self.request_expand_internal(directory, true);
         }
         Ok(())
     }
@@ -345,23 +367,14 @@ impl ExplorerController {
             self.selected = Some(target.clone());
             return self.uncollapse_and_load_ancestors(&target);
         }
-        let mut chain = vec![String::new()];
-        let mut current = String::new();
-        if let Some((parent, _)) = target.rsplit_once('/') {
-            for segment in parent.split('/') {
-                if segment.is_empty() {
-                    continue;
-                }
-                if !current.is_empty() {
-                    current.push('/');
-                }
-                current.push_str(segment);
-                chain.push(current.clone());
-            }
-        }
+        let parent = target.rsplit_once('/').map_or("", |(p, _)| p);
+        let chain: Vec<_> = std::iter::once("")
+            .chain(parent.match_indices('/').map(|(i, _)| &parent[..i]))
+            .chain(std::iter::once(parent).filter(|p| !p.is_empty()))
+            .collect();
         for dir in chain {
-            self.collapsed.remove(&dir);
-            if !self.workspace.is_loaded(&dir) {
+            self.collapsed.remove(dir);
+            if !self.workspace.is_loaded(dir) {
                 return self.request_expand(dir);
             }
         }
@@ -371,57 +384,38 @@ impl ExplorerController {
 
     /// Uncollapses and queues loads for every ancestor of a known path.
     fn uncollapse_and_load_ancestors(&mut self, path: &str) -> Result<(), ExplorerError> {
-        let mut ancestor = path.to_string();
-        while let Some((parent, _)) = ancestor.rsplit_once('/') {
-            ancestor = parent.to_string();
-            self.collapsed.remove(&ancestor);
-            if !self.workspace.is_loaded(&ancestor) {
-                self.request_expand(&ancestor)?;
+        let parents: Vec<_> = path
+            .match_indices('/')
+            .rev()
+            .map(|(i, _)| &path[..i])
+            .collect();
+        for dir in parents.into_iter().chain(std::iter::once("")) {
+            self.collapsed.remove(dir);
+            if !self.workspace.is_loaded(dir) {
+                self.request_expand(dir)?;
             }
-        }
-        self.collapsed.remove("");
-        if !self.workspace.is_loaded("") {
-            self.request_expand("")?;
         }
         Ok(())
     }
 
     /// Re-reads only directories already loaded by the current Explorer projection.
     pub fn refresh_loaded(&mut self) -> Result<(), ExplorerError> {
-        let directories: Vec<String> = self
-            .workspace
+        let ws = &self.workspace;
+        let dirs: Vec<_> = ws
             .known_paths()
             .into_iter()
-            .filter(|path| {
-                self.workspace.is_loaded(path)
-                    && self
-                        .workspace
-                        .entry(path)
-                        .is_some_and(|entry| entry.is_dir())
-            })
+            .filter(|p| ws.is_loaded(p) && ws.entry(p).is_some_and(|e| e.is_dir()))
             .collect();
-        for directory in directories {
-            self.request_expand(directory)?;
-        }
-        Ok(())
+        dirs.into_iter().try_for_each(|d| self.request_expand(d))
     }
 
     /// Returns whether a collapsed ancestor hides this path from the flat projection.
     fn hidden_by_collapsed_ancestor(&self, path: &str) -> bool {
-        if path.is_empty() {
-            return false;
-        }
-        if self.collapsed.contains("") {
-            return true;
-        }
-        let mut ancestor = path;
-        while let Some((parent, _)) = ancestor.rsplit_once('/') {
-            if self.collapsed.contains(parent) {
-                return true;
-            }
-            ancestor = parent;
-        }
-        false
+        !path.is_empty()
+            && (self.collapsed.contains("")
+                || path
+                    .match_indices('/')
+                    .any(|(i, _)| self.collapsed.contains(&path[..i])))
     }
 
     /// Returns ranked quick-open paths from the current in-memory workspace projection.
@@ -458,28 +452,22 @@ impl ExplorerController {
 
     /// Cancels outstanding directory requests and clears controller-owned UI state.
     pub fn unmount(&mut self) {
-        if !self.mounted {
+        if !std::mem::replace(&mut self.mounted, false) {
             return;
         }
-        self.mounted = false;
-        for pending in self.pending.drain(..) {
-            pending.cancel.store(true, Ordering::Release);
-        }
+        self.pending
+            .drain(..)
+            .for_each(|p| p.cancel.store(true, Ordering::Release));
         self.pending_refresh.clear();
         self.quick_open = QuickOpenIndex::default();
         self.collapsed.clear();
-        self.selected = None;
-        self.pending_locate = None;
+        (self.selected, self.pending_locate) = (None, None);
     }
 
     /// Rebuilds the contiguous quick-open arena from paths already projected in memory.
     fn refresh_quick_open(&mut self) -> Result<(), ExplorerError> {
-        self.quick_open = QuickOpenIndex::new(
-            self.workspace
-                .known_paths()
-                .into_iter()
-                .filter(|path| !path.is_empty()),
-        )?;
+        let paths = self.workspace.known_paths();
+        self.quick_open = QuickOpenIndex::new(paths.into_iter().filter(|p| !p.is_empty()))?;
         Ok(())
     }
 }

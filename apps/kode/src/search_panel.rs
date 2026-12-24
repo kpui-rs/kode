@@ -9,10 +9,83 @@
 
 use kode_core::search::SearchSubscription;
 use kode_core::search::{
-    GlobalSearchEngine, MAX_RETAINED_SEARCH_BYTES, MAX_RETAINED_SEARCH_HITS, SearchError,
-    SearchGeneration, SearchHit, SearchQuery, SearchTruncationReason,
+    GlobalSearchEngine, MAX_RETAINED_SEARCH_BYTES, MAX_RETAINED_SEARCH_HITS, SearchBatch,
+    SearchError, SearchGeneration, SearchHit, SearchQuery, SearchTruncationReason,
 };
 use std::mem::size_of;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+use std::time::Duration;
+
+use crate::fixture::host::AsyncWakeHandle;
+
+const SEARCH_WAKE_CHANNEL_CAPACITY: usize = 64;
+const SEARCH_WAKE_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+enum ActiveSubscription {
+    Direct(SearchSubscription),
+    Woken {
+        receiver: Receiver<SearchBatch>,
+        cancel: Arc<AtomicBool>,
+    },
+}
+
+impl ActiveSubscription {
+    fn try_recv(&self) -> Result<Option<SearchBatch>, TryRecvError> {
+        match self {
+            Self::Direct(sub) => sub.try_recv(),
+            Self::Woken { receiver, .. } => match receiver.try_recv() {
+                Ok(batch) => Ok(Some(batch)),
+                Err(TryRecvError::Empty) => Ok(None),
+                Err(TryRecvError::Disconnected) => Err(TryRecvError::Disconnected),
+            },
+        }
+    }
+
+    fn cancel(&self) {
+        match self {
+            Self::Direct(sub) => sub.cancel(),
+            Self::Woken { cancel, .. } => cancel.store(true, Ordering::Release),
+        }
+    }
+}
+
+/// Spawns a bounded forwarding thread that wakes the host immediately when a batch arrives.
+fn wrap_with_wake(
+    subscription: SearchSubscription,
+    wake: AsyncWakeHandle,
+) -> Result<ActiveSubscription, SearchPanelError> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = Arc::clone(&cancel);
+    let (sender, receiver) = mpsc::sync_channel(SEARCH_WAKE_CHANNEL_CAPACITY);
+    thread::Builder::new()
+        .name(format!("kode-search-wake-{}", subscription.generation().0))
+        .spawn(move || {
+            while !worker_cancel.load(Ordering::Acquire) {
+                match subscription.recv_timeout(SEARCH_WAKE_POLL_INTERVAL) {
+                    Ok(Some(batch)) => {
+                        if worker_cancel.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let is_complete = batch.complete;
+                        if sender.send(batch).is_err() {
+                            break;
+                        }
+                        wake.notify();
+                        if is_complete {
+                            break;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+        })
+        .map_err(|error| SearchPanelError::Search(SearchError::ThreadSpawn(error)))?;
+    Ok(ActiveSubscription::Woken { receiver, cancel })
+}
 
 /// Visible lifecycle state for one global search panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,7 +146,8 @@ impl std::error::Error for SearchPanelError {}
 /// Bridges search generations to a pollable, hard-bounded panel view model.
 pub struct SearchPanelController {
     engine: GlobalSearchEngine,
-    subscription: Option<SearchSubscription>,
+    subscription: Option<ActiveSubscription>,
+    wake: Option<AsyncWakeHandle>,
     generation: Option<SearchGeneration>,
     hits: Vec<SearchHit>,
     metadata: SearchPanelMetadata,
@@ -100,12 +174,18 @@ impl SearchPanelController {
         Self {
             engine,
             subscription: None,
+            wake: None,
             generation: None,
             hits: Vec::new(),
             metadata: SearchPanelMetadata::default(),
             state: SearchPanelState::Closed,
             mounted: true,
         }
+    }
+
+    /// Installs the coalesced wake handle signaled as soon as search batches enqueue.
+    pub(crate) fn set_wake_handle(&mut self, wake: AsyncWakeHandle) {
+        self.wake = Some(wake);
     }
 
     /// Cancels prior work, starts a new generation, and clears the previous result snapshot.
@@ -116,7 +196,9 @@ impl SearchPanelController {
         if !self.mounted {
             return Err(SearchPanelError::Unmounted);
         }
-        self.subscription = None;
+        if let Some(old) = self.subscription.take() {
+            old.cancel();
+        }
         self.engine
             .cancel_active()
             .map_err(SearchPanelError::Search)?;
@@ -130,7 +212,10 @@ impl SearchPanelController {
             .start_search(query)
             .map_err(SearchPanelError::Search)?;
         let generation = subscription.generation();
-        self.subscription = Some(subscription);
+        self.subscription = Some(match self.wake.clone() {
+            Some(wake) => wrap_with_wake(subscription, wake)?,
+            None => ActiveSubscription::Direct(subscription),
+        });
         self.generation = Some(generation);
         self.state = SearchPanelState::Searching;
         Ok(generation)
@@ -252,7 +337,9 @@ impl SearchPanelController {
 
     /// Cancels the active search and drops queued panel results without joining its worker.
     pub fn close_panel(&mut self) -> Result<(), SearchError> {
-        self.subscription = None;
+        if let Some(old) = self.subscription.take() {
+            old.cancel();
+        }
         self.engine.close_panel()?;
         self.generation = None;
         self.hits.clear();
@@ -380,5 +467,29 @@ mod tests {
             panel.metadata().truncation_reason,
             Some(SearchTruncationReason::HitLimit)
         );
+    }
+
+    /// Verifies that installing `AsyncWakeHandle` signals wakeup on background search completion.
+    #[test]
+    fn search_completion_signals_async_wake_handle() {
+        let engine = GlobalSearchEngine::new(Arc::new(MemoryFs), 1);
+        let mut panel = SearchPanelController::mount(engine);
+        let wake = crate::fixture::host::AsyncWakeHandle::default();
+        panel.set_wake_handle(wake.clone());
+        panel
+            .update_query(SearchQuery::new("hit"))
+            .unwrap_or_else(|error| panic!("query was rejected: {error}"));
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut woke = false;
+        while Instant::now() < deadline {
+            if wake.take() {
+                woke = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(woke, "search completion must trigger AsyncWakeHandle");
+        wait_for_complete(&mut panel);
+        assert_eq!(panel.hits().len(), 1);
     }
 }

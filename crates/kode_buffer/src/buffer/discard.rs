@@ -45,35 +45,46 @@ impl TextBuffer {
 
     /// Re-initializes live crash recovery from the in-memory document after an aborted multi-file discard.
     ///
-    /// Preserves the buffer's current content, revision, history state, and dirty flag while opening
-    /// a fresh exclusive recovery lineage and persisting a full checkpoint if unsaved edits exist.
+    /// Preserves the buffer's current content, revision, history state, and dirty flag. When the
+    /// prior stream has a durable discard intent (in manifest or WAL) or failed WAL cleanup, opens
+    /// a fresh exclusive recovery lineage and persists a full checkpoint if unsaved edits exist.
     pub fn restore_recovery_after_aborted_discard(&mut self) -> BufferIoResult<()> {
         let Some(path) = self.metadata.path.clone() else {
             return Ok(());
         };
-        if self
+        let needs_fresh_stream = self
             .recovery_stream
             .as_ref()
-            .is_some_and(|stream| !stream.is_discarded())
-            && self.recovery_worker.is_some()
-        {
+            .is_none_or(|stream| stream.has_durable_discard_intent());
+        if !needs_fresh_stream && self.recovery_worker.is_some() {
             return Ok(());
         }
         if let Some(worker) = self.recovery_worker.take() {
             let _ = worker.shutdown(DISCARD_WORKER_SHUTDOWN_TIMEOUT);
         }
-        let saved_state = self.saved_state.unwrap_or(self.current_state);
-        let stream = std::sync::Arc::new(
-            crate::buffer::persistence::RecoveryStream::open_fresh_with_savepoint(
-                &path,
-                self.id,
-                self.saved_revision,
-                saved_state,
-                self.external_fingerprint,
+        let stream = if needs_fresh_stream {
+            let saved_state = self.saved_state.unwrap_or(self.current_state);
+            std::sync::Arc::new(
+                crate::buffer::persistence::RecoveryStream::open_fresh_with_savepoint(
+                    &path,
+                    self.id,
+                    self.saved_revision,
+                    saved_state,
+                    self.external_fingerprint,
+                )
+                .map_err(recovery_to_buffer)?,
             )
-            .map_err(recovery_to_buffer)?,
-        );
-        if self.revision.raw() > self.saved_revision.raw() {
+        } else if let Some(existing) = self.recovery_stream.as_ref().cloned() {
+            existing
+        } else {
+            return Ok(());
+        };
+        let needs_checkpoint = if needs_fresh_stream {
+            self.revision.raw() > self.saved_revision.raw()
+        } else {
+            self.revision.raw() > self.durable_revision.raw()
+        };
+        if needs_checkpoint {
             stream
                 .persist_checkpoint(self.revision, &self.table)
                 .map_err(recovery_to_buffer)?;
@@ -308,6 +319,77 @@ mod tests {
         assert!(stream.is_discarded());
         assert!(!stream.journal_path().exists());
         drop(stream);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restore_after_partial_discard_with_stopped_worker_and_retained_wal_recovers() {
+        let (dir, file) = temp_file("partial-discard-restore");
+        let id = DocumentId::new(88_007);
+        let mut buffer =
+            TextBuffer::open_with_id(&file, id).unwrap_or_else(|e| panic!("open failed: {e}"));
+        buffer
+            .apply_edit(ByteOffset(0), ByteOffset(5), "draft")
+            .unwrap_or_else(|e| panic!("edit failed: {e}"));
+        buffer
+            .flush_recovery()
+            .unwrap_or_else(|e| panic!("flush failed: {e}"));
+
+        // Simulate a discard that stopped the worker and persisted the discard intent/manifest
+        // while WAL cleanup could not remove the old journal file.
+        if let Some(worker) = buffer.recovery_worker.take() {
+            let _ = worker.shutdown(super::DISCARD_WORKER_SHUTDOWN_TIMEOUT);
+        }
+        let old_stream = buffer
+            .recovery_stream
+            .as_ref()
+            .cloned()
+            .unwrap_or_else(|| panic!("expected recovery stream"));
+        old_stream
+            .persist_discard_intent()
+            .unwrap_or_else(|e| panic!("persist discard intent failed: {e}"));
+        assert!(buffer.recovery_worker.is_none());
+        assert!(old_stream.has_durable_discard_intent());
+        assert!(old_stream.journal_path().exists());
+
+        buffer
+            .restore_recovery_after_aborted_discard()
+            .unwrap_or_else(|e| panic!("restore failed: {e}"));
+        assert!(buffer.recovery_worker.is_some());
+        assert!(buffer.is_dirty());
+        buffer
+            .apply_edit(ByteOffset(5), ByteOffset(5), "ed")
+            .unwrap_or_else(|e| panic!("post-restore edit failed: {e}"));
+        buffer
+            .flush_recovery()
+            .unwrap_or_else(|e| panic!("post-restore flush failed: {e}"));
+        let restored_wal = buffer
+            .recovery_path()
+            .unwrap_or_else(|e| panic!("wal path failed: {e}"))
+            .unwrap_or_else(|| panic!("expected restored WAL"));
+        assert!(restored_wal.exists());
+        assert_ne!(restored_wal, old_stream.journal_path());
+        drop(old_stream);
+        drop(buffer);
+
+        // Crash recovery must find only the restored lineage with post-restore edits.
+        let mut recovered = TextBuffer::open_recovering(&file, id)
+            .unwrap_or_else(|e| panic!("recover failed: {e}"));
+        assert!(recovered.is_dirty());
+        assert_eq!(
+            recovered
+                .read_text()
+                .unwrap_or_else(|e| panic!("read: {e}")),
+            "drafted-baseline"
+        );
+        recovered
+            .save()
+            .unwrap_or_else(|e| panic!("save recovered failed: {e}"));
+        assert_eq!(
+            fs::read_to_string(&file).unwrap_or_default(),
+            "drafted-baseline"
+        );
+        drop(recovered);
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -78,6 +78,7 @@ pub(crate) struct LspIntegration {
     trust: WorkspaceTrust,
     enabled: bool,
     status: LspServerStatus,
+    wake: Option<crate::fixture::host::AsyncWakeHandle>,
 }
 
 impl LspIntegration {
@@ -106,7 +107,22 @@ impl LspIntegration {
             trust,
             enabled: true,
             status: LspServerStatus::Idle,
+            wake: None,
         })
+    }
+
+    /// Installs the coalesced wake handle signaled on LSP state changes and accepted diagnostics.
+    ///
+    /// Note: `kode_lsp::LspSession` exposes only non-blocking `try_diagnostics()`, so unsolicited
+    /// background server notifications still rely on the host's platform-relative poll deadline.
+    pub(crate) fn set_wake_handle(&mut self, wake: crate::fixture::host::AsyncWakeHandle) {
+        self.wake = Some(wake);
+    }
+
+    fn notify_wake(&self) {
+        if let Some(wake) = self.wake.as_ref() {
+            wake.notify();
+        }
     }
 
     /// Launches a real external LSP server only when enabled and authorized by Workspace Trust.
@@ -175,6 +191,7 @@ impl LspIntegration {
         } else {
             LspServerStatus::Disabled
         };
+        self.notify_wake();
     }
 
     /// Enables or disables external language servers immediately.
@@ -274,7 +291,8 @@ impl LspIntegration {
         let active_stamp = self
             .active_stamp
             .ok_or_else(|| "no active LSP stamp".to_string())?;
-        self.diagnostics
+        let accepted = self
+            .diagnostics
             .publish(
                 notification,
                 active_stamp,
@@ -282,7 +300,11 @@ impl LspIntegration {
                 active_version,
                 source,
             )
-            .map_err(|error| format!("diagnostics publish rejected: {error:?}"))
+            .map_err(|error| format!("diagnostics publish rejected: {error:?}"))?;
+        if accepted {
+            self.notify_wake();
+        }
+        Ok(accepted)
     }
 
     /// Returns the active document stamp for the interactive language-service host.

@@ -60,6 +60,41 @@ pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_
     matches!(virtual_key, 0x56 | 0x58 | 0x59 | 0x5A) && !editor_owns_input(state)
 }
 
+/// Scrolls the active center surface (Diff or Editor) without touching hidden source views.
+pub(super) fn handle_wheel_scroll(state: &mut super::WorkbenchState, delta: i64) -> bool {
+    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    let surface =
+        state
+            .shell
+            .active_center_surface(crate::workbench_app::shell_state::CenterSurfaceInputs {
+                diff_active: controller.is_diff_toolbar_active(),
+                has_preview_snapshot: controller.has_preview_snapshot(),
+            });
+    match surface {
+        crate::workbench_app::shell_state::ActiveCenterSurface::Diff => {
+            let before = controller
+                .git_log()
+                .diff_projection()
+                .map(|data| data.scroll_row);
+            let delta_rows = delta.clamp(isize::MIN as i64, isize::MAX as i64) as isize;
+            controller.git_log_mut().scroll_diff(delta_rows);
+            let after = controller
+                .git_log()
+                .diff_projection()
+                .map(|data| data.scroll_row);
+            after != before
+        }
+        crate::workbench_app::shell_state::ActiveCenterSurface::Preview => false,
+        crate::workbench_app::shell_state::ActiveCenterSurface::Editor => {
+            let changed = controller.scroll_active_vertical(delta);
+            state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+            changed
+        }
+    }
+}
+
 /// Polls background Explorer, Search, Terminal, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
@@ -334,6 +369,75 @@ mod tests {
             ),
             Ok(true)
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wheel_scroll_routes_to_diff_without_scrolling_hidden_editor() {
+        let dir = temp_workspace("wheel-diff");
+        let long_content: String = (0..120).map(|i| format!("let line_{i} = {i};\n")).collect();
+        fs::write(dir.join("main.rs"), &long_content).unwrap_or_else(|e| panic!("write: {e}"));
+        let run = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .current_dir(&dir)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("git failed: {e}"));
+            assert!(status.status.success(), "git {args:?} failed");
+        };
+        run(&["init"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["add", "main.rs"]);
+        run(&["commit", "-m", "init"]);
+        let modified = long_content.replace("let line_10 = 10;", "let line_10 = 999;");
+        fs::write(dir.join("main.rs"), &modified).unwrap_or_else(|e| panic!("modify: {e}"));
+
+        let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+        let session = create_workbench_runtime_with_settings(
+            &WorkbenchSettings::new(),
+            SettingsState::default(),
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        let mut state =
+            WorkbenchState::new(std::rc::Rc::clone(&session.controller), WindowId::INVALID);
+        {
+            let mut controller = session.controller.borrow_mut();
+            controller
+                .open_file("main.rs")
+                .unwrap_or_else(|e| panic!("open: {e}"));
+            controller
+                .git_log_mut()
+                .open_diff_path("main.rs", kode_git::DiffCompareMode::IndexVsWorktree)
+                .unwrap_or_else(|e| panic!("open diff: {e}"));
+            controller.sync_diff_active();
+        }
+        let editor_before = session.controller.borrow().active_view_state().scroll_line;
+        let diff_before = session
+            .controller
+            .borrow()
+            .git_log()
+            .diff_projection()
+            .unwrap_or_else(|| panic!("missing diff"))
+            .scroll_row;
+        let wheel_down = PlatformEvent::PointerWheel {
+            window: WindowId::INVALID,
+            delta: kpui::prelude::Point::new(Px(0.0), Px(-120.0)),
+        };
+        assert!(handle_platform_event(&mut state, &wheel_down));
+        let editor_after = session.controller.borrow().active_view_state().scroll_line;
+        let diff_after = session
+            .controller
+            .borrow()
+            .git_log()
+            .diff_projection()
+            .unwrap_or_else(|| panic!("missing diff"))
+            .scroll_row;
+        assert_eq!(editor_after, editor_before);
+        assert!(diff_after > diff_before);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -174,25 +174,25 @@ impl KodeWorkbench {
         let affected_ids = collect_discard_document_ids(&self.registry, &current);
         // Keep the full registry, untitled/Welcome buffers, split views, and undo history intact
         // until every owned recovery stream has durably recorded its discard barrier.
-        let mut discarded_ids = Vec::new();
+        let mut attempted_ids = Vec::new();
         let mut first_error = None;
         for doc_id in &affected_ids {
             let Some(entry) = self.registry.document_mut(*doc_id) else {
                 continue;
             };
-            match entry.buffer_mut().discard_recovery() {
-                Ok(()) => discarded_ids.push(*doc_id),
-                Err(error) => {
-                    first_error = Some(format!("recovery discard barrier failed: {error}"));
-                    break;
-                }
+            // Track the participant before calling discard so a partial failure (stopped worker,
+            // durable discard intent, or failed WAL cleanup) is also rolled back.
+            attempted_ids.push(*doc_id);
+            if let Err(error) = entry.buffer_mut().discard_recovery() {
+                first_error = Some(format!("recovery discard barrier failed: {error}"));
+                break;
             }
         }
         if let Some(error) = first_error {
-            // Roll back every buffer whose discard already succeeded so live recovery and
-            // ordinary `save()` remain functional while the window stays open.
+            // Roll back every attempted buffer (including the failed participant) so live
+            // recovery, crash recoverability, and ordinary `save()` remain functional.
             let mut restore_errors = Vec::new();
-            for doc_id in discarded_ids {
+            for doc_id in attempted_ids {
                 if let Some(entry) = self.registry.document_mut(doc_id)
                     && let Err(restore_err) =
                         entry.buffer_mut().restore_recovery_after_aborted_discard()
