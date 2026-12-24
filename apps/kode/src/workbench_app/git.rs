@@ -33,7 +33,6 @@ pub(crate) struct GitPanel {
     root: PathBuf,
     repo: Option<GitCliRepo>,
     branch: String,
-    change_count: usize,
     changed_files: Vec<GitChangedFile>,
     commit_entries: Vec<ChangeTreeEntry>,
     folder_summaries: BTreeMap<String, FolderStateSummary>,
@@ -54,7 +53,6 @@ impl GitPanel {
             root,
             repo,
             branch: String::from("No repository"),
-            change_count: 0,
             changed_files: Vec::new(),
             commit_entries: Vec::new(),
             folder_summaries: BTreeMap::new(),
@@ -83,7 +81,6 @@ impl GitPanel {
             branch
         };
         self.changed_files = parse_changed_files(&status);
-        self.change_count = self.changed_files.len();
         self.refresh_commit_metadata();
         Ok(())
     }
@@ -270,8 +267,9 @@ impl GitPanel {
     }
 
     /// Returns the count of changed paths, excluding names and patch contents.
+    #[cfg(test)]
     pub(crate) const fn change_count(&self) -> usize {
-        self.change_count
+        self.changed_files.len()
     }
 
     /// Resolves one path's current badge without maintaining a second Git status cache.
