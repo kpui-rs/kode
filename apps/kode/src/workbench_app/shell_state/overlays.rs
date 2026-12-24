@@ -3,6 +3,8 @@
 
 //! Consolidated Wave 6 interactive shell state (`last_pointer_pos`, per-pane scroll, dragging).
 
+use std::collections::VecDeque;
+
 use kpui::prelude::{Point, Px};
 
 use super::viewport::PaneScrollOffsets;
@@ -14,6 +16,8 @@ pub(crate) enum PendingPasteTarget {
         window_raw: u64,
         view_raw: u64,
         revision: u64,
+        offset: u64,
+        selection_anchor: Option<u64>,
     },
     Terminal {
         window_raw: u64,
@@ -54,8 +58,9 @@ pub(crate) struct Wave6ShellState {
     pub(crate) find_case_sensitive: bool,
     pub(crate) find_match_status: Option<String>,
     pub(crate) git_log_query: String,
-    pub(crate) pending_paste: Option<PendingPasteTarget>,
+    pub(crate) pending_paste: VecDeque<PendingPasteTarget>,
     pub(crate) pending_cut: Option<PendingCutTarget>,
+    pub(crate) pending_explorer_reveal: bool,
 }
 
 impl Wave6ShellState {

@@ -246,16 +246,9 @@ impl Application for WorkbenchApp {
             );
             controller.git_log_mut().set_diff_viewport_rows(diff_rows);
             let term_cols = (viewport.width.0 / 8.5).floor().clamp(40.0, 240.0) as u16;
-            let term_rows = match drawer {
-                DrawerMode::FullBody => ((viewport.height.0 - 120.0) / 22.0).floor(),
-                DrawerMode::Split => {
-                    ((shell_state::split_bottom_height(viewport.height.0, diff_toolbar) - 64.0)
-                        / 22.0)
-                        .floor()
-                }
-                DrawerMode::Hidden => 24.0,
-            }
-            .clamp(6.0, 80.0) as u16;
+            let term_rows =
+                controller::terminal_visible_rows(viewport.height.0, drawer, diff_toolbar)
+                    .clamp(4, 48) as u16;
             controller.resize_terminal(term_cols, term_rows);
         }
         let compact = viewport.width.0 < 680.0;

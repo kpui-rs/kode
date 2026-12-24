@@ -58,7 +58,20 @@ fn emit_session_tabs(
             node.child(1),
             context.styles.shell.frame.topbar_group,
             |writer| {
-                let tab_window = visible_terminal_tabs(sessions, 12);
+                let (tab_window, start_idx) = visible_terminal_tabs(sessions, 12);
+                if start_idx > 0
+                    && let Some(route) = switch_session_route
+                {
+                    let prev = &sessions[start_idx - 1];
+                    text_button(
+                        writer,
+                        node.child(90),
+                        context.styles.shell.controls.button,
+                        "‹",
+                        context.styles.text.muted,
+                        route.bind(prev.id.raw()),
+                    );
+                }
                 for tab in tab_window {
                     let chip_node = node.child(100 + tab.id.raw());
                     let style = context
@@ -86,22 +99,36 @@ fn emit_session_tabs(
                         });
                     }
                 }
+                let end_idx = start_idx + tab_window.len();
+                if end_idx < sessions.len()
+                    && let Some(route) = switch_session_route
+                {
+                    let next = &sessions[end_idx];
+                    text_button(
+                        writer,
+                        node.child(91),
+                        context.styles.shell.controls.button,
+                        "›",
+                        context.styles.text.muted,
+                        route.bind(next.id.raw()),
+                    );
+                }
             },
         );
     });
 }
 
-/// Returns a bounded tab slice centered on the active session so new live tabs remain reachable.
-fn visible_terminal_tabs(sessions: &[TerminalTabView], cap: usize) -> &[TerminalTabView] {
+/// Returns a bounded tab slice centered on the active session plus its starting index.
+fn visible_terminal_tabs(sessions: &[TerminalTabView], cap: usize) -> (&[TerminalTabView], usize) {
     if sessions.len() <= cap || cap == 0 {
-        return sessions;
+        return (sessions, 0);
     }
     let active = sessions.iter().position(|t| t.active).unwrap_or(0);
     let start = active
         .saturating_add(1)
         .saturating_sub(cap)
         .min(sessions.len().saturating_sub(cap));
-    &sessions[start..start + cap]
+    (&sessions[start..start + cap], start)
 }
 
 /// Emits either lifecycle empty guidance or bounded monospace rows with a visible block cursor.

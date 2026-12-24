@@ -198,7 +198,10 @@ fn reduce_document_message(
         }
         WorkbenchMsg::LocateActiveFile => {
             state.shell.close_popup();
-            with_controller(state, KodeWorkbench::locate_active_file)
+            with_controller(state, KodeWorkbench::locate_active_file)?;
+            state.shell.w6.pending_explorer_reveal = true;
+            let _ = crate::workbench_app::input::reconcile_explorer_reveal(state);
+            Ok(())
         }
         WorkbenchMsg::NewTab => {
             state.shell.active_input = ActiveInput::Editor;

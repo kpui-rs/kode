@@ -35,9 +35,9 @@ use kode_terminal::driver::TerminalTransport;
 
 use self::cursor::ViewCursorState;
 pub(crate) use self::git_log::{DiffViewData, GitLogController, GitLogViewData};
-pub(crate) use self::view::editor_line_budget;
 #[cfg(test)]
 pub(crate) use self::view::explorer_visible_rows;
+pub(crate) use self::view::{editor_line_budget, terminal_visible_rows};
 use super::clipboard::FileClipboard;
 #[cfg(test)]
 use super::commands::CommandDispatchState;

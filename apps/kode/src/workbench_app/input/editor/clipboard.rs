@@ -28,15 +28,18 @@ pub(super) fn capture_paste_target(state: &WorkbenchState) -> Option<PendingPast
             })
         }
         ActiveInput::Editor if editor_owns_input(state) => {
-            let (view_id, revision) = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| c.active_document_identity())?;
+            let (view_id, revision, offset, selection_anchor) =
+                state.controller.try_borrow().ok().and_then(|c| {
+                    let (view_id, revision) = c.active_document_identity()?;
+                    let view = c.active_view_state();
+                    Some((view_id, revision, view.offset, view.selection_anchor))
+                })?;
             Some(PendingPasteTarget::Editor {
                 window_raw,
                 view_raw: view_id.raw(),
                 revision,
+                offset,
+                selection_anchor,
             })
         }
         ActiveInput::EditorFind => Some(PendingPasteTarget::EditorFind { window_raw }),
@@ -47,23 +50,50 @@ pub(super) fn capture_paste_target(state: &WorkbenchState) -> Option<PendingPast
     }
 }
 
-/// Routes pasted clipboard text only when the captured originating sink still matches.
+/// Routes pasted clipboard text only when event window and originating sink match.
 pub(in crate::workbench_app::input) fn handle_clipboard_text(
     state: &mut WorkbenchState,
+    event_window_raw: u64,
     text: &str,
 ) -> bool {
-    let Some(target) = state.shell.w6.pending_paste.take() else {
+    let matches_window = state
+        .shell
+        .w6
+        .pending_paste
+        .front()
+        .is_some_and(|target| target_window_raw(*target) == event_window_raw);
+    if !matches_window {
+        return false;
+    }
+    let Some(target) = state.shell.w6.pending_paste.pop_front() else {
         return false;
     };
     if text.is_empty() {
         return false;
     }
-    let window_raw = state.window_id.raw();
+    dispatch_paste_target(state, target, text)
+}
+
+fn target_window_raw(target: PendingPasteTarget) -> u64 {
     match target {
-        PendingPasteTarget::Terminal {
-            window_raw: orig_win,
-            session_raw,
-        } if orig_win == window_raw && state.shell.active_input == ActiveInput::Terminal => {
+        PendingPasteTarget::Editor { window_raw, .. }
+        | PendingPasteTarget::Terminal { window_raw, .. }
+        | PendingPasteTarget::EditorFind { window_raw }
+        | PendingPasteTarget::GitLogFilter { window_raw }
+        | PendingPasteTarget::Commit { window_raw }
+        | PendingPasteTarget::Search { window_raw } => window_raw,
+    }
+}
+
+fn dispatch_paste_target(
+    state: &mut WorkbenchState,
+    target: PendingPasteTarget,
+    text: &str,
+) -> bool {
+    match target {
+        PendingPasteTarget::Terminal { session_raw, .. }
+            if state.shell.active_input == ActiveInput::Terminal =>
+        {
             let Ok(controller) = state.controller.try_borrow() else {
                 return false;
             };
@@ -74,24 +104,26 @@ pub(in crate::workbench_app::input) fn handle_clipboard_text(
             true
         }
         PendingPasteTarget::Editor {
-            window_raw: orig_win,
             view_raw,
             revision,
-        } if orig_win == window_raw && editor_owns_input(state) => {
-            paste_into_editor(state, view_raw, revision, text)
+            offset,
+            selection_anchor,
+            ..
+        } if editor_owns_input(state) => {
+            paste_into_editor(state, view_raw, revision, offset, selection_anchor, text)
         }
-        PendingPasteTarget::EditorFind {
-            window_raw: orig_win,
-        } if orig_win == window_raw && state.shell.active_input == ActiveInput::EditorFind => {
+        PendingPasteTarget::EditorFind { .. }
+            if state.shell.active_input == ActiveInput::EditorFind =>
+        {
             let Some(filtered) = single_line_paste(text) else {
                 return false;
             };
             state.shell.w6.find_query.push_str(&filtered);
             run_find(state, SearchDirection::Forward)
         }
-        PendingPasteTarget::GitLogFilter {
-            window_raw: orig_win,
-        } if orig_win == window_raw && state.shell.active_input == ActiveInput::GitLogFilter => {
+        PendingPasteTarget::GitLogFilter { .. }
+            if state.shell.active_input == ActiveInput::GitLogFilter =>
+        {
             let Some(filtered) = single_line_paste(text) else {
                 return false;
             };
@@ -99,9 +131,7 @@ pub(in crate::workbench_app::input) fn handle_clipboard_text(
             let query = state.shell.w6.git_log_query.clone();
             with_notice(state, |c| c.git_log_mut().set_text_filter(&query))
         }
-        PendingPasteTarget::Commit {
-            window_raw: orig_win,
-        } if orig_win == window_raw && state.shell.active_input == ActiveInput::Commit => {
+        PendingPasteTarget::Commit { .. } if state.shell.active_input == ActiveInput::Commit => {
             let normalized = normalize_multiline_text(text);
             if normalized.is_empty() {
                 return false;
@@ -109,9 +139,7 @@ pub(in crate::workbench_app::input) fn handle_clipboard_text(
             state.shell.commit_message.push_str(&normalized);
             true
         }
-        PendingPasteTarget::Search {
-            window_raw: orig_win,
-        } if orig_win == window_raw && state.shell.active_input == ActiveInput::Search => {
+        PendingPasteTarget::Search { .. } if state.shell.active_input == ActiveInput::Search => {
             let Some(filtered) = single_line_paste(text) else {
                 return false;
             };
@@ -123,14 +151,21 @@ pub(in crate::workbench_app::input) fn handle_clipboard_text(
     }
 }
 
-/// Revalidates editor view and revision before inserting normalized clipboard text.
-fn paste_into_editor(state: &mut WorkbenchState, view_raw: u64, revision: u64, text: &str) -> bool {
-    let valid = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_document_identity())
-        == Some((kode_core::services::ViewId::new(view_raw), revision));
+/// Revalidates editor view, revision, caret, and selection before inserting clipboard text.
+fn paste_into_editor(
+    state: &mut WorkbenchState,
+    view_raw: u64,
+    revision: u64,
+    expected_offset: u64,
+    expected_anchor: Option<u64>,
+    text: &str,
+) -> bool {
+    let valid = state.controller.try_borrow().ok().is_some_and(|c| {
+        let view = c.active_view_state();
+        c.active_document_identity() == Some((kode_core::services::ViewId::new(view_raw), revision))
+            && view.offset == expected_offset
+            && view.selection_anchor == expected_anchor
+    });
     if !valid {
         return false;
     }

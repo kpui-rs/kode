@@ -444,7 +444,6 @@ impl ExplorerController {
     }
 
     /// Returns whether directory expansion or refresh work is still in flight.
-    #[cfg(test)]
     #[must_use]
     pub fn has_pending(&self) -> bool {
         !self.pending.is_empty() || !self.pending_refresh.is_empty()

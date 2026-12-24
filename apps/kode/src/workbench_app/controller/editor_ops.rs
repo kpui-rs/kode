@@ -100,11 +100,12 @@ impl KodeWorkbench {
             (next_offset, file_backed, prev_depth, reset_history)
         };
         self.transform_views_for_edit(document_id, start.0, end.0, replacement.len() as u64);
-        if final_cursor_override.is_some() {
-            self.clear_active_selection();
-        }
+        // Always finalize the active view's selection before capturing `after_views` so redo
+        // never resurrects a pre-edit selection inside a sibling view.
+        self.clear_active_selection();
         self.set_active_cursor_offset(next_offset);
         let after_views = self.capture_views_for_document(document_id);
+        let edit_new_end = start.0.saturating_add(replacement.len() as u64);
         if let Some(entry) = self.undo_history.get_mut(&document_id) {
             entry.record_transition(
                 prev_depth,
@@ -112,6 +113,9 @@ impl KodeWorkbench {
                 CursorHistoryEntry {
                     before_cursor: before_offset,
                     after_cursor: next_offset,
+                    edit_start: start.0,
+                    edit_old_end: end.0,
+                    edit_new_end,
                     before_views,
                     after_views,
                 },
@@ -143,7 +147,6 @@ impl KodeWorkbench {
             }
         };
         self.apply_tracked_edit(start, end, "", true)?;
-        self.clear_active_selection();
         Ok(true)
     }
 
@@ -158,7 +161,6 @@ impl KodeWorkbench {
             None => (ByteOffset(state.offset), ByteOffset(state.offset), false),
         };
         self.apply_tracked_edit(start, end, text, had_selection)?;
-        self.clear_active_selection();
         Ok(())
     }
 
@@ -209,10 +211,10 @@ impl KodeWorkbench {
             )
         };
         if changed {
-            if let Some((offset, views)) = restored_cursor {
-                self.restore_views_for_document(document_id, &views);
+            if let Some(restore) = restored_cursor {
+                self.restore_views_for_document(document_id, &restore);
                 self.clamp_views_for_document(document_id);
-                self.set_active_cursor_offset(offset);
+                self.set_active_cursor_offset(restore.cursor);
             } else {
                 self.clamp_views_for_document(document_id);
             }
@@ -424,6 +426,9 @@ impl KodeWorkbench {
                 let _ = self.editor.refresh(tab);
                 let grammar_generation = self.editor.grammar_generation();
                 let _ = self.lsp.refresh_stamp(tab.buffer(), grammar_generation);
+            } else if let Some(tab) = self.registry.document(doc_id) {
+                self.lsp
+                    .invalidate_document_diagnostics(tab.buffer().id().raw());
             }
             saved = saved.saturating_add(1);
         }

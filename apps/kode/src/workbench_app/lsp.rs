@@ -3,9 +3,7 @@
 
 //! Trust-gated LSP lifecycle, diagnostics polling, and formatter services for the workbench.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use kode_buffer::TextBuffer;
 use kode_core::services::WorkspaceTrust;
@@ -247,6 +245,11 @@ impl LspIntegration {
             );
         }
         Ok(stamp)
+    }
+
+    /// Drops stale tracked diagnostics when an inactive document advances its source generation.
+    pub(crate) fn invalidate_document_diagnostics(&mut self, doc_id_raw: u64) {
+        self.tracked.remove(&LspDocId::new(doc_id_raw));
     }
 
     /// Rebuilds formatter authorization and stops external servers when trust is revoked.

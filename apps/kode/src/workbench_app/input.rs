@@ -11,6 +11,7 @@ mod wheel;
 use kode_core::search::SearchQuery;
 use kpui::platform::PlatformEvent;
 
+pub(crate) use self::filter::reconcile_explorer_reveal;
 use self::filter::{
     editor_owns_input, handle_async_wake, handle_settings_search_key, handle_settings_search_text,
     is_blocked_editor_ctrl_key, is_single_control_char, is_suppressed_chord_text,
@@ -55,7 +56,9 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
             ..
         } => handle_key_down(state, *virtual_key, *modifiers),
         PlatformEvent::TextInput { text, .. } => handle_text_input(state, text),
-        PlatformEvent::ClipboardText { text, .. } => editor::handle_clipboard_text(state, text),
+        PlatformEvent::ClipboardText { window, text } => {
+            editor::handle_clipboard_text(state, window.raw(), text)
+        }
         PlatformEvent::ClipboardWriteResult { window, succeeded } => {
             editor::handle_clipboard_write_result(state, window.raw(), *succeeded)
         }
@@ -69,12 +72,8 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
         | PlatformEvent::PointerLeft { .. }
         | PlatformEvent::PointerCaptureLost { .. }
         | PlatformEvent::Focused { .. } => wheel::handle_pointer_lifecycle(state, event),
-        PlatformEvent::PointerWheel { delta, .. } => {
-            if has_blocking_overlay(state) {
-                false
-            } else {
-                wheel::handle_wheel_delta(state, delta.y.0)
-            }
+        PlatformEvent::PointerWheel { delta, .. } if !has_blocking_overlay(state) => {
+            wheel::handle_wheel_delta(state, delta.y.0)
         }
         PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout => handle_async_wake(state),
         _ => false,

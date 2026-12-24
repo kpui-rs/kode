@@ -11,13 +11,25 @@ use kode_core::services::{DocumentId, ViewId};
 use super::super::KodeWorkbench;
 use super::super::cursor::ViewCursorState;
 
-/// One lockstep undo/redo snapshot covering the active caret and all sibling views.
+/// One lockstep undo/redo snapshot covering the active caret, edit delta, and all sibling views.
 #[derive(Clone, Debug)]
 pub(super) struct CursorHistoryEntry {
     pub(super) before_cursor: u64,
     pub(super) after_cursor: u64,
+    pub(super) edit_start: u64,
+    pub(super) edit_old_end: u64,
+    pub(super) edit_new_end: u64,
     pub(super) before_views: Vec<(ViewId, ViewCursorState)>,
     pub(super) after_views: Vec<(ViewId, ViewCursorState)>,
+}
+
+/// Returned history step payload used to restore/transform all owning views on undo or redo.
+pub(super) struct HistoryStepRestore {
+    pub(super) cursor: u64,
+    pub(super) edit_start: u64,
+    pub(super) edit_from_end: u64,
+    pub(super) edit_to_end: u64,
+    pub(super) views: Vec<(ViewId, ViewCursorState)>,
 }
 
 /// Per-document undo tree paired with lockstep before/after cursor and sibling-view snapshots.
@@ -48,22 +60,32 @@ impl DocumentUndoState {
         } else if let Some(last) = self.undo_cursors.last_mut() {
             last.after_cursor = step.after_cursor;
             last.after_views = step.after_views;
+            last.edit_new_end = step.edit_new_end;
         }
     }
 
     /// Transfers one snapshot pair between undo and redo stacks on history traversal.
-    pub(super) fn pop_transition(
-        &mut self,
-        is_undo: bool,
-    ) -> Option<(u64, Vec<(ViewId, ViewCursorState)>)> {
+    pub(super) fn pop_transition(&mut self, is_undo: bool) -> Option<HistoryStepRestore> {
         if is_undo {
             let pair = self.undo_cursors.pop()?;
-            let result = (pair.before_cursor, pair.before_views.clone());
+            let result = HistoryStepRestore {
+                cursor: pair.before_cursor,
+                edit_start: pair.edit_start,
+                edit_from_end: pair.edit_new_end,
+                edit_to_end: pair.edit_old_end,
+                views: pair.before_views.clone(),
+            };
             self.redo_cursors.push(pair);
             Some(result)
         } else {
             let pair = self.redo_cursors.pop()?;
-            let result = (pair.after_cursor, pair.after_views.clone());
+            let result = HistoryStepRestore {
+                cursor: pair.after_cursor,
+                edit_start: pair.edit_start,
+                edit_from_end: pair.edit_old_end,
+                edit_to_end: pair.edit_new_end,
+                views: pair.after_views.clone(),
+            };
             self.undo_cursors.push(pair);
             Some(result)
         }
@@ -88,21 +110,56 @@ impl KodeWorkbench {
             .collect()
     }
 
-    /// Restores captured sibling view cursor/selection states after an undo or redo step.
+    /// Restores captured view snapshots and transforms surviving views created after the edit.
     pub(super) fn restore_views_for_document(
         &mut self,
         document_id: DocumentId,
-        snapshot: &[(ViewId, ViewCursorState)],
+        restore: &HistoryStepRestore,
     ) {
         let valid_views: BTreeSet<_> = self
             .registry
             .views_for_document(document_id)
             .into_iter()
             .collect();
-        for &(view_id, state) in snapshot {
+        let mut restored_ids = BTreeSet::new();
+        for &(view_id, state) in &restore.views {
             if valid_views.contains(&view_id) {
                 self.view_states.insert(view_id, state);
+                restored_ids.insert(view_id);
             }
         }
+        // Surviving split views opened after the edit are absent from the snapshot: transform them.
+        for view_id in valid_views {
+            if restored_ids.contains(&view_id) {
+                continue;
+            }
+            if let Some(state) = self.view_states.get_mut(&view_id) {
+                state.offset = map_offset(
+                    state.offset,
+                    restore.edit_start,
+                    restore.edit_from_end,
+                    restore.edit_to_end,
+                );
+                state.selection_anchor = state.selection_anchor.map(|anchor| {
+                    map_offset(
+                        anchor,
+                        restore.edit_start,
+                        restore.edit_from_end,
+                        restore.edit_to_end,
+                    )
+                });
+            }
+        }
+    }
+}
+
+/// Maps one byte offset across a replacement `[start, from_end)` -> `[start, to_end)`.
+fn map_offset(offset: u64, start: u64, from_end: u64, to_end: u64) -> u64 {
+    if offset <= start {
+        offset
+    } else if offset >= from_end {
+        offset.saturating_sub(from_end).saturating_add(to_end)
+    } else {
+        to_end
     }
 }

@@ -65,10 +65,60 @@ pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_
 
 /// Polls background Explorer, Search, Terminal, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
-    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+    let changed = {
+        let Ok(mut controller) = state.controller.try_borrow_mut() else {
+            return false;
+        };
+        controller.poll_async_services()
+    };
+    let revealed = reconcile_explorer_reveal(state);
+    changed || revealed
+}
+
+/// Scrolls the Explorer viewport to keep a newly located file visible after sync or async expand.
+pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bool {
+    if !state.shell.w6.pending_explorer_reveal {
+        return false;
+    }
+    let Ok(controller) = state.controller.try_borrow() else {
         return false;
     };
-    controller.poll_async_services()
+    if controller.explorer_has_pending() {
+        return false;
+    }
+    let Some(selected) = controller.selected_explorer_row_index() else {
+        state.shell.w6.pending_explorer_reveal = false;
+        return false;
+    };
+    let diff = controller.is_diff_toolbar_active();
+    let drawer = state
+        .shell
+        .drawer_mode_with_diff(state.shell.viewport_height, diff);
+    let visible = crate::workbench_app::shell_state::side_dock_visible_rows(
+        state.shell.viewport_height,
+        drawer,
+        diff,
+        40.0,
+        24.0,
+    )
+    .max(1);
+    let total = controller.explorer_total_rows();
+    drop(controller);
+    state.shell.w6.pending_explorer_reveal = false;
+    let cur = state.shell.w6.scroll.explorer;
+    let target = if selected < cur {
+        selected
+    } else if selected >= cur.saturating_add(visible) {
+        selected
+            .saturating_add(1)
+            .saturating_sub(visible)
+            .min(total.saturating_sub(visible))
+    } else {
+        cur
+    };
+    let changed = target != cur;
+    state.shell.w6.scroll.explorer = target;
+    changed
 }
 
 /// Handles Backspace inside the Settings sidebar live search input when focused.

@@ -414,10 +414,11 @@ impl GitLogController {
         self.open_diff_path(path, mode)?;
         self.reconcile_active_hunk(None, prev_hunk);
         if let (Some(doc), Some(active_id)) = (&self.diff_doc, self.diff_active_hunk_id)
-            && let Some(row_idx) = doc.visible_hunk_row_position(active_id)
+            && let Some(logical_row) = doc.visible_hunk_row_position(active_id)
         {
-            let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
-            self.diff_scroll_row = row_idx.min(max_row);
+            let rows = doc.visible_rows();
+            self.diff_scroll_row = visual_row_offset(&rows, logical_row, self.diff_layout);
+            self.clamp_diff_scroll();
         }
         Ok(())
     }

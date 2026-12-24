@@ -35,6 +35,23 @@ impl KodeWorkbench {
         self.explorer.snapshot().rows.len()
     }
 
+    /// Returns the selected Explorer row index inside the full snapshot, if any.
+    pub(crate) fn selected_explorer_row_index(&self) -> Option<usize> {
+        if !self.explorer.is_mounted() {
+            return None;
+        }
+        self.explorer
+            .snapshot()
+            .rows
+            .iter()
+            .position(|row| row.selected)
+    }
+
+    /// Returns whether Explorer still has asynchronous directory expansion work pending.
+    pub(crate) fn explorer_has_pending(&self) -> bool {
+        self.explorer.has_pending()
+    }
+
     /// Builds chrome from visible slices only; no whole-document read is needed for emission.
     pub(crate) fn view_for_viewport(
         &self,
@@ -298,17 +315,28 @@ fn approx_visible_cols(viewport_width: f32) -> usize {
     ((viewport_width / 7.0).ceil().max(40.0) as usize).min(512)
 }
 
-/// Computes how many terminal grid rows fit in the active drawer allocation.
-fn terminal_visible_rows(viewport_height: f32, drawer: DrawerMode, diff_toolbar: bool) -> usize {
+/// Total vertical chrome inside the Terminal drawer (`header 32 + tabs 30 + status 30 + pad 16`).
+pub(crate) const TERMINAL_CHROME_OVERHEAD_PX: f32 = 108.0;
+/// Fixed rendered height of each monospace terminal row.
+pub(crate) const TERMINAL_ROW_HEIGHT_PX: f32 = 22.0;
+
+/// Computes how many complete 22px terminal grid rows fit in the active drawer allocation.
+pub(crate) fn terminal_visible_rows(
+    viewport_height: f32,
+    drawer: DrawerMode,
+    diff_toolbar: bool,
+) -> usize {
     if !viewport_height.is_finite() || drawer == DrawerMode::Hidden {
-        return 12;
+        return 7;
     }
     let body_height = if drawer == DrawerMode::FullBody {
-        (viewport_height - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX - 64.0).max(22.0)
+        (viewport_height - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX - TERMINAL_CHROME_OVERHEAD_PX)
+            .max(TERMINAL_ROW_HEIGHT_PX)
     } else {
-        (split_bottom_height(viewport_height, diff_toolbar) - 64.0).max(22.0)
+        (split_bottom_height(viewport_height, diff_toolbar) - TERMINAL_CHROME_OVERHEAD_PX)
+            .max(TERMINAL_ROW_HEIGHT_PX)
     };
-    ((body_height / 22.0).floor().max(4.0) as usize).min(48)
+    ((body_height / TERMINAL_ROW_HEIGHT_PX).floor().max(1.0) as usize).min(48)
 }
 
 /// Computes the count of Explorer rows that fit fully inside the allocated panel body.
