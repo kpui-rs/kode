@@ -194,7 +194,7 @@ mod native {
         revents: c_short,
     }
 
-    // SAFETY: These declarations use the documented POSIX C ABI and are called only with owned descriptors and valid buffers.
+    // POSIX C ABI declarations called only with owned descriptors and valid buffers.
     #[cfg_attr(target_os = "linux", link(name = "util"))]
     unsafe extern "C" {
         fn openpty(

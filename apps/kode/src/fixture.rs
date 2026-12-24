@@ -96,31 +96,35 @@ pub(crate) fn fixture_smoke_summary(
     ))
 }
 
-/// Runs the shared workbench application inside KPUI's native Windows host event loop.
-#[cfg(target_os = "windows")]
+/// Runs the shared workbench application inside the platform-native KPUI host event loop.
 pub(crate) fn run_native_workbench(
     settings: &WorkbenchSettings,
     descriptor: WindowConfig,
     root: impl AsRef<Path>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
     let host = kpui::host::windows::WindowsRuntimeHost::new(descriptor)
         .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
-    let mut session = create_workbench_runtime(settings, host, root)
-        .map_err(|error| format!("native workbench composition failed: {error}"))?;
-    session
-        .runtime
-        .run_until_close()
-        .map_err(|error| format!("native workbench event loop failed: {error}"))
-}
-
-/// Reports unsupported desktop targets without creating a fake native runtime.
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn run_native_workbench(
-    _settings: &WorkbenchSettings,
-    _descriptor: WindowConfig,
-    _root: impl AsRef<Path>,
-) -> Result<(), String> {
-    Err("native Kode desktop launch requires KPUI's Windows desktop host".to_owned())
+    #[cfg(target_os = "macos")]
+    let host = kpui::host::macos::MacosRuntimeHost::new(descriptor)
+        .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
+    #[cfg(target_os = "linux")]
+    let host = kpui::host::linux::LinuxRuntimeHost::new(descriptor)
+        .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (settings, descriptor, root);
+        return Err("native Kode desktop launch is unsupported on this target".to_owned());
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let mut session = create_workbench_runtime(settings, host, root)
+            .map_err(|error| format!("native workbench composition failed: {error}"))?;
+        session
+            .runtime
+            .run_until_close()
+            .map_err(|error| format!("native workbench event loop failed: {error}"))
+    }
 }
 
 #[cfg(test)]

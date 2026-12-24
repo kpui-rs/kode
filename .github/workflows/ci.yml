@@ -18,7 +18,7 @@ env:
   # Pinned compatible kpui-rs/kpui Git commit SHA so Kode CI stays 100% deterministic.
   # The Integration Owner updates this pinned baseline SHA at every verified KPUI framework commit
   # (override via repository variable KPUI_COMPAT_REF or workflow_dispatch input when testing candidate upgrades).
-  KPUI_COMPAT_REF: ${{ inputs.kpui_ref || vars.KPUI_COMPAT_REF || '3c67aa9208f86394ca66d4d6cd8ca2c0c78e4b45' }}
+  KPUI_COMPAT_REF: ${{ inputs.kpui_ref || vars.KPUI_COMPAT_REF || 'ed6315363dbe0aba90c661377d84ec64f66a9e09' }}
 
 jobs:
   check:
@@ -110,3 +110,75 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
+
+  check-macos:
+    name: macOS Format, Clippy, Policy & Tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kode
+      - name: Checkout sibling KPUI engine at pinned compatible revision
+        uses: actions/checkout@v4
+        with:
+          repository: kpui-rs/kpui
+          ref: ${{ env.KPUI_COMPAT_REF }}
+          path: kpui
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kode
+      - name: Check formatting
+        working-directory: kode
+        run: cargo fmt --all -- --check
+      - name: Clippy strict lint gate
+        working-directory: kode
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run unit tests
+        working-directory: kode
+        run: cargo test --workspace --locked
+      - name: Build KPUI policy tool and enforce Kode dependency policy
+        run: cargo run --manifest-path kpui/tools/kpui_bench/Cargo.toml --locked -- --check-policy --profile kode --workspace kode
+      - name: Build release executable
+        working-directory: kode
+        run: cargo build --release -p kode --locked
+
+  check-linux:
+    name: Linux Format, Clippy, Policy & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kode
+      - name: Checkout sibling KPUI engine at pinned compatible revision
+        uses: actions/checkout@v4
+        with:
+          repository: kpui-rs/kpui
+          ref: ${{ env.KPUI_COMPAT_REF }}
+          path: kpui
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kode
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libfontconfig1-dev libvulkan-dev
+      - name: Check formatting
+        working-directory: kode
+        run: cargo fmt --all -- --check
+      - name: Clippy strict lint gate
+        working-directory: kode
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run unit tests
+        working-directory: kode
+        run: cargo test --workspace --locked
+      - name: Build KPUI policy tool and enforce Kode dependency policy
+        run: cargo run --manifest-path kpui/tools/kpui_bench/Cargo.toml --locked -- --check-policy --profile kode --workspace kode
+      - name: Build release executable
+        working-directory: kode
+        run: cargo build --release -p kode --locked

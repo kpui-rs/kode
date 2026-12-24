@@ -313,17 +313,23 @@ dependencies = [
  "kpui_dock",
  "kpui_ext",
  "kpui_hal_d3d11",
+ "kpui_hal_metal",
+ "kpui_hal_vulkan",
  "kpui_inspect",
  "kpui_kernel",
  "kpui_kit",
  "kpui_layout",
  "kpui_platform",
+ "kpui_platform_linux",
+ "kpui_platform_macos",
  "kpui_platform_windows",
  "kpui_render",
  "kpui_renderer_cpu",
  "kpui_scene",
  "kpui_style",
  "kpui_text",
+ "kpui_text_linux",
+ "kpui_text_macos",
  "kpui_text_portable",
  "kpui_text_windows",
  "kpui_types",
@@ -398,6 +404,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "kpui_hal_metal"
+version = "0.1.0"
+dependencies = [
+ "kpui_platform",
+ "kpui_render",
+ "kpui_scene",
+ "kpui_types",
+]
+
+[[package]]
+name = "kpui_hal_vulkan"
+version = "0.1.0"
+dependencies = [
+ "kpui_platform",
+ "kpui_render",
+ "kpui_scene",
+ "kpui_types",
+]
+
+[[package]]
 name = "kpui_inspect"
 version = "0.1.0"
 dependencies = [
@@ -440,6 +466,22 @@ dependencies = [
 name = "kpui_platform"
 version = "0.1.0"
 dependencies = [
+ "kpui_types",
+]
+
+[[package]]
+name = "kpui_platform_linux"
+version = "0.1.0"
+dependencies = [
+ "kpui_platform",
+ "kpui_types",
+]
+
+[[package]]
+name = "kpui_platform_macos"
+version = "0.1.0"
+dependencies = [
+ "kpui_platform",
  "kpui_types",
 ]
 
@@ -510,6 +552,22 @@ dependencies = [
 name = "kpui_text"
 version = "0.1.0"
 dependencies = [
+ "kpui_types",
+]
+
+[[package]]
+name = "kpui_text_linux"
+version = "0.1.0"
+dependencies = [
+ "kpui_text",
+ "kpui_types",
+]
+
+[[package]]
+name = "kpui_text_macos"
+version = "0.1.0"
+dependencies = [
+ "kpui_text",
  "kpui_types",
 ]
 

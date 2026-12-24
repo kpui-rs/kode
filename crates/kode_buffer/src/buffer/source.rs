@@ -161,7 +161,7 @@ impl BackingSource for FileSource {
             .map_err(|_| std::io::Error::other("file source lock poisoned"))?;
         #[cfg(unix)]
         {
-            file.read_at(offset, &mut destination[..count])
+            file.read_at(&mut destination[..count], offset)
         }
         #[cfg(not(unix))]
         {

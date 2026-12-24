@@ -278,7 +278,7 @@ fn mode_from_path(path: &Path) -> Result<GitFileMode, GitError> {
 }
 
 /// Selects executable mode on Unix and the normal Git file mode on Windows.
-fn working_tree_mode(metadata: &std::fs::Metadata, path: &Path) -> Result<GitFileMode, GitError> {
+fn working_tree_mode(metadata: &std::fs::Metadata, _path: &Path) -> Result<GitFileMode, GitError> {
     if metadata.file_type().is_symlink() {
         return Err(GitError::UnsupportedFileMode { mode: 0o120000 });
     }
@@ -290,7 +290,6 @@ fn working_tree_mode(metadata: &std::fs::Metadata, path: &Path) -> Result<GitFil
     }
     #[cfg(not(unix))]
     {
-        let _ = path;
         GitFileMode::regular_file(0o100644)
     }
 }
