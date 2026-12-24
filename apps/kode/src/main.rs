@@ -2,34 +2,29 @@
 
 #![deny(unsafe_code)]
 
-//! Native Kode entry point with single-binary PTY helper dispatch and fixture CLI modes.
+//! Native Kode entry point with earliest PTY helper dispatch and clean product CLI modes.
 
 use std::process::ExitCode;
 
-#[allow(
-    dead_code,
-    reason = "WP-27 composes the explorer controller into the shared workbench root"
-)]
 mod explorer;
 mod fixture;
-#[allow(
-    dead_code,
-    reason = "WP-27 composes the search panel controller into the shared workbench root"
-)]
 mod search_panel;
+mod workbench_app;
 
 use fixture::{DEFAULT_VIEWPORT, WINDOW_TITLE, fixture_smoke_summary, run_native_workbench};
 use kode_core::WorkbenchSettings;
 use kpui::prelude::WindowConfig;
+use workbench_app::{current_workspace_root, inspect_summary_json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CliMode {
     Launch,
     FixtureSmoke,
     CheckConfig,
+    InspectSummary,
 }
 
-/// Validates the app settings before creating the native window descriptor.
+/// Validates startup settings before constructing any native window descriptor.
 fn build_startup_window_config(settings: &WorkbenchSettings) -> Result<WindowConfig, String> {
     settings
         .validate()
@@ -38,22 +33,26 @@ fn build_startup_window_config(settings: &WorkbenchSettings) -> Result<WindowCon
         .map_err(|error| format!("Kode window descriptor rejected: {error}"))
 }
 
-/// Parses user-facing flags after the private PTY helper switch has already been handled.
+/// Parses public application flags after the private PTY helper switch was handled in `main`.
 fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
     match args {
         [] => Ok(CliMode::Launch),
         [flag] if flag == "--fixture-smoke" => Ok(CliMode::FixtureSmoke),
         [flag] if flag == "--check-config" => Ok(CliMode::CheckConfig),
+        [flag] if flag == "--inspect-summary" || flag == "--inspect" => {
+            Ok(CliMode::InspectSummary)
+        }
         [unknown] => Err(format!(
-            "unknown argument '{unknown}'. Usage: kode [--fixture-smoke|--check-config]"
+            "unknown argument '{unknown}'. Usage: kode [--fixture-smoke|--check-config|--inspect-summary]"
         )),
         _ => Err(
-            "expected at most one option. Usage: kode [--fixture-smoke|--check-config]".to_owned(),
+            "expected at most one option. Usage: kode [--fixture-smoke|--check-config|--inspect-summary]"
+                .to_owned(),
         ),
     }
 }
 
-/// Runs one user mode and returns its concise success line for the CLI boundary to print.
+/// Runs one CLI mode and returns only its concise machine-readable result.
 fn dispatch_cli(args: &[String]) -> Result<String, String> {
     let mode = parse_cli_args(args)?;
     let settings = WorkbenchSettings::new()
@@ -62,12 +61,13 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
     let descriptor = build_startup_window_config(&settings)?;
     match mode {
         CliMode::CheckConfig => Ok(format!(
-            "{{\"mode\":\"check-config\",\"window\":\"{}\",\"size_px\":[{},{}],\"settings\":\"valid\"}}",
+            "{{\"mode\":\"check-config\",\"window\":\"{}\",\"size_px\":[{:.0},{:.0}],\"settings\":\"valid\"}}",
             descriptor.title(),
             descriptor.initial_size().width.0,
             descriptor.initial_size().height.0,
         )),
         CliMode::FixtureSmoke => fixture_smoke_summary(&settings, &descriptor),
+        CliMode::InspectSummary => inspect_summary_json(current_workspace_root()?),
         CliMode::Launch => {
             run_native_workbench(&settings, descriptor)?;
             Ok("Kode closed cleanly.".to_owned())
@@ -75,7 +75,7 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
     }
 }
 
-/// Dispatches the PTY helper before settings, UI construction, or public CLI parsing.
+/// Dispatches the private terminal helper before public flags, settings, or UI construction.
 #[allow(
     clippy::print_stdout,
     clippy::print_stderr,
@@ -135,6 +135,17 @@ mod tests {
         );
     }
 
+    /// Accepts both documented spellings for the redacted semantic inspection view.
+    #[test]
+    fn cli_parses_inspection_modes() {
+        for flag in ["--inspect", "--inspect-summary"] {
+            assert_eq!(
+                parse_cli_args(&[flag.to_owned()]),
+                Ok(CliMode::InspectSummary)
+            );
+        }
+    }
+
     /// Rejects unsupported flags with a direct usage hint.
     #[test]
     fn cli_unknown_flag_returns_human_readable_usage() {
@@ -146,7 +157,7 @@ mod tests {
         assert!(error.contains("Usage: kode"));
     }
 
-    /// Checks the real main body invokes the helper before it can dispatch any UI CLI mode.
+    /// Checks that the single-binary PTY helper runs before every public CLI mode.
     #[test]
     fn pty_helper_dispatch_precedes_user_cli_dispatch() {
         let source = include_str!("main.rs");

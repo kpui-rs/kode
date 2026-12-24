@@ -202,31 +202,45 @@ impl SearchPanelController {
         accepted
     }
 
-    /// Returns the accepted hit snapshot for display.
+    /// Returns the accepted hit snapshot to the interactive search panel view.
+    #[allow(
+        dead_code,
+        reason = "The native workbench host renders accepted search hits from this snapshot."
+    )]
     #[must_use]
     pub fn hits(&self) -> &[SearchHit] {
         &self.hits
     }
 
-    /// Returns cumulative result and completion metadata.
+    /// Returns cumulative result metadata for the interactive search panel view.
+    #[allow(
+        dead_code,
+        reason = "The native workbench host displays bounded search completion metadata."
+    )]
     #[must_use]
     pub const fn metadata(&self) -> SearchPanelMetadata {
         self.metadata
     }
 
-    /// Returns the panel state after the latest polling pass.
+    /// Returns the panel lifecycle state for the interactive workbench host.
+    #[allow(
+        dead_code,
+        reason = "The native workbench host renders open, searching, and completed panel states."
+    )]
     #[must_use]
     pub const fn state(&self) -> SearchPanelState {
         self.state
     }
 
     /// Returns the active generation, if the panel has started a query.
+    #[cfg(test)]
     #[must_use]
     pub const fn generation(&self) -> Option<SearchGeneration> {
         self.generation
     }
 
     /// Returns worker termination counters for lifecycle diagnostics and tests.
+    #[cfg(test)]
     #[must_use]
     pub fn worker_counts(&self) -> (usize, usize, usize) {
         (
@@ -311,6 +325,7 @@ mod tests {
         let first = panel
             .update_query(SearchQuery::new("hit"))
             .unwrap_or_else(|error| panic!("first query was rejected: {error}"));
+        assert_eq!(panel.generation(), Some(first));
         wait_for_complete(&mut panel);
         assert_eq!(panel.state(), SearchPanelState::Complete);
         assert_eq!(panel.hits().len(), 1);

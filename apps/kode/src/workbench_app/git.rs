@@ -1,0 +1,204 @@
+// @author kongweiguang
+
+//! Live Git repository and side-by-side diff state for one workbench workspace.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kode_buffer::TextBuffer;
+use kode_git::{GitCliRepo, GitCommitOutcome, GitDiffSnapshot, HunkId, SideBySideView};
+use kpui::types::DocPx;
+
+/// Repository panel state retained independently from the editor buffer.
+#[derive(Debug)]
+pub(crate) struct GitPanel {
+    root: PathBuf,
+    repo: Option<GitCliRepo>,
+    branch: String,
+    change_count: usize,
+    diff: Option<GitDiffSnapshot>,
+    diff_rows: u64,
+}
+
+impl GitPanel {
+    /// Opens the real worktree adapter and snapshots branch and change metadata.
+    pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        let repo = GitCliRepo::open(&root).ok();
+        let mut panel = Self {
+            root,
+            repo,
+            branch: "No repository".to_owned(),
+            change_count: 0,
+            diff: None,
+            diff_rows: 0,
+        };
+        panel.refresh();
+        panel
+    }
+
+    /// Refreshes branch and changed-path counts through Git's machine-readable CLI output.
+    pub(crate) fn refresh(&mut self) {
+        let Some(branch) = git_output(&self.root, &["branch", "--show-current"]) else {
+            self.branch = "No repository".to_owned();
+            self.change_count = 0;
+            return;
+        };
+        self.branch = if branch.is_empty() {
+            "detached".to_owned()
+        } else {
+            branch
+        };
+        self.change_count = git_output(&self.root, &["status", "--porcelain"])
+            .map(|output| output.lines().filter(|line| !line.is_empty()).count())
+            .unwrap_or(0);
+    }
+
+    /// Computes and retains one exact worktree diff, exposing its shared virtual-row projection.
+    pub(crate) fn refresh_diff(
+        &mut self,
+        relative_path: &str,
+        buffer: &TextBuffer,
+    ) -> Result<(), String> {
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        let text = buffer
+            .read_text()
+            .map_err(|error| format!("Git diff source could not be read: {error}"))?;
+        let snapshot = repo
+            .diff_worktree(relative_path, &text, buffer.revision())
+            .map_err(|error| format!("Git worktree diff failed: {error}"))?;
+        let view = SideBySideView::new(snapshot.snapshot(), DocPx(24.0))
+            .map_err(|error| format!("side-by-side Git view failed: {error:?}"))?;
+        self.diff_rows = view.virtual_index().row_count();
+        self.diff = Some(snapshot);
+        Ok(())
+    }
+
+    /// Stages one hunk through the interactive Git panel's revision-checked transaction.
+    #[allow(
+        dead_code,
+        reason = "The native Git panel wires staged hunk actions to this transaction boundary."
+    )]
+    pub(crate) fn stage_hunk(
+        &self,
+        hunk: HunkId,
+        current_document_revision: impl FnOnce() -> kode_buffer::DocumentRevision,
+    ) -> Result<GitCommitOutcome, String> {
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        let diff = self
+            .diff
+            .as_ref()
+            .ok_or_else(|| "Git worktree diff is unavailable".to_owned())?;
+        let transaction = diff
+            .stage_hunk(hunk)
+            .map_err(|error| format!("Git stage transaction failed: {error}"))?;
+        transaction
+            .execute(repo, current_document_revision)
+            .map_err(|error| format!("Git stage publication failed: {error}"))
+    }
+
+    /// Unstages the current first hunk from the interactive Git panel.
+    #[allow(
+        dead_code,
+        reason = "The native Git panel wires unstage actions to this transaction boundary."
+    )]
+    pub(crate) fn unstage_first_hunk(
+        &self,
+        relative_path: &str,
+        buffer: &TextBuffer,
+    ) -> Result<GitCommitOutcome, String> {
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        let diff = repo
+            .diff_staged(relative_path, buffer.revision())
+            .map_err(|error| format!("Git staged diff failed: {error}"))?;
+        let hunk = diff
+            .snapshot()
+            .hunks()
+            .first()
+            .ok_or_else(|| "Git staged diff has no hunk".to_owned())?
+            .header()
+            .id();
+        let transaction = diff
+            .unstage_hunk(hunk)
+            .map_err(|error| format!("Git unstage transaction failed: {error}"))?;
+        transaction
+            .execute(repo, || buffer.revision())
+            .map_err(|error| format!("Git unstage publication failed: {error}"))
+    }
+
+    /// Returns a useful work branch label for the restrained statusbar.
+    pub(crate) fn branch(&self) -> &str {
+        &self.branch
+    }
+
+    /// Returns the count of changed paths, excluding names and patch contents.
+    pub(crate) const fn change_count(&self) -> usize {
+        self.change_count
+    }
+
+    /// Returns the active hunk identity for the interactive diff row action.
+    #[allow(
+        dead_code,
+        reason = "The native Git panel binds diff row actions to the current hunk identity."
+    )]
+    pub(crate) fn first_hunk_id(&self) -> Option<HunkId> {
+        self.diff
+            .as_ref()
+            .and_then(|snapshot| snapshot.snapshot().hunks().first())
+            .map(|hunk| hunk.header().id())
+    }
+
+    /// Returns the virtual diff row count used by the interactive Git panel.
+    #[allow(
+        dead_code,
+        reason = "The native Git panel uses this count to size its virtual row source."
+    )]
+    pub(crate) const fn diff_rows(&self) -> u64 {
+        self.diff_rows
+    }
+
+    /// Returns the active worktree hunk count for the interactive Git panel.
+    #[allow(
+        dead_code,
+        reason = "The native Git panel displays this count beside the change summary."
+    )]
+    pub(crate) fn hunk_count(&self) -> usize {
+        self.diff
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.snapshot().hunks().len())
+    }
+
+    /// Reports whether a live repository backs the interactive Git panel.
+    #[allow(
+        dead_code,
+        reason = "The native Git panel uses repository availability to render empty states."
+    )]
+    pub(crate) const fn is_available(&self) -> bool {
+        self.repo.is_some()
+    }
+}
+
+/// Runs one bounded Git command and rejects failed or non-UTF-8 status output.
+fn git_output(root: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(arguments)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout)
+        .ok()
+        .map(|text| text.trim().to_owned())
+}

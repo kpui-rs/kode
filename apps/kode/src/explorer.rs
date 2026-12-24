@@ -226,7 +226,11 @@ impl ExplorerController {
         self.quick_open.search(query)
     }
 
-    /// Applies already-received watcher events and rebuilds the compact path index.
+    /// Applies watcher events once the interactive workbench host has a filesystem notification loop.
+    #[allow(
+        dead_code,
+        reason = "The native host forwards filesystem watcher batches through this boundary."
+    )]
     pub fn apply_changes(&mut self, events: &[FsChangeEvent]) -> Result<(), ExplorerError> {
         if !self.mounted {
             return Err(ExplorerError::Unmounted);
