@@ -64,7 +64,7 @@ impl KodeWorkbench {
     }
 
     /// Resizes the active terminal session grid non-blockingly.
-    pub(crate) fn resize_terminal(&self, cols: u16, rows: u16) {
+    pub(crate) fn resize_terminal(&mut self, cols: u16, rows: u16) {
         self.terminal.resize_active(cols, rows);
     }
 

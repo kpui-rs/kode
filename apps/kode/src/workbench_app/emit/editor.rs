@@ -215,10 +215,11 @@ fn emit_find_bar(
     find_node: kpui::prelude::NodeKey,
 ) {
     writer.container(find_node, context.styles.shell.editor.find_bar, |writer| {
+        let clipped: String = context.shell.w6.find_query.chars().take(120).collect();
         let query = if context.shell.w6.find_query.is_empty() {
             "查找… (Enter 下一个 · Shift+Enter 上一个 · Esc 关闭)"
         } else {
-            context.shell.w6.find_query.as_str()
+            clipped.as_str()
         };
         let fg = if context.shell.w6.find_query.is_empty() {
             context.styles.text.dim

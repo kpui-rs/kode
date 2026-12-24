@@ -119,10 +119,11 @@ fn emit_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         } else {
             filter.query.as_str()
         };
+        let clipped: String = live_query.chars().take(120).collect();
         let (query_label, query_style) = if live_query.trim().is_empty() {
             ("搜索提交或哈希…", context.styles.text.dim)
         } else {
-            (live_query, context.styles.text.body)
+            (clipped.as_str(), context.styles.text.body)
         };
         writer.text_styled(query_node.child(2), query_style, query_label);
         writer.end();

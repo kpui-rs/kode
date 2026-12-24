@@ -321,22 +321,24 @@ pub(crate) const TERMINAL_CHROME_OVERHEAD_PX: f32 = 108.0;
 pub(crate) const TERMINAL_ROW_HEIGHT_PX: f32 = 22.0;
 
 /// Computes how many complete 22px terminal grid rows fit in the active drawer allocation.
+/// Returns `0` when the drawer leaves less than one complete row so emit/resize never clip.
 pub(crate) fn terminal_visible_rows(
     viewport_height: f32,
     drawer: DrawerMode,
     diff_toolbar: bool,
 ) -> usize {
     if !viewport_height.is_finite() || drawer == DrawerMode::Hidden {
-        return 7;
+        return 0;
     }
     let body_height = if drawer == DrawerMode::FullBody {
-        (viewport_height - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX - TERMINAL_CHROME_OVERHEAD_PX)
-            .max(TERMINAL_ROW_HEIGHT_PX)
+        viewport_height - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX - TERMINAL_CHROME_OVERHEAD_PX
     } else {
-        (split_bottom_height(viewport_height, diff_toolbar) - TERMINAL_CHROME_OVERHEAD_PX)
-            .max(TERMINAL_ROW_HEIGHT_PX)
+        split_bottom_height(viewport_height, diff_toolbar) - TERMINAL_CHROME_OVERHEAD_PX
     };
-    ((body_height / TERMINAL_ROW_HEIGHT_PX).floor().max(1.0) as usize).min(48)
+    if body_height < TERMINAL_ROW_HEIGHT_PX {
+        return 0;
+    }
+    ((body_height / TERMINAL_ROW_HEIGHT_PX).floor() as usize).min(48)
 }
 
 /// Computes the count of Explorer rows that fit fully inside the allocated panel body.

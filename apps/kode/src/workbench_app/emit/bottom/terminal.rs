@@ -58,7 +58,8 @@ fn emit_session_tabs(
             node.child(1),
             context.styles.shell.frame.topbar_group,
             |writer| {
-                let (tab_window, start_idx) = visible_terminal_tabs(sessions, 12);
+                let cap = terminal_tab_capacity(context);
+                let (tab_window, start_idx) = visible_terminal_tabs(sessions, cap);
                 if start_idx > 0
                     && let Some(route) = switch_session_route
                 {
@@ -118,6 +119,26 @@ fn emit_session_tabs(
     });
 }
 
+/// Computes how many session pills fit inside the live rail width after reserving `‹` and `›`.
+fn terminal_tab_capacity(context: &RenderContext<'_>) -> usize {
+    let left_dock = if context.left_visible
+        && context.drawer != crate::workbench_app::shell_state::DrawerMode::FullBody
+    {
+        270.0
+    } else {
+        0.0
+    };
+    let right_dock = if context.right_visible
+        && context.drawer != crate::workbench_app::shell_state::DrawerMode::FullBody
+    {
+        286.0
+    } else {
+        0.0
+    };
+    let available = (context.viewport.width.0 - 76.0 - left_dock - right_dock - 72.0).max(88.0);
+    (available / 88.0).floor().clamp(1.0, 12.0) as usize
+}
+
 /// Returns a bounded tab slice centered on the active session plus its starting index.
 fn visible_terminal_tabs(sessions: &[TerminalTabView], cap: usize) -> (&[TerminalTabView], usize) {
     if sessions.len() <= cap || cap == 0 {
@@ -159,7 +180,17 @@ fn emit_grid_body(
             return;
         }
         if screen.lines.is_empty() {
-            writer.text_static(node.child(6), context.styles.text.dim, "点击此处输入命令");
+            let msg = if crate::workbench_app::controller::terminal_visible_rows(
+                context.viewport.height.0,
+                context.drawer,
+                context.diff_toolbar,
+            ) == 0
+            {
+                "高度不足"
+            } else {
+                "点击此处输入命令"
+            };
+            writer.text_static(node.child(6), context.styles.text.dim, msg);
             return;
         }
 

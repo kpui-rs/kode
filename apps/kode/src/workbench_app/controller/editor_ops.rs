@@ -365,7 +365,7 @@ impl KodeWorkbench {
 
     /// Shared implementation for moving lines up or down within bounded document size.
     fn move_active_lines(&mut self, up: bool) -> Result<bool, String> {
-        let (doc_len, new_text, new_cursor) = {
+        let (edit_start, edit_end, replacement, new_cursor) = {
             let Some(tab) = self.active_tab() else {
                 return Ok(false);
             };
@@ -387,20 +387,22 @@ impl KodeWorkbench {
             let Some(result) = moved else {
                 return Ok(false);
             };
-            (doc_len, result.text, result.cursor_byte.0)
+            let (start, old_end, slice) = minimal_byte_diff(&text, &result.text);
+            (start, old_end, slice.to_owned(), result.cursor_byte.0)
         };
         self.apply_tracked_edit_with_cursor(
-            ByteOffset(0),
-            ByteOffset(doc_len),
-            &new_text,
+            ByteOffset(edit_start),
+            ByteOffset(edit_end),
+            &replacement,
             true,
             Some(new_cursor),
         )?;
         Ok(true)
     }
 
-    /// Saves dirty file-backed documents silently, refreshing LSP stamps after publication.
+    /// Saves dirty file-backed documents silently, refreshing or invalidating LSP on publish only.
     pub(crate) fn auto_save_dirty_file_backed(&mut self) -> Result<usize, String> {
+        use kode_buffer::SaveOutcome;
         let active_doc_id = self.registry.active_document_id();
         let targets: Vec<(DocumentId, kode_core::services::ResourceId)> = self
             .registry
@@ -419,21 +421,58 @@ impl KodeWorkbench {
                     .save()
                     .map_err(|error| format!("auto-save failed: {error}"))?
             };
+            let published = matches!(
+                outcome,
+                SaveOutcome::Committed { .. }
+                    | SaveOutcome::CommittedRemapPending { .. }
+                    | SaveOutcome::CommittedDurabilityUncertain { .. }
+            );
             self.record_save_outcome(doc_id, resource_id, &outcome);
-            if active_doc_id == Some(doc_id)
-                && let Some(tab) = self.registry.document(doc_id)
-            {
-                let _ = self.editor.refresh(tab);
-                let grammar_generation = self.editor.grammar_generation();
-                let _ = self.lsp.refresh_stamp(tab.buffer(), grammar_generation);
-            } else if let Some(tab) = self.registry.document(doc_id) {
-                self.lsp
-                    .invalidate_document_diagnostics(tab.buffer().id().raw());
+            if published {
+                if active_doc_id == Some(doc_id)
+                    && let Some(tab) = self.registry.document(doc_id)
+                {
+                    let _ = self.editor.refresh(tab);
+                    let grammar_generation = self.editor.grammar_generation();
+                    let _ = self.lsp.refresh_stamp(tab.buffer(), grammar_generation);
+                } else if let Some(tab) = self.registry.document(doc_id) {
+                    self.lsp
+                        .invalidate_document_diagnostics(tab.buffer().id().raw());
+                }
+                saved = saved.saturating_add(1);
             }
-            saved = saved.saturating_add(1);
         }
         Ok(saved)
     }
+}
+
+/// Computes the narrowest UTF-8-aligned byte replacement converting `old` into `new`.
+fn minimal_byte_diff<'a>(old: &str, new: &'a str) -> (u64, u64, &'a str) {
+    let old_b = old.as_bytes();
+    let new_b = new.as_bytes();
+    let mut prefix = 0_usize;
+    let max_prefix = old_b.len().min(new_b.len());
+    while prefix < max_prefix && old_b[prefix] == new_b[prefix] {
+        prefix += 1;
+    }
+    while prefix > 0 && (!old.is_char_boundary(prefix) || !new.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+    let mut suffix = 0_usize;
+    let max_suffix = (old_b.len() - prefix).min(new_b.len() - prefix);
+    while suffix < max_suffix && old_b[old_b.len() - 1 - suffix] == new_b[new_b.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    while suffix > 0
+        && (!old.is_char_boundary(old_b.len() - suffix)
+            || !new.is_char_boundary(new_b.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    let old_end = old_b.len() - suffix;
+    let new_end = new_b.len() - suffix;
+    (prefix as u64, old_end as u64, &new[prefix..new_end])
 }
 
 /// Computes the 0-based inclusive line range targeted by a line-move command.

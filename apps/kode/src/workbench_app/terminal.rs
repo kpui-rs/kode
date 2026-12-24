@@ -37,6 +37,7 @@ pub(crate) struct TerminalSlot {
     mirrors: BTreeMap<TerminalSessionId, TermScreenMirror>,
     last_summary_fingerprint: SummaryFingerprint,
     confirm_close: TerminalConfirmClose,
+    desired_size: (u16, u16),
 }
 
 impl TerminalSlot {
@@ -56,6 +57,7 @@ impl TerminalSlot {
             mirrors: BTreeMap::new(),
             last_summary_fingerprint: Vec::new(),
             confirm_close: TerminalConfirmClose::Running,
+            desired_size: (80, 24),
         }
     }
 
@@ -82,30 +84,31 @@ impl TerminalSlot {
         &mut self,
         transport: TerminalTransport,
     ) -> Result<TerminalSessionId, String> {
+        let (cols, rows) = self.desired_size;
         let id = match transport {
             TerminalTransport::Helper { command } => {
-                let id = self.manager.spawn_helper_session_async(command, 80, 24);
+                let id = self.manager.spawn_helper_session_async(command, cols, rows);
                 if !id.is_defined() {
                     return Err("terminal manager is not accepting new sessions".to_string());
                 }
                 id
             }
             TerminalTransport::ConPty { command } => {
-                let id = self.manager.spawn_conpty_session_async(command, 80, 24);
+                let id = self.manager.spawn_conpty_session_async(command, cols, rows);
                 if !id.is_defined() {
                     return Err("terminal manager is not accepting new sessions".to_string());
                 }
                 id
             }
             TerminalTransport::LoopbackForTests => {
-                let session = TerminalSession::loopback_for_tests(80, 24, Arc::new(|| {}));
+                let session = TerminalSession::loopback_for_tests(cols, rows, Arc::new(|| {}));
                 self.manager.insert_session(session)
             }
         };
         let _ = self.manager.set_active_session(id);
         self.mirrors
             .entry(id)
-            .or_insert_with(|| TermScreenMirror::new(80, 24));
+            .or_insert_with(|| TermScreenMirror::new(cols, rows));
         Ok(id)
     }
 
@@ -168,6 +171,17 @@ impl TerminalSlot {
             })
             .collect();
         if fingerprint != self.last_summary_fingerprint {
+            for (id, tag, _) in &fingerprint {
+                if *tag == 2
+                    && !self
+                        .last_summary_fingerprint
+                        .iter()
+                        .any(|(old_id, old_tag, _)| old_id == id && *old_tag == 2)
+                    && let Some(session) = self.manager.session(*id)
+                {
+                    let _ = session.resize(self.desired_size.0, self.desired_size.1);
+                }
+            }
             self.last_summary_fingerprint = fingerprint;
             changed = true;
         }
@@ -217,18 +231,24 @@ impl TerminalSlot {
         self.manager.active_session_id().map(|id| id.raw())
     }
 
-    /// Selects the active terminal session without tearing down or recreating any PTY.
+    /// Selects the active terminal session and syncs it to the current drawer dimensions.
     pub(crate) fn switch_session(&self, id: TerminalSessionId) -> bool {
-        self.manager.set_active_session(id)
+        let switched = self.manager.set_active_session(id);
+        if switched && let Some(session) = self.manager.session(id) {
+            let _ = session.resize(self.desired_size.0, self.desired_size.1);
+        }
+        switched
     }
 
-    /// Queues a non-blocking resize on the active terminal session.
-    pub(crate) fn resize_active(&self, cols: u16, rows: u16) {
+    /// Persists desired drawer dimensions and queues a non-blocking resize on the active session.
+    pub(crate) fn resize_active(&mut self, cols: u16, rows: u16) {
+        let next = (cols.max(1), rows.max(1));
+        self.desired_size = next;
         let Some(active) = self.manager.active_session_id() else {
             return;
         };
         if let Some(session) = self.manager.session(active) {
-            let _ = session.resize(cols.max(1), rows.max(1));
+            let _ = session.resize(next.0, next.1);
         }
     }
 
