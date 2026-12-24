@@ -4,6 +4,7 @@
 
 mod close;
 mod menu;
+mod prompt;
 mod settings;
 
 use kpui::prelude::SlotWriter;
@@ -14,5 +15,6 @@ use super::common::RenderContext;
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     menu::emit(writer, context);
     settings::emit(writer, context);
+    prompt::emit(writer, context);
     close::emit(writer, context);
 }

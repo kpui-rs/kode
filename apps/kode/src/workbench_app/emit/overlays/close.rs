@@ -41,28 +41,55 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             }
         });
     }
+    emit_actions(writer, context, close, dialog);
+    writer.end();
+    writer.end();
+}
+
+/// Emits the primary close action (discard, save, or confirm) and the cancel pill.
+fn emit_actions(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    close: &crate::workbench_app::model::CloseView,
+    dialog: kpui::prelude::NodeKey,
+) {
+    let (primary_label, primary_command) = if close.has_dirty_documents && close.has_unsavable_dirty
+    {
+        ("放弃更改并关闭", Command::DiscardAndApproveClose)
+    } else if close.has_dirty_documents {
+        ("保存并关闭", Command::SaveAndApproveClose)
+    } else {
+        ("确认关闭", Command::SaveAndApproveClose)
+    };
+    let cancel_label = "取消";
     writer.container(
         dialog.child(30),
-        context.styles.shell.frame.topbar_group,
+        context.styles.shell.frame.fit_row,
         |writer| {
             text_button(
                 writer,
                 dialog.child(31),
-                context.styles.shell.controls.button_primary,
-                "保存 / 批准关闭",
+                context
+                    .styles
+                    .shell
+                    .controls
+                    .button_for(primary_label, true),
+                primary_label,
                 context.styles.text.white,
-                command_action(context, Command::SaveAndApproveClose),
+                command_action(context, primary_command),
             );
             text_button(
                 writer,
                 dialog.child(32),
-                context.styles.shell.controls.button,
-                "取消",
+                context
+                    .styles
+                    .shell
+                    .controls
+                    .button_for(cancel_label, false),
+                cancel_label,
                 context.styles.text.body,
                 command_action(context, Command::CloseVetoCancel),
             );
         },
     );
-    writer.end();
-    writer.end();
 }

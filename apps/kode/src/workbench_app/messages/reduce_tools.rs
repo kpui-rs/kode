@@ -1,0 +1,172 @@
+// @author kongweiguang
+
+//! Tool-panel, popup, focus, and inline new-entry prompt reducer helpers.
+
+use super::reduce::{controller_mut, with_controller};
+use super::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::shell_state::{ActiveInput, CommitGroup, NewEntryPrompt, PanelId};
+
+/// Applies independent tool subtabs, popups, naming prompts, and explicit Wave 5 stubs.
+pub(super) fn reduce_tool_message(
+    state: &mut WorkbenchState,
+    message: WorkbenchMsg,
+) -> Result<(), String> {
+    match message {
+        WorkbenchMsg::NewFile => open_new_entry_prompt(state, false),
+        WorkbenchMsg::NewFolder => open_new_entry_prompt(state, true),
+        WorkbenchMsg::SaveActive => {
+            state.shell.close_popup();
+            with_controller(state, |controller| controller.execute_command("kode.save"))
+        }
+        WorkbenchMsg::TogglePopup(popup) => {
+            state.shell.overflow_zone = None;
+            state.shell.tab_overflow_page = 0;
+            state.shell.open_popup = (state.shell.open_popup != Some(popup)).then_some(popup);
+            Ok(())
+        }
+        WorkbenchMsg::TabOverflowPrev => {
+            if state.shell.open_popup
+                == Some(crate::workbench_app::shell_state::PopupKind::TabOverflow)
+            {
+                state.shell.tab_overflow_page = state.shell.tab_overflow_page.saturating_sub(1);
+            }
+            Ok(())
+        }
+        WorkbenchMsg::TabOverflowNext => {
+            if state.shell.open_popup
+                == Some(crate::workbench_app::shell_state::PopupKind::TabOverflow)
+            {
+                state.shell.tab_overflow_page = state.shell.tab_overflow_page.saturating_add(1);
+            }
+            Ok(())
+        }
+        WorkbenchMsg::CloseOverlays => {
+            state.shell.close_popup();
+            state.shell.overflow_zone = None;
+            state.shell.settings_open = false;
+            state.shell.new_entry_prompt = None;
+            with_controller(state, |controller| {
+                controller.cancel_pending_close();
+                Ok(())
+            })
+        }
+        WorkbenchMsg::ToggleIgnoredFiles => {
+            state.shell.close_popup();
+            let showing = {
+                let mut controller = controller_mut(state)?;
+                controller.toggle_ignored_files()?
+            };
+            state.shell.show_ignored_files = showing;
+            Ok(())
+        }
+        WorkbenchMsg::FocusEditor => {
+            state.shell.active_input = ActiveInput::Editor;
+            Ok(())
+        }
+        WorkbenchMsg::FocusSearch => {
+            state.shell.activate_panel(PanelId::Search);
+            state.shell.active_input = ActiveInput::Search;
+            Ok(())
+        }
+        WorkbenchMsg::FocusCommit => {
+            state.shell.activate_panel(PanelId::Commit);
+            state.shell.active_input = ActiveInput::Commit;
+            Ok(())
+        }
+        other => reduce_tool_view_message(state, other),
+    }
+}
+
+/// Opens the inline New File / New Folder naming prompt before any filesystem mutation.
+fn open_new_entry_prompt(state: &mut WorkbenchState, is_dir: bool) -> Result<(), String> {
+    state.shell.close_popup();
+    state.shell.overflow_zone = None;
+    let base_dir = controller_mut(state)?.active_entry_base_dir();
+    state.shell.new_entry_prompt = Some(NewEntryPrompt {
+        is_dir,
+        base_dir,
+        input: String::new(),
+        error: None,
+    });
+    Ok(())
+}
+
+/// Confirms or cancels the active inline New File / New Folder prompt.
+pub(super) fn reduce_new_entry(
+    state: &mut WorkbenchState,
+    message: WorkbenchMsg,
+) -> Result<(), String> {
+    match message {
+        WorkbenchMsg::CancelNewEntry => {
+            state.shell.new_entry_prompt = None;
+            Ok(())
+        }
+        WorkbenchMsg::ConfirmNewEntry => {
+            let Some(prompt) = state.shell.new_entry_prompt.clone() else {
+                return Ok(());
+            };
+            let outcome = controller_mut(state).and_then(|mut controller| {
+                controller.create_entry(&prompt.base_dir, &prompt.input, prompt.is_dir)
+            });
+            match outcome {
+                Ok(_) => {
+                    state.shell.new_entry_prompt = None;
+                    state.shell.active_input = ActiveInput::Editor;
+                    Ok(())
+                }
+                Err(error) => {
+                    if let Some(active) = state.shell.new_entry_prompt.as_mut() {
+                        active.error = Some(error);
+                    }
+                    Ok(())
+                }
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Applies dock toggles, idempotent Open actions, Commit grouping, and tool subtabs.
+fn reduce_tool_view_message(
+    state: &mut WorkbenchState,
+    message: WorkbenchMsg,
+) -> Result<(), String> {
+    match message {
+        WorkbenchMsg::ToggleLeftDock => {
+            state.shell.close_popup();
+            state.shell.left.open = !state.shell.left.open;
+        }
+        WorkbenchMsg::ToggleBottomDock => {
+            state.shell.close_popup();
+            if state.shell.bottom.open && state.shell.bottom.active == PanelId::Terminal {
+                let _ = with_controller(state, |controller| {
+                    controller.detach_terminal_view();
+                    Ok(())
+                });
+            }
+            state.shell.bottom.open = !state.shell.bottom.open;
+        }
+        WorkbenchMsg::OpenGitLog => {
+            state.shell.close_popup();
+            state.shell.git_console = false;
+            state.shell.activate_panel(PanelId::Git);
+        }
+        WorkbenchMsg::OpenCommit => {
+            state.shell.close_popup();
+            state.shell.activate_panel(PanelId::Commit);
+            state.shell.active_input = ActiveInput::Commit;
+        }
+        WorkbenchMsg::CommitStub => {
+            state.shell.notice = Some("Commit actions are reserved for WP-G2".to_string());
+        }
+        WorkbenchMsg::GroupByStatus => state.shell.commit_group = CommitGroup::Status,
+        WorkbenchMsg::GroupByDir => state.shell.commit_group = CommitGroup::Directory,
+        WorkbenchMsg::GroupByFlat => state.shell.commit_group = CommitGroup::Flat,
+        WorkbenchMsg::GitLog => state.shell.git_console = false,
+        WorkbenchMsg::GitConsole => state.shell.git_console = true,
+        WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,
+        WorkbenchMsg::ProblemsProject => state.shell.problems_project = true,
+        _ => {}
+    }
+    Ok(())
+}

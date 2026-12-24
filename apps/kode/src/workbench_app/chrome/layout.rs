@@ -29,6 +29,7 @@ pub(crate) struct FrameStyles {
     pub(crate) workbench: StyleId,
     pub(crate) topbar: StyleId,
     pub(crate) topbar_group: StyleId,
+    pub(crate) fit_row: StyleId,
     pub(crate) body: StyleId,
     pub(crate) stripe: StyleId,
     pub(crate) stripe_zone: StyleId,
@@ -42,7 +43,7 @@ pub(crate) struct FrameStyles {
 pub(crate) struct DockStyles {
     pub(crate) left: StyleId,
     pub(crate) right: StyleId,
-    pub(crate) bottom: StyleId,
+    pub(crate) bottom_tiers: [StyleId; 4],
     pub(crate) full: StyleId,
     pub(crate) header: StyleId,
     pub(crate) body: StyleId,
@@ -63,6 +64,8 @@ pub(crate) struct EditorStyles {
     pub(crate) tab_active: StyleId,
     pub(crate) tab_accent: StyleId,
     pub(crate) tab_accent_idle: StyleId,
+    pub(crate) tab_content: StyleId,
+    pub(crate) tab_close: StyleId,
     pub(crate) tab_actions: StyleId,
     pub(crate) surface: StyleId,
     pub(crate) row: StyleId,
@@ -82,9 +85,44 @@ pub(crate) struct ControlStyles {
     pub(crate) menu: StyleId,
     pub(crate) button: StyleId,
     pub(crate) button_primary: StyleId,
+    pub(crate) button_tiers: [StyleId; 6],
+    pub(crate) button_primary_tiers: [StyleId; 6],
     pub(crate) icon_button: StyleId,
+    pub(crate) header_icon_button: StyleId,
     pub(crate) window_button: StyleId,
+    pub(crate) window_close_button: StyleId,
+    pub(crate) menu_item: StyleId,
     pub(crate) badge: StyleId,
+}
+
+/// Fixed-width tiers matching pill label measurements under DirectWrite CJK rendering.
+pub(crate) const BUTTON_WIDTH_TIERS: [f32; 6] = [40.0, 52.0, 64.0, 76.0, 92.0, 118.0];
+
+impl ControlStyles {
+    /// Picks a pill button style wide enough to prevent right-edge clipping of CJK labels.
+    pub(crate) fn button_for(&self, label: &str, primary: bool) -> StyleId {
+        let estimated = estimate_pill_width(label);
+        let tiers = if primary {
+            self.button_primary_tiers
+        } else {
+            self.button_tiers
+        };
+        for (index, width) in BUTTON_WIDTH_TIERS.iter().enumerate() {
+            if estimated <= *width {
+                return tiers[index];
+            }
+        }
+        tiers[tiers.len() - 1]
+    }
+}
+
+/// Estimates pill button width with conservative CJK glyph advances plus 12px side padding.
+fn estimate_pill_width(label: &str) -> f32 {
+    let content: f32 = label
+        .chars()
+        .map(|ch| if ch.is_ascii() { 7.5 } else { 13.0 })
+        .sum();
+    content + 26.0
 }
 
 /// Registers independent style groups to keep each construction path small and auditable.

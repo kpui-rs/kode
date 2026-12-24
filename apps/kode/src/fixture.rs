@@ -2,18 +2,17 @@
 
 //! Shared native and headless runtime construction for the stateful Kode workbench.
 
-mod host;
+pub(crate) mod host;
 
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
 use kode_core::WorkbenchSettings;
-use kpui::host::RuntimeHost;
 use kpui::prelude::{AppRuntime, HeadlessHost, WindowConfig, WindowId};
 use kpui::types::ScopeId;
 
-use self::host::WorkbenchHost;
+use self::host::{HitTestHostExt, WorkbenchHost};
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::{KodeWorkbench, WorkbenchApp};
 
@@ -22,13 +21,13 @@ pub(crate) const DEFAULT_VIEWPORT: kpui::types::Size<kpui::prelude::Px> =
     kpui::types::Size::new(kpui::prelude::Px(1440.0), kpui::prelude::Px(900.0));
 
 /// Holds the concrete runtime and controller handle so tests and automation inspect the same state.
-pub(crate) struct WorkbenchSession<H: RuntimeHost> {
+pub(crate) struct WorkbenchSession<H: HitTestHostExt> {
     pub(crate) runtime: AppRuntime<WorkbenchApp, WorkbenchHost<H>>,
     pub(crate) scope: ScopeId,
     pub(crate) controller: Rc<RefCell<KodeWorkbench>>,
 }
 
-impl<H: RuntimeHost> WorkbenchSession<H> {
+impl<H: HitTestHostExt> WorkbenchSession<H> {
     /// Dispatches a typed action and synchronizes the active v7 runtime palette.
     pub(crate) fn dispatch_message(&mut self, message: WorkbenchMsg) -> Result<(), String> {
         self.runtime
@@ -64,7 +63,7 @@ impl<H: RuntimeHost> WorkbenchSession<H> {
 }
 
 /// Builds the stateful controller, shared app facade, root scope, and first planned frame.
-pub(crate) fn create_workbench_runtime<H: RuntimeHost>(
+pub(crate) fn create_workbench_runtime<H: HitTestHostExt>(
     settings: &WorkbenchSettings,
     host: H,
     root: impl AsRef<Path>,

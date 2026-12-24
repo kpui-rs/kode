@@ -5,6 +5,10 @@
 mod projection;
 mod tabs;
 
+pub(crate) use self::projection::editor_line_budget;
+#[cfg(test)]
+pub(crate) use self::projection::explorer_visible_rows;
+
 use super::super::editor::DocumentTab;
 use super::super::model::InspectSummary;
 use super::KodeWorkbench;

@@ -3,17 +3,19 @@
 //! Typed workbench messages and closure-free KPUI route payloads.
 
 mod reduce;
+mod reduce_tools;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use kode_core::services::ViewId;
 use kpui::kernel::RegisterError;
+use kpui::platform::PlatformCommand;
 use kpui::prelude::{AppSetup, Route, ValueState, WindowId};
 
 pub(crate) use self::reduce::reduce_workbench;
 use super::controller::KodeWorkbench;
-use super::shell_state::{DockArea, PanelId, PathInterner, ShellState, StripeZone};
+use super::shell_state::{DockArea, PanelId, PathInterner, PopupKind, ShellState, StripeZone};
 use super::theme::UiTheme;
 
 /// Effect tag consumed by the safe host boundary after close negotiation succeeds.
@@ -88,12 +90,10 @@ pub(crate) enum WorkbenchMsg {
     ToggleOverflow(StripeZone),
     NewTerminal,
     CloseTerminal,
-    SetSearchQuery(u64),
     ToggleSearchCase,
     ToggleSearchWholeWord,
     ToggleSearchRegex,
     RunSearch,
-    SetCommitMessage(u64),
     NewFile,
     NewFolder,
     NewTab,
@@ -107,6 +107,23 @@ pub(crate) enum WorkbenchMsg {
     GitConsole,
     ProblemsCurrent,
     ProblemsProject,
+    TogglePopup(PopupKind),
+    TabOverflowPrev,
+    TabOverflowNext,
+    CloseOverlays,
+    ToggleIgnoredFiles,
+    SaveActive,
+    ToggleLeftDock,
+    ToggleBottomDock,
+    OpenGitLog,
+    OpenCommit,
+    FocusEditor,
+    FocusSearch,
+    FocusCommit,
+    DismissNotice,
+    DiscardAndApproveClose,
+    ConfirmNewEntry,
+    CancelNewEntry,
     Noop,
 }
 
@@ -138,6 +155,27 @@ pub(crate) enum Command {
     ProblemsCurrent,
     ProblemsProject,
     SaveAndApproveClose,
+    ToggleMenuPopup,
+    ToggleProjectPopup,
+    ToggleBranchPopup,
+    ToggleExplorerMenu,
+    ToggleTabOverflow,
+    TabOverflowPrev,
+    TabOverflowNext,
+    CloseOverlays,
+    ToggleIgnoredFiles,
+    SaveActive,
+    ToggleLeftDock,
+    ToggleBottomDock,
+    OpenGitLog,
+    OpenCommit,
+    FocusEditor,
+    FocusSearch,
+    FocusCommit,
+    DismissNotice,
+    DiscardAndApproveClose,
+    ConfirmNewEntry,
+    CancelNewEntry,
     SettingsCategory(usize),
     Noop,
 }
@@ -171,6 +209,27 @@ impl Command {
             Self::ProblemsCurrent => 27,
             Self::ProblemsProject => 28,
             Self::SaveAndApproveClose => 29,
+            Self::ToggleMenuPopup => 30,
+            Self::ToggleProjectPopup => 31,
+            Self::ToggleBranchPopup => 32,
+            Self::ToggleExplorerMenu => 33,
+            Self::CloseOverlays => 34,
+            Self::ToggleIgnoredFiles => 35,
+            Self::SaveActive => 36,
+            Self::ToggleLeftDock => 37,
+            Self::ToggleBottomDock => 38,
+            Self::OpenGitLog => 39,
+            Self::OpenCommit => 40,
+            Self::FocusEditor => 41,
+            Self::FocusSearch => 42,
+            Self::FocusCommit => 43,
+            Self::DismissNotice => 44,
+            Self::DiscardAndApproveClose => 45,
+            Self::ConfirmNewEntry => 46,
+            Self::CancelNewEntry => 47,
+            Self::ToggleTabOverflow => 48,
+            Self::TabOverflowPrev => 49,
+            Self::TabOverflowNext => 50,
             Self::SettingsCategory(index) => 1_000 + index as u64,
             Self::Noop => 0,
         }
@@ -206,6 +265,27 @@ impl Command {
             27 => WorkbenchMsg::ProblemsCurrent,
             28 => WorkbenchMsg::ProblemsProject,
             29 => WorkbenchMsg::SaveAndApproveClose,
+            30 => WorkbenchMsg::TogglePopup(PopupKind::Menu),
+            31 => WorkbenchMsg::TogglePopup(PopupKind::Project),
+            32 => WorkbenchMsg::TogglePopup(PopupKind::Branch),
+            33 => WorkbenchMsg::TogglePopup(PopupKind::ExplorerMore),
+            34 => WorkbenchMsg::CloseOverlays,
+            35 => WorkbenchMsg::ToggleIgnoredFiles,
+            36 => WorkbenchMsg::SaveActive,
+            37 => WorkbenchMsg::ToggleLeftDock,
+            38 => WorkbenchMsg::ToggleBottomDock,
+            39 => WorkbenchMsg::OpenGitLog,
+            40 => WorkbenchMsg::OpenCommit,
+            41 => WorkbenchMsg::FocusEditor,
+            42 => WorkbenchMsg::FocusSearch,
+            43 => WorkbenchMsg::FocusCommit,
+            44 => WorkbenchMsg::DismissNotice,
+            45 => WorkbenchMsg::DiscardAndApproveClose,
+            46 => WorkbenchMsg::ConfirmNewEntry,
+            47 => WorkbenchMsg::CancelNewEntry,
+            48 => WorkbenchMsg::TogglePopup(PopupKind::TabOverflow),
+            49 => WorkbenchMsg::TabOverflowPrev,
+            50 => WorkbenchMsg::TabOverflowNext,
             0 => WorkbenchMsg::Noop,
             value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
             _ => WorkbenchMsg::Noop,
@@ -220,6 +300,7 @@ pub(crate) struct WorkbenchState {
     pub(crate) paths: Rc<RefCell<PathInterner>>,
     pub(crate) shell: ShellState,
     pub(crate) window_id: WindowId,
+    pub(crate) pending_commands: Vec<PlatformCommand>,
 }
 
 impl WorkbenchState {
@@ -230,6 +311,7 @@ impl WorkbenchState {
             paths: Rc::new(RefCell::new(PathInterner::default())),
             shell: ShellState::default(),
             window_id,
+            pending_commands: Vec::new(),
         }
     }
 }
@@ -251,8 +333,6 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) toggle_overflow: Route<u64>,
     pub(crate) set_theme: Route<u64>,
     pub(crate) window_action: Route<u64>,
-    pub(crate) search_query: Route<u64>,
-    pub(crate) commit_message: Route<u64>,
 }
 
 impl WorkbenchRoutes {
@@ -275,8 +355,6 @@ impl WorkbenchRoutes {
             toggle_overflow: setup.route(decode_toggle_overflow)?,
             set_theme: setup.route(|raw| WorkbenchMsg::SetTheme(UiTheme::from_raw(raw)))?,
             window_action: setup.route(decode_window_action)?,
-            search_query: setup.route(WorkbenchMsg::SetSearchQuery)?,
-            commit_message: setup.route(WorkbenchMsg::SetCommitMessage)?,
         })
     }
 }

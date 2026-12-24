@@ -10,7 +10,6 @@ use kode_core::services::{
 };
 
 use super::super::commands::CommandTarget;
-use super::super::util::cursor_coordinates;
 use super::KodeWorkbench;
 
 const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
@@ -34,6 +33,7 @@ impl KodeWorkbench {
             .open_file(&path, relative)
             .map_err(|error| format!("document buffer could not be opened: {error}"))?;
         self.refresh_active_document()?;
+        self.sync_cursor_from_active_view();
         Ok(opened)
     }
 
@@ -42,7 +42,9 @@ impl KodeWorkbench {
         self.registry
             .focus_view(view_id)
             .map_err(|error| format!("view activation failed: {error}"))?;
-        self.refresh_active_document()
+        self.refresh_active_document()?;
+        self.sync_cursor_from_active_view();
+        Ok(())
     }
 
     /// Opens a fresh untitled view through the registry's independent resource namespace.
@@ -51,7 +53,9 @@ impl KodeWorkbench {
         self.registry
             .open_untitled(serial, "")
             .map_err(|error| format!("untitled document could not be created: {error}"))?;
-        self.refresh_active_document()
+        self.refresh_active_document()?;
+        self.reset_active_view_state();
+        Ok(())
     }
 
     /// Duplicates only the active view's resource edge, preserving its authoritative buffer.
@@ -121,7 +125,7 @@ impl KodeWorkbench {
             .registry
             .active_document_id()
             .ok_or_else(|| "there is no active document".to_string())?;
-        let (cursor, file_backed) = {
+        let (next_offset, file_backed) = {
             let tab = self
                 .registry
                 .document_mut(document_id)
@@ -129,20 +133,18 @@ impl KodeWorkbench {
             tab.buffer_mut()
                 .apply_edit(start, end, replacement)
                 .map_err(|error| format!("document edit was rejected: {error}"))?;
-            let cursor = cursor_coordinates(
-                tab.buffer(),
-                start.0.saturating_add(replacement.len() as u64),
-            );
+            let next_offset = start
+                .0
+                .saturating_add(replacement.len() as u64)
+                .min(tab.buffer().len());
             self.editor.refresh(tab)?;
             let grammar_generation = self.editor.grammar_generation();
             self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
             let file_backed = tab.buffer().metadata().path().is_some();
-            (cursor, file_backed)
+            (next_offset, file_backed)
         };
-        if let Some((line, column)) = cursor {
-            self.cursor_line = line;
-            self.cursor_column = column;
-        }
+        self.transform_views_for_edit(document_id, start.0, end.0, replacement.len() as u64);
+        self.set_active_cursor_offset(next_offset);
         if file_backed {
             self.git_refresh_dirty = true;
         }
@@ -296,9 +298,11 @@ impl KodeWorkbench {
         self.registry
             .close_view(view_id)
             .map_err(|error| format!("view close failed: {error}"))?;
+        self.remove_view_state(view_id);
         if self.registry.active_document_id().is_some() {
             self.refresh_active_document()?;
         }
+        self.sync_cursor_from_active_view();
         Ok(())
     }
 }

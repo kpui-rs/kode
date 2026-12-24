@@ -29,8 +29,17 @@ pub(crate) fn register(
 ) -> Result<EditorStyles, RegisterError> {
     let (area, card, surface, row, row_active, gutter, code_layer) =
         register_surfaces(setup, colors)?;
-    let (tabbar, tabs_scroll, tab, tab_active, tab_accent, tab_accent_idle, tab_actions) =
-        register_tabs(setup, colors)?;
+    let (
+        tabbar,
+        tabs_scroll,
+        tab,
+        tab_active,
+        tab_accent,
+        tab_accent_idle,
+        tab_content,
+        tab_close,
+        tab_actions,
+    ) = register_tabs(setup, colors)?;
     Ok(EditorStyles {
         area,
         card,
@@ -40,6 +49,8 @@ pub(crate) fn register(
         tab_active,
         tab_accent,
         tab_accent_idle,
+        tab_content,
+        tab_close,
         tab_actions,
         surface,
         row,
@@ -114,8 +125,8 @@ fn register_surfaces(
             setup,
             row(
                 grow(),
-                grow_min_zero(),
-                Edges::new(Px(0.0), Px(24.0), Px(0.0), Px(6.0)),
+                fixed(22.0),
+                Edges::new(Px(0.0), Px(16.0), Px(0.0), Px(6.0)),
                 AlignItems::Center,
             ),
             Color::TRANSPARENT,
@@ -125,16 +136,46 @@ fn register_surfaces(
     ))
 }
 
-/// Registers the 34px tab bar and the active tab's exact 2px top marker.
+type TabStyleTuple = (
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+);
+type StyleTuple4 = (StyleId, StyleId, StyleId, StyleId);
+type StyleTuple5 = (StyleId, StyleId, StyleId, StyleId, StyleId);
+
+/// Registers the 34px tab bar, intrinsic-width tabs, and explicit 10px/8px + 8px close spacing.
 fn register_tabs(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple7, RegisterError> {
-    let tab_width = Sizing::Grow {
-        weight: 1.0,
-        min: Some(Px(106.0)),
-        max: Some(Px(190.0)),
-    };
+) -> Result<TabStyleTuple, RegisterError> {
+    let (tabbar, tabs_scroll, tab, tab_active) = register_tab_shell(setup, colors)?;
+    let (tab_accent, tab_accent_idle, tab_content, tab_close, tab_actions) =
+        register_tab_items(setup, colors)?;
+    Ok((
+        tabbar,
+        tabs_scroll,
+        tab,
+        tab_active,
+        tab_accent,
+        tab_accent_idle,
+        tab_content,
+        tab_close,
+        tab_actions,
+    ))
+}
+
+/// Registers the 34px tab bar rail and intrinsic-width tab wrappers.
+fn register_tab_shell(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleTuple4, RegisterError> {
     Ok((
         container(
             setup,
@@ -150,25 +191,49 @@ fn register_tabs(
         )?,
         container(
             setup,
-            row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            row(
+                grow_min_zero(),
+                grow_min_zero(),
+                no_padding(),
+                AlignItems::Stretch,
+            ),
             colors.dock,
             colors.text_body,
             Px(12.0),
         )?,
         container(
             setup,
-            column(tab_width, grow(), no_padding(), AlignItems::Stretch),
+            column(
+                Sizing::FitContent,
+                grow(),
+                no_padding(),
+                AlignItems::Stretch,
+            ),
             Color::TRANSPARENT,
             colors.text_muted,
             Px(12.0),
         )?,
         container(
             setup,
-            column(tab_width, grow(), no_padding(), AlignItems::Stretch),
+            column(
+                Sizing::FitContent,
+                grow(),
+                no_padding(),
+                AlignItems::Stretch,
+            ),
             colors.card,
             colors.text_body,
             Px(12.0),
         )?,
+    ))
+}
+
+/// Registers tab accents, crisp 10px/8px content padding, 8px close-button gap, and trailing actions.
+fn register_tab_items(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleTuple5, RegisterError> {
+    Ok((
         container(
             setup,
             column(grow(), fixed(2.0), no_padding(), AlignItems::Stretch),
@@ -182,6 +247,29 @@ fn register_tabs(
             Color::TRANSPARENT,
             Color::TRANSPARENT,
             Px(12.0),
+        )?,
+        container(
+            setup,
+            row(
+                Sizing::FitContent,
+                fixed(32.0),
+                Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(10.0)),
+                AlignItems::Center,
+            )
+            .with_gap(Px(6.0)),
+            Color::TRANSPARENT,
+            colors.text_body,
+            Px(12.0),
+        )?,
+        card(
+            setup,
+            row(fixed(18.0), fixed(18.0), no_padding(), AlignItems::Center)
+                .with_justify_content(JustifyContent::Center),
+            Color::TRANSPARENT,
+            colors.text_dim,
+            Px(12.0),
+            Color::TRANSPARENT,
+            Px(4.0),
         )?,
         container(
             setup,

@@ -5,6 +5,6 @@
 mod chrome;
 mod interaction;
 mod layout;
-mod support;
+pub(super) mod support;
 
 pub(super) use super::TempWorkspace;

@@ -84,6 +84,14 @@ pub(crate) struct EditorLineView {
     pub(crate) number: u64,
     pub(crate) text: String,
     pub(crate) spans: Vec<SyntaxSpanView>,
+    /// True when the line exceeded `MAX_LINE_SLICE_BYTES` and was already horizontally windowed.
+    pub(crate) slice_applied: bool,
+    /// Absolute byte offset within the document where `text` starts.
+    pub(crate) slice_start_byte: u64,
+    /// Exact 0-based grapheme column within the line corresponding to `slice_start_byte`.
+    pub(crate) slice_start_col: usize,
+    /// Byte offset of the active caret relative to `text` when it lies inside this line slice.
+    pub(crate) cursor_in_slice: Option<usize>,
 }
 
 /// One real registry view shown as a tab, with a display label unique among open tabs.
@@ -150,11 +158,13 @@ pub(crate) struct CloseCategoryView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CloseView {
     pub(crate) categories: [CloseCategoryView; 4],
+    pub(crate) has_dirty_documents: bool,
+    pub(crate) has_unsavable_dirty: bool,
 }
 
 impl CloseView {
     /// Projects all four categories, including empty ones, so approval never hides a blocker class.
-    pub(crate) fn from_report(report: &CloseNegotiationReport) -> Self {
+    pub(crate) fn from_report(report: &CloseNegotiationReport, has_unsavable_dirty: bool) -> Self {
         Self {
             categories: [
                 category("未保存文档", report.dirty_documents()),
@@ -162,6 +172,8 @@ impl CloseView {
                 category("活动终端", report.active_terminals()),
                 category("待落盘恢复写入", report.pending_wal_writes()),
             ],
+            has_dirty_documents: !report.dirty_documents().is_empty(),
+            has_unsavable_dirty,
         }
     }
 }
@@ -173,6 +185,9 @@ pub(crate) struct WorkbenchView {
     pub(crate) explorer_rows: Vec<ExplorerRow>,
     pub(crate) editor_lines: Vec<EditorLineView>,
     pub(crate) editor_error: Option<String>,
+    #[cfg(test)]
+    pub(crate) editor_scroll_line: u64,
+    pub(crate) editor_scroll_col: usize,
     pub(crate) tabs: Vec<TabView>,
     pub(crate) active_path: String,
     pub(crate) breadcrumb: String,

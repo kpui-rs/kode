@@ -5,10 +5,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use kode_buffer::TextBuffer;
+use kode_buffer::{ByteOffset, TextBuffer};
 use kode_core::workspace::GitFileStatus;
 use kode_git::{GitCliRepo, GitCommitOutcome, GitDiffSnapshot, HunkId, SideBySideView};
 use kpui::types::DocPx;
+
+/// Maximum buffer size materialized for synchronous worktree Git diffing.
+pub(crate) const MAX_GIT_DIFF_BYTES: u64 = 1024 * 1024;
+/// Maximum single-line byte span admitted to synchronous worktree Git diffing.
+const MAX_GIT_DIFF_LINE_BYTES: u64 = 64 * 1024;
 
 /// One live changed path projected from Git's porcelain status output.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +92,7 @@ impl GitPanel {
         self.last_warning.as_deref()
     }
 
-    /// Computes and retains one exact worktree diff, exposing its shared virtual-row projection.
+    /// Computes and retains one exact worktree diff, deferring oversized buffers without reading them.
     pub(crate) fn refresh_diff(
         &mut self,
         relative_path: &str,
@@ -97,6 +102,22 @@ impl GitPanel {
             .repo
             .as_ref()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        let doc_len = buffer.len();
+        if doc_len > MAX_GIT_DIFF_BYTES {
+            self.diff = None;
+            self.diff_rows = 0;
+            return Err(format!(
+                "Git diff deferred for large file ({doc_len} bytes exceeds {MAX_GIT_DIFF_BYTES} byte limit)"
+            ));
+        }
+        if let Some(oversized) = find_oversized_line_len(buffer, doc_len, MAX_GIT_DIFF_LINE_BYTES)?
+        {
+            self.diff = None;
+            self.diff_rows = 0;
+            return Err(format!(
+                "Git diff deferred for oversized line ({oversized} bytes exceeds {MAX_GIT_DIFF_LINE_BYTES} byte limit)"
+            ));
+        }
         let text = buffer
             .read_text()
             .map_err(|error| format!("Git diff source could not be read: {error}"))?;
@@ -231,6 +252,38 @@ impl GitPanel {
     pub(crate) const fn is_available(&self) -> bool {
         self.repo.is_some()
     }
+}
+
+/// Scans logical line lengths in bounded chunks so no oversized line is materialized for diff.
+fn find_oversized_line_len(
+    buffer: &TextBuffer,
+    doc_len: u64,
+    limit: u64,
+) -> Result<Option<u64>, String> {
+    let chunk_size = limit.max(4 * 1024);
+    let mut pos = 0_u64;
+    let mut current_line = 0_u64;
+    while pos < doc_len {
+        let end = pos.saturating_add(chunk_size).min(doc_len);
+        let bytes = buffer
+            .read_range(ByteOffset(pos), ByteOffset(end))
+            .map_err(|error| format!("Git diff line-length check failed: {error}"))?;
+        if bytes.is_empty() {
+            break;
+        }
+        for byte in bytes {
+            if byte == b'\n' || byte == b'\r' {
+                current_line = 0;
+            } else {
+                current_line = current_line.saturating_add(1);
+                if current_line > limit {
+                    return Ok(Some(current_line));
+                }
+            }
+        }
+        pos = end;
+    }
+    Ok(None)
 }
 
 /// Parses portable short-status rows while preserving the last good projection on command failure.

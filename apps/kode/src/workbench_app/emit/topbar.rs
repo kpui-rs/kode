@@ -22,7 +22,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     styles.controls.icon_button,
                     IconId::Menu,
                     context.styles.text.muted,
-                    command_action(context, Command::Noop),
+                    command_action(context, Command::ToggleMenuPopup),
                 );
                 emit_project_pill(writer, context);
                 if context.viewport.width.0 >= 560.0 {
@@ -59,10 +59,15 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                 .into_iter()
                 .enumerate()
                 {
+                    let button_style = if action == WindowAction::Close {
+                        styles.controls.window_close_button
+                    } else {
+                        styles.controls.window_button
+                    };
                     icon_button(
                         writer,
                         key("kode/topbar/window").child(index as u64),
-                        styles.controls.window_button,
+                        button_style,
                         icon,
                         context.styles.text.muted,
                         context.routes.window_action.bind(action.raw()),
@@ -73,20 +78,23 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     });
 }
 
-/// Emits the blue `[K]` badge, real project name, and project chevron.
+/// Emits the blue `[K]` badge, real project name, and project chevron when room allows.
 fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     let node = key("kode/topbar/project");
     writer.begin_container(node, styles.frame.topbar_group);
-    writer.on_click(command_action(context, Command::Noop));
+    writer.on_click(command_action(context, Command::ToggleProjectPopup));
     writer.begin_container(node.child(1), styles.controls.badge);
     writer.text_static(node.child(2), context.styles.text.white, "K");
     writer.end();
-    writer.text_styled(
-        node.child(3),
-        context.styles.text.title,
-        &context.view.title,
-    );
+    if context.viewport.width.0 >= 440.0 {
+        let title = if context.viewport.width.0 < 560.0 {
+            truncate_chars(&context.view.title, 10)
+        } else {
+            context.view.title.clone()
+        };
+        writer.text_styled(node.child(3), context.styles.text.title, &title);
+    }
     writer.icon(
         node.child(4),
         IconId::ChevronDown,
@@ -95,12 +103,23 @@ fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.end();
 }
 
+/// Truncates a label cleanly at Unicode scalar boundaries.
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = text.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
 /// Emits the live branch pill only when the viewport has enough horizontal room.
 fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     let node = key("kode/topbar/branch");
     writer.begin_container(node, styles.frame.topbar_group);
-    writer.on_click(command_action(context, Command::Noop));
+    writer.on_click(command_action(context, Command::ToggleBranchPopup));
     writer.icon(node.child(1), IconId::GitBranch, context.styles.text.muted);
     writer.text_styled(
         node.child(2),

@@ -16,6 +16,15 @@ use super::FrameStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
+type StyleTuple7 = (
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+);
 type StyleTuple6 = (StyleId, StyleId, StyleId, StyleId, StyleId, StyleId);
 
 /// Registers core frame and stripe styles in two bounded helpers.
@@ -23,7 +32,8 @@ pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<FrameStyles, RegisterError> {
-    let (root_stack, root, workbench, topbar, topbar_group, body) = register_core(setup, colors)?;
+    let (root_stack, root, workbench, topbar, topbar_group, fit_row, body) =
+        register_core(setup, colors)?;
     let (stripe, stripe_zone, stripe_button, stripe_button_active, statusbar, spacer) =
         register_stripes(setup, colors)?;
     Ok(FrameStyles {
@@ -32,6 +42,7 @@ pub(crate) fn register(
         workbench,
         topbar,
         topbar_group,
+        fit_row,
         body,
         stripe,
         stripe_zone,
@@ -46,7 +57,7 @@ pub(crate) fn register(
 fn register_core(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple6, RegisterError> {
+) -> Result<StyleTuple7, RegisterError> {
     Ok((
         container(
             setup,
@@ -67,7 +78,7 @@ fn register_core(
         )?,
         container(
             setup,
-            column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_gap(Px(6.0)),
+            column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
             colors.frame,
             colors.text_body,
             Px(13.0),
@@ -79,8 +90,7 @@ fn register_core(
                 fixed(40.0),
                 Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(6.0)),
                 AlignItems::Center,
-            )
-            .with_justify_content(JustifyContent::SpaceBetween),
+            ),
             colors.frame,
             colors.text_body,
             Px(13.0),
@@ -90,6 +100,19 @@ fn register_core(
             row(
                 Sizing::FitContent,
                 grow_min_zero(),
+                no_padding(),
+                AlignItems::Center,
+            )
+            .with_gap(Px(4.0)),
+            Color::TRANSPARENT,
+            colors.text_body,
+            Px(13.0),
+        )?,
+        container(
+            setup,
+            row(
+                Sizing::FitContent,
+                Sizing::FitContent,
                 no_padding(),
                 AlignItems::Center,
             )
@@ -136,7 +159,8 @@ fn register_stripes(
         )?,
         card(
             setup,
-            row(fixed(28.0), fixed(28.0), no_padding(), AlignItems::Center),
+            row(fixed(28.0), fixed(28.0), no_padding(), AlignItems::Center)
+                .with_justify_content(JustifyContent::Center),
             Color::TRANSPARENT,
             colors.text_muted,
             Px(13.0),
@@ -145,7 +169,8 @@ fn register_stripes(
         )?,
         card(
             setup,
-            row(fixed(28.0), fixed(28.0), no_padding(), AlignItems::Center),
+            row(fixed(28.0), fixed(28.0), no_padding(), AlignItems::Center)
+                .with_justify_content(JustifyContent::Center),
             colors.accent_fill,
             Color::WHITE,
             Px(13.0),
@@ -160,14 +185,14 @@ fn register_stripes(
                 Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
                 AlignItems::Center,
             )
-            .with_gap(Px(12.0)),
+            .with_gap(Px(6.0)),
             colors.frame,
             colors.text_muted,
             Px(11.5),
         )?,
         intern(
             setup,
-            StyleEntry::new().with_layout(LayoutStyle::new().with_width(grow())),
+            StyleEntry::new().with_layout(LayoutStyle::new().with_width(grow_min_zero())),
         )?,
     ))
 }

@@ -22,6 +22,10 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) paths: &'a RefCell<PathInterner>,
     pub(crate) viewport: Size<Px>,
     pub(crate) drawer: DrawerMode,
+    pub(crate) diff_toolbar: bool,
+    pub(crate) left_visible: bool,
+    pub(crate) right_visible: bool,
+    pub(crate) notice: Option<&'a str>,
     pub(crate) tab_spaces: u8,
 }
 

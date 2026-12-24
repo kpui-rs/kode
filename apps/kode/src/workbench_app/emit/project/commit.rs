@@ -53,12 +53,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             context.styles.shell.dock.commit_footer,
             |writer| {
                 writer.begin_container(node.child(21), context.styles.shell.dock.input);
-                writer.on_click(
-                    context
-                        .routes
-                        .commit_message
-                        .bind(context.intern(&context.shell.commit_message)),
-                );
+                writer.on_click(command_action(context, Command::FocusCommit));
                 if context.shell.commit_message.is_empty() {
                     writer.text_static(node.child(22), context.styles.text.dim, "提交信息…");
                 } else {
@@ -69,11 +64,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     );
                 }
                 writer.end();
+                let commit_label = "提交";
                 text_button(
                     writer,
                     node.child(23),
-                    context.styles.shell.controls.button_primary,
-                    "提交",
+                    context.styles.shell.controls.button_for(commit_label, true),
+                    commit_label,
                     context.styles.text.white,
                     command_action(context, Command::CommitStub),
                 );

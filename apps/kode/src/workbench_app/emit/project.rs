@@ -2,10 +2,10 @@
 
 //! Left and right dock shells with independent 32px headers and real panel bodies.
 
-mod commit;
+pub(super) mod commit;
 mod explorer;
 mod misc;
-mod search;
+pub(super) mod search;
 
 use kpui::prelude::{IconId, SlotWriter};
 
@@ -14,16 +14,16 @@ use super::stripes::zone_raw;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{DockArea, PanelId};
 
-/// Emits the 264px left dock only while its independent open state is set.
+/// Emits the 264px left dock only while open and inline space allows it.
 pub(crate) fn emit_left(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    if context.shell.left.open {
+    if context.left_visible {
         emit_dock(writer, context, DockArea::Left);
     }
 }
 
-/// Emits the 280px right dock only while its independent open state is set.
+/// Emits the 280px right dock only while open and inline space allows it.
 pub(crate) fn emit_right(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    if context.shell.right.open {
+    if context.right_visible {
         emit_dock(writer, context, DockArea::Right);
     }
 }
@@ -67,21 +67,26 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
                         icon_button(
                             writer,
                             node.child(10 + index as u64),
-                            context.styles.shell.controls.icon_button,
+                            context.styles.shell.controls.header_icon_button,
                             icon,
                             context.styles.text.muted,
                             command_action(context, command),
                         );
                     }
                 }
-                let zone = context.shell.placement(panel).zone;
+                let more_action = if panel == PanelId::Project {
+                    command_action(context, Command::ToggleExplorerMenu)
+                } else {
+                    let zone = context.shell.placement(panel).zone;
+                    context.routes.toggle_overflow.bind(zone_raw(zone))
+                };
                 icon_button(
                     writer,
                     node.child(30),
-                    context.styles.shell.controls.icon_button,
+                    context.styles.shell.controls.header_icon_button,
                     IconId::MoreVertical,
                     context.styles.text.muted,
-                    context.routes.toggle_overflow.bind(zone_raw(zone)),
+                    more_action,
                 );
             },
         );

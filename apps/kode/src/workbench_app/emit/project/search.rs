@@ -13,12 +13,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/search");
     writer.container(node, context.styles.shell.dock.body, |writer| {
         writer.begin_container(node.child(1), context.styles.shell.dock.input);
-        writer.on_click(
-            context
-                .routes
-                .search_query
-                .bind(context.intern(&context.shell.search_query)),
-        );
+        writer.on_click(command_action(context, Command::FocusSearch));
         writer.icon(node.child(2), IconId::Search, context.styles.text.muted);
         if context.shell.search_query.is_empty() {
             writer.text_static(node.child(3), context.styles.text.dim, "在项目中搜索…");
@@ -32,7 +27,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         writer.end();
         writer.container(
             node.child(4),
-            context.styles.shell.frame.topbar_group,
+            context.styles.shell.frame.fit_row,
             |writer| {
                 option(
                     writer,
@@ -85,11 +80,7 @@ fn option(
     active: bool,
     command: Command,
 ) {
-    let style = if active {
-        context.styles.shell.frame.stripe_button_active
-    } else {
-        context.styles.shell.controls.button
-    };
+    let style = context.styles.shell.controls.button_for(label, active);
     let foreground = if active {
         context.styles.text.white
     } else {

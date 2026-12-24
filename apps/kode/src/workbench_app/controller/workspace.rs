@@ -8,6 +8,15 @@ use kode_core::search::SearchQuery;
 use super::KodeWorkbench;
 
 impl KodeWorkbench {
+    /// Returns the human-readable workspace root directory name for window titles and pills.
+    pub(crate) fn workspace_title(&self) -> String {
+        self.root
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("workspace")
+            .to_string()
+    }
+
     /// Queues an asynchronous folder expansion for the next workbench frame.
     pub(crate) fn expand_directory(&mut self, relative_directory: &str) -> Result<(), String> {
         self.explorer
@@ -68,13 +77,38 @@ impl KodeWorkbench {
             .map_err(|error| format!("workspace changes could not be applied: {error}"))
     }
 
-    /// Applies completed explorer work without joining any still-running directory worker.
+    /// Applies completed explorer work and retains typed failures for visible UI notices.
     pub(crate) fn poll_explorer(&mut self) -> usize {
-        self.explorer
-            .poll_updates()
-            .into_iter()
-            .filter(Result::is_ok)
-            .count()
+        let mut applied = 0_usize;
+        for outcome in self.explorer.poll_updates() {
+            match outcome {
+                Ok(()) => applied = applied.saturating_add(1),
+                Err(error) => {
+                    if self.service_errors.len() >= 16 {
+                        self.service_errors.pop_front();
+                    }
+                    self.service_errors.push_back(error.to_string());
+                }
+            }
+        }
+        if let Some(reason) = self.terminal.latest_failure()
+            && !self
+                .service_errors
+                .iter()
+                .any(|existing| existing == &reason)
+        {
+            if self.service_errors.len() >= 16 {
+                self.service_errors.pop_front();
+            }
+            self.service_errors
+                .push_back(format!("Terminal error: {reason}"));
+        }
+        applied
+    }
+
+    /// Drains retained async worker and terminal lifecycle errors for display in notices.
+    pub(crate) fn take_service_errors(&mut self) -> Vec<String> {
+        self.service_errors.drain(..).collect()
     }
 
     /// Starts a generation-aware global search over the workspace source.

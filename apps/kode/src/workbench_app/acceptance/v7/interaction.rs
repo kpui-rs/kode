@@ -228,7 +228,7 @@ fn close_veto_emits_four_categories_and_cancel_preserves_domains() {
     {
         assert!(dialog.iter().any(|text| text.contains(category)));
     }
-    assert!(dialog.iter().any(|text| text == "保存 / 批准关闭"));
+    assert!(dialog.iter().any(|text| text == "保存并关闭"));
     assert!(dialog.iter().any(|text| text == "取消"));
     assert!(session.controller.borrow().domain_summary().2);
 
@@ -241,7 +241,7 @@ fn close_veto_emits_four_categories_and_cancel_preserves_domains() {
 }
 
 #[test]
-fn save_and_approve_refuses_to_close_with_another_dirty_document() {
+fn save_and_approve_saves_all_dirty_file_backed_documents() {
     let workspace =
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
     let mut session = new_session(&workspace, 1440.0, 900.0);
@@ -272,18 +272,9 @@ fn save_and_approve_refuses_to_close_with_another_dirty_document() {
             .find(|document| document.display_path() == "README.md")
             .unwrap_or_else(|| panic!("README document missing"));
         assert!(!main.buffer().is_dirty());
-        assert!(readme.buffer().is_dirty());
-        assert!(controller.pending_close_report().is_some());
+        assert!(!readme.buffer().is_dirty());
+        assert!(controller.pending_close_report().is_none());
     }
-    let notice = session
-        .runtime
-        .state()
-        .unwrap_or_else(|error| panic!("state read failed: {error}"))
-        .0
-        .shell
-        .notice
-        .clone();
-    assert!(notice.is_some_and(|notice| notice.contains("Save every")));
 }
 
 /// Appends one real dirty edit through the active document's production entry point.

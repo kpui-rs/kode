@@ -10,6 +10,8 @@ mod controller;
 mod editor;
 mod emit;
 mod git;
+mod grapheme;
+mod input;
 mod lsp;
 pub(crate) mod messages;
 mod model;
@@ -27,9 +29,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use kode_core::WorkbenchSettings;
+use kpui::platform::{PlatformCommand, PlatformEvent};
 use kpui::prelude::{
-    AppSetup, Application, CloseDecision, Px, Size, SlotWriter, ValueState, WindowId,
+    AppSetup, Application, CloseDecision, Px, ScaleFactor, Size, SlotWriter, ValueState, WindowId,
 };
+use kpui::style::Palette;
 use kpui::types::ScopeId;
 
 use self::chrome::ThemeStyleSets;
@@ -37,7 +41,7 @@ pub(crate) use self::controller::KodeWorkbench;
 use self::emit::RenderContext;
 use self::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState, reduce_workbench};
 use self::model::InspectSummary;
-use self::shell_state::DrawerMode;
+use self::shell_state::{DrawerMode, SideDockVisibility, effective_side_docks};
 pub(crate) use self::util::current_workspace_root;
 
 /// Host-owned logical viewport shared with resize-aware emission.
@@ -52,6 +56,8 @@ pub(crate) struct WorkbenchApp {
     styles: Option<ThemeStyleSets>,
     viewport: ViewportShare,
     window_id: WindowId,
+    last_viewport_key: Option<(i32, i32, DrawerMode, bool)>,
+    last_window_title: Option<String>,
 }
 
 impl WorkbenchApp {
@@ -67,6 +73,8 @@ impl WorkbenchApp {
             styles: None,
             viewport: Rc::new(Cell::new(Size::new(Px(1440.0), Px(900.0)))),
             window_id: WindowId::INVALID,
+            last_viewport_key: None,
+            last_window_title: None,
         }
     }
 
@@ -91,10 +99,11 @@ impl Application for WorkbenchApp {
 
     /// Starts with the existing product controller and default v7 presentation state.
     fn initial_state(&self) -> Self::State {
-        ValueState(WorkbenchState::new(
-            Rc::clone(&self.controller),
-            self.window_id,
-        ))
+        let mut state = WorkbenchState::new(Rc::clone(&self.controller), self.window_id);
+        let viewport = self.viewport.get();
+        state.shell.viewport_width = viewport.width.0;
+        state.shell.viewport_height = viewport.height.0;
+        ValueState(state)
     }
 
     /// Registers both literal theme sets and every closure-free interactive route.
@@ -118,22 +127,38 @@ impl Application for WorkbenchApp {
             return;
         };
         let viewport = self.viewport.get();
-        let drawer = state.0.shell.drawer_mode(viewport.height.0);
-        let view = {
+        let docks = effective_side_docks(
+            viewport.width.0,
+            SideDockVisibility {
+                left: state.0.shell.left.open,
+                right: state.0.shell.right.open,
+            },
+        );
+        let (view, drawer, diff_toolbar, service_errors) = {
             let Ok(mut controller) = self.controller.try_borrow_mut() else {
                 return;
             };
             controller.poll_services();
             let _ = controller.apply_queued_actions();
-            if viewport.width.0 == 1440.0
-                && viewport.height.0 == 900.0
-                && drawer == DrawerMode::Hidden
-            {
-                controller.view()
-            } else {
-                controller.view_for_viewport(viewport, drawer)
-            }
+            let service_errors = controller.take_service_errors();
+            let diff_toolbar = controller.is_diff_toolbar_active();
+            let drawer = state
+                .0
+                .shell
+                .drawer_mode_with_diff(viewport.height.0, diff_toolbar);
+            let cols = emit::editor_columns_for(viewport.width.0, docks);
+            let lines =
+                controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
+            controller.set_viewport_metrics(lines, cols);
+            let view = controller.view_for_viewport(viewport, drawer);
+            (view, drawer, diff_toolbar, service_errors)
         };
+        let notice = state
+            .0
+            .shell
+            .notice
+            .as_deref()
+            .or_else(|| service_errors.first().map(String::as_str));
         let context = RenderContext {
             styles: style_sets.get(state.0.shell.theme),
             routes,
@@ -142,6 +167,10 @@ impl Application for WorkbenchApp {
             paths: state.0.paths.as_ref(),
             viewport,
             drawer,
+            diff_toolbar,
+            left_visible: docks.left,
+            right_visible: docks.right,
+            notice,
             tab_spaces: self.tab_spaces,
         };
         emit::emit_workbench(writer, context);
@@ -163,6 +192,91 @@ impl Application for WorkbenchApp {
             .map_or(CloseDecision::Veto, |mut controller| {
                 controller.resolve_close(false)
             })
+    }
+
+    /// Updates live viewport metrics and requests re-emit when dimensions or snap thresholds change.
+    fn on_viewport_changed(
+        &mut self,
+        state: &mut Self::State,
+        viewport: Size<Px>,
+        scale_factor: ScaleFactor,
+    ) -> bool {
+        self.viewport.set(viewport);
+        state.0.shell.scale_factor = scale_factor.value();
+        state.0.shell.viewport_width = viewport.width.0;
+        state.0.shell.viewport_height = viewport.height.0;
+        let docks = effective_side_docks(
+            viewport.width.0,
+            SideDockVisibility {
+                left: state.0.shell.left.open,
+                right: state.0.shell.right.open,
+            },
+        );
+        let diff_toolbar = state
+            .0
+            .controller
+            .try_borrow()
+            .is_ok_and(|controller| controller.is_diff_toolbar_active());
+        let drawer = state
+            .0
+            .shell
+            .drawer_mode_with_diff(viewport.height.0, diff_toolbar);
+        state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
+        if let Ok(mut controller) = state.0.controller.try_borrow_mut() {
+            let cols = emit::editor_columns_for(viewport.width.0, docks);
+            let lines =
+                controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
+            controller.set_viewport_metrics(lines, cols);
+        }
+        let compact = viewport.width.0 < 680.0;
+        let next_key = (
+            viewport.width.0.round() as i32,
+            viewport.height.0.round() as i32,
+            drawer,
+            compact,
+        );
+        let changed = self.last_viewport_key != Some(next_key);
+        self.last_viewport_key = Some(next_key);
+        changed
+    }
+
+    /// Publishes the active Dark or Light palette so `run_until_close` switches themes live.
+    fn desired_palette(&self, state: &Self::State) -> Option<Palette> {
+        Some(state.0.shell.theme.palette())
+    }
+
+    /// Routes native keyboard shortcuts, wheel scrolling, text edits, and single-commit IME text.
+    fn on_platform_event(&mut self, state: &mut Self::State, event: &PlatformEvent) -> bool {
+        input::handle_platform_event(&mut state.0, event)
+    }
+
+    /// Drains queued native window commands and updates window title on workspace changes.
+    fn take_platform_commands(
+        &mut self,
+        state: &mut Self::State,
+        window: WindowId,
+    ) -> Vec<PlatformCommand> {
+        let mut commands = std::mem::take(&mut state.0.pending_commands);
+        if window.is_defined() {
+            state.0.window_id = window;
+            self.window_id = window;
+            if let Ok(controller) = state.0.controller.try_borrow() {
+                let project = controller.workspace_title();
+                let next_title = if project.is_empty() {
+                    "Kode".to_string()
+                } else {
+                    format!("{project} — Kode")
+                };
+                if self.last_window_title.as_deref() != Some(next_title.as_str()) {
+                    self.last_window_title = Some(next_title.clone());
+                    commands.push(PlatformCommand::SetTitle {
+                        window,
+                        title: next_title,
+                    });
+                }
+            }
+        }
+        commands
     }
 }
 

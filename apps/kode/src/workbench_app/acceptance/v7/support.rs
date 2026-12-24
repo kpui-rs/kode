@@ -8,10 +8,14 @@ use kpui::prelude::{HeadlessHost, IconId, NodeKey, Px, Size, Slot, WindowId};
 use super::TempWorkspace;
 use crate::fixture::{WorkbenchSession, create_workbench_runtime};
 
-pub(super) type Session = WorkbenchSession<HeadlessHost>;
+pub(in crate::workbench_app::acceptance) type Session = WorkbenchSession<HeadlessHost>;
 
 /// Builds a real runtime at the requested logical viewport.
-pub(super) fn new_session(workspace: &TempWorkspace, width: f32, height: f32) -> Session {
+pub(in crate::workbench_app::acceptance) fn new_session(
+    workspace: &TempWorkspace,
+    width: f32,
+    height: f32,
+) -> Session {
     create_workbench_runtime(
         &WorkbenchSettings::new(),
         HeadlessHost::new(Size::new(Px(width), Px(height))),
@@ -22,7 +26,7 @@ pub(super) fn new_session(workspace: &TempWorkspace, width: f32, height: f32) ->
 }
 
 /// Clones the fixed-size slot records so mutable activation can follow inspection.
-pub(super) fn slots(session: &Session) -> Vec<Slot> {
+pub(in crate::workbench_app::acceptance) fn slots(session: &Session) -> Vec<Slot> {
     session
         .runtime
         .kernel()
@@ -31,7 +35,7 @@ pub(super) fn slots(session: &Session) -> Vec<Slot> {
 }
 
 /// Returns one node and all of its descendants through the committed child links.
-pub(super) fn subtree(session: &Session, root: NodeKey) -> Vec<Slot> {
+pub(in crate::workbench_app::acceptance) fn subtree(session: &Session, root: NodeKey) -> Vec<Slot> {
     let slots = slots(session);
     let Some(root_index) = slots.iter().position(|slot| slot.key == root) else {
         return Vec::new();
@@ -58,7 +62,10 @@ pub(super) fn subtree(session: &Session, root: NodeKey) -> Vec<Slot> {
 }
 
 /// Reads committed text from an arbitrary slot slice.
-pub(super) fn texts(session: &Session, slots: &[Slot]) -> Vec<String> {
+pub(in crate::workbench_app::acceptance) fn texts(
+    session: &Session,
+    slots: &[Slot],
+) -> Vec<String> {
     slots
         .iter()
         .filter_map(|slot| {
@@ -80,7 +87,10 @@ pub(super) fn icons(session: &Session, slots: &[Slot]) -> Vec<IconId> {
 }
 
 /// Activates a real bound native container and reports whether its key existed.
-pub(super) fn activate_key(session: &mut Session, node: NodeKey) -> Result<bool, String> {
+pub(in crate::workbench_app::acceptance) fn activate_key(
+    session: &mut Session,
+    node: NodeKey,
+) -> Result<bool, String> {
     let index = slots(session)
         .iter()
         .position(|slot| slot.key == node && slot.binding != Slot::NONE_INDEX);
@@ -92,6 +102,6 @@ pub(super) fn activate_key(session: &mut Session, node: NodeKey) -> Result<bool,
 }
 
 /// Creates a semantic key with less repetition in acceptance cases.
-pub(super) const fn key(value: &'static str) -> NodeKey {
+pub(in crate::workbench_app::acceptance) const fn key(value: &'static str) -> NodeKey {
     NodeKey::from_str(value)
 }

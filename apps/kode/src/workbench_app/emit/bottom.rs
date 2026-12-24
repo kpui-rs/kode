@@ -7,7 +7,7 @@ use kpui::prelude::{IconId, SlotWriter};
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
 use super::stripes::zone_raw;
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::shell_state::{DrawerMode, PanelId};
+use crate::workbench_app::shell_state::{DrawerMode, PanelId, split_bottom_tier};
 
 /// Emits only the active bottom tool in split or full-body drawer mode.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -15,7 +15,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let style = if context.drawer == DrawerMode::FullBody {
         context.styles.shell.dock.full
     } else {
-        context.styles.shell.dock.bottom
+        let tier = split_bottom_tier(context.viewport.height.0, context.diff_toolbar);
+        context.styles.shell.dock.bottom_tiers[tier]
     };
     let node = key("kode/bottom");
     writer.container(node, style, |writer| {
@@ -107,11 +108,12 @@ fn emit_header_tools(
         context.styles.shell.frame.topbar_group,
         |writer| {
             if context.drawer == DrawerMode::FullBody {
+                let label = "返回编辑器";
                 text_button(
                     writer,
                     parent.child(6),
-                    context.styles.shell.controls.button,
-                    "返回编辑器",
+                    context.styles.shell.controls.button_for(label, false),
+                    label,
                     context.styles.text.body,
                     command_action(context, Command::ReturnToEditor),
                 );
@@ -156,11 +158,7 @@ fn subtab(
     active: bool,
     command: Command,
 ) {
-    let style = if active {
-        context.styles.shell.controls.button_primary
-    } else {
-        context.styles.shell.controls.button
-    };
+    let style = context.styles.shell.controls.button_for(label, active);
     let foreground = if active {
         context.styles.text.white
     } else {
@@ -222,6 +220,8 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                 context.view.preview_label,
             );
         }
+        PanelId::Search => super::project::search::emit(writer, context),
+        PanelId::Commit => super::project::commit::emit(writer, context),
         _ => {}
     });
 }

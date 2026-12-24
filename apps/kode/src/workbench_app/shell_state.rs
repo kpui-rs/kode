@@ -6,13 +6,46 @@ mod drawer;
 mod panel;
 mod path;
 
-pub(crate) use self::drawer::{DrawerMode, drawer_mode};
+pub(crate) use self::drawer::{
+    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
+    EDITOR_SURFACE_PAD_TOP_PX, SPLIT_HEIGHT_TIERS, STATUSBAR_HEIGHT_PX, SideDockVisibility,
+    TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX, drawer_mode, effective_side_docks,
+    split_bottom_height, split_bottom_tier,
+};
 pub(crate) use self::panel::{
     CommitGroup, DockArea, DockState, PanelId, PanelPlacement, StripeZone,
 };
 pub(crate) use self::path::PathInterner;
 
 use super::theme::UiTheme;
+
+/// Active overlay popup owned by topbar pills, hamburger menu, Explorer overflow, or tab `+N`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PopupKind {
+    Menu,
+    Project,
+    Branch,
+    ExplorerMore,
+    TabOverflow,
+}
+
+/// Active keyboard text sink routed by `WorkbenchApp::on_platform_event`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ActiveInput {
+    #[default]
+    Editor,
+    Search,
+    Commit,
+}
+
+/// Active inline prompt for creating a file or directory before filesystem mutation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NewEntryPrompt {
+    pub(crate) is_dir: bool,
+    pub(crate) base_dir: String,
+    pub(crate) input: String,
+    pub(crate) error: Option<String>,
+}
 
 /// Mutable presentation state only; domain sessions remain in `KodeWorkbench`.
 #[derive(Clone, Debug)]
@@ -25,6 +58,16 @@ pub(crate) struct ShellState {
     pub(crate) settings_open: bool,
     pub(crate) settings_category: usize,
     pub(crate) overflow_zone: Option<StripeZone>,
+    pub(crate) open_popup: Option<PopupKind>,
+    pub(crate) tab_overflow_page: usize,
+    pub(crate) active_input: ActiveInput,
+    pub(crate) new_entry_prompt: Option<NewEntryPrompt>,
+    pub(crate) suppress_ctrl_char: Option<char>,
+    pub(crate) show_ignored_files: bool,
+    pub(crate) scale_factor: f64,
+    pub(crate) viewport_width: f32,
+    pub(crate) viewport_height: f32,
+    pub(crate) editor_scroll_line: u64,
     pub(crate) search_query: String,
     pub(crate) search_case_sensitive: bool,
     pub(crate) search_whole_word: bool,
@@ -64,6 +107,16 @@ impl Default for ShellState {
             settings_open: false,
             settings_category: 0,
             overflow_zone: None,
+            open_popup: None,
+            tab_overflow_page: 0,
+            active_input: ActiveInput::Editor,
+            new_entry_prompt: None,
+            suppress_ctrl_char: None,
+            show_ignored_files: false,
+            scale_factor: 1.0,
+            viewport_width: 1440.0,
+            viewport_height: 900.0,
+            editor_scroll_line: 0,
             search_query: String::new(),
             search_case_sensitive: false,
             search_whole_word: false,
@@ -78,6 +131,12 @@ impl Default for ShellState {
 }
 
 impl ShellState {
+    /// Closes any active popup overlay and resets tab-overflow pagination to page 0.
+    pub(crate) fn close_popup(&mut self) {
+        self.open_popup = None;
+        self.tab_overflow_page = 0;
+    }
+
     /// Returns one panel's current placement.
     pub(crate) const fn placement(&self, panel: PanelId) -> PanelPlacement {
         self.placements[panel.raw() as usize]
@@ -111,6 +170,7 @@ impl ShellState {
         };
         self.set_dock(area, next);
         self.overflow_zone = None;
+        self.reconcile_active_input();
     }
 
     /// Restores and activates a tool from an overflow menu without touching domain sessions.
@@ -125,6 +185,7 @@ impl ShellState {
             },
         );
         self.overflow_zone = None;
+        self.reconcile_active_input();
     }
 
     /// Hides only the stripe button and reconciles the affected dock's active tool.
@@ -133,12 +194,14 @@ impl ShellState {
         let area = self.placement(panel).zone.dock_area();
         self.reconcile_dock(area);
         self.overflow_zone = None;
+        self.reconcile_active_input();
     }
 
     /// Restores a hidden stripe button while preserving its dock's current open state.
     pub(crate) fn restore_panel(&mut self, panel: PanelId) {
         self.placements[panel.raw() as usize].hidden = false;
         self.overflow_zone = None;
+        self.reconcile_active_input();
     }
 
     /// Moves a tool between Left, Right, and Bottom docks without unmounting its domain owner.
@@ -164,11 +227,77 @@ impl ShellState {
             },
         );
         self.overflow_zone = None;
+        self.reconcile_active_input();
+    }
+
+    /// Returns whether a tool panel is both active in its dock and visible at the live viewport.
+    pub(crate) fn is_panel_effectively_visible(&self, panel: PanelId, diff_toolbar: bool) -> bool {
+        let placement = self.placement(panel);
+        if placement.hidden {
+            return false;
+        }
+        let docks = effective_side_docks(
+            self.viewport_width,
+            SideDockVisibility {
+                left: self.left.open,
+                right: self.right.open,
+            },
+        );
+        let drawer = self.drawer_mode_with_diff(self.viewport_height, diff_toolbar);
+        match placement.zone.dock_area() {
+            DockArea::Left => {
+                docks.left && self.left.active == panel && drawer != DrawerMode::FullBody
+            }
+            DockArea::Right => {
+                docks.right && self.right.active == panel && drawer != DrawerMode::FullBody
+            }
+            DockArea::Bottom => drawer != DrawerMode::Hidden && self.bottom.active == panel,
+        }
+    }
+
+    /// Returns whether the center editor surface is currently visible (not hidden by `FullBody`).
+    pub(crate) fn is_editor_effectively_visible(&self, diff_toolbar: bool) -> bool {
+        self.drawer_mode_with_diff(self.viewport_height, diff_toolbar) != DrawerMode::FullBody
+    }
+
+    /// Ensures keyboard focus never remains stuck inside a hidden or inactive tool panel.
+    pub(crate) fn reconcile_active_input(&mut self) {
+        self.reconcile_active_input_with_diff(false);
+    }
+
+    /// Reconciles active keyboard sink against dock activation without hijacking hidden panels.
+    ///
+    /// When a panel is collapsed or deactivated, focus returns to Editor. When an active panel is
+    /// only hidden by a narrow viewport or `FullBody` drawer, its sink stays selected so `input.rs`
+    /// suspends typing instead of mutating an unintended document.
+    pub(crate) fn reconcile_active_input_with_diff(&mut self, _diff_toolbar: bool) {
+        match self.active_input {
+            ActiveInput::Search if !self.is_active(PanelId::Search) => {
+                self.active_input = ActiveInput::Editor;
+            }
+            ActiveInput::Commit if !self.is_active(PanelId::Commit) => {
+                self.active_input = ActiveInput::Editor;
+            }
+            _ => {}
+        }
     }
 
     /// Returns the current drawer mode for the supplied logical viewport height.
+    #[allow(
+        dead_code,
+        reason = "Retained for callers checking thresholds without active Diff chrome."
+    )]
     pub(crate) fn drawer_mode(&self, viewport_height: f32) -> DrawerMode {
         drawer_mode(viewport_height, self.bottom, false)
+    }
+
+    /// Returns the current drawer mode accounting for active Diff toolbar chrome.
+    pub(crate) fn drawer_mode_with_diff(
+        &self,
+        viewport_height: f32,
+        diff_toolbar_active: bool,
+    ) -> DrawerMode {
+        drawer_mode(viewport_height, self.bottom, diff_toolbar_active)
     }
 
     /// Mutates one dock through a single ownership edge.

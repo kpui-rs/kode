@@ -15,6 +15,11 @@ use kpui::prelude::SlotWriter;
 
 pub(crate) use self::common::RenderContext;
 use self::common::key;
+pub(crate) use self::editor::editor_columns_for;
+#[cfg(test)]
+pub(crate) use self::editor::{
+    clip_line_window, fit_tab_label_chars, resolve_line_scroll_col, visible_tab_window,
+};
 use crate::workbench_app::shell_state::DrawerMode;
 
 /// Emits the complete shell from one bounded controller snapshot.

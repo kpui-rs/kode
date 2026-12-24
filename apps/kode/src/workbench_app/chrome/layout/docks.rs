@@ -10,9 +10,9 @@ use kpui::types::Color;
 use super::super::{card, column, container, fixed, grow, grow_min_zero, no_padding, padding, row};
 use super::DockStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::shell_state::SPLIT_HEIGHT_TIERS;
 use crate::workbench_app::theme::ThemeColors;
 
-type StyleTuple6 = (StyleId, StyleId, StyleId, StyleId, StyleId, StyleId);
 type StyleTuple5 = (StyleId, StyleId, StyleId, StyleId, StyleId);
 
 /// Registers dock surfaces and content styles in bounded helpers.
@@ -20,13 +20,19 @@ pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<DockStyles, RegisterError> {
-    let (left, right, bottom, full, header, body) = register_surfaces(setup, colors)?;
+    let (left, right, full, header, body) = register_surfaces(setup, colors)?;
+    let bottom_tiers = [
+        bottom_tier_style(setup, colors, SPLIT_HEIGHT_TIERS[0])?,
+        bottom_tier_style(setup, colors, SPLIT_HEIGHT_TIERS[1])?,
+        bottom_tier_style(setup, colors, SPLIT_HEIGHT_TIERS[2])?,
+        bottom_tier_style(setup, colors, SPLIT_HEIGHT_TIERS[3])?,
+    ];
     let (input, commit_bar, commit_footer, tree_row, tree_row_selected) =
         register_content(setup, colors)?;
     Ok(DockStyles {
         left,
         right,
-        bottom,
+        bottom_tiers,
         full,
         header,
         body,
@@ -38,11 +44,28 @@ pub(crate) fn register(
     })
 }
 
-/// Registers exact 264/280/274px dock surfaces and their 32px headers.
+/// Registers one quantized split-drawer height tier matching the shared threshold calculator.
+fn bottom_tier_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    height: f32,
+) -> Result<StyleId, RegisterError> {
+    card(
+        setup,
+        column(grow(), fixed(height), no_padding(), AlignItems::Stretch),
+        colors.dock,
+        colors.text_body,
+        Px(13.0),
+        colors.divider,
+        Px(10.0),
+    )
+}
+
+/// Registers side/full dock surfaces and their 32px headers.
 fn register_surfaces(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple6, RegisterError> {
+) -> Result<StyleTuple5, RegisterError> {
     Ok((
         card(
             setup,
@@ -74,15 +97,6 @@ fn register_surfaces(
         )?,
         card(
             setup,
-            column(grow(), fixed(274.0), no_padding(), AlignItems::Stretch),
-            colors.dock,
-            colors.text_body,
-            Px(13.0),
-            colors.divider,
-            Px(10.0),
-        )?,
-        card(
-            setup,
             column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
             colors.dock,
             colors.text_body,
@@ -95,7 +109,7 @@ fn register_surfaces(
             row(
                 grow(),
                 fixed(32.0),
-                Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(10.0)),
+                Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(12.0)),
                 AlignItems::Center,
             )
             .with_justify_content(JustifyContent::SpaceBetween)
