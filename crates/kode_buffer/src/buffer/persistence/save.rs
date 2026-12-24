@@ -1,10 +1,9 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Save snapshot publication and revision-aware reconciliation.
 
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::buffer::piece_table::PieceTable;
@@ -12,11 +11,14 @@ use crate::buffer::{DocumentMetadata, SaveOutcome, SavePhase, TextBuffer};
 use crate::{BufferError, DocumentId, DocumentRevision, SourceGeneration};
 
 mod codec;
+mod owned_temp;
+#[cfg(test)]
+mod owned_temp_tests;
 mod reconcile;
-use self::codec::{EncodedFile, file_hash, table_from_saved_file, write_and_flush};
-pub(crate) use self::reconcile::reconcile_save;
 
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
+use self::codec::{EncodedFile, file_hash, table_from_saved_file, write_and_flush};
+use self::owned_temp::OwnedTempFile;
+pub(crate) use self::reconcile::reconcile_save;
 
 /// Fault point used by deterministic atomic-save tests and storage wrappers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,39 +88,37 @@ impl SaveSession {
 
     /// Writes, validates, and atomically publishes the pinned snapshot.
     pub fn publish(mut self, hooks: &dyn SaveHooks) -> SaveCompletion {
-        let temporary = temporary_path(&self.target, self.id);
         self.phase = SavePhase::Writing;
-        let encoded = match write_and_flush(&self, hooks, &temporary) {
+        let mut temporary = match OwnedTempFile::create(&self.target, self.id) {
+            Ok(temporary) => temporary,
+            Err(error) => return SaveCompletion::aborted(&self, SavePhase::Writing, error),
+        };
+        let encoded = match write_and_flush(&self, hooks, &mut temporary) {
             Ok(encoded) => encoded,
             Err(error) => {
-                let _ = fs::remove_file(&temporary);
                 return SaveCompletion::aborted(&self, SavePhase::Writing, error);
             }
         };
         if hooks.fail_at(SaveFaultPoint::BeforeReplace) {
-            let _ = fs::remove_file(&temporary);
             return SaveCompletion::aborted(&self, SavePhase::Publishing, BufferError::IoFailure);
         }
         self.phase = SavePhase::Validating;
         if let Err(error) = validate_target(&self) {
-            let _ = fs::remove_file(&temporary);
             return SaveCompletion::aborted(&self, SavePhase::Conflict, error);
         }
         self.phase = SavePhase::Publishing;
-        match publish_target(&self, &temporary, encoded) {
-            PublicationState::Committed => committed_completion(&self, hooks),
+        match publish_target(&self, temporary.path(), encoded) {
+            PublicationState::Committed => {
+                temporary.disarm();
+                committed_completion(&self, hooks, encoded)
+            }
             PublicationState::Conflict => {
-                let _ = fs::remove_file(&temporary);
                 SaveCompletion::aborted(&self, SavePhase::Conflict, BufferError::ExternalConflict)
             }
             PublicationState::Aborted => {
-                let _ = fs::remove_file(&temporary);
                 SaveCompletion::aborted(&self, SavePhase::Aborted, BufferError::IoFailure)
             }
-            PublicationState::Indeterminate => {
-                let _ = fs::remove_file(&temporary);
-                recovery_required_completion(&self)
-            }
+            PublicationState::Indeterminate => recovery_required_completion(&self),
         }
     }
 }
@@ -148,13 +148,17 @@ fn publish_target(
 }
 
 /// Converts a confirmed replacement into a committed completion or a remap-pending result.
-fn committed_completion(session: &SaveSession, hooks: &dyn SaveHooks) -> SaveCompletion {
+fn committed_completion(
+    session: &SaveSession,
+    hooks: &dyn SaveHooks,
+    encoded: EncodedFile,
+) -> SaveCompletion {
     let directory_synced = !hooks.fail_at(SaveFaultPoint::AfterReplaceBeforeDirSync)
         && crate::buffer::mmap_win32::sync_parent_dir(&session.target).is_ok();
     if !directory_synced {
         let fingerprint = crate::buffer::mmap_win32::fingerprint(&session.target).ok();
         return match fingerprint {
-            Some(fingerprint) => durability_uncertain_completion(session, fingerprint),
+            Some(fingerprint) => durability_uncertain_completion(session, fingerprint, encoded),
             None => recovery_required_completion(session),
         };
     }
@@ -184,6 +188,7 @@ fn committed_completion(session: &SaveSession, hooks: &dyn SaveHooks) -> SaveCom
         source_generation: session.source_generation,
         next_source_generation: session.next_source_generation,
         fingerprint,
+        published_digest: Some(encoded),
         outcome,
         phase,
     }
@@ -193,6 +198,7 @@ fn committed_completion(session: &SaveSession, hooks: &dyn SaveHooks) -> SaveCom
 fn durability_uncertain_completion(
     session: &SaveSession,
     fingerprint: FileFingerprint,
+    encoded: EncodedFile,
 ) -> SaveCompletion {
     SaveCompletion {
         id: session.id,
@@ -201,6 +207,7 @@ fn durability_uncertain_completion(
         source_generation: session.source_generation,
         next_source_generation: session.next_source_generation,
         fingerprint: Some(fingerprint),
+        published_digest: Some(encoded),
         outcome: SaveOutcome::CommittedDurabilityUncertain {
             saved_revision: session.revision,
             current_revision: session.revision,
@@ -219,6 +226,7 @@ fn recovery_required_completion(session: &SaveSession) -> SaveCompletion {
         source_generation: session.source_generation,
         next_source_generation: session.next_source_generation,
         fingerprint: None,
+        published_digest: None,
         outcome: SaveOutcome::RecoveryRequired {
             revision: session.revision,
             path: session.target.clone(),
@@ -236,6 +244,7 @@ pub struct SaveCompletion {
     source_generation: SourceGeneration,
     next_source_generation: SourceGeneration,
     fingerprint: Option<FileFingerprint>,
+    published_digest: Option<EncodedFile>,
     outcome: SaveOutcome,
     phase: SavePhase,
 }
@@ -262,6 +271,7 @@ impl SaveCompletion {
             source_generation: session.source_generation,
             next_source_generation: session.next_source_generation,
             fingerprint: None,
+            published_digest: None,
             outcome: SaveOutcome::Aborted { phase, error },
             phase,
         }
@@ -321,22 +331,24 @@ pub(crate) fn retry_remap(buffer: &mut TextBuffer) -> Result<(), BufferError> {
         buffer.save_phase = SavePhase::Idle;
         return Ok(());
     }
-    let (table, fingerprint) = table_from_saved_file(
+    let (table, fingerprint, source_policy) = table_from_saved_file(
         &target,
         buffer.metadata.encoding,
         buffer.metadata.has_bom,
         buffer.metadata.strategy,
+        buffer.metadata.source_policy,
     )
     .map_err(|_| BufferError::IoFailure)?;
+    if buffer
+        .external_fingerprint
+        .is_some_and(|expected| expected != fingerprint)
+    {
+        return Err(BufferError::ExternalConflict);
+    }
     super::journal::clear_wal(&target, buffer.id).map_err(|_| BufferError::IoFailure)?;
     buffer.table = table;
     buffer.external_fingerprint = Some(fingerprint);
-    buffer.metadata.source_policy =
-        if buffer.metadata.strategy == crate::BufferStrategy::PagedReadOnlyMmap {
-            crate::SourceConsistencyPolicy::StableHandle
-        } else {
-            crate::SourceConsistencyPolicy::OwnedMemory
-        };
+    buffer.metadata.source_policy = source_policy;
     buffer.remap_pending = false;
     buffer.dirty = false;
     buffer.queued_revision = buffer.revision;
@@ -365,9 +377,7 @@ fn validate_target(session: &SaveSession) -> Result<(), BufferError> {
 
 /// Distinguishes a committed replacement from an intact old file after an ambiguous OS error.
 fn reconcile_failed_publication(session: &SaveSession, expected: EncodedFile) -> PublicationState {
-    if file_hash(&session.target)
-        .is_some_and(|actual| actual.hash == expected.hash && actual.length == expected.length)
-    {
+    if file_hash(&session.target).is_some_and(|actual| actual == expected) {
         return PublicationState::Committed;
     }
     if session.source_fingerprint.is_some_and(|source| {
@@ -377,13 +387,6 @@ fn reconcile_failed_publication(session: &SaveSession, expected: EncodedFile) ->
     } else {
         PublicationState::Indeterminate
     }
-}
-
-/// Returns a sibling path that is unique and always opened with create-new semantics.
-fn temporary_path(target: &Path, id: DocumentId) -> PathBuf {
-    let name = target.file_name().unwrap_or_default().to_string_lossy();
-    let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    target.with_file_name(format!(".{name}.kode-{}-{serial}.tmp", id.raw()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

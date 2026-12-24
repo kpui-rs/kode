@@ -3,6 +3,7 @@
 
 //! Pure-safe read policy, source trait forwarding, and identity capture for the Win32 adapter.
 
+use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::{Arc, TryLockError};
@@ -148,21 +149,21 @@ impl BackingSource for NativeFile {
     }
 }
 
-/// Returns a file identity by opening and querying a read-only source.
+/// Returns a content-strengthened identity for a path.
 pub(crate) fn fingerprint(path: &Path) -> io::Result<FileFingerprint> {
-    let metadata = std::fs::metadata(path)?;
-    if metadata.len() < crate::MMAP_STRATEGY_THRESHOLD_BYTES {
-        let last_write_time = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |duration| duration.as_nanos() as u64);
-        return Ok(FileFingerprint {
-            volume_serial: 0,
-            file_index: 0,
-            file_size: metadata.len(),
-            last_write_time,
-        });
-    }
-    Ok(NativeFile::open(path)?.fingerprint())
+    super::mmap_win32::fingerprint_path(path)
+}
+
+/// Returns the raw physical identity of an open file without hashing its contents.
+pub(crate) fn fingerprint_of_file(file: &File) -> io::Result<FileFingerprint> {
+    super::mmap_win32::fingerprint_file(file)
+}
+
+/// Returns whether a path has more than one hard link.
+///
+/// Atomic replacement publishes a new identity and therefore breaks hardlink sharing.
+pub(crate) fn has_multiple_hardlinks(path: &Path) -> Option<bool> {
+    super::mmap_win32::hardlink_count(path)
+        .ok()
+        .map(|count| count > 1)
 }
