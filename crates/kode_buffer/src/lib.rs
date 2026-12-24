@@ -21,8 +21,8 @@ pub use buffer::index::{
 pub use buffer::persistence::{SaveCompletion, SaveFaultPoint, SaveFaults, SaveHooks, SaveSession};
 pub use buffer::piece_table::PieceTreeSnapshot;
 pub use buffer::{
-    BufferIoResult, DocumentMetadata, ExternalChange, LineEnding, ReadCancellation, ReadClass,
-    SaveOutcome, SavePhase, SourceConsistencyPolicy, TextBuffer, TextEncoding,
+    BufferIoResult, DocumentMetadata, ExternalChange, HistoryStateId, LineEnding, ReadCancellation,
+    ReadClass, SaveOutcome, SavePhase, SourceConsistencyPolicy, TextBuffer, TextEncoding,
 };
 pub use cursor::SelectionSet;
 pub use search::{CancelToken, SearchDirection, SearchMatch, SearchQuery};

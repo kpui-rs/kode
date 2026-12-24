@@ -12,7 +12,8 @@ use super::{
 };
 use crate::buffer::piece_table::PieceTable;
 use crate::{
-    BufferError, BufferStrategy, DocumentId, DocumentRevision, SourceGeneration, TextEncoding,
+    BufferError, BufferStrategy, DocumentId, DocumentRevision, HistoryStateId, SourceGeneration,
+    TextEncoding,
 };
 
 impl TextBuffer {
@@ -29,6 +30,8 @@ impl TextBuffer {
         let path = path.as_ref().to_path_buf();
         let mut buffer = Self::new(text)?;
         buffer.metadata.path = Some(path);
+        buffer.saved_state = None;
+        buffer.saved_state_revision = buffer.saved_revision;
         buffer.dirty = true;
         Ok(buffer)
     }
@@ -113,6 +116,14 @@ impl TextBuffer {
             },
             table,
             dirty: false,
+            current_state: HistoryStateId::INITIAL,
+            saved_state: Some(HistoryStateId::INITIAL),
+            saved_state_revision: DocumentRevision::INITIAL,
+            next_state: HistoryStateId::INITIAL.next(),
+            state_timeline: vec![(DocumentRevision::INITIAL, HistoryStateId::INITIAL)],
+            meta_dirty: false,
+            meta_dirty_revision: DocumentRevision::INITIAL,
+            orphaned_deleted: false,
             external_fingerprint: Some(detected.fingerprint),
             remap_pending: false,
         })
@@ -140,7 +151,7 @@ impl TextBuffer {
             buffer.revision = revision;
             buffer.queued_revision = revision;
             buffer.durable_revision = revision;
-            buffer.dirty = true;
+            buffer.note_recovered_history();
         }
         Ok(buffer)
     }
@@ -175,6 +186,14 @@ impl TextBuffer {
             },
             table: PieceTable::from_text(text).map_err(|_| BufferError::IoFailure)?,
             dirty: false,
+            current_state: HistoryStateId::INITIAL,
+            saved_state: Some(HistoryStateId::INITIAL),
+            saved_state_revision: DocumentRevision::INITIAL,
+            next_state: HistoryStateId::INITIAL.next(),
+            state_timeline: vec![(DocumentRevision::INITIAL, HistoryStateId::INITIAL)],
+            meta_dirty: false,
+            meta_dirty_revision: DocumentRevision::INITIAL,
+            orphaned_deleted: false,
             external_fingerprint: None,
             remap_pending: false,
         })
@@ -217,8 +236,138 @@ impl TextBuffer {
         snapshot.queued_revision = self.revision;
         snapshot.durable_revision = self.revision;
         snapshot.source_generation = next_generation;
+        snapshot.current_state = self.current_state;
+        snapshot.next_state = self.next_state;
+        snapshot.saved_state = Some(self.current_state);
+        snapshot.saved_state_revision = snapshot.saved_revision;
+        snapshot.state_timeline = vec![(snapshot.revision, self.current_state)];
+        snapshot.meta_dirty = false;
+        snapshot.meta_dirty_revision = snapshot.saved_revision;
+        snapshot.orphaned_deleted = false;
+        snapshot.refresh_dirty();
         *self = snapshot;
         Ok(snapshot_path)
+    }
+
+    /// Pins `state` as the clean savepoint and clears metadata-only dirt.
+    pub fn mark_saved(&mut self, state: HistoryStateId) {
+        self.saved_state = Some(state);
+        self.saved_state_revision = self.saved_revision;
+        self.meta_dirty = false;
+        self.meta_dirty_revision = self.saved_revision;
+        self.orphaned_deleted = false;
+        self.refresh_dirty();
+    }
+
+    /// Pins the current content state as the clean savepoint and returns its identity.
+    #[must_use]
+    pub fn mark_saved_current(&mut self) -> HistoryStateId {
+        let state = self.current_state;
+        self.mark_saved(state);
+        state
+    }
+
+    /// Marks encoding, BOM, or line-ending metadata as changed since the savepoint.
+    pub fn mark_metadata_dirty(&mut self) {
+        self.meta_dirty = true;
+        self.meta_dirty_revision = self.saved_revision;
+        self.refresh_dirty();
+    }
+
+    /// Returns whether persistent metadata changed since the savepoint.
+    #[must_use]
+    pub fn is_metadata_dirty(&self) -> bool {
+        self.effective_meta_dirty()
+    }
+
+    /// Changes the persistent encoding and marks metadata dirty when it differs.
+    pub fn set_encoding(&mut self, encoding: TextEncoding) {
+        if self.metadata.encoding != encoding {
+            self.metadata.encoding = encoding;
+            self.mark_metadata_dirty();
+        }
+    }
+
+    /// Changes the dominant line ending and marks metadata dirty when it differs.
+    pub fn set_line_ending(&mut self, line_ending: LineEnding) {
+        if self.metadata.line_ending != line_ending {
+            self.metadata.line_ending = line_ending;
+            self.mark_metadata_dirty();
+        }
+    }
+
+    /// Changes BOM emission and marks metadata dirty when it differs.
+    pub fn set_has_bom(&mut self, has_bom: bool) {
+        if self.metadata.has_bom != has_bom {
+            self.metadata.has_bom = has_bom;
+            self.mark_metadata_dirty();
+        }
+    }
+
+    /// Returns the effective savepoint after observing any completed file save.
+    pub(crate) fn effective_saved_state(&self) -> Option<HistoryStateId> {
+        if self.saved_revision != self.saved_state_revision {
+            if self.saved_revision == self.revision {
+                return Some(self.current_state);
+            }
+            if let Some(state) = self.state_at_revision(self.saved_revision) {
+                return Some(state);
+            }
+            return self.saved_state;
+        }
+        if self.saved_state.is_none() && !self.dirty && self.saved_revision == self.revision {
+            // A newly created file can be saved before its first edit, leaving revision unchanged.
+            return Some(self.current_state);
+        }
+        self.saved_state
+    }
+
+    /// Returns effective metadata dirt after observing any completed file save.
+    pub(crate) fn effective_meta_dirty(&self) -> bool {
+        if !self.meta_dirty || self.saved_revision != self.meta_dirty_revision {
+            return false;
+        }
+        if !self.dirty && self.saved_revision == self.revision {
+            return false;
+        }
+        true
+    }
+
+    /// Recomputes the legacy dirty flag from the materialized history savepoint fields.
+    pub(crate) fn refresh_dirty(&mut self) {
+        self.dirty = self.meta_dirty
+            || self.orphaned_deleted
+            || self.saved_state != Some(self.current_state);
+    }
+
+    /// Records recovered content as a fresh state distinct from the on-disk baseline.
+    fn note_recovered_history(&mut self) {
+        let Some(next) = self.next_state else {
+            self.dirty = true;
+            return;
+        };
+        self.current_state = next;
+        self.next_state = next.next();
+        self.state_timeline.push((self.revision, next));
+        self.saved_state = Some(HistoryStateId::INITIAL);
+        self.saved_state_revision = self.saved_revision;
+        self.meta_dirty = false;
+        self.meta_dirty_revision = self.saved_revision;
+        self.orphaned_deleted = false;
+        self.refresh_dirty();
+    }
+
+    /// Finds the state recorded at `revision`, or the nearest earlier recorded state.
+    fn state_at_revision(&self, revision: DocumentRevision) -> Option<HistoryStateId> {
+        if revision == self.revision {
+            return Some(self.current_state);
+        }
+        for (at, state) in self.state_timeline.iter().rev() {
+            if *at <= revision {
+                return Some(*state);
+            }
+        }
+        None
     }
 
     /// Returns the recovery journal path when this document is disk-backed.

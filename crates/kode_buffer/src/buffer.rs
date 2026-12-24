@@ -1,4 +1,5 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Document metadata, revision coordination, and edit entry points.
 
@@ -9,7 +10,8 @@ mod metadata;
 pub mod mmap_paged;
 mod ops;
 pub use metadata::{
-    DocumentMetadata, ExternalChange, LineEnding, SaveOutcome, SavePhase, TextEncoding,
+    DocumentMetadata, ExternalChange, HistoryStateId, LineEnding, SaveOutcome, SavePhase,
+    TextEncoding,
 };
 pub use source::{ReadCancellation, ReadClass, SourceConsistencyPolicy};
 #[cfg(not(windows))]
@@ -50,6 +52,14 @@ pub struct TextBuffer {
     pub(crate) metadata: DocumentMetadata,
     pub(crate) table: PieceTable,
     pub(crate) dirty: bool,
+    pub(crate) current_state: HistoryStateId,
+    pub(crate) saved_state: Option<HistoryStateId>,
+    pub(crate) saved_state_revision: DocumentRevision,
+    pub(crate) next_state: Option<HistoryStateId>,
+    pub(crate) state_timeline: Vec<(DocumentRevision, HistoryStateId)>,
+    pub(crate) meta_dirty: bool,
+    pub(crate) meta_dirty_revision: DocumentRevision,
+    pub(crate) orphaned_deleted: bool,
     pub(crate) external_fingerprint: Option<FileFingerprint>,
     pub(crate) remap_pending: bool,
 }
@@ -125,10 +135,22 @@ impl TextBuffer {
     pub const fn strategy(&self) -> BufferStrategy {
         self.metadata.strategy
     }
-    /// Returns whether unsaved edits are present.
+    /// Returns whether content or metadata differs from the pinned savepoint.
     #[must_use]
-    pub const fn is_dirty(&self) -> bool {
-        self.dirty
+    pub fn is_dirty(&self) -> bool {
+        self.effective_meta_dirty()
+            || self.orphaned_deleted
+            || self.effective_saved_state() != Some(self.current_state)
+    }
+    /// Returns the monotonic identity of the current content state.
+    #[must_use]
+    pub const fn history_state_id(&self) -> HistoryStateId {
+        self.current_state
+    }
+    /// Returns the pinned savepoint identity after observing any completed file save.
+    #[must_use]
+    pub fn saved_history_state_id(&self) -> Option<HistoryStateId> {
+        self.effective_saved_state()
     }
     /// Returns whether a committed save is waiting for a remap or journal cleanup retry.
     #[must_use]
@@ -197,6 +219,23 @@ impl TextBuffer {
         &mut self,
         transaction: &EditTransaction,
     ) -> BufferIoResult<Vec<Edit>> {
+        self.apply_transaction_inner(transaction, None)
+    }
+
+    /// Applies a history transaction and restores its recorded state only after success.
+    pub(crate) fn apply_history_transaction(
+        &mut self,
+        transaction: &EditTransaction,
+        state: HistoryStateId,
+    ) -> BufferIoResult<Vec<Edit>> {
+        self.apply_transaction_inner(transaction, Some(state))
+    }
+
+    fn apply_transaction_inner(
+        &mut self,
+        transaction: &EditTransaction,
+        restore_state: Option<HistoryStateId>,
+    ) -> BufferIoResult<Vec<Edit>> {
         if self.metadata.binary_protected {
             return Err(BufferError::ContentProtected);
         }
@@ -213,26 +252,13 @@ impl TextBuffer {
             });
         }
         let next_revision = self.revision.next().ok_or(BufferError::RevisionExhausted)?;
+        let next_state = match restore_state {
+            Some(state) => state,
+            None => self.next_state.ok_or(BufferError::RevisionExhausted)?,
+        };
         let validated = self.validate_edits(transaction.edits())?;
+        let inverse = ops::inverse_edits(&validated)?;
         let edits = &validated.edits;
-        let mut inverse = Vec::with_capacity(edits.len());
-        let mut displacement = 0_i128;
-        for ((edit, deleted), replacement) in edits
-            .iter()
-            .zip(&validated.removed)
-            .zip(&validated.inserted)
-        {
-            let result_start = (i128::from(edit.start().0) + displacement)
-                .try_into()
-                .map_err(|_| BufferError::OffsetOverflow)?;
-            inverse.push(Edit::new(
-                ByteOffset(result_start),
-                ByteOffset(result_start + replacement.len() as u64),
-                deleted.clone(),
-            ));
-            displacement +=
-                i128::from(replacement.len() as u64) - i128::from(edit.end().0 - edit.start().0);
-        }
         let mut candidate = self.table.clone();
         for ((edit, deleted), replacement) in edits
             .iter()
@@ -256,11 +282,24 @@ impl TextBuffer {
             )
             .map_err(|_| BufferError::IoFailure)?;
         }
+        let saved_state = self.effective_saved_state();
+        let meta_dirty = self.effective_meta_dirty();
         self.table = candidate;
         self.revision = next_revision;
         self.queued_revision = next_revision;
         self.durable_revision = next_revision;
-        self.dirty = true;
+        self.saved_state = saved_state;
+        self.saved_state_revision = self.saved_revision;
+        self.meta_dirty = meta_dirty;
+        if !meta_dirty {
+            self.meta_dirty_revision = self.saved_revision;
+        }
+        self.current_state = next_state;
+        if restore_state.is_none() {
+            self.next_state = next_state.next();
+        }
+        self.state_timeline.push((next_revision, next_state));
+        self.refresh_dirty();
         Ok(inverse)
     }
 

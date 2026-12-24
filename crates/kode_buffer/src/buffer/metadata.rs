@@ -1,4 +1,5 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Public document metadata and result types.
 
@@ -6,6 +7,37 @@ use std::path::{Path, PathBuf};
 
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::{BufferError, BufferStrategy, DocumentId, DocumentRevision, SourceConsistencyPolicy};
+
+/// Monotonic identity for one content state in a document's history.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HistoryStateId(u64);
+
+impl HistoryStateId {
+    /// First identity assigned to a new document; zero is never allocated.
+    pub const INITIAL: Self = Self(1);
+
+    /// Constructs an identity from its raw sequence number.
+    #[must_use]
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the raw monotonic sequence number.
+    #[must_use]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// Produces the next identity without wrapping.
+    #[must_use]
+    pub const fn next(self) -> Option<Self> {
+        match self.0.checked_add(1) {
+            Some(next) => Some(Self(next)),
+            None => None,
+        }
+    }
+}
 
 /// Text encoding preserved by a document save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

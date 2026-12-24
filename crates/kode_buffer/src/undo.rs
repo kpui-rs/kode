@@ -1,10 +1,11 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Atomic multi-edit transactions and a coalescing undo/redo tree.
 
 use std::time::{Duration, Instant};
 
-use crate::{BufferError, ByteOffset, DocumentRevision, SelectionSet, TextBuffer};
+use crate::{BufferError, ByteOffset, DocumentRevision, HistoryStateId, SelectionSet, TextBuffer};
 
 /// One replacement in a transaction's original document coordinate space.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +110,8 @@ struct HistoryEntry {
     inverse: Vec<Edit>,
     before: Option<SelectionSet>,
     after: Option<SelectionSet>,
+    before_state: HistoryStateId,
+    after_state: HistoryStateId,
     committed_at: Instant,
 }
 
@@ -118,6 +121,8 @@ pub struct UndoTree {
     undo: Vec<HistoryEntry>,
     redo: Vec<HistoryEntry>,
     coalescing_window: Duration,
+    coalescing_barrier: bool,
+    pinned_state: Option<HistoryStateId>,
 }
 
 impl UndoTree {
@@ -128,6 +133,8 @@ impl UndoTree {
             undo: Vec::new(),
             redo: Vec::new(),
             coalescing_window: Duration::from_millis(500),
+            coalescing_barrier: false,
+            pinned_state: None,
         }
     }
 
@@ -136,28 +143,64 @@ impl UndoTree {
         self.coalescing_window = window;
     }
 
-    /// Applies a transaction and records its inverse for undo.
+    /// Prevents the next successful transaction from coalescing into the previous entry.
+    pub fn break_coalescing(&mut self) {
+        self.coalescing_barrier = true;
+    }
+
+    /// Pins a tree-local state against coalescing without changing buffer dirty tracking.
+    pub fn mark_saved(&mut self, state: HistoryStateId) {
+        self.pinned_state = Some(state);
+        self.coalescing_barrier = true;
+    }
+
+    /// Returns the tree-local state pinned by `mark_saved`.
+    #[must_use]
+    pub const fn saved_state(&self) -> Option<HistoryStateId> {
+        self.pinned_state
+    }
+
+    /// Returns the number of entries available for undo.
+    #[must_use]
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Returns the number of entries available for redo.
+    #[must_use]
+    pub fn redo_depth(&self) -> usize {
+        self.redo.len()
+    }
+
+    /// Applies a transaction and records its normalized inverse for undo.
     pub fn apply(
         &mut self,
         buffer: &mut TextBuffer,
         transaction: EditTransaction,
     ) -> Result<(), BufferError> {
+        let before_state = buffer.history_state_id();
         let inverse = buffer.apply_transaction(&transaction)?;
+        let after_state = buffer.history_state_id();
         let entry = HistoryEntry {
             forward: transaction.edits,
             inverse,
             before: transaction.before,
             after: transaction.after,
+            before_state,
+            after_state,
             committed_at: Instant::now(),
         };
         self.redo.clear();
-        if !self.coalesce(entry.clone()) {
+        let saved_state = buffer.saved_history_state_id();
+        let pinned_state = self.pinned_state;
+        if !self.coalesce(entry.clone(), saved_state, pinned_state) {
             self.undo.push(entry);
         }
+        self.coalescing_barrier = false;
         Ok(())
     }
 
-    /// Applies the newest inverse transaction, if any.
+    /// Applies the newest inverse transaction, if any, without side effects on failure.
     pub fn undo(&mut self, buffer: &mut TextBuffer) -> Result<bool, BufferError> {
         let Some(entry) = self.undo.last().cloned() else {
             return Ok(false);
@@ -168,19 +211,14 @@ impl UndoTree {
             entry.after.clone(),
             entry.before.clone(),
         );
-        let inverse = buffer.apply_transaction(&transaction)?;
+        let _ = buffer.apply_history_transaction(&transaction, entry.before_state)?;
         let _ = self.undo.pop();
-        self.redo.push(HistoryEntry {
-            forward: entry.forward,
-            inverse,
-            before: entry.before,
-            after: entry.after,
-            committed_at: Instant::now(),
-        });
+        self.redo.push(entry);
+        self.coalescing_barrier = true;
         Ok(true)
     }
 
-    /// Reapplies the newest undone transaction, if any.
+    /// Reapplies the newest undone transaction, if any, without side effects on failure.
     pub fn redo(&mut self, buffer: &mut TextBuffer) -> Result<bool, BufferError> {
         let Some(entry) = self.redo.last().cloned() else {
             return Ok(false);
@@ -191,15 +229,10 @@ impl UndoTree {
             entry.before.clone(),
             entry.after.clone(),
         );
-        let inverse = buffer.apply_transaction(&transaction)?;
+        let _ = buffer.apply_history_transaction(&transaction, entry.after_state)?;
         let _ = self.redo.pop();
-        self.undo.push(HistoryEntry {
-            forward: entry.forward,
-            inverse,
-            before: entry.before,
-            after: entry.after,
-            committed_at: Instant::now(),
-        });
+        self.undo.push(entry);
+        self.coalescing_barrier = true;
         Ok(true)
     }
 
@@ -209,10 +242,27 @@ impl UndoTree {
         self.undo.is_empty()
     }
 
-    fn coalesce(&mut self, mut next: HistoryEntry) -> bool {
+    fn coalesce(
+        &mut self,
+        mut next: HistoryEntry,
+        saved_state: Option<HistoryStateId>,
+        pinned_state: Option<HistoryStateId>,
+    ) -> bool {
+        if self.coalescing_barrier {
+            return false;
+        }
         let Some(previous) = self.undo.last_mut() else {
             return false;
         };
+        // Merging retains the previous before-state but removes its after-state, so only the
+        // removed intermediate node and the incoming boundaries need savepoint protection.
+        let is_pinned = |state| saved_state == Some(state) || pinned_state == Some(state);
+        if is_pinned(previous.after_state)
+            || is_pinned(next.before_state)
+            || is_pinned(next.after_state)
+        {
+            return false;
+        }
         if next.committed_at.duration_since(previous.committed_at) > self.coalescing_window
             || previous.forward.len() != 1
             || next.forward.len() != 1
@@ -235,6 +285,7 @@ impl UndoTree {
             ByteOffset(old.start.0 + combined.len() as u64),
             String::new(),
         );
+        previous.after_state = next.after_state;
         previous.after = next.after.take();
         previous.committed_at = next.committed_at;
         true
@@ -246,3 +297,6 @@ impl Default for UndoTree {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests;
