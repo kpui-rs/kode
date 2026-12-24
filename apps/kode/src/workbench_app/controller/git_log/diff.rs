@@ -11,7 +11,7 @@ use kode_git::{
     compute_visible_connectors,
 };
 
-use super::hunk_ops::{execute_revert_hunk, execute_stage_hunk};
+use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
 use super::{DiffViewData, GitLogController};
 
 pub(crate) const DIFF_ROW_HEIGHT_PX: f64 = 20.0;
@@ -253,7 +253,11 @@ impl GitLogController {
     }
 
     /// Reverts the active exact hunk (`IndexVsWorktree` worktree restore or `HeadVsIndex` unstage).
-    pub(crate) fn revert_active_hunk(&mut self) -> Result<(), String> {
+    ///
+    /// Always reopens the diff projection on publication, returning any retained-backup notice.
+    /// If refreshing fails after publication, the returned notice preserves both the backup path
+    /// and the refresh error so callers can still refresh Git state.
+    pub(crate) fn revert_active_hunk(&mut self) -> Result<Option<String>, String> {
         let started = Instant::now();
         let (path, mode, prev_hunk, result) = {
             let Some(repo) = self.repo.as_ref() else {
@@ -268,14 +272,32 @@ impl GitLogController {
             (path, mode, self.diff_active_hunk, res)
         };
         match result {
-            Ok(()) => {
-                self.record_console("git revert hunk", started, Some(0), "");
-                self.reopen_after_hunk_mutation(&path, mode, prev_hunk)
-            }
+            Ok(outcome) => Ok(self.finish_revert_outcome(started, &path, mode, prev_hunk, outcome)),
             Err(msg) => {
                 self.record_console("git revert hunk", started, Some(1), &msg);
                 Err(msg)
             }
+        }
+    }
+
+    /// Records console telemetry, reopens the diff view, and preserves any retained-backup notice.
+    pub(super) fn finish_revert_outcome(
+        &mut self,
+        started: Instant,
+        path: &str,
+        mode: DiffCompareMode,
+        prev_hunk: usize,
+        outcome: WorktreePublishOutcome,
+    ) -> Option<String> {
+        let warning = outcome.retained_backup_notice();
+        let console_msg = warning.as_deref().unwrap_or("");
+        self.record_console("git revert hunk", started, Some(0), console_msg);
+        match self.reopen_after_hunk_mutation(path, mode, prev_hunk) {
+            Ok(()) => warning,
+            Err(refresh_err) => Some(match warning {
+                Some(notice) => format!("{notice} (diff refresh failed: {refresh_err})"),
+                None => format!("worktree updated, but diff refresh failed: {refresh_err}"),
+            }),
         }
     }
 

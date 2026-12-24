@@ -10,6 +10,7 @@ use kode_git::{
     DiffCompareMode, DiffDocument, DiffEngineError, DiffHunk, GitCliRepo, HunkId, revert_hunk,
 };
 
+pub(super) use self::publish::WorktreePublishOutcome;
 use self::publish::{
     capture_worktree_snapshot, is_valid_identity, publish_worktree_atomic,
     read_handle_exact_with_identity,
@@ -18,15 +19,17 @@ use super::super::KodeWorkbench;
 
 impl KodeWorkbench {
     /// Refuses worktree hunk revert when a matching open editor tab has unsaved edits.
-    pub(crate) fn revert_active_diff_hunk(&mut self) -> Result<(), String> {
+    ///
+    /// Always refreshes Git state after publication, returning any retained-backup notice.
+    pub(crate) fn revert_active_diff_hunk(&mut self) -> Result<Option<String>, String> {
         if let Some((rel_path, DiffCompareMode::IndexVsWorktree)) =
             self.git_log.active_diff_target()
         {
             self.ensure_no_dirty_tab_for_path(&rel_path)?;
         }
-        self.git_log.revert_active_hunk()?;
+        let notice = self.git_log.revert_active_hunk()?;
         self.refresh_git_state();
-        Ok(())
+        Ok(notice)
     }
 
     fn ensure_no_dirty_tab_for_path(&self, rel_path: &str) -> Result<(), String> {
@@ -112,12 +115,15 @@ pub(super) fn execute_revert_hunk(
     repo: &GitCliRepo,
     doc: &DiffDocument,
     active_hunk_id: Option<HunkId>,
-) -> Result<(), String> {
+) -> Result<WorktreePublishOutcome, String> {
     match doc.mode() {
         DiffCompareMode::IndexVsWorktree => {
             revert_worktree_hunk_with_hooks(repo, doc, active_hunk_id, || {}, || {})
         }
-        DiffCompareMode::HeadVsIndex => unstage_index_hunk(repo, doc, active_hunk_id),
+        DiffCompareMode::HeadVsIndex => {
+            unstage_index_hunk(repo, doc, active_hunk_id)?;
+            Ok(WorktreePublishOutcome::Published)
+        }
         other => Err(DiffEngineError::RevertForbiddenForMode {
             mode: other.label().to_owned(),
         }
@@ -132,7 +138,7 @@ pub(super) fn revert_worktree_hunk_with_hook(
     doc: &DiffDocument,
     active_hunk_id: Option<HunkId>,
     before_publish: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<WorktreePublishOutcome, String> {
     revert_worktree_hunk_with_hooks(repo, doc, active_hunk_id, before_publish, || {})
 }
 
@@ -143,7 +149,7 @@ pub(super) fn revert_worktree_hunk_with_hooks(
     active_hunk_id: Option<HunkId>,
     before_swap: impl FnOnce(),
     before_final_publish: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<WorktreePublishOutcome, String> {
     let expected_hunk = resolve_visible_hunk(doc, active_hunk_id, "revert")?;
     let path = normalize_worktree_path(doc.path())?;
     let target = repo.worktree_dir().join(&path);
@@ -172,6 +178,7 @@ pub(super) fn revert_worktree_hunk_with_hooks(
     before_swap();
     publish_worktree_atomic(
         &target,
+        repo.git_dir(),
         &snapshot,
         restored.as_bytes(),
         remove_if_empty,

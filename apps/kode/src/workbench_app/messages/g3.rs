@@ -235,7 +235,15 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
             Ok(())
         }),
         G3Command::DiffRevertActiveHunk => {
-            super::reduce::with_controller(state, |c| c.revert_active_diff_hunk())
+            let mut warning = None;
+            super::reduce::with_controller(state, |c| {
+                warning = c.revert_active_diff_hunk()?;
+                Ok(())
+            })?;
+            if let Some(warning) = warning {
+                state.shell.notice = Some(warning);
+            }
+            Ok(())
         }
         other => reduce_git_log_command(state, other),
     }

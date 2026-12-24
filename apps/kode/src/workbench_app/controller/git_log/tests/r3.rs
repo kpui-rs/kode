@@ -5,7 +5,7 @@
 use kode_git::{DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, GitCliRepo};
 use kpui::prelude::NodeKey;
 
-use super::super::hunk_ops::revert_worktree_hunk_with_hooks;
+use super::super::hunk_ops::{WorktreePublishOutcome, revert_worktree_hunk_with_hooks};
 use super::{TempRepo, new_session, subtree_texts};
 use crate::workbench_app::messages::{G3Command, WorkbenchMsg};
 use crate::workbench_app::shell_state::PanelId;
@@ -344,7 +344,7 @@ fn revert_worktree_hunk_retains_conflict_backup_when_open_fd_mutates_after_displ
     let first_hunk = doc.visible_hunk_ids().first().copied();
     let mutated = b"MUTATED_THROUGH_OPEN_FD\n";
 
-    let err = revert_worktree_hunk_with_hooks(
+    let outcome = revert_worktree_hunk_with_hooks(
         &repo,
         &doc,
         first_hunk,
@@ -364,15 +364,128 @@ fn revert_worktree_hunk_retains_conflict_backup_when_open_fd_mutates_after_displ
                 .unwrap_or_else(|e| panic!("sync failed: {e}"));
         },
     )
-    .expect_err("mutated backup must abort and retain conflict backup");
-    assert!(err.contains("conflict backup preserved at "), "got: {err}");
-    let backup_path = err
-        .split("conflict backup preserved at ")
-        .nth(1)
-        .and_then(|rest| rest.split(':').next())
-        .unwrap_or_else(|| panic!("missing backup path in error: {err}"));
+    .unwrap_or_else(|e| panic!("mutated backup must still publish with retained backup: {e}"));
+    let notice = outcome
+        .retained_backup_notice()
+        .unwrap_or_else(|| panic!("expected retained-backup notice"));
+    let WorktreePublishOutcome::PublishedWithRetainedBackup {
+        backup_path,
+        conflict_detected,
+        ..
+    } = outcome
+    else {
+        panic!("expected PublishedWithRetainedBackup outcome");
+    };
+    assert!(conflict_detected, "expected conflict_detected = true");
+    assert!(backup_path.starts_with(repo.git_dir().join("kode-revert-backups")));
+    assert!(
+        notice.contains(&backup_path.display().to_string()),
+        "got: {notice}"
+    );
     assert_eq!(
-        std::fs::read(backup_path).unwrap_or_else(|e| panic!("read backup failed: {e}")),
+        std::fs::read(&backup_path).unwrap_or_else(|e| panic!("read backup failed: {e}")),
         mutated
     );
+    assert_eq!(
+        std::fs::read_to_string(&file_path).unwrap_or_else(|e| panic!("read target failed: {e}")),
+        base
+    );
+}
+
+#[test]
+fn retained_backup_outcome_refreshes_diff_and_git_state_with_notice() {
+    for conflict_detected in [false, true] {
+        let label = if conflict_detected {
+            "conflict"
+        } else {
+            "clean"
+        };
+        let temp = TempRepo::new(&format!("retained-refresh-{label}"));
+        let base = "line_1\nline_2\nline_3\n";
+        temp.write("retained.txt", base);
+        temp.commit("initial");
+        temp.write("retained.txt", "line_1\nline_2_local\nline_3\n");
+
+        let session = new_session(&temp.dir);
+        let mut c = session.controller.borrow_mut();
+        c.refresh_git_state();
+        c.git_log_mut()
+            .open_diff_path("retained.txt", DiffCompareMode::IndexVsWorktree)
+            .unwrap_or_else(|e| panic!("open diff failed: {e}"));
+        assert_eq!(c.git_log().diff_projection().map(|d| d.hunk_count), Some(1));
+        assert!(c.stage_state_for("retained.txt").is_some());
+
+        // Simulate completed worktree publication with a displaced backup kept in `.git`.
+        temp.write("retained.txt", base);
+        let backup_path = temp
+            .dir
+            .join(".git")
+            .join("kode-revert-backups")
+            .join(format!("retained-{label}.bak"));
+        let detail = if conflict_detected {
+            "worktree updated; concurrent write detected".to_owned()
+        } else {
+            "worktree updated".to_owned()
+        };
+        let notice = c.git_log_mut().finish_revert_outcome(
+            std::time::Instant::now(),
+            "retained.txt",
+            DiffCompareMode::IndexVsWorktree,
+            0,
+            WorktreePublishOutcome::PublishedWithRetainedBackup {
+                backup_path: backup_path.clone(),
+                conflict_detected,
+                detail,
+            },
+        );
+        c.refresh_git_state();
+        let notice = notice.unwrap_or_else(|| panic!("expected retained-backup notice"));
+        assert!(
+            notice.contains(&backup_path.display().to_string()),
+            "notice missing backup path: {notice}"
+        );
+        assert_eq!(notice.contains("conflict"), conflict_detected);
+        assert_eq!(c.git_log().diff_projection().map(|d| d.hunk_count), Some(0));
+        assert!(c.stage_state_for("retained.txt").is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_revert_command_retains_git_clean_backup_and_sets_notice() {
+    let temp = TempRepo::new("revert-cmd-retained");
+    let base = "line_1\nline_2\nline_3\n";
+    temp.write("cmd.txt", base);
+    temp.commit("initial");
+    temp.write("cmd.txt", "line_1\nline_2_local\nline_3\n");
+
+    let mut session = new_session(&temp.dir);
+    {
+        let mut c = session.controller.borrow_mut();
+        c.refresh_git_state();
+        c.git_log_mut()
+            .open_diff_path("cmd.txt", DiffCompareMode::IndexVsWorktree)
+            .unwrap_or_else(|e| panic!("open diff failed: {e}"));
+        c.sync_diff_active();
+    }
+    session
+        .dispatch_message(WorkbenchMsg::G3(G3Command::DiffRevertActiveHunk))
+        .unwrap_or_else(|e| panic!("revert command failed: {e}"));
+    let notice = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("state read failed: {e}"))
+        .0
+        .shell
+        .notice
+        .clone()
+        .unwrap_or_else(|| panic!("expected retained-backup notice in shell state"));
+    assert!(
+        notice.contains("kode-revert-backups"),
+        "expected repo-local backup dir in notice: {notice}"
+    );
+    let c = session.controller.borrow();
+    assert_eq!(c.git_log().diff_projection().map(|d| d.hunk_count), Some(0));
+    assert!(c.stage_state_for("cmd.txt").is_none());
+    assert!(temp.git(&["status", "--porcelain"]).trim().is_empty());
 }

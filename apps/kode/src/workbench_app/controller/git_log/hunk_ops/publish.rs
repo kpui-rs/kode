@@ -2,9 +2,13 @@
 
 //! Race-free, handle-bound conditional publication and backup-swap revert helpers.
 
+#[cfg(any(not(windows), test))]
+mod portable;
+
 use std::fs::{File, Permissions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use kode_buffer::buffer::file_ownership::{
     FileFingerprint, create_exclusive_owned_file, open_for_verified_read,
@@ -14,6 +18,46 @@ use kode_buffer::buffer::file_ownership::{
 use kode_buffer::buffer::file_ownership::{
     delete_owned_handle, open_for_owned_delete, rename_owned_handle,
 };
+
+static NEXT_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Outcome of a conditional worktree publication or deletion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::workbench_app::controller::git_log) enum WorktreePublishOutcome {
+    /// Target was cleanly replaced or removed with no retained backup file.
+    Published,
+    /// Worktree was updated or removed while retaining the displaced original at `backup_path`.
+    #[cfg(any(not(windows), test))]
+    PublishedWithRetainedBackup {
+        backup_path: PathBuf,
+        conflict_detected: bool,
+        detail: String,
+    },
+}
+
+impl WorktreePublishOutcome {
+    /// Returns a non-fatal notice message when a displaced backup file was retained.
+    pub(in crate::workbench_app::controller::git_log) fn retained_backup_notice(
+        &self,
+    ) -> Option<String> {
+        match self {
+            Self::Published => None,
+            #[cfg(any(not(windows), test))]
+            Self::PublishedWithRetainedBackup {
+                backup_path,
+                conflict_detected,
+                detail,
+            } => {
+                let label = if *conflict_detected {
+                    "conflict backup preserved at"
+                } else {
+                    "original backup retained at"
+                };
+                Some(format!("{detail}; {label} {}", backup_path.display()))
+            }
+        }
+    }
+}
 
 /// Observed physical identity, exact raw bytes, and permissions captured prior to hunk revert.
 #[derive(Debug)]
@@ -84,19 +128,23 @@ pub(super) fn capture_worktree_snapshot(
 /// Publishes reverted bytes without overwriting concurrently created or modified files.
 pub(super) fn publish_worktree_atomic(
     target: &Path,
+    git_dir: &Path,
     snapshot: &WorktreeSnapshot,
     bytes: &[u8],
     remove_if_empty: bool,
     before_final_publish: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<WorktreePublishOutcome, String> {
     let Some(expected) = snapshot.observed.as_ref() else {
         if remove_if_empty {
-            return verify_target_still_absent(target);
+            verify_target_still_absent(target)?;
+        } else {
+            publish_absent_target(target, bytes, before_final_publish)?;
         }
-        return publish_absent_target(target, bytes, before_final_publish);
+        return Ok(WorktreePublishOutcome::Published);
     };
     swap_existing_target(
         target,
+        git_dir,
         expected,
         bytes,
         remove_if_empty,
@@ -123,7 +171,7 @@ fn publish_absent_target(
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("failed to create parent directory: {error}"))?;
     }
-    let tmp_path = temp_sibling_path(target, "kode-tmp");
+    let tmp_path = temp_path_in(None, target, "kode-tmp");
     let tmp_file = write_synced_temp_file(&tmp_path, bytes, None)?;
     before_final_publish();
     let publish_res = publish_no_replace(&tmp_file, &tmp_path, target);
@@ -140,28 +188,33 @@ fn publish_absent_target(
     Ok(())
 }
 
+fn concurrent_create_err(backup_path: &Path) -> String {
+    format!(
+        "worktree file was created concurrently; refresh and retry (backup preserved at {})",
+        backup_path.display()
+    )
+}
+
 /// Executes the handle-bound backup-swap protocol for an existing target file.
 #[cfg(windows)]
 fn swap_existing_target(
     target: &Path,
+    git_dir: &Path,
     expected: &ObservedFile,
     bytes: &[u8],
     remove_if_empty: bool,
     before_final_publish: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<WorktreePublishOutcome, String> {
+    let _ = git_dir;
     let mut tmp = prepare_temp_file(target, expected, bytes, remove_if_empty)?;
-    // Step 1: check target matches expected snapshot before moving it to backup.
     let mut target_handle = open_verified_target(target, expected, open_for_owned_delete)?;
-    // Step 2: move that exact handle to a private sibling backup path without replacing.
-    let backup_path = temp_sibling_path(target, "kode-bak");
+    let backup_path = temp_path_in(None, target, "kode-bak");
     rename_owned_handle(&target_handle, &backup_path, false)
         .map_err(|error| format!("failed to stage existing worktree file into backup: {error}"))?;
-    // Step 3: re-read backup bytes; restore with replace_if_exists = false on drift.
     if let Err(error) = verify_handle_matches(&mut target_handle, expected) {
         let _ = rename_owned_handle(&target_handle, target, false);
         return Err(error);
     }
-    // Step 4/5: publish temp without replacing, or delete verified backup handle directly.
     if let Some((tmp_path, tmp_file)) = tmp.take() {
         before_final_publish();
         let publish_res = rename_owned_handle(&tmp_file, target, false);
@@ -169,17 +222,14 @@ fn swap_existing_target(
         if let Err(error) = publish_res {
             let _ = std::fs::remove_file(&tmp_path);
             if error.kind() == ErrorKind::AlreadyExists {
-                return Err(format!(
-                    "worktree file was created concurrently; refresh and retry (backup preserved at {})",
-                    backup_path.display()
-                ));
+                return Err(concurrent_create_err(&backup_path));
             }
-            let restore_note = match rename_owned_handle(&target_handle, target, false) {
+            let note = match rename_owned_handle(&target_handle, target, false) {
                 Ok(()) => String::new(),
                 Err(_) => format!(" (backup preserved at {})", backup_path.display()),
             };
             return Err(format!(
-                "failed to publish reverted worktree file: {error}{restore_note}"
+                "failed to publish reverted worktree file: {error}{note}"
             ));
         }
         let _ = delete_owned_handle(&target_handle);
@@ -188,135 +238,29 @@ fn swap_existing_target(
             .map_err(|error| format!("failed to remove reverted file: {error}"))?;
     }
     let _ = sync_parent_dir(target);
-    Ok(())
+    Ok(WorktreePublishOutcome::Published)
 }
 
-/// Portable non-Windows fallback using probed no-replace `hard_link` and verified backup swaps.
+/// Portable non-Windows path using probed `hard_link` and retained repo-local backups.
 #[cfg(not(windows))]
 fn swap_existing_target(
     target: &Path,
+    git_dir: &Path,
     expected: &ObservedFile,
     bytes: &[u8],
     remove_if_empty: bool,
     before_final_publish: impl FnOnce(),
-) -> Result<(), String> {
-    swap_existing_target_portable(
+) -> Result<WorktreePublishOutcome, String> {
+    let backup_dir = git_dir.join(portable::REVERT_BACKUP_DIR_NAME);
+    portable::swap_existing_target_portable(
         target,
+        Some(&backup_dir),
         expected,
         bytes,
         remove_if_empty,
         |src, dst| std::fs::hard_link(src, dst),
         before_final_publish,
     )
-}
-
-#[cfg(any(not(windows), test))]
-fn swap_existing_target_portable(
-    target: &Path,
-    expected: &ObservedFile,
-    bytes: &[u8],
-    remove_if_empty: bool,
-    probe_link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
-    before_final_publish: impl FnOnce(),
-) -> Result<(), String> {
-    let mut tmp = prepare_temp_file(target, expected, bytes, remove_if_empty)?;
-    probe_hard_link_support(target, tmp.path(), probe_link)?;
-    drop(open_verified_target(
-        target,
-        expected,
-        open_for_verified_read,
-    )?);
-    let backup_path = temp_sibling_path(target, "kode-bak");
-    std::fs::rename(target, &backup_path)
-        .map_err(|error| format!("failed to move existing worktree file into backup: {error}"))?;
-    let backup_handle = open_verified_target(&backup_path, expected, open_for_verified_read)
-        .map_err(|error| restore_backup_path(&backup_path, target, error))?;
-    if let Some((tmp_path, tmp_file)) = tmp.take() {
-        before_final_publish();
-        let publish_res = publish_no_replace(&tmp_file, &tmp_path, target);
-        drop(tmp_file);
-        if let Err(error) = publish_res {
-            let _ = std::fs::remove_file(&tmp_path);
-            if error.kind() == ErrorKind::AlreadyExists {
-                return Err(format!(
-                    "worktree file was created concurrently; refresh and retry (backup preserved at {})",
-                    backup_path.display()
-                ));
-            }
-            drop(backup_handle);
-            let reason = format!("failed to publish reverted worktree file: {error}");
-            return Err(restore_backup_path(&backup_path, target, reason));
-        }
-    }
-    finalize_backup_removal(&backup_path, backup_handle, expected)?;
-    let _ = sync_parent_dir(target);
-    Ok(())
-}
-
-/// Probes `hard_link` on a private sibling path before displacing `target`.
-#[cfg(any(not(windows), test))]
-fn probe_hard_link_support(
-    target: &Path,
-    existing_tmp: Option<&Path>,
-    probe_link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
-) -> Result<(), String> {
-    let (probe_src, own_src) = match existing_tmp {
-        Some(path) => (path.to_path_buf(), false),
-        None => {
-            let src = temp_sibling_path(target, "kode-probe-src");
-            create_exclusive_owned_file(&src)
-                .map_err(|error| format!("failed to create hard-link probe file: {error}"))?;
-            (src, true)
-        }
-    };
-    let probe_path = temp_sibling_path(target, "kode-probe");
-    let link_res = probe_link(&probe_src, &probe_path);
-    let remove_res = link_res
-        .as_ref()
-        .map_or(Ok(()), |_| std::fs::remove_file(&probe_path));
-    if own_src {
-        let _ = std::fs::remove_file(&probe_src);
-    }
-    link_res.map_err(|error| {
-        format!("filesystem does not support hard links required for safe revert: {error}")
-    })?;
-    remove_res.map_err(|error| format!("failed to remove hard-link probe file: {error}"))
-}
-
-#[cfg(any(not(windows), test))]
-fn restore_backup_path(backup_path: &Path, target: &Path, reason: String) -> String {
-    match std::fs::hard_link(backup_path, target) {
-        Ok(()) => {
-            let _ = std::fs::remove_file(backup_path);
-            reason
-        }
-        Err(restore_err) => format!(
-            "{reason}; rollback failed: {restore_err} (backup preserved at {})",
-            backup_path.display()
-        ),
-    }
-}
-
-/// Re-verifies the open backup handle before unlinking; retains conflict backups on drift.
-#[cfg(any(not(windows), test))]
-fn finalize_backup_removal(
-    backup_path: &Path,
-    mut backup_handle: File,
-    expected: &ObservedFile,
-) -> Result<(), String> {
-    if let Err(error) = verify_handle_matches(&mut backup_handle, expected) {
-        return Err(format!(
-            "worktree backup changed after displacement; conflict backup preserved at {}: {error}",
-            backup_path.display()
-        ));
-    }
-    drop(backup_handle);
-    std::fs::remove_file(backup_path).map_err(|error| {
-        format!(
-            "failed to remove verified backup (backup preserved at {}): {error}",
-            backup_path.display()
-        )
-    })
 }
 
 struct TempGuard(Option<(PathBuf, File)>);
@@ -347,7 +291,7 @@ fn prepare_temp_file(
     if remove_if_empty {
         return Ok(TempGuard(None));
     }
-    let tmp_path = temp_sibling_path(target, "kode-tmp");
+    let tmp_path = temp_path_in(None, target, "kode-tmp");
     let tmp_file = write_synced_temp_file(&tmp_path, bytes, Some(&expected.permissions))?;
     Ok(TempGuard(Some((tmp_path, tmp_file))))
 }
@@ -424,7 +368,7 @@ fn publish_no_replace(tmp_file: &File, tmp_path: &Path, target: &Path) -> std::i
     }
 }
 
-fn temp_sibling_path(target: &Path, tag: &str) -> PathBuf {
+fn temp_path_in(dir: Option<&Path>, target: &Path, tag: &str) -> PathBuf {
     let name = target
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
@@ -433,58 +377,7 @@ fn temp_sibling_path(target: &Path, tag: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    target.with_file_name(format!(".{name}.{tag}-{}-{nanos}", std::process::id()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kode-pub-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        dir
-    }
-
-    fn snapshot_of(path: &Path) -> ObservedFile {
-        capture_worktree_snapshot(path)
-            .unwrap_or_else(|e| panic!("{e}"))
-            .0
-            .observed
-            .unwrap_or_else(|| panic!("missing snapshot"))
-    }
-
-    #[test]
-    fn portable_swap_aborts_cleanly_when_hard_link_probe_fails() {
-        let dir = test_dir("probe-fail");
-        let target = dir.join("note.txt");
-        let _ = std::fs::write(&target, b"original");
-        let expected = snapshot_of(&target);
-        let no_link = |_: &Path, _: &Path| Err(std::io::Error::from(ErrorKind::Unsupported));
-        let err = swap_existing_target_portable(&target, &expected, b"new", false, no_link, || {})
-            .expect_err("probe failure must abort");
-        assert!(err.contains("hard links"), "unexpected error: {err}");
-        assert_eq!(std::fs::read(&target).unwrap_or_default(), b"original");
-        assert_eq!(std::fs::read_dir(&dir).map(Iterator::count).unwrap_or(0), 1);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn portable_backup_and_rollback_keep_exact_backup_path() {
-        let dir = test_dir("backup-keep");
-        let (backup, target) = (dir.join("note.bak"), dir.join("note.txt"));
-        let _ = std::fs::write(&backup, b"original");
-        let expected = snapshot_of(&backup);
-        let _ = std::fs::write(&backup, b"mutated-via-open-fd");
-        let handle = File::open(&backup).unwrap_or_else(|e| panic!("{e}"));
-        let err = finalize_backup_removal(&backup, handle, &expected).expect_err("drift must keep");
-        assert!(err.contains(&backup.display().to_string()), "got: {err}");
-        let _ = std::fs::write(&target, b"concurrent");
-        let rb = restore_backup_path(&backup, &target, "publish failed".to_owned());
-        assert!(rb.contains(&backup.display().to_string()), "got: {rb}");
-        let saved = std::fs::read(&backup).unwrap_or_default();
-        assert_eq!(saved, b"mutated-via-open-fd");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    let seq = NEXT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file = format!(".{name}.{tag}-{}-{nanos}-{seq}", std::process::id());
+    dir.map_or_else(|| target.with_file_name(&file), |d| d.join(&file))
 }
