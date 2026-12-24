@@ -454,9 +454,7 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
 fn move_cursor(state: &mut WorkbenchState, delta_line: i64, delta_col: i64) -> bool {
     let diff = diff_toolbar_active(state);
     state.shell.reconcile_active_input_with_diff(diff);
-    if state.shell.active_input != ActiveInput::Editor
-        || !state.shell.is_editor_effectively_visible(diff)
-    {
+    if !editor_owns_input(state) {
         return false;
     }
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
@@ -471,9 +469,7 @@ fn move_cursor(state: &mut WorkbenchState, delta_line: i64, delta_col: i64) -> b
 fn move_cursor_edge(state: &mut WorkbenchState, to_end: bool) -> bool {
     let diff = diff_toolbar_active(state);
     state.shell.reconcile_active_input_with_diff(diff);
-    if state.shell.active_input != ActiveInput::Editor
-        || !state.shell.is_editor_effectively_visible(diff)
-    {
+    if !editor_owns_input(state) {
         return false;
     }
     let Ok(mut controller) = state.controller.try_borrow_mut() else {

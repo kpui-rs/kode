@@ -231,7 +231,7 @@ fn loopback_session_echo_roundtrip_and_wake_integration() {
     let mut saw_echo = false;
     while Instant::now() < deadline {
         if slot.poll_deltas() {
-            let view = slot.screen_view(0, 12);
+            let view = slot.screen_view(12);
             if view.lines.iter().any(|line| line.contains("hello kode")) {
                 saw_echo = true;
                 break;
@@ -282,4 +282,112 @@ fn paste_active_async_handles_small_and_large_payloads_on_loopback() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(saw_small, "expected async paste output on loopback session");
+}
+
+#[test]
+fn mirror_reflow_reconciles_scrollback_on_row_and_col_resize() {
+    let mut mirror = TermScreenMirror::new(8, 7);
+    let r0 = TerminalRevision::INITIAL;
+    let r1 = TerminalRevision::new(1);
+    let mut init = GridDelta::new(r0, TerminalSnapshotMeta::new(r1, 8, 7)).with_full_repaint(true);
+    for row in 0..7_u16 {
+        assert!(init.push_dirty_row(row, &ascii_row(&format!("R{row}"), 8)));
+    }
+    assert!(mirror.apply_delta(&init));
+
+    // Scroll 3 rows into history while staying at 8x7.
+    let r2 = TerminalRevision::new(2);
+    let mut scrolled = GridDelta::new(
+        r1,
+        TerminalSnapshotMeta::new(r2, 8, 7).with_scrollback_lines(3),
+    )
+    .with_full_repaint(true);
+    for row in 0..7_u16 {
+        assert!(scrolled.push_dirty_row(row, &ascii_row(&format!("S{row}"), 8)));
+    }
+    assert!(mirror.apply_delta(&scrolled));
+    assert_eq!(mirror.scrollback_len(), 3);
+    assert!(mirror.scroll_by(-2, 7));
+    assert_eq!(mirror.scroll_offset(), 2);
+
+    // Expanding height to 32 absorbs all history (`scrollback_lines == 0`): no stale prefix.
+    let r3 = TerminalRevision::new(3);
+    let mut expanded = GridDelta::new(
+        r2,
+        TerminalSnapshotMeta::new(r3, 8, 32).with_scrollback_lines(0),
+    )
+    .with_full_repaint(true);
+    assert!(expanded.push_dirty_row(0, &ascii_row("R0", 8)));
+    assert!(mirror.apply_delta(&expanded));
+    assert_eq!(mirror.scrollback_len(), 0);
+    assert_eq!(mirror.scroll_offset(), 0);
+
+    // Reflow across width change clears pre-reflow history even if scrollback count stays > 0.
+    let r4 = TerminalRevision::new(4);
+    let mut wid = GridDelta::new(
+        r3,
+        TerminalSnapshotMeta::new(r4, 12, 32).with_scrollback_lines(2),
+    )
+    .with_full_repaint(true);
+    assert!(wid.push_dirty_row(0, &ascii_row("W0", 12)));
+    assert!(mirror.apply_delta(&wid));
+    assert_eq!(mirror.scrollback_len(), 0);
+    assert_eq!(mirror.scroll_offset(), 0);
+}
+
+#[test]
+fn terminal_slot_keeps_scroll_offset_isolated_per_session() {
+    let mut slot = TerminalSlot::new();
+    let id_a = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|error| panic!("open A failed: {error}"));
+    let id_b = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|error| panic!("open B failed: {error}"));
+
+    // Populate session A's mirror with 5 history lines so scrolling moves A's offset.
+    assert!(slot.switch_session(id_a));
+    if let Some(mirror_a) = slot.mirrors.get_mut(&id_a) {
+        let r0 = TerminalRevision::INITIAL;
+        let r1 = TerminalRevision::new(1);
+        let mut init =
+            GridDelta::new(r0, TerminalSnapshotMeta::new(r1, 8, 4)).with_full_repaint(true);
+        assert!(init.push_dirty_row(0, &ascii_row("A0", 8)));
+        assert!(mirror_a.apply_delta(&init));
+        let r2 = TerminalRevision::new(2);
+        let mut pushed = GridDelta::new(
+            r1,
+            TerminalSnapshotMeta::new(r2, 8, 4).with_scrollback_lines(4),
+        )
+        .with_full_repaint(true);
+        for row in 0..4_u16 {
+            assert!(pushed.push_dirty_row(row, &ascii_row(&format!("A{row}"), 8)));
+        }
+        assert!(mirror_a.apply_delta(&pushed));
+    }
+    assert!(slot.scroll_active(-3, 4));
+    assert_eq!(
+        slot.active_mirror().map(TermScreenMirror::scroll_offset),
+        Some(3)
+    );
+
+    // Switching to B must show B at live offset 0, never inheriting A's scrollback position.
+    assert!(slot.switch_session(id_b));
+    assert_eq!(
+        slot.active_mirror().map(TermScreenMirror::scroll_offset),
+        Some(0)
+    );
+
+    // Returning to A preserves A's own offset; closing A promotes B still at offset 0.
+    assert!(slot.switch_session(id_a));
+    assert_eq!(
+        slot.active_mirror().map(TermScreenMirror::scroll_offset),
+        Some(3)
+    );
+    assert!(slot.close_active());
+    assert_eq!(slot.active_session_raw(), Some(id_b.raw()));
+    assert_eq!(
+        slot.active_mirror().map(TermScreenMirror::scroll_offset),
+        Some(0)
+    );
 }

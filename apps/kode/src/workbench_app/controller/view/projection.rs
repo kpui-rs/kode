@@ -143,7 +143,7 @@ impl KodeWorkbench {
             vim_badge: self.editor.vim_enabled().then_some("NORMAL"),
             preview_label: self.preview.active_label(),
             preview_snapshot: self.preview_snapshot(),
-            terminal: self.terminal.screen_view(panes.terminal, term_rows),
+            terminal: self.terminal.screen_view(term_rows),
             search: self.search_projection(viewport.height.0, drawer, diff_toolbar, panes.search),
             outline,
             outline_total,

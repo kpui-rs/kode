@@ -316,8 +316,18 @@ impl TerminalSlot {
         self.mirrors.get(&active)
     }
 
+    /// Scrolls the active session's independent history mirror without leaking across tabs.
+    pub(crate) fn scroll_active(&mut self, delta: i64, visible: usize) -> bool {
+        let Some(active) = self.manager.active_session_id() else {
+            return false;
+        };
+        self.mirrors
+            .get_mut(&active)
+            .is_some_and(|mirror| mirror.scroll_by(delta, visible))
+    }
+
     /// Builds a bounded screen projection ready for `emit/bottom/terminal.rs`.
-    pub(crate) fn screen_view(&self, scroll_offset: usize, max_rows: usize) -> TerminalScreenView {
+    pub(crate) fn screen_view(&self, max_rows: usize) -> TerminalScreenView {
         let summaries = self.manager.summaries();
         let active_id = self.manager.active_session_id();
         let sessions = self
@@ -343,7 +353,7 @@ impl TerminalSlot {
                 }
             });
         let (lines, cursor) = self.active_mirror().map_or((Vec::new(), None), |mirror| {
-            let (slice, cursor) = mirror.visible_lines(scroll_offset, max_rows);
+            let (slice, cursor) = mirror.visible_lines(mirror.scroll_offset(), max_rows);
             (slice.to_vec(), cursor)
         });
         TerminalScreenView {

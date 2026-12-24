@@ -47,6 +47,7 @@ pub(crate) struct TermScreenMirror {
     cursor_row: u16,
     last_revision: TerminalRevision,
     lines: Vec<String>,
+    scroll_offset: usize,
     last_scrollback_lines: u32,
     alternate_screen: bool,
     has_applied_frame: bool,
@@ -64,6 +65,7 @@ impl TermScreenMirror {
             cursor_row: 0,
             last_revision: TerminalRevision::INITIAL,
             lines: vec![String::new(); usize::from(safe_rows)],
+            scroll_offset: 0,
             last_scrollback_lines: 0,
             alternate_screen: false,
             has_applied_frame: false,
@@ -106,9 +108,30 @@ impl TermScreenMirror {
         self.lines.len().saturating_sub(usize::from(self.rows))
     }
 
-    /// Returns total lines retained in the mirror (scrollback history plus live screen rows).
-    pub(crate) fn total_lines(&self) -> usize {
-        self.lines.len()
+    /// Returns this session's independent scrollback offset from live output.
+    pub(crate) const fn scroll_offset(&self) -> usize {
+        self.scroll_offset
+    }
+
+    /// Scrolls this session's history; wheel up (`delta < 0`) moves back, down returns to live.
+    pub(crate) fn scroll_by(&mut self, delta: i64, visible: usize) -> bool {
+        let total = self.lines.len();
+        if visible == 0 || total <= visible {
+            let changed = self.scroll_offset != 0;
+            self.scroll_offset = 0;
+            return changed;
+        }
+        let max_offset = total.saturating_sub(visible);
+        let clamped = self.scroll_offset.min(max_offset);
+        let clamp_changed = clamped != self.scroll_offset;
+        self.scroll_offset = clamped;
+        let stepped = crate::workbench_app::shell_state::PaneScrollOffsets::step(
+            &mut self.scroll_offset,
+            delta.saturating_neg(),
+            total,
+            visible,
+        );
+        clamp_changed || stepped
     }
 
     /// Returns whether the mirror currently represents an alternate screen buffer.
@@ -146,7 +169,6 @@ impl TermScreenMirror {
             && !self.alternate_screen
             && !meta.is_alternate_screen()
             && new_cols == self.cols
-            && new_rows == self.rows
             && scrollback_grew
             && full_screen_update
         {
@@ -156,7 +178,7 @@ impl TermScreenMirror {
             let retain_from_screen = scrolled.min(old_rows_usize);
             self.promote_top_rows_to_scrollback(retain_from_screen, new_rows_usize);
         } else {
-            self.resize_active_region(new_rows_usize);
+            self.reconcile_resized_region(delta);
         }
 
         let screen_start = self.lines.len().saturating_sub(new_rows_usize);
@@ -247,16 +269,33 @@ impl TermScreenMirror {
             .resize_with(self.lines.len().saturating_add(new_rows), String::new);
     }
 
-    /// Keeps the bounded scrollback prefix intact while resizing only the active screen region.
-    fn resize_active_region(&mut self, new_rows: usize) {
-        let prefix_len = self.screen_start().min(MAX_SCROLLBACK_LINES);
-        let current_prefix = self.screen_start();
-        if current_prefix > MAX_SCROLLBACK_LINES {
-            let overflow = current_prefix - MAX_SCROLLBACK_LINES;
-            self.lines.drain(0..overflow);
+    /// Reconciles retained scrollback against resized grid metadata so reflow never duplicates rows.
+    fn reconcile_resized_region(&mut self, delta: &GridDelta) {
+        let meta = delta.meta();
+        let new_cols = meta.cols().max(1);
+        let new_rows = usize::from(meta.rows().max(1));
+        if new_cols != self.cols || meta.is_alternate_screen() {
+            self.lines.clear();
+            self.lines.resize_with(new_rows, String::new);
+            self.scroll_offset = 0;
+            return;
         }
-        let target_len = prefix_len.saturating_add(new_rows);
-        self.lines.resize_with(target_len, String::new);
+        let target_prefix = (meta.scrollback_lines() as usize).min(MAX_SCROLLBACK_LINES);
+        let current_prefix = self.screen_start();
+        let keep = current_prefix.min(target_prefix);
+        if !delta.is_full_repaint() && new_rows == usize::from(self.rows) {
+            if keep < current_prefix {
+                self.lines.drain(0..(current_prefix - keep));
+                self.scroll_offset = self.scroll_offset.min(keep);
+            }
+            return;
+        }
+        self.lines.truncate(keep);
+        self.lines
+            .resize_with(keep.saturating_add(new_rows), String::new);
+        if new_rows != usize::from(self.rows) || keep < current_prefix {
+            self.scroll_offset = self.scroll_offset.min(keep);
+        }
     }
 }
 

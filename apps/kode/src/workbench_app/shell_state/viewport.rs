@@ -106,7 +106,6 @@ pub(crate) struct PaneScrollOffsets {
     pub(crate) commit: usize,
     pub(crate) outline: usize,
     pub(crate) problems: usize,
-    pub(crate) terminal: usize,
     pub(crate) git_refs: usize,
     pub(crate) git_console: usize,
 }
