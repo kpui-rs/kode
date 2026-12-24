@@ -16,6 +16,9 @@ const MAX_IMAGE_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 impl KodeWorkbench {
     /// Installs the host coalesced wake handle used by background producers.
     pub(crate) fn set_wake_handle(&mut self, wake: AsyncWakeHandle) {
+        self.explorer.set_wake_handle(wake.clone());
+        self.search.set_wake_handle(wake.clone());
+        self.lsp.set_wake_handle(wake.clone());
         self.wake = Some(wake);
     }
 

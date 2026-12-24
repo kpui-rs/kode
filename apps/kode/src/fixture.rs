@@ -243,4 +243,129 @@ mod tests {
     fn native_window_title_is_clean() {
         assert_eq!(WINDOW_TITLE, "Kode");
     }
+
+    fn temp_fixture_dir(label: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("kode-r2p1-{label}-{}-{seq}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        std::fs::write(dir.join("main.rs"), "fn main() {}\n")
+            .unwrap_or_else(|e| panic!("write main.rs: {e}"));
+        dir
+    }
+
+    #[test]
+    fn malformed_settings_jsonc_is_preserved_byte_for_byte_and_blocks_set_theme() {
+        use crate::workbench_app::shell_state::SettingsState;
+        use crate::workbench_app::theme::UiTheme;
+
+        let dir = temp_fixture_dir("settings-malformed");
+        let path = dir.join("settings.jsonc");
+        let raw_bad = b"{\n  // user broken config\n  \"editor.fontSize\": ,\n}\n";
+        std::fs::write(&path, raw_bad).unwrap_or_else(|e| panic!("write bad settings: {e}"));
+
+        let loaded = SettingsState::load_from_startup_path(&path);
+        assert!(loaded.load_failed);
+        let mut settings = loaded.clone();
+        assert!(settings.apply_jsonc_update("editor.tabSize", "2").is_err());
+        assert_eq!(std::fs::read(&path).unwrap_or_default(), raw_bad);
+
+        let host = HeadlessHost::new(DEFAULT_VIEWPORT);
+        let mut session = create_workbench_runtime_with_settings(
+            &WorkbenchSettings::new(),
+            loaded,
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        let _ = session.dispatch_message(WorkbenchMsg::SetTheme(UiTheme::Light));
+        let shell = session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("state read failed: {e}"))
+            .0
+            .shell
+            .clone();
+        assert_eq!(shell.theme, UiTheme::Dark);
+        assert_eq!(shell.settings.theme, UiTheme::Dark);
+        assert!(shell.notice.is_some());
+        assert_eq!(std::fs::read(&path).unwrap_or_default(), raw_bad);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn external_settings_edit_is_preserved_when_kode_updates_another_key() {
+        use crate::workbench_app::shell_state::SettingsState;
+
+        let dir = temp_fixture_dir("settings-external-edit");
+        let path = dir.join("settings.jsonc");
+        let initial_disk =
+            "{\n  // keep me\n  \"editor.fontSize\": 13,\n  \"editor.tabSize\": 4\n}\n";
+        std::fs::write(&path, initial_disk).unwrap_or_else(|e| panic!("write settings: {e}"));
+
+        let mut settings = SettingsState::load_from_startup_path(&path);
+        assert!(!settings.load_failed);
+
+        // External editor updates fontSize and adds a custom key before Kode saves tabSize.
+        let external_disk = "{\n  // keep me\n  \"editor.fontSize\": 18,\n  \"editor.tabSize\": 4,\n  \"custom.flag\": true\n}\n";
+        std::fs::write(&path, external_disk)
+            .unwrap_or_else(|e| panic!("external edit failed: {e}"));
+
+        settings
+            .apply_jsonc_update("editor.tabSize", "2")
+            .unwrap_or_else(|e| panic!("tabSize update failed: {e}"));
+        let saved = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(saved.contains("// keep me"));
+        assert!(saved.contains("\"editor.fontSize\": 18"));
+        assert!(saved.contains("\"custom.flag\": true"));
+        assert!(saved.contains("\"editor.tabSize\": 2"));
+        assert_eq!(settings.font_size, 18);
+
+        // If an external edit makes the file malformed, writes fail closed without clobbering.
+        let broken_disk = "{ broken";
+        std::fs::write(&path, broken_disk).unwrap_or_else(|e| panic!("write broken: {e}"));
+        assert!(settings.apply_jsonc_update("editor.tabSize", "8").is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap_or_default(),
+            broken_disk
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explorer_expansion_signals_async_wake_handle() {
+        let dir = temp_fixture_dir("explorer-wake");
+        std::fs::create_dir_all(dir.join("sub")).unwrap_or_else(|e| panic!("mkdir sub: {e}"));
+        std::fs::write(dir.join("sub").join("a.rs"), "fn a() {}\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let ws_fs = std::sync::Arc::new(kode_core::workspace::StdWorkspaceFs::new(dir.clone()));
+        let mut tree = kode_core::workspace::WorkspaceTree::new("ws", ws_fs)
+            .unwrap_or_else(|e| panic!("tree init: {e}"));
+        tree.expand_dir("")
+            .unwrap_or_else(|e| panic!("root expand: {e}"));
+        let mut explorer =
+            crate::explorer::ExplorerController::mount(tree).unwrap_or_else(|e| panic!("{e}"));
+        let wake = host::AsyncWakeHandle::default();
+        explorer.set_wake_handle(wake.clone());
+        explorer
+            .request_expand("sub")
+            .unwrap_or_else(|e| panic!("expand sub: {e}"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let mut woke = false;
+        while std::time::Instant::now() < deadline {
+            if wake.take() {
+                woke = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            woke,
+            "explorer background expansion must trigger AsyncWakeHandle"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

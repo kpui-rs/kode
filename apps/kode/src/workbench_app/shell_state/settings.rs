@@ -95,6 +95,8 @@ pub(crate) struct SettingsState {
     pub(crate) lsp_status_label: String,
     pub(crate) jsonc_source: String,
     pub(crate) file_path: Option<PathBuf>,
+    pub(crate) load_failed: bool,
+    pub(crate) observed_disk_bytes: Option<Vec<u8>>,
     pub(crate) last_updated_key: Option<String>,
     pub(crate) last_error: Option<String>,
 }
@@ -126,6 +128,8 @@ impl Default for SettingsState {
             lsp_status_label: "未启动（内置会话）".to_string(),
             jsonc_source: DEFAULT_JSONC.to_string(),
             file_path: None,
+            load_failed: false,
+            observed_disk_bytes: None,
             last_updated_key: None,
             last_error: None,
         }
@@ -182,36 +186,43 @@ impl SettingsState {
 
     /// Loads and hydrates user settings from a comment-preserving JSONC file.
     pub(crate) fn load_from_file(path: &Path) -> Result<Self, String> {
-        let source = std::fs::read_to_string(path)
-            .map_err(|error| format!("settings read failed: {error}"))?;
+        let raw = std::fs::read(path).map_err(|error| format!("settings read failed: {error}"))?;
+        let source = String::from_utf8(raw.clone())
+            .map_err(|error| format!("settings UTF-8 decode failed: {error}"))?;
         let parsed = JsoncParser
             .parse(&source)
             .map_err(|error| format!("settings JSONC parse failed: {error}"))?;
         let mut settings = Self {
             jsonc_source: source,
             file_path: Some(path.to_path_buf()),
+            load_failed: false,
+            observed_disk_bytes: Some(raw),
             ..Self::default()
         };
         hydrate_from_json(&mut settings, &parsed);
         Ok(settings)
     }
 
-    /// Loads user settings from `default_settings_path()` when configured, preserving the path.
-    pub(crate) fn load_startup() -> Self {
-        let Some(path) = Self::default_settings_path() else {
-            return Self::default();
-        };
+    /// Loads settings from `path`, latching `load_failed` when an existing file cannot be parsed.
+    pub(crate) fn load_from_startup_path(path: &Path) -> Self {
         if !path.exists() {
-            return Self::default().with_file_path(path);
+            return Self::default().with_file_path(path.to_path_buf());
         }
-        match Self::load_from_file(&path) {
+        match Self::load_from_file(path) {
             Ok(settings) => settings,
             Err(error) => {
-                let mut fallback = Self::default().with_file_path(path);
+                let mut fallback = Self::default().with_file_path(path.to_path_buf());
+                fallback.load_failed = true;
                 fallback.last_error = Some(error);
                 fallback
             }
         }
+    }
+
+    /// Loads user settings from `default_settings_path()` when configured, preserving the path.
+    pub(crate) fn load_startup() -> Self {
+        Self::default_settings_path()
+            .map_or_else(Self::default, |p| Self::load_from_startup_path(&p))
     }
 
     /// Returns whether `key` is locked because it is restricted and the workspace is untrusted.
@@ -219,7 +230,7 @@ impl SettingsState {
         !self.workspace_trusted && is_restricted_setting(key)
     }
 
-    /// Updates one JSONC key in-place while preserving comments, enforcing trust, and persisting.
+    /// Updates one JSONC key in-place while preserving comments, external edits, and trust rules.
     pub(crate) fn apply_jsonc_update(
         &mut self,
         key: &str,
@@ -230,57 +241,94 @@ impl SettingsState {
             self.last_error = Some(msg.clone());
             return Err(msg);
         }
-        let updated = update_jsonc_setting(&self.jsonc_source, key, json_literal)
-            .map_err(|error| format!("JSONC update failed for '{key}': {error:?}"))?;
-        let previous = std::mem::replace(&mut self.jsonc_source, updated);
-        if let Err(error) = self.persist_if_configured() {
-            self.jsonc_source = previous;
+        if self.load_failed {
+            let detail = self
+                .last_error
+                .as_deref()
+                .unwrap_or("settings parse failed");
+            let msg = format!("配置文件无法解析，已拒绝写入以保护原文件：{detail}");
+            self.last_error = Some(msg.clone());
+            return Err(msg);
+        }
+        let (base, merged_from_disk) = self.resolve_write_base().inspect_err(|error| {
             self.last_error = Some(error.clone());
-            return Err(error);
+        })?;
+        let updated = update_jsonc_setting(&base, key, json_literal)
+            .map_err(|error| format!("JSONC update failed for '{key}': {error:?}"))?;
+        if let Some(path) = self.file_path.as_deref() {
+            write_atomic(path, updated.as_bytes()).inspect_err(|error| {
+                self.last_error = Some(error.clone());
+            })?;
+            self.observed_disk_bytes = Some(updated.as_bytes().to_vec());
+        }
+        self.jsonc_source = updated;
+        if merged_from_disk && let Ok(parsed) = JsoncParser.parse(&self.jsonc_source) {
+            hydrate_from_json(self, &parsed);
         }
         self.last_updated_key = Some(key.to_string());
         self.last_error = None;
         Ok(())
     }
 
-    /// Persists immediately when a production or test settings file path is configured.
-    pub(crate) fn persist_if_configured(&self) -> Result<(), String> {
-        match self.file_path.as_deref() {
-            Some(path) => self.persist_to_file(path),
-            None => Ok(()),
+    /// Re-reads disk bytes when configured, re-parsing if the file changed externally.
+    fn resolve_write_base(&self) -> Result<(String, bool), String> {
+        let Some(path) = self.file_path.as_deref() else {
+            return Ok((self.jsonc_source.clone(), false));
+        };
+        let disk_bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((self.jsonc_source.clone(), false));
+            }
+            Err(error) => return Err(format!("settings read before write failed: {error}")),
+        };
+        if self.observed_disk_bytes.as_deref() == Some(disk_bytes.as_slice()) {
+            return Ok((self.jsonc_source.clone(), false));
         }
+        let source = String::from_utf8(disk_bytes)
+            .map_err(|error| format!("settings file changed to invalid UTF-8: {error}"))?;
+        JsoncParser
+            .parse(&source)
+            .map_err(|error| format!("external settings JSONC is malformed: {error}"))?;
+        Ok((source, true))
     }
 
     /// Atomically persists the comment-preserving JSONC buffer via unique sibling temp + rename.
+    #[cfg(test)]
     pub(crate) fn persist_to_file(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("settings directory creation failed: {error}"))?;
-        }
-        let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let file_name = path
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or("settings.jsonc");
-        let tmp = path.with_file_name(format!("{file_name}.{}.{seq}.tmp", std::process::id()));
-        let write_result = (|| -> std::io::Result<()> {
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(self.jsonc_source.as_bytes())?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(error) = write_result {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("settings temp write failed: {error}"));
-        }
-        if let Err(error) = std::fs::rename(&tmp, path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("settings atomic publish failed: {error}"));
-        }
-        Ok(())
+        write_atomic(path, self.jsonc_source.as_bytes())
     }
+}
+
+/// Writes `bytes` atomically to `path` via a unique sibling temp file, sync, and rename.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("settings directory creation failed: {error}"))?;
+    }
+    let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("settings.jsonc");
+    let tmp = path.with_file_name(format!("{file_name}.{}.{seq}.tmp", std::process::id()));
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("settings temp write failed: {error}"));
+    }
+    if let Err(error) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("settings atomic publish failed: {error}"));
+    }
+    Ok(())
 }
 
 /// Hydrates all supported typed fields from a parsed JSONC root object.

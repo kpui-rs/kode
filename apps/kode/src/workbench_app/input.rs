@@ -10,8 +10,8 @@ use kpui::platform::PlatformEvent;
 
 use self::filter::{
     editor_owns_input, handle_async_wake, handle_settings_search_key, handle_settings_search_text,
-    is_blocked_editor_ctrl_key, is_single_control_char, is_suppressed_chord_text,
-    normalize_multiline_text,
+    handle_wheel_scroll, is_blocked_editor_ctrl_key, is_single_control_char,
+    is_suppressed_chord_text, normalize_multiline_text,
 };
 
 use super::controller::KodeWorkbench;
@@ -429,7 +429,7 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
     }
 }
 
-/// Scrolls the active editor view in discrete lines within document bounds.
+/// Scrolls the active center surface (Diff or Editor) in discrete lines within bounds.
 fn handle_wheel(state: &mut WorkbenchState, delta_y: f32) -> bool {
     if !delta_y.is_finite() || delta_y == 0.0 || has_blocking_overlay(state) {
         return false;
@@ -440,12 +440,7 @@ fn handle_wheel(state: &mut WorkbenchState, delta_y: f32) -> bool {
     } else {
         step
     };
-    let Ok(mut controller) = state.controller.try_borrow_mut() else {
-        return false;
-    };
-    let changed = controller.scroll_active_vertical(delta);
-    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-    changed
+    handle_wheel_scroll(state, delta)
 }
 
 /// Moves the active document cursor and keeps the viewport scrolled around it.
