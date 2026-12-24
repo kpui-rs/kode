@@ -83,6 +83,7 @@ impl KodeWorkbench {
             active_path,
             has_active_document: active.is_some(),
             branch: self.git.branch().to_string(),
+            #[cfg(test)]
             changes: self.git.change_count(),
             cursor_line: self.cursor_line,
             cursor_column: self.cursor_column,

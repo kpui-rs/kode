@@ -187,6 +187,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) breadcrumb: String,
     pub(crate) has_active_document: bool,
     pub(crate) branch: String,
+    #[cfg(test)]
     pub(crate) changes: usize,
     pub(crate) cursor_line: u64,
     pub(crate) cursor_column: u64,
