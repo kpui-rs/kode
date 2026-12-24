@@ -24,13 +24,14 @@ pub(crate) struct InspectSummary {
     pub(crate) outline_symbols: usize,
     pub(crate) preview_items: usize,
     pub(crate) save_phase: SavePhase,
+    pub(crate) save_status: &'static str,
 }
 
 impl InspectSummary {
     /// Emits only bounded semantic counts and stable panel names for automation consumers.
     pub(crate) fn to_json(&self) -> String {
         format!(
-            "{{\"mode\":\"inspect-summary\",\"panel_count\":{},\"active_tab\":\"{}\",\"dirty_tabs\":{},\"diagnostics_count\":{},\"command_count\":{},\"vim_enabled\":{},\"grammar_gen\":{},\"preview_tab\":\"{}\",\"terminal_open\":{},\"editor_ready\":{},\"quick_open_matches\":{},\"fold_regions\":{},\"outline_symbols\":{},\"preview_items\":{},\"save_phase\":\"{:?}\"}}",
+            "{{\"mode\":\"inspect-summary\",\"panel_count\":{},\"active_tab\":\"{}\",\"dirty_tabs\":{},\"diagnostics_count\":{},\"command_count\":{},\"vim_enabled\":{},\"grammar_gen\":{},\"preview_tab\":\"{}\",\"terminal_open\":{},\"editor_ready\":{},\"quick_open_matches\":{},\"fold_regions\":{},\"outline_symbols\":{},\"preview_items\":{},\"save_phase\":\"{:?}\",\"save_status\":\"{}\"}}",
             self.panel_count,
             self.active_tab,
             self.dirty_tabs,
@@ -46,6 +47,7 @@ impl InspectSummary {
             self.outline_symbols,
             self.preview_items,
             self.save_phase,
+            self.save_status,
         )
     }
 }

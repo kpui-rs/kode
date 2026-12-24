@@ -18,40 +18,52 @@ pub(crate) struct GitPanel {
     change_count: usize,
     diff: Option<GitDiffSnapshot>,
     diff_rows: u64,
+    last_warning: Option<String>,
 }
 
 impl GitPanel {
-    /// Opens the real worktree adapter and snapshots branch and change metadata.
+    /// Opens the real worktree adapter before the controller's non-fatal refresh boundary.
     pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         let repo = GitCliRepo::open(&root).ok();
         let mut panel = Self {
             root,
             repo,
-            branch: "No repository".to_owned(),
+            branch: String::from("No repository"),
             change_count: 0,
             diff: None,
             diff_rows: 0,
+            last_warning: None,
         };
-        panel.refresh();
+        if let Err(error) = panel.refresh() {
+            panel.last_warning = Some(error);
+        }
         panel
     }
 
-    /// Refreshes branch and changed-path counts through Git's machine-readable CLI output.
-    pub(crate) fn refresh(&mut self) {
-        let Some(branch) = git_output(&self.root, &["branch", "--show-current"]) else {
-            self.branch = "No repository".to_owned();
-            self.change_count = 0;
-            return;
-        };
+    /// Refreshes Git atomically while preserving the last good projection on failure.
+    pub(crate) fn refresh(&mut self) -> Result<(), String> {
+        let branch = git_output(&self.root, &["branch", "--show-current"])
+            .ok_or_else(|| String::from("Git branch refresh failed"))?;
+        let status = git_output(&self.root, &["status", "--porcelain"])
+            .ok_or_else(|| String::from("Git status refresh failed"))?;
         self.branch = if branch.is_empty() {
-            "detached".to_owned()
+            String::from("detached")
         } else {
             branch
         };
-        self.change_count = git_output(&self.root, &["status", "--porcelain"])
-            .map(|output| output.lines().filter(|line| !line.is_empty()).count())
-            .unwrap_or(0);
+        self.change_count = status.lines().filter(|line| !line.is_empty()).count();
+        Ok(())
+    }
+
+    /// Publishes one combined refresh notice, clearing it after complete success.
+    pub(crate) fn finish_refresh(&mut self, warnings: Vec<String>) {
+        self.last_warning = (!warnings.is_empty()).then(|| warnings.join("; "));
+    }
+
+    /// Returns the latest non-fatal refresh notice for status and diagnostics.
+    pub(crate) fn last_warning(&self) -> Option<&str> {
+        self.last_warning.as_deref()
     }
 
     /// Computes and retains one exact worktree diff, exposing its shared virtual-row projection.

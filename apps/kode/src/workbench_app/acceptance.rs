@@ -21,6 +21,12 @@ use kpui_test::{
 
 use super::KodeWorkbench;
 
+mod close_negotiation;
+mod command_queue;
+mod os_primitives;
+mod registry;
+mod save_reconciliation;
+
 static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(1);
 const ONE_PIXEL_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -94,6 +100,26 @@ fn initialize_git(root: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Opens the fixture through the real startup path without adding a duplicate view.
+fn startup_workbench() -> (TempWorkspace, KodeWorkbench) {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("test workspace setup failed: {error}"));
+    let workbench = KodeWorkbench::new(workspace.root())
+        .unwrap_or_else(|error| panic!("workbench startup failed: {error}"));
+    (workspace, workbench)
+}
+
+/// Appends one valid source fragment through the actual active-document edit entry point.
+fn append_active(workbench: &mut KodeWorkbench, text: &str) {
+    let offset = workbench
+        .active_buffer()
+        .map(kode_buffer::TextBuffer::len)
+        .unwrap_or_else(|| panic!("active buffer was unavailable"));
+    workbench
+        .edit_active(ByteOffset(offset), ByteOffset(offset), text)
+        .unwrap_or_else(|error| panic!("document edit failed: {error}"));
 }
 
 /// Opens the fixture workspace and waits for its first lazy directory and search batches.

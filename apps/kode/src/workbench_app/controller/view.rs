@@ -11,8 +11,8 @@ impl KodeWorkbench {
     /// Returns a redacted semantic snapshot for CLI and MCP automation consumers.
     pub(crate) fn inspect_summary(&self) -> InspectSummary {
         let dirty_tabs = self
-            .documents
-            .values()
+            .registry
+            .documents()
             .filter(|tab| tab.buffer().is_dirty())
             .count();
         let _service_refs = (
@@ -44,6 +44,9 @@ impl KodeWorkbench {
                 .map_or(kode_buffer::SavePhase::Idle, |tab| {
                     tab.buffer().save_phase()
                 }),
+            save_status: self
+                .last_save_status()
+                .map_or("none", |record| record.status().label()),
         }
     }
 
@@ -95,11 +98,9 @@ impl KodeWorkbench {
         }
     }
 
-    /// Returns the active document while its stable key still resolves in the tab map.
+    /// Returns the active document through the registry's active view ownership edge.
     pub(super) fn active_tab(&self) -> Option<&DocumentTab> {
-        self.active_document
-            .as_ref()
-            .and_then(|key| self.documents.get(key))
+        self.registry.active_document()
     }
 
     /// Returns the current explorer and search controller counts for end-to-end assertions.

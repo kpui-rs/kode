@@ -4,8 +4,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use kode_buffer::TextBuffer;
-use kode_core::services::{InputDisposition, InputEvent, InputInterceptor};
+use kode_core::services::{DocumentEntry, InputDisposition, InputEvent, InputInterceptor};
 use kode_editor::modal::VimInputInterceptor;
 use kode_editor::{
     EditorDocument, EditorDriver, EditorProps, FoldingMap, GrammarRegistry, Language,
@@ -28,37 +27,8 @@ fn builtin_grammars() -> Result<Arc<GrammarRegistry>, String> {
         .clone()
 }
 
-/// One open document whose persistence owner remains the `kode_buffer` text buffer.
-#[derive(Debug)]
-pub(crate) struct DocumentTab {
-    display_path: String,
-    buffer: TextBuffer,
-}
-
-impl DocumentTab {
-    /// Keeps the document path and revisioned buffer together so edits never update a detached view.
-    pub(crate) fn new(display_path: impl Into<String>, buffer: TextBuffer) -> Self {
-        Self {
-            display_path: display_path.into(),
-            buffer,
-        }
-    }
-
-    /// Returns the user-facing tab label without exposing document contents.
-    pub(crate) fn display_path(&self) -> &str {
-        &self.display_path
-    }
-
-    /// Borrows the authoritative buffer for status, preview, and persistence operations.
-    pub(crate) const fn buffer(&self) -> &TextBuffer {
-        &self.buffer
-    }
-
-    /// Mutates only the authoritative buffer; callers refresh editor projections after success.
-    pub(crate) fn buffer_mut(&mut self) -> &mut TextBuffer {
-        &mut self.buffer
-    }
-}
+/// The registry-owned document projected by the editor composition.
+pub(crate) type DocumentTab = DocumentEntry;
 
 /// Owns grammar generations, local editor projections, and optional Vim input interception.
 #[derive(Debug)]

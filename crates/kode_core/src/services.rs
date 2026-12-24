@@ -15,6 +15,7 @@ pub mod grant;
 pub mod identity;
 pub mod input;
 pub mod language;
+pub mod os;
 pub mod process;
 pub mod session;
 pub mod spec_chunk;
@@ -38,7 +39,11 @@ pub use decoration::{DecorationBatch, DecorationError, DecorationProvider, Decor
 pub use diagnostic::{
     Diagnostic, DiagnosticError, DiagnosticPublisher, DiagnosticSet, DiagnosticStamp,
 };
-pub use document::{DocumentSnapshot, Utf8Slice, Utf8SliceError};
+pub use document::{
+    CloseBlocker, CloseBlockerCategory, CloseNegotiationReport, DocumentEntry, DocumentRegistry,
+    DocumentRegistryError, DocumentSnapshot, OpenDocument, ResourceId, ResourceKey,
+    SaveAbortReason, SaveStatus, SaveStatusRecord, Utf8Slice, Utf8SliceError, ViewEntry, ViewId,
+};
 pub use edit::{EditError, EditOutcome, EditRequestLedger, EditTransaction, TextEdit};
 pub use grant::{
     ExtensionGrantIdentity, ExtensionGrantSet, GrantBoundary, GrantCapability, GrantError,
@@ -49,6 +54,7 @@ pub use input::{InputDisposition, InputEvent, InputInterceptor};
 pub use language::{
     AnalysisStamp, CancellationToken, LanguageError, LanguageProvider, LanguageResult,
 };
+pub use os::{generate_recovery_entropy, trash_path};
 pub use process::{
     ProcessError, ProcessHandle, ProcessPolicy, ProcessSpec, ProcessSupervisor, RestartBudget,
 };

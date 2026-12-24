@@ -3,21 +3,13 @@
 //! Small workspace path and visible-source helpers used at the application boundary.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use kode_buffer::{ByteOffset, DocumentId, TextBuffer};
+use kode_buffer::{ByteOffset, TextBuffer};
 
 use super::editor::DocumentTab;
 
-static NEXT_DOCUMENT_ID: AtomicU64 = AtomicU64::new(1);
 const MAX_VISIBLE_LINES: u64 = 20;
 const MAX_VISIBLE_LINE_BYTES: u64 = 4096;
-
-/// Allocates a stable process-local ID without using a reserved zero value.
-pub(crate) fn next_document_id() -> DocumentId {
-    let raw = NEXT_DOCUMENT_ID.fetch_add(1, Ordering::Relaxed).max(1);
-    DocumentId::new(raw)
-}
 
 /// Reads one bounded first viewport and truncates long lines at valid UTF-8 boundaries.
 pub(crate) fn visible_lines(tab: &DocumentTab) -> Vec<String> {

@@ -1,7 +1,18 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Immutable document snapshots with checked UTF-8 byte slices.
+//! Immutable document snapshots and authoritative workbench document ownership.
+
+mod close;
+mod registry;
+mod save;
+
+pub use close::{CloseBlocker, CloseBlockerCategory, CloseNegotiationReport};
+pub use registry::{
+    DocumentEntry, DocumentRegistry, DocumentRegistryError, OpenDocument, ResourceId, ResourceKey,
+    ViewEntry, ViewId,
+};
+pub use save::{SaveAbortReason, SaveStatus, SaveStatusRecord};
 
 use std::ops::Range;
 use std::sync::Arc;
