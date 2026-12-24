@@ -4,7 +4,9 @@
 //! Rounded card, pill toggle switch, segmented selector, and badge styles for Settings.
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{AppSetup, ColorVal, Edges, Px, Sizing, StyleEntry, StyleId, ValueState};
+use kpui::prelude::{
+    AppSetup, ColorVal, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId, ValueState,
+};
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
 use kpui::types::{Color, Corners, StateMask};
 
@@ -16,6 +18,8 @@ use crate::workbench_app::theme::{ThemeColors, rgba};
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SettingsStyles {
     pub(crate) header: StyleId,
+    pub(crate) header_group: StyleId,
+    pub(crate) header_title: StyleId,
     pub(crate) sidebar: StyleId,
     pub(crate) search_box: StyleId,
     pub(crate) search_box_active: StyleId,
@@ -34,13 +38,23 @@ pub(crate) struct SettingsStyles {
     pub(crate) quota_row: StyleId,
 }
 
+struct SidebarStyles {
+    header: StyleId,
+    header_group: StyleId,
+    header_title: StyleId,
+    sidebar: StyleId,
+    search_box: StyleId,
+    search_box_active: StyleId,
+    nav_item: StyleId,
+    nav_item_active: StyleId,
+}
+
 /// Registers every Winc-grade Settings card, switch, badge, and sidebar control style.
 pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<SettingsStyles, RegisterError> {
-    let (header, sidebar, search_box, search_box_active, nav_item, nav_item_active) =
-        register_sidebar(setup, colors)?;
+    let nav = register_sidebar(setup, colors)?;
     let (main_col, section_card, setting_row, setting_text_col, quota_row) =
         register_content(setup, colors)?;
     let (
@@ -52,12 +66,14 @@ pub(crate) fn register(
         trust_badge_ok,
     ) = register_controls(setup, colors)?;
     Ok(SettingsStyles {
-        header,
-        sidebar,
-        search_box,
-        search_box_active,
-        nav_item,
-        nav_item_active,
+        header: nav.header,
+        header_group: nav.header_group,
+        header_title: nav.header_title,
+        sidebar: nav.sidebar,
+        search_box: nav.search_box,
+        search_box_active: nav.search_box_active,
+        nav_item: nav.nav_item,
+        nav_item_active: nav.nav_item_active,
         main_col,
         section_card,
         setting_row,
@@ -76,7 +92,7 @@ pub(crate) fn register(
 fn register_sidebar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
+) -> Result<SidebarStyles, RegisterError> {
     let nav_width = Sizing::Grow {
         weight: 1.0,
         min: Some(Px(168.0)),
@@ -97,6 +113,39 @@ fn register_sidebar(
         colors.divider,
         Px(0.0),
     )?;
+    // Use generous gap and explicit minimum title width because intrinsic text sizing
+    // underestimates full-width CJK glyph advances.
+    let header_group = container(
+        setup,
+        row(
+            Sizing::FitContent,
+            Sizing::FitContent,
+            Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)),
+            AlignItems::Center,
+        )
+        .with_gap(Px(10.0)),
+        Color::TRANSPARENT,
+        colors.text_body,
+        Px(13.0),
+    )?;
+    let header_title = intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(Sizing::MinMax {
+                        min: Px(34.0),
+                        max: Px(64.0),
+                    })
+                    .with_height(Sizing::FitContent)
+                    .with_padding(Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0))),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_font_size(Px(13.0)),
+            ),
+    )?;
     let sidebar = container(
         setup,
         column(nav_width, grow(), Edges::all(Px(10.0)), AlignItems::Stretch).with_gap(Px(4.0)),
@@ -106,14 +155,16 @@ fn register_sidebar(
     )?;
     let (search_box, search_box_active) = register_search_boxes(setup, colors)?;
     let (nav_item, nav_item_active) = register_nav_items(setup, colors)?;
-    Ok((
+    Ok(SidebarStyles {
         header,
+        header_group,
+        header_title,
         sidebar,
         search_box,
         search_box_active,
         nav_item,
         nav_item_active,
-    ))
+    })
 }
 
 /// Registers idle and focused sidebar search input styles.
@@ -286,12 +337,18 @@ fn register_controls(
         colors.input_border,
         Px(8.0),
     )?;
+    // Reserve minimum pill width and symmetric side padding so 3-char CJK badges never
+    // clip or drift right under half-width intrinsic text estimation.
     let badge_layout = row(
-        Sizing::FitContent,
-        fixed(20.0),
-        Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
+        Sizing::MinMax {
+            min: Px(56.0),
+            max: Px(96.0),
+        },
+        fixed(22.0),
+        Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
         AlignItems::Center,
-    );
+    )
+    .with_justify_content(JustifyContent::Start);
     let trust_badge_locked = card(
         setup,
         badge_layout,

@@ -39,7 +39,7 @@ pub(super) fn setting_row(
             |writer| {
                 writer.container(
                     node.child(2),
-                    context.styles.shell.frame.topbar_group,
+                    context.styles.shell.settings.header_group,
                     |writer| {
                         writer.text_styled(node.child(3), context.styles.text.body, title);
                         if locked_by_trust {
