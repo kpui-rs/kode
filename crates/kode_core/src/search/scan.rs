@@ -2,6 +2,7 @@
 
 //! File validation and dirty-snapshot selection for global search.
 
+mod exact;
 mod window;
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -9,6 +10,7 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use super::engine::SearchSource;
 use super::types::{SearchHit, SearchMode, SearchModeNotice, SearchQuery, SearchTruncationReason};
 use super::walk::SearchFile;
+use exact::scan_exact;
 use window::scan_windows;
 
 /// Maximum logical UTF-8 bytes for exact full-document regex in workspace search.
@@ -115,7 +117,11 @@ fn scan_reader<R: Read + Seek + ?Sized>(
     if reader.seek(SeekFrom::Start(0)).is_err() {
         return skipped(FileSkip::Unreadable);
     }
-    scan_windows(reader, path, query, remaining_hits, remaining_bytes, cancel)
+    if query.mode() == SearchMode::Regex {
+        scan_exact(reader, path, query, remaining_hits, remaining_bytes, cancel)
+    } else {
+        scan_windows(reader, path, query, remaining_hits, remaining_bytes, cancel)
+    }
 }
 
 /// Incrementally rejects binary, invalid UTF-8, and explicitly oversized inputs.

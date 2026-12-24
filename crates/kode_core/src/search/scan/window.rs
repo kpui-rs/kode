@@ -44,6 +44,17 @@ impl WindowState {
     }
 }
 
+/// Immutable inputs shared by each bounded window pass.
+#[derive(Clone, Copy)]
+struct WindowRequest<'a> {
+    path: &'a str,
+    query: &'a SearchQuery,
+    kernel_query: &'a BufferSearchQuery,
+    remaining_hits: usize,
+    remaining_bytes: usize,
+    cancel: &'a super::super::types::CancelToken,
+}
+
 /// Reads bounded chunks and asks the shared `kode_buffer::search` kernel for every match.
 pub(super) fn scan_windows<R: Read + ?Sized>(
     reader: &mut R,
@@ -54,6 +65,14 @@ pub(super) fn scan_windows<R: Read + ?Sized>(
     cancel: &super::super::types::CancelToken,
 ) -> FileScan {
     let kernel_query = kernel_query(query);
+    let request = WindowRequest {
+        path,
+        query,
+        kernel_query: &kernel_query,
+        remaining_hits,
+        remaining_bytes,
+        cancel,
+    };
     let target = SEARCH_CORE_BYTES + SEARCH_OVERLAP_BYTES + 4;
     let mut buffer = Vec::with_capacity(target);
     let mut state = WindowState::new();
@@ -102,18 +121,7 @@ pub(super) fn scan_windows<R: Read + ?Sized>(
             Ok(window) => window,
             Err(_) => return skipped(FileSkip::InvalidUtf8),
         };
-        match process_window(
-            window,
-            core_len,
-            eof,
-            path,
-            query,
-            &kernel_query,
-            remaining_hits,
-            remaining_bytes,
-            cancel,
-            &mut state,
-        ) {
+        match process_window(window, core_len, eof, request, &mut state) {
             Ok(Some(reason)) => return completed(state.hits, Some(reason)),
             Ok(None) => {}
             Err(reason) => return skipped(reason),
@@ -123,27 +131,34 @@ pub(super) fn scan_windows<R: Read + ?Sized>(
     completed(state.hits, None)
 }
 
+/// Runs the shared kernel for one already validated UTF-8 window.
+fn window_matches(
+    window: &str,
+    kernel_query: &BufferSearchQuery,
+) -> Result<Vec<kode_buffer::SearchMatch>, FileSkip> {
+    let buffer = TextBuffer::new(window).map_err(|_| FileSkip::InvalidUtf8)?;
+    kernel_query
+        .find_all(&buffer, buffer.revision(), &BufferCancelToken::new())
+        .map_err(|_| FileSkip::InvalidUtf8)
+}
+
 /// Searches one UTF-8 window and updates locations, overlap state, and bounded hit storage.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "window scanning needs all explicit budget and position state"
-)]
 fn process_window(
     window: &str,
     core_len: usize,
     eof: bool,
-    path: &str,
-    query: &SearchQuery,
-    kernel_query: &BufferSearchQuery,
-    remaining_hits: usize,
-    remaining_bytes: usize,
-    cancel: &super::super::types::CancelToken,
+    request: WindowRequest<'_>,
     state: &mut WindowState,
 ) -> Result<Option<SearchTruncationReason>, FileSkip> {
-    let buffer = TextBuffer::new(window).map_err(|_| FileSkip::InvalidUtf8)?;
-    let matches = kernel_query
-        .find_all(&buffer, buffer.revision(), &BufferCancelToken::new())
-        .map_err(|_| FileSkip::InvalidUtf8)?;
+    let WindowRequest {
+        path,
+        query,
+        kernel_query,
+        remaining_hits,
+        remaining_bytes,
+        cancel,
+    } = request;
+    let matches = window_matches(window, kernel_query)?;
     let mut cursor = 0_usize;
     for found in matches {
         if cancel.is_cancelled() {
@@ -288,7 +303,7 @@ enum EdgeByte {
 }
 
 /// Applies the existing identifier-like word-boundary rule at both match edges.
-fn is_whole_word(
+pub(super) fn is_whole_word(
     bytes: &[u8],
     start: usize,
     end: usize,
@@ -332,7 +347,7 @@ fn next_char_boundary(text: &str, offset: usize) -> usize {
 }
 
 /// Advances one-based byte line and column counters over consumed UTF-8 bytes.
-fn advance_position(bytes: &[u8], line: &mut u64, column: &mut u64) {
+pub(super) fn advance_position(bytes: &[u8], line: &mut u64, column: &mut u64) {
     for byte in bytes {
         if *byte == b'\n' {
             *line = line.saturating_add(1);

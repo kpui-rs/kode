@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod c4;
+mod c4rw;
 mod k3_07;
 
 use crate::search::{GlobalSearchEngine, SearchBatch, SearchQuery};

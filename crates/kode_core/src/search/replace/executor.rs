@@ -5,11 +5,15 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use kode_buffer::{ByteOffset, Edit, EditTransaction, TextBuffer};
+use kode_buffer::{
+    BufferError, ByteOffset, Edit, EditTransaction, SaveOutcome, TextBuffer, UndoTree,
+};
 
-use crate::services::document::{DocumentRegistry, ResourceId};
+use crate::services::document::{DocumentRegistry, ResourceId, ResourceKey};
 
-use super::{ReplaceAllReport, ReplaceItemOutcome, ReplacePlanItem, SourceKind, StaleReason};
+use super::{
+    DiskFingerprint, ReplaceAllReport, ReplaceItemOutcome, ReplacePlanItem, SourceKind, StaleReason,
+};
 
 /// Re-resolves authoritative ownership and verifies plan items before execution.
 ///
@@ -48,54 +52,58 @@ impl RegistryReplaceGuard {
 impl ReplaceOwnerGuard for RegistryReplaceGuard {
     /// Re-resolves the owner through the registry and verifies all captured state.
     fn verify_item(&self, item: &ReplacePlanItem) -> Result<(), StaleReason> {
-        if item.workspace_generation != self.workspace_generation {
-            return Err(StaleReason::WorkspaceGenerationMismatch);
-        }
         let registry = self
             .registry
             .lock()
             .map_err(|_| StaleReason::OwnerUnresolved)?;
-        match item.source_kind {
-            SourceKind::OpenDocument => {
-                let Some(document_id) = item.document_id else {
-                    return Err(StaleReason::OwnerUnresolved);
-                };
-                let Some(entry) = registry.document(document_id) else {
-                    // Document was closed; if it was dirty, that is a discard transition.
-                    return Err(StaleReason::DirtyToClosedDiscarded);
-                };
-                if entry.resource_id() != item.resource_id {
-                    return Err(StaleReason::OwnerUnresolved);
-                }
-                let current_revision = entry.buffer().revision().raw();
-                if item.document_revision != Some(current_revision) {
-                    return Err(StaleReason::RevisionMismatch);
-                }
-                let current_source_gen = entry.buffer().source_generation().raw();
-                if item.source_generation != Some(current_source_gen) {
-                    return Err(StaleReason::RevisionMismatch);
-                }
-                verify_expected_text(entry.buffer(), item)
-            }
-            SourceKind::ClosedFile => {
-                // If the file is now open in the registry, the owner changed.
-                let key = crate::services::document::ResourceKey::File(
-                    std::fs::canonicalize(&item.path).map_err(|_| StaleReason::OwnerUnresolved)?,
-                );
-                if let Some(entry) = registry.document_for_key(&key) {
-                    if entry.buffer().is_dirty() {
-                        return Err(StaleReason::ClosedToOpenDirty);
-                    }
-                    return Err(StaleReason::OwnerUnresolved);
-                }
-                verify_disk_fingerprint(item)
-            }
-        }
+        verify_registry_item(&registry, self.workspace_generation, item)
     }
 
     /// Returns the pinned workspace generation.
     fn workspace_generation(&self) -> u64 {
         self.workspace_generation
+    }
+}
+
+/// Verifies an item against an already locked authoritative registry.
+fn verify_registry_item(
+    registry: &DocumentRegistry,
+    workspace_generation: u64,
+    item: &ReplacePlanItem,
+) -> Result<(), StaleReason> {
+    if item.workspace_generation != workspace_generation {
+        return Err(StaleReason::WorkspaceGenerationMismatch);
+    }
+    match item.source_kind {
+        SourceKind::OpenDocument => {
+            let Some(document_id) = item.document_id else {
+                return Err(StaleReason::OwnerUnresolved);
+            };
+            let Some(entry) = registry.document(document_id) else {
+                return Err(StaleReason::DirtyToClosedDiscarded);
+            };
+            if entry.resource_id() != item.resource_id {
+                return Err(StaleReason::OwnerUnresolved);
+            }
+            if item.document_revision != Some(entry.buffer().revision().raw())
+                || item.source_generation != Some(entry.buffer().source_generation().raw())
+            {
+                return Err(StaleReason::RevisionMismatch);
+            }
+            verify_expected_text(entry.buffer(), item)
+        }
+        SourceKind::ClosedFile => {
+            let canonical =
+                std::fs::canonicalize(&item.path).map_err(|_| StaleReason::OwnerUnresolved)?;
+            let key = ResourceKey::File(canonical);
+            if let Some(entry) = registry.document_for_key(&key) {
+                if entry.buffer().is_dirty() {
+                    return Err(StaleReason::ClosedToOpenDirty);
+                }
+                return Err(StaleReason::OwnerUnresolved);
+            }
+            verify_disk_fingerprint(item)
+        }
     }
 }
 
@@ -113,16 +121,18 @@ fn verify_expected_text(buffer: &TextBuffer, item: &ReplacePlanItem) -> Result<(
     Ok(())
 }
 
-/// Verifies the on-disk fingerprint still matches the planned capture.
+/// Verifies physical identity, modified stamp, size, and content digest together.
 fn verify_disk_fingerprint(item: &ReplacePlanItem) -> Result<(), StaleReason> {
     let Some(expected) = item.disk_fingerprint else {
-        return Ok(());
-    };
-    let metadata = std::fs::metadata(&item.path).map_err(|_| StaleReason::FingerprintMismatch)?;
-    if metadata.len() != expected.file_size {
         return Err(StaleReason::FingerprintMismatch);
+    };
+    let actual =
+        DiskFingerprint::capture(&item.path).map_err(|_| StaleReason::FingerprintMismatch)?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(StaleReason::FingerprintMismatch)
     }
-    Ok(())
 }
 
 /// Executes replace-all plans with per-item authoritative verification.
@@ -147,107 +157,140 @@ impl<'a> ReplaceAllExecutor<'a> {
         Self { guard, registry }
     }
 
-    /// Executes all plan items, returning explicit per-item outcomes.
+    /// Executes closed-file plans, or rejects open plans that lack an explicit undo owner.
     ///
-    /// Items are grouped by resource so each document is mutated atomically in
-    /// descending offset order. Every item is verified immediately before its
-    /// resource group executes; stale items are reported without side effects.
+    /// Open documents must use [`ReplaceAllExecutor::execute_with_history`]. This prevents the
+    /// compatibility entry point from silently discarding inverses or corrupting prior history.
     pub fn execute(&self, plan: &[ReplacePlanItem]) -> ReplaceAllReport {
+        self.execute_internal(plan, None)
+    }
+
+    /// Executes a plan with the caller's authoritative history for open-document mutations.
+    ///
+    /// The same `UndoTree` must own every open document in the plan. Each open group is applied
+    /// as one coalescing-barrier transaction while its registry lock remains held.
+    pub fn execute_with_history(
+        &self,
+        plan: &[ReplacePlanItem],
+        history: &mut UndoTree,
+    ) -> ReplaceAllReport {
+        self.execute_internal(plan, Some(history))
+    }
+
+    /// Groups resources and carries the optional history through each locked group execution.
+    fn execute_internal(
+        &self,
+        plan: &[ReplacePlanItem],
+        mut history: Option<&mut UndoTree>,
+    ) -> ReplaceAllReport {
         let mut report = ReplaceAllReport::default();
         let mut groups: BTreeMap<ResourceId, Vec<&ReplacePlanItem>> = BTreeMap::new();
         for item in plan {
             groups.entry(item.resource_id).or_default().push(item);
         }
-        for (resource_id, items) in groups {
-            let outcome = self.execute_group(resource_id, &items);
-            report.outcomes.push((resource_id, outcome));
+        for (_, items) in groups {
+            let outcome = self.execute_group(&items, &mut history);
+            report.outcomes.push((items[0].resource_id, outcome));
         }
         report
     }
 
-    /// Executes one resource group atomically after verifying every item.
+    /// Revalidates every item both before locking and again under the registry lock.
     fn execute_group(
         &self,
-        resource_id: ResourceId,
         items: &[&ReplacePlanItem],
+        history: &mut Option<&mut UndoTree>,
     ) -> ReplaceItemOutcome {
-        // Verify all items in the group before any mutation.
+        let Some(first) = items.first() else {
+            return ReplaceItemOutcome::Failed {
+                error: String::from("empty replace group"),
+            };
+        };
+        if items.iter().any(|item| {
+            item.source_kind != first.source_kind
+                || item.document_id != first.document_id
+                || (first.source_kind == SourceKind::ClosedFile
+                    && item.path.as_path() != first.path.as_path())
+        }) {
+            return ReplaceItemOutcome::Stale {
+                reason: StaleReason::OwnerUnresolved,
+            };
+        }
         for item in items {
             if let Err(reason) = self.guard.verify_item(item) {
                 return ReplaceItemOutcome::Stale { reason };
             }
         }
-        let source_kind = items[0].source_kind;
-        match source_kind {
-            SourceKind::OpenDocument => self.execute_open_group(resource_id, items),
-            SourceKind::ClosedFile => self.execute_closed_group(resource_id, items),
+        let mut registry = match self.registry.lock() {
+            Ok(registry) => registry,
+            Err(_) => {
+                return ReplaceItemOutcome::Failed {
+                    error: String::from("document registry lock poisoned"),
+                };
+            }
+        };
+        // This second pass is intentionally under the same lock used for mutation/publication.
+        for item in items {
+            if let Err(reason) =
+                verify_registry_item(&registry, self.guard.workspace_generation(), item)
+            {
+                return ReplaceItemOutcome::Stale { reason };
+            }
+        }
+        match first.source_kind {
+            SourceKind::OpenDocument => self.execute_open_group(&mut registry, items, history),
+            SourceKind::ClosedFile => self.execute_closed_group(&registry, items),
         }
     }
 
-    /// Applies replacements to an open document through one undoable transaction.
+    /// Applies one open-document group through the caller's `UndoTree`, never directly to history-less storage.
     fn execute_open_group(
         &self,
-        _resource_id: ResourceId,
+        registry: &mut DocumentRegistry,
         items: &[&ReplacePlanItem],
+        history: &mut Option<&mut UndoTree>,
     ) -> ReplaceItemOutcome {
         let Some(document_id) = items[0].document_id else {
             return ReplaceItemOutcome::Failed {
-                error: "open document item missing document identity".to_string(),
+                error: String::from("open document item missing document identity"),
             };
         };
-        let mut registry = match self.registry.lock() {
-            Ok(guard) => guard,
-            Err(_) => {
-                return ReplaceItemOutcome::Failed {
-                    error: "document registry lock poisoned".to_string(),
-                };
+        for item in items {
+            if let Err(reason) =
+                verify_registry_item(registry, self.guard.workspace_generation(), item)
+            {
+                return ReplaceItemOutcome::Stale { reason };
             }
+        }
+        let Some(history) = history.as_deref_mut() else {
+            return ReplaceItemOutcome::Failed {
+                error: String::from(
+                    "open document replace-all requires execute_with_history for undo ownership",
+                ),
+            };
         };
         let Some(entry) = registry.document_mut(document_id) else {
             return ReplaceItemOutcome::Stale {
                 reason: StaleReason::DirtyToClosedDiscarded,
             };
         };
-        // Re-verify revision under the registry lock to close the check-act race.
-        let current_revision = entry.buffer().revision().raw();
-        if items[0].document_revision != Some(current_revision) {
-            return ReplaceItemOutcome::Stale {
-                reason: StaleReason::RevisionMismatch,
-            };
-        }
-        let mut sorted: Vec<&&ReplacePlanItem> = items.iter().collect();
-        sorted.sort_by_key(|item| std::cmp::Reverse(item.utf8_range.start));
-        let revision = entry.buffer().revision();
-        let edits: Vec<Edit> = sorted
-            .iter()
-            .map(|item| {
-                Edit::new(
-                    ByteOffset(item.utf8_range.start),
-                    ByteOffset(item.utf8_range.end),
-                    &item.replacement_text,
-                )
-            })
-            .collect();
-        let transaction = EditTransaction::new(revision, edits, None, None);
-        match entry.buffer_mut().apply_transaction(&transaction) {
-            Ok(_) => ReplaceItemOutcome::Replaced,
+        let transaction = replacement_transaction(entry.buffer(), items);
+        history.break_coalescing();
+        match history.apply(entry.buffer_mut(), transaction) {
+            Ok(()) => ReplaceItemOutcome::Replaced,
             Err(error) => ReplaceItemOutcome::Failed {
                 error: format!("open document transaction failed: {error}"),
             },
         }
     }
 
-    /// Applies replacements to a closed file via decode-transform-reencode atomic save.
+    /// Applies a closed group while the caller holds the registry lock through final publication.
     fn execute_closed_group(
         &self,
-        _resource_id: ResourceId,
+        registry: &DocumentRegistry,
         items: &[&ReplacePlanItem],
     ) -> ReplaceItemOutcome {
         let path = &items[0].path;
-        // Re-verify disk fingerprint immediately before opening.
-        if let Err(reason) = verify_disk_fingerprint(items[0]) {
-            return ReplaceItemOutcome::Stale { reason };
-        }
         let mut buffer = match TextBuffer::open(path) {
             Ok(buffer) => buffer,
             Err(error) => {
@@ -256,37 +299,104 @@ impl<'a> ReplaceAllExecutor<'a> {
                 };
             }
         };
-        // Verify expected text against the freshly decoded buffer.
+        // Re-resolve after opening so a path swap cannot pair old bytes with a new target.
         for item in items {
+            if let Err(reason) =
+                verify_registry_item(registry, self.guard.workspace_generation(), item)
+            {
+                return ReplaceItemOutcome::Stale { reason };
+            }
             if let Err(reason) = verify_expected_text(&buffer, item) {
                 return ReplaceItemOutcome::Stale { reason };
             }
         }
-        let mut sorted: Vec<&&ReplacePlanItem> = items.iter().collect();
-        sorted.sort_by_key(|item| std::cmp::Reverse(item.utf8_range.start));
-        let revision = buffer.revision();
-        let edits: Vec<Edit> = sorted
-            .iter()
-            .map(|item| {
-                Edit::new(
-                    ByteOffset(item.utf8_range.start),
-                    ByteOffset(item.utf8_range.end),
-                    &item.replacement_text,
-                )
-            })
-            .collect();
-        let transaction = EditTransaction::new(revision, edits, None, None);
+        let transaction = replacement_transaction(&buffer, items);
         if let Err(error) = buffer.apply_transaction(&transaction) {
             return ReplaceItemOutcome::Failed {
                 error: format!("closed file transaction failed: {error}"),
             };
         }
-        // Save re-encodes with the original encoding/BOM/EOL and publishes atomically.
+        // Final owner and content-identity check occurs immediately before the durable publish.
+        for item in items {
+            if let Err(reason) =
+                verify_registry_item(registry, self.guard.workspace_generation(), item)
+            {
+                return ReplaceItemOutcome::Stale { reason };
+            }
+        }
         match buffer.save() {
-            Ok(_) => ReplaceItemOutcome::Replaced,
+            Ok(outcome) => map_save_outcome(outcome, items.len()),
+            Err(BufferError::ExternalConflict) => ReplaceItemOutcome::Stale {
+                reason: StaleReason::FingerprintMismatch,
+            },
             Err(error) => ReplaceItemOutcome::Failed {
                 error: format!("closed file save failed: {error}"),
             },
         }
     }
 }
+
+/// Builds one descending-offset transaction after the caller has verified every source range.
+fn replacement_transaction(buffer: &TextBuffer, items: &[&ReplacePlanItem]) -> EditTransaction {
+    let mut sorted: Vec<&ReplacePlanItem> = items.to_vec();
+    sorted.sort_by_key(|item| std::cmp::Reverse(item.utf8_range.start));
+    let edits: Vec<Edit> = sorted
+        .into_iter()
+        .map(|item| {
+            Edit::new(
+                ByteOffset(item.utf8_range.start),
+                ByteOffset(item.utf8_range.end),
+                item.replacement_text.as_str(),
+            )
+        })
+        .collect();
+    EditTransaction::new(buffer.revision(), edits, None, None)
+}
+
+/// Preserves every durable, aborted, and recovery save state as an explicit replacement outcome.
+fn map_save_outcome(outcome: SaveOutcome, applied: usize) -> ReplaceItemOutcome {
+    match outcome {
+        SaveOutcome::Committed { .. } => ReplaceItemOutcome::Replaced,
+        SaveOutcome::CommittedRemapPending { revision, path } => ReplaceItemOutcome::Partial {
+            applied,
+            error: format!(
+                "replacement committed at revision {} but remap is pending for {}",
+                revision.raw(),
+                path.display()
+            ),
+        },
+        SaveOutcome::CommittedDurabilityUncertain {
+            saved_revision,
+            current_revision,
+            dirty,
+        } => ReplaceItemOutcome::Partial {
+            applied,
+            error: format!(
+                "replacement durability is uncertain at revision {} (current {}); dirty={dirty}",
+                saved_revision.raw(),
+                current_revision.raw()
+            ),
+        },
+        SaveOutcome::Aborted { phase, error } => {
+            if error == BufferError::ExternalConflict {
+                ReplaceItemOutcome::Stale {
+                    reason: StaleReason::FingerprintMismatch,
+                }
+            } else {
+                ReplaceItemOutcome::Failed {
+                    error: format!("closed file save aborted during {phase:?}: {error}"),
+                }
+            }
+        }
+        SaveOutcome::RecoveryRequired { revision, path } => ReplaceItemOutcome::Failed {
+            error: format!(
+                "closed file save requires recovery at revision {} for {}",
+                revision.raw(),
+                path.display()
+            ),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests;

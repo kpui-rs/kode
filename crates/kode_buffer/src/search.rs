@@ -2,8 +2,12 @@
 
 //! Cancellable literal and full regular-expression search over document snapshots.
 
+mod error;
+
 #[cfg(test)]
 mod tests;
+
+pub use error::SearchError;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,16 +112,30 @@ impl SearchQuery {
     ///
     /// Regular-expression queries on documents at or below [`MAX_EXACT_REGEX_BYTES`] run one
     /// exact full-document pass so multiline patterns and zero-length advances are correct.
-    /// Larger documents retain the bounded overlapping-window streaming path.
+    /// Larger explicit regex queries are rejected; literal queries retain streaming search.
+    ///
+    /// This compatibility entry point maps the typed size-limit failure to
+    /// `BufferError::QueueFull`. Use [`SearchQuery::find_all_checked`] to retain its details.
     pub fn find_all(
         &self,
         buffer: &TextBuffer,
         revision: DocumentRevision,
         cancel: &CancelToken,
     ) -> Result<Vec<SearchMatch>, BufferError> {
+        self.find_all_checked(buffer, revision, cancel)
+            .map_err(SearchError::into_buffer_error)
+    }
+
+    /// Finds all matches while preserving an explicit oversized-regex error.
+    pub fn find_all_checked(
+        &self,
+        buffer: &TextBuffer,
+        revision: DocumentRevision,
+        cancel: &CancelToken,
+    ) -> Result<Vec<SearchMatch>, SearchError> {
         ensure_current(buffer, revision)?;
         if cancel.is_cancelled() {
-            return Err(BufferError::Cancelled);
+            return Err(BufferError::Cancelled.into());
         }
         let found = match self {
             Self::Literal {
@@ -127,7 +145,7 @@ impl SearchQuery {
             Self::Literal {
                 needle,
                 case_sensitive: false,
-            } => regex_matches(
+            } => literal_regex_matches(
                 buffer,
                 &format!("(?i:{})", escape_regex(needle)),
                 revision,
@@ -312,8 +330,8 @@ fn literal_matches(
     Ok(found)
 }
 
-/// Dispatches regex matching to an exact full-document pass or bounded streaming windows.
-fn regex_matches(
+/// Runs regex-backed Unicode case folding while preserving literal streaming above the budget.
+fn literal_regex_matches(
     buffer: &TextBuffer,
     pattern: &str,
     revision: DocumentRevision,
@@ -325,6 +343,23 @@ fn regex_matches(
     } else {
         streaming_regex_matches(&regex, buffer, revision, cancel)
     }
+}
+
+/// Runs explicit regex only as one exact full-document pass within the size budget.
+fn regex_matches(
+    buffer: &TextBuffer,
+    pattern: &str,
+    revision: DocumentRevision,
+    cancel: &CancelToken,
+) -> Result<Vec<SearchMatch>, SearchError> {
+    let regex = Regex::new(pattern).map_err(|_| BufferError::InvalidPattern)?;
+    if buffer.len() > MAX_EXACT_REGEX_BYTES {
+        return Err(SearchError::RegexSizeLimitExceeded {
+            document_bytes: buffer.len(),
+            limit: MAX_EXACT_REGEX_BYTES,
+        });
+    }
+    exact_regex_matches(&regex, buffer, revision, cancel).map_err(SearchError::from)
 }
 
 /// Runs one exact full-document regex pass, advancing zero-length matches by one scalar.

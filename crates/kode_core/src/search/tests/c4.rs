@@ -309,7 +309,43 @@ fn replace_all_reports_per_file_outcomes() {
     assert_eq!(report.replaced_count(), 0);
 }
 
-/// Closed UTF-16LE BOM file replace round-trips encoding through the buffer pipeline.
+/// A window boundary must not become an artificial start-of-document anchor.
+#[test]
+fn regex_anchor_ignores_artificial_window_boundaries() {
+    let mut content = vec![b'x'; 131_072];
+    content.extend_from_slice(b"needle");
+    let source = Arc::new(C4FixtureFs::from_files([("boundary.txt", content)]));
+    let (_, hits) = run_query(
+        source,
+        SearchQuery::new("^needle")
+            .with_regex(true)
+            .with_case_sensitive(true),
+    );
+    assert!(
+        hits.is_empty(),
+        "a window boundary must not manufacture a ^needle match: {hits:?}"
+    );
+}
+
+/// Exact regex retains a match whose full text spans several streaming windows.
+#[test]
+fn exact_regex_preserves_long_cross_window_matches() {
+    let mut content = vec![b'x'; 300_000];
+    content.extend_from_slice(b"needle");
+    let expected_len = content.len();
+    let source = Arc::new(C4FixtureFs::from_files([("long.txt", content)]));
+    let (_, hits) = run_query(
+        source,
+        SearchQuery::new("x+needle")
+            .with_regex(true)
+            .with_case_sensitive(true),
+    );
+    assert_eq!(hits.len(), 1, "expected one whole-document match: {hits:?}");
+    assert_eq!(hits[0].column, 1);
+    assert_eq!(hits[0].matched_text.len(), expected_len);
+}
+
+/// Closed UTF-16LE BOM replacement executes through the real guarded executor.
 #[test]
 fn closed_utf16le_bom_replace_round_trips_encoding() {
     let dir = std::env::temp_dir().join(format!(
@@ -322,45 +358,45 @@ fn closed_utf16le_bom_replace_round_trips_encoding() {
     std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("temp dir failed: {error}"));
     let path = dir.join("utf16le.txt");
 
-    // Build UTF-16LE BOM content: "hello world\n" encoded as UTF-16LE with BOM.
     let text = "hello world\n";
     let mut bytes = vec![0xff, 0xfe];
     for unit in text.encode_utf16() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
     std::fs::write(&path, &bytes).unwrap_or_else(|error| panic!("fixture write failed: {error}"));
+    let fingerprint = DiskFingerprint::capture(&path)
+        .unwrap_or_else(|error| panic!("fingerprint capture failed: {error}"));
+    let registry = Arc::new(Mutex::new(DocumentRegistry::new()));
+    let guard = RegistryReplaceGuard::new(Arc::clone(&registry), 1);
+    let executor = ReplaceAllExecutor::new(&guard, Arc::clone(&registry));
+    let item = ReplacePlanItem {
+        workspace_generation: 1,
+        resource_id: ResourceId::new(42),
+        source_kind: SourceKind::ClosedFile,
+        document_id: None,
+        document_revision: None,
+        source_generation: None,
+        disk_fingerprint: Some(fingerprint),
+        encoding_meta: EncodingMeta {
+            encoding: TextEncoding::Utf16Le,
+            has_bom: true,
+            line_ending: LineEnding::Lf,
+        },
+        utf8_range: 6..11,
+        expected_text: String::from("world"),
+        replacement_text: String::from("kode"),
+        path: path.clone(),
+        relative_path: String::from("utf16le.txt"),
+    };
 
-    let raw = std::fs::read(&path).unwrap_or_else(|error| panic!("fixture read failed: {error}"));
-    assert_eq!(&raw[..2], &[0xff, 0xfe], "BOM must be UTF-16LE");
-
-    // Open through TextBuffer (handles encoding detection), replace, and save.
-    let mut buffer =
-        kode_buffer::TextBuffer::open(&path).unwrap_or_else(|error| panic!("open failed: {error}"));
-    let content = buffer
-        .read_text()
-        .unwrap_or_else(|error| panic!("read_text failed: {error}"));
-    assert!(
-        content.contains("hello"),
-        "decoded content must contain hello"
+    let report = executor.execute(&[item]);
+    assert_eq!(
+        report.replaced_count(),
+        1,
+        "real executor did not replace the UTF-16LE file: {:?}",
+        report.outcomes
     );
 
-    let start = content
-        .find("world")
-        .unwrap_or_else(|| panic!("world not found"));
-    let edit = kode_buffer::Edit::new(
-        kode_buffer::ByteOffset(start as u64),
-        kode_buffer::ByteOffset((start + 5) as u64),
-        "kode",
-    );
-    let transaction = kode_buffer::EditTransaction::new(buffer.revision(), vec![edit], None, None);
-    buffer
-        .apply_transaction(&transaction)
-        .unwrap_or_else(|error| panic!("apply_transaction failed: {error}"));
-    buffer
-        .save()
-        .unwrap_or_else(|error| panic!("save failed: {error}"));
-
-    // Verify the saved file is still UTF-16LE with BOM and contains the replacement.
     let saved = std::fs::read(&path).unwrap_or_else(|error| panic!("saved read failed: {error}"));
     assert_eq!(&saved[..2], &[0xff, 0xfe], "saved BOM must remain UTF-16LE");
     let payload = &saved[2..];
