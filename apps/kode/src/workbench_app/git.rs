@@ -2,12 +2,17 @@
 
 //! Live Git repository and side-by-side diff state for one workbench workspace.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use kode_buffer::{ByteOffset, TextBuffer};
 use kode_core::workspace::GitFileStatus;
-use kode_git::{GitCliRepo, GitCommitOutcome, GitDiffSnapshot, HunkId, SideBySideView};
+use kode_git::{
+    BranchList, ChangeTreeEntry, FolderStateSummary, GitCliRepo, GitCommitOutcome, GitDiffSnapshot,
+    HunkId, RepoOpState, SideBySideView, aggregate_folder_states, build_change_entries,
+    detect_repo_op_state, list_branches,
+};
 use kpui::types::DocPx;
 
 /// Maximum buffer size materialized for synchronous worktree Git diffing.
@@ -22,16 +27,6 @@ pub(crate) struct GitChangedFile {
     pub(crate) status: GitFileStatus,
 }
 
-impl GitChangedFile {
-    /// Returns the compact Explorer and Commit badge for this status.
-    pub(crate) const fn badge(&self) -> &'static str {
-        match self.status.badge_text() {
-            Some(badge) => badge,
-            None => "M",
-        }
-    }
-}
-
 /// Repository panel state retained independently from the editor buffer.
 #[derive(Debug)]
 pub(crate) struct GitPanel {
@@ -40,6 +35,10 @@ pub(crate) struct GitPanel {
     branch: String,
     change_count: usize,
     changed_files: Vec<GitChangedFile>,
+    commit_entries: Vec<ChangeTreeEntry>,
+    folder_summaries: BTreeMap<String, FolderStateSummary>,
+    branches: BranchList,
+    repo_op_state: RepoOpState,
     diff: Option<GitDiffSnapshot>,
     diff_rows: u64,
     last_warning: Option<String>,
@@ -56,6 +55,10 @@ impl GitPanel {
             branch: String::from("No repository"),
             change_count: 0,
             changed_files: Vec::new(),
+            commit_entries: Vec::new(),
+            folder_summaries: BTreeMap::new(),
+            branches: BranchList::default(),
+            repo_op_state: RepoOpState::Normal,
             diff: None,
             diff_rows: 0,
             last_warning: None,
@@ -79,7 +82,60 @@ impl GitPanel {
         };
         self.changed_files = parse_changed_files(&status);
         self.change_count = self.changed_files.len();
+        self.refresh_commit_metadata();
         Ok(())
+    }
+
+    /// Refreshes tri-state index entries, collapsed-safe folder summaries, and branch metadata.
+    pub(crate) fn refresh_commit_metadata(&mut self) {
+        let Some(repo) = self.repo.as_ref() else {
+            self.commit_entries.clear();
+            self.folder_summaries.clear();
+            self.branches = BranchList::default();
+            self.repo_op_state = RepoOpState::Normal;
+            return;
+        };
+        if let Ok(snapshot) = repo.status() {
+            let entries = build_change_entries(snapshot.entries());
+            self.folder_summaries = aggregate_folder_states(&entries);
+            self.commit_entries = entries;
+            if let Some(head) = snapshot.branch().head() {
+                self.branch = match head {
+                    kode_git::GitHeadState::Branch(name) => name.clone(),
+                    kode_git::GitHeadState::Detached => String::from("detached"),
+                    _ => self.branch.clone(),
+                };
+            }
+        }
+        if let Ok(list) = list_branches(repo) {
+            self.branches = list;
+        }
+        self.repo_op_state = detect_repo_op_state(repo);
+    }
+
+    /// Exposes the live repository handle for commit, push, update, and branch flows.
+    pub(crate) const fn repo(&self) -> Option<&GitCliRepo> {
+        self.repo.as_ref()
+    }
+
+    /// Returns tri-state index entries used by the Commit panel.
+    pub(crate) fn commit_entries(&self) -> &[ChangeTreeEntry] {
+        &self.commit_entries
+    }
+
+    /// Returns aggregated tri-state folder summaries (including collapsed subtrees).
+    pub(crate) const fn folder_summaries(&self) -> &BTreeMap<String, FolderStateSummary> {
+        &self.folder_summaries
+    }
+
+    /// Returns the live local/remote branch inventory for the Branch popup.
+    pub(crate) const fn branches(&self) -> &BranchList {
+        &self.branches
+    }
+
+    /// Returns the active repository multi-step operation state.
+    pub(crate) const fn repo_op_state(&self) -> RepoOpState {
+        self.repo_op_state
     }
 
     /// Publishes one combined refresh notice, clearing it after complete success.
@@ -197,11 +253,6 @@ impl GitPanel {
     /// Returns the count of changed paths, excluding names and patch contents.
     pub(crate) const fn change_count(&self) -> usize {
         self.change_count
-    }
-
-    /// Returns the live changed-path projection used by Explorer and the Commit shell.
-    pub(crate) fn changed_files(&self) -> &[GitChangedFile] {
-        &self.changed_files
     }
 
     /// Resolves one path's current badge without maintaining a second Git status cache.

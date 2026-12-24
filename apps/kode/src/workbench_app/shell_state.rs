@@ -12,8 +12,11 @@ pub(crate) use self::drawer::{
     TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX, drawer_mode, effective_side_docks,
     split_bottom_height, split_bottom_tier,
 };
+use std::collections::BTreeSet;
+
 pub(crate) use self::panel::{
-    CommitGroup, DockArea, DockState, PanelId, PanelPlacement, StripeZone,
+    CommitActionPrompt, CommitGroup, DockArea, DockState, PanelId, PanelPlacement,
+    PendingPushRetry, StripeZone, UpdatePromptState,
 };
 pub(crate) use self::path::PathInterner;
 
@@ -36,6 +39,8 @@ pub(crate) enum ActiveInput {
     Editor,
     Search,
     Commit,
+    BranchFilter,
+    NewBranch,
 }
 
 /// Active inline prompt for creating a file or directory before filesystem mutation.
@@ -74,6 +79,17 @@ pub(crate) struct ShellState {
     pub(crate) search_regex: bool,
     pub(crate) commit_message: String,
     pub(crate) commit_group: CommitGroup,
+    pub(crate) commit_amend: bool,
+    pub(crate) commit_collapsed_folders: BTreeSet<String>,
+    pub(crate) commit_prompt: Option<CommitActionPrompt>,
+    pub(crate) pending_push_retry: Option<PendingPushRetry>,
+    pub(crate) commit_warning: Option<String>,
+    pub(crate) update_prompt: Option<UpdatePromptState>,
+    pub(crate) branch_filter: String,
+    pub(crate) new_branch_open: bool,
+    pub(crate) new_branch_name: String,
+    pub(crate) new_branch_checkout: bool,
+    pub(crate) new_branch_error: Option<String>,
     pub(crate) git_console: bool,
     pub(crate) problems_project: bool,
     pub(crate) notice: Option<String>,
@@ -123,6 +139,17 @@ impl Default for ShellState {
             search_regex: false,
             commit_message: String::new(),
             commit_group: CommitGroup::Status,
+            commit_amend: false,
+            commit_collapsed_folders: BTreeSet::new(),
+            commit_prompt: None,
+            pending_push_retry: None,
+            commit_warning: None,
+            update_prompt: None,
+            branch_filter: String::new(),
+            new_branch_open: false,
+            new_branch_name: String::new(),
+            new_branch_checkout: true,
+            new_branch_error: None,
             git_console: false,
             problems_project: false,
             notice: None,
@@ -135,6 +162,14 @@ impl ShellState {
     pub(crate) fn close_popup(&mut self) {
         self.open_popup = None;
         self.tab_overflow_page = 0;
+        self.new_branch_open = false;
+        self.new_branch_error = None;
+        if matches!(
+            self.active_input,
+            ActiveInput::BranchFilter | ActiveInput::NewBranch
+        ) {
+            self.active_input = ActiveInput::Editor;
+        }
     }
 
     /// Returns one panel's current placement.
@@ -276,6 +311,11 @@ impl ShellState {
                 self.active_input = ActiveInput::Editor;
             }
             ActiveInput::Commit if !self.is_active(PanelId::Commit) => {
+                self.active_input = ActiveInput::Editor;
+            }
+            ActiveInput::BranchFilter | ActiveInput::NewBranch
+                if self.open_popup != Some(PopupKind::Branch) =>
+            {
                 self.active_input = ActiveInput::Editor;
             }
             _ => {}

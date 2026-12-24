@@ -166,7 +166,11 @@ fn reduce_tool_view_message(
         WorkbenchMsg::GitConsole => state.shell.git_console = true,
         WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,
         WorkbenchMsg::ProblemsProject => state.shell.problems_project = true,
-        _ => {}
+        other => {
+            return crate::workbench_app::controller::git_commit::reduce_git_commit_message(
+                state, other,
+            );
+        }
     }
     Ok(())
 }

@@ -2,7 +2,7 @@
 
 //! Real Git CLI access, multi-repo topology, porcelain v2 status, and locked index publication.
 
-mod command;
+pub(crate) mod command;
 mod error;
 mod identity;
 mod index;
@@ -22,7 +22,7 @@ mod tests_g1_rework;
 #[cfg(test)]
 mod tests_recovery;
 #[cfg(test)]
-mod tests_support;
+pub(crate) mod tests_support;
 
 pub use error::GitError;
 pub use identity::{

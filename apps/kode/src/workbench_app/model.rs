@@ -2,9 +2,11 @@
 
 //! Redacted semantic snapshots and bounded v7 presentation projections.
 
+use std::collections::BTreeMap;
+
 use kode_buffer::{SavePhase, TextEncoding};
 use kode_core::services::{CloseNegotiationReport, ViewId};
-use kode_core::workspace::GitFileStatus;
+use kode_git::{BranchList, ChangeTreeEntry, FolderStateSummary, RepoOpState};
 
 use crate::explorer::ExplorerRow;
 use crate::search_panel::SearchPanelState;
@@ -131,14 +133,6 @@ pub(crate) struct OutlineRow {
     pub(crate) line: u64,
 }
 
-/// One changed path retained by the live Git panel for the Wave 5 Commit shell.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CommitFileView {
-    pub(crate) path: String,
-    pub(crate) badge: &'static str,
-    pub(crate) status: GitFileStatus,
-}
-
 /// Error and warning totals safe to show in the branchless statusbar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DiagnosticCounts {
@@ -204,7 +198,10 @@ pub(crate) struct WorkbenchView {
     pub(crate) terminal_label: String,
     pub(crate) search: SearchView,
     pub(crate) outline: Vec<OutlineRow>,
-    pub(crate) commit_files: Vec<CommitFileView>,
+    pub(crate) commit_entries: Vec<ChangeTreeEntry>,
+    pub(crate) commit_folders: BTreeMap<String, FolderStateSummary>,
+    pub(crate) branches: BranchList,
+    pub(crate) repo_op_state: RepoOpState,
     pub(crate) diagnostics: DiagnosticCounts,
     pub(crate) close: Option<CloseView>,
 }

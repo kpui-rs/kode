@@ -104,7 +104,7 @@ fn emit_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, popup: Popup
     match popup {
         PopupKind::Menu => emit_hamburger_menu(writer, context, menu),
         PopupKind::Project => emit_project_popup(writer, context, menu),
-        PopupKind::Branch => emit_branch_popup(writer, context, menu),
+        PopupKind::Branch => super::branch::emit(writer, context, menu),
         PopupKind::ExplorerMore => emit_explorer_popup(writer, context, menu),
         PopupKind::TabOverflow => emit_tab_overflow_popup(writer, context, menu),
     }
@@ -194,35 +194,6 @@ fn emit_project_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu
         IconId::Settings,
         "打开设置",
         command_action(context, Command::ToggleSettings),
-    );
-}
-
-/// Emits the topbar branch pill popup with real Git refresh, log, and Commit actions.
-fn emit_branch_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
-    popup_header(writer, context, menu.child(1), &context.view.branch);
-    popup_item(
-        writer,
-        context,
-        menu.child(2),
-        IconId::Refresh,
-        "刷新 Git 状态",
-        command_action(context, Command::RefreshExplorer),
-    );
-    popup_item(
-        writer,
-        context,
-        menu.child(3),
-        IconId::GitBranch,
-        "打开 Git 日志",
-        command_action(context, Command::OpenGitLog),
-    );
-    popup_item(
-        writer,
-        context,
-        menu.child(4),
-        IconId::Code,
-        "打开提交面板",
-        command_action(context, Command::OpenCommit),
     );
 }
 

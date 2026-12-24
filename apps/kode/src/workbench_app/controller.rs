@@ -6,6 +6,7 @@ mod actions;
 mod close;
 mod cursor;
 mod documents;
+pub(crate) mod git_commit;
 mod view;
 mod workspace;
 

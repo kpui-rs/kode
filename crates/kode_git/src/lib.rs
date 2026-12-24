@@ -12,9 +12,19 @@
 
 use core::fmt;
 
+pub mod commit_flow;
 pub mod diff;
 pub mod git;
 pub mod graph;
+
+pub use commit_flow::{
+    BranchEntry, BranchList, ChangeTreeEntry, CommitPreflightSnapshot, CommitResult,
+    FolderStateSummary, PushOutcome, RepoOpState, StageCheckState, UpdateOutcome,
+    aggregate_folder_states, aggregate_states, build_change_entries, capture_commit_preflight,
+    checkout_branch, commit_checked, create_branch, detect_repo_op_state, list_branches,
+    push_commit_oid, resolve_default_push_target, stage_folder, stage_whole_files,
+    status_entry_stage_state, unstage_folder, unstage_whole_files, update_project,
+};
 
 pub use diff::{
     DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary, DiffSummaryReason,

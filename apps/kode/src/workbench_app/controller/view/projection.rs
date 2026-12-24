@@ -8,8 +8,8 @@ use kpui::prelude::{Px, Size};
 
 use super::super::super::editor::DocumentTab;
 use super::super::super::model::{
-    CloseView, CommitFileView, DiagnosticCounts, EditorLineView, OutlineRow, SearchHitView,
-    SearchView, WorkbenchView, encoding_label,
+    CloseView, DiagnosticCounts, EditorLineView, OutlineRow, SearchHitView, SearchView,
+    WorkbenchView, encoding_label,
 };
 use super::super::super::shell_state::{
     DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
@@ -103,7 +103,16 @@ impl KodeWorkbench {
             terminal_label: self.terminal_projection(),
             search: self.search_projection(),
             outline: self.outline_projection(),
-            commit_files: self.commit_projection(),
+            commit_entries: self
+                .git
+                .commit_entries()
+                .iter()
+                .take(512)
+                .cloned()
+                .collect(),
+            commit_folders: self.git.folder_summaries().clone(),
+            branches: self.git.branches().clone(),
+            repo_op_state: self.git.repo_op_state(),
             diagnostics: DiagnosticCounts { errors, warnings },
             close: self
                 .pending_close_report()
@@ -187,20 +196,6 @@ impl KodeWorkbench {
                 })
                 .collect()
         })
-    }
-
-    /// Retains live Git paths for the minimal Wave 4 Commit shell.
-    fn commit_projection(&self) -> Vec<CommitFileView> {
-        self.git
-            .changed_files()
-            .iter()
-            .take(512)
-            .map(|file| CommitFileView {
-                path: file.path.clone(),
-                badge: file.badge(),
-                status: file.status,
-            })
-            .collect()
     }
 
     /// Returns a useful non-sensitive terminal lifecycle label.

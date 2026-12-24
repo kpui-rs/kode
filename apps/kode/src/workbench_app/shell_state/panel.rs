@@ -180,11 +180,37 @@ pub(crate) struct DockState {
     pub(crate) active: PanelId,
 }
 
-/// Commit list grouping preview retained for the Wave 5 WP-G2 implementation.
+/// Commit list grouping mode; switching modes never mutates the Git index.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum CommitGroup {
     #[default]
     Status,
     Directory,
     Flat,
+}
+
+/// Interactive confirmation prompt shown inside the Commit panel before staging/unstaging.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CommitActionPrompt {
+    /// Shown when clicking a partially staged (`◩`) file checkbox.
+    PartiallyStaged { path: String },
+    /// Shown when checking a file that currently has unsaved edits in an open editor tab.
+    DirtyOpenFile { path: String },
+}
+
+/// Retry banner state bound strictly to a commit OID whose push failed or was rejected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingPushRetry {
+    pub(crate) oid: String,
+    pub(crate) remote: String,
+    pub(crate) branch: String,
+    pub(crate) reason: String,
+    pub(crate) rejected: bool,
+}
+
+/// Guidance banner shown when `git pull --ff-only` cannot fast-forward cleanly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UpdatePromptState {
+    pub(crate) title: &'static str,
+    pub(crate) message: String,
 }
