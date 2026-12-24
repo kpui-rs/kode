@@ -71,6 +71,9 @@ impl Language {
     ];
 
     /// Selects a language from a path, matching exact special names before extensions.
+    ///
+    /// Returns `None` for unknown extensions so callers can fall back to plain text
+    /// without syntax highlighting. Unknown files are never silently defaulted to Rust.
     #[must_use]
     pub fn from_path(path: &str) -> Option<Self> {
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -164,6 +167,41 @@ impl Language {
                 | Self::Makefile
                 | Self::CMake
         )
+    }
+}
+
+/// Language resolution result with an explicit plain-text fallback for unknown files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LanguageResolution {
+    /// A built-in syntax-highlighted language was matched.
+    Highlighted(Language),
+    /// No built-in language matched; render as plain text without highlighting.
+    PlainText,
+}
+
+impl LanguageResolution {
+    /// Resolves a path to a language or the plain-text fallback.
+    ///
+    /// Unknown extensions (`.xyz`, `Makefile.custom`, extensionless names) resolve to
+    /// [`LanguageResolution::PlainText`], never to Rust or any other default language.
+    #[must_use]
+    pub fn from_path(path: &str) -> Self {
+        Language::from_path(path).map_or(Self::PlainText, Self::Highlighted)
+    }
+
+    /// Returns `true` when this resolution should skip syntax highlighting entirely.
+    #[must_use]
+    pub const fn is_plain_text(self) -> bool {
+        matches!(self, Self::PlainText)
+    }
+
+    /// Returns the matched language when highlighting applies.
+    #[must_use]
+    pub const fn language(self) -> Option<Language> {
+        match self {
+            Self::Highlighted(language) => Some(language),
+            Self::PlainText => None,
+        }
     }
 }
 
@@ -294,7 +332,36 @@ pub(super) fn is_type(language: Language, word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Language;
+    use super::{Language, LanguageResolution};
+
+    /// Unknown extensions and special-file variants resolve to plain text, never Rust.
+    #[test]
+    fn unknown_extensions_fall_back_to_plain_text() {
+        assert_eq!(Language::from_path("file.xyz"), None);
+        assert_eq!(Language::from_path("Makefile.custom"), None);
+        assert_eq!(Language::from_path("README"), None);
+        assert_eq!(Language::from_path("no_extension"), None);
+        assert_eq!(Language::from_path(".gitignore"), None);
+
+        assert_eq!(
+            LanguageResolution::from_path("file.xyz"),
+            LanguageResolution::PlainText
+        );
+        assert_eq!(
+            LanguageResolution::from_path("Makefile.custom"),
+            LanguageResolution::PlainText
+        );
+        assert_eq!(
+            LanguageResolution::from_path("main.rs"),
+            LanguageResolution::Highlighted(Language::Rust)
+        );
+        assert!(LanguageResolution::from_path("file.xyz").is_plain_text());
+        assert_eq!(LanguageResolution::from_path("file.xyz").language(), None);
+        assert_eq!(
+            LanguageResolution::from_path("main.rs").language(),
+            Some(Language::Rust)
+        );
+    }
 
     /// Locks extension lookup and special names to distinct grammar identities.
     #[test]

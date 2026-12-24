@@ -17,7 +17,7 @@ pub use cache::{
     HighlightCache, HighlightCacheStats, SyntaxCancellation, SyntaxEdit, SyntaxMetrics,
     SyntaxProgress, SyntaxSplice, SyntaxWorkBudget,
 };
-pub use lexer_fast::{FastLexer, Language};
+pub use lexer_fast::{FastLexer, Language, LanguageResolution};
 pub use source::{SyntaxError, SyntaxSource};
 
 /// Maximum number of physical lines processed by one incremental worker slice.

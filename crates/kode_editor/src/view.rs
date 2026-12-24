@@ -2,6 +2,7 @@
 
 //! Viewport-only editor rendering, document props, state rollback, and platform IME integration.
 
+mod anchor;
 mod document;
 mod driver;
 mod emit;
@@ -11,6 +12,9 @@ mod row_keys;
 mod rows;
 mod state;
 
+pub use anchor::{
+    AnchorAffinity, AnchorEdit, SelectionAnchor, ViewAnchor, remap_line_number, remap_offset,
+};
 pub use document::{EditorDocument, EditorTextSource, LineWindow, ViewError};
 pub use driver::{EditorDriver, EditorMsg};
 pub use kpui::text::session::{
