@@ -3,16 +3,17 @@
 //! Single-generation streamed scanning and bounded batch delivery.
 
 use std::mem::size_of;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use super::engine::SearchSource;
 use super::scan::{FileSkip, scan_candidate};
 use super::types::{
-    CancelToken, SearchBatch, SearchGeneration, SearchHit, SearchQuery, SearchTruncationReason,
+    CancelToken, SearchBatch, SearchGeneration, SearchHit, SearchModeNotice, SearchQuery,
+    SearchTruncationReason,
 };
 use super::walk::{SearchFile, walk_files};
 
@@ -75,6 +76,15 @@ pub(super) struct SearchMetrics {
     pub(super) workers_finished: AtomicUsize,
     pub(super) active_workers: AtomicUsize,
     pub(super) backpressure_events: AtomicUsize,
+    /// Tracks spawned threads that have not yet returned from `run_generation`.
+    ///
+    /// Incremented before `thread::spawn` and decremented after the thread function
+    /// returns, closing the race where a spawned thread has not yet entered its guard.
+    pub(super) spawned_not_finished: AtomicUsize,
+    /// Lock guarding the idle condition variable.
+    pub(super) idle_lock: Mutex<()>,
+    /// Notified when the last spawned worker returns.
+    pub(super) idle_condvar: Condvar,
 }
 
 struct WorkerGuard {
@@ -125,6 +135,7 @@ struct GenerationStats {
     dirty_revisions_dropped: usize,
     truncation_reason: Option<SearchTruncationReason>,
     unreported_files: usize,
+    mode_notices: Vec<SearchModeNotice>,
 }
 
 /// Traverses and scans one file at a time while preserving the global retention budget.
@@ -217,6 +228,8 @@ impl GenerationContext<'_> {
         {
             self.stats.truncation_reason = Some(reason);
         }
+        // Collect explicit mode notices before publishing hits.
+        self.stats.mode_notices.extend(scan.mode_notices);
         if !scan.hits.is_empty() && !self.send_file_hits(scan.hits, scan.dirty_revision, &file.path)
         {
             return false;
@@ -322,6 +335,7 @@ impl GenerationContext<'_> {
             files_skipped_invalid_utf8: self.stats.files_skipped_invalid_utf8,
             files_unreadable: self.stats.files_unreadable,
             dirty_revisions_dropped: self.stats.dirty_revisions_dropped,
+            mode_notices: self.stats.mode_notices.clone(),
         }
     }
 

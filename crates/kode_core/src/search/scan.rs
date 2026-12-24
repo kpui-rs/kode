@@ -7,9 +7,12 @@ mod window;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
 use super::engine::SearchSource;
-use super::types::{SearchHit, SearchQuery, SearchTruncationReason};
+use super::types::{SearchHit, SearchMode, SearchModeNotice, SearchQuery, SearchTruncationReason};
 use super::walk::SearchFile;
 use window::scan_windows;
+
+/// Maximum logical UTF-8 bytes for exact full-document regex in workspace search.
+pub(super) const MAX_EXACT_REGEX_BYTES: u64 = 8 * 1024 * 1024;
 
 const VALIDATION_CHUNK_BYTES: usize = 64 * 1024;
 
@@ -19,6 +22,7 @@ pub(super) struct FileScan {
     pub(super) truncation_reason: Option<SearchTruncationReason>,
     pub(super) skip: Option<FileSkip>,
     pub(super) dirty_revision: Option<u64>,
+    pub(super) mode_notices: Vec<SearchModeNotice>,
 }
 
 /// File-level condition counted in generation completion metadata.
@@ -40,8 +44,17 @@ pub(super) fn scan_candidate(
     cancel: &super::types::CancelToken,
 ) -> FileScan {
     if let Some(snapshot) = source.dirty_snapshot(&file.path) {
-        if u64::try_from(snapshot.content().len()).unwrap_or(u64::MAX) > query.max_file_bytes {
+        let logical_len = u64::try_from(snapshot.content().len()).unwrap_or(u64::MAX);
+        if logical_len > query.max_file_bytes {
             return truncated_file(SearchTruncationReason::FileSizeLimit);
+        }
+        // Regex above the exact budget must never silently return truncated results.
+        if query.mode() == SearchMode::Regex && logical_len > MAX_EXACT_REGEX_BYTES {
+            return mode_notice_file(SearchModeNotice::RegexSizeLimitExceeded {
+                path: file.path.clone(),
+                file_bytes: logical_len,
+                limit: MAX_EXACT_REGEX_BYTES,
+            });
         }
         let mut reader = Cursor::new(snapshot.content().as_bytes());
         let mut result = scan_reader(
@@ -57,6 +70,14 @@ pub(super) fn scan_candidate(
     }
     if file.len > query.max_file_bytes {
         return truncated_file(SearchTruncationReason::FileSizeLimit);
+    }
+    // Regex above the exact budget surfaces an explicit notice instead of silent truncation.
+    if query.mode() == SearchMode::Regex && file.len > MAX_EXACT_REGEX_BYTES {
+        return mode_notice_file(SearchModeNotice::RegexSizeLimitExceeded {
+            path: file.path.clone(),
+            file_bytes: file.len,
+            limit: MAX_EXACT_REGEX_BYTES,
+        });
     }
     let mut reader = match source.open_file_for_search(&file.path) {
         Ok(reader) => reader,
@@ -170,6 +191,7 @@ fn completed(hits: Vec<SearchHit>, truncation_reason: Option<SearchTruncationRea
         truncation_reason,
         skip: None,
         dirty_revision: None,
+        mode_notices: Vec::new(),
     }
 }
 
@@ -185,5 +207,17 @@ fn skipped(skip: FileSkip) -> FileScan {
         truncation_reason: None,
         skip: Some(skip),
         dirty_revision: None,
+        mode_notices: Vec::new(),
+    }
+}
+
+/// Builds a file result carrying only an explicit mode notice and no hits.
+fn mode_notice_file(notice: SearchModeNotice) -> FileScan {
+    FileScan {
+        hits: Vec::new(),
+        truncation_reason: None,
+        skip: None,
+        dirty_revision: None,
+        mode_notices: vec![notice],
     }
 }

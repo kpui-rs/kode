@@ -146,6 +146,26 @@ pub enum SearchTruncationReason {
     FileSizeLimit,
 }
 
+/// Explicit typed notice when the requested search mode cannot be honored exactly.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchModeNotice {
+    /// Regex was requested but the logical text exceeds the exact-regex byte budget.
+    RegexSizeLimitExceeded {
+        /// Normalized workspace-relative path of the affected file.
+        path: String,
+        /// Logical UTF-8 byte length that exceeded the budget.
+        file_bytes: u64,
+        /// Configured exact-regex byte budget.
+        limit: u64,
+    },
+    /// Only streaming exact literal matching is guaranteed above the regex budget.
+    ExactLiteralOnly {
+        /// Normalized workspace-relative path of the affected file.
+        path: String,
+    },
+}
+
 /// One 1-based line and byte-column literal or regex match.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchHit {
@@ -186,4 +206,6 @@ pub struct SearchBatch {
     pub files_unreadable: usize,
     /// Dirty snapshots that changed before their matches could be published.
     pub dirty_revisions_dropped: usize,
+    /// Explicit mode notices for files where the requested mode could not be honored.
+    pub mode_notices: Vec<SearchModeNotice>,
 }

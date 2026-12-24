@@ -155,7 +155,12 @@ fn process_window(
         let Ok(end) = usize::try_from(found.end().0) else {
             continue;
         };
-        if start >= core_len || end <= start || end > window.len() {
+        if start > core_len || end < start || end > window.len() {
+            continue;
+        }
+        // Defer matches starting at the core boundary to the next window, except at EOF
+        // where a zero-length match at the exact end must still be emitted.
+        if start == core_len && !(eof && end == start) {
             continue;
         }
         let absolute_start = state.core_start_offset.saturating_add(start as u64);
@@ -196,7 +201,14 @@ fn process_window(
         });
         state.retained_bytes = state.retained_bytes.saturating_add(payload_bytes);
         state.file_hit_count = state.file_hit_count.saturating_add(1);
-        state.next_allowed_offset = state.core_start_offset.saturating_add(end as u64);
+        // Advance past zero-length matches by one UTF-8 scalar to guarantee progress.
+        state.next_allowed_offset = if end > start {
+            state.core_start_offset.saturating_add(end as u64)
+        } else {
+            state
+                .core_start_offset
+                .saturating_add(next_char_boundary(window, start) as u64)
+        };
     }
     advance_position(
         &window.as_bytes()[cursor..core_len],
@@ -305,6 +317,18 @@ fn edge_is_word(edge: EdgeByte) -> bool {
         EdgeByte::Byte(byte) => byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii(),
         EdgeByte::Unknown => true,
     }
+}
+
+/// Returns the next UTF-8 scalar boundary strictly after `offset`.
+fn next_char_boundary(text: &str, offset: usize) -> usize {
+    if offset >= text.len() {
+        return text.len();
+    }
+    let mut next = offset + 1;
+    while next < text.len() && !text.is_char_boundary(next) {
+        next += 1;
+    }
+    next
 }
 
 /// Advances one-based byte line and column counters over consumed UTF-8 bytes.
