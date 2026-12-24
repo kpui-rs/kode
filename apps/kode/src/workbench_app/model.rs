@@ -178,6 +178,7 @@ impl CloseView {
 pub(crate) struct WorkbenchView {
     pub(crate) title: String,
     pub(crate) explorer_rows: Vec<ExplorerRow>,
+    pub(crate) explorer_total_rows: usize,
     pub(crate) editor_lines: Vec<EditorLineView>,
     pub(crate) editor_total_lines: u64,
     pub(crate) editor_error: Option<String>,
@@ -202,6 +203,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) terminal: crate::workbench_app::terminal::TerminalScreenView,
     pub(crate) search: SearchView,
     pub(crate) outline: Vec<OutlineRow>,
+    pub(crate) outline_total: usize,
     pub(crate) commit_entries: Vec<ChangeTreeEntry>,
     pub(crate) commit_folders: BTreeMap<String, FolderStateSummary>,
     pub(crate) branches: BranchList,

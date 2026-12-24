@@ -163,12 +163,8 @@ impl Application for WorkbenchApp {
                 diff_layout,
             );
             controller.git_log_mut().set_diff_viewport_rows(diff_rows);
-            let view = controller.view_for_viewport_with_scroll(
-                viewport,
-                drawer,
-                None,
-                state.0.shell.w6.scroll.terminal,
-            );
+            let view =
+                controller.view_for_viewport_with_panes(viewport, drawer, &state.0.shell.w6.scroll);
             (view, drawer, diff_toolbar, service_error)
         };
         let notice = state.0.shell.notice.as_deref().or(service_error.as_deref());
@@ -251,10 +247,10 @@ impl Application for WorkbenchApp {
             controller.git_log_mut().set_diff_viewport_rows(diff_rows);
             let term_cols = (viewport.width.0 / 8.5).floor().clamp(40.0, 240.0) as u16;
             let term_rows = match drawer {
-                DrawerMode::FullBody => ((viewport.height.0 - 120.0) / 18.0).floor(),
+                DrawerMode::FullBody => ((viewport.height.0 - 120.0) / 22.0).floor(),
                 DrawerMode::Split => {
                     ((shell_state::split_bottom_height(viewport.height.0, diff_toolbar) - 64.0)
-                        / 18.0)
+                        / 22.0)
                         .floor()
                 }
                 DrawerMode::Hidden => 24.0,

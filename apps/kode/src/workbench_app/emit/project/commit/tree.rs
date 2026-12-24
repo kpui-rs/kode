@@ -15,8 +15,24 @@ use crate::workbench_app::shell_state::{CommitGroup, ListViewport, side_dock_vis
 const STATUS_HEADER_KEY_BASE: u64 = 0x0100_0000;
 const FOLDER_KEY_BASE: u64 = 0x1000_0000;
 const FILE_KEY_BASE: u64 = 0x2000_0000;
-const COMMIT_HEADER_OVERHEAD_PX: f32 = 180.0;
-const COMMIT_ROW_HEIGHT_PX: f32 = 24.0;
+pub(crate) const COMMIT_HEADER_OVERHEAD_PX: f32 = 180.0;
+pub(crate) const COMMIT_ROW_HEIGHT_PX: f32 = 24.0;
+
+/// Counts the exact flattened commit-tree rows for the active grouping mode and collapse set.
+pub(crate) fn commit_tree_row_count(
+    entries: &[ChangeTreeEntry],
+    group: CommitGroup,
+    collapsed: &BTreeSet<String>,
+) -> usize {
+    if entries.is_empty() {
+        return 0;
+    }
+    match group {
+        CommitGroup::Flat => entries.len(),
+        CommitGroup::Status => build_status_rows(entries).len(),
+        CommitGroup::Directory => build_dir_tree_rows(entries, collapsed).len(),
+    }
+}
 
 /// One flattened row emitted through the shared bounded `ListViewport`.
 #[derive(Clone, Debug, PartialEq, Eq)]

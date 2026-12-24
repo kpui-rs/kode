@@ -3,10 +3,13 @@
 
 //! Daily editor keybindings, clipboard bridge, inline find bar, Git log filter, and auto-save.
 
+mod clipboard;
+
+pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};
 use kode_buffer::SearchDirection;
 use kpui::platform::PlatformCommand;
 
-use super::filter::{editor_owns_input, normalize_multiline_text};
+use super::filter::editor_owns_input;
 use super::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME};
 use super::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, with_notice};
 use crate::workbench_app::controller::KodeWorkbench;
@@ -89,6 +92,16 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
         }
         VK_W => {
             state.shell.suppress_ctrl_char = Some('w');
+            if let Ok(mut controller) = state.controller.try_borrow_mut()
+                && controller.is_diff_toolbar_active()
+            {
+                controller.git_log_mut().close_diff();
+                controller.sync_diff_active();
+                return Some(true);
+            }
+            if !editor_owns_input(state) {
+                return Some(false);
+            }
             let active_view = state
                 .controller
                 .try_borrow()
@@ -123,8 +136,9 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
     match virtual_key {
         VK_V => {
             state.shell.suppress_ctrl_char = Some('v');
-            if state.shell.active_input == ActiveInput::Terminal || editor_owns_input(state) {
+            if let Some(target) = clipboard::capture_paste_target(state) {
                 if state.window_id.is_defined() {
+                    state.shell.w6.pending_paste = Some(target);
                     state
                         .pending_commands
                         .push(PlatformCommand::RequestClipboardText {
@@ -151,18 +165,25 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
         }
         VK_X if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('x');
-            let selected = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| c.active_selected_text());
-            if let Some(text) = selected {
+            let cut = state.controller.try_borrow().ok().and_then(|c| {
+                let text = c.active_selected_text()?;
+                let (view_id, revision) = c.active_document_identity()?;
+                let (start, end) = c.active_view_state().selection_range()?;
+                Some((text, view_id.raw(), revision, start, end))
+            });
+            if let Some((text, view_raw, revision, start, end)) = cut {
+                state.shell.w6.pending_cut = Some(
+                    crate::workbench_app::shell_state::overlays::PendingCutTarget {
+                        window_raw: state.window_id.raw(),
+                        view_raw,
+                        revision,
+                        start,
+                        end,
+                    },
+                );
                 state
                     .pending_commands
                     .push(PlatformCommand::SetClipboardText { text });
-                return Some(with_notice(state, |c| {
-                    c.delete_forward_at_cursor().map(|_| ())
-                }));
             }
             Some(true)
         }
@@ -170,21 +191,20 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
     }
 }
 
-/// Extends editor selection on Shift+Arrow and Shift+Home/End.
+/// Extends editor selection on Shift+Arrow and exact line-edge Shift+Home/End.
 fn handle_shift_nav(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
-    let (dl, dc) = match virtual_key {
-        VK_UP => (-1, 0),
-        VK_DOWN => (1, 0),
-        VK_LEFT => (0, -1),
-        VK_RIGHT => (0, 1),
-        VK_HOME => (0, -4096),
-        VK_END => (0, 4096),
-        _ => return None,
-    };
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return Some(false);
     };
-    controller.extend_cursor_selection(dl, dc);
+    match virtual_key {
+        VK_UP => controller.extend_cursor_selection(-1, 0),
+        VK_DOWN => controller.extend_cursor_selection(1, 0),
+        VK_LEFT => controller.extend_cursor_selection(0, -1),
+        VK_RIGHT => controller.extend_cursor_selection(0, 1),
+        VK_HOME => controller.extend_cursor_column_edge(false),
+        VK_END => controller.extend_cursor_column_edge(true),
+        _ => return None,
+    }
     state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
     Some(true)
 }
@@ -277,9 +297,14 @@ fn run_find(state: &mut WorkbenchState, direction: SearchDirection) -> bool {
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return false;
     };
+    let view_state = controller.active_view_state();
     let from = match direction {
-        SearchDirection::Forward => controller.active_view_state().offset.saturating_add(1),
-        SearchDirection::Backward => controller.active_view_state().offset,
+        SearchDirection::Forward => view_state
+            .selection_range()
+            .map_or(view_state.offset, |(_, end)| end),
+        SearchDirection::Backward => view_state
+            .selection_range()
+            .map_or(view_state.offset, |(start, _)| start),
     };
     if let Some((start, end, idx, total)) =
         controller.find_in_active(&query, case_sensitive, from, direction)
@@ -291,63 +316,6 @@ fn run_find(state: &mut WorkbenchState, direction: SearchDirection) -> bool {
         state.shell.w6.find_match_status = Some("0/0".to_string());
     }
     true
-}
-
-/// Routes pasted clipboard text to whichever input sink currently owns focus.
-pub(super) fn handle_clipboard_text(state: &mut WorkbenchState, text: &str) -> bool {
-    if text.is_empty() {
-        return false;
-    }
-    match state.shell.active_input {
-        ActiveInput::Terminal => {
-            if let Ok(controller) = state.controller.try_borrow() {
-                controller.paste_terminal_async(text.to_string());
-            }
-            true
-        }
-        ActiveInput::Editor if editor_owns_input(state) => {
-            let normalized = normalize_multiline_text(text);
-            if normalized.is_empty() {
-                return false;
-            }
-            with_notice(state, |c| c.replace_selection_or_insert(&normalized))
-        }
-        ActiveInput::EditorFind => {
-            let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
-            if filtered.is_empty() {
-                return false;
-            }
-            state.shell.w6.find_query.push_str(&filtered);
-            run_find(state, SearchDirection::Forward)
-        }
-        ActiveInput::GitLogFilter => {
-            let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
-            if filtered.is_empty() {
-                return false;
-            }
-            state.shell.w6.git_log_query.push_str(&filtered);
-            let query = state.shell.w6.git_log_query.clone();
-            with_notice(state, |c| c.git_log_mut().set_text_filter(&query))
-        }
-        ActiveInput::Commit => {
-            let normalized = normalize_multiline_text(text);
-            if normalized.is_empty() {
-                return false;
-            }
-            state.shell.commit_message.push_str(&normalized);
-            true
-        }
-        ActiveInput::Search => {
-            let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
-            if filtered.is_empty() {
-                return false;
-            }
-            state.shell.search_query.push_str(&filtered);
-            super::restart_search(state);
-            true
-        }
-        _ => false,
-    }
 }
 
 /// Triggers silent file-backed auto-save when the window loses focus and `files.autoSave` is on.

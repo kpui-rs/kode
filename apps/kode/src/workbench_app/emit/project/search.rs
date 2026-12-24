@@ -73,11 +73,10 @@ fn emit_hits(writer: &mut SlotWriter, context: &RenderContext<'_>, node: kpui::p
         context.shell.w6.scroll.search,
         visible_rows,
         2,
-        context.view.search.hits.len(),
+        context.view.search.total_hits,
     );
-    let range = vp.visible_range();
     let has_scroll = vp.scrollbar_thumb(visible_rows as f32 * 24.0).is_some();
-    for (slot, hit) in context.view.search.hits[range].iter().enumerate() {
+    for (slot, hit) in context.view.search.hits.iter().enumerate() {
         let row_node = node.child(20 + slot as u64);
         let raw_label = format!(
             "{}:{}:{}  {}",

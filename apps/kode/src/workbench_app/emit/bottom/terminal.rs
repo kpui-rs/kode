@@ -58,7 +58,8 @@ fn emit_session_tabs(
             node.child(1),
             context.styles.shell.frame.topbar_group,
             |writer| {
-                for tab in sessions.iter().take(12) {
+                let tab_window = visible_terminal_tabs(sessions, 12);
+                for tab in tab_window {
                     let chip_node = node.child(100 + tab.id.raw());
                     let style = context
                         .styles
@@ -90,6 +91,19 @@ fn emit_session_tabs(
     });
 }
 
+/// Returns a bounded tab slice centered on the active session so new live tabs remain reachable.
+fn visible_terminal_tabs(sessions: &[TerminalTabView], cap: usize) -> &[TerminalTabView] {
+    if sessions.len() <= cap || cap == 0 {
+        return sessions;
+    }
+    let active = sessions.iter().position(|t| t.active).unwrap_or(0);
+    let start = active
+        .saturating_add(1)
+        .saturating_sub(cap)
+        .min(sessions.len().saturating_sub(cap));
+    &sessions[start..start + cap]
+}
+
 /// Emits either lifecycle empty guidance or bounded monospace rows with a visible block cursor.
 fn emit_grid_body(
     writer: &mut SlotWriter,
@@ -98,7 +112,7 @@ fn emit_grid_body(
     focused: bool,
     node: NodeKey,
 ) {
-    writer.container(node, context.styles.shell.editor.surface, |writer| {
+    writer.container(node, context.styles.shell.editor.lines_col, |writer| {
         let all_blank = screen.lines.iter().all(|line| line.is_empty());
         if screen.is_starting && all_blank {
             writer.text_static(node.child(1), context.styles.text.muted, "正在启动终端…");

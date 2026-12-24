@@ -56,6 +56,9 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
         } => handle_key_down(state, *virtual_key, *modifiers),
         PlatformEvent::TextInput { text, .. } => handle_text_input(state, text),
         PlatformEvent::ClipboardText { text, .. } => editor::handle_clipboard_text(state, text),
+        PlatformEvent::ClipboardWriteResult { window, succeeded } => {
+            editor::handle_clipboard_write_result(state, window.raw(), *succeeded)
+        }
         // Preedit composition updates are transient UI state and must never commit document edits.
         PlatformEvent::ImeComposition { .. } => false,
         PlatformEvent::Focused { focused: false, .. } => {
@@ -66,7 +69,13 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
         | PlatformEvent::PointerLeft { .. }
         | PlatformEvent::PointerCaptureLost { .. }
         | PlatformEvent::Focused { .. } => wheel::handle_pointer_lifecycle(state, event),
-        PlatformEvent::PointerWheel { delta, .. } => handle_wheel(state, delta.y.0),
+        PlatformEvent::PointerWheel { delta, .. } => {
+            if has_blocking_overlay(state) {
+                false
+            } else {
+                wheel::handle_wheel_delta(state, delta.y.0)
+            }
+        }
         PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout => handle_async_wake(state),
         _ => false,
     }
@@ -147,7 +156,14 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         if is_blocked_editor_ctrl_key(state, virtual_key) {
             return false;
         }
-        return editor::route_terminal_key(state, virtual_key, exact_mods);
+        if state.shell.active_input == ActiveInput::Terminal
+            && state
+                .shell
+                .is_panel_effectively_visible(PanelId::Terminal, diff_toolbar_active(state))
+        {
+            return editor::route_terminal_key(state, virtual_key, exact_mods);
+        }
+        return false;
     }
     if state.shell.active_input == ActiveInput::Terminal
         && state
@@ -432,20 +448,6 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
         }
         _ => false,
     }
-}
-
-/// Scrolls the active center surface (Diff or Editor) in discrete lines within bounds.
-fn handle_wheel(state: &mut WorkbenchState, delta_y: f32) -> bool {
-    if !delta_y.is_finite() || delta_y == 0.0 || has_blocking_overlay(state) {
-        return false;
-    }
-    let step = (-delta_y / 40.0).round() as i64;
-    let delta = if step == 0 {
-        if delta_y > 0.0 { -1 } else { 1 }
-    } else {
-        step
-    };
-    wheel::handle_wheel_scroll(state, delta)
 }
 
 /// Moves the active document cursor and keeps the viewport scrolled around it.

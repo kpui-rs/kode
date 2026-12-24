@@ -24,6 +24,14 @@ fn ascii_row(text: &str, cols: usize) -> Vec<TermCell> {
 }
 
 #[test]
+fn scrollback_offset_with_cursor_above_viewport_does_not_underflow() {
+    let mirror = TermScreenMirror::new(80, 24);
+    let (visible, cursor) = mirror.visible_lines(3, 11);
+    assert_eq!(visible.len(), 11);
+    assert_eq!(cursor, None);
+}
+
+#[test]
 fn mirror_applies_full_repaint_and_incremental_dirty_rows() {
     let mut mirror = TermScreenMirror::new(6, 3);
     let r0 = TerminalRevision::INITIAL;

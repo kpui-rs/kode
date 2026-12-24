@@ -2,13 +2,13 @@
 
 //! Native v7 workbench composition with independent docks and stacked native overlays.
 
-mod bottom;
+pub(crate) mod bottom;
 mod common;
-mod diff;
+pub(crate) mod diff;
 mod editor;
 mod overlays;
 mod preview;
-mod project;
+pub(crate) mod project;
 mod statusbar;
 mod stripes;
 mod topbar;

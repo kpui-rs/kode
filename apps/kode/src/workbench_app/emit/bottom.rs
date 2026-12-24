@@ -2,7 +2,7 @@
 
 //! Independent bottom tool window with per-tool headers and dynamic full-body mode.
 
-mod git_log;
+pub(crate) mod git_log;
 mod terminal;
 
 use kpui::prelude::{IconId, SlotWriter};

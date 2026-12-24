@@ -4,6 +4,7 @@
 //! Daily editor operations: selection replacement, delete forward, undo/redo, bounded find,
 //! mouse hit-testing, word selection, line moves, and safe auto-save.
 
+mod history;
 mod search;
 
 use kode_buffer::{
@@ -12,6 +13,8 @@ use kode_buffer::{
 use kode_core::services::DocumentId;
 use kode_editor::commands::{move_lines_down, move_lines_up};
 
+use self::history::CursorHistoryEntry;
+pub(super) use self::history::DocumentUndoState;
 use self::search::collect_bounded_matches;
 #[cfg(test)]
 use self::search::word_range_at;
@@ -26,15 +29,14 @@ use super::cursor::line_end_offset;
 /// Maximum document bytes eligible for whole-buffer `kode_editor::commands` line moves.
 const MAX_LINE_MOVE_BYTES: u64 = 1024 * 1024;
 
-/// Per-document undo tree paired with lockstep before/after cursor offsets.
-#[derive(Debug, Default)]
-pub(super) struct DocumentUndoState {
-    tree: UndoTree,
-    undo_cursors: Vec<(u64, u64)>,
-    redo_cursors: Vec<(u64, u64)>,
-}
-
 impl KodeWorkbench {
+    /// Returns the active document view identity and buffer revision for async validation.
+    pub(crate) fn active_document_identity(&self) -> Option<(kode_core::services::ViewId, u64)> {
+        let view_id = self.registry.active_view()?;
+        let tab = self.active_tab()?;
+        Some((view_id, tab.buffer().revision().raw()))
+    }
+
     /// Applies one replacement edit through the active document's `UndoTree` and refreshes views.
     pub(super) fn apply_tracked_edit(
         &mut self,
@@ -43,12 +45,25 @@ impl KodeWorkbench {
         replacement: &str,
         break_coalescing: bool,
     ) -> Result<(), String> {
+        self.apply_tracked_edit_with_cursor(start, end, replacement, break_coalescing, None)
+    }
+
+    /// Applies one replacement edit while recording an explicit post-edit caret when supplied.
+    fn apply_tracked_edit_with_cursor(
+        &mut self,
+        start: ByteOffset,
+        end: ByteOffset,
+        replacement: &str,
+        break_coalescing: bool,
+        final_cursor_override: Option<u64>,
+    ) -> Result<(), String> {
         let document_id = self
             .registry
             .active_document_id()
             .ok_or_else(|| "there is no active document".to_string())?;
         let before_offset = self.active_view_state().offset;
-        let (next_offset, file_backed) = {
+        let before_views = self.capture_views_for_document(document_id);
+        let (next_offset, file_backed, prev_depth, reset_history) = {
             let tab = self
                 .registry
                 .document_mut(document_id)
@@ -75,19 +90,33 @@ impl KodeWorkbench {
                 }
                 Err(error) => return Err(format!("document edit was rejected: {error}")),
             }
-            let next_offset = start
-                .0
-                .saturating_add(replacement.len() as u64)
+            let next_offset = final_cursor_override
+                .unwrap_or_else(|| start.0.saturating_add(replacement.len() as u64))
                 .min(tab.buffer().len());
-            record_cursor_transition(entry, prev_depth, reset_history, before_offset, next_offset);
             self.editor.refresh(tab)?;
             let grammar_generation = self.editor.grammar_generation();
             self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
             let file_backed = tab.buffer().metadata().path().is_some();
-            (next_offset, file_backed)
+            (next_offset, file_backed, prev_depth, reset_history)
         };
         self.transform_views_for_edit(document_id, start.0, end.0, replacement.len() as u64);
+        if final_cursor_override.is_some() {
+            self.clear_active_selection();
+        }
         self.set_active_cursor_offset(next_offset);
+        let after_views = self.capture_views_for_document(document_id);
+        if let Some(entry) = self.undo_history.get_mut(&document_id) {
+            entry.record_transition(
+                prev_depth,
+                reset_history,
+                CursorHistoryEntry {
+                    before_cursor: before_offset,
+                    after_cursor: next_offset,
+                    before_views,
+                    after_views,
+                },
+            );
+        }
         if file_backed {
             self.git_refresh_dirty = true;
         }
@@ -169,7 +198,7 @@ impl KodeWorkbench {
                 self.editor.refresh(tab)?;
                 let grammar_generation = self.editor.grammar_generation();
                 self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
-                pop_cursor_transition(entry, is_undo)
+                entry.pop_transition(is_undo)
             } else {
                 None
             };
@@ -180,9 +209,12 @@ impl KodeWorkbench {
             )
         };
         if changed {
-            self.clamp_views_for_document(document_id);
-            if let Some(offset) = restored_cursor {
+            if let Some((offset, views)) = restored_cursor {
+                self.restore_views_for_document(document_id, &views);
+                self.clamp_views_for_document(document_id);
                 self.set_active_cursor_offset(offset);
+            } else {
+                self.clamp_views_for_document(document_id);
             }
             self.clear_active_selection();
             self.sync_cursor_from_active_view();
@@ -355,14 +387,19 @@ impl KodeWorkbench {
             };
             (doc_len, result.text, result.cursor_byte.0)
         };
-        self.apply_tracked_edit(ByteOffset(0), ByteOffset(doc_len), &new_text, true)?;
-        self.clear_active_selection();
-        self.set_active_cursor_offset(new_cursor);
+        self.apply_tracked_edit_with_cursor(
+            ByteOffset(0),
+            ByteOffset(doc_len),
+            &new_text,
+            true,
+            Some(new_cursor),
+        )?;
         Ok(true)
     }
 
-    /// Saves dirty file-backed documents silently, skipping Welcome and Untitled tabs.
+    /// Saves dirty file-backed documents silently, refreshing LSP stamps after publication.
     pub(crate) fn auto_save_dirty_file_backed(&mut self) -> Result<usize, String> {
+        let active_doc_id = self.registry.active_document_id();
         let targets: Vec<(DocumentId, kode_core::services::ResourceId)> = self
             .registry
             .documents()
@@ -381,6 +418,13 @@ impl KodeWorkbench {
                     .map_err(|error| format!("auto-save failed: {error}"))?
             };
             self.record_save_outcome(doc_id, resource_id, &outcome);
+            if active_doc_id == Some(doc_id)
+                && let Some(tab) = self.registry.document(doc_id)
+            {
+                let _ = self.editor.refresh(tab);
+                let grammar_generation = self.editor.grammar_generation();
+                let _ = self.lsp.refresh_stamp(tab.buffer(), grammar_generation);
+            }
             saved = saved.saturating_add(1);
         }
         Ok(saved)
@@ -405,41 +449,6 @@ fn active_line_range(buffer: &TextBuffer, state: super::cursor::ViewCursorState)
         None => start_line,
     };
     (start_line, end_line)
-}
-
-/// Keeps per-entry cursor history aligned with `UndoTree` push, coalesce, and reset transitions.
-fn record_cursor_transition(
-    entry: &mut DocumentUndoState,
-    prev_depth: usize,
-    reset_history: bool,
-    before_offset: u64,
-    after_offset: u64,
-) {
-    if reset_history {
-        entry.undo_cursors.clear();
-        entry.redo_cursors.clear();
-        entry.undo_cursors.push((before_offset, after_offset));
-        return;
-    }
-    entry.redo_cursors.clear();
-    if entry.tree.undo_depth() > prev_depth {
-        entry.undo_cursors.push((before_offset, after_offset));
-    } else if let Some(last) = entry.undo_cursors.last_mut() {
-        last.1 = after_offset;
-    }
-}
-
-/// Transfers one `(before, after)` cursor pair between undo and redo stacks on history step.
-fn pop_cursor_transition(entry: &mut DocumentUndoState, is_undo: bool) -> Option<u64> {
-    if is_undo {
-        let pair = entry.undo_cursors.pop()?;
-        entry.redo_cursors.push(pair);
-        Some(pair.0)
-    } else {
-        let pair = entry.redo_cursors.pop()?;
-        entry.undo_cursors.push(pair);
-        Some(pair.1)
-    }
 }
 
 #[cfg(test)]

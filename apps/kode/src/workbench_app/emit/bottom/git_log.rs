@@ -343,17 +343,37 @@ fn emit_options_popover(writer: &mut SlotWriter, context: &RenderContext<'_>, no
     });
 }
 
-fn refs_visible_rows(context: &RenderContext<'_>) -> usize {
-    let bottom_h = match context.drawer {
+/// Counts flattened ref rows including section headers (`HEAD`, `Local`, `Remote`, `Tag`).
+pub(crate) fn refs_row_count(refs: &[GitRefEntry]) -> usize {
+    collect_ref_rows(refs).len()
+}
+
+/// Viewport inputs shared by refs pane emission and mouse-wheel clamping.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RefsViewportMetrics {
+    pub(crate) viewport_height: f32,
+    pub(crate) drawer: DrawerMode,
+    pub(crate) diff_toolbar: bool,
+    pub(crate) options_open: bool,
+}
+
+/// Computes visible ref rows from viewport height, drawer mode, diff toolbar, and options state.
+pub(crate) fn refs_visible_rows_for(metrics: RefsViewportMetrics) -> usize {
+    let bottom_h = match metrics.drawer {
         DrawerMode::Hidden => 0.0,
-        DrawerMode::Split => split_bottom_height(context.viewport.height.0, context.diff_toolbar),
-        DrawerMode::FullBody => (context.viewport.height.0 - 66.0).max(120.0),
+        DrawerMode::Split => split_bottom_height(metrics.viewport_height, metrics.diff_toolbar),
+        DrawerMode::FullBody => (metrics.viewport_height - 66.0).max(120.0),
     };
-    let options_h = if context.shell.git_options_open {
-        92.0
-    } else {
-        0.0
-    };
+    let options_h = if metrics.options_open { 92.0 } else { 0.0 };
     let available = (bottom_h - 32.0 - 28.0 - options_h).max(REF_ROW_HEIGHT_PX * 3.0);
     (available / REF_ROW_HEIGHT_PX).floor().max(3.0) as usize
+}
+
+fn refs_visible_rows(context: &RenderContext<'_>) -> usize {
+    refs_visible_rows_for(RefsViewportMetrics {
+        viewport_height: context.viewport.height.0,
+        drawer: context.drawer,
+        diff_toolbar: context.diff_toolbar,
+        options_open: context.shell.git_options_open,
+    })
 }

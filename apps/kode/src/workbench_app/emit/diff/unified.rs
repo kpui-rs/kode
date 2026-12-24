@@ -2,14 +2,42 @@
 
 //! Unified diff stream emission and shared line-truncation helper.
 
-use kode_git::{DiffLine, DiffRow, DiffViewRow};
+use kode_git::{DiffLine, DiffRow, DiffViewLayout, DiffViewRow};
 use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 
 use super::super::common::RenderContext;
 use super::highlight;
 use super::rows::{MAX_SINGLE_PANE_CHARS, emit_fold_bar};
 
-/// Emits unified inline diff rows inside the active viewport window.
+/// Counts physical emitted rows for `layout` (in `Unified`, each `Modified` pair emits 2 rows).
+pub(crate) fn visual_row_count(rows: &[DiffViewRow], layout: DiffViewLayout) -> usize {
+    if layout != DiffViewLayout::Unified {
+        return rows.len();
+    }
+    rows.iter()
+        .map(|row| match row {
+            DiffViewRow::Content {
+                row: DiffRow::Modified { .. },
+                ..
+            } => 2,
+            DiffViewRow::Content {
+                row: DiffRow::Gap, ..
+            } => 0,
+            _ => 1,
+        })
+        .sum()
+}
+
+/// Maps a logical `DiffViewRow` index to its starting visual row offset under `layout`.
+pub(crate) fn visual_row_offset(
+    rows: &[DiffViewRow],
+    logical_idx: usize,
+    layout: DiffViewLayout,
+) -> usize {
+    visual_row_count(&rows[..logical_idx.min(rows.len())], layout)
+}
+
+/// Emits unified inline diff rows windowed by physical visual row offset (`start`, `window`).
 pub(super) fn emit_unified(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -19,7 +47,30 @@ pub(super) fn emit_unified(
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    for row in diff.rows.iter().skip(start).take(window) {
+    let end = start.saturating_add(window);
+    let mut cursor = 0_usize;
+    for row in &diff.rows {
+        let span = match row {
+            DiffViewRow::Content {
+                row: DiffRow::Modified { .. },
+                ..
+            } => 2,
+            DiffViewRow::Content {
+                row: DiffRow::Gap, ..
+            } => 0,
+            _ => 1,
+        };
+        if span == 0 {
+            continue;
+        }
+        let next = cursor.saturating_add(span);
+        if next <= start {
+            cursor = next;
+            continue;
+        }
+        if cursor >= end {
+            break;
+        }
         let node = parent.child(row.id().raw());
         match row {
             DiffViewRow::UnchangedFold {
@@ -28,6 +79,25 @@ pub(super) fn emit_unified(
                 expanded,
                 ..
             } => emit_fold_bar(writer, context, node, *fold_id, *line_count, *expanded),
+            DiffViewRow::Content {
+                row: DiffRow::Modified { old, new, .. },
+                whitespace_ignored,
+                ..
+            } => emit_unified_modified(
+                writer,
+                context,
+                node,
+                old,
+                new,
+                UnifiedModifiedCtx {
+                    path: &diff.path,
+                    whitespace_ignored: *whitespace_ignored,
+                    row_start: cursor,
+                    win_start: start,
+                    win_end: end,
+                },
+                styles,
+            ),
             DiffViewRow::Content {
                 row: content,
                 whitespace_ignored,
@@ -42,6 +112,62 @@ pub(super) fn emit_unified(
                 styles,
             ),
         }
+        cursor = next;
+    }
+}
+
+struct UnifiedModifiedCtx<'a> {
+    path: &'a str,
+    whitespace_ignored: bool,
+    row_start: usize,
+    win_start: usize,
+    win_end: usize,
+}
+
+fn emit_unified_modified(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    old: &DiffLine,
+    new: &DiffLine,
+    ctx: UnifiedModifiedCtx<'_>,
+    styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
+) {
+    let pick = |active: StyleId| {
+        if ctx.whitespace_ignored {
+            styles.diff_row
+        } else {
+            active
+        }
+    };
+    if ctx.row_start >= ctx.win_start && ctx.row_start < ctx.win_end {
+        emit_unified_line(
+            writer,
+            context,
+            UnifiedLine {
+                node: node.child(1),
+                path: ctx.path,
+                marker: "-",
+                line_number: old.line_number(),
+                line: old,
+                bg_style: pick(styles.diff_row_del),
+            },
+        );
+    }
+    let second = ctx.row_start.saturating_add(1);
+    if second >= ctx.win_start && second < ctx.win_end {
+        emit_unified_line(
+            writer,
+            context,
+            UnifiedLine {
+                node: node.child(2),
+                path: ctx.path,
+                marker: "+",
+                line_number: new.line_number(),
+                line: new,
+                bg_style: pick(styles.diff_row_add),
+            },
+        );
     }
 }
 

@@ -29,6 +29,20 @@ pub(super) fn handle_pointer_lifecycle(state: &mut WorkbenchState, event: &Platf
     false
 }
 
+/// Converts a raw pixel wheel delta into discrete lines and scrolls the hovered pane.
+pub(super) fn handle_wheel_delta(state: &mut WorkbenchState, delta_y: f32) -> bool {
+    if !delta_y.is_finite() || delta_y == 0.0 {
+        return false;
+    }
+    let step = (-delta_y / 40.0).round() as i64;
+    let delta = if step == 0 {
+        if delta_y > 0.0 { -1 } else { 1 }
+    } else {
+        step
+    };
+    handle_wheel_scroll(state, delta)
+}
+
 /// Scrolls whichever workbench pane sits under the hovered pointer without touching hidden views.
 pub(super) fn handle_wheel_scroll(state: &mut WorkbenchState, delta: i64) -> bool {
     let (diff_active, has_preview) = match state.controller.try_borrow() {
@@ -100,15 +114,29 @@ fn dispatch_wheel(
         }
         ScrollRegion::LeftDock(panel)
         | ScrollRegion::RightDock(panel)
-        | ScrollRegion::BottomOther(panel) => {
-            scroll_panel(shell, controller, panel, drawer, side_rows, ctx.delta)
-        }
-        ScrollRegion::BottomGitRefs => PaneScrollOffsets::step(
-            &mut shell.w6.scroll.git_refs,
+        | ScrollRegion::BottomOther(panel) => scroll_panel(
+            shell,
+            controller,
+            panel,
+            drawer,
+            side_rows,
             ctx.delta,
-            controller.git_log().ref_count(),
-            10,
+            ctx.diff_active,
         ),
+        ScrollRegion::BottomGitRefs => {
+            let visible = crate::workbench_app::emit::bottom::git_log::refs_visible_rows_for(
+                crate::workbench_app::emit::bottom::git_log::RefsViewportMetrics {
+                    viewport_height: shell.viewport_height,
+                    drawer,
+                    diff_toolbar: ctx.diff_active,
+                    options_open: shell.git_options_open,
+                },
+            );
+            let total = crate::workbench_app::emit::bottom::git_log::refs_row_count(
+                &controller.git_log().git_log_projection().refs,
+            );
+            PaneScrollOffsets::step(&mut shell.w6.scroll.git_refs, ctx.delta, total, visible)
+        }
         ScrollRegion::BottomGitGraph => {
             controller.git_log_mut().scroll_graph(delta_i);
             true
@@ -136,38 +164,58 @@ fn scroll_panel(
     drawer: crate::workbench_app::shell_state::DrawerMode,
     side_rows: usize,
     delta: i64,
+    diff_active: bool,
 ) -> bool {
     match panel {
         PanelId::Project => {
+            let explorer_rows =
+                side_dock_visible_rows(shell.viewport_height, drawer, diff_active, 40.0, 24.0);
+            PaneScrollOffsets::step(
+                &mut shell.w6.scroll.explorer,
+                delta,
+                controller.explorer_total_rows(),
+                explorer_rows,
+            )
+        }
+        PanelId::Search => {
+            let search_rows =
+                side_dock_visible_rows(shell.viewport_height, drawer, diff_active, 110.0, 24.0);
+            PaneScrollOffsets::step(
+                &mut shell.w6.scroll.search,
+                delta,
+                controller.search_hit_count(),
+                search_rows,
+            )
+        }
+        PanelId::Commit => {
+            let commit_rows = side_dock_visible_rows(
+                shell.viewport_height,
+                drawer,
+                diff_active,
+                crate::workbench_app::emit::project::commit::tree::COMMIT_HEADER_OVERHEAD_PX,
+                crate::workbench_app::emit::project::commit::tree::COMMIT_ROW_HEIGHT_PX,
+            );
             let view = controller.view_for_viewport(
                 Size::new(Px(shell.viewport_width), Px(shell.viewport_height)),
                 drawer,
             );
+            let total = crate::workbench_app::emit::project::commit::tree::commit_tree_row_count(
+                &view.commit_entries,
+                shell.commit_group,
+                &shell.commit_collapsed_folders,
+            );
+            PaneScrollOffsets::step(&mut shell.w6.scroll.commit, delta, total, commit_rows)
+        }
+        PanelId::Outline => {
+            let outline_rows =
+                side_dock_visible_rows(shell.viewport_height, drawer, diff_active, 40.0, 24.0);
             PaneScrollOffsets::step(
-                &mut shell.w6.scroll.explorer,
+                &mut shell.w6.scroll.outline,
                 delta,
-                view.explorer_rows.len(),
-                side_rows,
+                controller.outline_symbol_count(),
+                outline_rows,
             )
         }
-        PanelId::Search => PaneScrollOffsets::step(
-            &mut shell.w6.scroll.search,
-            delta,
-            controller.search_hit_count(),
-            side_rows,
-        ),
-        PanelId::Commit => PaneScrollOffsets::step(
-            &mut shell.w6.scroll.commit,
-            delta,
-            controller.commit_entry_count(),
-            side_rows,
-        ),
-        PanelId::Outline => PaneScrollOffsets::step(
-            &mut shell.w6.scroll.outline,
-            delta,
-            controller.outline_symbol_count(),
-            side_rows,
-        ),
         PanelId::Problems => PaneScrollOffsets::step(
             &mut shell.w6.scroll.problems,
             delta,

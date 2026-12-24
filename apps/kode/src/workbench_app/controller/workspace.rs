@@ -167,11 +167,6 @@ impl KodeWorkbench {
         self.search.hits().len()
     }
 
-    /// Returns the current commit-tree entry count for wheel clamping.
-    pub(crate) fn commit_entry_count(&self) -> usize {
-        self.git.commit_entries().len()
-    }
-
     /// Returns the current Outline declaration count for wheel clamping.
     pub(crate) fn outline_symbol_count(&self) -> usize {
         self.editor

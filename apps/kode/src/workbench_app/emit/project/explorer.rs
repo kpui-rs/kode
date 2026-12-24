@@ -37,9 +37,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context.shell.w6.scroll.explorer,
         visible_rows,
         2,
-        rows.len(),
+        context.view.explorer_total_rows,
     );
-    let range = vp.visible_range();
     let has_scroll = vp
         .scrollbar_thumb(visible_rows as f32 * ROW_HEIGHT_PX)
         .is_some();
@@ -48,7 +47,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         if rows.is_empty() {
             writer.text_static(node.child(1), context.styles.text.dim, "暂无文件");
         }
-        for row in &rows[range] {
+        for row in rows {
             let directory = row.has_children;
             let path_id = context.intern(&row.path);
             let action = if directory {

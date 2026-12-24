@@ -37,9 +37,8 @@ fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context.shell.w6.scroll.outline,
         visible_rows,
         2,
-        symbols.len(),
+        context.view.outline_total,
     );
-    let range = vp.visible_range();
     let has_scroll = vp
         .scrollbar_thumb(visible_rows as f32 * OUTLINE_ROW_HEIGHT_PX)
         .is_some();
@@ -48,7 +47,7 @@ fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         if symbols.is_empty() {
             writer.text_static(node.child(1), context.styles.text.dim, "当前文件无符号");
         }
-        for (slot, symbol) in symbols[range].iter().enumerate() {
+        for (slot, symbol) in symbols.iter().enumerate() {
             let row = node.child(10 + slot as u64);
             let (kind_label, name_label, line_label) =
                 format_outline_row_parts(symbol.kind, &symbol.name, symbol.line);

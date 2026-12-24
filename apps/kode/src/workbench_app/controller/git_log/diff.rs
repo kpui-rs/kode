@@ -13,6 +13,7 @@ use kode_git::{
 
 use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
 use super::{DiffViewData, GitLogController};
+use crate::workbench_app::emit::diff::unified::{visual_row_count, visual_row_offset};
 use crate::workbench_app::shell_state::{
     DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
     VERTICAL_CHROME_GAPS_PX, split_bottom_height,
@@ -214,9 +215,19 @@ impl GitLogController {
         self.diff_scroll_row = 0;
     }
 
+    /// Clamps `diff_scroll_row` against the live visual row count for the active layout.
+    fn clamp_diff_scroll(&mut self) {
+        if let Some(doc) = &self.diff_doc {
+            let total = visual_row_count(&doc.visible_rows(), self.diff_layout);
+            let max_row = max_diff_scroll_row(total, self.diff_visible_rows);
+            self.diff_scroll_row = self.diff_scroll_row.min(max_row);
+        }
+    }
+
     /// Switches between side-by-side, top-bottom, and unified visual layouts.
     pub(crate) fn set_diff_layout(&mut self, layout: DiffViewLayout) {
         self.diff_layout = layout;
+        self.clamp_diff_scroll();
     }
 
     /// Toggles view-only `IgnoreWhitespace` without modifying exact patch source ranges.
@@ -227,35 +238,28 @@ impl GitLogController {
         } else {
             DiffWhitespacePolicy::Exact
         };
-        let prev_id = self.diff_active_hunk_id;
-        let prev_idx = self.diff_active_hunk;
+        let (prev_id, prev_idx) = (self.diff_active_hunk_id, self.diff_active_hunk);
         if let Some(doc) = self.diff_doc.as_mut() {
             doc.set_whitespace_policy(policy);
-            let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
-            self.diff_scroll_row = self.diff_scroll_row.min(max_row);
         }
+        self.clamp_diff_scroll();
         self.reconcile_active_hunk(prev_id, prev_idx);
     }
 
     /// Expands or collapses one unchanged fold block without changing stable row IDs.
     pub(crate) fn toggle_diff_fold(&mut self, fold_id: u64) {
-        let prev_id = self.diff_active_hunk_id;
-        let prev_idx = self.diff_active_hunk;
+        let (prev_id, prev_idx) = (self.diff_active_hunk_id, self.diff_active_hunk);
         if let Some(doc) = self.diff_doc.as_mut() {
             let _ = doc.toggle_fold(fold_id);
-            let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
-            self.diff_scroll_row = self.diff_scroll_row.min(max_row);
         }
+        self.clamp_diff_scroll();
         self.reconcile_active_hunk(prev_id, prev_idx);
     }
 
     /// Updates the measured viewport row capacity used to clamp `diff_scroll_row`.
     pub(crate) fn set_diff_viewport_rows(&mut self, rows: usize) {
         self.diff_visible_rows = rows.max(1);
-        if let Some(doc) = &self.diff_doc {
-            let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
-            self.diff_scroll_row = self.diff_scroll_row.min(max_row);
-        }
+        self.clamp_diff_scroll();
     }
 
     /// Scrolls the active diff viewport offset by `delta` visible rows, clamped to full viewports.
@@ -263,7 +267,8 @@ impl GitLogController {
         let Some(doc) = &self.diff_doc else {
             return;
         };
-        let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
+        let total = visual_row_count(&doc.visible_rows(), self.diff_layout);
+        let max_row = max_diff_scroll_row(total, self.diff_visible_rows);
         let next = self.diff_scroll_row.saturating_add_signed(delta);
         self.diff_scroll_row = next.min(max_row);
     }
@@ -288,8 +293,13 @@ impl GitLogController {
         let target_id = visible_ids[next];
         self.diff_active_hunk = next;
         self.diff_active_hunk_id = Some(target_id);
-        let target_row = doc.visible_hunk_row_position(target_id).unwrap_or(0);
-        let max_row = max_diff_scroll_row(doc.visible_rows().len(), self.diff_visible_rows);
+        let rows = doc.visible_rows();
+        let logical_row = doc.visible_hunk_row_position(target_id).unwrap_or(0);
+        let target_row = visual_row_offset(&rows, logical_row, self.diff_layout);
+        let max_row = max_diff_scroll_row(
+            visual_row_count(&rows, self.diff_layout),
+            self.diff_visible_rows,
+        );
         self.diff_scroll_row = target_row.min(max_row);
     }
 
@@ -448,7 +458,7 @@ impl GitLogController {
             )
         });
         let rows = doc.visible_rows();
-        let total_rows = rows.len();
+        let total_rows = visual_row_count(&rows, self.diff_layout);
         let window_rows = self.diff_visible_rows.max(1);
         let scroll_row = self
             .diff_scroll_row

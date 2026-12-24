@@ -4,7 +4,7 @@
 
 mod highlight;
 mod rows;
-mod unified;
+pub(crate) mod unified;
 
 use kode_git::DiffViewLayout;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};

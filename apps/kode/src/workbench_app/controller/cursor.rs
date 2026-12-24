@@ -3,47 +3,18 @@
 
 //! Per-view authoritative byte-offset cursor, viewport scroll, and editor text mutations.
 
+mod state;
+
 use kode_buffer::{ByteOffset, TextBuffer};
 use kode_core::services::{DocumentId, ViewId};
 
+pub(crate) use self::state::ViewCursorState;
+use self::state::{LineEdge, SelectionMode};
 use super::super::grapheme::{
     grapheme_column_on_range, next_editing_boundary, offset_at_grapheme_col, prev_editing_boundary,
 };
 use super::super::util::{cursor_coordinates, floor_utf8_boundary};
 use super::KodeWorkbench;
-
-/// Authoritative cursor and scroll offsets retained independently per `ViewId`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ViewCursorState {
-    pub(crate) offset: u64,
-    pub(crate) selection_anchor: Option<u64>,
-    pub(crate) scroll_line: u64,
-    pub(crate) scroll_col: usize,
-    pub(crate) preferred_col: Option<usize>,
-}
-
-impl ViewCursorState {
-    /// Returns the ordered `(start, end)` selection byte range when non-empty.
-    pub(crate) fn selection_range(&self) -> Option<(u64, u64)> {
-        let anchor = self.selection_anchor?;
-        if anchor == self.offset {
-            return None;
-        }
-        Some((anchor.min(self.offset), anchor.max(self.offset)))
-    }
-
-    /// Anchors selection at the current caret when no selection is already active.
-    pub(crate) fn set_selection_from_current(&mut self) {
-        if self.selection_anchor.is_none() {
-            self.selection_anchor = Some(self.offset);
-        }
-    }
-
-    /// Clears any active selection anchor without moving the caret.
-    pub(crate) fn clear_selection(&mut self) {
-        self.selection_anchor = None;
-    }
-}
 
 impl KodeWorkbench {
     /// Returns the active view's persisted cursor and scroll snapshot.
@@ -311,21 +282,48 @@ impl KodeWorkbench {
 
     /// Moves the cursor to the start (`Home`) or exact end (`End`) of the active line.
     pub(crate) fn set_cursor_column_edge(&mut self, to_end: bool) {
-        self.clear_active_selection();
+        let edge = if to_end {
+            LineEdge::End
+        } else {
+            LineEdge::Start
+        };
+        self.set_cursor_column_edge_inner(edge, SelectionMode::Clear);
+    }
+
+    /// Extends the active selection to the start (`Shift+Home`) or end (`Shift+End`) of its line.
+    pub(crate) fn extend_cursor_column_edge(&mut self, to_end: bool) {
+        let edge = if to_end {
+            LineEdge::End
+        } else {
+            LineEdge::Start
+        };
+        self.set_cursor_column_edge_inner(edge, SelectionMode::Extend);
+    }
+
+    /// Shared line-edge navigation preserving selection anchor when `selection == Extend`.
+    fn set_cursor_column_edge_inner(&mut self, edge: LineEdge, selection: SelectionMode) {
+        let Some(view_id) = self.registry.active_view() else {
+            return;
+        };
+        let mut state = self.active_view_state();
+        match selection {
+            SelectionMode::Extend => state.set_selection_from_current(),
+            SelectionMode::Clear => state.clear_selection(),
+        }
+        self.view_states.insert(view_id, state);
         let next_offset = {
             let Some(tab) = self.active_tab() else {
                 return;
             };
             let buffer = tab.buffer();
-            let current = self.active_view_state().offset;
+            let current = state.offset;
             let cur_line = buffer
                 .offset_to_line_col(ByteOffset(current))
                 .map_or(0, |pos| pos.line);
             let start = buffer.line_to_offset(cur_line).unwrap_or(ByteOffset::ZERO);
-            if !to_end {
-                start.0
-            } else {
-                line_end_offset(buffer, cur_line, start.0)
+            match edge {
+                LineEdge::Start => start.0,
+                LineEdge::End => line_end_offset(buffer, cur_line, start.0),
             }
         };
         self.set_active_cursor_offset_inner(next_offset, None);

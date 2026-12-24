@@ -7,7 +7,7 @@ use kpui::prelude::{IconId, NodeKey, SlotWriter, StyleId};
 
 use super::super::common::RenderContext;
 use super::highlight;
-use super::unified::{emit_unified, truncate_line};
+use super::unified::{emit_unified, truncate_line, visual_row_count};
 use crate::workbench_app::controller::{DiffViewData, GitLogController};
 use crate::workbench_app::shell_state::ListViewport;
 
@@ -39,7 +39,8 @@ pub(super) fn emit_rows(
             writer.end();
         }
         let body_row = parent.child(19);
-        let vp = ListViewport::new(start, window, 0, diff.total_rows);
+        let total_visual = visual_row_count(&diff.rows, diff.layout);
+        let vp = ListViewport::new(start, window, 0, total_visual);
         let track_px = window as f32 * GitLogController::DIFF_ROW_HEIGHT_PX as f32;
         writer.container(body_row, styles.diff_body_row, |writer| {
             let body = parent.child(20);

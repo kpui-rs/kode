@@ -2,7 +2,7 @@
 
 //! Live Git Commit panel with icon-only grouping bar, tri-state tree, prompts, and push retry.
 
-mod tree;
+pub(crate) mod tree;
 
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 

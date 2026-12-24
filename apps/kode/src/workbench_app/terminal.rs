@@ -196,12 +196,13 @@ impl TerminalSlot {
         }
     }
 
-    /// Returns concise tab descriptors `(id, label, is_active)` ordered by session identity.
+    /// Returns concise tab descriptors `(id, label, is_active)` for open sessions only.
     pub(crate) fn sessions_summary(&self) -> Vec<(TerminalSessionId, String, bool)> {
         let active = self.manager.active_session_id();
         self.manager
             .summaries()
             .into_iter()
+            .filter(TerminalSessionSummary::is_open)
             .enumerate()
             .map(|(index, summary)| {
                 let short = concise_shell_label(summary.title());
@@ -209,6 +210,11 @@ impl TerminalSlot {
                 (summary.id(), label, active == Some(summary.id()))
             })
             .collect()
+    }
+
+    /// Returns the raw active session identity, if any session is currently selected.
+    pub(crate) fn active_session_raw(&self) -> Option<u64> {
+        self.manager.active_session_id().map(|id| id.raw())
     }
 
     /// Selects the active terminal session without tearing down or recreating any PTY.

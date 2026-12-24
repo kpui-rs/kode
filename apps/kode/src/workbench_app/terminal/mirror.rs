@@ -220,7 +220,7 @@ impl TermScreenMirror {
         };
 
         let cursor = (abs_cursor_row >= start && abs_cursor_row < end)
-            .then_some((abs_cursor_row - start, usize::from(self.cursor_col)));
+            .then(|| (abs_cursor_row - start, usize::from(self.cursor_col)));
         (&self.lines[start..end], cursor)
     }
 
