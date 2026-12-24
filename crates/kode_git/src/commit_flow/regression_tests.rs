@@ -314,7 +314,31 @@ fn post_commit_same_tree_same_message_amend_detected_by_reflog() {
 }
 
 #[test]
-fn reflog_disabled_still_detects_rewritten_commit_message() {
+fn reflog_enabled_clean_commit_allows_auto_push() {
+    let temp = TempRepository::new();
+    temp.write("file.txt", b"v1\n");
+    commit_all(&temp);
+
+    let repo = must(GitCliRepo::open(&temp.root));
+    temp.write("file.txt", b"v2\n");
+    must(stage_whole_files(&repo, &["file.txt"]));
+
+    let preflight = must(capture_commit_preflight(&repo));
+    assert!(preflight.reflog_enabled());
+    assert!(preflight.reflog_count() >= 1);
+
+    let result = must(commit_checked(&repo, &preflight, "feat: clean", false));
+    assert!(!result.tree_modified_by_hook());
+    assert!(!result.head_ref_drifted());
+    assert!(!result.parent_drifted());
+    assert!(!result.reflog_drifted());
+    assert!(!result.message_drifted());
+    assert!(result.auto_push_allowed());
+    assert!(result.warning().is_none());
+}
+
+#[test]
+fn reflog_disabled_pauses_auto_push_and_still_detects_message_drift() {
     let temp = TempRepository::new();
     temp.git_checked(&["config", "core.logAllRefUpdates", "false"]);
     temp.write("file.txt", b"v1\n");
@@ -332,9 +356,23 @@ fn reflog_disabled_still_detects_rewritten_commit_message() {
         "feat: clean",
         false,
     ));
-    assert!(!clean_result.reflog_drifted());
+    // Local commit succeeded with matching tree, branch, parents, and message,
+    // yet auto-push must pause because disabled reflog cannot prove commit identity.
+    assert_eq!(must(repo.head_oid()).as_ref(), Some(clean_result.oid()));
+    assert!(!clean_result.tree_modified_by_hook());
+    assert!(!clean_result.head_ref_drifted());
+    assert!(!clean_result.parent_drifted());
+    assert!(clean_result.reflog_drifted());
     assert!(!clean_result.message_drifted());
-    assert!(clean_result.auto_push_allowed());
+    assert!(!clean_result.auto_push_allowed());
+    assert!(
+        clean_result.warning().is_some_and(|text| {
+            text.contains("reflog recording is disabled or unavailable")
+                && text.contains("auto-push paused")
+        }),
+        "unexpected warning: {:?}",
+        clean_result.warning()
+    );
 
     write_hook(
         &temp,
@@ -350,6 +388,7 @@ fn reflog_disabled_still_detects_rewritten_commit_message() {
         "feat: original",
         false,
     ));
+    assert!(drift_result.reflog_drifted());
     assert!(drift_result.message_drifted());
     assert!(!drift_result.auto_push_allowed());
 }
