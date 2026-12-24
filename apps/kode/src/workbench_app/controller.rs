@@ -8,6 +8,7 @@ mod cursor;
 mod documents;
 pub(crate) mod git_commit;
 mod git_log;
+mod p1_services;
 mod view;
 mod workspace;
 
@@ -36,6 +37,7 @@ pub(crate) use self::git_log::{DiffViewData, GitLogController, GitLogViewData};
 pub(crate) use self::view::editor_line_budget;
 #[cfg(test)]
 pub(crate) use self::view::explorer_visible_rows;
+use super::clipboard::FileClipboard;
 #[cfg(test)]
 use super::commands::CommandDispatchState;
 use super::commands::{
@@ -58,6 +60,7 @@ const DEFAULT_DOCUMENT: &str =
 pub(crate) struct KodeWorkbench {
     root: PathBuf,
     file_ops: FileOpLifecycle,
+    clipboard: FileClipboard,
     show_ignored_files: bool,
     explorer: ExplorerController,
     search: SearchPanelController,
@@ -124,6 +127,7 @@ impl KodeWorkbench {
             git_log: GitLogController::new(root.clone()),
             root,
             file_ops,
+            clipboard: FileClipboard::default(),
             show_ignored_files: false,
             explorer,
             search,

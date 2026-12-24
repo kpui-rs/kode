@@ -7,6 +7,7 @@ mod common;
 mod diff;
 mod editor;
 mod overlays;
+mod preview;
 mod project;
 mod statusbar;
 mod stripes;

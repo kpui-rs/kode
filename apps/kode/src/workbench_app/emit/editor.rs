@@ -19,6 +19,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             emit_tabbar(writer, context);
             if let Some(diff_data) = &context.view.diff {
                 super::diff::emit(writer, context, diff_data);
+            } else if context.shell.preview_active
+                && let Some(snapshot) = context.view.preview_snapshot.as_ref()
+            {
+                super::preview::emit(writer, context, snapshot);
             } else {
                 emit_code(writer, context);
             }

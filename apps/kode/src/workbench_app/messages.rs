@@ -1,10 +1,12 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
 //! Typed workbench messages and closure-free KPUI route payloads.
 
 mod command;
 mod g3;
 mod reduce;
+mod reduce_p1;
 mod reduce_tools;
 
 pub(crate) use self::g3::G3Command;
@@ -20,7 +22,10 @@ use kpui::prelude::{AppSetup, Route, ValueState, WindowId};
 pub(crate) use self::command::Command;
 pub(crate) use self::reduce::reduce_workbench;
 use super::controller::KodeWorkbench;
-use super::shell_state::{DockArea, PanelId, PathInterner, PopupKind, ShellState, StripeZone};
+use super::shell_state::{
+    ConfirmCloseChoice, DockArea, PanelId, PathInterner, PopupKind, ShellState, StripeZone,
+    TerminalShellChoice,
+};
 use super::theme::UiTheme;
 
 /// Effect tag consumed by the safe host boundary after close negotiation succeeds.
@@ -162,6 +167,29 @@ pub(crate) enum WorkbenchMsg {
     GitLogSelectParent(u64),
     GitLogOpenCommitFile(u64),
     GitLogToggleDir(u64),
+    SettingsToggleWordWrap,
+    SettingsToggleLineNumbers,
+    SettingsFontSizeDec,
+    SettingsFontSizeInc,
+    SettingsTabSize(u8),
+    SettingsSetShell(TerminalShellChoice),
+    SettingsSetConfirmClose(ConfirmCloseChoice),
+    SettingsToggleIgnoreRules,
+    SettingsToggleGitAutoRefresh,
+    SettingsToggleLspEnabled,
+    SettingsToggleWorkspaceTrust,
+    SettingsTogglePluginsAutoActivate,
+    SettingsToggleMinimap,
+    SettingsToggleAutoSave,
+    SettingsClearSearch,
+    SettingsFocusSearch,
+    ClosePreview,
+    OpenCsvPreview,
+    OpenHexPreview,
+    OpenImagePreview,
+    FileCopy,
+    FileCut,
+    FilePaste,
     Noop,
 }
 /// Application-owned state sharing the existing domain controller and additive path interner.

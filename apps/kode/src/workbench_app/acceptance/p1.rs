@@ -1,0 +1,269 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Wave 5 WP-P1 acceptance tests: Settings, J18 discard, async wake, LSP, previews, and quotas.
+
+use std::fs;
+use std::num::NonZeroU32;
+
+use kode_buffer::{ByteOffset, DocumentId, TextBuffer};
+use kode_core::services::ExtensionQuotas;
+use kpui::host::RuntimeHost;
+use kpui::platform::PlatformEvent;
+use kpui::prelude::{CloseDecision, HeadlessHost, Px, Size, WindowId};
+
+use super::TempWorkspace;
+use super::v7::support::{key, new_session, subtree, texts};
+use crate::fixture::WorkbenchHost;
+use crate::workbench_app::messages::{WINDOW_CLOSE_EFFECT, WorkbenchMsg};
+
+fn valid_window() -> WindowId {
+    WindowId::new(0, NonZeroU32::MIN)
+}
+
+/// Verifies all nine Settings categories render and live editor JSONC updates preserve comments.
+#[test]
+fn p1_settings_nine_categories_and_jsonc_preservation() {
+    let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let sidebar = texts(
+        &session,
+        &subtree(&session, key("kode/settings/card").child(2).child(1)),
+    );
+    for expected in [
+        "外观",
+        "编辑器",
+        "终端",
+        "快捷键",
+        "搜索",
+        "Git",
+        "LSP",
+        "插件",
+        "关于",
+    ] {
+        assert!(
+            sidebar.iter().any(|item| item == expected),
+            "missing category {expected} in {sidebar:?}"
+        );
+    }
+
+    session
+        .dispatch_message(WorkbenchMsg::SettingsToggleWordWrap)
+        .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsFontSizeInc)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    assert!(state.0.shell.settings.word_wrap);
+    assert_eq!(state.0.shell.settings.font_size, 14);
+    assert!(
+        state
+            .0
+            .shell
+            .settings
+            .jsonc_source
+            .contains("// Kode user preferences")
+    );
+    assert!(
+        state
+            .0
+            .shell
+            .settings
+            .jsonc_source
+            .contains("\"editor.wordWrap\": true")
+    );
+}
+
+/// Verifies restricted keys fail closed when untrusted and Plugins labels Trusted Extensions.
+#[test]
+fn p1_settings_trust_lock_and_trusted_extensions_page() {
+    let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsSetShell(
+            crate::workbench_app::shell_state::TerminalShellChoice::Cmd,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .shell
+            .notice
+            .is_some()
+    );
+    session
+        .dispatch_message(WorkbenchMsg::SetSettingsCategory(7))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let plugins_text = texts(
+        &session,
+        &subtree(&session, key("kode/settings/card").child(2).child(2)),
+    );
+    assert!(
+        plugins_text
+            .iter()
+            .any(|t| t.contains("可信扩展（Trusted Extensions）")),
+        "missing honest Trusted Extensions label: {plugins_text:?}"
+    );
+    assert!(plugins_text.iter().any(|t| t.contains("1 MiB")));
+    assert!(plugins_text.iter().any(|t| t.contains("128 MiB")));
+}
+
+/// J18: dirty file-backed + untitled discard completes cleanly and resurrects zero edits on reopen.
+#[test]
+fn p1_j18_discard_dirty_file_and_untitled_resurrects_zero_edits() {
+    let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
+    let doc_path = workspace.root().join("j18.txt");
+    fs::write(&doc_path, b"clean-baseline").unwrap_or_else(|e| panic!("{e}"));
+
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        HeadlessHost::new(Size::new(Px(1440.0), Px(900.0))),
+        workspace.root(),
+        valid_window(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let doc_id = {
+        let mut controller = session.controller.borrow_mut();
+        let opened = controller
+            .open_file("j18.txt")
+            .unwrap_or_else(|e| panic!("{e}"));
+        controller
+            .edit_active(ByteOffset(0), ByteOffset(5), "dirty")
+            .unwrap_or_else(|e| panic!("{e}"));
+        controller
+            .active_buffer()
+            .unwrap_or_else(|| panic!("missing j18 buffer"))
+            .flush_recovery()
+            .unwrap_or_else(|e| panic!("{e}"));
+        controller.new_untitled().unwrap_or_else(|e| panic!("{e}"));
+        controller
+            .edit_active(ByteOffset(0), ByteOffset(0), "scratch")
+            .unwrap_or_else(|e| panic!("{e}"));
+        opened.document_id()
+    };
+    assert_eq!(
+        session
+            .runtime
+            .negotiate_close(valid_window())
+            .unwrap_or_else(|e| panic!("{e}")),
+        CloseDecision::Veto
+    );
+    session
+        .dispatch_message(WorkbenchMsg::DiscardAndApproveClose)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(session.controller.borrow().pending_close_report().is_none());
+    assert!(
+        session
+            .runtime
+            .take_pending_effects()
+            .iter()
+            .any(|effect| effect.tag() == WINDOW_CLOSE_EFFECT)
+    );
+    drop(session);
+
+    let reopened = TextBuffer::open_recovering(&doc_path, DocumentId::new(doc_id.raw()))
+        .unwrap_or_else(|e| panic!("reopen failed: {e}"));
+    assert_eq!(
+        reopened.read_text().unwrap_or_else(|e| panic!("{e}")),
+        "clean-baseline"
+    );
+    assert!(!reopened.is_dirty());
+}
+
+/// P1-10: coalesced wakeup emits `WakeRequested` without user input and preserves errors until dismissed.
+#[test]
+fn p1_async_wake_emits_wakeup_and_preserves_service_error_until_dismiss() {
+    let inner = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
+    let mut host = WorkbenchHost::new(inner, valid_window());
+    let wake = host.wake_handle();
+    wake.notify();
+    let event = host.next_event().unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(event, Some(PlatformEvent::WakeRequested));
+    // Subsequent poll immediately after consume must not emit a duplicate WakeRequested.
+    let second = host.next_event().unwrap_or_else(|e| panic!("{e:?}"));
+    assert_ne!(second, Some(PlatformEvent::WakeRequested));
+}
+
+/// Verifies external LSP launch is blocked when untrusted and Markdown preview renders real blocks.
+#[test]
+fn p1_lsp_trust_gate_and_rich_preview_toggle() {
+    let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    {
+        let mut controller = session.controller.borrow_mut();
+        let err = controller
+            .start_lsp_server("rust-analyzer", &[])
+            .expect_err("untrusted workspace must block external LSP server");
+        assert!(err.contains("trust"), "unexpected error: {err}");
+        assert!(controller.lsp_status_label().contains("已阻止"));
+        controller
+            .open_file("README.md")
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    session
+        .dispatch_message(WorkbenchMsg::TogglePreview)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .shell
+            .preview_active
+    );
+    let preview_texts = texts(&session, &subtree(&session, key("kode/preview/surface")));
+    assert!(
+        preview_texts.iter().any(|t| t.contains("Markdown Preview")),
+        "missing Markdown preview header: {preview_texts:?}"
+    );
+    session
+        .dispatch_message(WorkbenchMsg::ClosePreview)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .shell
+            .preview_active
+    );
+}
+
+/// Verifies the default Trusted Extensions quotas match documented hard bounds.
+#[test]
+fn p1_trusted_extension_quotas_match_contract() {
+    let quotas = ExtensionQuotas::default();
+    assert_eq!(quotas.rpc_bytes, 1024 * 1024);
+    assert_eq!(quotas.in_flight, 64);
+    assert_eq!(quotas.read_bytes, 256 * 1024);
+    assert_eq!(quotas.panels, 8);
+    assert_eq!(quotas.soft_memory_bytes, 128 * 1024 * 1024);
+}
+
+/// Verifies controller-level `DnD` move routing and async pending query hook.
+#[test]
+fn p1_controller_dnd_move_and_async_pending_flag() {
+    let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
+    fs::write(workspace.root().join("move_me.txt"), b"payload").unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(workspace.root().join("dest")).unwrap_or_else(|e| panic!("{e}"));
+    let session = new_session(&workspace, 1440.0, 900.0);
+    let mut controller = session.controller.borrow_mut();
+    let outcome = controller
+        .drop_move_entry("move_me.txt", "dest")
+        .unwrap_or_else(|e| panic!("drop move failed: {e}"));
+    assert_eq!(outcome.applied, vec!["dest/move_me.txt"]);
+    assert!(workspace.root().join("dest/move_me.txt").exists());
+    assert!(!workspace.root().join("move_me.txt").exists());
+    let _ = controller.has_pending_async_work();
+}

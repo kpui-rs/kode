@@ -8,7 +8,10 @@ mod filter;
 use kode_core::search::SearchQuery;
 use kpui::platform::PlatformEvent;
 
-use self::filter::{is_single_control_char, is_suppressed_chord_text, normalize_multiline_text};
+use self::filter::{
+    handle_async_wake, handle_settings_search_key, handle_settings_search_text,
+    is_single_control_char, is_suppressed_chord_text, normalize_multiline_text,
+};
 
 use super::controller::KodeWorkbench;
 use super::messages::WorkbenchState;
@@ -51,6 +54,7 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
         // Preedit composition updates are transient UI state and must never commit document edits.
         PlatformEvent::ImeComposition { .. } => false,
         PlatformEvent::PointerWheel { delta, .. } => handle_wheel(state, delta.y.0),
+        PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout => handle_async_wake(state),
         _ => false,
     }
 }
@@ -114,7 +118,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
             state.shell.suppress_ctrl_char = Some(',');
             return true;
         }
-        return false;
+        return handle_settings_search_key(state, virtual_key);
     }
 
     if branch::handle_git_shortcut(state, virtual_key, exact_mods, MOD_CONTROL, MOD_SHIFT) {
@@ -378,7 +382,7 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
     }
     // Never leak text input underneath Settings, popups, or overflow menus.
     if has_blocking_overlay(state) {
-        return false;
+        return handle_settings_search_text(state, text);
     }
 
     let diff = diff_toolbar_active(state);

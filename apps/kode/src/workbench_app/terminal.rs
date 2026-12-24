@@ -96,6 +96,15 @@ impl TerminalSlot {
         self.open_count() > 0
     }
 
+    /// Reports whether any managed session is still starting asynchronously.
+    #[cfg(test)]
+    pub(crate) fn has_starting(&self) -> bool {
+        self.manager
+            .summaries()
+            .iter()
+            .any(|s| matches!(s.state(), TerminalSessionLifecycle::Starting))
+    }
+
     /// Exposes the underlying manager for deterministic lifecycle acceptance tests.
     #[cfg(test)]
     pub(crate) const fn manager(&self) -> &TerminalSessionManager {

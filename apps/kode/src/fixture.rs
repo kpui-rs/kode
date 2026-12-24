@@ -12,7 +12,11 @@ use kode_core::WorkbenchSettings;
 use kpui::prelude::{AppRuntime, HeadlessHost, WindowConfig, WindowId};
 use kpui::types::ScopeId;
 
-use self::host::{HitTestHostExt, WorkbenchHost};
+use self::host::HitTestHostExt;
+#[cfg(not(test))]
+use self::host::WorkbenchHost;
+#[cfg(test)]
+pub(crate) use self::host::WorkbenchHost;
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::{KodeWorkbench, WorkbenchApp};
 

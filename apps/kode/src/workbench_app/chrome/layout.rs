@@ -7,8 +7,10 @@ mod docks;
 mod editor;
 mod frame;
 mod git_diff;
+mod settings_styles;
 
 pub(crate) use self::git_diff::GitDiffStyles;
+pub(crate) use self::settings_styles::SettingsStyles;
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, StyleId, ValueState};
@@ -24,6 +26,7 @@ pub(crate) struct ShellStyles {
     pub(crate) editor: EditorStyles,
     pub(crate) controls: ControlStyles,
     pub(crate) git_diff: GitDiffStyles,
+    pub(crate) settings: SettingsStyles,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,13 +85,10 @@ pub(crate) struct EditorStyles {
 pub(crate) struct ControlStyles {
     pub(crate) scrim: StyleId,
     pub(crate) settings_card: StyleId,
-    pub(crate) settings_nav: StyleId,
     pub(crate) settings_body: StyleId,
-    pub(crate) settings_main: StyleId,
     pub(crate) dialog: StyleId,
     pub(crate) menu: StyleId,
     pub(crate) button: StyleId,
-    pub(crate) button_primary: StyleId,
     pub(crate) button_tiers: [StyleId; 6],
     pub(crate) button_primary_tiers: [StyleId; 6],
     pub(crate) icon_button: StyleId,
@@ -140,5 +140,6 @@ pub(crate) fn register(
         editor: editor::register(setup, colors)?,
         controls: controls::register(setup, colors)?,
         git_diff: git_diff::register(setup, colors)?,
+        settings: settings_styles::register(setup, colors)?,
     })
 }

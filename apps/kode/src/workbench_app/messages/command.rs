@@ -1,9 +1,10 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Unit-like command route encoding; Wave 5 WP-G2 exclusively owns raw IDs `100..139`.
+//! Compact integer-encoded command payloads (`WP-G2`: `100..=139`, `WP-G3`: `140..=179`, `WP-P1`: `180..=219`).
 
 use super::WorkbenchMsg;
-use crate::workbench_app::shell_state::PopupKind;
+use crate::workbench_app::shell_state::{ConfirmCloseChoice, PopupKind, TerminalShellChoice};
 
 /// Unit-like commands share one route while retaining a typed public message enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,12 +77,46 @@ pub(crate) enum Command {
     CancelNewBranch,
     ToggleNewBranchCheckout,
     SettingsCategory(usize),
+    SettingsToggleWordWrap,
+    SettingsToggleLineNumbers,
+    SettingsFontSizeDec,
+    SettingsFontSizeInc,
+    SettingsTabSize2,
+    SettingsTabSize4,
+    SettingsTabSize8,
+    SettingsShellPwsh,
+    SettingsShellCmd,
+    SettingsShellSh,
+    SettingsConfirmRunning,
+    SettingsConfirmAlways,
+    SettingsConfirmNever,
+    SettingsToggleIgnoreRules,
+    SettingsToggleGitAutoRefresh,
+    SettingsToggleLspEnabled,
+    SettingsToggleWorkspaceTrust,
+    SettingsTogglePluginsAutoActivate,
+    SettingsToggleMinimap,
+    SettingsToggleAutoSave,
+    SettingsClearSearch,
+    SettingsFocusSearch,
+    ClosePreview,
     Noop,
 }
 
 impl Command {
     /// Encodes a command into its lossless integer route payload.
     pub(crate) const fn raw(self) -> u64 {
+        if let Some(id) = self.raw_g2() {
+            return id;
+        }
+        if let Some(id) = self.raw_p1() {
+            return id;
+        }
+        self.raw_base()
+    }
+
+    /// Encodes baseline Wave 3/4 command payloads.
+    const fn raw_base(self) -> u64 {
         match self {
             Self::CollapseAllDirs => 1,
             Self::RefreshExplorer => 2,
@@ -128,7 +163,14 @@ impl Command {
             Self::ToggleTabOverflow => 48,
             Self::TabOverflowPrev => 49,
             Self::TabOverflowNext => 50,
-            // Wave 5 WP-G2 reserves Command raw IDs 100..139 exclusively.
+            Self::SettingsCategory(index) => 1_000 + index as u64,
+            _ => 0,
+        }
+    }
+
+    /// Encodes WP-G2 command payloads strictly reserved in `100..=139`.
+    const fn raw_g2(self) -> Option<u64> {
+        let id = match self {
             Self::CommitSelected => 100,
             Self::CommitAndPush => 101,
             Self::RetryPendingPush => 102,
@@ -151,13 +193,58 @@ impl Command {
             Self::ConfirmNewBranch => 119,
             Self::CancelNewBranch => 120,
             Self::ToggleNewBranchCheckout => 121,
-            Self::SettingsCategory(index) => 1_000 + index as u64,
-            Self::Noop => 0,
-        }
+            _ => return None,
+        };
+        Some(id)
+    }
+
+    /// Encodes WP-P1 command payloads strictly reserved in `180..=219`.
+    const fn raw_p1(self) -> Option<u64> {
+        let id = match self {
+            Self::SettingsToggleWordWrap => 180,
+            Self::SettingsToggleLineNumbers => 181,
+            Self::SettingsFontSizeDec => 182,
+            Self::SettingsFontSizeInc => 183,
+            Self::SettingsTabSize2 => 184,
+            Self::SettingsTabSize4 => 185,
+            Self::SettingsTabSize8 => 186,
+            Self::SettingsShellPwsh => 187,
+            Self::SettingsShellCmd => 188,
+            Self::SettingsShellSh => 189,
+            Self::SettingsConfirmRunning => 190,
+            Self::SettingsConfirmAlways => 191,
+            Self::SettingsConfirmNever => 192,
+            Self::SettingsToggleIgnoreRules => 193,
+            Self::SettingsToggleGitAutoRefresh => 194,
+            Self::SettingsToggleLspEnabled => 195,
+            Self::SettingsToggleWorkspaceTrust => 196,
+            Self::SettingsTogglePluginsAutoActivate => 197,
+            Self::SettingsToggleMinimap => 198,
+            Self::SettingsToggleAutoSave => 199,
+            Self::SettingsClearSearch => 200,
+            Self::SettingsFocusSearch => 201,
+            Self::ClosePreview => 203,
+            _ => return None,
+        };
+        Some(id)
     }
 
     /// Decodes a shared command payload and maps it to the public message.
     pub(crate) const fn decode(raw: u64) -> WorkbenchMsg {
+        match raw {
+            100..=139 => Self::decode_g2(raw),
+            140..=179 => match super::G3Command::decode(raw) {
+                Some(message) => message,
+                None => WorkbenchMsg::Noop,
+            },
+            180..=219 => Self::decode_p1(raw),
+            value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
+            other => Self::decode_base(other),
+        }
+    }
+
+    /// Decodes baseline Wave 3/4 command payloads.
+    const fn decode_base(raw: u64) -> WorkbenchMsg {
         match raw {
             1 => WorkbenchMsg::CollapseAllDirs,
             2 => WorkbenchMsg::RefreshExplorer,
@@ -207,6 +294,13 @@ impl Command {
             48 => WorkbenchMsg::TogglePopup(PopupKind::TabOverflow),
             49 => WorkbenchMsg::TabOverflowPrev,
             50 => WorkbenchMsg::TabOverflowNext,
+            _ => WorkbenchMsg::Noop,
+        }
+    }
+
+    /// Decodes WP-G2 command payloads strictly reserved in `100..=139`.
+    const fn decode_g2(raw: u64) -> WorkbenchMsg {
+        match raw {
             100 => WorkbenchMsg::CommitSelected,
             101 => WorkbenchMsg::CommitAndPush,
             102 => WorkbenchMsg::RetryPendingPush,
@@ -229,12 +323,42 @@ impl Command {
             119 => WorkbenchMsg::ConfirmNewBranch,
             120 => WorkbenchMsg::CancelNewBranch,
             121 => WorkbenchMsg::ToggleNewBranchCheckout,
-            value @ 140..=179 => match super::G3Command::decode(value) {
-                Some(message) => message,
-                None => WorkbenchMsg::Noop,
-            },
-            0 => WorkbenchMsg::Noop,
-            value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
+            _ => WorkbenchMsg::Noop,
+        }
+    }
+
+    /// Decodes WP-P1 command payloads strictly reserved in `180..=219`.
+    const fn decode_p1(raw: u64) -> WorkbenchMsg {
+        match raw {
+            180 => WorkbenchMsg::SettingsToggleWordWrap,
+            181 => WorkbenchMsg::SettingsToggleLineNumbers,
+            182 => WorkbenchMsg::SettingsFontSizeDec,
+            183 => WorkbenchMsg::SettingsFontSizeInc,
+            184 => WorkbenchMsg::SettingsTabSize(2),
+            185 => WorkbenchMsg::SettingsTabSize(4),
+            186 => WorkbenchMsg::SettingsTabSize(8),
+            187 => WorkbenchMsg::SettingsSetShell(TerminalShellChoice::Pwsh),
+            188 => WorkbenchMsg::SettingsSetShell(TerminalShellChoice::Cmd),
+            189 => WorkbenchMsg::SettingsSetShell(TerminalShellChoice::Sh),
+            190 => WorkbenchMsg::SettingsSetConfirmClose(ConfirmCloseChoice::Running),
+            191 => WorkbenchMsg::SettingsSetConfirmClose(ConfirmCloseChoice::Always),
+            192 => WorkbenchMsg::SettingsSetConfirmClose(ConfirmCloseChoice::Never),
+            193 => WorkbenchMsg::SettingsToggleIgnoreRules,
+            194 => WorkbenchMsg::SettingsToggleGitAutoRefresh,
+            195 => WorkbenchMsg::SettingsToggleLspEnabled,
+            196 => WorkbenchMsg::SettingsToggleWorkspaceTrust,
+            197 => WorkbenchMsg::SettingsTogglePluginsAutoActivate,
+            198 => WorkbenchMsg::SettingsToggleMinimap,
+            199 => WorkbenchMsg::SettingsToggleAutoSave,
+            200 => WorkbenchMsg::SettingsClearSearch,
+            201 => WorkbenchMsg::SettingsFocusSearch,
+            203 => WorkbenchMsg::ClosePreview,
+            204 => WorkbenchMsg::OpenCsvPreview,
+            205 => WorkbenchMsg::OpenHexPreview,
+            206 => WorkbenchMsg::OpenImagePreview,
+            207 => WorkbenchMsg::FileCopy,
+            208 => WorkbenchMsg::FileCut,
+            209 => WorkbenchMsg::FilePaste,
             _ => WorkbenchMsg::Noop,
         }
     }

@@ -43,38 +43,34 @@ impl KodeWorkbench {
         drawer: DrawerMode,
         scroll_line_override: Option<u64>,
     ) -> WorkbenchView {
-        let active_path = self
-            .active_tab()
+        let active = self.active_tab();
+        let active_path = active
             .map(|tab| tab.display_path().to_string())
             .unwrap_or_default();
-        let active = self.active_tab();
         let view_state = self.active_view_state();
-        let scroll_line = scroll_line_override.unwrap_or(view_state.scroll_line);
         let max_scroll = active.map_or(0, |tab| tab.buffer().line_count().saturating_sub(1));
-        let clamped_scroll_line = scroll_line.min(max_scroll);
+        let clamped_scroll_line = scroll_line_override
+            .unwrap_or(view_state.scroll_line)
+            .min(max_scroll);
         let diff_toolbar = self.is_diff_toolbar_active();
-        let line_budget = editor_line_budget(viewport.height.0, drawer, diff_toolbar);
-        let col_budget = approx_visible_cols(viewport.width.0);
         let (editor_lines, editor_error) = editor_projection(
             active,
             &active_path,
             LineWindow {
                 start_line: clamped_scroll_line,
-                max_lines: line_budget,
+                max_lines: editor_line_budget(viewport.height.0, drawer, diff_toolbar),
                 start_col: view_state.scroll_col,
-                max_cols: col_budget,
+                max_cols: approx_visible_cols(viewport.width.0),
                 cursor_offset: active.map(|_| view_state.offset),
             },
         );
         let (errors, warnings) = self.lsp.diagnostic_counts();
-        let unsavable = self.has_unsavable_dirty_documents();
+        let (proj_errors, proj_warnings) = self.lsp.project_diagnostic_counts();
+        let close = self
+            .pending_close_report()
+            .map(|report| CloseView::from_report(report, self.has_unsavable_dirty_documents()));
         WorkbenchView {
-            title: self
-                .root
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .unwrap_or("workspace")
-                .to_string(),
+            title: self.workspace_title(),
             explorer_rows: self.explorer_projection(viewport.height.0, drawer, diff_toolbar),
             editor_lines,
             editor_error,
@@ -83,23 +79,18 @@ impl KodeWorkbench {
             editor_scroll_col: view_state.scroll_col,
             tabs: build_tabs(&self.registry),
             breadcrumb: short_breadcrumb(&active_path),
-            active_path: active_path.clone(),
+            language: language_label(&active_path),
+            active_path,
             has_active_document: active.is_some(),
             branch: self.git.branch().to_string(),
             changes: self.git.change_count(),
             cursor_line: self.cursor_line,
             cursor_column: self.cursor_column,
-            encoding: active.map_or("UTF-8", |tab| {
-                encoding_label(tab.buffer().metadata().encoding())
-            }),
-            eol: active.map_or("LF", |tab| match tab.buffer().metadata().line_ending() {
-                LineEnding::Lf => "LF",
-                LineEnding::CrLf => "CRLF",
-                LineEnding::Cr => "CR",
-            }),
-            language: language_label(&active_path),
+            encoding: active_encoding(active),
+            eol: active_eol(active),
             vim_badge: self.editor.vim_enabled().then_some("NORMAL"),
             preview_label: self.preview.active_label(),
+            preview_snapshot: self.preview_snapshot(),
             terminal_label: self.terminal_projection(),
             search: self.search_projection(),
             outline: self.outline_projection(),
@@ -114,9 +105,13 @@ impl KodeWorkbench {
             branches: self.git.branches().clone(),
             repo_op_state: self.git.repo_op_state(),
             diagnostics: DiagnosticCounts { errors, warnings },
-            close: self
-                .pending_close_report()
-                .map(|report| CloseView::from_report(report, unsavable)),
+            project_diagnostics: DiagnosticCounts {
+                errors: proj_errors,
+                warnings: proj_warnings,
+            },
+            problems_current: self.problems_projection(false),
+            problems_project: self.problems_projection(true),
+            close,
             diff: self.git_log.diff_projection(),
             git_log: self.git_log.git_log_projection(),
         }
@@ -321,4 +316,20 @@ fn symbol_kind_label(kind: SymbolKind) -> &'static str {
         SymbolKind::Variable => "let",
         _ => "symbol",
     }
+}
+
+/// Maps the active buffer's encoding metadata to its status bar label.
+fn active_encoding(active: Option<&DocumentTab>) -> &'static str {
+    active.map_or("UTF-8", |tab| {
+        encoding_label(tab.buffer().metadata().encoding())
+    })
+}
+
+/// Maps the active buffer's line ending metadata to its status bar label.
+fn active_eol(active: Option<&DocumentTab>) -> &'static str {
+    active.map_or("LF", |tab| match tab.buffer().metadata().line_ending() {
+        LineEnding::Lf => "LF",
+        LineEnding::CrLf => "CRLF",
+        LineEnding::Cr => "CR",
+    })
 }

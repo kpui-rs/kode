@@ -58,8 +58,9 @@ impl KodeWorkbench {
             .map_err(|error| format!("active file could not be located: {error}"))
     }
 
-    /// Polls completed explorer and search generations on the app-owned frame boundary.
+    /// Polls completed explorer, search, and LSP diagnostic work on the frame boundary.
     pub(crate) fn poll_services(&mut self) -> (usize, usize) {
+        let _ = self.lsp.poll_diagnostics();
         (self.poll_explorer(), self.poll_search())
     }
 
@@ -91,24 +92,39 @@ impl KodeWorkbench {
                 }
             }
         }
-        if let Some(reason) = self.terminal.latest_failure()
-            && !self
+        if let Some(reason) = self.terminal.latest_failure() {
+            let formatted = format!("Terminal error: {reason}");
+            if !self
                 .service_errors
                 .iter()
-                .any(|existing| existing == &reason)
-        {
-            if self.service_errors.len() >= 16 {
-                self.service_errors.pop_front();
+                .any(|existing| existing == &formatted)
+            {
+                if self.service_errors.len() >= 16 {
+                    self.service_errors.pop_front();
+                }
+                self.service_errors.push_back(formatted);
+                applied = applied.saturating_add(1);
             }
-            self.service_errors
-                .push_back(format!("Terminal error: {reason}"));
         }
         applied
     }
 
-    /// Drains retained async worker and terminal lifecycle errors for display in notices.
-    pub(crate) fn take_service_errors(&mut self) -> Vec<String> {
-        self.service_errors.drain(..).collect()
+    /// Returns the oldest unacknowledged background service error without draining it.
+    pub(crate) fn oldest_service_error(&self) -> Option<&str> {
+        self.service_errors.front().map(String::as_str)
+    }
+
+    /// Removes one service error only after explicit user acknowledgement.
+    pub(crate) fn acknowledge_service_error(&mut self) -> bool {
+        self.service_errors.pop_front().is_some()
+    }
+
+    /// Reports whether Explorer, Search, or Terminal still has asynchronous work in flight.
+    #[cfg(test)]
+    pub(crate) fn has_pending_async_work(&self) -> bool {
+        self.explorer.has_pending()
+            || self.search.state() == crate::search_panel::SearchPanelState::Searching
+            || self.terminal.has_starting()
     }
 
     /// Starts a generation-aware global search over the workspace source.

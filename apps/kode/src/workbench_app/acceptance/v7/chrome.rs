@@ -89,7 +89,11 @@ fn dark_and_light_buttons_swap_styles_and_runtime_palette() {
         activate_key(&mut session, key("kode/topbar/settings"))
             .unwrap_or_else(|error| panic!("settings click failed: {error}"))
     );
-    let light_button = key("kode/settings/card").child(2).child(2).child(5);
+    let light_button = key("kode/settings/card")
+        .child(2)
+        .child(2)
+        .child(12)
+        .child(2);
     assert!(
         activate_key(&mut session, light_button)
             .unwrap_or_else(|error| panic!("Light click failed: {error}"))

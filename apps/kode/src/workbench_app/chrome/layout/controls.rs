@@ -15,10 +15,10 @@ use super::{BUTTON_WIDTH_TIERS, ControlStyles};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::{ThemeColors, rgba};
 
+type StyleTuple2 = (StyleId, StyleId);
 type StyleTuple3 = (StyleId, StyleId, StyleId);
 type StyleTuple4 = (StyleId, StyleId, StyleId, StyleId);
-type StyleTuple8 = (
-    StyleId,
+type StyleTuple7 = (
     StyleId,
     StyleId,
     StyleId,
@@ -33,12 +33,10 @@ pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<ControlStyles, RegisterError> {
-    let (settings_card, settings_nav, settings_body, settings_main) =
-        register_settings(setup, colors)?;
+    let (settings_card, settings_body) = register_settings(setup, colors)?;
     let (scrim, dialog, menu) = register_overlays(setup, colors)?;
     let (
         button,
-        button_primary,
         icon_button,
         header_icon_button,
         window_button,
@@ -50,13 +48,10 @@ pub(crate) fn register(
     Ok(ControlStyles {
         scrim,
         settings_card,
-        settings_nav,
         settings_body,
-        settings_main,
         dialog,
         menu,
         button,
-        button_primary,
         button_tiers,
         button_primary_tiers,
         icon_button,
@@ -68,16 +63,11 @@ pub(crate) fn register(
     })
 }
 
-/// Registers the max-900x600 Settings card and its clamped navigation/content regions.
+/// Registers the max-900x600 Settings card and its flex body container.
 fn register_settings(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple4, RegisterError> {
-    let nav_width = Sizing::Grow {
-        weight: 1.0,
-        min: Some(Px(120.0)),
-        max: Some(Px(212.0)),
-    };
+) -> Result<StyleTuple2, RegisterError> {
     Ok((
         card(
             setup,
@@ -95,21 +85,7 @@ fn register_settings(
         )?,
         container(
             setup,
-            column(nav_width, grow(), padding(8.0), AlignItems::Stretch).with_gap(Px(4.0)),
-            colors.dock,
-            colors.text_body,
-            Px(13.0),
-        )?,
-        container(
-            setup,
             row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
-            colors.popup,
-            colors.text_body,
-            Px(13.0),
-        )?,
-        container(
-            setup,
-            column(grow(), grow_min_zero(), padding(12.0), AlignItems::Stretch).with_gap(Px(8.0)),
             colors.popup,
             colors.text_body,
             Px(13.0),
@@ -169,18 +145,16 @@ fn register_overlays(
     ))
 }
 
-/// Registers secondary, primary, icon, window (with red close hover), menu, and badge controls.
+/// Registers secondary, icon, window (with red close hover), menu, and badge controls.
 fn register_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple8, RegisterError> {
-    let (button, button_primary, icon_button, header_icon_button) =
-        register_action_buttons(setup, colors)?;
+) -> Result<StyleTuple7, RegisterError> {
+    let (button, icon_button, header_icon_button) = register_action_buttons(setup, colors)?;
     let (window_button, window_close_button, menu_item, badge) =
         register_chrome_buttons(setup, colors)?;
     Ok((
         button,
-        button_primary,
         icon_button,
         header_icon_button,
         window_button,
@@ -194,7 +168,7 @@ fn register_buttons(
 fn register_action_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple4, RegisterError> {
+) -> Result<StyleTuple3, RegisterError> {
     Ok((
         card(
             setup,
@@ -208,20 +182,6 @@ fn register_action_buttons(
             colors.text_body,
             Px(12.0),
             colors.input_border,
-            Px(6.0),
-        )?,
-        card(
-            setup,
-            row(
-                Sizing::FitContent,
-                fixed(27.0),
-                Edges::new(Px(0.0), Px(16.0), Px(0.0), Px(12.0)),
-                AlignItems::Center,
-            ),
-            colors.accent_fill,
-            Color::WHITE,
-            Px(12.0),
-            colors.accent_fill,
             Px(6.0),
         )?,
         hover_icon_style(setup, 26.0, 6.0, 13.0, colors)?,

@@ -1,0 +1,163 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! WP-P1 controller methods for LSP lifecycle, previews, ignore rules, and file clipboard.
+
+use kode_core::services::WorkspaceTrust;
+use kode_core::workspace::IgnoreTraversal;
+
+use super::KodeWorkbench;
+use crate::workbench_app::clipboard::ClipboardBatchOutcome;
+
+const MAX_IMAGE_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
+
+impl KodeWorkbench {
+    /// Sets Explorer ignore traversal policy explicitly (used by Settings -> Search).
+    pub(crate) fn set_ignored_files_visible(&mut self, show_ignored: bool) -> Result<(), String> {
+        self.show_ignored_files = show_ignored;
+        let policy = if show_ignored {
+            IgnoreTraversal::BrowseIgnored
+        } else {
+            IgnoreTraversal::RespectRules
+        };
+        self.explorer
+            .set_ignore_traversal(policy)
+            .map_err(|error| format!("explorer ignore policy update failed: {error}"))
+    }
+
+    /// Returns whether the current workspace has explicit user trust.
+    pub(crate) fn is_workspace_trusted(&self) -> bool {
+        self.runtime.trust().current() == WorkspaceTrust::Trusted
+    }
+
+    /// Enables or disables external LSP servers cleanly.
+    pub(crate) fn set_lsp_enabled(&mut self, enabled: bool) {
+        self.lsp.set_enabled(enabled);
+    }
+
+    /// Returns the concise localized LSP status label for Settings.
+    pub(crate) fn lsp_status_label(&self) -> String {
+        self.lsp.server_status().label()
+    }
+
+    /// Launches a real trust-gated external LSP server process.
+    #[cfg(test)]
+    pub(crate) fn start_lsp_server(
+        &mut self,
+        program: &str,
+        args: &[String],
+    ) -> Result<(), String> {
+        self.lsp.start_external_server(program, args)
+    }
+
+    /// Clears the active preview tab and returns control to the source buffer.
+    pub(crate) fn clear_preview(&mut self) {
+        self.preview.clear();
+    }
+
+    /// Opens the active file-backed document as a streaming CSV preview.
+    pub(crate) fn preview_active_csv(&mut self) -> Result<(), String> {
+        let path = self
+            .active_tab()
+            .and_then(|tab| {
+                tab.buffer()
+                    .metadata()
+                    .path()
+                    .map(std::path::Path::to_path_buf)
+            })
+            .ok_or_else(|| "CSV preview requires a file-backed tab".to_string())?;
+        self.preview.open_csv_file(path)
+    }
+
+    /// Opens the active file-backed document as a paged read-only Hex preview.
+    pub(crate) fn preview_active_hex(&mut self) -> Result<(), String> {
+        let path = self
+            .active_tab()
+            .and_then(|tab| {
+                tab.buffer()
+                    .metadata()
+                    .path()
+                    .map(std::path::Path::to_path_buf)
+            })
+            .ok_or_else(|| "Hex preview requires a file-backed tab".to_string())?;
+        self.preview.open_hex_file(path)
+    }
+
+    /// Opens the active file-backed document as a decoded Image preview within byte limits.
+    pub(crate) fn preview_active_image(&mut self) -> Result<(), String> {
+        let path = self
+            .active_tab()
+            .and_then(|tab| {
+                tab.buffer()
+                    .metadata()
+                    .path()
+                    .map(std::path::Path::to_path_buf)
+            })
+            .ok_or_else(|| "Image preview requires a file-backed tab".to_string())?;
+        let meta = std::fs::metadata(&path)
+            .map_err(|error| format!("image metadata read failed: {error}"))?;
+        if meta.len() > MAX_IMAGE_PREVIEW_BYTES {
+            return Err("image preview exceeds 16 MiB safety limit".to_string());
+        }
+        let bytes =
+            std::fs::read(&path).map_err(|error| format!("image preview read failed: {error}"))?;
+        self.preview.open_image(&bytes)
+    }
+
+    /// Copies the currently selected Explorer entry into the workspace file clipboard.
+    pub(crate) fn clipboard_copy_selected(&mut self) {
+        if let Some(selected) = self.explorer.selected_path().map(str::to_string) {
+            self.clipboard.copy(vec![selected]);
+        }
+    }
+
+    /// Cuts the currently selected Explorer entry into the workspace file clipboard.
+    pub(crate) fn clipboard_cut_selected(&mut self) {
+        if let Some(selected) = self.explorer.selected_path().map(str::to_string) {
+            self.clipboard.cut(vec![selected]);
+        }
+    }
+
+    /// Pastes staged clipboard entries into the active Explorer directory and refreshes tree.
+    pub(crate) fn clipboard_paste_active(&mut self) -> Result<ClipboardBatchOutcome, String> {
+        let dest_dir = self.active_entry_base_dir();
+        let outcome = self.clipboard.paste_into(&self.file_ops, &dest_dir)?;
+        if !outcome.applied.is_empty() {
+            self.refresh_workspace()?;
+        }
+        Ok(outcome)
+    }
+
+    /// Handles drag-and-drop move via `FileOpLifecycle` conflict and recursion checks.
+    #[cfg(test)]
+    pub(crate) fn drop_move_entry(
+        &mut self,
+        source: &str,
+        dest_dir: &str,
+    ) -> Result<ClipboardBatchOutcome, String> {
+        let outcome = crate::workbench_app::clipboard::FileClipboard::drop_move(
+            &self.file_ops,
+            source,
+            dest_dir,
+        )?;
+        if !outcome.applied.is_empty() {
+            self.refresh_workspace()?;
+        }
+        Ok(outcome)
+    }
+
+    /// Returns a bounded view of freshness-gated diagnostics for current-file or project scope.
+    pub(super) fn problems_projection(
+        &self,
+        project_scope: bool,
+    ) -> Vec<crate::workbench_app::lsp::ProblemItemView> {
+        self.lsp.problem_items(project_scope)
+    }
+
+    /// Returns the live preview snapshot if any preview tab is active.
+    pub(super) fn preview_snapshot(
+        &self,
+    ) -> Option<crate::workbench_app::preview::PreviewSnapshot> {
+        self.preview.snapshot()
+    }
+}

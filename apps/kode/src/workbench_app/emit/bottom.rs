@@ -200,17 +200,44 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
             );
         }
         PanelId::Problems => {
-            let scope = if context.shell.problems_project {
-                "项目"
+            let (scope, counts_pair, items) = if context.shell.problems_project {
+                (
+                    "项目",
+                    context.view.project_diagnostics,
+                    &context.view.problems_project,
+                )
             } else {
-                "当前文件"
+                (
+                    "当前文件",
+                    context.view.diagnostics,
+                    &context.view.problems_current,
+                )
             };
-            writer.text_styled(node.child(1), context.styles.text.title, scope);
-            let counts = format!(
-                "{} errors · {} warnings",
-                context.view.diagnostics.errors, context.view.diagnostics.warnings
+            let header = format!(
+                "{scope} · {} errors · {} warnings",
+                counts_pair.errors, counts_pair.warnings
             );
-            writer.text_styled(node.child(2), context.styles.text.muted, &counts);
+            writer.text_styled(node.child(1), context.styles.text.title, &header);
+            if items.is_empty() {
+                writer.text_static(
+                    node.child(2),
+                    context.styles.text.dim,
+                    "当前范围内无诊断问题。",
+                );
+            } else {
+                for (index, item) in items.iter().take(16).enumerate() {
+                    let row = format!(
+                        "{}:{} {} — {}",
+                        item.path, item.line, item.column, item.message
+                    );
+                    let style = if item.is_error {
+                        context.styles.text.error
+                    } else {
+                        context.styles.text.warn
+                    };
+                    writer.text_styled(node.child(10 + index as u64), style, &row);
+                }
+            }
         }
         PanelId::Output => {
             writer.text_static(node.child(1), context.styles.text.title, "输出");
