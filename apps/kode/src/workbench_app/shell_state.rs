@@ -91,6 +91,9 @@ pub(crate) struct ShellState {
     pub(crate) new_branch_checkout: bool,
     pub(crate) new_branch_error: Option<String>,
     pub(crate) git_console: bool,
+    pub(crate) git_tree_collapsed: bool,
+    pub(crate) git_filter_bar_open: bool,
+    pub(crate) git_options_open: bool,
     pub(crate) problems_project: bool,
     pub(crate) notice: Option<String>,
 }
@@ -151,6 +154,9 @@ impl Default for ShellState {
             new_branch_checkout: true,
             new_branch_error: None,
             git_console: false,
+            git_tree_collapsed: false,
+            git_filter_bar_open: true,
+            git_options_open: false,
             problems_project: false,
             notice: None,
         }

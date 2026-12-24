@@ -3,8 +3,11 @@
 //! Typed workbench messages and closure-free KPUI route payloads.
 
 mod command;
+mod g3;
 mod reduce;
 mod reduce_tools;
+
+pub(crate) use self::g3::G3Command;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -152,9 +155,15 @@ pub(crate) enum WorkbenchMsg {
     ConfirmNewBranch,
     CancelNewBranch,
     ToggleNewBranchCheckout,
+    G3(G3Command),
+    DiffToggleFold(u64),
+    GitLogSelectCommit(u64),
+    GitLogSelectBranch(u64),
+    GitLogSelectParent(u64),
+    GitLogOpenCommitFile(u64),
+    GitLogToggleDir(u64),
     Noop,
 }
-
 /// Application-owned state sharing the existing domain controller and additive path interner.
 #[derive(Clone, Debug)]
 pub(crate) struct WorkbenchState {
@@ -199,6 +208,12 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) toggle_stage_folder: Route<u64>,
     pub(crate) toggle_commit_folder: Route<u64>,
     pub(crate) checkout_branch: Route<u64>,
+    pub(crate) diff_toggle_fold: Route<u64>,
+    pub(crate) git_log_select_commit: Route<u64>,
+    pub(crate) git_log_select_branch: Route<u64>,
+    pub(crate) git_log_select_parent: Route<u64>,
+    pub(crate) git_log_open_file: Route<u64>,
+    pub(crate) git_log_toggle_dir: Route<u64>,
 }
 
 impl WorkbenchRoutes {
@@ -225,6 +240,12 @@ impl WorkbenchRoutes {
             toggle_stage_folder: setup.route(WorkbenchMsg::ToggleStageFolder)?,
             toggle_commit_folder: setup.route(WorkbenchMsg::ToggleCommitFolder)?,
             checkout_branch: setup.route(WorkbenchMsg::CheckoutBranch)?,
+            diff_toggle_fold: setup.route(WorkbenchMsg::DiffToggleFold)?,
+            git_log_select_commit: setup.route(WorkbenchMsg::GitLogSelectCommit)?,
+            git_log_select_branch: setup.route(WorkbenchMsg::GitLogSelectBranch)?,
+            git_log_select_parent: setup.route(WorkbenchMsg::GitLogSelectParent)?,
+            git_log_open_file: setup.route(WorkbenchMsg::GitLogOpenCommitFile)?,
+            git_log_toggle_dir: setup.route(WorkbenchMsg::GitLogToggleDir)?,
         })
     }
 }

@@ -7,6 +7,7 @@ mod close;
 mod cursor;
 mod documents;
 pub(crate) mod git_commit;
+mod git_log;
 mod view;
 mod workspace;
 
@@ -31,6 +32,7 @@ use kode_core::workspace::{
 use kode_terminal::driver::TerminalTransport;
 
 use self::cursor::ViewCursorState;
+pub(crate) use self::git_log::{DiffViewData, GitLogController, GitLogViewData};
 pub(crate) use self::view::editor_line_budget;
 #[cfg(test)]
 pub(crate) use self::view::explorer_visible_rows;
@@ -76,6 +78,7 @@ pub(crate) struct KodeWorkbench {
     editor: EditorComposition,
     terminal: TerminalSlot,
     git: GitPanel,
+    git_log: GitLogController,
     preview: PreviewRouter,
     lsp: LspIntegration,
     view_states: BTreeMap<ViewId, ViewCursorState>,
@@ -118,6 +121,7 @@ impl KodeWorkbench {
         let file_ops = FileOpLifecycle::new(root.clone());
         let mut workbench = Self {
             git: GitPanel::new(root.clone()),
+            git_log: GitLogController::new(root.clone()),
             root,
             file_ops,
             show_ignored_files: false,
@@ -204,7 +208,22 @@ impl KodeWorkbench {
 
     /// Returns whether the bottom Diff toolbar is currently visible for drawer threshold math.
     pub(crate) const fn is_diff_toolbar_active(&self) -> bool {
-        self.diff_view_active
+        self.diff_view_active || self.git_log.is_diff_active()
+    }
+
+    /// Provides mutable access to the Diff and 3-pane Git Log controller.
+    pub(crate) fn git_log_mut(&mut self) -> &mut GitLogController {
+        &mut self.git_log
+    }
+
+    /// Provides read-only access to the Diff and 3-pane Git Log controller.
+    pub(crate) const fn git_log(&self) -> &GitLogController {
+        &self.git_log
+    }
+
+    /// Syncs the drawer threshold flag whenever the Diff viewer opens or closes.
+    pub(crate) fn sync_diff_active(&mut self) {
+        self.diff_view_active = self.git_log.is_diff_active();
     }
 
     /// Toggles explicit Diff toolbar presentation independent of background Git diff rows.

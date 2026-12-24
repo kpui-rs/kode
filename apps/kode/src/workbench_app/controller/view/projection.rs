@@ -117,6 +117,8 @@ impl KodeWorkbench {
             close: self
                 .pending_close_report()
                 .map(|report| CloseView::from_report(report, unsavable)),
+            diff: self.git_log.diff_projection(),
+            git_log: self.git_log.git_log_projection(),
         }
     }
 

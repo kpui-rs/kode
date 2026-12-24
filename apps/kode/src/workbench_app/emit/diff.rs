@@ -1,0 +1,208 @@
+// @author kongweiguang
+
+//! Pure 1:1 IDEA Diff viewer with a single-row 34px icon-only toolbar and NO left file list.
+
+mod rows;
+
+use kode_git::DiffViewLayout;
+use kpui::prelude::{IconId, NodeKey, SlotWriter};
+
+use super::common::{RenderContext, g3_action, icon_button, key, spacer};
+use crate::workbench_app::controller::DiffViewData;
+use crate::workbench_app::messages::G3Command;
+
+/// Emits the pure 1:1 Diff viewer (34px icon-only toolbar + synchronized diff surface).
+pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
+    let styles = &context.styles.shell.git_diff;
+    let root = key("kode/diff/root");
+    writer.container(root, styles.diff_scroll, |writer| {
+        emit_toolbar(writer, context, diff);
+        writer.begin_container(root.child(2), styles.diff_divider_h);
+        writer.end();
+        if let Some(notice) = &diff.summary_notice {
+            writer.container(root.child(3), styles.diff_fold_bar, |writer| {
+                writer.text_styled(root.child(3).child(1), context.styles.text.warn, notice);
+            });
+        } else {
+            rows::emit_rows(writer, context, diff, root.child(4));
+        }
+    });
+}
+
+/// Emits the single-row 34px icon-only toolbar (`↑↓`, `←→`, badges, `+N -M`, 3 layouts, ws, close).
+fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
+    let styles = &context.styles.shell.git_diff;
+    let bar = key("kode/diff/toolbar");
+    writer.container(bar, styles.diff_toolbar, |writer| {
+        emit_nav_group(writer, context, diff, bar.child(1));
+        emit_badges_group(writer, context, diff, bar.child(2));
+        spacer(writer, context, bar.child(3));
+        emit_layout_group(writer, context, diff, bar.child(4));
+    });
+}
+
+fn emit_nav_group(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
+        icon_button(
+            writer,
+            node.child(1),
+            styles.diff_icon_btn,
+            IconId::ArrowUp,
+            context.styles.text.muted,
+            g3_action(context, G3Command::DiffPrevHunk),
+        );
+        icon_button(
+            writer,
+            node.child(2),
+            styles.diff_icon_btn,
+            IconId::ArrowDown,
+            context.styles.text.muted,
+            g3_action(context, G3Command::DiffNextHunk),
+        );
+        icon_button(
+            writer,
+            node.child(3),
+            styles.diff_icon_btn,
+            IconId::ArrowLeft,
+            context.styles.text.muted,
+            g3_action(context, G3Command::DiffPrevFile),
+        );
+        icon_button(
+            writer,
+            node.child(4),
+            styles.diff_icon_btn,
+            IconId::ArrowRight,
+            context.styles.text.muted,
+            g3_action(context, G3Command::DiffNextFile),
+        );
+        let nav_counter = if diff.hunk_count == 0 {
+            format!("{}/{}", diff.file_index + 1, diff.file_count)
+        } else {
+            format!("{}/{}", diff.active_hunk + 1, diff.hunk_count)
+        };
+        writer.text_styled(node.child(5), context.styles.text.dim, &nav_counter);
+    });
+}
+
+fn emit_badges_group(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
+        writer.container(node.child(1), styles.diff_badge, |writer| {
+            writer.text_styled(
+                node.child(1).child(1),
+                context.styles.text.muted,
+                diff.left_badge,
+            );
+        });
+        writer.text_static(node.child(2), context.styles.text.dim, "↔");
+        writer.container(node.child(3), styles.diff_badge, |writer| {
+            writer.text_styled(
+                node.child(3).child(1),
+                context.styles.text.muted,
+                diff.right_badge,
+            );
+        });
+        writer.text_styled(node.child(4), context.styles.text.body, &diff.path);
+        let added = format!("+{}", diff.added_lines);
+        let removed = format!("-{}", diff.removed_lines);
+        writer.text_styled(node.child(5), context.styles.text.git_a, &added);
+        writer.text_styled(node.child(6), context.styles.text.git_d, &removed);
+        if !diff.allows_stage {
+            writer.container(node.child(7), styles.diff_badge, |writer| {
+                writer.text_static(node.child(7).child(1), context.styles.text.dim, "Read-Only");
+            });
+        }
+    });
+}
+
+/// Emits the icon-only layout toggle (`SideBySide | TopBottom | Unified`), whitespace, and close.
+fn emit_layout_group(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
+        layout_icon(
+            writer,
+            context,
+            node.child(1),
+            IconId::DiffSideBySide,
+            diff.layout == DiffViewLayout::SideBySide,
+            G3Command::DiffLayoutSideBySide,
+        );
+        layout_icon(
+            writer,
+            context,
+            node.child(2),
+            IconId::DiffTopBottom,
+            diff.layout == DiffViewLayout::TopBottom,
+            G3Command::DiffLayoutTopBottom,
+        );
+        layout_icon(
+            writer,
+            context,
+            node.child(3),
+            IconId::DiffUnified,
+            diff.layout == DiffViewLayout::Unified,
+            G3Command::DiffLayoutUnified,
+        );
+        layout_icon(
+            writer,
+            context,
+            node.child(4),
+            IconId::IgnoreWhitespace,
+            diff.ignore_whitespace,
+            G3Command::DiffToggleIgnoreWhitespace,
+        );
+        icon_button(
+            writer,
+            node.child(5),
+            styles.diff_icon_btn,
+            IconId::Close,
+            context.styles.text.muted,
+            g3_action(context, G3Command::DiffClose),
+        );
+    });
+}
+
+fn layout_icon(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    icon: IconId,
+    active: bool,
+    command: G3Command,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let container_style = if active {
+        styles.diff_icon_btn_active
+    } else {
+        styles.diff_icon_btn
+    };
+    let fg = if active {
+        context.styles.text.accent
+    } else {
+        context.styles.text.muted
+    };
+    icon_button(
+        writer,
+        node,
+        container_style,
+        icon,
+        fg,
+        g3_action(context, command),
+    );
+}

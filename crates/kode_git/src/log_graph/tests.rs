@@ -1,0 +1,271 @@
+// @author kongweiguang
+
+//! Real temporary Git repository tests for `log_graph`, filters, diffstat trees, and console redaction.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::process::Command;
+
+use super::{
+    DiffstatBlock, GitConsoleLog, GitLogFilter, GitRefKind, GraphPaginator, build_commit_file_tree,
+    compute_diffstat_bars, flatten_commit_files, load_commit_details, load_refs,
+    redact_sensitive_text,
+};
+use crate::git::GitCliRepo;
+
+struct TempGitRepo {
+    dir: PathBuf,
+}
+
+impl TempGitRepo {
+    fn new(name: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("kode-g3-log-{name}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        let repo = Self { dir };
+        repo.git(&["init", "-b", "main"]);
+        repo.git(&["config", "user.name", "Alice Dev"]);
+        repo.git(&["config", "user.email", "alice@kode.local"]);
+        repo.git(&["config", "core.autocrlf", "false"]);
+        repo
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&self.dir)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {:?} failed: {e}", args));
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn write(&self, rel: &str, content: &str) {
+        let path = self.dir.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        }
+        std::fs::write(path, content).unwrap_or_else(|e| panic!("write failed: {e}"));
+    }
+
+    fn commit(&self, msg: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-m", msg]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+}
+
+impl Drop for TempGitRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn cross_page_pagination_keeps_graph_lanes_continuous_across_boundaries() {
+    let temp = TempGitRepo::new("lanes");
+    temp.write("base.txt", "v0\n");
+    temp.commit("base commit");
+
+    temp.git(&["checkout", "-b", "feature/ui"]);
+    temp.write("src/ui/panel.rs", "pub fn panel() {}\n");
+    let feat_1 = temp.commit("feat: add panel");
+    temp.write("src/ui/panel.rs", "pub fn panel() { let x = 1; }\n");
+    temp.commit("feat: polish panel");
+
+    temp.git(&["checkout", "main"]);
+    temp.write("src/core/app.rs", "pub fn app() {}\n");
+    temp.commit("core: add app");
+    temp.git(&["merge", "--no-ff", "feature/ui", "-m", "merge feature/ui"]);
+    temp.git(&["tag", "v0.1.0"]);
+
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+    let mut paginator = GraphPaginator::new(GitLogFilter::default(), 2);
+
+    let first_count = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("page 1 failed: {e}"));
+    assert_eq!(first_count, 2);
+    assert!(paginator.has_more());
+    let pending_after_page_1 = paginator.active_lanes().to_vec();
+    assert!(
+        pending_after_page_1.iter().any(Option::is_some),
+        "merge branch lane must stay active at page boundary"
+    );
+
+    let mut page_2_first_incoming = Vec::new();
+    let second_count = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("page 2 failed: {e}"));
+    assert!(second_count >= 1);
+    if let Some(commit) = paginator.commits().get(2) {
+        page_2_first_incoming = commit.incoming_lanes.clone();
+    }
+    assert!(!page_2_first_incoming.is_empty());
+    let expected_active: Vec<usize> = pending_after_page_1
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, slot)| slot.as_ref().map(|_| idx))
+        .collect();
+    assert_eq!(page_2_first_incoming, expected_active);
+
+    while paginator.has_more() {
+        let _ = paginator
+            .load_next_page(&repo)
+            .unwrap_or_else(|e| panic!("next page failed: {e}"));
+    }
+    let feat_commit = paginator
+        .commits()
+        .iter()
+        .find(|c| c.oid.as_str() == feat_1)
+        .unwrap_or_else(|| panic!("feature commit missing"));
+    assert_eq!(
+        paginator
+            .handles()
+            .resolve(feat_commit.handle)
+            .map(|id| id.as_str()),
+        Some(feat_1.as_str())
+    );
+
+    let refs = load_refs(&repo).unwrap_or_else(|e| panic!("load_refs failed: {e}"));
+    assert!(refs.iter().any(|r| r.kind == GitRefKind::Head));
+    assert!(
+        refs.iter()
+            .any(|r| r.kind == GitRefKind::Local && r.name == "main")
+    );
+    assert!(
+        refs.iter()
+            .any(|r| r.kind == GitRefKind::Local && r.name == "feature/ui")
+    );
+    assert!(
+        refs.iter()
+            .any(|r| r.kind == GitRefKind::Tag && r.name == "v0.1.0")
+    );
+}
+
+#[test]
+fn filters_regex_case_and_author_narrow_results_accurately() {
+    let temp = TempGitRepo::new("filters");
+    temp.write("a.rs", "1\n");
+    temp.commit("Fix: uppercase issue");
+    temp.git(&["config", "user.name", "Bob Builder"]);
+    temp.git(&["config", "user.email", "bob@kode.local"]);
+    temp.write("b.rs", "2\n");
+    temp.commit("feat: add diff viewer");
+
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+
+    let mut regex_filter = GitLogFilter {
+        query: "^feat:.*viewer$".to_owned(),
+        regex: true,
+        case_sensitive: true,
+        ..GitLogFilter::default()
+    };
+    let mut paginator = GraphPaginator::new(regex_filter.clone(), 50);
+    let _ = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("regex load failed: {e}"));
+    assert_eq!(paginator.commits().len(), 1);
+    assert_eq!(paginator.commits()[0].subject, "feat: add diff viewer");
+
+    regex_filter.query = "fix:".to_owned();
+    regex_filter.regex = false;
+    regex_filter.case_sensitive = true;
+    paginator.reset_with_filter(regex_filter.clone());
+    let _ = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("case load failed: {e}"));
+    assert!(paginator.commits().is_empty());
+
+    regex_filter.case_sensitive = false;
+    regex_filter.author = Some("alice".to_owned());
+    paginator.reset_with_filter(regex_filter);
+    let _ = paginator
+        .load_next_page(&repo)
+        .unwrap_or_else(|e| panic!("author load failed: {e}"));
+    assert_eq!(paginator.commits().len(), 1);
+    assert_eq!(paginator.commits()[0].subject, "Fix: uppercase issue");
+}
+
+#[test]
+fn commit_details_diffstat_bars_and_collapsible_tree_work_on_real_repo() {
+    let temp = TempGitRepo::new("details");
+    temp.write("src/a/one.rs", "l1\nl2\n");
+    temp.write("src/a/two.rs", "x1\n");
+    let _ = temp.commit("root");
+    temp.write("src/a/one.rs", "l1\nl2_mod\nl3_add\nl4_add\n");
+    temp.write("src/a/two.rs", "x1\nx2\n");
+    let oid_str = temp.commit("update src/a files");
+
+    let repo = GitCliRepo::open(&temp.dir).unwrap_or_else(|e| panic!("open failed: {e}"));
+    let oid = crate::git::GitObjectId::parse(oid_str, repo.object_format())
+        .unwrap_or_else(|e| panic!("oid parse failed: {e}"));
+    let details = load_commit_details(&repo, &oid, 0)
+        .unwrap_or_else(|e| panic!("load_commit_details failed: {e}"));
+    assert_eq!(details.files.len(), 2);
+    assert!(details.containing_branches.iter().any(|b| b == "main"));
+
+    let flat = flatten_commit_files(&details.files);
+    assert_eq!(flat.len(), 2);
+
+    let mut collapsed = BTreeSet::new();
+    let expanded_tree = build_commit_file_tree(&details.files, &collapsed);
+    assert!(expanded_tree.iter().any(|n| n.is_dir && n.path == "src/a"));
+    assert!(
+        expanded_tree
+            .iter()
+            .any(|n| !n.is_dir && n.path == "src/a/one.rs")
+    );
+
+    collapsed.insert("src/a".to_owned());
+    let collapsed_tree = build_commit_file_tree(&details.files, &collapsed);
+    assert!(
+        !collapsed_tree
+            .iter()
+            .any(|n| !n.is_dir && n.path == "src/a/one.rs")
+    );
+
+    let bars = compute_diffstat_bars(3, 1);
+    assert_eq!(
+        bars.iter().filter(|b| **b == DiffstatBlock::Added).count(),
+        3
+    );
+    assert_eq!(
+        bars.iter()
+            .filter(|b| **b == DiffstatBlock::Deleted)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn console_log_bounds_ring_buffer_and_redacts_secrets() {
+    let mut console = GitConsoleLog::new(2);
+    let leaked = "fatal: failed https://alice:supersecret@example.com/repo.git Authorization: Bearer ghp_1234567890abcdef token=my_tok password=pw_val";
+    let _ = console.record(100, "kode", "git fetch", 42, Some(128), leaked);
+    let _ = console.record(200, "kode", "git status", 5, Some(0), "");
+    let _ = console.record(300, "kode", "git log", 8, Some(0), "");
+
+    assert_eq!(console.len(), 2);
+    assert_eq!(console.entries()[0].command_label, "git status");
+
+    let sanitized = redact_sensitive_text(leaked);
+    for secret in ["supersecret", "ghp_1234567890abcdef", "my_tok", "pw_val"] {
+        assert!(
+            !sanitized.contains(secret),
+            "secret leaked in sanitized text: {sanitized}"
+        );
+    }
+    assert!(sanitized.contains("[REDACTED]") || sanitized.contains("***@"));
+}

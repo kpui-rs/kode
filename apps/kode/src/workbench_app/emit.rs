@@ -4,6 +4,7 @@
 
 mod bottom;
 mod common;
+mod diff;
 mod editor;
 mod overlays;
 mod project;

@@ -229,6 +229,10 @@ impl Command {
             119 => WorkbenchMsg::ConfirmNewBranch,
             120 => WorkbenchMsg::CancelNewBranch,
             121 => WorkbenchMsg::ToggleNewBranchCheckout,
+            value @ 140..=179 => match super::G3Command::decode(value) {
+                Some(message) => message,
+                None => WorkbenchMsg::Noop,
+            },
             0 => WorkbenchMsg::Noop,
             value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
             _ => WorkbenchMsg::Noop,

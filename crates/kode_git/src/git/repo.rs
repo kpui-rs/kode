@@ -216,6 +216,24 @@ impl GitCliRepo {
         Ok(())
     }
 
+    /// Runs a read-only Git command with literal pathspecs and returns bounded raw stdout.
+    pub(crate) fn run_readonly_checked(
+        &self,
+        arguments: &[OsString],
+        command_name: &'static str,
+    ) -> Result<Vec<u8>, GitError> {
+        checked(&self.worktree_dir, arguments, None, None, command_name)
+    }
+
+    /// Runs a read-only Git command and returns the full output including exit code and stderr.
+    pub(crate) fn run_readonly_output(
+        &self,
+        arguments: &[OsString],
+        command_name: &'static str,
+    ) -> Result<std::process::Output, GitError> {
+        self.git(arguments, None, None, command_name)
+    }
+
     /// Runs Git in this worktree while optionally selecting a temporary index file.
     pub(super) fn git(
         &self,

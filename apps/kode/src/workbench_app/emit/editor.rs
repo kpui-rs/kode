@@ -17,7 +17,11 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context.styles.shell.editor.card,
         |writer| {
             emit_tabbar(writer, context);
-            emit_code(writer, context);
+            if let Some(diff_data) = &context.view.diff {
+                super::diff::emit(writer, context, diff_data);
+            } else {
+                emit_code(writer, context);
+            }
         },
     );
 }
