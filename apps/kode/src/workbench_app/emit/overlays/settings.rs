@@ -1,12 +1,17 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Clamped nine-category Settings preview with a working Dark/Light appearance switch.
+//! Winc-grade nine-category `900×600` Settings overlay with live sidebar search.
 
-use kpui::prelude::{IconId, SlotWriter};
+mod pages_general;
+mod pages_services;
+mod widgets;
 
-use super::super::common::{RenderContext, command_action, icon_button, key, text_button};
+use kpui::prelude::{IconId, NodeKey, SlotWriter};
+
+use super::super::common::{RenderContext, command_action, icon_button, key};
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::theme::UiTheme;
+use crate::workbench_app::shell_state::category_matches_query;
 
 const CATEGORIES: [(&str, IconId); 9] = [
     ("外观", IconId::Palette),
@@ -20,7 +25,7 @@ const CATEGORIES: [(&str, IconId); 9] = [
     ("关于", IconId::Info),
 ];
 
-/// Emits the centered max-900x600 Settings card, clamped by its grow/max styles.
+/// Emits the centered max-`900×600` Settings card with a `212px` searchable left sidebar.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     if !context.shell.settings_open {
         return;
@@ -36,7 +41,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         card.child(2),
         context.styles.shell.controls.settings_body,
         |writer| {
-            emit_categories(writer, context, card.child(2));
+            emit_sidebar(writer, context, card.child(2));
             emit_content(writer, context, card.child(2));
         },
     );
@@ -44,18 +49,27 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.end();
 }
 
-/// Emits the Settings title and explicit close icon.
-fn emit_header(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: kpui::prelude::NodeKey,
-) {
+/// Emits the compact Settings header with title, active trust pill, and close button.
+fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let node = parent.child(1);
-    writer.container(node, context.styles.shell.dock.header, |writer| {
-        writer.text_static(node.child(1), context.styles.text.title, "设置");
+    writer.container(node, context.styles.shell.settings.header, |writer| {
+        writer.container(
+            node.child(1),
+            context.styles.shell.frame.topbar_group,
+            |writer| {
+                writer.icon(node.child(2), IconId::Settings, context.styles.text.muted);
+                writer.text_static(node.child(3), context.styles.text.title, "设置");
+                widgets::trust_badge(
+                    writer,
+                    context,
+                    node.child(4),
+                    !context.shell.settings.workspace_trusted,
+                );
+            },
+        );
         icon_button(
             writer,
-            node.child(2),
+            node.child(5),
             context.styles.shell.controls.icon_button,
             IconId::Close,
             context.styles.text.muted,
@@ -64,20 +78,23 @@ fn emit_header(
     });
 }
 
-/// Emits all nine categories in the required order.
-fn emit_categories(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: kpui::prelude::NodeKey,
-) {
+/// Emits the `212px` searchable left sidebar containing all matching categories.
+fn emit_sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let node = parent.child(1);
-    writer.container(node, context.styles.shell.controls.settings_nav, |writer| {
+    let query = &context.shell.settings.search_query;
+    writer.container(node, context.styles.shell.settings.sidebar, |writer| {
+        emit_search_box(writer, context, node.child(100));
+        let mut matched = 0_usize;
         for (index, (label, icon)) in CATEGORIES.into_iter().enumerate() {
+            if !category_matches_query(index, label, query) {
+                continue;
+            }
+            matched += 1;
             let active = context.shell.settings_category == index;
             let style = if active {
-                context.styles.shell.controls.button_primary
+                context.styles.shell.settings.nav_item_active
             } else {
-                context.styles.shell.controls.button
+                context.styles.shell.settings.nav_item
             };
             let foreground = if active {
                 context.styles.text.white
@@ -91,68 +108,59 @@ fn emit_categories(
             writer.text_static(row.child(2), foreground, label);
             writer.end();
         }
+        if matched == 0 {
+            writer.text_static(node.child(101), context.styles.text.dim, "未找到匹配分类");
+        }
     });
 }
 
-/// Emits the selected category, with a live theme switch inside Appearance.
-fn emit_content(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: kpui::prelude::NodeKey,
-) {
-    let node = parent.child(2);
-    writer.container(
-        node,
-        context.styles.shell.controls.settings_main,
-        |writer| {
-            let (label, _) = CATEGORIES[context.shell.settings_category.min(8)];
-            writer.text_styled(node.child(1), context.styles.text.title, label);
-            if context.shell.settings_category == 0 {
-                writer.text_static(node.child(2), context.styles.text.body, "主题");
-                writer.container(
-                    node.child(3),
-                    context.styles.shell.frame.topbar_group,
-                    |writer| {
-                        theme_button(writer, context, node.child(4), UiTheme::Dark, "Dark");
-                        theme_button(writer, context, node.child(5), UiTheme::Light, "Light");
-                    },
-                );
-            } else {
-                writer.text_static(
-                    node.child(2),
-                    context.styles.text.muted,
-                    "完整 JSONC 设置将在 WP-P1 提供。",
-                );
-            }
-        },
-    );
+/// Emits the rounded live sidebar search bar with click-to-focus and quick clear.
+fn emit_search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let settings = &context.shell.settings;
+    let box_style = if settings.search_focused {
+        context.styles.shell.settings.search_box_active
+    } else {
+        context.styles.shell.settings.search_box
+    };
+    writer.begin_container(node, box_style);
+    writer.on_click(command_action(context, Command::SettingsFocusSearch));
+    writer.icon(node.child(1), IconId::Search, context.styles.text.dim);
+    let (label, style) = if settings.search_query.is_empty() {
+        ("搜索设置…", context.styles.text.dim)
+    } else {
+        (settings.search_query.as_str(), context.styles.text.body)
+    };
+    writer.text_styled(node.child(2), style, label);
+    if !settings.search_query.is_empty() {
+        icon_button(
+            writer,
+            node.child(3),
+            context.styles.shell.controls.header_icon_button,
+            IconId::Close,
+            context.styles.text.dim,
+            command_action(context, Command::SettingsClearSearch),
+        );
+    }
+    writer.end();
 }
 
-/// Emits one real runtime theme action with active appearance feedback.
-fn theme_button(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: kpui::prelude::NodeKey,
-    theme: UiTheme,
-    label: &'static str,
-) {
-    let active = context.shell.theme == theme;
-    let style = if active {
-        context.styles.shell.controls.button_primary
-    } else {
-        context.styles.shell.controls.button
-    };
-    let foreground = if active {
-        context.styles.text.white
-    } else {
-        context.styles.text.body
-    };
-    text_button(
-        writer,
-        node,
-        style,
-        label,
-        foreground,
-        context.routes.set_theme.bind(theme.raw()),
-    );
+/// Emits the selected category page with crisp rounded cards and zero blank heading gap.
+fn emit_content(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
+    let node = parent.child(2);
+    let category = context.shell.settings_category.min(CATEGORIES.len() - 1);
+    let (label, _) = CATEGORIES[category];
+    writer.container(node, context.styles.shell.settings.main_col, |writer| {
+        writer.text_styled(node.child(1), context.styles.text.title, label);
+        match category {
+            0 => pages_general::emit_appearance(writer, context, node),
+            1 => pages_general::emit_editor(writer, context, node),
+            2 => pages_general::emit_terminal(writer, context, node),
+            3 => pages_general::emit_shortcuts(writer, context, node),
+            4 => pages_services::emit_search(writer, context, node),
+            5 => pages_services::emit_git(writer, context, node),
+            6 => pages_services::emit_lsp(writer, context, node),
+            7 => pages_services::emit_plugins(writer, context, node),
+            _ => pages_services::emit_about(writer, context, node),
+        }
+    });
 }

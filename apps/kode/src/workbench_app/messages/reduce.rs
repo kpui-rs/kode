@@ -8,6 +8,7 @@ use kode_core::search::SearchQuery;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{CloseDecision, Effect, ReduceError, TopicId, Tx, ValueState, WindowId};
 
+use super::reduce_p1::try_reduce_p1;
 use super::reduce_tools::{reduce_new_entry, reduce_tool_message};
 use super::{WindowAction, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::controller::KodeWorkbench;
@@ -65,11 +66,20 @@ pub(crate) fn reduce_workbench(
             reduce_new_entry(&mut state.0, message)
         }
         WorkbenchMsg::DismissNotice => {
-            state.0.shell.notice = None;
+            if state.0.shell.notice.take().is_none() {
+                let _ = with_controller(&state.0, |controller| {
+                    controller.acknowledge_service_error();
+                    Ok(())
+                });
+            }
             Ok(())
         }
         WorkbenchMsg::Noop => Ok(()),
-        other => reduce_tool_message(&mut state.0, other),
+        other => match try_reduce_p1(&mut state.0, other) {
+            Ok(Some(rest)) => reduce_tool_message(&mut state.0, rest),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        },
     };
     if let Err(error) = result {
         state.0.shell.notice = Some(error);
@@ -131,17 +141,20 @@ fn reduce_document_message(
     match message {
         WorkbenchMsg::OpenFile(id) => {
             state.shell.close_popup();
+            state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
             open_file(state, id)
         }
         WorkbenchMsg::ToggleDir(id) => toggle_directory(state, id),
         WorkbenchMsg::ActivateTab(view) => {
             state.shell.close_popup();
+            state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
             with_controller(state, |controller| controller.activate_view(view))
         }
         WorkbenchMsg::CloseTab(view) => {
             state.shell.tab_overflow_page = 0;
+            state.shell.preview_active = false;
             with_controller(state, |controller| controller.close_view(view))
         }
         WorkbenchMsg::CollapseAllDirs => {
@@ -168,7 +181,17 @@ fn reduce_document_message(
             with_controller(state, KodeWorkbench::split_active)
         }
         WorkbenchMsg::TogglePreview => {
-            with_controller(state, KodeWorkbench::preview_active_markdown)
+            if state.shell.preview_active {
+                state.shell.preview_active = false;
+                with_controller(state, |controller| {
+                    controller.clear_preview();
+                    Ok(())
+                })
+            } else {
+                with_controller(state, KodeWorkbench::preview_active_markdown)?;
+                state.shell.preview_active = true;
+                Ok(())
+            }
         }
         _ => Ok(()),
     }
@@ -185,6 +208,13 @@ fn reduce_settings_message(
             state.shell.overflow_zone = None;
             state.shell.settings_open = !state.shell.settings_open;
             state.shell.settings_category = 0;
+            state.shell.settings.search_focused = false;
+            if state.shell.settings_open
+                && let Ok(controller) = state.controller.try_borrow()
+            {
+                state.shell.settings.workspace_trusted = controller.is_workspace_trusted();
+                state.shell.settings.lsp_status_label = controller.lsp_status_label();
+            }
         }
         WorkbenchMsg::SetSettingsCategory(index) => {
             state.shell.settings_category = index.min(8);

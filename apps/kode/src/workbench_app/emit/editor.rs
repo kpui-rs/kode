@@ -17,7 +17,13 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context.styles.shell.editor.card,
         |writer| {
             emit_tabbar(writer, context);
-            emit_code(writer, context);
+            if context.shell.preview_active
+                && let Some(snapshot) = context.view.preview_snapshot.as_ref()
+            {
+                super::preview::emit(writer, context, snapshot);
+            } else {
+                emit_code(writer, context);
+            }
         },
     );
 }

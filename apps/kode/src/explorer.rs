@@ -449,6 +449,13 @@ impl ExplorerController {
         self.mounted
     }
 
+    /// Returns whether directory expansion or refresh work is still in flight.
+    #[cfg(test)]
+    #[must_use]
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty() || !self.pending_refresh.is_empty()
+    }
+
     /// Cancels outstanding directory requests and clears controller-owned UI state.
     pub fn unmount(&mut self) {
         if !self.mounted {

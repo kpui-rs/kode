@@ -4,9 +4,8 @@
 //! Unified, non-destructive close negotiation across every workbench domain.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
-use kode_buffer::{RecoveryError, RecoveryId, RecoveryStream, SavePhase};
+use kode_buffer::SavePhase;
 use kode_core::services::{
     CloseBlocker, CloseBlockerCategory, CloseNegotiationReport, DocumentId, DocumentRegistry,
     SaveStatusRecord,
@@ -156,8 +155,8 @@ impl KodeWorkbench {
         CloseDecision::Allow
     }
 
-    /// Revalidates blockers, persists discard barriers for every affected recovery stream,
-    /// and approves destruction only after every barrier succeeds.
+    /// Revalidates blockers, persists discard barriers through each affected buffer's live
+    /// recovery stream, and approves destruction only after every barrier succeeds.
     pub(crate) fn discard_and_approve_close(&mut self) -> Result<CloseDecision, String> {
         let current = self.evaluate_close();
         if current.is_clean() {
@@ -172,22 +171,22 @@ impl KodeWorkbench {
             self.pending_close_report = Some(current);
             return Ok(CloseDecision::Veto);
         }
-        let plan = collect_discard_targets(&self.registry, &current)?;
-        if plan.is_empty() {
-            self.cancel_pending_close();
-            return Ok(CloseDecision::Allow);
-        }
+        let affected_ids = collect_discard_document_ids(&self.registry, &current);
         // Keep the full registry, untitled/Welcome buffers, split views, and undo history intact
         // until every owned recovery stream has durably recorded its discard barrier.
-        let discard_result = persist_discard_barriers(&plan);
-        if let Err(error) = discard_result {
-            self.pending_close_report = Some(current);
-            return Err(error);
+        for doc_id in &affected_ids {
+            let Some(entry) = self.registry.document_mut(*doc_id) else {
+                continue;
+            };
+            if let Err(error) = entry.buffer_mut().discard_recovery() {
+                self.pending_close_report = Some(current);
+                return Err(format!("recovery discard barrier failed: {error}"));
+            }
         }
-        for target in &plan {
-            self.save_issues.remove(&target.document_id);
+        for doc_id in &affected_ids {
+            self.save_issues.remove(doc_id);
             #[cfg(test)]
-            self.forced_pending_wal.remove(&target.document_id);
+            self.forced_pending_wal.remove(doc_id);
         }
         self.cancel_pending_close();
         Ok(CloseDecision::Allow)
@@ -313,21 +312,11 @@ fn has_new_blockers(retained: &CloseNegotiationReport, current: &CloseNegotiatio
         })
 }
 
-/// Captured identity of one file-backed recovery stream owned by an approved document.
-struct DiscardTarget {
-    document_id: DocumentId,
-    buffer_id: kode_buffer::DocumentId,
-    path: PathBuf,
-    recovery_id: RecoveryId,
-}
-
-/// Flushes affected documents and captures only exact owned `RecoveryId` values.
-///
-/// Fails closed if any affected file-backed document cannot prove ownership of its stream.
-fn collect_discard_targets(
+/// Collects document IDs affected by dirty, publication, or WAL close blockers.
+fn collect_discard_document_ids(
     registry: &DocumentRegistry,
     report: &CloseNegotiationReport,
-) -> Result<Vec<DiscardTarget>, String> {
+) -> Vec<DocumentId> {
     let mut affected = BTreeSet::new();
     for blocker in report
         .dirty_documents()
@@ -339,74 +328,12 @@ fn collect_discard_targets(
             affected.insert(doc_id);
         }
     }
-    let mut targets = Vec::new();
     for entry in registry.documents() {
-        let Some(path) = entry.buffer().metadata().path().map(Path::to_path_buf) else {
-            continue;
-        };
-        if !affected.contains(&entry.document_id()) && !entry.buffer().is_dirty() {
-            continue;
+        if entry.buffer().is_dirty() {
+            affected.insert(entry.document_id());
         }
-        entry
-            .buffer()
-            .flush_recovery()
-            .map_err(|error| format!("recovery flush before discard failed: {error}"))?;
-        let recovery_id = entry
-            .buffer()
-            .recovery_path()
-            .map_err(|error| format!("recovery path lookup failed: {error}"))?
-            .and_then(|wal_path| parse_recovery_id_from_wal(&wal_path))
-            .ok_or_else(|| {
-                format!(
-                    "cannot prove recovery stream ownership for document {}; close vetoed",
-                    entry.document_id().raw()
-                )
-            })?;
-        targets.push(DiscardTarget {
-            document_id: entry.document_id(),
-            buffer_id: entry.buffer().id(),
-            path,
-            recovery_id,
-        });
     }
-    Ok(targets)
-}
-
-/// Extracts the `RecoveryId` prefix from `<recovery_id>.gen-<n>.wal`.
-fn parse_recovery_id_from_wal(wal_path: &Path) -> Option<RecoveryId> {
-    let name = wal_path.file_name()?.to_str()?;
-    let (hex, _) = name.split_once(".gen-")?;
-    hex.parse::<RecoveryId>().ok()
-}
-
-/// Persists durable discard barriers strictly on the exact `RecoveryId` owned by each document.
-///
-/// Never runs discovery sweeps so another instance's crashed recovery journal is never erased.
-fn persist_discard_barriers(targets: &[DiscardTarget]) -> Result<(), String> {
-    for target in targets {
-        discard_one_stream(&target.path, target.buffer_id, target.recovery_id)?;
-    }
-    Ok(())
-}
-
-/// Opens one owned recovery stream and writes a durable discard barrier before cleaning its WAL file.
-fn discard_one_stream(
-    path: &Path,
-    buffer_id: kode_buffer::DocumentId,
-    recovery_id: RecoveryId,
-) -> Result<(), String> {
-    match RecoveryStream::open(path, buffer_id, recovery_id) {
-        Ok(stream) => stream
-            .discard()
-            .map(|_| ())
-            .map_err(|error| format!("recovery discard barrier failed: {error}")),
-        Err(RecoveryError::Discarded) => Ok(()),
-        Err(RecoveryError::StreamLocked(_)) => Err(
-            "cannot discard recovery stream while the buffer retains its lock; close vetoed to preserve unsaved state"
-                .to_string(),
-        ),
-        Err(error) => Err(format!("recovery stream open for discard failed: {error}")),
-    }
+    affected.into_iter().collect()
 }
 
 /// Returns whether a buffer save phase still requires publication reconciliation.

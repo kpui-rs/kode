@@ -67,6 +67,7 @@ impl KodeWorkbench {
             },
         );
         let (errors, warnings) = self.lsp.diagnostic_counts();
+        let (proj_errors, proj_warnings) = self.lsp.project_diagnostic_counts();
         let unsavable = self.has_unsavable_dirty_documents();
         WorkbenchView {
             title: self
@@ -100,11 +101,18 @@ impl KodeWorkbench {
             language: language_label(&active_path),
             vim_badge: self.editor.vim_enabled().then_some("NORMAL"),
             preview_label: self.preview.active_label(),
+            preview_snapshot: self.preview_snapshot(),
             terminal_label: self.terminal_projection(),
             search: self.search_projection(),
             outline: self.outline_projection(),
             commit_files: self.commit_projection(),
             diagnostics: DiagnosticCounts { errors, warnings },
+            project_diagnostics: DiagnosticCounts {
+                errors: proj_errors,
+                warnings: proj_warnings,
+            },
+            problems_current: self.problems_projection(false),
+            problems_project: self.problems_projection(true),
             close: self
                 .pending_close_report()
                 .map(|report| CloseView::from_report(report, unsavable)),

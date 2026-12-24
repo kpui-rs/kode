@@ -6,6 +6,7 @@ mod actions;
 mod close;
 mod cursor;
 mod documents;
+mod p1_services;
 mod view;
 mod workspace;
 
@@ -33,6 +34,7 @@ use self::cursor::ViewCursorState;
 pub(crate) use self::view::editor_line_budget;
 #[cfg(test)]
 pub(crate) use self::view::explorer_visible_rows;
+use super::clipboard::FileClipboard;
 #[cfg(test)]
 use super::commands::CommandDispatchState;
 use super::commands::{
@@ -55,6 +57,7 @@ const DEFAULT_DOCUMENT: &str =
 pub(crate) struct KodeWorkbench {
     root: PathBuf,
     file_ops: FileOpLifecycle,
+    clipboard: FileClipboard,
     show_ignored_files: bool,
     explorer: ExplorerController,
     search: SearchPanelController,
@@ -119,6 +122,7 @@ impl KodeWorkbench {
             git: GitPanel::new(root.clone()),
             root,
             file_ops,
+            clipboard: FileClipboard::default(),
             show_ignored_files: false,
             explorer,
             search,

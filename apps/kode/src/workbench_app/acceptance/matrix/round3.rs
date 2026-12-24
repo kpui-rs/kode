@@ -76,35 +76,40 @@ fn r3_p0_01_discard_and_close_persists_wal_barrier() {
         "new blocker must keep close veto active"
     );
 
-    // Without a TextBuffer discard API releasing the live lock, discard must veto non-destructively.
+    // With TextBuffer::discard_recovery holding its own live stream lock, approved discard
+    // writes a durable barrier, clears pending close, and emits the close effect cleanly.
     let _ = session.runtime.take_pending_effects();
     session
         .dispatch_message(WorkbenchMsg::DiscardAndApproveClose)
         .unwrap_or_else(|e| panic!("{e}"));
-    let controller = session.controller.borrow();
-    assert!(controller.pending_close_report().is_some());
+    {
+        let controller = session.controller.borrow();
+        assert!(controller.pending_close_report().is_none());
+        assert_eq!(
+            controller
+                .document_registry()
+                .document(untitled_doc_id)
+                .and_then(|entry| entry.buffer().read_text().ok())
+                .as_deref(),
+            Some("scratch")
+        );
+    }
     assert!(
         session
             .runtime
             .take_pending_effects()
             .iter()
-            .all(|effect| effect.tag() != crate::workbench_app::messages::WINDOW_CLOSE_EFFECT)
+            .any(|effect| effect.tag() == crate::workbench_app::messages::WINDOW_CLOSE_EFFECT)
     );
+    drop(session);
+    let reopened = kode_buffer::TextBuffer::open_recovering(
+        &doc_path,
+        kode_buffer::DocumentId::new(file_doc_id.raw()),
+    )
+    .unwrap_or_else(|e| panic!("reopen after discard failed: {e}"));
     assert_eq!(
-        controller
-            .document_registry()
-            .document(file_doc_id)
-            .and_then(|entry| entry.buffer().read_text().ok())
-            .as_deref(),
-        Some("discarded-content")
-    );
-    assert_eq!(
-        controller
-            .document_registry()
-            .document(untitled_doc_id)
-            .and_then(|entry| entry.buffer().read_text().ok())
-            .as_deref(),
-        Some("scratch")
+        reopened.read_text().unwrap_or_else(|e| panic!("{e}")),
+        "original-content"
     );
 }
 

@@ -5,6 +5,7 @@
 //! Shared Kode product composition for native windows and headless acceptance.
 
 mod chrome;
+mod clipboard;
 mod commands;
 mod controller;
 mod editor;
@@ -103,6 +104,11 @@ impl Application for WorkbenchApp {
         let viewport = self.viewport.get();
         state.shell.viewport_width = viewport.width.0;
         state.shell.viewport_height = viewport.height.0;
+        state.shell.settings.tab_size = self.tab_spaces;
+        if let Ok(controller) = self.controller.try_borrow() {
+            state.shell.settings.workspace_trusted = controller.is_workspace_trusted();
+            state.shell.settings.lsp_status_label = controller.lsp_status_label();
+        }
         ValueState(state)
     }
 
@@ -134,13 +140,13 @@ impl Application for WorkbenchApp {
                 right: state.0.shell.right.open,
             },
         );
-        let (view, drawer, diff_toolbar, service_errors) = {
+        let (view, drawer, diff_toolbar, service_error) = {
             let Ok(mut controller) = self.controller.try_borrow_mut() else {
                 return;
             };
             controller.poll_services();
             let _ = controller.apply_queued_actions();
-            let service_errors = controller.take_service_errors();
+            let service_error = controller.oldest_service_error().map(str::to_string);
             let diff_toolbar = controller.is_diff_toolbar_active();
             let drawer = state
                 .0
@@ -151,14 +157,9 @@ impl Application for WorkbenchApp {
                 controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
             controller.set_viewport_metrics(lines, cols);
             let view = controller.view_for_viewport(viewport, drawer);
-            (view, drawer, diff_toolbar, service_errors)
+            (view, drawer, diff_toolbar, service_error)
         };
-        let notice = state
-            .0
-            .shell
-            .notice
-            .as_deref()
-            .or_else(|| service_errors.first().map(String::as_str));
+        let notice = state.0.shell.notice.as_deref().or(service_error.as_deref());
         let context = RenderContext {
             styles: style_sets.get(state.0.shell.theme),
             routes,
@@ -171,7 +172,7 @@ impl Application for WorkbenchApp {
             left_visible: docks.left,
             right_visible: docks.right,
             notice,
-            tab_spaces: self.tab_spaces,
+            tab_spaces: state.0.shell.settings.tab_size,
         };
         emit::emit_workbench(writer, context);
     }

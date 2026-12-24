@@ -6,6 +6,7 @@ mod bottom;
 mod common;
 mod editor;
 mod overlays;
+mod preview;
 mod project;
 mod statusbar;
 mod stripes;

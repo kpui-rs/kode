@@ -23,8 +23,10 @@ use super::KodeWorkbench;
 
 mod close_negotiation;
 mod command_queue;
+mod git_fixture;
 mod matrix;
 mod os_primitives;
+mod p1;
 mod registry;
 mod save_reconciliation;
 mod v7;

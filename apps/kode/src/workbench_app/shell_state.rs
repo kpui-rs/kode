@@ -5,6 +5,11 @@
 mod drawer;
 mod panel;
 mod path;
+mod settings;
+
+pub(crate) use self::settings::{
+    ConfirmCloseChoice, SettingsState, TerminalShellChoice, category_matches_query,
+};
 
 pub(crate) use self::drawer::{
     DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
@@ -57,6 +62,8 @@ pub(crate) struct ShellState {
     pub(crate) bottom: DockState,
     pub(crate) settings_open: bool,
     pub(crate) settings_category: usize,
+    pub(crate) settings: SettingsState,
+    pub(crate) preview_active: bool,
     pub(crate) overflow_zone: Option<StripeZone>,
     pub(crate) open_popup: Option<PopupKind>,
     pub(crate) tab_overflow_page: usize,
@@ -106,6 +113,8 @@ impl Default for ShellState {
             },
             settings_open: false,
             settings_category: 0,
+            settings: SettingsState::default(),
+            preview_active: false,
             overflow_zone: None,
             open_popup: None,
             tab_overflow_page: 0,

@@ -201,11 +201,15 @@ pub(crate) struct WorkbenchView {
     pub(crate) language: &'static str,
     pub(crate) vim_badge: Option<&'static str>,
     pub(crate) preview_label: &'static str,
+    pub(crate) preview_snapshot: Option<crate::workbench_app::preview::PreviewSnapshot>,
     pub(crate) terminal_label: String,
     pub(crate) search: SearchView,
     pub(crate) outline: Vec<OutlineRow>,
     pub(crate) commit_files: Vec<CommitFileView>,
     pub(crate) diagnostics: DiagnosticCounts,
+    pub(crate) project_diagnostics: DiagnosticCounts,
+    pub(crate) problems_current: Vec<crate::workbench_app::lsp::ProblemItemView>,
+    pub(crate) problems_project: Vec<crate::workbench_app::lsp::ProblemItemView>,
     pub(crate) close: Option<CloseView>,
 }
 

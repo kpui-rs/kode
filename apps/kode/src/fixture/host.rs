@@ -2,8 +2,11 @@
 
 //! Safe `RuntimeHost` delegation for viewport sharing, hit-test exclusions, and close effects.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use kpui::host::{AtlasPageUpload, HostCapabilities, HostError, RuntimeHost};
-use kpui::platform::{PlatformEvent, PlatformHost};
+use kpui::platform::{CoalescedWaker, PlatformEvent, PlatformHost};
 use kpui::prelude::{Effect, FramePlan, HeadlessHost, Px, ScaleFactor, Size, WindowId};
 use kpui::text::TextBackend;
 use kpui::types::{DevicePx, Point, Rect};
@@ -17,6 +20,26 @@ const LEFT_CONTROLS_WIDE_PX: f32 = 260.0;
 const LEFT_CONTROLS_COMPACT_PX: f32 = 160.0;
 const COMPACT_BRANCH_THRESHOLD_PX: f32 = 560.0;
 const MAX_PHYSICAL_EXTENT: f64 = 16_384.0;
+const ASYNC_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Thread-safe coalesced completion wakeup shared between background services and `WorkbenchHost`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AsyncWakeHandle {
+    waker: Arc<CoalescedWaker>,
+}
+
+impl AsyncWakeHandle {
+    /// Arms a single coalesced wakeup event so idle hosts refresh without busy spinning.
+    #[cfg(test)]
+    pub(crate) fn notify(&self) {
+        let _ = self.waker.request_wake();
+    }
+
+    /// Consumes a pending coalesced wakeup latch if one was signaled.
+    pub(crate) fn take(&self) -> bool {
+        self.waker.take_wake()
+    }
+}
 
 /// Host extension that publishes borderless caption exclusion rects on capable platforms.
 pub(crate) trait HitTestHostExt: RuntimeHost {
@@ -101,6 +124,8 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
     last_valid_size: Size<Px>,
     last_valid_scale: ScaleFactor,
     window_id: WindowId,
+    wake: AsyncWakeHandle,
+    last_async_poll: Instant,
 }
 
 impl<H: HitTestHostExt> WorkbenchHost<H> {
@@ -115,7 +140,15 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
             last_valid_size: initial,
             last_valid_scale: scale,
             window_id,
+            wake: AsyncWakeHandle::default(),
+            last_async_poll: Instant::now(),
         }
+    }
+
+    /// Returns a cloneable coalesced wakeup handle for background workers.
+    #[cfg(test)]
+    pub(crate) fn wake_handle(&self) -> AsyncWakeHandle {
+        self.wake.clone()
     }
 
     /// Returns the shared cell consumed by `WorkbenchApp::emit`.
@@ -226,7 +259,21 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
     }
 
     fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
-        self.inner.next_event()
+        let event = self.inner.next_event()?;
+        if let Some(ref other) = event
+            && *other != PlatformEvent::IdleTimeout
+        {
+            return Ok(event);
+        }
+        if self.wake.take() {
+            self.last_async_poll = Instant::now();
+            return Ok(Some(PlatformEvent::WakeRequested));
+        }
+        if self.last_async_poll.elapsed() >= ASYNC_POLL_INTERVAL {
+            self.last_async_poll = Instant::now();
+            return Ok(Some(PlatformEvent::IdleTimeout));
+        }
+        Ok(event)
     }
 }
 
