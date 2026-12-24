@@ -121,6 +121,7 @@ pub(crate) struct SearchHitView {
 pub(crate) struct SearchView {
     pub(crate) state: SearchPanelState,
     pub(crate) hits: Vec<SearchHitView>,
+    pub(crate) total_hits: usize,
     pub(crate) files_scanned: usize,
     pub(crate) truncated: bool,
 }

@@ -4,14 +4,15 @@
 
 mod branch;
 mod filter;
+mod wheel;
 
 use kode_core::search::SearchQuery;
 use kpui::platform::PlatformEvent;
 
 use self::filter::{
     editor_owns_input, handle_async_wake, handle_settings_search_key, handle_settings_search_text,
-    handle_wheel_scroll, is_blocked_editor_ctrl_key, is_single_control_char,
-    is_suppressed_chord_text, normalize_multiline_text,
+    is_blocked_editor_ctrl_key, is_single_control_char, is_suppressed_chord_text,
+    normalize_multiline_text,
 };
 
 use super::controller::KodeWorkbench;
@@ -54,6 +55,10 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
         PlatformEvent::TextInput { text, .. } => handle_text_input(state, text),
         // Preedit composition updates are transient UI state and must never commit document edits.
         PlatformEvent::ImeComposition { .. } => false,
+        PlatformEvent::PointerMoved { .. }
+        | PlatformEvent::PointerLeft { .. }
+        | PlatformEvent::PointerCaptureLost { .. }
+        | PlatformEvent::Focused { .. } => wheel::handle_pointer_lifecycle(state, event),
         PlatformEvent::PointerWheel { delta, .. } => handle_wheel(state, delta.y.0),
         PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout => handle_async_wake(state),
         _ => false,
@@ -440,7 +445,7 @@ fn handle_wheel(state: &mut WorkbenchState, delta_y: f32) -> bool {
     } else {
         step
     };
-    handle_wheel_scroll(state, delta)
+    wheel::handle_wheel_scroll(state, delta)
 }
 
 /// Moves the active document cursor and keeps the viewport scrolled around it.

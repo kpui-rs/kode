@@ -3,9 +3,16 @@
 //! Persistent v7 shell presentation state and non-destructive dock transitions.
 
 mod drawer;
+pub(super) mod overlays;
 mod panel;
 mod path;
 mod settings;
+pub(super) mod viewport;
+
+pub(crate) use self::overlays::Wave6ShellState;
+pub(crate) use self::viewport::{
+    ListViewport, PaneScrollOffsets, ScrollRegion, hit_test_scroll_region, side_dock_visible_rows,
+};
 
 pub(crate) use self::settings::{
     ConfirmCloseChoice, SettingsState, TerminalShellChoice, category_matches_query,
@@ -119,6 +126,7 @@ pub(crate) struct ShellState {
     pub(crate) git_options_open: bool,
     pub(crate) problems_project: bool,
     pub(crate) notice: Option<String>,
+    pub(crate) w6: Wave6ShellState,
 }
 
 impl Default for ShellState {
@@ -184,6 +192,7 @@ impl Default for ShellState {
             git_options_open: false,
             problems_project: false,
             notice: None,
+            w6: Wave6ShellState::new(),
         }
     }
 }

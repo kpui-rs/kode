@@ -37,6 +37,36 @@ impl KodeWorkbench {
         Ok(opened)
     }
 
+    /// Opens `relative_path` and positions the active caret at 1-based `(line, col)`.
+    #[allow(
+        dead_code,
+        reason = "Stage 6C Search, Outline, Problems, and Quick Open jump via this entry point."
+    )]
+    pub(crate) fn open_file_at(
+        &mut self,
+        relative_path: &str,
+        line: u64,
+        col: u64,
+    ) -> Result<OpenDocument, String> {
+        let opened = self.open_file(relative_path)?;
+        let target_offset = self.active_tab().map_or(0, |tab| {
+            let buffer = tab.buffer();
+            let zero_line = line
+                .saturating_sub(1)
+                .min(buffer.line_count().saturating_sub(1));
+            let line_start = buffer.line_to_offset(zero_line).unwrap_or(ByteOffset::ZERO);
+            let next_start = buffer
+                .line_to_offset(zero_line.saturating_add(1))
+                .map_or(buffer.len(), |offset| offset.0);
+            let target_col = col.saturating_sub(1);
+            let max_col = next_start.saturating_sub(line_start.0);
+            line_start.0.saturating_add(target_col.min(max_col))
+        });
+        self.clear_active_selection();
+        self.set_active_cursor_offset(target_offset);
+        Ok(opened)
+    }
+
     /// Focuses one real registry view and refreshes every active-document projection.
     pub(crate) fn activate_view(&mut self, view_id: ViewId) -> Result<(), String> {
         self.registry

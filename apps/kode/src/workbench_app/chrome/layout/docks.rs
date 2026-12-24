@@ -29,6 +29,7 @@ pub(crate) fn register(
     ];
     let (input, commit_bar, commit_footer, tree_row, tree_row_selected) =
         register_content(setup, colors)?;
+    let (scrollbar_track, scrollbar_thumb) = register_scrollbar(setup, colors)?;
     Ok(DockStyles {
         left,
         right,
@@ -41,6 +42,8 @@ pub(crate) fn register(
         commit_footer,
         tree_row,
         tree_row_selected,
+        scrollbar_track,
+        scrollbar_thumb,
     })
 }
 
@@ -201,4 +204,35 @@ fn tree_row(
         Color::TRANSPARENT,
         Px(6.0),
     )
+}
+
+/// Registers slim vertical scrollbar track and thumb styles shared across virtualized panes.
+fn register_scrollbar(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<(StyleId, StyleId), RegisterError> {
+    let [r, g, b, _] = colors.text_dim.to_rgba8_premul();
+    let thumb_color = crate::workbench_app::theme::rgba(r, g, b, 110);
+    let track = container(
+        setup,
+        column(
+            fixed(6.0),
+            grow_min_zero(),
+            no_padding(),
+            AlignItems::Center,
+        ),
+        Color::TRANSPARENT,
+        Color::TRANSPARENT,
+        Px(10.0),
+    )?;
+    let thumb = card(
+        setup,
+        column(fixed(4.0), fixed(24.0), no_padding(), AlignItems::Stretch),
+        thumb_color,
+        thumb_color,
+        Px(10.0),
+        Color::TRANSPARENT,
+        Px(2.0),
+    )?;
+    Ok((track, thumb))
 }

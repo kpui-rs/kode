@@ -56,19 +56,46 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             },
         );
         writer.text_styled(node.child(8), context.styles.text.dim, &metadata(context));
-        for (index, hit) in context.view.search.hits.iter().enumerate() {
-            let row_node = node.child(20 + index as u64);
-            let label = format!(
-                "{}:{}:{}  {}",
-                hit.path, hit.line, hit.column, hit.matched_text
-            );
-            writer.begin_container(row_node, context.styles.shell.dock.tree_row);
-            writer.on_click(context.routes.open_file.bind(context.intern(&hit.path)));
-            writer.icon(row_node.child(1), IconId::File, context.styles.text.muted);
-            writer.text_styled(row_node.child(2), context.styles.text.muted, &label);
-            writer.end();
-        }
+        emit_hits(writer, context, node);
     });
+}
+
+/// Emits only the viewport-bounded search hits plus a slim scrollbar thumb when overflowing.
+fn emit_hits(writer: &mut SlotWriter, context: &RenderContext<'_>, node: kpui::prelude::NodeKey) {
+    let visible_rows = crate::workbench_app::shell_state::side_dock_visible_rows(
+        context.viewport.height.0,
+        context.drawer,
+        context.diff_toolbar,
+        110.0,
+        24.0,
+    );
+    let vp = crate::workbench_app::shell_state::ListViewport::new(
+        context.shell.w6.scroll.search,
+        visible_rows,
+        2,
+        context.view.search.hits.len(),
+    );
+    let range = vp.visible_range();
+    let has_scroll = vp.scrollbar_thumb(visible_rows as f32 * 24.0).is_some();
+    for (slot, hit) in context.view.search.hits[range].iter().enumerate() {
+        let row_node = node.child(20 + slot as u64);
+        let raw_label = format!(
+            "{}:{}:{}  {}",
+            hit.path, hit.line, hit.column, hit.matched_text
+        );
+        let label = truncate_search_label(&raw_label, 48);
+        writer.begin_container(row_node, context.styles.shell.dock.tree_row);
+        writer.on_click(context.routes.open_file.bind(context.intern(&hit.path)));
+        writer.icon(row_node.child(1), IconId::File, context.styles.text.muted);
+        writer.text_styled(row_node.child(2), context.styles.text.muted, &label);
+        writer.end();
+    }
+    if has_scroll {
+        writer.begin_container(node.child(999), context.styles.shell.dock.scrollbar_track);
+        writer.begin_container(node.child(1000), context.styles.shell.dock.scrollbar_thumb);
+        writer.end();
+        writer.end();
+    }
 }
 
 /// Emits one search option with independent active styling and a real command binding.
@@ -102,14 +129,88 @@ fn metadata(context: &RenderContext<'_>) -> String {
         PanelState::Closed => "Ready".to_string(),
         PanelState::Searching => "Searching…".to_string(),
         PanelState::Complete => format!(
-            "{} hits · {} files{}",
-            context.view.search.hits.len(),
+            "{} 条匹配 · {} 个文件{}",
+            context.view.search.total_hits,
             context.view.search.files_scanned,
             if context.view.search.truncated {
-                " · truncated"
+                " · 已截断"
             } else {
                 ""
             }
         ),
+    }
+}
+
+/// Truncates a single-line search hit preview cleanly at a Unicode character boundary.
+fn truncate_search_label(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}
+
+#[cfg(test)]
+mod repro_tests {
+    use std::time::{Duration, Instant};
+
+    use kode_core::WorkbenchSettings;
+    use kpui::platform::PlatformEvent;
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    use crate::fixture::create_workbench_runtime_with_settings;
+    use crate::search_panel::SearchPanelState;
+    use crate::workbench_app::input::handle_platform_event;
+    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+    use crate::workbench_app::shell_state::{ActiveInput, PanelId, SettingsState};
+
+    #[test]
+    fn search_main_repro() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .unwrap_or_else(|| panic!("missing repo root"));
+        let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+        let mut session = create_workbench_runtime_with_settings(
+            &WorkbenchSettings::new(),
+            SettingsState::default(),
+            host,
+            root,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::ToggleLeftPanel(PanelId::Search))
+            .unwrap_or_else(|e| panic!("open search: {e}"));
+        let mut state =
+            WorkbenchState::new(std::rc::Rc::clone(&session.controller), WindowId::INVALID);
+        state.shell.left.open = true;
+        state.shell.left.active = PanelId::Search;
+        state.shell.active_input = ActiveInput::Search;
+        for ch in ["m", "a", "i", "n"] {
+            let ev = PlatformEvent::TextInput {
+                window: WindowId::INVALID,
+                text: ch.to_string(),
+            };
+            assert!(handle_platform_event(&mut state, &ev));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let _ = handle_platform_event(&mut state, &PlatformEvent::WakeRequested);
+            if session.controller.borrow().search_state() == SearchPanelState::Complete {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let hits = session.controller.borrow_mut().view().search.hits.len();
+        assert!(hits > 0, "expected matches for 'main' inside kode repo");
+        session
+            .dispatch_message(WorkbenchMsg::ToggleLeftPanel(PanelId::Search))
+            .unwrap_or_else(|e| panic!("close search: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::ToggleLeftPanel(PanelId::Search))
+            .unwrap_or_else(|e| panic!("reopen search with hits: {e}"));
     }
 }

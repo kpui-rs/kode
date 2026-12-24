@@ -1,0 +1,23 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Consolidated Wave 6 interactive shell state (`last_pointer_pos`, per-pane scroll, dragging).
+
+use kpui::prelude::{Point, Px};
+
+use super::viewport::PaneScrollOffsets;
+
+/// Consolidated Wave 6 interactive shell state keeping `ShellState` compact (`<= 500` lines).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Wave6ShellState {
+    pub(crate) last_pointer_pos: Option<Point<Px>>,
+    pub(crate) scroll: PaneScrollOffsets,
+    pub(crate) editor_dragging: bool,
+}
+
+impl Wave6ShellState {
+    /// Initializes Wave 6 presentation state defaults.
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+}

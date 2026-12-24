@@ -175,6 +175,63 @@ fn handle_toggle_stage_file(state: &mut WorkbenchState, id: u64) -> Result<(), S
 
 fn handle_toggle_stage_folder(state: &mut WorkbenchState, id: u64) -> Result<(), String> {
     let folder = resolve_path(state, id)?;
+    let prefix = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", folder.trim_end_matches('/'))
+    };
+    let (has_conflict, partial_path, dirty_path, fully_staged) = {
+        let controller = state
+            .controller
+            .try_borrow()
+            .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+        let fully_staged = controller
+            .git
+            .folder_summaries()
+            .get(&folder)
+            .copied()
+            .map(kode_git::FolderStateSummary::state)
+            == Some(StageCheckState::FullyStaged);
+        let mut has_conflict = None;
+        let mut partial_path = None;
+        let mut dirty_path = None;
+        for entry in controller.git.commit_entries() {
+            let path = entry.path();
+            if !prefix.is_empty() && !path.starts_with(&prefix) {
+                continue;
+            }
+            if !fully_staged {
+                if entry.stage_state() == StageCheckState::Conflict && has_conflict.is_none() {
+                    has_conflict = Some(path.to_owned());
+                } else if entry.stage_state() == StageCheckState::PartiallyStaged
+                    && partial_path.is_none()
+                {
+                    partial_path = Some(path.to_owned());
+                } else if entry.stage_state() == StageCheckState::Unstaged
+                    && controller.is_open_file_dirty(path)
+                    && dirty_path.is_none()
+                {
+                    dirty_path = Some(path.to_owned());
+                }
+            }
+        }
+        (has_conflict, partial_path, dirty_path, fully_staged)
+    };
+    if !fully_staged {
+        if let Some(path) = has_conflict {
+            state.shell.commit_prompt = None;
+            state.shell.notice = Some(format!("目录包含冲突文件，请先解决冲突后再暂存: {path}"));
+            return Ok(());
+        }
+        if let Some(path) = partial_path {
+            state.shell.commit_prompt = Some(CommitActionPrompt::PartiallyStaged { path });
+            return Ok(());
+        }
+        if let Some(path) = dirty_path {
+            state.shell.commit_prompt = Some(CommitActionPrompt::DirtyOpenFile { path });
+            return Ok(());
+        }
+    }
     state.shell.commit_prompt = None;
     state
         .controller

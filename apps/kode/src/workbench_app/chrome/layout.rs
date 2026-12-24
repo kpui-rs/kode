@@ -59,6 +59,8 @@ pub(crate) struct DockStyles {
     pub(crate) commit_footer: StyleId,
     pub(crate) tree_row: StyleId,
     pub(crate) tree_row_selected: StyleId,
+    pub(crate) scrollbar_track: StyleId,
+    pub(crate) scrollbar_thumb: StyleId,
 }
 
 #[derive(Clone, Copy, Debug)]

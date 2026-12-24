@@ -425,6 +425,16 @@ impl GitLogController {
         }
     }
 
+    /// Returns loaded branch/tag count for wheel clamping.
+    pub(crate) const fn ref_count(&self) -> usize {
+        self.refs.len()
+    }
+
+    /// Returns recorded console entry count for wheel clamping.
+    pub(crate) fn console_count(&self) -> usize {
+        self.console.entries().len()
+    }
+
     fn current_file_nodes(&self) -> Vec<CommitFileTreeNode> {
         let files: &[CommitChangedFile] = self
             .selected_details

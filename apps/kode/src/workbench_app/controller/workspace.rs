@@ -161,4 +161,31 @@ impl KodeWorkbench {
     pub(crate) const fn search_state(&self) -> crate::search_panel::SearchPanelState {
         self.search.state()
     }
+
+    /// Returns the retained global search hit count for wheel clamping.
+    pub(crate) fn search_hit_count(&self) -> usize {
+        self.search.hits().len()
+    }
+
+    /// Returns the current commit-tree entry count for wheel clamping.
+    pub(crate) fn commit_entry_count(&self) -> usize {
+        self.git.commit_entries().len()
+    }
+
+    /// Returns the current Outline declaration count for wheel clamping.
+    pub(crate) fn outline_symbol_count(&self) -> usize {
+        self.editor
+            .symbols()
+            .map_or(0, |symbols| symbols.declarations().len())
+    }
+
+    /// Returns the current Problems list count for wheel clamping.
+    pub(crate) fn problem_count(&self, project_scope: bool) -> usize {
+        let (errors, warnings) = if project_scope {
+            self.lsp.project_diagnostic_counts()
+        } else {
+            self.lsp.diagnostic_counts()
+        };
+        errors.saturating_add(warnings)
+    }
 }

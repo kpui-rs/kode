@@ -16,9 +16,26 @@ use super::KodeWorkbench;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ViewCursorState {
     pub(crate) offset: u64,
+    pub(crate) selection_anchor: Option<u64>,
     pub(crate) scroll_line: u64,
     pub(crate) scroll_col: usize,
     pub(crate) preferred_col: Option<usize>,
+}
+
+impl ViewCursorState {
+    /// Returns the ordered `(start, end)` selection byte range when non-empty.
+    pub(crate) fn selection_range(&self) -> Option<(u64, u64)> {
+        let anchor = self.selection_anchor?;
+        if anchor == self.offset {
+            return None;
+        }
+        Some((anchor.min(self.offset), anchor.max(self.offset)))
+    }
+
+    /// Clears any active selection anchor without moving the caret.
+    pub(crate) fn clear_selection(&mut self) {
+        self.selection_anchor = None;
+    }
 }
 
 impl KodeWorkbench {
@@ -63,6 +80,35 @@ impl KodeWorkbench {
     pub(crate) fn set_viewport_metrics(&mut self, visible_lines: u64, visible_cols: usize) {
         self.visible_lines = visible_lines.max(1);
         self.visible_cols = visible_cols.max(12);
+    }
+
+    /// Deletes any active selection and returns `true` when text was removed.
+    #[allow(
+        dead_code,
+        reason = "Stage 6C editor worktree invokes selection replacement across editing commands."
+    )]
+    pub(crate) fn active_selected_text(&self) -> Option<String> {
+        let (start, end) = self.active_view_state().selection_range()?;
+        let tab = self.active_tab()?;
+        let bytes = tab
+            .buffer()
+            .read_range(ByteOffset(start), ByteOffset(end))
+            .ok()?;
+        String::from_utf8(bytes).ok()
+    }
+
+    /// Clears the active view's selection anchor without changing cursor offset.
+    #[allow(
+        dead_code,
+        reason = "Stage 6C editor worktree clears selection on plain navigation and edits."
+    )]
+    pub(crate) fn clear_active_selection(&mut self) {
+        let Some(view_id) = self.registry.active_view() else {
+            return;
+        };
+        if let Some(state) = self.view_states.get_mut(&view_id) {
+            state.clear_selection();
+        }
     }
 
     /// Records the latest authoritative byte offset after an accepted edit transaction.

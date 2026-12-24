@@ -60,41 +60,6 @@ pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_
     matches!(virtual_key, 0x56 | 0x58 | 0x59 | 0x5A) && !editor_owns_input(state)
 }
 
-/// Scrolls the active center surface (Diff or Editor) without touching hidden source views.
-pub(super) fn handle_wheel_scroll(state: &mut super::WorkbenchState, delta: i64) -> bool {
-    let Ok(mut controller) = state.controller.try_borrow_mut() else {
-        return false;
-    };
-    let surface =
-        state
-            .shell
-            .active_center_surface(crate::workbench_app::shell_state::CenterSurfaceInputs {
-                diff_active: controller.is_diff_toolbar_active(),
-                has_preview_snapshot: controller.has_preview_snapshot(),
-            });
-    match surface {
-        crate::workbench_app::shell_state::ActiveCenterSurface::Diff => {
-            let before = controller
-                .git_log()
-                .diff_projection()
-                .map(|data| data.scroll_row);
-            let delta_rows = delta.clamp(isize::MIN as i64, isize::MAX as i64) as isize;
-            controller.git_log_mut().scroll_diff(delta_rows);
-            let after = controller
-                .git_log()
-                .diff_projection()
-                .map(|data| data.scroll_row);
-            after != before
-        }
-        crate::workbench_app::shell_state::ActiveCenterSurface::Preview => false,
-        crate::workbench_app::shell_state::ActiveCenterSurface::Editor => {
-            let changed = controller.scroll_active_vertical(delta);
-            state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-            changed
-        }
-    }
-}
-
 /// Polls background Explorer, Search, Terminal, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     let Ok(mut controller) = state.controller.try_borrow_mut() else {

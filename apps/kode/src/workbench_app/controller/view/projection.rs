@@ -95,13 +95,7 @@ impl KodeWorkbench {
             terminal_label: self.terminal_projection(),
             search: self.search_projection(),
             outline: self.outline_projection(),
-            commit_entries: self
-                .git
-                .commit_entries()
-                .iter()
-                .take(512)
-                .cloned()
-                .collect(),
+            commit_entries: self.git.commit_entries().to_vec(),
             commit_folders: self.git.folder_summaries().clone(),
             branches: self.git.branches().clone(),
             repo_op_state: self.git.repo_op_state(),
@@ -161,11 +155,11 @@ impl KodeWorkbench {
     /// Projects only the bounded search rows that can be consumed by the native panel.
     fn search_projection(&self) -> SearchView {
         let metadata = self.search.metadata();
+        let all_hits = self.search.hits();
         SearchView {
             state: self.search.state(),
-            hits: self
-                .search
-                .hits()
+            total_hits: all_hits.len().max(metadata.hit_count),
+            hits: all_hits
                 .iter()
                 .take(256)
                 .map(|hit| SearchHitView {
