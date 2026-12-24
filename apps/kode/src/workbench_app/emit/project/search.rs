@@ -82,7 +82,7 @@ fn emit_hits(writer: &mut SlotWriter, context: &RenderContext<'_>, node: kpui::p
             "{}:{}:{}  {}",
             hit.path, hit.line, hit.column, hit.matched_text
         );
-        let label = truncate_search_label(&raw_label, 48);
+        let label = truncate_search_label(&raw_label, 32);
         writer.begin_container(row_node, context.styles.shell.dock.tree_row);
         writer.on_click(
             context

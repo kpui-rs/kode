@@ -199,6 +199,11 @@ impl VtParser {
     }
 
     fn csi_byte<S: VtSink>(&mut self, byte: u8, sink: &mut S) {
+        if byte == 0x1b {
+            self.csi_len = 0;
+            self.state = ParseState::Escape;
+            return;
+        }
         if (0x40..=0x7e).contains(&byte) {
             self.apply_csi(byte, sink);
             self.csi_len = 0;
@@ -213,9 +218,15 @@ impl VtParser {
     }
 
     fn apply_csi<S: VtSink>(&self, final_byte: u8, sink: &mut S) {
-        let private = self.csi.first() == Some(&b'?');
-        let start = usize::from(private);
-        let (params, count) = parse_params(&self.csi[start..self.csi_len]);
+        let csi_bytes = &self.csi[..self.csi_len];
+        if matches!(csi_bytes.first(), Some(b'>' | b'<' | b'=' | b'!')) {
+            return;
+        }
+        let (private, param_bytes) = match csi_bytes.strip_prefix(b"?") {
+            Some(rest) => (true, rest),
+            None => (false, csi_bytes),
+        };
+        let (params, count) = parse_params(param_bytes);
         let first = parameter(&params, count, 0, 1);
         let second = parameter(&params, count, 1, 1);
         if private {
@@ -417,7 +428,55 @@ fn parameter(params: &[u16; 32], count: usize, index: usize, default: u16) -> u1
 
 #[cfg(test)]
 mod tests {
-    use super::printable_ascii_prefix;
+    use super::{VtParser, VtSink, printable_ascii_prefix};
+
+    #[derive(Default)]
+    struct MockSink {
+        private_modes: Vec<(u16, bool)>,
+        sgr: Vec<Vec<u16>>,
+        erased_lines: Vec<u16>,
+        cursors: Vec<(u16, u16)>,
+    }
+
+    impl VtSink for MockSink {
+        fn print_ascii(&mut self, _: &[u8]) {}
+        fn print_char(&mut self, _: char) {}
+        fn move_cursor(&mut self, _: i32, _: i32) {}
+        fn set_cursor(&mut self, r: u16, c: u16) {
+            self.cursors.push((r, c));
+        }
+        fn erase_display(&mut self, _: u16) {}
+        fn erase_line(&mut self, m: u16) {
+            self.erased_lines.push(m);
+        }
+        fn insert_lines(&mut self, _: u16) {}
+        fn delete_lines(&mut self, _: u16) {}
+        fn delete_chars(&mut self, _: u16) {}
+        fn insert_chars(&mut self, _: u16) {}
+        fn erase_chars(&mut self, _: u16) {}
+        fn set_scroll_region(&mut self, _: u16, _: u16) {}
+        fn scroll(&mut self, _: u16, _: bool) {}
+        fn set_sgr(&mut self, p: &[u16]) {
+            self.sgr.push(p.to_vec());
+        }
+        fn set_private_mode(&mut self, m: u16, e: bool) {
+            self.private_modes.push((m, e));
+        }
+        fn set_title(&mut self, _: &str) {}
+        fn set_hyperlink(&mut self, _: Option<&str>) {}
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn csi_empty_after_private_mode_never_panics_and_dispatches_standard_csi() {
+        let mut parser = VtParser::new();
+        let mut sink = MockSink::default();
+        parser.feed_ascii(b"\x1b[?25l\x1b[m\x1b[K\x1b[H\x1b[>4;2m", &mut sink);
+        assert_eq!(sink.private_modes, vec![(25, false)]);
+        assert_eq!(sink.sgr, vec![vec![0]]);
+        assert_eq!(sink.erased_lines, vec![0]);
+        assert_eq!(sink.cursors, vec![(1, 1)]);
+    }
 
     #[test]
     fn printable_prefix_matches_reference_for_all_bytes_and_offsets() {
