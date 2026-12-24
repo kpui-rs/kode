@@ -196,7 +196,7 @@ impl CommitResult {
         self.parent_drifted
     }
 
-    /// Returns `true` when the `HEAD` reflog depth did not advance cleanly for this commit.
+    /// Returns `true` when `HEAD` reflog was disabled, unavailable, or did not advance by exactly 1.
     #[must_use]
     pub const fn reflog_drifted(&self) -> bool {
         self.reflog_drifted

@@ -36,6 +36,11 @@ pub(super) fn read_reflog_count(
     if head_oid.is_none() {
         return Ok(0);
     }
+    Ok(read_optional_reflog_count(repo)?.unwrap_or(0))
+}
+
+/// Reads the raw `HEAD` reflog entry count, returning `Ok(None)` when no reflog is available.
+fn read_optional_reflog_count(repo: &GitCliRepo) -> Result<Option<u64>, GitError> {
     let output = run(
         repo.worktree_dir(),
         &args(&["rev-list", "--walk-reflogs", "--count", "HEAD"]),
@@ -44,11 +49,12 @@ pub(super) fn read_reflog_count(
         "git rev-list --walk-reflogs --count",
     )?;
     if !output.status.success() {
-        return Ok(0);
+        return Ok(None);
     }
     let text = single_line(&output.stdout, "git rev-list --walk-reflogs --count")?;
     text.trim()
         .parse::<u64>()
+        .map(Some)
         .map_err(|_| GitError::InvalidGitOutput {
             command: "git rev-list --walk-reflogs --count",
         })
@@ -68,7 +74,7 @@ pub(super) fn finalize_commit_result(
     let actual_tree = read_commit_tree_oid(repo, &created_oid)?;
     let actual_symbolic_ref = read_symbolic_head(repo)?;
     let actual_parents = read_commit_parents(repo, &created_oid)?;
-    let post_reflog_count = read_reflog_count(repo, Some(&created_oid))?;
+    let post_reflog_count = read_optional_reflog_count(repo).ok().flatten();
     let actual_message = read_commit_message(repo, &created_oid)?;
 
     let tree_modified_by_hook = actual_tree != preflight.reviewed_tree_oid;
@@ -116,16 +122,16 @@ pub(super) fn finalize_commit_result(
     })
 }
 
-/// Checks whether the reflog depth transitioned cleanly across a single commit operation.
+/// Checks whether the reflog depth proves exactly one commit occurred.
 ///
-/// When reflog is enabled, the depth must increment by exactly 1. When disabled, unchanged depth
-/// (`0 -> 0`) is permitted while an unexpected multi-entry jump is still flagged.
-fn reflog_count_drifted(reflog_enabled: bool, pre_count: u64, post_count: u64) -> bool {
-    if reflog_enabled {
-        Some(post_count) != pre_count.checked_add(1)
-    } else {
-        post_count != pre_count && Some(post_count) != pre_count.checked_add(1)
-    }
+/// Reflog must be enabled and the post-commit count must be readable and equal to `pre_count + 1`.
+/// Otherwise commit identity is treated as unverified so automatic push pauses while the local
+/// commit remains successful.
+fn reflog_count_drifted(reflog_enabled: bool, pre_count: u64, post_count: Option<u64>) -> bool {
+    let Some(post_count) = post_count else {
+        return true;
+    };
+    !reflog_enabled || Some(post_count) != pre_count.checked_add(1)
 }
 
 /// Borrowed post-commit facts used to format one consolidated drift warning message.
@@ -134,7 +140,7 @@ struct DriftWarningInput<'a> {
     preflight: &'a CommitPreflightSnapshot,
     actual_tree: &'a GitObjectId,
     actual_symbolic_ref: Option<&'a str>,
-    post_reflog_count: u64,
+    post_reflog_count: Option<u64>,
     tree_modified_by_hook: bool,
     head_ref_drifted: bool,
     parent_drifted: bool,
@@ -167,11 +173,22 @@ fn build_drift_warning(input: &DriftWarningInput<'_>) -> Option<String> {
         reasons.push("parent ancestry differs from expected parent".to_owned());
     }
     if input.reflog_drifted {
-        reasons.push(format!(
-            "HEAD reflog depth ({}) did not increment by exactly 1 from {}",
-            input.post_reflog_count,
-            input.preflight.reflog_count(),
-        ));
+        if !input.preflight.reflog_enabled() {
+            reasons.push(
+                "HEAD reflog recording is disabled or unavailable; commit identity could not be verified"
+                    .to_owned(),
+            );
+        } else if let Some(post_count) = input.post_reflog_count {
+            reasons.push(format!(
+                "HEAD reflog depth ({post_count}) did not increment by exactly 1 from {}",
+                input.preflight.reflog_count(),
+            ));
+        } else {
+            reasons.push(
+                "HEAD reflog recording is disabled or unavailable; commit identity could not be verified"
+                    .to_owned(),
+            );
+        }
     }
     if input.message_drifted {
         reasons.push("commit message differs from submitted message".to_owned());
