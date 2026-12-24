@@ -207,6 +207,83 @@ fn case_only_rollback_preserves_recreated_original_and_staging() {
     );
 }
 
+/// Recreates the original inside the rollback hook without failing the hook itself.
+#[test]
+fn case_only_rollback_hook_recreation_preserves_original_and_staging() {
+    let temp = TestDir::new("case-rollback-hook-recreated");
+    let old = temp.join("foo.rs");
+    let new = temp.join("Foo.rs");
+    std::fs::write(&old, b"original").unwrap_or_else(|error| panic!("write failed: {error}"));
+    let hooks = Arc::new(Hooks::default());
+    *hooks
+        .fail_first_rename
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((old.clone(), new.clone()));
+    *hooks
+        .fail_rename_to
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(new);
+    *hooks
+        .recreate_on_rollback
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((old.clone(), b"recreated".to_vec()));
+    let lifecycle = FileOpLifecycle::new(temp.path()).with_interceptor(hooks);
+    let result = lifecycle.rename(Path::new("foo.rs"), Path::new("Foo.rs"));
+    assert!(matches!(result, Err(FileOpError::RecoveryRequired(_))));
+    assert_eq!(
+        std::fs::read(&old).unwrap_or_else(|error| panic!("original read failed: {error}")),
+        b"recreated"
+    );
+    let staged = child_names(temp.path())
+        .into_iter()
+        .filter(|name| name.to_string_lossy().starts_with(".kode-case-"))
+        .collect::<Vec<_>>();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(
+        std::fs::read(temp.join(&staged[0]))
+            .unwrap_or_else(|error| panic!("staged read failed: {error}")),
+        b"original"
+    );
+}
+
+/// Detects an empty directory substituted inside the rollback interception boundary.
+#[test]
+fn case_only_directory_rollback_hook_recreation_preserves_staging() {
+    let temp = TestDir::new("case-directory-rollback-hook-recreated");
+    let old = temp.join("foo");
+    let new = temp.join("Foo");
+    std::fs::create_dir(&old).unwrap_or_else(|error| panic!("mkdir failed: {error}"));
+    std::fs::write(old.join("original.txt"), b"original")
+        .unwrap_or_else(|error| panic!("write failed: {error}"));
+    let hooks = Arc::new(Hooks::default());
+    *hooks
+        .fail_first_rename
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((old.clone(), new.clone()));
+    *hooks
+        .fail_rename_to
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(new);
+    *hooks
+        .recreate_empty_dir_on_rollback
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(old.clone());
+    let lifecycle = FileOpLifecycle::new(temp.path()).with_interceptor(hooks);
+    let result = lifecycle.rename(Path::new("foo"), Path::new("Foo"));
+    assert!(matches!(result, Err(FileOpError::RecoveryRequired(_))));
+    assert_eq!(child_names(&old), Vec::<std::ffi::OsString>::new());
+    let staged = child_names(temp.path())
+        .into_iter()
+        .filter(|name| name.to_string_lossy().starts_with(".kode-case-"))
+        .collect::<Vec<_>>();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(
+        std::fs::read(temp.join(&staged[0]).join("original.txt"))
+            .unwrap_or_else(|error| panic!("staged read failed: {error}")),
+        b"original"
+    );
+}
+
 /// Reports explicit recovery artifacts when both step two and rollback fail.
 #[test]
 fn case_only_rename_reports_failed_rollback() {

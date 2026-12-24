@@ -12,7 +12,7 @@ use crate::workspace::{
     DeleteMode, FileOpError, FileOpLifecycle, MoveOutcome, PermanentDeleteConfirmation,
 };
 
-use super::common::{Hooks, TestDir};
+use super::common::{Hooks, TestDir, child_names};
 
 /// Rejects an entire permanent batch before deleting a safe earlier target.
 #[test]
@@ -225,6 +225,61 @@ fn cross_volume_move_preserves_source_recreated_during_cleanup() {
         std::fs::read(temp.join("destination.rs"))
             .unwrap_or_else(|error| panic!("destination read: {error}")),
         b"old"
+    );
+}
+
+/// Preserves both source generations when restoration loses a no-replace publication race.
+#[test]
+fn cross_volume_restore_hook_recreation_preserves_source_and_retention() {
+    let temp = TestDir::new("rework-restore-hook-recreated");
+    let source = temp.join("source.rs");
+    let destination = temp.join("destination.rs");
+    std::fs::write(&source, b"original").unwrap_or_else(|error| panic!("write: {error}"));
+    let hooks = Arc::new(Hooks::default());
+    *hooks
+        .cross_volume
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((source.clone(), destination.clone()));
+    *hooks
+        .recreate_on_restore
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((source.clone(), b"recreated".to_vec()));
+    hooks
+        .fail_source_removal
+        .store(true, std::sync::atomic::Ordering::Release);
+    let lifecycle = FileOpLifecycle::new(temp.path()).with_interceptor(hooks);
+    let outcome = lifecycle
+        .move_path(Path::new("source.rs"), Path::new("destination.rs"))
+        .unwrap_or_else(|error| panic!("move: {error}"));
+    match outcome {
+        MoveOutcome::PartialSourceRetained(retention) => {
+            assert!(!retention.is_rollback_completed());
+            assert!(
+                retention
+                    .retained_source_path()
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".kode-source-"))
+            );
+        }
+        other => panic!("unexpected move outcome: {other:?}"),
+    }
+    assert_eq!(
+        std::fs::read(&source).unwrap_or_else(|error| panic!("source read: {error}")),
+        b"recreated"
+    );
+    assert_eq!(
+        std::fs::read(&destination).unwrap_or_else(|error| panic!("destination read: {error}")),
+        b"original"
+    );
+    let retained = child_names(temp.path())
+        .into_iter()
+        .filter(|name| name.to_string_lossy().starts_with(".kode-source-"))
+        .collect::<Vec<_>>();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(
+        std::fs::read(temp.join(&retained[0]))
+            .unwrap_or_else(|error| panic!("retention read: {error}")),
+        b"original"
     );
 }
 

@@ -10,6 +10,7 @@ mod move_ops;
 mod outcomes;
 mod path;
 mod protection;
+mod publication;
 mod rename;
 mod transfer;
 mod types;
@@ -62,7 +63,8 @@ impl FileOpLifecycle {
     /// Sets the active recovery directory that destructive operations must protect.
     #[must_use]
     pub fn with_recovery_dir(mut self, recovery_dir: impl Into<PathBuf>) -> Self {
-        self.recovery_dir = Some(absolute(recovery_dir.into()));
+        let recovery_dir = absolute(recovery_dir.into());
+        self.recovery_dir = Some(protection::resolve_equivalent_path(&recovery_dir));
         self
     }
 
@@ -158,7 +160,7 @@ impl FileOpLifecycle {
         let normalized = path::validate_path(relative, allow_empty)?;
         self.ensure_no_symlink_ancestors(&normalized)?;
         let absolute = self.root.join(&normalized);
-        self.ensure_mutable(&normalized, &absolute)?;
+        protection::ensure_mutable(self, &absolute)?;
         Ok(absolute)
     }
 
@@ -251,25 +253,6 @@ impl FileOpLifecycle {
             }
         }
         Ok(())
-    }
-
-    /// Enforces root, Git metadata, and active recovery protections component-wise.
-    fn ensure_mutable(&self, relative: &Path, absolute: &Path) -> Result<(), FileOpError> {
-        let git_component = relative.components().any(|component| {
-            component
-                .as_os_str()
-                .as_encoded_bytes()
-                .eq_ignore_ascii_case(b".git")
-        });
-        let recovery = self
-            .recovery_dir
-            .as_ref()
-            .is_some_and(|root| path_starts_with(absolute, root));
-        if relative.as_os_str().is_empty() || git_component || recovery {
-            Err(FileOpError::ProtectedPath(absolute.to_path_buf()))
-        } else {
-            Ok(())
-        }
     }
 }
 
