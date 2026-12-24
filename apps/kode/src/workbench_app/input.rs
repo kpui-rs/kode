@@ -228,6 +228,7 @@ fn handle_ctrl_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> bool {
             state.shell.bottom.open = !state.shell.bottom.open;
             if state.shell.bottom.open && state.shell.bottom.active == PanelId::Terminal {
                 let command = state.shell.settings.terminal_shell.command();
+                super::sync_terminal_geometry_for_state(state);
                 let _ = with_notice(state, |c| c.ensure_default_terminal(command));
                 state.shell.active_input = ActiveInput::Terminal;
             }

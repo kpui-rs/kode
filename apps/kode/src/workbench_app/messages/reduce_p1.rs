@@ -191,7 +191,7 @@ fn reduce_preview_or_clipboard(
         WorkbenchMsg::OpenCsvPreview => {
             with_controller(state, |controller| controller.preview_active_csv())?;
             state.shell.preview_active = true;
-            state.shell.w6.find_open = false;
+            state.shell.w6.close_find();
             if state.shell.active_input
                 == crate::workbench_app::shell_state::ActiveInput::EditorFind
             {
@@ -202,7 +202,7 @@ fn reduce_preview_or_clipboard(
         WorkbenchMsg::OpenHexPreview => {
             with_controller(state, |controller| controller.preview_active_hex())?;
             state.shell.preview_active = true;
-            state.shell.w6.find_open = false;
+            state.shell.w6.close_find();
             if state.shell.active_input
                 == crate::workbench_app::shell_state::ActiveInput::EditorFind
             {
@@ -213,7 +213,7 @@ fn reduce_preview_or_clipboard(
         WorkbenchMsg::OpenImagePreview => {
             with_controller(state, |controller| controller.preview_active_image())?;
             state.shell.preview_active = true;
-            state.shell.w6.find_open = false;
+            state.shell.w6.close_find();
             if state.shell.active_input
                 == crate::workbench_app::shell_state::ActiveInput::EditorFind
             {

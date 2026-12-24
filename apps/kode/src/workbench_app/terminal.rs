@@ -204,8 +204,10 @@ impl TerminalSlot {
             self.last_synced_resize = None;
             if let Some(next_id) = self.manager.active_session_id()
                 && let Some(session) = self.manager.session(next_id)
+                && session
+                    .resize(self.desired_size.0, self.desired_size.1)
+                    .is_ok()
             {
-                let _ = session.resize(self.desired_size.0, self.desired_size.1);
                 self.last_synced_resize = Some((next_id, self.desired_size.0, self.desired_size.1));
             }
         }
@@ -259,8 +261,9 @@ impl TerminalSlot {
         if self.last_synced_resize == Some((active, next.0, next.1)) {
             return;
         }
-        if let Some(session) = self.manager.session(active) {
-            let _ = session.resize(next.0, next.1);
+        if let Some(session) = self.manager.session(active)
+            && session.resize(next.0, next.1).is_ok()
+        {
             self.last_synced_resize = Some((active, next.0, next.1));
         }
     }

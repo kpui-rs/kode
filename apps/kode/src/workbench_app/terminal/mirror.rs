@@ -106,6 +106,11 @@ impl TermScreenMirror {
         self.lines.len().saturating_sub(usize::from(self.rows))
     }
 
+    /// Returns total lines retained in the mirror (scrollback history plus live screen rows).
+    pub(crate) fn total_lines(&self) -> usize {
+        self.lines.len()
+    }
+
     /// Returns whether the mirror currently represents an alternate screen buffer.
     #[cfg(test)]
     pub(crate) const fn is_alternate_screen(&self) -> bool {

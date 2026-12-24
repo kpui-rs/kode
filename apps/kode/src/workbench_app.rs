@@ -317,6 +317,30 @@ impl Application for WorkbenchApp {
 }
 
 /// Computes exact terminal row budget from its live dock placement and syncs PTY dimensions.
+pub(crate) fn sync_terminal_geometry_for_state(state: &WorkbenchState) {
+    let diff_toolbar = state
+        .controller
+        .try_borrow()
+        .is_ok_and(|controller| controller.is_diff_toolbar_active());
+    let viewport = Size::new(
+        Px(state.shell.viewport_width),
+        Px(state.shell.viewport_height),
+    );
+    let drawer = state
+        .shell
+        .drawer_mode_with_diff(viewport.height.0, diff_toolbar);
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        let _ = sync_terminal_geometry(
+            &mut controller,
+            &state.shell,
+            viewport,
+            drawer,
+            diff_toolbar,
+        );
+    }
+}
+
+/// Computes exact terminal row budget from its live dock placement and syncs PTY dimensions.
 fn sync_terminal_geometry(
     controller: &mut KodeWorkbench,
     shell: &shell_state::ShellState,

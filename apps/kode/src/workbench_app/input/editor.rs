@@ -38,7 +38,11 @@ pub(super) fn handle_editor_key(
         return handle_clipboard_ctrl_key(state, virtual_key);
     }
     if state.shell.active_input == ActiveInput::EditorFind {
-        return Some(handle_find_bar_key(state, virtual_key, exact_mods));
+        if state.shell.w6.find_open && clipboard::editor_surface_is_active(state) {
+            return Some(handle_find_bar_key(state, virtual_key, exact_mods));
+        }
+        state.shell.w6.close_find();
+        state.shell.active_input = ActiveInput::Editor;
     }
     if state.shell.active_input == ActiveInput::GitLogFilter {
         return Some(handle_git_log_filter_key(state, virtual_key));
@@ -67,10 +71,18 @@ pub(super) fn handle_editor_key(
             c.delete_forward_at_cursor().map(|_| ())
         }));
     }
-    if exact_mods == 0 && virtual_key == VK_F3 && state.shell.w6.find_open {
+    if exact_mods == 0
+        && virtual_key == VK_F3
+        && state.shell.w6.find_open
+        && clipboard::editor_surface_is_active(state)
+    {
         return Some(run_find(state, SearchDirection::Forward));
     }
-    if exact_mods == MOD_SHIFT && virtual_key == VK_F3 && state.shell.w6.find_open {
+    if exact_mods == MOD_SHIFT
+        && virtual_key == VK_F3
+        && state.shell.w6.find_open
+        && clipboard::editor_surface_is_active(state)
+    {
         return Some(run_find(state, SearchDirection::Backward));
     }
     None
@@ -84,7 +96,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
     match virtual_key {
         VK_F if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('f');
-            state.shell.w6.find_open = true;
+            state.shell.w6.open_find();
             state.shell.active_input = ActiveInput::EditorFind;
             Some(true)
         }
@@ -223,8 +235,7 @@ fn handle_shift_nav(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool
 fn handle_find_bar_key(state: &mut WorkbenchState, virtual_key: u32, exact_mods: u16) -> bool {
     match virtual_key {
         VK_ESCAPE => {
-            state.shell.w6.find_open = false;
-            state.shell.w6.find_match_status = None;
+            state.shell.w6.close_find();
             state.shell.active_input = ActiveInput::Editor;
             true
         }
@@ -251,6 +262,11 @@ fn handle_find_bar_key(state: &mut WorkbenchState, virtual_key: u32, exact_mods:
 pub(super) fn handle_aux_text_input(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     match state.shell.active_input {
         ActiveInput::EditorFind => {
+            if !state.shell.w6.find_open || !clipboard::editor_surface_is_active(state) {
+                state.shell.w6.close_find();
+                state.shell.active_input = ActiveInput::Editor;
+                return Some(false);
+            }
             let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
             if filtered.is_empty() {
                 return Some(false);

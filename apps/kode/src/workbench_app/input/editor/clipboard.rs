@@ -23,7 +23,7 @@ const MAX_COMMIT_BYTES: usize = 16 * 1024;
 pub(super) const MAX_PENDING_PASTES: usize = 64;
 
 /// Returns whether the center Editor surface owns input (excluding Preview and Diff).
-fn editor_surface_is_active(state: &WorkbenchState) -> bool {
+pub(super) fn editor_surface_is_active(state: &WorkbenchState) -> bool {
     if has_blocking_overlay(state) {
         return false;
     }
@@ -77,7 +77,17 @@ pub(super) fn capture_paste_target(state: &WorkbenchState) -> Option<PendingPast
             })
         }
         ActiveInput::EditorFind if state.shell.w6.find_open && editor_surface_is_active(state) => {
-            Some(PendingPasteTarget::EditorFind { window_raw })
+            let view_raw = state
+                .controller
+                .try_borrow()
+                .ok()
+                .and_then(|c| c.active_view_id())
+                .map(kode_core::services::ViewId::raw)?;
+            Some(PendingPasteTarget::EditorFind {
+                window_raw,
+                view_raw,
+                find_session_id: state.shell.w6.find_session_id,
+            })
         }
         ActiveInput::GitLogFilter
             if state.shell.is_panel_effectively_visible(PanelId::Git, diff)
@@ -202,7 +212,7 @@ fn target_window_raw(target: PendingPasteTarget) -> u64 {
     match target {
         PendingPasteTarget::Editor { window_raw, .. }
         | PendingPasteTarget::Terminal { window_raw, .. }
-        | PendingPasteTarget::EditorFind { window_raw }
+        | PendingPasteTarget::EditorFind { window_raw, .. }
         | PendingPasteTarget::GitLogFilter { window_raw }
         | PendingPasteTarget::Commit { window_raw }
         | PendingPasteTarget::Search { window_raw } => window_raw,
@@ -240,16 +250,11 @@ fn dispatch_paste_target(
         } if editor_owns_input(state) => {
             paste_into_editor(state, view_raw, revision, offset, selection_anchor, text)
         }
-        PendingPasteTarget::EditorFind { .. }
-            if state.shell.active_input == ActiveInput::EditorFind
-                && state.shell.w6.find_open
-                && editor_surface_is_active(state) =>
-        {
-            if !append_bounded(&mut state.shell.w6.find_query, text, MAX_QUERY_BYTES, false) {
-                return false;
-            }
-            run_find(state, SearchDirection::Forward)
-        }
+        PendingPasteTarget::EditorFind {
+            view_raw,
+            find_session_id,
+            ..
+        } => paste_into_find(state, view_raw, find_session_id, text),
         PendingPasteTarget::GitLogFilter { .. }
             if state.shell.active_input == ActiveInput::GitLogFilter
                 && state.shell.is_panel_effectively_visible(PanelId::Git, diff)
@@ -273,12 +278,7 @@ fn dispatch_paste_target(
                     .shell
                     .is_panel_effectively_visible(PanelId::Commit, diff) =>
         {
-            append_bounded(
-                &mut state.shell.commit_message,
-                text,
-                MAX_COMMIT_BYTES,
-                true,
-            )
+            paste_into_commit(state, text)
         }
         PendingPasteTarget::Search { .. }
             if state.shell.active_input == ActiveInput::Search
@@ -294,6 +294,52 @@ fn dispatch_paste_target(
         }
         _ => false,
     }
+}
+
+/// Validates originating Find session and view before appending clipboard text to the query.
+fn paste_into_find(
+    state: &mut WorkbenchState,
+    view_raw: u64,
+    find_session_id: u64,
+    text: &str,
+) -> bool {
+    if state.shell.active_input != ActiveInput::EditorFind
+        || !state.shell.w6.find_open
+        || state.shell.w6.find_session_id != find_session_id
+        || !editor_surface_is_active(state)
+    {
+        return false;
+    }
+    let same_view = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_view_id())
+        .is_some_and(|id| id.raw() == view_raw);
+    if !same_view || !append_bounded(&mut state.shell.w6.find_query, text, MAX_QUERY_BYTES, false) {
+        return false;
+    }
+    run_find(state, SearchDirection::Forward)
+}
+
+/// Rejects oversized commit-message pastes atomically rather than silently truncating history.
+fn paste_into_commit(state: &mut WorkbenchState, text: &str) -> bool {
+    let normalized = normalize_multiline_text(text);
+    if normalized.is_empty() {
+        return false;
+    }
+    if state
+        .shell
+        .commit_message
+        .len()
+        .saturating_add(normalized.len())
+        > MAX_COMMIT_BYTES
+    {
+        state.shell.notice = Some("提交说明超出 16 KiB 上限，已取消粘贴".to_string());
+        return true;
+    }
+    state.shell.commit_message.push_str(&normalized);
+    true
 }
 
 /// Appends filtered text strictly within `limit` bytes on valid UTF-8 boundaries.

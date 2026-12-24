@@ -368,7 +368,10 @@ impl ShellState {
     /// When a panel is collapsed or deactivated, focus returns to Editor. When an active panel is
     /// only hidden by a narrow viewport or `FullBody` drawer, its sink stays selected so `input.rs`
     /// suspends typing instead of mutating an unintended document.
-    pub(crate) fn reconcile_active_input_with_diff(&mut self, _diff_toolbar: bool) {
+    pub(crate) fn reconcile_active_input_with_diff(&mut self, diff_toolbar: bool) {
+        if (diff_toolbar || self.preview_active) && self.w6.find_open {
+            self.w6.close_find();
+        }
         match self.active_input {
             ActiveInput::Search if !self.is_active(PanelId::Search) => {
                 self.active_input = ActiveInput::Editor;

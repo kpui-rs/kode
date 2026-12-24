@@ -76,6 +76,7 @@ pub(super) fn reduce_tool_message(
         WorkbenchMsg::FocusTerminal => {
             state.shell.activate_panel(PanelId::Terminal);
             let command = state.shell.settings.terminal_shell.command();
+            crate::workbench_app::sync_terminal_geometry_for_state(state);
             let _ = with_controller(state, |c| c.ensure_default_terminal(command));
             state.shell.active_input = ActiveInput::Terminal;
             Ok(())
@@ -212,6 +213,7 @@ fn reduce_tool_view_message(
             state.shell.bottom.open = !state.shell.bottom.open;
             if state.shell.bottom.open && state.shell.bottom.active == PanelId::Terminal {
                 let command = state.shell.settings.terminal_shell.command();
+                crate::workbench_app::sync_terminal_geometry_for_state(state);
                 let _ = with_controller(state, |c| c.ensure_default_terminal(command));
                 state.shell.active_input = ActiveInput::Terminal;
             }

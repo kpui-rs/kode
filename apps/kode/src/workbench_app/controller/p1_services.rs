@@ -68,6 +68,14 @@ impl KodeWorkbench {
         self.terminal.resize_active(cols, rows);
     }
 
+    /// Returns total lines retained in the active terminal mirror for scrollback clamping.
+    pub(crate) fn terminal_scroll_total_rows(&self) -> usize {
+        self.terminal.active_mirror().map_or(
+            0,
+            crate::workbench_app::terminal::TermScreenMirror::total_lines,
+        )
+    }
+
     /// Writes raw encoded terminal bytes to the active session.
     pub(crate) fn write_terminal_bytes(&self, bytes: &[u8]) -> Result<(), String> {
         self.terminal.write_active_bytes(bytes)

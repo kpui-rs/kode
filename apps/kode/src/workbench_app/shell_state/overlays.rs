@@ -25,6 +25,8 @@ pub(crate) enum PendingPasteTarget {
     },
     EditorFind {
         window_raw: u64,
+        view_raw: u64,
+        find_session_id: u64,
     },
     GitLogFilter {
         window_raw: u64,
@@ -54,6 +56,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) scroll: PaneScrollOffsets,
     pub(crate) editor_dragging: bool,
     pub(crate) find_open: bool,
+    pub(crate) find_session_id: u64,
     pub(crate) find_query: String,
     pub(crate) find_case_sensitive: bool,
     pub(crate) find_match_status: Option<String>,
@@ -67,5 +70,20 @@ impl Wave6ShellState {
     /// Initializes Wave 6 presentation state defaults.
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Opens the inline Find bar and assigns a fresh session ID to fence stale async pastes.
+    pub(crate) fn open_find(&mut self) {
+        self.find_open = true;
+        self.find_session_id = self.find_session_id.wrapping_add(1);
+    }
+
+    /// Dismisses the inline Find bar and invalidates any pending paste from that session.
+    pub(crate) fn close_find(&mut self) {
+        if self.find_open {
+            self.find_session_id = self.find_session_id.wrapping_add(1);
+        }
+        self.find_open = false;
+        self.find_match_status = None;
     }
 }

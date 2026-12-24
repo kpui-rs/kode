@@ -52,23 +52,10 @@ pub(crate) fn reduce_workbench(
         WorkbenchMsg::SaveAndApproveClose => save_and_approve_close(&state.0, transaction),
         WorkbenchMsg::DiscardAndApproveClose => discard_and_approve_close(&state.0, transaction),
         WorkbenchMsg::WindowAction(action) => window_action(&mut state.0, action, transaction),
-        WorkbenchMsg::NewTerminal => {
-            let command = state.0.shell.settings.terminal_shell.command();
-            state.0.shell.activate_panel(PanelId::Terminal);
-            state.0.shell.active_input = ActiveInput::Terminal;
-            with_controller(&state.0, |controller| controller.open_terminal(command))
-        }
-        WorkbenchMsg::CloseTerminal => with_controller(&state.0, |controller| {
-            controller.close_terminal();
-            Ok(())
-        }),
-        WorkbenchMsg::SwitchTerminalSession(raw_id) => {
-            state.0.shell.active_input = ActiveInput::Terminal;
-            with_controller(&state.0, |controller| {
-                let id = kode_terminal::TerminalSessionId::new(raw_id);
-                let _ = controller.switch_terminal_session(id);
-                Ok(())
-            })
+        message @ (WorkbenchMsg::NewTerminal
+        | WorkbenchMsg::CloseTerminal
+        | WorkbenchMsg::SwitchTerminalSession(_)) => {
+            reduce_terminal_session_message(&mut state.0, message)
         }
         message @ (WorkbenchMsg::ToggleSearchCase
         | WorkbenchMsg::ToggleSearchWholeWord
@@ -96,7 +83,12 @@ pub(crate) fn reduce_workbench(
     if let Err(error) = result {
         state.0.shell.notice = Some(error);
     }
-    state.0.shell.reconcile_active_input();
+    let diff_toolbar = state
+        .0
+        .controller
+        .try_borrow()
+        .is_ok_and(|c| c.is_diff_toolbar_active());
+    state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
     transaction.changed(TopicId(1));
     Ok(())
 }
@@ -135,6 +127,7 @@ fn reduce_panel_message(state: &mut WorkbenchState, message: WorkbenchMsg) -> Re
                 state.shell.active_input = ActiveInput::Commit;
             } else if panel == PanelId::Terminal && state.shell.is_active(PanelId::Terminal) {
                 let command = state.shell.settings.terminal_shell.command();
+                crate::workbench_app::sync_terminal_geometry_for_state(state);
                 let _ = with_controller(state, |c| c.ensure_default_terminal(command));
                 state.shell.active_input = ActiveInput::Terminal;
             }
@@ -221,7 +214,7 @@ fn reduce_document_message(
             } else {
                 with_controller(state, KodeWorkbench::preview_active_markdown)?;
                 state.shell.preview_active = true;
-                state.shell.w6.find_open = false;
+                state.shell.w6.close_find();
                 if state.shell.active_input == ActiveInput::EditorFind {
                     state.shell.active_input = ActiveInput::Editor;
                 }
@@ -277,6 +270,35 @@ fn reduce_settings_message(
 }
 
 /// Applies search text and option messages through one generation-aware path.
+/// Applies terminal lifecycle actions after syncing active-dock geometry before spawn.
+fn reduce_terminal_session_message(
+    state: &mut WorkbenchState,
+    message: WorkbenchMsg,
+) -> Result<(), String> {
+    match message {
+        WorkbenchMsg::NewTerminal => {
+            let command = state.shell.settings.terminal_shell.command();
+            state.shell.activate_panel(PanelId::Terminal);
+            state.shell.active_input = ActiveInput::Terminal;
+            crate::workbench_app::sync_terminal_geometry_for_state(state);
+            with_controller(state, |controller| controller.open_terminal(command))
+        }
+        WorkbenchMsg::CloseTerminal => with_controller(state, |controller| {
+            controller.close_terminal();
+            Ok(())
+        }),
+        WorkbenchMsg::SwitchTerminalSession(raw_id) => {
+            state.shell.active_input = ActiveInput::Terminal;
+            with_controller(state, |controller| {
+                let id = kode_terminal::TerminalSessionId::new(raw_id);
+                let _ = controller.switch_terminal_session(id);
+                Ok(())
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
 fn reduce_search_message(state: &mut WorkbenchState, message: WorkbenchMsg) -> Result<(), String> {
     match message {
         WorkbenchMsg::ToggleSearchCase => {
@@ -317,6 +339,7 @@ fn toggle_in_area(
             state.shell.active_input = ActiveInput::Commit;
         } else if panel == PanelId::Terminal && state.shell.is_active(PanelId::Terminal) {
             let command = state.shell.settings.terminal_shell.command();
+            crate::workbench_app::sync_terminal_geometry_for_state(state);
             let _ = with_controller(state, |c| c.ensure_default_terminal(command));
             state.shell.active_input = ActiveInput::Terminal;
         }

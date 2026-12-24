@@ -152,7 +152,7 @@ fn dispatch_wheel(
             10,
         ),
         ScrollRegion::BottomTerminal => {
-            PaneScrollOffsets::step(&mut shell.w6.scroll.terminal, ctx.delta, 1000, 12)
+            scroll_terminal(shell, controller, drawer, ctx.diff_active, ctx.delta)
         }
     }
 }
@@ -222,6 +222,40 @@ fn scroll_panel(
             controller.problem_count(shell.problems_project),
             side_rows,
         ),
+        PanelId::Terminal => scroll_terminal(shell, controller, drawer, diff_active, delta),
         _ => false,
     }
+}
+
+/// Scrolls terminal history from any dock placement using live mirror bounds and visible rows.
+fn scroll_terminal(
+    shell: &mut ShellState,
+    controller: &crate::workbench_app::controller::KodeWorkbench,
+    drawer: crate::workbench_app::shell_state::DrawerMode,
+    diff_active: bool,
+    delta: i64,
+) -> bool {
+    let area = shell.placement(PanelId::Terminal).zone.dock_area();
+    let visible = crate::workbench_app::controller::terminal_visible_rows_for_area(
+        shell.viewport_height,
+        drawer,
+        diff_active,
+        area,
+    );
+    let total = controller.terminal_scroll_total_rows();
+    if visible == 0 || total <= visible {
+        let changed = shell.w6.scroll.terminal != 0;
+        shell.w6.scroll.terminal = 0;
+        return changed;
+    }
+    let clamped = shell.w6.scroll.terminal.min(total.saturating_sub(visible));
+    let clamped_changed = clamped != shell.w6.scroll.terminal;
+    shell.w6.scroll.terminal = clamped;
+    let stepped = PaneScrollOffsets::step(
+        &mut shell.w6.scroll.terminal,
+        delta.saturating_neg(),
+        total,
+        visible,
+    );
+    clamped_changed || stepped
 }
