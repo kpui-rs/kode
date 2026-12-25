@@ -142,12 +142,19 @@ pub(crate) struct StripeMenuStyles {
     pub(crate) section_label: StyleId,
 }
 
+use crate::workbench_app::chrome::tokens;
+
+const STRIPE_MENU_W: Px = Px(204.0); // TOKEN-ALLOW: stripe context menu width bound
+const STRIPE_ITEM_H: Px = Px(26.0); // TOKEN-ALLOW: stripe context menu row height
+
 impl StripeMenuStyles {
     /// Registers elevated card and interactive hover-row styles using Wave 8.5 primitives.
     pub(crate) fn register(
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
+        let sp = tokens::spacing();
+        let fs = tokens::font_scale();
         let card = intern_menu_card(setup, colors)?;
         let item = intern_menu_item(setup, colors)?;
         let item_ink = setup
@@ -155,7 +162,7 @@ impl StripeMenuStyles {
                 StyleEntry::new().with_paint(
                     PaintStyle::new()
                         .with_foreground(ColorVal::INHERIT)
-                        .with_font_size(Px(12.0)),
+                        .with_font_size(fs.sm()),
                 ),
             )
             .map_err(|_| RegisterError::RegistryFull)?;
@@ -178,14 +185,14 @@ impl StripeMenuStyles {
                 StyleEntry::new()
                     .with_layout(row(
                         grow(),
-                        Sizing::Fixed(Px(20.0)),
-                        Edges::new(Px(2.0), Px(8.0), Px(0.0), Px(8.0)),
+                        Sizing::Fixed(sp.s20()),
+                        Edges::new(tokens::STEP_2, sp.s8(), Px(0.0), sp.s8()),
                         AlignItems::Center,
                     ))
                     .with_paint(
                         PaintStyle::new()
                             .with_foreground(ColorVal::literal(colors.text_dim))
-                            .with_font_size(Px(11.0)),
+                            .with_font_size(fs.xs()),
                     ),
             )
             .map_err(|_| RegisterError::RegistryFull)?;
@@ -204,17 +211,18 @@ fn intern_menu_card(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let fs = tokens::font_scale();
     setup
         .intern_style(
             StyleEntry::new()
                 .with_layout(
                     column(
-                        Sizing::Fixed(Px(204.0)),
+                        Sizing::Fixed(STRIPE_MENU_W),
                         Sizing::FitContent,
-                        Edges::all(Px(5.0)),
+                        Edges::all(tokens::STEP_5),
                         AlignItems::Stretch,
                     )
-                    .with_gap(Px(2.0)),
+                    .with_gap(tokens::STEP_2),
                 )
                 .with_paint(
                     PaintStyle::new()
@@ -222,8 +230,8 @@ fn intern_menu_card(
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.popup_border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(Px(7.0)))
-                        .with_font_size(Px(12.0)),
+                        .with_corner_radii(Corners::all(tokens::STEP_7))
+                        .with_font_size(fs.sm()),
                 ),
         )
         .map_err(|_| RegisterError::RegistryFull)
@@ -240,24 +248,27 @@ fn intern_menu_item(
             .with_background(ColorVal::literal(colors.hover_row))
             .with_foreground(ColorVal::literal(colors.selection_fg)),
     );
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     setup
         .intern_style(
             StyleEntry::new()
                 .with_layout(
                     row(
                         grow(),
-                        Sizing::Fixed(Px(26.0)),
-                        Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
+                        Sizing::Fixed(STRIPE_ITEM_H),
+                        Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
                         AlignItems::Center,
                     )
-                    .with_gap(Px(8.0)),
+                    .with_gap(sp.s8()),
                 )
                 .with_paint(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_corner_radii(Corners::all(Px(4.0)))
-                        .with_font_size(Px(12.0)),
+                        .with_corner_radii(Corners::all(rad.sm()))
+                        .with_font_size(fs.sm()),
                 )
                 .with_variants(variants)
                 .with_cursor(CursorIcon::Pointer)
@@ -289,7 +300,7 @@ pub(crate) fn emit_stripe_context_menu(
             origin: state.anchor,
             size: Size::new(Px(1.0), Px(1.0)),
         },
-        Size::new(Px(204.0), Px(est_height)),
+        Size::new(STRIPE_MENU_W, Px(est_height)),
         context.viewport,
         context.shell.scale_factor,
     );
