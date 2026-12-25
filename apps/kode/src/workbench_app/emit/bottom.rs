@@ -20,6 +20,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let style = context.styles.shell.dock.bottom;
     let node = key("kode/bottom");
     writer.begin_container(node, style);
+    writer.on_wheel(context.routes.w10.node_wheel.bind(3));
     if context.drawer == DrawerMode::Split
         && let Some(w10) = context.w10
     {

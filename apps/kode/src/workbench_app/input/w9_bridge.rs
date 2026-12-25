@@ -6,11 +6,12 @@
 use std::time::Instant;
 
 use kpui::platform::PlatformEvent;
+use kpui::prelude::EventCtx;
 
 use crate::workbench_app::controller::DIFF_HORIZONTAL_SCROLL_COLS;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::reduce_w9::jump_diff_to_source;
-use crate::workbench_app::shell_state::{ActiveInput, ScrollRegion, hit_test_scroll_region};
+use crate::workbench_app::shell_state::{ActiveInput, ScrollRegion};
 
 const VK_ESCAPE: u32 = 0x1B;
 const VK_SPACE: u32 = 0x20;
@@ -27,6 +28,7 @@ const MOD_ALT: u16 = 4;
 /// Handles Wave 9 Diff/LSP/Git-Log events before standard routing, returning `Some(rebuild)`.
 pub(super) fn try_handle_w9_event(
     state: &mut WorkbenchState,
+    ctx: Option<&EventCtx<'_>>,
     event: &PlatformEvent,
     shift_held: bool,
 ) -> Option<bool> {
@@ -38,7 +40,7 @@ pub(super) fn try_handle_w9_event(
             ..
         } => handle_w9_key(state, *virtual_key, *modifiers),
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
-            handle_diff_horizontal_wheel(state, delta.x.0, delta.y.0, shift_held)
+            handle_diff_horizontal_wheel(state, ctx, delta.x.0, delta.y.0, shift_held)
         }
         PlatformEvent::IdleTimeout => {
             state.lsp_bridge.poll_hover_due(Instant::now()).map(|_| true)
@@ -164,6 +166,7 @@ fn handle_w9_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
 
 fn handle_diff_horizontal_wheel(
     state: &mut WorkbenchState,
+    ctx: Option<&EventCtx<'_>>,
     delta_x: f32,
     delta_y: f32,
     shift_held: bool,
@@ -171,11 +174,16 @@ fn handle_diff_horizontal_wheel(
     if !super::diff_toolbar_active(state) {
         return None;
     }
-    // Only intercept horizontal wheel when the pointer actually hovers the Diff pane.
-    if let Some(pos) = state.shell.w6.last_pointer_pos
-        && hit_test_scroll_region(&state.shell, pos, true) != ScrollRegion::Diff
-    {
-        return None;
+    // Only intercept horizontal wheel when committed bounds confirm the pointer hovers Diff.
+    if let Some(pos) = state.shell.w6.last_pointer_pos {
+        let region = if let Some(event_ctx) = ctx {
+            super::wheel::resolve_scroll_region_from_ctx(&state.shell, event_ctx, pos, true)
+        } else {
+            state.shell.w6.last_scroll_region.unwrap_or(ScrollRegion::Diff)
+        };
+        if region != ScrollRegion::Diff {
+            return None;
+        }
     }
     let raw_delta = if delta_x.is_finite() && delta_x != 0.0 {
         delta_x

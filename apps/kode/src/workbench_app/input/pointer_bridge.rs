@@ -51,12 +51,14 @@ pub(crate) fn handle_event_with_ctx(
     ctx: &EventCtx<'_>,
     now_ms: u64,
 ) -> (bool, CaptureRequest) {
-    if let Some((rebuild, cap)) = super::w10_bridge::try_handle_w10_event(state, event) {
+    if let Some((rebuild, cap)) = super::w10_bridge::try_handle_w10_event(state, Some(ctx), event) {
         return (rebuild, cap);
     }
     let w10_idle =
         matches!(event, PlatformEvent::IdleTimeout) && super::w10_bridge::poll_w10_idle(state);
-    if let Some(handled) = super::w9_bridge::try_handle_w9_event(state, event, bridge.shift_held) {
+    if let Some(handled) =
+        super::w9_bridge::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
+    {
         return (handled || w10_idle, CaptureRequest::Keep);
     }
     if let Some(handled) = super::w8_bridge::try_handle_w8_event(state, event) {
@@ -111,7 +113,7 @@ pub(crate) fn handle_event_with_ctx(
             handle_text_with_ime(state, text, bridge.editor.is_ime_composing())
         }
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
-            handle_wheel(state, bridge.shift_held, delta.x.0, delta.y.0)
+            handle_wheel(state, ctx, bridge.shift_held, delta.x.0, delta.y.0)
         }
         _ => super::handle_platform_event_without_w9(state, event),
     };
@@ -211,6 +213,7 @@ fn handle_pointer_moved(
     capture: &mut CaptureRequest,
 ) -> bool {
     state.shell.w6.last_pointer_pos = Some(position);
+    super::wheel::track_hover_region_from_ctx(state, ctx, position);
     if bridge.terminal_dragging {
         if let Some((row_idx, col, visible_rows)) = resolve_terminal_hit(state, ctx, position)
             && let Ok(mut controller) = state.controller.try_borrow_mut()
@@ -280,14 +283,20 @@ fn clear_terminal_drag(
 }
 
 /// Routes `Shift+Wheel` or horizontal deltas into `scroll_col`, otherwise vertical wheel scrolling.
-fn handle_wheel(state: &mut WorkbenchState, shift_held: bool, delta_x: f32, delta_y: f32) -> bool {
+fn handle_wheel(
+    state: &mut WorkbenchState,
+    ctx: &EventCtx<'_>,
+    shift_held: bool,
+    delta_x: f32,
+    delta_y: f32,
+) -> bool {
     if shift_held && delta_y != 0.0 {
         return super::editor::handle_horizontal_wheel(state, delta_y);
     }
     if delta_x != 0.0 && super::editor::handle_horizontal_wheel(state, delta_x) {
         return true;
     }
-    super::wheel::handle_wheel_delta(state, delta_y)
+    super::wheel::handle_wheel_delta_with_ctx(state, ctx, delta_y)
 }
 
 /// Resolves a window-logical pointer position inside the visible terminal grid.

@@ -120,10 +120,11 @@ pub(crate) fn emit_log_with_routes(
 
 fn emit_git_splitter(writer: &mut SlotWriter, context: &RenderContext<'_>, id: SplitterId) {
     let node = id.key();
-    writer.container(node, context.styles.splitters.vertical_hit, |w| {
-        w.begin_container(node.child(1), context.styles.splitters.vertical_line);
-        w.end();
-    });
+    writer.begin_container(node, context.styles.splitters.vertical_hit);
+    super::super::project::bind_splitter_events(writer, context, id);
+    writer.begin_container(node.child(1), context.styles.splitters.vertical_line);
+    writer.end();
+    writer.end();
 }
 
 /// Emits floating Git Log filter dropdown, commit context menu, and destructive reset dialog.

@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! Unit tests for `w10_bridge` tooltip dismissal re-emit and `LayoutGeometry` targeting.
+//! Unit tests for `w10_bridge` tooltip dismissal re-emit and committed-bounds targeting.
 
-use super::{hit_test_tooltip_target, try_handle_w10_event, update_hover_tooltip};
+use super::{try_handle_w10_event, update_hover_tooltip};
 use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
 use crate::workbench_app::messages::WorkbenchState;
 use kpui::platform::PlatformEvent;
@@ -40,6 +40,7 @@ fn tooltip_hover_leave_and_pointer_left_request_redraw_when_visible() {
     assert!(state.w10.tooltip.active().is_some());
     assert!(update_hover_tooltip(
         &mut state,
+        None,
         Point::new(Px(600.0), Px(400.0))
     ));
     assert!(state.w10.tooltip.active().is_none());
@@ -58,31 +59,11 @@ fn tooltip_hover_leave_and_pointer_left_request_redraw_when_visible() {
     );
     let handled = try_handle_w10_event(
         &mut state,
+        None,
         &PlatformEvent::PointerLeft {
             window: WindowId::INVALID,
         },
     );
     assert!(matches!(handled, Some((true, _))));
     assert!(state.w10.tooltip.active().is_none());
-}
-
-#[test]
-fn topbar_tooltip_targets_align_with_layout_geometry() {
-    let state = test_state();
-    assert_eq!(
-        hit_test_tooltip_target(&state, Point::new(Px(16.0), Px(17.0))),
-        Some(TooltipTargetId::TopbarMenu)
-    );
-    assert_eq!(
-        hit_test_tooltip_target(&state, Point::new(Px(1260.0), Px(17.0))),
-        Some(TooltipTargetId::WindowClose)
-    );
-    assert_eq!(
-        hit_test_tooltip_target(&state, Point::new(Px(1230.0), Px(17.0))),
-        Some(TooltipTargetId::WindowMaximize)
-    );
-    assert_eq!(
-        hit_test_tooltip_target(&state, Point::new(Px(1200.0), Px(17.0))),
-        Some(TooltipTargetId::WindowMinimize)
-    );
 }

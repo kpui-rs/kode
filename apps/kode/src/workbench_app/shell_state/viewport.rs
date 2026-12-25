@@ -1,21 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Shared bounded viewport windowing, scrollbar geometry, and pointer-hover scroll routing.
-
-use kpui::prelude::{Point, Px, Size};
-
-use super::drawer::{
-    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
-    split_bottom_height,
-};
-use super::{DockArea, PanelId, ShellState};
-use crate::theme::metrics::{STRIPE_W, TOP_BAR};
-use crate::workbench_app::geometry::{GeometryInput, LayoutGeometry};
-
-const GIT_LOG_RAIL_PX: f32 = 28.0;
-const GIT_LOG_REFS_PX: f32 = 164.0;
-const GIT_LOG_DETAILS_PX: f32 = 300.0;
+//! Bounded viewport windowing, scrollbar thumb calculation, and per-pane scroll offsets.
 
 /// Measured visible-row window shared by virtualized lists and scrollbar thumb indicators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,19 +68,19 @@ impl ListViewport {
     }
 }
 
-/// Logical scrollable region targeted by pointer-hover wheel routing.
+/// Logical scrollable region targeted by node-level wheel routing and committed `EventCtx` bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScrollRegion {
     Editor,
     Diff,
-    LeftDock(PanelId),
-    RightDock(PanelId),
+    LeftDock(super::PanelId),
+    RightDock(super::PanelId),
     BottomTerminal,
     BottomGitRefs,
     BottomGitGraph,
     BottomGitDetails,
     BottomGitConsole,
-    BottomOther(PanelId),
+    BottomOther(super::PanelId),
 }
 
 /// Independent scroll offsets persisted per virtualized workbench pane.
@@ -123,113 +109,6 @@ impl PaneScrollOffsets {
         *current = next;
         changed
     }
-}
-
-/// Resolves which pane sits beneath `pointer` using the single-source `LayoutGeometry`.
-pub(crate) fn hit_test_scroll_region(
-    shell: &ShellState,
-    pointer: Point<Px>,
-    diff_active: bool,
-) -> ScrollRegion {
-    let prefs = crate::workbench_app::layout_prefs::PersistedLayoutPrefs::default();
-    let geom = LayoutGeometry::compute(
-        Size::new(Px(shell.viewport_width), Px(shell.viewport_height)),
-        &prefs,
-        GeometryInput {
-            maximized: false,
-            left_open: shell.left.open,
-            right_open: shell.right.open,
-            bottom_open: shell.bottom.open,
-            bottom_is_git_log: shell.bottom.active == PanelId::Git && !shell.git_console,
-            collapse_progress: 1.0,
-        },
-    );
-    let inside = |r: kpui::prelude::Rect<Px>| {
-        pointer.x.0 >= r.origin.x.0
-            && pointer.x.0 < r.origin.x.0 + r.size.width.0
-            && pointer.y.0 >= r.origin.y.0
-            && pointer.y.0 < r.origin.y.0 + r.size.height.0
-    };
-    if let Some(bottom) = geom.bottom_dock
-        && inside(bottom)
-    {
-        return hit_test_bottom_region(shell, pointer.x.0, shell.viewport_width);
-    }
-    if let Some(left) = geom.left_dock
-        && inside(left)
-    {
-        return ScrollRegion::LeftDock(shell.left.active);
-    }
-    if let Some(right) = geom.right_dock
-        && inside(right)
-    {
-        return ScrollRegion::RightDock(shell.right.active);
-    }
-    let _ = (
-        VERTICAL_CHROME_GAPS_PX,
-        DIFF_TOOLBAR_HEIGHT_PX,
-        DockArea::Bottom,
-    );
-    center_region(diff_active)
-}
-
-fn hit_test_bottom_region(shell: &ShellState, x: f32, vw: f32) -> ScrollRegion {
-    match shell.bottom.active {
-        PanelId::Terminal => ScrollRegion::BottomTerminal,
-        PanelId::Git if shell.git_console => ScrollRegion::BottomGitConsole,
-        PanelId::Git => {
-            let content_left = STRIPE_W + GIT_LOG_RAIL_PX;
-            let refs_right = content_left
-                + if shell.git_tree_collapsed {
-                    0.0
-                } else {
-                    GIT_LOG_REFS_PX
-                };
-            let details_left = (vw - STRIPE_W - GIT_LOG_DETAILS_PX).max(refs_right);
-            if !shell.git_tree_collapsed && x >= content_left && x < refs_right {
-                ScrollRegion::BottomGitRefs
-            } else if x >= details_left {
-                ScrollRegion::BottomGitDetails
-            } else {
-                ScrollRegion::BottomGitGraph
-            }
-        }
-        other => ScrollRegion::BottomOther(other),
-    }
-}
-
-const fn center_region(diff_active: bool) -> ScrollRegion {
-    if diff_active {
-        ScrollRegion::Diff
-    } else {
-        ScrollRegion::Editor
-    }
-}
-
-/// Estimates how many `row_height_px` rows fit inside one side dock panel body.
-pub(crate) fn side_dock_visible_rows(
-    viewport_height: f32,
-    drawer: DrawerMode,
-    diff_toolbar: bool,
-    header_overhead_px: f32,
-    row_height_px: f32,
-) -> usize {
-    if drawer == DrawerMode::FullBody || !viewport_height.is_finite() || row_height_px <= 0.0 {
-        return 0;
-    }
-    let bottom_h = if drawer == DrawerMode::Split {
-        split_bottom_height(viewport_height, diff_toolbar)
-    } else {
-        0.0
-    };
-    let available = (viewport_height
-        - TOP_BAR
-        - STATUSBAR_HEIGHT_PX
-        - VERTICAL_CHROME_GAPS_PX
-        - bottom_h
-        - header_overhead_px)
-        .max(row_height_px);
-    (available / row_height_px).floor().max(1.0) as usize
 }
 
 #[cfg(test)]

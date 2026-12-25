@@ -39,27 +39,41 @@ pub(crate) fn emit_right(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     }
 }
 
+/// Attaches node-level pointer down/move/up bindings directly onto one rendered splitter handle.
+pub(crate) fn bind_splitter_events(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    id: crate::workbench_app::input::splitters::SplitterId,
+) {
+    let raw = id.raw();
+    writer.on_pointer_down(context.routes.w10.splitter_pointer_down.bind(raw));
+    writer.on_pointer_move(context.routes.w10.splitter_pointer_move.bind(raw));
+    writer.on_pointer_up(context.routes.w10.splitter_pointer_up.bind(raw));
+}
+
 fn emit_vertical_splitter(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     id: crate::workbench_app::input::splitters::SplitterId,
 ) {
     let node = id.key();
-    writer.container(node, context.styles.splitters.vertical_hit, |w| {
-        w.begin_container(node.child(1), context.styles.splitters.vertical_line);
-        w.end();
-    });
+    writer.begin_container(node, context.styles.splitters.vertical_hit);
+    bind_splitter_events(writer, context, id);
+    writer.begin_container(node.child(1), context.styles.splitters.vertical_line);
+    writer.end();
+    writer.end();
 }
 
 /// Emits one side dock without sharing tab state with any other tool.
 fn emit_dock(writer: &mut SlotWriter, context: &RenderContext<'_>, area: DockArea) {
     let dock = context.shell.dock(area);
-    let (node, style) = match area {
-        DockArea::Left => (key("kode/dock/left"), context.styles.shell.dock.left),
-        DockArea::Right => (key("kode/dock/right"), context.styles.shell.dock.right),
+    let (node, style, wheel_tag) = match area {
+        DockArea::Left => (key("kode/dock/left"), context.styles.shell.dock.left, 1),
+        DockArea::Right => (key("kode/dock/right"), context.styles.shell.dock.right, 2),
         DockArea::Bottom => return,
     };
     writer.begin_container(node, style);
+    writer.on_wheel(context.routes.w10.node_wheel.bind(wheel_tag));
     if let Some(w10) = context.w10 {
         let vis = crate::workbench_app::shell_state::SideDockVisibility {
             left: context.left_visible,

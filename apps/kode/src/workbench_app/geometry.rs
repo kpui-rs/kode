@@ -218,15 +218,6 @@ impl LayoutGeometry {
         regions
     }
 
-    /// Returns the 4px splitter seam rectangle for `id`, if visible in the current layout.
-    #[must_use]
-    pub(crate) fn splitter_rect(&self, id: SplitterId) -> Option<Rect<Px>> {
-        self.splitters
-            .into_iter()
-            .flatten()
-            .find_map(|(sid, r)| (sid == id).then_some(r))
-    }
-
     /// Returns the total right-hand topbar area reserved for controls (search, settings, window buttons).
     #[cfg(test)]
     #[must_use]

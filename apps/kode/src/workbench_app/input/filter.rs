@@ -110,18 +110,7 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
         state.shell.w6.pending_explorer_reveal = false;
         return false;
     };
-    let diff = controller.is_diff_toolbar_active();
-    let drawer = state
-        .shell
-        .drawer_mode_with_diff(state.shell.viewport_height, diff);
-    let visible = crate::workbench_app::shell_state::side_dock_visible_rows(
-        state.shell.viewport_height,
-        drawer,
-        diff,
-        40.0,
-        24.0,
-    )
-    .max(1);
+    let visible = (state.shell.viewport_height / 24.0).floor().max(1.0) as usize;
     let total = controller.explorer_total_rows();
     drop(controller);
     state.shell.w6.pending_explorer_reveal = false;

@@ -65,6 +65,10 @@ pub(crate) enum W10Msg {
     RebaseMoveDown(u64),
     RebaseConfirm(u64),
     GutterPopupOp(u64),
+    NodeWheel(u64),
+    SplitterPointerDown(u64),
+    SplitterPointerMove(u64),
+    SplitterPointerUp(u64),
     #[cfg(test)]
     OpenFindCard,
 }
@@ -87,6 +91,10 @@ pub(crate) struct W10Routes {
     pub(crate) rebase_move_down: Route<u64>,
     pub(crate) rebase_confirm: Route<u64>,
     pub(crate) gutter_popup_op: Route<u64>,
+    pub(crate) node_wheel: Route<u64>,
+    pub(crate) splitter_pointer_down: Route<u64>,
+    pub(crate) splitter_pointer_move: Route<u64>,
+    pub(crate) splitter_pointer_up: Route<u64>,
 }
 
 /// Registers every Wave 10 route handle.
@@ -109,6 +117,10 @@ pub(super) fn register_w10_routes(
         rebase_move_down: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseMoveDown(r)))?,
         rebase_confirm: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseConfirm(r)))?,
         gutter_popup_op: setup.route(|r| WorkbenchMsg::W10(W10Msg::GutterPopupOp(r)))?,
+        node_wheel: setup.route(|r| WorkbenchMsg::W10(W10Msg::NodeWheel(r)))?,
+        splitter_pointer_down: setup.route(|r| WorkbenchMsg::W10(W10Msg::SplitterPointerDown(r)))?,
+        splitter_pointer_move: setup.route(|r| WorkbenchMsg::W10(W10Msg::SplitterPointerMove(r)))?,
+        splitter_pointer_up: setup.route(|r| WorkbenchMsg::W10(W10Msg::SplitterPointerUp(r)))?,
     })
 }
 
@@ -204,6 +216,11 @@ fn reduce_w10(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
         W10Msg::RebaseSelectRow(r) | W10Msg::RebaseCycleAction(r) | W10Msg::RebaseMoveUp(r) | W10Msg::RebaseMoveDown(r) | W10Msg::RebaseConfirm(r) | W10Msg::GutterPopupOp(r) => {
             reduce_rebase_msg(state, msg, r);
         }
+        // Raw wheel and splitter capture gestures are applied via committed EventCtx bounds in `pointer_bridge`.
+        W10Msg::NodeWheel(_)
+        | W10Msg::SplitterPointerDown(_)
+        | W10Msg::SplitterPointerMove(_)
+        | W10Msg::SplitterPointerUp(_) => {}
         #[cfg(test)]
         W10Msg::OpenFindCard => {
             let mut find = std::mem::take(&mut state.shell.w6.find_replace);
