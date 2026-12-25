@@ -8,6 +8,8 @@ mod toolbar;
 pub(crate) mod tree;
 
 #[cfg(test)]
+mod d4_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -22,7 +24,7 @@ use super::super::common::{RenderContext, key};
 use crate::search_panel::SearchPanelState as PanelState;
 use crate::search_panel::view_state::SearchPanelViewState;
 
-/// Optional route bindings wired by Integration Owner for interactive Wave 8 search controls.
+/// Optional route bindings wired by Integration Owner for interactive Wave 8 / Wave D search controls.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SearchPanelActions {
     pub(crate) toggle_filters: Option<BoundAction>,
@@ -31,12 +33,16 @@ pub(crate) struct SearchPanelActions {
     pub(crate) toggle_replace: Option<BoundAction>,
     pub(crate) focus_replace: Option<BoundAction>,
     pub(crate) replace_current: Option<BoundAction>,
+    pub(crate) replace_current_route: Option<Route<u64>>,
     pub(crate) replace_all: Option<BoundAction>,
     pub(crate) confirm_replace_all: Option<BoundAction>,
     pub(crate) cancel_replace_all: Option<BoundAction>,
     pub(crate) collapse_all: Option<BoundAction>,
     pub(crate) expand_all: Option<BoundAction>,
+    pub(crate) toggle_view_mode: Option<BoundAction>,
     pub(crate) toggle_file_route: Option<Route<u64>>,
+    pub(crate) dismiss_hit_route: Option<Route<u64>>,
+    pub(crate) dismiss_file_route: Option<Route<u64>>,
 }
 
 /// Complete borrowed inputs for rendering the Wave 8 grouped search and replace panel.
@@ -49,33 +55,8 @@ pub(crate) struct SearchEmitState<'a> {
     pub(crate) actions: SearchPanelActions,
 }
 
-/// Emits the query bar, compact `Aa`/`\b`/`.*` chips, and grouped live hit tree.
-pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let default_state = SearchPanelViewState::default();
-    let empty_snippets = BTreeMap::new();
-    let converted_hits: Vec<SearchHit> = context
-        .view
-        .search
-        .hits
-        .iter()
-        .map(|hit| SearchHit {
-            path: hit.path.clone(),
-            line: hit.line,
-            column: hit.column,
-            matched_text: hit.matched_text.clone(),
-        })
-        .collect();
-    let state = SearchEmitState {
-        view_state: &default_state,
-        hits: &converted_hits,
-        snippets: &empty_snippets,
-        styles: None,
-        actions: SearchPanelActions::default(),
-    };
-    emit_with_state(writer, context, &state);
-}
-
-/// Emits the full Wave 8 Search panel with live glob filtering, collapse state, and Replace UI.
+/// Emits the full Wave 8 / Wave D Search panel with live glob filtering, collapse/flat state,
+/// real per-hit Replace/Dismiss actions, `0.45` refreshing dimming, and Replace UI.
 pub(crate) fn emit_with_state(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -84,7 +65,18 @@ pub(crate) fn emit_with_state(
     let fallback_styles = SearchPanelStyles::fallback_from_chrome(context.styles);
     let panel_styles = state.styles.unwrap_or(&fallback_styles);
     let filter = state.view_state.filters.compile();
-    let (rows, _summaries, stats) = build_grouped_rows(state.hits, &filter, &state.view_state.tree);
+    let visible_hits: Vec<SearchHit> = state
+        .hits
+        .iter()
+        .filter(|hit| {
+            !state
+                .view_state
+                .is_hit_dismissed(&hit.path, hit.line, hit.column)
+        })
+        .cloned()
+        .collect();
+    let (rows, _summaries, stats) =
+        build_grouped_rows(&visible_hits, &filter, &state.view_state.tree);
     let node: NodeKey = key("kode/search");
     let header_overhead = compute_header_overhead_px(state.view_state);
 
@@ -116,7 +108,7 @@ pub(crate) fn emit_with_state(
         );
         let summary = format_metadata(SearchMetadataSummary {
             state: context.view.search.state,
-            total_hits: if filter.is_empty() {
+            total_hits: if filter.is_empty() && state.view_state.dismissed_hits.is_empty() && state.view_state.dismissed_files.is_empty() {
                 context.view.search.total_hits
             } else {
                 stats.visible_matches
@@ -127,16 +119,24 @@ pub(crate) fn emit_with_state(
             filtered: !filter.is_empty(),
         });
         writer.text_styled(node.child(60), context.styles.text.dim, &summary);
-        emit_grouped_rows(
-            writer,
-            context,
-            node,
-            panel_styles,
-            &rows,
-            state.snippets,
-            &state.actions,
-            header_overhead,
-        );
+        let results_style = if state.view_state.refreshing {
+            panel_styles.dimmed_results
+        } else {
+            context.styles.shell.dock.body
+        };
+        writer.container(node.child(61), results_style, |writer| {
+            emit_grouped_rows(
+                writer,
+                context,
+                node,
+                panel_styles,
+                &rows,
+                state.snippets,
+                &state.actions,
+                state.view_state.view_mode,
+                header_overhead,
+            );
+        });
     });
 }
 

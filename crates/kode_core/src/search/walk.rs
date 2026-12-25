@@ -9,7 +9,14 @@ use ignore::WalkBuilder;
 use crate::workspace::{FsEntry, GitignoreMatcher};
 
 use super::SearchSource;
+use super::snippet::worker_thread_count;
 use super::types::{CancelToken, SearchQuery};
+
+/// Returns the bounded thread count used when constructing parallel `WalkBuilder` scans.
+#[must_use]
+pub(crate) fn configured_worker_threads() -> usize {
+    worker_thread_count()
+}
 
 /// One file yielded immediately to the search scanner.
 #[derive(Clone, Debug)]
@@ -47,6 +54,7 @@ fn walk_disk(
 ) -> WalkStats {
     let mut builder = WalkBuilder::new(root);
     builder
+        .threads(configured_worker_threads())
         .hidden(false)
         .git_ignore(query.respect_gitignore)
         .git_exclude(false)

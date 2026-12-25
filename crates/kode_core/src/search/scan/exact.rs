@@ -169,11 +169,15 @@ fn collect_hits(
         if payload_bytes > remaining_bytes.saturating_sub(retained_bytes) {
             return completed(hits, Some(SearchTruncationReason::ByteLimit));
         }
+        let (snippet, snippet_match_bytes) =
+            super::super::snippet::extract_snippet_from_buffer(text, start, end);
         hits.push(SearchHit {
             path: String::from(path),
             line,
             column,
             matched_text: String::from(matched_text),
+            snippet,
+            snippet_match_bytes,
         });
         retained_bytes = retained_bytes.saturating_add(payload_bytes);
     }

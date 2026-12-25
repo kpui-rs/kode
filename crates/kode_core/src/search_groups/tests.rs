@@ -17,6 +17,8 @@ fn hit(path: &str, line: u64, column: u64, text: &str) -> SearchHit {
         line,
         column,
         matched_text: text.to_owned(),
+        snippet: std::sync::Arc::from(text),
+        snippet_match_bytes: 0..text.len(),
     }
 }
 

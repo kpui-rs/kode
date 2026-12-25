@@ -150,6 +150,14 @@ fn emit_option_chip_row(
                 false,
                 actions.expand_all,
             );
+            emit_optional_icon(
+                writer,
+                context,
+                node.child(14),
+                IconId::ListFlat,
+                false,
+                actions.toggle_view_mode,
+            );
         },
     );
 }

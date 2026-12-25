@@ -107,13 +107,15 @@ pub(crate) struct TabView {
     pub(crate) markdown: bool,
 }
 
-/// One bounded global-search result row.
+/// One bounded global-search result row with worker-precomputed snippet (zero UI disk I/O).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SearchHitView {
     pub(crate) path: String,
     pub(crate) line: u64,
     pub(crate) column: u64,
     pub(crate) matched_text: String,
+    pub(crate) snippet: std::sync::Arc<str>,
+    pub(crate) snippet_match_bytes: std::ops::Range<usize>,
 }
 
 /// Search controller state projected without exposing worker or generation internals.

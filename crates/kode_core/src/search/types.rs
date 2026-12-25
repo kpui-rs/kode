@@ -166,7 +166,7 @@ pub enum SearchModeNotice {
     },
 }
 
-/// One 1-based line and byte-column literal or regex match.
+/// One 1-based line and byte-column literal or regex match with worker-precomputed snippet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchHit {
     /// Normalized workspace-relative file path.
@@ -177,6 +177,10 @@ pub struct SearchHit {
     pub column: u64,
     /// Complete UTF-8 text matched by the query.
     pub matched_text: String,
+    /// Worker-precomputed single-line clamped snippet (`<= 240` chars, zero UI disk I/O).
+    pub snippet: Arc<str>,
+    /// Safe UTF-8 byte range of the matched token inside `snippet`.
+    pub snippet_match_bytes: core::ops::Range<usize>,
 }
 
 /// One bounded UI delivery containing hits or cumulative generation metadata.

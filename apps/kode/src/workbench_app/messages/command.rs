@@ -125,6 +125,7 @@ pub(crate) enum Command {
     SearchCancelReplaceAll,
     SearchCollapseAll,
     SearchExpandAll,
+    SearchToggleViewMode,
     ExplorerRenameConfirm,
     ExplorerRenameCancel,
     ExplorerTrashConfirm,
@@ -319,6 +320,7 @@ impl Command {
             Self::ExplorerRenameCancel => 246,
             Self::ExplorerTrashConfirm => 247,
             Self::ExplorerTrashCancel => 248,
+            Self::SearchToggleViewMode => 249,
             _ => return None,
         };
         Some(id)
@@ -346,6 +348,7 @@ impl Command {
             246 => WorkbenchMsg::ExplorerRenameCancel,
             247 => WorkbenchMsg::ExplorerTrashConfirm,
             248 => WorkbenchMsg::ExplorerTrashCancel,
+            249 => WorkbenchMsg::SearchToggleViewMode,
             _ => WorkbenchMsg::Noop,
         }
     }

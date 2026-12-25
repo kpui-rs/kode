@@ -141,46 +141,7 @@ fn emit_panel(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Panel
             context,
             Some(context.routes.explorer_context_menu),
         ),
-        PanelId::Search => {
-            let converted_hits: Vec<kode_core::search::SearchHit> = context
-                .view
-                .search
-                .hits
-                .iter()
-                .map(|hit| kode_core::search::SearchHit {
-                    path: hit.path.clone(),
-                    line: hit.line,
-                    column: hit.column,
-                    matched_text: hit.matched_text.clone(),
-                })
-                .collect();
-            let snippets = load_visible_search_snippets(context.workspace_root, &converted_hits);
-            let actions = search::SearchPanelActions {
-                toggle_filters: Some(command_action(context, Command::SearchToggleFilter)),
-                focus_include_glob: Some(command_action(context, Command::SearchFocusInclude)),
-                focus_exclude_glob: Some(command_action(context, Command::SearchFocusExclude)),
-                toggle_replace: Some(command_action(context, Command::SearchToggleReplace)),
-                focus_replace: Some(command_action(context, Command::SearchFocusReplace)),
-                replace_all: Some(command_action(context, Command::SearchReplaceAll)),
-                confirm_replace_all: Some(command_action(
-                    context,
-                    Command::SearchConfirmReplaceAll,
-                )),
-                cancel_replace_all: Some(command_action(context, Command::SearchCancelReplaceAll)),
-                collapse_all: Some(command_action(context, Command::SearchCollapseAll)),
-                expand_all: Some(command_action(context, Command::SearchExpandAll)),
-                toggle_file_route: Some(context.routes.search_toggle_file),
-                ..search::SearchPanelActions::default()
-            };
-            let state = search::SearchEmitState {
-                view_state: &context.shell.w6.search_view,
-                hits: &converted_hits,
-                snippets: &snippets,
-                styles: Some(&context.styles.search_panel),
-                actions,
-            };
-            search::emit_with_state(writer, context, &state);
-        }
+        PanelId::Search => emit_search_panel(writer, context),
         PanelId::Commit => commit::emit(writer, context),
         PanelId::Git | PanelId::Terminal | PanelId::Problems | PanelId::Output => {
             super::bottom::emit_side_body(writer, context, panel);
@@ -191,52 +152,75 @@ fn emit_panel(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Panel
     }
 }
 
-/// Reads bounded single-line context snippets for the visible search hits so rows show code context.
-fn load_visible_search_snippets(
-    workspace_root: &str,
-    hits: &[kode_core::search::SearchHit],
-) -> std::collections::BTreeMap<(String, u64, u64), search::tree::SearchHitSnippet> {
-    use std::collections::BTreeMap;
-    let mut file_cache: BTreeMap<&str, Option<String>> = BTreeMap::new();
-    let mut snippets = BTreeMap::new();
-    let root = std::path::Path::new(workspace_root);
-    for hit in hits.iter().take(64) {
-        let entry = file_cache.entry(hit.path.as_str()).or_insert_with(|| {
-            let full = root.join(&hit.path);
-            let meta = std::fs::metadata(&full).ok()?;
-            if meta.len() > 256 * 1024 {
-                return None;
+/// Shared zero-I/O Search panel renderer reused by side docks and the bottom dock (fixes D1/D3/D4).
+pub(super) fn emit_search_panel(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let mut snippets = std::collections::BTreeMap::new();
+    let converted_hits: Vec<kode_core::search::SearchHit> = context
+        .view
+        .search
+        .hits
+        .iter()
+        .map(|hit| {
+            let normalized = crate::search_panel::view_state::normalize_search_path(&hit.path);
+            let line_text = if hit.snippet.is_empty() {
+                hit.matched_text.clone()
+            } else {
+                hit.snippet.as_ref().to_owned()
+            };
+            let (ms, me) = if hit.snippet_match_bytes.end <= line_text.len()
+                && line_text.is_char_boundary(hit.snippet_match_bytes.start)
+                && line_text.is_char_boundary(hit.snippet_match_bytes.end)
+                && hit.snippet_match_bytes.start <= hit.snippet_match_bytes.end
+            {
+                (hit.snippet_match_bytes.start, hit.snippet_match_bytes.end)
+            } else {
+                (0, line_text.len().min(hit.matched_text.len()))
+            };
+            snippets.insert(
+                (normalized, hit.line, hit.column),
+                search::tree::SearchHitSnippet {
+                    line_text,
+                    match_start_byte: ms,
+                    match_end_byte: me,
+                },
+            );
+            kode_core::search::SearchHit {
+                path: hit.path.clone(),
+                line: hit.line,
+                column: hit.column,
+                matched_text: hit.matched_text.clone(),
+                snippet: std::sync::Arc::clone(&hit.snippet),
+                snippet_match_bytes: hit.snippet_match_bytes.clone(),
             }
-            std::fs::read_to_string(&full).ok()
-        });
-        let Some(content) = entry.as_deref() else {
-            continue;
-        };
-        let Some(line_text) = content.lines().nth(hit.line.saturating_sub(1) as usize) else {
-            continue;
-        };
-        let start = hit.column.saturating_sub(1).min(line_text.len() as u64) as usize;
-        let end = start
-            .saturating_add(hit.matched_text.len())
-            .min(line_text.len());
-        let (ms, me) = if line_text.is_char_boundary(start)
-            && line_text.is_char_boundary(end)
-            && &line_text[start..end] == hit.matched_text.as_str()
-        {
-            (start, end)
-        } else if let Some(pos) = line_text.find(hit.matched_text.as_str()) {
-            (pos, pos + hit.matched_text.len())
-        } else {
-            (0, 0)
-        };
-        snippets.insert(
-            (hit.path.replace('\\', "/"), hit.line, hit.column),
-            search::tree::SearchHitSnippet {
-                line_text: line_text.to_owned(),
-                match_start_byte: ms,
-                match_end_byte: me,
-            },
-        );
-    }
-    snippets
+        })
+        .collect();
+    let actions = search::SearchPanelActions {
+        toggle_filters: Some(command_action(context, Command::SearchToggleFilter)),
+        focus_include_glob: Some(command_action(context, Command::SearchFocusInclude)),
+        focus_exclude_glob: Some(command_action(context, Command::SearchFocusExclude)),
+        toggle_replace: Some(command_action(context, Command::SearchToggleReplace)),
+        focus_replace: Some(command_action(context, Command::SearchFocusReplace)),
+        replace_current: None,
+        replace_current_route: Some(context.routes.search_replace_current),
+        replace_all: Some(command_action(context, Command::SearchReplaceAll)),
+        confirm_replace_all: Some(command_action(
+            context,
+            Command::SearchConfirmReplaceAll,
+        )),
+        cancel_replace_all: Some(command_action(context, Command::SearchCancelReplaceAll)),
+        collapse_all: Some(command_action(context, Command::SearchCollapseAll)),
+        expand_all: Some(command_action(context, Command::SearchExpandAll)),
+        toggle_view_mode: Some(command_action(context, Command::SearchToggleViewMode)),
+        toggle_file_route: Some(context.routes.search_toggle_file),
+        dismiss_hit_route: Some(context.routes.search_dismiss_hit),
+        dismiss_file_route: Some(context.routes.search_dismiss_file),
+    };
+    let state = search::SearchEmitState {
+        view_state: &context.shell.w6.search_view,
+        hits: &converted_hits,
+        snippets: &snippets,
+        styles: Some(&context.styles.search_panel),
+        actions,
+    };
+    search::emit_with_state(writer, context, &state);
 }

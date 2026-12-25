@@ -142,6 +142,27 @@ fn window_matches(
         .map_err(|_| FileSkip::InvalidUtf8)
 }
 
+/// Appends one bounded search hit with precomputed worker snippet to `state`.
+fn push_window_hit(
+    state: &mut WindowState,
+    path: &str,
+    matched_text: &str,
+    snippet: std::sync::Arc<str>,
+    snippet_match_bytes: core::ops::Range<usize>,
+    payload_bytes: usize,
+) {
+    state.hits.push(SearchHit {
+        path: path.to_owned(),
+        line: state.line,
+        column: state.column,
+        matched_text: matched_text.to_owned(),
+        snippet,
+        snippet_match_bytes,
+    });
+    state.retained_bytes = state.retained_bytes.saturating_add(payload_bytes);
+    state.file_hit_count = state.file_hit_count.saturating_add(1);
+}
+
 /// Searches one UTF-8 window and updates locations, overlap state, and bounded hit storage.
 fn process_window(
     window: &str,
@@ -208,14 +229,9 @@ fn process_window(
         if payload_bytes > remaining_bytes.saturating_sub(state.retained_bytes) {
             return Ok(Some(SearchTruncationReason::ByteLimit));
         }
-        state.hits.push(SearchHit {
-            path: path.to_owned(),
-            line: state.line,
-            column: state.column,
-            matched_text: matched_text.to_owned(),
-        });
-        state.retained_bytes = state.retained_bytes.saturating_add(payload_bytes);
-        state.file_hit_count = state.file_hit_count.saturating_add(1);
+        let (snippet, snippet_match_bytes) =
+            super::super::snippet::extract_snippet_from_buffer(window, start, end);
+        push_window_hit(state, path, matched_text, snippet, snippet_match_bytes, payload_bytes);
         // Advance past zero-length matches by one UTF-8 scalar to guarantee progress.
         state.next_allowed_offset = if end > start {
             state.core_start_offset.saturating_add(end as u64)
