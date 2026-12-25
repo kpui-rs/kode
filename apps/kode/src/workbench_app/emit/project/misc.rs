@@ -4,9 +4,8 @@
 
 use kpui::prelude::{IconId, SlotWriter};
 
-use super::super::common::{RenderContext, key};
-use super::super::overlays::plugin_consent::PluginPanelStatus;
-use crate::workbench_app::services::notifications::NotificationStore;
+use super::super::common::{RenderContext, key, text_button};
+use crate::workbench_app::messages::feedback::FeedbackMsg;
 use crate::workbench_app::shell_state::PanelId;
 
 /// Emits the selected miscellaneous side panel from live workbench state.
@@ -20,42 +19,62 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: 
     }
 }
 
-/// Emits the real `PluginHost` backend status view (no fake placeholder button on right stripe).
+/// Emits the live `PluginHost` state view wired to `RequestPluginEnable` consent flow.
 fn emit_plugins(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/plugins");
-    let status = PluginPanelStatus::Disabled;
-    let subtitle = format!(
-        "PluginHost (SpecChunk v1) · {}",
-        status.label()
-    );
+    let plugin = &context.shell.plugin_gui;
+    let subtitle = format!("{} v{} · {}", plugin.plugin_id, plugin.version, plugin.status.label());
+    let fb = &context.routes.feedback;
     writer.container(node, context.styles.shell.dock.body, |writer| {
         writer.icon(node.child(1), IconId::Plugins, context.styles.text.muted);
         writer.text_static(node.child(2), context.styles.text.title, "插件宿主 (可选)");
         writer.text_styled(node.child(3), context.styles.text.dim, &subtitle);
-        writer.text_static(
+        text_button(
+            writer,
             node.child(4),
+            context.styles.shell.controls.button_for("启用插件", true),
+            "启用插件",
+            context.styles.text.white,
+            fb.bind(FeedbackMsg::RequestPluginEnable.encode()),
+        );
+        writer.text_static(
+            node.child(5),
             context.styles.text.muted,
-            "在 Settings -> Plugins 或命令面板管理权限与重启；审计日志见 Output -> Plugin Host。",
+            "审计日志见 Output -> Plugin Host。",
         );
     });
 }
 
-/// Emits the Notifications Center history list bridged from legacy `shell.notice`.
+/// Emits the persistent Notifications Center history list with Clear / Mark Read actions.
 fn emit_notifications(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/notifications");
-    let mut store = NotificationStore::new();
-    store.bridge_legacy_notice(context.shell.notice.as_deref(), 0);
+    let store = &context.shell.notifications;
     let history = store.filtered_history();
+    let fb = &context.routes.feedback;
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.icon(
-            node.child(1),
-            IconId::Notifications,
-            context.styles.text.muted,
-        );
-        let header = format!("通知 ({})", store.unread_count());
-        writer.text_styled(node.child(2), context.styles.text.title, &header);
+        writer.container(node.child(1), context.styles.shell.frame.topbar_group, |writer| {
+            writer.icon(node.child(2), IconId::Notifications, context.styles.text.muted);
+            let header = format!("通知 ({})", store.unread_count());
+            writer.text_styled(node.child(3), context.styles.text.title, &header);
+            text_button(
+                writer,
+                node.child(4),
+                context.styles.shell.controls.button_for("已读", false),
+                "已读",
+                context.styles.text.muted,
+                fb.bind(FeedbackMsg::MarkNotificationsRead.encode()),
+            );
+            text_button(
+                writer,
+                node.child(5),
+                context.styles.shell.controls.button_for("清空", false),
+                "清空",
+                context.styles.text.muted,
+                fb.bind(FeedbackMsg::ClearNotifications.encode()),
+            );
+        });
         if history.is_empty() {
-            writer.text_static(node.child(3), context.styles.text.dim, "暂无新通知");
+            writer.text_static(node.child(6), context.styles.text.dim, "暂无新通知");
             return;
         }
         for (idx, item) in history.iter().enumerate() {

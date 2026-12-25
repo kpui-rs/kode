@@ -2,8 +2,6 @@
 
 //! Branch delete and merge preflight validators and checked execution helpers.
 
-use std::process::Command;
-
 use kode_git::{
     BranchEntry, BranchList, GitCliRepo, RepoOpState, StageCheckState, detect_repo_op_state,
 };
@@ -179,12 +177,12 @@ pub(crate) fn validate_branch_merge(
 
 /// Returns whether `branch_ref` is an ancestor of `HEAD` (already merged).
 fn is_branch_merged_into_head(repo: &GitCliRepo, full_ref: &str) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["merge-base", "--is-ancestor", full_ref, "HEAD"])
-        .status()
-        .is_ok_and(|status| status.success())
+    crate::workbench_app::git::exec_worker::run_git_on_worker(
+        repo.worktree_dir(),
+        &["merge-base", "--is-ancestor", full_ref, "HEAD"],
+        false,
+    )
+    .is_ok_and(|res| res.success)
 }
 
 impl KodeWorkbench {
@@ -225,16 +223,13 @@ impl KodeWorkbench {
             .repo()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
         let flag = if force { "-D" } else { "-d" };
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(repo.worktree_dir())
-            .args(["branch", flag, &preflight.branch])
-            .output()
-            .map_err(|error| format!("git branch {flag} failed to start: {error}"))?;
-        if !out.status.success() {
-            let stderr =
-                kode_git::redact_sensitive_text(String::from_utf8_lossy(&out.stderr).trim());
-            return Err(format!("删除分支失败: {stderr}"));
+        let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
+            repo.worktree_dir(),
+            &["branch", flag, &preflight.branch],
+            false,
+        )?;
+        if !res.success {
+            return Err(format!("删除分支失败: {}", res.stderr_redacted));
         }
         self.refresh_git_state();
         Ok(preflight.branch)
@@ -263,16 +258,15 @@ impl KodeWorkbench {
             .git
             .repo()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(repo.worktree_dir())
-            .args(["merge", "--no-edit", &preflight.source_branch])
-            .output()
-            .map_err(|error| format!("git merge failed to start: {error}"))?;
-        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        let stderr = kode_git::redact_sensitive_text(String::from_utf8_lossy(&out.stderr).trim());
+        let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
+            repo.worktree_dir(),
+            &["merge", "--no-edit", &preflight.source_branch],
+            false,
+        )?;
+        let stdout = String::from_utf8_lossy(&res.stdout).trim().to_owned();
+        let stderr = res.stderr_redacted;
         self.refresh_git_state();
-        if out.status.success() {
+        if res.success {
             if stdout.contains("Already up to date") {
                 return Ok(MergeOutcome::AlreadyUpToDate);
             }

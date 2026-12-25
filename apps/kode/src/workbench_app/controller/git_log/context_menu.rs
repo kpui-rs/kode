@@ -2,7 +2,6 @@
 
 //! Race-safe Commit right-click context menu execution, reset guard, and Continue/Abort ops.
 
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -89,16 +88,14 @@ pub(crate) enum CommitMenuExecution {
     },
 }
 
-/// Runs a `git` subcommand bound to `repo.worktree_dir()`, returning `(success, stderr)`.
+/// Runs a `git` subcommand on the bounded background worker, returning `(success, stderr)`.
 pub(crate) fn run_git_op(repo: &GitCliRepo, args: &[&str]) -> Result<(bool, String), String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(args)
-        .output()
-        .map_err(|error| format!("git {:?} failed to start: {error}", args))?;
-    let stderr = kode_git::redact_sensitive_text(String::from_utf8_lossy(&output.stderr).trim());
-    Ok((output.status.success(), stderr))
+    let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
+        repo.worktree_dir(),
+        args,
+        false,
+    )?;
+    Ok((res.success, res.stderr_redacted))
 }
 
 /// Creates a recoverable backup ref at `refs/kode-backup/reset-<epoch_ms>` prior to hard reset.

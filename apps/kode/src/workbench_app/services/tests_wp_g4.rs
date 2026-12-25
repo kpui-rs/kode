@@ -251,3 +251,86 @@ fn modal_dialog_traps_tab_focus_and_restores_on_esc() {
     assert_eq!(dialog.close_and_restore_focus(), Some(77));
     assert!(!dialog.open);
 }
+
+#[test]
+fn persistent_feedback_messages_switch_output_drawer_and_plugin_consent() {
+    use std::cell::RefCell;
+    use std::num::NonZeroU32;
+    use std::rc::Rc;
+    use kpui::prelude::WindowId;
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::messages::feedback::{FeedbackMsg, reduce_feedback};
+
+    let dir = std::env::temp_dir().join(format!("kode-wp-h6-fb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wb = KodeWorkbench::new(&dir).unwrap();
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::new(1, NonZeroU32::MIN));
+
+    // OutputHub persists across channel switches & toggles.
+    assert_eq!(state.shell.output_hub.active_channel, OutputChannel::Git);
+    reduce_feedback(&mut state, FeedbackMsg::SwitchOutputChannel(OutputChannel::PluginHost)).unwrap();
+    assert_eq!(state.shell.output_hub.active_channel, OutputChannel::PluginHost);
+    reduce_feedback(&mut state, FeedbackMsg::ToggleOutputWrap).unwrap();
+    assert!(state.shell.output_hub.word_wrap);
+
+    // Plugin consent flows through real Approve/Deny messages and audits to PluginHost channel.
+    reduce_feedback(&mut state, FeedbackMsg::RequestPluginEnable).unwrap();
+    assert_eq!(state.shell.plugin_gui.status, PluginPanelStatus::AwaitingConsent);
+    assert!(state.shell.plugin_gui.consent_dialog_open);
+    reduce_feedback(&mut state, FeedbackMsg::ApprovePluginConsent).unwrap();
+    assert_eq!(state.shell.plugin_gui.status, PluginPanelStatus::Running);
+    assert!(!state.shell.plugin_gui.consent_dialog_open);
+    assert!(!state.shell.output_hub.filtered_lines(OutputChannel::PluginHost, &[]).is_empty());
+
+    // Notifications drawer toggle persists & clears unread.
+    state.shell.notifications.bridge_legacy_notice(Some("hello"), 10);
+    assert_eq!(state.shell.notifications.unread_count(), 1);
+    reduce_feedback(&mut state, FeedbackMsg::ToggleNotificationsDrawer).unwrap();
+    assert!(state.shell.notifications.drawer_open);
+    assert_eq!(state.shell.notifications.unread_count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn load_diff_extras_populates_real_conflict_stages_and_image_bytes() {
+    use std::process::Command;
+    use crate::workbench_app::git::exec_worker::load_diff_extras;
+
+    let dir = std::env::temp_dir().join(format!("kode-wp-h6-diff-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").current_dir(&dir).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    let img_bytes = vec![137_u8, 80, 78, 71, 13, 10, 26, 10];
+    std::fs::write(dir.join("pic.png"), &img_bytes).unwrap();
+    std::fs::write(dir.join("conflict.txt"), "base\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "base"]);
+    let base_branch = String::from_utf8_lossy(
+        &Command::new("git").current_dir(&dir).args(["branch", "--show-current"]).output().unwrap().stdout,
+    ).trim().to_owned();
+    git(&["checkout", "--quiet", "-b", "other"]);
+    std::fs::write(dir.join("conflict.txt"), "incoming\n").unwrap();
+    git(&["commit", "--quiet", "-am", "incoming"]);
+    git(&["checkout", "--quiet", &base_branch]);
+    std::fs::write(dir.join("conflict.txt"), "ours\n").unwrap();
+    git(&["commit", "--quiet", "-am", "ours"]);
+    let _ = Command::new("git").current_dir(&dir).args(["merge", "other"]).output();
+
+    let img_extras = load_diff_extras(&dir, "pic.png", false);
+    assert_eq!(img_extras.left_image_bytes.as_deref(), Some(img_bytes.as_slice()));
+    assert_eq!(img_extras.right_image_bytes.as_deref(), Some(img_bytes.as_slice()));
+
+    let conflict_extras = load_diff_extras(&dir, "conflict.txt", true);
+    assert_eq!(conflict_extras.conflict_base_text.as_deref(), Some("base\n"));
+    assert_eq!(conflict_extras.conflict_current_text.as_deref(), Some("ours\n"));
+    assert_eq!(conflict_extras.conflict_incoming_text.as_deref(), Some("incoming\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

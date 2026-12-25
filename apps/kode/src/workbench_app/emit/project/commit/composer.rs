@@ -356,10 +356,6 @@ fn emit_undo_last_commit_bar(
                 );
             });
         }
-        UndoLastCommitPlan::RootCommitDisabled { tooltip } => {
-            writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-                writer.text_static(node.child(1), context.styles.text.dim, tooltip);
-            });
-        }
+        UndoLastCommitPlan::RootCommitDisabled { .. } => {}
     }
 }

@@ -174,6 +174,19 @@ impl Default for OutputHub {
 
 #[cfg_attr(not(test), allow(dead_code, reason = "Driven by Output toolbar actions and subsystem writers."))]
 impl OutputHub {
+    /// Creates a hub seeded with an initial System entry confirming live persistence.
+    #[must_use]
+    pub(crate) fn new_initialized() -> Self {
+        let mut hub = Self::new();
+        hub.push(
+            OutputChannel::System,
+            OutputLevel::Info,
+            0,
+            "OutputHub initialized (Git channel projects shared GitConsoleLog)",
+        );
+        hub
+    }
+
     /// Creates a hub with five `20,000`-line rings; `Git` stays zero-copy read-only over `GitConsoleLog`.
     #[must_use]
     pub(crate) fn new() -> Self {

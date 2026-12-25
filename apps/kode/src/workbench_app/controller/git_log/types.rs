@@ -38,6 +38,11 @@ pub(crate) struct DiffViewData {
     pub(crate) summary_notice: Option<String>,
     pub(crate) rows: Vec<kode_git::DiffViewRow>,
     pub(crate) connectors: Vec<kode_git::DiffConnectorBand>,
+    pub(crate) left_image_bytes: Option<Vec<u8>>,
+    pub(crate) right_image_bytes: Option<Vec<u8>>,
+    pub(crate) conflict_base_text: Option<String>,
+    pub(crate) conflict_current_text: Option<String>,
+    pub(crate) conflict_incoming_text: Option<String>,
 }
 
 /// Projection bundle passed to the 3-pane bottom Git Log and Console emitter.

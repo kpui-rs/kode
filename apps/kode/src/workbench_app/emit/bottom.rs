@@ -271,18 +271,60 @@ fn emit_output_panel(
     context: &RenderContext<'_>,
     node: kpui::prelude::NodeKey,
 ) {
-    use crate::workbench_app::services::output::{OutputChannel, OutputHub, OutputLevel};
-    let hub = OutputHub::new();
+    use crate::workbench_app::messages::feedback::FeedbackMsg;
+    use crate::workbench_app::services::output::{OutputChannel, OutputLevel};
+    let hub = &context.shell.output_hub;
+    let fb = &context.routes.feedback;
     let header = node.child(1);
     writer.container(header, context.styles.shell.frame.topbar_group, |writer| {
         for (idx, channel) in OutputChannel::ALL.into_iter().enumerate() {
-            let style = if channel == hub.active_channel {
-                context.styles.text.accent
+            let active = channel == hub.active_channel;
+            let btn = header.child(1 + idx as u64);
+            text_button(
+                writer,
+                btn,
+                context.styles.shell.controls.button_for(channel.label(), active),
+                channel.label(),
+                if active {
+                    context.styles.text.white
+                } else {
+                    context.styles.text.muted
+                },
+                fb.bind(FeedbackMsg::SwitchOutputChannel(channel).encode()),
+            );
+        }
+        text_button(
+            writer,
+            header.child(20),
+            context.styles.shell.controls.button_for("Wrap", hub.word_wrap),
+            "Wrap",
+            if hub.word_wrap {
+                context.styles.text.white
             } else {
                 context.styles.text.muted
-            };
-            writer.text_static(header.child(1 + idx as u64), style, channel.label());
-        }
+            },
+            fb.bind(FeedbackMsg::ToggleOutputWrap.encode()),
+        );
+        text_button(
+            writer,
+            header.child(21),
+            context.styles.shell.controls.button_for("Tail", hub.tail_lock),
+            "Tail",
+            if hub.tail_lock {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            },
+            fb.bind(FeedbackMsg::ToggleOutputTail.encode()),
+        );
+        text_button(
+            writer,
+            header.child(22),
+            context.styles.shell.controls.button_for("Clear", false),
+            "Clear",
+            context.styles.text.muted,
+            fb.bind(FeedbackMsg::ClearOutputChannel.encode()),
+        );
     });
     let lines = hub.filtered_lines(hub.active_channel, &context.view.git_log.console_entries);
     if lines.is_empty() {

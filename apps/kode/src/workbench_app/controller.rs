@@ -8,6 +8,7 @@ mod cursor;
 mod documents;
 mod editor_ops;
 pub(crate) mod explorer_ops;
+pub(crate) mod fs_helpers;
 pub(crate) mod git_commit;
 mod git_log;
 mod p1_services;

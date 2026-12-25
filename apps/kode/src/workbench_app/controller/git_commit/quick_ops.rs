@@ -3,7 +3,6 @@
 //! Inline Commit quick-actions, discard-with-backup, and non-clobbering Amend state machine.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -131,16 +130,16 @@ fn write_discard_backup(repo: &GitCliRepo, normalized_rel: &str) -> Result<(Path
 
 /// Reads the full commit message of `HEAD`, or `None` for unborn/missing `HEAD`.
 pub(crate) fn read_head_commit_message(repo: &GitCliRepo) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["log", "-1", "--format=%B", "HEAD"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
+    let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
+        repo.worktree_dir(),
+        &["log", "-1", "--format=%B", "HEAD"],
+        false,
+    )
+    .ok()?;
+    if !res.success {
         return None;
     }
-    let msg = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let msg = String::from_utf8_lossy(&res.stdout).trim().to_owned();
     (!msg.is_empty()).then_some(msg)
 }
 
@@ -216,19 +215,16 @@ impl KodeWorkbench {
                 )
             })?;
         } else {
-            let out = Command::new("git")
-                .env("GIT_LITERAL_PATHSPECS", "1")
-                .arg("-C")
-                .arg(repo.worktree_dir())
-                .args(["restore", "--worktree", "--", &normalized])
-                .output()
-                .map_err(|error| format!("git restore failed to start: {error}"))?;
-            if !out.status.success() {
-                let stderr =
-                    kode_git::redact_sensitive_text(String::from_utf8_lossy(&out.stderr).trim());
+            let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
+                repo.worktree_dir(),
+                &["restore", "--worktree", "--", &normalized],
+                true,
+            )?;
+            if !res.success {
                 return Err(format!(
-                    "还原文件失败（备份保留在 {}）: {stderr}",
-                    backup_path.display()
+                    "还原文件失败（备份保留在 {}）: {}",
+                    backup_path.display(),
+                    res.stderr_redacted
                 ));
             }
         }
@@ -251,25 +247,51 @@ impl KodeWorkbench {
         self.git.repo_op_state()
     }
 
-    /// Returns the active Git worktree root directory, if a repository is open.
-    pub(crate) fn commit_git_worktree_dir(&self) -> Option<PathBuf> {
-        self.git.repo().map(|repo| repo.worktree_dir().to_path_buf())
-    }
-
-    /// Runs a redacted Git subcommand bound to the active repository worktree.
+    /// Runs a redacted Git subcommand via the background worker bound to the active worktree.
     pub(crate) fn run_commit_git_op(&self, args: &[&str]) -> Result<(bool, String), String> {
         let repo = self
             .git
             .repo()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(repo.worktree_dir())
-            .args(args)
-            .output()
-            .map_err(|error| format!("git {args:?} failed to start: {error}"))?;
-        let stderr = kode_git::redact_sensitive_text(String::from_utf8_lossy(&output.stderr).trim());
-        Ok((output.status.success(), stderr))
+        let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
+            repo.worktree_dir(),
+            args,
+            false,
+        )?;
+        Ok((res.success, res.stderr_redacted))
+    }
+
+    /// Appends `normalized` to `<worktree>/.gitignore` with exact/anchored deduplication.
+    ///
+    /// Returns `Ok(true)` when added, `Ok(false)` when already present.
+    pub(crate) fn append_to_gitignore_file(&self, normalized: &str) -> Result<bool, String> {
+        let repo = self
+            .git
+            .repo()
+            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        let gitignore_path = repo.worktree_dir().join(Path::new(".gitignore"));
+        let existing = match std::fs::read_to_string(&gitignore_path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(format!("读取 .gitignore 失败: {err}")),
+        };
+        let anchored = format!("/{normalized}");
+        let already_present = existing.lines().any(|line| {
+            let trimmed = line.trim_end_matches('\r');
+            trimmed == normalized || trimmed == anchored
+        });
+        if already_present {
+            return Ok(false);
+        }
+        let mut updated = existing;
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated.push_str(normalized);
+        updated.push('\n');
+        std::fs::write(&gitignore_path, updated)
+            .map_err(|err| format!("写入 .gitignore 失败: {err}"))?;
+        Ok(true)
     }
 
     /// Resolves the default push `(remote, branch)` pair for the current repository.
@@ -336,18 +358,17 @@ impl KodeWorkbench {
 }
 
 fn read_head_summary(repo: &GitCliRepo) -> (Option<String>, Option<String>) {
-    let Ok(out) = Command::new("git")
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["log", "-1", "--format=%h%x00%s", "HEAD"])
-        .output()
-    else {
+    let Ok(res) = crate::workbench_app::git::exec_worker::run_git_on_worker(
+        repo.worktree_dir(),
+        &["log", "-1", "--format=%h%x00%s", "HEAD"],
+        false,
+    ) else {
         return (None, None);
     };
-    if !out.status.success() {
+    if !res.success {
         return (None, None);
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&res.stdout);
     let trimmed = text.trim_end_matches(['\r', '\n']);
     if let Some((short, subject)) = trimmed.split_once('\0') {
         (

@@ -12,8 +12,9 @@ use kpui::types::ImeComposition;
 
 use super::breadcrumbs::{
     BreadcrumbDropdownEntry, BreadcrumbDropdownState, CollapsedSegment,
-    collapse_breadcrumb_segments, list_dir_entries_sync, parse_breadcrumb_segments,
+    collapse_breadcrumb_segments, parse_breadcrumb_segments,
 };
+use crate::workbench_app::controller::fs_helpers::list_dir_entries_sync;
 use super::types::{
     BreadcrumbSegment, LspBadgeState, SegmentKind, StatusSnapshot, compute_statusbar_layout,
 };

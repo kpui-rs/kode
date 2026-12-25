@@ -67,6 +67,16 @@ pub(crate) struct PluginGuiState {
 
 #[cfg_attr(not(test), allow(dead_code, reason = "Driven by PluginHost supervisor and consent actions."))]
 impl PluginGuiState {
+    /// Creates the default reference plugin descriptor awaiting explicit consent on first enable.
+    #[must_use]
+    pub(crate) fn reference_default() -> Self {
+        Self::new(
+            "kode.reference",
+            "0.1.0",
+            vec![GrantCapability::UiPanel, GrantCapability::WorkspaceFsRead],
+        )
+    }
+
     /// Creates a disabled plugin descriptor requiring explicit user capability consent.
     #[must_use]
     pub(crate) fn new(
