@@ -82,6 +82,7 @@ pub(crate) struct EditorStyles {
     pub(crate) row: StyleId,
     pub(crate) row_active: StyleId,
     pub(crate) gutter: StyleId,
+    pub(crate) fold_slot: StyleId,
     pub(crate) code_layer: StyleId,
     pub(crate) caret: StyleId,
     pub(crate) selection_bg: StyleId,

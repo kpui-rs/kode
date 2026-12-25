@@ -29,7 +29,7 @@ type SurfaceStyles = (
     StyleId,
 );
 
-type ExtraStyles = (StyleId, StyleId, StyleId, StyleId);
+type ExtraStyles = (StyleId, StyleId, StyleId, StyleId, StyleId);
 
 /// Registers editor surfaces, tabs, caret, minimap, scrollbar, and find bar styles.
 pub(crate) fn register(
@@ -49,7 +49,7 @@ pub(crate) fn register(
         tab_close,
         tab_actions,
     ) = tabs::register_tabs(setup, colors)?;
-    let (caret, selection_bg, dirty_dot, find_bar) = register_extras(setup, colors)?;
+    let (caret, selection_bg, dirty_dot, find_bar, fold_slot) = register_extras(setup, colors)?;
     Ok(EditorStyles {
         area,
         card,
@@ -67,6 +67,7 @@ pub(crate) fn register(
         row,
         row_active,
         gutter,
+        fold_slot,
         code_layer,
         caret,
         selection_bg,
@@ -184,7 +185,15 @@ fn register_extras(
 ) -> Result<ExtraStyles, RegisterError> {
     let (caret, selection_bg, dirty_dot) = register_caret_and_selection(setup, colors)?;
     let find_bar = register_find_bar(setup, colors)?;
-    Ok((caret, selection_bg, dirty_dot, find_bar))
+    let fold_slot = container(
+        setup,
+        row(fixed(14.0), fixed(22.0), no_padding(), AlignItems::Center)
+            .with_justify_content(JustifyContent::Center),
+        Color::TRANSPARENT,
+        colors.gutter_dim,
+        Px(12.0),
+    )?;
+    Ok((caret, selection_bg, dirty_dot, find_bar, fold_slot))
 }
 
 /// Registers the 2px accent caret bar, translucent selection fill, and dirty-tab dot style.
