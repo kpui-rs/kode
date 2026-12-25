@@ -55,9 +55,10 @@ impl Drop for TempRepo {
 #[test]
 fn scroll_diff_clamps_to_total_minus_visible_rows_and_localizes_headers() {
     let (lb, rb, lh, rh) = localized_diff_sides(&DiffCompareMode::IndexVsWorktree);
-    assert_eq!((lb, rb), ("暂存区", "工作区"));
-    assert_eq!(lh, "暂存区 (Index)");
-    assert_eq!(rh, "工作区 (Worktree)");
+    assert_eq!(lb, crate::workbench_app::i18n::tr("git-diff-side-index"));
+    assert_eq!(rb, crate::workbench_app::i18n::tr("git-diff-side-worktree"));
+    assert_eq!(lh, crate::workbench_app::i18n::tr("git-diff-side-index-full"));
+    assert_eq!(rh, crate::workbench_app::i18n::tr("git-diff-side-worktree-full"));
 
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -105,8 +106,8 @@ fn scroll_diff_clamps_to_total_minus_visible_rows_and_localizes_headers() {
     let commit_proj = controller
         .diff_projection()
         .unwrap_or_else(|| panic!("missing commit diff projection"));
-    assert_eq!(commit_proj.left_badge, "父提交");
-    assert_eq!(commit_proj.right_badge, "当前提交");
+    assert_eq!(commit_proj.left_badge, crate::workbench_app::i18n::tr("git-diff-side-parent"));
+    assert_eq!(commit_proj.right_badge, crate::workbench_app::i18n::tr("git-diff-side-current"));
     assert_eq!(commit_proj.left_header.len(), 7);
     assert_eq!(commit_proj.right_header.len(), 7);
 

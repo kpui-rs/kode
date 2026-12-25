@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use kode_core::i18n::ArgValue;
 use kode_git::detect_repo_op_state;
 
 use super::{AsyncGitEvent, AsyncGitPollResult};
@@ -12,6 +13,7 @@ use crate::workbench_app::controller::git_log::GitLogController;
 use crate::workbench_app::controller::git_log::context_menu::RepoOpBannerModel;
 use crate::workbench_app::controller::git_log::virtual_row::capture_virtual_uncommitted;
 use crate::workbench_app::git::exec_worker::GitOpResult;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 impl GitLogController {
     pub(super) fn apply_async_git_event(&mut self, event: AsyncGitEvent) -> AsyncGitPollResult {
@@ -79,7 +81,7 @@ impl GitLogController {
         self.async_git.fetch_in_flight = false;
         self.finish_simple_git_op(
             "git fetch --prune",
-            "已完成 git fetch --prune".to_owned(),
+            tr("git-fetch-done"),
             "git fetch failed",
             None,
             started,
@@ -103,9 +105,13 @@ impl GitLogController {
         {
             self.record_console(label, started, res.exit_code, &res.stderr_redacted);
             let _ = self.refresh();
-            self.async_git.pending_notices.push_back(format!(
-                "{label} 存在 {} 个冲突文件，请解决后继续或中止",
-                banner.conflict_paths.len()
+            let label_text = tr(label);
+            self.async_git.pending_notices.push_back(tr_args(
+                "git-op-conflict-count",
+                &[
+                    ("label", ArgValue::Str(&label_text)),
+                    ("count", ArgValue::Int(banner.conflict_paths.len() as i64)),
+                ],
             ));
             return AsyncGitPollResult {
                 changed: true,
@@ -130,11 +136,12 @@ impl GitLogController {
         result: Result<GitOpResult, String>,
     ) -> AsyncGitPollResult {
         let ok_msg = if force {
-            format!("已强制删除分支 (-D)：{branch}")
+            tr_args("git-branch-deleted-force", &[("name", ArgValue::Str(branch))])
         } else {
-            format!("已删除分支：{branch}")
+            tr_args("git-branch-deleted", &[("name", ArgValue::Str(branch))])
         };
-        self.finish_simple_git_op("git branch", ok_msg, "删除分支失败", None, started, result)
+        let fail_label = tr("git-branch-delete-failed");
+        self.finish_simple_git_op("git branch", ok_msg, &fail_label, None, started, result)
     }
 
     fn finish_diff_extras(
@@ -176,12 +183,26 @@ impl GitLogController {
                     }
                 } else {
                     let suffix = backup_ref
-                        .map(|r| format!("（已保留备份引用 {r}）"))
+                        .map(|r| tr_args("git-backup-ref-suffix", &[("ref", ArgValue::Str(r))]))
                         .unwrap_or_default();
+                    let label_text = tr(fallback_err_label);
                     let msg = if res.stderr_redacted.is_empty() {
-                        format!("{fallback_err_label} 失败{suffix}")
+                        tr_args(
+                            "git-op-failed-plain",
+                            &[
+                                ("label", ArgValue::Str(&label_text)),
+                                ("suffix", ArgValue::Str(&suffix)),
+                            ],
+                        )
                     } else {
-                        format!("{fallback_err_label} 失败: {}{suffix}", res.stderr_redacted)
+                        tr_args(
+                            "git-op-failed-stderr",
+                            &[
+                                ("label", ArgValue::Str(&label_text)),
+                                ("stderr", ArgValue::Str(&res.stderr_redacted)),
+                                ("suffix", ArgValue::Str(&suffix)),
+                            ],
+                        )
                     };
                     self.last_error = Some(msg.clone());
                     self.async_git.pending_notices.push_back(msg);
@@ -221,23 +242,26 @@ impl GitLogController {
                 if res.success {
                     let stdout = String::from_utf8_lossy(&res.stdout).trim().to_owned();
                     let msg = if stdout.contains("Already up to date") {
-                        "当前分支已是最新，无需合并".to_owned()
+                        tr("git-merge-up-to-date")
                     } else if stdout.is_empty() {
-                        format!("已合并分支：{source}")
+                        tr_args("git-merge-branch-done", &[("name", ArgValue::Str(source))])
                     } else {
-                        format!("合并完成：{stdout}")
+                        tr_args("git-merge-done-detail", &[("detail", ArgValue::Str(&stdout))])
                     };
                     self.async_git.pending_notices.push_back(msg);
                 } else if let Some(banner) = self.detect_conflict_banner() {
-                    self.async_git.pending_notices.push_back(format!(
-                        "合并存在 {} 个冲突文件，请在 Git 日志中继续或中止",
-                        banner.conflict_paths.len()
+                    self.async_git.pending_notices.push_back(tr_args(
+                        "git-merge-conflicts",
+                        &[("count", ArgValue::Int(banner.conflict_paths.len() as i64))],
                     ));
                 } else {
                     let msg = if res.stderr_redacted.is_empty() {
-                        "合并分支失败".to_owned()
+                        tr("git-merge-failed")
                     } else {
-                        format!("合并分支失败: {}", res.stderr_redacted)
+                        tr_args(
+                            "git-merge-failed-stderr",
+                            &[("stderr", ArgValue::Str(&res.stderr_redacted))],
+                        )
                     };
                     self.last_error = Some(msg.clone());
                     self.async_git.pending_notices.push_back(msg);

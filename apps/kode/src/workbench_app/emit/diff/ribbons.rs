@@ -3,9 +3,11 @@
 
 //! Approved v5 `108px` center Ln+Bezier column geometry, `420ms` revert anim, and dual-lane ruler.
 
+use kode_core::i18n::ArgValue;
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::i18n::tr_args;
 
 /// Left line-number sub-column width (right-aligned, tabular numerals).
 pub(crate) const LEFT_LN_WIDTH_PX: f32 = 36.0;
@@ -217,9 +219,15 @@ pub(crate) fn emit_fold_bar_v5(
     toggle_action: BoundAction,
 ) {
     let label = if expanded {
-        format!("↕ 收起 {line_count} 行未更改")
+        tr_args(
+            "git-diff-collapse-unchanged",
+            &[("count", ArgValue::Int(line_count as i64))],
+        )
     } else {
-        format!("↕ {line_count} 行未更改")
+        tr_args(
+            "git-diff-expand-unchanged",
+            &[("count", ArgValue::Int(line_count as i64))],
+        )
     };
     let style = context.styles.shell.git_diff.diff_fold_bar;
     writer.begin_container(node, style);

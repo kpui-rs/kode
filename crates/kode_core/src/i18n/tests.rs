@@ -83,11 +83,8 @@ fn en_us_and_zh_cn_have_full_key_param_and_ref_parity() {
     }
 }
 
-#[test]
-fn all_embedded_messages_format_across_counts_and_platforms() {
-    let en = load_embedded_locale(LocaleId::EnUs).unwrap_or_default();
-    let zh = load_embedded_locale(LocaleId::ZhCn).unwrap_or_default();
-    let sample_args = [
+fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 62] {
+    [
         ("count", ArgValue::Int(0)),
         ("name", ArgValue::Str("main.rs")),
         ("errors", ArgValue::Int(2)),
@@ -125,9 +122,41 @@ fn all_embedded_messages_format_across_counts_and_platforms() {
         ("path", ArgValue::Str("src/main.rs")),
         ("start", ArgValue::Int(1)),
         ("symbol", ArgValue::Str("old_name")),
-        ("title", ArgValue::Str("Project")),
+        ("action", ArgValue::Str("open")),
+        ("backup", ArgValue::Str("bak")),
+        ("branch", ArgValue::Str("main")),
+        ("conflicts", ArgValue::Int(0)),
+        ("current", ArgValue::Int(2)),
+        ("expected", ArgValue::Int(1)),
+        ("gen", ArgValue::Int(1)),
+        ("list", ArgValue::Str("a.txt")),
+        ("message", ArgValue::Str("msg")),
+        ("new", ArgValue::Int(10)),
+        ("old", ArgValue::Int(8)),
+        ("op", ArgValue::Str("merge")),
+        ("ref", ArgValue::Str("refs/kode-backup/1")),
+        ("reloaded", ArgValue::Int(1)),
+        ("remaining", ArgValue::Int(2)),
+        ("remote", ArgValue::Str("origin")),
+        ("repo", ArgValue::Str("kode")),
+        ("resolved", ArgValue::Int(1)),
+        ("short", ArgValue::Str("abc1234")),
+        ("stderr", ArgValue::Str("err")),
+        ("subject", ArgValue::Str("fix")),
+        ("suffix", ArgValue::Str("")),
+        ("target", ArgValue::Str("a.rs")),
+        ("title", ArgValue::Str("kode")),
+        ("tracked", ArgValue::Int(2)),
+        ("untracked", ArgValue::Int(1)),
         ("total", ArgValue::Int(37)),
-    ];
+    ]
+}
+
+#[test]
+fn all_embedded_messages_format_across_counts_and_platforms() {
+    let en = load_embedded_locale(LocaleId::EnUs).unwrap_or_default();
+    let zh = load_embedded_locale(LocaleId::ZhCn).unwrap_or_default();
+    let sample_args = sample_i18n_args();
 
     for (locale, catalog) in [(LocaleId::EnUs, &en), (LocaleId::ZhCn, &zh)] {
         for count in [0_i64, 1, 2, 5] {

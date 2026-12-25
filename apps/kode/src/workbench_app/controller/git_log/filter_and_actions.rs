@@ -4,6 +4,7 @@
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use kode_core::i18n::ArgValue;
 use kode_git::{CommitHandle, GitLogFilter, RepoOpState, detect_repo_op_state};
 
 use super::GitLogController;
@@ -19,6 +20,7 @@ use super::virtual_row::{
     VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow, WorkingTreeDiffRequest,
     capture_virtual_uncommitted,
 };
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Mutable Wave 9 state isolated cleanly from `GitLogController`'s core pagination fields.
 #[derive(Clone, Debug)]
@@ -107,7 +109,7 @@ impl GitLogController {
     /// Selects Virtual Row 0 (uncommitted changes) if uncommitted changes exist in the current `repo_gen`.
     pub(crate) fn select_virtual_uncommitted(&mut self) -> Result<(), String> {
         if self.w9.virtual_uncommitted.is_none() {
-            return Err("当前工作区没有未提交的更改".to_owned());
+            return Err(tr("git-no-uncommitted"));
         }
         self.w9.virtual_row_selected = true;
         self.selected_handle = Some(VIRTUAL_UNCOMMITTED_HANDLE);
@@ -124,11 +126,11 @@ impl GitLogController {
         expected_gen: u64,
     ) -> Result<WorkingTreeDiffRequest, String> {
         let Some(row) = self.w9.virtual_uncommitted.as_ref() else {
-            return Err("当前工作区没有未提交的更改".to_owned());
+            return Err(tr("git-no-uncommitted"));
         };
         row.validate_repo_gen(expected_gen)?;
         row.diff_request_for(file_index)
-            .ok_or_else(|| "所选未提交文件已不存在".to_owned())
+            .ok_or_else(|| tr("git-uncommitted-missing"))
     }
 
     /// Toggles one of the 4 filter dropdown popovers (`Branch`, `Author`, `Date`, `Path`).
@@ -212,7 +214,7 @@ impl GitLogController {
     /// Opens the race-safe right-click context menu for one loaded commit handle.
     pub(crate) fn open_commit_menu(&mut self, handle: CommitHandle) -> Result<(), String> {
         if handle == VIRTUAL_UNCOMMITTED_HANDLE {
-            return Err("未提交的更改行不支持提交操作菜单".to_owned());
+            return Err(tr("git-uncommitted-no-menu"));
         }
         let Some(commit) = self
             .paginator
@@ -220,7 +222,7 @@ impl GitLogController {
             .iter()
             .find(|entry| entry.handle == handle)
         else {
-            return Err("所选提交已不在当前列表中".to_owned());
+            return Err(tr("git-commit-not-in-list"));
         };
         let head_target = self
             .refs
@@ -251,7 +253,7 @@ impl GitLogController {
         action: CommitMenuAction,
     ) -> Result<CommitMenuExecution, String> {
         let Some(menu) = self.w9.commit_menu.take() else {
-            return Err("提交上下文菜单未打开".to_owned());
+            return Err(tr("git-menu-not-open"));
         };
         let Some(repo) = self.repo.as_ref() else {
             return Err("Git repository is unavailable".to_owned());
@@ -285,7 +287,7 @@ impl GitLogController {
     /// Confirms and executes a guarded `git reset --hard` after verifying `repo_gen` and backup ref.
     pub(crate) fn confirm_destructive_reset(&mut self) -> Result<CommitMenuExecution, String> {
         let Some(mut guard) = self.w9.destructive_guard.take() else {
-            return Err("没有待确认的硬重置操作".to_owned());
+            return Err(tr("git-reset-none-pending"));
         };
         guard.confirmed = true;
         validate_reset_guard(&guard, self.w9.repo_gen)?;
@@ -293,15 +295,19 @@ impl GitLogController {
             return Err("Git repository is unavailable".to_owned());
         };
         let backup_ref = create_pre_reset_backup_ref(repo)?;
+        let args = [
+            ("short", ArgValue::Str(&guard.short_oid)),
+            ("ref", ArgValue::Str(&backup_ref)),
+        ];
         self.spawn_menu_op(
             vec!["reset".to_owned(), "--hard".to_owned(), guard.target_oid.clone()],
-            "硬重置",
-            format!("已硬重置到 {}（备份引用: {backup_ref}）", guard.short_oid),
+            "git-reset-hard-label",
+            tr_args("git-reset-hard-done", &args),
             false,
             Some(backup_ref.clone()),
         )?;
         Ok(CommitMenuExecution::Completed {
-            notice: format!("正在硬重置到 {}（备份引用: {backup_ref}）…", guard.short_oid),
+            notice: tr_args("git-reset-hard-bg", &args),
         })
     }
 
@@ -311,7 +317,7 @@ impl GitLogController {
             return Err("Git repository is unavailable".to_owned());
         };
         let Some(plan) = plan_continue_repo_op(repo, self.w9.repo_gen)? else {
-            return Ok("当前没有进行中的冲突操作".to_owned());
+            return Ok(tr("git-no-conflict-op"));
         };
         self.spawn_menu_op(
             plan.args,
@@ -329,7 +335,7 @@ impl GitLogController {
             return Err("Git repository is unavailable".to_owned());
         };
         let Some(plan) = plan_abort_repo_op(repo)? else {
-            return Ok("当前没有进行中的冲突操作".to_owned());
+            return Ok(tr("git-no-conflict-op"));
         };
         self.spawn_menu_op(
             plan.args,

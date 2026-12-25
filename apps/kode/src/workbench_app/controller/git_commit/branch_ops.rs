@@ -2,9 +2,11 @@
 
 //! Branch delete and merge preflight validators and checked execution helpers.
 
+use kode_core::i18n::ArgValue;
 use kode_git::{BranchEntry, BranchList, RepoOpState, detect_repo_op_state};
 
 use super::super::KodeWorkbench;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Preflight validation report produced before deleting a branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +63,7 @@ pub(crate) fn validate_branch_delete(
             is_merged: false,
             allowed: false,
             warning: None,
-            reject_reason: Some(format!("未找到本地分支 '{trimmed}'")),
+            reject_reason: Some(tr_args("git-branch-not-found", &[("branch", ArgValue::Str(trimmed))])),
         };
     };
     if entry.is_current() {
@@ -73,10 +75,7 @@ pub(crate) fn validate_branch_delete(
             is_merged,
             allowed: false,
             warning: None,
-            reject_reason: Some(format!(
-                "不能删除当前检出的分支 '{}'，请先切换到其他分支",
-                entry.name()
-            )),
+            reject_reason: Some(tr_args("git-branch-delete-current", &[("branch", ArgValue::Str(entry.name()))])),
         };
     }
     if entry.occupied_by_other_worktree() {
@@ -88,17 +87,11 @@ pub(crate) fn validate_branch_delete(
             is_merged,
             allowed: false,
             warning: None,
-            reject_reason: Some(format!(
-                "分支 '{}' 正被其他 Worktree 占用，无法删除",
-                entry.name()
-            )),
+            reject_reason: Some(tr_args("git-branch-delete-worktree", &[("branch", ArgValue::Str(entry.name()))])),
         };
     }
     let warning = (!is_merged).then(|| {
-        format!(
-            "分支 '{}' 尚未合并到当前 HEAD，删除可能导致提交不可达",
-            entry.name()
-        )
+        tr_args("git-branch-delete-unmerged-warn", &[("branch", ArgValue::Str(entry.name()))])
     });
     BranchDeletePreflight {
         branch: entry.name().to_owned(),
@@ -129,10 +122,7 @@ pub(crate) fn validate_branch_merge(
             has_dirty_changes,
             allowed: false,
             warning: None,
-            reject_reason: Some(format!(
-                "当前正在进行 {}，请先继续或中止后再合并分支",
-                repo_op_state.label()
-            )),
+            reject_reason: Some(tr_args("git-branch-merge-busy", &[("op", ArgValue::Str(repo_op_state.label()))])),
         };
     }
     let exists = branches
@@ -148,7 +138,7 @@ pub(crate) fn validate_branch_merge(
             has_dirty_changes,
             allowed: false,
             warning: None,
-            reject_reason: Some(format!("未找到待合并分支 '{trimmed}'")),
+            reject_reason: Some(tr_args("git-branch-merge-not-found", &[("branch", ArgValue::Str(trimmed))])),
         };
     }
     if target_branch.as_deref() == Some(trimmed) {
@@ -159,11 +149,10 @@ pub(crate) fn validate_branch_merge(
             has_dirty_changes,
             allowed: false,
             warning: None,
-            reject_reason: Some(format!("不能将分支 '{trimmed}' 合并到其自身")),
+            reject_reason: Some(tr_args("git-branch-merge-self", &[("branch", ArgValue::Str(trimmed))])),
         };
     }
-    let warning = has_dirty_changes
-        .then(|| "工作区存在未提交更改，合并前建议先提交或暂存以避免冲突覆盖".to_owned());
+    let warning = has_dirty_changes.then(|| tr("git-branch-merge-dirty-warn"));
     BranchMergePreflight {
         source_branch: trimmed.to_owned(),
         target_branch,
@@ -197,12 +186,12 @@ impl KodeWorkbench {
         if !preflight.allowed {
             return Err(preflight
                 .reject_reason
-                .unwrap_or_else(|| "分支删除被拒绝".to_owned()));
+                .unwrap_or_else(|| tr("git-branch-delete-rejected")));
         }
         if !preflight.is_merged && !force {
             return Err(preflight
                 .warning
-                .unwrap_or_else(|| "分支尚未合并，需显式确认强制删除".to_owned()));
+                .unwrap_or_else(|| tr("git-branch-delete-unmerged-confirm")));
         }
         if self.git.repo().is_none() {
             return Err("Git repository is unavailable".to_owned());
@@ -229,7 +218,7 @@ impl KodeWorkbench {
         if !preflight.allowed {
             return Err(preflight
                 .reject_reason
-                .unwrap_or_else(|| "分支合并被拒绝".to_owned()));
+                .unwrap_or_else(|| tr("git-branch-merge-rejected")));
         }
         if self.git.repo().is_none() {
             return Err("Git repository is unavailable".to_owned());
@@ -237,7 +226,7 @@ impl KodeWorkbench {
         let branch = preflight.source_branch;
         self.git_log.spawn_branch_merge(branch.clone())?;
         Ok(MergeOutcome::Merged {
-            summary: format!("正在后台合并 '{branch}'…"),
+            summary: tr_args("git-branch-merging", &[("branch", ArgValue::Str(&branch))]),
         })
     }
 }

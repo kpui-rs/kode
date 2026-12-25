@@ -6,6 +6,7 @@
 #[path = "git_branch.rs"]
 mod git_branch;
 
+use kode_core::i18n::ArgValue;
 use kode_git::CommitHandle;
 use kode_lsp::CompletionEditMode;
 use kpui::kernel::RegisterError;
@@ -18,6 +19,7 @@ use crate::workbench_app::emit::bottom::git_log::GitLogW9Routes;
 use crate::workbench_app::emit::bottom::git_log::log_models::{
     CommitMenuAction, DatePreset, GitLogFilterDropdown,
 };
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::shell_state::{ActiveInput, PanelId, PopupKind};
 
 /// Typed Wave 9 messages multiplexed through `WorkbenchMsg::W9` to keep `messages.rs` compact.
@@ -281,7 +283,7 @@ fn reduce_lsp_trust_approve(state: &mut WorkbenchState) -> Result<(), String> {
         };
         state.shell.settings.lsp_status_label = status;
         state.lsp_bridge.set_runtime_status(LspRuntimeStatus::Idle);
-        state.shell.notice = Some("工作区已信任；LSP 当前在设置中已禁用".to_owned());
+        state.shell.notice = Some(tr("dialog-lsp-trusted-disabled"));
         return Ok(());
     }
     let program = server.resolved_path.to_string_lossy().into_owned();
@@ -294,16 +296,15 @@ fn reduce_lsp_trust_approve(state: &mut WorkbenchState) -> Result<(), String> {
     state.shell.settings.lsp_status_label = status;
     match start_res {
         Ok(()) => {
-            state
-                .lsp_bridge
-                .set_runtime_status(LspRuntimeStatus::Running);
-            state.shell.notice = Some(format!("已信任并启动语言服务：{}", server.server_name));
+            state.lsp_bridge.set_runtime_status(LspRuntimeStatus::Running);
+            state.shell.notice = Some(tr_args("dialog-lsp-trusted-started", &[("name", ArgValue::Str(&server.server_name))]));
         }
         Err(err) => {
-            state
-                .lsp_bridge
-                .set_runtime_status(LspRuntimeStatus::Failed(err.clone()));
-            state.shell.notice = Some(format!("已信任 {}，但启动失败：{err}", server.server_name));
+            state.lsp_bridge.set_runtime_status(LspRuntimeStatus::Failed(err.clone()));
+            state.shell.notice = Some(tr_args(
+                "dialog-lsp-trusted-failed",
+                &[("name", ArgValue::Str(&server.server_name)), ("err", ArgValue::Str(&err))],
+            ));
         }
     }
     Ok(())
@@ -347,17 +348,15 @@ fn apply_commit_menu_outcome(state: &mut WorkbenchState, outcome: CommitMenuExec
             state
                 .pending_commands
                 .push(PlatformCommand::SetClipboardText { text });
-            state.shell.notice = Some(format!("已复制{label}"));
+            let item = tr(label);
+            state.shell.notice = Some(tr_args("git-copied-item", &[("label", ArgValue::Str(&item))]));
         }
-        CommitMenuExecution::RequestCreateBranch {
-            target_oid,
-            short_oid,
-        } => {
+        CommitMenuExecution::RequestCreateBranch { target_oid, short_oid } => {
             state.shell.open_popup = Some(PopupKind::Branch);
             state.shell.new_branch_open = true;
             state.shell.new_branch_error = None;
             state.shell.w6.pending_branch_base = Some((target_oid, short_oid.clone()));
-            state.shell.notice = Some(format!("基于提交 {short_oid} 创建分支"));
+            state.shell.notice = Some(tr_args("git-create-branch-from", &[("short", ArgValue::Str(&short_oid))]));
         }
         CommitMenuExecution::NeedsDestructiveConfirm(_) => {}
         CommitMenuExecution::Completed { notice } => {
@@ -439,7 +438,7 @@ fn apply_lsp_completion(state: &mut WorkbenchState, row_index: usize) -> Result<
             })?;
         }
         Err(_) => {
-            state.shell.notice = Some("补全已抑制（IME 组合中或文档已变更）".to_owned());
+            state.shell.notice = Some(tr("dialog-lsp-completion-suppressed"));
         }
     }
     Ok(())
@@ -451,13 +450,10 @@ fn reduce_commit_discard_file(state: &mut WorkbenchState, path_id: u64) -> Resul
     };
     let record = super::reduce::controller_mut(state)?.discard_file_with_backup(&path)?;
     state.shell.notice = Some(if record.backup_path.is_dir() {
-        format!("已从 HEAD 恢复已删除文件：{}", record.path)
+        tr_args("git-discard-restored-deleted", &[("path", ArgValue::Str(&record.path))])
     } else {
-        format!(
-            "已还原 {}（备份：{}）",
-            record.path,
-            record.backup_path.display()
-        )
+        let backup = record.backup_path.display().to_string();
+        tr_args("git-discard-restored-backup", &[("path", ArgValue::Str(&record.path)), ("backup", ArgValue::Str(&backup))])
     });
     Ok(())
 }

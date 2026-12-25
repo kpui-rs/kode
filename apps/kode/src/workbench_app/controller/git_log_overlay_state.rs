@@ -6,6 +6,7 @@
 use kode_buffer::ByteOffset;
 
 use super::KodeWorkbench;
+use crate::workbench_app::i18n::tr;
 
 const MAX_LSP_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -75,14 +76,14 @@ impl KodeWorkbench {
             return Err("there is no active document".to_owned());
         };
         if rev != expected_rev {
-            return Err("文档已变更，已放弃过期补全编辑".to_owned());
+            return Err(tr("dialog-lsp-edit-stale"));
         }
         let mut resolved: Vec<(usize, usize, &str)> = Vec::with_capacity(edits.len());
         for edit in edits {
             let start = utf8_pos_to_byte_offset(&source, edit.range().start())?;
             let end = utf8_pos_to_byte_offset(&source, edit.range().end())?;
             if start > end {
-                return Err("补全编辑范围无效".to_owned());
+                return Err(tr("dialog-lsp-edit-range"));
             }
             resolved.push((start, end, edit.new_text()));
         }
@@ -90,7 +91,7 @@ impl KodeWorkbench {
         // Reject overlapping edit spans up front so no partial edit is applied.
         for pair in resolved.windows(2) {
             if pair[1].1 > pair[0].0 {
-                return Err("补全编辑范围存在重叠，已取消应用".to_owned());
+                return Err(tr("dialog-lsp-edit-overlap"));
             }
         }
         for (start, end, text) in resolved {
@@ -106,7 +107,7 @@ fn utf8_pos_to_byte_offset(source: &str, pos: &kode_lsp::Utf8Position) -> Result
     let mut current_line = 0_usize;
     while current_line < pos.line() {
         let Some(rel_nl) = source[line_start..].find('\n') else {
-            return Err("补全编辑行号越界".to_owned());
+            return Err(tr("dialog-lsp-edit-line-oob"));
         };
         line_start += rel_nl + 1;
         current_line += 1;
@@ -116,7 +117,7 @@ fn utf8_pos_to_byte_offset(source: &str, pos: &kode_lsp::Utf8Position) -> Result
         .map_or(source.len(), |rel| line_start + rel);
     let target = line_start.saturating_add(pos.character()).min(line_end);
     if !source.is_char_boundary(target) {
-        return Err("补全编辑列偏移未对齐 UTF-8 字符边界".to_owned());
+        return Err(tr("dialog-lsp-edit-utf8"));
     }
     Ok(target)
 }

@@ -8,6 +8,7 @@ use super::super::super::super::common::{RenderContext, command_action, g3_actio
 use super::super::graph_lanes_ui::truncate_width;
 use super::super::popups::GitLogW9Routes;
 use super::super::log_models::GitLogFilterDropdown;
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::{Command, G3Command};
 
 /// Emits the Git Log filter bar with `.*`, `Cc`, 4 dropdowns, and loaded match count.
@@ -36,8 +37,9 @@ pub(super) fn emit_filter_bar(
             filter.query.as_str()
         };
         let clipped: String = live_query.chars().take(120).collect();
+        let placeholder = tr("git-filter-query-hint");
         let (query_label, query_style) = if live_query.trim().is_empty() {
-            ("文本或哈希", context.styles.text.dim)
+            (placeholder.as_str(), context.styles.text.dim)
         } else {
             (clipped.as_str(), context.styles.text.body)
         };
@@ -103,38 +105,42 @@ fn emit_filter_dropdown_chips(
 ) {
     let data = &context.view.git_log;
     let filter = &data.filter;
+    let branch_lbl = tr("git-filter-branch");
     dropdown_chip(
         writer,
         context,
         node.child(5),
-        filter.branch.as_deref().unwrap_or("分支"),
+        filter.branch.as_deref().unwrap_or(&branch_lbl),
         filter.branch.is_some() || data.active_dropdown == GitLogFilterDropdown::Branch,
         GitLogFilterDropdown::Branch,
         routes,
     );
+    let user_lbl = tr("git-filter-user");
     dropdown_chip(
         writer,
         context,
         node.child(6),
-        filter.author.as_deref().unwrap_or("用户"),
+        filter.author.as_deref().unwrap_or(&user_lbl),
         filter.author.is_some() || data.active_dropdown == GitLogFilterDropdown::Author,
         GitLogFilterDropdown::Author,
         routes,
     );
+    let date_lbl = tr("git-filter-date");
     dropdown_chip(
         writer,
         context,
         node.child(7),
-        filter.date_from.as_deref().unwrap_or("日期"),
+        filter.date_from.as_deref().unwrap_or(&date_lbl),
         filter.date_from.is_some() || data.active_dropdown == GitLogFilterDropdown::Date,
         GitLogFilterDropdown::Date,
         routes,
     );
+    let path_lbl = tr("git-filter-path");
     dropdown_chip(
         writer,
         context,
         node.child(8),
-        filter.path.as_deref().unwrap_or("路径"),
+        filter.path.as_deref().unwrap_or(&path_lbl),
         filter.path.is_some() || data.active_dropdown == GitLogFilterDropdown::Path,
         GitLogFilterDropdown::Path,
         routes,

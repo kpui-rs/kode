@@ -8,10 +8,12 @@
 //! Dialog descriptors and emitters for Smart Checkout, Force Delete (`-D`), Remotes CRUD,
 //! Tag creation, Stash Manager, and First-Class Git Worktrees.
 
+use kode_core::i18n::ArgValue;
 use kode_git::{RemoteEntry, SmartCheckoutPlan, StashEntry, TagEntry, WorktreeEntry};
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Remotes CRUD dialog width (px).
 pub(crate) const REMOTES_DIALOG_WIDTH_PX: f32 = 460.0;
@@ -71,15 +73,21 @@ pub(crate) fn emit_force_delete_prompt(
 ) {
     writer.container(node, context.styles.shell.dock.commit_footer, |w| {
         if let Some(wt_path) = &prompt.blocking_worktree_path {
-            let msg = format!(
-                "Branch '{}' is checked out in worktree: {wt_path}",
-                prompt.branch_name
+            let msg = tr_args(
+                "git-branch-worktree-blocked",
+                &[
+                    ("branch", ArgValue::Str(&prompt.branch_name)),
+                    ("path", ArgValue::Str(wt_path)),
+                ],
             );
             w.text_styled(node.child(1), context.styles.text.error, &msg);
         } else {
-            let msg = format!(
-                "Force delete '{}' (-D)? {} unmerged commit(s) may become unreachable.",
-                prompt.branch_name, prompt.unique_commit_count
+            let msg = tr_args(
+                "git-branch-force-delete-confirm",
+                &[
+                    ("branch", ArgValue::Str(&prompt.branch_name)),
+                    ("count", ArgValue::Int(prompt.unique_commit_count as i64)),
+                ],
             );
             w.text_styled(node.child(1), context.styles.text.warn, &msg);
             if let Some(act) = confirm_force {
@@ -88,7 +96,8 @@ pub(crate) fn emit_force_delete_prompt(
                     context.styles.shell.controls.header_icon_button,
                 );
                 w.on_click(act);
-                w.text_static(node.child(3), context.styles.text.error, "Force Delete (-D)");
+                let force_label = tr("git-branch-force-delete");
+                w.text_styled(node.child(3), context.styles.text.error, &force_label);
                 w.end();
             }
         }
@@ -98,7 +107,8 @@ pub(crate) fn emit_force_delete_prompt(
                 context.styles.shell.controls.header_icon_button,
             );
             w.on_click(act);
-            w.text_static(node.child(5), context.styles.text.muted, "Cancel");
+            let cancel_label = tr("common-cancel");
+            w.text_styled(node.child(5), context.styles.text.muted, &cancel_label);
             w.end();
         }
     });
@@ -114,16 +124,22 @@ pub(crate) fn emit_smart_checkout_prompt(
     stash_switch: Option<BoundAction>,
     cancel: Option<BoundAction>,
 ) {
-    let title = format!(
-        "Smart Checkout to '{}' ({} dirty files)",
-        prompt.target_branch, prompt.dirty_file_count
+    let title = tr_args(
+        "git-branch-smart-checkout-title",
+        &[
+            ("branch", ArgValue::Str(&prompt.target_branch)),
+            ("count", ArgValue::Int(prompt.dirty_file_count as i64)),
+        ],
     );
+    let carry_label = tr("git-branch-smart-carry");
+    let stash_label = tr("git-branch-smart-stash");
+    let cancel_label = tr("common-cancel");
     writer.container(node, context.styles.shell.dock.commit_footer, |w| {
         w.text_styled(node.child(1), context.styles.text.title, &title);
         for (idx, (label, action)) in [
-            ("Carry Changes", carry),
-            ("Smart Checkout (Stash & Switch)", stash_switch),
-            ("Cancel", cancel),
+            (carry_label.as_str(), carry),
+            (stash_label.as_str(), stash_switch),
+            (cancel_label.as_str(), cancel),
         ]
         .into_iter()
         .enumerate()
@@ -132,7 +148,7 @@ pub(crate) fn emit_smart_checkout_prompt(
                 let btn = node.child(10 + idx as u64);
                 w.begin_container(btn, context.styles.shell.controls.menu_item);
                 w.on_click(act);
-                w.text_static(btn.child(1), context.styles.text.body, label);
+                w.text_styled(btn.child(1), context.styles.text.body, label);
                 w.end();
             }
         }
@@ -148,7 +164,8 @@ pub(crate) fn emit_remotes_summary(
 ) {
     writer.container(node, context.styles.shell.dock.body, |w| {
         if remotes.is_empty() {
-            w.text_static(node.child(1), context.styles.text.dim, "No remotes configured");
+            let empty = tr("git-branch-no-remotes");
+            w.text_styled(node.child(1), context.styles.text.dim, &empty);
             return;
         }
         for (idx, remote) in remotes.iter().enumerate() {
@@ -183,7 +200,8 @@ pub(crate) fn emit_stash_list(
 ) {
     writer.container(node, context.styles.shell.dock.body, |w| {
         if stashes.is_empty() {
-            w.text_static(node.child(1), context.styles.text.dim, "No stashes");
+            let empty = tr("git-branch-no-stashes");
+            w.text_styled(node.child(1), context.styles.text.dim, &empty);
             return;
         }
         for (idx, stash) in stashes.iter().enumerate() {
@@ -204,13 +222,17 @@ pub(crate) fn emit_worktree_list(
     worktrees: &[WorktreeEntry],
 ) {
     writer.container(node, context.styles.shell.dock.body, |w| {
+        let detached_lbl = tr("git-branch-detached");
+        let main_lbl = tr("git-worktree-main");
+        let linked_lbl = tr("git-worktree-linked");
+        let locked_lbl = tr("git-worktree-locked");
         for (idx, wt) in worktrees.iter().enumerate() {
-            let branch = wt.short_branch().unwrap_or("detached");
-            let tag = if wt.is_main { "main" } else { "linked" };
+            let branch = wt.short_branch().unwrap_or(&detached_lbl);
+            let tag = if wt.is_main { &main_lbl } else { &linked_lbl };
             let locked = if wt.locked_reason.is_some() {
-                " [locked]"
+                format!(" {locked_lbl}")
             } else {
-                ""
+                String::new()
             };
             let line = format!("wt: {}  ({branch}, {tag}){locked}", wt.dir_name());
             w.text_styled(node.child(10 + idx as u64), context.styles.text.muted, &line);

@@ -59,7 +59,7 @@ fn virtual_row_zero_fences_repo_gen_and_yields_diff_requests() {
     let row = controller
         .virtual_uncommitted()
         .unwrap_or_else(|| panic!("expected Virtual Row 0"));
-    assert_eq!(row.summary_label(), "未提交的更改");
+    assert_eq!(row.summary_label(), crate::workbench_app::i18n::tr("git-uncommitted-label"));
     assert_eq!(row.total_files, 2);
     assert_eq!(row.unstaged_count, 1);
     assert_eq!(row.untracked_count, 1);
@@ -182,7 +182,13 @@ fn four_filter_dropdowns_toggle_select_and_clear_filters_reset_all() {
     assert_eq!(view.filter_candidates.date_presets.len(), 5);
     assert_eq!(
         DatePreset::ALL.map(DatePreset::label),
-        ["全部", "今天", "近 7 天", "近 30 天", "近 1 年",]
+        [
+            crate::workbench_app::i18n::tr("git-date-all"),
+            crate::workbench_app::i18n::tr("git-date-today"),
+            crate::workbench_app::i18n::tr("git-date-7d"),
+            crate::workbench_app::i18n::tr("git-date-30d"),
+            crate::workbench_app::i18n::tr("git-date-1y"),
+        ]
     );
 
     // Apply all 4 filter dimensions + query, then verify `clear_filters()` resets everything.
@@ -236,7 +242,7 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
     assert!(matches!(
         copied,
         CommitMenuExecution::CopiedToClipboard {
-            label: "哈希", ..
+            label: "git-copy-hash-label", ..
         }
     ));
 
@@ -249,7 +255,7 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
     assert!(matches!(
         copied_msg,
         CommitMenuExecution::CopiedToClipboard {
-            label: "提交信息",
+            label: "git-copy-msg-label",
             ..
         }
     ));

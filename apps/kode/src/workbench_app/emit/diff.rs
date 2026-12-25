@@ -40,8 +40,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &
             let props = header::TwoRowHeaderProps {
                 source_label: &diff.path,
                 show_back_to_log: true,
-                left_rev: diff.left_badge,
-                right_rev: diff.right_badge,
+                left_rev: &diff.left_badge,
+                right_rev: &diff.right_badge,
                 hunk_index: diff.active_hunk,
                 hunk_count: diff.hunk_count,
                 added_lines: diff.added_lines,
@@ -214,7 +214,7 @@ fn emit_badges_group(
             writer.text_styled(
                 node.child(1).child(1),
                 context.styles.text.muted,
-                diff.left_badge,
+                &diff.left_badge,
             );
         });
         writer.text_static(node.child(2), context.styles.text.dim, "↔");
@@ -222,7 +222,7 @@ fn emit_badges_group(
             writer.text_styled(
                 node.child(3).child(1),
                 context.styles.text.muted,
-                diff.right_badge,
+                &diff.right_badge,
             );
         });
     });
@@ -279,8 +279,10 @@ fn emit_actions_group(
 ) {
     writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
         if !diff.is_commit_diff {
-            let wt_active = diff.left_badge == "暂存区" && diff.right_badge == "工作区";
-            let idx_active = diff.left_badge == "HEAD" && diff.right_badge == "暂存区";
+            let idx_lbl = crate::workbench_app::i18n::tr("git-diff-side-index");
+            let wt_lbl = crate::workbench_app::i18n::tr("git-diff-side-worktree");
+            let wt_active = diff.left_badge == idx_lbl && diff.right_badge == wt_lbl;
+            let idx_active = diff.left_badge == "HEAD" && diff.right_badge == idx_lbl;
             toolbar_chip(
                 writer,
                 context,

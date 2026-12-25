@@ -3,10 +3,12 @@
 
 //! Real Git and filesystem executors for Wave E Commit panel actions.
 
+use kode_core::i18n::ArgValue;
 use kode_git::{PushExecutionPlan, PushOutcome, UndoLastCommitPlan, plan_push_execution, plan_undo_last_commit};
 
 use crate::workbench_app::controller::git_commit::quick_ops::AmendDraftState;
 use crate::workbench_app::controller::git_commit::{CommitExecution, CommitPushMode};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::PendingPushRetry;
 
@@ -58,7 +60,7 @@ pub(super) fn run_diverged_git_action(
         .map_err(|_| "workbench controller is already borrowed".to_owned())?
         .spawn_commit_git_op(owned, op_label.to_owned(), ok_notice.to_owned())?;
     state.shell.update_prompt = None;
-    state.shell.notice = Some(format!("正在后台执行 {op_label}…"));
+    state.shell.notice = Some(tr_args("git-op-running-bg", &[("op", ArgValue::Str(op_label))]));
     Ok(())
 }
 
@@ -69,6 +71,10 @@ pub(super) fn run_force_with_lease_push(state: &mut WorkbenchState) -> Result<()
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
     let (remote, branch) = controller.resolve_commit_push_target()?;
+    let args = [
+        ("remote", ArgValue::Str(&remote)),
+        ("branch", ArgValue::Str(&branch)),
+    ];
     controller.spawn_commit_git_op(
         vec![
             "push".to_owned(),
@@ -76,11 +82,11 @@ pub(super) fn run_force_with_lease_push(state: &mut WorkbenchState) -> Result<()
             remote.clone(),
             branch.clone(),
         ],
-        format!("安全强推 ({remote}/{branch})"),
-        format!("已安全强推至 {remote}/{branch} (--force-with-lease)"),
+        tr_args("git-force-push-label", &args),
+        tr_args("git-force-push-done", &args),
     )?;
     state.shell.update_prompt = None;
-    state.shell.notice = Some(format!("正在安全强推至 {remote}/{branch}…"));
+    state.shell.notice = Some(tr_args("git-force-push-bg", &args));
     Ok(())
 }
 
@@ -108,13 +114,13 @@ pub(super) fn commit_staged_only(state: &mut WorkbenchState) -> Result<(), Strin
             state.shell.commit_warning = None;
             state.shell.pending_push_retry = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(format!("已仅提交已暂存更改 {short}"));
+            state.shell.notice = Some(tr_args("git-commit-staged-done", &[("short", ArgValue::Str(short))]));
         }
         CommitExecution::HookModified { oid, warning } => {
             state.shell.pending_push_retry = None;
             state.shell.commit_warning = Some(warning);
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(format!("已提交已暂存更改 {short}（被 Hook 修改）"));
+            state.shell.notice = Some(tr_args("git-commit-staged-hook", &[("short", ArgValue::Str(short))]));
         }
         CommitExecution::CommittedPushPending {
             oid,
@@ -132,7 +138,10 @@ pub(super) fn commit_staged_only(state: &mut WorkbenchState) -> Result<(), Strin
                 rejected,
             });
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(format!("提交 {short} 成功，推送待重试：{reason}"));
+            state.shell.notice = Some(tr_args(
+                "git-commit-push-pending",
+                &[("short", ArgValue::Str(short)), ("reason", ArgValue::Str(&reason))],
+            ));
         }
     }
     refresh_undo_snapshot(state);
@@ -151,13 +160,13 @@ pub(super) fn undo_last_commit(state: &mut WorkbenchState) -> Result<(), String>
     if !controller.commit_repo_op_state().is_normal() {
         drop(controller);
         state.shell.commit_composer.undo_snapshot = Some(snapshot);
-        return Err("仓库正在执行变基/合并等操作，无法撤销最近提交".to_owned());
+        return Err(tr("git-undo-busy"));
     }
     match plan_undo_last_commit(inputs) {
         UndoLastCommitPlan::Hidden => {
             drop(controller);
             state.shell.commit_composer.undo_snapshot = Some(snapshot);
-            Err("当前提交不可撤销（未出生分支或已推送至上游）".to_owned())
+            Err(tr("git-undo-hidden"))
         }
         UndoLastCommitPlan::RootCommitDisabled { tooltip } => {
             drop(controller);
@@ -173,11 +182,11 @@ pub(super) fn undo_last_commit(state: &mut WorkbenchState) -> Result<(), String>
                     "--soft".to_owned(),
                     "HEAD~1".to_owned(),
                 ],
-                "软撤销最近提交".to_owned(),
-                "已软撤销最近提交 (git reset --soft HEAD~1)".to_owned(),
+                tr("git-undo-soft-label"),
+                tr("git-undo-soft-done"),
             )?;
             drop(controller);
-            state.shell.notice = Some("正在软撤销最近提交 (git reset --soft HEAD~1)…".to_owned());
+            state.shell.notice = Some(tr("git-undo-soft-bg"));
             Ok(())
         }
     }
@@ -191,18 +200,18 @@ pub(super) fn confirm_undo_root_commit(state: &mut WorkbenchState) -> Result<(),
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
     if !controller.has_head_cached() {
-        return Err("当前分支尚无提交，无法回退根提交".to_owned());
+        return Err(tr("git-undo-root-empty"));
     }
     if controller.has_head_parent_cached() {
-        return Err("HEAD 存在父提交，请使用软撤销而不是删除 HEAD 引用".to_owned());
+        return Err(tr("git-undo-root-has-parent"));
     }
     controller.spawn_commit_git_op(
         vec!["update-ref".to_owned(), "-d".to_owned(), "HEAD".to_owned()],
-        "回退根提交".to_owned(),
-        "已回退根提交至 unborn 分支".to_owned(),
+        tr("git-undo-root-label"),
+        tr("git-undo-root-done"),
     )?;
     drop(controller);
-    state.shell.notice = Some("正在回退根提交…".to_owned());
+    state.shell.notice = Some(tr("git-undo-root-bg"));
     Ok(())
 }
 
@@ -222,12 +231,15 @@ pub(super) fn confirm_push_preview(state: &mut WorkbenchState) -> Result<(), Str
             PushOutcome::Pushed { oid, branch, .. } => {
                 state.shell.pending_push_retry = None;
                 let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-                state.shell.notice = Some(format!("已推送 {short} -> {branch}"));
+                state.shell.notice = Some(tr_args(
+                    "git-push-done",
+                    &[("short", ArgValue::Str(short)), ("branch", ArgValue::Str(&branch))],
+                ));
                 Ok(())
             }
-            PushOutcome::Rejected { reason, .. } => Err(format!("推送被拒绝: {reason}")),
-            PushOutcome::Failed { reason, .. } => Err(format!("推送失败: {reason}")),
-            _ => Err("推送返回未知状态".to_owned()),
+            PushOutcome::Rejected { reason, .. } => Err(tr_args("git-push-rejected", &[("reason", ArgValue::Str(&reason))])),
+            PushOutcome::Failed { reason, .. } => Err(tr_args("git-push-failed", &[("reason", ArgValue::Str(&reason))])),
+            _ => Err(tr("git-push-unknown")),
         };
     }
     let mut pushed_count = 0_usize;
@@ -235,9 +247,12 @@ pub(super) fn confirm_push_preview(state: &mut WorkbenchState) -> Result<(), Str
         match plan_push_execution(preview) {
             PushExecutionPlan::Skip => {}
             PushExecutionPlan::BlockedDiverged => {
-                return Err(format!(
-                    "仓库 {} 分支 {} 已分叉，请先解决分叉或确认 --force-with-lease",
-                    preview.label, preview.local_branch
+                return Err(tr_args(
+                    "git-push-blocked-diverged",
+                    &[
+                        ("repo", ArgValue::Str(&preview.label)),
+                        ("branch", ArgValue::Str(&preview.local_branch)),
+                    ],
                 ));
             }
             PushExecutionPlan::Push {
@@ -258,15 +273,21 @@ pub(super) fn confirm_push_preview(state: &mut WorkbenchState) -> Result<(), Str
                 let count = preview.commits.len();
                 controller.spawn_commit_git_op(
                     args,
-                    format!("推送 {}", preview.label),
-                    format!("已推送 {count} 个提交至 {}", preview.label),
+                    tr_args("git-push-repo-label", &[("label", ArgValue::Str(&preview.label))]),
+                    tr_args(
+                        "git-push-repo-done",
+                        &[
+                            ("count", ArgValue::Int(count as i64)),
+                            ("label", ArgValue::Str(&preview.label)),
+                        ],
+                    ),
                 )?;
                 pushed_count += count;
             }
         }
     }
     drop(controller);
-    state.shell.notice = Some(format!("正在后台推送 {pushed_count} 个提交…"));
+    state.shell.notice = Some(tr_args("git-push-bg", &[("count", ArgValue::Int(pushed_count as i64))]));
     Ok(())
 }
 
@@ -288,7 +309,7 @@ pub(super) fn append_to_gitignore(
         || normalized.starts_with('/')
         || normalized.split('/').any(|seg| seg == "..")
     {
-        return Err(format!("非法 .gitignore 路径: {rel_path}"));
+        return Err(tr_args("git-gitignore-invalid", &[("path", ArgValue::Str(&rel_path))]));
     }
     let mut controller = state
         .controller
@@ -299,9 +320,9 @@ pub(super) fn append_to_gitignore(
     drop(controller);
     refresh_undo_snapshot(state);
     state.shell.notice = Some(if added {
-        format!("已加入 .gitignore: {normalized}")
+        tr_args("git-gitignore-added", &[("path", ArgValue::Str(&normalized))])
     } else {
-        format!(".gitignore 已包含: {normalized}")
+        tr_args("git-gitignore-exists", &[("path", ArgValue::Str(&normalized))])
     });
     Ok(())
 }

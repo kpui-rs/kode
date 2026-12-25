@@ -328,7 +328,8 @@ fn git_log_load_more_exposes_page_two_and_pins_against_concurrent_commit() {
 
     let page1_texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     assert!(page1_texts.iter().any(|t| t.contains("hist-commit-36")));
-    assert!(page1_texts.iter().any(|t| t.contains("加载更多提交")));
+    let load_more_label = crate::workbench_app::i18n::tr("git-log-load-more");
+    assert!(page1_texts.iter().any(|t| t.contains(&load_more_label)));
     assert!(
         !page1_texts.iter().any(|t| t.contains("hist-commit-01")),
         "page 2 commit should not be emitted before Load More"
@@ -384,7 +385,7 @@ fn git_log_load_more_exposes_page_two_and_pins_against_concurrent_commit() {
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
     let filtered_texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     assert!(
-        filtered_texts.iter().any(|t| t.contains("加载更多提交")),
+        filtered_texts.iter().any(|t| t.contains(&load_more_label)),
         "Load More must remain clickable when filtered page 1 has 0 matches"
     );
 }

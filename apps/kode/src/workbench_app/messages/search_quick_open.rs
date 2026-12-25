@@ -3,11 +3,13 @@
 
 //! Wave 8 reducer handlers for Project Switcher, Quick Open, Tab Context Menu, and Split groups.
 
+use kode_core::i18n::ArgValue;
 use kpui::platform::PlatformCommand;
 
 use super::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::emit::editor::tab_menu::TabContextMenuAction;
 use crate::workbench_app::emit::overlays::project_switcher::open_folder_dialog_command;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::quick_open::{QuickOpenAccept, QuickOpenAction, QuickOpenMode};
 use crate::workbench_app::shell_state::ActiveInput;
 
@@ -192,7 +194,10 @@ pub(crate) fn sync_quick_open_after_workspace_switch(
     qo.set_workspace_gen(workspace_gen);
     qo.loading = true;
     state.lsp_bridge.on_workspace_switched();
-    state.shell.notice = Some(format!("已切换工作区：{workspace_title}"));
+    state.shell.notice = Some(tr_args(
+        "dialog-workspace-switched",
+        &[("title", ArgValue::Str(workspace_title))],
+    ));
 }
 
 /// Applies one accepted Quick Open entry across Files, Go-to-Line, Commands, and Symbols.
@@ -288,7 +293,7 @@ pub(crate) fn apply_quick_open_accept(
                 Ok(())
             }
             QuickOpenAction::GoToDefinition => {
-                state.shell.notice = Some("跳转定义将在 LSP 闭环中启用".to_string());
+                state.shell.notice = Some(tr("dialog-goto-def-pending"));
                 Ok(())
             }
             QuickOpenAction::Command(cmd) => {
@@ -411,7 +416,7 @@ fn reduce_tab_context_action(
             c.open_active_in_secondary_split()
         }),
         TabContextMenuAction::MoveToNewWindow => {
-            state.shell.notice = Some("已请求在新窗口打开标签页".to_string());
+            state.shell.notice = Some(tr("dialog-move-tab-new-window"));
             Ok(())
         }
         TabContextMenuAction::CopyRelativePath => {

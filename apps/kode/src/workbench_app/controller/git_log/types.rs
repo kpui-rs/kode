@@ -16,8 +16,8 @@ use super::lane_navigation::LogPlacement;
 #[derive(Clone, Debug)]
 pub(crate) struct DiffViewData {
     pub(crate) path: String,
-    pub(crate) left_badge: &'static str,
-    pub(crate) right_badge: &'static str,
+    pub(crate) left_badge: String,
+    pub(crate) right_badge: String,
     pub(crate) left_header: String,
     pub(crate) right_header: String,
     pub(crate) layout: DiffViewLayout,

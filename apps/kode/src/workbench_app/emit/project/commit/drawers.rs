@@ -6,6 +6,7 @@
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::i18n::tr;
 
 /// Hover card slide-in delay matching `git/02` §4.3.
 #[cfg_attr(not(test), allow(dead_code, reason = "Blueprint hover card timing constant."))]
@@ -53,13 +54,13 @@ impl CommitDrawersState {
 /// Emits collapsed-by-default Stashes, Worktrees, and Recent History drawers under the tree.
 pub(crate) fn emit_drawers(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let drawers = &context.shell.commit_drawers;
-    let stash_label = "贮藏 (0)";
-    let wt_label = "工作树 (1)";
-    let recent_label = "最近历史";
+    let stash_label = tr("git-drawer-stashes");
+    let wt_label = tr("git-drawer-worktrees");
+    let recent_label = tr("git-drawer-recent");
     writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
-        emit_drawer_header(writer, context, node.child(1), stash_label, drawers.stashes_open);
-        emit_drawer_header(writer, context, node.child(2), wt_label, drawers.worktrees_open);
-        emit_drawer_header(writer, context, node.child(3), recent_label, drawers.recent_open);
+        emit_drawer_header(writer, context, node.child(1), &stash_label, drawers.stashes_open);
+        emit_drawer_header(writer, context, node.child(2), &wt_label, drawers.worktrees_open);
+        emit_drawer_header(writer, context, node.child(3), &recent_label, drawers.recent_open);
         if drawers.recent_open && drawers.hover_card_visible
             && let Some(oid) = &drawers.hover_commit_oid
         {

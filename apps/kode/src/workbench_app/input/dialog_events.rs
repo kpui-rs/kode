@@ -3,11 +3,13 @@
 
 //! Wave 8 event bridge for Quick Open shortcuts/modal, `FolderDialogResult`, and `HostActionError`.
 
+use kode_core::i18n::ArgValue;
 use kpui::platform::PlatformEvent;
 
 use super::quick_open::{
     QuickOpenInputOutcome, handle_quick_open_key, handle_quick_open_text, match_quick_open_shortcut,
 };
+use crate::workbench_app::i18n::tr_args;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::search_quick_open::{
     apply_quick_open_accept, open_quick_open, sync_quick_open_after_workspace_switch,
@@ -59,7 +61,13 @@ pub(super) fn try_handle_w8_event(
             reason,
         } => {
             if *window == state.window_id {
-                state.shell.notice = Some(format!("系统操作失败 ({action})：{reason}"));
+                state.shell.notice = Some(tr_args(
+                    "dialog-host-action-failed",
+                    &[
+                        ("action", ArgValue::Str(action)),
+                        ("reason", ArgValue::Str(reason)),
+                    ],
+                ));
                 return Some(true);
             }
             Some(false)

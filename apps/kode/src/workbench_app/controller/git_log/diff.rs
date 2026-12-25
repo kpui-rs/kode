@@ -160,7 +160,7 @@ impl GitLogController {
                 }
                 self.diff_scroll_row = 0;
                 self.reset_diff_horizontal_scroll();
-                let is_conflict = matches!(localized_diff_sides(doc.mode()), ("CONFLICT", _, _, _) | (_, "CONFLICT", _, _));
+                let is_conflict = matches!(doc.mode().side_badges(), ("CONFLICT", _) | (_, "CONFLICT"));
                 let doc_path = doc.path().to_owned();
                 self.diff_doc = Some(doc);
                 self.request_diff_extras_async(&doc_path, is_conflict);
@@ -445,23 +445,22 @@ impl GitLogController {
         let vp_state = self.current_diff_viewport_state();
         let (left_badge, right_badge, left_header, right_header) = localized_diff_sides(doc.mode());
         let summary_notice = doc.summary().map(|summary| {
-            format!(
-                "差异摘要回退：{:?}（旧 {} B / 新 {} B）",
-                summary.reason, summary.old_bytes, summary.new_bytes
-            )
+            let reason = format!("{:?}", summary.reason);
+            let args = [
+                ("reason", kode_core::i18n::ArgValue::Str(&reason)),
+                ("old", kode_core::i18n::ArgValue::Int(summary.old_bytes as i64)),
+                ("new", kode_core::i18n::ArgValue::Int(summary.new_bytes as i64)),
+            ];
+            crate::workbench_app::i18n::tr_args("git-diff-summary-fallback", &args)
         });
         let rows = doc.visible_rows();
         let total_rows = visual_row_count_wrapped(&rows, self.diff_layout, vp_state.word_wrap);
         let window_rows = self.diff_visible_rows.max(1);
-        let scroll_row = self
-            .diff_scroll_row
-            .min(max_diff_scroll_row(total_rows, window_rows));
-        let viewport_top = scroll_row as f64 * DIFF_ROW_HEIGHT_PX;
-        let viewport_bottom = (scroll_row + window_rows) as f64 * DIFF_ROW_HEIGHT_PX;
-        let connectors =
-            compute_visible_connectors(&rows, DIFF_ROW_HEIGHT_PX, viewport_top, viewport_bottom)
-                .unwrap_or_default();
-        let extras = self.cached_diff_extras(doc.path(), left_badge == "CONFLICT" || right_badge == "CONFLICT");
+        let scroll_row = self.diff_scroll_row.min(max_diff_scroll_row(total_rows, window_rows));
+        let (vp_top, vp_bot) = (scroll_row as f64 * DIFF_ROW_HEIGHT_PX, (scroll_row + window_rows) as f64 * DIFF_ROW_HEIGHT_PX);
+        let connectors = compute_visible_connectors(&rows, DIFF_ROW_HEIGHT_PX, vp_top, vp_bot).unwrap_or_default();
+        let (raw_left, raw_right) = doc.mode().side_badges();
+        let extras = self.cached_diff_extras(doc.path(), raw_left == "CONFLICT" || raw_right == "CONFLICT");
         Some(DiffViewData {
             path: doc.path().to_owned(),
             left_badge,
