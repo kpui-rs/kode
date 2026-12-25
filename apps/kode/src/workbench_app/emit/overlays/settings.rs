@@ -19,6 +19,7 @@ use kpui::render::IconSource;
 use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, icon_button_a11y, key, text_button};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 
 /// Canonical Settings Center card width (logical px).
@@ -49,10 +50,10 @@ pub(crate) const SETTINGS_SWITCH_W_PX: f32 = 32.0;
 #[cfg(test)]
 pub(crate) const SETTINGS_SWITCH_H_PX: f32 = 18.0;
 
-/// Sidebar groups organizing all 16 categories in blueprint order.
+/// Sidebar groups organizing all 16 categories in blueprint order (Fluent message keys).
 const SIDEBAR_GROUPS: [(&str, [SettingsCategory16; 4], usize); 5] = [
     (
-        "基础",
+        "settings-group-basic",
         [
             SettingsCategory16::General,
             SettingsCategory16::Appearance,
@@ -62,7 +63,7 @@ const SIDEBAR_GROUPS: [(&str, [SettingsCategory16; 4], usize); 5] = [
         4,
     ),
     (
-        "语言与格式",
+        "settings-group-lang",
         [
             SettingsCategory16::Markdown,
             SettingsCategory16::Format,
@@ -72,7 +73,7 @@ const SIDEBAR_GROUPS: [(&str, [SettingsCategory16; 4], usize); 5] = [
         4,
     ),
     (
-        "工具",
+        "settings-group-tools",
         [
             SettingsCategory16::Terminal,
             SettingsCategory16::Debug,
@@ -82,7 +83,7 @@ const SIDEBAR_GROUPS: [(&str, [SettingsCategory16; 4], usize); 5] = [
         3,
     ),
     (
-        "扩展与功能",
+        "settings-group-extensions",
         [
             SettingsCategory16::Plugins,
             SettingsCategory16::Ai,
@@ -92,7 +93,7 @@ const SIDEBAR_GROUPS: [(&str, [SettingsCategory16; 4], usize); 5] = [
         3,
     ),
     (
-        "系统",
+        "settings-group-system",
         [
             SettingsCategory16::Keys,
             SettingsCategory16::About,
@@ -145,36 +146,41 @@ const CATEGORY_ROUTE_ORDER: [SettingsCategory16; 16] = [
     SettingsCategory16::Modules,
 ];
 
-/// Localized sidebar display title preserving existing Chinese category labels.
-const fn category_label_zh(category: SettingsCategory16) -> &'static str {
+/// Returns the Fluent message key for a Settings category's localized sidebar title.
+const fn category_label_key(category: SettingsCategory16) -> &'static str {
     match category {
-        SettingsCategory16::General => "通用",
-        SettingsCategory16::Appearance => "外观",
-        SettingsCategory16::Editor => "编辑器",
-        SettingsCategory16::Files => "搜索",
-        SettingsCategory16::Markdown => "Markdown",
-        SettingsCategory16::Format => "格式化",
-        SettingsCategory16::LanguageServices => "LSP",
-        SettingsCategory16::Git => "Git",
-        SettingsCategory16::Terminal => "终端",
-        SettingsCategory16::Debug => "调试",
-        SettingsCategory16::Remote => "远程",
-        SettingsCategory16::Plugins => "插件",
-        SettingsCategory16::Ai => "AI",
-        SettingsCategory16::Modules => "模块",
-        SettingsCategory16::Keys => "快捷键",
-        SettingsCategory16::About => "关于",
+        SettingsCategory16::General => "settings-cat-general",
+        SettingsCategory16::Appearance => "settings-cat-appearance",
+        SettingsCategory16::Editor => "settings-cat-editor",
+        SettingsCategory16::Files => "settings-cat-files",
+        SettingsCategory16::Markdown => "settings-cat-markdown",
+        SettingsCategory16::Format => "settings-cat-format",
+        SettingsCategory16::LanguageServices => "settings-cat-lsp",
+        SettingsCategory16::Git => "settings-cat-git",
+        SettingsCategory16::Terminal => "settings-cat-terminal",
+        SettingsCategory16::Debug => "settings-cat-debug",
+        SettingsCategory16::Remote => "settings-cat-remote",
+        SettingsCategory16::Plugins => "settings-cat-plugins",
+        SettingsCategory16::Ai => "settings-cat-ai",
+        SettingsCategory16::Modules => "settings-cat-modules",
+        SettingsCategory16::Keys => "settings-cat-keys",
+        SettingsCategory16::About => "settings-cat-about",
     }
 }
 
-/// Returns whether a 16-category sidebar entry matches `query` (English or Chinese).
+/// Returns the localized sidebar display title for a Settings category.
+fn category_label(category: SettingsCategory16) -> String {
+    tr(category_label_key(category))
+}
+
+/// Returns whether a 16-category sidebar entry matches `query` (English or localized).
 pub(crate) fn category16_matches_query(category: SettingsCategory16, query: &str) -> bool {
     let trimmed = query.trim().to_ascii_lowercase();
     if trimmed.is_empty() {
         return true;
     }
     category.label().to_ascii_lowercase().contains(&trimmed)
-        || category_label_zh(category)
+        || category_label(category)
             .to_ascii_lowercase()
             .contains(&trimmed)
         || category.keywords().to_ascii_lowercase().contains(&trimmed)
@@ -216,10 +222,11 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
             context.styles.shell.settings.header_group,
             |writer| {
                 writer.icon(node.child(2), IconId::Settings, context.styles.text.muted);
-                writer.text_static(
+                let title = tr("settings-title");
+                writer.text_styled(
                     node.child(3),
                     context.styles.shell.settings.header_title,
-                    "设置",
+                    &title,
                 );
                 if !context.shell.settings.workspace_trusted {
                     let badge_node = node.child(4);
@@ -228,7 +235,7 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
                         context,
                         Command::SettingsToggleWorkspaceTrust,
                     ));
-                    writer.a11y(SemanticRole::ToggleButton, "信任工作区");
+                    writer.a11y(SemanticRole::ToggleButton, &tr("settings-trust-toggle"));
                     widgets::trust_badge(writer, context, badge_node.child(1), true);
                     writer.end();
                 }
@@ -239,24 +246,26 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
             context.styles.shell.settings.header_group,
             |writer| {
                 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
-                for (idx, (label, action)) in [
-                    ("打开 JSON", SettingsH3Action::OpenJson),
-                    ("标签打开", SettingsH3Action::OpenInTab),
-                    ("导出", SettingsH3Action::ExportSettings),
-                    ("导入", SettingsH3Action::ImportSettings),
+                for (idx, (label_key, action)) in [
+                    ("settings-open-json", SettingsH3Action::OpenJson),
+                    ("settings-open-tab", SettingsH3Action::OpenInTab),
+                    ("settings-export", SettingsH3Action::ExportSettings),
+                    ("settings-import", SettingsH3Action::ImportSettings),
                 ]
                 .into_iter()
                 .enumerate()
                 {
+                    let label = tr(label_key);
                     text_button(
                         writer,
                         node.child(10 + idx as u64),
                         context.styles.shell.settings.header_btn,
-                        label,
+                        &label,
                         context.styles.text.muted,
                         widgets::h3_action(context, action),
                     );
                 }
+                let close_lbl = tr("settings-close");
                 icon_button_a11y(
                     writer,
                     node.child(5),
@@ -264,7 +273,7 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
                     IconId::Close,
                     context.styles.text.muted,
                     command_action(context, Command::ToggleSettings),
-                    (SemanticRole::Button, "关闭设置"),
+                    (SemanticRole::Button, &close_lbl),
                 );
             },
         );
@@ -288,10 +297,11 @@ fn emit_sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: No
             if group_matches.is_empty() {
                 continue;
             }
-            writer.text_static(
+            let group_label = tr(group_title);
+            writer.text_styled(
                 node.child(200 + group_idx as u64),
                 context.styles.shell.settings.group_label,
-                group_title,
+                &group_label,
             );
             for cat in group_matches {
                 matched += 1;
@@ -310,17 +320,19 @@ fn emit_sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: No
                 } else {
                     context.styles.text.muted
                 };
+                let cat_label = category_label(cat);
                 let row = node.child(index as u64);
                 writer.begin_container(row, style);
                 writer.on_click(command_action(context, Command::SettingsCategory(index)));
-                writer.a11y(SemanticRole::ListItem, category_label_zh(cat));
+                writer.a11y(SemanticRole::ListItem, &cat_label);
                 writer.icon_source(row.child(1), category_icon(cat), foreground);
-                writer.text_static(row.child(2), foreground, category_label_zh(cat));
+                writer.text_styled(row.child(2), foreground, &cat_label);
                 writer.end();
             }
         }
         if matched == 0 {
-            writer.text_static(node.child(101), context.styles.text.dim, "未找到匹配分类");
+            let empty = tr("settings-no-match");
+            writer.text_styled(node.child(101), context.styles.text.dim, &empty);
         }
     });
 }
@@ -335,15 +347,17 @@ fn emit_search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     };
     writer.begin_container(node, box_style);
     writer.on_click(command_action(context, Command::SettingsFocusSearch));
-    writer.a11y(SemanticRole::TextBox, "搜索设置");
+    writer.a11y(SemanticRole::TextBox, &tr("settings-search-a11y"));
     writer.icon(node.child(1), IconId::Search, context.styles.text.dim);
+    let placeholder = tr("settings-search-placeholder");
     let (label, style) = if settings.search_query.is_empty() {
-        ("搜索设置…", context.styles.text.dim)
+        (placeholder.as_str(), context.styles.text.dim)
     } else {
         (settings.search_query.as_str(), context.styles.text.body)
     };
     writer.text_styled(node.child(2), style, label);
     if !settings.search_query.is_empty() {
+        let clear_lbl = tr("settings-clear-search");
         icon_button_a11y(
             writer,
             node.child(3),
@@ -351,7 +365,7 @@ fn emit_search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             IconId::Close,
             context.styles.text.dim,
             command_action(context, Command::SettingsClearSearch),
-            (SemanticRole::Button, "清空搜索"),
+            (SemanticRole::Button, &clear_lbl),
         );
     }
     writer.end();
@@ -370,10 +384,11 @@ fn emit_content(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: No
     let node = parent.child(2);
     let category = active_category(context);
     writer.container(node, context.styles.shell.settings.main_col, |writer| {
+        let title = category_label(category);
         writer.text_styled(
             node.child(1),
             context.styles.text.title,
-            category_label_zh(category),
+            &title,
         );
         widgets::modified_bar(writer, context, node.child(2));
         match category {

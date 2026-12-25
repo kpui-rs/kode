@@ -59,10 +59,10 @@ enum CliMode {
 fn build_startup_window_config(settings: &WorkbenchSettings) -> Result<WindowConfig, String> {
     settings
         .validate()
-        .map_err(|error| format!("Kode startup settings rejected: {error}"))?;
+        .map_err(|error| format!("Kode startup settings rejected: {error}"))?; // I18N-ALLOW: CLI stderr error before UI init
     WindowConfig::try_new(WINDOW_TITLE, DEFAULT_VIEWPORT)
         .map(|config| config.with_decorations(false))
-        .map_err(|error| format!("Kode window descriptor rejected: {error}"))
+        .map_err(|error| format!("Kode window descriptor rejected: {error}")) // I18N-ALLOW: CLI stderr error before UI init
 }
 
 /// Parses `--renderer` value (`gpu`, `cpu`, `auto`).
@@ -72,7 +72,7 @@ fn parse_renderer_value(raw: &str) -> Result<RenderBackendPreference, String> {
         "gpu" | "d3d11" => Ok(RenderBackendPreference::Gpu),
         "cpu" | "software" => Ok(RenderBackendPreference::Cpu),
         other => Err(format!(
-            "unknown renderer '{other}'. Expected one of: auto, gpu, cpu"
+            "unknown renderer '{other}'. Expected one of: auto, gpu, cpu" // I18N-ALLOW: CLI stderr flag usage error
         )),
     }
 }

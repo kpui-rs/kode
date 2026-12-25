@@ -83,7 +83,7 @@ fn en_us_and_zh_cn_have_full_key_param_and_ref_parity() {
     }
 }
 
-fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 66] {
+fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 76] {
     [
         ("count", ArgValue::Int(0)),
         ("name", ArgValue::Str("main.rs")),
@@ -150,6 +150,16 @@ fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 66] {
         ("tracked", ArgValue::Int(2)),
         ("unstaged", ArgValue::Int(1)),
         ("untracked", ArgValue::Int(1)),
+        ("alt", ArgValue::Str("diagram")),
+        ("backdrop", ArgValue::Str("Dark")),
+        ("format", ArgValue::Str("PNG")),
+        ("height", ArgValue::Int(600)),
+        ("nodes", ArgValue::Int(12)),
+        ("paths", ArgValue::Int(4)),
+        ("scope", ArgValue::Str("Workspace")),
+        ("src", ArgValue::Str("a.png")),
+        ("width", ArgValue::Int(800)),
+        ("zoom", ArgValue::Int(100)),
         ("total", ArgValue::Int(37)),
     ]
 }

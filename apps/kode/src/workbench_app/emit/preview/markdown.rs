@@ -120,7 +120,13 @@ fn emit_block(
             emit_aligned_table(writer, context, node, headers, rows);
         }
         RichMarkdownBlock::Image { alt, src, .. } => {
-            let label = format!("[Image: {alt}] ({src})");
+            let label = crate::workbench_app::i18n::tr_args(
+                "editor-preview-image-alt",
+                &[
+                    ("alt", kode_core::i18n::ArgValue::Str(alt)),
+                    ("src", kode_core::i18n::ArgValue::Str(src)),
+                ],
+            );
             writer.text_styled(node, context.styles.text.accent, &label);
         }
     }

@@ -2,6 +2,7 @@
 
 //! Compact 34px v5 topbar with left 32px menu slot, project/branch pills, search, settings, and 28px controls.
 
+use kode_core::i18n::ArgValue;
 use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
@@ -10,18 +11,20 @@ use super::common::{RenderContext, command_action, icon_button_a11y, key, spacer
 use crate::workbench_app::geometry::COMPACT_BRANCH_THRESHOLD;
 #[cfg(test)]
 use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{Command, WindowAction};
 
 /// Emits the leading and trailing v5 topbar groups (no theme toggle button in top bar).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     writer.begin_container(key("kode/topbar"), styles.frame.topbar);
-    writer.a11y(SemanticRole::Toolbar, "顶部标题栏");
+    writer.a11y(SemanticRole::Toolbar, &tr("topbar-a11y-bar"));
     {
         writer.container(
             key("kode/topbar/left"),
             styles.frame.topbar_group,
             |writer| {
+                let menu_lbl = tr("topbar-a11y-menu");
                 icon_button_a11y(
                     writer,
                     key("kode/topbar/menu"),
@@ -29,7 +32,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     IconId::Menu,
                     context.styles.text.inherit,
                     command_action(context, Command::ToggleMenuPopup),
-                    (SemanticRole::Button, "主菜单"),
+                    (SemanticRole::Button, &menu_lbl),
                 );
                 emit_project_pill(writer, context);
                 if context.viewport.width.0 >= COMPACT_BRANCH_THRESHOLD {
@@ -50,6 +53,7 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
         key("kode/topbar/right"),
         styles.frame.topbar_group,
         |writer| {
+            let search_lbl = tr("topbar-a11y-search");
             icon_button_a11y(
                 writer,
                 key("kode/topbar/search"),
@@ -57,8 +61,9 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
                 IconId::Search,
                 context.styles.text.inherit,
                 command_action(context, Command::OpenQuickOpenFiles),
-                (SemanticRole::Button, "搜索文件"),
+                (SemanticRole::Button, &search_lbl),
             );
+            let settings_lbl = tr("topbar-a11y-settings");
             icon_button_a11y(
                 writer,
                 key("kode/topbar/settings"),
@@ -66,16 +71,17 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
                 IconId::Settings,
                 context.styles.text.inherit,
                 command_action(context, Command::ToggleSettings),
-                (SemanticRole::Button, "设置"),
+                (SemanticRole::Button, &settings_lbl),
             );
-            for (index, (icon, action, button_style, label)) in [
-                (IconId::WindowMinimize, WindowAction::Minimize, styles.controls.window_button_min, "最小化"),
-                (IconId::WindowMaximize, WindowAction::Maximize, styles.controls.window_button_max, "最大化"),
-                (IconId::WindowClose, WindowAction::Close, styles.controls.window_close_button, "关闭窗口"),
+            for (index, (icon, action, button_style, label_key)) in [
+                (IconId::WindowMinimize, WindowAction::Minimize, styles.controls.window_button_min, "topbar-a11y-minimize"),
+                (IconId::WindowMaximize, WindowAction::Maximize, styles.controls.window_button_max, "topbar-a11y-maximize"),
+                (IconId::WindowClose, WindowAction::Close, styles.controls.window_close_button, "topbar-a11y-close"),
             ]
             .into_iter()
             .enumerate()
             {
+                let label = tr(label_key);
                 icon_button_a11y(
                     writer,
                     key("kode/topbar/window").child(index as u64),
@@ -83,7 +89,7 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
                     icon,
                     context.styles.text.inherit,
                     context.routes.window_action.bind(action.raw()),
-                    (SemanticRole::Button, label),
+                    (SemanticRole::Button, &label),
                 );
             }
         },
@@ -96,7 +102,10 @@ fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/topbar/project");
     writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleProjectPopup));
-    writer.a11y(SemanticRole::Button, &format!("切换项目 {}", context.view.title));
+    writer.a11y(
+        SemanticRole::Button,
+        &tr_args("topbar-a11y-project", &[("title", ArgValue::Str(&context.view.title))]),
+    );
     writer.begin_container(node.child(1), styles.controls.badge);
     writer.text_static(node.child(2), context.styles.text.white, "KO");
     writer.end();
@@ -142,7 +151,10 @@ fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/topbar/branch");
     writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleBranchPopup));
-    writer.a11y(SemanticRole::Button, &format!("切换分支 {}", context.view.branch));
+    writer.a11y(
+        SemanticRole::Button,
+        &tr_args("topbar-a11y-branch", &[("branch", ArgValue::Str(&context.view.branch))]),
+    );
     writer.icon_source(
         node.child(1),
         KodeIcon::GitBranch.source(),

@@ -35,7 +35,7 @@ impl KodeWorkbench {
                     Some(document_id),
                     Some(resource_id),
                     format!(
-                        "Dirty document {} has {} owning view(s).",
+                        "Dirty document {} has {} owning view(s).", // I18N-ALLOW: internal close blocker diagnostic
                         document_id.raw(),
                         entry.view_count()
                     ),
@@ -43,7 +43,7 @@ impl KodeWorkbench {
             }
             if publication_ids.contains(&document_id) || save_phase_pending(buffer.save_phase()) {
                 let detail = self.save_issues.get(&document_id).map_or_else(
-                    || format!("Save is in {:?} phase.", buffer.save_phase()),
+                    || format!("Save is in {:?} phase.", buffer.save_phase()), // I18N-ALLOW: internal close blocker diagnostic
                     |record| record.notice().to_string(),
                 );
                 publications.insert(
@@ -71,7 +71,7 @@ impl KodeWorkbench {
                         Some(document_id),
                         Some(resource_id),
                         format!(
-                            "WAL revision {} is not durable through revision {}.",
+                            "WAL revision {} is not durable through revision {}.", // I18N-ALLOW: internal close blocker diagnostic
                             buffer.durable_revision().raw(),
                             buffer.queued_revision().raw()
                         ),
@@ -98,7 +98,7 @@ impl KodeWorkbench {
                     None,
                     None,
                     format!(
-                        "Terminal session {} ({:?}) is still active or uncertain.",
+                        "Terminal session {} ({:?}) is still active or uncertain.", // I18N-ALLOW: internal close blocker diagnostic
                         summary.id().raw(),
                         summary.state()
                     ),
@@ -251,7 +251,7 @@ impl KodeWorkbench {
         }
         if unsavable > 0 {
             return Err(format!(
-                "{unsavable} untitled or Welcome tab(s) cannot be saved automatically; discard or cancel"
+                "{unsavable} untitled or Welcome tab(s) cannot be saved automatically; discard or cancel" // I18N-ALLOW: internal close error detail
             ));
         }
         Ok(saved)

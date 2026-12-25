@@ -128,7 +128,7 @@ fn emit_workers_and_slow_ops(
 ) {
     let w = &hub.active_workers;
     let workers = format!(
-        "Git {} LSP {} Srch {} PTY {} Wtch {} Plg {}",
+        "Git {} LSP {} Srch {} PTY {} Wtch {} Plg {}", // I18N-ALLOW: developer perf telemetry abbreviations
         w[WorkerSlot::Git as usize],
         w[WorkerSlot::Lsp as usize],
         w[WorkerSlot::Search as usize],
@@ -140,7 +140,7 @@ fn emit_workers_and_slow_ops(
         wr.text_styled(node.child(1), context.styles.text.muted, &workers);
         if hub.ui_thread_fs_reads_in_emit > 0 || hub.ui_thread_git_spawns > 0 {
             let alert = format!(
-                "VIOLATION emit fs={} git={}",
+                "VIOLATION emit fs={} git={}", // I18N-ALLOW: developer perf telemetry alert
                 hub.ui_thread_fs_reads_in_emit, hub.ui_thread_git_spawns
             );
             wr.text_styled(node.child(2), context.styles.text.error, &alert);

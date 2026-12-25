@@ -36,14 +36,20 @@ pub(crate) enum LspServerStatus {
 }
 
 impl LspServerStatus {
-    /// Returns a concise UI label for Settings and status display.
+    /// Returns a concise localized UI label for Settings and status display.
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::Idle => "未启动（内置会话）".to_string(),
-            Self::BlockedUntrusted => "已阻止（需信任工作区）".to_string(),
-            Self::Disabled => "已禁用".to_string(),
-            Self::Running(name) => format!("运行中：{name}"),
-            Self::Failed(reason) => format!("失败：{reason}"),
+            Self::Idle => crate::workbench_app::i18n::tr("settings-lsp-idle"),
+            Self::BlockedUntrusted => crate::workbench_app::i18n::tr("settings-lsp-blocked"),
+            Self::Disabled => crate::workbench_app::i18n::tr("settings-lsp-disabled"),
+            Self::Running(name) => crate::workbench_app::i18n::tr_args(
+                "settings-lsp-running",
+                &[("name", kode_core::i18n::ArgValue::Str(name))],
+            ),
+            Self::Failed(reason) => crate::workbench_app::i18n::tr_args(
+                "settings-lsp-failed",
+                &[("reason", kode_core::i18n::ArgValue::Str(reason))],
+            ),
         }
     }
 }
@@ -92,7 +98,7 @@ impl LspIntegration {
         let (transport, peer) = ChannelTransport::pair();
         let session = Arc::new(
             LspSession::new(Arc::new(transport))
-                .map_err(|error| format!("LSP session startup failed: {error:?}"))?,
+                .map_err(|error| format!("LSP session startup failed: {error:?}"))?, // I18N-ALLOW: internal LSP diagnostic error
         );
         let client = LspFeatureClient::new(Arc::clone(&session), Duration::from_secs(2));
         let formatter = FormatterPipeline::new(
@@ -152,7 +158,7 @@ impl LspIntegration {
         let transport = match StdioTransport::spawn(trimmed, args) {
             Ok(transport) => Arc::new(transport),
             Err(error) => {
-                let message = format!("LSP server launch failed: {error:?}");
+                let message = format!("LSP server launch failed: {error:?}"); // I18N-ALLOW: internal LSP diagnostic error
                 self.status = LspServerStatus::Failed(message.clone());
                 return Err(message);
             }
@@ -175,7 +181,7 @@ impl LspIntegration {
         root_uri: Option<&str>,
     ) -> Result<(), String> {
         if let Err(error) = self.session.restart(transport) {
-            let message = format!("LSP session restart failed: {error:?}");
+            let message = format!("LSP session restart failed: {error:?}"); // I18N-ALLOW: internal LSP diagnostic error
             self.status = LspServerStatus::Failed(message.clone());
             return Err(message);
         }
@@ -183,19 +189,19 @@ impl LspIntegration {
             .session
             .initialize_workspace(root_uri, HANDSHAKE_TIMEOUT, CancellationToken::default())
             .map_err(|e| {
-                let msg = format!("LSP initialize request failed: {e:?}");
+                let msg = format!("LSP initialize request failed: {e:?}"); // I18N-ALLOW: internal LSP diagnostic error
                 self.status = LspServerStatus::Failed(msg.clone());
                 msg
             })?;
         let resp = req.recv_timeout(HANDSHAKE_TIMEOUT).map_err(|e| {
-            let msg = format!("LSP initialize handshake failed: {e:?}");
+            let msg = format!("LSP initialize handshake failed: {e:?}"); // I18N-ALLOW: internal LSP diagnostic error
             self.status = LspServerStatus::Failed(msg.clone());
             msg
         })?;
         self.session
             .accept_initialize_response(&resp.response)
             .map_err(|e| {
-                let msg = format!("LSP initialize capabilities rejected: {e:?}");
+                let msg = format!("LSP initialize capabilities rejected: {e:?}"); // I18N-ALLOW: internal LSP diagnostic error
                 self.status = LspServerStatus::Failed(msg.clone());
                 msg
             })?;
@@ -268,7 +274,7 @@ impl LspIntegration {
         );
         self.session
             .set_current_stamp(stamp)
-            .map_err(|error| format!("LSP analysis stamp publication failed: {error:?}"))?;
+            .map_err(|error| format!("LSP analysis stamp publication failed: {error:?}"))?; // I18N-ALLOW: internal LSP diagnostic error
         self.active_stamp = Some(stamp);
         if let Some(path) = buffer.metadata().path() {
             let display = path.to_string_lossy().replace('\\', "/");
@@ -335,7 +341,7 @@ impl LspIntegration {
                     text: None,
                 },
             )
-            .map_err(|e| format!("didSave failed: {e:?}"))
+            .map_err(|e| format!("didSave failed: {e:?}")) // I18N-ALLOW: internal LSP protocol error
     }
 
     /// Emits `textDocument/didClose` and clears stale tracked diagnostics for `doc_id_raw`.

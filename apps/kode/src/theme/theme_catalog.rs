@@ -85,7 +85,7 @@ impl ThemeCatalogSnapshot {
                     Ok(loaded) => loaded,
                     Err(err) => {
                         snapshot.problems.push(format!(
-                            "built-in theme '{}' failed JSONC parse ({err}); using compiled fallback",
+                            "built-in theme '{}' failed JSONC parse ({err}); using compiled fallback", // I18N-ALLOW: internal theme JSONC parse diagnostic
                             id.id()
                         ));
                         id.build_palette()
@@ -278,7 +278,7 @@ impl IncludeCtx {
             .map_err(|err| ThemeJsonError::new(format!("cannot read theme file: {err}")))?;
         let root = JsoncParser
             .parse(source.trim().strip_prefix('\u{feff}').unwrap_or(source.trim()))
-            .map_err(|err| ThemeJsonError::new(format!("theme JSONC parse failed: {err}")))?;
+            .map_err(|err| ThemeJsonError::new(format!("theme JSONC parse failed: {err}")))?; // I18N-ALLOW: internal theme JSONC parse diagnostic
 
         if let Some(include_rel) = root.get("include").and_then(|v| v.as_str()) {
             validate_relative_include(include_rel)?;

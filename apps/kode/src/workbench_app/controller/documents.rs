@@ -86,7 +86,7 @@ impl KodeWorkbench {
             }
             Some(crate::workbench_app::preview::ActivePreviewKind::Svg) => {
                 let text = std::fs::read_to_string(&path)
-                    .map_err(|error| format!("SVG read failed: {error}"))?;
+                    .map_err(|error| format!("SVG read failed: {error}"))?; // I18N-ALLOW: internal IO error diagnostic
                 self.preview.set_source_path(path.clone());
                 let _ = self.preview.open_svg(&text);
                 return Ok(Some(crate::workbench_app::preview::ActivePreviewKind::Svg));
@@ -207,7 +207,7 @@ impl KodeWorkbench {
             }
             tab.buffer()
                 .read_text()
-                .map_err(|error| format!("Markdown preview source failed: {error}"))?
+                .map_err(|error| format!("Markdown preview source failed: {error}"))? // I18N-ALLOW: internal IO error diagnostic
         };
         self.preview.open_markdown(&source)
     }
@@ -396,11 +396,11 @@ impl KodeWorkbench {
         let document_id = self
             .registry
             .active_document_id()
-            .ok_or_else(|| "当前无活动文件".to_string())?;
+            .ok_or_else(|| crate::workbench_app::i18n::tr("common-no-active-file"))?;
         let tab = self
             .registry
             .document_mut(document_id)
-            .ok_or_else(|| "活动文档状态不可用".to_string())?;
+            .ok_or_else(|| crate::workbench_app::i18n::tr("common-active-doc-unavailable"))?;
         tab.buffer_mut().set_line_ending(line_ending);
         Ok(())
     }
@@ -410,11 +410,11 @@ impl KodeWorkbench {
         let document_id = self
             .registry
             .active_document_id()
-            .ok_or_else(|| "当前无活动文件".to_string())?;
+            .ok_or_else(|| crate::workbench_app::i18n::tr("common-no-active-file"))?;
         let tab = self
             .registry
             .document_mut(document_id)
-            .ok_or_else(|| "活动文档状态不可用".to_string())?;
+            .ok_or_else(|| crate::workbench_app::i18n::tr("common-active-doc-unavailable"))?;
         tab.buffer_mut().set_encoding(encoding);
         Ok(())
     }

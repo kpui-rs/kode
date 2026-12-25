@@ -61,7 +61,7 @@ pub(crate) fn parse_custom_theme_jsonc(
     let trimmed = source.trim().strip_prefix('\u{feff}').unwrap_or(source.trim());
     let root = JsoncParser
         .parse(trimmed)
-        .map_err(|err| ThemeJsonError::new(format!("theme JSONC parse failed: {err}")))?;
+        .map_err(|err| ThemeJsonError::new(format!("theme JSONC parse failed: {err}")))?; // I18N-ALLOW: internal theme JSONC parse diagnostic
     let object = root
         .as_object()
         .ok_or_else(|| ThemeJsonError::new("theme JSONC root must be an object"))?;
@@ -271,7 +271,7 @@ fn apply_color_array<const N: usize>(
         return;
     };
     if items.len() != N {
-        warnings.push(format!("'{label}' expected {N} colors, got {}", items.len()));
+        warnings.push(format!("'{label}' expected {N} colors, got {}", items.len())); // I18N-ALLOW: internal theme JSONC parse diagnostic
     }
     for (idx, item) in items.iter().take(N).enumerate() {
         if let Some(color) = read_hex_warn(item, &format!("{label}[{idx}]"), warnings) {
@@ -313,7 +313,7 @@ pub(crate) fn parse_hex_color(literal: &str) -> Result<Color, ThemeJsonError> {
         8 => (hex_byte(b, 0)?, hex_byte(b, 2)?, hex_byte(b, 4)?, hex_byte(b, 6)?),
         _ => {
             return Err(ThemeJsonError::new(format!(
-                "color '{literal}' must use #RGB, #RGBA, #RRGGBB, or #RRGGBBAA"
+                "color '{literal}' must use #RGB, #RGBA, #RRGGBB, or #RRGGBBAA" // I18N-ALLOW: internal theme JSONC parse diagnostic
             )));
         }
     };
