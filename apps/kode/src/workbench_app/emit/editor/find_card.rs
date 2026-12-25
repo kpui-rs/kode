@@ -451,8 +451,11 @@ pub(crate) fn emit_find_card_live(
     let q_lines = props.query.split('\n').count();
     let r_lines = props.replacement.split('\n').count();
     let geom = FindCardGeometry::compute(editor_w, props.replace_open, q_lines, r_lines);
-    writer.begin_container(FIND_CARD_KEY, context.styles.shell.controls.dialog);
-    let _ = kpui::kit::Anchored::apply_box(writer, geom.x, geom.y, geom.width, geom.height);
-    super::find_bar::emit_find_replace_bar(writer, context, FIND_CARD_KEY.child(1), props);
-    writer.end();
+    super::find_bar::emit_find_replace_bar_anchored(
+        writer,
+        context,
+        FIND_CARD_KEY,
+        props,
+        (geom.x, geom.y, geom.width, geom.height),
+    );
 }

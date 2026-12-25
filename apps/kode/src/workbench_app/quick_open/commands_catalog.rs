@@ -20,7 +20,7 @@ pub(crate) enum QuickOpenAction {
     OpenFindInFile,
     /// Opens the inline Find & Replace bar inside the active editor (`Ctrl+H`).
     OpenReplaceInFile,
-    /// Triggers LSP Go to Definition at the active cursor (`F12`).
+    /// Triggers LSP Go to Definition at the active cursor (`Ctrl+B`).
     GoToDefinition,
     /// Switches the workbench theme to dark appearance.
     SetThemeDark,
@@ -123,7 +123,7 @@ pub(crate) const COMMANDS: &[PaletteCommand] = &[
         id: "lsp.goto_definition",
         title: "跳转到定义",
         category: "语言",
-        shortcut: "F12",
+        shortcut: "Ctrl+B",
         keywords: "lsp definition goto",
         action: QuickOpenAction::GoToDefinition,
     },

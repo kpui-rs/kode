@@ -131,7 +131,7 @@ fn command_palette_filters_chinese_titles_and_maps_actions() {
     assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+Shift+N"));
     assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+F12"));
     assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+Alt+S"));
-    assert!(COMMANDS.iter().any(|c| c.shortcut == "F12"));
+    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+B"));
 
     let save_matches = filter_commands("保存", 10);
     assert!(!save_matches.is_empty());

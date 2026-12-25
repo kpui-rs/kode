@@ -206,9 +206,33 @@ pub(crate) fn recompute_active_gutter(state: &mut WorkbenchState) -> bool {
         return false;
     };
     let snap = compute_gutter_snapshot(0, 0, &base_text, &cur_text);
-    let changed = state.shell.w6.git_gutter.as_ref() != Some(&snap);
+    let changed = state.shell.w6.git_gutter.as_ref() != Some(&snap)
+        || state.shell.w6.git_gutter_path.as_deref() != Some(rel_path.as_str());
     state.shell.w6.git_gutter = Some(snap);
+    state.shell.w6.git_gutter_path = Some(rel_path);
     changed
+}
+
+/// Returns the cached `GitGutterSnapshot` only when it matches the currently active file path.
+#[must_use]
+pub(crate) fn active_git_gutter<'a>(
+    context: &'a RenderContext<'_>,
+) -> Option<&'a GitGutterSnapshot> {
+    active_git_gutter_for_path(context, &context.view.active_path)
+}
+
+/// Returns the cached `GitGutterSnapshot` only when it matches the provided file path.
+#[must_use]
+pub(crate) fn active_git_gutter_for_path<'a>(
+    context: &'a RenderContext<'_>,
+    path: &str,
+) -> Option<&'a GitGutterSnapshot> {
+    let active = path.replace('\\', "/");
+    let cached = context.shell.w6.git_gutter_path.as_deref()?;
+    if active.is_empty() || cached != active {
+        return None;
+    }
+    context.shell.w6.git_gutter.as_ref()
 }
 
 /// Emits the Gutter Word-Diff popover with live Prev/Next/Close/Show Full Diff routes.
