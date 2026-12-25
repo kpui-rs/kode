@@ -3,6 +3,7 @@
 //! Center editor card with registry tabs, dirty dot, active caret, minimap, and scrollbar.
 
 mod find_bar;
+pub(crate) mod find_card;
 pub(crate) mod folding_minimap;
 mod gutter_bars;
 mod helpers;
