@@ -102,6 +102,13 @@ pub(crate) enum Command {
     SettingsClearSearch,
     SettingsFocusSearch,
     ClosePreview,
+    TabHistoryBack,
+    TabHistoryForward,
+    PreviewModeSource,
+    PreviewModeSplit,
+    PreviewModePreview,
+    ImageFitReset,
+    OpenActiveAsHex,
     FindToggleCase,
     FindToggleWholeWord,
     FindToggleRegex,
@@ -238,62 +245,44 @@ impl Command {
 
     /// Encodes WP-P1 command payloads strictly reserved in `180..=219`.
     const fn raw_p1(self) -> Option<u64> {
-        let id = match self {
-            Self::SettingsToggleWordWrap => 180,
-            Self::SettingsToggleLineNumbers => 181,
-            Self::SettingsFontSizeDec => 182,
-            Self::SettingsFontSizeInc => 183,
-            Self::SettingsTabSize2 => 184,
-            Self::SettingsTabSize4 => 185,
-            Self::SettingsTabSize8 => 186,
-            Self::SettingsShellPwsh => 187,
-            Self::SettingsShellCmd => 188,
-            Self::SettingsShellSh => 189,
-            Self::SettingsConfirmRunning => 190,
-            Self::SettingsConfirmAlways => 191,
-            Self::SettingsConfirmNever => 192,
-            Self::SettingsToggleIgnoreRules => 193,
-            Self::SettingsToggleGitAutoRefresh => 194,
-            Self::SettingsToggleLspEnabled => 195,
-            Self::SettingsToggleWorkspaceTrust => 196,
-            Self::SettingsTogglePluginsAutoActivate => 197,
-            Self::SettingsToggleMinimap => 198,
-            Self::SettingsToggleAutoSave => 199,
-            Self::SettingsClearSearch => 200,
-            Self::SettingsFocusSearch => 201,
-            Self::ClosePreview => 203,
+        Some(match self {
+            Self::SettingsToggleWordWrap => 180, Self::SettingsToggleLineNumbers => 181,
+            Self::SettingsFontSizeDec => 182, Self::SettingsFontSizeInc => 183,
+            Self::SettingsTabSize2 => 184, Self::SettingsTabSize4 => 185,
+            Self::SettingsTabSize8 => 186, Self::SettingsShellPwsh => 187,
+            Self::SettingsShellCmd => 188, Self::SettingsShellSh => 189,
+            Self::SettingsConfirmRunning => 190, Self::SettingsConfirmAlways => 191,
+            Self::SettingsConfirmNever => 192, Self::SettingsToggleIgnoreRules => 193,
+            Self::SettingsToggleGitAutoRefresh => 194, Self::SettingsToggleLspEnabled => 195,
+            Self::SettingsToggleWorkspaceTrust => 196, Self::SettingsTogglePluginsAutoActivate => 197,
+            Self::SettingsToggleMinimap => 198, Self::SettingsToggleAutoSave => 199,
+            Self::SettingsClearSearch => 200, Self::SettingsFocusSearch => 201,
+            Self::ClosePreview => 203, Self::TabHistoryBack => 210,
+            Self::TabHistoryForward => 211, Self::PreviewModeSource => 212,
+            Self::PreviewModeSplit => 213, Self::PreviewModePreview => 214,
+            Self::ImageFitReset => 215, Self::OpenActiveAsHex => 216,
             _ => return None,
-        };
-        Some(id)
+        })
     }
 
     /// Encodes inline Find & Replace bar commands strictly reserved in `220..=227`.
     const fn raw_find(self) -> Option<u64> {
-        let id = match self {
-            Self::FindToggleCase => 220,
-            Self::FindToggleWholeWord => 221,
-            Self::FindToggleRegex => 222,
-            Self::FindPrev => 223,
-            Self::FindNext => 224,
-            Self::FindReplaceOne => 225,
-            Self::FindReplaceAll => 226,
-            Self::FindClose => 227,
+        Some(match self {
+            Self::FindToggleCase => 220, Self::FindToggleWholeWord => 221,
+            Self::FindToggleRegex => 222, Self::FindPrev => 223,
+            Self::FindNext => 224, Self::FindReplaceOne => 225,
+            Self::FindReplaceAll => 226, Self::FindClose => 227,
             _ => return None,
-        };
-        Some(id)
+        })
     }
 
     /// Decodes inline Find & Replace bar commands strictly reserved in `220..=227`.
     const fn decode_find(raw: u64) -> WorkbenchMsg {
         match raw {
-            220 => WorkbenchMsg::FindToggleCase,
-            221 => WorkbenchMsg::FindToggleWholeWord,
-            222 => WorkbenchMsg::FindToggleRegex,
-            223 => WorkbenchMsg::FindPrev,
-            224 => WorkbenchMsg::FindNext,
-            225 => WorkbenchMsg::FindReplaceOne,
-            226 => WorkbenchMsg::FindReplaceAll,
-            227 => WorkbenchMsg::FindClose,
+            220 => WorkbenchMsg::FindToggleCase, 221 => WorkbenchMsg::FindToggleWholeWord,
+            222 => WorkbenchMsg::FindToggleRegex, 223 => WorkbenchMsg::FindPrev,
+            224 => WorkbenchMsg::FindNext, 225 => WorkbenchMsg::FindReplaceOne,
+            226 => WorkbenchMsg::FindReplaceAll, 227 => WorkbenchMsg::FindClose,
             _ => WorkbenchMsg::Noop,
         }
     }
@@ -487,6 +476,13 @@ impl Command {
             207 => WorkbenchMsg::FileCopy,
             208 => WorkbenchMsg::FileCut,
             209 => WorkbenchMsg::FilePaste,
+            210 => WorkbenchMsg::TabHistoryBack,
+            211 => WorkbenchMsg::TabHistoryForward,
+            212 => WorkbenchMsg::PreviewModeSet(crate::workbench_app::tabs_state::PreviewMode::Source),
+            213 => WorkbenchMsg::PreviewModeSet(crate::workbench_app::tabs_state::PreviewMode::Split),
+            214 => WorkbenchMsg::PreviewModeSet(crate::workbench_app::tabs_state::PreviewMode::Preview),
+            215 => WorkbenchMsg::ImageFitReset,
+            216 => WorkbenchMsg::OpenActiveAsHex,
             _ => WorkbenchMsg::Noop,
         }
     }

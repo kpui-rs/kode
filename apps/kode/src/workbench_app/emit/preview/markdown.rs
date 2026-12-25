@@ -69,13 +69,13 @@ fn emit_block(
     copy_active: bool,
 ) {
     match block {
-        RichMarkdownBlock::Heading { level, text, .. } => {
-            let prefix = "#".repeat(usize::from((*level).clamp(1, 6)));
-            let label = format!("{prefix} {text}");
-            writer.text_styled(node, context.styles.text.title, &label);
+        RichMarkdownBlock::Heading { text, .. } => {
+            let clean = strip_inline_md(text);
+            writer.text_styled(node, context.styles.text.title, &clean);
         }
         RichMarkdownBlock::Paragraph { text, .. } => {
-            writer.text_styled(node, context.styles.text.body, text);
+            let clean = strip_inline_md(text);
+            writer.text_styled(node, context.styles.text.body, &clean);
         }
         RichMarkdownBlock::ListItem {
             ordered,
@@ -89,17 +89,18 @@ fn emit_block(
                 None if *ordered => "1.",
                 None => "•",
             };
-            let label = format!("  {marker} {text}");
+            let label = format!("  {marker} {}", strip_inline_md(text));
             writer.text_styled(node, context.styles.text.body, &label);
         }
         RichMarkdownBlock::Blockquote { text, .. } => {
-            let label = format!("│ {text}");
+            let label = format!("│ {}", strip_inline_md(text));
             writer.text_styled(node, context.styles.text.muted, &label);
         }
         RichMarkdownBlock::CodeBlock { language, code, .. } => {
-            writer.container(node, context.styles.shell.editor.card, |writer| {
+            // Use FitContent height (`dock.commit_footer`) so cards never expand into empty voids.
+            writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
                 let header = node.child(1);
-                writer.container(header, context.styles.shell.frame.topbar_group, |writer| {
+                writer.container(header, context.styles.shell.frame.fit_row, |writer| {
                     let lang_label = if language.is_empty() {
                         "text"
                     } else {
@@ -120,13 +121,22 @@ fn emit_block(
             });
         }
         RichMarkdownBlock::Table { headers, rows, .. } => {
-            writer.container(node, context.styles.shell.editor.card, |writer| {
+            // Use FitContent height (`dock.commit_footer`) so tables stay compact with no blank gaps.
+            writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
                 if !headers.is_empty() {
-                    let h = headers.join(" │ ");
+                    let h = headers
+                        .iter()
+                        .map(|c| strip_inline_md(c))
+                        .collect::<Vec<_>>()
+                        .join(" │ ");
                     writer.text_styled(node.child(1), context.styles.text.title, &h);
                 }
                 for (r_idx, row) in rows.iter().take(64).enumerate() {
-                    let line = row.join(" │ ");
+                    let line = row
+                        .iter()
+                        .map(|c| strip_inline_md(c))
+                        .collect::<Vec<_>>()
+                        .join(" │ ");
                     writer.text_styled(
                         node.child(10 + r_idx as u64),
                         context.styles.text.body,
@@ -140,6 +150,17 @@ fn emit_block(
             writer.text_styled(node, context.styles.text.accent, &label);
         }
     }
+}
+
+/// Strips raw inline Markdown emphasis/code markers (`**`, `__`, `` ` ``) for clean display.
+fn strip_inline_md(input: &str) -> String {
+    input
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "")
+        .trim_start_matches('#')
+        .trim()
+        .to_owned()
 }
 
 fn emit_toc_rail(

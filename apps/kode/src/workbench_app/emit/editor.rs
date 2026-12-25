@@ -80,7 +80,42 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                         super::preview::emit(writer, context, snapshot);
                     }
                 }
-                ActiveCenterSurface::Editor => emit_code(writer, context),
+                ActiveCenterSurface::Editor => {
+                    let md_split = context
+                        .view
+                        .tabs
+                        .iter()
+                        .find(|tab| tab.active && tab.markdown)
+                        .and_then(|tab| {
+                            let stored = context
+                                .shell
+                                .w6
+                                .tabs_ui
+                                .preview_mode_for(tab.view_id.raw(), &tab.path)
+                                .unwrap_or(crate::workbench_app::tabs_state::PreviewMode::Split);
+                            let eff = stored.effective_for_width(context.viewport.width.0 - 300.0);
+                            (eff == crate::workbench_app::tabs_state::PreviewMode::Split)
+                                .then_some(context.view.preview_snapshot.as_ref())
+                                .flatten()
+                        });
+                    if let Some(snapshot) = md_split {
+                        writer.container(
+                            key("kode/editor/md-split"),
+                            context.styles.shell.editor.surface,
+                            |writer| {
+                                emit_code(writer, context);
+                                writer.begin_container(
+                                    key("kode/editor/md-split-gap"),
+                                    context.styles.shell.git_diff.diff_divider_v,
+                                );
+                                writer.end();
+                                super::preview::emit(writer, context, snapshot);
+                            },
+                        );
+                    } else {
+                        emit_code(writer, context);
+                    }
+                }
             }
         },
     );

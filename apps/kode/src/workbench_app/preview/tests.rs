@@ -39,10 +39,12 @@ fn preview_image_emits_texture_op_and_releases_offscreen() {
     match preview.snapshot() {
         Some(PreviewSnapshot::Image {
             draw_op,
+            image_key,
             format,
             bitmaps_released,
         }) => {
             assert_eq!(format, "BMP");
+            assert!(image_key.is_some());
             assert_eq!((draw_op.width, draw_op.height), (64, 64));
             assert!(draw_op.nearest_neighbor);
             assert!(draw_op.show_pixel_grid);
@@ -191,4 +193,77 @@ fn preview_svg_error_card_and_sync_lock_and_tickets() {
     let t2 = tickets.next_ticket();
     assert!(!tickets.is_current(t1));
     assert!(tickets.is_current(t2));
+}
+
+#[test]
+fn wp_h4_preview_commands_roundtrip_distinct_modes_and_history() {
+    use crate::workbench_app::messages::{Command, WorkbenchMsg};
+    use crate::workbench_app::tabs_state::PreviewMode;
+
+    assert_eq!(
+        Command::decode(Command::TabHistoryBack.raw()),
+        WorkbenchMsg::TabHistoryBack
+    );
+    assert_eq!(
+        Command::decode(Command::TabHistoryForward.raw()),
+        WorkbenchMsg::TabHistoryForward
+    );
+    assert_eq!(
+        Command::decode(Command::PreviewModeSource.raw()),
+        WorkbenchMsg::PreviewModeSet(PreviewMode::Source)
+    );
+    assert_eq!(
+        Command::decode(Command::PreviewModeSplit.raw()),
+        WorkbenchMsg::PreviewModeSet(PreviewMode::Split)
+    );
+    assert_eq!(
+        Command::decode(Command::PreviewModePreview.raw()),
+        WorkbenchMsg::PreviewModeSet(PreviewMode::Preview)
+    );
+    assert_eq!(
+        Command::decode(Command::ImageFitReset.raw()),
+        WorkbenchMsg::ImageFitReset
+    );
+    assert_eq!(
+        Command::decode(Command::OpenActiveAsHex.raw()),
+        WorkbenchMsg::OpenActiveAsHex
+    );
+}
+
+#[test]
+fn wp_h4_open_file_routed_opens_bmp_without_utf8_error() {
+    use kpui::prelude::{HeadlessHost, Size, Px, WindowId};
+    use std::num::NonZeroU32;
+    let dir = std::env::temp_dir().join(format!("kode_wp_h4_img_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let img_path = dir.join("sample.bmp");
+    std::fs::write(&img_path, minimal_bmp_rgba(8, 8)).unwrap_or_else(|e| panic!("{e}"));
+
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let window = WindowId::new(1, NonZeroU32::new(1).unwrap_or(NonZeroU32::MIN));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &dir,
+        window,
+    )
+    .unwrap_or_else(|e| panic!("session init failed: {e}"));
+    let file_id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .paths
+        .try_borrow_mut()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .intern("sample.bmp");
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(file_id))
+        .unwrap_or_else(|e| panic!("OpenFile failed: {e}"));
+    let plan = session.runtime.frame_plan();
+    assert_eq!(plan.retained_sprites().len(), 1);
+    assert_eq!(plan.sprite_instances().len(), 1);
+    assert_eq!(plan.sprite_instances()[0].atlas_uv, [0.0, 0.0, 1.0, 1.0]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

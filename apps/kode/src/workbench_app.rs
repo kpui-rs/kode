@@ -314,6 +314,9 @@ impl Application for WorkbenchApp {
         std::mem::replace(&mut self.pending_capture, CaptureRequest::Keep)
     }
 
+    fn drain_image_updates(&mut self, state: &mut Self::State) -> Vec<kpui::prelude::ImageUpdate> {
+        state.0.controller.try_borrow_mut().map_or_else(|_| Vec::new(), |mut c| c.drain_preview_image_updates())
+    }
     /// Drains queued native window commands and updates window title on workspace changes.
     fn take_platform_commands(
         &mut self,

@@ -65,6 +65,11 @@ impl KodeWorkbench {
         self.preview.scroll_vertical(delta)
     }
 
+    /// Drains pending `ImageUpdate` commands syncing raster preview sprites with KPUI.
+    pub(crate) fn drain_preview_image_updates(&mut self) -> Vec<kpui::prelude::ImageUpdate> {
+        self.preview.drain_image_updates()
+    }
+
     /// Returns the current explorer and search controller counts for end-to-end assertions.
     #[cfg(test)]
     pub(crate) fn acceptance_counts(&self) -> (usize, usize, usize) {
