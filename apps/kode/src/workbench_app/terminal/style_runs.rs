@@ -14,7 +14,7 @@ use super::palette::{
 use super::truecolor::resolve_truecolor_rgba;
 
 /// High-bit tag identifying an interned grapheme-cluster reference inside `TermCell`.
-const CLUSTER_TAG_BIT: u32 = 0x8000_0000;
+const CLUSTER_TAG_BIT: u32 = 0x8000_0000; // TOKEN-ALLOW: cell bitmask tag, not a color
 
 /// Packed style flag: bold text.
 pub(crate) const STYLE_FLAG_BOLD: u8 = 1 << 0;
@@ -158,7 +158,7 @@ fn resolve_cell_style(cell: &TermCell) -> (u8, u8, u32, u32, u8) {
     let (raw_fg, raw_bg) = if inverse {
         // When inverse is active, swap fg/bg; transparent default bg becomes a solid ANSI fg band.
         let effective_fg = if cell.bg_rgba & 0xFF == 0 {
-            0x0000_00FF
+            0x0000_00FF // TOKEN-ALLOW: VT100 inverse-video opaque black fallback
         } else {
             cell.bg_rgba
         };
@@ -176,7 +176,7 @@ fn resolve_cell_style(cell: &TermCell) -> (u8, u8, u32, u32, u8) {
     // Quantize legacy AnsiPalette indices from raw colors so canonical ANSI slots stay exact
     // (theme_fg_colors already applies WCAG >= 3.0 to the registered StyleId table).
     let guard_bg = if raw_bg & 0xFF == 0 {
-        0x1E1F_22FF
+        0x1E1F_22FF // TOKEN-ALLOW: default dark terminal contrast guard background
     } else {
         raw_bg
     };

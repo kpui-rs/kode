@@ -28,7 +28,7 @@ pub(crate) const ANSI_BG_SLOTS: usize = 16;
 pub(crate) const BG_DEFAULT: u8 = 0xFF;
 
 /// Canonical default foreground RGBA packed by `kode_terminal::grid`.
-pub(crate) const DEFAULT_FG_RGBA: u32 = 0xE6EA_F2FF;
+pub(crate) const DEFAULT_FG_RGBA: u32 = 0xE6EA_F2FF; // TOKEN-ALLOW: VT100 protocol default foreground RGBA
 
 /// Reference RGB table matching `kode_terminal::grid::vt_ops::ansi_color` (normal 0..7, bright 8..15).
 const CANONICAL_ANSI_RGB: [[u8; 3]; ANSI_BG_SLOTS] = [

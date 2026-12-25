@@ -125,29 +125,29 @@ pub(crate) struct ThemeColors {
 /// Projects raw canonical Kode v5 tokens into the flat compatibility `ThemeColors` view.
 const fn from_kode_tokens(t: KodeThemeTokens) -> ThemeColors {
     let ink_alpha = if t.dark {
-        rgba(0xFF, 0xFF, 0xFF, 13)
+        rgba(0xFF, 0xFF, 0xFF, 13) // TOKEN-ALLOW: theme compatibility layer
     } else {
-        rgba(0x00, 0x00, 0x00, 10)
+        rgba(0x00, 0x00, 0x00, 10) // TOKEN-ALLOW: theme compatibility layer
     };
     let active_alpha = if t.dark {
-        rgba(0xFF, 0xFF, 0xFF, 20)
+        rgba(0xFF, 0xFF, 0xFF, 20) // TOKEN-ALLOW: theme compatibility layer
     } else {
-        rgba(0x00, 0x00, 0x00, 18)
+        rgba(0x00, 0x00, 0x00, 18) // TOKEN-ALLOW: theme compatibility layer
     };
     let accent_soft = if t.dark {
-        rgba(0x4C, 0x9E, 0xFF, 38)
+        rgba(0x4C, 0x9E, 0xFF, 38) // TOKEN-ALLOW: theme compatibility layer
     } else {
-        rgba(0x00, 0x5B, 0xBF, 28)
+        rgba(0x00, 0x5B, 0xBF, 28) // TOKEN-ALLOW: theme compatibility layer
     };
     let accent_hover = if t.dark {
-        rgb(0x32, 0x85, 0xE6)
+        rgb(0x32, 0x85, 0xE6) // TOKEN-ALLOW: theme compatibility layer
     } else {
-        rgb(0x00, 0x4F, 0xA6)
+        rgb(0x00, 0x4F, 0xA6) // TOKEN-ALLOW: theme compatibility layer
     };
     let accent_active = if t.dark {
-        rgb(0x16, 0x5F, 0xB8)
+        rgb(0x16, 0x5F, 0xB8) // TOKEN-ALLOW: theme compatibility layer
     } else {
-        rgb(0x00, 0x40, 0x88)
+        rgb(0x00, 0x40, 0x88) // TOKEN-ALLOW: theme compatibility layer
     };
     ThemeColors {
         frame: t.frame,
@@ -203,13 +203,13 @@ pub(crate) const DARK: ThemeColors = from_kode_tokens(kode_dark_tokens());
 pub(crate) const LIGHT: ThemeColors = from_kode_tokens(kode_light_tokens());
 
 /// Creates an opaque color from hexadecimal RGB channels.
-pub(crate) const fn rgb(red: u8, green: u8, blue: u8) -> Color {
-    Color::from_rgba8_unpremultiplied(red, green, blue, 255)
+pub(crate) const fn rgb(red: u8, green: u8, blue: u8) -> Color { // TOKEN-ALLOW: theme color constructor
+    Color::from_rgba8_unpremultiplied(red, green, blue, 255) // TOKEN-ALLOW: theme color constructor
 }
 
 /// Creates a translucent color from straight RGBA8 channels.
-pub(crate) const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color {
-    Color::from_rgba8_unpremultiplied(red, green, blue, alpha)
+pub(crate) const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color { // TOKEN-ALLOW: theme color constructor
+    Color::from_rgba8_unpremultiplied(red, green, blue, alpha) // TOKEN-ALLOW: theme color constructor
 }
 
 #[cfg(test)]

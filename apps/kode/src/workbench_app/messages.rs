@@ -36,11 +36,11 @@ use super::shell_state::{
 use super::theme::UiTheme;
 
 /// Effect tag consumed by the safe host boundary after close negotiation succeeds.
-pub(crate) const WINDOW_CLOSE_EFFECT: u32 = 0x4b44_4301;
+pub(crate) const WINDOW_CLOSE_EFFECT: u32 = 0x4b44_4301; // TOKEN-ALLOW: host effect identifier, not a color
 /// Effect tag retained for a native host that exposes minimize through its own safe adapter.
-pub(crate) const WINDOW_MINIMIZE_EFFECT: u32 = 0x4b44_4302;
+pub(crate) const WINDOW_MINIMIZE_EFFECT: u32 = 0x4b44_4302; // TOKEN-ALLOW: host effect identifier, not a color
 /// Effect tag retained for a native host that exposes maximize through its own safe adapter.
-pub(crate) const WINDOW_MAXIMIZE_EFFECT: u32 = 0x4b44_4303;
+pub(crate) const WINDOW_MAXIMIZE_EFFECT: u32 = 0x4b44_4303; // TOKEN-ALLOW: host effect identifier, not a color
 
 /// Native title-bar action requested through a real icon button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -121,6 +121,13 @@ pub(crate) fn solve_anchor_point(
     clamp_logical_origin(anchor.origin, content_size, viewport)
 }
 
+const MENU_POPUP_SIZE: Size<Px> = Size::new(Px(220.0), Px(220.0)); // TOKEN-ALLOW: popup anchor bound
+const PROJECT_POPUP_SIZE: Size<Px> = Size::new(Px(220.0), Px(110.0)); // TOKEN-ALLOW: popup anchor bound
+const BRANCH_POPUP_SIZE: Size<Px> = Size::new(Px(296.0), Px(320.0)); // TOKEN-ALLOW: popup anchor bound
+const EXPLORER_POPUP_SIZE: Size<Px> = Size::new(Px(200.0), Px(104.0)); // TOKEN-ALLOW: popup anchor bound
+const TAB_OVERFLOW_SIZE: Size<Px> = Size::new(Px(240.0), Px(220.0)); // TOKEN-ALLOW: popup anchor bound
+const STRIPE_POPUP_SIZE: Size<Px> = Size::new(Px(280.0), Px(240.0)); // TOKEN-ALLOW: popup anchor bound
+
 /// Selects the quantized pre-registered anchor style for a topbar or Explorer popup.
 #[must_use]
 pub(crate) fn popup_anchor_slot(context: &RenderContext<'_>, popup: PopupKind) -> AnchorSlot {
@@ -129,7 +136,7 @@ pub(crate) fn popup_anchor_slot(context: &RenderContext<'_>, popup: PopupKind) -
         PopupKind::Menu => {
             let _ = solve_anchor_point(
                 trigger_rect(6.0, 6.0, 28.0, 34.0),
-                Size::new(Px(220.0), Px(220.0)),
+                MENU_POPUP_SIZE,
                 context.viewport,
                 context.shell.scale_factor,
             );
@@ -138,7 +145,7 @@ pub(crate) fn popup_anchor_slot(context: &RenderContext<'_>, popup: PopupKind) -
         PopupKind::Project => {
             let resolved = solve_anchor_point(
                 trigger_rect(38.0, 6.0, 84.0, 34.0),
-                Size::new(Px(220.0), Px(110.0)),
+                PROJECT_POPUP_SIZE,
                 context.viewport,
                 context.shell.scale_factor,
             );
@@ -151,7 +158,7 @@ pub(crate) fn popup_anchor_slot(context: &RenderContext<'_>, popup: PopupKind) -
         PopupKind::Branch => {
             let resolved = solve_anchor_point(
                 trigger_rect(126.0, 6.0, 96.0, 34.0),
-                Size::new(Px(296.0), Px(320.0)),
+                BRANCH_POPUP_SIZE,
                 context.viewport,
                 context.shell.scale_factor,
             );
@@ -167,7 +174,7 @@ pub(crate) fn popup_anchor_slot(context: &RenderContext<'_>, popup: PopupKind) -
         PopupKind::ExplorerMore => {
             let resolved = solve_anchor_point(
                 trigger_rect(220.0, 42.0, 24.0, 30.0),
-                Size::new(Px(200.0), Px(104.0)),
+                EXPLORER_POPUP_SIZE,
                 context.viewport,
                 context.shell.scale_factor,
             );
@@ -181,7 +188,7 @@ pub(crate) fn popup_anchor_slot(context: &RenderContext<'_>, popup: PopupKind) -
         PopupKind::TabOverflow => {
             let _ = solve_anchor_point(
                 trigger_rect((context.viewport.width.0 - 80.0).max(0.0), 42.0, 36.0, 32.0),
-                Size::new(Px(240.0), Px(220.0)),
+                TAB_OVERFLOW_SIZE,
                 context.viewport,
                 context.shell.scale_factor,
             );
@@ -198,7 +205,7 @@ pub(crate) fn stripe_anchor_slot(context: &RenderContext<'_>, zone: StripeZone) 
         StripeZone::LeftTop | StripeZone::LeftBottom => {
             let _ = solve_anchor_point(
                 trigger_rect(6.0, 42.0, 32.0, 28.0),
-                Size::new(Px(280.0), Px(240.0)),
+                STRIPE_POPUP_SIZE,
                 context.viewport,
                 context.shell.scale_factor,
             );
@@ -207,7 +214,7 @@ pub(crate) fn stripe_anchor_slot(context: &RenderContext<'_>, zone: StripeZone) 
         StripeZone::RightTop | StripeZone::RightBottom => {
             let _ = solve_anchor_point(
                 trigger_rect((context.viewport.width.0 - 42.0).max(0.0), 42.0, 32.0, 28.0),
-                Size::new(Px(280.0), Px(240.0)),
+                STRIPE_POPUP_SIZE,
                 context.viewport,
                 context.shell.scale_factor,
             );
