@@ -224,12 +224,19 @@ fn close_veto_emits_four_categories_and_cancel_preserves_domains() {
         .sync_palette()
         .unwrap_or_else(|error| panic!("close overlay frame failed: {error}"));
     let dialog = texts(&session, &subtree(&session, key("kode/close/dialog")));
-    for category in ["未保存文档", "待发布保存", "活动终端", "待落盘恢复写入"]
-    {
-        assert!(dialog.iter().any(|text| text.contains(category)));
+    for key in [
+        "common-close-cat-dirty-docs",
+        "common-close-cat-pending-saves",
+        "common-close-cat-active-terminals",
+        "common-close-cat-pending-wal",
+    ] {
+        let category = crate::workbench_app::i18n::tr(key);
+        assert!(dialog.iter().any(|text| text.contains(&category)));
     }
-    assert!(dialog.iter().any(|text| text == "保存并关闭"));
-    assert!(dialog.iter().any(|text| text == "取消"));
+    let save_label = crate::workbench_app::i18n::tr("common-close-save");
+    let cancel_label = crate::workbench_app::i18n::tr("common-cancel");
+    assert!(dialog.iter().any(|text| text == &save_label));
+    assert!(dialog.iter().any(|text| text == &cancel_label));
     assert!(session.controller.borrow().domain_summary().2);
 
     assert!(

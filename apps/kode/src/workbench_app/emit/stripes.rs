@@ -77,11 +77,13 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 writer.begin_container(btn_key, style);
                 writer.on_click(panel_action(context, panel));
                 writer.on_secondary_click(context.routes.w10.open_stripe_menu.bind(panel.raw()));
-                writer.a11y(SemanticRole::ToggleButton, panel.label());
+                let panel_label = panel.label();
+                writer.a11y(SemanticRole::ToggleButton, &panel_label);
                 writer.icon_source(btn_key.child(1), panel.icon_source(), icon_style);
                 writer.end();
             }
             if overflow {
+                let more_label = crate::workbench_app::i18n::tr("common-more-panels");
                 icon_button_a11y(
                     writer,
                     zone_key(zone).child(100),
@@ -89,7 +91,7 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                     IconId::MoreHorizontal,
                     context.styles.text.inherit,
                     context.routes.toggle_overflow.bind(zone_raw(zone)),
-                    (SemanticRole::Button, "更多面板"),
+                    (SemanticRole::Button, more_label.as_str()),
                 );
             }
         },

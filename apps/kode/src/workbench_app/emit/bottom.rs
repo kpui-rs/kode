@@ -25,7 +25,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.on_wheel(context.routes.w10.node_wheel.bind(3));
     writer.a11y(
         SemanticRole::Pane,
-        &tr_args("terminal-panel-suffix", &[("name", ArgValue::Str(panel.label()))]),
+        &tr_args("terminal-panel-suffix", &[("name", ArgValue::Str(&panel.label()))]),
     );
     if context.drawer == DrawerMode::Split
         && let Some(w10) = context.w10
@@ -70,7 +70,8 @@ fn emit_header_leading(
         parent.child(1),
         context.styles.shell.frame.topbar_group,
         |writer| {
-            writer.text_styled(parent.child(2), context.styles.text.title, panel.label());
+            let panel_title = panel.label();
+            writer.text_styled(parent.child(2), context.styles.text.title, &panel_title);
             match panel {
                 PanelId::Git => {
                     subtab(

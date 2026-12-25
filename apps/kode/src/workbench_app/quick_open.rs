@@ -56,7 +56,7 @@ pub(crate) enum QuickOpenItemKind {
 pub(crate) struct QuickOpenItem {
     pub(crate) title: String,
     pub(crate) subtitle: String,
-    pub(crate) badge: &'static str,
+    pub(crate) badge: String,
     pub(crate) icon: IconSource,
     /// UTF-8 byte offsets of matched characters inside `title` (on valid char boundaries).
     pub(crate) match_positions: Vec<usize>,
@@ -377,7 +377,7 @@ impl QuickOpenState {
                         QuickOpenItem {
                             title: name.to_owned(),
                             subtitle: dir.to_owned(),
-                            badge: "",
+                            badge: String::new(),
                             icon: KodeIcon::File.source(),
                             match_positions,
                             kind: QuickOpenItemKind::File { path: m.path },
@@ -393,9 +393,9 @@ impl QuickOpenState {
                 self.items = filter_commands(inner, MAX_QUERY_RESULTS)
                     .into_iter()
                     .map(|m| QuickOpenItem {
-                        title: m.command.title.to_owned(),
-                        subtitle: m.command.category.to_owned(),
-                        badge: m.command.shortcut,
+                        title: m.title,
+                        subtitle: m.category,
+                        badge: m.command.shortcut.to_owned(),
                         icon: KodeIcon::Keyboard.source(),
                         match_positions: m.match_positions,
                         kind: QuickOpenItemKind::Command {
@@ -410,7 +410,13 @@ impl QuickOpenState {
                     .into_iter()
                     .map(|m| QuickOpenItem {
                         title: m.symbol.name.clone(),
-                        subtitle: format!("第 {} 行 · 第 {} 列", m.symbol.line, m.symbol.col),
+                        subtitle: crate::workbench_app::i18n::tr_args(
+                            "cmd-qo-symbol-loc",
+                            &[
+                                ("line", kode_core::i18n::ArgValue::Int(m.symbol.line as i64)),
+                                ("col", kode_core::i18n::ArgValue::Int(m.symbol.col as i64)),
+                            ],
+                        ),
                         badge: m.symbol.kind.badge(),
                         icon: m.symbol.kind.icon_source(),
                         match_positions: m.match_positions,

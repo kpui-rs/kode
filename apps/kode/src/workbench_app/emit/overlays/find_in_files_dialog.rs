@@ -160,20 +160,27 @@ fn emit_dialog_header(
     state: &FindInFilesDialogState<'_>,
     actions: FindDialogActions,
 ) {
+    let scope_owned;
     let scope_label = match &state.view_state.scope.kind {
-        SearchScopeKind::Project => "在项目中",
+        SearchScopeKind::Project => {
+            scope_owned = crate::workbench_app::i18n::tr("common-find-scope-project");
+            scope_owned.as_str()
+        }
         SearchScopeKind::Directory(dir) => dir.as_str(),
-        SearchScopeKind::OpenOnly => "打开的文件",
+        SearchScopeKind::OpenOnly => {
+            scope_owned = crate::workbench_app::i18n::tr("common-find-scope-open");
+            scope_owned.as_str()
+        }
     };
-    let title = if state.replace_mode {
-        "在项目中替换"
+    let title = crate::workbench_app::i18n::tr(if state.replace_mode {
+        "common-find-title-replace"
     } else {
-        "在项目中查找"
-    };
+        "common-find-title-find"
+    });
     writer.begin_container(node.child(1), context.styles.shell.dock.header);
     apply_fixed_h(writer, 38.0);
     writer.container(node.child(2), context.styles.shell.frame.fit_row, |lw| {
-        lw.text_static(node.child(3), context.styles.text.title, title);
+        lw.text_styled(node.child(3), context.styles.text.title, &title);
         lw.text_styled(node.child(4), context.styles.text.muted, scope_label);
         if let Some(mask) = state.view_state.scope.file_mask.as_deref() {
             lw.text_styled(node.child(11), context.styles.text.dim, mask);
@@ -205,7 +212,8 @@ fn emit_dialog_query_bar(
     writer.on_click(command_action(context, Command::FocusSearch));
     writer.icon(node.child(7), IconId::Search, context.styles.text.muted);
     if state.query.is_empty() {
-        writer.text_static(node.child(8), context.styles.text.dim, "输入搜索内容…");
+        let ph = crate::workbench_app::i18n::tr("common-find-placeholder");
+        writer.text_styled(node.child(8), context.styles.text.dim, &ph);
     } else {
         writer.text_styled(node.child(8), context.styles.text.body, state.query);
     }
@@ -257,7 +265,8 @@ fn emit_dialog_results(
     apply_fixed_h(writer, results_h);
     if state.hits.is_empty() {
         writer.container(node.child(100), context.styles.shell.dock.tree_row, |rw| {
-            rw.text_static(node.child(101), context.styles.text.dim, "暂无匹配结果");
+            let empty = crate::workbench_app::i18n::tr("common-find-empty");
+            rw.text_styled(node.child(101), context.styles.text.dim, &empty);
         });
     } else {
         let max_rows = ((results_h / 26.0).floor() as usize).max(1);
@@ -308,7 +317,8 @@ fn emit_dialog_preview(
         });
     } else {
         writer.container(node.child(21), context.styles.shell.dock.tree_row, |pw| {
-            pw.text_static(node.child(22), context.styles.text.dim, "未选中匹配项");
+            let empty = crate::workbench_app::i18n::tr("common-find-no-selection");
+            pw.text_styled(node.child(22), context.styles.text.dim, &empty);
         });
     }
     writer.end();
@@ -323,13 +333,22 @@ fn emit_dialog_footer(
     actions: FindDialogActions,
 ) {
     let status = if state.view_state.refreshing {
-        format!(
-            "{} 个匹配项（更新中 {:.2}）",
-            state.hits.len(),
-            SEARCH_DIM_OPACITY
+        let opacity = format!("{SEARCH_DIM_OPACITY:.2}");
+        crate::workbench_app::i18n::tr_args(
+            "common-find-status-refreshing",
+            &[
+                ("count", kode_core::i18n::ArgValue::Int(state.hits.len() as i64)),
+                ("opacity", kode_core::i18n::ArgValue::Str(&opacity)),
+            ],
         )
     } else {
-        format!("{} 个匹配项", state.hits.len())
+        crate::workbench_app::i18n::tr_args(
+            "common-find-status-count",
+            &[(
+                "count",
+                kode_core::i18n::ArgValue::Int(state.hits.len() as i64),
+            )],
+        )
     };
     let controls = &context.styles.shell.controls;
     writer.begin_container(node.child(30), context.styles.shell.dock.header);
@@ -338,23 +357,23 @@ fn emit_dialog_footer(
     spacer(writer, context, node.child(40));
     writer.container(node.child(41), context.styles.shell.frame.fit_row, |fw| {
         if let Some(act) = actions.open_in_dock {
-            let label = "打开查找窗口";
+            let label = crate::workbench_app::i18n::tr("common-find-open-dock");
             text_button(
                 fw,
                 node.child(32),
-                controls.button_for(label, false),
-                label,
+                controls.button_for(&label, false),
+                &label,
                 context.styles.text.body,
                 act,
             );
         }
         if let Some(act) = actions.open_in_editor_tab {
-            let label = "在标签页打开";
+            let label = crate::workbench_app::i18n::tr("common-find-open-tab");
             text_button(
                 fw,
                 node.child(34),
-                controls.button_for(label, false),
-                label,
+                controls.button_for(&label, false),
+                &label,
                 context.styles.text.body,
                 act,
             );
@@ -362,23 +381,23 @@ fn emit_dialog_footer(
         if state.replace_mode
             && let Some(act) = actions.replace_all
         {
-            let label = "替换全部";
+            let label = crate::workbench_app::i18n::tr("common-find-replace-all");
             text_button(
                 fw,
                 node.child(36),
-                controls.button_for(label, true),
-                label,
+                controls.button_for(&label, true),
+                &label,
                 context.styles.text.white,
                 act,
             );
         }
         if let Some(act) = actions.dismiss {
-            let label = "关闭";
+            let label = crate::workbench_app::i18n::tr("common-close");
             text_button(
                 fw,
                 node.child(38),
-                controls.button_for(label, false),
-                label,
+                controls.button_for(&label, false),
+                &label,
                 context.styles.text.muted,
                 act,
             );

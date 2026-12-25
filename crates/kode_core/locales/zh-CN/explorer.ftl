@@ -20,3 +20,5 @@ explorer-file-count = { $count ->
     [one] { $count } 个文件
    *[other] { $count } 个文件
 }
+explorer-index-spawn-failed = 无法启动文件索引线程: { $err }
+explorer-index-root-missing = 工作区目录不存在: { $path }

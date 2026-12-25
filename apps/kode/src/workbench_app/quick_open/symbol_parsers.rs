@@ -294,7 +294,7 @@ fn parse_go(line: &str) -> Option<(SymbolKind, String, String)> {
     } else {
         SymbolKind::Type
     };
-    Some((kind, name, kind.badge().to_owned()))
+    Some((kind, name, kind.badge()))
 }
 
 /// Extracts C/C++ types, namespaces, macros, and top-level function definitions.

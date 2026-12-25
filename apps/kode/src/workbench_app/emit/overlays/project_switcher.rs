@@ -20,6 +20,7 @@ use kpui::prelude::{BoundAction, IconId, NodeKey, Route, SemanticRole, SlotWrite
 use super::super::common::{RenderContext, command_action, key, spacer};
 use super::context_menu::{AnchorSlot, emit_anchored_popup};
 use crate::explorer::recent::{RecentProjectsService, format_dimmed_path, is_active_workspace};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 
 const MAX_DISPLAY_NAME_CHARS: usize = 18;
@@ -83,15 +84,13 @@ pub(crate) fn emit_contents(
 
     if entries.is_empty() {
         let empty = menu.child(10);
+        let label = tr("explorer-project-empty");
         writer.container(empty, context.styles.shell.controls.menu_item, |writer| {
-            writer.text_static(
-                empty.child(1),
-                context.styles.text.dim,
-                "暂无最近打开的项目",
-            );
+            writer.text_styled(empty.child(1), context.styles.text.dim, &label);
         });
     } else {
-        writer.text_static(menu.child(9), context.styles.text.dim, "最近项目");
+        let recent_label = tr("explorer-project-recent");
+        writer.text_styled(menu.child(9), context.styles.text.dim, &recent_label);
         for (index, entry) in entries.iter().enumerate() {
             let active = is_active_workspace(&entry.path, active_root);
             emit_recent_row(
@@ -111,8 +110,9 @@ pub(crate) fn emit_contents(
 /// Emits the popup title header showing the switcher title and current workspace name.
 fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.container(node, context.styles.shell.dock.header, |writer| {
+        let title = tr("explorer-project-switch");
         writer.icon(node.child(1), IconId::Project, context.styles.text.accent);
-        writer.text_static(node.child(2), context.styles.text.title, "切换项目");
+        writer.text_styled(node.child(2), context.styles.text.title, &title);
         spacer(writer, context, node.child(3));
         writer.text_styled(
             node.child(4),
@@ -130,15 +130,17 @@ fn emit_open_folder_row(
     open_folder: Option<BoundAction>,
 ) {
     let action = open_folder.unwrap_or_else(|| command_action(context, Command::Noop));
+    let a11y_label = tr("cmd-file-open-folder");
+    let display_label = tr("common-open-folder-ellipsis");
     writer.begin_container(node, context.styles.shell.controls.menu_item);
     writer.on_click(action);
-    writer.a11y(SemanticRole::MenuItem, "打开文件夹");
+    writer.a11y(SemanticRole::MenuItem, &a11y_label);
     writer.icon(
         node.child(1),
         IconId::FolderOpen,
         context.styles.text.accent,
     );
-    writer.text_static(node.child(2), context.styles.text.body, "打开文件夹…");
+    writer.text_styled(node.child(2), context.styles.text.body, &display_label);
     writer.end();
 }
 
@@ -183,7 +185,8 @@ fn emit_recent_row(
     );
     spacer(writer, context, row.child(3));
     if active {
-        writer.text_static(row.child(4), context.styles.text.accent, "当前");
+        let current = tr("explorer-project-current");
+        writer.text_styled(row.child(4), context.styles.text.accent, &current);
     } else if entry.display_name.chars().count() <= 14 {
         let dimmed = format_dimmed_path(&entry.path, MAX_DIMMED_PATH_CHARS);
         writer.text_styled(row.child(5), context.styles.text.dim, &dimmed);
@@ -194,23 +197,25 @@ fn emit_recent_row(
 /// Emits quick refresh and settings entries below the recent workspaces list.
 fn emit_utility_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let refresh = node.child(1);
+    let refresh_label = tr("common-refresh-workspace");
     writer.begin_container(refresh, context.styles.shell.controls.menu_item);
     writer.on_click(command_action(context, Command::RefreshExplorer));
-    writer.a11y(SemanticRole::MenuItem, "刷新工作区");
+    writer.a11y(SemanticRole::MenuItem, &refresh_label);
     writer.icon(refresh.child(1), IconId::Refresh, context.styles.text.muted);
-    writer.text_static(refresh.child(2), context.styles.text.body, "刷新工作区");
+    writer.text_styled(refresh.child(2), context.styles.text.body, &refresh_label);
     writer.end();
 
     let settings = node.child(2);
+    let settings_label = tr("cmd-view-settings");
     writer.begin_container(settings, context.styles.shell.controls.menu_item);
     writer.on_click(command_action(context, Command::ToggleSettings));
-    writer.a11y(SemanticRole::MenuItem, "打开设置");
+    writer.a11y(SemanticRole::MenuItem, &settings_label);
     writer.icon(
         settings.child(1),
         IconId::Settings,
         context.styles.text.muted,
     );
-    writer.text_static(settings.child(2), context.styles.text.body, "打开设置");
+    writer.text_styled(settings.child(2), context.styles.text.body, &settings_label);
     writer.end();
 }
 

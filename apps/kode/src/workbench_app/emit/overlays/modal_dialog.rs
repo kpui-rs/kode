@@ -140,13 +140,17 @@ pub(crate) fn emit_modal_dialog(
     }
     let footer = card.child(90);
     writer.container(footer, context.styles.shell.frame.fit_row, |writer| {
+        let cancel_owned;
         let cancel = if state.cancel_label.is_empty() {
-            "取消"
+            cancel_owned = crate::workbench_app::i18n::tr("common-cancel");
+            cancel_owned.as_str()
         } else {
             state.cancel_label.as_str()
         };
+        let confirm_owned;
         let confirm = if state.confirm_label.is_empty() {
-            "确认"
+            confirm_owned = crate::workbench_app::i18n::tr("common-confirm");
+            confirm_owned.as_str()
         } else {
             state.confirm_label.as_str()
         };

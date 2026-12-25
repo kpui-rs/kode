@@ -40,7 +40,10 @@ pub(crate) fn emit_toasts(
             emit_toast_card(writer, context, root.child(10 + idx as u64), item);
         }
         if overflow > 0 {
-            let label = format!("+{overflow} 条通知");
+            let label = crate::workbench_app::i18n::tr_args(
+                "common-toast-overflow",
+                &[("count", kode_core::i18n::ArgValue::Int(overflow as i64))],
+            );
             writer.text_styled(root.child(90), context.styles.text.accent, &label);
         }
         writer.end();
@@ -67,11 +70,15 @@ pub(crate) fn emit_notifications_drawer(
                 writer.set_layout_override(ov);
             }
             let unread = store.unread_count();
-            let header = format!("通知中心 ({unread} 未读)");
+            let header = crate::workbench_app::i18n::tr_args(
+                "common-notif-center-header",
+                &[("count", kode_core::i18n::ArgValue::Int(unread as i64))],
+            );
             writer.text_styled(root.child(2), context.styles.text.title, &header);
             let items = store.filtered_history();
             if items.is_empty() {
-                writer.text_static(root.child(3), context.styles.text.dim, "暂无历史通知");
+                let empty = crate::workbench_app::i18n::tr("common-notif-history-empty");
+                writer.text_styled(root.child(3), context.styles.text.dim, &empty);
             } else {
                 for (idx, item) in items.iter().enumerate() {
                     let row = root.child(10 + idx as u64);

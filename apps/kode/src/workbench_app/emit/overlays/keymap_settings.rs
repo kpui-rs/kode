@@ -51,40 +51,48 @@ pub(crate) fn emit_preset_summary(
             if let Some(route) = routes.select_preset {
                 w.on_click(route.bind(idx as u64));
             }
-            w.text_static(
+            let preset_label = preset.label();
+            w.text_styled(
                 pill.child(1),
                 if active {
                     context.styles.text.accent
                 } else {
                     context.styles.text.muted
                 },
-                preset.label(),
+                &preset_label,
             );
             w.end();
         }
         spacer(w, context, node.child(10));
-        let count_label = format!("覆写: {override_count}");
+        let count_label = crate::workbench_app::i18n::tr_args(
+            "common-keymap-overrides",
+            &[("count", kode_core::i18n::ArgValue::Int(override_count as i64))],
+        );
         w.text_styled(node.child(11), context.styles.text.dim, &count_label);
         if let Some(jb) = routes.import_jetbrains {
             let btn = node.child(12);
             w.begin_container(btn, styles.log_chip);
             w.on_click(jb);
-            w.text_static(btn.child(1), context.styles.text.body, "导入 JetBrains");
+            let lbl = crate::workbench_app::i18n::tr("common-keymap-import-jb");
+            w.text_styled(btn.child(1), context.styles.text.body, &lbl);
             w.end();
         }
         if let Some(vsc) = routes.import_vscode {
             let btn = node.child(13);
             w.begin_container(btn, styles.log_chip);
             w.on_click(vsc);
-            w.text_static(btn.child(1), context.styles.text.body, "导入 VS Code");
+            let lbl = crate::workbench_app::i18n::tr("common-keymap-import-vsc");
+            w.text_styled(btn.child(1), context.styles.text.body, &lbl);
             w.end();
         }
         if let Some(reset) = routes.reset_overrides {
             let btn = node.child(14);
             w.begin_container(btn, styles.log_chip);
             w.on_click(reset);
-            w.a11y(kpui::prelude::SemanticRole::Button, "恢复默认快捷键");
-            w.text_static(btn.child(1), context.styles.text.muted, "恢复默认");
+            let a11y_lbl = crate::workbench_app::i18n::tr("common-keymap-reset-a11y");
+            let lbl = crate::workbench_app::i18n::tr("common-keymap-reset");
+            w.a11y(kpui::prelude::SemanticRole::Button, &a11y_lbl);
+            w.text_styled(btn.child(1), context.styles.text.muted, &lbl);
             w.end();
         }
     });
@@ -101,9 +109,12 @@ pub(crate) fn emit_conflict_summary(
     let styles = &context.styles.shell.git_diff;
     writer.container(node, context.styles.shell.frame.fit_row, |w| {
         let summary = if conflicts.is_empty() {
-            "快捷键冲突: 0".to_owned()
+            crate::workbench_app::i18n::tr("common-keymap-conflicts-zero")
         } else {
-            format!("快捷键冲突: {}", conflicts.len())
+            crate::workbench_app::i18n::tr_args(
+                "common-keymap-conflicts-count",
+                &[("count", kode_core::i18n::ArgValue::Int(conflicts.len() as i64))],
+            )
         };
         let style = if conflicts.is_empty() {
             context.styles.text.dim
@@ -119,8 +130,10 @@ pub(crate) fn emit_conflict_summary(
             let btn = node.child(3);
             w.begin_container(btn, styles.log_chip);
             w.on_click(reset);
-            w.a11y(kpui::prelude::SemanticRole::Button, "恢复默认快捷键");
-            w.text_static(btn.child(1), context.styles.text.body, "恢复默认");
+            let a11y_lbl = crate::workbench_app::i18n::tr("common-keymap-reset-a11y");
+            let lbl = crate::workbench_app::i18n::tr("common-keymap-reset");
+            w.a11y(kpui::prelude::SemanticRole::Button, &a11y_lbl);
+            w.text_styled(btn.child(1), context.styles.text.body, &lbl);
             w.end();
         }
     });
@@ -134,10 +147,10 @@ pub(crate) fn format_conflict_lines(
     conflicts
         .iter()
         .map(|conflict| {
-            let kind_label = match conflict.kind {
-                kode_core::workbench::KeymapConflictKind::ExactDuplicate => "重复绑定",
-                kode_core::workbench::KeymapConflictKind::ChordPrefix => "前缀冲突",
-            };
+            let kind_label = crate::workbench_app::i18n::tr(match conflict.kind {
+                kode_core::workbench::KeymapConflictKind::ExactDuplicate => "common-keymap-conflict-dup",
+                kode_core::workbench::KeymapConflictKind::ChordPrefix => "common-keymap-conflict-prefix",
+            });
             format!(
                 "[{kind_label}] {} ({}) ↔ {} ({})",
                 conflict.left_command,
@@ -179,11 +192,14 @@ pub(crate) fn emit_key_chord_recorder_modal(
     }
     writer.on_click(command_action(context, Command::Noop));
 
-    let heading = format!("录制快捷键: {}", state.action_id);
+    let heading = crate::workbench_app::i18n::tr_args(
+        "common-keymap-record-title",
+        &[("id", kode_core::i18n::ArgValue::Str(&state.action_id))],
+    );
     writer.text_styled(modal.child(1), context.styles.text.title, &heading);
 
     let chord_label = if state.strokes.is_empty() {
-        "请按下快捷键组合（支持双键 Chord）".to_owned()
+        crate::workbench_app::i18n::tr("common-keymap-record-prompt")
     } else {
         state.chord_string()
     };
@@ -196,23 +212,22 @@ pub(crate) fn emit_key_chord_recorder_modal(
     }
 
     writer.container(modal.child(4), context.styles.shell.frame.fit_row, |w| {
-        w.text_static(
-            modal.child(4).child(1),
-            context.styles.text.dim,
-            "Enter 保存 · Esc 取消",
-        );
+        let hints = crate::workbench_app::i18n::tr("common-keymap-record-hints");
+        w.text_styled(modal.child(4).child(1), context.styles.text.dim, &hints);
         spacer(w, context, modal.child(4).child(2));
         let cancel_btn = modal.child(4).child(3);
         w.begin_container(cancel_btn, styles.log_chip);
         w.on_click(cancel);
-        w.text_static(cancel_btn.child(1), context.styles.text.body, "取消");
+        let cancel_lbl = crate::workbench_app::i18n::tr("common-cancel");
+        w.text_styled(cancel_btn.child(1), context.styles.text.body, &cancel_lbl);
         w.end();
         let save_btn = modal.child(4).child(4);
         w.begin_container(save_btn, styles.log_chip_active);
         if let Some(save) = on_confirm {
             w.on_click(save);
         }
-        w.text_static(save_btn.child(1), context.styles.text.accent, "保存");
+        let save_lbl = crate::workbench_app::i18n::tr("common-save");
+        w.text_styled(save_btn.child(1), context.styles.text.accent, &save_lbl);
         w.end();
     });
 
@@ -245,7 +260,9 @@ mod tests {
             },
         ]);
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("重复绑定") && lines[0].contains("file.save"));
-        assert!(lines[1].contains("前缀冲突") && lines[1].contains("ctrl+k ctrl+c"));
+        let dup = crate::workbench_app::i18n::tr("common-keymap-conflict-dup");
+        let prefix = crate::workbench_app::i18n::tr("common-keymap-conflict-prefix");
+        assert!(lines[0].contains(&dup) && lines[0].contains("file.save"));
+        assert!(lines[1].contains(&prefix) && lines[1].contains("ctrl+k ctrl+c"));
     }
 }

@@ -22,3 +22,10 @@ editor-find-matches = { $count ->
 }
 editor-blame-toggle = Toggle Inline Blame
 editor-welcome-title = Welcome
+editor-lsp-trust-heading = Allow Starting Language Server: { $name }
+editor-lsp-trust-prompt = About to execute the following external binary. Confirm the path is trusted:
+editor-lsp-trust-workspace = Workspace: { $path }
+editor-lsp-trust-approve = Trust & Start
+editor-lsp-rename-heading = Rename '{ $symbol }' → '{ $new_name }'
+editor-lsp-rename-file-edits = { $path } ({ $edits } edit(s))
+editor-lsp-rename-apply = Apply Rename

@@ -18,7 +18,7 @@ fn catalog_covers_all_eight_categories_and_shortcuts_cheat_sheet_chord() {
     assert!(
         SHORTCUT_CATALOG
             .iter()
-            .any(|entry| { entry.chord == "Ctrl+K Ctrl+S" && entry.label.contains("快捷键") })
+            .any(|entry| { entry.chord == "Ctrl+K Ctrl+S" && entry.label == "common-sc-open-shortcuts" })
     );
 }
 
@@ -42,9 +42,10 @@ fn modal_state_filters_by_label_category_and_chord_case_insensitively() {
     state.set_query("LSP");
     let by_cat = state.filtered_entries();
     assert!(by_cat.len() >= 3);
-    assert!(by_cat.iter().all(|e| e.category == "LSP"));
+    assert!(by_cat.iter().all(|e| e.category == "common-shortcuts-cat-lsp"));
 
-    state.set_query("保存");
+    let save_label = crate::workbench_app::i18n::tr("common-sc-save-file");
+    state.set_query(save_label);
     let by_label = state.filtered_entries();
     assert!(by_label.iter().any(|e| e.chord == "Ctrl+S"));
 

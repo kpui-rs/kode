@@ -65,13 +65,13 @@ impl ConfirmCloseChoice {
         }
     }
 
-    /// Returns the concise CJK pill label.
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Running => "运行时",
-            Self::Always => "始终",
-            Self::Never => "从不",
-        }
+    /// Returns the localized pill label.
+    pub(crate) fn label(self) -> String {
+        crate::workbench_app::i18n::tr(match self {
+            Self::Running => "common-confirm-close-running",
+            Self::Always => "common-confirm-close-always",
+            Self::Never => "common-confirm-close-never",
+        })
     }
 }
 
@@ -130,7 +130,7 @@ impl Default for SettingsState {
             lsp_enabled: true,
             plugins_auto_activate: false,
             workspace_trusted: false,
-            lsp_status_label: "未启动（内置会话）".to_string(),
+            lsp_status_label: crate::workbench_app::i18n::tr("common-lsp-status-idle"),
             jsonc_source: DEFAULT_JSONC.to_string(),
             file_path: None,
             load_failed: false,
@@ -243,16 +243,13 @@ impl SettingsState {
         json_literal: &str,
     ) -> Result<(), String> {
         if self.is_locked(key) {
-            let msg = format!("工作区未受信任，已锁定受限设置：{key}");
+            let msg = crate::workbench_app::i18n::tr_args("common-settings-locked-err", &[("key", kode_core::i18n::ArgValue::Str(key))]);
             self.last_error = Some(msg.clone());
             return Err(msg);
         }
         if self.load_failed {
-            let detail = self
-                .last_error
-                .as_deref()
-                .unwrap_or("settings parse failed");
-            let msg = format!("配置文件无法解析，已拒绝写入以保护原文件：{detail}");
+            let detail = self.last_error.as_deref().unwrap_or("settings parse failed");
+            let msg = crate::workbench_app::i18n::tr_args("common-settings-parse-err", &[("detail", kode_core::i18n::ArgValue::Str(detail))]);
             self.last_error = Some(msg.clone());
             return Err(msg);
         }

@@ -11,6 +11,7 @@ use super::super::stripes::zone_raw;
 use super::context_menu::{
     ContextMenuItem, emit_anchored_popup, emit_menu_items, popup_anchor_slot, stripe_anchor_slot,
 };
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::{Command, WindowAction, pack_panel_area};
 use crate::workbench_app::shell_state::{DockArea, PanelId, PopupKind};
 use crate::workbench_app::theme::UiTheme;
@@ -57,38 +58,40 @@ fn emit_panel_row(
     let hidden = context.shell.placement(panel).hidden;
     writer.begin_container(node, context.styles.shell.dock.tree_row);
     writer.on_click(panel_action(context, panel));
-    writer.a11y(SemanticRole::MenuItem, panel.label());
+    let panel_label = panel.label();
+    writer.a11y(SemanticRole::MenuItem, &panel_label);
     writer.icon_source(node.child(1), panel.icon_source(), context.styles.text.muted);
-    writer.text_styled(node.child(2), context.styles.text.body, panel.label());
+    writer.text_styled(node.child(2), context.styles.text.body, &panel_label);
     writer.container(
         node.child(3),
         context.styles.shell.frame.topbar_group,
         |writer| {
             for area in DockArea::ALL {
-                let label = match area {
-                    DockArea::Left => "左",
-                    DockArea::Right => "右",
-                    DockArea::Bottom => "底",
-                };
+                let label = tr(match area {
+                    DockArea::Left => "common-area-left",
+                    DockArea::Right => "common-area-right",
+                    DockArea::Bottom => "common-area-bottom",
+                });
                 text_button(
                     writer,
                     node.child(10 + area.raw()),
                     context.styles.shell.controls.button,
-                    label,
+                    &label,
                     context.styles.text.muted,
                     context.routes.move_panel.bind(pack_panel_area(panel, area)),
                 );
             }
-            let (label, action) = if hidden {
-                ("恢复", context.routes.restore_panel.bind(panel.raw()))
+            let (label_key, action) = if hidden {
+                ("common-restore", context.routes.restore_panel.bind(panel.raw()))
             } else {
-                ("隐藏", context.routes.hide_panel.bind(panel.raw()))
+                ("common-hide", context.routes.hide_panel.bind(panel.raw()))
             };
+            let label = tr(label_key);
             text_button(
                 writer,
                 node.child(20),
                 context.styles.shell.controls.button,
-                label,
+                &label,
                 context.styles.text.muted,
                 action,
             );
@@ -122,53 +125,27 @@ fn emit_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, popup: Popup
 
 /// Emits the topbar `☰` menu with real file, theme, panel, and negotiated exit actions.
 fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
-    let (next_theme, theme_label) = match context.shell.theme {
-        UiTheme::Dark => (UiTheme::Light, "切换为浅色主题"),
-        UiTheme::Light => (UiTheme::Dark, "切换为深色主题"),
+    let (next_theme, theme_key) = match context.shell.theme {
+        UiTheme::Dark => (UiTheme::Light, "cmd-theme-switch-light"),
+        UiTheme::Light => (UiTheme::Dark, "cmd-theme-switch-dark"),
     };
+    let (new_file, save, settings, theme_label, left_dock, bottom_dock, quit) = (
+        tr("cmd-file-new"),
+        tr("cmd-file-save"),
+        tr("cmd-view-settings"),
+        tr(theme_key),
+        tr("cmd-view-toggle-left-dock"),
+        tr("cmd-view-toggle-bottom-dock"),
+        tr("cmd-app-quit"),
+    );
     let items = [
-        ContextMenuItem::new(
-            IconId::NewFile,
-            "新建文件",
-            "Ctrl+N",
-            command_action(context, Command::NewFile),
-        ),
-        ContextMenuItem::new(
-            IconId::File,
-            "保存",
-            "Ctrl+S",
-            command_action(context, Command::SaveActive),
-        ),
-        ContextMenuItem::new(
-            IconId::Settings,
-            "设置",
-            "Ctrl+Alt+S",
-            command_action(context, Command::ToggleSettings),
-        ),
-        ContextMenuItem::new(
-            IconId::Palette,
-            theme_label,
-            "",
-            context.routes.set_theme.bind(next_theme.raw()),
-        ),
-        ContextMenuItem::new(
-            IconId::Folder,
-            "切换左侧面板",
-            "Alt+1",
-            command_action(context, Command::ToggleLeftDock),
-        ),
-        ContextMenuItem::from_source(
-            KodeIcon::Terminal.source(),
-            "切换底部面板",
-            "Alt+F12",
-            command_action(context, Command::ToggleBottomDock),
-        ),
-        ContextMenuItem::new(
-            IconId::Close,
-            "退出 Kode",
-            "",
-            context.routes.window_action.bind(WindowAction::Close.raw()),
-        ),
+        ContextMenuItem::new(IconId::NewFile, &new_file, "Ctrl+N", command_action(context, Command::NewFile)),
+        ContextMenuItem::new(IconId::File, &save, "Ctrl+S", command_action(context, Command::SaveActive)),
+        ContextMenuItem::new(IconId::Settings, &settings, "Ctrl+Alt+S", command_action(context, Command::ToggleSettings)),
+        ContextMenuItem::new(IconId::Palette, &theme_label, "", context.routes.set_theme.bind(next_theme.raw())),
+        ContextMenuItem::new(IconId::Folder, &left_dock, "Alt+1", command_action(context, Command::ToggleLeftDock)),
+        ContextMenuItem::from_source(KodeIcon::Terminal.source(), &bottom_dock, "Alt+F12", command_action(context, Command::ToggleBottomDock)),
+        ContextMenuItem::new(IconId::Close, &quit, "", context.routes.window_action.bind(WindowAction::Close.raw())),
     ];
     emit_menu_items(writer, context, menu, &items);
 }
@@ -192,30 +169,17 @@ fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, m
 
 /// Emits the Explorer header `⋮` popup with ignored-file toggle, collapse, and refresh.
 fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
-    let ignored_label = if context.shell.show_ignored_files {
-        "隐藏忽略文件"
+    let ignored_label = tr(if context.shell.show_ignored_files {
+        "explorer-menu-hide-ignored"
     } else {
-        "显示忽略文件"
-    };
+        "explorer-menu-show-ignored"
+    });
+    let collapse_label = tr("explorer-header-collapse-all");
+    let refresh_label = tr("common-refresh");
     let items = [
-        ContextMenuItem::new(
-            IconId::File,
-            ignored_label,
-            "",
-            command_action(context, Command::ToggleIgnoredFiles),
-        ),
-        ContextMenuItem::new(
-            IconId::CollapseAll,
-            "折叠全部",
-            "",
-            command_action(context, Command::CollapseAllDirs),
-        ),
-        ContextMenuItem::new(
-            IconId::Refresh,
-            "刷新",
-            "",
-            command_action(context, Command::RefreshExplorer),
-        ),
+        ContextMenuItem::new(IconId::File, &ignored_label, "", command_action(context, Command::ToggleIgnoredFiles)),
+        ContextMenuItem::new(IconId::CollapseAll, &collapse_label, "", command_action(context, Command::CollapseAllDirs)),
+        ContextMenuItem::new(IconId::Refresh, &refresh_label, "", command_action(context, Command::RefreshExplorer)),
     ];
     emit_menu_items(writer, context, menu, &items);
 }
@@ -232,7 +196,8 @@ pub(crate) fn tab_overflow_max_rows(viewport_height: f32) -> usize {
 
 /// Emits one viewport-bounded page of hidden tabs with `Prev` / `Next` controls when needed.
 fn emit_tab_overflow_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
-    popup_header(writer, context, menu.child(1), "隐藏的标签页");
+    let overflow_title = tr("editor-tab-overflow");
+    popup_header(writer, context, menu.child(1), &overflow_title);
     let hidden = super::super::editor::hidden_tabs(context);
     let max_rows = tab_overflow_max_rows(context.viewport.height.0);
     let total_pages = hidden.len().div_ceil(max_rows).max(1);
@@ -268,11 +233,12 @@ fn emit_tab_overflow_popup(writer: &mut SlotWriter, context: &RenderContext<'_>,
             } else {
                 context.styles.text.dim
             };
+            let prev_label = tr("common-prev-page");
             text_button(
                 writer,
                 pager.child(1),
                 context.styles.shell.controls.button,
-                "上一页",
+                &prev_label,
                 prev_style,
                 command_action(context, prev_cmd),
             );
@@ -288,11 +254,12 @@ fn emit_tab_overflow_popup(writer: &mut SlotWriter, context: &RenderContext<'_>,
             } else {
                 context.styles.text.dim
             };
+            let next_label = tr("common-next-page");
             text_button(
                 writer,
                 pager.child(3),
                 context.styles.shell.controls.button,
-                "下一页",
+                &next_label,
                 next_style,
                 command_action(context, next_cmd),
             );

@@ -217,26 +217,29 @@ pub(crate) fn emit_trust_consent_dialog(
     let dialog = key("kode/lsp/trust/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);
     writer.on_click(command_action(context, Command::Noop));
-    let heading = format!("允许启动语言服务：{}", prompt.server_name);
-    writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
-    writer.text_static(
-        dialog.child(2),
-        context.styles.text.muted,
-        "即将执行以下外部二进制文件，请确认路径可信：",
+    let heading = crate::workbench_app::i18n::tr_args(
+        "editor-lsp-trust-heading",
+        &[("name", kode_core::i18n::ArgValue::Str(&prompt.server_name))],
     );
+    writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
+    let trust_prompt = crate::workbench_app::i18n::tr("editor-lsp-trust-prompt");
+    writer.text_styled(dialog.child(2), context.styles.text.muted, &trust_prompt);
     let exe_path = prompt.resolved_path.to_string_lossy();
     writer.container(dialog.child(3), styles.path_box, |writer| {
         writer.text_styled(dialog.child(4), context.styles.text.body, &exe_path);
     });
     let raw_ws = prompt.workspace_root.to_string_lossy();
     let display_ws = raw_ws.strip_prefix(r"\\?\").unwrap_or(&raw_ws);
-    let workspace_label = format!("工作区: {display_ws}");
+    let workspace_label = crate::workbench_app::i18n::tr_args(
+        "editor-lsp-trust-workspace",
+        &[("path", kode_core::i18n::ArgValue::Str(display_ws))],
+    );
     writer.text_styled(dialog.child(5), context.styles.text.dim, &workspace_label);
     writer.container(
         dialog.child(6),
         context.styles.shell.frame.fit_row,
         |writer| {
-            let approve_label = "信任并启动";
+            let approve_label = crate::workbench_app::i18n::tr("editor-lsp-trust-approve");
             text_button(
                 writer,
                 dialog.child(7),
@@ -244,17 +247,17 @@ pub(crate) fn emit_trust_consent_dialog(
                     .styles
                     .shell
                     .controls
-                    .button_for(approve_label, true),
-                approve_label,
+                    .button_for(&approve_label, true),
+                &approve_label,
                 context.styles.text.white,
                 approve,
             );
-            let deny_label = "取消";
+            let deny_label = crate::workbench_app::i18n::tr("common-cancel");
             text_button(
                 writer,
                 dialog.child(8),
-                context.styles.shell.controls.button_for(deny_label, false),
-                deny_label,
+                context.styles.shell.controls.button_for(&deny_label, false),
+                &deny_label,
                 context.styles.text.body,
                 deny,
             );

@@ -47,11 +47,11 @@ impl KeymapPreset {
 
     /// Display name shown in the `Keys` settings preset dropdown.
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Self::IntelliJIdea => "IntelliJ IDEA (默认)",
-            Self::VsCode => "VS Code",
-            Self::Eclipse => "Eclipse",
+            Self::IntelliJIdea => crate::workbench_app::i18n::tr("common-keymap-preset-default"),
+            Self::VsCode => "VS Code".to_owned(),
+            Self::Eclipse => "Eclipse".to_owned(),
         }
     }
 }

@@ -93,11 +93,12 @@ pub(crate) fn emit_peek_popup(
         writer.set_layout_override(ov);
     }
     writer.text_styled(node.child(1), context.styles.text.title, &state.title);
+    let close_label = crate::workbench_app::i18n::tr("common-close");
     text_button(
         writer,
         node.child(2),
-        context.styles.shell.controls.button_for("Close", false),
-        "Close",
+        context.styles.shell.controls.button_for(&close_label, false),
+        &close_label,
         context.styles.text.body,
         dismiss,
     );
@@ -126,28 +127,42 @@ pub(crate) fn emit_rename_preview_dialog(
     let dialog = key("kode/lsp/rename/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);
     writer.on_click(command_action(context, Command::Noop));
-    let heading = format!("Rename '{}' → '{}'", state.symbol, state.new_name);
+    let heading = crate::workbench_app::i18n::tr_args(
+        "editor-lsp-rename-heading",
+        &[
+            ("symbol", kode_core::i18n::ArgValue::Str(&state.symbol)),
+            ("new_name", kode_core::i18n::ArgValue::Str(&state.new_name)),
+        ],
+    );
     writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
     for (idx, (path, edits)) in state.files.iter().take(16).enumerate() {
-        let label = format!("{path} ({edits} edit(s))");
+        let label = crate::workbench_app::i18n::tr_args(
+            "editor-lsp-rename-file-edits",
+            &[
+                ("path", kode_core::i18n::ArgValue::Str(path)),
+                ("edits", kode_core::i18n::ArgValue::Int(*edits as i64)),
+            ],
+        );
         writer.container(dialog.child(10 + idx as u64), styles.path_box, |writer| {
             writer.text_styled(dialog.child(10 + idx as u64).child(1), context.styles.text.body, &label);
         });
     }
     writer.container(dialog.child(100), context.styles.shell.frame.fit_row, |writer| {
+        let apply_label = crate::workbench_app::i18n::tr("editor-lsp-rename-apply");
         text_button(
             writer,
             dialog.child(101),
-            context.styles.shell.controls.button_for("Apply Rename", true),
-            "Apply Rename",
+            context.styles.shell.controls.button_for(&apply_label, true),
+            &apply_label,
             context.styles.text.white,
             confirm,
         );
+        let cancel_label = crate::workbench_app::i18n::tr("common-cancel");
         text_button(
             writer,
             dialog.child(102),
-            context.styles.shell.controls.button_for("Cancel", false),
-            "Cancel",
+            context.styles.shell.controls.button_for(&cancel_label, false),
+            &cancel_label,
             context.styles.text.body,
             cancel,
         );

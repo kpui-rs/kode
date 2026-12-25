@@ -72,21 +72,26 @@ impl PanelId {
         }
     }
 
-    /// Returns the localized v7 dock title.
-    pub(crate) const fn label(self) -> &'static str {
+    /// Returns the Fluent localization key for this panel title.
+    pub(crate) const fn label_key(self) -> &'static str {
         match self {
-            Self::Project => "项目",
-            Self::Search => "搜索",
-            Self::Commit => "提交",
-            Self::Outline => "大纲",
-            Self::Git => "Git",
-            Self::Terminal => "终端",
-            Self::Problems => "问题",
-            Self::Output => "输出",
-            Self::Plugins => "插件",
-            Self::Notifications => "通知",
-            Self::Preview => "预览",
+            Self::Project => "common-panel-project",
+            Self::Search => "common-panel-search",
+            Self::Commit => "common-panel-commit",
+            Self::Outline => "common-panel-outline",
+            Self::Git => "common-panel-git",
+            Self::Terminal => "common-panel-terminal",
+            Self::Problems => "common-panel-problems",
+            Self::Output => "common-panel-output",
+            Self::Plugins => "common-panel-plugins",
+            Self::Notifications => "common-panel-notifications",
+            Self::Preview => "common-panel-preview",
         }
+    }
+
+    /// Returns the localized v7 dock title.
+    pub(crate) fn label(self) -> String {
+        crate::workbench_app::i18n::tr(self.label_key())
     }
 
     /// Returns the open content-addressed `KodeIcon` source for this panel.

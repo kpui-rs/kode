@@ -10,6 +10,7 @@ use super::widgets::{
     LockState, SwitchState, info_row, numeric_stepper, pill_switch, section_card,
     segmented_selector, setting_row,
 };
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{ConfirmCloseChoice, TerminalShellChoice};
 
@@ -24,16 +25,17 @@ pub(super) fn emit_appearance(
         writer,
         context,
         parent.child(10),
-        "主题与视觉",
+        &tr("common-settings-appearance-card"),
         |writer| {
-            writer.text_static(parent.child(11), context.styles.text.body, "主题");
+            let theme_lbl = tr("common-settings-theme-label");
+            writer.text_styled(parent.child(11), context.styles.text.body, &theme_lbl);
             super::widgets::theme_thumbnail_grid_8(writer, context, parent.child(12));
             setting_row(
                 writer,
                 context,
                 parent.child(13),
-                "跟随系统主题",
-                "自动跟随 Windows 深色/浅色模式切换（workbench.followSystemTheme）",
+                &tr("common-settings-follow-sys-title"),
+                &tr("common-settings-follow-sys-desc"),
                 false,
                 |writer| {
                     pill_switch(
@@ -55,8 +57,8 @@ pub(super) fn emit_appearance(
                 writer,
                 context,
                 parent.child(15),
-                "缩略图预览",
-                "在编辑器右侧显示代码概览（editor.minimap）",
+                &tr("common-settings-minimap-title"),
+                &tr("common-settings-minimap-desc"),
                 false,
                 |writer| {
                     pill_switch(
@@ -68,7 +70,8 @@ pub(super) fn emit_appearance(
                     );
                 },
             );
-            writer.text_static(parent.child(17), context.styles.text.body, "界面密度");
+            let density_lbl = tr("common-settings-density-label");
+            writer.text_styled(parent.child(17), context.styles.text.body, &density_lbl);
             super::widgets::density_selector(writer, context, parent.child(18));
             emit_render_backend_row(writer, context, parent);
         },
@@ -82,14 +85,15 @@ fn emit_render_backend_row(writer: &mut SlotWriter, context: &RenderContext<'_>,
         writer,
         context,
         parent.child(19),
-        "渲染后端",
-        "运行时可互换 GPU / CPU 光栅后端（render.backend）",
+        &tr("common-settings-backend-title"),
+        &tr("common-settings-backend-desc"),
         false,
         |writer| {
             let active = context.shell.settings.v5.render_backend.as_str();
+            let auto_lbl = tr("common-settings-backend-auto");
             let options = [
                 (
-                    "自动",
+                    auto_lbl.as_str(),
                     active == "auto",
                     super::widgets::h3_action(context, SettingsH3Action::SetRenderBackend(0)),
                 ),
@@ -115,31 +119,37 @@ pub(super) fn emit_editor(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         writer,
         context,
         parent.child(10),
-        "排版与显示",
+        &tr("common-settings-editor-typo-card"),
         |writer| {
             emit_editor_typography(writer, context, parent);
             emit_editor_toggles(writer, context, parent);
         },
     );
-    section_card(writer, context, parent.child(20), "保存行为", |writer| {
-        setting_row(
-            writer,
-            context,
-            parent.child(21),
-            "自动保存",
-            "失焦或空闲时安全发布修改（files.autoSave）",
-            false,
-            |writer| {
-                pill_switch(
-                    writer,
-                    context,
-                    parent.child(22),
-                    SwitchState::for_flag(context.shell.settings.auto_save, LockState::Unlocked),
-                    command_action(context, Command::SettingsToggleAutoSave),
-                );
-            },
-        );
-    });
+    section_card(
+        writer,
+        context,
+        parent.child(20),
+        &tr("common-settings-editor-save-card"),
+        |writer| {
+            setting_row(
+                writer,
+                context,
+                parent.child(21),
+                &tr("common-settings-autosave-title"),
+                &tr("common-settings-autosave-desc"),
+                false,
+                |writer| {
+                    pill_switch(
+                        writer,
+                        context,
+                        parent.child(22),
+                        SwitchState::for_flag(context.shell.settings.auto_save, LockState::Unlocked),
+                        command_action(context, Command::SettingsToggleAutoSave),
+                    );
+                },
+            );
+        },
+    );
 }
 
 /// Emits font size and tab width controls inside the Editor typography card.
@@ -150,8 +160,8 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         writer,
         context,
         parent.child(11),
-        "字号",
-        "控制编辑器等宽字体像素大小（editor.fontSize）",
+        &tr("common-settings-fontsize-title"),
+        &tr("common-settings-fontsize-desc"),
         false,
         |writer| {
             numeric_stepper(
@@ -168,18 +178,15 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         writer,
         context,
         parent.child(19),
-        "字体连字",
-        "开启编程连字显示（editor.fontLigatures）",
+        &tr("common-settings-ligatures-title"),
+        &tr("common-settings-ligatures-desc"),
         false,
         |writer| {
             pill_switch(
                 writer,
                 context,
                 parent.child(23),
-                SwitchState::for_flag(
-                    settings.v5.font_config.ligatures,
-                    LockState::Unlocked,
-                ),
+                SwitchState::for_flag(settings.v5.font_config.ligatures, LockState::Unlocked),
                 super::widgets::h3_action(
                     context,
                     crate::workbench_app::messages::settings_h3::SettingsH3Action::ToggleFontLigatures,
@@ -192,8 +199,8 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         writer,
         context,
         parent.child(13),
-        "制表符宽度",
-        "Tab 缩进与状态栏空格数（editor.tabSize）",
+        &tr("common-settings-tabsize-title"),
+        &tr("common-settings-tabsize-desc"),
         false,
         |writer| {
             let options = [
@@ -225,8 +232,8 @@ fn emit_editor_toggles(writer: &mut SlotWriter, context: &RenderContext<'_>, par
         writer,
         context,
         parent.child(15),
-        "自动换行",
-        "按视口宽度折行显示长行（editor.wordWrap）",
+        &tr("common-settings-wrap-title"),
+        &tr("common-settings-wrap-desc"),
         false,
         |writer| {
             pill_switch(
@@ -242,8 +249,8 @@ fn emit_editor_toggles(writer: &mut SlotWriter, context: &RenderContext<'_>, par
         writer,
         context,
         parent.child(17),
-        "显示行号",
-        "在左侧装订线显示物理行号（editor.lineNumbers）",
+        &tr("common-settings-linenum-title"),
+        &tr("common-settings-linenum-desc"),
         false,
         |writer| {
             pill_switch(
@@ -261,75 +268,84 @@ fn emit_editor_toggles(writer: &mut SlotWriter, context: &RenderContext<'_>, par
 pub(super) fn emit_terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
     let shell_locked = settings.is_locked("terminal.shell");
-    section_card(writer, context, parent.child(10), "集成终端", |writer| {
-        setting_row(
-            writer,
-            context,
-            parent.child(11),
-            "默认 Shell",
-            "启动终端时使用的解释器（terminal.shell）",
-            shell_locked,
-            |writer| {
-                let locked_notice = super::widgets::h3_action(
-                    context,
-                    crate::workbench_app::messages::settings_h3::SettingsH3Action::TrustLockedNotice,
-                );
-                let action_for = |cmd| {
-                    if shell_locked {
-                        locked_notice
-                    } else {
-                        command_action(context, cmd)
-                    }
-                };
-                let options = [
-                    (
-                        TerminalShellChoice::Pwsh.label(),
-                        settings.terminal_shell == TerminalShellChoice::Pwsh,
-                        action_for(Command::SettingsShellPwsh),
-                    ),
-                    (
-                        TerminalShellChoice::Cmd.label(),
-                        settings.terminal_shell == TerminalShellChoice::Cmd,
-                        action_for(Command::SettingsShellCmd),
-                    ),
-                    (
-                        TerminalShellChoice::Sh.label(),
-                        settings.terminal_shell == TerminalShellChoice::Sh,
-                        action_for(Command::SettingsShellSh),
-                    ),
-                ];
-                segmented_selector(writer, context, parent.child(12), &options);
-            },
-        );
-        setting_row(
-            writer,
-            context,
-            parent.child(13),
-            "关闭前确认",
-            "控制窗口关闭时的终端确认策略（terminal.confirmClose）",
-            false,
-            |writer| {
-                let options = [
-                    (
-                        ConfirmCloseChoice::Running.label(),
-                        settings.confirm_close == ConfirmCloseChoice::Running,
-                        command_action(context, Command::SettingsConfirmRunning),
-                    ),
-                    (
-                        ConfirmCloseChoice::Always.label(),
-                        settings.confirm_close == ConfirmCloseChoice::Always,
-                        command_action(context, Command::SettingsConfirmAlways),
-                    ),
-                    (
-                        ConfirmCloseChoice::Never.label(),
-                        settings.confirm_close == ConfirmCloseChoice::Never,
-                        command_action(context, Command::SettingsConfirmNever),
-                    ),
-                ];
-                segmented_selector(writer, context, parent.child(14), &options);
-            },
-        );
-    });
+    section_card(
+        writer,
+        context,
+        parent.child(10),
+        &tr("common-settings-term-card"),
+        |writer| {
+            setting_row(
+                writer,
+                context,
+                parent.child(11),
+                &tr("common-settings-term-shell-title"),
+                &tr("common-settings-term-shell-desc"),
+                shell_locked,
+                |writer| {
+                    let locked_notice = super::widgets::h3_action(
+                        context,
+                        crate::workbench_app::messages::settings_h3::SettingsH3Action::TrustLockedNotice,
+                    );
+                    let action_for = |cmd| {
+                        if shell_locked {
+                            locked_notice
+                        } else {
+                            command_action(context, cmd)
+                        }
+                    };
+                    let options = [
+                        (
+                            TerminalShellChoice::Pwsh.label(),
+                            settings.terminal_shell == TerminalShellChoice::Pwsh,
+                            action_for(Command::SettingsShellPwsh),
+                        ),
+                        (
+                            TerminalShellChoice::Cmd.label(),
+                            settings.terminal_shell == TerminalShellChoice::Cmd,
+                            action_for(Command::SettingsShellCmd),
+                        ),
+                        (
+                            TerminalShellChoice::Sh.label(),
+                            settings.terminal_shell == TerminalShellChoice::Sh,
+                            action_for(Command::SettingsShellSh),
+                        ),
+                    ];
+                    segmented_selector(writer, context, parent.child(12), &options);
+                },
+            );
+            setting_row(
+                writer,
+                context,
+                parent.child(13),
+                &tr("common-settings-term-close-title"),
+                &tr("common-settings-term-close-desc"),
+                false,
+                |writer| {
+                    let running_lbl = ConfirmCloseChoice::Running.label();
+                    let always_lbl = ConfirmCloseChoice::Always.label();
+                    let never_lbl = ConfirmCloseChoice::Never.label();
+                    let options = [
+                        (
+                            running_lbl.as_str(),
+                            settings.confirm_close == ConfirmCloseChoice::Running,
+                            command_action(context, Command::SettingsConfirmRunning),
+                        ),
+                        (
+                            always_lbl.as_str(),
+                            settings.confirm_close == ConfirmCloseChoice::Always,
+                            command_action(context, Command::SettingsConfirmAlways),
+                        ),
+                        (
+                            never_lbl.as_str(),
+                            settings.confirm_close == ConfirmCloseChoice::Never,
+                            command_action(context, Command::SettingsConfirmNever),
+                        ),
+                    ];
+                    segmented_selector(writer, context, parent.child(14), &options);
+                },
+            );
+        },
+    );
 }
 
 /// Emits the Keyboard Shortcuts page with `IntelliJ IDEA` default preset and core bindings.
@@ -363,30 +379,31 @@ pub(super) fn emit_shortcuts(
         writer,
         context,
         parent.child(10),
-        "核心快捷键（IntelliJ IDEA 默认）",
+        &tr("common-settings-sc-card"),
         |writer| {
             let sc = |id: &str| crate::keymap::effective_shortcut_for_command(id).unwrap_or("");
-            info_row(writer, context, parent.child(11), "随处搜索", sc("search.everywhere"));
-            info_row(writer, context, parent.child(12), "查找动作 / 命令面板", sc("quickopen.actions"));
-            info_row(writer, context, parent.child(13), "快速打开文件", sc("quickopen.files"));
-            info_row(writer, context, parent.child(14), "打开 / 关闭设置", sc("view.settings"));
-            info_row(writer, context, parent.child(15), "关闭当前标签", sc("file.close_tab"));
+            info_row(writer, context, parent.child(11), &tr("common-settings-sc-everywhere"), sc("search.everywhere"));
+            info_row(writer, context, parent.child(12), &tr("common-settings-sc-actions"), sc("quickopen.actions"));
+            info_row(writer, context, parent.child(13), &tr("common-settings-sc-files"), sc("quickopen.files"));
+            info_row(writer, context, parent.child(14), &tr("common-settings-sc-settings"), sc("view.settings"));
+            info_row(writer, context, parent.child(15), &tr("common-settings-sc-close-tab"), sc("file.close_tab"));
             let dock_pair = format!("{} / {}", sc("view.toggle_left_dock"), sc("git.log"));
-            info_row(writer, context, parent.child(18), "Project / Git 面板", &dock_pair);
-            info_row(writer, context, parent.child(19), "关闭弹层 / 对话框", "Esc");
+            info_row(writer, context, parent.child(18), &tr("common-settings-sc-docks"), &dock_pair);
+            info_row(writer, context, parent.child(19), &tr("common-settings-sc-dismiss"), "Esc");
             setting_row(
                 writer,
                 context,
                 parent.child(16),
-                "快捷键速查表",
-                "打开可搜索的完整快捷键列表（Ctrl+Alt+S -> Keys）",
+                &tr("common-settings-sc-sheet-title"),
+                &tr("common-settings-sc-sheet-desc"),
                 false,
                 |writer| {
+                    let view_all = tr("common-settings-sc-view-all");
                     super::super::super::common::text_button(
                         writer,
                         parent.child(17),
                         context.styles.shell.controls.button,
-                        "查看全部",
+                        &view_all,
                         context.styles.text.accent,
                         context.routes.w10.open_shortcuts_modal.bind(0),
                     );

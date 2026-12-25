@@ -22,3 +22,10 @@ editor-find-matches = { $count ->
 }
 editor-blame-toggle = 切换行内 Blame
 editor-welcome-title = 欢迎
+editor-lsp-trust-heading = 允许启动语言服务：{ $name }
+editor-lsp-trust-prompt = 即将执行以下外部二进制文件，请确认路径可信：
+editor-lsp-trust-workspace = 工作区: { $path }
+editor-lsp-trust-approve = 信任并启动
+editor-lsp-rename-heading = 重命名 '{ $symbol }' → '{ $new_name }'
+editor-lsp-rename-file-edits = { $path }（{ $edits } 处修改）
+editor-lsp-rename-apply = 应用重命名
