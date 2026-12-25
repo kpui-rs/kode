@@ -17,6 +17,8 @@ pub mod diff;
 pub mod diff_engine;
 pub mod git;
 pub mod graph;
+pub mod graph_lanes;
+pub mod intraline_diff;
 pub mod log_graph;
 
 pub use commit_flow::{
@@ -45,6 +47,8 @@ pub use git::{
     StageHunkTransaction, UnstageHunkTransaction,
 };
 pub use graph::{CommitEdge, CommitGraph, CommitNode, PositionedCommit, build_commit_graph};
+pub use graph_lanes::{GraphRowLayout, MAX_VISIBLE_LANES, compute_commit_graph_lanes};
+pub use intraline_diff::{IntralineSpan, MAX_INTRALINE_BYTES, compute_intraline_diff};
 pub use log_graph::{
     CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, CommitHandleMap,
     DEFAULT_CONSOLE_CAPACITY, DiffstatBlock, GitConsoleEntry, GitConsoleLog, GitLogCommit,
