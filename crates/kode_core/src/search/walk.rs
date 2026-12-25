@@ -9,6 +9,7 @@ use ignore::WalkBuilder;
 use crate::workspace::{FsEntry, GitignoreMatcher};
 
 use super::SearchSource;
+use super::globs::GlobFilter;
 use super::snippet::worker_thread_count;
 use super::types::{CancelToken, SearchQuery};
 
@@ -63,6 +64,7 @@ fn walk_disk(
         .parents(true)
         .require_git(false)
         .follow_links(false);
+    let filter = GlobFilter::new(&query.include_globs, &query.exclude_globs);
     let mut stats = WalkStats::default();
     for result in builder.build() {
         if cancel.is_cancelled() {
@@ -86,7 +88,7 @@ fn walk_disk(
         let Some(path) = relative_path(root, entry.path()) else {
             continue;
         };
-        if is_git_metadata_path(&path) {
+        if is_git_metadata_path(&path) || (!filter.is_empty() && !filter.matches(&path)) {
             continue;
         }
         let len = entry.metadata().map_or(0, |metadata| metadata.len());
@@ -115,6 +117,7 @@ fn walk_source(
     cancel: &CancelToken,
     visit: &mut impl FnMut(SearchFile) -> bool,
 ) -> WalkStats {
+    let filter = GlobFilter::new(&query.include_globs, &query.exclude_globs);
     let mut matcher = GitignoreMatcher::new();
     let mut pending = vec![String::new()];
     let mut stats = WalkStats::default();
@@ -146,10 +149,12 @@ fn walk_source(
             }
             if entry.is_dir() {
                 pending.push(path);
-            } else if !visit(SearchFile {
-                path,
-                len: entry.byte_len(),
-            }) {
+            } else if (filter.is_empty() || filter.matches(&path))
+                && !visit(SearchFile {
+                    path,
+                    len: entry.byte_len(),
+                })
+            {
                 return stats;
             }
         }

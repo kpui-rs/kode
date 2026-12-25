@@ -218,6 +218,19 @@ pub(crate) fn apply_quick_open_accept(
                 Ok(())
             })
         }
+        QuickOpenAccept::OpenFileAt { path, line, col } => {
+            state.shell.preview_active = false;
+            state.shell.active_input = ActiveInput::Editor;
+            let mut next_scroll = state.shell.editor_scroll_line;
+            super::reduce::with_controller(state, |c| {
+                c.open_file(&path)?;
+                c.jump_to_line_col(line.saturating_sub(1), col.saturating_sub(1));
+                next_scroll = c.active_view_state().scroll_line;
+                Ok(())
+            })?;
+            state.shell.editor_scroll_line = next_scroll;
+            Ok(())
+        }
         QuickOpenAccept::GoToLine { line, col } => {
             state.shell.active_input = ActiveInput::Editor;
             let mut next_scroll = state.shell.editor_scroll_line;
