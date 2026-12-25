@@ -5,6 +5,7 @@
 
 mod clipboard;
 mod find_replace;
+pub(crate) mod ime_clipboard_wire;
 pub(super) mod pointer;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};
@@ -210,12 +211,7 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
         }
         VK_C if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('c');
-            if let Some(text) = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| c.active_selected_text())
-            {
+            if let Some((text, _)) = ime_clipboard_wire::smart_copy_or_cut(state, false) {
                 state
                     .pending_commands
                     .push(PlatformCommand::SetClipboardText { text });
@@ -225,12 +221,12 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
         VK_X if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('x');
             let cut = state.controller.try_borrow().ok().and_then(|c| {
-                let text = c.active_selected_text()?;
                 let (view_id, revision) = c.active_document_identity()?;
-                let (start, end) = c.active_view_state().selection_range()?;
-                Some((text, view_id.raw(), revision, start, end))
+                Some((view_id.raw(), revision))
             });
-            if let Some((text, view_raw, revision, start, end)) = cut {
+            if let (Some((view_raw, revision)), Some((text, Some((start, end))))) =
+                (cut, ime_clipboard_wire::smart_copy_or_cut(state, true))
+            {
                 state.shell.w6.pending_cut = Some(
                     crate::workbench_app::shell_state::overlays::PendingCutTarget {
                         window_raw: state.window_id.raw(),

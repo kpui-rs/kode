@@ -133,11 +133,14 @@ impl KodeWorkbench {
                 _ => {}
             }
         }
+        if applied > 0 && self.poll_active_external_reload() {
+            applied = applied.saturating_add(1);
+        }
         applied
     }
 
     /// Appends one background service failure to the bounded UI error queue.
-    fn push_service_error(&mut self, error: String) {
+    pub(super) fn push_service_error(&mut self, error: String) {
         if self.service_errors.len() >= 16 {
             self.service_errors.pop_front();
         }

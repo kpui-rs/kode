@@ -3,7 +3,11 @@
 
 //! Consolidated Wave 8 controller state keeping `controller.rs` well under 500 lines.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use kode_buffer::save_reload::DiskStamp;
+use kode_core::services::DocumentId;
 
 use super::KodeWorkbench;
 use super::explorer_ops::ExplorerOpsController;
@@ -18,6 +22,7 @@ pub(crate) struct Wave8ControllerState {
     pub(crate) workspaces: kode_core::session::MultiWorkspaceRegistry,
     pub(crate) split: SplitLayoutState,
     pub(crate) quick_open_index: FileIndexCoordinator,
+    pub(crate) disk_stamps: BTreeMap<DocumentId, DiskStamp>,
 }
 
 impl Wave8ControllerState {
@@ -42,6 +47,7 @@ impl Wave8ControllerState {
             workspaces,
             split: SplitLayoutState::new(),
             quick_open_index: FileIndexCoordinator::new(),
+            disk_stamps: BTreeMap::new(),
         }
     }
 

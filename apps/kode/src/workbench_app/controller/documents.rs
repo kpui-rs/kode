@@ -48,6 +48,7 @@ impl KodeWorkbench {
             .registry
             .open_file(&path, relative)
             .map_err(|error| format!("document buffer could not be opened: {error}"))?;
+        self.record_document_disk_stamp(opened.document_id(), &path);
         self.refresh_active_document_with_git(sync_git)?;
         self.sync_cursor_from_active_view();
         Ok(opened)
@@ -290,6 +291,19 @@ impl KodeWorkbench {
         if !valid {
             return Err("deferred save target failed identity validation".to_string());
         }
+        if let Some(_result) = self.save_document_atomic_if_encoded(document_id)? {
+            let outcome = SaveOutcome::Committed {
+                revision: self
+                    .registry
+                    .document(document_id)
+                    .map_or(kode_buffer::DocumentRevision::INITIAL, |t| {
+                        t.buffer().revision()
+                    }),
+            };
+            self.record_save_outcome(document_id, resource_id, &outcome);
+            self.refresh_saved_document(document_id);
+            return Ok(outcome);
+        }
         let outcome = {
             let tab = self
                 .registry
@@ -301,7 +315,19 @@ impl KodeWorkbench {
         };
         self.record_save_outcome(document_id, resource_id, &outcome);
         match &outcome {
-            SaveOutcome::Committed { .. } => self.refresh_saved_document(document_id),
+            SaveOutcome::Committed { .. } => {
+                if let Some(entry) = self.undo_history.get_mut(&document_id) {
+                    entry.mark_saved();
+                }
+                if let Some(path) = self
+                    .registry
+                    .document(document_id)
+                    .and_then(|t| t.buffer().metadata().path().map(std::path::Path::to_path_buf))
+                {
+                    self.record_document_disk_stamp(document_id, &path);
+                }
+                self.refresh_saved_document(document_id);
+            }
             SaveOutcome::CommittedRemapPending { .. }
             | SaveOutcome::CommittedDurabilityUncertain { .. }
             | SaveOutcome::RecoveryRequired { .. } => self.git_refresh_dirty = true,
@@ -430,10 +456,16 @@ impl KodeWorkbench {
 
     /// Closes one view while retaining its document and dirty state until close negotiation.
     pub(crate) fn close_view(&mut self, view_id: ViewId) -> Result<(), String> {
+        let closed_doc = self.registry.view(view_id).map(|v| v.document_id());
         self.registry
             .close_view(view_id)
             .map_err(|error| format!("view close failed: {error}"))?;
         self.remove_view_state(view_id);
+        if let Some(doc_id) = closed_doc
+            && self.registry.views_for_document(doc_id).is_empty()
+        {
+            self.clear_document_disk_stamp(doc_id);
+        }
         if self.registry.active_document_id().is_some() {
             self.refresh_active_document()?;
         }

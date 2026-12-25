@@ -4,7 +4,7 @@
 
 mod branch;
 mod cursor_nav;
-mod editor;
+pub(crate) mod editor;
 pub(crate) mod esc_double_shift;
 pub(crate) use self::filter::build_live_search_query;
 mod filter;
