@@ -421,3 +421,54 @@ fn toasts_anchor_pins_notices_to_bottom_right_above_statusbar() {
     );
     assert_eq!(entry.layout().align_items(), kpui::style::AlignItems::End);
 }
+
+#[test]
+fn wp_p6_set_eol_and_encoding_update_active_buffer_and_statusbar_readout() {
+    use super::actions::StatusbarMsg;
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use kode_buffer::{LineEnding, TextEncoding};
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    let dir = std::env::temp_dir().join(format!("kode-p6-eol-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    let _ = std::fs::write(dir.join("sample.rs"), "fn main() {}\n");
+    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &settings,
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("init failed: {e}"));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let _ = st.0.controller.borrow_mut().open_file("sample.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        assert_eq!(st.0.controller.borrow_mut().view().eol, "LF");
+    }
+
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::SetEol(1)));
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::SetEncoding(1)));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let mut c = st.0.controller.borrow_mut();
+        let (eol, enc) = {
+            let buf = c.active_buffer().unwrap_or_else(|| panic!("missing active buffer"));
+            (buf.metadata().line_ending(), buf.metadata().encoding())
+        };
+        assert_eq!(eol, LineEnding::CrLf);
+        assert_eq!(enc, TextEncoding::Utf16Le);
+        let view = c.view();
+        assert_eq!((view.eol, view.encoding), ("CRLF", "UTF-16 LE"));
+    }
+
+    // Unsupported encoding index must emit an honest notice without mutating the buffer.
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::SetEncoding(99)));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        assert_eq!(st.0.controller.borrow_mut().view().encoding, "UTF-16 LE");
+        assert!(st.0.shell.notice.as_deref().is_some_and(|n| n.contains("暂不支持")));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

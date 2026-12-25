@@ -1,9 +1,11 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Statusbar picker state and emitters for font size, encoding, EOL, indent, language, and visibility.
+//! Statusbar picker state and anchored bottom-right emitters for font size, encoding, EOL,
+//! indent, language, LSP status, and visibility toggles.
 
-use kpui::prelude::SlotWriter;
+use kpui::kit::Anchored;
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::actions::StatusbarMsg;
 use super::styles::StatusbarStyles;
@@ -37,12 +39,27 @@ pub(crate) const ENCODING_OPTIONS: [&str; 6] = [
 /// Supported line-ending choices surfaced by the EOL picker.
 pub(crate) const EOL_OPTIONS: [&str; 2] = ["LF", "CRLF"];
 
-/// Supported indentation choices surfaced by the Indent picker.
-pub(crate) const INDENT_OPTIONS: [(&str, u8); 3] = [
-    ("Spaces: 2", 2),
-    ("Spaces: 4", 4),
-    ("Spaces: 8", 8),
+/// Common syntax language options surfaced by the Language picker.
+pub(crate) const LANGUAGE_OPTIONS: [&str; 9] = [
+    "Plain Text",
+    "Rust",
+    "TOML",
+    "Markdown",
+    "JSON",
+    "YAML",
+    "HLSL",
+    "TypeScript",
+    "Python",
 ];
+
+/// Supported indentation choices surfaced by the Indent picker.
+pub(crate) const INDENT_OPTIONS: [(&str, u8); 3] =
+    [("Spaces: 2", 2), ("Spaces: 4", 4), ("Spaces: 8", 8)];
+
+/// Width of the anchored statusbar picker card (logical px).
+const PICKER_CARD_WIDTH_PX: f32 = 200.0;
+/// Single picker row height (logical px).
+const PICKER_ROW_HEIGHT_PX: f32 = 22.0;
 
 /// Mutable transient state for statusbar pickers and encoding safety guards.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -71,7 +88,26 @@ impl StatusbarPickerState {
     }
 }
 
-/// Emits the active statusbar picker menu when one is open.
+/// Estimates popover height so it anchors flush above the `26px` statusbar without clipping.
+fn estimate_picker_height(kind: StatusbarPickerKind, state: &StatusbarPickerState) -> f32 {
+    let rows = match kind {
+        StatusbarPickerKind::CodeFontSize => {
+            usize::from(MAX_CODE_FONT_SIZE_PX.saturating_sub(MIN_CODE_FONT_SIZE_PX)) + 1
+        }
+        StatusbarPickerKind::Eol => EOL_OPTIONS.len(),
+        StatusbarPickerKind::Encoding => {
+            ENCODING_OPTIONS.len()
+                + usize::from(state.encoding_dirty_confirm || state.encoding_lossy_warning)
+        }
+        StatusbarPickerKind::Indent => INDENT_OPTIONS.len(),
+        StatusbarPickerKind::Language => LANGUAGE_OPTIONS.len(),
+        StatusbarPickerKind::LspStatus => 2,
+        StatusbarPickerKind::VisibilityMenu => StatusItemId::ALL.len() + 1,
+    };
+    rows as f32 * PICKER_ROW_HEIGHT_PX + 16.0
+}
+
+/// Emits the active statusbar picker wrapped in a dismissible scrim anchored above the statusbar.
 pub(crate) fn emit_open_picker(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -81,16 +117,24 @@ pub(crate) fn emit_open_picker(
     let Some(kind) = state.open else {
         return;
     };
+    let scrim = key("kode/statusbar/picker/scrim");
     let root = key("kode/statusbar/picker");
+    let est_h = estimate_picker_height(kind, state);
+    let x = (context.viewport.width.0 - PICKER_CARD_WIDTH_PX - 12.0).max(8.0);
+    let y = (context.viewport.height.0 - 26.0 - 6.0 - est_h).max(8.0);
+    let sb = &context.routes.statusbar;
+
+    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    writer.on_click(sb.bind(StatusbarMsg::ClosePicker.encode()));
     writer.begin_container(root, styles.picker_card);
+    writer.on_click(sb.bind(StatusbarMsg::Noop.encode()));
+    Anchored::apply_offset(writer, x, y);
     match kind {
         StatusbarPickerKind::CodeFontSize => emit_font_size_picker(writer, context, styles, root),
-        StatusbarPickerKind::Eol => emit_static_options(writer, styles, root, &EOL_OPTIONS),
-        StatusbarPickerKind::Encoding => emit_encoding_picker(writer, styles, state, root),
+        StatusbarPickerKind::Eol => emit_eol_picker(writer, context, styles, root),
+        StatusbarPickerKind::Encoding => emit_encoding_picker(writer, context, styles, state, root),
         StatusbarPickerKind::Indent => emit_indent_picker(writer, context, styles, root),
-        StatusbarPickerKind::Language => {
-            writer.text_styled(root.child(1), styles.text_muted, context.view.language);
-        }
+        StatusbarPickerKind::Language => emit_language_picker(writer, context, styles, root),
         StatusbarPickerKind::LspStatus => {
             writer.text_styled(
                 root.child(1),
@@ -103,6 +147,7 @@ pub(crate) fn emit_open_picker(
         }
     }
     writer.end();
+    writer.end();
 }
 
 /// Emits the full `12..=24` px code font size list showing proportional integer line heights.
@@ -110,10 +155,9 @@ fn emit_font_size_picker(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     styles: &StatusbarStyles,
-    root: kpui::prelude::NodeKey,
+    root: NodeKey,
 ) {
     for (idx, size) in (MIN_CODE_FONT_SIZE_PX..=MAX_CODE_FONT_SIZE_PX).enumerate() {
-        let row = root.child(1 + idx as u64);
         let lh = code_font_line_height_px(size);
         let mark = if context.shell.settings.font_size == size {
             "✓"
@@ -121,39 +165,53 @@ fn emit_font_size_picker(
             " "
         };
         let label = format!("{mark} {size}px / {lh}px");
-        writer.begin_container(row, styles.picker_row);
-        writer.on_click(
+        emit_action_row(
+            writer,
+            styles,
+            root.child(1 + idx as u64),
+            &label,
             context
                 .routes
                 .statusbar
                 .bind(StatusbarMsg::SetFontSize(size).encode()),
         );
-        writer.text_styled(row.child(1), styles.text_tnum, &label);
-        writer.end();
     }
 }
 
-/// Emits static EOL labels.
-fn emit_static_options(
+/// Emits clickable line-ending options (`LF`, `CRLF`) with active checkmark.
+fn emit_eol_picker(
     writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
     styles: &StatusbarStyles,
-    root: kpui::prelude::NodeKey,
-    options: &[&str],
+    root: NodeKey,
 ) {
-    for (idx, option) in options.iter().enumerate() {
-        let row = root.child(1 + idx as u64);
-        writer.begin_container(row, styles.picker_row);
-        writer.text_styled(row.child(1), styles.text_tnum, option);
-        writer.end();
+    for (idx, option) in EOL_OPTIONS.iter().enumerate() {
+        let mark = if context.view.eol.eq_ignore_ascii_case(option) {
+            "✓"
+        } else {
+            " "
+        };
+        let label = format!("{mark} {option}");
+        emit_action_row(
+            writer,
+            styles,
+            root.child(1 + idx as u64),
+            &label,
+            context
+                .routes
+                .statusbar
+                .bind(StatusbarMsg::SetEol(idx as u8).encode()),
+        );
     }
 }
 
-/// Emits encoding options with explicit safety warnings for dirty or undecodable buffers.
+/// Emits clickable encoding options with active checkmark and safety warnings.
 fn emit_encoding_picker(
     writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
     styles: &StatusbarStyles,
     state: &StatusbarPickerState,
-    root: kpui::prelude::NodeKey,
+    root: NodeKey,
 ) {
     if state.encoding_lossy_warning {
         writer.text_styled(
@@ -162,30 +220,98 @@ fn emit_encoding_picker(
             "只读预览，禁直接覆盖保存",
         );
     } else if state.encoding_dirty_confirm {
-        writer.text_styled(root.child(101), styles.text_tnum_warn, "存在未保存更改，请先确认");
+        writer.text_styled(
+            root.child(101),
+            styles.text_tnum_warn,
+            "存在未保存更改，请先确认",
+        );
     }
-    emit_static_options(writer, styles, root, &ENCODING_OPTIONS);
+    for (idx, option) in ENCODING_OPTIONS.iter().enumerate() {
+        let mark = if context.view.encoding.eq_ignore_ascii_case(option) {
+            "✓"
+        } else {
+            " "
+        };
+        let label = format!("{mark} {option}");
+        emit_action_row(
+            writer,
+            styles,
+            root.child(1 + idx as u64),
+            &label,
+            context
+                .routes
+                .statusbar
+                .bind(StatusbarMsg::SetEncoding(idx as u8).encode()),
+        );
+    }
 }
 
-/// Emits indentation width presets wired to `SetTabSize`.
+/// Emits clickable syntax language choices with active checkmark.
+fn emit_language_picker(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    styles: &StatusbarStyles,
+    root: NodeKey,
+) {
+    for (idx, option) in LANGUAGE_OPTIONS.iter().enumerate() {
+        let mark = if context.view.language.eq_ignore_ascii_case(option) {
+            "✓"
+        } else {
+            " "
+        };
+        let label = format!("{mark} {option}");
+        emit_action_row(
+            writer,
+            styles,
+            root.child(1 + idx as u64),
+            &label,
+            context
+                .routes
+                .statusbar
+                .bind(StatusbarMsg::SetLanguage(idx as u8).encode()),
+        );
+    }
+}
+
+/// Emits indentation width presets wired to `SetTabSize` with active checkmark.
 fn emit_indent_picker(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     styles: &StatusbarStyles,
-    root: kpui::prelude::NodeKey,
+    root: NodeKey,
 ) {
     for (idx, &(label, size)) in INDENT_OPTIONS.iter().enumerate() {
-        let row = root.child(1 + idx as u64);
-        writer.begin_container(row, styles.picker_row);
-        writer.on_click(
+        let mark = if context.shell.settings.tab_size == size {
+            "✓"
+        } else {
+            " "
+        };
+        let text = format!("{mark} {label}");
+        emit_action_row(
+            writer,
+            styles,
+            root.child(1 + idx as u64),
+            &text,
             context
                 .routes
                 .statusbar
                 .bind(StatusbarMsg::SetTabSize(size).encode()),
         );
-        writer.text_styled(row.child(1), styles.text_tnum, label);
-        writer.end();
     }
+}
+
+/// Emits one clickable `tnum` row inside the statusbar picker card.
+fn emit_action_row(
+    writer: &mut SlotWriter,
+    styles: &StatusbarStyles,
+    row: NodeKey,
+    label: &str,
+    action: kpui::prelude::BoundAction,
+) {
+    writer.begin_container(row, styles.picker_row);
+    writer.on_click(action);
+    writer.text_styled(row.child(1), styles.text_tnum, label);
+    writer.end();
 }
 
 /// Emits the right-click checkbox menu controlling `StatusbarVisibility` plus reset defaults.
@@ -193,7 +319,7 @@ fn emit_visibility_menu(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     styles: &StatusbarStyles,
-    root: kpui::prelude::NodeKey,
+    root: NodeKey,
 ) {
     let vis = context.shell.settings.statusbar_visibility;
     for (idx, item) in StatusItemId::ALL.into_iter().enumerate() {
@@ -220,14 +346,14 @@ fn emit_visibility_menu(
         );
         writer.end();
     }
-    let reset = root.child(99);
-    writer.begin_container(reset, styles.picker_row);
-    writer.on_click(
+    emit_action_row(
+        writer,
+        styles,
+        root.child(99),
+        "恢复默认",
         context
             .routes
             .statusbar
             .bind(StatusbarMsg::ResetVisibility.encode()),
     );
-    writer.text_styled(reset.child(1), styles.text_tnum_accent, "恢复默认");
-    writer.end();
 }

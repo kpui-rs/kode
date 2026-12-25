@@ -26,6 +26,7 @@ pub(crate) const BRANCH_PICKER_RADIUS_PX: f32 = 10.0;
 pub(crate) const BRANCH_ROW_HEIGHT_PX: f32 = 24.0;
 
 /// Returns the label of the primary pull action (`Pull --rebase` while `Alt` is held).
+#[cfg(test)]
 #[must_use]
 pub(crate) const fn pull_action_label(alt_held: bool) -> &'static str {
     if alt_held {
@@ -157,9 +158,13 @@ fn emit_filter_input(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
     writer.end();
 }
 
-/// Emits the 5 top quick actions (`Pull`/`Pull --rebase` on live `Alt`, `Push`, `Fetch`, `New Branch`, `New Worktree`).
+/// Emits the 5 top quick actions with unified Chinese labels matching the Kode UI.
 fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let pull_label = pull_action_label(context.shell.w6.branch_alt_held);
+    let pull_label = if context.shell.w6.branch_alt_held {
+        "拉取 --rebase"
+    } else {
+        "拉取"
+    };
     let actions = [
         (
             KodeIcon::GitPull.source(),
@@ -169,25 +174,25 @@ fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node
         ),
         (
             KodeIcon::GitPush.source(),
-            "Push",
+            "推送",
             "Ctrl+Shift+K",
             Some(command_action(context, Command::PushCurrentBranch)),
         ),
         (
             KodeIcon::Refresh.source(),
-            "Fetch",
+            "获取",
             "",
             Some(command_action(context, Command::UpdateProject)),
         ),
         (
             KodeIcon::Plus.source(),
-            "New Branch",
+            "新建分支",
             "",
             Some(command_action(context, Command::ToggleNewBranchInput)),
         ),
         (
             KodeIcon::Folder.source(),
-            "New Worktree",
+            "新建工作树",
             "",
             Some(context.routes.extra_w9.branch_worktrees.bind(0)),
         ),
@@ -208,15 +213,8 @@ fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node
     }
 }
 
-/// Emits the inline new-branch trigger row and creation form when expanded.
+/// Emits the inline new-branch creation form when expanded (no duplicate trigger row).
 fn emit_new_branch_section(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let toggle = node.child(1);
-    writer.begin_container(toggle, context.styles.shell.controls.menu_item);
-    writer.on_click(command_action(context, Command::ToggleNewBranchInput));
-    writer.icon(toggle.child(1), IconId::Plus, context.styles.text.accent);
-    writer.text_static(toggle.child(2), context.styles.text.body, "新建分支");
-    writer.end();
-
     if !context.shell.new_branch_open {
         return;
     }
@@ -305,13 +303,13 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
         .collect();
 
     if !favorites.is_empty() {
-        writer.text_static(node.child(2), context.styles.text.dim, "Favorites");
+        writer.text_static(node.child(2), context.styles.text.dim, "收藏");
         for (index, branch) in favorites.iter().enumerate() {
             emit_branch_row(writer, context, node.child(20_000 + index as u64), branch, !branch.is_remote());
         }
     }
     if !recent.is_empty() {
-        writer.text_static(node.child(3), context.styles.text.dim, "Recent");
+        writer.text_static(node.child(3), context.styles.text.dim, "最近");
         for (index, branch) in recent.iter().enumerate() {
             emit_branch_row(writer, context, node.child(30_000 + index as u64), branch, !branch.is_remote());
         }
@@ -319,7 +317,7 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
     let total_local = local.len();
     let clamped_offset = scroll_offset.min(total_local.saturating_sub(max_visible));
     if !local.is_empty() {
-        writer.text_static(node.child(1), context.styles.text.dim, "Local");
+        writer.text_static(node.child(1), context.styles.text.dim, "本地");
         let slice = branch_virtual_slice(total_local, clamped_offset, max_visible);
         if total_local > max_visible {
             emit_scroll_controls(writer, context, node.child(4), slice.start, slice.end, total_local);
@@ -330,7 +328,7 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
     }
     if !remote.is_empty() {
         let remote_base = 10_000_u64;
-        writer.text_static(node.child(remote_base), context.styles.text.dim, "Remote");
+        writer.text_static(node.child(remote_base), context.styles.text.dim, "远程");
         let r_offset = scroll_offset.min(remote.len().saturating_sub(max_visible));
         let slice = branch_virtual_slice(remote.len(), r_offset, max_visible);
         for (index, branch) in remote[slice].iter().enumerate() {
@@ -349,7 +347,7 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
         writer.text_styled(fb_node.child(2), context.styles.text.accent, &fallback);
         writer.end();
     } else if local.is_empty() && remote.is_empty() {
-        writer.text_static(node.child(60_000), context.styles.text.dim, "No branches");
+        writer.text_static(node.child(60_000), context.styles.text.dim, "暂无分支");
     }
 }
 

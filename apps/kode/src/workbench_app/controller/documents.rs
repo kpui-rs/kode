@@ -3,7 +3,7 @@
 
 //! Registry-owned document open, edit, target-bound save, and projection operations.
 
-use kode_buffer::{ByteOffset, SaveOutcome};
+use kode_buffer::{ByteOffset, LineEnding, SaveOutcome, TextEncoding};
 #[cfg(test)]
 use kode_core::services::ResourceKey;
 use kode_core::services::ViewId;
@@ -365,6 +365,34 @@ impl KodeWorkbench {
             || self.registry.documents().any(|entry| {
                 entry.buffer().is_dirty() && entry.buffer().metadata().path().is_some()
             });
+    }
+
+    /// Updates the active document's dominant line-ending metadata when one is open.
+    pub(crate) fn set_active_line_ending(&mut self, line_ending: LineEnding) -> Result<(), String> {
+        let document_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "当前无活动文件".to_string())?;
+        let tab = self
+            .registry
+            .document_mut(document_id)
+            .ok_or_else(|| "活动文档状态不可用".to_string())?;
+        tab.buffer_mut().set_line_ending(line_ending);
+        Ok(())
+    }
+
+    /// Updates the active document's persistent encoding metadata when one is open.
+    pub(crate) fn set_active_encoding(&mut self, encoding: TextEncoding) -> Result<(), String> {
+        let document_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "当前无活动文件".to_string())?;
+        let tab = self
+            .registry
+            .document_mut(document_id)
+            .ok_or_else(|| "活动文档状态不可用".to_string())?;
+        tab.buffer_mut().set_encoding(encoding);
+        Ok(())
     }
 
     /// Closes one view while retaining its document and dirty state until close negotiation.
