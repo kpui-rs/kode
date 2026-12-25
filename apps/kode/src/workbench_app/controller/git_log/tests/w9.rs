@@ -355,3 +355,60 @@ fn reset_guard_and_repo_op_banner_state_machine() {
     assert!(resolved_banner.can_continue);
     assert!(resolved_banner.can_abort);
 }
+
+#[test]
+fn ensure_loaded_dispatches_initial_git_log_asynchronously() {
+    let temp = TempRepo::new("async-init-log");
+    temp.write("hello.txt", "hello\n");
+    temp.commit("initial commit");
+
+    let mut controller = GitLogController::new_lazy(temp.dir.clone(), None);
+    let repo = kode_git::GitCliRepo::open(&temp.dir).ok();
+    controller.set_repo_and_service(repo, None);
+    let wake = crate::fixture::host::AsyncWakeHandle::default();
+    controller.set_wake_handle(wake.clone());
+    let _ = wake.take();
+    assert!(controller.refs.is_empty());
+    assert!(controller.paginator.commits().is_empty());
+
+    let started = std::time::Instant::now();
+    controller.ensure_loaded();
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(50),
+        "ensure_loaded must return immediately without blocking the UI thread"
+    );
+    assert!(controller.has_async_git_in_flight());
+
+    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    assert!(polled.changed);
+    assert!(wake.take(), "async initial load must signal AsyncWakeHandle");
+    assert!(!controller.has_async_git_in_flight());
+    assert!(!controller.paginator.commits().is_empty());
+    assert!(!controller.refs.is_empty());
+}
+
+#[test]
+fn stale_initial_load_does_not_overwrite_manual_refresh() {
+    let temp = TempRepo::new("stale-init-log");
+    temp.write("a.txt", "v1\n");
+    temp.commit("commit one");
+
+    let mut controller = GitLogController::new_lazy(temp.dir.clone(), None);
+    let repo = kode_git::GitCliRepo::open(&temp.dir).ok();
+    controller.set_repo_and_service(repo, None);
+    controller.ensure_loaded();
+
+    // Advance HEAD and run a synchronous manual refresh before draining the in-flight init load.
+    temp.write("b.txt", "v2\n");
+    temp.commit("commit two");
+    controller
+        .refresh()
+        .unwrap_or_else(|e| panic!("manual refresh failed: {e}"));
+    let refreshed_count = controller.paginator.commits().len();
+    assert!(refreshed_count >= 2);
+
+    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let _ = polled;
+    assert_eq!(controller.paginator.commits().len(), refreshed_count);
+    assert!(!controller.async_git.initial_load_in_flight);
+}

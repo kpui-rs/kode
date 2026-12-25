@@ -146,13 +146,13 @@ impl GitLogController {
         self.service = service;
     }
 
-    /// Lazily loads refs and the first commit graph page when the Git Log panel is opened.
+    /// Lazily schedules refs and the first commit graph page off the UI thread.
     pub(crate) fn ensure_loaded(&mut self) {
         if (self.repo.is_some() || self.service.is_some())
             && self.refs.is_empty()
             && self.paginator.commits().is_empty()
         {
-            let _ = self.refresh();
+            self.spawn_initial_load_async();
         }
     }
 

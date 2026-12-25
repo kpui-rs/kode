@@ -38,8 +38,20 @@ pub(crate) struct CachedHeadMeta {
     pub(crate) full_message: Option<String>,
 }
 
+/// Payload returned by the non-blocking initial Git Log load when opening the panel lazily.
+pub(super) struct InitialLoadPayload {
+    pub(super) started: Instant,
+    pub(super) repo: Option<kode_git::GitCliRepo>,
+    pub(super) refs: Vec<kode_git::GitRefEntry>,
+    pub(super) paginator: kode_git::GraphPaginator,
+    pub(super) selected_handle: Option<kode_git::CommitHandle>,
+    pub(super) selected_details: Option<kode_git::CommitDetails>,
+    pub(super) error: Option<String>,
+}
+
 /// Typed completion payload emitted by background Git worker threads.
 pub(super) enum AsyncGitEvent {
+    InitialLoad(Box<InitialLoadPayload>),
     Fetch {
         started: Instant,
         result: Result<GitOpResult, String>,
@@ -103,6 +115,7 @@ pub(super) struct AsyncGitState {
     pub(super) head_msg_in_flight: bool,
     pub(super) merged_refs: BTreeSet<String>,
     pub(super) merged_in_flight: bool,
+    pub(super) initial_load_in_flight: bool,
     pub(super) diff_extras_cache: Option<(DiffExtrasKey, DiffExtraPayloads)>,
     pub(super) diff_extras_in_flight: Option<DiffExtrasKey>,
 }
@@ -121,6 +134,7 @@ impl Default for AsyncGitState {
             head_msg_in_flight: false,
             merged_refs: BTreeSet::new(),
             merged_in_flight: false,
+            initial_load_in_flight: false,
             diff_extras_cache: None,
             diff_extras_in_flight: None,
         }
@@ -205,6 +219,54 @@ impl GitLogController {
             self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);
         }
         res
+    }
+
+    /// Spawns a single-flight background initial load of refs, graph page 1, and HEAD details.
+    pub(super) fn spawn_initial_load_async(&mut self) {
+        if self.async_git.initial_load_in_flight {
+            return;
+        }
+        self.async_git.initial_load_in_flight = true;
+        self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
+        let root = self.root.clone();
+        let filter = self.paginator.filter().clone();
+        let tx = self.async_git.tx.clone();
+        let wake = self.async_git.wake.clone();
+        let spawn = std::thread::Builder::new().name("kode-git-log-init".to_owned()).spawn(move || {
+            let started = Instant::now();
+            let (repo, mut error) = match kode_git::GitCliRepo::open(&root) {
+                Ok(opened) => (Some(opened), None),
+                Err(e) => (None, Some(e.to_string())),
+            };
+            let mut paginator = kode_git::GraphPaginator::new(filter, super::DEFAULT_PAGE_SIZE);
+            let (mut refs, mut selected_handle, mut selected_details) = (Vec::new(), None, None);
+            if let Some(r) = repo.as_ref() {
+                match kode_git::load_refs(r) {
+                    Ok(loaded) => refs = loaded,
+                    Err(e) => error = Some(e.to_string()),
+                }
+                if error.is_none() {
+                    match paginator.load_next_page(r) {
+                        Ok(_) => {
+                            if let Some(first) = paginator.commits().first() {
+                                selected_handle = Some(first.handle);
+                                if let Some(oid) = paginator.handles().resolve(first.handle) {
+                                    selected_details = kode_git::load_commit_details(r, oid, 0).ok();
+                                }
+                            }
+                        }
+                        Err(e) => error = Some(e.to_string()),
+                    }
+                }
+            }
+            AsyncGitState::send_and_wake(&tx, wake.as_ref(), AsyncGitEvent::InitialLoad(Box::new(InitialLoadPayload {
+                started, repo, refs, paginator, selected_handle, selected_details, error,
+            })));
+        });
+        if spawn.is_err() {
+            self.async_git.initial_load_in_flight = false;
+            self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);
+        }
     }
 
     /// Spawns a single-flight background read of `HEAD`'s full commit message for Amend autofill.

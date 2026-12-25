@@ -3,6 +3,12 @@
 //! Git subprocess execution with literal pathspecs, concurrent pipe draining, and bounded output.
 
 mod paths;
+mod timeout;
+
+pub use timeout::{
+    GIT_COMMIT_TIMEOUT, GIT_OPERATION_TIMEOUT, GIT_SHOW_TIMEOUT, GIT_STATUS_TIMEOUT,
+    timeout_for_command,
+};
 
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
@@ -180,11 +186,12 @@ fn drain_child_process(
         (stdin_res, stdout_res, stderr_res)
     });
 
-    let status = child.wait().map_err(|error| GitError::Io {
-        operation: "wait for Git",
-        path: directory.to_path_buf(),
-        message: error.to_string(),
-    })?;
+    let status = timeout::wait_with_timeout(
+        child,
+        directory,
+        timeout_for_command(command_name),
+        command_name,
+    )?;
     finalize_child_output(
         status,
         stdin_res,

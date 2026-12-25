@@ -43,6 +43,8 @@ mod e5_tests;
 mod tests_wp_e1;
 #[cfg(test)]
 mod wp_e3_tests;
+#[cfg(test)]
+mod workflow_tests;
 
 pub use blame::{
     BLAME_IDLE_REFRESH_MS, BlameLineInfo, LiveBlameCache, MAX_BLAME_FILE_BYTES, MAX_BLAME_LINES,
@@ -106,11 +108,12 @@ pub use diff_engine::{
     DiffWhitespacePolicy, compute_repo_diff_document, compute_visible_connectors,
 };
 pub use git::{
+    GIT_COMMIT_TIMEOUT, GIT_OPERATION_TIMEOUT, GIT_SHOW_TIMEOUT, GIT_STATUS_TIMEOUT,
     GitBranchInfo, GitChangeEntry, GitCliRepo, GitCommitOutcome, GitConflictEntry, GitDiffKind,
     GitDiffSnapshot, GitError, GitFileMode, GitHeadState, GitObjectId, GitSnapshotIdentity,
     GitStatusCode, GitStatusEntry, GitStatusSnapshot, GitSubmoduleState, IgnoredEntries,
     IndexFingerprint, ObjectFormat, RepoId, RepoInfo, RepoLocation, RepoRegistry,
-    StageHunkTransaction, UnstageHunkTransaction,
+    StageHunkTransaction, UnstageHunkTransaction, timeout_for_command,
 };
 pub use graph::{CommitEdge, CommitGraph, CommitNode, PositionedCommit, build_commit_graph};
 pub use graph_lanes::{
