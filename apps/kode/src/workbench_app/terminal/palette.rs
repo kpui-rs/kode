@@ -11,6 +11,9 @@ use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, ColorVal, PaintStyle, Px, StyleEntry, StyleId, ValueState};
 use kpui::types::Color;
 
+pub(crate) use super::truecolor::{
+    DEFAULT_MIN_CONTRAST_RATIO, enforce_min_contrast,
+};
 use crate::workbench_app::chrome;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::UiTheme;
@@ -272,14 +275,32 @@ pub(crate) fn xterm_index_to_rgba(index: u8) -> u32 {
 )]
 fn theme_fg_colors(theme: UiTheme) -> [Color; ANSI_FG_SLOTS] {
     let default_fg = theme.colors().text_body;
+    let bg_rgba = match theme {
+        UiTheme::Dark => 0x1E1F_22FF,
+        UiTheme::Light => 0xFFFF_FFFF,
+    };
     let mut colors = [default_fg; ANSI_FG_SLOTS];
     match theme {
         UiTheme::Dark => {
             for (idx, &[r, g, b]) in CANONICAL_ANSI_RGB.iter().enumerate() {
-                colors[1 + idx] = Color::from_rgba8_unpremultiplied(r, g, b, 255);
+                let raw = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF;
+                let safe = enforce_min_contrast(raw, bg_rgba, DEFAULT_MIN_CONTRAST_RATIO);
+                colors[1 + idx] = Color::from_rgba8_unpremultiplied(
+                    ((safe >> 24) & 0xFF) as u8,
+                    ((safe >> 16) & 0xFF) as u8,
+                    ((safe >> 8) & 0xFF) as u8,
+                    255,
+                );
             }
             for (idx, &[r, g, b]) in EXTRA_FG_ANCHORS_RGB.iter().enumerate() {
-                colors[17 + idx] = Color::from_rgba8_unpremultiplied(r, g, b, 255);
+                let raw = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF;
+                let safe = enforce_min_contrast(raw, bg_rgba, DEFAULT_MIN_CONTRAST_RATIO);
+                colors[17 + idx] = Color::from_rgba8_unpremultiplied(
+                    ((safe >> 24) & 0xFF) as u8,
+                    ((safe >> 16) & 0xFF) as u8,
+                    ((safe >> 8) & 0xFF) as u8,
+                    255,
+                );
             }
         }
         UiTheme::Light => {
@@ -302,14 +323,25 @@ fn theme_fg_colors(theme: UiTheme) -> [Color; ANSI_FG_SLOTS] {
                 [0x24, 0x29, 0x2F],
             ];
             for (idx, &[r, g, b]) in LIGHT_ANSI.iter().enumerate() {
-                colors[1 + idx] = Color::from_rgba8_unpremultiplied(r, g, b, 255);
+                let raw = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF;
+                let safe = enforce_min_contrast(raw, bg_rgba, DEFAULT_MIN_CONTRAST_RATIO);
+                colors[1 + idx] = Color::from_rgba8_unpremultiplied(
+                    ((safe >> 24) & 0xFF) as u8,
+                    ((safe >> 16) & 0xFF) as u8,
+                    ((safe >> 8) & 0xFF) as u8,
+                    255,
+                );
             }
             for (idx, &[r, g, b]) in EXTRA_FG_ANCHORS_RGB.iter().enumerate() {
-                // Darken bright anchors slightly so they keep legible contrast on light surfaces.
+                let r = r.saturating_mul(3) / 4;
+                let g = g.saturating_mul(3) / 4;
+                let b = b.saturating_mul(3) / 4;
+                let raw = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF;
+                let safe = enforce_min_contrast(raw, bg_rgba, DEFAULT_MIN_CONTRAST_RATIO);
                 colors[17 + idx] = Color::from_rgba8_unpremultiplied(
-                    r.saturating_mul(3) / 4,
-                    g.saturating_mul(3) / 4,
-                    b.saturating_mul(3) / 4,
+                    ((safe >> 24) & 0xFF) as u8,
+                    ((safe >> 16) & 0xFF) as u8,
+                    ((safe >> 8) & 0xFF) as u8,
                     255,
                 );
             }

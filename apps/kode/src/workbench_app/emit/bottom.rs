@@ -196,7 +196,12 @@ fn emit_terminal_panel(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         terminal::TerminalEmitExtras {
             palette: Some(&context.styles.ansi_palette),
             selection: context.terminal_selection,
-            context_menu_action: None,
+            context_menu_action: Some(
+                context
+                    .routes
+                    .terminal_g1
+                    .bind(crate::workbench_app::messages::terminal_g1::RAW_TOGGLE_MENU),
+            ),
         },
     );
 }

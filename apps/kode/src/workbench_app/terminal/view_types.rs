@@ -44,4 +44,9 @@ pub(crate) struct TerminalScreenView {
     pub(crate) is_exited: bool,
     pub(crate) has_live_session: bool,
     pub(crate) failure_reason: Option<String>,
+    pub(crate) menu_open: bool,
+    pub(crate) find_open: bool,
+    pub(crate) find_query: String,
+    pub(crate) find_match_label: String,
+    pub(crate) command_blocks: Vec<super::layout_state::CommandBlockRowView>,
 }

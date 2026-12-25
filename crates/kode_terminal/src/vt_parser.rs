@@ -6,6 +6,10 @@ const CSI_CAPACITY: usize = 128;
 const OSC_CAPACITY: usize = 4096;
 const TITLE_CAPACITY: usize = 256;
 
+mod osc133;
+pub use self::osc133::Osc133Event;
+use self::osc133::parse_osc_133;
+
 /// Operations understood by the terminal grid and by standalone parser tests.
 pub trait VtSink {
     /// Writes a contiguous printable ASCII run.
@@ -42,6 +46,8 @@ pub trait VtSink {
     fn set_title(&mut self, title: &str);
     /// Sets the OSC-8 link used by subsequently written cells.
     fn set_hyperlink(&mut self, uri: Option<&str>);
+    /// Receives an OSC-133 shell-integration event (default no-op for backward compatibility).
+    fn osc_133(&mut self, _event: Osc133Event) {}
     /// Resets terminal screen and parser-visible grid state.
     fn reset(&mut self);
     /// Reports a bell without changing grid contents.
@@ -314,6 +320,11 @@ impl VtParser {
                         sink.set_hyperlink(None);
                     }
                 }
+                "133" => {
+                    if let Some(event) = parse_osc_133(payload) {
+                        sink.osc_133(event);
+                    }
+                }
                 _ => {}
             }
         }
@@ -427,69 +438,4 @@ fn parameter(params: &[u16; 32], count: usize, index: usize, default: u16) -> u1
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{VtParser, VtSink, printable_ascii_prefix};
-
-    #[derive(Default)]
-    struct MockSink {
-        private_modes: Vec<(u16, bool)>,
-        sgr: Vec<Vec<u16>>,
-        erased_lines: Vec<u16>,
-        cursors: Vec<(u16, u16)>,
-    }
-
-    impl VtSink for MockSink {
-        fn print_ascii(&mut self, _: &[u8]) {}
-        fn print_char(&mut self, _: char) {}
-        fn move_cursor(&mut self, _: i32, _: i32) {}
-        fn set_cursor(&mut self, r: u16, c: u16) {
-            self.cursors.push((r, c));
-        }
-        fn erase_display(&mut self, _: u16) {}
-        fn erase_line(&mut self, m: u16) {
-            self.erased_lines.push(m);
-        }
-        fn insert_lines(&mut self, _: u16) {}
-        fn delete_lines(&mut self, _: u16) {}
-        fn delete_chars(&mut self, _: u16) {}
-        fn insert_chars(&mut self, _: u16) {}
-        fn erase_chars(&mut self, _: u16) {}
-        fn set_scroll_region(&mut self, _: u16, _: u16) {}
-        fn scroll(&mut self, _: u16, _: bool) {}
-        fn set_sgr(&mut self, p: &[u16]) {
-            self.sgr.push(p.to_vec());
-        }
-        fn set_private_mode(&mut self, m: u16, e: bool) {
-            self.private_modes.push((m, e));
-        }
-        fn set_title(&mut self, _: &str) {}
-        fn set_hyperlink(&mut self, _: Option<&str>) {}
-        fn reset(&mut self) {}
-    }
-
-    #[test]
-    fn csi_empty_after_private_mode_never_panics_and_dispatches_standard_csi() {
-        let mut parser = VtParser::new();
-        let mut sink = MockSink::default();
-        parser.feed_ascii(b"\x1b[?25l\x1b[m\x1b[K\x1b[H\x1b[>4;2m", &mut sink);
-        assert_eq!(sink.private_modes, vec![(25, false)]);
-        assert_eq!(sink.sgr, vec![vec![0]]);
-        assert_eq!(sink.erased_lines, vec![0]);
-        assert_eq!(sink.cursors, vec![(1, 1)]);
-    }
-
-    #[test]
-    fn printable_prefix_matches_reference_for_all_bytes_and_offsets() {
-        for position in 0..40 {
-            for value in 0..=u8::MAX {
-                let mut bytes = [b'A'; 40];
-                bytes[position] = value;
-                let expected = bytes
-                    .iter()
-                    .position(|&byte| !(0x20..=0x7e).contains(&byte))
-                    .unwrap_or(bytes.len());
-                assert_eq!(printable_ascii_prefix(&bytes), expected);
-            }
-        }
-    }
-}
+mod tests;

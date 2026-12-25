@@ -8,7 +8,10 @@ use kode_terminal::{
     TERM_ATTR_WIDE_SPACER, TermCell,
 };
 
-use super::palette::{BG_DEFAULT, DEFAULT_FG_RGBA, quantize_bg_rgba, quantize_fg_rgba};
+use super::palette::{
+    BG_DEFAULT, DEFAULT_FG_RGBA, DEFAULT_MIN_CONTRAST_RATIO, quantize_bg_rgba, quantize_fg_rgba,
+};
+use super::truecolor::resolve_truecolor_rgba;
 
 /// High-bit tag identifying an interned grapheme-cluster reference inside `TermCell`.
 const CLUSTER_TAG_BIT: u32 = 0x8000_0000;
@@ -21,22 +24,32 @@ pub(crate) const STYLE_FLAG_ITALIC: u8 = 1 << 1;
 pub(crate) const STYLE_FLAG_UNDERLINE: u8 = 1 << 2;
 /// Packed style flag: inverse foreground/background attributes resolved.
 pub(crate) const STYLE_FLAG_INVERSE: u8 = 1 << 3;
+/// Packed style flag: cell carries an `OSC 8` hyperlink reference tag.
+pub(crate) const STYLE_FLAG_HYPERLINK: u8 = 1 << 4;
 
-/// One contiguous, UTF-8-aligned ANSI style run within a single mirrored terminal row.
+/// One contiguous, UTF-8-aligned ANSI style run preserving lossless 24-bit `TrueColor` RGBA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AnsiStyleRun {
     pub(crate) start_byte: u32,
     pub(crate) end_byte: u32,
     pub(crate) fg_idx: u8,
     pub(crate) bg_idx: u8,
+    pub(crate) fg_rgba: u32,
+    pub(crate) bg_rgba: u32,
+    pub(crate) hyperlink_tag: u16,
     pub(crate) flags: u8,
 }
 
 impl AnsiStyleRun {
-    /// Returns whether this run carries no foreground, background, or attribute override.
+    /// Returns whether this run carries no foreground, background, link, or attribute override.
     #[inline]
     pub(crate) const fn is_plain(self) -> bool {
-        self.fg_idx == 0 && self.bg_idx == BG_DEFAULT && self.flags == 0
+        self.fg_idx == 0
+            && self.bg_idx == BG_DEFAULT
+            && self.fg_rgba == DEFAULT_FG_RGBA
+            && (self.bg_rgba & 0xFF) == 0
+            && self.hyperlink_tag == 0
+            && self.flags == 0
     }
 }
 
@@ -72,17 +85,31 @@ pub(crate) fn decode_row_cells_styled(
             continue;
         }
 
-        let (fg_idx, bg_idx, flags) = quantize_cell_style(cell);
+        let (fg_idx, bg_idx, fg_rgba, bg_rgba, flags) = resolve_cell_style(cell);
+        let hyperlink_tag = if cell.scalar_or_cluster_id & CLUSTER_TAG_BIT != 0 {
+            0
+        } else {
+            cell.hyperlink_or_cluster_tag
+        };
         let (Ok(start_byte), Ok(end_byte)) = (u32::try_from(start), u32::try_from(end)) else {
             continue;
         };
-        if fg_idx == 0 && bg_idx == BG_DEFAULT && flags == 0 {
+        if fg_idx == 0
+            && bg_idx == BG_DEFAULT
+            && fg_rgba == DEFAULT_FG_RGBA
+            && (bg_rgba & 0xFF) == 0
+            && hyperlink_tag == 0
+            && flags == 0
+        {
             continue;
         }
         if let Some(last) = runs.last_mut()
             && last.end_byte == start_byte
             && last.fg_idx == fg_idx
             && last.bg_idx == bg_idx
+            && last.fg_rgba == fg_rgba
+            && last.bg_rgba == bg_rgba
+            && last.hyperlink_tag == hyperlink_tag
             && last.flags == flags
         {
             last.end_byte = end_byte;
@@ -92,6 +119,9 @@ pub(crate) fn decode_row_cells_styled(
                 end_byte,
                 fg_idx,
                 bg_idx,
+                fg_rgba,
+                bg_rgba,
+                hyperlink_tag,
                 flags,
             });
         }
@@ -104,8 +134,8 @@ pub(crate) fn decode_row_cells_styled(
     (text, runs)
 }
 
-/// Converts a cell's raw RGBA + attribute flags into `(fg_idx, bg_idx, flags)`.
-fn quantize_cell_style(cell: &TermCell) -> (u8, u8, u8) {
+/// Converts a cell's raw RGBA + attribute flags into WCAG-guarded `TrueColor` and palette indices.
+fn resolve_cell_style(cell: &TermCell) -> (u8, u8, u32, u32, u8) {
     let bold = cell.attr_flags & TERM_ATTR_BOLD != 0;
     let inverse = cell.attr_flags & TERM_ATTR_INVERSE != 0;
     let mut flags = 0_u8;
@@ -120,6 +150,9 @@ fn quantize_cell_style(cell: &TermCell) -> (u8, u8, u8) {
     }
     if inverse {
         flags |= STYLE_FLAG_INVERSE;
+    }
+    if cell.scalar_or_cluster_id & CLUSTER_TAG_BIT == 0 && cell.hyperlink_or_cluster_tag != 0 {
+        flags |= STYLE_FLAG_HYPERLINK;
     }
 
     let (raw_fg, raw_bg) = if inverse {
@@ -139,9 +172,19 @@ fn quantize_cell_style(cell: &TermCell) -> (u8, u8, u8) {
         (cell.fg_rgba, cell.bg_rgba)
     };
 
+    // Preserve exact 24-bit RGBA with WCAG >= 3.0 contrast guard against opaque backgrounds.
+    // Quantize legacy AnsiPalette indices from raw colors so canonical ANSI slots stay exact
+    // (theme_fg_colors already applies WCAG >= 3.0 to the registered StyleId table).
+    let guard_bg = if raw_bg & 0xFF == 0 {
+        0x1E1F_22FF
+    } else {
+        raw_bg
+    };
+    let (safe_fg, safe_bg) = resolve_truecolor_rgba(raw_fg, guard_bg, DEFAULT_MIN_CONTRAST_RATIO);
+    let effective_bg = if raw_bg & 0xFF == 0 { raw_bg } else { safe_bg };
     let fg_idx = quantize_fg_rgba(raw_fg, bold);
     let bg_idx = quantize_bg_rgba(raw_bg);
-    (fg_idx, bg_idx, flags)
+    (fg_idx, bg_idx, safe_fg, effective_bg, flags)
 }
 
 /// Clips or drops runs extending past `text.len()` and verifies UTF-8 char boundaries.

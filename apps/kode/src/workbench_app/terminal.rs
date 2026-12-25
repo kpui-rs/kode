@@ -4,15 +4,21 @@
 //! Decoupled multi-session terminal slot backed by `TerminalSessionManager`.
 
 mod cwd_actions;
+pub(crate) mod find;
 mod keymap;
+pub(crate) mod layout_state;
 mod mirror;
 pub(crate) mod palette;
 mod selection;
+pub(crate) mod shell_escape;
 mod shell_selector;
 mod slot_ops;
 mod style_runs;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_wp_g1;
+pub(crate) mod truecolor;
 mod view_types;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +70,7 @@ pub(crate) struct TerminalSlot {
     pub(self) selection: TerminalSelection,
     pub(self) selection_session: Option<TerminalSessionId>,
     pub(self) snap_pending_session: AtomicU64,
+    pub(self) extras: layout_state::TerminalExtras,
 }
 
 impl TerminalSlot {
@@ -92,6 +99,7 @@ impl TerminalSlot {
             selection: TerminalSelection::new(),
             selection_session: None,
             snap_pending_session: AtomicU64::new(0),
+            extras: layout_state::TerminalExtras::default(),
         }
     }
 
@@ -133,13 +141,6 @@ impl TerminalSlot {
     }
 
     /// Lists available interactive shells discovered on the current host.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "wired by Wave 7B Integration Owner in shell switcher menu"
-        )
-    )]
     pub(crate) fn available_shells(&self) -> Vec<ShellProfile> {
         available_shell_profiles()
     }
@@ -217,20 +218,12 @@ impl TerminalSlot {
     }
 
     /// Opens a new session running the requested shell command in the current workspace root.
-    #[allow(
-        dead_code,
-        reason = "wired by Wave 7B Integration Owner in shell switcher menu"
-    )]
     pub(crate) fn open_shell(&mut self, command: &str) -> Result<TerminalSessionId, String> {
         self.active_shell_command = Some(command.to_string());
         self.open(native_transport_for_command(command))
     }
 
     /// Switches the preferred shell profile and opens a fresh session using it.
-    #[allow(
-        dead_code,
-        reason = "wired by Wave 7B Integration Owner in shell switcher menu"
-    )]
     pub(crate) fn switch_shell_profile(
         &mut self,
         command: &str,
@@ -240,8 +233,9 @@ impl TerminalSlot {
 
     /// Drains pending `GridDelta` updates for all open sessions into local screen mirrors.
     pub(crate) fn poll_deltas(&mut self) -> bool {
+        let mut changed = self.poll_debounced_resize(std::time::Instant::now());
         self.manager.begin_drain();
-        let mut changed = self.flush_pending_snap();
+        changed |= self.flush_pending_snap();
         let summaries = self.manager.summaries();
         let open_ids: BTreeSet<TerminalSessionId> = summaries
             .iter()

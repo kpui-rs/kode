@@ -3,6 +3,7 @@
 //! Worker-owned terminal screens with row-owned storage and a bounded scrollback ring.
 
 mod cells;
+mod command_blocks;
 mod metadata;
 mod reflow;
 mod screen;
@@ -13,7 +14,13 @@ mod vt_ops;
 #[cfg(test)]
 mod tests;
 
-pub use self::scrollback::{ScrollbackBudget, global_scrollback_budget};
+pub use self::command_blocks::{
+    CommandBlock, CommandBlockTracker, MIN_DURATION_BADGE_MS, MIN_FOLDABLE_OUTPUT_LINES,
+};
+pub use self::scrollback::{
+    DEFAULT_CHUNK_ROWS, MAX_SCROLLBACK_LINES, MIN_SCROLLBACK_LINES, ScrollbackBudget,
+    ScrollbackPolicy, global_scrollback_budget,
+};
 use crate::{GraphemeClusterSnapshot, GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
 use std::sync::Arc;
 

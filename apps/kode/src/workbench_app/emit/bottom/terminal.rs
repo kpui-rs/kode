@@ -53,6 +53,9 @@ pub(crate) fn emit_with_extras(
             node.child(1),
         );
     }
+    if screen.find_open {
+        emit_find_bar(writer, context, screen, node.child(4));
+    }
 
     emit_grid_body(writer, context, screen, focused, &extras, node.child(2));
     emit_status_bar(writer, context, screen, focused, node.child(3));
@@ -78,11 +81,11 @@ fn emit_session_tabs(
                     && let Some(route) = switch_session_route
                 {
                     let prev = &sessions[start_idx - 1];
-                    text_button(
+                    crate::workbench_app::emit::common::icon_source_button(
                         writer,
                         node.child(90),
                         context.styles.shell.controls.button,
-                        "‹",
+                        crate::icons::KodeIcon::ChevronLeft.source(),
                         context.styles.text.muted,
                         route.bind(prev.id.raw()),
                     );
@@ -119,11 +122,11 @@ fn emit_session_tabs(
                     && let Some(route) = switch_session_route
                 {
                     let next = &sessions[end_idx];
-                    text_button(
+                    crate::workbench_app::emit::common::icon_source_button(
                         writer,
                         node.child(91),
                         context.styles.shell.controls.button,
-                        "›",
+                        crate::icons::KodeIcon::ChevronRight.source(),
                         context.styles.text.muted,
                         route.bind(next.id.raw()),
                     );
@@ -271,12 +274,18 @@ fn emit_grid_body(
             let cursor_col = screen
                 .cursor
                 .and_then(|(c_row, c_col)| (c_row == row_idx).then_some(c_col));
+            let abs_row = screen.first_abs_row.saturating_add(row_idx);
+            let block = screen
+                .command_blocks
+                .iter()
+                .find(|b| b.abs_row == abs_row as u64);
             let row_spec = RowSpec {
                 line,
                 runs,
-                abs_row: screen.first_abs_row.saturating_add(row_idx),
+                abs_row,
                 cursor_col,
                 cursor_style,
+                block,
             };
             emit_terminal_row(writer, context, row_spec, extras, row_node);
         }
@@ -290,9 +299,10 @@ struct RowSpec<'a> {
     abs_row: usize,
     cursor_col: Option<usize>,
     cursor_style: StyleId,
+    block: Option<&'a crate::workbench_app::terminal::layout_state::CommandBlockRowView>,
 }
 
-/// Emits one fixed-height monospace terminal row with ANSI fg spans, bg highlights, and cursor.
+/// Emits one fixed-height monospace terminal row with command-block gutter, ANSI spans, and cursor.
 fn emit_terminal_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -304,6 +314,9 @@ fn emit_terminal_row(
         .palette
         .map_or(context.styles.syntax.body, |p| p.fg[0]);
     writer.container(node, context.styles.shell.editor.row, |writer| {
+        if let Some(block) = row.block {
+            emit_command_block_gutter(writer, context, block, node.child(10));
+        }
         writer.container(
             node.child(1),
             context.styles.shell.editor.code_layer,
@@ -395,4 +408,61 @@ fn emit_status_bar(
         writer.end();
         writer.text_styled(node.child(3), context.styles.text.dim, &screen.status_label);
     });
+}
+
+/// Emits the compact `260x28` terminal find bar indicator when `Ctrl+F` search is active.
+fn emit_find_bar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    screen: &TerminalScreenView,
+    node: NodeKey,
+) {
+    writer.begin_container(node, context.styles.shell.dock.commit_bar);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        crate::workbench_app::terminal::find::TERMINAL_FIND_WIDTH_PX,
+        crate::workbench_app::terminal::find::TERMINAL_FIND_HEIGHT_PX,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W
+            | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    let label = format!("查找：{} ({})", screen.find_query, screen.find_match_label);
+    writer.text_styled(node.child(1), context.styles.text.body, &label);
+    writer.end();
+}
+
+/// Emits the `14px` OSC-133 command block gutter marker (exit status stripe, fold icon, duration).
+fn emit_command_block_gutter(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    block: &crate::workbench_app::terminal::layout_state::CommandBlockRowView,
+    node: NodeKey,
+) {
+    let style = match block.exit_code {
+        Some(0) => context.styles.text.git_a,
+        Some(_) => context.styles.text.error,
+        None => context.styles.text.dim,
+    };
+    let icon = if block.foldable && block.folded {
+        crate::icons::KodeIcon::ChevronRight
+    } else {
+        crate::icons::KodeIcon::ChevronDown
+    };
+    writer.begin_container(node, context.styles.shell.frame.topbar_group);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        crate::workbench_app::terminal::layout_state::COMMAND_BLOCK_GUTTER_PX,
+        0.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    writer.icon_source(node.child(1), icon.source(), style);
+    if let Some(badge) = block.duration_badge.as_deref() {
+        writer.text_styled(node.child(2), context.styles.text.dim, badge);
+    }
+    writer.end();
 }

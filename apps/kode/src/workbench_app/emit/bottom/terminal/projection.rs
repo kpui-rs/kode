@@ -222,6 +222,9 @@ mod tests {
             end_byte: 5,
             fg_idx: 2,
             bg_idx: 1,
+            fg_rgba: 0x0DBC_79FF,
+            bg_rgba: 0x1C4A_32FF,
+            hyperlink_tag: 0,
             flags: 0,
         }];
         let mut sel = TerminalSelection::new();
@@ -259,6 +262,9 @@ mod tests {
             end_byte: 4,
             fg_idx: 3,
             bg_idx: 2,
+            fg_rgba: 0xE5E5_10FF,
+            bg_rgba: 0x554A_1AFF,
+            hyperlink_tag: 0,
             flags: 0,
         }];
         let (spans, highlights) =
