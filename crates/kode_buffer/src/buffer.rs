@@ -27,6 +27,11 @@ mod mmap_win32_safe;
 pub mod persistence;
 pub mod piece_table;
 mod source;
+mod window;
+
+pub use self::window::{
+    BINARY_PROBE_BYTES, MAX_BOUNDED_WINDOW_BYTES, has_binary_nul_in_header, normalize_line_endings,
+};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -274,7 +279,11 @@ impl TextBuffer {
     /// Returns the logical line count, including the final line after a trailing break.
     #[must_use]
     pub fn line_count(&self) -> u64 {
-        self.table.summary().line_breaks().saturating_add(1)
+        let summary = match self.table.resolve_summary() {
+            Resolution::Ready(summary) => summary,
+            Resolution::Pending(_) | Resolution::Unavailable(_) => self.table.summary(),
+        };
+        summary.line_breaks().saturating_add(1)
     }
     /// Returns the entire document as UTF-8 text.
     pub fn read_text(&self) -> BufferIoResult<String> {

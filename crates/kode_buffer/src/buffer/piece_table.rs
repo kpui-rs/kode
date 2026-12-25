@@ -278,17 +278,32 @@ impl PieceTable {
 
     /// Returns the byte offset at the start of a zero-based logical line.
     pub fn line_to_offset(&self, line: u64) -> Result<ByteOffset, crate::BufferError> {
-        let summary = self.summary();
-        if !summary.is_complete() {
+        let Resolution::Ready(summary) = self.resolve_summary() else {
             return Err(crate::BufferError::IndexPending);
-        }
+        };
         if line == 0 {
             return Ok(ByteOffset::ZERO);
+        }
+        // Fast-path unmodified large indexed sources via coarse-block seek + single bounded scan.
+        if !self.summary().is_complete()
+            && let (Some(index), Some(source)) = (&self.index, &self.index_source)
+            && source.len() == self.len()
+        {
+            return match index
+                .line_to_offset_in_source(source.as_ref(), line)
+                .map_err(|_| crate::BufferError::IoFailure)?
+            {
+                Some(offset) => Ok(ByteOffset(offset)),
+                None => Err(crate::BufferError::SelectionOutOfBounds {
+                    offset: ByteOffset(line),
+                    doc_len: ByteOffset(summary.line_breaks()),
+                }),
+            };
         }
         if line > summary.line_breaks() {
             return Err(crate::BufferError::SelectionOutOfBounds {
                 offset: ByteOffset(line),
-                doc_len: ByteOffset(self.summary().line_breaks()),
+                doc_len: ByteOffset(summary.line_breaks()),
             });
         }
         let mut low = 0_u64;
@@ -321,7 +336,7 @@ impl PieceTable {
         line: u64,
         column: u64,
     ) -> Result<ByteOffset, crate::BufferError> {
-        if !self.summary().is_complete() {
+        if !matches!(self.resolve_summary(), Resolution::Ready(_)) {
             return Err(crate::BufferError::IndexPending);
         }
         let start = self.line_to_offset(line)?.0;

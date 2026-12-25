@@ -164,7 +164,14 @@ pub(crate) fn open_quick_open(state: &mut WorkbenchState, mode: QuickOpenMode) {
         let qo = &mut state.shell.w6.quick_open;
         qo.set_workspace_gen(controller.workspace_gen());
         if let Some(tab) = controller.active_tab() {
-            let source = tab.buffer().read_text().unwrap_or_default();
+            // Bound preview reads to 256 KiB so Quick Open never materializes multi-megabyte files.
+            let source = tab
+                .buffer()
+                .read_bounded_text_window(
+                    kode_buffer::ByteOffset::ZERO,
+                    kode_buffer::MAX_BOUNDED_WINDOW_BYTES,
+                )
+                .unwrap_or_default();
             qo.set_active_document_context(tab.display_path(), &source, tab.buffer().line_count());
         }
     }
@@ -409,5 +416,48 @@ fn reduce_tab_context_action(
             }
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::workbench_app::controller::KodeWorkbench;
+    use kpui::types::WindowId;
+
+    #[test]
+    fn open_quick_open_uses_bounded_window_on_large_documents() {
+        let dir = std::env::temp_dir().join(format!(
+            "kode-d5-quick-open-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let mut content = String::from("pub fn early_symbol() {}\n");
+        content.push_str(&"// padding line for bounded quick open test\n".repeat(7000));
+        assert!(content.len() > kode_buffer::MAX_BOUNDED_WINDOW_BYTES);
+        content.push_str("pub fn beyond_window_symbol() {}\n");
+        std::fs::write(dir.join("big.rs"), &content).unwrap_or_else(|e| panic!("{e}"));
+
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+        wb.open_file("big.rs").unwrap_or_else(|e| panic!("{e}"));
+        let controller = Rc::new(RefCell::new(wb));
+        let mut state = WorkbenchState::new(controller, WindowId::INVALID);
+
+        open_quick_open(&mut state, QuickOpenMode::Symbols);
+        let names: Vec<&str> = state
+            .shell
+            .w6
+            .quick_open
+            .active_symbols
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert!(names.contains(&"early_symbol"));
+        assert!(!names.contains(&"beyond_window_symbol"));
+        assert!(state.shell.w6.quick_open.active_line_count > 7000);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -34,6 +34,7 @@ pub mod stream_lock;
 #[cfg(test)]
 #[path = "persistence/stream_tests.rs"]
 mod stream_tests;
+mod wal_recovery;
 pub mod worker;
 
 pub use manifest::{
@@ -41,7 +42,14 @@ pub use manifest::{
     SaveOperationId, WalGeneration, default_recovery_root, recovery_root_with, workspace_hash,
 };
 pub use recovery_id::{FillRandom, ParseRecoveryIdError, RecoveryId};
-pub use save::{SaveCompletion, SaveFaultPoint, SaveFaults, SaveHooks, SaveSession};
+pub use save::{
+    SAVE_RETRY_BACKOFF_MS, SaveCompletion, SaveFailureKind, SaveFaultPoint, SaveFaults, SaveHooks,
+    SaveSession, classify_save_io_error, retry_transient_save,
+};
+pub use wal_recovery::{
+    WAL_DEBOUNCE_MS, WalDebounceGate, WalRecoverySummary, discard_recovery_dir,
+    inspect_recovery_dir,
+};
 pub use stream::cleanup::{CleanupReport, cleanup_stale_directory};
 pub use stream::recovery::RecoveryReport;
 pub use stream::{RecoveryCandidate, RecoveryError, RecoveryResult, RecoveryStream};

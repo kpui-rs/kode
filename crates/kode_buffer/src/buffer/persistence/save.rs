@@ -23,7 +23,13 @@ mod owned_temp;
 mod owned_temp_tests;
 mod publish;
 mod reconcile;
+mod retry;
 mod streaming_decode;
+
+pub use self::retry::{
+    SAVE_RETRY_BACKOFF_MS, SaveFailureKind, classify_save_io_error, retry_transient_save,
+};
+pub(crate) use self::retry::retry_transient_with_thread_sleep;
 
 pub(crate) use self::codec::{
     EncodedFile, file_hash, file_hash_open, table_from_handle, table_from_saved_file,

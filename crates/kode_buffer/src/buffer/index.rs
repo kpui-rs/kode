@@ -10,6 +10,7 @@ use crate::buffer::source::{BackingSource, ReadClass};
 
 mod micro_cache;
 mod publish;
+mod seek;
 use micro_cache::MicroCache;
 use publish::set_publish_state;
 

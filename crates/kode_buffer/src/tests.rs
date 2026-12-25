@@ -19,6 +19,8 @@ use crate::{
 mod edit_tests;
 #[path = "tests/persistence_tests.rs"]
 mod persistence_tests;
+#[path = "tests/wp_d1a_tests.rs"]
+mod wp_d1a_tests;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 const MIB: u64 = 1024 * 1024;
