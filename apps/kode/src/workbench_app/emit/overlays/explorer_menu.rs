@@ -34,21 +34,26 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     });
 }
 
-/// Emits all 11 ordered Explorer context menu entries with crisp icons and shortcut labels.
+/// Emits all 12 ordered Explorer context menu entries with crisp icons and shortcut labels.
 fn emit_items(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
+    let labels: Vec<String> = EXPLORER_CONTEXT_MENU
+        .iter()
+        .map(|desc| crate::workbench_app::i18n::tr(desc.label))
+        .collect();
     let items: Vec<ContextMenuItem<'_>> = EXPLORER_CONTEXT_MENU
         .iter()
-        .map(|desc| {
+        .zip(labels.iter())
+        .map(|(desc, label)| {
             let action = context.routes.explorer_menu_action.bind(desc.action as u64);
             if desc.action == ExplorerMenuAction::OpenInTerminal {
                 ContextMenuItem::from_source(
                     KodeIcon::Terminal.source(),
-                    desc.label,
+                    label.as_str(),
                     desc.shortcut,
                     action,
                 )
             } else {
-                ContextMenuItem::new(icon_for_action(desc.action), desc.label, desc.shortcut, action)
+                ContextMenuItem::new(icon_for_action(desc.action), label.as_str(), desc.shortcut, action)
             }
         })
         .collect();
@@ -68,7 +73,10 @@ fn emit_rename_modal(
     writer.on_click(command_action(context, Command::ExplorerRenameCancel));
     writer.begin_container(card, context.styles.shell.controls.dialog);
     writer.on_click(command_action(context, Command::Noop));
-    let title = format!("重命名：{original}");
+    let title = crate::workbench_app::i18n::tr_args(
+        "explorer-rename-title",
+        &[("name", kode_core::i18n::ArgValue::Str(original))],
+    );
     writer.text_styled(card.child(1), context.styles.text.title, &title);
     writer.container(card.child(2), context.styles.shell.dock.input, |writer| {
         writer.text_styled(card.child(3), context.styles.text.body, draft);
@@ -77,19 +85,21 @@ fn emit_rename_modal(
         card.child(4),
         context.styles.shell.frame.fit_row,
         |writer| {
+            let cancel_lbl = crate::workbench_app::i18n::tr("common-cancel");
+            let ok_lbl = crate::workbench_app::i18n::tr("common-ok");
             text_button(
                 writer,
                 card.child(5),
                 context.styles.shell.controls.button,
-                "取消",
+                &cancel_lbl,
                 context.styles.text.muted,
                 command_action(context, Command::ExplorerRenameCancel),
             );
             text_button(
                 writer,
                 card.child(6),
-                context.styles.shell.controls.button_for("确定", true),
-                "确定",
+                context.styles.shell.controls.button_for(&ok_lbl, true),
+                &ok_lbl,
                 context.styles.text.white,
                 command_action(context, Command::ExplorerRenameConfirm),
             );
@@ -112,31 +122,40 @@ fn emit_trash_confirm_modal(
     writer.on_click(command_action(context, Command::ExplorerTrashCancel));
     writer.begin_container(card, context.styles.shell.controls.dialog);
     writer.on_click(command_action(context, Command::Noop));
-    let kind = if is_dir { "文件夹" } else { "文件" };
-    let msg = format!("确认将{kind}「{path}」移至回收站？");
-    writer.text_styled(card.child(1), context.styles.text.title, &msg);
-    writer.text_static(
-        card.child(2),
-        context.styles.text.dim,
-        "若系统回收站不可用，Kode 将保留原文件而不会永久删除。",
+    let kind = crate::workbench_app::i18n::tr(if is_dir {
+        "explorer-trash-kind-dir"
+    } else {
+        "explorer-trash-kind-file"
+    });
+    let msg = crate::workbench_app::i18n::tr_args(
+        "explorer-trash-confirm-msg",
+        &[
+            ("label", kode_core::i18n::ArgValue::Str(&kind)),
+            ("path", kode_core::i18n::ArgValue::Str(path)),
+        ],
     );
+    let safe_note = crate::workbench_app::i18n::tr("explorer-trash-safe-note");
+    writer.text_styled(card.child(1), context.styles.text.title, &msg);
+    writer.text_styled(card.child(2), context.styles.text.dim, &safe_note);
     writer.container(
         card.child(3),
         context.styles.shell.frame.fit_row,
         |writer| {
+            let cancel_lbl = crate::workbench_app::i18n::tr("common-cancel");
+            let trash_lbl = crate::workbench_app::i18n::tr("explorer-menu-trash");
             text_button(
                 writer,
                 card.child(4),
                 context.styles.shell.controls.button,
-                "取消",
+                &cancel_lbl,
                 context.styles.text.muted,
                 command_action(context, Command::ExplorerTrashCancel),
             );
             text_button(
                 writer,
                 card.child(5),
-                context.styles.shell.controls.button_for("移至回收站", true),
-                "移至回收站",
+                context.styles.shell.controls.button_for(&trash_lbl, true),
+                &trash_lbl,
                 context.styles.text.white,
                 command_action(context, Command::ExplorerTrashConfirm),
             );

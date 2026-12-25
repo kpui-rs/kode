@@ -103,21 +103,23 @@ pub(crate) fn emit_error_card(
             context.styles.shell.frame.fit_row,
             |writer| {
                 if card.can_open_hex {
+                    let lbl = crate::workbench_app::i18n::tr("editor-preview-open-hex");
                     text_button(
                         writer,
                         node.child(5),
-                        context.styles.shell.controls.button_for("以 Hex 打开", true),
-                        "以 Hex 打开",
+                        context.styles.shell.controls.button_for(&lbl, true),
+                        &lbl,
                         context.styles.text.white,
                         command_action(context, Command::OpenActiveAsHex),
                     );
                 }
                 if card.can_view_source {
+                    let lbl = crate::workbench_app::i18n::tr("editor-preview-view-source");
                     text_button(
                         writer,
                         node.child(6),
-                        context.styles.shell.controls.button_for("查看源码", false),
-                        "查看源码",
+                        context.styles.shell.controls.button_for(&lbl, false),
+                        &lbl,
                         context.styles.text.body,
                         command_action(context, Command::ClosePreview),
                     );

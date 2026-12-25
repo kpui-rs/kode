@@ -19,8 +19,17 @@ pub(crate) fn list_dir_entries_sync(
     dir: &Path,
     cancel: &AtomicBool,
 ) -> Result<Vec<BreadcrumbDropdownEntry>, String> {
-    let reader = std::fs::read_dir(dir)
-        .map_err(|error| format!("无法读取目录 {}: {error}", dir.display()))?;
+    let reader = std::fs::read_dir(dir).map_err(|error| {
+        let path_str = dir.display().to_string();
+        let err_str = error.to_string();
+        crate::workbench_app::i18n::tr_args(
+            "explorer-dir-read-failed",
+            &[
+                ("path", kode_core::i18n::ArgValue::Str(&path_str)),
+                ("err", kode_core::i18n::ArgValue::Str(&err_str)),
+            ],
+        )
+    })?;
     let mut entries = Vec::new();
     for item in reader {
         if cancel.load(Ordering::Acquire) {

@@ -35,16 +35,23 @@ pub(crate) fn emit_csv(
     props: &CsvEmitProps<'_>,
 ) {
     let summary = if props.filter.is_empty() {
-        format!(
-            "CSV 共 {} 行 · 偏移 {}..{}",
-            props.row_count,
-            props.row_offset,
-            props.row_offset.saturating_add(props.rows.len() as u64)
+        let end = props.row_offset.saturating_add(props.rows.len() as u64);
+        crate::workbench_app::i18n::tr_args(
+            "editor-preview-csv-summary",
+            &[
+                ("count", kode_core::i18n::ArgValue::Int(props.row_count as i64)),
+                ("start", kode_core::i18n::ArgValue::Int(props.row_offset as i64)),
+                ("end", kode_core::i18n::ArgValue::Int(end as i64)),
+            ],
         )
     } else {
-        format!(
-            "CSV 过滤 \"{}\" · 匹配 {} 行 · 偏移 {}",
-            props.filter, props.row_count, props.row_offset
+        crate::workbench_app::i18n::tr_args(
+            "editor-preview-csv-filtered",
+            &[
+                ("query", kode_core::i18n::ArgValue::Str(props.filter)),
+                ("count", kode_core::i18n::ArgValue::Int(props.row_count as i64)),
+                ("start", kode_core::i18n::ArgValue::Int(props.row_offset as i64)),
+            ],
         )
     };
     writer.container(node, context.styles.shell.dock.body, |writer| {
@@ -96,7 +103,8 @@ pub(crate) fn emit_hex(
             writer.text_styled(node.child(2), context.styles.text.muted, &insp_text);
         }
         if props.lines.is_empty() {
-            writer.text_static(node.child(3), context.styles.text.muted, "（空文件）");
+            let empty = crate::workbench_app::i18n::tr("editor-preview-empty-parens");
+            writer.text_styled(node.child(3), context.styles.text.muted, &empty);
         }
         for (idx, line) in props.lines.iter().enumerate() {
             writer.text_styled(

@@ -107,7 +107,8 @@ fn emit_rows_list(
         return;
     }
     if state.rows.is_empty() {
-        writer.text_static(list_node.child(2), context.styles.text.dim, "No matching items");
+        let empty = crate::workbench_app::i18n::tr("common-picker-empty");
+        writer.text_styled(list_node.child(2), context.styles.text.dim, &empty);
         return;
     }
     let row_h = state.mode.row_height_px();

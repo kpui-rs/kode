@@ -33,21 +33,29 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     );
     let card = root.child(1);
     writer.container(card, context.styles.shell.dock.commit_footer, |writer| {
-        writer.text_static(card.child(1), context.styles.text.title, "推送预览 (Push Preview)");
+        let title = crate::workbench_app::i18n::tr("common-push-preview-title");
+        writer.text_styled(card.child(1), context.styles.text.title, &title);
         emit_repo_list(writer, context, card.child(10), previews);
         writer.container(card.child(90), context.styles.shell.frame.fit_row, |writer| {
+            let cancel_lbl = crate::workbench_app::i18n::tr("common-cancel");
             text_button(
                 writer,
                 card.child(91),
-                context.styles.shell.controls.button_for("取消", false),
-                "取消",
+                context.styles.shell.controls.button_for(&cancel_lbl, false),
+                &cancel_lbl,
                 context.styles.text.body,
                 context
                     .routes
                     .commit_e2
                     .bind(CommitE2Msg::ClosePushPreview.encode()),
             );
-            let push_label = format!("推送 {} 个提交", summary.total_commits);
+            let push_label = crate::workbench_app::i18n::tr_args(
+                "common-push-preview-submit",
+                &[(
+                    "count",
+                    kode_core::i18n::ArgValue::Int(summary.total_commits as i64),
+                )],
+            );
             text_button(
                 writer,
                 card.child(92),
@@ -71,7 +79,8 @@ fn emit_repo_list(
     previews: &[OutgoingRepoPreview],
 ) {
     if previews.is_empty() {
-        writer.text_static(list_node.child(1), context.styles.text.dim, "无待推送提交");
+        let empty = crate::workbench_app::i18n::tr("common-push-preview-empty");
+        writer.text_styled(list_node.child(1), context.styles.text.dim, &empty);
         return;
     }
     for (idx, repo) in previews.iter().enumerate() {
@@ -84,7 +93,8 @@ fn emit_repo_list(
         writer.container(row, context.styles.shell.dock.tree_row, |writer| {
             writer.text_styled(row.child(1), context.styles.text.body, &mapping);
             if repo.diverged {
-                writer.text_static(row.child(2), context.styles.text.warn, "已分叉");
+                let div = crate::workbench_app::i18n::tr("common-push-preview-diverged");
+                writer.text_styled(row.child(2), context.styles.text.warn, &div);
             }
         });
     }

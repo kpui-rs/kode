@@ -189,7 +189,9 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
             if let Some(target) = clipboard::capture_paste_target(state) {
                 if state.window_id.is_defined() {
                     if state.shell.w6.pending_paste.len() >= clipboard::MAX_PENDING_PASTES {
-                        state.shell.notice = Some("粘贴队列已满，请稍后再试".to_string());
+                        state.shell.notice = Some(crate::workbench_app::i18n::tr(
+                            "editor-clipboard-queue-full",
+                        ));
                         return Some(true);
                     }
                     let should_send = state.shell.w6.pending_paste.is_empty();

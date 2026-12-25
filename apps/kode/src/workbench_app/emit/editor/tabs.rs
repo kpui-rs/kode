@@ -13,6 +13,7 @@ use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
 
 use super::super::common::{RenderContext, command_action, icon_button_a11y, icon_source_button_a11y};
 use crate::icons::KodeIcon;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::TabView;
 use crate::workbench_app::tabs_state::PreviewMode;
@@ -31,7 +32,8 @@ pub(super) fn emit_tabbar_v5(writer: &mut SlotWriter, context: &RenderContext<'_
     let can_back = tab_ui.nav_history.can_go_back();
     let can_fwd = tab_ui.nav_history.can_go_forward();
     writer.begin_container(node, context.styles.shell.editor.tabbar);
-    writer.a11y(SemanticRole::Tab, "编辑器标签页");
+    let tabbar_a11y = tr("editor-tabbar-a11y");
+    writer.a11y(SemanticRole::Tab, &tabbar_a11y);
     {
         emit_history_nav(writer, context, node.child(20), (can_back, can_fwd));
         writer.begin_container(node.child(21), context.styles.shell.editor.tab_divider);
@@ -69,24 +71,10 @@ fn emit_history_nav(
     } else {
         context.styles.text.dim
     };
-    icon_button_a11y(
-        writer,
-        node.child(1),
-        back_style,
-        IconId::ArrowLeft,
-        back_fg,
-        command_action(context, Command::TabHistoryBack),
-        (SemanticRole::Button, "后退"),
-    );
-    icon_button_a11y(
-        writer,
-        node.child(2),
-        fwd_style,
-        IconId::ArrowRight,
-        fwd_fg,
-        command_action(context, Command::TabHistoryForward),
-        (SemanticRole::Button, "前进"),
-    );
+    let back_lbl = tr("common-back");
+    icon_button_a11y(writer, node.child(1), back_style, IconId::ArrowLeft, back_fg, command_action(context, Command::TabHistoryBack), (SemanticRole::Button, &back_lbl));
+    let fwd_lbl = tr("common-forward");
+    icon_button_a11y(writer, node.child(2), fwd_style, IconId::ArrowRight, fwd_fg, command_action(context, Command::TabHistoryForward), (SemanticRole::Button, &fwd_lbl));
 }
 
 /// Emits visible tabs separated by `1x16` dividers (hidden next to active/hovered) and edge fades.
@@ -168,38 +156,17 @@ fn emit_tab_rail(
 /// Emits `[v]` overflow, Markdown 3 pure-icon `[Source | Split | Preview]`, `[+]`, and `[split]`.
 fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.container(node, context.styles.shell.editor.tab_actions, |writer| {
-        icon_button_a11y(
-            writer,
-            node.child(1),
-            context.styles.shell.editor.tab_nav_btn,
-            IconId::ChevronDown,
-            context.styles.text.muted,
-            command_action(context, Command::ToggleTabOverflow),
-            (SemanticRole::Button, "隐藏的标签页"),
-        );
+        let overflow_lbl = tr("editor-tab-overflow");
+        icon_button_a11y(writer, node.child(1), context.styles.shell.editor.tab_nav_btn, IconId::ChevronDown, context.styles.text.muted, command_action(context, Command::ToggleTabOverflow), (SemanticRole::Button, &overflow_lbl));
         if let Some(active_tab) = context.view.tabs.iter().find(|tab| tab.active)
             && active_tab.markdown
         {
             emit_markdown_preview_toggle(writer, context, node.child(PREVIEW_SEG_TRACK_KEY), active_tab);
         }
-        icon_button_a11y(
-            writer,
-            node.child(4),
-            context.styles.shell.editor.tab_nav_btn,
-            IconId::Plus,
-            context.styles.text.muted,
-            command_action(context, Command::NewTab),
-            (SemanticRole::Button, "新建标签页"),
-        );
-        icon_source_button_a11y(
-            writer,
-            node.child(5),
-            context.styles.shell.editor.tab_nav_btn,
-            KodeIcon::DiffSideBySide.source(),
-            context.styles.text.muted,
-            command_action(context, Command::SplitEditor),
-            (SemanticRole::Button, "拆分编辑器"),
-        );
+        let new_tab_lbl = tr("editor-tab-new");
+        icon_button_a11y(writer, node.child(4), context.styles.shell.editor.tab_nav_btn, IconId::Plus, context.styles.text.muted, command_action(context, Command::NewTab), (SemanticRole::Button, &new_tab_lbl));
+        let split_lbl = tr("editor-tab-split");
+        icon_source_button_a11y(writer, node.child(5), context.styles.shell.editor.tab_nav_btn, KodeIcon::DiffSideBySide.source(), context.styles.text.muted, command_action(context, Command::SplitEditor), (SemanticRole::Button, &split_lbl));
     });
 }
 
@@ -260,11 +227,11 @@ fn emit_markdown_preview_toggle(
                         }
                     }
                 };
-                let label = match mode {
-                    PreviewMode::Source => "源码",
-                    PreviewMode::Split => "分栏预览",
-                    PreviewMode::Preview => "预览",
-                };
+                let label = tr(match mode {
+                    PreviewMode::Source => "editor-preview-source",
+                    PreviewMode::Split => "editor-preview-split",
+                    PreviewMode::Preview => "editor-preview-rendered",
+                });
                 icon_source_button_a11y(
                     writer,
                     track_node.child(1 + idx as u64),
@@ -272,7 +239,7 @@ fn emit_markdown_preview_toggle(
                     icon,
                     fg,
                     action,
-                    (SemanticRole::ToggleButton, label),
+                    (SemanticRole::ToggleButton, &label),
                 );
             }
         },
@@ -371,6 +338,7 @@ fn emit_right_slot(
             writer.end();
             writer.end();
         } else {
+            let pinned_lbl = tr_args("editor-tab-pinned", &[("name", kode_core::i18n::ArgValue::Str(&tab.label))]);
             icon_button_a11y(
                 writer,
                 slot_node,
@@ -378,15 +346,16 @@ fn emit_right_slot(
                 IconId::Tag,
                 context.styles.text.accent,
                 context.routes.activate_tab.bind(tab.view_id.raw()),
-                (SemanticRole::Button, &format!("已固定 {}", tab.label)),
+                (SemanticRole::Button, &pinned_lbl),
             );
         }
         return;
     }
+    let close_lbl = tr_args("editor-tab-close", &[("name", kode_core::i18n::ArgValue::Str(&tab.label))]);
     if tab.dirty && !is_hovered {
         writer.begin_container(slot_node, context.styles.shell.editor.tab_close);
         writer.on_click(context.routes.close_tab.bind(tab.view_id.raw()));
-        writer.a11y(SemanticRole::Button, &format!("关闭 {}", tab.label));
+        writer.a11y(SemanticRole::Button, &close_lbl);
         writer.begin_container(slot_node.child(1), context.styles.shell.editor.tab_dirty_dot);
         writer.end();
         writer.end();
@@ -398,7 +367,7 @@ fn emit_right_slot(
             IconId::Close,
             context.styles.text.inherit_sm,
             context.routes.close_tab.bind(tab.view_id.raw()),
-            (SemanticRole::Button, &format!("关闭 {}", tab.label)),
+            (SemanticRole::Button, &close_lbl),
         );
     }
 }
@@ -411,7 +380,8 @@ pub(super) fn emit_diff_tab(
     node: NodeKey,
 ) {
     let file_name = diff.path.rsplit(['/', '\\']).next().unwrap_or(&diff.path);
-    let label = truncate_tab_label(&format!("差异 · {file_name}"), 28);
+    let raw_diff_lbl = tr_args("editor-diff-tab-label", &[("name", kode_core::i18n::ArgValue::Str(file_name))]);
+    let label = truncate_tab_label(&raw_diff_lbl, 28);
     writer.begin_container(node, context.styles.shell.editor.tab_active);
     writer.a11y(SemanticRole::TabItem, &label);
     writer.container(
@@ -424,6 +394,7 @@ pub(super) fn emit_diff_tab(
                 context.styles.text.accent,
             );
             writer.text_styled(node.child(4), context.styles.shell.editor.tab_label, &label);
+            let close_lbl = tr_args("editor-tab-close", &[("name", kode_core::i18n::ArgValue::Str(&label))]);
             icon_button_a11y(
                 writer,
                 node.child(5),
@@ -434,7 +405,7 @@ pub(super) fn emit_diff_tab(
                     context,
                     crate::workbench_app::messages::G3Command::DiffClose,
                 ),
-                (SemanticRole::Button, &format!("关闭 {label}")),
+                (SemanticRole::Button, &close_lbl),
             );
         },
     );
@@ -459,6 +430,7 @@ pub(super) fn emit_preview_tab(
         |writer| {
             writer.icon(node.child(3), IconId::Preview, context.styles.text.accent);
             writer.text_styled(node.child(4), context.styles.shell.editor.tab_label, &label);
+            let close_lbl = tr_args("editor-tab-close", &[("name", kode_core::i18n::ArgValue::Str(&label))]);
             icon_button_a11y(
                 writer,
                 node.child(5),
@@ -466,7 +438,7 @@ pub(super) fn emit_preview_tab(
                 IconId::Close,
                 context.styles.text.inherit_sm,
                 command_action(context, Command::ClosePreview),
-                (SemanticRole::Button, &format!("关闭 {label}")),
+                (SemanticRole::Button, &close_lbl),
             );
         },
     );

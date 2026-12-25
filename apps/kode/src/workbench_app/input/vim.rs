@@ -294,7 +294,7 @@ fn execute_ex_command(state: &mut WorkbenchState, raw: &str) {
             });
         }
         ExCommand::QuitAll { .. } => {
-            state.shell.notice = Some("已请求关闭所有标签页 (:qa!)".to_owned());
+            state.shell.notice = Some(crate::workbench_app::i18n::tr("editor-vim-qa-requested"));
         }
         ExCommand::EditPath(path) => {
             let _ = super::with_notice(state, |c| c.open_file(&path).map(|_| ()));
@@ -315,11 +315,14 @@ fn execute_ex_command(state: &mut WorkbenchState, raw: &str) {
                 Ok(())
             });
             if result && state.shell.notice.is_none() {
-                state.shell.notice = Some("已执行 Ex 替换 (单步 Undo 可回滚)".to_owned());
+                state.shell.notice = Some(crate::workbench_app::i18n::tr("editor-vim-ex-sub-done"));
             }
         }
         ExCommand::Unknown(cmd) => {
-            state.shell.notice = Some(format!("未知 Ex 命令: :{cmd}"));
+            state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+                "editor-vim-unknown-ex",
+                &[("cmd", kode_core::i18n::ArgValue::Str(&cmd))],
+            ));
         }
     }
 }

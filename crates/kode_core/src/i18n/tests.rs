@@ -110,6 +110,7 @@ fn all_embedded_messages_format_across_counts_and_platforms() {
         ("err", ArgValue::Str("io error")),
         ("bytes", ArgValue::Int(128)),
         ("caps", ArgValue::Str("UiPanel")),
+        ("cmd", ArgValue::Str("foo")),
         ("detail", ArgValue::Str("parse error")),
         ("dir", ArgValue::Str("src")),
         ("edits", ArgValue::Int(2)),
@@ -117,12 +118,14 @@ fn all_embedded_messages_format_across_counts_and_platforms() {
         ("family", ArgValue::Str("Consolas")),
         ("id", ArgValue::Str("kode.reference")),
         ("key", ArgValue::Str("editor.fontSize")),
+        ("ms", ArgValue::Str("1.2")),
         ("new_name", ArgValue::Str("renamed")),
         ("opacity", ArgValue::Str("0.60")),
         ("panel", ArgValue::Str("Project")),
         ("path", ArgValue::Str("src/main.rs")),
         ("start", ArgValue::Int(1)),
         ("symbol", ArgValue::Str("old_name")),
+        ("title", ArgValue::Str("Project")),
         ("total", ArgValue::Int(37)),
     ];
 

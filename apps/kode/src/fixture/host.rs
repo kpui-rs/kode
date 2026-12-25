@@ -348,19 +348,31 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
                         ActiveRenderBackend::Cpu => "CPU",
                         _ => "Unknown",
                     };
-                    self.backend
-                        .set_notice(format!("渲染后端已切换：{label}（{ms:.1} ms）"));
+                    let ms_str = format!("{ms:.1}");
+                    self.backend.set_notice(kode_core::i18n::t_args(
+                        "common-backend-switched",
+                        &[
+                            ("label", kode_core::i18n::ArgValue::Str(label)),
+                            ("ms", kode_core::i18n::ArgValue::Str(&ms_str)),
+                        ],
+                    ));
                 }
                 Err(error) => {
                     self.last_backend_pref = Some(desired);
-                    self.backend
-                        .set_notice(format!("渲染后端切换失败，保持当前后端：{error}"));
+                    let err_str = error.to_string();
+                    self.backend.set_notice(kode_core::i18n::t_args(
+                        "common-backend-switch-failed",
+                        &[("err", kode_core::i18n::ArgValue::Str(&err_str))],
+                    ));
                 }
             }
         }
         let result = self.inner.present_with_atlas(plan, glyph_pages);
         if let Some(reason) = self.inner.take_backend_fallback_notice() {
-            self.backend.set_notice(format!("已自动降级为 CPU：{reason}"));
+            self.backend.set_notice(kode_core::i18n::t_args(
+                "common-backend-fallback-cpu",
+                &[("reason", kode_core::i18n::ArgValue::Str(reason))],
+            ));
         }
         result
     }
