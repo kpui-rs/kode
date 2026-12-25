@@ -75,7 +75,7 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 writer.begin_container(btn_key, style);
                 writer.on_click(panel_action(context, panel));
                 writer.on_secondary_click(context.routes.w10.open_stripe_menu.bind(panel.raw()));
-                writer.icon(btn_key.child(1), panel.icon(), icon_style);
+                writer.icon_source(btn_key.child(1), panel.icon_source(), icon_style);
                 writer.end();
             }
             if overflow {

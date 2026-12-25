@@ -4,6 +4,8 @@
 
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
+use crate::icons::KodeIcon;
+
 use super::super::common::{RenderContext, command_action, key, panel_action, text_button};
 use super::super::stripes::zone_raw;
 use super::context_menu::{
@@ -55,7 +57,7 @@ fn emit_panel_row(
     let hidden = context.shell.placement(panel).hidden;
     writer.begin_container(node, context.styles.shell.dock.tree_row);
     writer.on_click(panel_action(context, panel));
-    writer.icon(node.child(1), panel.icon(), context.styles.text.muted);
+    writer.icon_source(node.child(1), panel.icon_source(), context.styles.text.muted);
     writer.text_styled(node.child(2), context.styles.text.body, panel.label());
     writer.container(
         node.child(3),
@@ -154,8 +156,8 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
             "Ctrl+B",
             command_action(context, Command::ToggleLeftDock),
         ),
-        ContextMenuItem::new(
-            IconId::Terminal,
+        ContextMenuItem::from_source(
+            KodeIcon::Terminal.source(),
             "切换底部面板",
             "Ctrl+J",
             command_action(context, Command::ToggleBottomDock),

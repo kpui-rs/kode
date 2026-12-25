@@ -100,6 +100,21 @@ pub(crate) fn icon_button(
     writer.end();
 }
 
+/// Emits an open `IconSource` button whose full container owns the click binding.
+pub(crate) fn icon_source_button(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    container_style: StyleId,
+    icon: kpui::render::IconSource,
+    icon_style: StyleId,
+    action: BoundAction,
+) {
+    writer.begin_container(node, container_style);
+    writer.on_click(action);
+    writer.icon_source(node.child(1), icon, icon_style);
+    writer.end();
+}
+
 /// Emits a text button with the same full-container interaction contract.
 pub(crate) fn text_button(
     writer: &mut SlotWriter,

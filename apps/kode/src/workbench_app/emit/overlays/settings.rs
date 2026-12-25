@@ -8,21 +8,24 @@ mod pages_services;
 mod widgets;
 
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::render::IconSource;
+
+use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, icon_button, key};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::category_matches_query;
 
-const CATEGORIES: [(&str, IconId); 9] = [
-    ("外观", IconId::Palette),
-    ("编辑器", IconId::Code),
-    ("终端", IconId::Terminal),
-    ("快捷键", IconId::Keyboard),
-    ("搜索", IconId::Search),
-    ("Git", IconId::GitBranch),
-    ("LSP", IconId::Code),
-    ("插件", IconId::Plugins),
-    ("关于", IconId::Info),
+const CATEGORIES: [(&str, IconSource); 9] = [
+    ("外观", KodeIcon::Palette.source()),
+    ("编辑器", KodeIcon::Code.source()),
+    ("终端", KodeIcon::Terminal.source()),
+    ("快捷键", KodeIcon::Keyboard.source()),
+    ("搜索", KodeIcon::Search.source()),
+    ("Git", KodeIcon::GitBranch.source()),
+    ("LSP", KodeIcon::Code.source()),
+    ("插件", KodeIcon::Plugins.source()),
+    ("关于", KodeIcon::Info.source()),
 ];
 
 /// Emits the centered max-`900×600` Settings card with a `212px` searchable left sidebar.
@@ -108,7 +111,7 @@ fn emit_sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: No
             let row = node.child(index as u64);
             writer.begin_container(row, style);
             writer.on_click(command_action(context, Command::SettingsCategory(index)));
-            writer.icon(row.child(1), icon, foreground);
+            writer.icon_source(row.child(1), icon, foreground);
             writer.text_static(row.child(2), foreground, label);
             writer.end();
         }

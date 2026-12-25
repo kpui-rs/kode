@@ -4,6 +4,8 @@
 
 use kpui::prelude::{IconId, SlotWriter};
 
+use crate::icons::KodeIcon;
+
 use super::common::{RenderContext, command_action, icon_button, key, panel_action, spacer};
 use crate::workbench_app::geometry::COMPACT_BRANCH_THRESHOLD;
 #[cfg(test)]
@@ -139,9 +141,9 @@ fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/topbar/branch");
     writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleBranchPopup));
-    writer.icon(
+    writer.icon_source(
         node.child(1),
-        IconId::GitBranch,
+        KodeIcon::GitBranch.source(),
         context.styles.text.inherit_sm,
     );
     let branch = truncate_display_units(&context.view.branch, 8.0);

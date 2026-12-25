@@ -18,7 +18,10 @@ pub(crate) use self::popups::GitLogW9Routes;
 use self::popups::{
     emit_commit_context_menu, emit_destructive_reset_dialog, emit_filter_dropdown_popup,
 };
-use super::super::common::{RenderContext, command_action, g3_action, icon_button, key, spacer};
+use super::super::common::{
+    RenderContext, command_action, g3_action, icon_button, icon_source_button, key, spacer,
+};
+use crate::icons::KodeIcon;
 use crate::workbench_app::input::splitters::{SplitterId, layout_override_fixed_w};
 use crate::workbench_app::layout_prefs::GitPaneVisibility;
 use crate::workbench_app::messages::{Command, G3Command};
@@ -36,7 +39,7 @@ pub(crate) enum RailActionTarget {
 /// Complete specification of one vertical rail icon button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RailIconSpec {
-    pub(crate) icon: IconId,
+    pub(crate) icon: KodeIcon,
     pub(crate) target: RailActionTarget,
     pub(crate) tooltip: &'static str,
 }
@@ -45,42 +48,42 @@ pub(crate) struct RailIconSpec {
 pub(crate) const fn rail_icon_specs() -> [RailIconSpec; 8] {
     [
         RailIconSpec {
-            icon: IconId::CollapseAll,
+            icon: KodeIcon::CollapseAll,
             target: RailActionTarget::G3(G3Command::GitLogToggleTreeCollapse),
             tooltip: "折叠/展开分支树",
         },
         RailIconSpec {
-            icon: IconId::Plus,
+            icon: KodeIcon::Plus,
             target: RailActionTarget::Shared(Command::ToggleBranchPopup),
             tooltip: "新建/切换分支",
         },
         RailIconSpec {
-            icon: IconId::GitPull,
+            icon: KodeIcon::GitPull,
             target: RailActionTarget::G3(G3Command::GitLogFetch),
             tooltip: "拉取远程引用 (Fetch)",
         },
         RailIconSpec {
-            icon: IconId::Trash,
+            icon: KodeIcon::Trash,
             target: RailActionTarget::G3(G3Command::GitLogClearFilters),
             tooltip: "清除全部筛选条件",
         },
         RailIconSpec {
-            icon: IconId::Locate,
+            icon: KodeIcon::Locate,
             target: RailActionTarget::G3(G3Command::GitLogLocateHead),
             tooltip: "定位当前 HEAD 提交",
         },
         RailIconSpec {
-            icon: IconId::Settings,
+            icon: KodeIcon::Settings,
             target: RailActionTarget::G3(G3Command::GitLogToggleOptions),
             tooltip: "分支视图选项",
         },
         RailIconSpec {
-            icon: IconId::ExpandAll,
+            icon: KodeIcon::ExpandAll,
             target: RailActionTarget::G3(G3Command::GitLogExpandAll),
             tooltip: "展开所有变更目录",
         },
         RailIconSpec {
-            icon: IconId::CollapseAll,
+            icon: KodeIcon::CollapseAll,
             target: RailActionTarget::G3(G3Command::GitLogCollapseAll),
             tooltip: "折叠所有变更目录",
         },
@@ -243,11 +246,11 @@ fn emit_vertical_rail(writer: &mut SlotWriter, context: &RenderContext<'_>, node
             } else {
                 context.styles.text.muted
             };
-            icon_button(
+            icon_source_button(
                 writer,
                 node.child(idx as u64 + 1),
                 btn_style,
-                spec.icon,
+                spec.icon.source(),
                 fg,
                 action,
             );
@@ -379,10 +382,10 @@ fn emit_ref_entry(
     writer.begin_container(row_node, style);
     writer.on_click(context.routes.git_log_select_branch.bind(index as u64));
     let icon = match entry.kind {
-        GitRefKind::Tag => IconId::Tag,
-        _ => IconId::GitBranch,
+        GitRefKind::Tag => KodeIcon::Tag.source(),
+        _ => KodeIcon::GitBranch.source(),
     };
-    writer.icon(row_node.child(1), icon, context.styles.text.muted);
+    writer.icon_source(row_node.child(1), icon, context.styles.text.muted);
     writer.text_styled(
         row_node.child(2),
         if entry.is_current {

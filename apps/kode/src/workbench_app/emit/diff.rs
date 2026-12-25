@@ -12,8 +12,9 @@ mod viewport;
 use kode_git::DiffViewLayout;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
+use crate::icons::KodeIcon;
 use self::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
-use super::common::{RenderContext, g3_action, icon_button, key};
+use super::common::{RenderContext, g3_action, icon_button, icon_source_button, key};
 use crate::workbench_app::controller::DiffViewData;
 use crate::workbench_app::messages::G3Command;
 
@@ -266,7 +267,7 @@ fn emit_layout_group(
             writer,
             context,
             node.child(1),
-            IconId::DiffSideBySide,
+            KodeIcon::DiffSideBySide.source(),
             diff.layout == DiffViewLayout::SideBySide,
             G3Command::DiffLayoutSideBySide,
         );
@@ -274,7 +275,7 @@ fn emit_layout_group(
             writer,
             context,
             node.child(2),
-            IconId::DiffTopBottom,
+            KodeIcon::DiffTopBottom.source(),
             diff.layout == DiffViewLayout::TopBottom,
             G3Command::DiffLayoutTopBottom,
         );
@@ -282,7 +283,7 @@ fn emit_layout_group(
             writer,
             context,
             node.child(3),
-            IconId::DiffUnified,
+            KodeIcon::DiffUnified.source(),
             diff.layout == DiffViewLayout::Unified,
             G3Command::DiffLayoutUnified,
         );
@@ -290,7 +291,7 @@ fn emit_layout_group(
             writer,
             context,
             node.child(4),
-            IconId::IgnoreWhitespace,
+            KodeIcon::IgnoreWhitespace.source(),
             diff.ignore_whitespace,
             G3Command::DiffToggleIgnoreWhitespace,
         );
@@ -325,7 +326,7 @@ fn layout_icon(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    icon: IconId,
+    icon: kpui::render::IconSource,
     active: bool,
     command: G3Command,
 ) {
@@ -335,7 +336,7 @@ fn layout_icon(
     } else {
         styles.diff_icon_btn
     };
-    icon_button(
+    icon_source_button(
         writer,
         node,
         container_style,

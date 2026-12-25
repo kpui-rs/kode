@@ -153,6 +153,11 @@ impl KodeIcon {
         ])
     }
 
+    /// Returns the open content-addressed `IconSource` for `SlotWriter::icon_source`.
+    pub(crate) const fn source(self) -> kpui::render::IconSource {
+        kpui::render::IconSource::Vector(self.asset_key())
+    }
+
     /// Decodes a `KodeIcon` from its namespaced `AssetKey`.
     pub(crate) fn from_asset_key(key: AssetKey) -> Option<Self> {
         let bytes = key.as_bytes();

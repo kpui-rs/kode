@@ -104,6 +104,7 @@ pub(crate) fn create_workbench_runtime_with_settings<H: HitTestHostExt>(
         .with_host_context(viewport, shared, window_id);
     let mut runtime = AppRuntime::new(app, host)
         .map_err(|error| format!("workbench app registration failed: {error}"))?;
+    runtime.register_asset_source(std::sync::Arc::new(crate::icons::KodeAssetSource));
     // Hydrate persisted SettingsState into ShellState before reading palette or building frame 0.
     runtime
         .dispatch_message(WorkbenchMsg::Noop)

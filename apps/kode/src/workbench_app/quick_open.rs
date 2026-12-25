@@ -16,7 +16,9 @@ mod tests;
 use std::sync::Arc;
 
 use kode_core::WorkspaceFileIndex;
-use kpui::prelude::IconId;
+use kpui::render::IconSource;
+
+use crate::icons::KodeIcon;
 
 pub(crate) use self::commands_catalog::{QuickOpenAction, filter_commands};
 pub(crate) use self::index_worker::FileIndexCoordinator;
@@ -55,7 +57,7 @@ pub(crate) struct QuickOpenItem {
     pub(crate) title: String,
     pub(crate) subtitle: String,
     pub(crate) badge: &'static str,
-    pub(crate) icon: IconId,
+    pub(crate) icon: IconSource,
     /// UTF-8 byte offsets of matched characters inside `title` (on valid char boundaries).
     pub(crate) match_positions: Vec<usize>,
     pub(crate) kind: QuickOpenItemKind,
@@ -376,7 +378,7 @@ impl QuickOpenState {
                             title: name.to_owned(),
                             subtitle: dir.to_owned(),
                             badge: "",
-                            icon: IconId::File,
+                            icon: KodeIcon::File.source(),
                             match_positions,
                             kind: QuickOpenItemKind::File { path: m.path },
                         }
@@ -394,7 +396,7 @@ impl QuickOpenState {
                         title: m.command.title.to_owned(),
                         subtitle: m.command.category.to_owned(),
                         badge: m.command.shortcut,
-                        icon: IconId::Keyboard,
+                        icon: KodeIcon::Keyboard.source(),
                         match_positions: m.match_positions,
                         kind: QuickOpenItemKind::Command {
                             id: m.command.id,
@@ -410,7 +412,7 @@ impl QuickOpenState {
                         title: m.symbol.name.clone(),
                         subtitle: format!("第 {} 行 · 第 {} 列", m.symbol.line, m.symbol.col),
                         badge: m.symbol.kind.badge(),
-                        icon: m.symbol.kind.icon(),
+                        icon: m.symbol.kind.icon_source(),
                         match_positions: m.match_positions,
                         kind: QuickOpenItemKind::Symbol {
                             kind: m.symbol.kind,

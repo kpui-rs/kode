@@ -9,7 +9,8 @@ use kode_git::DiffCompareMode;
 use kpui::prelude::IconId;
 
 use super::TempWorkspace;
-use super::support::{icons, key, new_session, slots, subtree, texts};
+use super::support::{icon_sources, icons, key, new_session, slots, subtree, texts};
+use crate::icons::KodeIcon;
 use crate::workbench_app::messages::{G3Command, WorkbenchMsg};
 use crate::workbench_app::shell_state::{DrawerMode, PanelId};
 
@@ -72,7 +73,7 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     assert!(!root.is_empty(), "3-pane Git Log root must be emitted");
 
     let rail = subtree(&session, key("kode/git_log/root").child(1));
-    let rail_icons = icons(&session, &rail);
+    let rail_icons = icon_sources(&session, &rail);
     assert_eq!(
         rail_icons.len(),
         8,
@@ -134,6 +135,31 @@ fn diff_viewer_triggers_546_drawer_threshold_below_boundary() {
     assert_eq!(mode, DrawerMode::Split);
 }
 
+fn assert_diff_toolbar_icons(session: &super::support::Session, toolbar: &[kpui::prelude::Slot]) {
+    let toolbar_icons = icons(session, toolbar);
+    for required in [
+        IconId::ArrowUp,
+        IconId::ArrowDown,
+        IconId::ArrowLeft,
+        IconId::ArrowRight,
+        IconId::Close,
+    ] {
+        assert!(toolbar_icons.contains(&required), "missing icon {required:?}");
+    }
+    let toolbar_sources = icon_sources(session, toolbar);
+    for required in [
+        KodeIcon::DiffSideBySide,
+        KodeIcon::DiffTopBottom,
+        KodeIcon::DiffUnified,
+        KodeIcon::IgnoreWhitespace,
+    ] {
+        assert!(
+            toolbar_sources.contains(&required.source()),
+            "missing icon source {required:?}"
+        );
+    }
+}
+
 #[test]
 fn diff_viewer_has_icon_only_toolbar_and_rejects_head_worktree_stage() {
     let workspace =
@@ -153,23 +179,7 @@ fn diff_viewer_has_icon_only_toolbar_and_rejects_head_worktree_stage() {
         .unwrap_or_else(|error| panic!("frame sync failed: {error}"));
 
     let toolbar = subtree(&session, key("kode/diff/toolbar"));
-    let toolbar_icons = icons(&session, &toolbar);
-    for required in [
-        IconId::ArrowUp,
-        IconId::ArrowDown,
-        IconId::ArrowLeft,
-        IconId::ArrowRight,
-        IconId::DiffSideBySide,
-        IconId::DiffTopBottom,
-        IconId::DiffUnified,
-        IconId::IgnoreWhitespace,
-        IconId::Close,
-    ] {
-        assert!(
-            toolbar_icons.contains(&required),
-            "missing icon {required:?}"
-        );
-    }
+    assert_diff_toolbar_icons(&session, &toolbar);
     let toolbar_text = texts(&session, &toolbar);
     assert!(toolbar_text.iter().any(|t| t == "HEAD"));
     assert!(toolbar_text.iter().any(|t| t == "工作区"));

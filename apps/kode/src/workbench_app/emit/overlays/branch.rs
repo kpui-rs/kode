@@ -5,6 +5,8 @@
 use kode_git::BranchEntry;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
+use crate::icons::KodeIcon;
+
 use super::super::common::{RenderContext, command_action, spacer, text_button};
 use crate::workbench_app::messages::Command;
 
@@ -57,25 +59,35 @@ fn emit_filter_input(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
 fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let actions = [
         (
-            IconId::GitPull,
+            KodeIcon::GitPull.source(),
             "更新项目",
             "Ctrl+T",
             Command::UpdateProject,
         ),
-        (IconId::GitCommit, "提交", "Ctrl+K", Command::OpenCommit),
         (
-            IconId::GitPush,
+            KodeIcon::GitCommit.source(),
+            "提交",
+            "Ctrl+K",
+            Command::OpenCommit,
+        ),
+        (
+            KodeIcon::GitPush.source(),
             "推送",
             "Ctrl+Shift+K",
             Command::PushCurrentBranch,
         ),
-        (IconId::GitBranch, "打开 Git 日志", "", Command::OpenGitLog),
+        (
+            KodeIcon::GitBranch.source(),
+            "打开 Git 日志",
+            "",
+            Command::OpenGitLog,
+        ),
     ];
     for (index, (icon, label, shortcut, command)) in actions.into_iter().enumerate() {
         let row = node.child(index as u64);
         writer.begin_container(row, context.styles.shell.controls.menu_item);
         writer.on_click(command_action(context, command));
-        writer.icon(row.child(1), icon, context.styles.text.muted);
+        writer.icon_source(row.child(1), icon, context.styles.text.muted);
         writer.text_static(row.child(2), context.styles.text.body, label);
         if !shortcut.is_empty() {
             spacer(writer, context, row.child(3));
@@ -250,11 +262,11 @@ fn emit_branch_row(
         writer.text_static(row.child(5), context.styles.text.warn, "WT");
     }
     if show_local_ops {
-        super::super::common::icon_button(
+        super::super::common::icon_source_button(
             writer,
             row.child(6),
             context.styles.shell.git_diff.diff_icon_btn,
-            IconId::GitPull,
+            KodeIcon::GitPull.source(),
             context.styles.text.muted,
             context.routes.extra_w9.branch_merge.bind(ref_id),
         );

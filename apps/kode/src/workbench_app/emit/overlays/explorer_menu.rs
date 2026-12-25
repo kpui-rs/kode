@@ -5,6 +5,8 @@
 
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
+use crate::icons::KodeIcon;
+
 use super::super::common::{RenderContext, command_action, key, text_button};
 use super::context_menu::{AnchorSlot, ContextMenuItem, emit_anchored_popup, emit_menu_items};
 use crate::explorer::ops::{EXPLORER_CONTEXT_MENU, ExplorerMenuAction};
@@ -37,12 +39,17 @@ fn emit_items(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKe
     let items: Vec<ContextMenuItem<'_>> = EXPLORER_CONTEXT_MENU
         .iter()
         .map(|desc| {
-            ContextMenuItem::new(
-                icon_for_action(desc.action),
-                desc.label,
-                desc.shortcut,
-                context.routes.explorer_menu_action.bind(desc.action as u64),
-            )
+            let action = context.routes.explorer_menu_action.bind(desc.action as u64);
+            if desc.action == ExplorerMenuAction::OpenInTerminal {
+                ContextMenuItem::from_source(
+                    KodeIcon::Terminal.source(),
+                    desc.label,
+                    desc.shortcut,
+                    action,
+                )
+            } else {
+                ContextMenuItem::new(icon_for_action(desc.action), desc.label, desc.shortcut, action)
+            }
         })
         .collect();
     emit_menu_items(writer, context, menu, &items);
@@ -152,7 +159,7 @@ const fn icon_for_action(action: ExplorerMenuAction) -> IconId {
         ExplorerMenuAction::CopyPath
         | ExplorerMenuAction::CopyRelativePath
         | ExplorerMenuAction::CopyAsPrompt => IconId::File,
-        ExplorerMenuAction::OpenInTerminal => IconId::Terminal,
+        ExplorerMenuAction::OpenInTerminal => IconId::File,
         ExplorerMenuAction::RevealInFileManager => IconId::FolderOpen,
     }
 }

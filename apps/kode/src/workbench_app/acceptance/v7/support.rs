@@ -86,6 +86,22 @@ pub(super) fn icons(session: &Session, slots: &[Slot]) -> Vec<IconId> {
         .collect()
 }
 
+/// Reads committed open `IconSource` descriptors from an arbitrary slot slice.
+pub(super) fn icon_sources(
+    session: &Session,
+    slots: &[Slot],
+) -> Vec<kpui::render::IconSource> {
+    slots
+        .iter()
+        .filter_map(|slot| {
+            session
+                .runtime
+                .kernel()
+                .committed_icon_source(session.scope, slot)
+        })
+        .collect()
+}
+
 /// Activates a real bound native container and reports whether its key existed.
 pub(in crate::workbench_app::acceptance) fn activate_key(
     session: &mut Session,

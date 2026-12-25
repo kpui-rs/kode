@@ -9,9 +9,11 @@
 
 use kode_core::services::ViewId;
 use kpui::prelude::{
-    BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect, Size,
-    SlotWriter,
+    BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect, Size, SlotWriter,
 };
+use kpui::render::IconSource;
+
+use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, key, spacer};
 use super::super::overlays::context_menu::solve_anchor_point;
@@ -122,21 +124,21 @@ impl TabContextMenuAction {
         }
     }
 
-    /// Returns the built-in vector icon accompanying this entry.
-    pub(crate) const fn icon(self) -> IconId {
+    /// Returns the open content-addressed `KodeIcon` source accompanying this entry.
+    pub(crate) const fn icon_source(self) -> IconSource {
         match self {
-            Self::Close | Self::CloseOthers => IconId::Close,
-            Self::CloseToRight => IconId::ArrowRight,
-            Self::CloseToLeft => IconId::ArrowLeft,
-            Self::CloseSaved => IconId::File,
-            Self::CloseAll => IconId::Trash,
-            Self::TogglePin => IconId::Tag,
-            Self::Rename => IconId::Code,
-            Self::OpenInSecondarySplit => IconId::DiffSideBySide,
-            Self::SplitDown => IconId::DiffTopBottom,
-            Self::MoveToNewWindow => IconId::Project,
-            Self::CopyPath | Self::CopyRelativePath => IconId::File,
-            Self::RevealInExplorer => IconId::FolderOpen,
+            Self::Close | Self::CloseOthers => KodeIcon::Close.source(),
+            Self::CloseToRight => KodeIcon::ArrowRight.source(),
+            Self::CloseToLeft => KodeIcon::ArrowLeft.source(),
+            Self::CloseSaved => KodeIcon::File.source(),
+            Self::CloseAll => KodeIcon::Trash.source(),
+            Self::TogglePin => KodeIcon::Tag.source(),
+            Self::Rename => KodeIcon::Code.source(),
+            Self::OpenInSecondarySplit => KodeIcon::DiffSideBySide.source(),
+            Self::SplitDown => KodeIcon::DiffTopBottom.source(),
+            Self::MoveToNewWindow => KodeIcon::Project.source(),
+            Self::CopyPath | Self::CopyRelativePath => KodeIcon::File.source(),
+            Self::RevealInExplorer => KodeIcon::FolderOpen.source(),
         }
     }
 
@@ -353,7 +355,7 @@ fn emit_menu_row(
     } else {
         writer.on_click(command_action(context, Command::Noop));
     }
-    writer.icon(row.child(1), action.icon(), icon_fg);
+    writer.icon_source(row.child(1), action.icon_source(), icon_fg);
     writer.text_styled(row.child(2), fg, action.label());
     spacer(writer, context, row.child(3));
     if !action.shortcut().is_empty() {
