@@ -3,15 +3,15 @@
 
 //! Externalized `.scm` highlight query capture parser and theme-token slot mapping.
 //!
-//! Keeps capture-to-theme mappings independent of the concrete parser backend (pure-Rust
-//! `GrammarEngine` / `FastLexer` today, or optional `tree-sitter` backend if enabled).
-//! Missing or malformed query files degrade gracefully to default built-in mappings.
+//! Uses hierarchical dot-prefix fallback (`keyword.control.flow -> keyword.control -> keyword`)
+//! and explicit specificity scoring so real semantic tokens win over catch-all `@variable` or
+//! `@text` captures. Missing or malformed query files degrade gracefully to defaults.
 
 use std::collections::BTreeMap;
 
 use super::{
-    TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG,
-    TOKEN_TYPE,
+    TOKEN_ATTRIBUTE, TOKEN_COMMENT, TOKEN_FUNCTION, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE,
+    TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
 };
 use crate::HighlightSpan;
 
@@ -75,20 +75,92 @@ impl HighlightQueryTable {
     }
 }
 
-/// Maps standard Tree-sitter / `.scm` highlight capture names onto `kode_editor` token slots.
+/// Maps Tree-sitter / Zed `.scm` capture names to `TOKEN_*` slots using hierarchical fallback.
+///
+/// Walks dot-separated prefixes from most-specific to root (for example:
+/// `keyword.control.flow -> keyword.control -> keyword`,
+/// `comment.documentation -> comment.doc -> comment`,
+/// `string.special.symbol -> string.special -> string`,
+/// `function.method.call -> function.method -> function`).
 #[must_use]
 pub fn capture_to_token_kind(capture: &str) -> Option<u16> {
+    let mut candidate = capture.trim().trim_start_matches('@');
+    while !candidate.is_empty() {
+        if let Some(slot) = exact_capture_slot(candidate) {
+            return Some(slot);
+        }
+        match candidate.rfind('.') {
+            Some(dot) => candidate = &candidate[..dot],
+            None => break,
+        }
+    }
+    None
+}
+
+/// Returns precedence weight for a capture name so specific semantic roles beat catch-alls.
+#[must_use]
+pub fn capture_specificity(capture: &str) -> u8 {
     let base = capture.trim().trim_start_matches('@');
     let root = base.split('.').next().unwrap_or(base);
-    match root {
-        "comment" => Some(TOKEN_COMMENT),
-        "keyword" | "boolean" | "conditional" | "repeat" | "storageclass" => Some(TOKEN_KEYWORD),
-        "string" | "character" => Some(TOKEN_STRING),
-        "number" | "float" | "constant" => Some(TOKEN_NUMBER),
-        "type" | "constructor" | "class" | "interface" | "enum" => Some(TOKEN_TYPE),
-        "tag" | "attribute" | "property" => Some(TOKEN_TAG),
-        "code" | "markup" => Some(TOKEN_MARKDOWN_CODE),
-        "function" | "method" => Some(TOKEN_TYPE),
+    match base {
+        "none" | "text" | "variable" | "punctuation" | "operator" => 0,
+        "variable.parameter" | "variable.member" | "variable.other" => 1,
+        "constant.builtin" | "variable.builtin" | "function.builtin" | "type.builtin" => 4,
+        "comment.doc" | "comment.documentation" => 5,
+        _ => match root {
+            "comment" => 5,
+            "string" | "character" | "escape" | "regexp" => 4,
+            "keyword" | "boolean" | "conditional" | "repeat" | "storageclass" | "include"
+            | "exception" | "preproc" => 4,
+            "attribute" | "decorator" | "annotation" => 4,
+            "function" | "method" | "constructor" => 3,
+            "type" | "class" | "interface" | "enum" | "namespace" | "module" | "label" => 3,
+            "number" | "float" | "constant" | "tag" | "property" | "field" => 3,
+            "code" | "markup" | "title" | "embedded" | "link_uri" | "link_text" => 2,
+            _ => 1,
+        },
+    }
+}
+
+fn exact_capture_slot(name: &str) -> Option<u16> {
+    match name {
+        // Comments and doc comments.
+        "comment" | "comment.doc" | "comment.documentation" | "comment.line" | "comment.block"
+        | "spell" => Some(TOKEN_COMMENT),
+        // Keywords, modifiers, booleans, and preprocessor directives.
+        "keyword" | "keyword.control" | "keyword.function" | "keyword.modifier"
+        | "keyword.operator" | "keyword.return" | "keyword.storage" | "keyword.directive"
+        | "keyword.import" | "keyword.type" | "keyword.coroutine" | "keyword.exception"
+        | "boolean" | "conditional" | "repeat" | "storageclass" | "include" | "exception"
+        | "preproc" | "constant.builtin" | "variable.builtin" | "lifetime" => Some(TOKEN_KEYWORD),
+        // Strings, escapes, characters, and regexes.
+        "string" | "string.special" | "string.escape" | "string.regex" | "string.quoted"
+        | "string.documentation" | "character" | "escape" | "regexp" | "link_uri" => {
+            Some(TOKEN_STRING)
+        }
+        // Numbers and named constants.
+        "number" | "number.float" | "number.integer" | "float" | "constant"
+        | "constant.numeric" | "constant.character" | "enum" | "variant" => Some(TOKEN_NUMBER),
+        // Types, constructors, namespaces, and labels.
+        "type" | "type.builtin" | "type.parameter" | "type.qualifier" | "constructor"
+        | "class" | "interface" | "namespace" | "module" | "label" | "constant.macro" => {
+            Some(TOKEN_TYPE)
+        }
+        // Functions, methods, and macros.
+        "function" | "function.method" | "function.call" | "function.builtin"
+        | "function.macro" | "method" | "function.special" => Some(TOKEN_FUNCTION),
+        // Attributes, decorators, and annotations.
+        "attribute" | "attribute.builtin" | "decorator" | "annotation" => Some(TOKEN_ATTRIBUTE),
+        // Tags, properties, and markup keys.
+        "tag" | "tag.doctype" | "property" | "property.builtin" | "field" | "link_text" => {
+            Some(TOKEN_TAG)
+        }
+        // Markdown headings, inline code, and embedded regions.
+        "code" | "markup" | "markup.raw" | "markup.inline" | "markup.heading" | "title"
+        | "title.markup" | "text.literal" | "text.title" | "text.uri" | "embedded"
+        | "emphasis" | "emphasis.strong" => Some(TOKEN_MARKDOWN_CODE),
+        // Neutral catch-alls stay Body color so they never mask specific roles.
+        "text" | "variable" | "variable.parameter" | "punctuation" | "operator" | "none" => None,
         _ => None,
     }
 }
@@ -195,9 +267,15 @@ mod tests {
         "#;
         let table = HighlightQueryTable::parse_scm(scm);
         assert_eq!(table.token_for_capture("@comment"), Some(TOKEN_COMMENT));
-        assert_eq!(table.token_for_capture("function.macro"), Some(TOKEN_TYPE));
+        assert_eq!(table.token_for_capture("comment.documentation"), Some(TOKEN_COMMENT));
+        assert_eq!(table.token_for_capture("keyword.control.flow"), Some(TOKEN_KEYWORD));
+        assert_eq!(table.token_for_capture("string.special.symbol"), Some(TOKEN_STRING));
+        assert_eq!(table.token_for_capture("function.macro"), Some(TOKEN_FUNCTION));
+        assert_eq!(table.token_for_capture("function.method.call"), Some(TOKEN_FUNCTION));
+        assert_eq!(table.token_for_capture("attribute.builtin"), Some(TOKEN_ATTRIBUTE));
         assert_eq!(table.token_for_capture("@keyword"), Some(TOKEN_KEYWORD));
         assert_eq!(table.keywords(), &["fn", "let", "match"]);
+        assert_eq!(table.token_for_capture("variable"), None);
         assert_eq!(table.token_for_capture("unknown_custom"), None);
     }
 

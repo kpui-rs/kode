@@ -303,7 +303,10 @@ fn emit_right_pill(
     }
 }
 
-/// Emits the Language pill with a visible fallback suffix when an external grammar DLL is absent.
+/// Emits the Language pill displaying only the clean language name.
+///
+/// The active engine or fallback reason is exposed via the UIA accessible description so the
+/// visible pill stays consistent (`Rust`, `TOML`, `Markdown`) regardless of backend state.
 fn emit_language_pill(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -321,22 +324,14 @@ fn emit_language_pill(
             .find(|t| t.active)
             .and_then(|t| kode_editor::Language::from_path(&t.path))
     });
-    let (backend_key, is_fallback) =
+    let (backend_key, _is_fallback) =
         crate::workbench_app::syntax::backend_status_for_language(active_lang);
     let backend_label = tr(backend_key);
-    let pill_label = if is_fallback {
-        tr_args(
-            "syntax-backend-lang-fallback",
-            &[("label", ArgValue::Str(&lang_label))],
-        )
-    } else {
-        lang_label
-    };
     let a11y_text = format!(
         "{} ({backend_label})",
         tr_args(
             "statusbar-a11y-language",
-            &[("label", ArgValue::Str(&pill_label))]
+            &[("label", ArgValue::Str(&lang_label))]
         )
     );
     emit_picker_pill(
@@ -344,7 +339,7 @@ fn emit_language_pill(
         node,
         styles.language_pill,
         styles.text_tnum,
-        &pill_label,
+        &lang_label,
         &a11y_text,
         route,
         StatusbarPickerKind::Language,

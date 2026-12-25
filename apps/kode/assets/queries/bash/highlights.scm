@@ -1,9 +1,56 @@
-; Bash highlight query captures (compatible with tree-sitter and query_map)
+[
+  (string)
+  (raw_string)
+  (heredoc_body)
+  (heredoc_start)
+] @string
+
+(command_name) @function
+
+(variable_name) @property
+
+[
+  "case"
+  "do"
+  "done"
+  "elif"
+  "else"
+  "esac"
+  "export"
+  "fi"
+  "for"
+  "function"
+  "if"
+  "in"
+  "select"
+  "then"
+  "unset"
+  "until"
+  "while"
+] @keyword
+
 (comment) @comment
-(string) @string
-(raw_string) @string
-(ansi_c_string) @string
-(number) @number
+
 (function_definition name: (word) @function)
-(variable_assignment name: (variable_name) @variable)
-["if" "then" "else" "elif" "fi" "case" "in" "esac" "for" "while" "until" "do" "done" "function" "export" "local" "unset"] @keyword
+
+(file_descriptor) @number
+
+[
+  (command_substitution)
+  (process_substitution)
+  (expansion)
+]@embedded
+
+[
+  "$"
+  "&&"
+  ">"
+  ">>"
+  "<"
+  "|"
+] @operator
+
+(
+  (command (_) @constant)
+  (#match? @constant "^-")
+)

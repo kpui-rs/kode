@@ -89,7 +89,8 @@ impl TsDocCache {
             self.docs.get_mut(path)?
         };
         let query_end = entry.source.len().min(MAX_QUERY_RANGE_BYTES);
-        let spans = grammar.query_spans(&entry.doc, 0, query_end);
+        let spans =
+            registry.query_spans_with_injections(lang_id, &entry.doc, &entry.source, 0, query_end);
         Some(slice_spans_to_lines(&spans, &line_starts, lines))
     }
 
@@ -127,7 +128,14 @@ fn shared_state() -> &'static Mutex<SharedState> {
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from("."));
         let grammars = exe_dir.join("grammars");
-        let queries = exe_dir.join("assets").join("queries");
+        let queries = {
+            let external = exe_dir.join("queries");
+            if external.is_dir() {
+                external
+            } else {
+                exe_dir.join("assets").join("queries")
+            }
+        };
         Mutex::new(SharedState {
             registry: TsGrammarRegistry::new(grammars, queries),
             cache: TsDocCache::default(),
@@ -159,12 +167,11 @@ pub(super) fn highlight_line(lang: Language, line: &str) -> Option<Vec<Highlight
     ) {
         return None;
     }
-    let grammar = state.registry.grammar(ts_id)?;
-    let mut doc = grammar.new_document()?;
+    let mut doc = state.registry.grammar(ts_id)?.new_document()?;
     if !doc.parse(line) {
         return None;
     }
-    Some(grammar.query_spans(&doc, 0, line.len()))
+    Some(state.registry.query_spans_with_injections(ts_id, &doc, line, 0, line.len()))
 }
 
 /// Returns the canonical `grammars/<id>.dll` stem for the 10 first-batch languages.
