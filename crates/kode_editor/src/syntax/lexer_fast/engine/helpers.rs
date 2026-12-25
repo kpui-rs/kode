@@ -142,7 +142,8 @@ pub(super) fn scan_triple(bytes: &[u8], start: usize, quote: u8) -> (usize, u32)
 pub(super) fn starts_line_comment(language: Language, bytes: &[u8], cursor: usize) -> bool {
     (language.has_slash_line_comments() && starts_with(bytes, cursor, b"//"))
         || (language.has_hash_line_comments() && bytes[cursor] == b'#')
-        || (language == Language::Sql && starts_with(bytes, cursor, b"--"))
+        || (matches!(language, Language::Sql | Language::Lua) && starts_with(bytes, cursor, b"--"))
+        || (language == Language::Ini && bytes[cursor] == b';')
 }
 
 /// Finds a language-specific raw string opener at the given byte position.

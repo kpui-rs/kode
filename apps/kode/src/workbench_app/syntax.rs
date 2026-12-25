@@ -115,7 +115,7 @@ fn recover_lexer_state(buffer: &TextBuffer, path: &str, start_line: u64) -> Lexe
     if start_line == 0 {
         return LexerState::INITIAL;
     }
-    let Some(language) = Language::from_path(path) else {
+    let Some(language) = resolve_editor_language(path) else {
         return LexerState::INITIAL;
     };
     let lexer = FastLexer::new(language);
@@ -259,7 +259,7 @@ pub(crate) fn syntax_line(
     text: &str,
     state: &mut LexerState,
 ) -> Result<Vec<SyntaxSpanView>, String> {
-    let language = Language::from_path(path);
+    let language = resolve_editor_language(path);
     let mut highlights = Vec::new();
     if let Some(lexer) = language.map(FastLexer::new) {
         *state = lexer.tokenize_line_capped(text, *state, &mut highlights);
@@ -276,19 +276,29 @@ fn syntax_line_slice(
     syntax_line(path, text, state)
 }
 
-/// Returns the statusbar language name covering all 26 built-in languages with Plain Text fallback.
+/// Returns the statusbar language name covering all 35 built-in languages with Plain Text fallback.
 pub(crate) fn language_label(path: &str) -> &'static str {
-    Language::from_path(path).map_or("Plain Text", Language::display_name)
+    language_label_for(path, None)
+}
+
+/// Resolves the language for syntax highlighting, mapping Kode's default `Welcome` snippet to Rust.
+fn resolve_editor_language(path: &str) -> Option<Language> {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    if name == "Welcome" {
+        return Some(Language::Rust);
+    }
+    Language::from_path(path)
 }
 
 /// Returns the statusbar language name using path lookup with optional first-line shebang fallback.
-#[allow(dead_code, reason = "Used when document first-line shebang detection is wired")]
 pub(crate) fn language_label_for(path: &str, first_line: Option<&str>) -> &'static str {
-    Language::from_path_or_shebang(path, first_line).map_or("Plain Text", Language::display_name)
+    resolve_editor_language(path)
+        .or_else(|| first_line.and_then(Language::from_shebang))
+        .map_or("Plain Text", Language::display_name)
 }
 
-/// Exposes the active `kode_editor::syntax::HighlightCache` and LSP `SemanticTokenOverlay` pair.
-#[allow(dead_code, reason = "Session holder for async incremental highlight queries")]
+/// Combines `HighlightCache` and LSP `SemanticTokenOverlay` for revision-gated syntax merging.
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct HighlightSession {
     pub(crate) cache: kode_editor::HighlightCache,
@@ -318,7 +328,7 @@ fn grapheme_safe_spans(
     path: &str,
 ) -> Result<Vec<SyntaxSpanView>, String> {
     let mut semantic = base_spans(text, highlights);
-    let language = Language::from_path(path);
+    let language = resolve_editor_language(path);
     if language.is_some() {
         semantic.extend(function_spans(text));
     }

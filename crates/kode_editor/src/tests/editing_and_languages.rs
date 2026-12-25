@@ -37,7 +37,7 @@ fn new_languages_resolve_expected_paths_and_ids() {
         assert_eq!(resolved, Some(expected), "{path}");
         assert_eq!(resolved.map(Language::id), Some(expected_id), "{path}");
     }
-    assert_eq!(Language::ALL.len(), 26);
+    assert_eq!(Language::ALL.len(), 35);
 }
 
 /// Checks distinct token roles produced by `FastLexer` for each of the five new languages.

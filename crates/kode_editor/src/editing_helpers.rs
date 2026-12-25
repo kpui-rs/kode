@@ -119,6 +119,9 @@ pub const fn comment_prefix_for(
         | Language::C
         | Language::Cpp
         | Language::CSharp
+        | Language::Hlsl
+        | Language::Glsl
+        | Language::Wgsl
         | Language::Java
         | Language::Kotlin
         | Language::JavaScript
@@ -126,8 +129,12 @@ pub const fn comment_prefix_for(
         | Language::Jsx
         | Language::Tsx
         | Language::Go
+        | Language::Php
+        | Language::Swift
+        | Language::Zig
         | Language::Json => Some(("// ", "")),
         Language::Python
+        | Language::Ruby
         | Language::Toml
         | Language::Yaml
         | Language::GitIgnore
@@ -136,7 +143,8 @@ pub const fn comment_prefix_for(
         | Language::Dockerfile
         | Language::Makefile
         | Language::CMake => Some(("# ", "")),
-        Language::Sql => Some(("-- ", "")),
+        Language::Sql | Language::Lua => Some(("-- ", "")),
+        Language::Ini => Some(("; ", "")),
         Language::Html | Language::Xml => Some(("<!-- ", " -->")),
         Language::Css => Some(("/* ", " */")),
         Language::Markdown => None,

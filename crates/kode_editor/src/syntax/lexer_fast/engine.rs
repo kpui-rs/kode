@@ -2,7 +2,7 @@
 
 //! Stateful byte scanner used by the built-in zero-dependency language lexers.
 
-use super::language::{Language, is_keyword, is_type};
+use super::language::{Language, is_keyword, is_shader_semantic_or_builtin, is_type};
 use crate::{
     HighlightSpan, LexerState, TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER,
     TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
@@ -161,6 +161,63 @@ pub(super) fn tokenize_fragment(
             cursor = end;
             continue;
         }
+        if matches!(language, Language::Hlsl | Language::Glsl)
+            && bytes[cursor] == b'#'
+            && bytes[..cursor].iter().all(|b| is_space(*b))
+        {
+            let mut end = cursor + 1;
+            while end < bytes.len() && is_space(bytes[end]) {
+                end += 1;
+            }
+            while end < bytes.len() && is_ident_continue(bytes[end]) {
+                end += char_width(bytes, end);
+            }
+            push_span(out, cursor, end, TOKEN_KEYWORD);
+            cursor = end;
+            continue;
+        }
+        if language == Language::Wgsl && bytes[cursor] == b'@' {
+            let mut end = cursor + 1;
+            while end < bytes.len() && is_ident_continue(bytes[end]) {
+                end += char_width(bytes, end);
+            }
+            if end > cursor + 1 {
+                push_span(out, cursor, end, TOKEN_TAG);
+                cursor = end;
+                continue;
+            }
+        }
+        if matches!(language, Language::Ini | Language::Toml)
+            && bytes[..cursor].iter().all(|b| is_space(*b))
+        {
+            if bytes[cursor] == b'[' {
+                let end = bytes[cursor..]
+                    .iter()
+                    .position(|b| *b == b']')
+                    .map_or(bytes.len(), |offset| cursor + offset + 1);
+                push_span(out, cursor, end, TOKEN_TAG);
+                cursor = end;
+                continue;
+            }
+            if let Some(eq_offset) = bytes[cursor..].iter().position(|b| *b == b'=') {
+                let candidate = &bytes[cursor..cursor + eq_offset];
+                let valid_key = !candidate.is_empty()
+                    && candidate
+                        .iter()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'-' | b'.' | b' ' | b'\t'));
+                if valid_key {
+                    let trimmed_end = candidate
+                        .iter()
+                        .rposition(|b| !is_space(*b))
+                        .map_or(cursor, |offset| cursor + offset + 1);
+                    if trimmed_end > cursor {
+                        push_span(out, cursor, trimmed_end, TOKEN_TAG);
+                        cursor = trimmed_end;
+                        continue;
+                    }
+                }
+            }
+        }
         if matches!(language, Language::Html | Language::Xml) && bytes[cursor] == b'<' {
             cursor = scan_html_tag(bytes, cursor, out);
             continue;
@@ -197,6 +254,8 @@ pub(super) fn tokenize_fragment(
                     push_span(out, start, cursor, TOKEN_KEYWORD);
                 } else if is_type(language, word) {
                     push_span(out, start, cursor, TOKEN_TYPE);
+                } else if is_shader_semantic_or_builtin(language, word) {
+                    push_span(out, start, cursor, TOKEN_TAG);
                 }
             }
             continue;
