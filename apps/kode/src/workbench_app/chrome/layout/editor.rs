@@ -12,9 +12,10 @@ use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::Color;
 
 use super::super::{
-    card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row, text,
+    card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row, text,
 };
 use super::EditorStyles;
+use crate::workbench_app::geometry::{PANEL_GAP, RADIUS_PANEL};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -84,7 +85,7 @@ fn register_surfaces(
     Ok((
         container(
             setup,
-            row(grow(), grow_min_zero(), padding(6.0), AlignItems::Stretch).with_gap(Px(6.0)),
+            row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_gap(Px(PANEL_GAP)),
             colors.frame,
             colors.text_body,
             Px(13.0),
@@ -96,7 +97,7 @@ fn register_surfaces(
             colors.text_body,
             Px(13.0),
             colors.divider,
-            Px(10.0),
+            Px(RADIUS_PANEL),
         )?,
         text_surface(
             setup,

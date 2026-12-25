@@ -11,6 +11,7 @@ mod controller;
 mod editor;
 mod emit;
 mod git;
+pub(crate) mod geometry;
 mod grapheme;
 mod input;
 pub(crate) mod layout_prefs;

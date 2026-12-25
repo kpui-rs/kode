@@ -11,10 +11,14 @@
 use kode_core::workbench::update_jsonc_setting;
 use kode_core::workbench::{JsonValue, JsoncParser};
 
+use crate::workbench_app::geometry::{
+    EDITOR_MIN_H, EDITOR_MIN_W, GIT_LOG_DEFAULT, LEFT_DOCK, LEFT_DOCK_MAX, LEFT_DOCK_MIN,
+    PANEL_GAP, RIGHT_DOCK, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN, STRIPE_W, TERMINAL_DEFAULT,
+    TERMINAL_MIN,
+};
 use crate::workbench_app::shell_state::{
-    DIFF_TOOLBAR_HEIGHT_PX, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
-    EDITOR_SURFACE_PAD_TOP_PX, SPLIT_HEIGHT_TIERS, STATUSBAR_HEIGHT_PX, SettingsState,
-    SideDockVisibility, TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
+    DIFF_TOOLBAR_HEIGHT_PX, STATUSBAR_HEIGHT_PX, SettingsState, SideDockVisibility,
+    TOPBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
 };
 
 /// Visibility flags for the side panes inside the bottom Git log split view.
@@ -24,29 +28,27 @@ pub(crate) struct GitPaneVisibility {
     pub(crate) details_visible: bool,
 }
 
-/// Mirrors `shell_state::drawer::MIN_EDITOR_LINES` (kept local to avoid editing `shell_state.rs`).
-const MIN_EDITOR_LINES: f32 = 12.0;
-/// Mirrors `shell_state::drawer::SINGLE_DOCK_WIDTH_PX` (kept local to avoid editing `shell_state.rs`).
+/// Mirrors `shell_state::drawer::SINGLE_DOCK_WIDTH_PX`.
 const SINGLE_DOCK_WIDTH_PX: f32 = 860.0;
 
 /// Default left side dock width in logical pixels.
-pub(crate) const DEFAULT_LEFT_DOCK_WIDTH_PX: f32 = 264.0;
+pub(crate) const DEFAULT_LEFT_DOCK_WIDTH_PX: f32 = LEFT_DOCK;
 /// Minimum left side dock width when visible in logical pixels.
-pub(crate) const MIN_LEFT_DOCK_WIDTH_PX: f32 = 160.0;
+pub(crate) const MIN_LEFT_DOCK_WIDTH_PX: f32 = LEFT_DOCK_MIN;
 /// Maximum persisted left side dock width in logical pixels.
-pub(crate) const MAX_LEFT_DOCK_WIDTH_PX: f32 = 520.0;
+pub(crate) const MAX_LEFT_DOCK_WIDTH_PX: f32 = LEFT_DOCK_MAX;
 
 /// Default right side dock width in logical pixels.
-pub(crate) const DEFAULT_RIGHT_DOCK_WIDTH_PX: f32 = 280.0;
+pub(crate) const DEFAULT_RIGHT_DOCK_WIDTH_PX: f32 = RIGHT_DOCK;
 /// Minimum right side dock width when visible in logical pixels.
-pub(crate) const MIN_RIGHT_DOCK_WIDTH_PX: f32 = 160.0;
+pub(crate) const MIN_RIGHT_DOCK_WIDTH_PX: f32 = RIGHT_DOCK_MIN;
 /// Maximum persisted right side dock width in logical pixels.
-pub(crate) const MAX_RIGHT_DOCK_WIDTH_PX: f32 = 520.0;
+pub(crate) const MAX_RIGHT_DOCK_WIDTH_PX: f32 = RIGHT_DOCK_MAX;
 
 /// Default split-mode bottom drawer height in logical pixels.
-pub(crate) const DEFAULT_BOTTOM_DRAWER_HEIGHT_PX: f32 = 224.0;
+pub(crate) const DEFAULT_BOTTOM_DRAWER_HEIGHT_PX: f32 = TERMINAL_DEFAULT;
 /// Minimum split-mode bottom drawer height in logical pixels.
-pub(crate) const MIN_BOTTOM_DRAWER_HEIGHT_PX: f32 = SPLIT_HEIGHT_TIERS[0];
+pub(crate) const MIN_BOTTOM_DRAWER_HEIGHT_PX: f32 = TERMINAL_MIN;
 /// Maximum persisted bottom drawer height in logical pixels.
 pub(crate) const MAX_BOTTOM_DRAWER_HEIGHT_PX: f32 = 600.0;
 
@@ -65,11 +67,11 @@ pub(crate) const MIN_GIT_DETAILS_WIDTH_PX: f32 = 180.0;
 pub(crate) const MAX_GIT_DETAILS_WIDTH_PX: f32 = 560.0;
 
 /// Minimum center editor width guaranteed by responsive clamping and splitter drags.
-pub(crate) const MIN_CENTER_EDITOR_WIDTH_PX: f32 = 240.0;
-/// Outer activity stripe width on each horizontal edge of the workbench.
-pub(crate) const STRIPE_WIDTH_PX: f32 = 38.0;
+pub(crate) const MIN_CENTER_EDITOR_WIDTH_PX: f32 = EDITOR_MIN_W;
+/// Outer tool-window stripe width on each horizontal edge of the workbench.
+pub(crate) const STRIPE_WIDTH_PX: f32 = STRIPE_W;
 /// Gap reserved for each dock or Git log splitter seam between adjacent panes.
-pub(crate) const DOCK_SPLITTER_GAP_PX: f32 = 6.0;
+pub(crate) const DOCK_SPLITTER_GAP_PX: f32 = PANEL_GAP;
 /// Left icon rail width inside the Git log bottom view.
 pub(crate) const GIT_LOG_RAIL_PX: f32 = 28.0;
 /// Minimum Git graph column width protected when resizing refs or details panes.
@@ -92,8 +94,11 @@ pub(crate) struct PersistedLayoutPrefs {
     pub(crate) left_dock_width_px: f32,
     pub(crate) right_dock_width_px: f32,
     pub(crate) bottom_drawer_height_px: f32,
+    pub(crate) terminal_height_px: f32,
+    pub(crate) git_log_height_px: f32,
     pub(crate) git_refs_width_px: f32,
     pub(crate) git_details_width_px: f32,
+    pub(crate) all_hidden: bool,
 }
 
 impl Default for PersistedLayoutPrefs {
@@ -102,8 +107,11 @@ impl Default for PersistedLayoutPrefs {
             left_dock_width_px: DEFAULT_LEFT_DOCK_WIDTH_PX,
             right_dock_width_px: DEFAULT_RIGHT_DOCK_WIDTH_PX,
             bottom_drawer_height_px: DEFAULT_BOTTOM_DRAWER_HEIGHT_PX,
+            terminal_height_px: TERMINAL_DEFAULT,
+            git_log_height_px: GIT_LOG_DEFAULT,
             git_refs_width_px: DEFAULT_GIT_REFS_WIDTH_PX,
             git_details_width_px: DEFAULT_GIT_DETAILS_WIDTH_PX,
+            all_hidden: false,
         }
     }
 }
@@ -131,6 +139,18 @@ impl PersistedLayoutPrefs {
                 MAX_BOTTOM_DRAWER_HEIGHT_PX,
                 DEFAULT_BOTTOM_DRAWER_HEIGHT_PX,
             ),
+            terminal_height_px: clamp_or_default(
+                self.terminal_height_px,
+                MIN_BOTTOM_DRAWER_HEIGHT_PX,
+                MAX_BOTTOM_DRAWER_HEIGHT_PX,
+                TERMINAL_DEFAULT,
+            ),
+            git_log_height_px: clamp_or_default(
+                self.git_log_height_px,
+                MIN_BOTTOM_DRAWER_HEIGHT_PX,
+                MAX_BOTTOM_DRAWER_HEIGHT_PX,
+                GIT_LOG_DEFAULT,
+            ),
             git_refs_width_px: clamp_or_default(
                 self.git_refs_width_px,
                 MIN_GIT_REFS_WIDTH_PX,
@@ -143,6 +163,7 @@ impl PersistedLayoutPrefs {
                 MAX_GIT_DETAILS_WIDTH_PX,
                 DEFAULT_GIT_DETAILS_WIDTH_PX,
             ),
+            all_hidden: self.all_hidden,
         }
     }
 
@@ -235,15 +256,10 @@ impl PersistedLayoutPrefs {
         };
         let fixed_chrome =
             TOPBAR_HEIGHT_PX + STATUSBAR_HEIGHT_PX + VERTICAL_CHROME_GAPS_PX + diff_extra;
-        let upper_reserve = TABBAR_HEIGHT_PX
-            + EDITOR_SURFACE_PAD_TOP_PX
-            + EDITOR_SURFACE_PAD_BOTTOM_PX
-            + MIN_EDITOR_LINES * EDITOR_LINE_HEIGHT_PX;
         let body_h = (viewport_height - fixed_chrome).max(0.0);
-        let max_h = (body_h - upper_reserve)
-            .clamp(MIN_BOTTOM_DRAWER_HEIGHT_PX, MAX_BOTTOM_DRAWER_HEIGHT_PX)
-            .min(body_h.max(MIN_BOTTOM_DRAWER_HEIGHT_PX));
-        let min_h = MIN_BOTTOM_DRAWER_HEIGHT_PX.min(body_h);
+        let max_h = (body_h - PANEL_GAP - EDITOR_MIN_H)
+            .clamp(0.0, MAX_BOTTOM_DRAWER_HEIGHT_PX);
+        let min_h = MIN_BOTTOM_DRAWER_HEIGHT_PX.min(max_h);
         clamp_or_default(
             self.bottom_drawer_height_px,
             min_h,
@@ -318,6 +334,13 @@ impl PersistedLayoutPrefs {
         let Ok(parsed) = JsoncParser.parse(source) else {
             return Self::default();
         };
+        let bottom_h = read_clamped_px(
+            &parsed,
+            KEY_BOTTOM_DRAWER_HEIGHT,
+            MIN_BOTTOM_DRAWER_HEIGHT_PX,
+            MAX_BOTTOM_DRAWER_HEIGHT_PX,
+            DEFAULT_BOTTOM_DRAWER_HEIGHT_PX,
+        );
         Self {
             left_dock_width_px: read_clamped_px(
                 &parsed,
@@ -333,13 +356,9 @@ impl PersistedLayoutPrefs {
                 MAX_RIGHT_DOCK_WIDTH_PX,
                 DEFAULT_RIGHT_DOCK_WIDTH_PX,
             ),
-            bottom_drawer_height_px: read_clamped_px(
-                &parsed,
-                KEY_BOTTOM_DRAWER_HEIGHT,
-                MIN_BOTTOM_DRAWER_HEIGHT_PX,
-                MAX_BOTTOM_DRAWER_HEIGHT_PX,
-                DEFAULT_BOTTOM_DRAWER_HEIGHT_PX,
-            ),
+            bottom_drawer_height_px: bottom_h,
+            terminal_height_px: bottom_h,
+            git_log_height_px: GIT_LOG_DEFAULT,
             git_refs_width_px: read_clamped_px(
                 &parsed,
                 KEY_GIT_REFS_WIDTH,
@@ -354,6 +373,7 @@ impl PersistedLayoutPrefs {
                 MAX_GIT_DETAILS_WIDTH_PX,
                 DEFAULT_GIT_DETAILS_WIDTH_PX,
             ),
+            all_hidden: false,
         }
     }
 

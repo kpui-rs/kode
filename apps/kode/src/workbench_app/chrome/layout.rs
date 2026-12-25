@@ -51,7 +51,8 @@ pub(crate) struct FrameStyles {
 pub(crate) struct DockStyles {
     pub(crate) left: StyleId,
     pub(crate) right: StyleId,
-    pub(crate) bottom_tiers: [StyleId; 4],
+    pub(crate) bottom: StyleId,
+    #[allow(dead_code, reason = "Retained for maximize-panel single-surface toggle")]
     pub(crate) full: StyleId,
     pub(crate) header: StyleId,
     pub(crate) body: StyleId,
@@ -110,7 +111,8 @@ pub(crate) struct ControlStyles {
     pub(crate) button_primary_tiers: [StyleId; 6],
     pub(crate) icon_button: StyleId,
     pub(crate) header_icon_button: StyleId,
-    pub(crate) window_button: StyleId,
+    pub(crate) window_button_min: StyleId,
+    pub(crate) window_button_max: StyleId,
     pub(crate) window_close_button: StyleId,
     pub(crate) menu_item: StyleId,
     pub(crate) badge: StyleId,

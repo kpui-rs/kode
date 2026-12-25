@@ -14,8 +14,10 @@ use super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
 use super::DockStyles;
+use crate::workbench_app::geometry::{
+    LEFT_DOCK, PANEL_HEADER_H, RADIUS_PANEL, RADIUS_ROW, RIGHT_DOCK, TERMINAL_DEFAULT, TREE_ROW,
+};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::shell_state::SPLIT_HEIGHT_TIERS;
 use crate::workbench_app::theme::ThemeColors;
 
 type StyleTuple5 = (StyleId, StyleId, StyleId, StyleId, StyleId);
@@ -26,19 +28,27 @@ pub(crate) fn register(
     colors: ThemeColors,
 ) -> Result<DockStyles, RegisterError> {
     let (left, right, full, header, body) = register_surfaces(setup, colors)?;
-    let bottom_tiers = [
-        bottom_tier_style(setup, colors, SPLIT_HEIGHT_TIERS[0])?,
-        bottom_tier_style(setup, colors, SPLIT_HEIGHT_TIERS[1])?,
-        bottom_tier_style(setup, colors, SPLIT_HEIGHT_TIERS[2])?,
-        bottom_tier_style(setup, colors, SPLIT_HEIGHT_TIERS[3])?,
-    ];
+    let bottom = card(
+        setup,
+        column(
+            grow(),
+            fixed(TERMINAL_DEFAULT),
+            no_padding(),
+            AlignItems::Stretch,
+        ),
+        colors.dock,
+        colors.text_body,
+        Px(13.0),
+        colors.divider,
+        Px(RADIUS_PANEL),
+    )?;
     let (input, commit_bar, commit_footer, tree_row, tree_row_selected) =
         register_content(setup, colors)?;
     let (scrollbar_track, scrollbar_thumb) = register_scrollbar(setup, colors)?;
     Ok(DockStyles {
         left,
         right,
-        bottom_tiers,
+        bottom,
         full,
         header,
         body,
@@ -52,24 +62,7 @@ pub(crate) fn register(
     })
 }
 
-/// Registers one quantized split-drawer height tier matching the shared threshold calculator.
-fn bottom_tier_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    height: f32,
-) -> Result<StyleId, RegisterError> {
-    card(
-        setup,
-        column(grow(), fixed(height), no_padding(), AlignItems::Stretch),
-        colors.dock,
-        colors.text_body,
-        Px(13.0),
-        colors.divider,
-        Px(10.0),
-    )
-}
-
-/// Registers side/full dock surfaces and their 32px headers.
+/// Registers side/full dock surfaces and their 30px single-tool headers.
 fn register_surfaces(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -78,7 +71,7 @@ fn register_surfaces(
         card(
             setup,
             column(
-                fixed(264.0),
+                fixed(LEFT_DOCK),
                 grow_min_zero(),
                 no_padding(),
                 AlignItems::Stretch,
@@ -87,12 +80,12 @@ fn register_surfaces(
             colors.text_body,
             Px(13.0),
             colors.divider,
-            Px(10.0),
+            Px(RADIUS_PANEL),
         )?,
         card(
             setup,
             column(
-                fixed(280.0),
+                fixed(RIGHT_DOCK),
                 grow_min_zero(),
                 no_padding(),
                 AlignItems::Stretch,
@@ -101,7 +94,7 @@ fn register_surfaces(
             colors.text_body,
             Px(13.0),
             colors.divider,
-            Px(10.0),
+            Px(RADIUS_PANEL),
         )?,
         card(
             setup,
@@ -110,13 +103,13 @@ fn register_surfaces(
             colors.text_body,
             Px(13.0),
             colors.divider,
-            Px(10.0),
+            Px(RADIUS_PANEL),
         )?,
         container(
             setup,
             row(
                 grow(),
-                fixed(32.0),
+                fixed(PANEL_HEADER_H),
                 Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(12.0)),
                 AlignItems::Center,
             )
@@ -210,7 +203,7 @@ fn register_content(
     ))
 }
 
-/// Builds one 24px tree row with smooth hover/press transitions and pointer cursor.
+/// Builds one 26px tree row with smooth hover/press transitions and pointer cursor.
 fn tree_row(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -237,7 +230,7 @@ fn tree_row(
             .with_layout(
                 row(
                     grow(),
-                    fixed(24.0),
+                    fixed(TREE_ROW),
                     Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
                     AlignItems::Center,
                 )
@@ -251,8 +244,8 @@ fn tree_row(
                     } else {
                         colors.text_muted
                     }))
-                    .with_corner_radii(Corners::all(Px(6.0)))
-                    .with_font_size(Px(12.5)),
+                    .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
+                    .with_font_size(Px(13.0)),
             )
             .with_variants(
                 VariantSet::new()

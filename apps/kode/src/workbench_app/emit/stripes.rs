@@ -1,11 +1,22 @@
 // @author kongweiguang
 
-//! Dual 38px tool stripes with active docks, hidden tools, and height-aware overflow.
+//! Dual 32px tool stripes enforcing the canonical Kode v5 button set (zero placeholders).
 
 use kpui::prelude::{IconId, SlotWriter};
 
 use super::common::{RenderContext, icon_button, key, panel_action};
+use crate::workbench_app::geometry::{PANEL_GAP, STATUS_HEIGHT, STRIPE_BTN, TOP_BAR};
 use crate::workbench_app::shell_state::{PanelId, StripeZone};
+
+/// Canonical panel lists for each zone: right stripe holds ONLY Structure and Notifications.
+pub(crate) fn zone_panels(zone: StripeZone) -> &'static [PanelId] {
+    match zone {
+        StripeZone::LeftTop => &[PanelId::Project, PanelId::Commit, PanelId::Search],
+        StripeZone::LeftBottom => &[PanelId::Git, PanelId::Terminal, PanelId::Problems],
+        StripeZone::RightTop => &[PanelId::Outline],
+        StripeZone::RightBottom => &[PanelId::Notifications],
+    }
+}
 
 /// Emits the left physical stripe and its top/bottom zones.
 pub(crate) fn emit_left(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -41,20 +52,13 @@ fn emit_stripe(writer: &mut SlotWriter, context: &RenderContext<'_>, left: bool)
 
 /// Emits one height-constrained stripe zone and its optional overflow trigger.
 fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZone) {
-    let panels: Vec<PanelId> = PanelId::ALL
-        .into_iter()
-        .filter(|panel| {
-            let placement = context.shell.placement(*panel);
-            placement.zone == zone && !placement.hidden
-        })
+    let panels: Vec<PanelId> = zone_panels(zone)
+        .iter()
+        .copied()
+        .filter(|panel| !context.shell.placement(*panel).hidden)
         .collect();
     let available = zone_height(context.viewport.height.0, zone);
     let (visible, overflow) = visible_button_count(panels.len(), available);
-    let hidden = PanelId::ALL.into_iter().any(|panel| {
-        panel != PanelId::Preview
-            && context.shell.placement(panel).hidden
-            && context.shell.placement(panel).zone == zone
-    });
     writer.container(
         zone_key(zone),
         context.styles.shell.frame.stripe_zone,
@@ -74,7 +78,7 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 writer.icon(btn_key.child(1), panel.icon(), icon_style);
                 writer.end();
             }
-            if overflow || hidden {
+            if overflow {
                 icon_button(
                     writer,
                     zone_key(zone).child(100),
@@ -89,9 +93,8 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
 }
 
 /// Computes the physical height available to one top or bottom stripe zone.
-fn zone_height(viewport_height: f32, zone: StripeZone) -> f32 {
-    let _ = zone;
-    (viewport_height - 40.0 - 26.0).max(0.0) / 2.0 - 6.0
+fn zone_height(viewport_height: f32, _zone: StripeZone) -> f32 {
+    (viewport_height - TOP_BAR - STATUS_HEIGHT).max(0.0) / 2.0 - PANEL_GAP
 }
 
 /// Returns visible button count and whether an overflow trigger must be reserved.
@@ -99,7 +102,8 @@ pub(crate) fn visible_button_count(total: usize, available_height: f32) -> (usiz
     if total == 0 || !available_height.is_finite() {
         return (0, false);
     }
-    let capacity = ((available_height - 6.0 + 4.0) / 32.0).floor().max(0.0) as usize;
+    let stride = STRIPE_BTN + PANEL_GAP;
+    let capacity = ((available_height + PANEL_GAP) / stride).floor().max(0.0) as usize;
     if total <= capacity {
         return (total, false);
     }
@@ -135,5 +139,22 @@ mod tests {
         assert_eq!(visible_button_count(3, 200.0), (3, false));
         assert_eq!(visible_button_count(20, 100.0), (2, true));
         assert_eq!(visible_button_count(0, 100.0), (0, false));
+    }
+
+    #[test]
+    fn right_stripe_contains_only_structure_and_notifications() {
+        assert_eq!(zone_panels(StripeZone::RightTop), &[PanelId::Outline]);
+        assert_eq!(
+            zone_panels(StripeZone::RightBottom),
+            &[PanelId::Notifications]
+        );
+        assert_eq!(
+            zone_panels(StripeZone::LeftTop),
+            &[PanelId::Project, PanelId::Commit, PanelId::Search]
+        );
+        assert_eq!(
+            zone_panels(StripeZone::LeftBottom),
+            &[PanelId::Git, PanelId::Terminal, PanelId::Problems]
+        );
     }
 }

@@ -1,20 +1,21 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave 10 event bridge: splitter drag/persistence, 350ms hover tooltips, and `Ctrl+K Ctrl+S`.
+//! Wave 10 event bridge: splitter drag/persistence, 500ms hover tooltips, and `Ctrl+K Ctrl+S`.
 
 use std::time::Instant;
 
 use kpui::platform::{PlatformEvent, PointerButton};
-use kpui::prelude::{CaptureRequest, Point, Px, Rect};
+use kpui::prelude::{CaptureRequest, Point, Px, Rect, Size};
 
 use super::splitters::{SplitterDragState, SplitterLayoutMetrics};
 use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
+use crate::workbench_app::geometry::{
+    GeometryInput, LayoutGeometry, PANEL_HEADER_H, STRIPE_BTN, STRIPE_W, TAB_HEIGHT,
+};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::reduce_w10::hydrate_layout_prefs;
-use crate::workbench_app::shell_state::{
-    DrawerMode, PanelId, SideDockVisibility, StripeZone, TOPBAR_HEIGHT_PX, effective_side_docks,
-};
+use crate::workbench_app::shell_state::{DrawerMode, PanelId, StripeZone};
 
 const VK_BACK: u32 = 0x08;
 const VK_ESCAPE: u32 = 0x1B;
@@ -53,7 +54,7 @@ pub(super) fn current_splitter_metrics(state: &WorkbenchState) -> SplitterLayout
     }
 }
 
-/// Polls due 350ms hover tooltips without short-circuiting async wake handlers.
+/// Polls due hover tooltips without short-circuiting async wake handlers.
 pub(super) fn poll_w10_idle(state: &mut WorkbenchState) -> bool {
     hydrate_layout_prefs(state);
     state.w10.tooltip.poll_due(Instant::now()).is_some()
@@ -61,12 +62,13 @@ pub(super) fn poll_w10_idle(state: &mut WorkbenchState) -> bool {
 
 /// Cancels active Wave 10 drag/tooltip/chord state on blur or capture loss without short-circuiting.
 pub(super) fn cancel_w10_on_blur(state: &mut WorkbenchState) -> (bool, CaptureRequest) {
+    let had_tooltip = state.w10.tooltip.active().is_some();
     state.w10.tooltip.dismiss();
     state.w10.chord_k_armed = false;
     if state.w10.splitter_drag.active_drag().is_some() {
         (true, state.w10.splitter_drag.cancel_drag())
     } else {
-        (false, CaptureRequest::Keep)
+        (had_tooltip, CaptureRequest::Keep)
     }
 }
 
@@ -106,8 +108,9 @@ pub(super) fn try_handle_w10_event(
             Some((changed, CaptureRequest::Keep))
         }
         PlatformEvent::PointerLeft { .. } => {
+            let had_tooltip = state.w10.tooltip.active().is_some();
             state.w10.tooltip.dismiss();
-            None
+            had_tooltip.then_some((true, CaptureRequest::Keep))
         }
         _ => None,
     }
@@ -172,8 +175,8 @@ fn handle_w10_pointer(
                     .is_some();
                 return Some((changed, CaptureRequest::Keep));
             }
-            update_hover_tooltip(state, *position);
-            None
+            let dismissed = update_hover_tooltip(state, *position);
+            dismissed.then_some((true, CaptureRequest::Keep))
         }
         PlatformEvent::PointerButton {
             button: PointerButton::Primary,
@@ -212,7 +215,6 @@ fn handle_w10_key(
     }
     if state.w10.chord_k_armed {
         state.w10.chord_k_armed = false;
-        // Require exact Ctrl+S so plain typing of 's' never triggers the shortcuts modal.
         if virtual_key == VK_S && exact == MOD_CONTROL {
             state.shell.suppress_ctrl_char = Some('s');
             state.shell.close_popup();
@@ -223,7 +225,6 @@ fn handle_w10_key(
         }
     }
     if virtual_key == VK_K && exact == MOD_CONTROL && !super::has_blocking_overlay(state) {
-        // Arm the chord without swallowing Ctrl+K so standalone Commit activation keeps working.
         state.w10.chord_k_armed = true;
     }
     None
@@ -251,117 +252,113 @@ fn handle_shortcuts_modal_key(state: &mut WorkbenchState, virtual_key: u32) -> b
     }
 }
 
-/// Schedules a 350ms `tooltip_gen`-fenced tooltip when hovering known pure-icon chrome zones.
-fn update_hover_tooltip(state: &mut WorkbenchState, pos: Point<Px>) {
+/// Updates hover tooltip state; returns `true` whenever a visible tooltip was dismissed.
+fn update_hover_tooltip(state: &mut WorkbenchState, pos: Point<Px>) -> bool {
+    let had_tooltip = state.w10.tooltip.active().is_some();
     if super::has_blocking_overlay(state) {
         state.w10.tooltip.dismiss();
-        return;
+        return had_tooltip;
     }
     let Some(target) = hit_test_tooltip_target(state, pos) else {
         let current = state.w10.tooltip.current_gen();
         state.w10.tooltip.on_hover_leave(current);
-        return;
+        return had_tooltip && state.w10.tooltip.active().is_none();
     };
     if state.w10.tooltip.current_target() == Some(target) {
-        return;
+        return false;
     }
     let anchor = Rect::from_xywh(pos.x.0 - 10.0, pos.y.0 - 10.0, 20.0, 20.0);
     let _ = state
         .w10
         .tooltip
         .on_hover_enter(target, anchor, Instant::now());
+    had_tooltip && state.w10.tooltip.active().is_none()
 }
 
 fn hit_test_tooltip_target(state: &WorkbenchState, pos: Point<Px>) -> Option<TooltipTargetId> {
-    let (vw, vh) = (state.shell.viewport_width, state.shell.viewport_height);
-    let (x, y) = (pos.x.0, pos.y.0);
-    if (0.0..=TOPBAR_HEIGHT_PX).contains(&y) {
-        return hit_test_topbar(x, vw);
-    }
-    if x <= 38.0 && y > TOPBAR_HEIGHT_PX && y < vh - 26.0 {
-        return hit_test_stripe_zone(state, true, y, vh);
-    }
-    if x >= vw - 38.0 && y > TOPBAR_HEIGHT_PX && y < vh - 26.0 {
-        return hit_test_stripe_zone(state, false, y, vh);
-    }
-    let docks = effective_side_docks(
-        vw,
-        SideDockVisibility {
-            left: state.shell.left.open,
-            right: state.shell.right.open,
-        },
-    );
-    let left_edge = 38.0
-        + if docks.left {
-            6.0 + state.w10.layout_prefs.effective_left_width(vw, docks) + 10.0
-        } else {
-            6.0
-        };
-    if docks.left && state.shell.left.active == PanelId::Project && (46.0..=78.0).contains(&y) {
-        let dock_right = 44.0 + state.w10.layout_prefs.effective_left_width(vw, docks);
-        return hit_test_explorer_header(dock_right - 10.0 - x);
-    }
-    let right_edge = vw
-        - 38.0
-        - if docks.right {
-            6.0 + state.w10.layout_prefs.effective_right_width(vw, docks) + 10.0
-        } else {
-            6.0
-        };
     let diff_active = state
         .controller
         .try_borrow()
         .is_ok_and(|c| c.is_diff_toolbar_active());
-    let drawer = state.shell.drawer_mode_with_diff(vh, diff_active);
-    if drawer != DrawerMode::FullBody && x > left_edge && x < right_edge {
-        if (46.0..=80.0).contains(&y) {
-            return hit_test_editor_tab_actions(right_edge - 10.0 - x);
+    let geom = LayoutGeometry::compute(
+        Size::new(Px(state.shell.viewport_width), Px(state.shell.viewport_height)),
+        &state.w10.layout_prefs,
+        GeometryInput {
+            maximized: false,
+            left_open: state.shell.left.open,
+            right_open: state.shell.right.open,
+            bottom_open: state.shell.drawer_mode_with_diff(state.shell.viewport_height, diff_active)
+                != DrawerMode::Hidden,
+            bottom_is_git_log: state.shell.bottom.active == PanelId::Git && !state.shell.git_console,
+            collapse_progress: 1.0,
+        },
+    );
+    if inside(geom.top_bar, pos) {
+        return hit_test_topbar(&geom, pos);
+    }
+    if inside(geom.left_stripe, pos) {
+        return hit_test_stripe_zone(state, true, pos.y.0, geom.left_stripe);
+    }
+    if inside(geom.right_stripe, pos) {
+        return hit_test_stripe_zone(state, false, pos.y.0, geom.right_stripe);
+    }
+    if let Some(left) = geom.left_dock
+        && state.shell.left.active == PanelId::Project
+        && inside(left, pos)
+        && pos.y.0 <= left.origin.y.0 + PANEL_HEADER_H
+    {
+        return hit_test_explorer_header(left.origin.x.0 + left.size.width.0 - 8.0 - pos.x.0);
+    }
+    if inside(geom.editor_area, pos) {
+        let ed_y = pos.y.0 - geom.editor_area.origin.y.0;
+        if ed_y <= TAB_HEIGHT {
+            return hit_test_editor_tab_actions(
+                geom.editor_area.origin.x.0 + geom.editor_area.size.width.0 - 8.0 - pos.x.0,
+            );
         }
-        if diff_active && (80.0..=114.0).contains(&y) {
-            return hit_test_diff_toolbar(left_edge + 10.0, right_edge - 10.0, x);
+        if diff_active && ed_y <= TAB_HEIGHT + 34.0 {
+            return hit_test_diff_toolbar(
+                geom.editor_area.origin.x.0 + 10.0,
+                geom.editor_area.origin.x.0 + geom.editor_area.size.width.0 - 10.0,
+                pos.x.0,
+            );
         }
     }
-    if drawer != DrawerMode::Hidden {
-        let bottom_top = match drawer {
-            DrawerMode::FullBody => TOPBAR_HEIGHT_PX,
-            DrawerMode::Split => {
-                vh - 26.0
-                    - state
-                        .w10
-                        .layout_prefs
-                        .effective_bottom_height(vh, diff_active)
-            }
-            DrawerMode::Hidden => vh,
-        };
+    if let Some(bottom) = geom.bottom_dock
+        && inside(bottom, pos)
+    {
         if state.shell.bottom.active == PanelId::Terminal
-            && (bottom_top..=bottom_top + 32.0).contains(&y)
+            && pos.y.0 <= bottom.origin.y.0 + PANEL_HEADER_H
         {
-            return hit_test_terminal_header(vw - 38.0 - 10.0 - x);
+            return hit_test_terminal_header(
+                bottom.origin.x.0 + bottom.size.width.0 - 8.0 - pos.x.0,
+            );
         }
         if state.shell.bottom.active == PanelId::Git
             && !state.shell.git_console
-            && (38.0..=68.0).contains(&x)
-            && y > bottom_top + 32.0
-            && y < vh - 26.0
+            && pos.x.0 <= bottom.origin.x.0 + STRIPE_W
+            && pos.y.0 > bottom.origin.y.0 + PANEL_HEADER_H
         {
-            return hit_test_git_log_rail(((y - (bottom_top + 38.0)) / 26.0).floor() as isize);
+            return hit_test_git_log_rail(
+                ((pos.y.0 - (bottom.origin.y.0 + PANEL_HEADER_H + 6.0)) / 26.0).floor() as isize,
+            );
         }
     }
     None
 }
 
-fn hit_test_topbar(x: f32, vw: f32) -> Option<TooltipTargetId> {
-    if (0.0..=34.0).contains(&x) {
+fn hit_test_topbar(geom: &LayoutGeometry, pos: Point<Px>) -> Option<TooltipTargetId> {
+    if inside(geom.main_menu_slot, pos) {
         Some(TooltipTargetId::TopbarMenu)
-    } else if x >= vw - 46.0 {
+    } else if inside(geom.window_controls[2], pos) {
         Some(TooltipTargetId::WindowClose)
-    } else if x >= vw - 92.0 {
+    } else if inside(geom.window_controls[1], pos) {
         Some(TooltipTargetId::WindowMaximize)
-    } else if x >= vw - 138.0 {
+    } else if inside(geom.window_controls[0], pos) {
         Some(TooltipTargetId::WindowMinimize)
-    } else if x >= vw - 178.0 && x < vw - 146.0 {
+    } else if inside(geom.settings_button, pos) {
         Some(TooltipTargetId::TopbarSettings)
-    } else if x >= vw - 210.0 && x < vw - 178.0 {
+    } else if inside(geom.search_button, pos) {
         Some(TooltipTargetId::TopbarSearch)
     } else {
         None
@@ -448,30 +445,27 @@ fn hit_test_stripe_zone(
     state: &WorkbenchState,
     left: bool,
     y: f32,
-    vh: f32,
+    stripe: Rect<Px>,
 ) -> Option<TooltipTargetId> {
-    let body_top = TOPBAR_HEIGHT_PX;
-    let body_h = (vh - TOPBAR_HEIGHT_PX - 26.0).max(0.0);
-    let mid = body_top + body_h * 0.5;
-    let is_top = y < mid;
+    let body_top = stripe.origin.y.0;
+    let body_h = stripe.size.height.0;
+    let is_top = y < body_top + body_h * 0.5;
     let zone = match (left, is_top) {
         (true, true) => StripeZone::LeftTop,
         (true, false) => StripeZone::LeftBottom,
         (false, true) => StripeZone::RightTop,
         (false, false) => StripeZone::RightBottom,
     };
-    let panels: Vec<PanelId> = PanelId::ALL
-        .into_iter()
-        .filter(|p| {
-            let pl = state.shell.placement(*p);
-            pl.zone == zone && !pl.hidden
-        })
+    let panels: Vec<PanelId> = crate::workbench_app::emit::stripes::zone_panels(zone)
+        .iter()
+        .copied()
+        .filter(|p| !state.shell.placement(*p).hidden)
         .collect();
+    let stride = STRIPE_BTN + 4.0;
     let idx = if is_top {
-        ((y - body_top - 6.0) / 32.0).floor() as isize
+        ((y - body_top - 4.0) / stride).floor() as isize
     } else {
-        let bottom_edge = body_top + body_h - 6.0;
-        let from_bottom = ((bottom_edge - y) / 32.0).floor() as isize;
+        let from_bottom = ((body_top + body_h - 4.0 - y) / stride).floor() as isize;
         panels.len() as isize - 1 - from_bottom
     };
     if idx < 0 {
@@ -481,3 +475,14 @@ fn hit_test_stripe_zone(
         .get(idx as usize)
         .map(|p| TooltipTargetId::StripePanel(*p))
 }
+
+fn inside(r: Rect<Px>, p: Point<Px>) -> bool {
+    p.x.0 >= r.origin.x.0
+        && p.x.0 < r.origin.x.0 + r.size.width.0
+        && p.y.0 >= r.origin.y.0
+        && p.y.0 < r.origin.y.0 + r.size.height.0
+}
+
+#[cfg(test)]
+#[path = "w10_bridge_tests.rs"]
+mod tests;

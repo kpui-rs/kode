@@ -185,7 +185,7 @@ fn r3_p1_01_prompt_enter_does_not_leak_newline_into_opened_file() {
     assert_eq!(content, "");
 }
 
-/// P1-02: hidden Editor (`FullBody`) and collapsed narrow Search ignore keyboard input.
+/// P1-02: Editor remains active at 720x450 in Kode v5 because `FullBody` auto-hide is retired.
 #[test]
 fn r3_p1_02_hidden_editor_and_search_ignore_keystrokes() {
     let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
@@ -207,29 +207,11 @@ fn r3_p1_02_hidden_editor_and_search_ignore_keystrokes() {
     state.shell.bottom.open = true;
     state.shell.bottom.active = PanelId::Git;
     state.shell.active_input = ActiveInput::Editor;
-    assert!(!handle_platform_event(
-        &mut state,
-        &PlatformEvent::TextInput {
-            window: valid_window(),
-            text: "Z".to_string(),
-        }
-    ));
-    assert!(!handle_platform_event(
-        &mut state,
-        &PlatformEvent::KeyInput {
-            window: valid_window(),
-            virtual_key: 0x08,
-            pressed: true,
-            modifiers: 0,
-        }
-    ));
-    let after = session
-        .controller
-        .borrow()
-        .active_buffer()
-        .and_then(|b| b.read_text().ok())
-        .unwrap_or_default();
-    assert_eq!(after, before);
+    // With FullBody auto-hide retired, Editor stays visible and accepts input at 720x450.
+    let z = PlatformEvent::TextInput { window: valid_window(), text: "Z".to_string() };
+    assert!(handle_platform_event(&mut state, &z));
+    let cur = session.controller.borrow().active_buffer().and_then(|b| b.read_text().ok()).unwrap_or_default();
+    assert_ne!(cur, before);
 
     // At 480x360 both side docks are effectively hidden so Search cannot absorb typing.
     state.shell.viewport_width = 480.0;
@@ -245,6 +227,15 @@ fn r3_p1_02_hidden_editor_and_search_ignore_keystrokes() {
             text: "hidden".to_string(),
         },
     ));
+    assert!(!handle_platform_event(
+        &mut state,
+        &PlatformEvent::KeyInput {
+            window: valid_window(),
+            virtual_key: 0x08,
+            pressed: true,
+            modifiers: 0,
+        },
+    ));
     assert!(state.shell.search_query.is_empty());
     let after_search = session
         .controller
@@ -252,7 +243,7 @@ fn r3_p1_02_hidden_editor_and_search_ignore_keystrokes() {
         .active_buffer()
         .and_then(|b| b.read_text().ok())
         .unwrap_or_default();
-    assert_eq!(after_search, before);
+    assert_eq!(after_search, cur);
 }
 
 /// P1-03: pending close dialog beats `new_entry_prompt` on Enter and Escape.
@@ -428,7 +419,7 @@ fn r3_p1_06_split_view_cursor_transform() {
 /// P1-07 & P1-08 & P1-09: shared line budget, real Diff flag, bounded tab rail, and huge Git defer.
 #[test]
 fn r3_p1_07_08_09_budget_tabs_and_huge_git_defer() {
-    assert_eq!(editor_line_budget(600.0, DrawerMode::Split, false), 13);
+    assert_eq!(editor_line_budget(600.0, DrawerMode::Split, false), 9);
 
     let tabs: Vec<TabView> = (0..6)
         .map(|i| TabView {

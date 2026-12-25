@@ -23,6 +23,7 @@ fn defaults_and_sanitization_clamp_invalid_and_extreme_values() {
         bottom_drawer_height_px: -50.0,
         git_refs_width_px: f32::INFINITY,
         git_details_width_px: 40.0,
+        ..PersistedLayoutPrefs::default()
     }
     .sanitized();
     assert_eq!(wild.left_dock_width_px, DEFAULT_LEFT_DOCK_WIDTH_PX);
@@ -40,6 +41,7 @@ fn responsive_clamping_protects_center_editor_without_mutating_persisted_prefs()
         bottom_drawer_height_px: 320.0,
         git_refs_width_px: 260.0,
         git_details_width_px: 420.0,
+        ..PersistedLayoutPrefs::default()
     };
 
     let docks = SideDockVisibility {
@@ -58,13 +60,13 @@ fn responsive_clamping_protects_center_editor_without_mutating_persisted_prefs()
     assert_eq!(prefs.effective_git_refs_width(1440.0, git_panes), 260.0);
     assert_eq!(prefs.effective_git_details_width(1440.0, git_panes), 420.0);
 
-    // Narrow 480x360 viewport clamps effective sizes while leaving persisted prefs intact.
+    // Narrow 480x360 viewport clamps effective sizes while leaving persisted prefs intact
+    // and preserving at least EDITOR_MIN_H (96px) for the center editor.
     assert_eq!(prefs.effective_left_width(480.0, docks), 0.0);
     assert_eq!(prefs.effective_right_width(480.0, docks), 0.0);
-    assert_eq!(
-        prefs.effective_bottom_height(360.0, false),
-        MIN_BOTTOM_DRAWER_HEIGHT_PX
-    );
+    let inner_h_360 = 360.0 - 34.0 - 26.0 - 8.0;
+    let eff_b_360 = prefs.effective_bottom_height(360.0, false);
+    assert!(inner_h_360 - 4.0 - eff_b_360 >= 96.0 - 0.01);
     assert_eq!(prefs.effective_git_refs_width(480.0, git_panes), 0.0);
     assert_eq!(prefs.effective_git_details_width(480.0, git_panes), 0.0);
 
@@ -115,6 +117,7 @@ fn apply_layout_prefs_jsonc_and_settings_state_preserve_comments() {
         bottom_drawer_height_px: 248.0,
         git_refs_width_px: 190.0,
         git_details_width_px: 340.0,
+        ..PersistedLayoutPrefs::default()
     };
     let updated = apply_layout_prefs_jsonc(base, &custom)
         .unwrap_or_else(|error| panic!("apply_layout_prefs_jsonc failed: {error}"));

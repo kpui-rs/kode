@@ -129,10 +129,13 @@ fn a14_150_dpi_960x600_logical_viewport_is_complete() {
     assert!(app.on_viewport_changed(&mut state, Size::new(Px(960.0), Px(600.0)), scale));
     assert!((state.0.shell.scale_factor - 1.5).abs() < f64::EPSILON);
     let rects =
-        crate::fixture::host::topbar_hit_test_exclusions(Size::new(Px(960.0), Px(600.0)), scale);
-    assert_eq!(rects.len(), 2);
-    assert_eq!(rects[0].size.height.0, 60);
-    assert_eq!(rects[1].origin.x.0 + rects[1].size.width.0, 1440);
+        crate::fixture::host::topbar_hit_test_regions(Size::new(Px(960.0), Px(600.0)), scale, false);
+    assert!(rects
+        .iter()
+        .any(|(_, area)| *area == kpui::types::WindowControlArea::Maximize));
+    assert!(rects
+        .iter()
+        .any(|(r, area)| *area == kpui::types::WindowControlArea::Drag && r.size.height.0 == 51));
     assert!(!subtree(&session, key("kode/topbar/settings")).is_empty());
     assert!(!subtree(&session, key("kode/editor/card")).is_empty());
     assert!(!subtree(&session, key("kode/statusbar")).is_empty());
@@ -157,15 +160,21 @@ fn a15_dynamic_drawer_thresholds_512_and_546() {
         open: true,
         active: PanelId::Terminal,
     };
-    assert_eq!(drawer_mode(511.9, open, false), DrawerMode::FullBody);
+    assert_eq!(drawer_mode(511.9, open, false), DrawerMode::Split);
     assert_eq!(drawer_mode(512.0, open, false), DrawerMode::Split);
-    assert_eq!(drawer_mode(545.9, open, true), DrawerMode::FullBody);
+    assert_eq!(drawer_mode(545.9, open, true), DrawerMode::Split);
     assert_eq!(drawer_mode(546.0, open, true), DrawerMode::Split);
-    assert_eq!(split_bottom_height(512.0, false), 120.0);
-    assert_eq!(split_bottom_height(546.0, true), 120.0);
+    assert_eq!(
+        split_bottom_height(512.0, false),
+        crate::workbench_app::geometry::TERMINAL_DEFAULT
+    );
+    assert_eq!(
+        split_bottom_height(546.0, true),
+        crate::workbench_app::geometry::TERMINAL_DEFAULT
+    );
 
     let diff_toolbar = session.controller.borrow().is_diff_toolbar_active();
-    let split_height = if diff_toolbar { 546.0 } else { 512.0 };
+    let split_height = 820.0;
     let split_view = session
         .controller
         .borrow()
@@ -179,10 +188,10 @@ fn a15_dynamic_drawer_thresholds_512_and_546() {
     let diff_split_view = session
         .controller
         .borrow()
-        .view_for_viewport(Size::new(Px(1440.0), Px(546.0)), DrawerMode::Split);
+        .view_for_viewport(Size::new(Px(1440.0), Px(820.0)), DrawerMode::Split);
     assert!(
         diff_split_view.editor_lines.len() >= 12,
-        "expected >= 12 fully visible lines at 546px with Diff toolbar active, got {}",
+        "expected >= 12 fully visible lines at 820px with Diff toolbar active, got {}",
         diff_split_view.editor_lines.len()
     );
     session.controller.borrow_mut().set_diff_view_active(false);

@@ -14,6 +14,9 @@ use super::super::{
     column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
 use super::FrameStyles;
+use crate::workbench_app::geometry::{
+    PANEL_GAP, RADIUS_ROW, STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TOP_BAR,
+};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -133,8 +136,8 @@ fn register_core(
             setup,
             row(
                 grow(),
-                fixed(40.0),
-                Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(6.0)),
+                fixed(TOP_BAR),
+                Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)),
                 AlignItems::Center,
             ),
             colors.frame,
@@ -177,7 +180,7 @@ fn register_core(
     ))
 }
 
-/// Registers both 38px stripes, 28px hit targets, and the 26px statusbar.
+/// Registers both 32px stripes, 24px hit targets, and the 26px statusbar.
 fn register_stripes(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -186,9 +189,9 @@ fn register_stripes(
         container(
             setup,
             column(
-                fixed(38.0),
+                fixed(STRIPE_W),
                 grow(),
-                Edges::new(Px(2.0), Px(0.0), Px(2.0), Px(0.0)),
+                Edges::new(Px(PANEL_GAP), Px(0.0), Px(PANEL_GAP), Px(0.0)),
                 AlignItems::Center,
             )
             .with_justify_content(JustifyContent::SpaceBetween),
@@ -198,7 +201,13 @@ fn register_stripes(
         )?,
         container(
             setup,
-            column(grow(), Sizing::FitContent, padding(3.0), AlignItems::Center).with_gap(Px(4.0)),
+            column(
+                grow(),
+                Sizing::FitContent,
+                padding(PANEL_GAP * 0.5),
+                AlignItems::Center,
+            )
+            .with_gap(Px(PANEL_GAP)),
             Color::TRANSPARENT,
             colors.text_muted,
             Px(13.0),
@@ -209,7 +218,7 @@ fn register_stripes(
             setup,
             row(
                 grow(),
-                fixed(26.0),
+                fixed(STATUS_HEIGHT),
                 Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
                 AlignItems::Center,
             )
@@ -225,7 +234,7 @@ fn register_stripes(
     ))
 }
 
-/// Registers an idle or active 28px stripe icon button with smooth hover and press transitions.
+/// Registers an idle or active 24px stripe icon button with smooth hover and press transitions.
 fn stripe_button_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -237,13 +246,13 @@ fn stripe_button_style(
             .with_foreground(ColorVal::literal(Color::WHITE))
             .with_border_color(ColorVal::literal(colors.accent_fill))
             .with_border_widths(Edges::all(Px(1.0)))
-            .with_corner_radii(Corners::all(Px(7.0)))
+            .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
             .with_font_size(Px(13.0))
     } else {
         PaintStyle::new()
             .with_background(ColorVal::literal(Color::TRANSPARENT))
             .with_foreground(ColorVal::literal(colors.text_muted))
-            .with_corner_radii(Corners::all(Px(7.0)))
+            .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
             .with_font_size(Px(13.0))
     };
     let variants = if active {
@@ -279,8 +288,13 @@ fn stripe_button_style(
         setup,
         StyleEntry::new()
             .with_layout(
-                row(fixed(28.0), fixed(28.0), no_padding(), AlignItems::Center)
-                    .with_justify_content(JustifyContent::Center),
+                row(
+                    fixed(STRIPE_BTN),
+                    fixed(STRIPE_BTN),
+                    no_padding(),
+                    AlignItems::Center,
+                )
+                .with_justify_content(JustifyContent::Center),
             )
             .with_paint(paint)
             .with_variants(variants)

@@ -3,17 +3,15 @@
 
 //! Shared bounded viewport windowing, scrollbar geometry, and pointer-hover scroll routing.
 
-use kpui::prelude::{Point, Px};
+use kpui::prelude::{Point, Px, Size};
 
 use super::drawer::{
-    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, SideDockVisibility, TOPBAR_HEIGHT_PX,
-    VERTICAL_CHROME_GAPS_PX, effective_side_docks, split_bottom_height,
+    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
+    VERTICAL_CHROME_GAPS_PX, split_bottom_height,
 };
 use super::{DockArea, PanelId, ShellState};
+use crate::workbench_app::geometry::{GeometryInput, LayoutGeometry, STRIPE_W};
 
-const STRIPE_WIDTH_PX: f32 = 38.0;
-const LEFT_DOCK_WIDTH_PX: f32 = 264.0;
-const RIGHT_DOCK_WIDTH_PX: f32 = 280.0;
 const GIT_LOG_RAIL_PX: f32 = 28.0;
 const GIT_LOG_REFS_PX: f32 = 164.0;
 const GIT_LOG_DETAILS_PX: f32 = 300.0;
@@ -126,58 +124,44 @@ impl PaneScrollOffsets {
     }
 }
 
-/// Resolves which pane sits beneath `pointer` so mouse-wheel scrolling only moves that pane.
+/// Resolves which pane sits beneath `pointer` using the single-source `LayoutGeometry`.
 pub(crate) fn hit_test_scroll_region(
     shell: &ShellState,
     pointer: Point<Px>,
     diff_active: bool,
 ) -> ScrollRegion {
-    let x = pointer.x.0;
-    let y = pointer.y.0;
-    let vw = shell.viewport_width;
-    let vh = shell.viewport_height;
-    let drawer = shell.drawer_mode_with_diff(vh, diff_active);
-    let bottom_height = match drawer {
-        DrawerMode::Hidden => 0.0,
-        DrawerMode::Split => split_bottom_height(vh, diff_active),
-        DrawerMode::FullBody => (vh - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX).max(0.0),
-    };
-    let bottom_top = vh - STATUSBAR_HEIGHT_PX - bottom_height;
-    if drawer != DrawerMode::Hidden
-        && y >= bottom_top
-        && y <= vh - STATUSBAR_HEIGHT_PX
-        && x >= STRIPE_WIDTH_PX
-        && x <= vw - STRIPE_WIDTH_PX
-    {
-        return hit_test_bottom_region(shell, x, vw);
-    }
-    if drawer == DrawerMode::FullBody || y < TOPBAR_HEIGHT_PX || y > bottom_top {
-        return center_region(diff_active);
-    }
-    let docks = effective_side_docks(
-        vw,
-        SideDockVisibility {
-            left: shell.left.open,
-            right: shell.right.open,
+    let prefs = crate::workbench_app::layout_prefs::PersistedLayoutPrefs::default();
+    let geom = LayoutGeometry::compute(
+        Size::new(Px(shell.viewport_width), Px(shell.viewport_height)),
+        &prefs,
+        GeometryInput {
+            maximized: false,
+            left_open: shell.left.open,
+            right_open: shell.right.open,
+            bottom_open: shell.bottom.open,
+            bottom_is_git_log: shell.bottom.active == PanelId::Git && !shell.git_console,
+            collapse_progress: 1.0,
         },
     );
-    let left_edge = STRIPE_WIDTH_PX
-        + if docks.left {
-            LEFT_DOCK_WIDTH_PX + 6.0
-        } else {
-            0.0
-        };
-    let right_edge = vw
-        - STRIPE_WIDTH_PX
-        - if docks.right {
-            RIGHT_DOCK_WIDTH_PX + 6.0
-        } else {
-            0.0
-        };
-    if docks.left && x >= STRIPE_WIDTH_PX && x < left_edge {
+    let inside = |r: kpui::prelude::Rect<Px>| {
+        pointer.x.0 >= r.origin.x.0
+            && pointer.x.0 < r.origin.x.0 + r.size.width.0
+            && pointer.y.0 >= r.origin.y.0
+            && pointer.y.0 < r.origin.y.0 + r.size.height.0
+    };
+    if let Some(bottom) = geom.bottom_dock
+        && inside(bottom)
+    {
+        return hit_test_bottom_region(shell, pointer.x.0, shell.viewport_width);
+    }
+    if let Some(left) = geom.left_dock
+        && inside(left)
+    {
         return ScrollRegion::LeftDock(shell.left.active);
     }
-    if docks.right && x > right_edge && x <= vw - STRIPE_WIDTH_PX {
+    if let Some(right) = geom.right_dock
+        && inside(right)
+    {
         return ScrollRegion::RightDock(shell.right.active);
     }
     let _ = (
@@ -193,14 +177,14 @@ fn hit_test_bottom_region(shell: &ShellState, x: f32, vw: f32) -> ScrollRegion {
         PanelId::Terminal => ScrollRegion::BottomTerminal,
         PanelId::Git if shell.git_console => ScrollRegion::BottomGitConsole,
         PanelId::Git => {
-            let content_left = STRIPE_WIDTH_PX + GIT_LOG_RAIL_PX;
+            let content_left = STRIPE_W + GIT_LOG_RAIL_PX;
             let refs_right = content_left
                 + if shell.git_tree_collapsed {
                     0.0
                 } else {
                     GIT_LOG_REFS_PX
                 };
-            let details_left = (vw - STRIPE_WIDTH_PX - GIT_LOG_DETAILS_PX).max(refs_right);
+            let details_left = (vw - STRIPE_W - GIT_LOG_DETAILS_PX).max(refs_right);
             if !shell.git_tree_collapsed && x >= content_left && x < refs_right {
                 ScrollRegion::BottomGitRefs
             } else if x >= details_left {
