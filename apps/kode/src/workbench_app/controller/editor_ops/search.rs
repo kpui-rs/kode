@@ -1,197 +1,305 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Bounded literal search and local word-range scanning helpers for `controller/editor_ops.rs`.
+//! Option-aware search, single-match replace, and atomic Replace All in one `UndoTree` step.
 
-use kode_buffer::{ByteOffset, TextBuffer};
+use kode_buffer::{BufferError, ByteOffset, Edit, EditTransaction, SearchDirection, UndoTree};
 
-use super::super::super::util::floor_utf8_boundary;
+use super::super::KodeWorkbench;
+use super::history::CursorHistoryEntry;
+pub(super) use super::search_scan::collect_bounded_matches;
+use super::search_scan::collect_matches_with_options;
 #[cfg(test)]
-use super::super::cursor::line_end_offset;
+pub(super) use super::search_scan::word_range_at;
 
-/// Chunk size used by bounded literal document search.
-const FIND_CHUNK_BYTES: usize = 64 * 1024;
-/// Maximum document bytes scanned by one interactive `find_in_active` call.
-const MAX_FIND_SCAN_BYTES: u64 = 16 * 1024 * 1024;
-/// Maximum matches collected by one interactive `find_in_active` call.
-const MAX_FIND_MATCHES: usize = 10_000;
-/// Maximum local bytes read on each side when double-clicking a word.
-#[cfg(test)]
-const WORD_SCAN_WINDOW_BYTES: u64 = 4 * 1024;
-
-/// Computes the word (or non-whitespace) byte range around `offset` inside a bounded line window.
-#[cfg(test)]
-pub(super) fn word_range_at(buffer: &TextBuffer, offset: u64) -> Option<(u64, u64)> {
-    let doc_len = buffer.len();
-    if doc_len == 0 {
-        return None;
-    }
-    let pos = buffer
-        .offset_to_line_col(ByteOffset(offset.min(doc_len)))
-        .ok()?;
-    let line_start = buffer.line_to_offset(pos.line).ok()?.0;
-    let line_end = line_end_offset(buffer, pos.line, line_start);
-    if line_end <= line_start {
-        return None;
-    }
-    let win_start = floor_utf8_boundary(
-        buffer,
-        offset
-            .saturating_sub(WORD_SCAN_WINDOW_BYTES)
-            .max(line_start),
-    )
-    .unwrap_or(line_start)
-    .max(line_start);
-    let win_end = offset.saturating_add(WORD_SCAN_WINDOW_BYTES).min(line_end);
-    let bytes = buffer
-        .read_range(ByteOffset(win_start), ByteOffset(win_end))
-        .ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    let rel = usize::try_from(offset.clamp(win_start, win_end).saturating_sub(win_start)).ok()?;
-    let target_idx = if rel < text.len() {
-        rel
-    } else {
-        text.char_indices().last()?.0
-    };
-    let pivot = text[target_idx..].chars().next()?;
-    if pivot.is_whitespace() {
-        return None;
-    }
-    let is_word = is_word_char(pivot);
-    let predicate = |ch: char| {
-        if is_word {
-            is_word_char(ch)
-        } else {
-            !ch.is_whitespace() && !is_word_char(ch)
-        }
-    };
-    let mut start_rel = target_idx;
-    for (idx, ch) in text[..target_idx].char_indices().rev() {
-        if predicate(ch) {
-            start_rel = idx;
-        } else {
-            break;
-        }
-    }
-    let mut end_rel = target_idx;
-    for (idx, ch) in text[target_idx..].char_indices() {
-        if predicate(ch) {
-            end_rel = target_idx + idx + ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    Some((
-        win_start.saturating_add(start_rel as u64),
-        win_start.saturating_add(end_rel as u64),
-    ))
+/// Search matching flags shared by inline Find & Replace controller APIs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FindOptions {
+    pub(crate) case_sensitive: bool,
+    pub(crate) whole_word: bool,
+    pub(crate) regex: bool,
 }
 
-/// Returns whether `ch` belongs to an identifier word token.
-#[cfg(test)]
-fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
+impl FindOptions {
+    /// Decodes packed flag bits (`1` = case-sensitive, `2` = whole-word, `4` = regex).
+    pub(crate) const fn from_bits(bits: u8) -> Self {
+        Self {
+            case_sensitive: bits & 1 != 0,
+            whole_word: bits & 2 != 0,
+            regex: bits & 4 != 0,
+        }
+    }
 }
 
-/// Collects ordered literal matches using bounded overlapping chunk reads.
-pub(super) fn collect_bounded_matches(
-    buffer: &TextBuffer,
-    query: &str,
-    case_sensitive: bool,
-) -> Vec<(u64, u64)> {
-    let doc_len = buffer.len().min(MAX_FIND_SCAN_BYTES);
-    let needle_bytes = query.len() as u64;
-    if doc_len == 0 || needle_bytes == 0 {
-        return Vec::new();
+impl KodeWorkbench {
+    /// Searches the active buffer using packed option bits (`1` = case, `2` = word, `4` = regex).
+    pub(crate) fn find_in_active_with_flags(
+        &self,
+        query: &str,
+        option_bits: u8,
+        from_offset: u64,
+        direction: SearchDirection,
+    ) -> Result<Option<(u64, u64, usize, usize)>, String> {
+        self.find_in_active_with_options(
+            query,
+            FindOptions::from_bits(option_bits),
+            from_offset,
+            direction,
+        )
     }
-    let overlap = needle_bytes
-        .saturating_mul(2)
-        .max(16)
-        .min(FIND_CHUNK_BYTES as u64 / 2);
-    let folded_query = if case_sensitive {
-        String::new()
-    } else {
-        query.to_lowercase()
-    };
-    let mut matches = Vec::new();
-    let mut pos = 0_u64;
-    while pos < doc_len && matches.len() < MAX_FIND_MATCHES {
-        let end = pos.saturating_add(FIND_CHUNK_BYTES as u64).min(doc_len);
-        let read_start = floor_utf8_boundary(buffer, pos).unwrap_or(pos);
-        let read_end = floor_utf8_boundary(buffer, end).unwrap_or(end);
-        if read_end <= read_start {
-            break;
+
+    /// Replaces the currently selected match using packed option bits and active revision check.
+    pub(crate) fn replace_current_match_with_flags(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        option_bits: u8,
+        expected_revision: u64,
+    ) -> Result<bool, String> {
+        self.replace_current_match(
+            query,
+            replacement,
+            FindOptions::from_bits(option_bits),
+            expected_revision,
+        )
+    }
+
+    /// Replaces all matches atomically in ONE `UndoTree` step using packed option bits.
+    pub(crate) fn replace_all_atomic_with_flags(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        option_bits: u8,
+        expected_revision: u64,
+    ) -> Result<usize, String> {
+        self.replace_all_atomic(
+            query,
+            replacement,
+            FindOptions::from_bits(option_bits),
+            expected_revision,
+        )
+    }
+
+    /// Searches the active buffer with full case/whole-word/regex support.
+    pub(crate) fn find_in_active_with_options(
+        &self,
+        query: &str,
+        options: FindOptions,
+        from_offset: u64,
+        direction: SearchDirection,
+    ) -> Result<Option<(u64, u64, usize, usize)>, String> {
+        if query.is_empty() {
+            return Ok(None);
         }
-        let Ok(bytes) = buffer.read_range(ByteOffset(read_start), ByteOffset(read_end)) else {
-            break;
+        let Some(tab) = self.active_tab() else {
+            return Ok(None);
         };
-        let Ok(chunk) = std::str::from_utf8(&bytes) else {
-            pos = end;
-            continue;
+        let matches = collect_matches_with_options(tab.buffer(), query, options)?;
+        if matches.is_empty() {
+            return Ok(None);
+        }
+        let total = matches.len();
+        let active_index = match direction {
+            SearchDirection::Forward => matches
+                .iter()
+                .position(|&(start, _)| start >= from_offset)
+                .unwrap_or(0),
+            SearchDirection::Backward => matches
+                .iter()
+                .rposition(|&(start, _)| start < from_offset)
+                .unwrap_or(total - 1),
         };
-        let local_matches = if case_sensitive {
-            find_exact_in_chunk(chunk, query)
-        } else {
-            find_folded_in_chunk(chunk, &folded_query)
+        let (start, end) = matches[active_index];
+        Ok(Some((start, end, active_index, total)))
+    }
+
+    /// Returns bounded matches intersecting `byte_range` for highlight projection.
+    #[allow(
+        dead_code,
+        reason = "Passed into EditorOverlayInput::find_matches by Integration Owner"
+    )]
+    pub(crate) fn visible_find_matches(
+        &self,
+        query: &str,
+        options: FindOptions,
+        byte_range: (u64, u64),
+        max_matches: usize,
+    ) -> Result<Vec<(u64, u64)>, String> {
+        if query.is_empty() || max_matches == 0 || byte_range.0 >= byte_range.1 {
+            return Ok(Vec::new());
+        }
+        let Some(tab) = self.active_tab() else {
+            return Ok(Vec::new());
         };
-        for (local_start, local_end) in local_matches {
-            let abs_start = read_start.saturating_add(local_start as u64);
-            let abs_end = read_start.saturating_add(local_end as u64);
-            if matches.last().is_some_and(|&(prev, _)| prev >= abs_start) {
-                continue;
-            }
-            matches.push((abs_start, abs_end));
-            if matches.len() >= MAX_FIND_MATCHES {
-                break;
-            }
-        }
-        if end >= doc_len {
-            break;
-        }
-        let advance = end.saturating_sub(overlap);
-        pos = if advance <= pos { end } else { advance };
+        let all = collect_matches_with_options(tab.buffer(), query, options)?;
+        Ok(all
+            .into_iter()
+            .filter(|&(s, e)| e > byte_range.0 && s < byte_range.1)
+            .take(max_matches)
+            .collect())
     }
-    matches
-}
 
-/// Finds exact non-overlapping byte ranges of `needle` inside one UTF-8 chunk.
-fn find_exact_in_chunk(chunk: &str, needle: &str) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut cursor = 0_usize;
-    while let Some(rel) = chunk[cursor..].find(needle) {
-        let start = cursor + rel;
-        let end = start + needle.len();
-        out.push((start, end));
-        cursor = end;
-    }
-    out
-}
-
-/// Finds case-insensitive matches in `chunk`, preserving original UTF-8 byte offsets.
-fn find_folded_in_chunk(chunk: &str, folded_needle: &str) -> Vec<(usize, usize)> {
-    let mut folded = String::with_capacity(chunk.len());
-    let mut starts = Vec::with_capacity(chunk.len() + 1);
-    let mut ends = Vec::with_capacity(chunk.len());
-    for (orig_start, ch) in chunk.char_indices() {
-        let orig_end = orig_start + ch.len_utf8();
-        for lower in ch.to_lowercase() {
-            let f_start = folded.len();
-            folded.push(lower);
-            for _ in f_start..folded.len() {
-                starts.push(orig_start);
-                ends.push(orig_end);
+    /// Replaces the currently selected match if it matches `query` at `expected_revision`.
+    pub(crate) fn replace_current_match(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        options: FindOptions,
+        expected_revision: u64,
+    ) -> Result<bool, String> {
+        if query.is_empty() {
+            return Ok(false);
+        }
+        let (sel_start, sel_end) = {
+            let Some((_, rev)) = self.active_document_identity() else {
+                return Ok(false);
+            };
+            if rev != expected_revision {
+                return Err("文档已变更，请重新查找后再替换".to_string());
             }
+            let Some((s, e)) = self.active_view_state().selection_range() else {
+                return Ok(false);
+            };
+            (s, e)
+        };
+        let is_exact_match = {
+            let Some(tab) = self.active_tab() else {
+                return Ok(false);
+            };
+            let matches = collect_matches_with_options(tab.buffer(), query, options)?;
+            matches.contains(&(sel_start, sel_end))
+        };
+        if !is_exact_match {
+            return Ok(false);
         }
+        self.apply_tracked_edit_with_cursor(
+            ByteOffset(sel_start),
+            ByteOffset(sel_end),
+            replacement,
+            true,
+            Some(sel_start.saturating_add(replacement.len() as u64)),
+        )?;
+        Ok(true)
     }
-    let mut out = Vec::new();
-    let mut cursor = 0_usize;
-    while let Some(rel) = folded[cursor..].find(folded_needle) {
-        let f_start = cursor + rel;
-        let f_end = f_start + folded_needle.len();
-        if let (Some(&orig_start), Some(&orig_end)) = (starts.get(f_start), ends.get(f_end - 1)) {
-            out.push((orig_start, orig_end));
+
+    /// Replaces all matches atomically in a SINGLE `UndoTree` step after validating `expected_revision`.
+    pub(crate) fn replace_all_atomic(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        options: FindOptions,
+        expected_revision: u64,
+    ) -> Result<usize, String> {
+        if query.is_empty() {
+            return Ok(0);
         }
-        cursor = f_end;
+        let document_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "there is no active document".to_string())?;
+        let current_rev = self
+            .active_tab()
+            .ok_or_else(|| "active document state is unavailable".to_string())?
+            .buffer()
+            .revision()
+            .raw();
+        if current_rev != expected_revision {
+            return Err("文档已变更，已取消全部替换".to_string());
+        }
+        let matches = {
+            let tab = self
+                .active_tab()
+                .ok_or_else(|| "active document state is unavailable".to_string())?;
+            collect_matches_with_options(tab.buffer(), query, options)?
+        };
+        if matches.is_empty() {
+            return Ok(0);
+        }
+        let count = matches.len();
+        let first_start = matches[0].0;
+        let last_end = matches[count - 1].1;
+        let edits: Vec<Edit> = matches
+            .iter()
+            .map(|&(s, e)| Edit::new(ByteOffset(s), ByteOffset(e), replacement))
+            .collect();
+        self.apply_multi_edit_atomic(document_id, edits, first_start, last_end)?;
+        Ok(count)
     }
-    out
+
+    /// Commits a validated non-overlapping edit batch as one lockstep `UndoTree` transition.
+    fn apply_multi_edit_atomic(
+        &mut self,
+        document_id: kode_core::services::DocumentId,
+        edits: Vec<Edit>,
+        first_start: u64,
+        last_end: u64,
+    ) -> Result<(), String> {
+        let before_offset = self.active_view_state().offset;
+        let before_views = self.capture_views_for_document(document_id);
+        let (next_offset, file_backed, prev_depth, reset_history, old_len, new_len) = {
+            let tab = self
+                .registry
+                .document_mut(document_id)
+                .ok_or_else(|| "active document state is unavailable".to_string())?;
+            let buffer = tab.buffer_mut();
+            let old_len = buffer.len();
+            let entry = self.undo_history.entry(document_id).or_default();
+            entry.tree.break_coalescing();
+            let prev_depth = entry.tree.undo_depth();
+            let tx = EditTransaction::new(buffer.revision(), edits.clone(), None, None);
+            let mut reset_history = false;
+            match entry.tree.apply(buffer, tx) {
+                Ok(()) => {}
+                Err(BufferError::StaleHistory) => {
+                    let mut fresh = UndoTree::new();
+                    let retry_tx = EditTransaction::new(buffer.revision(), edits, None, None);
+                    fresh
+                        .apply(buffer, retry_tx)
+                        .map_err(|error| format!("replace-all failed: {error}"))?;
+                    entry.tree = fresh;
+                    reset_history = true;
+                }
+                Err(error) => return Err(format!("replace-all failed: {error}")),
+            }
+            let new_len = tab.buffer().len();
+            let next_offset = first_start.min(new_len);
+            self.editor.refresh(tab)?;
+            let grammar_generation = self.editor.grammar_generation();
+            self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
+            let file_backed = tab.buffer().metadata().path().is_some();
+            (
+                next_offset,
+                file_backed,
+                prev_depth,
+                reset_history,
+                old_len,
+                new_len,
+            )
+        };
+        let suffix_after_last = old_len.saturating_sub(last_end);
+        let mapped_new_end = new_len.saturating_sub(suffix_after_last);
+        self.clear_active_selection();
+        self.clamp_views_for_document(document_id);
+        self.set_active_cursor_offset(next_offset);
+        let after_views = self.capture_views_for_document(document_id);
+        if let Some(entry) = self.undo_history.get_mut(&document_id) {
+            entry.record_transition(
+                prev_depth,
+                reset_history,
+                CursorHistoryEntry {
+                    before_cursor: before_offset,
+                    after_cursor: next_offset,
+                    edit_start: first_start,
+                    edit_old_end: last_end,
+                    edit_new_end: mapped_new_end,
+                    before_views,
+                    after_views,
+                },
+            );
+        }
+        if file_backed {
+            self.git_refresh_dirty = true;
+        }
+        Ok(())
+    }
 }
