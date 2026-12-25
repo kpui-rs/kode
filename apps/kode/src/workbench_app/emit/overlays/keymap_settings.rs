@@ -83,14 +83,14 @@ pub(crate) fn emit_preset_summary(
             let btn = node.child(14);
             w.begin_container(btn, styles.log_chip);
             w.on_click(reset);
+            w.a11y(kpui::prelude::SemanticRole::Button, "恢复默认快捷键");
             w.text_static(btn.child(1), context.styles.text.muted, "恢复默认");
             w.end();
         }
     });
 }
 
-/// Emits a concise inline keybinding conflict summary list for the Settings `Keys` page.
-#[allow(dead_code, reason = "Wired into full Keys settings table during Phase 3/4 integration")]
+/// Emits a concise inline keybinding conflict summary row for the Settings `Keys` page.
 pub(crate) fn emit_conflict_summary(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -111,11 +111,15 @@ pub(crate) fn emit_conflict_summary(
             context.styles.text.warn
         };
         w.text_styled(node.child(1), style, &summary);
+        for (idx, line) in format_conflict_lines(conflicts).into_iter().take(2).enumerate() {
+            w.text_styled(node.child(10 + idx as u64), context.styles.text.warn, &line);
+        }
         spacer(w, context, node.child(2));
         if let Some(reset) = restore_default {
             let btn = node.child(3);
             w.begin_container(btn, styles.log_chip);
             w.on_click(reset);
+            w.a11y(kpui::prelude::SemanticRole::Button, "恢复默认快捷键");
             w.text_static(btn.child(1), context.styles.text.body, "恢复默认");
             w.end();
         }
@@ -123,7 +127,6 @@ pub(crate) fn emit_conflict_summary(
 }
 
 /// Returns formatted single-line diagnostics for every detected keybinding conflict.
-#[allow(dead_code, reason = "Shared formatter for Settings Keys UI and unit tests")]
 #[must_use]
 pub(crate) fn format_conflict_lines(
     conflicts: &[kode_core::workbench::KeymapConflict],
