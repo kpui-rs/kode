@@ -9,6 +9,7 @@ use super::super::KodeWorkbench;
 use super::history::CursorHistoryEntry;
 pub(super) use super::search_scan::collect_bounded_matches;
 use super::search_scan::collect_matches_with_options;
+use crate::workbench_app::i18n::tr;
 #[cfg(test)]
 pub(super) use super::search_scan::word_range_at;
 
@@ -167,7 +168,7 @@ impl KodeWorkbench {
                 return Ok(false);
             };
             if rev != expected_revision {
-                return Err("文档已变更，请重新查找后再替换".to_string());
+                return Err(tr("search-doc-changed"));
             }
             let Some((s, e)) = self.active_view_state().selection_range() else {
                 return Ok(false);
@@ -216,7 +217,7 @@ impl KodeWorkbench {
             .revision()
             .raw();
         if current_rev != expected_revision {
-            return Err("文档已变更，已取消全部替换".to_string());
+            return Err(tr("search-err-replace-all-cancelled"));
         }
         let matches = {
             let tab = self

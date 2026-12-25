@@ -81,7 +81,12 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     );
 
     let all_text = texts(&session, &root);
-    assert!(all_text.iter().any(|t| t.starts_with("分支 / 标签")));
+    let refs_tpl = crate::workbench_app::i18n::tr_args(
+        "git-log-refs-heading",
+        &[("count", kode_core::i18n::ArgValue::Str("__N__"))],
+    );
+    let refs_prefix = refs_tpl.split("__N__").next().unwrap_or("");
+    assert!(all_text.iter().any(|t| t.starts_with(refs_prefix)));
     assert!(all_text.iter().any(|t| t == ".*"));
     assert!(all_text.iter().any(|t| t == "Cc"));
     assert!(all_text.iter().any(|t| t.contains("add diff_sample.rs")));
@@ -98,10 +103,11 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     let console = subtree(&session, key("kode/git_console/root"));
     assert!(!console.is_empty());
     let console_text = texts(&session, &console);
+    let console_header = crate::workbench_app::i18n::tr("git-log-console-header");
     assert!(
         console_text
             .iter()
-            .any(|t| t.contains("Git 控制台（已脱敏审计日志）"))
+            .any(|t| t.contains(&console_header))
     );
     assert!(
         console_text.iter().any(|t| t.contains("git log")),
@@ -186,9 +192,11 @@ fn diff_viewer_has_icon_only_toolbar_and_rejects_head_worktree_stage() {
     let toolbar = subtree(&session, key("kode/diff/toolbar"));
     assert_diff_toolbar_icons(&session, &toolbar);
     let toolbar_text = texts(&session, &toolbar);
+    let mode_wt = crate::workbench_app::i18n::tr("git-diff-mode-worktree");
+    let readonly = crate::workbench_app::i18n::tr("git-diff-readonly");
     assert!(toolbar_text.iter().any(|t| t == "HEAD"));
-    assert!(toolbar_text.iter().any(|t| t == "工作区"));
-    assert!(toolbar_text.iter().any(|t| t == "只读"));
+    assert!(toolbar_text.iter().any(|t| t == &mode_wt));
+    assert!(toolbar_text.iter().any(|t| t == &readonly));
     assert!(
         !toolbar_text
             .iter()

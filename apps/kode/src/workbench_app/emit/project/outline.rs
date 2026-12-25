@@ -18,6 +18,7 @@ use kpui::prelude::{IconId, NodeKey, SlotWriter};
 use super::super::common::{RenderContext, key, spacer};
 use crate::icons::KodeIcon;
 use crate::theme::metrics::{TREE_INDENT, TREE_ROW};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::ListViewport;
 
 const OUTLINE_HEADER_OVERHEAD_PX: f32 = 40.0;
@@ -113,7 +114,7 @@ pub(crate) fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>)
             writer.text_styled(node.child(2).child(3), context.styles.text.dim, &count);
         });
         if rows.is_empty() {
-            writer.text_static(node.child(1), context.styles.text.dim, "当前文件无符号");
+            writer.text_styled(node.child(1), context.styles.text.dim, &tr("explorer-outline-empty"));
         }
         for (slot, symbol) in rows.iter().enumerate() {
             emit_outline_row(writer, context, node.child(10 + slot as u64), symbol, dock_width);

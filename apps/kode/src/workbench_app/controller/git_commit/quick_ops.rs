@@ -8,11 +8,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static NEXT_BACKUP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+use kode_core::i18n::ArgValue;
 use kode_git::{GitCliRepo, StageCheckState};
 #[cfg(test)]
 use kode_git::{stage_whole_files, unstage_whole_files};
 
 use super::super::KodeWorkbench;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Recovery metadata recorded whenever a working-tree file is discarded with backup.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,10 +102,10 @@ impl AmendDraftState {
 fn validate_relative_path(relative_path: &str) -> Result<String, String> {
     let normalized = relative_path.replace('\\', "/").trim().to_owned();
     if normalized.is_empty() {
-        return Err("文件路径不能为空".to_owned());
+        return Err(tr("git-err-empty-path"));
     }
     if normalized.starts_with('/') || normalized.split('/').any(|seg| seg == "..") {
-        return Err(format!("非法文件路径: {relative_path}"));
+        return Err(tr_args("git-err-invalid-path", &[("path", ArgValue::Str(relative_path))]));
     }
     Ok(normalized)
 }
@@ -112,7 +114,7 @@ fn validate_relative_path(relative_path: &str) -> Result<String, String> {
 fn write_discard_backup(repo: &GitCliRepo, normalized_rel: &str) -> Result<(PathBuf, u64), String> {
     let src = repo.worktree_dir().join(normalized_rel);
     if !src.is_file() {
-        return Err(format!("文件不存在或不是常规文件: {normalized_rel}"));
+        return Err(tr_args("git-err-not-regular-file", &[("path", ArgValue::Str(normalized_rel))]));
     }
     let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -122,9 +124,15 @@ fn write_discard_backup(repo: &GitCliRepo, normalized_rel: &str) -> Result<(Path
     let seq = NEXT_BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
     let safe_name = normalized_rel.replace('/', "__");
     let backup_dir = repo.git_dir().join("kode-discard-backups");
-    std::fs::create_dir_all(&backup_dir).map_err(|error| format!("无法创建备份目录: {error}"))?;
+    std::fs::create_dir_all(&backup_dir).map_err(|error| {
+        let msg = error.to_string();
+        tr_args("git-err-create-backup-dir", &[("err", ArgValue::Str(&msg))])
+    })?;
     let backup_path = backup_dir.join(format!("{ts}-{nanos:09}-{seq}-{safe_name}.bak"));
-    std::fs::copy(&src, &backup_path).map_err(|error| format!("备份文件失败: {error}"))?;
+    std::fs::copy(&src, &backup_path).map_err(|error| {
+        let msg = error.to_string();
+        tr_args("git-err-backup-file", &[("err", ArgValue::Str(&msg))])
+    })?;
     Ok((backup_path, ts))
 }
 
@@ -169,12 +177,12 @@ impl KodeWorkbench {
             .iter()
             .find(|item| item.path() == normalized)
             .cloned()
-            .ok_or_else(|| format!("文件当前没有可还原的更改: {normalized}"))?;
+            .ok_or_else(|| tr_args("git-err-no-restore-changes", &[("path", ArgValue::Str(&normalized))]))?;
         if entry.stage_state() == StageCheckState::Conflict {
-            return Err(format!("冲突文件需先解决冲突后再还原: {normalized}"));
+            return Err(tr_args("git-err-conflict-before-restore", &[("path", ArgValue::Str(&normalized))]));
         }
         if entry.stage_state() == StageCheckState::FullyStaged && !entry.is_untracked() {
-            return Err(format!("文件仅在暂存区有更改，请先取消暂存: {normalized}"));
+            return Err(tr_args("git-err-unstage-before-restore", &[("path", ArgValue::Str(&normalized))]));
         }
         let repo = self
             .git
@@ -194,13 +202,13 @@ impl KodeWorkbench {
         if was_untracked {
             let target: PathBuf = repo.worktree_dir().join(Path::new(&normalized));
             std::fs::remove_file(&target).map_err(|error| {
-                format!(
-                    "移除未跟踪文件失败（备份保留在 {}）: {error}",
-                    backup_path.display()
-                )
+                let bak = backup_path.display().to_string();
+                let msg = error.to_string();
+                tr_args("git-err-remove-untracked", &[("path", ArgValue::Str(&bak)), ("err", ArgValue::Str(&msg))])
             })?;
             self.refresh_git_state();
         } else {
+            let bak = backup_path.display().to_string();
             self.git_log.spawn_commit_op(
                 vec![
                     "restore".to_owned(),
@@ -209,8 +217,8 @@ impl KodeWorkbench {
                     normalized.clone(),
                 ],
                 true,
-                format!("还原 {normalized}"),
-                format!("已还原 {normalized}（备份：{}）", backup_path.display()),
+                tr_args("git-notice-restore-label", &[("path", ArgValue::Str(&normalized))]),
+                tr_args("git-notice-restored", &[("path", ArgValue::Str(&normalized)), ("err", ArgValue::Str(&bak))]),
             )?;
         }
         Ok(DiscardBackupRecord {
@@ -267,7 +275,10 @@ impl KodeWorkbench {
         let existing = match std::fs::read_to_string(&gitignore_path) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(err) => return Err(format!("读取 .gitignore 失败: {err}")),
+            Err(err) => {
+                let msg = err.to_string();
+                return Err(tr_args("git-err-read-gitignore", &[("err", ArgValue::Str(&msg))]));
+            }
         };
         let anchored = format!("/{normalized}");
         let already_present = existing.lines().any(|line| {
@@ -283,8 +294,10 @@ impl KodeWorkbench {
         }
         updated.push_str(normalized);
         updated.push('\n');
-        std::fs::write(&gitignore_path, updated)
-            .map_err(|err| format!("写入 .gitignore 失败: {err}"))?;
+        std::fs::write(&gitignore_path, updated).map_err(|err| {
+            let msg = err.to_string();
+            tr_args("git-err-write-gitignore", &[("err", ArgValue::Str(&msg))])
+        })?;
         Ok(true)
     }
 
@@ -294,8 +307,10 @@ impl KodeWorkbench {
             .git
             .repo()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        kode_git::resolve_default_push_target(repo)
-            .map_err(|error| format!("无法解析推送目标: {error}"))
+        kode_git::resolve_default_push_target(repo).map_err(|error| {
+            let msg = error.to_string();
+            tr_args("git-err-resolve-push-target", &[("err", ArgValue::Str(&msg))])
+        })
     }
 
     /// Inspects cached repository state to compute Undo Last Commit guards without blocking.
@@ -373,6 +388,6 @@ pub(super) fn toggle_amend(state: &mut crate::workbench_app::messages::Workbench
     };
     state.amend_draft.draft_edited_by_user = !composer.amend && !composer.text().trim().is_empty();
     if !was_amend && composer.amend && had_draft {
-        state.shell.notice = Some("已启用 Amend，原草稿已暂存并将在取消时恢复".to_owned());
+        state.shell.notice = Some(tr("git-notice-amend-draft-kept"));
     }
 }

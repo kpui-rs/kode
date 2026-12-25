@@ -85,7 +85,10 @@ impl Drop for UiTempRepo {
 fn formats_detached_head_and_truncates_long_branch_names() {
     assert_eq!(
         format_detached_head("abcdef1234567890"),
-        "游离 HEAD @ abcdef1"
+        tr_args(
+            "git-branch-detached-at",
+            &[("short", ArgValue::Str("abcdef1"))],
+        )
     );
     assert_eq!(truncate_branch_name("main", 16), "main");
     assert_eq!(
@@ -148,7 +151,10 @@ fn branch_picker_no_24_cap_and_fuzzy_rank() {
         .collect();
     assert_eq!(
         create_branch_fallback_label_for_names(&all_names, "hotfix/urgent"),
-        Some("Create branch \"hotfix/urgent\"".to_owned())
+        Some(tr_args(
+            "git-branch-create-fallback",
+            &[("branch", ArgValue::Str("hotfix/urgent"))],
+        ))
     );
     assert_eq!(
         create_branch_fallback_label_for_names(&all_names, "feature/x"),

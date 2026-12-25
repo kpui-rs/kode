@@ -11,6 +11,7 @@ mod tests;
 mod w9_tests;
 
 use kode_buffer::SaveOutcome;
+use kode_core::i18n::ArgValue;
 use kode_git::{
     GitObjectId, PushOutcome, StageCheckState, UpdateOutcome, checkout_branch, commit_checked,
     create_branch, push_commit_oid, resolve_default_push_target, stage_folder, stage_whole_files,
@@ -19,6 +20,7 @@ use kode_git::{
 
 pub(crate) use self::reduce::reduce_git_commit_message;
 use super::KodeWorkbench;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Whether a verified commit should immediately attempt an oid-bound push.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,15 +276,22 @@ impl KodeWorkbench {
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
         let oid = repo
             .status()
-            .map_err(|error| format!("Git status failed: {error}"))?
+            .map_err(|error| {
+                let msg = error.to_string();
+                tr_args("git-err-status-failed", &[("err", ArgValue::Str(&msg))])
+            })?
             .branch()
             .head_oid()
             .cloned()
-            .ok_or_else(|| "cannot push an unborn branch".to_owned())?;
-        let (remote, branch) = resolve_default_push_target(repo)
-            .map_err(|error| format!("cannot resolve push target: {error}"))?;
-        let outcome = push_commit_oid(repo, &oid, &remote, &branch)
-            .map_err(|error| format!("push failed: {error}"))?;
+            .ok_or_else(|| tr("git-err-unborn-push"))?;
+        let (remote, branch) = resolve_default_push_target(repo).map_err(|error| {
+            let msg = error.to_string();
+            tr_args("git-err-push-target", &[("err", ArgValue::Str(&msg))])
+        })?;
+        let outcome = push_commit_oid(repo, &oid, &remote, &branch).map_err(|error| {
+            let msg = error.to_string();
+            tr_args("git-err-push-failed", &[("err", ArgValue::Str(&msg))])
+        })?;
         self.refresh_git_state();
         Ok(outcome)
     }

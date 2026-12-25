@@ -12,6 +12,7 @@ pub(crate) mod log_models;
 #[cfg(test)]
 pub(crate) use self::graph_lanes_ui::{LaneCellKind, lane_cells_for_row};
 
+use kode_core::i18n::ArgValue;
 use kode_git::{GitRefEntry, GitRefKind};
 use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
 
@@ -23,6 +24,7 @@ use super::super::common::{
     RenderContext, command_action, g3_action, icon_button, icon_source_button, key, spacer,
 };
 use crate::icons::KodeIcon;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::input::splitters::{SplitterId, layout_override_fixed_w};
 use crate::workbench_app::layout_prefs::GitPaneVisibility;
 use crate::workbench_app::messages::{Command, G3Command};
@@ -51,42 +53,42 @@ pub(crate) const fn rail_icon_specs() -> [RailIconSpec; 8] {
         RailIconSpec {
             icon: KodeIcon::CollapseAll,
             target: RailActionTarget::G3(G3Command::GitLogToggleTreeCollapse),
-            tooltip: "折叠/展开分支树",
+            tooltip: "git-log-rail-toggle-tree",
         },
         RailIconSpec {
             icon: KodeIcon::Plus,
             target: RailActionTarget::Shared(Command::ToggleBranchPopup),
-            tooltip: "新建/切换分支",
+            tooltip: "git-log-rail-new-branch",
         },
         RailIconSpec {
             icon: KodeIcon::GitPull,
             target: RailActionTarget::G3(G3Command::GitLogFetch),
-            tooltip: "拉取远程引用 (Fetch)",
+            tooltip: "git-log-rail-fetch",
         },
         RailIconSpec {
             icon: KodeIcon::Trash,
             target: RailActionTarget::G3(G3Command::GitLogClearFilters),
-            tooltip: "清除全部筛选条件",
+            tooltip: "git-log-rail-clear-filters",
         },
         RailIconSpec {
             icon: KodeIcon::Locate,
             target: RailActionTarget::G3(G3Command::GitLogLocateHead),
-            tooltip: "定位当前 HEAD 提交",
+            tooltip: "git-log-rail-locate-head",
         },
         RailIconSpec {
             icon: KodeIcon::Settings,
             target: RailActionTarget::G3(G3Command::GitLogToggleOptions),
-            tooltip: "分支视图选项",
+            tooltip: "git-log-rail-options",
         },
         RailIconSpec {
             icon: KodeIcon::ExpandAll,
             target: RailActionTarget::G3(G3Command::GitLogExpandAll),
-            tooltip: "展开所有变更目录",
+            tooltip: "git-log-rail-expand-all",
         },
         RailIconSpec {
             icon: KodeIcon::CollapseAll,
             target: RailActionTarget::G3(G3Command::GitLogCollapseAll),
-            tooltip: "折叠所有变更目录",
+            tooltip: "git-log-rail-collapse-all",
         },
     ]
 }
@@ -166,11 +168,7 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
     let root = key("kode/git_console/root");
     writer.container(root, styles.log_center_pane, |writer| {
         writer.container(root.child(1), styles.log_filter_bar, |writer| {
-            writer.text_static(
-                root.child(1).child(1),
-                context.styles.text.muted,
-                "Git 控制台（已脱敏审计日志）",
-            );
+            writer.text_styled(root.child(1).child(1), context.styles.text.muted, &tr("git-log-console-header"));
             spacer(writer, context, root.child(1).child(3));
             icon_button(
                 writer,
@@ -185,7 +183,7 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
         writer.end();
         let entries = &context.view.git_log.console_entries;
         if entries.is_empty() {
-            writer.text_static(root.child(3), context.styles.text.dim, "暂无 Git 执行记录");
+            writer.text_styled(root.child(3), context.styles.text.dim, &tr("git-log-console-empty"));
             return;
         }
         // Expose full 2,000-entry redacted ring buffer (no legacy `.take(60)` cap).
@@ -292,7 +290,7 @@ fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
             writer.set_layout_override(ov);
         }
     }
-    let heading = format!("分支 / 标签 · {}", data.refs.len());
+    let heading = tr_args("git-log-refs-heading", &[("count", ArgValue::Int(data.refs.len() as i64))]);
     writer.text_styled(node.child(1), context.styles.text.dim, &heading);
     if context.shell.git_options_open {
         emit_options_popover(writer, context, node.child(2));
@@ -303,8 +301,13 @@ fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
         writer.container(list, styles.log_center_pane, |writer| {
             for row in &flat_rows[vp.visible_range()] {
                 match row {
-                    RefRow::Header(title, gid) => {
-                        writer.text_styled(list.child(*gid), context.styles.text.dim, title);
+                    RefRow::Header(title_key, gid) => {
+                        let title = if *title_key == "HEAD" {
+                            (*title_key).to_owned()
+                        } else {
+                            tr(title_key)
+                        };
+                        writer.text_styled(list.child(*gid), context.styles.text.dim, &title);
                     }
                     RefRow::Entry(index, entry) => {
                         emit_ref_entry(
@@ -343,9 +346,9 @@ fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
 fn collect_ref_rows(refs: &[GitRefEntry]) -> Vec<RefRow<'_>> {
     let groups = [
         (GitRefKind::Head, "HEAD", 10_u64),
-        (GitRefKind::Local, "本地", 11_u64),
-        (GitRefKind::Remote, "远程", 12_u64),
-        (GitRefKind::Tag, "标签", 13_u64),
+        (GitRefKind::Local, "git-log-ref-local", 11_u64),
+        (GitRefKind::Remote, "git-log-ref-remote", 12_u64),
+        (GitRefKind::Tag, "git-log-ref-tag", 13_u64),
     ];
     let mut rows = Vec::new();
     for (kind, title, gid) in groups {
@@ -414,29 +417,21 @@ fn emit_options_popover(writer: &mut SlotWriter, context: &RenderContext<'_>, no
             node.child(1),
             context.styles.shell.frame.fit_row,
             |writer| {
-                writer.text_static(
-                    node.child(1).child(1),
-                    context.styles.text.title,
-                    "分支视图选项",
-                );
+                writer.text_styled(node.child(1).child(1), context.styles.text.title, &tr("git-log-options-title"));
                 spacer(writer, context, node.child(1).child(2));
                 let close = node.child(1).child(3);
                 writer.begin_container(close, styles.log_chip);
                 writer.on_click(g3_action(context, G3Command::GitLogToggleOptions));
-                writer.text_static(close.child(1), context.styles.text.muted, "关闭");
+                writer.text_styled(close.child(1), context.styles.text.muted, &tr("git-commit-close"));
                 writer.end();
             },
         );
-        writer.text_static(
-            node.child(2),
-            context.styles.text.dim,
-            "点击分支：筛选提交图",
-        );
+        writer.text_styled(node.child(2), context.styles.text.dim, &tr("git-log-options-hint"));
         let group_btn = node.child(3);
         let group_label = if tree_mode {
-            "目录分组：开启"
+            tr("git-log-options-tree-on")
         } else {
-            "目录分组：平铺"
+            tr("git-log-options-tree-flat")
         };
         writer.begin_container(
             group_btn,
@@ -447,17 +442,17 @@ fn emit_options_popover(writer: &mut SlotWriter, context: &RenderContext<'_>, no
             },
         );
         writer.on_click(g3_action(context, G3Command::GitLogToggleTreeFlat));
-        writer.text_static(
+        writer.text_styled(
             group_btn.child(1),
             if tree_mode {
                 context.styles.text.accent
             } else {
                 context.styles.text.muted
             },
-            group_label,
+            &group_label,
         );
         writer.end();
-        writer.text_static(node.child(4), context.styles.text.dim, "显示标签：已启用");
+        writer.text_styled(node.child(4), context.styles.text.dim, &tr("git-log-options-tags-enabled"));
     });
 }
 

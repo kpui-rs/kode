@@ -41,3 +41,5 @@ explorer-trash-safe-note = 若系统回收站不可用，Kode 将保留原文件
 explorer-tree-a11y = 文件树
 explorer-tree-empty = 暂无文件
 explorer-dir-read-failed = 无法读取目录 { $path }: { $err }
+
+explorer-outline-empty = 当前文件无符号

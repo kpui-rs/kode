@@ -378,7 +378,10 @@ fn git_log_truncates_long_subjects_uses_ref_count_and_clamps_visible_rows() {
     assert!(GitLogController::visible_graph_rows_for(600.0) >= 20);
     let ref_count = session.controller.borrow().git_log().refs.len();
     let texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
-    let expected_heading = format!("分支 / 标签 · {ref_count}");
+    let expected_heading = crate::workbench_app::i18n::tr_args(
+        "git-log-refs-heading",
+        &[("count", kode_core::i18n::ArgValue::Int(ref_count as i64))],
+    );
     assert!(
         texts.iter().any(|t| t == &expected_heading),
         "expected '{expected_heading}' in refs header, got: {texts:?}"
