@@ -94,24 +94,24 @@ impl TabContextMenuAction {
         }
     }
 
-    /// Returns the label for this menu entry.
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Close => "关闭",
-            Self::CloseOthers => "关闭其他",
-            Self::CloseToRight => "关闭右侧",
-            Self::CloseToLeft => "关闭左侧",
-            Self::CloseSaved => "关闭已保存",
-            Self::CloseAll => "全部关闭",
-            Self::TogglePin => "固定/取消固定",
-            Self::Rename => "重命名",
-            Self::OpenInSecondarySplit => "在右侧分屏打开",
-            Self::SplitDown => "在下方分屏打开",
-            Self::MoveToNewWindow => "移至新窗口",
-            Self::CopyPath => "复制路径",
-            Self::CopyRelativePath => "复制相对路径",
-            Self::RevealInExplorer => "在文件管理器显示",
-        }
+    /// Returns the localized label for this menu entry.
+    pub(crate) fn label(self) -> String {
+        crate::workbench_app::i18n::tr(match self {
+            Self::Close => "editor-tab-menu-close",
+            Self::CloseOthers => "editor-tab-menu-close-others",
+            Self::CloseToRight => "editor-tab-menu-close-right",
+            Self::CloseToLeft => "editor-tab-menu-close-left",
+            Self::CloseSaved => "editor-tab-menu-close-saved",
+            Self::CloseAll => "editor-tab-menu-close-all",
+            Self::TogglePin => "editor-tab-menu-toggle-pin",
+            Self::Rename => "editor-tab-menu-rename",
+            Self::OpenInSecondarySplit => "editor-tab-menu-split-right",
+            Self::SplitDown => "editor-tab-menu-split-down",
+            Self::MoveToNewWindow => "editor-tab-menu-move-window",
+            Self::CopyPath => "editor-tab-menu-copy-path",
+            Self::CopyRelativePath => "editor-tab-menu-copy-rel",
+            Self::RevealInExplorer => "editor-tab-menu-reveal",
+        })
     }
 
     /// Returns the `IntelliJ` IDEA Windows shortcut hint displayed beside this entry.
@@ -348,7 +348,8 @@ fn emit_menu_row(
         writer.on_click(command_action(context, Command::Noop));
     }
     writer.icon_source(row.child(1), action.icon_source(), icon_fg);
-    writer.text_styled(row.child(2), fg, action.label());
+    let label = action.label();
+    writer.text_styled(row.child(2), fg, &label);
     spacer(writer, context, row.child(3));
     if !action.shortcut().is_empty() {
         writer.text_styled(row.child(4), context.styles.text.dim, action.shortcut());

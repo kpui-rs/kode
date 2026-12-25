@@ -71,12 +71,12 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
                 writer.text_styled(node.child(3), context.styles.text.title, label);
             },
         );
-        let close_label = "返回源码";
+        let close_label = crate::workbench_app::i18n::tr("editor-preview-back-source");
         text_button(
             writer,
             node.child(4),
-            context.styles.shell.controls.button_for(close_label, false),
-            close_label,
+            context.styles.shell.controls.button_for(&close_label, false),
+            &close_label,
             context.styles.text.body,
             command_action(context, Command::ClosePreview),
         );

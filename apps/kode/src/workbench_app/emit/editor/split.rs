@@ -289,15 +289,13 @@ fn emit_pane_surface(
         context.styles.shell.editor.lines_col,
         |writer| {
             if !pane.has_document {
-                writer.text_static(
-                    lines_node.child(1),
-                    context.styles.text.dim,
-                    "打开文件以开始编辑",
-                );
+                let msg = crate::workbench_app::i18n::tr("editor-empty-open-file");
+                writer.text_styled(lines_node.child(1), context.styles.text.dim, &msg);
             } else if let Some(error) = pane.error {
                 writer.text_styled(lines_node.child(2), context.styles.text.error, error);
             } else if pane.lines.is_empty() {
-                writer.text_static(lines_node.child(3), context.styles.text.dim, "空文件");
+                let msg = crate::workbench_app::i18n::tr("editor-empty-file");
+                writer.text_styled(lines_node.child(3), context.styles.text.dim, &msg);
             } else {
                 emit_pane_lines(
                     writer,

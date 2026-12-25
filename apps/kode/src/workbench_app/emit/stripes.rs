@@ -35,13 +35,14 @@ fn emit_stripe(writer: &mut SlotWriter, context: &RenderContext<'_>, left: bool)
     } else {
         [StripeZone::RightTop, StripeZone::RightBottom]
     };
-    let (stripe_key, stripe_label) = if left {
-        ("kode/stripe/left", "左侧工具栏")
+    let (stripe_key, stripe_label_key) = if left {
+        ("kode/stripe/left", "common-stripe-left-toolbar")
     } else {
-        ("kode/stripe/right", "右侧工具栏")
+        ("kode/stripe/right", "common-stripe-right-toolbar")
     };
+    let stripe_label = crate::workbench_app::i18n::tr(stripe_label_key);
     writer.begin_container(key(stripe_key), context.styles.shell.frame.stripe);
-    writer.a11y(SemanticRole::Toolbar, stripe_label);
+    writer.a11y(SemanticRole::Toolbar, &stripe_label);
     for zone in zones {
         emit_zone(writer, context, zone);
     }

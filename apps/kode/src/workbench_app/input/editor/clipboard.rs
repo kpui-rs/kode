@@ -335,7 +335,9 @@ fn paste_into_commit(state: &mut WorkbenchState, text: &str) -> bool {
         .saturating_add(normalized.len())
         > MAX_COMMIT_BYTES
     {
-        state.shell.notice = Some("提交说明超出 16 KiB 上限，已取消粘贴".to_string());
+        state.shell.notice = Some(crate::workbench_app::i18n::tr(
+            "editor-clipboard-commit-too-large",
+        ));
         return true;
     }
     state.shell.commit_message.push_str(&normalized);
@@ -398,7 +400,9 @@ pub(in crate::workbench_app::input) fn handle_clipboard_write_result(
         return false;
     }
     if !succeeded {
-        state.shell.notice = Some("剪贴板写入失败，已保留原选中文本".to_string());
+        state.shell.notice = Some(crate::workbench_app::i18n::tr(
+            "editor-clipboard-write-failed",
+        ));
         return true;
     }
     let valid = editor_owns_input(state)

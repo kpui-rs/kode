@@ -64,10 +64,12 @@ pub(crate) fn emit_with_context_menu(
     );
 
     writer.begin_container(node, context.styles.shell.dock.body);
-    writer.a11y(SemanticRole::Tree, "文件树");
+    let tree_a11y = crate::workbench_app::i18n::tr("explorer-tree-a11y");
+    writer.a11y(SemanticRole::Tree, &tree_a11y);
     {
         if rows.is_empty() {
-            writer.text_static(node.child(1), context.styles.text.dim, "暂无文件");
+            let empty = crate::workbench_app::i18n::tr("explorer-tree-empty");
+            writer.text_styled(node.child(1), context.styles.text.dim, &empty);
         }
         for row in &rows {
             emit_row(writer, context, row, secondary_route);

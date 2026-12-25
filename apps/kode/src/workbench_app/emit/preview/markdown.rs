@@ -314,7 +314,8 @@ fn emit_toc_rail(
     toc: &[TocItem],
 ) {
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.text_static(node.child(1), context.styles.text.title, "目录 (TOC)");
+        let toc_title = crate::workbench_app::i18n::tr("editor-preview-toc");
+        writer.text_styled(node.child(1), context.styles.text.title, &toc_title);
         for (idx, item) in toc.iter().take(64).enumerate() {
             let indent = "  ".repeat(usize::from(item.level.saturating_sub(1)));
             let label = format!("{indent}{}", item.title);

@@ -40,21 +40,18 @@ impl Drop for Scratch {
 #[test]
 fn context_menu_contains_all_eleven_required_actions_in_order() {
     let expected = [
-        (ExplorerMenuAction::NewFile, "新建文件"),
-        (ExplorerMenuAction::NewFolder, "新建文件夹"),
-        (ExplorerMenuAction::Rename, "重命名 (F2)"),
-        (ExplorerMenuAction::Trash, "删除到回收站"),
-        (ExplorerMenuAction::Cut, "剪切"),
-        (ExplorerMenuAction::Copy, "复制"),
-        (ExplorerMenuAction::Paste, "粘贴"),
-        (ExplorerMenuAction::CopyPath, "复制路径"),
-        (ExplorerMenuAction::CopyRelativePath, "复制相对路径"),
-        (ExplorerMenuAction::CopyAsPrompt, "作为提示词复制"),
-        (ExplorerMenuAction::OpenInTerminal, "在终端打开"),
-        (
-            ExplorerMenuAction::RevealInFileManager,
-            "在资源管理器中显示",
-        ),
+        (ExplorerMenuAction::NewFile, "explorer-menu-new-file"),
+        (ExplorerMenuAction::NewFolder, "explorer-menu-new-folder"),
+        (ExplorerMenuAction::Rename, "explorer-menu-rename-f2"),
+        (ExplorerMenuAction::Trash, "explorer-menu-trash-bin"),
+        (ExplorerMenuAction::Cut, "explorer-menu-cut"),
+        (ExplorerMenuAction::Copy, "explorer-menu-copy"),
+        (ExplorerMenuAction::Paste, "explorer-menu-paste"),
+        (ExplorerMenuAction::CopyPath, "explorer-menu-copy-path"),
+        (ExplorerMenuAction::CopyRelativePath, "explorer-menu-copy-rel-path"),
+        (ExplorerMenuAction::CopyAsPrompt, "explorer-menu-copy-prompt"),
+        (ExplorerMenuAction::OpenInTerminal, "explorer-menu-open-terminal"),
+        (ExplorerMenuAction::RevealInFileManager, "explorer-menu-reveal"),
     ];
     let actual: Vec<_> = EXPLORER_CONTEXT_MENU
         .iter()

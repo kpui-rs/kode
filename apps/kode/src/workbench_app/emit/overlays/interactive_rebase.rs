@@ -105,11 +105,15 @@ pub(crate) fn emit_interactive_rebase_dialog(
     }
     writer.on_click(command_action(context, Command::Noop));
 
-    writer.text_static(dialog.child(1), context.styles.text.title, "交互式变基");
+    let title = crate::workbench_app::i18n::tr("common-rebase-title");
+    writer.text_styled(dialog.child(1), context.styles.text.title, &title);
 
     let pushed = state.plan.pushed_count();
     if pushed > 0 {
-        let warning = format!("包含 {pushed} 个已推送提交 — 改写历史将需要 --force-with-lease");
+        let warning = crate::workbench_app::i18n::tr_args(
+            "common-rebase-pushed-warning",
+            &[("count", kode_core::i18n::ArgValue::Int(pushed as i64))],
+        );
         writer.container(dialog.child(2), styles.log_options_bar, |w| {
             w.text_styled(dialog.child(2).child(1), context.styles.text.warn, &warning);
         });
@@ -182,14 +186,14 @@ fn emit_rebase_footer(
         if let Some(up) = routes.move_up {
             w.on_click(up.bind(state.selected_row as u64));
         }
-        w.text_static(up_btn.child(1), context.styles.text.muted, "Alt+Up");
+        w.text_static(up_btn.child(1), context.styles.text.muted, "Alt+Up"); // I18N-ALLOW: shortcut chord
         w.end();
         let down_btn = footer.child(2);
         w.begin_container(down_btn, styles.log_chip);
         if let Some(down) = routes.move_down {
             w.on_click(down.bind(state.selected_row as u64));
         }
-        w.text_static(down_btn.child(1), context.styles.text.muted, "Alt+Down");
+        w.text_static(down_btn.child(1), context.styles.text.muted, "Alt+Down"); // I18N-ALLOW: shortcut chord
         w.end();
         spacer(w, context, footer.child(3));
         let cancel_btn = footer.child(4);
@@ -197,7 +201,8 @@ fn emit_rebase_footer(
         if let Some(cancel) = routes.cancel {
             w.on_click(cancel);
         }
-        w.text_static(cancel_btn.child(1), context.styles.text.body, "取消");
+        let cancel_lbl = crate::workbench_app::i18n::tr("common-cancel");
+        w.text_styled(cancel_btn.child(1), context.styles.text.body, &cancel_lbl);
         w.end();
         let start_btn = footer.child(5);
         w.begin_container(
@@ -213,14 +218,15 @@ fn emit_rebase_footer(
         {
             w.on_click(confirm.bind(0));
         }
-        w.text_static(
+        let start_lbl = crate::workbench_app::i18n::tr("common-rebase-start");
+        w.text_styled(
             start_btn.child(1),
             if state.can_start() {
                 context.styles.text.accent
             } else {
                 context.styles.text.dim
             },
-            "开始变基",
+            &start_lbl,
         );
         w.end();
     });

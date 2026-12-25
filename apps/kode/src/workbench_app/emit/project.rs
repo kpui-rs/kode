@@ -74,7 +74,12 @@ fn emit_dock(writer: &mut SlotWriter, context: &RenderContext<'_>, area: DockAre
     };
     writer.begin_container(node, style);
     writer.on_wheel(context.routes.w10.node_wheel.bind(wheel_tag));
-    writer.a11y(SemanticRole::Pane, &format!("{}面板", dock.active.label()));
+    let active_lbl = dock.active.label();
+    let pane_a11y = crate::workbench_app::i18n::tr_args(
+        "common-dock-panel-a11y",
+        &[("panel", kode_core::i18n::ArgValue::Str(&active_lbl))],
+    );
+    writer.a11y(SemanticRole::Pane, &pane_a11y);
     if let Some(w10) = context.w10 {
         let vis = crate::workbench_app::shell_state::SideDockVisibility {
             left: context.left_visible,
@@ -106,7 +111,11 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
     let title = panel.label();
     let title = title.as_str();
     writer.begin_container(node, context.styles.shell.dock.header);
-    writer.a11y(SemanticRole::Toolbar, &format!("{}工具栏", title));
+    let toolbar_a11y = crate::workbench_app::i18n::tr_args(
+        "common-dock-toolbar-a11y",
+        &[("title", kode_core::i18n::ArgValue::Str(title))],
+    );
+    writer.a11y(SemanticRole::Toolbar, &toolbar_a11y);
     {
         if panel == PanelId::Project && !context.view.title.is_empty() {
             let ws_name = super::topbar::truncate_display_units(&context.view.title, 10.0);
@@ -126,16 +135,17 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
             context.styles.shell.frame.topbar_group,
             |writer| {
                 if panel == PanelId::Project {
-                    for (index, (icon, label, command)) in [
-                        (IconId::NewFile, "新建文件", Command::NewFile),
-                        (IconId::NewFolder, "新建文件夹", Command::NewFolder),
-                        (IconId::Refresh, "刷新文件树", Command::RefreshExplorer),
-                        (IconId::CollapseAll, "全部折叠", Command::CollapseAllDirs),
-                        (IconId::Locate, "定位当前文件", Command::LocateActiveFile),
+                    for (index, (icon, label_key, command)) in [
+                        (IconId::NewFile, "explorer-header-new-file", Command::NewFile),
+                        (IconId::NewFolder, "explorer-header-new-folder", Command::NewFolder),
+                        (IconId::Refresh, "explorer-header-refresh", Command::RefreshExplorer),
+                        (IconId::CollapseAll, "explorer-header-collapse-all", Command::CollapseAllDirs),
+                        (IconId::Locate, "explorer-header-locate", Command::LocateActiveFile),
                     ]
                     .into_iter()
                     .enumerate()
                     {
+                        let label = crate::workbench_app::i18n::tr(label_key);
                         icon_button_a11y(
                             writer,
                             node.child(10 + index as u64),
@@ -143,16 +153,17 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
                             icon,
                             context.styles.text.muted,
                             command_action(context, command),
-                            (SemanticRole::Button, label),
+                            (SemanticRole::Button, &label),
                         );
                     }
                 }
-                let (more_label, more_action) = if panel == PanelId::Project {
-                    ("更多文件操作", command_action(context, Command::ToggleExplorerMenu))
+                let (more_label_key, more_action) = if panel == PanelId::Project {
+                    ("common-dock-more-files", command_action(context, Command::ToggleExplorerMenu))
                 } else {
                     let zone = context.shell.placement(panel).zone;
-                    ("更多面板操作", context.routes.toggle_overflow.bind(zone_raw(zone)))
+                    ("common-dock-more-panels", context.routes.toggle_overflow.bind(zone_raw(zone)))
                 };
+                let more_label = crate::workbench_app::i18n::tr(more_label_key);
                 icon_button_a11y(
                     writer,
                     node.child(30),
@@ -160,7 +171,7 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
                     IconId::MoreVertical,
                     context.styles.text.muted,
                     more_action,
-                    (SemanticRole::Button, more_label),
+                    (SemanticRole::Button, &more_label),
                 );
             },
         );
