@@ -3,7 +3,7 @@
 
 //! Controller-backed global Search panel with grouped collapsible hits, `GlobFilter`, and Replace UI.
 
-mod styles;
+pub(crate) mod styles;
 mod toolbar;
 mod tree;
 

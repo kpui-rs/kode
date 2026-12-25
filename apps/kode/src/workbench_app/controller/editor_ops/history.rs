@@ -41,6 +41,32 @@ pub(crate) struct DocumentUndoState {
 }
 
 impl DocumentUndoState {
+    /// Applies one non-coalescing transaction and clears stale cursor snapshots.
+    pub(crate) fn apply_external_transaction(
+        &mut self,
+        buffer: &mut kode_buffer::TextBuffer,
+        tx: kode_buffer::EditTransaction,
+    ) -> Result<(), String> {
+        self.tree.break_coalescing();
+        let reset_history = match self.tree.apply(buffer, tx.clone()) {
+            Ok(()) => false,
+            Err(kode_buffer::BufferError::StaleHistory) => {
+                let mut fresh = UndoTree::new();
+                fresh
+                    .apply(buffer, tx)
+                    .map_err(|e| format!("dirty replace rejected: {e}"))?;
+                self.tree = fresh;
+                true
+            }
+            Err(error) => return Err(format!("dirty replace rejected: {error}")),
+        };
+        if reset_history {
+            self.undo_cursors.clear();
+        }
+        self.redo_cursors.clear();
+        Ok(())
+    }
+
     /// Records one transition aligned with `UndoTree` push, coalesce, and reset behavior.
     pub(super) fn record_transition(
         &mut self,

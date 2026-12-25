@@ -1,0 +1,298 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Wave 8 event bridge for Quick Open shortcuts/modal, `FolderDialogResult`, and `HostActionError`.
+
+use kpui::platform::PlatformEvent;
+
+use super::quick_open::{
+    QuickOpenInputOutcome, handle_quick_open_key, handle_quick_open_text, match_quick_open_shortcut,
+};
+use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::messages::reduce_w8::{
+    apply_quick_open_accept, open_quick_open, sync_quick_open_after_workspace_switch,
+};
+
+/// Handles Wave 8 platform events before standard routing, returning `Some(rebuild)` when consumed.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Flat exhaustive routing for Wave 8 folder dialog, host errors, and Quick Open"
+)]
+pub(super) fn try_handle_w8_event(
+    state: &mut WorkbenchState,
+    event: &PlatformEvent,
+) -> Option<bool> {
+    match event {
+        PlatformEvent::FolderDialogResult {
+            window,
+            request_id,
+            path,
+        } => {
+            if *window != state.window_id || *request_id != state.shell.w6.folder_dialog_req_id {
+                return Some(false);
+            }
+            state.shell.w6.folder_dialog_req_id = 0;
+            let Some(folder) = path else {
+                return Some(false);
+            };
+            let result = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "workbench controller is already borrowed".to_string())
+                .and_then(|mut c| {
+                    c.switch_workspace_root(std::path::Path::new(folder))?;
+                    Ok((c.workspace_gen(), c.workspace_title()))
+                });
+            match result {
+                Ok((ws_gen, title)) => {
+                    sync_quick_open_after_workspace_switch(state, ws_gen, &title);
+                }
+                Err(err) => {
+                    state.shell.notice = Some(err);
+                }
+            }
+            Some(true)
+        }
+        PlatformEvent::HostActionError {
+            window,
+            action,
+            reason,
+        } => {
+            if *window == state.window_id {
+                state.shell.notice = Some(format!("系统操作失败 ({action})：{reason}"));
+                return Some(true);
+            }
+            Some(false)
+        }
+        PlatformEvent::KeyInput {
+            virtual_key,
+            pressed: true,
+            modifiers,
+            ..
+        } => handle_w8_key(state, *virtual_key, *modifiers),
+        PlatformEvent::TextInput { text, .. } => handle_w8_text(state, text),
+        PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout => {
+            if let Ok(mut c) = state.controller.try_borrow_mut()
+                && let Some(snapshot) = c.poll_quick_open_index()
+            {
+                state.shell.w6.quick_open.apply_index_snapshot(snapshot);
+                return None;
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Dismisses the topmost active modal, prompt, popup, or Settings overlay.
+pub(super) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
+    if let Ok(mut controller) = state.controller.try_borrow_mut()
+        && controller.pending_close_report().is_some()
+    {
+        controller.cancel_pending_close();
+        return true;
+    }
+    if state.shell.new_entry_prompt.take().is_some() {
+        return true;
+    }
+    let mut changed = false;
+    if state.shell.open_popup.take().is_some() {
+        changed = true;
+    }
+    if state.shell.overflow_zone.take().is_some() {
+        changed = true;
+    }
+    if state.shell.w6.tab_menu.is_open() {
+        state.shell.w6.tab_menu.close();
+        changed = true;
+    }
+    if state.shell.w6.explorer_menu_target.take().is_some() {
+        changed = true;
+    }
+    if state.shell.w6.explorer_rename_prompt.take().is_some() {
+        changed = true;
+    }
+    if state.shell.w6.explorer_trash_confirm.take().is_some() {
+        changed = true;
+    }
+    if state.shell.w6.quick_open.open {
+        state.shell.w6.quick_open.close();
+        changed = true;
+    }
+    if state.shell.settings_open {
+        state.shell.settings_open = false;
+        changed = true;
+    }
+    changed
+}
+
+/// Routes keyboard events for Explorer rename/trash dialogs, Quick Open, and Search inputs.
+fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -> Option<bool> {
+    if state.shell.w6.explorer_rename_prompt.is_some() {
+        return Some(handle_rename_key(state, virtual_key));
+    }
+    if state.shell.w6.explorer_trash_confirm.is_some() {
+        return Some(handle_trash_key(state, virtual_key));
+    }
+    if state.shell.w6.quick_open.open {
+        return match handle_quick_open_key(&mut state.shell.w6.quick_open, virtual_key, modifiers) {
+            QuickOpenInputOutcome::Ignored => None,
+            QuickOpenInputOutcome::Handled | QuickOpenInputOutcome::Dismissed => Some(true),
+            QuickOpenInputOutcome::Accepted(accepted) => {
+                if let Err(err) = apply_quick_open_accept(state, accepted) {
+                    state.shell.notice = Some(err);
+                }
+                Some(true)
+            }
+        };
+    }
+    if !super::has_blocking_overlay(state)
+        && let Some(mode) = match_quick_open_shortcut(virtual_key, modifiers)
+    {
+        state.shell.suppress_ctrl_char = match virtual_key {
+            0x50 => Some('p'),
+            0x47 => Some('g'),
+            0x4F => Some('o'),
+            _ => None,
+        };
+        open_quick_open(state, mode);
+        return Some(true);
+    }
+    if virtual_key == super::VK_BACK {
+        return handle_search_aux_backspace(state);
+    }
+    None
+}
+
+/// Handles `Esc`/`Enter`/`Backspace` inside the inline `F2` rename dialog.
+fn handle_rename_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+    match virtual_key {
+        super::VK_ESCAPE => state.shell.w6.explorer_rename_prompt = None,
+        super::VK_RETURN => {
+            if let Err(err) =
+                crate::workbench_app::messages::reduce_w8_ops::confirm_explorer_rename(state)
+            {
+                state.shell.notice = Some(err);
+            }
+        }
+        super::VK_BACK => {
+            if let Some((_, draft)) = state.shell.w6.explorer_rename_prompt.as_mut() {
+                draft.pop();
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+/// Handles `Esc`/`Enter` inside the OS Recycle Bin confirmation dialog.
+fn handle_trash_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+    match virtual_key {
+        super::VK_ESCAPE => state.shell.w6.explorer_trash_confirm = None,
+        super::VK_RETURN => {
+            if let Err(err) =
+                crate::workbench_app::messages::reduce_w8_ops::confirm_explorer_trash(state)
+            {
+                state.shell.notice = Some(err);
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+/// Handles `Backspace` for Search Include Glob, Exclude Glob, and Replace input fields.
+fn handle_search_aux_backspace(state: &mut WorkbenchState) -> Option<bool> {
+    use crate::workbench_app::shell_state::ActiveInput;
+    match state.shell.active_input {
+        ActiveInput::SearchInclude => Some(
+            state
+                .shell
+                .w6
+                .search_view
+                .filters
+                .include_spec
+                .pop()
+                .is_some(),
+        ),
+        ActiveInput::SearchExclude => Some(
+            state
+                .shell
+                .w6
+                .search_view
+                .filters
+                .exclude_spec
+                .pop()
+                .is_some(),
+        ),
+        ActiveInput::SearchReplace => Some(
+            state
+                .shell
+                .w6
+                .search_view
+                .replace
+                .replacement
+                .pop()
+                .is_some(),
+        ),
+        _ => None,
+    }
+}
+
+/// Routes committed scalar text into Explorer rename, Quick Open, or Search filter/replace fields.
+fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
+    if state.shell.w6.explorer_rename_prompt.is_some() {
+        let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if let Some((_, draft)) = state.shell.w6.explorer_rename_prompt.as_mut() {
+            draft.push_str(&filtered);
+        }
+        return Some(true);
+    }
+    if state.shell.w6.quick_open.open {
+        if let Some(suppressed) = state.shell.suppress_ctrl_char.take()
+            && super::filter::is_suppressed_chord_text(text, suppressed)
+        {
+            return Some(true);
+        }
+        let _ = handle_quick_open_text(&mut state.shell.w6.quick_open, text);
+        return Some(true);
+    }
+    use crate::workbench_app::shell_state::ActiveInput;
+    let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+    if filtered.is_empty() {
+        return None;
+    }
+    match state.shell.active_input {
+        ActiveInput::SearchInclude => {
+            state
+                .shell
+                .w6
+                .search_view
+                .filters
+                .include_spec
+                .push_str(&filtered);
+            Some(true)
+        }
+        ActiveInput::SearchExclude => {
+            state
+                .shell
+                .w6
+                .search_view
+                .filters
+                .exclude_spec
+                .push_str(&filtered);
+            Some(true)
+        }
+        ActiveInput::SearchReplace => {
+            state
+                .shell
+                .w6
+                .search_view
+                .replace
+                .replacement
+                .push_str(&filtered);
+            Some(true)
+        }
+        _ => None,
+    }
+}

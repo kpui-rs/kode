@@ -7,10 +7,15 @@ mod close;
 mod cursor;
 mod documents;
 mod editor_ops;
+pub(crate) mod explorer_ops;
 pub(crate) mod git_commit;
 mod git_log;
 mod p1_services;
+mod search_replace;
+pub(crate) mod split_groups;
 mod view;
+mod w8_split_view;
+mod w8_state;
 mod workspace;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -39,6 +44,7 @@ pub(crate) use self::git_log::{DiffViewData, GitLogController, GitLogViewData};
 #[cfg(test)]
 pub(crate) use self::view::explorer_visible_rows;
 pub(crate) use self::view::{editor_line_budget, terminal_visible_rows_for_area};
+pub(crate) use self::w8_split_view::SecondaryPaneView;
 use super::clipboard::FileClipboard;
 #[cfg(test)]
 use super::commands::CommandDispatchState;
@@ -50,7 +56,6 @@ use super::git::GitPanel;
 use super::lsp::LspIntegration;
 use super::preview::PreviewRouter;
 use super::terminal::TerminalSlot;
-use super::util::startup_entry_file;
 use crate::explorer::ExplorerController;
 use crate::search_panel::SearchPanelController;
 
@@ -97,6 +102,7 @@ pub(crate) struct KodeWorkbench {
     visible_lines: u64,
     visible_cols: usize,
     last_terminal_rows: usize,
+    w8: w8_state::Wave8ControllerState,
 }
 
 impl KodeWorkbench {
@@ -132,6 +138,10 @@ impl KodeWorkbench {
         let mut workbench = Self {
             git: GitPanel::new(root.clone()),
             git_log: GitLogController::new(root.clone()),
+            w8: w8_state::Wave8ControllerState::new(
+                root.clone(),
+                w8_state::Wave8ControllerState::recent_store_path(),
+            ),
             root,
             file_ops,
             clipboard: FileClipboard::default(),
@@ -168,15 +178,7 @@ impl KodeWorkbench {
             visible_cols: 60,
             last_terminal_rows: 24,
         };
-        if let Some(directory) = initial_directory {
-            workbench.expand_directory(&directory)?;
-        }
-        workbench
-            .terminal
-            .set_workspace_root(Some(workbench.root.clone()), 1);
-        if let Some(path) = startup_entry_file(&workbench.root) {
-            workbench.open_file(path)?;
-        }
+        Self::finish_init(&mut workbench, initial_directory)?;
         Ok(workbench)
     }
 

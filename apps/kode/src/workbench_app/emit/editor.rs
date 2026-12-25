@@ -7,33 +7,26 @@ mod gutter_bars;
 mod helpers;
 mod highlight_styles;
 mod highlights;
+pub(crate) mod split;
+mod split_bridge;
+pub(crate) mod tab_menu;
 mod tabs;
 
-#[allow(
-    unused_imports,
-    reason = "Public-crate hooks consumed by Integration Owner once shared chrome/controller wiring lands"
-)]
+#[allow(unused_imports, reason = "Find/Replace overlay hooks")]
 pub(crate) use self::find_bar::{FindBarActions, FindBarProps, emit_find_replace_bar};
-#[allow(
-    unused_imports,
-    reason = "Public-crate hooks consumed by Integration Owner once Git gutter diff snapshots land"
-)]
+#[allow(unused_imports, reason = "Git gutter overlay hooks")]
 pub(crate) use self::gutter_bars::{
     GitGutterSnapshot, GitLineStatus, GutterBarDescriptor, visible_gutter_bars,
 };
 #[cfg(test)]
 pub(crate) use self::helpers::clip_line_window;
-pub(crate) use self::helpers::editor_columns_for;
-pub(crate) use self::helpers::resolve_line_scroll_col;
 use self::helpers::{
     clip_line_window_with_bounds, emit_minimap, emit_scrollbar, emit_styled_text_with_highlights,
     visible_editor_columns, wrap_line_window_with_bounds,
 };
+pub(crate) use self::helpers::{editor_columns_for, resolve_line_scroll_col};
 pub(crate) use self::highlight_styles::EditorHighlightStyles;
 use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
-use kpui::prelude::{IconId, SlotWriter, TextHighlight};
-use kpui::types::text_span::compute_grapheme_boundaries;
-
 use self::tabs::{emit_tab, max_tab_label_chars, tab_rail_budget_px};
 pub(crate) use self::tabs::{fit_tab_label_chars, hidden_tabs, visible_tab_window};
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
@@ -41,9 +34,20 @@ use crate::workbench_app::controller::editor_line_budget;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::EditorLineView;
 use crate::workbench_app::shell_state::{ActiveCenterSurface, CenterSurfaceInputs};
+use kpui::prelude::{IconId, SlotWriter, TextHighlight};
+use kpui::types::text_span::compute_grapheme_boundaries;
 
 /// Emits the flexible center editor island and its independent 34px tab bar.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    if let Some(sec) = context.split_secondary
+        && context.shell.active_center_surface(CenterSurfaceInputs {
+            diff_active: context.view.diff.is_some(),
+            has_preview_snapshot: context.view.preview_snapshot.is_some(),
+        }) == ActiveCenterSurface::Editor
+    {
+        split_bridge::emit_from_context(writer, context, sec);
+        return;
+    }
     writer.container(
         key("kode/editor/card"),
         context.styles.shell.editor.card,
@@ -308,11 +312,8 @@ fn emit_editor_chrome_strips(
     }
 }
 
-/// Emits one physical line (or bounded wrapped segments) with active-line caret splitting.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Passes shared emission context, overlay input, highlight style table, and remaining budget without heap allocation"
-)]
+/// Emits one physical line (or bounded wrapped segments) with active-line caret bar.
+#[allow(clippy::too_many_arguments, reason = "Zero-alloc row emission params")]
 fn emit_line(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -494,7 +495,6 @@ fn snap_caret_byte(text: &str, cursor_byte: usize) -> usize {
         return 0;
     }
     let bounds = compute_grapheme_boundaries(text);
-    let clamped = cursor_byte.min(text.len());
-    let idx = bounds.partition_point(|&b| b <= clamped);
+    let idx = bounds.partition_point(|&b| b <= cursor_byte.min(text.len()));
     if idx == 0 { 0 } else { bounds[idx - 1] }
 }

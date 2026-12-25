@@ -176,6 +176,13 @@ impl KodeWorkbench {
             return (Vec::new(), 0);
         }
         let mut rows = self.explorer.snapshot().rows;
+        for row in &mut rows {
+            if let Some(status) = self.git.status_for(&row.path) {
+                row.status = status;
+                row.badge = status.badge_text();
+            }
+        }
+        crate::explorer::propagate_dirty_status(&mut rows);
         let total = rows.len();
         let visible_rows = explorer_visible_rows(viewport_height, drawer, diff_toolbar);
         let vp = crate::workbench_app::shell_state::ListViewport::new(
@@ -185,13 +192,7 @@ impl KodeWorkbench {
             total,
         );
         let range = vp.visible_range();
-        let mut slice: Vec<_> = rows.drain(range).collect();
-        for row in &mut slice {
-            if let Some(status) = self.git.status_for(&row.path) {
-                row.status = status;
-                row.badge = status.badge_text();
-            }
-        }
+        let slice: Vec<_> = rows.drain(range).collect();
         (slice, total)
     }
 

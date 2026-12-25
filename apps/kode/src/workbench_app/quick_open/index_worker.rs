@@ -75,6 +75,10 @@ impl Drop for FileIndexCoordinator {
     }
 }
 
+#[allow(
+    dead_code,
+    reason = "Inspection accessors retained for tests and status UI"
+)]
 impl FileIndexCoordinator {
     /// Creates an idle coordinator with an empty `WorkspaceFileIndex` snapshot.
     #[must_use]
@@ -203,22 +207,24 @@ impl FileIndexCoordinator {
     /// Strictly discards any message whose `scan_id` or `workspace_gen` does not match the
     /// active fence. Returns `Some(snapshot)` only when a new current snapshot is committed.
     pub(crate) fn poll(&mut self) -> Option<Arc<WorkspaceFileIndex>> {
-        let mut committed = None;
+        let mut messages = Vec::new();
         let mut disconnected = false;
         if let Some(receiver) = self.receiver.as_ref() {
             loop {
                 match receiver.try_recv() {
-                    Ok(message) => {
-                        if let Some(snapshot) = self.accept_message(message) {
-                            committed = Some(snapshot);
-                        }
-                    }
+                    Ok(message) => messages.push(message),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
                         disconnected = true;
                         break;
                     }
                 }
+            }
+        }
+        let mut committed = None;
+        for message in messages {
+            if let Some(snapshot) = self.accept_message(message) {
+                committed = Some(snapshot);
             }
         }
         if disconnected || committed.is_some() {

@@ -1,4 +1,8 @@
 // @author kongweiguang
+#![allow(
+    dead_code,
+    reason = "Standalone popup entry point retained alongside menu::emit_project_switcher"
+)]
 
 //! Topbar Project Switcher popup backed by `kode_core::RecentWorkspaces` and `OpenFolderDialog`.
 //!
@@ -51,9 +55,17 @@ pub(crate) fn emit(
     let scrim = key("kode/project_switcher/scrim");
     let menu = key("kode/project_switcher/menu");
     let slot = AnchorSlot::LeftCard(context.styles.shell.controls.popup_anchor_project);
-    emit_anchored_popup(writer, context, scrim, menu, slot, routes.dismiss, |writer| {
-        emit_contents(writer, context, menu, recent.entries(), active_root, routes);
-    });
+    emit_anchored_popup(
+        writer,
+        context,
+        scrim,
+        menu,
+        slot,
+        routes.dismiss,
+        |writer| {
+            emit_contents(writer, context, menu, recent.entries(), active_root, routes);
+        },
+    );
 }
 
 /// Emits the switcher header, recent-project rows, divider action, and workspace utility items.
@@ -71,7 +83,11 @@ pub(crate) fn emit_contents(
     if entries.is_empty() {
         let empty = menu.child(10);
         writer.container(empty, context.styles.shell.controls.menu_item, |writer| {
-            writer.text_static(empty.child(1), context.styles.text.dim, "暂无最近打开的项目");
+            writer.text_static(
+                empty.child(1),
+                context.styles.text.dim,
+                "暂无最近打开的项目",
+            );
         });
     } else {
         writer.text_static(menu.child(9), context.styles.text.dim, "最近项目");
@@ -95,7 +111,11 @@ pub(crate) fn emit_contents(
 fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.container(node, context.styles.shell.dock.header, |writer| {
         writer.icon(node.child(1), IconId::Project, context.styles.text.accent);
-        writer.text_styled(node.child(2), context.styles.text.title, &context.view.title);
+        writer.text_styled(
+            node.child(2),
+            context.styles.text.title,
+            &context.view.title,
+        );
     });
 }
 
@@ -109,7 +129,11 @@ fn emit_open_folder_row(
     let action = open_folder.unwrap_or_else(|| command_action(context, Command::Noop));
     writer.begin_container(node, context.styles.shell.controls.menu_item);
     writer.on_click(action);
-    writer.icon(node.child(1), IconId::FolderOpen, context.styles.text.accent);
+    writer.icon(
+        node.child(1),
+        IconId::FolderOpen,
+        context.styles.text.accent,
+    );
     writer.text_static(node.child(2), context.styles.text.body, "打开文件夹…");
     writer.end();
 }

@@ -38,6 +38,10 @@ pub(crate) enum QuickOpenAction {
 
 impl QuickOpenAction {
     /// Returns the underlying `Command` when this action maps directly without extra wiring.
+    #[allow(
+        dead_code,
+        reason = "Retained for catalog tests and direct route mapping"
+    )]
     #[must_use]
     pub(crate) const fn to_command(self) -> Option<Command> {
         match self {

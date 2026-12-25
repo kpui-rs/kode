@@ -66,6 +66,7 @@ pub(crate) struct ChromeStyles {
     pub(crate) syntax: text::SyntaxStyles,
     pub(crate) editor_highlights: crate::workbench_app::emit::EditorHighlightStyles,
     pub(crate) ansi_palette: crate::workbench_app::terminal::palette::AnsiPalette,
+    pub(crate) search_panel: crate::workbench_app::emit::project::search::styles::SearchPanelStyles,
 }
 
 /// Registers Dark and Light independently to keep live native theme swaps deterministic.
@@ -120,6 +121,10 @@ fn register_theme(
         ansi_palette: crate::workbench_app::terminal::palette::register_ansi_palette(
             setup, theme, font_size,
         )?,
+        search_panel:
+            crate::workbench_app::emit::project::search::styles::SearchPanelStyles::register(
+                setup, colors,
+            )?,
     })
 }
 

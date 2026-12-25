@@ -295,7 +295,8 @@ impl DocumentRegistry {
     }
 
     /// Adds one view to an existing resource without constructing another buffer.
-    fn open_view(
+    /// Opens an additional independent view bound to an existing registered resource.
+    pub fn open_view(
         &mut self,
         resource_id: ResourceId,
     ) -> Result<OpenDocument, DocumentRegistryError> {

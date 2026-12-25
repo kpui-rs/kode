@@ -33,6 +33,9 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) editor_find_matches: &'a [(u64, u64)],
     pub(crate) editor_active_find: Option<(u64, u64)>,
     pub(crate) terminal_selection: Option<&'a crate::workbench_app::terminal::TerminalSelection>,
+    pub(crate) recent_workspaces: &'a [kode_core::RecentWorkspaceEntry],
+    pub(crate) workspace_root: &'a str,
+    pub(crate) split_secondary: Option<&'a crate::workbench_app::controller::SecondaryPaneView>,
 }
 
 impl RenderContext<'_> {

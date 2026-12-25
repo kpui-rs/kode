@@ -65,6 +65,16 @@ pub(crate) struct Wave6ShellState {
     pub(crate) pending_paste: VecDeque<PendingPasteTarget>,
     pub(crate) pending_cut: Option<PendingCutTarget>,
     pub(crate) pending_explorer_reveal: bool,
+    pub(crate) folder_dialog_req_id: u64,
+    pub(crate) quick_open: crate::workbench_app::quick_open::QuickOpenState,
+    pub(crate) tab_menu: crate::workbench_app::emit::editor::tab_menu::TabContextMenuState,
+    pub(crate) search_view: crate::search_panel::view_state::SearchPanelViewState,
+    pub(crate) explorer_menu_target: Option<String>,
+    pub(crate) explorer_rename_prompt: Option<(String, String)>,
+    pub(crate) explorer_trash_confirm: Option<(String, bool)>,
+    pub(crate) explorer_clipboard_count: usize,
+    pub(crate) explorer_clipboard_cut: bool,
+    pub(crate) pending_replace_snapshots: Vec<crate::search_panel::replace::ReplaceSnapshot>,
 }
 
 impl Wave6ShellState {

@@ -20,6 +20,12 @@ impl KodeWorkbench {
         self.search.set_wake_handle(wake.clone());
         self.lsp.set_wake_handle(wake.clone());
         self.terminal.set_wake_handle(wake.clone());
+        let wake_qo = wake.clone();
+        self.w8
+            .quick_open_index
+            .set_wake_callback(std::sync::Arc::new(move || {
+                wake_qo.notify();
+            }));
         self.wake = Some(wake);
     }
 

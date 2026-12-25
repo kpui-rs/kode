@@ -33,10 +33,6 @@ pub(crate) struct SearchPanelStyles {
 
 impl SearchPanelStyles {
     /// Registers dedicated `24x22px` chip, badge, and match highlight styles for one theme.
-    #[allow(
-        dead_code,
-        reason = "Ready for Integration Owner registration inside chrome/layout.rs"
-    )]
     pub(crate) fn register(
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,

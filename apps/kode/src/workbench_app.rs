@@ -17,6 +17,7 @@ mod lsp;
 pub(crate) mod messages;
 mod model;
 mod preview;
+pub(crate) mod quick_open;
 pub(crate) mod shell_state;
 mod syntax;
 mod terminal;
@@ -179,6 +180,9 @@ impl Application for WorkbenchApp {
             editor_find_matches: &frame.editor_find_matches,
             editor_active_find: frame.editor_active_find,
             terminal_selection: frame.terminal_selection.as_ref(),
+            recent_workspaces: &frame.recent_workspaces,
+            workspace_root: &frame.workspace_root,
+            split_secondary: frame.split_secondary.as_ref(),
         };
         emit::emit_workbench(writer, context);
     }
@@ -396,6 +400,9 @@ struct EmitFrame {
     editor_find_matches: Vec<(u64, u64)>,
     editor_active_find: Option<(u64, u64)>,
     terminal_selection: Option<terminal::TerminalSelection>,
+    recent_workspaces: Vec<kode_core::RecentWorkspaceEntry>,
+    workspace_root: String,
+    split_secondary: Option<controller::SecondaryPaneView>,
 }
 
 /// Polls services, syncs viewport geometry, and snapshots overlays for one frame emit.
@@ -434,6 +441,10 @@ fn collect_emit_frame(
         .then_some(editor_selection)
         .flatten();
     let terminal_selection = controller.terminal_slot().active_selection().cloned();
+    let recent_workspaces = controller.explorer_ops().recent().entries().to_vec();
+    let workspace_root = controller.workspace_root_str();
+    let split_secondary =
+        controller.build_secondary_pane_view(viewport, drawer, diff_toolbar, &view.tabs);
     Some(EmitFrame {
         view,
         drawer,
@@ -444,6 +455,9 @@ fn collect_emit_frame(
         editor_find_matches,
         editor_active_find,
         terminal_selection,
+        recent_workspaces,
+        workspace_root,
+        split_secondary,
     })
 }
 

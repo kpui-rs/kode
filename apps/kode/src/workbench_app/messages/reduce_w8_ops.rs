@@ -1,0 +1,297 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Live reducer handlers for Explorer ops (`F2` rename, Trash confirm, Cut/Copy/Paste)
+//! and grouped Search / safe Global Replace.
+
+use kpui::platform::PlatformCommand;
+
+use super::{WorkbenchMsg, WorkbenchState};
+use crate::explorer::ops::EXPLORER_CONTEXT_MENU;
+use crate::workbench_app::controller::explorer_ops::ExplorerMenuDispatch;
+use crate::workbench_app::shell_state::{ActiveInput, NewEntryPrompt, PanelId};
+
+/// Handles Explorer rename/trash/clipboard and Search/Replace commands.
+pub(super) fn try_reduce_w8_ops(
+    state: &mut WorkbenchState,
+    message: WorkbenchMsg,
+) -> Result<Option<WorkbenchMsg>, String> {
+    match message {
+        WorkbenchMsg::ExplorerMenuAction(action_raw) => {
+            reduce_explorer_action(state, action_raw)?;
+            Ok(None)
+        }
+        WorkbenchMsg::ExplorerRenameConfirm => {
+            confirm_explorer_rename(state)?;
+            Ok(None)
+        }
+        WorkbenchMsg::ExplorerRenameCancel => {
+            state.shell.w6.explorer_rename_prompt = None;
+            let _ = super::reduce::with_controller(state, |c| {
+                c.explorer_ops_mut().state_mut().cancel_rename();
+                Ok(())
+            });
+            Ok(None)
+        }
+        WorkbenchMsg::ExplorerTrashConfirm => {
+            confirm_explorer_trash(state)?;
+            Ok(None)
+        }
+        WorkbenchMsg::ExplorerTrashCancel => {
+            state.shell.w6.explorer_trash_confirm = None;
+            let _ = super::reduce::with_controller(state, |c| {
+                c.explorer_ops_mut().state_mut().cancel_trash();
+                Ok(())
+            });
+            Ok(None)
+        }
+        WorkbenchMsg::SearchFocusInclude => {
+            state.shell.w6.search_view.filters.open = true;
+            state.shell.active_input = ActiveInput::SearchInclude;
+            Ok(None)
+        }
+        WorkbenchMsg::SearchFocusExclude => {
+            state.shell.w6.search_view.filters.open = true;
+            state.shell.active_input = ActiveInput::SearchExclude;
+            Ok(None)
+        }
+        WorkbenchMsg::SearchFocusReplace => {
+            state.shell.w6.search_view.replace.expanded = true;
+            state.shell.active_input = ActiveInput::SearchReplace;
+            Ok(None)
+        }
+        WorkbenchMsg::SearchCollapseAll => {
+            let paths: Vec<String> = state
+                .controller
+                .try_borrow()
+                .ok()
+                .map(|c| c.view_search_hit_paths())
+                .unwrap_or_default();
+            state
+                .shell
+                .w6
+                .search_view
+                .tree
+                .collapse_all(paths.iter().map(String::as_str));
+            Ok(None)
+        }
+        WorkbenchMsg::SearchExpandAll => {
+            state.shell.w6.search_view.tree.expand_all();
+            Ok(None)
+        }
+        WorkbenchMsg::SearchReplaceAll => {
+            prepare_global_replace(state)?;
+            Ok(None)
+        }
+        WorkbenchMsg::SearchConfirmReplaceAll => {
+            execute_confirmed_global_replace(state)?;
+            Ok(None)
+        }
+        WorkbenchMsg::SearchCancelReplaceAll => {
+            state.shell.w6.pending_replace_snapshots.clear();
+            state.shell.w6.search_view.replace.cancel_confirm();
+            Ok(None)
+        }
+        other => Ok(Some(other)),
+    }
+}
+
+/// Dispatches an Explorer context-menu item through `ExplorerOpsController`.
+fn reduce_explorer_action(state: &mut WorkbenchState, action_raw: u64) -> Result<(), String> {
+    let Some(target) = state.shell.w6.explorer_menu_target.take() else {
+        return Ok(());
+    };
+    let Some(desc) = EXPLORER_CONTEXT_MENU
+        .iter()
+        .find(|d| d.action as u64 == action_raw)
+    else {
+        return Ok(());
+    };
+    let window = state.window_id;
+    let is_dir = state.controller.try_borrow().ok().is_some_and(|c| {
+        std::path::Path::new(&c.workspace_root_str())
+            .join(&target)
+            .is_dir()
+    });
+    let dispatch = {
+        let mut c = super::reduce::controller_mut(state)?;
+        let expected_gen = c.workspace_gen();
+        let file_ops_clone = kode_core::workspace::FileOpLifecycle::new(std::path::PathBuf::from(
+            c.workspace_root_str(),
+        ));
+        c.explorer_ops_mut()
+            .state_mut()
+            .open_context_menu(&target, is_dir, expected_gen)
+            .map_err(|e| e.to_string())?;
+        c.explorer_ops_mut()
+            .execute_menu_action(&file_ops_clone, window, desc.action, expected_gen)
+            .map_err(|e| e.to_string())?
+    };
+    apply_explorer_dispatch(state, dispatch, target, is_dir)
+}
+
+/// Applies the typed outcome returned by `ExplorerOpsController::execute_menu_action`.
+fn apply_explorer_dispatch(
+    state: &mut WorkbenchState,
+    dispatch: ExplorerMenuDispatch,
+    target: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    match dispatch {
+        ExplorerMenuDispatch::OpenNewEntryPrompt { is_dir, base_dir } => {
+            state.shell.new_entry_prompt = Some(NewEntryPrompt {
+                is_dir,
+                base_dir,
+                input: String::new(),
+                error: None,
+            });
+        }
+        ExplorerMenuDispatch::RenameStarted => {
+            let base_name = target.rsplit('/').next().unwrap_or(&target).to_owned();
+            state.shell.w6.explorer_rename_prompt = Some((target, base_name));
+        }
+        ExplorerMenuDispatch::TrashConfirmationOpened => {
+            state.shell.w6.explorer_trash_confirm = Some((target, is_dir));
+        }
+        ExplorerMenuDispatch::ClipboardStaged(mode) => {
+            let label = match mode {
+                crate::explorer::ops::ExplorerClipboardMode::Cut => "已剪切",
+                crate::explorer::ops::ExplorerClipboardMode::Copy => "已复制",
+            };
+            state.shell.w6.explorer_clipboard_count = 1;
+            state.shell.w6.explorer_clipboard_cut =
+                mode == crate::explorer::ops::ExplorerClipboardMode::Cut;
+            state.shell.notice = Some(format!("{label}：{target}"));
+        }
+        ExplorerMenuDispatch::PasteCompleted(outcome) => {
+            let rewrites = outcome.rewrites;
+            super::reduce::with_controller(state, |c| {
+                c.apply_path_rewrites(&rewrites);
+                c.invalidate_quick_open_index();
+                c.refresh_workspace()
+            })?;
+            state.shell.notice = Some(format!("已完成粘贴（{} 项）", outcome.applied.len()));
+        }
+        ExplorerMenuDispatch::CopyClipboardText(text) => {
+            state
+                .pending_commands
+                .push(PlatformCommand::SetClipboardText { text });
+        }
+        ExplorerMenuDispatch::OpenTerminalAt(abs_dir) => {
+            let cmd = state.shell.settings.terminal_shell.command();
+            state.shell.activate_panel(PanelId::Terminal);
+            state.shell.active_input = ActiveInput::Terminal;
+            crate::workbench_app::sync_terminal_geometry_for_state(state);
+            let _ = super::reduce::with_controller(state, |c| {
+                let ws_gen = c.workspace_gen();
+                c.terminal_slot_mut()
+                    .set_workspace_root(Some(abs_dir), ws_gen);
+                c.ensure_default_terminal(cmd)
+            });
+        }
+        ExplorerMenuDispatch::PlatformCommand(cmd) => {
+            state.pending_commands.push(cmd);
+        }
+    }
+    Ok(())
+}
+
+/// Executes the confirmed inline `F2` rename and rebinds open document paths.
+pub(crate) fn confirm_explorer_rename(state: &mut WorkbenchState) -> Result<(), String> {
+    let Some((_, draft)) = state.shell.w6.explorer_rename_prompt.take() else {
+        return Ok(());
+    };
+    let mut c = super::reduce::controller_mut(state)?;
+    let expected_gen = c.workspace_gen();
+    let file_ops = kode_core::workspace::FileOpLifecycle::new(std::path::PathBuf::from(
+        c.workspace_root_str(),
+    ));
+    c.explorer_ops_mut().state_mut().update_rename_draft(draft);
+    let rewrite = c
+        .explorer_ops_mut()
+        .confirm_rename(&file_ops, expected_gen)
+        .map_err(|e| e.to_string())?;
+    if let Some(rw) = rewrite {
+        c.apply_path_rewrites(&[rw]);
+    }
+    c.invalidate_quick_open_index();
+    c.refresh_workspace()?;
+    Ok(())
+}
+
+/// Executes the confirmed OS Recycle Bin move (never falls back to hard-delete).
+pub(crate) fn confirm_explorer_trash(state: &mut WorkbenchState) -> Result<(), String> {
+    let _ = state.shell.w6.explorer_trash_confirm.take();
+    let trashed = {
+        let mut c = super::reduce::controller_mut(state)?;
+        let expected_gen = c.workspace_gen();
+        let trashed = c
+            .explorer_ops_mut()
+            .confirm_trash(expected_gen)
+            .map_err(|e| e.to_string())?;
+        c.invalidate_quick_open_index();
+        c.refresh_workspace()?;
+        trashed
+    };
+    state.shell.notice = Some(format!("已移至回收站：{trashed}"));
+    Ok(())
+}
+
+/// Captures `(workspace_gen, file_id, content_hash)` snapshots and opens Replace confirmation.
+fn prepare_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
+    let (snapshots, issues) = {
+        let c = super::reduce::controller_mut(state)?;
+        let ws_gen = c.workspace_gen();
+        let targets = c.grouped_replace_targets();
+        c.capture_global_replace_snapshots(ws_gen, targets)
+    };
+    let file_count = snapshots.len();
+    let match_count: usize = snapshots.iter().map(|s| s.matches.len()).sum();
+    if file_count == 0 {
+        state.shell.notice = Some(if issues.is_empty() {
+            "没有可替换的匹配项".to_string()
+        } else {
+            format!("无法准备替换（{} 个文件被跳过）", issues.len())
+        });
+        return Ok(());
+    }
+    state.shell.w6.pending_replace_snapshots = snapshots;
+    if state
+        .shell
+        .w6
+        .search_view
+        .replace
+        .request_replace_all(file_count, match_count)
+    {
+        return execute_confirmed_global_replace(state);
+    }
+    Ok(())
+}
+
+/// Runs verified global replace after explicit confirmation and reports partial failures honestly.
+fn execute_confirmed_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
+    let snapshots = std::mem::take(&mut state.shell.w6.pending_replace_snapshots);
+    if snapshots.is_empty() {
+        state.shell.w6.search_view.replace.cancel_confirm();
+        return Ok(());
+    }
+    let replacement = state.shell.w6.search_view.replace.replacement.clone();
+    let (report, reload_paths) = {
+        let mut c = super::reduce::controller_mut(state)?;
+        let (report, reload) = c.execute_confirmed_global_replace(&snapshots, &replacement);
+        let _ = c.refresh_workspace();
+        c.invalidate_quick_open_index();
+        (report, reload)
+    };
+    let summary = format!(
+        "已替换 {} 个文件 / {} 处匹配（跳过 {}，失败 {}，待重载 {}）",
+        report.replaced_files,
+        report.replaced_matches,
+        report.skipped.len(),
+        report.failed.len(),
+        reload_paths.len(),
+    );
+    state.shell.w6.search_view.replace.record_report(report);
+    state.shell.notice = Some(summary);
+    Ok(())
+}

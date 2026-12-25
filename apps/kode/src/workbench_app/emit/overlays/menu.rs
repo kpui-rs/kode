@@ -109,7 +109,7 @@ fn emit_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, popup: Popup
         dismiss,
         |writer| match popup {
             PopupKind::Menu => emit_hamburger_menu(writer, context, menu),
-            PopupKind::Project => emit_project_popup(writer, context, menu),
+            PopupKind::Project => emit_project_switcher(writer, context, menu),
             PopupKind::Branch => super::branch::emit(writer, context, menu),
             PopupKind::ExplorerMore => emit_explorer_popup(writer, context, menu),
             PopupKind::TabOverflow => emit_tab_overflow_popup(writer, context, menu),
@@ -170,24 +170,21 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     emit_menu_items(writer, context, menu, &items);
 }
 
-/// Emits the topbar project pill popup showing the active workspace name and actions.
-fn emit_project_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
-    popup_header(writer, context, menu.child(1), &context.view.title);
-    let items = [
-        ContextMenuItem::new(
-            IconId::Refresh,
-            "刷新工作区",
-            "",
-            command_action(context, Command::RefreshExplorer),
-        ),
-        ContextMenuItem::new(
-            IconId::Settings,
-            "打开设置",
-            "Ctrl+,",
-            command_action(context, Command::ToggleSettings),
-        ),
-    ];
-    emit_menu_items(writer, context, menu.child(10), &items);
+/// Emits the topbar project switcher popup backed by recent workspaces and `OpenFolderDialog`.
+fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
+    let routes = super::project_switcher::ProjectSwitcherRoutes {
+        select_recent: Some(context.routes.open_recent_project),
+        open_folder: Some(command_action(context, Command::OpenFolderDialog)),
+        dismiss: command_action(context, Command::CloseOverlays),
+    };
+    super::project_switcher::emit_contents(
+        writer,
+        context,
+        menu,
+        context.recent_workspaces,
+        context.workspace_root,
+        routes,
+    );
 }
 
 /// Emits the Explorer header `⋮` popup with ignored-file toggle, collapse, and refresh.

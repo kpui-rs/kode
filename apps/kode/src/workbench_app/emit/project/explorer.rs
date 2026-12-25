@@ -28,7 +28,11 @@ enum FileTint {
     Default,
 }
 
-/// Emits the viewport-bounded Explorer slice without touching the filesystem during emission.
+/// Emits the viewport-bounded Explorer slice without secondary-click context routing.
+#[allow(
+    dead_code,
+    reason = "Convenience wrapper kept for tests and embedded views"
+)]
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     emit_with_context_menu(writer, context, None);
 }

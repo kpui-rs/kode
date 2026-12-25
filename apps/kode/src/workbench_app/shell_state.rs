@@ -56,6 +56,9 @@ pub(crate) enum ActiveInput {
     EditorFind,
     BranchFilter,
     NewBranch,
+    SearchInclude,
+    SearchExclude,
+    SearchReplace,
 }
 
 /// Authoritative center card surface owning keyboard input when no modal overlay is active.

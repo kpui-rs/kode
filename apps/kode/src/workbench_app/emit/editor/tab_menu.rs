@@ -1,4 +1,8 @@
 // @author kongweiguang
+#![allow(
+    dead_code,
+    reason = "Retains TabContextMenuAction::raw and closed helpers for tests and future emitters"
+)]
 #![deny(unsafe_code)]
 
 //! Tab right-click context menu state, exact item definitions, and viewport-clamped emitter.

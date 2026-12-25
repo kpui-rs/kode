@@ -4,10 +4,10 @@
 //! Registry-owned document open, edit, target-bound save, and projection operations.
 
 use kode_buffer::{ByteOffset, SaveOutcome};
+#[cfg(test)]
+use kode_core::services::ResourceKey;
 use kode_core::services::ViewId;
-use kode_core::services::{
-    DocumentId, OpenDocument, ResourceId, ResourceKey, SaveStatus, SaveStatusRecord,
-};
+use kode_core::services::{DocumentId, OpenDocument, ResourceId, SaveStatus, SaveStatusRecord};
 
 use super::super::commands::CommandTarget;
 use super::KodeWorkbench;
@@ -85,6 +85,8 @@ impl KodeWorkbench {
     }
 
     /// Duplicates only the active view's resource edge, preserving its authoritative buffer.
+    /// Legacy single-group split helper retained for unit tests.
+    #[cfg(test)]
     pub(crate) fn split_active(&mut self) -> Result<(), String> {
         let (key, display) = {
             let tab = self

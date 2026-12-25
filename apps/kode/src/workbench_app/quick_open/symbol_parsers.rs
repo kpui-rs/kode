@@ -3,7 +3,8 @@
 
 //! Zero-regex per-language declaration parsers for `@` outline symbol extraction.
 
-use super::{OutlineSymbol, SymbolKind, SymbolLanguage};
+use super::symbols::SymbolLanguage;
+use super::{OutlineSymbol, SymbolKind};
 
 /// Parses ATX headings in Markdown while skipping lines inside fenced code blocks.
 pub(super) fn parse_markdown_line(
@@ -155,7 +156,7 @@ fn parse_rust(line: &str) -> Option<(SymbolKind, String, String)> {
     Some((SymbolKind::Impl, name, target.to_owned()))
 }
 
-/// Extracts JavaScript and TypeScript declarations including `export` variants.
+/// Extracts `JavaScript` and `TypeScript` declarations including `export` variants.
 fn parse_js_ts(line: &str) -> Option<(SymbolKind, String, String)> {
     let raw_trimmed = line.trim_start();
     let mut rest = raw_trimmed;

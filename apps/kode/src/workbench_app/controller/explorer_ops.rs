@@ -16,15 +16,13 @@ use kpui::platform::PlatformCommand;
 use kpui::prelude::WindowId;
 
 pub(crate) use crate::explorer::ops::{
-    ContextMenuTarget, EXPLORER_CONTEXT_MENU, ExplorerClipboardMode, ExplorerMenuAction,
-    ExplorerMenuDescriptor, ExplorerOpError, ExplorerOpsState, ExplorerPasteOutcome,
-    InlineRenameState, PathRewrite, RenamePlan, TrashConfirmation, plan_rename,
+    ExplorerClipboardMode, ExplorerMenuAction, ExplorerOpError, ExplorerOpsState,
+    ExplorerPasteOutcome, PathRewrite,
 };
 pub(crate) use crate::explorer::recent::RecentProjectsService;
-pub(crate) use crate::explorer::{ExplorerKey, ExplorerKeyOutcome, handle_explorer_key};
 
 /// Action emitted by the Explorer context menu back to the workbench reducer or platform host.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ExplorerMenuDispatch {
     OpenNewEntryPrompt { is_dir: bool, base_dir: String },
     RenameStarted,
@@ -66,12 +64,6 @@ impl ExplorerOpsController {
         }
     }
 
-    /// Returns read-only access to the underlying Explorer ops state machine.
-    #[must_use]
-    pub(crate) const fn state(&self) -> &ExplorerOpsState {
-        &self.state
-    }
-
     /// Returns mutable access to the underlying Explorer ops state machine.
     pub(crate) fn state_mut(&mut self) -> &mut ExplorerOpsState {
         &mut self.state
@@ -88,18 +80,16 @@ impl ExplorerOpsController {
         &mut self.recent
     }
 
-    /// Returns the ordered Explorer right-click menu descriptors.
-    #[must_use]
-    pub(crate) const fn menu_descriptors(&self) -> &'static [ExplorerMenuDescriptor] {
-        EXPLORER_CONTEXT_MENU
-    }
-
     /// Advances the workspace root/generation and cancels all stale Explorer ops state.
     pub(crate) fn switch_workspace(&mut self, new_root: PathBuf, new_gen: u64) {
         self.state.switch_workspace(new_root, new_gen);
     }
 
     /// Dispatches one clicked context-menu action against the active fenced target.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Flat exhaustive dispatch across 11 Explorer context-menu actions"
+    )]
     pub(crate) fn execute_menu_action(
         &mut self,
         file_ops: &FileOpLifecycle,
@@ -187,9 +177,9 @@ impl ExplorerOpsController {
                     .state
                     .resolve_absolute_path(&target.path, expected_gen)?;
                 self.state.close_context_menu();
-                Ok(ExplorerMenuDispatch::PlatformCommand(
-                    build_reveal_command(window, &abs),
-                ))
+                Ok(ExplorerMenuDispatch::PlatformCommand(build_reveal_command(
+                    window, &abs,
+                )))
             }
         }
     }

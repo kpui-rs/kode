@@ -6,27 +6,27 @@ mod branch;
 mod editor;
 mod filter;
 mod pointer_bridge;
+mod quick_open;
 mod terminal;
+mod w8_bridge;
 mod wheel;
 
 pub(crate) use self::editor::{
     FindReplaceState, replace_all_with_state, replace_current_with_state, run_find_with_state,
 };
-pub(crate) use self::pointer_bridge::{PointerBridgeState, handle_event_with_ctx};
-
-use kode_core::search::SearchQuery;
-use kpui::platform::PlatformEvent;
-
 pub(crate) use self::filter::reconcile_explorer_reveal;
 use self::filter::{
     editor_owns_input, handle_async_wake, handle_settings_search_key, handle_settings_search_text,
     is_blocked_editor_ctrl_key, is_single_control_char, is_suppressed_chord_text,
     normalize_multiline_text,
 };
-
+pub(crate) use self::pointer_bridge::{PointerBridgeState, handle_event_with_ctx};
+use self::w8_bridge::dismiss_overlays;
 use super::controller::KodeWorkbench;
 use super::messages::WorkbenchState;
 use super::shell_state::{ActiveInput, PanelId};
+use kode_core::search::SearchQuery;
+use kpui::platform::PlatformEvent;
 
 const MOD_SHIFT: u16 = 1;
 const MOD_CONTROL: u16 = 2;
@@ -54,6 +54,9 @@ const DEFAULT_TAB_SPACES: u8 = 4;
 
 /// Applies one platform event to live workbench state and returns whether re-emit is required.
 pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
+    if let Some(handled) = w8_bridge::try_handle_w8_event(state, event) {
+        return handled;
+    }
     match event {
         PlatformEvent::KeyInput {
             virtual_key,
@@ -108,6 +111,11 @@ fn has_blocking_overlay(state: &WorkbenchState) -> bool {
         || state.shell.open_popup.is_some()
         || state.shell.overflow_zone.is_some()
         || state.shell.new_entry_prompt.is_some()
+        || state.shell.w6.quick_open.open
+        || state.shell.w6.tab_menu.is_open()
+        || state.shell.w6.explorer_menu_target.is_some()
+        || state.shell.w6.explorer_rename_prompt.is_some()
+        || state.shell.w6.explorer_trash_confirm.is_some()
         || has_pending_close(state)
 }
 
@@ -126,16 +134,12 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         }
         return false;
     }
-
-    // Inline New File / New Folder naming prompt owns all keys while open beneath no close dialog.
     if state.shell.new_entry_prompt.is_some() {
         return editor::handle_prompt_key_down(state, virtual_key);
     }
     if branch::handle_branch_popup_key(state, virtual_key) {
         return true;
     }
-
-    // Blocking overlays swallow non-Escape keys so typing/Backspace never leaks underneath.
     if has_blocking_overlay(state) {
         if virtual_key == VK_ESCAPE {
             return dismiss_overlays(state);
@@ -243,31 +247,6 @@ fn handle_ctrl_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> bool {
         }
         _ => false,
     }
-}
-
-/// Dismisses the topmost active modal, prompt, popup, or Settings overlay.
-fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
-    if let Ok(mut controller) = state.controller.try_borrow_mut()
-        && controller.pending_close_report().is_some()
-    {
-        controller.cancel_pending_close();
-        return true;
-    }
-    if state.shell.new_entry_prompt.take().is_some() {
-        return true;
-    }
-    let mut changed = false;
-    if state.shell.open_popup.take().is_some() {
-        changed = true;
-    }
-    if state.shell.overflow_zone.take().is_some() {
-        changed = true;
-    }
-    if state.shell.settings_open {
-        state.shell.settings_open = false;
-        changed = true;
-    }
-    changed
 }
 
 /// Runs one controller closure, recording any error inside `state.shell.notice`.

@@ -51,6 +51,9 @@ pub(crate) fn handle_event_with_ctx(
     ctx: &EventCtx<'_>,
     now_ms: u64,
 ) -> (bool, CaptureRequest) {
+    if let Some(handled) = super::w8_bridge::try_handle_w8_event(state, event) {
+        return (handled, CaptureRequest::Keep);
+    }
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
         PlatformEvent::KeyInput {

@@ -110,6 +110,25 @@ pub(crate) enum Command {
     FindReplaceOne,
     FindReplaceAll,
     FindClose,
+    OpenFolderDialog,
+    OpenQuickOpenFiles,
+    OpenQuickOpenGoToLine,
+    OpenQuickOpenCommands,
+    OpenQuickOpenSymbols,
+    SearchToggleFilter,
+    SearchToggleReplace,
+    SearchFocusInclude,
+    SearchFocusExclude,
+    SearchFocusReplace,
+    SearchReplaceAll,
+    SearchConfirmReplaceAll,
+    SearchCancelReplaceAll,
+    SearchCollapseAll,
+    SearchExpandAll,
+    ExplorerRenameConfirm,
+    ExplorerRenameCancel,
+    ExplorerTrashConfirm,
+    ExplorerTrashCancel,
     Noop,
 }
 
@@ -123,6 +142,9 @@ impl Command {
             return id;
         }
         if let Some(id) = self.raw_find() {
+            return id;
+        }
+        if let Some(id) = self.raw_w8() {
             return id;
         }
         self.raw_base()
@@ -275,6 +297,59 @@ impl Command {
         }
     }
 
+    /// Encodes Wave 8 command payloads strictly reserved in `230..=259`.
+    const fn raw_w8(self) -> Option<u64> {
+        let id = match self {
+            Self::OpenFolderDialog => 230,
+            Self::OpenQuickOpenFiles => 231,
+            Self::OpenQuickOpenGoToLine => 232,
+            Self::OpenQuickOpenCommands => 233,
+            Self::OpenQuickOpenSymbols => 234,
+            Self::SearchToggleFilter => 235,
+            Self::SearchToggleReplace => 236,
+            Self::SearchFocusInclude => 237,
+            Self::SearchFocusExclude => 238,
+            Self::SearchFocusReplace => 239,
+            Self::SearchReplaceAll => 240,
+            Self::SearchConfirmReplaceAll => 241,
+            Self::SearchCancelReplaceAll => 242,
+            Self::SearchCollapseAll => 243,
+            Self::SearchExpandAll => 244,
+            Self::ExplorerRenameConfirm => 245,
+            Self::ExplorerRenameCancel => 246,
+            Self::ExplorerTrashConfirm => 247,
+            Self::ExplorerTrashCancel => 248,
+            _ => return None,
+        };
+        Some(id)
+    }
+
+    /// Decodes Wave 8 command payloads strictly reserved in `230..=259`.
+    const fn decode_w8(raw: u64) -> WorkbenchMsg {
+        match raw {
+            230 => WorkbenchMsg::OpenFolderDialog,
+            231 => WorkbenchMsg::OpenQuickOpen(0),
+            232 => WorkbenchMsg::OpenQuickOpen(1),
+            233 => WorkbenchMsg::OpenQuickOpen(2),
+            234 => WorkbenchMsg::OpenQuickOpen(3),
+            235 => WorkbenchMsg::SearchToggleFilter,
+            236 => WorkbenchMsg::SearchToggleReplace,
+            237 => WorkbenchMsg::SearchFocusInclude,
+            238 => WorkbenchMsg::SearchFocusExclude,
+            239 => WorkbenchMsg::SearchFocusReplace,
+            240 => WorkbenchMsg::SearchReplaceAll,
+            241 => WorkbenchMsg::SearchConfirmReplaceAll,
+            242 => WorkbenchMsg::SearchCancelReplaceAll,
+            243 => WorkbenchMsg::SearchCollapseAll,
+            244 => WorkbenchMsg::SearchExpandAll,
+            245 => WorkbenchMsg::ExplorerRenameConfirm,
+            246 => WorkbenchMsg::ExplorerRenameCancel,
+            247 => WorkbenchMsg::ExplorerTrashConfirm,
+            248 => WorkbenchMsg::ExplorerTrashCancel,
+            _ => WorkbenchMsg::Noop,
+        }
+    }
+
     /// Decodes a shared command payload and maps it to the public message.
     pub(crate) const fn decode(raw: u64) -> WorkbenchMsg {
         match raw {
@@ -285,6 +360,7 @@ impl Command {
             },
             180..=219 => Self::decode_p1(raw),
             220..=227 => Self::decode_find(raw),
+            230..=259 => Self::decode_w8(raw),
             value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
             other => Self::decode_base(other),
         }

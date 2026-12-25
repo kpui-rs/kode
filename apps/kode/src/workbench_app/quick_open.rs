@@ -18,9 +18,8 @@ use std::sync::Arc;
 use kode_core::WorkspaceFileIndex;
 use kpui::prelude::IconId;
 
-pub(crate) use self::commands_catalog::{PaletteCommand, QuickOpenAction, filter_commands};
-pub(crate) use self::fuzzy_text::fuzzy_match_text;
-pub(crate) use self::index_worker::{FileIndexCoordinator, IndexWorkerState, WakeCallback};
+pub(crate) use self::commands_catalog::{QuickOpenAction, filter_commands};
+pub(crate) use self::index_worker::FileIndexCoordinator;
 pub(crate) use self::mode::{
     GoToLineError, GoToLinePreview, QuickOpenMode, parse_go_to_line, split_relative_dir_and_name,
 };

@@ -18,7 +18,14 @@ pub(super) fn emit_tab(
     parent: NodeKey,
     label_cap: usize,
 ) {
-    emit_tab_with_context(writer, context, tab, parent, label_cap, None);
+    emit_tab_with_context(
+        writer,
+        context,
+        tab,
+        parent,
+        label_cap,
+        Some(context.routes.open_tab_menu.bind(tab.view_id.raw())),
+    );
 }
 
 /// Emits one tab with an optional secondary-click (right-click) context menu binding.

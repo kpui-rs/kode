@@ -213,6 +213,10 @@ impl KodeWorkbench {
     ///
     /// Returns the honest [`GlobalReplaceReport`] along with canonical paths of clean open buffers
     /// that must be reloaded after atomic disk replacement.
+    #[allow(
+        dead_code,
+        reason = "Generic test/integration hook alongside execute_confirmed_global_replace"
+    )]
     pub(crate) fn execute_global_replace_with<F>(
         &mut self,
         workspace_gen: u64,

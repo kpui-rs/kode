@@ -4,7 +4,7 @@
 //! Centered unified Quick Open / Go-to-Line / Command Palette / Symbols modal emitter.
 
 use kpui::prelude::{
-    BoundAction, IconId, NodeKey, SlotWriter, StyleId, TextHighlight, TextHighlightKind,
+    BoundAction, IconId, NodeKey, Route, SlotWriter, StyleId, TextHighlight, TextHighlightKind,
 };
 
 use super::super::common::{RenderContext, command_action, key, spacer, text_button};
@@ -19,7 +19,7 @@ pub(crate) struct QuickOpenActions {
     /// Switches Quick Open mode when clicking one of the 4 mode badge pills.
     pub(crate) mode_pills: [Option<BoundAction>; 4],
     /// Accepts the visible row at the given `0..items.len()` absolute index.
-    pub(crate) accept_row: Option<fn(usize) -> BoundAction>,
+    pub(crate) accept_row: Option<Route<u64>>,
     /// Optional dedicated `StyleId` for matched-character background highlights.
     pub(crate) match_highlight_style: Option<StyleId>,
 }
@@ -156,7 +156,7 @@ fn emit_body(
             item,
             selected,
             highlight_style,
-            actions.accept_row.map(|factory| factory(abs_index)),
+            actions.accept_row.map(|route| route.bind(abs_index as u64)),
         );
     }
 }

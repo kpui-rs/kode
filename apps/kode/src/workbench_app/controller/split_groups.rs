@@ -1,6 +1,6 @@
 // @author kongweiguang
+#![allow(dead_code, reason = "Split-group API shared with Wave 10 divider drag")]
 #![deny(unsafe_code)]
-
 //! Single-ownership 2-pane editor group state, split planning, and bulk tab-close planners.
 //!
 //! Documents remain single-owned in `DocumentRegistry` (one buffer, revision, undo stack,
@@ -186,7 +186,7 @@ impl SplitLayoutState {
             EditorGroupId::Secondary => &mut self.secondary,
         }
     }
-    /// Clamps finite ratios to `0.2..=0.8`; preserves previous value on NaN or infinity.
+    /// Clamps finite ratios to `0.2..=0.8`; preserves previous value on `NaN` or infinity.
     pub(crate) fn set_ratio(&mut self, ratio: f32) -> f32 {
         if ratio.is_finite() {
             self.ratio = ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);

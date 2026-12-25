@@ -62,6 +62,10 @@ pub(crate) struct SplitPaneProps<'a> {
     pub(crate) tabs: &'a [TabView],
     pub(crate) active_path: &'a str,
     pub(crate) lines: &'a [EditorLineView],
+    #[allow(
+        dead_code,
+        reason = "Consumed by Wave 10 overlay scrollbar per split pane"
+    )]
     pub(crate) total_lines: u64,
     pub(crate) scroll_col: usize,
     pub(crate) cursor_line: u64,

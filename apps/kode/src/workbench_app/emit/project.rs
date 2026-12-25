@@ -5,7 +5,7 @@
 pub(crate) mod commit;
 mod explorer;
 mod misc;
-pub(super) mod search;
+pub(crate) mod search;
 
 use kpui::prelude::{IconId, SlotWriter};
 
@@ -96,8 +96,51 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
 /// Routes the active side panel to its real controller-backed body.
 fn emit_panel(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelId) {
     match panel {
-        PanelId::Project => explorer::emit(writer, context),
-        PanelId::Search => search::emit(writer, context),
+        PanelId::Project => explorer::emit_with_context_menu(
+            writer,
+            context,
+            Some(context.routes.explorer_context_menu),
+        ),
+        PanelId::Search => {
+            let converted_hits: Vec<kode_core::search::SearchHit> = context
+                .view
+                .search
+                .hits
+                .iter()
+                .map(|hit| kode_core::search::SearchHit {
+                    path: hit.path.clone(),
+                    line: hit.line,
+                    column: hit.column,
+                    matched_text: hit.matched_text.clone(),
+                })
+                .collect();
+            let empty_snippets = std::collections::BTreeMap::new();
+            let actions = search::SearchPanelActions {
+                toggle_filters: Some(command_action(context, Command::SearchToggleFilter)),
+                focus_include_glob: Some(command_action(context, Command::SearchFocusInclude)),
+                focus_exclude_glob: Some(command_action(context, Command::SearchFocusExclude)),
+                toggle_replace: Some(command_action(context, Command::SearchToggleReplace)),
+                focus_replace: Some(command_action(context, Command::SearchFocusReplace)),
+                replace_all: Some(command_action(context, Command::SearchReplaceAll)),
+                confirm_replace_all: Some(command_action(
+                    context,
+                    Command::SearchConfirmReplaceAll,
+                )),
+                cancel_replace_all: Some(command_action(context, Command::SearchCancelReplaceAll)),
+                collapse_all: Some(command_action(context, Command::SearchCollapseAll)),
+                expand_all: Some(command_action(context, Command::SearchExpandAll)),
+                toggle_file_route: Some(context.routes.search_toggle_file),
+                ..search::SearchPanelActions::default()
+            };
+            let state = search::SearchEmitState {
+                view_state: &context.shell.w6.search_view,
+                hits: &converted_hits,
+                snippets: &empty_snippets,
+                styles: Some(&context.styles.search_panel),
+                actions,
+            };
+            search::emit_with_state(writer, context, &state);
+        }
         PanelId::Commit => commit::emit(writer, context),
         PanelId::Git | PanelId::Terminal | PanelId::Problems | PanelId::Output => {
             super::bottom::emit_side_body(writer, context, panel);

@@ -57,7 +57,7 @@ impl KodeWorkbench {
     }
 
     /// Returns the active document through the registry's active view ownership edge.
-    pub(super) fn active_tab(&self) -> Option<&DocumentTab> {
+    pub(crate) fn active_tab(&self) -> Option<&DocumentTab> {
         self.registry.active_document()
     }
 

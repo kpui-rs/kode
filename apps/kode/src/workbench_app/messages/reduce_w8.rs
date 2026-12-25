@@ -1,0 +1,352 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Wave 8 reducer handlers for Project Switcher, Quick Open, Tab Context Menu, and Split groups.
+
+use kpui::platform::PlatformCommand;
+
+use super::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::emit::editor::tab_menu::TabContextMenuAction;
+use crate::workbench_app::emit::overlays::project_switcher::open_folder_dialog_command;
+use crate::workbench_app::quick_open::{QuickOpenAccept, QuickOpenAction, QuickOpenMode};
+use crate::workbench_app::shell_state::ActiveInput;
+
+/// Handles Wave 8 commands returning `Ok(None)` when consumed or `Ok(Some(msg))` when unhandled.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Flat exhaustive dispatch across Wave 8 reducer commands"
+)]
+pub(super) fn try_reduce_w8(
+    state: &mut WorkbenchState,
+    message: WorkbenchMsg,
+) -> Result<Option<WorkbenchMsg>, String> {
+    match message {
+        WorkbenchMsg::OpenFolderDialog => {
+            state.shell.close_popup();
+            if state.window_id.is_defined() {
+                let req_id = state.shell.w6.folder_dialog_req_id.wrapping_add(1).max(1);
+                state.shell.w6.folder_dialog_req_id = req_id;
+                state
+                    .pending_commands
+                    .push(open_folder_dialog_command(state.window_id, req_id));
+            }
+            Ok(None)
+        }
+        WorkbenchMsg::SelectRecentWorkspace(path_id) => {
+            state.shell.close_popup();
+            let path = state
+                .paths
+                .try_borrow()
+                .ok()
+                .and_then(|p| p.get(path_id).map(str::to_owned));
+            let Some(path) = path else {
+                return Ok(None);
+            };
+            let (ws_gen, title) = {
+                let mut controller = super::reduce::controller_mut(state)?;
+                controller.switch_workspace_root(std::path::Path::new(&path))?;
+                (controller.workspace_gen(), controller.workspace_title())
+            };
+            sync_quick_open_after_workspace_switch(state, ws_gen, &title);
+            Ok(None)
+        }
+        WorkbenchMsg::OpenQuickOpen(mode_raw) => {
+            let mode = QuickOpenMode::ALL
+                .get(mode_raw as usize)
+                .copied()
+                .unwrap_or(QuickOpenMode::Files);
+            open_quick_open(state, mode);
+            Ok(None)
+        }
+        WorkbenchMsg::QuickOpenAcceptRow(index) => {
+            state.shell.w6.quick_open.selected = index;
+            if let Some(accepted) = state.shell.w6.quick_open.accept_selected() {
+                apply_quick_open_accept(state, accepted)?;
+            }
+            Ok(None)
+        }
+        WorkbenchMsg::TabContextAction(action_raw) => {
+            let Some(action) = TabContextMenuAction::from_raw(action_raw) else {
+                return Ok(None);
+            };
+            reduce_tab_context_action(state, action)?;
+            Ok(None)
+        }
+        WorkbenchMsg::SearchToggleFilter => {
+            state.shell.w6.search_view.filters.open = !state.shell.w6.search_view.filters.open;
+            Ok(None)
+        }
+        WorkbenchMsg::SearchToggleReplace => {
+            state.shell.w6.search_view.replace.expanded =
+                !state.shell.w6.search_view.replace.expanded;
+            Ok(None)
+        }
+        WorkbenchMsg::SearchToggleFileCollapse(path_id) => {
+            if let Ok(paths) = state.paths.try_borrow()
+                && let Some(path) = paths.get(path_id)
+            {
+                state.shell.w6.search_view.tree.toggle_file(path);
+            }
+            Ok(None)
+        }
+        WorkbenchMsg::OpenExplorerMenu(path_id) => {
+            let path = state
+                .paths
+                .try_borrow()
+                .ok()
+                .and_then(|p| p.get(path_id).map(str::to_owned));
+            state.shell.close_popup();
+            state.shell.overflow_zone = None;
+            state.shell.w6.tab_menu.close();
+            state.shell.w6.explorer_menu_target = path;
+            Ok(None)
+        }
+        WorkbenchMsg::OpenTabMenu(view_id) => {
+            state.shell.close_popup();
+            state.shell.overflow_zone = None;
+            state.shell.w6.explorer_menu_target = None;
+            let path = state
+                .controller
+                .try_borrow()
+                .ok()
+                .and_then(|c| c.display_path_for_view(view_id))
+                .unwrap_or_default();
+            let anchor = state
+                .shell
+                .w6
+                .last_pointer_pos
+                .map_or((240.0, 80.0), |p| (p.x.0, p.y.0));
+            state.shell.w6.tab_menu.open_at(
+                view_id,
+                crate::workbench_app::controller::split_groups::EditorGroupId::Primary,
+                path,
+                Some(anchor),
+            );
+            Ok(None)
+        }
+        WorkbenchMsg::FocusSplitGroup(group_raw) => {
+            if let Some(group) =
+                crate::workbench_app::controller::split_groups::EditorGroupId::from_raw(group_raw)
+            {
+                state.shell.active_input = ActiveInput::Editor;
+                super::reduce::with_controller(state, |c| c.focus_split_group(group))?;
+            }
+            Ok(None)
+        }
+        WorkbenchMsg::CloseOverlays => {
+            state.shell.w6.tab_menu.close();
+            state.shell.w6.explorer_menu_target = None;
+            state.shell.w6.explorer_rename_prompt = None;
+            state.shell.w6.explorer_trash_confirm = None;
+            state.shell.w6.quick_open.close();
+            Ok(Some(WorkbenchMsg::CloseOverlays))
+        }
+        other => super::reduce_w8_ops::try_reduce_w8_ops(state, other),
+    }
+}
+
+/// Opens the unified Quick Open modal pre-populated with live workspace/document metadata.
+pub(crate) fn open_quick_open(state: &mut WorkbenchState, mode: QuickOpenMode) {
+    state.shell.close_popup();
+    state.shell.overflow_zone = None;
+    state.shell.settings_open = false;
+    if let Ok(controller) = state.controller.try_borrow() {
+        let qo = &mut state.shell.w6.quick_open;
+        qo.set_workspace_gen(controller.workspace_gen());
+        if let Some(tab) = controller.active_tab() {
+            let source = tab.buffer().read_text().unwrap_or_default();
+            qo.set_active_document_context(tab.display_path(), &source, tab.buffer().line_count());
+        }
+    }
+    state.shell.w6.quick_open.open_with_mode(mode);
+}
+
+/// Syncs Quick Open generation/loading after switching the active workspace root.
+pub(crate) fn sync_quick_open_after_workspace_switch(
+    state: &mut WorkbenchState,
+    workspace_gen: u64,
+    workspace_title: &str,
+) {
+    let qo = &mut state.shell.w6.quick_open;
+    qo.set_workspace_gen(workspace_gen);
+    qo.loading = true;
+    state.shell.notice = Some(format!("已切换工作区：{workspace_title}"));
+}
+
+/// Applies one accepted Quick Open entry across Files, Go-to-Line, Commands, and Symbols.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Flat exhaustive dispatch across accepted Quick Open actions"
+)]
+pub(crate) fn apply_quick_open_accept(
+    state: &mut WorkbenchState,
+    accepted: QuickOpenAccept,
+) -> Result<(), String> {
+    match accepted {
+        QuickOpenAccept::OpenFile { path } => {
+            state.shell.preview_active = false;
+            state.shell.active_input = ActiveInput::Editor;
+            super::reduce::with_controller(state, |c| {
+                c.open_file(&path)?;
+                Ok(())
+            })
+        }
+        QuickOpenAccept::GoToLine { line, col } => {
+            state.shell.active_input = ActiveInput::Editor;
+            let mut next_scroll = state.shell.editor_scroll_line;
+            super::reduce::with_controller(state, |c| {
+                c.jump_to_line_col(line.saturating_sub(1), col.saturating_sub(1));
+                next_scroll = c.active_view_state().scroll_line;
+                Ok(())
+            })?;
+            state.shell.editor_scroll_line = next_scroll;
+            Ok(())
+        }
+        QuickOpenAccept::GoToSymbol { line, col, .. } => {
+            state.shell.active_input = ActiveInput::Editor;
+            let mut next_scroll = state.shell.editor_scroll_line;
+            super::reduce::with_controller(state, |c| {
+                c.jump_to_line_col(line.saturating_sub(1), col.saturating_sub(1));
+                next_scroll = c.active_view_state().scroll_line;
+                Ok(())
+            })?;
+            state.shell.editor_scroll_line = next_scroll;
+            Ok(())
+        }
+        QuickOpenAccept::RunCommand { action, .. } => match action {
+            QuickOpenAction::SwitchMode(next_mode) => {
+                open_quick_open(state, next_mode);
+                Ok(())
+            }
+            QuickOpenAction::OpenFindInFile => {
+                let mut find = state.shell.w6.find_replace.clone();
+                find.open_find();
+                find.sync_to_w6(state);
+                state.shell.w6.find_replace = find;
+                state.shell.active_input = ActiveInput::EditorFind;
+                Ok(())
+            }
+            QuickOpenAction::OpenReplaceInFile => {
+                let mut find = state.shell.w6.find_replace.clone();
+                find.open_replace();
+                find.sync_to_w6(state);
+                state.shell.w6.find_replace = find;
+                state.shell.active_input = ActiveInput::EditorFind;
+                Ok(())
+            }
+            QuickOpenAction::SetThemeDark => {
+                state.shell.theme = crate::workbench_app::theme::UiTheme::Dark;
+                Ok(())
+            }
+            QuickOpenAction::SetThemeLight => {
+                state.shell.theme = crate::workbench_app::theme::UiTheme::Light;
+                Ok(())
+            }
+            QuickOpenAction::Undo => super::reduce::with_controller(state, |c| {
+                let _ = c.undo_active()?;
+                Ok(())
+            }),
+            QuickOpenAction::Redo => super::reduce::with_controller(state, |c| {
+                let _ = c.redo_active()?;
+                Ok(())
+            }),
+            QuickOpenAction::CloseActiveTab => super::reduce::with_controller(state, |c| {
+                if let Some(vid) = c.active_view_id() {
+                    c.close_view(vid)?;
+                }
+                Ok(())
+            }),
+            QuickOpenAction::ToggleRightDock => {
+                state.shell.right.open = !state.shell.right.open;
+                state.shell.reconcile_active_input();
+                Ok(())
+            }
+            QuickOpenAction::GoToDefinition => {
+                state.shell.notice = Some("跳转定义将在 LSP 闭环中启用".to_string());
+                Ok(())
+            }
+            QuickOpenAction::Command(cmd) => {
+                let msg = super::Command::decode(cmd.raw());
+                if msg != WorkbenchMsg::Noop
+                    && let Ok(Some(rem)) = super::reduce_p1::try_reduce_p1(state, msg)
+                {
+                    super::reduce_tools::reduce_tool_message(state, rem)?;
+                }
+                Ok(())
+            }
+        },
+    }
+}
+
+/// Dispatches one clicked item from the Tab right-click context menu.
+fn reduce_tab_context_action(
+    state: &mut WorkbenchState,
+    action: TabContextMenuAction,
+) -> Result<(), String> {
+    let menu = state.shell.w6.tab_menu.clone();
+    state.shell.w6.tab_menu.close();
+    let Some(target_view) = menu.target_view else {
+        return Ok(());
+    };
+    let group = menu.target_group;
+    match action {
+        TabContextMenuAction::Close => super::reduce::with_controller(state, |c| {
+            c.close_view_in_split_group(group, target_view)
+        }),
+        TabContextMenuAction::CloseOthers => super::reduce::with_controller(state, |c| {
+            let views = c.split_layout().tabs_other_than(group, target_view);
+            for vid in views {
+                let _ = c.close_view_in_split_group(group, vid);
+            }
+            Ok(())
+        }),
+        TabContextMenuAction::CloseToRight => super::reduce::with_controller(state, |c| {
+            let views = c.split_layout().tabs_to_right_of(group, target_view);
+            for vid in views {
+                let _ = c.close_view_in_split_group(group, vid);
+            }
+            Ok(())
+        }),
+        TabContextMenuAction::CloseSaved => super::reduce::with_controller(state, |c| {
+            let views = c
+                .split_layout()
+                .saved_tabs(group, |vid| c.is_view_dirty(vid));
+            for vid in views {
+                let _ = c.close_view_in_split_group(group, vid);
+            }
+            Ok(())
+        }),
+        TabContextMenuAction::CloseAll => super::reduce::with_controller(state, |c| {
+            let views = c.split_layout().all_tabs(group);
+            for vid in views {
+                let _ = c.close_view_in_split_group(group, vid);
+            }
+            Ok(())
+        }),
+        TabContextMenuAction::CopyPath => {
+            if !menu.target_path.is_empty() {
+                state
+                    .pending_commands
+                    .push(PlatformCommand::SetClipboardText {
+                        text: menu.target_path,
+                    });
+            }
+            Ok(())
+        }
+        TabContextMenuAction::RevealInExplorer => {
+            if !menu.target_path.is_empty() && state.window_id.is_defined() {
+                state
+                    .pending_commands
+                    .push(PlatformCommand::RevealInFileManager {
+                        window: state.window_id,
+                        path: menu.target_path,
+                    });
+            }
+            Ok(())
+        }
+        TabContextMenuAction::OpenInSecondarySplit => super::reduce::with_controller(state, |c| {
+            let _ = c.activate_view(target_view);
+            c.open_active_in_secondary_split()
+        }),
+    }
+}

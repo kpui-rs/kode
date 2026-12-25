@@ -141,14 +141,19 @@ fn command_palette_filters_chinese_titles_and_maps_actions() {
         assert!(save_matches[0].command.title.is_char_boundary(pos));
     }
 
-    let fuzz = fuzzy_match_text("打开 Git 日志", "gitlog");
+    let fuzz = fuzzy_match_text("打开 Git Log", "gitlog");
     assert!(fuzz.is_some());
     if let Some((_, positions)) = fuzz {
         assert_eq!(positions.len(), 6);
         for pos in positions {
-            assert!("打开 Git 日志".is_char_boundary(pos));
+            assert!("打开 Git Log".is_char_boundary(pos));
         }
     }
+    let git_matches = filter_commands("gitlog", 5);
+    assert!(
+        git_matches.iter().any(|m| m.command.id == "git.log"),
+        "expected gitlog keyword query to match git.log command"
+    );
 
     let switch = filter_commands("跳转到行", 5);
     assert_eq!(
@@ -159,6 +164,10 @@ fn command_palette_filters_chinese_titles_and_maps_actions() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Single multi-language symbol fixture matrix"
+)]
 fn outline_extracts_rust_ts_python_java_go_cpp_and_markdown_symbols() {
     let rs = r#"
 pub struct Widget {}

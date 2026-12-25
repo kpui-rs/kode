@@ -5,8 +5,8 @@
 pub(crate) mod bottom;
 mod common;
 pub(crate) mod diff;
-mod editor;
-mod overlays;
+pub(crate) mod editor;
+pub(crate) mod overlays;
 mod preview;
 pub(crate) mod project;
 mod statusbar;

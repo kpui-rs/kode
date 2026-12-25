@@ -8,6 +8,8 @@ mod g3;
 mod reduce;
 mod reduce_p1;
 mod reduce_tools;
+pub(crate) mod reduce_w8;
+pub(crate) mod reduce_w8_ops;
 
 pub(crate) use self::g3::G3Command;
 
@@ -202,6 +204,30 @@ pub(crate) enum WorkbenchMsg {
     FindReplaceOne,
     FindReplaceAll,
     FindClose,
+    OpenFolderDialog,
+    SelectRecentWorkspace(u64),
+    OpenQuickOpen(u64),
+    TabContextAction(u64),
+    SearchToggleFilter,
+    SearchToggleReplace,
+    SearchToggleFileCollapse(u64),
+    OpenExplorerMenu(u64),
+    ExplorerMenuAction(u64),
+    OpenTabMenu(ViewId),
+    QuickOpenAcceptRow(usize),
+    SearchFocusInclude,
+    SearchFocusExclude,
+    SearchFocusReplace,
+    SearchReplaceAll,
+    SearchConfirmReplaceAll,
+    SearchCancelReplaceAll,
+    SearchCollapseAll,
+    SearchExpandAll,
+    FocusSplitGroup(u64),
+    ExplorerRenameConfirm,
+    ExplorerRenameCancel,
+    ExplorerTrashConfirm,
+    ExplorerTrashCancel,
     Noop,
 }
 /// Application-owned state sharing the existing domain controller and additive path interner.
@@ -256,6 +282,14 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) git_log_select_parent: Route<u64>,
     pub(crate) git_log_open_file: Route<u64>,
     pub(crate) git_log_toggle_dir: Route<u64>,
+    pub(crate) open_recent_project: Route<u64>,
+    pub(crate) tab_context_action: Route<u64>,
+    pub(crate) search_toggle_file: Route<u64>,
+    pub(crate) explorer_context_menu: Route<u64>,
+    pub(crate) explorer_menu_action: Route<u64>,
+    pub(crate) open_tab_menu: Route<u64>,
+    pub(crate) quick_open_accept: Route<u64>,
+    pub(crate) focus_split_group: Route<u64>,
 }
 
 impl WorkbenchRoutes {
@@ -290,6 +324,14 @@ impl WorkbenchRoutes {
             git_log_select_parent: setup.route(WorkbenchMsg::GitLogSelectParent)?,
             git_log_open_file: setup.route(WorkbenchMsg::GitLogOpenCommitFile)?,
             git_log_toggle_dir: setup.route(WorkbenchMsg::GitLogToggleDir)?,
+            open_recent_project: setup.route(WorkbenchMsg::SelectRecentWorkspace)?,
+            tab_context_action: setup.route(WorkbenchMsg::TabContextAction)?,
+            search_toggle_file: setup.route(WorkbenchMsg::SearchToggleFileCollapse)?,
+            explorer_context_menu: setup.route(WorkbenchMsg::OpenExplorerMenu)?,
+            explorer_menu_action: setup.route(WorkbenchMsg::ExplorerMenuAction)?,
+            open_tab_menu: setup.route(|raw| WorkbenchMsg::OpenTabMenu(ViewId::new(raw)))?,
+            quick_open_accept: setup.route(|raw| WorkbenchMsg::QuickOpenAcceptRow(raw as usize))?,
+            focus_split_group: setup.route(WorkbenchMsg::FocusSplitGroup)?,
         })
     }
 }

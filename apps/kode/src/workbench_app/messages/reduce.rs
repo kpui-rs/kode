@@ -74,10 +74,14 @@ pub(crate) fn reduce_workbench(
             Ok(())
         }
         WorkbenchMsg::Noop => Ok(()),
-        other => match try_reduce_p1(&mut state.0, other) {
-            Ok(Some(rest)) => reduce_tool_message(&mut state.0, rest),
+        other => match super::reduce_w8::try_reduce_w8(&mut state.0, other) {
             Ok(None) => Ok(()),
             Err(error) => Err(error),
+            Ok(Some(next)) => match try_reduce_p1(&mut state.0, next) {
+                Ok(Some(rest)) => reduce_tool_message(&mut state.0, rest),
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            },
         },
     };
     if let Err(error) = result {
@@ -202,7 +206,7 @@ fn reduce_document_message(
         }
         WorkbenchMsg::SplitEditor => {
             state.shell.active_input = ActiveInput::Editor;
-            with_controller(state, KodeWorkbench::split_active)
+            with_controller(state, KodeWorkbench::open_active_in_secondary_split)
         }
         WorkbenchMsg::TogglePreview => {
             if state.shell.preview_active {
