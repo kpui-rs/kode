@@ -468,7 +468,11 @@ fn wp_p6_set_eol_and_encoding_update_active_buffer_and_statusbar_readout() {
     {
         let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
         assert_eq!(st.0.controller.borrow_mut().view().encoding, "UTF-16 LE");
-        assert!(st.0.shell.notice.as_deref().is_some_and(|n| n.contains("暂不支持")));
+        let expected = crate::workbench_app::i18n::tr_args(
+            "statusbar-encoding-switch-unsupported",
+            &[("label", kode_core::i18n::ArgValue::Str("unknown"))],
+        );
+        assert_eq!(st.0.shell.notice.as_deref(), Some(expected.as_str()));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -7,10 +7,12 @@ pub(crate) mod problems;
 mod terminal;
 pub(crate) use self::terminal::MAX_TERMINAL_VISIBLE_ROWS;
 
+use kode_core::i18n::ArgValue;
 use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
 use super::stripes::zone_raw;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{DrawerMode, PanelId};
 
@@ -21,7 +23,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/bottom");
     writer.begin_container(node, style);
     writer.on_wheel(context.routes.w10.node_wheel.bind(3));
-    writer.a11y(SemanticRole::Pane, &format!("{}面板", panel.label()));
+    writer.a11y(
+        SemanticRole::Pane,
+        &tr_args("terminal-panel-suffix", &[("name", ArgValue::Str(panel.label()))]),
+    );
     if context.drawer == DrawerMode::Split
         && let Some(w10) = context.w10
     {
@@ -48,7 +53,7 @@ fn emit_header(
 ) {
     let node = parent.child(2);
     writer.begin_container(node, context.styles.shell.dock.header);
-    writer.a11y(SemanticRole::Toolbar, "底部工具栏");
+    writer.a11y(SemanticRole::Toolbar, &tr("terminal-bottom-toolbar"));
     emit_header_leading(writer, context, panel, node);
     emit_header_tools(writer, context, panel, node);
     writer.end();
@@ -72,7 +77,7 @@ fn emit_header_leading(
                         writer,
                         context,
                         parent.child(3),
-                        "日志",
+                        &tr("terminal-bottom-log"),
                         !context.shell.git_console,
                         Command::GitLog,
                     );
@@ -80,7 +85,7 @@ fn emit_header_leading(
                         writer,
                         context,
                         parent.child(4),
-                        "控制台",
+                        &tr("terminal-bottom-console"),
                         context.shell.git_console,
                         Command::GitConsole,
                     );
@@ -90,7 +95,7 @@ fn emit_header_leading(
                         writer,
                         context,
                         parent.child(3),
-                        "当前文件",
+                        &tr("terminal-bottom-current-file"),
                         !context.shell.problems_project,
                         Command::ProblemsCurrent,
                     );
@@ -98,7 +103,7 @@ fn emit_header_leading(
                         writer,
                         context,
                         parent.child(4),
-                        "项目",
+                        &tr("terminal-bottom-project"),
                         context.shell.problems_project,
                         Command::ProblemsProject,
                     );
@@ -121,12 +126,12 @@ fn emit_header_tools(
         context.styles.shell.frame.topbar_group,
         |writer| {
             if context.drawer == DrawerMode::FullBody {
-                let label = "返回编辑器";
+                let label = tr("terminal-bottom-return-editor");
                 text_button(
                     writer,
                     parent.child(6),
-                    context.styles.shell.controls.button_for(label, false),
-                    label,
+                    context.styles.shell.controls.button_for(&label, false),
+                    &label,
                     context.styles.text.body,
                     command_action(context, Command::ReturnToEditor),
                 );
@@ -241,8 +246,8 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                 )
             };
             let scope_label = match scope {
-                problems::ProblemsScope::Workspace => "项目",
-                problems::ProblemsScope::CurrentFile => "当前文件",
+                problems::ProblemsScope::Workspace => tr("terminal-bottom-project"),
+                problems::ProblemsScope::CurrentFile => tr("terminal-bottom-current-file"),
             };
             let header = format!(
                 "{scope_label} · {} errors · {} warnings",
@@ -250,11 +255,8 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
             );
             writer.text_styled(node.child(1), context.styles.text.title, &header);
             if items.is_empty() {
-                writer.text_static(
-                    node.child(2),
-                    context.styles.text.dim,
-                    "当前范围内无诊断问题。",
-                );
+                let empty = tr("terminal-bottom-no-diagnostics");
+                writer.text_styled(node.child(2), context.styles.text.dim, &empty);
             } else {
                 let mut panel_state = problems::ProblemsPanelState::new();
                 panel_state.scope = scope;
@@ -331,7 +333,8 @@ fn emit_output_panel(
     });
     let lines = hub.filtered_lines(hub.active_channel, &context.view.git_log.console_entries);
     if lines.is_empty() {
-        writer.text_static(node.child(2), context.styles.text.dim, "当前通道暂无日志输出。");
+        let empty = tr("terminal-bottom-no-logs");
+        writer.text_styled(node.child(2), context.styles.text.dim, &empty);
         return;
     }
     for (idx, line) in lines.iter().enumerate() {

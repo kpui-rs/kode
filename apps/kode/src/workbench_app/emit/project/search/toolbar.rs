@@ -3,12 +3,14 @@
 
 //! Compact search toolbar, `Aa`/`\b`/`.*` chips, `GlobFilter` inputs, and expandable Replace row.
 
+use kode_core::i18n::ArgValue;
 use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, icon_button, text_button};
 use super::SearchPanelActions;
 use super::styles::SearchPanelStyles;
 use crate::search_panel::view_state::{SearchFilterState, SearchReplaceUiState};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
 /// Compact option chip descriptor sized around `24x22px` for search matching toggles.
@@ -79,7 +81,8 @@ pub(super) fn emit_query_row(
             writer.on_click(command_action(context, Command::FocusSearch));
             writer.icon(node.child(3), IconId::Search, context.styles.text.muted);
             if context.shell.search_query.is_empty() {
-                writer.text_static(node.child(4), context.styles.text.dim, "在项目中搜索…");
+                let placeholder = tr("search-in-project-placeholder");
+                writer.text_styled(node.child(4), context.styles.text.dim, &placeholder);
             } else {
                 writer.text_styled(
                     node.child(4),
@@ -177,7 +180,7 @@ pub(super) fn emit_glob_filter_rows(
         writer,
         context,
         node.child(30),
-        "包含文件: *.rs, src/**",
+        &tr("search-glob-include"),
         &filters.include_spec,
         actions.focus_include_glob,
     );
@@ -185,7 +188,7 @@ pub(super) fn emit_glob_filter_rows(
         writer,
         context,
         node.child(35),
-        "排除文件: target/**",
+        &tr("search-glob-exclude"),
         &filters.exclude_spec,
         actions.focus_exclude_glob,
     );
@@ -206,7 +209,7 @@ pub(super) fn emit_replace_rows(
             writer,
             context,
             node.child(40),
-            "替换为…",
+            &tr("search-replace-placeholder"),
             &replace.replacement,
             actions.focus_replace,
         );
@@ -218,7 +221,7 @@ pub(super) fn emit_replace_rows(
                     writer,
                     context,
                     node.child(46),
-                    "替换",
+                    &tr("search-replace-one"),
                     false,
                     actions.replace_current,
                 );
@@ -226,43 +229,14 @@ pub(super) fn emit_replace_rows(
                     writer,
                     context,
                     node.child(47),
-                    "全部替换",
+                    &tr("search-replace-all"),
                     matched_hits > 0,
                     actions.replace_all,
                 );
             },
         );
         if let Some((files, hits)) = replace.confirm_pending {
-            let prompt = format!("确认在 {files} 个文件中替换 {hits} 处匹配？");
-            writer.container(
-                node.child(50),
-                context.styles.shell.dock.commit_footer,
-                |writer| {
-                    writer.text_styled(node.child(51), context.styles.text.warn, &prompt);
-                    writer.container(
-                        node.child(52),
-                        context.styles.shell.frame.fit_row,
-                        |writer| {
-                            emit_optional_text_button(
-                                writer,
-                                context,
-                                node.child(53),
-                                "确认替换",
-                                true,
-                                actions.confirm_replace_all,
-                            );
-                            emit_optional_text_button(
-                                writer,
-                                context,
-                                node.child(54),
-                                "取消",
-                                false,
-                                actions.cancel_replace_all,
-                            );
-                        },
-                    );
-                },
-            );
+            emit_replace_confirm(writer, context, node, actions, files, hits);
         }
     }
     if let Some(status) = &replace.status_message {
@@ -277,8 +251,34 @@ pub(super) fn emit_replace_rows(
         };
         writer.text_styled(node.child(56), style, status);
     } else if replace.expanded && matched_files > 0 && matched_hits == 0 {
-        writer.text_static(node.child(56), context.styles.text.dim, "无匹配可替换");
+        let empty = tr("search-replace-no-matches");
+        writer.text_styled(node.child(56), context.styles.text.dim, &empty);
     }
+}
+
+/// Emits the inline confirmation prompt guarding global Replace All mutations.
+fn emit_replace_confirm(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    actions: &SearchPanelActions,
+    files: usize,
+    hits: usize,
+) {
+    let prompt = tr_args(
+        "search-replace-confirm-prompt",
+        &[
+            ("files", ArgValue::Int(files as i64)),
+            ("hits", ArgValue::Int(hits as i64)),
+        ],
+    );
+    writer.container(node.child(50), context.styles.shell.dock.commit_footer, |writer| {
+        writer.text_styled(node.child(51), context.styles.text.warn, &prompt);
+        writer.container(node.child(52), context.styles.shell.frame.fit_row, |writer| {
+            emit_optional_text_button(writer, context, node.child(53), &tr("search-replace-confirm"), true, actions.confirm_replace_all);
+            emit_optional_text_button(writer, context, node.child(54), &tr("search-replace-cancel"), false, actions.cancel_replace_all);
+        });
+    });
 }
 
 /// Emits one compact `24x22px` toggle chip with crisp active contrast.
@@ -336,7 +336,7 @@ fn emit_input_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    placeholder: &'static str,
+    placeholder: &str,
     value: &str,
     focus_action: Option<BoundAction>,
 ) {
@@ -345,7 +345,7 @@ fn emit_input_row(
         writer.on_click(bound);
     }
     if value.is_empty() {
-        writer.text_static(node.child(1), context.styles.text.dim, placeholder);
+        writer.text_styled(node.child(1), context.styles.text.dim, placeholder);
     } else {
         writer.text_styled(node.child(1), context.styles.text.body, value);
     }

@@ -5,9 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
+use kode_core::i18n::ArgValue;
 use kode_terminal::driver::TerminalTransport;
 use kode_terminal::shell::{detect_available_shells, resolve_working_dir};
 use kode_terminal::{TerminalSessionLifecycle, TerminalSessionSummary};
+
+use crate::workbench_app::i18n::{tr, tr_args, tr_count};
 
 /// One discovered interactive shell profile ready for session creation or switcher menus.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +51,14 @@ pub(crate) struct TerminalContextMenuItem {
     pub(crate) action: TerminalContextAction,
     pub(crate) label: &'static str,
     pub(crate) enabled: bool,
+}
+
+impl TerminalContextMenuItem {
+    /// Resolves the localized label for this descriptor using its Fluent `.ftl` key.
+    #[allow(dead_code, reason = "Consumed by popup menu host once wired")]
+    pub(crate) fn localized_label(&self) -> String {
+        tr(self.label)
+    }
 }
 
 /// Live terminal state flags controlling context-menu item enablement.
@@ -103,10 +114,10 @@ pub(crate) fn native_transport_for_command(command: &str) -> TerminalTransport {
     }
 }
 
-/// Formats localized Chinese lifecycle status copy for the terminal bottom chrome.
+/// Formats localized lifecycle status copy for the terminal bottom chrome.
 pub(crate) fn format_terminal_status(summaries: &[TerminalSessionSummary]) -> String {
     if summaries.is_empty() {
-        return "终端就绪".to_string();
+        return tr("terminal-status-ready");
     }
     let mut active = 0_usize;
     let mut exited = 0_usize;
@@ -124,15 +135,18 @@ pub(crate) fn format_terminal_status(summaries: &[TerminalSessionSummary]) -> St
         }
     }
     if active > 0 {
-        return format!("终端 · {active} 个活跃会话");
+        return tr_count("terminal-status-active", active as i64);
     }
     if let Some(reason) = last_failed {
-        return format!("终端启动失败 · {reason}");
+        return tr_args(
+            "terminal-start-failed-short",
+            &[("reason", ArgValue::Str(&reason))],
+        );
     }
     if exited > 0 {
-        return format!("终端 · {exited} 个会话已退出");
+        return tr_count("terminal-status-exited", exited as i64);
     }
-    "终端就绪".to_string()
+    tr("terminal-status-ready")
 }
 
 /// Builds the localized right-click context menu descriptor for the terminal pane.
@@ -147,32 +161,32 @@ pub(crate) fn build_context_menu_items(state: TerminalMenuState) -> Vec<Terminal
     vec![
         TerminalContextMenuItem {
             action: TerminalContextAction::Copy,
-            label: "复制",
+            label: "terminal-menu-copy",
             enabled: state.has_selection,
         },
         TerminalContextMenuItem {
             action: TerminalContextAction::Paste,
-            label: "粘贴",
+            label: "terminal-menu-paste",
             enabled: state.has_live_session,
         },
         TerminalContextMenuItem {
             action: TerminalContextAction::SelectAll,
-            label: "全选",
+            label: "terminal-menu-select-all",
             enabled: state.has_live_session,
         },
         TerminalContextMenuItem {
             action: TerminalContextAction::ClearScrollback,
-            label: "清屏",
+            label: "terminal-menu-clear-screen",
             enabled: state.has_live_session,
         },
         TerminalContextMenuItem {
             action: TerminalContextAction::NewTerminal,
-            label: "新建终端",
+            label: "terminal-new-tab",
             enabled: true,
         },
         TerminalContextMenuItem {
             action: TerminalContextAction::CloseTerminal,
-            label: "关闭终端",
+            label: "terminal-close-tab",
             enabled: state.has_live_session,
         },
     ]

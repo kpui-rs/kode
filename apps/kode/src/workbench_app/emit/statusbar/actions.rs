@@ -4,10 +4,12 @@
 //! Statusbar messages, lossless route encoding, and reducer handlers.
 
 use kode_buffer::{LineEnding, TextEncoding};
+use kode_core::i18n::ArgValue;
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, Route, ValueState};
 
 use super::pickers::StatusbarPickerKind;
+use crate::workbench_app::i18n::tr_args;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::quick_open::QuickOpenMode;
 use crate::workbench_app::shell_state::{
@@ -173,7 +175,10 @@ fn apply_eol_choice(state: &mut WorkbenchState, idx: u8) {
             .get(idx as usize)
             .copied()
             .unwrap_or("unknown");
-        state.shell.notice = Some(format!("暂不支持切换行尾序列：{label}"));
+        state.shell.notice = Some(tr_args(
+            "statusbar-eol-unsupported",
+            &[("label", ArgValue::Str(label))],
+        ));
         return;
     };
     let label = super::pickers::EOL_OPTIONS[idx as usize];
@@ -183,8 +188,8 @@ fn apply_eol_choice(state: &mut WorkbenchState, idx: u8) {
         .map_err(|_| "workbench controller is already borrowed".to_string())
         .and_then(|mut c| c.set_active_line_ending(target));
     state.shell.notice = Some(match result {
-        Ok(()) => format!("已切换行尾序列：{label}"),
-        Err(err) => format!("无法切换行尾序列：{err}"),
+        Ok(()) => tr_args("statusbar-eol-switched", &[("label", ArgValue::Str(label))]),
+        Err(err) => tr_args("statusbar-eol-failed", &[("err", ArgValue::Str(&err))]),
     });
 }
 
@@ -196,7 +201,10 @@ fn apply_encoding_choice(state: &mut WorkbenchState, idx: u8) {
             .get(idx as usize)
             .copied()
             .unwrap_or("unknown");
-        state.shell.notice = Some(format!("暂不支持切换文件编码：{label}"));
+        state.shell.notice = Some(tr_args(
+            "statusbar-encoding-switch-unsupported",
+            &[("label", ArgValue::Str(label))],
+        ));
         return;
     };
     let label = super::pickers::ENCODING_OPTIONS[idx as usize];
@@ -206,8 +214,14 @@ fn apply_encoding_choice(state: &mut WorkbenchState, idx: u8) {
         .map_err(|_| "workbench controller is already borrowed".to_string())
         .and_then(|mut c| c.set_active_encoding(target));
     state.shell.notice = Some(match result {
-        Ok(()) => format!("已切换文件编码：{label}"),
-        Err(err) => format!("无法切换文件编码：{err}"),
+        Ok(()) => tr_args(
+            "statusbar-encoding-switched",
+            &[("label", ArgValue::Str(label))],
+        ),
+        Err(err) => tr_args(
+            "statusbar-encoding-failed",
+            &[("err", ArgValue::Str(&err))],
+        ),
     });
 }
 
@@ -218,8 +232,9 @@ fn apply_language_notice(state: &mut WorkbenchState, idx: u8) {
         .copied()
         .unwrap_or("Plain Text");
     state.shell.statusbar_picker.close();
-    state.shell.notice = Some(format!(
-        "语言模式覆盖暂未启用（当前按文件类型识别）：{label}"
+    state.shell.notice = Some(tr_args(
+        "statusbar-language-override-unsupported",
+        &[("label", ArgValue::Str(label))],
     ));
 }
 
