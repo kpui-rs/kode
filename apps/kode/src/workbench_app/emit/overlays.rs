@@ -76,6 +76,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     emit_lsp_overlays(writer, context);
     super::bottom::git_log::emit_overlays(writer, context);
     settings::emit(writer, context);
+    super::statusbar::pickers::emit_open_picker(
+        writer,
+        context,
+        &context.styles.statusbar,
+        &context.shell.statusbar_picker,
+    );
     emit_w10_overlays(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);

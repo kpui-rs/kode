@@ -12,7 +12,7 @@ use kode_core::workbench::{JsoncParser, is_restricted_setting, update_jsonc_sett
 use crate::workbench_app::theme::UiTheme;
 
 /// Default comment-preserving settings document mutated through `update_jsonc_setting`.
-const DEFAULT_JSONC: &str = "{\n  // Kode user preferences (comments are preserved on save)\n  \"workbench.theme\": \"dark\",\n  \"editor.fontSize\": 13,\n  \"editor.tabSize\": 4,\n  \"editor.wordWrap\": false,\n  \"editor.lineNumbers\": true,\n  \"terminal.confirmClose\": \"running\",\n  \"search.respectIgnoreFiles\": true,\n  \"git.autoRefresh\": true,\n  \"lsp.enabled\": true,\n  \"plugins.autoActivate\": false\n}\n";
+const DEFAULT_JSONC: &str = "{\n  // Kode user preferences (comments are preserved on save)\n  \"workbench.theme\": \"dark\",\n  \"editor.fontSize\": 16,\n  \"editor.tabSize\": 4,\n  \"editor.wordWrap\": false,\n  \"editor.lineNumbers\": true,\n  \"terminal.confirmClose\": \"running\",\n  \"search.respectIgnoreFiles\": true,\n  \"git.autoRefresh\": true,\n  \"lsp.enabled\": true,\n  \"plugins.autoActivate\": false\n}\n";
 
 static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -80,6 +80,7 @@ pub(crate) struct SettingsState {
     pub(crate) search_focused: bool,
     pub(crate) theme: UiTheme,
     pub(crate) font_size: u8,
+    pub(crate) statusbar_visibility: super::statusbar_prefs::StatusbarVisibility,
     pub(crate) tab_size: u8,
     pub(crate) word_wrap: bool,
     pub(crate) line_numbers: bool,
@@ -108,7 +109,8 @@ impl Default for SettingsState {
             search_query: String::new(),
             search_focused: false,
             theme: UiTheme::Dark,
-            font_size: 13,
+            font_size: super::statusbar_prefs::DEFAULT_CODE_FONT_SIZE_PX,
+            statusbar_visibility: super::statusbar_prefs::StatusbarVisibility::all_visible(),
             tab_size: 4,
             word_wrap: false,
             line_numbers: true,
@@ -350,6 +352,7 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
     if let Some(font) = root.get("editor.fontSize").and_then(|v| v.as_u64()) {
         settings.font_size = font.clamp(10, 24) as u8;
     }
+    settings.statusbar_visibility = super::statusbar_prefs::hydrate_statusbar_visibility(root);
     if let Some(tab) = root.get("editor.tabSize").and_then(|v| v.as_u64()) {
         settings.tab_size = match tab {
             2 => 2,

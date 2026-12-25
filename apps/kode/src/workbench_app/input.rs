@@ -5,6 +5,7 @@
 mod branch;
 mod editor;
 mod filter;
+pub(crate) mod ime;
 mod pointer_bridge;
 mod quick_open;
 pub(crate) mod splitters;
@@ -71,10 +72,18 @@ pub(super) fn handle_platform_event_without_w9(
     if let Some((rebuild, _)) = w10_bridge::try_handle_w10_event(state, event) {
         return rebuild;
     }
+    if let Some(handled) = ime::try_handle_ime_event(state, None, event) {
+        return handled;
+    }
     if let Some(handled) = w8_bridge::try_handle_w8_event(state, event) {
         return handled;
     }
     match event {
+        PlatformEvent::KeyInput { virtual_key, pressed: true, modifiers, .. }
+            if ime::ime_should_consume_key(state, *virtual_key, *modifiers) =>
+        {
+            false
+        }
         PlatformEvent::KeyInput {
             virtual_key,
             pressed: true,
@@ -88,12 +97,8 @@ pub(super) fn handle_platform_event_without_w9(
         PlatformEvent::ClipboardWriteResult { window, succeeded } => {
             editor::handle_clipboard_write_result(state, window.raw(), *succeeded)
         }
-        // Preedit composition updates are transient UI state and must never commit document edits.
-        PlatformEvent::ImeComposition { composition, .. } => {
-            state.ime_composing = !composition.is_empty();
-            false
-        }
         PlatformEvent::Focused { focused: false, .. } => {
+            ime::clear_ime_state(state, None);
             let (w10_cancel, _) = w10_bridge::cancel_w10_on_blur(state);
             editor::handle_focus_lost_auto_save(state);
             wheel::handle_pointer_lifecycle(state, event) || w10_cancel

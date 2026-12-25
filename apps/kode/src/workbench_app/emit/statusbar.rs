@@ -1,179 +1,327 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Branchless 26px statusbar with breadcrumb, diagnostics, cursor, and document metadata.
+//! Compact `26px` Kode v5 statusbar: left diagnostics/breadcrumbs, right `tnum` fixed-width pills.
+//!
+//! Redlines strictly enforced: zero Branch/Worktree pills and zero Left/Bottom/Right dock toggles.
 
-use kpui::prelude::{IconId, SlotWriter};
+pub(crate) mod actions;
+pub(crate) mod breadcrumbs;
+pub(crate) mod pickers;
+pub(crate) mod styles;
+pub(crate) mod types;
 
-use super::common::{RenderContext, command_action, key, panel_action, spacer};
-use crate::workbench_app::messages::Command;
-use crate::workbench_app::shell_state::PanelId;
+#[cfg(test)]
+mod tests;
 
-/// Emits useful work state only; branch names and change counts are intentionally absent.
+use kpui::prelude::{IconId, NodeKey, SlotWriter};
+
+use self::actions::StatusbarMsg;
+use self::breadcrumbs::{CollapsedSegment, collapse_breadcrumb_segments, parse_breadcrumb_segments};
+use self::pickers::StatusbarPickerKind;
+use self::types::{
+    EmptyStatusDataSource, LspBadgeState, NoticeBadge, StatusDataSource, StatusSnapshot,
+    compute_statusbar_layout,
+};
+use super::common::{RenderContext, key};
+use crate::workbench_app::shell_state::StatusItemId;
+
+/// Emits the Kode v5 `26px` statusbar without branch pills or dock collapse toggles.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let node = key("kode/statusbar");
-    writer.container(node, context.styles.shell.frame.statusbar, |writer| {
-        writer.container(
-            node.child(1),
-            context.styles.shell.frame.topbar_group,
-            |writer| {
-                if let Some(notice) = context.notice {
-                    let short = if notice.chars().count() > 48 {
-                        let prefix: String = notice.chars().take(47).collect();
-                        format!("{prefix}…")
-                    } else {
-                        notice.to_string()
-                    };
-                    writer.begin_container(node.child(2), context.styles.shell.frame.topbar_group);
-                    writer.on_click(command_action(context, Command::DismissNotice));
-                    writer.icon(
-                        node.child(20),
-                        IconId::WarningTriangle,
-                        context.styles.text.warn,
-                    );
-                    writer.text_styled(node.child(21), context.styles.text.warn, &short);
-                    writer.icon(node.child(22), IconId::Close, context.styles.text.dim);
-                    writer.end();
-                } else if context.view.breadcrumb.is_empty() {
-                    writer.text_static(node.child(2), context.styles.text.dim, "未打开文件");
-                } else {
-                    let breadcrumb = format_breadcrumb(&context.view.breadcrumb);
-                    writer.text_styled(node.child(2), context.styles.text.muted, &breadcrumb);
-                }
-                diagnostic(
+    let snapshot = build_snapshot(context);
+    let layout = compute_statusbar_layout(
+        context.viewport.width.0,
+        context.shell.settings.statusbar_visibility,
+        &snapshot,
+    );
+    let styles = &context.styles.statusbar;
+    let root = key("kode/statusbar");
+    writer.container(root, styles.bar, |writer| {
+        writer.container(root.child(1), styles.left_group, |writer| {
+            if layout.show_diagnostics {
+                emit_diagnostics_pill(writer, context, root.child(2), &snapshot);
+            }
+            if layout.show_breadcrumbs {
+                emit_breadcrumbs(
                     writer,
                     context,
-                    node.child(3),
-                    IconId::ErrorCircle,
-                    context.view.diagnostics.errors,
-                    context.styles.text.error,
+                    root.child(3),
+                    &snapshot,
+                    layout.breadcrumb_width,
                 );
-                diagnostic(
-                    writer,
-                    context,
-                    node.child(4),
-                    IconId::WarningTriangle,
-                    context.view.diagnostics.warnings,
-                    context.styles.text.warn,
-                );
-                emit_lsp_pill(writer, context);
-            },
-        );
-        spacer(writer, context, node.child(5));
-        writer.container(
-            node.child(6),
-            context.styles.shell.frame.topbar_group,
-            |writer| {
-                let cursor = format!(
-                    "Ln {}, Col {}",
-                    context.view.cursor_line, context.view.cursor_column
-                );
-                writer.text_styled(node.child(7), context.styles.text.status, &cursor);
-                if context.viewport.width.0 >= 640.0 {
-                    metadata(writer, context, node.child(8), context.view.eol);
-                    metadata(writer, context, node.child(9), context.view.encoding);
-                    let indentation = format!("{} 空格", context.tab_spaces);
-                    metadata(writer, context, node.child(10), &indentation);
-                }
-                metadata(writer, context, node.child(11), context.view.language);
-                if let Some(mode) = context.view.vim_badge {
-                    metadata(writer, context, node.child(12), mode);
-                }
-            },
-        );
+            }
+        });
+        writer.container(root.child(4), styles.right_group, |writer| {
+            for placement in &layout.right_pills {
+                emit_right_pill(writer, context, root, placement.item, &snapshot);
+            }
+            if let Some(mode) = context.view.vim_badge {
+                writer.text_styled(root.child(90), styles.text_tnum_dim, mode);
+            }
+        });
     });
 }
 
-/// Emits the clickable LSP status pill when the Wave 9 LSP bridge is attached.
-fn emit_lsp_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let Some(lsp_bridge) = context.lsp_bridge else {
-        return;
-    };
-    let pill = lsp_bridge.status_pill(
-        context.view.diagnostics.errors,
-        context.view.diagnostics.warnings,
-    );
-    super::overlays::lsp_popups::emit_lsp_status_pill(
-        writer,
-        &context.styles.lsp_popups,
-        &pill,
-        context.routes.lsp_w9.pill_click.bind(0),
-    );
-}
-
-/// Normalizes path separators into crisp ` › ` breadcrumb separators.
-fn format_breadcrumb(raw: &str) -> String {
-    let parts: Vec<&str> = raw
-        .split(['/', '\\'])
-        .flat_map(|seg| seg.split(" > "))
-        .flat_map(|seg| seg.split(" › "))
-        .map(str::trim)
-        .filter(|seg| !seg.is_empty())
-        .collect();
-    if parts.is_empty() {
-        raw.to_owned()
+/// Builds a `StatusSnapshot` from the live `RenderContext` with graceful Wave C fallbacks.
+fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
+    let source = EmptyStatusDataSource;
+    let symbols = source.symbol_tail();
+    let breadcrumbs = parse_breadcrumb_segments(&context.view.breadcrumb, &symbols);
+    let lsp_state = if context.lsp_bridge.is_some() {
+        if context.view.diagnostics.errors > 0 {
+            LspBadgeState::Error
+        } else {
+            LspBadgeState::Ready
+        }
     } else {
-        parts.join(" › ")
+        LspBadgeState::Hidden
+    };
+    let notice = context.notice.map(|text| {
+        let short = if text.chars().count() > 24 {
+            let prefix: String = text.chars().take(23).collect();
+            format!("{prefix}…")
+        } else {
+            text.to_owned()
+        };
+        NoticeBadge {
+            label: short,
+            is_error: false,
+        }
+    });
+    StatusSnapshot {
+        errors: context.view.diagnostics.errors,
+        warnings: context.view.diagnostics.warnings,
+        breadcrumbs,
+        selection_summary: None,
+        cursor_line: context.view.cursor_line,
+        cursor_col: context.view.cursor_column,
+        indent_label: format!("Spaces: {}", context.tab_spaces),
+        eol: context.view.eol,
+        encoding: context.view.encoding,
+        language: context.view.language,
+        code_font_size_px: context.shell.settings.font_size,
+        lsp_state,
+        notice,
+        has_active_document: context.view.has_active_document,
     }
 }
 
-/// Emits one diagnostic icon and count that opens the independent Problems tool.
-fn diagnostic(
+/// Emits the leftmost fixed `68px` `tnum` diagnostics badge (`● E ⚠ W`) opening Problems (`Alt+6`).
+fn emit_diagnostics_pill(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    node: kpui::prelude::NodeKey,
-    icon: IconId,
-    count: usize,
-    active_foreground: kpui::prelude::StyleId,
+    node: NodeKey,
+    snapshot: &StatusSnapshot,
 ) {
-    let foreground = diagnostic_style(count, active_foreground, context.styles.text.dim);
-    writer.begin_container(node, context.styles.shell.frame.topbar_group);
-    writer.on_click(panel_action(context, PanelId::Problems));
-    writer.icon(node.child(1), icon, foreground);
-    let label = count.to_string();
-    writer.text_styled(node.child(2), foreground, &label);
+    let styles = &context.styles.statusbar;
+    let err_style = if snapshot.errors > 0 {
+        styles.text_tnum_error
+    } else {
+        styles.text_tnum_dim
+    };
+    let warn_style = if snapshot.warnings > 0 {
+        styles.text_tnum_warn
+    } else {
+        styles.text_tnum_dim
+    };
+    writer.begin_container(node, styles.diag_pill);
+    writer.on_click(
+        context
+            .routes
+            .statusbar
+            .bind(StatusbarMsg::OpenProblems.encode()),
+    );
+    writer.icon(node.child(1), IconId::ErrorCircle, err_style);
+    writer.text_styled(node.child(2), err_style, &snapshot.errors.to_string());
+    writer.icon(node.child(3), IconId::WarningTriangle, warn_style);
+    writer.text_styled(node.child(4), warn_style, &snapshot.warnings.to_string());
     writer.end();
 }
 
-/// Mutes zero diagnostic counts in dim text and highlights non-zero counts semantically.
-const fn diagnostic_style(
-    count: usize,
-    active: kpui::prelude::StyleId,
-    muted: kpui::prelude::StyleId,
-) -> kpui::prelude::StyleId {
-    if count > 0 { active } else { muted }
-}
-
-/// Emits one dot-separated trailing document metadata item.
-fn metadata(
+/// Emits the interactive breadcrumb trail with `22px` chevron gaps and middle collapse to `…`.
+fn emit_breadcrumbs(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    node: kpui::prelude::NodeKey,
-    value: &str,
+    node: NodeKey,
+    snapshot: &StatusSnapshot,
+    available_width: f32,
 ) {
-    writer.text_static(node.child(1), context.styles.text.dim, "·");
-    writer.text_styled(node.child(2), context.styles.text.status, value);
+    let styles = &context.styles.statusbar;
+    writer.container(node, styles.breadcrumb_row, |writer| {
+        if snapshot.breadcrumbs.is_empty() {
+            writer.text_static(node.child(1), styles.text_dim, "未打开文件");
+            return;
+        }
+        let collapsed = collapse_breadcrumb_segments(&snapshot.breadcrumbs, available_width);
+        for (pos, entry) in collapsed.iter().enumerate() {
+            if pos > 0 {
+                writer.container(node.child(200 + pos as u64), styles.breadcrumb_sep, |w| {
+                    w.text_static(node.child(300 + pos as u64), styles.text_dim, "›");
+                });
+            }
+            let seg_key = node.child(10 + pos as u64);
+            match entry {
+                CollapsedSegment::Ellipsis { .. } => {
+                    writer.begin_container(seg_key, styles.breadcrumb_seg);
+                    writer.on_click(
+                        context
+                            .routes
+                            .statusbar
+                            .bind(StatusbarMsg::BreadcrumbClick(0).encode()),
+                    );
+                    writer.text_static(seg_key.child(1), styles.text_dim, "…");
+                    writer.end();
+                }
+                CollapsedSegment::Item {
+                    original_index,
+                    segment,
+                } => {
+                    writer.begin_container(seg_key, styles.breadcrumb_seg);
+                    writer.on_click(
+                        context
+                            .routes
+                            .statusbar
+                            .bind(StatusbarMsg::BreadcrumbClick(*original_index).encode()),
+                    );
+                    writer.text_styled(seg_key.child(1), styles.text_muted, &segment.label);
+                    writer.end();
+                }
+            }
+        }
+    });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use kpui::prelude::StyleId;
-
-    #[test]
-    fn formats_breadcrumbs_and_mutes_zero_diagnostics() {
-        assert_eq!(
-            format_breadcrumb("apps/kode/src/main.rs"),
-            "apps › kode › src › main.rs"
-        );
-        assert_eq!(
-            format_breadcrumb(r"apps\kode\src\main.rs"),
-            "apps › kode › src › main.rs"
-        );
-        assert_eq!(
-            format_breadcrumb("apps > kode > src > main.rs"),
-            "apps › kode › src › main.rs"
-        );
-        assert_eq!(diagnostic_style(0, StyleId(9), StyleId(3)), StyleId(3));
-        assert_eq!(diagnostic_style(2, StyleId(9), StyleId(3)), StyleId(9));
+/// Emits one right-side `20px` `tnum` pill keyed cleanly by `StatusItemId`.
+fn emit_right_pill(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    root: NodeKey,
+    item: StatusItemId,
+    snapshot: &StatusSnapshot,
+) {
+    let styles = &context.styles.statusbar;
+    let node = root.child(10 + item as u64);
+    let sb = &context.routes.statusbar;
+    match item {
+        StatusItemId::Notice => {
+            if let Some(notice) = &snapshot.notice {
+                let action = super::common::command_action(
+                    context,
+                    crate::workbench_app::messages::Command::DismissNotice,
+                );
+                emit_clickable_pill(
+                    writer,
+                    node,
+                    styles.notice_pill,
+                    styles.text_tnum_accent,
+                    &notice.label,
+                    action,
+                );
+            }
+        }
+        StatusItemId::Selection => {
+            if let Some(summary) = &snapshot.selection_summary {
+                writer.begin_container(node, styles.selection_pill);
+                writer.text_styled(node.child(1), styles.text_tnum, summary);
+                writer.end();
+            }
+        }
+        StatusItemId::LspStatus => emit_lsp_badge(writer, context, node, snapshot.lsp_state),
+        StatusItemId::CodeFontSize => emit_clickable_pill(
+            writer,
+            node,
+            styles.font_size_pill,
+            styles.text_tnum,
+            &format!("{}px", snapshot.code_font_size_px),
+            sb.bind(StatusbarMsg::QuickCycleFontSize.encode()),
+        ),
+        StatusItemId::Language => emit_picker_pill(writer, node, styles.language_pill, styles.text_tnum, snapshot.language, sb, StatusbarPickerKind::Language),
+        StatusItemId::Encoding => emit_picker_pill(writer, node, styles.encoding_pill, styles.text_tnum, snapshot.encoding, sb, StatusbarPickerKind::Encoding),
+        StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, sb, StatusbarPickerKind::Eol),
+        StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, sb, StatusbarPickerKind::Indent),
+        StatusItemId::CursorPos => emit_clickable_pill(
+            writer,
+            node,
+            styles.cursor_pill,
+            styles.text_tnum,
+            &format!("Ln {}, Col {}", snapshot.cursor_line, snapshot.cursor_col),
+            sb.bind(StatusbarMsg::OpenGoToLine.encode()),
+        ),
+        StatusItemId::Diagnostics | StatusItemId::Breadcrumbs => {}
     }
+}
+
+/// Emits a clickable pill that toggles the matching `StatusbarPickerKind` popover.
+fn emit_picker_pill(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    container_style: kpui::prelude::StyleId,
+    text_style: kpui::prelude::StyleId,
+    label: &str,
+    route: &kpui::prelude::Route<u64>,
+    kind: StatusbarPickerKind,
+) {
+    emit_clickable_pill(
+        writer,
+        node,
+        container_style,
+        text_style,
+        label,
+        route.bind(StatusbarMsg::TogglePicker(kind).encode()),
+    );
+}
+
+/// Emits the compact LSP status pill, delegating to the Wave 9 bridge pill when attached.
+fn emit_lsp_badge(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    lsp_state: LspBadgeState,
+) {
+    if let Some(lsp_bridge) = context.lsp_bridge {
+        let pill = lsp_bridge.status_pill(
+            context.view.diagnostics.errors,
+            context.view.diagnostics.warnings,
+        );
+        super::overlays::lsp_popups::emit_lsp_status_pill(
+            writer,
+            &context.styles.lsp_popups,
+            &pill,
+            context.routes.lsp_w9.pill_click.bind(0),
+        );
+        return;
+    }
+    let styles = &context.styles.statusbar;
+    let text_style = match lsp_state {
+        LspBadgeState::Hidden => return,
+        LspBadgeState::Ready => styles.text_tnum_dim,
+        LspBadgeState::Indexing => styles.text_tnum_accent,
+        LspBadgeState::Error => styles.text_tnum_error,
+    };
+    emit_clickable_pill(
+        writer,
+        node,
+        styles.lsp_pill,
+        text_style,
+        "LSP",
+        context
+            .routes
+            .statusbar
+            .bind(StatusbarMsg::TogglePicker(StatusbarPickerKind::LspStatus).encode()),
+    );
+}
+
+/// Emits one clickable fixed/max-width pill carrying a single `tnum` text child.
+fn emit_clickable_pill(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    container_style: kpui::prelude::StyleId,
+    text_style: kpui::prelude::StyleId,
+    label: &str,
+    action: kpui::prelude::BoundAction,
+) {
+    writer.begin_container(node, container_style);
+    writer.on_click(action);
+    writer.text_styled(node.child(1), text_style, label);
+    writer.end();
 }

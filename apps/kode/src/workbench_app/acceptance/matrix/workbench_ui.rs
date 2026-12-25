@@ -80,9 +80,14 @@ fn a13_ime_single_commit_no_duplicate_insertion() {
         window,
         text: "你好".to_string(),
     };
-    assert!(!crate::workbench_app::input::handle_platform_event(
+    // Wave C routes transient preedit for inline display (requiring re-emit) without editing docs.
+    assert!(crate::workbench_app::input::handle_platform_event(
         &mut state, &preedit
     ));
+    assert_eq!(
+        state.ime_composition.as_ref().map(|c| c.text.as_str()),
+        Some("nihao")
+    );
     assert_eq!(
         session
             .controller

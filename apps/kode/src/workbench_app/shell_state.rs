@@ -7,6 +7,7 @@ pub(super) mod overlays;
 mod panel;
 mod path;
 mod settings;
+pub(crate) mod statusbar_prefs;
 pub(super) mod viewport;
 
 pub(crate) use self::overlays::Wave6ShellState;
@@ -16,6 +17,10 @@ pub(crate) use self::viewport::{
 
 pub(crate) use self::settings::{
     ConfirmCloseChoice, SettingsState, TerminalShellChoice, category_matches_query,
+};
+pub(crate) use self::statusbar_prefs::{
+    MAX_CODE_FONT_SIZE_PX, MIN_CODE_FONT_SIZE_PX, StatusItemId, StatusbarVisibility,
+    code_font_line_height_px, next_code_font_quick_cycle,
 };
 
 pub(crate) use self::drawer::{
@@ -132,6 +137,8 @@ pub(crate) struct ShellState {
     pub(crate) git_options_open: bool,
     pub(crate) problems_project: bool,
     pub(crate) notice: Option<String>,
+    pub(crate) statusbar_picker: crate::workbench_app::emit::statusbar::pickers::StatusbarPickerState,
+    pub(crate) breadcrumb_dropdown: crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownState,
     pub(crate) w6: Wave6ShellState,
 }
 
@@ -198,6 +205,11 @@ impl Default for ShellState {
             git_options_open: false,
             problems_project: false,
             notice: None,
+            statusbar_picker:
+                crate::workbench_app::emit::statusbar::pickers::StatusbarPickerState::default(),
+            breadcrumb_dropdown:
+                crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownState::default(
+                ),
             w6: Wave6ShellState::new(),
         }
     }
