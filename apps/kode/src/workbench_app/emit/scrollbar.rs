@@ -16,17 +16,11 @@ use kpui::types::{Color, Corners, StateMask};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-/// Overlay scrollbar track hit width in logical pixels (v5 `SCROLLBAR_HIT`).
-pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 12.0;
-/// Resting scrollbar thumb width in logical pixels (v5 `THUMB_IDLE`, widens inward to `9.0`).
-pub(crate) const SCROLLBAR_THUMB_WIDTH_PX: f32 = 6.0;
-/// Horizontal inset aligning the 6px resting thumb at the right edge of the 12px hit track.
-pub(crate) const SCROLLBAR_THUMB_INSET_PX: f32 =
-    SCROLLBAR_TRACK_WIDTH_PX - SCROLLBAR_THUMB_WIDTH_PX;
-/// Minimum track height required before emitting a scrollbar.
-const MIN_TRACK_HEIGHT_PX: f32 = 16.0;
-/// Minimum proportional thumb height keeping short thumbs grabbable (v5 `MIN_THUMB`).
-const MIN_THUMB_HEIGHT_PX: f32 = 24.0;
+use crate::workbench_app::chrome::tokens::SCROLLBAR_MIN_TRACK_HEIGHT_PX as MIN_TRACK_HEIGHT_PX;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    MIN_THUMB as MIN_THUMB_HEIGHT_PX, SCROLLBAR_HIT as SCROLLBAR_TRACK_WIDTH_PX,
+    SCROLLBAR_THUMB_INSET_PX, THUMB_IDLE as SCROLLBAR_THUMB_WIDTH_PX,
+};
 
 /// Scrollable workbench panes that host an overlay proportional scrollbar.
 #[cfg(test)]

@@ -20,7 +20,7 @@ use kpui::types::{Color, Corners, StateMask};
 
 use super::super::tokens::{
     self, FONT_STATUS, FONT_SUB_XS, FONT_TITLE, HEADER_TITLE_MAX_W, HEADER_TITLE_MIN_W,
-    SETTINGS_SIDEBAR_MAX_W, SETTINGS_SIDEBAR_MIN_W, STEP_2, STEP_3, STEP_5, STEP_10,
+    SETTINGS_SIDEBAR_MAX_W, SETTINGS_SIDEBAR_MIN_W, TIGHT_GAP, MICRO_GAP, CONTROL_GAP, PANEL_INSET,
     TRUST_BADGE_MAX_W, TRUST_BADGE_MIN_W,
 };
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
@@ -156,7 +156,7 @@ fn register_sidebar(
                 row(
                     grow(),
                     fixed(15.0),
-                    Edges::new(STEP_2, sp.s6(), Px(0.0), sp.s8()),
+                    Edges::new(TIGHT_GAP, sp.s6(), Px(0.0), sp.s8()),
                     AlignItems::Center,
                 )
                 .with_overflow(clip),
@@ -194,7 +194,7 @@ fn register_header(
         row(
             grow(),
             fixed(44.0),
-            Edges::new(Px(0.0), STEP_10, Px(0.0), sp.s16()),
+            Edges::new(Px(0.0), PANEL_INSET, Px(0.0), sp.s16()),
             AlignItems::Center,
         )
         .with_justify_content(JustifyContent::SpaceBetween)
@@ -253,7 +253,7 @@ fn register_search_boxes(
         Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s8()),
         AlignItems::Center,
     )
-    .with_gap(STEP_5)
+    .with_gap(CONTROL_GAP)
     .with_overflow(OverflowAxes::all(Overflow::Clip));
     Ok((
         intern(
@@ -319,7 +319,7 @@ fn register_nav_items(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_muted))
-                        .with_corner_radii(Corners::all(STEP_5))
+                        .with_corner_radii(Corners::all(CONTROL_GAP))
                         .with_font_size(fs.sm()),
                 )
                 .with_variants(
@@ -348,7 +348,7 @@ fn register_nav_items(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(colors.accent_fill))
                         .with_foreground(ColorVal::literal(Color::WHITE))
-                        .with_corner_radii(Corners::all(STEP_5))
+                        .with_corner_radii(Corners::all(CONTROL_GAP))
                         .with_font_size(fs.sm()),
                 )
                 .with_variants(
@@ -384,7 +384,7 @@ fn register_controls(
         row(
             Sizing::FitContent,
             Sizing::FitContent,
-            Edges::all(STEP_3),
+            Edges::all(MICRO_GAP),
             AlignItems::Center,
         )
         .with_gap(sp.s4())

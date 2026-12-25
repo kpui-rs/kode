@@ -3,10 +3,9 @@
 
 //! Compact `260x28` async terminal find state with generation cancellation.
 
-/// Compact floating terminal find bar width (`260.0` px).
-pub(crate) const TERMINAL_FIND_WIDTH_PX: f32 = 260.0;
-/// Compact floating terminal find bar height (`28.0` px).
-pub(crate) const TERMINAL_FIND_HEIGHT_PX: f32 = 28.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    TERMINAL_FIND_HEIGHT_PX, TERMINAL_FIND_WIDTH_PX,
+};
 
 /// One match span inside a logical terminal row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

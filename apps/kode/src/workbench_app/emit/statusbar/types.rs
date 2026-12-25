@@ -9,48 +9,20 @@ use kpui::prelude::IconId;
 
 use crate::workbench_app::shell_state::{StatusItemId, StatusbarVisibility};
 
-/// Fixed logical height of the Kode v5 compact statusbar.
-pub(crate) const STATUS_HEIGHT_PX: f32 = 26.0;
-/// Fixed logical height of each clickable statusbar pill.
-pub(crate) const STATUS_PILL_HEIGHT_PX: f32 = 20.0;
-/// Corner radius of each statusbar pill (`RADIUS_ROW`).
-pub(crate) const STATUS_PILL_RADIUS_PX: f32 = 6.0;
-/// Horizontal gap between adjacent right-side statusbar pills.
-pub(crate) const STATUS_PILL_GAP_PX: f32 = 2.0;
-/// Left and right horizontal padding inside the statusbar.
-pub(crate) const STATUS_PAD_X_PX: f32 = 8.0;
-
-/// Fixed width reserved for the leftmost `tnum` diagnostics badge (`● E ⚠ W`).
-pub(crate) const DIAG_PILL_WIDTH_PX: f32 = 68.0;
-/// Fixed width reserved for the right-aligned `tnum` cursor position pill (`Ln/Col`).
-pub(crate) const CURSOR_PILL_WIDTH_PX: f32 = 112.0;
-/// Fixed width reserved for the indentation pill (`Spaces: 4` / `Tab: 4`).
-pub(crate) const INDENT_PILL_WIDTH_PX: f32 = 74.0;
-/// Fixed width reserved for the line-ending pill (`LF` / `CRLF`).
-pub(crate) const EOL_PILL_WIDTH_PX: f32 = 38.0;
-/// Fixed width reserved for the file encoding pill (`UTF-8` / `GBK`).
-pub(crate) const ENCODING_PILL_WIDTH_PX: f32 = 56.0;
-/// Maximum width reserved for the syntax language pill.
-pub(crate) const LANGUAGE_PILL_MAX_WIDTH_PX: f32 = 96.0;
-/// Fixed width reserved for the `tnum` code font size quick-cycle pill (`16px`).
-pub(crate) const FONT_SIZE_PILL_WIDTH_PX: f32 = 44.0;
-/// Fixed width reserved for the LSP status badge pill.
-pub(crate) const LSP_PILL_WIDTH_PX: f32 = 48.0;
-/// Fixed width reserved for the selection summary pill when a selection is active.
-pub(crate) const SELECTION_PILL_WIDTH_PX: f32 = 96.0;
-/// Maximum width reserved for the optional notice/update pill.
-pub(crate) const NOTICE_PILL_MAX_WIDTH_PX: f32 = 120.0;
-
-/// Total horizontal span allocated between adjacent breadcrumb segments including the chevron.
-pub(crate) const BREADCRUMB_GAP_PX: f32 = 22.0;
-/// Rendered right-chevron glyph size centered inside `BREADCRUMB_GAP_PX`.
-#[allow(
-    dead_code,
-    reason = "Documented blueprint token referenced by breadcrumb styling and acceptance tests."
-)]
-pub(crate) const BREADCRUMB_CHEVRON_PX: f32 = 6.5;
-/// Minimum width reserved for left breadcrumbs before dropping lowest-priority right pills.
-pub(crate) const MIN_BREADCRUMB_WIDTH_PX: f32 = 64.0;
+#[allow(unused_imports, reason = "Documented blueprint token referenced by breadcrumb styling and tests")]
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    RADIUS_ROW as STATUS_PILL_RADIUS_PX, STATUS_BREADCRUMB_CHEVRON_PX as BREADCRUMB_CHEVRON_PX,
+    STATUS_BREADCRUMB_GAP_PX as BREADCRUMB_GAP_PX, STATUS_CURSOR_PILL_W_PX as CURSOR_PILL_WIDTH_PX,
+    STATUS_DIAG_PILL_W_PX as DIAG_PILL_WIDTH_PX,
+    STATUS_ENCODING_PILL_W_PX as ENCODING_PILL_WIDTH_PX, STATUS_EOL_PILL_W_PX as EOL_PILL_WIDTH_PX,
+    STATUS_FONT_SIZE_PILL_W_PX as FONT_SIZE_PILL_WIDTH_PX, STATUS_HEIGHT as STATUS_HEIGHT_PX,
+    STATUS_INDENT_PILL_W_PX as INDENT_PILL_WIDTH_PX,
+    STATUS_LANGUAGE_PILL_MAX_W_PX as LANGUAGE_PILL_MAX_WIDTH_PX,
+    STATUS_LSP_PILL_W_PX as LSP_PILL_WIDTH_PX,
+    STATUS_MIN_BREADCRUMB_W_PX as MIN_BREADCRUMB_WIDTH_PX,
+    STATUS_NOTICE_PILL_MAX_W_PX as NOTICE_PILL_MAX_WIDTH_PX, STATUS_PAD_X_PX, STATUS_PILL_GAP_PX,
+    STATUS_PILL_H as STATUS_PILL_HEIGHT_PX, STATUS_SELECTION_PILL_W_PX as SELECTION_PILL_WIDTH_PX,
+};
 
 /// Semantic kind of one interactive breadcrumb segment.
 #[derive(Clone, Debug, PartialEq, Eq)]

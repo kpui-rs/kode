@@ -11,12 +11,11 @@ use super::LspPopupStyles;
 use crate::workbench_app::lsp_bridge::{PeekPopupState, RenamePreviewState, SignatureHelpState};
 use crate::workbench_app::messages::Command;
 
-/// Minimum vertical space required below the caret before flipping completion above.
-pub(crate) const COMPLETION_FLIP_THRESHOLD_PX: f32 = 220.0;
-/// Safe margin clamping floating LSP popups inside the window edges.
-pub(crate) const POPUP_WINDOW_MARGIN_PX: f32 = 8.0;
-/// Fixed height of the inline Peek Definition / References card.
-pub(crate) const PEEK_CARD_HEIGHT_PX: f32 = 260.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    LSP_COMPLETION_FLIP_THRESHOLD_PX as COMPLETION_FLIP_THRESHOLD_PX,
+    LSP_PEEK_CARD_HEIGHT_PX as PEEK_CARD_HEIGHT_PX,
+    LSP_POPUP_WINDOW_MARGIN_PX as POPUP_WINDOW_MARGIN_PX,
+};
 
 /// Solves a caret-anchored popup origin, flipping above the caret if `< 220px` remain below.
 #[must_use]

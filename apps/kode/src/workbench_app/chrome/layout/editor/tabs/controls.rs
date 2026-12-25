@@ -11,7 +11,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::super::super::tokens::{self, FONT_TITLE, STEP_2, STEP_10};
+use super::super::super::super::tokens::{self, FONT_TITLE, TIGHT_GAP, PANEL_INSET};
 use super::super::super::super::{column, container, fixed, grow, intern, no_padding, row};
 use super::with_alpha_factor;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -85,7 +85,7 @@ pub(super) fn register_controls_and_mru(
             Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s4()),
             AlignItems::Center,
         )
-        .with_gap(STEP_2),
+        .with_gap(TIGHT_GAP),
         Color::TRANSPARENT,
         colors.text_muted,
         fs.sm(),
@@ -97,7 +97,7 @@ pub(super) fn register_controls_and_mru(
                 row(
                     Sizing::FitContent,
                     fixed(24.0),
-                    Edges::all(STEP_2),
+                    Edges::all(TIGHT_GAP),
                     AlignItems::Center,
                 )
                 .with_gap(Px(1.0)),
@@ -142,7 +142,7 @@ pub(super) fn register_controls_and_mru(
                     Edges::all(sp.s8()),
                     AlignItems::Stretch,
                 )
-                .with_gap(STEP_2),
+                .with_gap(TIGHT_GAP),
             )
             .with_paint(
                 PaintStyle::new()
@@ -206,7 +206,7 @@ fn mru_item(
                 row(
                     grow(),
                     fixed(32.0),
-                    Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
+                    Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
                     AlignItems::Center,
                 )
                 .with_gap(tokens::spacing().s8()),

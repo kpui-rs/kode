@@ -9,8 +9,7 @@ use std::path::Path;
 
 /// Two-step chord wait timeout in milliseconds (`kode/10` section 3).
 pub(crate) const CHORD_TIMEOUT_MS: u64 = 1_500;
-/// Centered modal width for the `KeyChordRecorder` dialog (`kode/10` section 4.2).
-pub(crate) const RECORDER_MODAL_W_PX: f32 = 380.0;
+pub(crate) use crate::workbench_app::chrome::tokens::RECORDER_MODAL_W_PX;
 
 /// Built-in keymap presets (`IntelliJ IDEA` is the unique default preset).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

@@ -21,24 +21,12 @@ pub(crate) use self::key_recorder::{
     PresetSwitchDecision, RecordedBinding, UserKeymapFile, detect_binding_conflict,
 };
 
-/// Canonical default picker width (`kode/10` section 1).
-pub(crate) const PICKER_WIDTH_PX: f32 = 560.0;
-/// Total horizontal margin when clamping picker inside narrow windows (`< 600px`).
-pub(crate) const PICKER_H_MARGIN_PX: f32 = 32.0;
-/// Narrow window threshold switching from fixed `560px` to `window_w - 32px`.
-pub(crate) const PICKER_NARROW_WINDOW_PX: f32 = 600.0;
-/// Input bar height in logical pixels.
-pub(crate) const PICKER_BAR_H_PX: f32 = 36.0;
-/// Standard single-line result row height.
-pub(crate) const PICKER_ROW_H_PX: f32 = 24.0;
-/// Two-line result row height (for `RecentLocations` snippet preview).
-pub(crate) const PICKER_TWO_LINE_ROW_H_PX: f32 = 38.0;
-/// Outer inner padding inside the picker card.
-pub(crate) const PICKER_PAD_PX: f32 = 6.0;
-/// Corner radius matching `RADIUS_BAR`.
-pub(crate) const PICKER_RADIUS_BAR_PX: f32 = 10.0;
-/// Top anchor offset (`TOP_BAR 34.0 + 18.0`).
-pub(crate) const PICKER_TOP_OFFSET_PX: f32 = 52.0;
+#[cfg_attr(not(test), allow(unused_imports, reason = "Shared picker geometry tokens verified by picker tests"))]
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    PICKER_BAR_H_PX, PICKER_H_MARGIN_PX, PICKER_NARROW_WINDOW_PX, PICKER_PAD_PX,
+    PICKER_RADIUS_BAR_PX, PICKER_ROW_H_PX, PICKER_TOP_OFFSET_PX, PICKER_TWO_LINE_ROW_H_PX,
+    PICKER_WIDTH_PX,
+};
 /// Maximum simultaneously visible rows before overlay scrollbar activates.
 pub(crate) const PICKER_MAX_VISIBLE_ROWS: usize = 12;
 

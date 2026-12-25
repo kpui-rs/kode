@@ -9,12 +9,10 @@ use kpui::prelude::SlotWriter;
 use crate::workbench_app::emit::common::{RenderContext, key, text_button};
 use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 
-/// Approved modal width for the Multi-Repo Push Preview dialog.
-#[allow(dead_code, reason = "Blueprint Push Preview modal dimension constant.")]
-pub(crate) const PUSH_PREVIEW_WIDTH_PX: f32 = 520.0;
-/// Approved maximum modal height for the Multi-Repo Push Preview dialog.
-#[allow(dead_code, reason = "Blueprint Push Preview modal dimension constant.")]
-pub(crate) const PUSH_PREVIEW_MAX_HEIGHT_PX: f32 = 480.0;
+#[allow(unused_imports, reason = "Blueprint Push Preview modal dimension tokens")]
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    PUSH_PREVIEW_MAX_HEIGHT_PX, PUSH_PREVIEW_WIDTH_PX,
+};
 
 /// Emits the Multi-Repo Push Preview dialog when `shell.push_preview_open` is active.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {

@@ -16,13 +16,6 @@ use crate::workbench_app::chrome::{column, grow, row, tokens};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-const STEP_14: Px = Px(14.0); // TOKEN-ALLOW: intermediate modal card padding
-const HEADER_HEIGHT: Px = Px(22.0); // TOKEN-ALLOW: category header row height
-const SEARCH_HEIGHT: Px = Px(30.0); // TOKEN-ALLOW: search input row height
-const CARD_WIDTH: Px = Px(580.0); // TOKEN-ALLOW: shortcut cheat sheet modal width
-const CARD_MIN_H: Px = Px(240.0); // TOKEN-ALLOW: shortcut cheat sheet min height
-const CARD_MAX_H: Px = Px(540.0); // TOKEN-ALLOW: shortcut cheat sheet max height
-
 /// Pre-registered Wave 8.5 style bundle for the Shortcut Cheat Sheet modal.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ShortcutsModalStyles {
@@ -49,8 +42,8 @@ impl ShortcutsModalStyles {
         let category_header = intern_paint_row(
             setup,
             grow(),
-            HEADER_HEIGHT,
-            Edges::new(sp.s4(), sp.s4(), tokens::STEP_2, sp.s4()),
+            tokens::SHORTCUTS_HEADER_HEIGHT,
+            Edges::new(sp.s4(), sp.s4(), tokens::TIGHT_GAP, sp.s4()),
             PaintStyle::new()
                 .with_foreground(ColorVal::literal(colors.accent))
                 .with_font_size(tokens::FONT_STATUS),
@@ -129,12 +122,12 @@ fn intern_modal_card(
         StyleEntry::new()
             .with_layout(
                 column(
-                    Sizing::Fixed(CARD_WIDTH),
+                    Sizing::Fixed(tokens::SHORTCUTS_CARD_WIDTH),
                     Sizing::MinMax {
-                        min: CARD_MIN_H,
-                        max: CARD_MAX_H,
+                        min: tokens::SHORTCUTS_CARD_MIN_H,
+                        max: tokens::SHORTCUTS_CARD_MAX_H,
                     },
-                    Edges::all(STEP_14),
+                    Edges::all(tokens::SHORTCUTS_CARD_PAD),
                     AlignItems::Stretch,
                 )
                 .with_gap(sp.s8()),
@@ -145,7 +138,7 @@ fn intern_modal_card(
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(colors.popup_border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(tokens::STEP_10))
+                    .with_corner_radii(Corners::all(tokens::PANEL_INSET))
                     .with_font_size(tokens::FONT_TITLE),
             ),
     )
@@ -164,8 +157,8 @@ fn intern_search_box(
             .with_layout(
                 row(
                     grow(),
-                    Sizing::Fixed(SEARCH_HEIGHT),
-                    Edges::new(Px(0.0), tokens::STEP_10, Px(0.0), tokens::STEP_10),
+                    Sizing::Fixed(tokens::SHORTCUTS_SEARCH_HEIGHT),
+                    Edges::new(Px(0.0), tokens::PANEL_INSET, Px(0.0), tokens::PANEL_INSET),
                     AlignItems::Center,
                 )
                 .with_gap(sp.s8()),
@@ -246,7 +239,7 @@ fn intern_close_button(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_muted))
-                    .with_corner_radii(Corners::all(tokens::STEP_5)),
+                    .with_corner_radii(Corners::all(tokens::CONTROL_GAP)),
             )
             .with_variants(variants)
             .with_cursor(CursorIcon::Pointer)

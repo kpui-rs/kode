@@ -144,9 +144,6 @@ pub(crate) struct StripeMenuStyles {
 
 use crate::workbench_app::chrome::tokens;
 
-const STRIPE_MENU_W: Px = Px(204.0); // TOKEN-ALLOW: stripe context menu width bound
-const STRIPE_ITEM_H: Px = Px(26.0); // TOKEN-ALLOW: stripe context menu row height
-
 impl StripeMenuStyles {
     /// Registers elevated card and interactive hover-row styles using Wave 8.5 primitives.
     pub(crate) fn register(
@@ -186,7 +183,7 @@ impl StripeMenuStyles {
                     .with_layout(row(
                         grow(),
                         Sizing::Fixed(sp.s20()),
-                        Edges::new(tokens::STEP_2, sp.s8(), Px(0.0), sp.s8()),
+                        Edges::new(tokens::TIGHT_GAP, sp.s8(), Px(0.0), sp.s8()),
                         AlignItems::Center,
                     ))
                     .with_paint(
@@ -217,12 +214,12 @@ fn intern_menu_card(
             StyleEntry::new()
                 .with_layout(
                     column(
-                        Sizing::Fixed(STRIPE_MENU_W),
+                        Sizing::Fixed(tokens::STRIPE_CONTEXT_MENU_W),
                         Sizing::FitContent,
-                        Edges::all(tokens::STEP_5),
+                        Edges::all(tokens::CONTROL_GAP),
                         AlignItems::Stretch,
                     )
-                    .with_gap(tokens::STEP_2),
+                    .with_gap(tokens::TIGHT_GAP),
                 )
                 .with_paint(
                     PaintStyle::new()
@@ -230,7 +227,7 @@ fn intern_menu_card(
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.popup_border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(tokens::STEP_7))
+                        .with_corner_radii(Corners::all(tokens::ICON_LABEL_GAP))
                         .with_font_size(fs.sm()),
                 ),
         )
@@ -257,7 +254,7 @@ fn intern_menu_item(
                 .with_layout(
                     row(
                         grow(),
-                        Sizing::Fixed(STRIPE_ITEM_H),
+                        Sizing::Fixed(tokens::STRIPE_CONTEXT_ITEM_H),
                         Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
                         AlignItems::Center,
                     )
@@ -300,7 +297,7 @@ pub(crate) fn emit_stripe_context_menu(
             origin: state.anchor,
             size: Size::new(Px(1.0), Px(1.0)),
         },
-        Size::new(STRIPE_MENU_W, Px(est_height)),
+        Size::new(tokens::STRIPE_CONTEXT_MENU_W, Px(est_height)),
         context.viewport,
         context.shell.scale_factor,
     );

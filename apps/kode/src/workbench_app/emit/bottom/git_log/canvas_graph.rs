@@ -7,30 +7,16 @@ use kpui::canvas::CanvasPath;
 use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 use kpui::types::{Color, Point, Px, VectorCommand};
 
-/// Width of each graph rail column in logical pixels (`git/04` section 4.1).
-pub(crate) const LANE_WIDTH_PX: f32 = 14.0;
-/// Row height aligned with `TREE_ROW = 24.0`.
-pub(crate) const ROW_HEIGHT_PX: f32 = 24.0;
-/// Normal commit node circle radius (`8.0px` diameter).
-pub(crate) const NODE_RADIUS_PX: f32 = 4.0;
-/// Merge commit outer double-ring radius (`10.0px` diameter).
-pub(crate) const MERGE_NODE_RADIUS_PX: f32 = 5.0;
-/// Base Bezier edge stroke width.
-#[cfg_attr(not(test), allow(dead_code, reason = "Retained CanvasPath hover-style constants"))]
-pub(crate) const EDGE_STROKE_IDLE_PX: f32 = 1.0;
-/// Hovered Bezier edge stroke width.
-#[cfg_attr(not(test), allow(dead_code, reason = "Retained CanvasPath hover-style constants"))]
-pub(crate) const EDGE_STROKE_HOVER_PX: f32 = 2.2;
-/// Alpha multiplier applied to unrelated edges when one edge is hovered.
-#[cfg_attr(not(test), allow(dead_code, reason = "Retained CanvasPath hover-style constants"))]
-pub(crate) const UNRELATED_EDGE_ALPHA: f32 = 0.35;
-
-/// Base stroke width for lane pass-through lines and Bezier branch curves.
-const EDGE_STROKE_PX: Px = Px(1.5); // TOKEN-ALLOW: 1.5px vector graph stroke weight
-/// Inner cutout offset subtracted from `MERGE_NODE_RADIUS_PX` for merge rings.
-const MERGE_RING_GAP_PX: f32 = 1.5;
-/// Center dot radius inside double-ring merge commit nodes.
-const MERGE_DOT_RADIUS_PX: Px = Px(2.0); // TOKEN-ALLOW: merge commit inner dot radius
+use crate::workbench_app::chrome::tokens::{
+    GRAPH_EDGE_STROKE_PX as EDGE_STROKE_PX, GRAPH_MERGE_DOT_RADIUS_PX as MERGE_DOT_RADIUS_PX,
+    GRAPH_MERGE_RING_GAP_PX as MERGE_RING_GAP_PX,
+};
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    GRAPH_EDGE_STROKE_HOVER_PX as EDGE_STROKE_HOVER_PX,
+    GRAPH_EDGE_STROKE_IDLE_PX as EDGE_STROKE_IDLE_PX, GRAPH_LANE_WIDTH_PX as LANE_WIDTH_PX,
+    GRAPH_MERGE_NODE_RADIUS_PX as MERGE_NODE_RADIUS_PX, GRAPH_NODE_RADIUS_PX as NODE_RADIUS_PX,
+    GRAPH_ROW_HEIGHT_PX as ROW_HEIGHT_PX, GRAPH_UNRELATED_EDGE_ALPHA as UNRELATED_EDGE_ALPHA,
+};
 
 /// Returns the WCAG-verified SSOT color for `lane_index` on dark or light card backgrounds.
 ///

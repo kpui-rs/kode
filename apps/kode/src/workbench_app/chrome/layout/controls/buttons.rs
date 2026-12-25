@@ -10,7 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
 use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 
-use super::super::super::tokens::{self, FONT_BADGE, STEP_5, STEP_10};
+use super::super::super::tokens::{self, FONT_BADGE, CONTROL_GAP, PANEL_INSET};
 use super::super::super::{card, fixed, grow, intern, no_padding, row};
 use super::super::BUTTON_WIDTH_TIERS;
 use crate::workbench_app::geometry::{RADIUS_ROW, WIN_BTN};
@@ -230,7 +230,7 @@ fn register_chrome_buttons(
             Color::WHITE,
             FONT_BADGE,
             colors.accent_fill,
-            STEP_5,
+            CONTROL_GAP,
         )?,
     ))
 }
@@ -250,7 +250,7 @@ fn menu_item_style(
                 row(
                     grow(),
                     fixed(28.0),
-                    Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
+                    Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
                     AlignItems::Center,
                 )
                 .with_gap(sp.s8()),
