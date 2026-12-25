@@ -230,3 +230,53 @@ fn toggle_line_comment_and_select_next_occurrence_work() {
     assert_eq!(second, Some((26, 30)));
     assert_eq!(wb.active_selected_text().as_deref(), Some("item"));
 }
+
+#[test]
+fn line_scroll_byte_offset_handles_zwj_emoji_combining_and_tabs_past_4x_col() {
+    let ws = TempWorkspace::new("scroll-grapheme");
+    let line = "a👨‍👩‍👧‍👦e\u{0301}中\tb";
+    ws.write("unicode.txt", line);
+    let mut wb = ws.open_workbench();
+    wb.open_file("unicode.txt")
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+
+    // Cluster 0: "a" (1B)
+    // Cluster 1: ZWJ family emoji (25B -> exceeds 2 * 4 = 8B prefix!)
+    // Cluster 2: "e\u{0301}" (3B)
+    // Cluster 3: CJK ideograph U+4E2D (3B)
+    // Cluster 4: "\t" (1B)
+    // Cluster 5: "b" (1B)
+    let after_emoji = "a👨‍👩‍👧‍👦".len();
+    let after_combining = "a👨‍👩‍👧‍👦e\u{0301}".len();
+    let after_cjk = "a👨‍👩‍👧‍👦e\u{0301}中".len();
+    let after_tab = "a👨‍👩‍👧‍👦e\u{0301}中\t".len();
+
+    assert_eq!(wb.line_scroll_byte_offset(1), Some(0));
+
+    assert!(wb.scroll_active_horizontal(2));
+    assert_eq!(wb.line_scroll_byte_offset(1), Some(after_emoji));
+
+    wb.place_cursor_at_byte(after_tab as u64, false);
+    assert_eq!(
+        wb.active_cursor_line_and_slice_byte(),
+        Some((1, after_tab - after_emoji))
+    );
+
+    assert!(wb.scroll_active_horizontal(1));
+    assert_eq!(wb.line_scroll_byte_offset(1), Some(after_combining));
+    assert_eq!(
+        wb.active_cursor_line_and_slice_byte(),
+        Some((1, after_tab - after_combining))
+    );
+
+    assert!(wb.scroll_active_horizontal(1));
+    assert_eq!(wb.line_scroll_byte_offset(1), Some(after_cjk));
+
+    assert!(wb.scroll_active_horizontal(1));
+    assert_eq!(wb.line_scroll_byte_offset(1), Some(after_tab));
+    assert_eq!(wb.active_cursor_line_and_slice_byte(), Some((1, 0)));
+
+    // Scrolling past end of line clamps safely at line end byte offset.
+    assert!(wb.scroll_active_horizontal(20));
+    assert_eq!(wb.line_scroll_byte_offset(1), Some(line.len()));
+}

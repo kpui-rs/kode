@@ -159,16 +159,8 @@ impl KodeWorkbench {
         let line_idx = line_number.checked_sub(1)?;
         let line_start = buffer.line_to_offset(line_idx).ok()?.0;
         let line_end = line_end_offset(buffer, line_idx, line_start);
-        let prefix_end = line_start
-            .saturating_add((scroll_col.saturating_mul(4)) as u64)
-            .min(line_end);
-        let bytes = buffer
-            .read_range(ByteOffset(line_start), ByteOffset(prefix_end))
-            .ok()?;
-        let text = String::from_utf8_lossy(&bytes);
-        let bounds = kpui::types::text_span::compute_grapheme_boundaries(&text);
-        let idx = scroll_col.min(bounds.len().saturating_sub(1));
-        Some(bounds[idx])
+        let slice_start = line_scroll_start_byte(buffer, line_start, line_end, scroll_col);
+        usize::try_from(slice_start.saturating_sub(line_start)).ok()
     }
 
     /// Computes the active 1-based cursor line and UTF-8 byte offset inside the horizontally scrolled slice.
@@ -180,23 +172,10 @@ impl KodeWorkbench {
         let pos = buffer.offset_to_line_col(ByteOffset(clamped)).ok()?;
         let line_start = buffer.line_to_offset(pos.line).ok()?.0;
         let line_end = line_end_offset(buffer, pos.line, line_start);
-        let slice_start = if view.scroll_col == 0 {
-            line_start
-        } else {
-            let prefix_end = line_start
-                .saturating_add((view.scroll_col.saturating_mul(4)) as u64)
-                .min(line_end);
-            let bytes = buffer
-                .read_range(ByteOffset(line_start), ByteOffset(prefix_end))
-                .ok()?;
-            let text = String::from_utf8_lossy(&bytes);
-            let bounds = kpui::types::text_span::compute_grapheme_boundaries(&text);
-            let idx = view.scroll_col.min(bounds.len().saturating_sub(1));
-            line_start.saturating_add(bounds[idx] as u64)
-        };
+        let slice_start = line_scroll_start_byte(buffer, line_start, line_end, view.scroll_col);
         Some((
             pos.line.saturating_add(1),
-            clamped.saturating_sub(slice_start) as usize,
+            usize::try_from(clamped.saturating_sub(slice_start)).ok()?,
         ))
     }
 
@@ -256,4 +235,17 @@ impl KodeWorkbench {
         };
         Some((line_start, line_end))
     }
+}
+
+/// Resolves the UTF-8 byte offset of `scroll_col` grapheme clusters on one line.
+fn line_scroll_start_byte(
+    buffer: &kode_buffer::TextBuffer,
+    line_start: u64,
+    line_end: u64,
+    scroll_col: usize,
+) -> u64 {
+    if scroll_col == 0 || line_end <= line_start {
+        return line_start;
+    }
+    offset_at_grapheme_col(buffer, line_start, line_end, scroll_col).0
 }
