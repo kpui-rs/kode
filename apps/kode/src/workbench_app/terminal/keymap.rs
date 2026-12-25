@@ -23,8 +23,54 @@ const VK_DOWN: u32 = 0x28;
 const VK_DELETE: u32 = 0x2E;
 const VK_C: u32 = 0x43;
 const VK_D: u32 = 0x44;
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
+)]
+const VK_K: u32 = 0x4B;
 const VK_L: u32 = 0x4C;
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
+)]
+const VK_V: u32 = 0x56;
 const VK_Z: u32 = 0x5A;
+
+/// Local UI shortcut actions intercepted before forwarding bytes to the active shell PTY.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TerminalShortcut {
+    /// Copies active mouse selection text to clipboard (`Ctrl+Shift+C`).
+    Copy,
+    /// Requests clipboard text to paste into the active terminal (`Ctrl+Shift+V`).
+    Paste,
+    /// Clears retained scrollback history on the active terminal mirror (`Ctrl+Shift+K`).
+    ClearScrollback,
+}
+
+/// Classifies local terminal chords while keeping `Ctrl+L` flowing to the shell as `\x0c`.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
+)]
+pub(crate) const fn classify_terminal_shortcut(
+    virtual_key: u32,
+    modifiers: u16,
+) -> Option<TerminalShortcut> {
+    let exact_mods = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
+    if exact_mods != (MOD_CONTROL | MOD_SHIFT) {
+        return None;
+    }
+    match virtual_key {
+        VK_C => Some(TerminalShortcut::Copy),
+        VK_V => Some(TerminalShortcut::Paste),
+        VK_K => Some(TerminalShortcut::ClearScrollback),
+        _ => None,
+    }
+}
 
 /// Encodes one normalized virtual-key press into VT/ANSI terminal input bytes.
 ///

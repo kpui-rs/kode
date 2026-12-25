@@ -1,44 +1,23 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Client-side bounded terminal screen mirror and view projection types.
+//! Client-side bounded terminal screen mirror, aligned ANSI style runs, and view projection.
 
-use kode_terminal::{
-    GridDelta, TERM_ATTR_WIDE_SPACER, TermCell, TerminalRevision, TerminalSessionId,
+use kode_terminal::{GridDelta, TerminalRevision};
+
+use super::style_runs::{AnsiStyleRun, decode_row_cells_styled};
+pub(crate) use super::view_types::{
+    ApplyOutcome, TerminalScreenView, TerminalTabView, VisibleWindow,
 };
 
 /// Maximum historical scrollback lines retained in the UI mirror to bound text cache usage.
 pub(crate) const MAX_SCROLLBACK_LINES: usize = 200;
 
-/// High-bit tag identifying an interned grapheme-cluster reference inside `TermCell`.
-const CLUSTER_TAG_BIT: u32 = 0x8000_0000;
-
-/// Concise session tab metadata projected to the terminal panel header.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TerminalTabView {
-    pub(crate) id: TerminalSessionId,
-    pub(crate) label: String,
-    pub(crate) active: bool,
-}
-
-/// Bounded terminal screen projection consumed by `emit/bottom/terminal.rs`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TerminalScreenView {
-    pub(crate) status_label: String,
-    pub(crate) sessions: Vec<TerminalTabView>,
-    pub(crate) lines: Vec<String>,
-    pub(crate) cursor: Option<(usize, usize)>,
-    pub(crate) is_starting: bool,
-    pub(crate) is_exited: bool,
-    pub(crate) has_live_session: bool,
-    pub(crate) failure_reason: Option<String>,
-}
-
 /// Client-side mirror of one terminal session's active grid and bounded scrollback history.
 ///
-/// Stores scrollback lines and live screen rows contiguously inside `lines` so
-/// `visible_lines` can return a zero-allocation slice spanning both regions while strictly
-/// capping memory to `MAX_SCROLLBACK_LINES + rows`.
+/// Stores scrollback lines and live screen rows contiguously inside `lines`, with `style_runs`
+/// kept strictly 1-to-1 in lockstep so text and ANSI byte spans never drift across scrollback
+/// promotion, resize, or alternate-screen transitions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TermScreenMirror {
     cols: u16,
@@ -47,8 +26,10 @@ pub(crate) struct TermScreenMirror {
     cursor_row: u16,
     last_revision: TerminalRevision,
     lines: Vec<String>,
+    style_runs: Vec<Vec<AnsiStyleRun>>,
     scroll_offset: usize,
     saved_primary_scrollback: Vec<String>,
+    saved_primary_style_runs: Vec<Vec<AnsiStyleRun>>,
     saved_primary_cols: u16,
     saved_primary_scroll_offset: usize,
     saved_primary_scrollback_lines: u32,
@@ -62,15 +43,18 @@ impl TermScreenMirror {
     pub(crate) fn new(cols: u16, rows: u16) -> Self {
         let safe_cols = cols.max(1);
         let safe_rows = rows.max(1);
+        let row_count = usize::from(safe_rows);
         Self {
             cols: safe_cols,
             rows: safe_rows,
             cursor_col: 0,
             cursor_row: 0,
             last_revision: TerminalRevision::INITIAL,
-            lines: vec![String::new(); usize::from(safe_rows)],
+            lines: vec![String::new(); row_count],
+            style_runs: vec![Vec::new(); row_count],
             scroll_offset: 0,
             saved_primary_scrollback: Vec::new(),
+            saved_primary_style_runs: Vec::new(),
             saved_primary_cols: safe_cols,
             saved_primary_scroll_offset: 0,
             saved_primary_scrollback_lines: 0,
@@ -110,6 +94,30 @@ impl TermScreenMirror {
         self.last_revision
     }
 
+    /// Returns total lines retained across scrollback history and active screen rows.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "used by selection hooks wired by Wave 7B Integration Owner"
+        )
+    )]
+    pub(crate) fn total_lines(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// Returns the decoded text of one absolute row (`0..total_lines()`).
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "used by selection hooks wired by Wave 7B Integration Owner"
+        )
+    )]
+    pub(crate) fn line_at(&self, abs_row: usize) -> Option<&str> {
+        self.lines.get(abs_row).map(String::as_str)
+    }
+
     /// Returns the number of scrollback lines retained before the active screen region.
     #[cfg(test)]
     pub(crate) fn scrollback_len(&self) -> usize {
@@ -119,6 +127,40 @@ impl TermScreenMirror {
     /// Returns this session's independent scrollback offset from live output.
     pub(crate) const fn scroll_offset(&self) -> usize {
         self.scroll_offset
+    }
+
+    /// Resets the scrollback view offset straight back to live bottom output.
+    pub(crate) fn snap_to_bottom(&mut self) -> bool {
+        let changed = self.scroll_offset != 0;
+        self.scroll_offset = 0;
+        changed
+    }
+
+    /// Clears retained scrollback history while keeping active screen rows and style runs aligned.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "wired by Wave 7B Integration Owner via clear_active_scrollback"
+        )
+    )]
+    pub(crate) fn clear_scrollback(&mut self) -> bool {
+        let prefix = self.screen_start();
+        let had_offset = self.scroll_offset != 0;
+        if prefix == 0 && !had_offset && self.saved_primary_scrollback.is_empty() {
+            return false;
+        }
+        if prefix > 0 {
+            self.lines.drain(0..prefix);
+            self.style_runs.drain(0..prefix);
+        }
+        self.saved_primary_scrollback.clear();
+        self.saved_primary_style_runs.clear();
+        self.saved_primary_scroll_offset = 0;
+        self.saved_primary_scrollback_lines = 0;
+        self.scroll_offset = 0;
+        debug_assert_eq!(self.lines.len(), self.style_runs.len());
+        true
     }
 
     /// Scrolls this session's history; wheel up (`delta < 0`) moves back, down returns to live.
@@ -155,18 +197,39 @@ impl TermScreenMirror {
         &self.lines[start..]
     }
 
+    /// Returns aligned ANSI style runs for the active screen rows.
+    #[cfg(test)]
+    pub(crate) fn screen_style_runs(&self) -> &[Vec<AnsiStyleRun>] {
+        let start = self.screen_start();
+        &self.style_runs[start..]
+    }
+
     /// Applies one immutable `GridDelta` published by the PTY worker.
     ///
     /// Returns `false` without mutating state when `delta.base_revision()` does not match
     /// `self.last_revision` and `delta.is_full_repaint()` is `false`, signaling the caller to
     /// invoke `session.request_full_sync()`.
+    #[cfg(test)]
     pub(crate) fn apply_delta(&mut self, delta: &GridDelta) -> bool {
+        self.apply_delta_with_invalidation(delta).applied
+    }
+
+    /// Applies one immutable `GridDelta` and reports whether active selection must be cleared.
+    pub(crate) fn apply_delta_with_invalidation(&mut self, delta: &GridDelta) -> ApplyOutcome {
         if delta.base_revision() != self.last_revision && !delta.is_full_repaint() {
-            return false;
+            return ApplyOutcome {
+                applied: false,
+                invalidate_selection: false,
+            };
         }
         let meta = delta.meta();
         let new_cols = meta.cols().max(1);
         let new_rows = meta.rows().max(1);
+        let invalidate_selection = self.has_applied_frame
+            && (new_cols != self.cols
+                || new_rows != self.rows
+                || meta.is_alternate_screen() != self.alternate_screen);
+
         let new_rows_usize = usize::from(new_rows);
         let old_rows_usize = usize::from(self.rows);
         let scrollback_delta = meta
@@ -202,6 +265,9 @@ impl TermScreenMirror {
             for row in &mut self.lines[screen_start..] {
                 row.clear();
             }
+            for runs in &mut self.style_runs[screen_start..] {
+                runs.clear();
+            }
         }
         for (slot, &row_index) in delta.dirty_rows().iter().enumerate() {
             let row_usize = usize::from(row_index);
@@ -209,7 +275,9 @@ impl TermScreenMirror {
                 continue;
             }
             if let Some(cells) = delta.dirty_row_cells(slot) {
-                self.lines[screen_start + row_usize] = decode_row_cells(cells, delta);
+                let (text, runs) = decode_row_cells_styled(cells, delta);
+                self.lines[screen_start + row_usize] = text;
+                self.style_runs[screen_start + row_usize] = runs;
             }
         }
 
@@ -221,22 +289,44 @@ impl TermScreenMirror {
         self.last_scrollback_lines = meta.scrollback_lines();
         self.alternate_screen = meta.is_alternate_screen();
         self.has_applied_frame = true;
-        true
+        debug_assert_eq!(self.lines.len(), self.style_runs.len());
+        ApplyOutcome {
+            applied: true,
+            invalidate_selection,
+        }
     }
 
     /// Returns a bounded slice of lines to render and the cursor `(row, col)` inside that slice.
-    ///
-    /// When `scroll_offset == 0` and the viewport is shorter than `self.rows`, the window anchors
-    /// so the active cursor row stays visible. Non-zero `scroll_offset` steps back into retained
-    /// scrollback history.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "compatibility accessor kept for terminal mirror tests"
+        )
+    )]
     pub(crate) fn visible_lines(
         &self,
         scroll_offset: usize,
         max_rows: usize,
     ) -> (&[String], Option<(usize, usize)>) {
+        let window = self.visible_window(scroll_offset, max_rows);
+        (window.lines, window.cursor)
+    }
+
+    /// Returns a bounded window of lines, aligned style runs, first absolute row, and cursor.
+    pub(crate) fn visible_window(
+        &self,
+        scroll_offset: usize,
+        max_rows: usize,
+    ) -> VisibleWindow<'_> {
         let total = self.lines.len();
         if max_rows == 0 || total == 0 {
-            return (&[], None);
+            return VisibleWindow {
+                first_abs_row: 0,
+                lines: &[],
+                style_runs: &[],
+                cursor: None,
+            };
         }
         let screen_rows = usize::from(self.rows);
         let screen_start = total.saturating_sub(screen_rows);
@@ -264,12 +354,36 @@ impl TermScreenMirror {
 
         let cursor = (abs_cursor_row >= start && abs_cursor_row < end)
             .then(|| (abs_cursor_row - start, usize::from(self.cursor_col)));
-        (&self.lines[start..end], cursor)
+        VisibleWindow {
+            first_abs_row: start,
+            lines: &self.lines[start..end],
+            style_runs: &self.style_runs[start..end],
+            cursor,
+        }
     }
 
     /// Computes the starting index of the active screen region within `self.lines`.
     fn screen_start(&self) -> usize {
         self.lines.len().saturating_sub(usize::from(self.rows))
+    }
+
+    /// Resizes both `lines` and `style_runs` together so lengths can never drift.
+    fn resize_buffers(&mut self, new_len: usize) {
+        self.lines.resize_with(new_len, String::new);
+        self.style_runs.resize_with(new_len, Vec::new);
+    }
+
+    /// Truncates both `lines` and `style_runs` together.
+    fn truncate_buffers(&mut self, new_len: usize) {
+        self.lines.truncate(new_len);
+        self.style_runs.truncate(new_len);
+    }
+
+    /// Clears both `lines` and `style_runs` and allocates `new_rows` blank screen slots.
+    fn reset_buffers(&mut self, new_rows: usize) {
+        self.lines.clear();
+        self.style_runs.clear();
+        self.resize_buffers(new_rows);
     }
 
     /// Promotes displaced top rows into the bounded scrollback prefix and allocates fresh screen rows.
@@ -281,14 +395,15 @@ impl TermScreenMirror {
     ) {
         let old_screen_start = self.screen_start();
         let new_prefix_len = old_screen_start.saturating_add(retain_from_screen);
-        self.lines.truncate(new_prefix_len);
+        self.truncate_buffers(new_prefix_len);
         let cap = max_prefix.min(MAX_SCROLLBACK_LINES);
         if self.lines.len() > cap {
             let overflow = self.lines.len() - cap;
             self.lines.drain(0..overflow);
+            self.style_runs.drain(0..overflow);
         }
-        self.lines
-            .resize_with(self.lines.len().saturating_add(new_rows), String::new);
+        let target_len = self.lines.len().saturating_add(new_rows);
+        self.resize_buffers(target_len);
     }
 
     /// Reconciles retained scrollback against resized grid metadata and alt-screen transitions.
@@ -299,31 +414,31 @@ impl TermScreenMirror {
         if !self.alternate_screen && meta.is_alternate_screen() {
             let prefix_end = self.screen_start().min(MAX_SCROLLBACK_LINES);
             self.saved_primary_scrollback = self.lines[..prefix_end].to_vec();
+            self.saved_primary_style_runs = self.style_runs[..prefix_end].to_vec();
             self.saved_primary_cols = self.cols;
             self.saved_primary_scroll_offset = self.scroll_offset;
             self.saved_primary_scrollback_lines = self.last_scrollback_lines;
-            self.lines.clear();
-            self.lines.resize_with(new_rows, String::new);
+            self.reset_buffers(new_rows);
             self.scroll_offset = 0;
             return;
         }
         if self.alternate_screen && !meta.is_alternate_screen() {
-            let saved = std::mem::take(&mut self.saved_primary_scrollback);
+            let saved_lines = std::mem::take(&mut self.saved_primary_scrollback);
+            let saved_runs = std::mem::take(&mut self.saved_primary_style_runs);
             if new_cols == self.saved_primary_cols && meta.scrollback_lines() > 0 {
                 let shrunk_by =
                     self.saved_primary_scrollback_lines
                         .saturating_sub(meta.scrollback_lines()) as usize;
-                let keep = saved
+                let keep = saved_lines
                     .len()
                     .saturating_sub(shrunk_by)
                     .min((meta.scrollback_lines() as usize).min(MAX_SCROLLBACK_LINES));
-                self.lines = saved.into_iter().take(keep).collect();
-                self.lines
-                    .resize_with(keep.saturating_add(new_rows), String::new);
+                self.lines = saved_lines.into_iter().take(keep).collect();
+                self.style_runs = saved_runs.into_iter().take(keep).collect();
+                self.resize_buffers(keep.saturating_add(new_rows));
                 self.scroll_offset = self.saved_primary_scroll_offset.min(keep);
             } else {
-                self.lines.clear();
-                self.lines.resize_with(new_rows, String::new);
+                self.reset_buffers(new_rows);
                 self.scroll_offset = 0;
             }
             self.saved_primary_scroll_offset = 0;
@@ -332,8 +447,8 @@ impl TermScreenMirror {
         }
         if new_cols != self.cols {
             self.saved_primary_scrollback.clear();
-            self.lines.clear();
-            self.lines.resize_with(new_rows, String::new);
+            self.saved_primary_style_runs.clear();
+            self.reset_buffers(new_rows);
             self.scroll_offset = 0;
             return;
         }
@@ -350,45 +465,17 @@ impl TermScreenMirror {
         };
         if !delta.is_full_repaint() && new_rows == usize::from(self.rows) {
             if keep < current_prefix {
-                self.lines.drain(0..(current_prefix - keep));
+                let remove = current_prefix - keep;
+                self.lines.drain(0..remove);
+                self.style_runs.drain(0..remove);
                 self.scroll_offset = self.scroll_offset.min(keep);
             }
             return;
         }
-        self.lines.truncate(keep);
-        self.lines
-            .resize_with(keep.saturating_add(new_rows), String::new);
+        self.truncate_buffers(keep);
+        self.resize_buffers(keep.saturating_add(new_rows));
         if new_rows != usize::from(self.rows) || keep < current_prefix {
             self.scroll_offset = self.scroll_offset.min(keep);
         }
     }
-}
-
-/// Decodes one row of 16-byte `TermCell` slots into a display string without spacer duplication.
-///
-/// Trailing ASCII spaces are trimmed so empty lines remain cheap for text shaping and layout.
-fn decode_row_cells(cells: &[TermCell], delta: &GridDelta) -> String {
-    let mut text = String::with_capacity(cells.len());
-    for cell in cells {
-        if cell.attr_flags & TERM_ATTR_WIDE_SPACER != 0 {
-            continue;
-        }
-        if cell.scalar_or_cluster_id & CLUSTER_TAG_BIT != 0 {
-            if let Some(cluster) = delta.grapheme_text(cell) {
-                text.push_str(cluster);
-            } else {
-                text.push(' ');
-            }
-            continue;
-        }
-        if cell.scalar_or_cluster_id == 0 {
-            text.push(' ');
-        } else {
-            text.push(char::from_u32(cell.scalar_or_cluster_id).unwrap_or(' '));
-        }
-    }
-    while text.ends_with(' ') {
-        text.pop();
-    }
-    text
 }
