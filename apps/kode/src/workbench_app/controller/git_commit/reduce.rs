@@ -51,6 +51,7 @@ pub(crate) fn reduce_git_commit_message(
                 .try_borrow_mut()
                 .map_err(|_| "workbench controller is already borrowed".to_owned())?
                 .refresh_git_state();
+            crate::workbench_app::emit::project::commit::actions::refresh_undo_snapshot(state);
             Ok(())
         }
         WorkbenchMsg::PromptStageRemaining => apply_commit_prompt(state, PromptOp::StageRemaining),
@@ -281,8 +282,13 @@ fn apply_commit_prompt(state: &mut WorkbenchState, op: PromptOp) -> Result<(), S
 }
 
 fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(), String> {
-    let message = state.shell.commit_message.clone();
-    let amend = state.shell.commit_amend;
+    let composer_text = state.shell.commit_composer.text();
+    let message = if !composer_text.is_empty() {
+        composer_text.to_owned()
+    } else {
+        state.shell.commit_message.clone()
+    };
+    let amend = state.shell.commit_composer.amend || state.shell.commit_amend;
     let outcome = state
         .controller
         .try_borrow_mut()
@@ -290,6 +296,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
         .commit_and_optionally_push(&message, amend, push_mode)?;
     match outcome {
         CommitExecution::Committed { oid, pushed } => {
+            state.shell.commit_composer.clear_after_commit(&message);
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
             state.amend_draft = super::quick_ops::AmendDraftState::default();
@@ -303,6 +310,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
             });
         }
         CommitExecution::HookModified { oid, warning } => {
+            state.shell.commit_composer.clear_after_commit(&message);
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
             state.amend_draft = super::quick_ops::AmendDraftState::default();
@@ -320,6 +328,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
             reason,
             rejected,
         } => {
+            state.shell.commit_composer.clear_after_commit(&message);
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
             state.amend_draft = super::quick_ops::AmendDraftState::default();
@@ -335,6 +344,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
             state.shell.notice = Some(format!("提交 {short} 成功，推送失败：{reason}"));
         }
     }
+    crate::workbench_app::emit::project::commit::actions::refresh_undo_snapshot(state);
     Ok(())
 }
 

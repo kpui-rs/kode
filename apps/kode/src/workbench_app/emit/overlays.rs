@@ -13,6 +13,7 @@ pub(crate) mod lsp_popups;
 mod menu;
 pub(crate) mod mru_switcher;
 pub(crate) mod project_switcher;
+pub(crate) mod push_preview;
 mod prompt;
 mod quick_open;
 mod settings;
@@ -93,6 +94,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         &context.shell.statusbar_picker,
     );
     emit_w10_overlays(writer, context);
+    push_preview::emit(writer, context);
     mru_switcher::emit(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);

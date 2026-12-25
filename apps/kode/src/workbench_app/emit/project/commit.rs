@@ -2,7 +2,18 @@
 
 //! Live Git Commit panel with icon-only grouping bar, tri-state tree, prompts, and push retry.
 
+pub(crate) mod actions;
+pub(crate) mod actions_ops;
+pub(crate) mod composer;
+pub(crate) mod drawers;
 pub(crate) mod tree;
+
+#[cfg(test)]
+mod tests_wp_e2;
+#[cfg(test)]
+mod tests_wp_e2_ops;
+
+use self::actions::CommitE2Msg;
 
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
@@ -20,7 +31,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             tree::emit_tree(writer, context, node.child(10));
         });
         emit_prompt(writer, context, node.child(15));
-        emit_footer(writer, context, node.child(20));
+        drawers::emit_drawers(writer, context, node.child(18));
+        composer::emit_composer(writer, context, node.child(20), context.view.commit_entries.len());
     });
 }
 
@@ -144,24 +156,52 @@ fn emit_banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
         );
     }
     if let Some(update) = &context.shell.update_prompt {
-        writer.container(
-            node.child(20),
-            context.styles.shell.dock.commit_footer,
-            |writer| {
-                writer.text_static(node.child(21), context.styles.text.warn, update.title);
-                writer.text_styled(node.child(22), context.styles.text.dim, &update.message);
-                let close_label = "关闭";
+        emit_update_banner(writer, context, node.child(20), update);
+    }
+}
+
+/// Emits the Diverged / Update guidance banner with real Rebase, Merge, Force?, and Cancel actions.
+fn emit_update_banner(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    update: &crate::workbench_app::shell_state::UpdatePromptState,
+) {
+    writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
+        writer.text_static(node.child(1), context.styles.text.warn, update.title);
+        writer.text_styled(node.child(2), context.styles.text.dim, &update.message);
+        writer.container(node.child(3), context.styles.shell.frame.fit_row, |writer| {
+            for (idx, (label, primary, msg)) in [
+                ("变基", true, CommitE2Msg::DivergedRebase),
+                ("合并", false, CommitE2Msg::DivergedMerge),
+                ("强推?", false, CommitE2Msg::DivergedForceConfirm),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 text_button(
                     writer,
-                    node.child(23),
-                    context.styles.shell.controls.button_for(close_label, false),
-                    close_label,
-                    context.styles.text.body,
-                    command_action(context, Command::DismissUpdatePrompt),
+                    node.child(4 + idx as u64),
+                    context.styles.shell.controls.button_for(label, primary),
+                    label,
+                    if primary {
+                        context.styles.text.white
+                    } else {
+                        context.styles.text.body
+                    },
+                    context.routes.commit_e2.bind(msg.encode()),
                 );
-            },
-        );
-    }
+            }
+            text_button(
+                writer,
+                node.child(7),
+                context.styles.shell.controls.button_for("取消", false),
+                "取消",
+                context.styles.text.body,
+                command_action(context, Command::DismissUpdatePrompt),
+            );
+        });
+    });
 }
 
 /// Emits inline confirmation choices for partially staged (`◩`) or dirty open editor files.
@@ -202,18 +242,39 @@ fn emit_partial_prompt(
         node.child(2),
         context.styles.shell.frame.fit_row,
         |writer| {
+            let e2 = &context.routes.commit_e2;
+            text_button(
+                writer,
+                node.child(3),
+                context.styles.shell.controls.button_for("仅提交已暂存", true),
+                "仅提交已暂存",
+                context.styles.text.white,
+                e2.bind(CommitE2Msg::CommitStagedOnly.encode()),
+            );
+            text_button(
+                writer,
+                node.child(4),
+                context
+                    .styles
+                    .shell
+                    .controls
+                    .button_for("切换至 Staging 并提交", false),
+                "切换至 Staging 并提交",
+                context.styles.text.body,
+                e2.bind(CommitE2Msg::SwitchToStagingAndCommit.encode()),
+            );
             prompt_button(
                 writer,
                 context,
-                node.child(3),
+                node.child(5),
                 "暂存剩余",
-                true,
+                false,
                 Command::PromptStageRemaining,
             );
             prompt_button(
                 writer,
                 context,
-                node.child(4),
+                node.child(6),
                 "取消全部暂存",
                 false,
                 Command::PromptUnstageAll,
@@ -221,7 +282,7 @@ fn emit_partial_prompt(
             prompt_button(
                 writer,
                 context,
-                node.child(5),
+                node.child(7),
                 "查看 Hunk",
                 false,
                 Command::PromptViewHunk,
@@ -287,64 +348,4 @@ fn prompt_button(
     );
 }
 
-/// Emits the commit message input, `Amend` toggle, and non-clipping Commit/Push buttons.
-fn emit_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
-        writer.begin_container(node.child(1), context.styles.shell.dock.input);
-        writer.on_click(command_action(context, Command::FocusCommit));
-        if context.shell.commit_message.is_empty() {
-            writer.text_static(node.child(2), context.styles.text.dim, "提交信息…");
-        } else {
-            let msg = &context.shell.commit_message;
-            let count = msg.chars().count();
-            let display: String = if count > 1024 {
-                format!("…{}", msg.chars().skip(count - 1023).collect::<String>())
-            } else {
-                msg.clone()
-            };
-            writer.text_styled(node.child(2), context.styles.text.body, &display);
-        }
-        writer.end();
 
-        writer.begin_container(node.child(3), context.styles.shell.frame.fit_row);
-        writer.on_click(command_action(context, Command::ToggleAmend));
-        let amend_glyph = if context.shell.commit_amend {
-            "☑"
-        } else {
-            "☐"
-        };
-        let amend_style = if context.shell.commit_amend {
-            context.styles.text.accent
-        } else {
-            context.styles.text.muted
-        };
-        writer.text_static(node.child(4), amend_style, amend_glyph);
-        writer.text_static(node.child(5), context.styles.text.body, " Amend");
-        writer.end();
-
-        writer.container(
-            node.child(6),
-            context.styles.shell.frame.fit_row,
-            |writer| {
-                let commit_label = "提交";
-                text_button(
-                    writer,
-                    node.child(7),
-                    context.styles.shell.controls.button_for(commit_label, true),
-                    commit_label,
-                    context.styles.text.white,
-                    command_action(context, Command::CommitSelected),
-                );
-                let push_label = "提交并推送";
-                text_button(
-                    writer,
-                    node.child(8),
-                    context.styles.shell.controls.button_for(push_label, false),
-                    push_label,
-                    context.styles.text.body,
-                    command_action(context, Command::CommitAndPush),
-                );
-            },
-        );
-    });
-}

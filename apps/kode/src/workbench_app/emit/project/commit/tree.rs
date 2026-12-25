@@ -308,12 +308,39 @@ fn emit_file_row(
         writer.end();
 
         writer.begin_container(row.child(3), context.styles.shell.frame.topbar_group);
-        writer.on_click(context.routes.open_file.bind(path_id));
+        // G-CMT-01: primary click opens Diff viewer; F4 quick button opens editable source.
+        writer.on_click(
+            context
+                .routes
+                .commit_e2
+                .bind(super::actions::CommitE2Msg::OpenDiff(path_id).encode()),
+        );
         writer.icon(row.child(4), IconId::File, context.styles.text.muted);
         writer.text_styled(row.child(5), context.styles.text.body, display_name);
         writer.end();
 
         writer.text_static(row.child(6), git_style(context, status), entry.badge());
+        super::super::super::common::icon_button(
+            writer,
+            row.child(8),
+            context.styles.shell.git_diff.diff_icon_btn,
+            IconId::File,
+            context.styles.text.dim,
+            context.routes.open_file.bind(path_id),
+        );
+        if entry.is_untracked() {
+            super::super::super::common::icon_button(
+                writer,
+                row.child(9),
+                context.styles.shell.git_diff.diff_icon_btn,
+                IconId::Plus,
+                context.styles.text.dim,
+                context
+                    .routes
+                    .commit_e2
+                    .bind(super::actions::CommitE2Msg::AddToGitignore(path_id).encode()),
+            );
+        }
         if state != StageCheckState::Conflict {
             super::super::super::common::icon_button(
                 writer,

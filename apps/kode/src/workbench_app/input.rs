@@ -332,18 +332,14 @@ fn handle_backspace(state: &mut WorkbenchState) -> bool {
             }
             popped
         }
-        ActiveInput::Commit
-            if state
-                .shell
-                .is_panel_effectively_visible(PanelId::Commit, diff) =>
-        {
-            let popped = state.shell.commit_message.pop().is_some();
-            if popped {
-                state
-                    .amend_draft
-                    .mark_draft_edited(&state.shell.commit_message);
-            }
-            popped
+        ActiveInput::Commit if state.shell.is_panel_effectively_visible(PanelId::Commit, diff) => {
+            state.shell.commit_composer.cancel_ai_on_edit();
+            let before = state.shell.commit_composer.text().len();
+            let _ = state.shell.commit_composer.input.handle_key(VK_BACK, 0, 0);
+            state.shell.commit_message = state.shell.commit_composer.text().to_owned();
+            let changed = state.shell.commit_message.len() != before;
+            if changed { state.amend_draft.mark_draft_edited(&state.shell.commit_message); }
+            changed
         }
         ActiveInput::Editor if editor_owns_input(state) => {
             let result = state
@@ -373,15 +369,10 @@ fn handle_enter(state: &mut WorkbenchState) -> bool {
             restart_search(state);
             true
         }
-        ActiveInput::Commit
-            if state
-                .shell
-                .is_panel_effectively_visible(PanelId::Commit, diff) =>
-        {
-            state.shell.commit_message.push('\n');
-            state
-                .amend_draft
-                .mark_draft_edited(&state.shell.commit_message);
+        ActiveInput::Commit if state.shell.is_panel_effectively_visible(PanelId::Commit, diff) => {
+            let _ = state.shell.commit_composer.push_text("\n", 0);
+            state.shell.commit_message = state.shell.commit_composer.text().to_owned();
+            state.amend_draft.mark_draft_edited(&state.shell.commit_message);
             true
         }
         ActiveInput::Editor if editor_owns_input(state) => editor::handle_editor_enter(state),
@@ -465,13 +456,10 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
         }
         ActiveInput::Commit if panel_vis(PanelId::Commit) => {
             let filtered = normalize_multiline_text(text);
-            if filtered.is_empty() {
-                return false;
-            }
-            state.shell.commit_message.push_str(&filtered);
-            state
-                .amend_draft
-                .mark_draft_edited(&state.shell.commit_message);
+            if filtered.is_empty() { return false; }
+            let _ = state.shell.commit_composer.push_text(&filtered, 0);
+            state.shell.commit_message = state.shell.commit_composer.text().to_owned();
+            state.amend_draft.mark_draft_edited(&state.shell.commit_message);
             true
         }
         ActiveInput::Editor if editor_owns_input(state) => {

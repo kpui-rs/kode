@@ -37,6 +37,8 @@ pub(crate) use self::panel::{
 };
 pub(crate) use self::path::PathInterner;
 
+use super::emit::project::commit::{composer::CommitComposerState, drawers::CommitDrawersState};
+use super::emit::statusbar::{breadcrumbs::BreadcrumbDropdownState, pickers::StatusbarPickerState};
 use super::theme::UiTheme;
 
 /// Active overlay popup owned by topbar pills, hamburger menu, Explorer overflow, or tab `+N`.
@@ -119,6 +121,10 @@ pub(crate) struct ShellState {
     pub(crate) search_whole_word: bool,
     pub(crate) search_regex: bool,
     pub(crate) commit_message: String,
+    pub(crate) commit_composer: CommitComposerState,
+    pub(crate) commit_drawers: CommitDrawersState,
+    pub(crate) push_preview_open: bool,
+    pub(crate) outgoing_push_previews: Vec<kode_git::OutgoingRepoPreview>,
     pub(crate) commit_group: CommitGroup,
     pub(crate) commit_amend: bool,
     pub(crate) commit_collapsed_folders: BTreeSet<String>,
@@ -137,8 +143,8 @@ pub(crate) struct ShellState {
     pub(crate) git_options_open: bool,
     pub(crate) problems_project: bool,
     pub(crate) notice: Option<String>,
-    pub(crate) statusbar_picker: crate::workbench_app::emit::statusbar::pickers::StatusbarPickerState,
-    pub(crate) breadcrumb_dropdown: crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownState,
+    pub(crate) statusbar_picker: StatusbarPickerState,
+    pub(crate) breadcrumb_dropdown: BreadcrumbDropdownState,
     pub(crate) w6: Wave6ShellState,
 }
 
@@ -187,6 +193,10 @@ impl Default for ShellState {
             search_whole_word: false,
             search_regex: false,
             commit_message: String::new(),
+            commit_composer: CommitComposerState::new(),
+            commit_drawers: CommitDrawersState::default(),
+            push_preview_open: false,
+            outgoing_push_previews: Vec::new(),
             commit_group: CommitGroup::Status,
             commit_amend: false,
             commit_collapsed_folders: BTreeSet::new(),
@@ -205,11 +215,8 @@ impl Default for ShellState {
             git_options_open: false,
             problems_project: false,
             notice: None,
-            statusbar_picker:
-                crate::workbench_app::emit::statusbar::pickers::StatusbarPickerState::default(),
-            breadcrumb_dropdown:
-                crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownState::default(
-                ),
+            statusbar_picker: StatusbarPickerState::default(),
+            breadcrumb_dropdown: BreadcrumbDropdownState::default(),
             w6: Wave6ShellState::new(),
         }
     }
@@ -454,23 +461,9 @@ impl ShellState {
             let placement = self.placement(*panel);
             !placement.hidden && placement.zone.dock_area() == area
         });
-        if let Some(active) = replacement {
-            self.set_dock(
-                area,
-                DockState {
-                    open: current.open,
-                    active,
-                },
-            );
-        } else {
-            self.set_dock(
-                area,
-                DockState {
-                    open: false,
-                    active: current.active,
-                },
-            );
-        }
+        let (open, active) =
+            replacement.map_or((false, current.active), |next| (current.open, next));
+        self.set_dock(area, DockState { open, active });
     }
 }
 
