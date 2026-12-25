@@ -56,7 +56,11 @@ pub fn parse_when_expression(source: &str) -> Result<ContextPredicate, WhenParse
         return Ok(ContextPredicate::All(Vec::new()));
     }
     let tokens = tokenize(trimmed)?;
-    let mut parser = Parser { tokens, pos: 0 };
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        depth: 0,
+    };
     let predicate = parser.parse_or()?;
     if let Some(extra) = parser.peek() {
         return Err(WhenParseError {
@@ -184,9 +188,13 @@ const fn is_ident_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-')
 }
 
+/// Maximum recursion depth for parenthesized or negated `when` expressions.
+const MAX_WHEN_DEPTH: usize = 32;
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -236,14 +244,20 @@ impl Parser {
 
     fn parse_unary(&mut self) -> Result<ContextPredicate, WhenParseError> {
         if self.peek().is_some_and(|t| t.kind == TokenKind::Not) {
+            let col = self.peek().map_or(1, |t| t.column);
+            self.enter_depth(col)?;
             self.pos += 1;
-            let inner = self.parse_unary()?;
-            return Ok(ContextPredicate::Not(Box::new(inner)));
+            let inner = self.parse_unary();
+            self.depth = self.depth.saturating_sub(1);
+            return Ok(ContextPredicate::Not(Box::new(inner?)));
         }
         if self.peek().is_some_and(|t| t.kind == TokenKind::LParen) {
             let open_col = self.peek().map_or(1, |t| t.column);
+            self.enter_depth(open_col)?;
             self.pos += 1;
-            let inner = self.parse_or()?;
+            let inner = self.parse_or();
+            self.depth = self.depth.saturating_sub(1);
+            let inner = inner?;
             match self.next() {
                 Some(Token {
                     kind: TokenKind::RParen,
@@ -257,6 +271,18 @@ impl Parser {
         } else {
             self.parse_atom()
         }
+    }
+
+    /// Rejects excessively nested unary/group expressions before overflowing the call stack.
+    fn enter_depth(&mut self, column: usize) -> Result<(), WhenParseError> {
+        if self.depth >= MAX_WHEN_DEPTH {
+            return Err(WhenParseError {
+                column,
+                message: format!("nesting depth exceeds limit ({MAX_WHEN_DEPTH})"),
+            });
+        }
+        self.depth += 1;
+        Ok(())
     }
 
     fn parse_atom(&mut self) -> Result<ContextPredicate, WhenParseError> {
@@ -352,5 +378,11 @@ mod tests {
         assert!(err.is_err());
         let err = parse_when_expression("(editorFocus");
         assert!(err.is_err());
+
+        let deep_parens = format!("{}editorFocus{}", "(".repeat(40), ")".repeat(40));
+        assert!(parse_when_expression(&deep_parens).is_err());
+
+        let deep_not = format!("{}editorFocus", "!".repeat(40));
+        assert!(parse_when_expression(&deep_not).is_err());
     }
 }

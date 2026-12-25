@@ -351,18 +351,28 @@ pub(super) fn emit_shortcuts(
             reset_overrides: Some(context.routes.w10.reset_keymap_overrides.bind(0)),
         },
     );
+    let keymap_conflicts = crate::keymap::default_effective_keymap().conflicts();
+    super::super::keymap_settings::emit_conflict_summary(
+        writer,
+        context,
+        parent.child(20),
+        &keymap_conflicts,
+        None,
+    );
     section_card(
         writer,
         context,
         parent.child(10),
         "核心快捷键（IntelliJ IDEA 默认）",
         |writer| {
-            info_row(writer, context, parent.child(11), "随处搜索", "Double Shift");
-            info_row(writer, context, parent.child(12), "查找动作 / 命令面板", "Ctrl + Shift + A");
-            info_row(writer, context, parent.child(13), "快速打开文件", "Ctrl + Shift + N");
-            info_row(writer, context, parent.child(14), "打开 / 关闭设置", "Ctrl + Alt + S");
-            info_row(writer, context, parent.child(15), "关闭当前标签", "Ctrl + F4");
-            info_row(writer, context, parent.child(18), "Project / Git 面板", "Alt + 1 / Alt + 9");
+            let sc = |id: &str| crate::keymap::effective_shortcut_for_command(id).unwrap_or("");
+            info_row(writer, context, parent.child(11), "随处搜索", sc("search.everywhere"));
+            info_row(writer, context, parent.child(12), "查找动作 / 命令面板", sc("quickopen.actions"));
+            info_row(writer, context, parent.child(13), "快速打开文件", sc("quickopen.files"));
+            info_row(writer, context, parent.child(14), "打开 / 关闭设置", sc("view.settings"));
+            info_row(writer, context, parent.child(15), "关闭当前标签", sc("file.close_tab"));
+            let dock_pair = format!("{} / {}", sc("view.toggle_left_dock"), sc("git.log"));
+            info_row(writer, context, parent.child(18), "Project / Git 面板", &dock_pair);
             info_row(writer, context, parent.child(19), "关闭弹层 / 对话框", "Esc");
             setting_row(
                 writer,
