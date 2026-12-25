@@ -219,7 +219,7 @@ fn emit_result_row(
     if let Some(bound) = action {
         writer.on_click(bound);
     }
-    writer.icon(row.child(1), item.icon, title_fg);
+    writer.icon_source(row.child(1), item.icon, title_fg);
 
     let (title_display, highlights) =
         build_truncated_highlights(&item.title, &item.match_positions, 42, highlight_style);

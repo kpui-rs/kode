@@ -3,7 +3,7 @@
 //! Wave 9 unit tests: Virtual Row 0 fencing, 8-lane graph, 4 filter dropdowns, rail, and commit menu.
 
 use kode_git::{DiffCompareMode, RepoOpState, StageCheckState};
-use kpui::prelude::IconId;
+use crate::icons::KodeIcon;
 
 use super::super::context_menu::{CommitMenuExecution, validate_reset_guard};
 use super::TempRepo;
@@ -27,7 +27,7 @@ fn eight_icon_rail_has_zero_noop_and_wires_trash_to_clear_filters() {
         );
         assert!(!spec.tooltip.is_empty(), "rail slot {idx} needs a tooltip");
     }
-    assert_eq!(specs[3].icon, IconId::Trash);
+    assert_eq!(specs[3].icon, KodeIcon::Trash);
     assert_eq!(
         specs[3].target,
         RailActionTarget::G3(G3Command::GitLogClearFilters)

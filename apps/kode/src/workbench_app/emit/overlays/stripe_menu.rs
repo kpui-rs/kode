@@ -392,14 +392,12 @@ fn emit_restore_section(
     });
     for (idx, &panel) in hidden.iter().enumerate() {
         let label = format!("恢复 {}", panel.label());
-        emit_menu_row(
-            writer,
-            styles,
-            menu.child(30 + idx as u64),
-            panel.icon(),
-            &label,
-            route.bind(StripeMenuAction::RestorePanel(panel).raw()),
-        );
+        let node = menu.child(30 + idx as u64);
+        writer.begin_container(node, styles.item);
+        writer.on_click(route.bind(StripeMenuAction::RestorePanel(panel).raw()));
+        writer.icon_source(node.child(1), panel.icon_source(), styles.item_ink);
+        writer.text_styled(node.child(2), styles.item_ink, &label);
+        writer.end();
     }
 }
 

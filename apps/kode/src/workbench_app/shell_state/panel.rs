@@ -2,7 +2,9 @@
 
 //! Stable panel identities, physical stripe zones, and dock placement values.
 
-use kpui::prelude::IconId;
+use kpui::render::IconSource;
+
+use crate::icons::KodeIcon;
 
 /// Stable `PANEL_IDS` shared by stripes, docks, overflow menus, and session migration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -87,20 +89,20 @@ impl PanelId {
         }
     }
 
-    /// Returns the original Kode Icon Set v1 vector identifier.
-    pub(crate) const fn icon(self) -> IconId {
+    /// Returns the open content-addressed `KodeIcon` source for this panel.
+    pub(crate) const fn icon_source(self) -> IconSource {
         match self {
-            Self::Project => IconId::Project,
-            Self::Search => IconId::Search,
-            Self::Commit => IconId::GitCommit,
-            Self::Outline => IconId::Outline,
-            Self::Git => IconId::GitBranch,
-            Self::Terminal => IconId::Terminal,
-            Self::Problems => IconId::Problems,
-            Self::Output => IconId::Output,
-            Self::Plugins => IconId::Plugins,
-            Self::Notifications => IconId::Notifications,
-            Self::Preview => IconId::Preview,
+            Self::Project => KodeIcon::Project.source(),
+            Self::Search => KodeIcon::Search.source(),
+            Self::Commit => KodeIcon::GitCommit.source(),
+            Self::Outline => KodeIcon::Outline.source(),
+            Self::Git => KodeIcon::GitBranch.source(),
+            Self::Terminal => KodeIcon::Terminal.source(),
+            Self::Problems => KodeIcon::Problems.source(),
+            Self::Output => KodeIcon::Output.source(),
+            Self::Plugins => KodeIcon::Plugins.source(),
+            Self::Notifications => KodeIcon::Notifications.source(),
+            Self::Preview => KodeIcon::Preview.source(),
         }
     }
 

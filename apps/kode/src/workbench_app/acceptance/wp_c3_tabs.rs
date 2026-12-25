@@ -6,10 +6,11 @@
 use std::fs;
 
 use kpui::platform::PlatformEvent;
-use kpui::prelude::{IconId, NodeKey, Slot, WindowId};
+use kpui::prelude::{NodeKey, Slot, WindowId};
 
 use super::TempWorkspace;
 use super::v7::support::{Session, key, new_session, slots, subtree, texts};
+use crate::icons::KodeIcon;
 use crate::workbench_app::emit::editor::tabs::{
     PREVIEW_SEG_TRACK_KEY, TAB_FADE_LEFT_KEY, TAB_FADE_RIGHT_KEY, TAB_UNDERLINE_CHILD,
 };
@@ -24,10 +25,15 @@ const VK_TAB: u32 = 0x09;
 const VK_W: u32 = 0x57;
 const VK_F4: u32 = 0x73;
 
-fn slot_icons(session: &Session, nodes: &[Slot]) -> Vec<IconId> {
+fn slot_icon_sources(session: &Session, nodes: &[Slot]) -> Vec<kpui::render::IconSource> {
     nodes
         .iter()
-        .filter_map(|slot| session.runtime.kernel().committed_icon(session.scope, slot))
+        .filter_map(|slot| {
+            session
+                .runtime
+                .kernel()
+                .committed_icon_source(session.scope, slot)
+        })
         .collect()
 }
 
@@ -63,10 +69,12 @@ fn tabbar_emits_32px_height_2px_underline_and_markdown_three_pure_icons() {
     // Markdown active tab exposes the 3 pure-icon segmented toggle with zero text labels.
     let seg_key = tabbar_key.child(2).child(PREVIEW_SEG_TRACK_KEY);
     let seg_nodes = subtree(&session, seg_key);
-    let seg_icons = slot_icons(&session, &seg_nodes);
+    let seg_icons = slot_icon_sources(&session, &seg_nodes);
     assert_eq!(seg_icons.len(), 3, "expected 3 pure-icon preview buttons");
     assert!(
-        seg_icons.contains(&IconId::Code) && seg_icons.contains(&IconId::Preview),
+        seg_icons.contains(&KodeIcon::Code.source())
+            && seg_icons.contains(&KodeIcon::DiffSideBySide.source())
+            && seg_icons.contains(&KodeIcon::Preview.source()),
         "unexpected preview toggle icons: {seg_icons:?}"
     );
     assert!(

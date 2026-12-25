@@ -9,7 +9,10 @@ use kpui::prelude::{
 };
 use kpui::types::text_span::compute_grapheme_boundaries;
 
-use super::super::common::{RenderContext, command_action, icon_button, key, text_button};
+use super::super::common::{
+    RenderContext, command_action, icon_button, icon_source_button, key, text_button,
+};
+use crate::icons::KodeIcon;
 use super::gutter_bars::{GitGutterSnapshot, GitLineStatus, emit_gutter_bar};
 use super::helpers::{
     clip_line_window_with_bounds, emit_styled_text_with_highlights, resolve_line_scroll_col,
@@ -62,10 +65,7 @@ pub(crate) struct SplitPaneProps<'a> {
     pub(crate) tabs: &'a [TabView],
     pub(crate) active_path: &'a str,
     pub(crate) lines: &'a [EditorLineView],
-    #[allow(
-        dead_code,
-        reason = "Consumed by Wave 10 overlay scrollbar per split pane"
-    )]
+    #[allow(dead_code, reason = "Consumed by Wave 10 overlay scrollbar per split pane")]
     pub(crate) total_lines: u64,
     pub(crate) scroll_col: usize,
     pub(crate) cursor_line: u64,
@@ -255,11 +255,11 @@ fn emit_pane_tabbar(
                 command_action(context, Command::NewTab),
             );
             if pane.group_id == EditorGroupId::Secondary {
-                icon_button(
+                icon_source_button(
                     writer,
                     node.child(4),
                     context.styles.shell.controls.icon_button,
-                    IconId::DiffSideBySide,
+                    KodeIcon::DiffSideBySide.source(),
                     context.styles.text.muted,
                     command_action(context, Command::SplitEditor),
                 );

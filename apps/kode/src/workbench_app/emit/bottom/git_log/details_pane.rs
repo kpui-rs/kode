@@ -5,7 +5,8 @@
 use kode_git::{CommitDetails, CommitFileTreeNode, DiffstatBlock};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
-use super::super::super::common::{RenderContext, g3_action, icon_button, spacer};
+use super::super::super::common::{RenderContext, g3_action, icon_source_button, spacer};
+use crate::icons::KodeIcon;
 use super::graph_lanes_ui::truncate_width;
 use super::w9_types::VirtualUncommittedRow;
 use crate::workbench_app::controller::GitLogController;
@@ -237,11 +238,11 @@ fn emit_files_bottom(
             writer.text_styled(node.child(1).child(1), context.styles.text.muted, &header);
             spacer(writer, context, node.child(1).child(2));
             let mode_icon = if data.tree_mode {
-                IconId::GroupByDir
+                KodeIcon::GroupByDir.source()
             } else {
-                IconId::ListFlat
+                KodeIcon::ListFlat.source()
             };
-            icon_button(
+            icon_source_button(
                 writer,
                 node.child(1).child(3),
                 styles.diff_icon_btn,

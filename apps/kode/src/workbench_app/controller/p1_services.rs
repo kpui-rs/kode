@@ -174,6 +174,13 @@ impl KodeWorkbench {
             svc.notify_fs_change(now, false);
         }
         let mut git_watcher_changed = self.git.poll_async_refresh();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        if self.git_log.poll_filter_debounce(now_ms).is_some() {
+            git_watcher_changed = true;
+        }
         if let Some(svc) = self.git_service.clone() {
             let actions = svc.poll_watcher(now);
             if actions.refresh_status {

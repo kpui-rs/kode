@@ -64,7 +64,6 @@ pub(super) fn build_doc_folds(context: &RenderContext<'_>) -> (Vec<FoldRange>, F
 }
 
 /// Input descriptor for emitting a `10.0px` SVG fold chevron button.
-#[allow(dead_code, reason = "Ready hook replacing ASCII chevron in WP-D1b-owned emit/editor.rs")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FoldChevronArgs {
     pub(crate) line_number: u64,
@@ -76,7 +75,6 @@ pub(crate) struct FoldChevronArgs {
 }
 
 /// Emits a `10.0px` vector SVG chevron icon replacing ASCII `>`/`v` fold indicators.
-#[allow(dead_code, reason = "Ready hook replacing ASCII chevron in WP-D1b-owned emit/editor.rs")]
 pub(crate) fn emit_fold_chevron_svg(
     writer: &mut SlotWriter,
     node: NodeKey,

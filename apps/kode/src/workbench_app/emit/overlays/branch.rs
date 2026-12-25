@@ -6,6 +6,8 @@
 use kode_git::{BranchEntry, score_branch_query};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
+use crate::icons::KodeIcon;
+
 use super::super::common::{RenderContext, command_action, spacer, text_button};
 use crate::workbench_app::messages::Command;
 
@@ -159,11 +161,36 @@ fn emit_filter_input(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
 fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let pull_label = pull_action_label(context.shell.w6.branch_alt_held);
     let actions = [
-        (IconId::GitPull, pull_label, "Ctrl+T", Some(command_action(context, Command::UpdateProject))),
-        (IconId::GitPush, "Push", "Ctrl+Shift+K", Some(command_action(context, Command::PushCurrentBranch))),
-        (IconId::Refresh, "Fetch", "", Some(command_action(context, Command::UpdateProject))),
-        (IconId::Plus, "New Branch", "", Some(command_action(context, Command::ToggleNewBranchInput))),
-        (IconId::Folder, "New Worktree", "", Some(context.routes.extra_w9.branch_worktrees.bind(0))),
+        (
+            KodeIcon::GitPull.source(),
+            pull_label,
+            "Ctrl+T",
+            Some(command_action(context, Command::UpdateProject)),
+        ),
+        (
+            KodeIcon::GitPush.source(),
+            "Push",
+            "Ctrl+Shift+K",
+            Some(command_action(context, Command::PushCurrentBranch)),
+        ),
+        (
+            KodeIcon::Refresh.source(),
+            "Fetch",
+            "",
+            Some(command_action(context, Command::UpdateProject)),
+        ),
+        (
+            KodeIcon::Plus.source(),
+            "New Branch",
+            "",
+            Some(command_action(context, Command::ToggleNewBranchInput)),
+        ),
+        (
+            KodeIcon::Folder.source(),
+            "New Worktree",
+            "",
+            Some(context.routes.extra_w9.branch_worktrees.bind(0)),
+        ),
     ];
     for (index, (icon, label, shortcut, bound_opt)) in actions.into_iter().enumerate() {
         let row = node.child(index as u64);
@@ -171,7 +198,7 @@ fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node
         if let Some(bound) = bound_opt {
             writer.on_click(bound);
         }
-        writer.icon(row.child(1), icon, context.styles.text.muted);
+        writer.icon_source(row.child(1), icon, context.styles.text.muted);
         writer.text_static(row.child(2), context.styles.text.body, label);
         if !shortcut.is_empty() {
             spacer(writer, context, row.child(3));
@@ -402,11 +429,11 @@ fn emit_branch_row(
         writer.on_click(context.routes.extra_w9.branch_toggle_favorite.bind(ref_id));
         writer.text_static(row.child(9), context.styles.text.accent, star);
         writer.end();
-        super::super::common::icon_button(
+        super::super::common::icon_source_button(
             writer,
             row.child(6),
             context.styles.shell.git_diff.diff_icon_btn,
-            IconId::GitPull,
+            KodeIcon::GitPull.source(),
             context.styles.text.muted,
             context.routes.extra_w9.branch_merge.bind(ref_id),
         );

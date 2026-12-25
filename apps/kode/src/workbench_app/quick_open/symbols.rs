@@ -5,7 +5,9 @@
 
 use std::cmp::Ordering;
 
-use kpui::prelude::IconId;
+use kpui::render::IconSource;
+
+use crate::icons::KodeIcon;
 
 use super::fuzzy_text::fuzzy_match_text;
 use super::symbol_parsers::{parse_code_line, parse_markdown_line, strip_line_comments};
@@ -47,16 +49,16 @@ impl SymbolKind {
         }
     }
 
-    /// Maps each symbol kind to a built-in Kode icon.
+    /// Maps each symbol kind to an open content-addressed `KodeIcon` source.
     #[must_use]
-    pub(crate) const fn icon(self) -> IconId {
+    pub(crate) const fn icon_source(self) -> IconSource {
         match self {
-            Self::Function | Self::Method => IconId::Code,
-            Self::Struct | Self::Class | Self::Interface | Self::Trait => IconId::Tag,
-            Self::Enum | Self::Type | Self::Const => IconId::Outline,
-            Self::Impl => IconId::Sliders,
-            Self::Module => IconId::Folder,
-            Self::Heading => IconId::File,
+            Self::Function | Self::Method => KodeIcon::Code.source(),
+            Self::Struct | Self::Class | Self::Interface | Self::Trait => KodeIcon::Tag.source(),
+            Self::Enum | Self::Type | Self::Const => KodeIcon::Outline.source(),
+            Self::Impl => KodeIcon::Sliders.source(),
+            Self::Module => KodeIcon::Folder.source(),
+            Self::Heading => KodeIcon::File.source(),
         }
     }
 }

@@ -24,6 +24,7 @@ pub(crate) enum AnchorSlot {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ContextMenuItem<'a> {
     pub(crate) icon: IconId,
+    pub(crate) icon_source: Option<kpui::render::IconSource>,
     pub(crate) label: &'a str,
     pub(crate) shortcut: &'a str,
     pub(crate) action: BoundAction,
@@ -40,6 +41,24 @@ impl<'a> ContextMenuItem<'a> {
     ) -> Self {
         Self {
             icon,
+            icon_source: None,
+            label,
+            shortcut,
+            action,
+        }
+    }
+
+    /// Builds a menu item backed by an open content-addressed `IconSource`.
+    #[must_use]
+    pub(crate) const fn from_source(
+        source: kpui::render::IconSource,
+        label: &'a str,
+        shortcut: &'a str,
+        action: BoundAction,
+    ) -> Self {
+        Self {
+            icon: IconId::File,
+            icon_source: Some(source),
             label,
             shortcut,
             action,
@@ -240,7 +259,11 @@ pub(crate) fn emit_menu_items(
         let row = parent.child(1 + index as u64);
         writer.begin_container(row, context.styles.shell.controls.menu_item);
         writer.on_click(item.action);
-        writer.icon(row.child(1), item.icon, context.styles.text.muted);
+        if let Some(source) = item.icon_source {
+            writer.icon_source(row.child(1), source, context.styles.text.muted);
+        } else {
+            writer.icon(row.child(1), item.icon, context.styles.text.muted);
+        }
         writer.text_styled(row.child(2), context.styles.text.body, item.label);
         if !item.shortcut.is_empty() {
             spacer(writer, context, row.child(3));

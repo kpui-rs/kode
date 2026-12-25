@@ -5,7 +5,8 @@
 use kpui::prelude::{IconId, StateMask};
 
 use super::TempWorkspace;
-use super::support::{activate_key, icons, key, new_session, slots, subtree, texts};
+use super::support::{activate_key, icon_sources, icons, key, new_session, slots, subtree, texts};
+use crate::icons::KodeIcon;
 use crate::workbench_app::theme::{DARK, LIGHT, UiTheme};
 
 #[test]
@@ -15,16 +16,17 @@ fn forbidden_chrome_actions_are_absent_from_real_subtrees() {
     let session = new_session(&workspace, 1440.0, 900.0);
     let topbar = subtree(&session, key("kode/topbar"));
     let topbar_icons = icons(&session, &topbar);
+    let topbar_sources = icon_sources(&session, &topbar);
+    assert!(!topbar_icons.contains(&IconId::Palette));
     for forbidden in [
-        IconId::Palette,
-        IconId::GitPull,
-        IconId::GitPush,
-        IconId::DiffSideBySide,
-        IconId::DiffTopBottom,
-        IconId::DiffUnified,
+        KodeIcon::GitPull,
+        KodeIcon::GitPush,
+        KodeIcon::DiffSideBySide,
+        KodeIcon::DiffTopBottom,
+        KodeIcon::DiffUnified,
     ] {
         assert!(
-            !topbar_icons.contains(&forbidden),
+            !topbar_sources.contains(&forbidden.source()),
             "forbidden {forbidden:?}"
         );
     }
@@ -43,9 +45,9 @@ fn forbidden_chrome_actions_are_absent_from_real_subtrees() {
     assert!(!status_text.iter().any(|text| text == &branch));
 
     let tabbar = subtree(&session, key("kode/editor/tabbar"));
-    let tab_icons = icons(&session, &tabbar);
-    assert!(!tab_icons.contains(&IconId::DiffTopBottom));
-    assert!(!tab_icons.contains(&IconId::DiffUnified));
+    let tab_sources = icon_sources(&session, &tabbar);
+    assert!(!tab_sources.contains(&KodeIcon::DiffTopBottom.source()));
+    assert!(!tab_sources.contains(&KodeIcon::DiffUnified.source()));
     assert!(!texts(&session, &tabbar).iter().any(|text| text == "Diff"));
 }
 

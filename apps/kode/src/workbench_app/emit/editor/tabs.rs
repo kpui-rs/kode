@@ -11,7 +11,8 @@ use self::window::{tab_rail_budget_px, truncate_tab_label};
 
 use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, icon_button};
+use super::super::common::{RenderContext, command_action, icon_button, icon_source_button};
+use crate::icons::KodeIcon;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::TabView;
 use crate::workbench_app::tabs_state::PreviewMode;
@@ -177,11 +178,11 @@ fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
             context.styles.text.muted,
             command_action(context, Command::NewTab),
         );
-        icon_button(
+        icon_source_button(
             writer,
             node.child(5),
             context.styles.shell.editor.tab_nav_btn,
-            IconId::DiffSideBySide,
+            KodeIcon::DiffSideBySide.source(),
             context.styles.text.muted,
             command_action(context, Command::SplitEditor),
         );
@@ -209,9 +210,9 @@ fn emit_markdown_preview_toggle(
         stored.effective_for_width(editor_w)
     };
     let icons = [
-        (PreviewMode::Source, IconId::Code),
-        (PreviewMode::Split, IconId::DiffSideBySide),
-        (PreviewMode::Preview, IconId::Preview),
+        (PreviewMode::Source, KodeIcon::Code.source()),
+        (PreviewMode::Split, KodeIcon::DiffSideBySide.source()),
+        (PreviewMode::Preview, KodeIcon::Preview.source()),
     ];
     writer.container(
         track_node,
@@ -237,7 +238,7 @@ fn emit_markdown_preview_toggle(
                 } else {
                     command_action(context, Command::TogglePreview)
                 };
-                icon_button(
+                icon_source_button(
                     writer,
                     track_node.child(1 + idx as u64),
                     btn_style,
@@ -381,9 +382,9 @@ pub(super) fn emit_diff_tab(
         node.child(2),
         context.styles.shell.editor.tab_content,
         |writer| {
-            writer.icon(
+            writer.icon_source(
                 node.child(3),
-                IconId::DiffSideBySide,
+                KodeIcon::DiffSideBySide.source(),
                 context.styles.text.accent,
             );
             writer.text_styled(node.child(4), context.styles.shell.editor.tab_label, &label);

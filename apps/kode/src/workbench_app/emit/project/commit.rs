@@ -17,7 +17,10 @@ use self::actions::CommitE2Msg;
 
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, icon_button, key, text_button};
+use super::super::common::{
+    RenderContext, command_action, icon_button, icon_source_button, key, text_button,
+};
+use crate::icons::KodeIcon;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{CommitActionPrompt, CommitGroup};
 
@@ -46,17 +49,17 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
             |writer| {
                 let items = [
                     (
-                        IconId::GroupByStatus,
+                        KodeIcon::GroupByStatus.source(),
                         Command::GroupByStatus,
                         active_group == CommitGroup::Status,
                     ),
                     (
-                        IconId::GroupByDir,
+                        KodeIcon::GroupByDir.source(),
                         Command::GroupByDir,
                         active_group == CommitGroup::Directory,
                     ),
                     (
-                        IconId::ListFlat,
+                        KodeIcon::ListFlat.source(),
                         Command::GroupByFlat,
                         active_group == CommitGroup::Flat,
                     ),
@@ -67,7 +70,7 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
                     } else {
                         context.styles.text.muted
                     };
-                    icon_button(
+                    icon_source_button(
                         writer,
                         node.child(2 + index as u64),
                         context.styles.shell.controls.icon_button,
