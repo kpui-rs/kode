@@ -89,6 +89,10 @@ pub(crate) struct Wave6ShellState {
     pub(crate) multi_cursor_count: usize,
     pub(crate) keymap_preset: crate::workbench_app::picker::KeymapPreset,
     pub(crate) keymap_override_count: usize,
+    pub(crate) git_gutter: Option<crate::workbench_app::emit::editor::GitGutterSnapshot>,
+    pub(crate) blame_visible: bool,
+    pub(crate) blame_lines: Vec<(u64, kode_git::BlameLineInfo, i64)>,
+    pub(crate) gutter_popup_hunk: Option<usize>,
 }
 
 impl Wave6ShellState {

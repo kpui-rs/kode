@@ -7,7 +7,7 @@ use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, PaintOverride, PaintStyle, Px,
     Sizing, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent};
+use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::{
@@ -120,7 +120,8 @@ fn register_core(
         )?,
         container(
             setup,
-            column(grow(), grow(), no_padding(), AlignItems::Stretch),
+            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch)
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.frame,
             colors.text_body,
             Px(13.0),

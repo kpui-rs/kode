@@ -59,6 +59,11 @@ pub(crate) enum W10Msg {
     MinimapJumpLine(u64),
     SelectKeymapPreset(u64),
     ResetKeymapOverrides,
+    RebaseSelectRow(u64),
+    RebaseCycleAction(u64),
+    RebaseMoveUp(u64),
+    RebaseMoveDown(u64),
+    RebaseConfirm(u64),
 }
 
 /// Route handles registered for Wave 10 interactive chrome.
@@ -73,6 +78,11 @@ pub(crate) struct W10Routes {
     pub(crate) minimap_jump_line: Route<u64>,
     pub(crate) select_keymap_preset: Route<u64>,
     pub(crate) reset_keymap_overrides: Route<u64>,
+    pub(crate) rebase_select_row: Route<u64>,
+    pub(crate) rebase_cycle_action: Route<u64>,
+    pub(crate) rebase_move_up: Route<u64>,
+    pub(crate) rebase_move_down: Route<u64>,
+    pub(crate) rebase_confirm: Route<u64>,
 }
 
 /// Registers every Wave 10 route handle.
@@ -89,6 +99,11 @@ pub(super) fn register_w10_routes(
         minimap_jump_line: setup.route(|r| WorkbenchMsg::W10(W10Msg::MinimapJumpLine(r)))?,
         select_keymap_preset: setup.route(|r| WorkbenchMsg::W10(W10Msg::SelectKeymapPreset(r)))?,
         reset_keymap_overrides: setup.route(|_| WorkbenchMsg::W10(W10Msg::ResetKeymapOverrides))?,
+        rebase_select_row: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseSelectRow(r)))?,
+        rebase_cycle_action: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseCycleAction(r)))?,
+        rebase_move_up: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseMoveUp(r)))?,
+        rebase_move_down: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseMoveDown(r)))?,
+        rebase_confirm: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseConfirm(r)))?,
     })
 }
 
@@ -123,6 +138,11 @@ pub(super) fn try_reduce_w10(
     };
     reduce_w10(state, msg)?;
     Ok(None)
+}
+
+#[cfg(test)]
+pub(crate) fn reduce_w10_for_test(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
+    reduce_w10(state, msg)
 }
 
 fn reduce_w10(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
@@ -199,6 +219,60 @@ fn reduce_w10(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
                 crate::workbench_app::picker::KeymapPreset::IntelliJIdea;
             state.shell.w6.keymap_override_count = 0;
         }
+        W10Msg::RebaseSelectRow(r) | W10Msg::RebaseCycleAction(r) | W10Msg::RebaseMoveUp(r) | W10Msg::RebaseMoveDown(r) | W10Msg::RebaseConfirm(r) => {
+            reduce_rebase_msg(state, msg, r);
+        }
     }
     Ok(())
+}
+
+/// Applies Interactive Rebase row selection, action cycling, reordering, and confirmation.
+fn reduce_rebase_msg(state: &mut WorkbenchState, msg: W10Msg, row: u64) {
+    use kode_git::RebaseAction;
+    match msg {
+        W10Msg::RebaseSelectRow(_) => {
+            if let Some(dialog) = state.shell.w6.rebase_dialog.as_mut()
+                && (row as usize) < dialog.plan.items.len()
+            {
+                dialog.selected_row = row as usize;
+            }
+        }
+        W10Msg::RebaseCycleAction(_) => {
+            if let Some(dialog) = state.shell.w6.rebase_dialog.as_mut()
+                && let Some(item) = dialog.plan.items.get(row as usize)
+            {
+                let next = match item.action {
+                    RebaseAction::Pick => RebaseAction::Reword,
+                    RebaseAction::Reword => RebaseAction::Edit,
+                    RebaseAction::Edit => RebaseAction::Squash,
+                    RebaseAction::Squash => RebaseAction::Fixup,
+                    RebaseAction::Fixup => RebaseAction::Drop,
+                    RebaseAction::Drop => RebaseAction::Pick,
+                };
+                dialog.selected_row = row as usize;
+                dialog.plan.set_action(row as usize, next);
+                dialog.revalidate();
+            }
+        }
+        W10Msg::RebaseMoveUp(_) | W10Msg::RebaseMoveDown(_) => {
+            if let Some(dialog) = state.shell.w6.rebase_dialog.as_mut() {
+                dialog.selected_row = row as usize;
+                let delta = if matches!(msg, W10Msg::RebaseMoveUp(_)) { -1 } else { 1 };
+                let _ = dialog.handle_move_key(delta);
+            }
+        }
+        W10Msg::RebaseConfirm(_) => {
+            if let Some(dialog) = state.shell.w6.rebase_dialog.take() {
+                if let Err(err) = dialog.plan.validate() {
+                    let mut restored = dialog;
+                    restored.validation_error = Some(err.to_string());
+                    state.shell.w6.rebase_dialog = Some(restored);
+                } else {
+                    let count = dialog.plan.items.len();
+                    state.shell.notice = Some(format!("交互式变基计划已验证（{count} 个提交）"));
+                }
+            }
+        }
+        _ => {}
+    }
 }

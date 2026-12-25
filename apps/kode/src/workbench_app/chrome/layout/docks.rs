@@ -7,7 +7,7 @@ use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
     StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent};
+use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::{
@@ -31,11 +31,12 @@ pub(crate) fn register(
     let bottom = card(
         setup,
         column(
-            grow(),
+            grow_min_zero(),
             fixed(TERMINAL_DEFAULT),
             no_padding(),
             AlignItems::Stretch,
-        ),
+        )
+        .with_overflow(OverflowAxes::all(Overflow::Clip)),
         colors.dock,
         colors.text_body,
         Px(13.0),
@@ -98,7 +99,8 @@ fn register_surfaces(
         )?,
         card(
             setup,
-            column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch)
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.dock,
             colors.text_body,
             Px(13.0),
@@ -108,20 +110,22 @@ fn register_surfaces(
         container(
             setup,
             row(
-                grow(),
+                grow_min_zero(),
                 fixed(PANEL_HEADER_H),
                 Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(12.0)),
                 AlignItems::Center,
             )
             .with_justify_content(JustifyContent::SpaceBetween)
-            .with_gap(Px(6.0)),
+            .with_gap(Px(6.0))
+            .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.dock,
             colors.text_body,
             Px(12.0),
         )?,
         container(
             setup,
-            column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch)
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.dock,
             colors.text_body,
             Px(13.0),

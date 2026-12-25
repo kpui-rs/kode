@@ -141,14 +141,19 @@ fn emit_picker_and_rebase_overlays(writer: &mut SlotWriter, context: &RenderCont
     }
     emit_find_in_files_overlay(writer, context);
     if let Some(rebase) = context.shell.w6.rebase_dialog.as_ref() {
+        let w10_routes = &context.routes.w10;
         interactive_rebase::emit_interactive_rebase_dialog(
             writer,
             context,
             super::common::key("kode/overlay/interactive_rebase"),
             rebase,
             interactive_rebase::InteractiveRebaseRoutes {
+                select_row: Some(w10_routes.rebase_select_row),
+                cycle_action: Some(w10_routes.rebase_cycle_action),
+                move_up: Some(w10_routes.rebase_move_up),
+                move_down: Some(w10_routes.rebase_move_down),
+                confirm: Some(w10_routes.rebase_confirm),
                 cancel: Some(close),
-                ..interactive_rebase::InteractiveRebaseRoutes::default()
             },
         );
     }
@@ -174,23 +179,27 @@ fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
     writer.on_click(dismiss);
     writer.begin_container(frame, context.styles.shell.controls.dialog);
-    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
-        geom.width,
-        geom.height,
-        x,
-        y,
-        kpui::prelude::LayoutOverrideFlags::FIXED_W
-            | kpui::prelude::LayoutOverrideFlags::FIXED_H
-            | kpui::prelude::LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    let _ = kpui::kit::Anchored::apply_box(writer, x, y, geom.width, geom.height);
+    let projected_hits: Vec<kode_core::search::SearchHit> = context
+        .view
+        .search
+        .hits
+        .iter()
+        .map(|h| kode_core::search::SearchHit {
+            path: h.path.clone(),
+            line: h.line,
+            column: h.column,
+            matched_text: h.matched_text.clone(),
+            snippet: std::sync::Arc::clone(&h.snippet),
+            snippet_match_bytes: h.snippet_match_bytes.clone(),
+        })
+        .collect();
     let dialog_state = find_in_files_dialog::FindInFilesDialogState {
         open: true,
         replace_mode: context.shell.w6.find_in_files_replace,
         query: context.shell.search_query.as_str(),
         selected_index: 0,
-        hits: &[],
+        hits: &projected_hits,
         view_state: &context.shell.w6.search_view,
         requested_size: (geom.width, geom.height),
     };

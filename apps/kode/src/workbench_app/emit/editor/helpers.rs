@@ -164,7 +164,7 @@ pub(crate) fn emit_styled_text_with_highlights(
 }
 
 /// Computes the live editor surface width from viewport and active docks (using v5 metrics).
-fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
+pub(super) fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
     use crate::theme::metrics::{LEFT_DOCK, PANEL_GAP, RIGHT_DOCK, STRIPE_W};
     let vw = context.viewport.width.0;
     let docks = crate::workbench_app::shell_state::effective_side_docks(
@@ -331,6 +331,13 @@ pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
             right: context.right_visible,
         },
     )
+}
+
+/// Estimates visible monospace columns when the editor surface is constrained (e.g. Markdown Split).
+pub(crate) fn visible_editor_columns_for_surface_width(surface_width_px: f32) -> usize {
+    let gutter_and_padding = 62.0 + 22.0 + 18.0;
+    let available = (surface_width_px - gutter_and_padding).max(80.0);
+    (available / 8.4).floor().max(12.0) as usize
 }
 
 /// Computes visible monospace columns for a given width and effective side-dock flags.
