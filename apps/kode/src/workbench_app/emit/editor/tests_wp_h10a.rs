@@ -15,7 +15,7 @@ use super::find_card::{FIND_CARD_KEY, FindCardGeometry};
 use super::helpers::visible_editor_columns_for_surface_width;
 use crate::workbench_app::KodeWorkbench;
 use crate::workbench_app::emit::overlays::interactive_rebase::InteractiveRebaseState;
-use crate::workbench_app::messages::reduce_w10::{W10Msg, reduce_w10_for_test};
+use crate::workbench_app::messages::chrome_layout::{W10Msg, reduce_w10_for_test};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::quick_open::commands_catalog::resolved_commands;
 

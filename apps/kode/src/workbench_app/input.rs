@@ -18,9 +18,9 @@ mod terminal;
 #[cfg(test)]
 mod tests_wp_h5;
 mod vim;
-mod w10_bridge;
-mod w8_bridge;
-mod w9_bridge;
+mod chrome_shortcuts;
+mod dialog_events;
+mod diff_lsp_events;
 mod wheel;
 
 pub(crate) use self::editor::{
@@ -65,15 +65,15 @@ const DEFAULT_TAB_SPACES: u8 = 4;
 
 /// Applies platform event to workbench state and returns whether re-emit is required.
 pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
-    let w10_idle = matches!(event, PlatformEvent::IdleTimeout) && w10_bridge::poll_w10_idle(state);
-    if let Some(handled) = w9_bridge::try_handle_w9_event(state, None, event, false) { return handled || w10_idle; }
+    let w10_idle = matches!(event, PlatformEvent::IdleTimeout) && chrome_shortcuts::poll_w10_idle(state);
+    if let Some(handled) = diff_lsp_events::try_handle_w9_event(state, None, event, false) { return handled || w10_idle; }
     handle_platform_event_without_w9(state, event) || w10_idle
 }
 /// Dispatches non-Wave-9 events (after W9 already ran once).
 pub(super) fn handle_platform_event_without_w9(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
-    if let Some((rebuild, _)) = w10_bridge::try_handle_w10_event(state, None, event) { return rebuild; }
+    if let Some((rebuild, _)) = chrome_shortcuts::try_handle_w10_event(state, None, event) { return rebuild; }
     if let Some(handled) = ime::try_handle_ime_event(state, None, event) { return handled; }
-    if let Some(handled) = w8_bridge::try_handle_w8_event(state, event) { return handled; }
+    if let Some(handled) = dialog_events::try_handle_w8_event(state, event) { return handled; }
     match event {
         PlatformEvent::KeyInput { virtual_key, pressed: true, modifiers, .. }
             if ime::ime_should_consume_key(state, *virtual_key, *modifiers) =>
@@ -125,12 +125,12 @@ pub(super) fn handle_platform_event_without_w9(state: &mut WorkbenchState, event
             state.shell.w6.branch_alt_held = false;
             esc_double_shift::note_non_shift_activity(state);
             ime::clear_ime_state(state, None);
-            let (w10_cancel, _) = w10_bridge::cancel_w10_on_blur(state);
+            let (w10_cancel, _) = chrome_shortcuts::cancel_w10_on_blur(state);
             editor::handle_focus_lost_auto_save(state);
             wheel::handle_pointer_lifecycle(state, event) || w10_cancel
         }
         PlatformEvent::PointerCaptureLost { .. } => {
-            let (w10_cancel, _) = w10_bridge::cancel_w10_on_blur(state);
+            let (w10_cancel, _) = chrome_shortcuts::cancel_w10_on_blur(state);
             wheel::handle_pointer_lifecycle(state, event) || w10_cancel
         }
         PlatformEvent::PointerMoved { .. }

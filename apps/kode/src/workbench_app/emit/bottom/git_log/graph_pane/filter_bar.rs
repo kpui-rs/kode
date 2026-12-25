@@ -7,7 +7,7 @@ use kpui::prelude::{IconId, NodeKey, SlotWriter};
 use super::super::super::super::common::{RenderContext, command_action, g3_action, icon_button};
 use super::super::graph_lanes_ui::truncate_width;
 use super::super::popups::GitLogW9Routes;
-use super::super::w9_types::GitLogFilterDropdown;
+use super::super::log_models::GitLogFilterDropdown;
 use crate::workbench_app::messages::{Command, G3Command};
 
 /// Emits the Git Log filter bar with `.*`, `Cc`, 4 dropdowns, and loaded match count.

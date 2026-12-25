@@ -4,7 +4,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(super) use crate::workbench_app::emit::bottom::git_log::w9_types::{
+pub(super) use crate::workbench_app::emit::bottom::git_log::log_models::{
     DatePreset, FilterCandidates, GitLogFilterDropdown, count_active_filters,
 };
 

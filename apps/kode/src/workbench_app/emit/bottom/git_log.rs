@@ -7,7 +7,7 @@ mod details_pane;
 mod graph_lanes_ui;
 mod graph_pane;
 mod popups;
-pub(crate) mod w9_types;
+pub(crate) mod log_models;
 
 #[cfg(test)]
 pub(crate) use self::graph_lanes_ui::{LaneCellKind, lane_cells_for_row};

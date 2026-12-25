@@ -9,10 +9,10 @@ mod g3;
 mod reduce;
 mod reduce_p1;
 mod reduce_tools;
-pub(crate) mod reduce_w10;
-pub(crate) mod reduce_w8;
-pub(crate) mod reduce_w8_ops;
-pub(crate) mod reduce_w9;
+pub(crate) mod chrome_layout;
+pub(crate) mod search_quick_open;
+pub(crate) mod explorer_tabs_ops;
+pub(crate) mod git_log_lsp;
 pub(crate) mod settings_h3;
 pub(crate) mod terminal_g1;
 
@@ -242,8 +242,8 @@ pub(crate) enum WorkbenchMsg {
     ExplorerRenameCancel,
     ExplorerTrashConfirm,
     ExplorerTrashCancel,
-    W9(reduce_w9::W9Msg),
-    W10(reduce_w10::W10Msg),
+    W9(git_log_lsp::W9Msg),
+    W10(chrome_layout::W10Msg),
     TerminalG1Action(u64),
     SettingsH3(u64),
     Statusbar(super::emit::statusbar::actions::StatusbarMsg),
@@ -263,7 +263,7 @@ pub(crate) struct WorkbenchState {
     pub(crate) amend_draft: super::controller::git_commit::quick_ops::AmendDraftState,
     pub(crate) ime_composing: bool,
     pub(crate) ime_composition: Option<kpui::types::ImeComposition>,
-    pub(crate) w10: reduce_w10::W10State,
+    pub(crate) w10: chrome_layout::W10State,
 }
 
 impl WorkbenchState {
@@ -278,7 +278,7 @@ impl WorkbenchState {
             kode_core::services::WorkspaceTrust::Untrusted
         };
         let shell = ShellState::default();
-        let w10 = reduce_w10::W10State::from_settings(&shell.settings);
+        let w10 = chrome_layout::W10State::from_settings(&shell.settings);
         Self {
             controller,
             paths: Rc::new(RefCell::new(PathInterner::default())),
@@ -335,9 +335,9 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) quick_open_accept: Route<u64>,
     pub(crate) focus_split_group: Route<u64>,
     pub(crate) git_log_w9: crate::workbench_app::emit::bottom::git_log::GitLogW9Routes,
-    pub(crate) lsp_w9: reduce_w9::LspW9Routes,
-    pub(crate) extra_w9: reduce_w9::ExtraW9Routes,
-    pub(crate) w10: reduce_w10::W10Routes,
+    pub(crate) lsp_w9: git_log_lsp::LspW9Routes,
+    pub(crate) extra_w9: git_log_lsp::ExtraW9Routes,
+    pub(crate) w10: chrome_layout::W10Routes,
     pub(crate) terminal_g1: Route<u64>,
     pub(crate) settings_h3: Route<u64>,
     pub(crate) statusbar: Route<u64>,
@@ -388,10 +388,10 @@ impl WorkbenchRoutes {
             open_tab_menu: setup.route(|raw| WorkbenchMsg::OpenTabMenu(ViewId::new(raw)))?,
             quick_open_accept: setup.route(|raw| WorkbenchMsg::QuickOpenAcceptRow(raw as usize))?,
             focus_split_group: setup.route(WorkbenchMsg::FocusSplitGroup)?,
-            git_log_w9: reduce_w9::register_git_log_w9_routes(setup)?,
-            lsp_w9: reduce_w9::register_lsp_w9_routes(setup)?,
-            extra_w9: reduce_w9::register_extra_w9_routes(setup)?,
-            w10: reduce_w10::register_w10_routes(setup)?,
+            git_log_w9: git_log_lsp::register_git_log_w9_routes(setup)?,
+            lsp_w9: git_log_lsp::register_lsp_w9_routes(setup)?,
+            extra_w9: git_log_lsp::register_extra_w9_routes(setup)?,
+            w10: chrome_layout::register_w10_routes(setup)?,
             terminal_g1: terminal_g1::register_terminal_g1_route(setup)?,
             settings_h3: settings_h3::register_settings_h3_route(setup)?,
             statusbar: super::emit::statusbar::actions::register_statusbar_route(setup)?,

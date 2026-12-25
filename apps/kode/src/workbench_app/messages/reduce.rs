@@ -74,10 +74,10 @@ pub(crate) fn reduce_workbench(
             Ok(())
         }
         WorkbenchMsg::Noop => Ok(()),
-        other => match super::reduce_w9::try_reduce_w9(&mut state.0, other) {
+        other => match super::git_log_lsp::try_reduce_w9(&mut state.0, other) {
             Ok(None) => Ok(()),
             Err(error) => Err(error),
-            Ok(Some(next)) => match super::reduce_w8::try_reduce_w8(&mut state.0, next) {
+            Ok(Some(next)) => match super::search_quick_open::try_reduce_w8(&mut state.0, next) {
                 Ok(None) => Ok(()),
                 Err(error) => Err(error),
                 Ok(Some(rest)) => match try_reduce_p1(&mut state.0, rest) {
@@ -156,7 +156,7 @@ fn reduce_document_message(
             state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
             let res = super::reduce_tools::open_file(state, id);
-            super::reduce_w9::sync_lsp_active_doc(state);
+            super::git_log_lsp::sync_lsp_active_doc(state);
             res
         }
         WorkbenchMsg::OpenLocation(id) => {
@@ -177,7 +177,7 @@ fn reduce_document_message(
                 }
                 controller.activate_view(view)
             });
-            super::reduce_w9::sync_lsp_active_doc(state);
+            super::git_log_lsp::sync_lsp_active_doc(state);
             res
         }
         WorkbenchMsg::CloseTab(view) => {
@@ -374,7 +374,7 @@ pub(super) fn with_controller(
 }
 
 fn run_search(state: &mut WorkbenchState) -> Result<(), String> {
-    super::reduce_w8_ops::reset_search_replace_state(state);
+    super::explorer_tabs_ops::reset_search_replace_state(state);
     let query = SearchQuery::new(state.shell.search_query.clone())
         .with_case_sensitive(state.shell.search_case_sensitive)
         .with_whole_word(state.shell.search_whole_word)

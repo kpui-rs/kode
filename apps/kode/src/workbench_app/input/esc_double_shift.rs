@@ -5,7 +5,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::w8_bridge;
+use super::dialog_events;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::picker::{EscContext, EscLayer, resolve_esc_target};
 use crate::workbench_app::quick_open::QuickOpenMode;
@@ -54,7 +54,7 @@ pub(crate) fn handle_shift_key_event(
     if state.shell.w6.double_shift.on_shift_up(now_ms, composing)
         && !super::has_blocking_overlay(state)
     {
-        crate::workbench_app::messages::reduce_w8::open_quick_open(state, QuickOpenMode::Files);
+        crate::workbench_app::messages::search_quick_open::open_quick_open(state, QuickOpenMode::Files);
         return true;
     }
     false
@@ -110,7 +110,7 @@ pub(crate) fn dispatch_esc_priority(state: &mut WorkbenchState) -> bool {
             state.shell.w6.floating_picker.recorder.active = false;
             true
         }
-        Some(EscLayer::ActiveOverlay | EscLayer::Picker) => w8_bridge::dismiss_overlays(state),
+        Some(EscLayer::ActiveOverlay | EscLayer::Picker) => dialog_events::dismiss_overlays(state),
         Some(EscLayer::FindOrEx) => {
             state.shell.w6.find_replace.close();
             state.shell.w6.close_find();
@@ -127,7 +127,7 @@ pub(crate) fn dispatch_esc_priority(state: &mut WorkbenchState) -> bool {
             true
         }
         Some(EscLayer::VimInsert | EscLayer::ActiveToolWindow) | None => {
-            w8_bridge::dismiss_overlays(state)
+            dialog_events::dismiss_overlays(state)
         }
     }
 }

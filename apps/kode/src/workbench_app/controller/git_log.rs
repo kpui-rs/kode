@@ -11,8 +11,8 @@ mod hunk_ops;
 mod tests;
 mod types;
 mod virtual_row;
-mod w9_ops;
-mod wp_e4;
+mod filter_and_actions;
+mod lane_navigation;
 
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
@@ -30,10 +30,10 @@ pub(crate) use self::types::{DiffViewData, GitLogViewData};
 use self::virtual_row::{
     VIRTUAL_UNCOMMITTED_HANDLE, build_virtual_file_tree, compute_graph_layouts,
 };
-use self::w9_ops::Wave9GitLogState;
-use self::wp_e4::WpE4State;
+use self::filter_and_actions::Wave9GitLogState;
+use self::lane_navigation::WpE4State;
 #[allow(unused_imports, reason = "Re-exported for UI placement toggle and debounce tests")]
-pub(crate) use self::wp_e4::LogPlacement;
+pub(crate) use self::lane_navigation::LogPlacement;
 
 const DEFAULT_PAGE_SIZE: usize = INITIAL_LOG_BATCH;
 

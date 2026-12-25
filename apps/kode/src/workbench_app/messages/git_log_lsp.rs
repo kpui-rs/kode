@@ -3,8 +3,8 @@
 
 //! Wave 9 reducer handlers and route registrations for Git Log popups, Diff jump, and LSP UI.
 
-#[path = "reduce_w9_branch.rs"]
-mod reduce_w9_branch;
+#[path = "git_branch.rs"]
+mod git_branch;
 
 use kode_git::CommitHandle;
 use kode_lsp::CompletionEditMode;
@@ -15,7 +15,7 @@ use kpui::prelude::{AppSetup, Route, ValueState};
 use super::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::controller::CommitMenuExecution;
 use crate::workbench_app::emit::bottom::git_log::GitLogW9Routes;
-use crate::workbench_app::emit::bottom::git_log::w9_types::{
+use crate::workbench_app::emit::bottom::git_log::log_models::{
     CommitMenuAction, DatePreset, GitLogFilterDropdown,
 };
 use crate::workbench_app::shell_state::{ActiveInput, PanelId, PopupKind};
@@ -142,7 +142,7 @@ pub(super) fn try_reduce_w9(
     state: &mut WorkbenchState,
     message: WorkbenchMsg,
 ) -> Result<Option<WorkbenchMsg>, String> {
-    let Some(message) = super::reduce_w10::try_reduce_w10(state, message)? else {
+    let Some(message) = super::chrome_layout::try_reduce_w10(state, message)? else {
         return Ok(None);
     };
     if message == WorkbenchMsg::CloseOverlays {
@@ -159,11 +159,11 @@ pub(super) fn try_reduce_w9(
     let WorkbenchMsg::W9(msg) = message else {
         return Ok(Some(message));
     };
-    reduce_w9(state, msg)?;
+    git_log_lsp(state, msg)?;
     Ok(None)
 }
 
-fn reduce_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
+fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
     match msg {
         W9Msg::LspPillClick => handle_lsp_pill_click(state),
         W9Msg::LspTrustApprove => reduce_lsp_trust_approve(state)?,
@@ -171,19 +171,19 @@ fn reduce_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
         W9Msg::LspClosePopups => state.lsp_bridge.close_popups(),
         W9Msg::LspAcceptCompletion(idx) => apply_lsp_completion(state, idx)?,
         W9Msg::CommitDiscardFile(path_id) => reduce_commit_discard_file(state, path_id)?,
-        W9Msg::BranchMerge(ref_id) => reduce_w9_branch::reduce_branch_merge(state, ref_id)?,
-        W9Msg::BranchDelete(ref_id) => reduce_w9_branch::reduce_branch_delete(state, ref_id, false)?,
+        W9Msg::BranchMerge(ref_id) => git_branch::reduce_branch_merge(state, ref_id)?,
+        W9Msg::BranchDelete(ref_id) => git_branch::reduce_branch_delete(state, ref_id, false)?,
         W9Msg::BranchForceDelete(ref_id) => {
-            reduce_w9_branch::reduce_branch_delete(state, ref_id, true)?;
+            git_branch::reduce_branch_delete(state, ref_id, true)?;
         }
         W9Msg::BranchScrollPage(delta) => {
-            reduce_w9_branch::reduce_branch_scroll_page(state, delta);
+            git_branch::reduce_branch_scroll_page(state, delta);
         }
         W9Msg::BranchToggleFavorite(ref_id) => {
-            reduce_w9_branch::reduce_branch_toggle_favorite(state, ref_id)?;
+            git_branch::reduce_branch_toggle_favorite(state, ref_id)?;
         }
         W9Msg::BranchOpenWorktreeDialog => {
-            reduce_w9_branch::reduce_branch_open_worktrees(state)?;
+            git_branch::reduce_branch_open_worktrees(state)?;
         }
         git_msg => reduce_git_log_w9(state, git_msg)?,
     }

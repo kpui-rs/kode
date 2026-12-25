@@ -3,7 +3,7 @@
 
 //! Real bounded local completion, hover documentation, and signature-help extractors.
 //!
-//! Used directly by `input/w9_bridge.rs` (`Ctrl+Space`, `Ctrl+Q`, `Ctrl+P`) when no external
+//! Used directly by `input/diff_lsp_events.rs` (`Ctrl+Space`, `Ctrl+Q`, `Ctrl+P`) when no external
 //! LSP server response is cached, avoiding empty stubs or hardcoded placeholder strings.
 
 use std::collections::BTreeSet;

@@ -10,7 +10,7 @@ use kode_git::{
 use super::context_menu::{CommitContextMenuState, DestructiveResetGuard, RepoOpBannerModel};
 use super::filters::{FilterCandidates, GitLogFilterDropdown};
 use super::virtual_row::VirtualUncommittedRow;
-use super::wp_e4::LogPlacement;
+use super::lane_navigation::LogPlacement;
 
 /// Projection bundle passed to the Diff viewer emitter without exposing mutable internals.
 #[derive(Clone, Debug)]

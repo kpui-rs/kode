@@ -11,7 +11,7 @@ use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, 
 use super::splitters::{SplitterDragConstraints, SplitterDragState};
 use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::messages::reduce_w10::hydrate_layout_prefs;
+use crate::workbench_app::messages::chrome_layout::hydrate_layout_prefs;
 use crate::workbench_app::shell_state::PanelId;
 
 const VK_BACK: u32 = 0x08;

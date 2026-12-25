@@ -5,7 +5,7 @@
 
 use super::{MOD_ALT, MOD_CONTROL, MOD_META, MOD_SHIFT, VK_ESCAPE, with_notice};
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::messages::reduce_w8::open_quick_open;
+use crate::workbench_app::messages::search_quick_open::open_quick_open;
 use crate::workbench_app::quick_open::QuickOpenMode;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 

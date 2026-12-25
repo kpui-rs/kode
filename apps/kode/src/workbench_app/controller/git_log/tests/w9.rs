@@ -8,7 +8,7 @@ use crate::icons::KodeIcon;
 use super::super::context_menu::{CommitMenuExecution, validate_reset_guard};
 use super::TempRepo;
 use crate::workbench_app::controller::GitLogController;
-use crate::workbench_app::emit::bottom::git_log::w9_types::{
+use crate::workbench_app::emit::bottom::git_log::log_models::{
     CommitMenuAction, DatePreset, DestructiveResetGuard, GitLogFilterDropdown, RepoOpBannerModel,
     VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedFile, VirtualUncommittedRow,
 };

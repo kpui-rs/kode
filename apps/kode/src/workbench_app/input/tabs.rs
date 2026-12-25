@@ -85,7 +85,7 @@ pub(super) fn handle_tab_key_down(
     // Ctrl+E: recent files Quick Open.
     if exact_mods == MOD_CONTROL && virtual_key == VK_E {
         state.shell.suppress_ctrl_char = Some('e');
-        crate::workbench_app::messages::reduce_w8::open_quick_open(state, QuickOpenMode::Files);
+        crate::workbench_app::messages::search_quick_open::open_quick_open(state, QuickOpenMode::Files);
         return Some(true);
     }
 

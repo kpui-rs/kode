@@ -14,7 +14,7 @@ use super::graph_lanes_ui::{
     compact_date, display_width, emit_lane_cell, lane_cells_for_row, truncate_width,
 };
 use super::popups::{GitLogW9Routes, emit_repo_op_banner};
-use super::w9_types::{VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
+use super::log_models::{VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
 use crate::workbench_app::messages::G3Command;
 
 /// Computes visible graph rows from real committed `kode/git_log/root` height.

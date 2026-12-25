@@ -10,7 +10,7 @@ use kode_git::{
     flatten_commit_files,
 };
 
-pub(super) use crate::workbench_app::emit::bottom::git_log::w9_types::{
+pub(super) use crate::workbench_app::emit::bottom::git_log::log_models::{
     VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedFile, VirtualUncommittedRow,
     WorkingTreeDiffRequest,
 };

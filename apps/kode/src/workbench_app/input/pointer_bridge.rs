@@ -51,17 +51,17 @@ pub(crate) fn handle_event_with_ctx(
     ctx: &EventCtx<'_>,
     now_ms: u64,
 ) -> (bool, CaptureRequest) {
-    if let Some((rebuild, cap)) = super::w10_bridge::try_handle_w10_event(state, Some(ctx), event) {
+    if let Some((rebuild, cap)) = super::chrome_shortcuts::try_handle_w10_event(state, Some(ctx), event) {
         return (rebuild, cap);
     }
     let w10_idle =
-        matches!(event, PlatformEvent::IdleTimeout) && super::w10_bridge::poll_w10_idle(state);
+        matches!(event, PlatformEvent::IdleTimeout) && super::chrome_shortcuts::poll_w10_idle(state);
     if let Some(handled) =
-        super::w9_bridge::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
+        super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
     {
         return (handled || w10_idle, CaptureRequest::Keep);
     }
-    if let Some(handled) = super::w8_bridge::try_handle_w8_event(state, event) {
+    if let Some(handled) = super::dialog_events::try_handle_w8_event(state, event) {
         return (handled || w10_idle, CaptureRequest::Keep);
     }
     let mut capture = CaptureRequest::Keep;
@@ -131,7 +131,7 @@ fn handle_capture_lost_or_blur(
 ) -> bool {
     bridge.shift_held = false;
     ime::clear_ime_state(state, Some(&mut bridge.editor));
-    let (w10_rebuild, w10_cap) = super::w10_bridge::cancel_w10_on_blur(state);
+    let (w10_rebuild, w10_cap) = super::chrome_shortcuts::cancel_w10_on_blur(state);
     let ed_cap = handle_pointer_cancel_or_blur(state, &mut bridge.editor);
     let term_cap = clear_terminal_drag(state, bridge);
     *capture = if w10_cap == CaptureRequest::Release
