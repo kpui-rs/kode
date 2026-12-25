@@ -1,14 +1,21 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Public Vim modal vocabulary and bounded declarative keymap records.
+//! Public Vim modal vocabulary, cursor shapes, and bounded declarative keymap records.
 
 use std::collections::BTreeMap;
 
-use kode_core::services::CommandId;
+use kode_core::services::{CommandId, InputEvent};
+
+use super::handle_keys::VimHandleKeys;
+pub use super::keymap::{VimKeymap, VimKeymapError, VimPendingState, VimStatus};
+pub(super) use super::keymap::{PendingSubState, VimCommandLineKind, canonical_stroke};
 
 /// Maximum accepted count for one Vim command, keeping repeated operations bounded.
 pub const MAX_VIM_COUNT: u32 = 99_999;
+
+/// Hard cap on nested Vim macro playback depth to prevent `qa@aq` stack overflow.
+pub const MAX_MACRO_DEPTH: usize = 16;
 
 /// Modifier bit used by normalized input events for Control.
 pub const VIM_MODIFIER_CONTROL: u8 = 1;
@@ -18,6 +25,25 @@ pub const VIM_MODIFIER_ALT: u8 = 2;
 pub const VIM_MODIFIER_SHIFT: u8 = 4;
 /// Modifier bit used by normalized input events for Meta.
 pub const VIM_MODIFIER_META: u8 = 8;
+
+/// Lightweight line/column coordinate used by Vim marks and Visual-Block selections.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VimDocPos {
+    pub line: usize,
+    pub col: usize,
+}
+
+/// Caret shape rendered by the editor host for the active Vim state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CursorShape {
+    /// Solid character cell block (`Normal`, `Visual`, `VisualLine`, `VisualBlock`).
+    #[default]
+    Block,
+    /// `2.0px` vertical bar (`Insert`).
+    Bar,
+    /// Half-height underline while an operator (`d`, `c`, `y`, etc.) awaits a motion.
+    Underline,
+}
 
 /// Active input mode owned by the Vim interceptor.
 #[non_exhaustive]
@@ -32,51 +58,96 @@ pub enum VimMode {
     Visual,
     /// Linewise selection mode.
     VisualLine,
+    /// Rectangular columnwise selection mode (`Ctrl+V`).
+    VisualBlock,
     /// Colon or search command-line mode.
     Command,
 }
 
-/// Operator applied to a motion or the active visual selection.
+impl VimMode {
+    /// Returns the uppercase statusbar pill label for this mode.
+    #[must_use]
+    pub const fn pill_label(self) -> &'static str {
+        match self {
+            Self::Normal => "NORMAL",
+            Self::Insert => "INSERT",
+            Self::Visual => "VISUAL",
+            Self::VisualLine => "V-LINE",
+            Self::VisualBlock => "V-BLOCK",
+            Self::Command => "COMMAND",
+        }
+    }
+}
+
+/// Operator applied to a motion, text object, or active visual selection.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VimOperator {
-    /// Delete the selected range.
     Delete,
-    /// Copy the selected range.
     Yank,
-    /// Replace the selected range and enter Insert mode.
     Change,
+    Indent,
+    Outdent,
+    Format,
+    Lowercase,
+    Uppercase,
+    ToggleComment,
+}
+
+/// Scope modifier for a Vim text object (`i` inner vs `a` around).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextObjectScope {
+    Inner,
+    Around,
+}
+
+/// Supported delimiter/word families for Vim text objects.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VimTextObjectKind {
+    Word,
+    BigWord,
+    DoubleQuote,
+    SingleQuote,
+    Paren,
+    Brace,
+    Bracket,
+    Tag,
+}
+
+/// Complete parsed text object specification such as `iw`, `i"`, `a(`, or `it`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VimTextObjectSpec {
+    pub scope: TextObjectScope,
+    pub kind: VimTextObjectKind,
 }
 
 /// Built-in motion understood by the modal provider.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VimMotion {
-    /// Move left by character.
     Left,
-    /// Move down by line.
     Down,
-    /// Move up by line.
     Up,
-    /// Move right by character.
     Right,
-    /// Move to the next word start.
     WordForward,
-    /// Move to the previous word start.
     WordBackward,
-    /// Move to the current or next word end.
     WordEnd,
-    /// Move to the first column.
+    BigWordForward,
+    BigWordBackward,
+    BigWordEnd,
     LineStart,
-    /// Move to the last column.
     LineEnd,
-    /// Move to the first nonblank column.
     FirstNonBlank,
-    /// Move to the first document line.
     DocumentStart,
-    /// Move to the document end or a counted line.
     DocumentEnd,
-    /// Use the active visual selection as an operator range.
+    MatchBracket,
+    HalfPageDown,
+    HalfPageUp,
+    PageDown,
+    PageUp,
+    FindChar { ch: char, forward: bool, till: bool },
+    RepeatFind { reverse: bool },
     VisualSelection,
 }
 
@@ -84,17 +155,11 @@ pub enum VimMotion {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VimInsertPosition {
-    /// Insert before the cursor.
     BeforeCursor,
-    /// Insert after the cursor.
     AfterCursor,
-    /// Insert at the first column.
     LineStart,
-    /// Insert at the end of the line.
     LineEnd,
-    /// Open a new line below and insert.
     OpenBelow,
-    /// Open a new line above and insert.
     OpenAbove,
 }
 
@@ -102,9 +167,7 @@ pub enum VimInsertPosition {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VimSearchDirection {
-    /// Search toward later document positions.
     Forward,
-    /// Search toward earlier document positions.
     Backward,
 }
 
@@ -112,318 +175,84 @@ pub enum VimSearchDirection {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VimAction {
-    /// Apply a motion, optionally carrying a bounded user count.
-    Motion {
-        /// Motion selected by the input sequence.
-        motion: VimMotion,
-        /// Count supplied by the user, or `None` when no count was entered.
-        count: Option<u32>,
-    },
-    /// Apply an operator to a motion or the active visual selection.
+    Motion { motion: VimMotion, count: Option<u32> },
     Operator {
-        /// Operation to apply.
         operator: VimOperator,
-        /// Motion range, or `None` for a linewise doubled operator.
         motion: Option<VimMotion>,
-        /// Bounded effective repetition count.
         count: u32,
-        /// Whether the operation applies to complete lines.
         linewise: bool,
     },
-    /// Enter Insert mode using the requested cursor placement.
+    TextObjectOperator {
+        operator: VimOperator,
+        spec: VimTextObjectSpec,
+        count: u32,
+    },
+    SurroundAdd { spec: VimTextObjectSpec, ch: char },
+    SurroundChange { from: char, to: char },
+    SurroundDelete { ch: char },
     EnterInsert(VimInsertPosition),
-    /// Enter or switch visual selection mode.
-    EnterVisual {
-        /// Whether selection boundaries are linewise.
-        linewise: bool,
-    },
-    /// Leave either visual selection mode.
+    EnterVisual { linewise: bool },
+    EnterVisualBlock,
     ExitVisual,
-    /// Request one undo step.
     Undo,
-    /// Request one redo step.
     Redo,
-    /// Request repetition of the previous completed edit.
     Repeat,
-    /// Repeat the previous search direction, optionally inverted by `N`.
-    RepeatSearch {
-        /// Whether to reverse the previous search direction.
-        reverse: bool,
-    },
-    /// Execute a completed search command line.
-    Search {
-        /// Search direction selected when the command line opened.
-        direction: VimSearchDirection,
-        /// Search query entered by the user.
-        query: String,
-    },
-    /// Execute a completed colon command line.
+    DeleteChar { count: u32, before: bool },
+    Paste { register: char, before: bool },
+    SelectRegister { name: char },
+    SetMark { name: char },
+    JumpMark { name: char, linewise: bool },
+    StartMacroRecord { register: char },
+    StopMacroRecord,
+    PlayMacro { register: char, count: u32 },
+    RepeatSearch { reverse: bool },
+    Search { direction: VimSearchDirection, query: String },
     ExCommand(String),
-    /// Dispatch a declarative modal mapping supplied by the host or an extension.
     Command(CommandId),
 }
 
-/// Error returned when a declarative modal mapping is malformed.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VimKeymapError {
-    /// The mapping is empty, too long, or contains an invalid key spelling.
-    InvalidSequence,
-    /// Insert-mode mappings must include a modifier on every stroke to preserve text entry.
-    InsertMappingMustBeModified,
-}
-
-/// Declarative mode-aware mappings checked before built-in Vim bindings.
-#[derive(Clone, Debug, Default)]
-pub struct VimKeymap {
-    mappings: BTreeMap<(VimMode, Vec<String>), VimAction>,
-}
-
-impl VimKeymap {
-    /// Registers or replaces a mapping; whitespace separates up to eight normalized strokes.
-    pub fn register_mapping(
-        &mut self,
-        mode: VimMode,
-        lhs: &str,
-        action: VimAction,
-    ) -> Result<Option<VimAction>, VimKeymapError> {
-        let sequence = parse_mapping(lhs)?;
-        if mode == VimMode::Insert && sequence.iter().any(|stroke| !stroke.contains('+')) {
-            return Err(VimKeymapError::InsertMappingMustBeModified);
-        }
-        Ok(self.mappings.insert((mode, sequence), action))
-    }
-
-    /// Returns the number of active mapping records.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.mappings.len()
-    }
-
-    /// Returns whether the keymap contains no mappings.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.mappings.is_empty()
-    }
-
-    /// Finds an exact mapping for a mode and normalized input sequence.
-    pub(super) fn exact(&self, mode: VimMode, sequence: &[String]) -> Option<&VimAction> {
-        self.mappings.get(&(mode, sequence.to_vec()))
-    }
-
-    /// Checks whether a sequence is a strict prefix of a registered mapping.
-    pub(super) fn has_longer_prefix(&self, mode: VimMode, sequence: &[String]) -> bool {
-        self.mappings.keys().any(|(mapped_mode, mapped)| {
-            *mapped_mode == mode && mapped.len() > sequence.len() && mapped.starts_with(sequence)
-        })
-    }
-}
-
-/// Read-only snapshot of the provider's mode and pending input state.
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VimStatus {
-    mode: VimMode,
-    pending: VimPendingState,
-    last_action: Option<VimAction>,
-}
-
-impl VimStatus {
-    /// Returns the active mode.
-    #[must_use]
-    pub const fn mode(&self) -> VimMode {
-        self.mode
-    }
-
-    /// Returns a snapshot of incomplete counts, operators, and command-line text.
-    #[must_use]
-    pub const fn pending(&self) -> &VimPendingState {
-        &self.pending
-    }
-
-    /// Returns the most recently completed action until another event is intercepted.
-    #[must_use]
-    pub const fn last_action(&self) -> Option<&VimAction> {
-        self.last_action.as_ref()
-    }
-}
-
-/// Read-only snapshot of incomplete modal input.
-#[non_exhaustive]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct VimPendingState {
-    pub(super) count: Option<u32>,
-    pub(super) operator: Option<VimOperator>,
-    pub(super) operator_count: Option<u32>,
-    pub(super) command_line: String,
-    pub(super) mapping_sequence: Vec<String>,
-    pub(super) awaiting_g: bool,
-}
-
-impl VimPendingState {
-    /// Returns the currently entered count, capped at [`MAX_VIM_COUNT`].
-    #[must_use]
-    pub const fn count(&self) -> Option<u32> {
-        self.count
-    }
-
-    /// Returns the operator waiting for a motion.
-    #[must_use]
-    pub const fn operator(&self) -> Option<VimOperator> {
-        self.operator
-    }
-
-    /// Returns the count entered before the pending operator.
-    #[must_use]
-    pub const fn operator_count(&self) -> Option<u32> {
-        self.operator_count
-    }
-
-    /// Returns the current command or search text.
-    #[must_use]
-    pub fn command_line(&self) -> &str {
-        &self.command_line
-    }
-
-    /// Returns whether any count, operator, mapping prefix, or `g` prefix is pending.
-    #[must_use]
-    pub fn has_pending_input(&self) -> bool {
-        self.count.is_some()
-            || self.operator.is_some()
-            || !self.mapping_sequence.is_empty()
-            || self.awaiting_g
-    }
-
-    /// Clears incomplete motion prefixes without changing command text or its owning mode.
-    pub(super) fn clear_incomplete(&mut self) {
-        self.count = None;
-        self.operator = None;
-        self.operator_count = None;
-        self.mapping_sequence.clear();
-        self.awaiting_g = false;
-    }
-}
-
-/// Internal command-line purpose used to distinguish `:`, `/`, and `?` input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum VimCommandLineKind {
-    /// Colon command.
-    Ex,
-    /// Forward search.
-    SearchForward,
-    /// Backward search.
-    SearchBackward,
-}
-
 /// Mutable state protected by the interceptor's synchronization boundary.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct VimState {
     pub(super) mode: VimMode,
     pub(super) pending: VimPendingState,
     pub(super) keymap: VimKeymap,
+    pub(super) handle_keys: VimHandleKeys,
     pub(super) command_line_kind: Option<VimCommandLineKind>,
     pub(super) last_action: Option<VimAction>,
+    pub(super) pending_register: char,
+    pub(super) last_find: Option<(char, bool, bool)>,
+    pub(super) recording_macro: Option<char>,
+    pub(super) macros: BTreeMap<char, Vec<InputEvent>>,
+    pub(super) last_macro: Option<char>,
+}
+
+impl Default for VimState {
+    fn default() -> Self {
+        Self {
+            mode: VimMode::Normal,
+            pending: VimPendingState::default(),
+            keymap: VimKeymap::default(),
+            handle_keys: VimHandleKeys::default(),
+            command_line_kind: None,
+            last_action: None,
+            pending_register: '"',
+            last_find: None,
+            recording_macro: None,
+            macros: BTreeMap::new(),
+            last_macro: None,
+        }
+    }
 }
 
 impl VimState {
-    /// Creates a stable status snapshot without exposing mutable parser internals.
     pub(super) fn status(&self) -> VimStatus {
         VimStatus {
             mode: self.mode,
             pending: self.pending.clone(),
             last_action: self.last_action.clone(),
+            command_prefix: self.command_line_kind.map(VimCommandLineKind::prefix),
+            recording_macro: self.recording_macro,
         }
     }
-}
-
-/// Parses a declarative mapping string into canonical modifier-aware strokes.
-fn parse_mapping(source: &str) -> Result<Vec<String>, VimKeymapError> {
-    let strokes = source
-        .split_whitespace()
-        .map(parse_mapping_stroke)
-        .collect::<Result<Vec<_>, _>>()?;
-    if strokes.is_empty() || strokes.len() > 8 {
-        return Err(VimKeymapError::InvalidSequence);
-    }
-    Ok(strokes)
-}
-
-/// Canonicalizes one mapping stroke using the core keymap modifier-bit convention.
-fn parse_mapping_stroke(source: &str) -> Result<String, VimKeymapError> {
-    let mut modifiers = 0_u8;
-    let mut key = None;
-    for part in source.split('+') {
-        if part.is_empty() {
-            return Err(VimKeymapError::InvalidSequence);
-        }
-        let lowered = part.to_ascii_lowercase();
-        let bit = match lowered.as_str() {
-            "ctrl" | "control" => Some(VIM_MODIFIER_CONTROL),
-            "alt" => Some(VIM_MODIFIER_ALT),
-            "shift" => Some(VIM_MODIFIER_SHIFT),
-            "meta" | "cmd" | "super" => Some(VIM_MODIFIER_META),
-            _ => None,
-        };
-        if let Some(bit) = bit {
-            if modifiers & bit != 0 {
-                return Err(VimKeymapError::InvalidSequence);
-            }
-            modifiers |= bit;
-        } else if key.replace(lowered).is_some() {
-            return Err(VimKeymapError::InvalidSequence);
-        }
-    }
-    let Some(mut key) = key else {
-        return Err(VimKeymapError::InvalidSequence);
-    };
-    if key.len() > 64 || key.chars().any(char::is_whitespace) {
-        return Err(VimKeymapError::InvalidSequence);
-    }
-    if source
-        .split('+')
-        .any(|part| part.len() == 1 && part.as_bytes()[0].is_ascii_uppercase())
-    {
-        modifiers |= VIM_MODIFIER_SHIFT;
-    }
-    key = canonical_special_key(&key).to_owned();
-    if key.is_empty() {
-        return Err(VimKeymapError::InvalidSequence);
-    }
-    Ok(canonical_stroke(&key, modifiers))
-}
-
-/// Applies stable spellings to common named keys used by platform adapters.
-fn canonical_special_key(key: &str) -> &str {
-    match key {
-        "esc" | "escape" => "escape",
-        "return" | "enter" => "enter",
-        "space" => "space",
-        "backspace" => "backspace",
-        "delete" => "delete",
-        "tab" => "tab",
-        _ => key,
-    }
-}
-
-/// Emits modifier names in the same order used by `kode_core::workbench::KeySequence`.
-pub(super) fn canonical_stroke(key: &str, modifiers: u8) -> String {
-    let mut output = String::new();
-    for (bit, name) in [
-        (VIM_MODIFIER_CONTROL, "ctrl"),
-        (VIM_MODIFIER_ALT, "alt"),
-        (VIM_MODIFIER_SHIFT, "shift"),
-        (VIM_MODIFIER_META, "meta"),
-    ] {
-        if modifiers & bit != 0 {
-            if !output.is_empty() {
-                output.push('+');
-            }
-            output.push_str(name);
-        }
-    }
-    if !output.is_empty() {
-        output.push('+');
-    }
-    output.push_str(key);
-    output
 }

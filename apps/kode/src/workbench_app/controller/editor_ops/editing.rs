@@ -236,6 +236,74 @@ impl KodeWorkbench {
         Ok(None)
     }
 
+    /// Returns the active document UTF-8 text (bounded by `MAX_LINE_MOVE_BYTES`) for Ex `:s`.
+    pub(crate) fn active_buffer_text(&self) -> Result<String, String> {
+        let tab = self
+            .active_tab()
+            .ok_or_else(|| "no active document".to_owned())?;
+        if tab.buffer().len() > super::MAX_LINE_MOVE_BYTES {
+            return Err("file exceeds 1 MiB Ex substitute limit".to_owned());
+        }
+        tab.buffer()
+            .read_text()
+            .map_err(|error| format!("failed to read active buffer: {error}"))
+    }
+
+    /// Returns the 1-based cursor line index used by Ex commands (`:s`, `:<line>`).
+    pub(crate) const fn cursor_line_1based(&self) -> usize {
+        if self.cursor_line == 0 {
+            1
+        } else {
+            self.cursor_line as usize
+        }
+    }
+
+    /// Deletes the active line (or selected lines) as one atomic Undo transaction (`dd`).
+    pub(crate) fn delete_active_lines(&mut self) -> Result<bool, String> {
+        let (start, end) = {
+            let tab = self
+                .active_tab()
+                .ok_or_else(|| "no active document".to_owned())?;
+            let buffer = tab.buffer();
+            let doc_len = buffer.len();
+            if doc_len == 0 {
+                return Ok(false);
+            }
+            let view = self.active_view_state();
+            let (sel_s, sel_e) = view.selection_range().unwrap_or((view.offset, view.offset));
+            let line_s = buffer
+                .offset_to_line_col(ByteOffset(sel_s.min(doc_len)))
+                .map(|lc| lc.line)
+                .unwrap_or(0);
+            let line_e = buffer
+                .offset_to_line_col(ByteOffset(sel_e.min(doc_len)))
+                .map(|lc| lc.line)
+                .unwrap_or(line_s);
+            let byte_s = buffer.line_to_offset(line_s).unwrap_or(ByteOffset(0)).0;
+            let total_lines = buffer.line_count();
+            let byte_e = if line_e + 1 < total_lines {
+                buffer
+                    .line_to_offset(line_e + 1)
+                    .unwrap_or(ByteOffset(doc_len))
+                    .0
+            } else {
+                doc_len
+            };
+            (byte_s, byte_e)
+        };
+        if start == end {
+            return Ok(false);
+        }
+        self.apply_tracked_edit_with_cursor(
+            ByteOffset(start),
+            ByteOffset(end),
+            "",
+            true,
+            Some(start),
+        )?;
+        Ok(true)
+    }
+
     /// Finds the matching `()`, `[]`, or `{}` bracket pair adjacent to the active caret.
     #[allow(
         dead_code,

@@ -38,6 +38,9 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let root = key("kode/statusbar");
     writer.container(root, styles.bar, |writer| {
         writer.container(root.child(1), styles.left_group, |writer| {
+            if let Some(mode) = context.view.vim_badge {
+                emit_vim_indicator(writer, context, root.child(90), mode);
+            }
             if layout.show_diagnostics {
                 emit_diagnostics_pill(writer, context, root.child(2), &snapshot);
             }
@@ -55,11 +58,34 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             for placement in &layout.right_pills {
                 emit_right_pill(writer, context, root, placement.item, &snapshot);
             }
-            if let Some(mode) = context.view.vim_badge {
-                writer.text_styled(root.child(90), styles.text_tnum_dim, mode);
-            }
         });
     });
+}
+
+/// Emits the left-side `18px` Vim mode pill, pending keyseq, and inline Ex bar (`kode/15` §4.1).
+fn emit_vim_indicator(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    mode: &str,
+) {
+    let styles = &context.styles.statusbar;
+    let (pill_style, text_style) = match mode {
+        "INSERT" => (styles.vim_pill_insert, styles.vim_text_insert),
+        "VISUAL" | "V-LINE" | "V-BLOCK" => (styles.vim_pill_visual, styles.text_tnum_warn),
+        "COMMAND" => (styles.vim_pill_command, styles.vim_text_command),
+        _ => (styles.vim_pill_normal, styles.text_tnum_accent),
+    };
+    writer.container(node, pill_style, |writer| {
+        writer.text_styled(node.child(1), text_style, mode);
+    });
+    if let Some(ex_line) = &context.view.vim_ex_line {
+        writer.container(node.child(2), styles.vim_ex_bar, |writer| {
+            writer.text_styled(node.child(3), styles.text_tnum, ex_line);
+        });
+    } else if !context.view.vim_pending.is_empty() {
+        writer.text_styled(node.child(4), styles.text_tnum_dim, &context.view.vim_pending);
+    }
 }
 
 /// Builds a `StatusSnapshot` from the live `RenderContext` with graceful Wave C fallbacks.
