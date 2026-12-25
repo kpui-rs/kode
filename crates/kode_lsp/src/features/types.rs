@@ -11,6 +11,7 @@ use crate::error::LspError;
 use crate::stamp::AnalysisStamp;
 
 /// One zero-based source position whose column counts UTF-8 bytes.
+#[derive(PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Utf8Position {
     line: usize,
@@ -18,6 +19,7 @@ pub struct Utf8Position {
 }
 
 /// One half-open source range with UTF-8 byte columns.
+#[derive(PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Utf8Range {
     start: Utf8Position,
@@ -25,6 +27,7 @@ pub struct Utf8Range {
 }
 
 /// One validated UTF-8 text replacement from an LSP response.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TextEdit {
     range: Utf8Range,

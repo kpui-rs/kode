@@ -4,20 +4,38 @@
 //! LSP protocol transport, framed JSON-RPC messaging, and stamped session gating.
 
 mod client;
+mod completion_tx;
 mod diagnostics;
+mod diagnostics_proj;
+mod discovery;
 mod error;
 mod features;
+mod fence;
 mod framing;
+mod hover_nav;
 mod position;
 mod protocol;
 mod session;
 mod stamp;
+mod status_pill;
 mod sync;
 mod transport;
 mod workspace_sync;
 
 pub use client::JsonRpcClient;
+pub use completion_tx::{
+    CompletionEditItem, CompletionEditMode, CompletionPopupState, CompletionSuppressed,
+    CompletionTransaction, decode_completion_edit_items, plan_completion_transaction,
+};
 pub use diagnostics::{Diagnostic, DiagnosticsStore, MAX_DIAGNOSTICS_PER_DOCUMENT};
+pub use diagnostics_proj::{
+    DiagnosticSpan, DiagnosticUnderlineKind, diagnostics_at_position,
+    project_document_diagnostic_spans, project_line_diagnostic_spans,
+};
+pub use discovery::{
+    DiscoveredServer, DiscoverySource, LspLaunchDecision, LspServerConfig, LspTrustGate,
+    LspTrustPrompt, discover_lsp_servers, discover_lsp_servers_in_path,
+};
 pub use error::{FrameError, LspError};
 pub use features::{
     CodeAction, CompletionItem, CompletionTextEdit, DocumentEdits, ExternalFormatterDescriptor,
@@ -25,7 +43,12 @@ pub use features::{
     LspFeatureClient, LspFeatureRequest, SemanticToken, SemanticTokensOverlay,
     StampedFeatureResult, TextEdit, Utf8Position, Utf8Range, WorkspaceEdit,
 };
+pub use fence::{FencedValue, RequestFence, RequestFenceTracker, RequestSlot, StaleField};
 pub use framing::{MAX_BODY_BYTES, MAX_HEADER_BYTES, read_frame, write_frame};
+pub use hover_nav::{
+    DEFAULT_NAV_HISTORY_CAP, HOVER_DWELL_DURATION, HoverBlock, HoverCardModel, HoverDwellKey,
+    HoverDwellTracker, HoverDwellTrigger, NavHistory, NavLocation, format_hover_card,
+};
 pub use kode_core::services::{CancellationToken, DocumentId, RequestId};
 pub use position::{PositionCodec, PositionEncodingKind, PositionError};
 pub use protocol::{
@@ -36,6 +59,7 @@ pub use protocol::{
 };
 pub use session::{LspRequest, LspSession, StampedDiagnostics, StampedResponse};
 pub use stamp::AnalysisStamp;
+pub use status_pill::{LspPillInput, LspPillKind, LspStatusPill};
 pub use sync::{
     MAX_SYNC_BYTES, MAX_SYNC_LINES, SyncEligibility, SyncEligibilityPolicy, SyncIneligibilityReason,
 };
