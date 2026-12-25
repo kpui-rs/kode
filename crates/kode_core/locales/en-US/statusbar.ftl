@@ -49,3 +49,6 @@ statusbar-lsp-idle-tip = { $name }: Click to start language server
 statusbar-lsp-indexing-tip = { $name }: Indexing workspace
 statusbar-lsp-issues-tip = { $name }: { $errors } errors · { $warnings } warnings
 statusbar-lsp-ready-tip = { $name }: Ready
+
+# WP-P5-HYGIENE
+statusbar-lang-plain-text = Plain Text

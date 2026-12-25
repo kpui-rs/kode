@@ -315,7 +315,7 @@ impl GitPanel {
         let snapshot = repo
             .diff_worktree(relative_path, &text, buffer.revision())
             .map_err(|e| git_err("git-err-diff-worktree", e))?;
-        let view = SideBySideView::new(snapshot.snapshot(), DocPx(24.0))
+        let view = SideBySideView::new(snapshot.snapshot(), DocPx(f64::from(crate::theme::metrics::CODE_LINE_HEIGHT)))
             .map_err(|e| git_err("git-err-diff-side-by-side", format!("{e:?}")))?;
         self.diff_rows = view.virtual_index().row_count();
         self.diff = Some(snapshot);

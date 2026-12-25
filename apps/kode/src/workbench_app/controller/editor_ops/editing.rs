@@ -174,8 +174,13 @@ impl KodeWorkbench {
             let bytes = buffer
                 .read_range(ByteOffset(range_start), ByteOffset(range_end))
                 .map_err(|error| format!("comment range read failed: {error}"))?;
-            let original =
-                String::from_utf8(bytes).map_err(|error| format!("invalid UTF-8: {error}"))?; // I18N-ALLOW: internal buffer UTF-8 error
+            let original = String::from_utf8(bytes).map_err(|error| {
+                let msg = error.to_string();
+                crate::workbench_app::i18n::tr_args(
+                    "editor-err-invalid-utf8",
+                    &[("err", kode_core::i18n::ArgValue::Str(&msg))],
+                )
+            })?;
             let lines: Vec<&str> = original.split('\n').collect();
             let had_cr: Vec<bool> = lines.iter().map(|l| l.ends_with('\r')).collect();
             let stripped: Vec<&str> = lines

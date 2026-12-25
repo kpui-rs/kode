@@ -6,8 +6,70 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use super::super::keymap::TargetOsProfile;
+
+static USER_DATA_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets a process-wide user data directory override (used by `--user-data-dir <path>`).
+///
+/// Uses `OnceLock` instead of mutating process environment variables so startup stays safe
+/// without `unsafe { std::env::set_var(...) }`.
+pub fn set_user_data_dir_override(dir: PathBuf) -> Result<(), PathBuf> {
+    USER_DATA_DIR_OVERRIDE.set(dir)
+}
+
+/// Returns the active process-wide `--user-data-dir` override when configured.
+#[must_use]
+pub fn user_data_dir_override() -> Option<&'static Path> {
+    USER_DATA_DIR_OVERRIDE.get().map(PathBuf::as_path)
+}
+
+/// Resolves the live Kode user data directory (`--user-data-dir` -> `KODE_HOME` -> OS default).
+#[must_use]
+pub fn resolve_user_data_dir() -> Option<PathBuf> {
+    resolve_user_data_dir_for(TargetOsProfile::current(), |key| std::env::var_os(key)).ok()
+}
+
+/// Resolves the Kode user data directory using an explicit OS profile and injected env lookup.
+pub fn resolve_user_data_dir_for<F>(
+    profile: TargetOsProfile,
+    mut environment: F,
+) -> io::Result<PathBuf>
+where
+    F: FnMut(&str) -> Option<OsString>,
+{
+    if let Some(override_dir) = USER_DATA_DIR_OVERRIDE.get() {
+        return Ok(override_dir.clone());
+    }
+    if let Some(kode_home) = nonempty(environment("KODE_HOME")) {
+        return Ok(PathBuf::from(kode_home));
+    }
+    match profile {
+        TargetOsProfile::Windows => {
+            if let Some(app_data) = nonempty(environment("APPDATA")) {
+                return Ok(PathBuf::from(app_data).join("kode"));
+            }
+            Ok(required_home(&mut environment)?
+                .join("AppData")
+                .join("Roaming")
+                .join("kode"))
+        }
+        TargetOsProfile::Macos => Ok(required_home(&mut environment)?
+            .join("Library")
+            .join("Application Support")
+            .join("kode")),
+        TargetOsProfile::Linux => {
+            if let Some(config_home) = nonempty(environment("XDG_CONFIG_HOME")) {
+                return Ok(PathBuf::from(config_home).join("kode"));
+            }
+            Ok(required_home(&mut environment)?
+                .join(".config")
+                .join("kode"))
+        }
+    }
+}
 
 /// Returns the current user's native settings file using the process environment.
 pub fn native_user_settings_path() -> io::Result<PathBuf> {
@@ -33,6 +95,12 @@ pub fn native_user_settings_path_for<F>(
 where
     F: FnMut(&str) -> Option<OsString>,
 {
+    if let Some(override_dir) = USER_DATA_DIR_OVERRIDE.get() {
+        return Ok(override_dir.join("settings.json"));
+    }
+    if let Some(kode_home) = nonempty(environment("KODE_HOME")) {
+        return Ok(PathBuf::from(kode_home).join("settings.json"));
+    }
     match profile {
         TargetOsProfile::Windows => windows_path(&mut environment),
         TargetOsProfile::Macos => Ok(required_home(&mut environment)?
@@ -206,6 +274,28 @@ mod tests {
         assert_eq!(
             result.err().map(|error| error.kind()),
             Some(io::ErrorKind::NotFound)
+        );
+    }
+
+    #[test]
+    fn kode_home_overrides_platform_default_user_data_dir() {
+        let dir = resolve_user_data_dir_for(
+            TargetOsProfile::Windows,
+            environment(&[
+                ("KODE_HOME", r"C:\scratch\kode-home"),
+                ("APPDATA", r"C:\Users\real\AppData\Roaming"),
+            ]),
+        )
+        .unwrap_or_else(|error| panic!("KODE_HOME resolution failed: {error}"));
+        assert_eq!(dir, PathBuf::from(r"C:\scratch\kode-home"));
+        let settings = native_user_settings_path_for(
+            TargetOsProfile::Windows,
+            environment(&[("KODE_HOME", r"C:\scratch\kode-home")]),
+        )
+        .unwrap_or_else(|error| panic!("KODE_HOME settings path failed: {error}"));
+        assert_eq!(
+            settings,
+            PathBuf::from(r"C:\scratch\kode-home").join("settings.json")
         );
     }
 }

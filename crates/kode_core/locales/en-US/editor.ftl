@@ -78,3 +78,13 @@ editor-preview-image-alt = [Image: { $alt }] ({ $src })
 editor-md-mode-source = Source only
 editor-md-mode-split = Split preview
 editor-md-mode-preview = Preview only
+
+# WP-P5-HYGIENE: UI-flowing editor/preview diagnostics
+editor-err-svg-read = SVG read failed: { $err }
+editor-err-md-preview-src = Markdown preview source failed: { $err }
+editor-err-md-preview-parse = Markdown preview parse failed: { $err }
+editor-err-csv-index = CSV preview index failed: { $err }
+editor-err-csv-view = CSV preview view failed: { $err }
+editor-err-csv-open = CSV preview file could not open: { $err }
+editor-err-svg-validate = SVG validation failed: { $err }
+editor-err-invalid-utf8 = Invalid UTF-8 content: { $err }

@@ -70,6 +70,33 @@ pub(crate) fn apply_locale_setting(value: &str) -> LocaleId {
     resolved
 }
 
+/// Returns the localized display label for a tab while preserving stable internal `path` identity.
+pub(crate) fn display_tab_label(path: &str, label: &str) -> String {
+    if path == "Welcome" {
+        tr("editor-welcome-title")
+    } else {
+        label.to_owned()
+    }
+}
+
+/// Returns the localized branch pill label, translating the synthetic `"No repository"` sentinel.
+pub(crate) fn display_branch_label(branch: &str) -> String {
+    if branch == "No repository" {
+        tr("git-no-repo")
+    } else {
+        branch.to_owned()
+    }
+}
+
+/// Returns the localized display name for generic language labels such as `"Plain Text"`.
+pub(crate) fn display_language_name(name: &str) -> String {
+    if name.eq_ignore_ascii_case("Plain Text") {
+        tr("statusbar-lang-plain-text")
+    } else {
+        name.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -48,3 +48,18 @@ settings-lsp-disabled = 已禁用
 settings-lsp-idle = 未启动（内置会话）
 
 settings-key-conflict = 与 { $other } 冲突
+
+# WP-P5-HYGIENE: UI-flowing LSP & settings diagnostics
+settings-lsp-startup-failed = LSP 会话启动失败：{ $detail }
+settings-lsp-launch-failed = 语言服务器启动失败：{ $detail }
+settings-lsp-restart-failed = LSP 会话重启失败：{ $detail }
+settings-lsp-init-req-failed = LSP 初始化请求失败：{ $detail }
+settings-lsp-init-handshake-failed = LSP 初始化握手失败：{ $detail }
+settings-lsp-init-caps-rejected = LSP 初始化能力被拒绝：{ $detail }
+settings-lsp-stamp-failed = LSP 分析时间戳发布失败：{ $detail }
+settings-lsp-did-save-failed = LSP didSave 通知失败：{ $detail }
+settings-err-utf8-decode = 设置文件 UTF-8 解码失败：{ $err }
+settings-err-jsonc-parse = 设置文件 JSONC 解析失败：{ $err }
+settings-err-jsonc-update = 更新设置项 '{ $key }' 失败：{ $detail }
+settings-err-external-utf8 = 外部设置文件变为无效 UTF-8：{ $err }
+settings-err-external-jsonc = 外部设置文件 JSONC 格式错误：{ $err }

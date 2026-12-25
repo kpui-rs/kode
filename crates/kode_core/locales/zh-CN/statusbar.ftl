@@ -49,3 +49,6 @@ statusbar-lsp-idle-tip = { $name }: 点击启动语言服务
 statusbar-lsp-indexing-tip = { $name }: 正在索引工作区
 statusbar-lsp-issues-tip = { $name }: 错误 { $errors } · 警告 { $warnings }
 statusbar-lsp-ready-tip = { $name }: 已就绪
+
+# WP-P5-HYGIENE
+statusbar-lang-plain-text = 纯文本

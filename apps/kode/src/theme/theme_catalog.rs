@@ -143,23 +143,7 @@ fn load_disk_builtin_asset(
 /// Resolves the platform user themes override directory without mutating the workspace repo.
 #[allow(dead_code, reason = "Used by runtime ThemeWatcher integration")]
 pub(crate) fn user_themes_dir() -> Option<PathBuf> {
-    if cfg!(windows) {
-        let appdata = std::env::var_os("APPDATA")?;
-        if appdata.is_empty() {
-            return None;
-        }
-        return Some(PathBuf::from(appdata).join("kode").join("themes"));
-    }
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
-        && !xdg.is_empty()
-    {
-        return Some(PathBuf::from(xdg).join("kode").join("themes"));
-    }
-    let home = std::env::var_os("HOME")?;
-    if home.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(home).join(".config").join("kode").join("themes"))
+    kode_core::workbench::resolve_user_data_dir().map(|dir| dir.join("themes"))
 }
 
 fn load_user_themes_dir(dir: &Path, snapshot: &mut ThemeCatalogSnapshot) {

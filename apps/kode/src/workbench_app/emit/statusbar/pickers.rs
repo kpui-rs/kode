@@ -254,7 +254,8 @@ fn emit_language_picker(
         } else {
             " "
         };
-        let label = format!("{mark} {option}");
+        let shown = crate::workbench_app::i18n::display_language_name(option);
+        let label = format!("{mark} {shown}");
         emit_action_row(
             writer,
             styles,

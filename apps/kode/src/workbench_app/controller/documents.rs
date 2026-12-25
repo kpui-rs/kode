@@ -85,8 +85,13 @@ impl KodeWorkbench {
                 return Ok(Some(crate::workbench_app::preview::ActivePreviewKind::Image));
             }
             Some(crate::workbench_app::preview::ActivePreviewKind::Svg) => {
-                let text = std::fs::read_to_string(&path)
-                    .map_err(|error| format!("SVG read failed: {error}"))?; // I18N-ALLOW: internal IO error diagnostic
+                let text = std::fs::read_to_string(&path).map_err(|error| {
+                    let msg = error.to_string();
+                    crate::workbench_app::i18n::tr_args(
+                        "editor-err-svg-read",
+                        &[("err", kode_core::i18n::ArgValue::Str(&msg))],
+                    )
+                })?;
                 self.preview.set_source_path(path.clone());
                 let _ = self.preview.open_svg(&text);
                 return Ok(Some(crate::workbench_app::preview::ActivePreviewKind::Svg));
@@ -205,9 +210,13 @@ impl KodeWorkbench {
             if tab.buffer().len() > MAX_PREVIEW_BYTES {
                 return Err("Markdown preview is limited to 1 MiB in this shell".to_string());
             }
-            tab.buffer()
-                .read_text()
-                .map_err(|error| format!("Markdown preview source failed: {error}"))? // I18N-ALLOW: internal IO error diagnostic
+            tab.buffer().read_text().map_err(|error| {
+                let msg = error.to_string();
+                crate::workbench_app::i18n::tr_args(
+                    "editor-err-md-preview-src",
+                    &[("err", kode_core::i18n::ArgValue::Str(&msg))],
+                )
+            })?
         };
         self.preview.open_markdown(&source)
     }

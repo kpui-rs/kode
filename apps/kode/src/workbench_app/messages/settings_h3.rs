@@ -30,6 +30,7 @@ pub(crate) enum SettingsH3Action {
     AbsorbCardClick,
     SetRenderBackend(u8),
     SetLocale(u8),
+    ResetToDefaults,
 }
 
 impl SettingsH3Action {
@@ -51,6 +52,7 @@ impl SettingsH3Action {
             Self::AbsorbCardClick => 0x0D00,
             Self::SetRenderBackend(idx) => 0x0E00 | (idx as u64),
             Self::SetLocale(idx) => 0x0F00 | (idx as u64),
+            Self::ResetToDefaults => 0x1000,
         }
     }
 
@@ -74,6 +76,7 @@ impl SettingsH3Action {
             0x0D00 => Some(Self::AbsorbCardClick),
             0x0E00 if val < 3 => Some(Self::SetRenderBackend(val)),
             0x0F00 if val < 2 => Some(Self::SetLocale(val)),
+            0x1000 => Some(Self::ResetToDefaults),
             _ => None,
         }
     }
@@ -123,6 +126,17 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
                 state.shell.settings.lsp_status_label = controller.lsp_status_label();
             }
             state.shell.notice = None;
+            Ok(())
+        }
+        SettingsH3Action::ResetToDefaults => {
+            let file_path = state.shell.settings.file_path.clone();
+            let workspace_trusted = state.shell.settings.workspace_trusted;
+            state.shell.settings = crate::workbench_app::shell_state::SettingsState {
+                file_path,
+                workspace_trusted,
+                ..Default::default()
+            };
+            state.shell.notice = Some(crate::workbench_app::i18n::tr("common-settings-reset-done"));
             Ok(())
         }
     }

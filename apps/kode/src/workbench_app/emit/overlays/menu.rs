@@ -207,10 +207,11 @@ fn emit_tab_overflow_popup(writer: &mut SlotWriter, context: &RenderContext<'_>,
         .min(total_pages.saturating_sub(1));
     let start = page.saturating_mul(max_rows);
     for (slot, tab) in hidden.iter().skip(start).take(max_rows).enumerate() {
+        let shown = crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
         let label = if tab.dirty {
-            format!("• {}", tab.label)
+            format!("• {shown}")
         } else {
-            tab.label.clone()
+            shown
         };
         let row = menu.child(10 + slot as u64);
         writer.begin_container(row, context.styles.shell.controls.menu_item);

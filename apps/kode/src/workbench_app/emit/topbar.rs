@@ -151,16 +151,17 @@ fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/topbar/branch");
     writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleBranchPopup));
+    let display_branch = crate::workbench_app::i18n::display_branch_label(&context.view.branch);
     writer.a11y(
         SemanticRole::Button,
-        &tr_args("topbar-a11y-branch", &[("branch", ArgValue::Str(&context.view.branch))]),
+        &tr_args("topbar-a11y-branch", &[("branch", ArgValue::Str(&display_branch))]),
     );
     writer.icon_source(
         node.child(1),
         KodeIcon::GitBranch.source(),
         context.styles.text.inherit_sm,
     );
-    let branch = truncate_display_units(&context.view.branch, 8.0);
+    let branch = truncate_display_units(&display_branch, 8.0);
     writer.text_styled(node.child(2), context.styles.text.inherit_sm, &branch);
     if let Some(current) = context.view.branches.local().iter().find(|b| b.is_current())
         && (current.behind() > 0 || current.ahead() > 0)
