@@ -25,7 +25,11 @@ pub mod vt_parser;
 
 pub use conpty_win32::{ConPty, ConPtyError};
 pub use driver::{TerminalDriver, TerminalProps, TerminalTransportConfig, TerminalViewState};
-pub use grid::{ScrollbackBudget, TermGrid, global_scrollback_budget};
+pub use grid::{
+    CommandBlock, CommandBlockTracker, DEFAULT_CHUNK_ROWS, MAX_SCROLLBACK_LINES,
+    MIN_DURATION_BADGE_MS, MIN_FOLDABLE_OUTPUT_LINES, MIN_SCROLLBACK_LINES, ScrollbackBudget,
+    ScrollbackPolicy, TermGrid, global_scrollback_budget,
+};
 pub use helper::{HelperError, HelperMessage, PtyHelperClient, maybe_run_pty_helper_from_args};
 pub use manager::*;
 #[cfg(unix)]
@@ -37,7 +41,7 @@ pub use session::{
 };
 pub use shell::{detect_available_shells, resolve_working_dir};
 pub use utf8_stream::{Utf8Output, Utf8StreamDecoder};
-pub use vt_parser::{VtParser, VtSink, sanitize_osc_link};
+pub use vt_parser::{Osc133Event, VtParser, VtSink, sanitize_osc_link};
 
 /// Minimal blocking-free operations required by the terminal worker.
 pub trait PtyTransport: core::fmt::Debug + Send {
@@ -56,6 +60,8 @@ pub trait PtyTransport: core::fmt::Debug + Send {
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod tests_wp_g1;
 
 /// Terminal cell visual/wide-character attribute flag: bold.
 pub const TERM_ATTR_BOLD: u16 = 1 << 0;

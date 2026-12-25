@@ -105,7 +105,12 @@ pub(super) fn try_reduce_w10(
         state.w10.stripe_menu.close();
         state.w10.shortcuts_modal.close();
         state.w10.tooltip.dismiss();
+        super::terminal_g1::close_menu(state);
         return Ok(Some(message));
+    }
+    if let WorkbenchMsg::TerminalG1Action(raw) = message {
+        super::terminal_g1::reduce_terminal_g1(state, raw)?;
+        return Ok(None);
     }
     let WorkbenchMsg::W10(msg) = message else {
         return Ok(Some(message));

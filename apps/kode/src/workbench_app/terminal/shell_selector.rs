@@ -10,13 +10,6 @@ use kode_terminal::shell::{detect_available_shells, resolve_working_dir};
 use kode_terminal::{TerminalSessionLifecycle, TerminalSessionSummary};
 
 /// One discovered interactive shell profile ready for session creation or switcher menus.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "wired by Wave 7B Integration Owner in shell switcher menu"
-    )
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShellProfile {
     pub(crate) label: String,
@@ -87,13 +80,6 @@ pub(crate) fn resolve_spawn_cwd(
 }
 
 /// Lists validated interactive shell profiles discovered on the current host.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "wired by Wave 7B Integration Owner in shell switcher menu"
-    )
-)]
 pub(crate) fn available_shell_profiles() -> Vec<ShellProfile> {
     detect_available_shells()
         .into_iter()

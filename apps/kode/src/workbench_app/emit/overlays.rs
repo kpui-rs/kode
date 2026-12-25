@@ -21,6 +21,7 @@ mod quick_open;
 mod settings;
 pub(crate) mod shortcuts_modal;
 pub(crate) mod stripe_menu;
+pub(crate) mod terminal_menu;
 pub(crate) mod tooltip;
 
 use kpui::prelude::SlotWriter;
@@ -30,6 +31,7 @@ use super::common::RenderContext;
 /// Emits overlays after the base shell so their interactive nodes paint last.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     menu::emit(writer, context);
+    terminal_menu::emit(writer, context);
     explorer_menu::emit(writer, context);
     if context.shell.w6.tab_menu.is_open() {
         let bindings = super::editor::tab_menu::TabContextMenuBindings {

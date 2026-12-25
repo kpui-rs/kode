@@ -1,0 +1,186 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Route registration and reducer for the WP-G1 terminal context menu and layout actions.
+
+use kpui::kernel::RegisterError;
+use kpui::platform::PlatformCommand;
+use kpui::prelude::{AppSetup, Route, ValueState};
+
+use super::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::emit::overlays::terminal_menu::TerminalContextAction;
+use crate::workbench_app::shell_state::{DockArea, PanelId};
+use crate::workbench_app::terminal::layout_state::{SplitAxis, TerminalDockPlacement};
+
+/// Raw route tag toggling the terminal context menu overlay open/closed.
+pub(crate) const RAW_TOGGLE_MENU: u64 = 100;
+/// Raw route tag dismissing the terminal context menu overlay.
+pub(crate) const RAW_CLOSE_MENU: u64 = 101;
+/// Base raw tag for `TerminalContextAction::ALL[idx]` menu dispatch.
+pub(crate) const RAW_ACTION_BASE: u64 = 200;
+
+/// Registers the single multiplexed `Route<u64>` backing terminal context menu actions.
+pub(super) fn register_terminal_g1_route(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+) -> Result<Route<u64>, RegisterError> {
+    setup.route(WorkbenchMsg::TerminalG1Action)
+}
+
+/// Closes the terminal context menu overlay without disturbing active PTY sessions.
+pub(super) fn close_menu(state: &WorkbenchState) {
+    let _ = super::reduce::with_controller(state, |c| {
+        c.terminal_slot_mut().set_menu_open(false);
+        Ok(())
+    });
+}
+
+/// Dispatches one WP-G1 terminal context menu action.
+pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
+    match raw {
+        RAW_TOGGLE_MENU => {
+            super::reduce::with_controller(state, |c| {
+                let next = !c.terminal_slot_mut().is_menu_open();
+                c.terminal_slot_mut().set_menu_open(next);
+                Ok(())
+            })?;
+            Ok(())
+        }
+        RAW_CLOSE_MENU => {
+            close_menu(state);
+            Ok(())
+        }
+        action_raw if action_raw >= RAW_ACTION_BASE => {
+            let idx = (action_raw - RAW_ACTION_BASE) as usize;
+            close_menu(state);
+            let Some(&(action, _)) = TerminalContextAction::ALL.get(idx) else {
+                return Ok(());
+            };
+            dispatch_context_action(state, action)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn dispatch_context_action(
+    state: &mut WorkbenchState,
+    action: TerminalContextAction,
+) -> Result<(), String> {
+    match action {
+        TerminalContextAction::Copy
+        | TerminalContextAction::Paste
+        | TerminalContextAction::SelectAll
+        | TerminalContextAction::Find
+        | TerminalContextAction::Clear => dispatch_edit_action(state, action),
+        TerminalContextAction::SplitHorizontal
+        | TerminalContextAction::SplitVertical
+        | TerminalContextAction::SwitchProfile
+        | TerminalContextAction::MoveToBottom
+        | TerminalContextAction::MoveToRight
+        | TerminalContextAction::MoveToEditor
+        | TerminalContextAction::KillSession => dispatch_layout_action(state, action),
+    }
+}
+
+fn dispatch_edit_action(
+    state: &mut WorkbenchState,
+    action: TerminalContextAction,
+) -> Result<(), String> {
+    match action {
+        TerminalContextAction::Copy => {
+            let mut copied = None;
+            super::reduce::with_controller(state, |c| {
+                copied = c.terminal_slot_mut().selected_text();
+                Ok(())
+            })?;
+            if let Some(text) = copied {
+                state
+                    .pending_commands
+                    .push(PlatformCommand::SetClipboardText { text });
+            }
+        }
+        TerminalContextAction::Paste => {
+            state
+                .pending_commands
+                .push(PlatformCommand::RequestClipboardText {
+                    window: state.window_id,
+                });
+        }
+        TerminalContextAction::SelectAll => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().select_all_active();
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::Find => {
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().open_find_with_query(String::new());
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::Clear => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().clear_active_scrollback();
+                Ok(())
+            })?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn dispatch_layout_action(
+    state: &mut WorkbenchState,
+    action: TerminalContextAction,
+) -> Result<(), String> {
+    match action {
+        TerminalContextAction::SplitHorizontal => {
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().split_active(SplitAxis::Horizontal);
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::SplitVertical => {
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().split_active(SplitAxis::Vertical);
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::SwitchProfile => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().cycle_shell_profile();
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::MoveToBottom => {
+            state.shell.move_panel(PanelId::Terminal, DockArea::Bottom);
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut()
+                    .set_dock_placement(TerminalDockPlacement::Bottom);
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::MoveToRight => {
+            state.shell.move_panel(PanelId::Terminal, DockArea::Right);
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut()
+                    .set_dock_placement(TerminalDockPlacement::Right);
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::MoveToEditor => {
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut()
+                    .set_dock_placement(TerminalDockPlacement::EditorTab);
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::KillSession => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().close_active();
+                Ok(())
+            })?;
+        }
+        _ => {}
+    }
+    Ok(())
+}

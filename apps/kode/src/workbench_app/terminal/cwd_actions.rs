@@ -14,15 +14,16 @@ pub(crate) enum ShellQuoteKind {
 }
 
 /// Safely quotes `dir` for embedding inside a shell command without command injection.
-#[allow(dead_code, reason = "Used by explicit shell cd dispatch and tests")]
+#[cfg(test)]
 #[must_use]
 pub(crate) fn shell_escape_dir(dir: &Path, kind: ShellQuoteKind) -> String {
     let raw = dir.to_string_lossy();
-    match kind {
-        ShellQuoteKind::PowerShell => format!("'{}'", raw.replace('\'', "''")),
-        ShellQuoteKind::PosixSh => format!("'{}'", raw.replace('\'', "'\\''")),
-        ShellQuoteKind::Cmd => format!("\"{}\"", raw.replace('"', "\"\"")),
-    }
+    let dialect = match kind {
+        ShellQuoteKind::PowerShell => super::shell_escape::ShellEscapeKind::PowerShell,
+        ShellQuoteKind::PosixSh => super::shell_escape::ShellEscapeKind::Posix,
+        ShellQuoteKind::Cmd => super::shell_escape::ShellEscapeKind::Cmd,
+    };
+    super::shell_escape::escape_path_for_shell(&raw, dialect)
 }
 
 /// Classifies a shell executable command into its quoting syntax.
