@@ -7,9 +7,13 @@ use std::process::Command;
 
 use kode_git::{DiffCompareMode, DiffViewLayout};
 
+use super::view_ext::{
+    DIFF_HUNK_SCROLL_CONTEXT_ROWS, DiffViewViewportState, fold_expansion_scroll_row,
+    hunk_scroll_row_with_context, localized_diff_sides,
+};
 use super::{
-    DIFF_HEADER_HEIGHT_PX, DIFF_ROW_HEIGHT_PX, GitLogController, localized_diff_sides,
-    max_diff_scroll_row, visible_diff_rows,
+    DIFF_HEADER_HEIGHT_PX, DIFF_ROW_HEIGHT_PX, GitLogController, max_diff_scroll_row,
+    visible_diff_rows,
 };
 use crate::workbench_app::shell_state::DrawerMode;
 
@@ -129,4 +133,177 @@ fn scroll_diff_clamps_to_total_minus_visible_rows_and_localizes_headers() {
         .diff_projection()
         .unwrap_or_else(|| panic!("missing diff projection"));
     assert_eq!(proj2.scroll_row, 0);
+}
+
+fn init_multi_hunk_repo(tag: &str) -> TempRepo {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("kode-w9-{tag}-{}-{nanos}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    let temp = TempRepo(dir);
+    let run = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&temp.0)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {:?} failed: {e}", args));
+        assert!(
+            out.status.success(),
+            "git {:?}: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "W9"]);
+    run(&["config", "user.email", "w9@kode.local"]);
+    run(&["config", "core.autocrlf", "false"]);
+    let base: String = (1..=80).map(|i| format!("let v_{i} = {i};\n")).collect();
+    std::fs::write(temp.0.join("multi.rs"), &base)
+        .unwrap_or_else(|e| panic!("write base failed: {e}"));
+    run(&["add", "-A"]);
+    run(&["commit", "-m", "base"]);
+    let changed = base
+        .replace("let v_2 = 2;\n", "let v_2 = 200;\n")
+        .replace("let v_40 = 40;\n", "let v_40 = 400;\n")
+        .replace("let v_78 = 78;\n", "let v_78 = 780;\n");
+    std::fs::write(temp.0.join("multi.rs"), &changed)
+        .unwrap_or_else(|e| panic!("write changed failed: {e}"));
+    run(&["add", "-A"]);
+    run(&["commit", "-m", "multi edit"]);
+    temp
+}
+
+#[test]
+fn expand_diff_fold_is_idempotent_and_preserves_viewport_position() {
+    assert_eq!(fold_expansion_scroll_row(10, 4, 20, 100, 15), 30);
+    assert_eq!(fold_expansion_scroll_row(10, 12, 20, 100, 15), 10);
+    assert_eq!(fold_expansion_scroll_row(10, 2, 20, 25, 15), 10);
+
+    let temp = init_multi_hunk_repo("fold");
+    let mut controller = GitLogController::new(temp.0.clone());
+    controller
+        .open_commit_file_by_index(0)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    controller.set_diff_viewport_rows(12);
+
+    let fold_ids: Vec<u64> = controller
+        .diff_doc
+        .as_ref()
+        .map(|d| d.folds().into_iter().map(|f| f.fold_id).collect())
+        .unwrap_or_default();
+    assert!(!fold_ids.is_empty());
+    let before = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing projection"));
+    assert_eq!(controller.expand_diff_fold(999_999), None);
+    assert_eq!(controller.expand_diff_fold(fold_ids[0]), Some(true));
+    let after = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing projection"));
+    assert!(after.total_rows > before.total_rows);
+    // Repeating expand_diff_fold must not collapse an already expanded block.
+    assert_eq!(controller.expand_diff_fold(fold_ids[0]), Some(false));
+    let after_repeat = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing projection"));
+    assert_eq!(after_repeat.total_rows, after.total_rows);
+}
+
+#[test]
+fn horizontal_scroll_and_word_wrap_toggle_sync_cleanly() {
+    let mut vp = DiffViewViewportState::default();
+    assert_eq!(vp.scroll_horizontal(8), 8);
+    assert_eq!(vp.scroll_horizontal(-3), 5);
+    assert_eq!(vp.scroll_horizontal(-50), 0);
+    assert!(vp.toggle_word_wrap());
+    assert_eq!(vp.scroll_col, 0);
+    assert_eq!(vp.scroll_horizontal(12), 0);
+    assert!(!vp.toggle_word_wrap());
+
+    let temp = init_multi_hunk_repo("wrap");
+    let mut controller = GitLogController::new(temp.0.clone());
+    controller
+        .open_commit_file_by_index(0)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    assert_eq!(controller.diff_scroll_col(), 0);
+    assert!(!controller.diff_word_wrap());
+    assert_eq!(controller.scroll_horizontal(14), 14);
+    assert_eq!(controller.diff_scroll_col(), 14);
+    let _ = controller.diff_projection();
+    let synced = GitLogController::active_diff_viewport_state();
+    assert_eq!(synced.scroll_col, 14);
+    assert!(!synced.word_wrap);
+
+    assert!(controller.toggle_word_wrap());
+    assert_eq!(controller.diff_scroll_col(), 0);
+    assert_eq!(controller.scroll_horizontal(9), 0);
+    let synced_wrap = GitLogController::active_diff_viewport_state();
+    assert_eq!(synced_wrap.scroll_col, 0);
+    assert!(synced_wrap.word_wrap);
+}
+
+#[test]
+fn hunk_navigation_wraps_with_context_and_f4_jump_returns_exact_location() {
+    assert_eq!(hunk_scroll_row_with_context(10, 50, 20, 3), 7);
+    assert_eq!(hunk_scroll_row_with_context(1, 50, 20, 3), 0);
+    assert_eq!(hunk_scroll_row_with_context(48, 50, 20, 3), 30);
+
+    let temp = init_multi_hunk_repo("nav");
+    let mut controller = GitLogController::new(temp.0.clone());
+    assert_eq!(controller.jump_to_source_location(), None);
+
+    controller
+        .open_commit_file_by_index(0)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    controller.set_diff_viewport_rows(12);
+    let p0 = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing projection"));
+    assert_eq!(p0.hunk_count, 3);
+    assert_eq!(p0.active_hunk, 0);
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 2, 1))
+    );
+
+    controller.next_hunk();
+    let p1 = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing projection"));
+    assert_eq!(p1.active_hunk, 1);
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 40, 1))
+    );
+    let target_logical = controller
+        .diff_doc
+        .as_ref()
+        .zip(controller.diff_active_hunk_id)
+        .and_then(|(doc, id)| doc.visible_hunk_row_position(id))
+        .unwrap_or(0);
+    assert!(p1.scroll_row <= target_logical);
+    assert!(target_logical.saturating_sub(p1.scroll_row) <= DIFF_HUNK_SCROLL_CONTEXT_ROWS);
+
+    controller.next_hunk();
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 78, 1))
+    );
+    // Wraps from last hunk back to first hunk.
+    controller.next_hunk();
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 2, 1))
+    );
+    // Wraps backward from first hunk to last hunk.
+    controller.prev_hunk();
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 78, 1))
+    );
 }

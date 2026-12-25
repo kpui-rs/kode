@@ -2,6 +2,8 @@
 
 //! Diff viewer lifecycle, layout, whitespace, fold, and navigation controller methods.
 
+mod view_ext;
+
 use std::time::Instant;
 
 use kode_buffer::DocumentRevision;
@@ -9,6 +11,11 @@ use kode_git::diff_engine::{RepoDiffRequest, compute_repo_diff_document_with_req
 use kode_git::{
     DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, HunkId, RepositoryRevision,
     compute_visible_connectors,
+};
+
+use self::view_ext::{
+    DIFF_HUNK_SCROLL_CONTEXT_ROWS, hunk_scroll_row_with_context, localized_diff_sides,
+    sync_active_viewport_snapshot,
 };
 
 use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
@@ -64,42 +71,6 @@ pub(crate) fn visible_diff_rows(
 pub(crate) const fn max_diff_scroll_row(total_rows: usize, visible_rows: usize) -> usize {
     let page = if visible_rows == 0 { 1 } else { visible_rows };
     total_rows.saturating_sub(page)
-}
-
-/// Produces localized toolbar badges and revision header labels for the active comparison mode.
-fn localized_diff_sides(mode: &DiffCompareMode) -> (&'static str, &'static str, String, String) {
-    match mode {
-        DiffCompareMode::IndexVsWorktree => (
-            "暂存区",
-            "工作区",
-            "暂存区 (Index)".to_owned(),
-            "工作区 (Worktree)".to_owned(),
-        ),
-        DiffCompareMode::HeadVsIndex => (
-            "HEAD",
-            "暂存区",
-            "HEAD".to_owned(),
-            "暂存区 (Index)".to_owned(),
-        ),
-        DiffCompareMode::HeadVsWorktree => (
-            "HEAD",
-            "工作区",
-            "HEAD".to_owned(),
-            "工作区 (Worktree)".to_owned(),
-        ),
-        DiffCompareMode::CommitVsParent { commit, parent } => {
-            let right: String = commit.as_str().chars().take(7).collect();
-            let left = parent.as_ref().map_or_else(
-                || "空提交".to_owned(),
-                |oid| oid.as_str().chars().take(7).collect(),
-            );
-            ("父提交", "当前提交", left, right)
-        }
-        _ => {
-            let (left, right) = mode.side_badges();
-            (left, right, left.to_owned(), right.to_owned())
-        }
-    }
 }
 
 impl GitLogController {
@@ -186,6 +157,7 @@ impl GitLogController {
                     self.diff_file_index = 0;
                 }
                 self.diff_scroll_row = 0;
+                self.reset_diff_horizontal_scroll();
                 self.diff_doc = Some(doc);
                 self.reconcile_active_hunk(None, 0);
                 Ok(())
@@ -213,6 +185,8 @@ impl GitLogController {
         self.diff_active_hunk = 0;
         self.diff_active_hunk_id = None;
         self.diff_scroll_row = 0;
+        self.reset_diff_horizontal_scroll();
+        self.clear_viewport_entry();
     }
 
     /// Clamps `diff_scroll_row` against the live visual row count for the active layout.
@@ -296,11 +270,13 @@ impl GitLogController {
         let rows = doc.visible_rows();
         let logical_row = doc.visible_hunk_row_position(target_id).unwrap_or(0);
         let target_row = visual_row_offset(&rows, logical_row, self.diff_layout);
-        let max_row = max_diff_scroll_row(
-            visual_row_count(&rows, self.diff_layout),
+        let total = visual_row_count(&rows, self.diff_layout);
+        self.diff_scroll_row = hunk_scroll_row_with_context(
+            target_row,
+            total,
             self.diff_visible_rows,
+            DIFF_HUNK_SCROLL_CONTEXT_ROWS,
         );
-        self.diff_scroll_row = target_row.min(max_row);
     }
 
     /// Navigates to the previous or next file in the current diff session list.
@@ -451,6 +427,7 @@ impl GitLogController {
     /// Projects the active Diff viewer snapshot for emission with scroll anchors and connectors.
     pub(crate) fn diff_projection(&self) -> Option<DiffViewData> {
         let doc = self.diff_doc.as_ref()?;
+        sync_active_viewport_snapshot(self);
         let (left_badge, right_badge, left_header, right_header) = localized_diff_sides(doc.mode());
         let summary_notice = doc.summary().map(|summary| {
             format!(
