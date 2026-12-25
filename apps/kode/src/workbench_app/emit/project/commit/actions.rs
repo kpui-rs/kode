@@ -12,6 +12,7 @@ use super::actions_ops::{
     append_to_gitignore, commit_staged_only, confirm_push_preview, confirm_undo_root_commit,
     open_commit_file_diff, run_diverged_git_action, run_force_with_lease_push, undo_last_commit,
 };
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 
 /// Typed actions for WP-E2 Commit Diff-first clicks, Diverged resolution, Undo, and Push Preview.
@@ -105,14 +106,14 @@ pub(crate) fn reduce_commit_e2(
         CommitE2Msg::DivergedRebase => run_diverged_git_action(
             state,
             &["pull", "--rebase"],
-            "变基更新",
-            "已变基更新 (git pull --rebase)",
+            &tr("git-diverged-rebase-label"),
+            &tr("git-diverged-rebase-done"),
         ),
         CommitE2Msg::DivergedMerge => run_diverged_git_action(
             state,
             &["pull", "--no-rebase"],
-            "合并更新",
-            "已合并更新 (git pull --no-rebase)",
+            &tr("git-diverged-merge-label"),
+            &tr("git-diverged-merge-done"),
         ),
         CommitE2Msg::DivergedForceConfirm => run_force_with_lease_push(state),
         CommitE2Msg::DivergedCancel => {
@@ -123,7 +124,7 @@ pub(crate) fn reduce_commit_e2(
         CommitE2Msg::SwitchToStagingAndCommit => {
             state.shell.commit_composer.mode = CommitPanelMode::Staging;
             state.shell.commit_prompt = None;
-            state.shell.notice = Some("已切换至 Staging 模式，请确认已暂存内容后提交".to_owned());
+            state.shell.notice = Some(tr("git-staging-mode-notice"));
             Ok(())
         }
         CommitE2Msg::UndoLastCommit => undo_last_commit(state),

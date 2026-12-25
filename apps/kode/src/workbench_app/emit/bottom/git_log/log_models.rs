@@ -8,6 +8,9 @@ use kode_git::{
     CommitDetails, CommitHandle, DiffCompareMode, GitLogCommit, GitLogFilter, GitRefEntry,
     GitRefKind, RepoOpState, StageCheckState,
 };
+use kode_core::i18n::ArgValue;
+
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Sentinel route handle reserved exclusively for Virtual Row 0 (`CommitHandleMap` starts at `1`).
 pub(crate) const VIRTUAL_UNCOMMITTED_HANDLE: CommitHandle = CommitHandle::new(0);
@@ -89,8 +92,8 @@ impl VirtualUncommittedRow {
     }
 
     /// Returns the display title for Virtual Row 0.
-    pub(crate) const fn summary_label(&self) -> &'static str {
-        "未提交的更改"
+    pub(crate) fn summary_label(&self) -> String {
+        tr("git-uncommitted-label")
     }
 
     /// Returns a compact live count badge (highlighting conflicts when present).
@@ -109,9 +112,12 @@ impl VirtualUncommittedRow {
     )]
     pub(crate) fn validate_repo_gen(&self, expected_gen: u64) -> Result<(), String> {
         if self.repo_gen != expected_gen {
-            return Err(format!(
-                "未提交更改快照已过期（期望 gen={expected_gen}，当前 gen={}），请刷新后重试",
-                self.repo_gen
+            return Err(tr_args(
+                "git-uncommitted-stale",
+                &[
+                    ("expected", ArgValue::Int(expected_gen as i64)),
+                    ("current", ArgValue::Int(self.repo_gen as i64)),
+                ],
             ));
         }
         Ok(())
@@ -158,13 +164,13 @@ pub(crate) enum GitLogFilterDropdown {
 
 impl GitLogFilterDropdown {
     /// Returns the localized chip label for this dropdown.
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Self::None => "",
-            Self::Branch => "分支",
-            Self::Author => "作者",
-            Self::Date => "日期",
-            Self::Path => "路径",
+            Self::None => String::new(),
+            Self::Branch => tr("git-filter-branch"),
+            Self::Author => tr("git-filter-author"),
+            Self::Date => tr("git-filter-date"),
+            Self::Path => tr("git-filter-path"),
         }
     }
 
@@ -223,13 +229,13 @@ impl DatePreset {
     ];
 
     /// Returns the localized label shown inside the date dropdown and chip.
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Self::All => "全部",
-            Self::Today => "今天",
-            Self::Last7Days => "近 7 天",
-            Self::Last30Days => "近 30 天",
-            Self::Last1Year => "近 1 年",
+            Self::All => tr("git-date-all"),
+            Self::Today => tr("git-date-today"),
+            Self::Last7Days => tr("git-date-7d"),
+            Self::Last30Days => tr("git-date-30d"),
+            Self::Last1Year => tr("git-date-1y"),
         }
     }
 
@@ -366,16 +372,16 @@ impl CommitMenuAction {
     ];
 
     /// Returns the localized menu item label.
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Self::CopyHash => "复制哈希",
-            Self::CopyMessage => "复制提交信息",
-            Self::CreateBranchHere => "在此创建分支",
-            Self::Checkout => "检出提交",
-            Self::CherryPick => "遴选 (Cherry-Pick)",
-            Self::Revert => "回退 (Revert)",
-            Self::ResetMixed => "重置到此处 (Mixed)",
-            Self::ResetHard => "硬重置到此处 (Hard)",
+            Self::CopyHash => tr("git-menu-copy-hash"),
+            Self::CopyMessage => tr("git-menu-copy-msg"),
+            Self::CreateBranchHere => tr("git-menu-branch-here"),
+            Self::Checkout => tr("git-menu-checkout"),
+            Self::CherryPick => tr("git-menu-cherry-pick"),
+            Self::Revert => tr("git-menu-revert"),
+            Self::ResetMixed => tr("git-menu-reset-mixed"),
+            Self::ResetHard => tr("git-menu-reset-hard"),
         }
     }
 
@@ -430,44 +436,35 @@ pub(crate) struct RepoOpBannerModel {
     pub(crate) conflict_paths: Vec<String>,
     pub(crate) can_continue: bool,
     pub(crate) can_abort: bool,
-    pub(crate) continue_label: &'static str,
-    pub(crate) abort_label: &'static str,
+    pub(crate) continue_label: String,
+    pub(crate) abort_label: String,
 }
 
 impl RepoOpBannerModel {
     /// Builds a Continue/Abort banner when `op_state` is non-normal, otherwise `None`.
-    pub(crate) fn from_repo_state(
-        op_state: RepoOpState,
-        conflict_paths: Vec<String>,
-    ) -> Option<Self> {
+    pub(crate) fn from_repo_state(op_state: RepoOpState, conflict_paths: Vec<String>) -> Option<Self> {
         if op_state.is_normal() {
             return None;
         }
-        let (name, continue_label, abort_label) = match op_state {
-            RepoOpState::Merge => ("合并 (Merge)", "继续合并", "中止合并"),
-            RepoOpState::Rebase => ("变基 (Rebase)", "继续变基", "中止变基"),
-            RepoOpState::CherryPick => ("遴选 (Cherry-Pick)", "继续遴选", "中止遴选"),
-            RepoOpState::Revert => ("回退 (Revert)", "继续回退", "中止回退"),
-            RepoOpState::Bisect => ("二分查找 (Bisect)", "继续", "中止"),
-            RepoOpState::ApplyMailbox => ("应用补丁 (am)", "继续应用", "中止应用"),
-            _ => (op_state.label(), "继续", "中止"),
+        let (name_k, cont_k, abort_k) = match op_state {
+            RepoOpState::Merge => ("git-op-merge-name", "git-op-merge-continue", "git-op-merge-abort"),
+            RepoOpState::Rebase => ("git-op-rebase-name", "git-op-rebase-continue", "git-op-rebase-abort"),
+            RepoOpState::CherryPick => ("git-op-cherry-name", "git-op-cherry-continue", "git-op-cherry-abort"),
+            RepoOpState::Revert => ("git-op-revert-name", "git-op-revert-continue", "git-op-revert-abort"),
+            RepoOpState::Bisect => ("git-op-bisect-name", "git-op-continue-generic", "git-op-abort-generic"),
+            RepoOpState::ApplyMailbox => ("git-op-am-name", "git-op-am-continue", "git-op-am-abort"),
+            _ => ("", "git-op-continue-generic", "git-op-abort-generic"),
         };
+        let name = if name_k.is_empty() { op_state.label().to_owned() } else { tr(name_k) };
+        let (continue_label, abort_label) = (tr(cont_k), tr(abort_k));
         let can_continue = conflict_paths.is_empty() && !matches!(op_state, RepoOpState::Bisect);
         let can_abort = !matches!(op_state, RepoOpState::Bisect);
         let title = if conflict_paths.is_empty() {
-            format!("正在进行{name}，冲突已清空，可继续或中止")
+            tr_args("git-banner-clear", &[("name", ArgValue::Str(&name))])
         } else {
-            format!("正在进行{name}，存在 {} 个冲突文件", conflict_paths.len())
+            tr_args("git-banner-conflicts", &[("name", ArgValue::Str(&name)), ("count", ArgValue::Int(conflict_paths.len() as i64))])
         };
-        Some(Self {
-            op_state,
-            title,
-            conflict_paths,
-            can_continue,
-            can_abort,
-            continue_label,
-            abort_label,
-        })
+        Some(Self { op_state, title, conflict_paths, can_continue, can_abort, continue_label, abort_label })
     }
 }
 

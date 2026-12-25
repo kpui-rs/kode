@@ -2,6 +2,7 @@
 
 //! Overlay emitters for the 4 filter dropdowns, commit context menu, reset guard, and conflict banner.
 
+use kode_core::i18n::ArgValue;
 use kpui::kit::Anchored;
 use kpui::prelude::{NodeKey, Point, Px, Rect, Route, Size, SlotWriter};
 
@@ -11,6 +12,7 @@ use super::log_models::{
     CommitContextMenuState, CommitMenuAction, DestructiveResetGuard, GitLogFilterDropdown,
     RepoOpBannerModel,
 };
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
 /// Optional route hooks supplied by Integration Owner once shared `messages.rs` adds Wave 9 variants.
@@ -57,10 +59,10 @@ pub(super) fn emit_repo_op_banner(
                     if let Some(route) = routes.repo_op_continue {
                         writer.on_click(route.bind(0));
                     }
-                    writer.text_static(
+                    writer.text_styled(
                         cont.child(1),
                         context.styles.text.accent,
-                        banner.continue_label,
+                        &banner.continue_label,
                     );
                     writer.end();
                 }
@@ -70,10 +72,10 @@ pub(super) fn emit_repo_op_banner(
                     if let Some(route) = routes.repo_op_abort {
                         writer.on_click(route.bind(0));
                     }
-                    writer.text_static(
+                    writer.text_styled(
                         abort.child(1),
                         context.styles.text.error,
-                        banner.abort_label,
+                        &banner.abort_label,
                     );
                     writer.end();
                 }
@@ -129,18 +131,16 @@ pub(super) fn emit_filter_dropdown_popup(
     writer.begin_container(menu, controls.menu);
     apply_overlay_offset(writer, clamped);
     writer.on_click(command_action(context, Command::Noop));
-    let heading = format!("筛选：{}", dropdown.label());
+    let label = dropdown.label();
+    let heading = tr_args("git-filter-heading", &[("label", ArgValue::Str(&label))]);
     writer.text_styled(menu.child(1), context.styles.text.dim, &heading);
     let clear_item = menu.child(2);
     writer.begin_container(clear_item, controls.menu_item);
     if let Some(route) = routes.clear_filter_dimension {
         writer.on_click(route.bind(dropdown.raw()));
     }
-    writer.text_static(
-        clear_item.child(1),
-        context.styles.text.muted,
-        "全部（清除此项）",
-    );
+    let clear_label = tr("git-filter-clear-dim");
+    writer.text_styled(clear_item.child(1), context.styles.text.muted, &clear_label);
     writer.end();
     emit_filter_dropdown_items(writer, context, menu, dropdown, routes);
     writer.end();
@@ -187,7 +187,8 @@ fn emit_filter_dropdown_items(
                 } else {
                     context.styles.text.body
                 };
-                writer.text_static(item.child(1), fg, preset.label());
+                let label = preset.label();
+                writer.text_styled(item.child(1), fg, &label);
                 writer.end();
             }
         }
@@ -217,7 +218,8 @@ fn emit_string_candidates(
     route: Option<Route<u64>>,
 ) {
     if items.is_empty() {
-        writer.text_static(node.child(9), context.styles.text.dim, "暂无可选项");
+        let empty = tr("git-filter-no-options");
+        writer.text_styled(node.child(9), context.styles.text.dim, &empty);
         return;
     }
     let controls = &context.styles.shell.controls;
@@ -270,9 +272,12 @@ pub(super) fn emit_commit_context_menu(
     writer.begin_container(menu, controls.menu);
     apply_overlay_offset(writer, clamped);
     writer.on_click(command_action(context, Command::Noop));
-    let header = format!(
-        "提交 {} · gen {}",
-        menu_state.short_oid, menu_state.repo_gen
+    let header = tr_args(
+        "git-commit-gen-header",
+        &[
+            ("short", ArgValue::Str(&menu_state.short_oid)),
+            ("gen", ArgValue::Int(menu_state.repo_gen as i64)),
+        ],
     );
     writer.text_styled(menu.child(1), context.styles.text.dim, &header);
     for (idx, action) in CommitMenuAction::ALL.into_iter().enumerate() {
@@ -286,7 +291,8 @@ pub(super) fn emit_commit_context_menu(
         } else {
             context.styles.text.body
         };
-        writer.text_static(item.child(1), fg, action.label());
+        let label = action.label();
+        writer.text_styled(item.child(1), fg, &label);
         writer.end();
     }
     writer.end();
@@ -310,7 +316,10 @@ pub(super) fn emit_destructive_reset_dialog(
     let dialog = node.child(1);
     writer.begin_container(dialog, controls.dialog);
     writer.on_click(command_action(context, Command::Noop));
-    let title = format!("确认硬重置到 {}？", guard.short_oid);
+    let title = tr_args(
+        "git-reset-confirm-title",
+        &[("short", ArgValue::Str(&guard.short_oid))],
+    );
     writer.text_styled(dialog.child(1), context.styles.text.error, &title);
     writer.text_styled(
         dialog.child(2),
@@ -328,16 +337,19 @@ pub(super) fn emit_destructive_reset_dialog(
         writer.text_styled(dialog.child(3), context.styles.text.body, &list);
     }
     if !guard.untracked_paths.is_empty() {
-        let note = format!(
-            "将保留 {} 个未跟踪文件：{}",
-            guard.untracked_paths.len(),
-            guard
-                .untracked_paths
-                .iter()
-                .take(4)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" · ")
+        let list = guard
+            .untracked_paths
+            .iter()
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let note = tr_args(
+            "git-reset-keep-untracked",
+            &[
+                ("count", ArgValue::Int(guard.untracked_paths.len() as i64)),
+                ("list", ArgValue::Str(&list)),
+            ],
         );
         writer.text_styled(dialog.child(4), context.styles.text.dim, &note);
     }
@@ -351,17 +363,19 @@ pub(super) fn emit_destructive_reset_dialog(
             if let Some(route) = routes.cancel_reset_hard {
                 writer.on_click(route.bind(0));
             }
-            writer.text_static(cancel.child(1), context.styles.text.body, "取消");
+            let cancel_label = tr("common-cancel");
+            writer.text_styled(cancel.child(1), context.styles.text.body, &cancel_label);
             writer.end();
             let confirm = dialog.child(5).child(3);
             writer.begin_container(confirm, styles.log_chip_active);
             if let Some(route) = routes.confirm_reset_hard {
                 writer.on_click(route.bind(0));
             }
-            writer.text_static(
+            let confirm_label = tr("git-reset-confirm-btn");
+            writer.text_styled(
                 confirm.child(1),
                 context.styles.text.error,
-                "创建备份并硬重置",
+                &confirm_label,
             );
             writer.end();
         },

@@ -8,6 +8,7 @@ use kode_git::{DiffCompareMode, DiffRow, DiffViewLayout, DiffViewRow};
 use super::super::GitLogController;
 use super::max_diff_scroll_row;
 use crate::workbench_app::emit::diff::unified::{visual_row_count, visual_row_offset};
+use crate::workbench_app::i18n::tr;
 
 /// Leading context rows preserved above a navigated hunk so surrounding code stays visible.
 pub(crate) const DIFF_HUNK_SCROLL_CONTEXT_ROWS: usize = 3;
@@ -63,37 +64,36 @@ impl DiffViewViewportState {
 /// Produces localized toolbar badges and revision header labels for the active comparison mode.
 pub(super) fn localized_diff_sides(
     mode: &DiffCompareMode,
-) -> (&'static str, &'static str, String, String) {
+) -> (String, String, String, String) {
     match mode {
         DiffCompareMode::IndexVsWorktree => (
-            "暂存区",
-            "工作区",
-            "暂存区 (Index)".to_owned(),
-            "工作区 (Worktree)".to_owned(),
+            tr("git-diff-side-index"),
+            tr("git-diff-side-worktree"),
+            tr("git-diff-side-index-full"),
+            tr("git-diff-side-worktree-full"),
         ),
         DiffCompareMode::HeadVsIndex => (
-            "HEAD",
-            "暂存区",
             "HEAD".to_owned(),
-            "暂存区 (Index)".to_owned(),
+            tr("git-diff-side-index"),
+            "HEAD".to_owned(),
+            tr("git-diff-side-index-full"),
         ),
         DiffCompareMode::HeadVsWorktree => (
-            "HEAD",
-            "工作区",
             "HEAD".to_owned(),
-            "工作区 (Worktree)".to_owned(),
+            tr("git-diff-side-worktree"),
+            "HEAD".to_owned(),
+            tr("git-diff-side-worktree-full"),
         ),
         DiffCompareMode::CommitVsParent { commit, parent } => {
             let right: String = commit.as_str().chars().take(7).collect();
-            let left = parent.as_ref().map_or_else(
-                || "空提交".to_owned(),
-                |oid| oid.as_str().chars().take(7).collect(),
-            );
-            ("父提交", "当前提交", left, right)
+            let left = parent
+                .as_ref()
+                .map_or_else(|| tr("git-diff-side-empty"), |oid| oid.as_str().chars().take(7).collect());
+            (tr("git-diff-side-parent"), tr("git-diff-side-current"), left, right)
         }
         _ => {
             let (left, right) = mode.side_badges();
-            (left, right, left.to_owned(), right.to_owned())
+            (left.to_owned(), right.to_owned(), left.to_owned(), right.to_owned())
         }
     }
 }

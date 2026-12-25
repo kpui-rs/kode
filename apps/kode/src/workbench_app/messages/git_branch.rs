@@ -3,7 +3,10 @@
 
 //! Branch merge and preflight-checked delete / force-delete (`-D`) reducer helpers for Wave 9 / Wave E.
 
+use kode_core::i18n::ArgValue;
+
 use super::{WorkbenchState, lookup_interned};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::reduce;
 
 /// Executes a preflight-validated branch merge into `HEAD`.
@@ -14,22 +17,22 @@ pub(super) fn reduce_branch_merge(state: &mut WorkbenchState, ref_id: u64) -> Re
     let outcome = reduce::controller_mut(state)?.merge_branch_checked(&full_ref)?;
     let notice = match outcome {
         crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::AlreadyUpToDate => {
-            "当前分支已是最新，无需合并".to_owned()
+            tr("git-merge-up-to-date")
         }
         crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::Merged {
             summary,
         } => {
             if summary.is_empty() {
-                "合并完成".to_owned()
+                tr("git-merge-done")
             } else {
-                format!("合并完成：{summary}")
+                tr_args("git-merge-done-detail", &[("detail", ArgValue::Str(&summary))])
             }
         }
         crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::Conflict {
             paths,
-        } => format!(
-            "合并存在 {} 个冲突文件，请在 Git 日志中继续或中止",
-            paths.len()
+        } => tr_args(
+            "git-merge-conflicts",
+            &[("count", ArgValue::Int(paths.len() as i64))],
         ),
     };
     let _ = reduce::with_controller(state, |c| c.git_log_mut().refresh());
@@ -50,13 +53,13 @@ pub(super) fn reduce_branch_delete(
     if !preflight.allowed {
         return Err(preflight
             .reject_reason
-            .unwrap_or_else(|| "branch deletion rejected".to_owned()));
+            .unwrap_or_else(|| tr("git-branch-delete-rejected")));
     }
     if !preflight.is_merged && !force {
         let warning = preflight.warning.unwrap_or_else(|| {
-            format!(
-                "Branch '{}' is not fully merged; confirm Force Delete (-D)",
-                preflight.branch
+            tr_args(
+                "git-branch-not-merged-warn",
+                &[("branch", ArgValue::Str(&preflight.branch))],
             )
         });
         state.shell.notice = Some(warning);
@@ -65,9 +68,9 @@ pub(super) fn reduce_branch_delete(
     let name = reduce::controller_mut(state)?.delete_branch_checked(&full_ref, force)?;
     let _ = reduce::with_controller(state, |c| c.git_log_mut().refresh());
     state.shell.notice = Some(if force {
-        format!("已强制删除分支 (-D)：{name}")
+        tr_args("git-branch-deleted-force", &[("name", ArgValue::Str(&name))])
     } else {
-        format!("已删除分支：{name}")
+        tr_args("git-branch-deleted", &[("name", ArgValue::Str(&name))])
     });
     Ok(())
 }
@@ -109,9 +112,9 @@ pub(super) fn reduce_branch_toggle_favorite(
             .map_err(|err| err.to_string())?;
     }
     state.shell.notice = Some(if starred {
-        format!("Added favorite: {full_ref}")
+        tr_args("git-branch-favorite-added", &[("ref", ArgValue::Str(&full_ref))])
     } else {
-        format!("Removed favorite: {full_ref}")
+        tr_args("git-branch-favorite-removed", &[("ref", ArgValue::Str(&full_ref))])
     });
     Ok(())
 }
@@ -122,15 +125,19 @@ pub(super) fn reduce_branch_open_worktrees(state: &mut WorkbenchState) -> Result
     let repo =
         kode_git::GitCliRepo::open(std::path::Path::new(&root)).map_err(|err| err.to_string())?;
     let worktrees = kode_git::list_worktrees(&repo).map_err(|err| err.to_string())?;
+    let detached = tr("git-branch-detached");
     let summary: Vec<String> = worktrees
         .iter()
-        .map(|wt| format!("{} ({})", wt.dir_name(), wt.short_branch().unwrap_or("detached")))
+        .map(|wt| format!("{} ({})", wt.dir_name(), wt.short_branch().unwrap_or(&detached)))
         .collect();
+    let list = summary.join(", ");
     state.shell.close_popup();
-    state.shell.notice = Some(format!(
-        "Worktrees ({}): {}",
-        worktrees.len(),
-        summary.join(", ")
+    state.shell.notice = Some(tr_args(
+        "git-branch-worktrees-summary",
+        &[
+            ("count", ArgValue::Int(worktrees.len() as i64)),
+            ("list", ArgValue::Str(&list)),
+        ],
     ));
     Ok(())
 }

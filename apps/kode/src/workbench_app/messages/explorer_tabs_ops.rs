@@ -4,11 +4,13 @@
 //! Live reducer handlers for Explorer ops (`F2` rename, Trash confirm, Cut/Copy/Paste)
 //! and grouped Search / safe Global Replace.
 
+use kode_core::i18n::ArgValue;
 use kpui::platform::PlatformCommand;
 
 use super::{WorkbenchMsg, WorkbenchState};
 use crate::explorer::ops::EXPLORER_CONTEXT_MENU;
 use crate::workbench_app::controller::explorer_ops::ExplorerMenuDispatch;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::shell_state::{ActiveInput, NewEntryPrompt, PanelId};
 
 /// Handles Explorer rename/trash/clipboard and Search/Replace commands.
@@ -169,14 +171,14 @@ fn apply_explorer_dispatch(
             state.shell.w6.explorer_trash_confirm = Some((target, is_dir));
         }
         ExplorerMenuDispatch::ClipboardStaged(mode) => {
-            let label = match mode {
-                crate::explorer::ops::ExplorerClipboardMode::Cut => "已剪切",
-                crate::explorer::ops::ExplorerClipboardMode::Copy => "已复制",
+            let key = match mode {
+                crate::explorer::ops::ExplorerClipboardMode::Cut => "dialog-explorer-cut",
+                crate::explorer::ops::ExplorerClipboardMode::Copy => "dialog-explorer-copied",
             };
             state.shell.w6.explorer_clipboard_count = 1;
             state.shell.w6.explorer_clipboard_cut =
                 mode == crate::explorer::ops::ExplorerClipboardMode::Cut;
-            state.shell.notice = Some(format!("{label}：{target}"));
+            state.shell.notice = Some(tr_args(key, &[("target", ArgValue::Str(&target))]));
         }
         ExplorerMenuDispatch::PasteCompleted(outcome) => {
             let rewrites = outcome.rewrites;
@@ -185,7 +187,10 @@ fn apply_explorer_dispatch(
                 c.invalidate_quick_open_index();
                 c.refresh_workspace()
             })?;
-            state.shell.notice = Some(format!("已完成粘贴（{} 项）", outcome.applied.len()));
+            state.shell.notice = Some(tr_args(
+                "dialog-explorer-pasted",
+                &[("count", ArgValue::Int(outcome.applied.len() as i64))],
+            ));
         }
         ExplorerMenuDispatch::CopyClipboardText(text) => {
             state
@@ -248,7 +253,10 @@ pub(crate) fn confirm_explorer_trash(state: &mut WorkbenchState) -> Result<(), S
         c.refresh_workspace()?;
         trashed
     };
-    state.shell.notice = Some(format!("已移至回收站：{trashed}"));
+    state.shell.notice = Some(tr_args(
+        "dialog-explorer-trashed",
+        &[("path", ArgValue::Str(&trashed))],
+    ));
     Ok(())
 }
 
@@ -264,9 +272,12 @@ fn prepare_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
     let match_count: usize = snapshots.iter().map(|s| s.matches.len()).sum();
     if file_count == 0 {
         state.shell.notice = Some(if issues.is_empty() {
-            "没有可替换的匹配项".to_string()
+            tr("dialog-replace-no-matches")
         } else {
-            format!("无法准备替换（{} 个文件被跳过）", issues.len())
+            tr_args(
+                "dialog-replace-prepare-skipped",
+                &[("count", ArgValue::Int(issues.len() as i64))],
+            )
         });
         return Ok(());
     }
@@ -358,16 +369,31 @@ fn replace_single_search_hit(state: &mut WorkbenchState, loc_id: u64) -> Result<
                 .w6
                 .search_view
                 .dismiss_hit(path, target.line, target.col);
-            state.shell.notice = Some(format!("已替换 1 处匹配：{path}"));
+            state.shell.notice = Some(tr_args(
+                "dialog-replace-one-done",
+                &[("path", ArgValue::Str(path))],
+            ));
         }
         kode_core::search::ReplaceReloadAction::ConflictDirtyBuffer { path, .. } => {
-            state.shell.notice = Some(format!("文件存在未保存修改，已加入冲突队列：{path}"));
+            state.shell.notice = Some(tr_args(
+                "dialog-replace-dirty-conflict",
+                &[("path", ArgValue::Str(path))],
+            ));
         }
         kode_core::search::ReplaceReloadAction::SkippedExternalModified(path) => {
-            state.shell.notice = Some(format!("文件已被外部修改，已跳过替换：{path}"));
+            state.shell.notice = Some(tr_args(
+                "dialog-replace-external-skipped",
+                &[("path", ArgValue::Str(path))],
+            ));
         }
         kode_core::search::ReplaceReloadAction::Failed { path, reason } => {
-            state.shell.notice = Some(format!("替换失败 {path}：{reason}"));
+            state.shell.notice = Some(tr_args(
+                "dialog-replace-failed",
+                &[
+                    ("path", ArgValue::Str(path)),
+                    ("reason", ArgValue::Str(reason)),
+                ],
+            ));
         }
     }
     state.shell.w6.search_view.record_reload_actions(vec![action]);
@@ -413,14 +439,16 @@ fn execute_confirmed_global_replace(state: &mut WorkbenchState) -> Result<(), St
             )
         })
         .count();
-    let summary = format!(
-        "已替换 {} 个文件 / {} 处匹配（重载 {}，冲突 {}，跳过 {}，失败 {}）",
-        report.replaced_files.saturating_add(untitled_stats.0),
-        report.replaced_matches.saturating_add(untitled_stats.1),
-        reloaded,
-        conflicts,
-        report.skipped.len(),
-        report.failed.len(),
+    let summary = tr_args(
+        "dialog-replace-all-summary",
+        &[
+            ("files", ArgValue::Int(report.replaced_files.saturating_add(untitled_stats.0) as i64)),
+            ("hits", ArgValue::Int(report.replaced_matches.saturating_add(untitled_stats.1) as i64)),
+            ("reloaded", ArgValue::Int(reloaded as i64)),
+            ("conflicts", ArgValue::Int(conflicts as i64)),
+            ("skipped", ArgValue::Int(report.skipped.len() as i64)),
+            ("failed", ArgValue::Int(report.failed.len() as i64)),
+        ],
     );
     state.shell.w6.search_view.record_reload_actions(actions);
     state.shell.w6.search_view.replace.record_report(report);

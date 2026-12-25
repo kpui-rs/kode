@@ -17,6 +17,7 @@ use super::panes::{
 use super::unified::{UnifiedViewport, emit_unified, visual_row_count_wrapped};
 use super::viewport::{format_clipped_display, wrap_line_segments};
 use crate::workbench_app::controller::{DiffViewData, GitLogController};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::ListViewport;
 
 const MAX_SIDE_BY_SIDE_CHARS: usize = 54;
@@ -59,7 +60,8 @@ pub(super) fn emit_rows(
     };
     writer.container(parent, styles.diff_scroll, |writer| {
         if diff.rows.is_empty() {
-            writer.text_static(parent.child(1), context.styles.text.dim, "无差异");
+            let msg = tr("git-diff-no-changes");
+            writer.text_styled(parent.child(1), context.styles.text.dim, &msg);
             return;
         }
         if diff.layout == DiffViewLayout::SideBySide {

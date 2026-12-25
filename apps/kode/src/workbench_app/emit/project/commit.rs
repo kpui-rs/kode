@@ -176,7 +176,8 @@ fn emit_update_banner(
     update: &crate::workbench_app::shell_state::UpdatePromptState,
 ) {
     writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
-        writer.text_static(node.child(1), context.styles.text.warn, update.title);
+        let title = crate::workbench_app::i18n::tr(update.title);
+        writer.text_styled(node.child(1), context.styles.text.warn, &title);
         writer.text_styled(node.child(2), context.styles.text.dim, &update.message);
         writer.container(node.child(3), context.styles.shell.frame.fit_row, |writer| {
             for (idx, (label, primary, msg)) in [

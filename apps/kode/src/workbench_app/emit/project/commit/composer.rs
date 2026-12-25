@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use kode_core::i18n::ArgValue;
 use kode_git::{CommitPanelMode, UndoLastCommitPlan, plan_undo_last_commit};
 use kpui::kit::MultilineTextInput;
 use kpui::kernel::FocusSpec;
@@ -14,6 +15,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::actions::CommitE2Msg;
 use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
 /// Minimum composer height (`2 * 20px + 6px * 2`).
@@ -105,7 +107,7 @@ impl CommitComposerState {
             amend: false,
             reformat_changed: false,
             input: MultilineTextInput::new("")
-                .with_placeholder("Commit message…")
+                .with_placeholder(tr("git-commit-placeholder"))
                 .with_min_height(COMPOSER_MIN_HEIGHT_PX),
             stashed_new_draft: None,
             message_history: VecDeque::new(),
@@ -232,7 +234,8 @@ pub(crate) fn emit_composer(
                 context.styles.text.muted
             };
             writer.text_static(node.child(3), style, glyph);
-            writer.text_static(node.child(4), context.styles.text.body, " 修正(M)");
+            let amend_label = format!(" {}", tr("git-amend-label"));
+            writer.text_styled(node.child(4), context.styles.text.body, &amend_label);
             writer.end();
 
             let (len, warns, over) = composer.subject_ruler();
@@ -260,7 +263,10 @@ pub(crate) fn emit_composer(
 
         // Action row: Commit (N) + Commit & Push...
         writer.container(node.child(12), context.styles.shell.frame.fit_row, |writer| {
-            let commit_label = format!("提交 ({checked_count})");
+            let commit_label = tr_args(
+                "git-commit-btn-count",
+                &[("count", ArgValue::Int(checked_count as i64))],
+            );
             text_button(
                 writer,
                 node.child(13),
@@ -269,12 +275,12 @@ pub(crate) fn emit_composer(
                 context.styles.text.white,
                 command_action(context, Command::CommitSelected),
             );
-            let push_label = "提交并推送(P)...";
+            let push_label = tr("git-commit-and-push-btn");
             text_button(
                 writer,
                 node.child(14),
-                context.styles.shell.controls.button_for(push_label, false),
-                push_label,
+                context.styles.shell.controls.button_for(&push_label, false),
+                &push_label,
                 context.styles.text.body,
                 context
                     .routes
@@ -333,21 +339,31 @@ fn emit_undo_last_commit_bar(
         .undo_snapshot
         .as_ref()
         .and_then(|snap| match (&snap.head_short_oid, &snap.head_subject) {
-            (Some(short), Some(subject)) => Some(format!("上次: {short} {subject}")),
-            (Some(short), None) => Some(format!("上次: {short}")),
+            (Some(short), Some(subject)) => Some(tr_args(
+                "git-last-commit-full",
+                &[
+                    ("short", ArgValue::Str(short)),
+                    ("subject", ArgValue::Str(subject)),
+                ],
+            )),
+            (Some(short), None) => Some(tr_args(
+                "git-last-commit-short",
+                &[("short", ArgValue::Str(short))],
+            )),
             _ => None,
         })
-        .unwrap_or_else(|| "上次提交".to_owned());
+        .unwrap_or_else(|| tr("git-last-commit-fallback"));
     match plan {
         UndoLastCommitPlan::Hidden => {}
         UndoLastCommitPlan::SoftResetHeadParent { .. } => {
             writer.container(node, context.styles.shell.frame.fit_row, |writer| {
                 writer.text_styled(node.child(1), context.styles.text.dim, &label);
+                let undo_label = tr("git-undo-btn");
                 text_button(
                     writer,
                     node.child(2),
-                    context.styles.shell.controls.button_for("撤销", false),
-                    "撤销",
+                    context.styles.shell.controls.button_for(&undo_label, false),
+                    &undo_label,
                     context.styles.text.accent,
                     context
                         .routes

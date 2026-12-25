@@ -4,6 +4,7 @@
 
 mod filter_bar;
 
+use kode_core::i18n::ArgValue;
 use kode_git::{GitLogCommit, GraphRowLayout, MAX_VISIBLE_LANES, RefBadgeKind, merge_commit_refs};
 use kpui::prelude::{NodeKey, SlotWriter};
 
@@ -15,6 +16,7 @@ use super::graph_lanes_ui::{
 };
 use super::popups::{GitLogW9Routes, emit_repo_op_banner};
 use super::log_models::{VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::G3Command;
 
 /// Computes visible graph rows from real committed `kode/git_log/root` height.
@@ -48,21 +50,15 @@ pub(super) fn emit(
             emit_repo_op_banner(writer, context, node.child(9), banner, routes);
         }
         if !data.available {
-            writer.text_static(
-                node.child(3),
-                context.styles.text.dim,
-                "打开 Git 仓库以查看提交历史",
-            );
+            let msg = tr("git-log-open-repo");
+            writer.text_styled(node.child(3), context.styles.text.dim, &msg);
             return;
         }
         let visible_budget = visible_commit_budget(context);
         let show_virtual = start == 0 && data.virtual_uncommitted.is_some();
         if data.commits.is_empty() && !show_virtual {
-            writer.text_static(
-                node.child(4),
-                context.styles.text.dim,
-                "没有匹配当前筛选条件的提交",
-            );
+            let msg = tr("git-log-no-matches");
+            writer.text_styled(node.child(4), context.styles.text.dim, &msg);
         } else {
             emit_commit_rows(
                 writer,
@@ -143,7 +139,10 @@ fn emit_overflow_ref_popover(
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, styles.log_options_bar, |writer| {
-        let heading = format!("全部引用 ({})", refs.len());
+        let heading = tr_args(
+            "git-log-all-refs",
+            &[("count", ArgValue::Int(refs.len() as i64))],
+        );
         writer.text_styled(node.child(1), context.styles.text.dim, &heading);
         for (idx, r) in refs.iter().enumerate() {
             writer.text_styled(node.child(10 + idx as u64), context.styles.text.body, r);
@@ -202,14 +201,18 @@ fn emit_virtual_uncommitted_row(
         };
         writer.text_styled(node.child(2).child(1), badge_fg, &badge);
     });
-    writer.text_static(
+    let summary_label = row.summary_label();
+    writer.text_styled(
         node.child(3),
         context.styles.text.title,
-        row.summary_label(),
+        &summary_label,
     );
     spacer(writer, context, node.child(4));
     let meta = if row.conflict_count > 0 {
-        format!("冲突 {}", row.conflict_count)
+        tr_args(
+            "git-log-conflict-badge",
+            &[("count", ArgValue::Int(row.conflict_count as i64))],
+        )
     } else {
         format!(
             "+{} ~{} ?{}",
@@ -235,20 +238,23 @@ fn emit_pagination_footer(
             let prev = node.child(1);
             writer.begin_container(prev, styles.diff_badge);
             writer.on_click(g3_action(context, G3Command::GitLogGraphPageUp));
-            writer.text_static(prev.child(1), context.styles.text.accent, "上一页");
+            let prev_label = tr("git-log-prev-page");
+            writer.text_styled(prev.child(1), context.styles.text.accent, &prev_label);
             writer.end();
         }
         if data.has_more {
             let more = node.child(3);
             writer.begin_container(more, styles.diff_badge);
             writer.on_click(g3_action(context, G3Command::GitLogLoadMore));
-            writer.text_static(more.child(1), context.styles.text.accent, "加载更多提交…");
+            let more_label = tr("git-log-load-more");
+            writer.text_styled(more.child(1), context.styles.text.accent, &more_label);
             writer.end();
         } else if end < data.commits.len() {
             let next = node.child(2);
             writer.begin_container(next, styles.diff_badge);
             writer.on_click(g3_action(context, G3Command::GitLogGraphPageDown));
-            writer.text_static(next.child(1), context.styles.text.accent, "下一页");
+            let next_label = tr("git-log-next-page");
+            writer.text_styled(next.child(1), context.styles.text.accent, &next_label);
             writer.end();
         }
         spacer(writer, context, node.child(4));

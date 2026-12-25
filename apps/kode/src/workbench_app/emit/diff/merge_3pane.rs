@@ -3,11 +3,13 @@
 
 //! Full-width 3-Pane Merge workbench (`PANE_MIN = 240px`, dual `48px` Bezier transfer ribbons, `44px` footer).
 
+use kode_core::i18n::ArgValue;
 use kode_git::ThreeWayMergeState;
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::ribbons::BezierRibbon;
 use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Minimum width of each pane inside the full-width 3-Pane Merge view (logical px).
 #[cfg_attr(not(test), allow(dead_code, reason = "Layout constraint used by 3-Pane Merge splitter sizing"))]
@@ -81,12 +83,12 @@ pub(crate) const fn merge_transfer_ribbon(
     )
 }
 
-/// Labels exposed by the inline editor conflict action strip above `<<<<<<<` markers.
-pub(crate) const INLINE_CONFLICT_ACTIONS: [&str; 4] = [
-    "Accept Current",
-    "Accept Incoming",
-    "Accept Both",
-    "3-Pane Merge",
+/// Fluent keys exposed by the inline editor conflict action strip above `<<<<<<<` markers.
+pub(crate) const INLINE_CONFLICT_ACTION_KEYS: [&str; 4] = [
+    "git-merge-inline-accept-current",
+    "git-merge-inline-accept-incoming",
+    "git-merge-inline-accept-both",
+    "git-merge-inline-3pane",
 ];
 
 /// Emits the compact inline conflict action strip above a `<<<<<<<` marker in the editor.
@@ -98,15 +100,19 @@ pub(crate) fn emit_inline_conflict_strip(
     actions: [Option<BoundAction>; 4],
 ) {
     let styles = &context.styles.shell.git_diff;
-    let badge = format!("{unresolved_count} conflict(s) remaining");
+    let badge = tr_args(
+        "git-merge-inline-remaining",
+        &[("count", ArgValue::Int(unresolved_count as i64))],
+    );
     writer.container(node, styles.diff_fold_bar, |writer| {
-        for (idx, label) in INLINE_CONFLICT_ACTIONS.iter().enumerate() {
+        for (idx, key) in INLINE_CONFLICT_ACTION_KEYS.iter().enumerate() {
             let chip = node.child(idx as u64 + 1);
             writer.begin_container(chip, styles.log_chip);
             if let Some(bound) = actions[idx] {
                 writer.on_click(bound);
             }
-            writer.text_static(chip.child(1), context.styles.text.inherit_sm, label);
+            let label = tr(key);
+            writer.text_styled(chip.child(1), context.styles.text.inherit_sm, &label);
             writer.end();
         }
         writer.text_styled(node.child(10), context.styles.text.warn, &badge);
@@ -125,25 +131,32 @@ pub(crate) fn emit_merge_3pane_shell(
     let styles = &context.styles.shell.git_diff;
     let (resolved, unresolved) = state.conflict_counts();
     let header_title = if state.no_common_ancestor {
-        "Current (HEAD) | Result | Incoming (No common ancestor)"
+        tr("git-merge-header-no-base")
     } else if state.readonly_commit_review {
-        "Parent 1 | Merge Result (Read-Only) | Parent 2"
+        tr("git-merge-header-readonly")
     } else {
-        "Current (HEAD) | Result (Editable) | Incoming"
+        tr("git-merge-header-editable")
     };
     writer.container(node, styles.diff_scroll, |writer| {
         let hdr = node.child(1);
         writer.container(hdr, styles.diff_header_row, |writer| {
-            writer.text_static(hdr.child(1), context.styles.text.muted, header_title);
+            writer.text_styled(hdr.child(1), context.styles.text.muted, &header_title);
         });
         let footer = node.child(2);
         writer.container(footer, styles.diff_toolbar, |writer| {
-            let status = format!("Resolved: {resolved} · Remaining: {unresolved}");
+            let status = tr_args(
+                "git-merge-footer-status",
+                &[
+                    ("resolved", ArgValue::Int(resolved as i64)),
+                    ("remaining", ArgValue::Int(unresolved as i64)),
+                ],
+            );
             writer.text_styled(footer.child(1), context.styles.text.muted, &status);
             if let Some(cancel) = cancel_action {
                 writer.begin_container(footer.child(2), styles.log_chip);
                 writer.on_click(cancel);
-                writer.text_static(footer.child(2).child(1), context.styles.text.inherit_sm, "Cancel");
+                let cancel_label = tr("common-cancel");
+                writer.text_styled(footer.child(2).child(1), context.styles.text.inherit_sm, &cancel_label);
                 writer.end();
             }
             if !state.readonly_commit_review && unresolved == 0 {
@@ -151,10 +164,11 @@ pub(crate) fn emit_merge_3pane_shell(
                 if let Some(apply) = apply_action {
                     writer.on_click(apply);
                 }
-                writer.text_static(
+                let apply_label = tr("git-merge-apply-resolved");
+                writer.text_styled(
                     footer.child(3).child(1),
                     context.styles.text.inherit_sm,
-                    "Apply & Mark Resolved",
+                    &apply_label,
                 );
                 writer.end();
             }

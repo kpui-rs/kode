@@ -5,9 +5,11 @@
 
 use std::time::{Duration, Instant};
 
+use kode_core::i18n::ArgValue;
 use kpui::prelude::{BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, icon_button};
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Top context row height of the v5 2-Row Diff Header (logical px).
 #[allow(dead_code, reason = "Used by standalone emit_two_row_header wrapper")]
@@ -163,7 +165,8 @@ pub(crate) fn emit_two_row_header(
             {
                 writer.begin_container(r1.child(2), styles.log_chip);
                 writer.on_click(action);
-                writer.text_static(r1.child(2).child(1), context.styles.text.inherit_sm, "← Back to Log");
+                let back_label = tr("git-diff-back-to-log");
+                writer.text_styled(r1.child(2).child(1), context.styles.text.inherit_sm, &back_label);
                 writer.end();
             }
         });
@@ -187,7 +190,8 @@ pub(crate) fn emit_row2_header(
             writer.text_styled(r2.child(1).child(1), context.styles.text.muted, props.left_rev);
         });
         writer.container(r2.child(2), styles.diff_gutter, |writer| {
-            writer.text_static(r2.child(2).child(1), context.styles.text.dim, "Ln · Ln");
+            let ln_label = tr("git-diff-ln-ln");
+            writer.text_styled(r2.child(2).child(1), context.styles.text.dim, &ln_label);
         });
         writer.container(r2.child(3), styles.diff_half_header, |writer| {
             writer.text_styled(r2.child(3).child(1), context.styles.text.muted, props.right_rev);
@@ -204,7 +208,10 @@ pub(crate) fn emit_row2_header(
             if props.selected_line_count > 0
                 && let Some(action) = props.stage_selected
             {
-                let label = format!("Stage ({})", props.selected_line_count);
+                let label = tr_args(
+                    "git-diff-stage-count",
+                    &[("count", ArgValue::Int(props.selected_line_count as i64))],
+                );
                 writer.begin_container(r2.child(3).child(9), styles.log_chip_active);
                 writer.on_click(action);
                 writer.text_styled(r2.child(3).child(9).child(1), context.styles.text.inherit_sm, &label);

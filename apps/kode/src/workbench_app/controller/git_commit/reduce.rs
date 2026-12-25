@@ -2,9 +2,11 @@
 
 //! Reducer wiring for Commit panel tri-state staging, push retries, updates, and branch popup.
 
+use kode_core::i18n::ArgValue;
 use kode_git::{PushOutcome, StageCheckState, UpdateOutcome};
 
 use super::{CommitExecution, CommitPushMode};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{
     ActiveInput, CommitActionPrompt, PanelId, PendingPushRetry, PopupKind, UpdatePromptState,
@@ -146,7 +148,7 @@ fn handle_toggle_stage_file(state: &mut WorkbenchState, id: u64) -> Result<(), S
     };
     match stage_state {
         Some(StageCheckState::Conflict) => {
-            state.shell.notice = Some(format!("冲突文件需先解决冲突后再暂存: {path}"));
+            state.shell.notice = Some(tr_args("git-stage-conflict", &[("path", ArgValue::Str(&path))]));
             Ok(())
         }
         Some(StageCheckState::PartiallyStaged) => {
@@ -225,7 +227,7 @@ fn handle_toggle_stage_folder(state: &mut WorkbenchState, id: u64) -> Result<(),
     if !fully_staged {
         if let Some(path) = has_conflict {
             state.shell.commit_prompt = None;
-            state.shell.notice = Some(format!("目录包含冲突文件，请先解决冲突后再暂存: {path}"));
+            state.shell.notice = Some(tr_args("git-stage-folder-conflict", &[("path", ArgValue::Str(&path))]));
             return Ok(());
         }
         if let Some(path) = partial_path {
@@ -304,9 +306,9 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
             state.shell.pending_push_retry = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
             state.shell.notice = Some(if pushed {
-                format!("已提交并推送 {short}")
+                tr_args("git-committed-and-pushed", &[("short", ArgValue::Str(short))])
             } else {
-                format!("已提交 {short}")
+                tr_args("git-committed", &[("short", ArgValue::Str(short))])
             });
         }
         CommitExecution::HookModified { oid, warning } => {
@@ -317,9 +319,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
             state.shell.pending_push_retry = None;
             state.shell.commit_warning = Some(warning);
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(format!(
-                "已提交 {short}（提交状态异常或被 Hook 修改，已暂停自动推送）"
-            ));
+            state.shell.notice = Some(tr_args("git-committed-hook", &[("short", ArgValue::Str(short))]));
         }
         CommitExecution::CommittedPushPending {
             oid,
@@ -341,7 +341,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
                 reason: reason.clone(),
                 rejected,
             });
-            state.shell.notice = Some(format!("提交 {short} 成功，推送失败：{reason}"));
+            state.shell.notice = Some(tr_args("git-committed-push-failed", &[("short", ArgValue::Str(short)), ("reason", ArgValue::Str(&reason))]));
         }
     }
     crate::workbench_app::emit::project::commit::actions::refresh_undo_snapshot(state);
@@ -377,7 +377,7 @@ fn record_push_outcome(state: &mut WorkbenchState, outcome: PushOutcome) {
         PushOutcome::Pushed { oid, branch, .. } => {
             state.shell.pending_push_retry = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(format!("已推送 {short} -> {branch}"));
+            state.shell.notice = Some(tr_args("git-pushed-ref", &[("short", ArgValue::Str(short)), ("branch", ArgValue::Str(&branch))]));
         }
         PushOutcome::Rejected {
             oid,
@@ -392,7 +392,7 @@ fn record_push_outcome(state: &mut WorkbenchState, outcome: PushOutcome) {
                 reason: reason.clone(),
                 rejected: true,
             });
-            state.shell.notice = Some(format!("推送被拒绝（未强推）：{reason}"));
+            state.shell.notice = Some(tr_args("git-push-rejected-no-force", &[("reason", ArgValue::Str(&reason))]));
         }
         PushOutcome::Failed {
             oid,
@@ -407,7 +407,7 @@ fn record_push_outcome(state: &mut WorkbenchState, outcome: PushOutcome) {
                 reason: reason.clone(),
                 rejected: false,
             });
-            state.shell.notice = Some(format!("推送失败：{reason}"));
+            state.shell.notice = Some(tr_args("git-push-failed", &[("reason", ArgValue::Str(&reason))]));
         }
         _ => {}
     }
@@ -423,29 +423,29 @@ fn run_update_project(state: &mut WorkbenchState) -> Result<(), String> {
     match outcome {
         UpdateOutcome::AlreadyUpToDate => {
             state.shell.update_prompt = None;
-            state.shell.notice = Some("项目已是最新状态".to_owned());
+            state.shell.notice = Some(tr("git-update-up-to-date"));
         }
         UpdateOutcome::FastForwarded { to, .. } => {
             state.shell.update_prompt = None;
             let short = to.as_str().get(..7).unwrap_or(to.as_str());
-            state.shell.notice = Some(format!("已快进更新至 {short}"));
+            state.shell.notice = Some(tr_args("git-update-ff", &[("short", ArgValue::Str(short))]));
         }
         UpdateOutcome::Diverged { message } => {
             state.shell.update_prompt = Some(UpdatePromptState {
-                title: "分支已分叉（请选择 Rebase / Merge 或取消）",
+                title: "git-update-diverged-title",
                 message: message.clone(),
             });
-            state.shell.notice = Some(format!("更新已暂停：分支已分叉 ({message})"));
+            state.shell.notice = Some(tr_args("git-update-diverged-notice", &[("message", ArgValue::Str(&message))]));
         }
         UpdateOutcome::NoUpstream { message } => {
             state.shell.update_prompt = Some(UpdatePromptState {
-                title: "未配置上游追踪分支",
+                title: "git-update-no-upstream-title",
                 message: message.clone(),
             });
-            state.shell.notice = Some(format!("更新失败：{message}"));
+            state.shell.notice = Some(tr_args("git-update-failed", &[("message", ArgValue::Str(&message))]));
         }
         UpdateOutcome::Failed { message } => {
-            state.shell.notice = Some(format!("更新失败：{message}"));
+            state.shell.notice = Some(tr_args("git-update-failed", &[("message", ArgValue::Str(&message))]));
         }
         _ => {}
     }
@@ -474,9 +474,9 @@ fn run_create_branch(state: &mut WorkbenchState) -> Result<(), String> {
             state.shell.w6.pending_branch_base = None;
             state.shell.close_popup();
             state.shell.notice = Some(if checkout {
-                format!("已创建并切换到分支 {created}")
+                tr_args("git-branch-created-switched", &[("name", ArgValue::Str(&created))])
             } else {
-                format!("已创建分支 {created}")
+                tr_args("git-branch-created", &[("name", ArgValue::Str(&created))])
             });
         }
         Err(error) => {
@@ -494,6 +494,6 @@ fn handle_checkout_branch(state: &mut WorkbenchState, id: u64) -> Result<(), Str
         .map_err(|_| "workbench controller is already borrowed".to_owned())?
         .checkout_branch_named(&target)?;
     state.shell.close_popup();
-    state.shell.notice = Some(format!("已切换至分支 {switched}"));
+    state.shell.notice = Some(tr_args("git-branch-switched", &[("name", ArgValue::Str(&switched))]));
     Ok(())
 }
