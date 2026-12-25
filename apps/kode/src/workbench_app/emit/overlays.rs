@@ -13,7 +13,9 @@ pub(crate) mod interactive_rebase;
 pub(crate) mod keymap_settings;
 pub(crate) mod lsp_popups;
 mod menu;
+pub(crate) mod modal_dialog;
 pub(crate) mod mru_switcher;
+pub(crate) mod plugin_consent;
 pub(crate) mod project_switcher;
 pub(crate) mod push_preview;
 mod prompt;
@@ -22,6 +24,7 @@ mod settings;
 pub(crate) mod shortcuts_modal;
 pub(crate) mod stripe_menu;
 pub(crate) mod terminal_menu;
+pub(crate) mod toasts;
 pub(crate) mod tooltip;
 
 use kpui::prelude::SlotWriter;
@@ -100,8 +103,25 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     emit_w10_overlays(writer, context);
     push_preview::emit(writer, context);
     mru_switcher::emit(writer, context);
+    emit_feedback_overlays(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);
+}
+
+/// Emits live right-top Toast stack (bridging `shell.notice`) and any active consent modal.
+fn emit_feedback_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let mut store = crate::workbench_app::services::notifications::NotificationStore::new();
+    store.bridge_legacy_notice(context.shell.notice.as_deref(), 0);
+    toasts::emit_toasts(writer, context, &store);
+    toasts::emit_notifications_drawer(writer, context, &store);
+    let plugin_state = plugin_consent::PluginGuiState::new("kode.reference", "0.1.0", Vec::new());
+    plugin_consent::emit_consent_dialog(
+        writer,
+        context,
+        &plugin_state,
+        super::common::command_action(context, crate::workbench_app::messages::Command::CloseOverlays),
+        super::common::command_action(context, crate::workbench_app::messages::Command::CloseOverlays),
+    );
 }
 
 /// Emits Wave 10 stripe context menu, searchable shortcuts modal, and 350ms hover tooltip.
