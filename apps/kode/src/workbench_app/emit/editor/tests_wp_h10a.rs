@@ -333,3 +333,64 @@ fn wp_h10a_command_palette_uses_canonical_idea_shortcut_hints() {
         );
     }
 }
+
+#[test]
+fn wp_h16_gutter_skips_non_git_dir_and_negative_caches_untracked_file() {
+    use super::gutter_diff;
+
+    // Non-git workspace must never spawn git show for Welcome or real files.
+    let plain_dir = make_temp_dir("h16-non-git");
+    fs::write(plain_dir.join("notes.txt"), "hello\n").unwrap_or_else(|e| panic!("{e}"));
+    let plain_ctrl = KodeWorkbench::new(&plain_dir).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!plain_ctrl.is_git_repo());
+    let mut plain_state = WorkbenchState::new(
+        std::rc::Rc::new(std::cell::RefCell::new(plain_ctrl)),
+        WindowId::INVALID,
+    );
+    gutter_diff::ensure_head_blob_requested(&mut plain_state, None);
+    assert!(!gutter_diff::is_head_request_in_flight(&plain_state));
+    let _ = plain_state.controller.borrow_mut().open_file_at("notes.txt", 1, 1);
+    gutter_diff::ensure_head_blob_requested(&mut plain_state, None);
+    assert!(!gutter_diff::is_head_request_in_flight(&plain_state));
+    assert!(gutter_diff::cached_base_blob_entry(&plain_state).is_none());
+    let _ = fs::remove_dir_all(&plain_dir);
+
+    // Untracked file in a real git repo fetches HEAD blob once and negative-caches None.
+    let git_dir = make_temp_dir("h16-untracked");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&git_dir)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?} failed: {e}"));
+        assert!(out.status.success());
+    };
+    run_git(&["init"]);
+    fs::write(git_dir.join("scratch.rs"), "fn scratch() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    let git_ctrl = KodeWorkbench::new(&git_dir).unwrap_or_else(|e| panic!("{e}"));
+    assert!(git_ctrl.is_git_repo());
+    let mut git_state = WorkbenchState::new(
+        std::rc::Rc::new(std::cell::RefCell::new(git_ctrl)),
+        WindowId::INVALID,
+    );
+    let _ = git_state.controller.borrow_mut().open_file_at("scratch.rs", 1, 1);
+    gutter_diff::ensure_head_blob_requested(&mut git_state, None);
+    assert!(gutter_diff::is_head_request_in_flight(&git_state));
+    for _ in 0..200 {
+        let _ = gutter_diff::poll_gutter_async(&mut git_state);
+        if !gutter_diff::is_head_request_in_flight(&git_state) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        gutter_diff::cached_base_blob_entry(&git_state),
+        Some(("scratch.rs".to_owned(), None))
+    );
+    // Repeated wake calls must never re-spawn git show for the negative-cached file.
+    for _ in 0..5 {
+        gutter_diff::ensure_head_blob_requested(&mut git_state, None);
+        assert!(!gutter_diff::is_head_request_in_flight(&git_state));
+    }
+    let _ = fs::remove_dir_all(&git_dir);
+}

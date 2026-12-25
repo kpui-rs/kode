@@ -37,7 +37,8 @@ struct GutterChannel {
     rx: Receiver<GutterJobResult>,
     in_flight_head: Option<String>,
     in_flight_blame: Option<String>,
-    base_blob: Option<(String, String)>,
+    /// Cached HEAD blob per repo-relative path; inner `None` negative-caches missing/untracked files.
+    base_blob: Option<(String, Option<String>)>,
 }
 
 impl Default for GutterChannel {
@@ -163,7 +164,7 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
         match item {
             GutterJobResult::HeadBlob { rel_path, text } => {
                 if let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() {
-                    guard.base_blob = text.map(|blob| (rel_path, blob));
+                    guard.base_blob = Some((rel_path, text));
                 }
                 changed |= recompute_active_gutter(state);
             }
@@ -190,7 +191,12 @@ pub(crate) fn recompute_active_gutter(state: &mut WorkbenchState) -> bool {
         .inner
         .lock()
         .ok()
-        .and_then(|g| g.base_blob.as_ref().filter(|(p, _)| p == &rel_path).map(|(_, b)| b.clone()));
+        .and_then(|g| {
+            g.base_blob
+                .as_ref()
+                .filter(|(p, _)| p == &rel_path)
+                .and_then(|(_, b)| b.clone())
+        });
     let Some(base_text) = base_blob else {
         return false;
     };
@@ -259,12 +265,42 @@ pub(crate) fn emit_gutter_diff_popup_if_open(
 
 fn active_repo_rel_path(state: &WorkbenchState) -> Option<(PathBuf, String)> {
     let c = state.controller.try_borrow().ok()?;
+    if !c.is_git_repo() {
+        return None;
+    }
+    // Skip synthetic tabs (e.g. Welcome or untitled buffers) with no backing file on disk.
+    c.active_tab()?.buffer().metadata().path()?;
     let rel = c.active_display_path()?;
     if rel.is_empty() || rel.starts_with("untitled") {
         return None;
     }
     let root = PathBuf::from(c.workspace_root_str());
     Some((root, rel.replace('\\', "/")))
+}
+
+/// Reports whether a HEAD-blob request is currently in flight (test inspection helper).
+#[cfg(test)]
+pub(crate) fn is_head_request_in_flight(state: &WorkbenchState) -> bool {
+    state
+        .shell
+        .w6
+        .git_gutter_sync
+        .inner
+        .lock()
+        .is_ok_and(|g| g.in_flight_head.is_some())
+}
+
+/// Returns the negative-cache-aware base blob slot for `rel_path` (test inspection helper).
+#[cfg(test)]
+pub(crate) fn cached_base_blob_entry(state: &WorkbenchState) -> Option<(String, Option<String>)> {
+    state
+        .shell
+        .w6
+        .git_gutter_sync
+        .inner
+        .lock()
+        .ok()
+        .and_then(|g| g.base_blob.clone())
 }
 
 fn diff_lines_lcs(base: &[&str], cur: &[&str]) -> (BTreeMap<u64, GitLineStatus>, Vec<GitHunkInfo>) {

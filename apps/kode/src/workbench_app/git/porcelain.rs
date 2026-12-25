@@ -213,7 +213,13 @@ pub(crate) fn fetch_and_record_status_v2(
     service: Option<&SharedGitService>,
 ) -> Result<(ParsedPorcelainSnapshot, u64), String> {
     let started = Instant::now();
-    let status_out = Command::new("git")
+    let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let status_out = cmd
         .arg("-C")
         .arg(root)
         .env("GIT_OPTIONAL_LOCKS", "0")

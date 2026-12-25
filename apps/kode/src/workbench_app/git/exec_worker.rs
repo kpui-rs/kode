@@ -128,6 +128,11 @@ fn execute_git(
     literal_pathspecs: bool,
 ) -> Result<GitOpResult, String> {
     let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
     if literal_pathspecs {

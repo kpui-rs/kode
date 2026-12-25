@@ -123,7 +123,7 @@ pub fn parse_worktree_list_porcelain(raw: &str) -> Vec<WorktreeEntry> {
 
 /// Lists all main and linked worktrees for `repo`.
 pub fn list_worktrees(repo: &GitCliRepo) -> Result<Vec<WorktreeEntry>, GitError> {
-    let output = Command::new("git")
+    let output = crate::git::command::new_git_command()
         .arg("-C")
         .arg(repo.worktree_dir())
         .args(["worktree", "list", "--porcelain"])
@@ -150,7 +150,7 @@ pub fn add_worktree(
     branch_or_ref: &str,
     create_branch: bool,
 ) -> Result<(), GitError> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::git::command::new_git_command();
     cmd.arg("-C").arg(repo.worktree_dir()).arg("worktree").arg("add");
     if create_branch {
         cmd.arg("-b").arg(branch_or_ref).arg(target_path);
@@ -176,7 +176,7 @@ pub fn lock_worktree(
     target_path: &Path,
     reason: Option<&str>,
 ) -> Result<(), GitError> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::git::command::new_git_command();
     cmd.arg("-C").arg(repo.worktree_dir()).args(["worktree", "lock"]);
     if let Some(text) = reason {
         cmd.args(["--reason", text]);
@@ -187,7 +187,7 @@ pub fn lock_worktree(
 
 /// Unlocks a previously locked linked worktree.
 pub fn unlock_worktree(repo: &GitCliRepo, target_path: &Path) -> Result<(), GitError> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::git::command::new_git_command();
     cmd.arg("-C")
         .arg(repo.worktree_dir())
         .args(["worktree", "unlock"])
@@ -201,7 +201,7 @@ pub fn remove_worktree(
     target_path: &Path,
     force: bool,
 ) -> Result<(), GitError> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::git::command::new_git_command();
     cmd.arg("-C").arg(repo.worktree_dir()).args(["worktree", "remove"]);
     if force {
         cmd.arg("--force");
@@ -212,7 +212,7 @@ pub fn remove_worktree(
 
 /// Prunes stale linked worktree metadata records.
 pub fn prune_worktrees(repo: &GitCliRepo) -> Result<(), GitError> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::git::command::new_git_command();
     cmd.arg("-C")
         .arg(repo.worktree_dir())
         .args(["worktree", "prune"]);

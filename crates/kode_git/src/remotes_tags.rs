@@ -4,7 +4,6 @@
 //! Remotes CRUD (`add`/`edit`/`rename`/`remove`/`fetch`) and Tags CRUD (lightweight/annotated/push/delete).
 
 use std::collections::BTreeMap;
-use std::process::Command;
 
 use crate::{GitCliRepo, GitError, redact_sensitive_text};
 
@@ -170,7 +169,7 @@ pub fn delete_remote_tag(repo: &GitCliRepo, remote: &str, tag_name: &str) -> Res
 }
 
 fn run_git(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let output = Command::new("git")
+    let output = crate::git::command::new_git_command()
         .arg("-C")
         .arg(repo.worktree_dir())
         .args(args)

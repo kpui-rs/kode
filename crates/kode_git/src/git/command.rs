@@ -59,6 +59,21 @@ pub(crate) fn run(
     )
 }
 
+/// Win32 creation flag preventing GUI processes from flashing visible console windows.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Constructs a `git` command configured to stay windowless on Windows GUI hosts.
+pub(crate) fn new_git_command() -> Command {
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// Runs Git with explicit per-stream output bounds while draining pipes concurrently.
 pub(super) fn run_bounded(
     directory: &Path,
@@ -69,7 +84,7 @@ pub(super) fn run_bounded(
     command_name: &'static str,
 ) -> Result<Output, GitError> {
     let cli_dir = git_compatible_path(directory)?;
-    let mut command = Command::new("git");
+    let mut command = new_git_command();
     command.current_dir(cli_dir).args(arguments);
     clear_inherited_git_env(&mut command);
     command

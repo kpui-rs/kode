@@ -157,6 +157,11 @@ impl KodeWorkbench {
     #[cfg(test)]
     pub(crate) fn git_service_for_test(&self) -> Option<std::sync::Arc<kode_git::SharedGitService>> { self.git_service.clone() }
 
+    /// Returns whether the active workspace belongs to a Git repository.
+    pub(crate) const fn is_git_repo(&self) -> bool {
+        self.git_service.is_some()
+    }
+
     /// Returns whether a rich preview snapshot is currently mounted in the center card.
     pub(crate) fn has_preview_snapshot(&self) -> bool {
         self.preview.snapshot().is_some()
@@ -170,11 +175,7 @@ impl KodeWorkbench {
         let search_changed = self.poll_search_changed();
         let terminal_changed = self.terminal.poll_deltas();
         let now = std::time::Instant::now();
-        if explorer_applied > 0
-            && let Some(svc) = &self.git_service
-        {
-            svc.notify_fs_change(now, false);
-        }
+        // Explorer directory hydration is read-only; do not treat it as an on-disk FS edit.
         let mut git_watcher_changed = self.git.poll_async_refresh();
         let async_git = self.git_log.poll_async_git();
         if async_git.refresh_panel { self.refresh_git_state(); }
