@@ -22,7 +22,8 @@ use super::context_menu::{AnchorSlot, emit_anchored_popup};
 use crate::explorer::recent::{RecentProjectsService, format_dimmed_path, is_active_workspace};
 use crate::workbench_app::messages::Command;
 
-const MAX_DIMMED_PATH_CHARS: usize = 36;
+const MAX_DISPLAY_NAME_CHARS: usize = 18;
+const MAX_DIMMED_PATH_CHARS: usize = 18;
 
 /// Interactive bindings supplied by the host shell when rendering the Project Switcher.
 #[derive(Clone, Copy, Debug)]
@@ -166,6 +167,7 @@ fn emit_recent_row(
             context.styles.text.muted
         },
     );
+    let display_name = truncate_display_name(&entry.display_name, MAX_DISPLAY_NAME_CHARS);
     writer.text_styled(
         row.child(2),
         if active {
@@ -173,12 +175,12 @@ fn emit_recent_row(
         } else {
             context.styles.text.body
         },
-        &entry.display_name,
+        &display_name,
     );
     spacer(writer, context, row.child(3));
     if active {
         writer.text_static(row.child(4), context.styles.text.accent, "当前");
-    } else {
+    } else if entry.display_name.chars().count() <= 14 {
         let dimmed = format_dimmed_path(&entry.path, MAX_DIMMED_PATH_CHARS);
         writer.text_styled(row.child(5), context.styles.text.dim, &dimmed);
     }
@@ -204,4 +206,15 @@ fn emit_utility_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, no
     );
     writer.text_static(settings.child(2), context.styles.text.body, "打开设置");
     writer.end();
+}
+
+/// Truncates long project names cleanly at a Unicode scalar boundary inside the switcher card.
+fn truncate_display_name(name: &str, max_chars: usize) -> String {
+    let mut chars = name.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
 }

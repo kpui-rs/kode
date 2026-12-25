@@ -114,7 +114,7 @@ fn emit_panel(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Panel
                     matched_text: hit.matched_text.clone(),
                 })
                 .collect();
-            let empty_snippets = std::collections::BTreeMap::new();
+            let snippets = load_visible_search_snippets(context.workspace_root, &converted_hits);
             let actions = search::SearchPanelActions {
                 toggle_filters: Some(command_action(context, Command::SearchToggleFilter)),
                 focus_include_glob: Some(command_action(context, Command::SearchFocusInclude)),
@@ -135,7 +135,7 @@ fn emit_panel(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Panel
             let state = search::SearchEmitState {
                 view_state: &context.shell.w6.search_view,
                 hits: &converted_hits,
-                snippets: &empty_snippets,
+                snippets: &snippets,
                 styles: Some(&context.styles.search_panel),
                 actions,
             };
@@ -149,4 +149,54 @@ fn emit_panel(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Panel
             misc::emit(writer, context, panel);
         }
     }
+}
+
+/// Reads bounded single-line context snippets for the visible search hits so rows show code context.
+fn load_visible_search_snippets(
+    workspace_root: &str,
+    hits: &[kode_core::search::SearchHit],
+) -> std::collections::BTreeMap<(String, u64, u64), search::tree::SearchHitSnippet> {
+    use std::collections::BTreeMap;
+    let mut file_cache: BTreeMap<&str, Option<String>> = BTreeMap::new();
+    let mut snippets = BTreeMap::new();
+    let root = std::path::Path::new(workspace_root);
+    for hit in hits.iter().take(64) {
+        let entry = file_cache.entry(hit.path.as_str()).or_insert_with(|| {
+            let full = root.join(&hit.path);
+            let meta = std::fs::metadata(&full).ok()?;
+            if meta.len() > 256 * 1024 {
+                return None;
+            }
+            std::fs::read_to_string(&full).ok()
+        });
+        let Some(content) = entry.as_deref() else {
+            continue;
+        };
+        let Some(line_text) = content.lines().nth(hit.line.saturating_sub(1) as usize) else {
+            continue;
+        };
+        let start = hit.column.saturating_sub(1).min(line_text.len() as u64) as usize;
+        let end = start
+            .saturating_add(hit.matched_text.len())
+            .min(line_text.len());
+        let (ms, me) = if line_text.is_char_boundary(start)
+            && line_text.is_char_boundary(end)
+            && &line_text[start..end] == hit.matched_text.as_str()
+        {
+            (start, end)
+        } else if let Some(pos) = line_text.find(hit.matched_text.as_str()) {
+            (pos, pos + hit.matched_text.len())
+        } else {
+            (0, 0)
+        };
+        snippets.insert(
+            (hit.path.replace('\\', "/"), hit.line, hit.column),
+            search::tree::SearchHitSnippet {
+                line_text: line_text.to_owned(),
+                match_start_byte: ms,
+                match_end_byte: me,
+            },
+        );
+    }
+    snippets
 }

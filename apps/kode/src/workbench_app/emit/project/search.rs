@@ -5,7 +5,7 @@
 
 pub(crate) mod styles;
 mod toolbar;
-mod tree;
+pub(crate) mod tree;
 
 #[cfg(test)]
 mod tests;

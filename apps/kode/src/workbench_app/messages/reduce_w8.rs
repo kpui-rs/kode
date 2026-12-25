@@ -105,23 +105,31 @@ pub(super) fn try_reduce_w8(
             state.shell.close_popup();
             state.shell.overflow_zone = None;
             state.shell.w6.explorer_menu_target = None;
-            let path = state
+            let (path, group) = state
                 .controller
                 .try_borrow()
                 .ok()
-                .and_then(|c| c.display_path_for_view(view_id))
-                .unwrap_or_default();
+                .map(|c| {
+                    let path = c.display_path_for_view(view_id).unwrap_or_default();
+                    let group = c.split_layout().group_for_view(view_id).unwrap_or(
+                        crate::workbench_app::controller::split_groups::EditorGroupId::Primary,
+                    );
+                    (path, group)
+                })
+                .unwrap_or((
+                    String::new(),
+                    crate::workbench_app::controller::split_groups::EditorGroupId::Primary,
+                ));
             let anchor = state
                 .shell
                 .w6
                 .last_pointer_pos
                 .map_or((240.0, 80.0), |p| (p.x.0, p.y.0));
-            state.shell.w6.tab_menu.open_at(
-                view_id,
-                crate::workbench_app::controller::split_groups::EditorGroupId::Primary,
-                path,
-                Some(anchor),
-            );
+            state
+                .shell
+                .w6
+                .tab_menu
+                .open_at(view_id, group, path, Some(anchor));
             Ok(None)
         }
         WorkbenchMsg::FocusSplitGroup(group_raw) => {

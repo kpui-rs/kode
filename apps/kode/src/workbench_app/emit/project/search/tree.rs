@@ -25,6 +25,7 @@ const DEFAULT_SNIPPET_MAX_CHARS: usize = 64;
 
 /// Optional trimmed single-line code snippet and exact matched token byte offsets for one hit.
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Bounded single-line context payload for one rendered search hit.
 pub(crate) struct SearchHitSnippet {
     pub(crate) line_text: String,
     pub(crate) match_start_byte: usize,
@@ -342,10 +343,14 @@ fn emit_file_header(
     }
     writer.icon(row_node.child(1), chevron, context.styles.text.muted);
     writer.icon(row_node.child(2), IconId::File, context.styles.text.muted);
-    writer.text_styled(row_node.child(3), context.styles.text.body, basename);
+    let shown_name = truncate_chars(basename, 16);
+    writer.text_styled(row_node.child(3), context.styles.text.body, &shown_name);
     if !parent_dir.is_empty() {
-        let dimmed = truncate_chars(parent_dir, 22);
-        writer.text_styled(row_node.child(4), context.styles.text.dim, &dimmed);
+        let parent_budget = 22_usize.saturating_sub(shown_name.chars().count()).min(12);
+        if parent_budget >= 4 {
+            let dimmed = truncate_left_chars(parent_dir, parent_budget);
+            writer.text_styled(row_node.child(4), context.styles.text.dim, &dimmed);
+        }
     }
     spacer(writer, context, row_node.child(5));
     let badge = hit_count.to_string();
@@ -413,4 +418,15 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     } else {
         prefix
     }
+}
+
+/// Truncates a directory path from the left so the nearest folder stays visible inside narrow docks.
+fn truncate_left_chars(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let tail: String = text.chars().skip(total - keep).collect();
+    format!("…{tail}")
 }

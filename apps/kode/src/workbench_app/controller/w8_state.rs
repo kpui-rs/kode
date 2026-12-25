@@ -37,7 +37,12 @@ impl Wave8ControllerState {
     }
 
     /// Returns a cloned path to the persistent recent-workspaces JSON store if configured.
+    ///
+    /// Disabled under `#[cfg(test)]` so unit tests never pollute the user's real MRU history.
     pub(crate) fn recent_store_path() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         let base = if cfg!(windows) {
             std::env::var_os("APPDATA").map(PathBuf::from)
         } else {
