@@ -222,7 +222,14 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
                     "设置",
                 );
                 if !context.shell.settings.workspace_trusted {
-                    widgets::trust_badge(writer, context, node.child(4), true);
+                    let badge_node = node.child(4);
+                    writer.begin_container(badge_node, context.styles.shell.frame.fit_row);
+                    writer.on_click(command_action(
+                        context,
+                        Command::SettingsToggleWorkspaceTrust,
+                    ));
+                    widgets::trust_badge(writer, context, badge_node.child(1), true);
+                    writer.end();
                 }
             },
         );

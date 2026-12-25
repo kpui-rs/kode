@@ -98,7 +98,7 @@ impl StatusbarStyles {
             text_muted: intern_text(setup, colors.text_muted, false)?,
             text_dim: intern_text(setup, colors.text_dim, false)?,
             picker_card: intern_picker_card(setup, colors)?,
-            picker_row: intern_pill(setup, colors, Sizing::Percent(100.0), 8.0, JustifyContent::Start)?,
+            picker_row: intern_pill(setup, colors, Sizing::Percent(1.0), 8.0, JustifyContent::Start)?,
             vim_pill_normal: intern_vim_pill(setup, colors.accent, Color::from_rgba8_unpremultiplied(0x4c, 0x9e, 0xff, 0x26), colors.accent)?,
             vim_pill_insert: intern_vim_pill(setup, colors.git_a, Color::from_rgba8_unpremultiplied(0x73, 0xbd, 0x79, 0x26), colors.git_a)?,
             vim_pill_visual: intern_vim_pill(setup, colors.warn, Color::from_rgba8_unpremultiplied(0xe0, 0xc2, 0x4c, 0x26), colors.warn)?,
@@ -120,7 +120,7 @@ fn intern_bar(
         StyleEntry::new()
             .with_layout(
                 LayoutStyle::new()
-                    .with_width(Sizing::Percent(100.0))
+                    .with_width(Sizing::Percent(1.0))
                     .with_height(fixed(STATUS_HEIGHT_PX))
                     .with_padding(Edges::new(
                         Px(0.0),
