@@ -3,7 +3,7 @@
 
 //! Editor pointer selection state machine, hit-testing, edge auto-scroll, and IME rect lookup.
 
-use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect};
+use kpui::prelude::{CaptureRequest, NodeKey, Point, Px, Rect};
 
 use super::super::filter::editor_owns_input;
 use crate::workbench_app::messages::WorkbenchState;
@@ -222,69 +222,8 @@ pub(crate) enum EditorPointerTarget {
     Outside,
 }
 
-/// Resolves a window-logical `Px` pointer position into gutter vs code hit target.
-///
-/// Every editor row emits one continuous text node (`row_key.child(4)`), so hit-testing
-/// never needs to reconcile split prefix/suffix nodes across active lines.
-pub(crate) fn resolve_pointer_target(
-    ctx: &EventCtx<'_>,
-    pt: Point<Px>,
-    visible_line_numbers: &[u64],
-) -> EditorPointerTarget {
-    let Some(hit) = ctx.hit_test(pt) else {
-        return EditorPointerTarget::Outside;
-    };
-    let surface_key = LocalNodeKey::semantic(EDITOR_SURFACE_KEY);
-    let inside_surface = hit.local_key() == surface_key
-        || ctx
-            .ancestors(hit)
-            .any(|ancestor| ancestor.local_key() == surface_key);
-    if !inside_surface {
-        return EditorPointerTarget::Outside;
-    }
-    for &line_number in visible_line_numbers {
-        let row_key = EDITOR_LINES_KEY.child(ROW_KEY_BASE.saturating_add(line_number));
-        let row_bounds = ctx
-            .node_bounds(LocalNodeKey::semantic(row_key))
-            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(row_key.child(0))));
-        let Some(bounds) = row_bounds else {
-            continue;
-        };
-        if pt.y.0 < bounds.origin.y.0 || pt.y.0 >= bounds.origin.y.0 + bounds.size.height.0 {
-            continue;
-        }
-        if let Some(gutter_bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key.child(1)))
-            && pt.x.0 < gutter_bounds.origin.x.0 + gutter_bounds.size.width.0
-        {
-            if let Some(chevron_bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key.child(8)))
-                && pt.x.0 >= chevron_bounds.origin.x.0
-                && pt.x.0 < chevron_bounds.origin.x.0 + chevron_bounds.size.width.0
-                && pt.y.0 >= chevron_bounds.origin.y.0
-                && pt.y.0 < chevron_bounds.origin.y.0 + chevron_bounds.size.height.0
-            {
-                return EditorPointerTarget::Outside;
-            }
-            return EditorPointerTarget::Gutter { line_number };
-        }
-        let text_key = LocalNodeKey::semantic(row_key.child(4));
-        if let Some(text_bounds) = ctx.node_bounds(text_key) {
-            let byte_in_line = if pt.x.0 >= text_bounds.origin.x.0 + text_bounds.size.width.0 {
-                Some(usize::MAX)
-            } else {
-                ctx.text_hit_test(text_key, pt).map(|c| c.byte_offset())
-            };
-            return EditorPointerTarget::CodeLine {
-                line_number,
-                byte_in_line,
-            };
-        }
-        return EditorPointerTarget::CodeLine {
-            line_number,
-            byte_in_line: Some(0),
-        };
-    }
-    EditorPointerTarget::Outside
-}
+mod hit;
+pub(crate) use self::hit::{compute_ime_cursor_area, resolve_pointer_target};
 
 /// Handles mouse button down: single, double, triple, gutter, Shift+Click, and IME cancel.
 pub(crate) fn handle_pointer_down(
@@ -427,18 +366,7 @@ pub(crate) fn handle_horizontal_wheel(state: &mut WorkbenchState, delta_y: f32) 
     controller.scroll_active_horizontal(delta_cols)
 }
 
-/// Computes the window-logical caret rectangle for `PlatformCommand::SetImeCursorArea`.
-pub(crate) fn compute_ime_cursor_area(
-    ctx: &EventCtx<'_>,
-    line_number: u64,
-    cursor_in_slice: usize,
-) -> Option<Rect<Px>> {
-    let row_key = EDITOR_LINES_KEY.child(ROW_KEY_BASE.saturating_add(line_number));
-    let prefix_key = LocalNodeKey::semantic(row_key.child(4));
-    ctx.text_caret_rect(prefix_key, cursor_in_slice)
-        .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(row_key.child(5))))
-        .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(row_key.child(3))))
-}
+
 
 /// Converts a resolved `EditorPointerTarget` into an authoritative document byte offset.
 fn resolve_doc_byte(state: &WorkbenchState, target: EditorPointerTarget) -> Option<u64> {

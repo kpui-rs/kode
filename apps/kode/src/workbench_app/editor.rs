@@ -7,9 +7,11 @@ use std::sync::{Arc, OnceLock};
 use kode_core::services::{DocumentEntry, InputDisposition, InputEvent, InputInterceptor};
 use kode_editor::modal::VimInputInterceptor;
 use kode_editor::{
-    EditorDocument, EditorDriver, EditorProps, FoldingMap, GrammarRegistry, Language,
-    LocalSymbolIndex, WrapMode,
+    EditorDocument, EditorDriver, EditorMsg, EditorProps, EditorState, FoldingMap, GrammarRegistry,
+    GutterColumns, GutterLayoutConfig, Language, LocalSymbolIndex, WrapMode,
 };
+use kpui::kernel::{ComponentDriver, MountCtx, Tx};
+use kpui::types::{ImeComposition, Px, Rect, ScopeId};
 
 const MAX_EAGER_EDITOR_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 static BUILTIN_GRAMMARS: OnceLock<Result<Arc<GrammarRegistry>, String>> = OnceLock::new();
@@ -30,18 +32,20 @@ fn builtin_grammars() -> Result<Arc<GrammarRegistry>, String> {
 /// The registry-owned document projected by the editor composition.
 pub(crate) type DocumentTab = DocumentEntry;
 
-/// Owns grammar generations, local editor projections, and optional Vim input interception.
+/// Owns grammar generations, mounted `EditorDriver` state, and optional Vim input interception.
 #[derive(Debug)]
 pub(crate) struct EditorComposition {
-    _driver: EditorDriver,
+    driver: EditorDriver,
+    driver_state: Option<EditorState>,
     grammars: Arc<GrammarRegistry>,
     props: Option<EditorProps>,
+    viewport_width_px: f32,
+    viewport_height_px: f32,
+    line_height_px: f32,
+    char_advance_px: f32,
+    word_wrap: bool,
     folding: FoldingMap,
     symbols: Option<LocalSymbolIndex>,
-    #[allow(
-        dead_code,
-        reason = "The native input host reads the modal interceptor when editor events are wired."
-    )]
     vim: VimInputInterceptor,
     vim_enabled: bool,
 }
@@ -51,14 +55,78 @@ impl EditorComposition {
     pub(crate) fn new() -> Result<Self, String> {
         let grammars = builtin_grammars()?;
         Ok(Self {
-            _driver: EditorDriver,
+            driver: EditorDriver,
+            driver_state: None,
             grammars,
             props: None,
+            viewport_width_px: crate::theme::metrics::DEFAULT_WINDOW_W
+                - crate::theme::metrics::LEFT_DOCK
+                - crate::theme::metrics::STRIPE_W * 2.0,
+            viewport_height_px: crate::theme::metrics::DEFAULT_WINDOW_H
+                - crate::theme::metrics::TOP_BAR
+                - crate::theme::metrics::STATUS_HEIGHT
+                - crate::theme::metrics::TAB_HEIGHT,
+            line_height_px: crate::theme::metrics::CODE_LINE_HEIGHT,
+            char_advance_px: crate::theme::metrics::CODE_FONT * 0.6,
+            word_wrap: false,
             folding: FoldingMap::default(),
             symbols: None,
             vim: VimInputInterceptor::new(),
             vim_enabled: false,
         })
+    }
+
+    /// Updates live viewport and font metrics used when mounting or updating `EditorDriver`.
+    #[allow(
+        dead_code,
+        reason = "Called by host viewport/font-size sync hooks to keep EditorDriver authoritative."
+    )]
+    pub(crate) fn sync_viewport_prefs(
+        &mut self,
+        viewport_width_px: f32,
+        viewport_height_px: f32,
+        font_size_px: u8,
+        line_height_px: u8,
+        word_wrap: bool,
+    ) {
+        self.viewport_width_px = viewport_width_px.max(crate::theme::metrics::EDITOR_MIN_W);
+        self.viewport_height_px = viewport_height_px.max(96.0);
+        self.line_height_px = f32::from(line_height_px.max(12));
+        self.char_advance_px = (f32::from(font_size_px.max(8)) * 0.6).max(5.0);
+        self.word_wrap = word_wrap;
+    }
+
+    /// Computes dynamic gutter geometry using the frozen blueprint column order.
+    #[allow(dead_code, reason = "Shared gutter helper for layout and popup anchoring.")]
+    pub(crate) fn gutter_columns(&self, total_lines: u64, show_blame: bool) -> GutterColumns {
+        GutterColumns::compute(
+            GutterLayoutConfig {
+                show_blame,
+                ..GutterLayoutConfig::default()
+            },
+            total_lines,
+            self.char_advance_px,
+        )
+    }
+
+    /// Forwards transient inline IME preedit directly into `EditorDriver` without editing docs.
+    #[allow(dead_code, reason = "Invoked by live IME routing bridge in Wave D integration.")]
+    pub(crate) fn set_ime_preedit(&mut self, preedit: Option<ImeComposition>) {
+        if let (Some(state), Some(props)) = (self.driver_state.as_mut(), self.props.as_ref()) {
+            let _ = EditorDriver::update(
+                state,
+                props,
+                EditorMsg::SetImePreedit(preedit),
+                &mut Tx::begin_mutable(),
+            );
+        }
+    }
+
+    /// Returns the authoritative caret rectangle computed by the mounted `EditorDriver`.
+    #[allow(dead_code, reason = "Replaces hardcoded popup anchor offsets in overlays.rs.")]
+    pub(crate) fn caret_rect(&self) -> Option<Rect<Px>> {
+        let (state, props) = (self.driver_state.as_ref()?, self.props.as_ref()?);
+        Some(state.completion_anchor_rect(props))
     }
 
     /// Rebuilds syntax, folding, outline, and driver props from a bounded active-document snapshot.
@@ -96,20 +164,30 @@ impl EditorComposition {
         );
         let document = EditorDocument::from_text(Arc::<str>::from(tab.display_path()), &text)
             .map_err(|error| format!("editor document snapshot failed: {error:?}"))?;
-        self.props = Some(
-            EditorProps::new(document)
-                .with_viewport(960.0, 560.0)
-                .with_wrap_mode(WrapMode::SoftWrap {
-                    viewport_width_px: 920.0,
-                    column_width_px: 8.4,
-                }),
-        );
+        let gutter = self.gutter_columns(tab.buffer().line_count(), false);
+        let wrap_mode = if self.word_wrap {
+            WrapMode::SoftWrap {
+                viewport_width_px: (self.viewport_width_px - gutter.total_width_px).max(120.0),
+                column_width_px: self.char_advance_px,
+            }
+        } else {
+            WrapMode::HardNoWrap
+        };
+        let props = EditorProps::new(document)
+            .with_viewport(self.viewport_width_px, self.viewport_height_px)
+            .with_metrics(self.line_height_px, self.char_advance_px, gutter.total_width_px)
+            .with_wrap_mode(wrap_mode);
+        let mut mount = MountCtx::new(ScopeId::INVALID);
+        self.driver_state = EditorDriver::mount(&props, &mut mount).ok();
+        let _ = self.driver;
+        self.props = Some(props);
         Ok(())
     }
 
     /// Clears active projections when the final view closes or Plain Text needs no grammar.
     pub(crate) fn clear(&mut self) {
         self.props = None;
+        self.driver_state = None;
         self.folding = FoldingMap::default();
         self.symbols = None;
     }

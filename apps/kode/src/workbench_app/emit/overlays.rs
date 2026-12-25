@@ -126,25 +126,43 @@ fn emit_w10_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     }
 }
 
-/// Computes an approximate caret anchor inside the active editor pane for LSP popups.
+/// Computes the live caret anchor inside the active editor pane from v5 metrics and dynamic gutter.
 fn editor_caret_anchor(context: &RenderContext<'_>) -> kpui::prelude::Point<kpui::prelude::Px> {
+    use crate::theme::metrics::{LEFT_DOCK, PANEL_GAP, STRIPE_W, TAB_HEIGHT, TOP_BAR};
     let left_offset = if context.left_visible {
-        38.0 + 270.0
+        STRIPE_W + PANEL_GAP + LEFT_DOCK + PANEL_GAP
     } else {
-        38.0
+        STRIPE_W + PANEL_GAP
     };
+    let font_px = f32::from(context.shell.settings.font_size.max(12));
+    let line_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(
+        context.shell.settings.font_size,
+    ));
+    let char_adv = font_px * 0.6;
+    let gutter = kode_editor::GutterColumns::compute(
+        kode_editor::GutterLayoutConfig {
+            show_line_numbers: context.shell.settings.line_numbers,
+            ..kode_editor::GutterLayoutConfig::default()
+        },
+        context.view.editor_total_lines.max(1),
+        char_adv,
+    );
     let line_offset = context
         .view
         .cursor_line
         .saturating_sub(context.shell.editor_scroll_line.max(1));
-    let x = left_offset + 56.0 + context.view.cursor_column.saturating_sub(1) as f32 * 7.8;
-    let y = 34.0 + 34.0 + 22.0 + line_offset as f32 * 22.0;
+    let top_origin = TOP_BAR + PANEL_GAP + TAB_HEIGHT;
+    let x = left_offset
+        + gutter.total_width_px
+        + 8.0
+        + context.view.cursor_column.saturating_sub(1) as f32 * char_adv;
+    let y = top_origin + (line_offset + 1) as f32 * line_h;
     kpui::prelude::Point::new(
         kpui::prelude::Px(x.clamp(
             left_offset + 16.0,
             (context.viewport.width.0 - 40.0).max(80.0),
         )),
-        kpui::prelude::Px(y.clamp(68.0, (context.viewport.height.0 - 40.0).max(90.0))),
+        kpui::prelude::Px(y.clamp(top_origin, (context.viewport.height.0 - 40.0).max(90.0))),
     )
 }
 

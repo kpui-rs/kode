@@ -11,7 +11,7 @@ use kode_buffer::{ByteOffset, CursorSelection, DocumentRevision};
 use kpui::kernel::StoreState;
 use kpui::layout::{RowSource, VirtualIndex};
 use kpui::text::session::{ImeSessionId, Selection, TextSession};
-use kpui::types::{DocPx, Point, Px, Rect, Revision};
+use kpui::types::{DocPx, ImeComposition, Point, Px, Rect, Revision};
 
 /// Checkpointed user-visible and IME state for deterministic rollback and reconstruction.
 #[derive(Clone, Debug)]
@@ -24,6 +24,7 @@ pub struct EditorCheckpoint {
     caret: ByteOffset,
     text_session: TextSession,
     ime_context_base: ByteOffset,
+    ime_preedit: Option<ImeComposition>,
     pending_ime_edit: Option<CommittedImeEdit>,
     last_ime_accepted: bool,
     document_revision: DocumentRevision,
@@ -92,6 +93,7 @@ pub struct EditorState {
     pub(super) caret: ByteOffset,
     pub(super) text_session: TextSession,
     pub(super) ime_context_base: ByteOffset,
+    pub(super) ime_preedit: Option<ImeComposition>,
     pub(super) pending_ime_edit: Option<CommittedImeEdit>,
     pub(super) last_ime_accepted: bool,
     pub(super) document_revision: DocumentRevision,
@@ -121,6 +123,7 @@ impl EditorState {
             caret: ByteOffset::ZERO,
             text_session,
             ime_context_base: context.0,
+            ime_preedit: None,
             pending_ime_edit: None,
             last_ime_accepted: true,
             document_revision: props.document.revision(),
@@ -162,6 +165,17 @@ impl EditorState {
     #[must_use]
     pub const fn text_session(&self) -> &TextSession {
         &self.text_session
+    }
+
+    /// Returns the transient inline IME preedit isolated from buffer revisions and Undo.
+    #[must_use]
+    pub const fn ime_preedit(&self) -> Option<&ImeComposition> {
+        self.ime_preedit.as_ref()
+    }
+
+    /// Sets or clears transient inline IME preedit without modifying document bytes.
+    pub fn set_ime_preedit(&mut self, preedit: Option<ImeComposition>) {
+        self.ime_preedit = preedit.filter(|p| !p.is_empty());
     }
 
     /// Returns the current nonzero IME session identity.
@@ -237,6 +251,7 @@ impl StoreState for EditorState {
             caret: self.caret,
             text_session: self.text_session.clone(),
             ime_context_base: self.ime_context_base,
+            ime_preedit: self.ime_preedit.clone(),
             pending_ime_edit: self.pending_ime_edit.clone(),
             last_ime_accepted: self.last_ime_accepted,
             document_revision: self.document_revision,
@@ -267,6 +282,7 @@ impl StoreState for EditorState {
             caret: checkpoint.caret,
             text_session: checkpoint.text_session.clone(),
             ime_context_base: checkpoint.ime_context_base,
+            ime_preedit: checkpoint.ime_preedit.clone(),
             pending_ime_edit: checkpoint.pending_ime_edit.clone(),
             last_ime_accepted: checkpoint.last_ime_accepted,
             document_revision: checkpoint.document_revision,

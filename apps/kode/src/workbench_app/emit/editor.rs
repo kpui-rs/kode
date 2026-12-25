@@ -248,7 +248,8 @@ fn emit_line(
                 hl_budget.remaining(),
             );
             hl_budget.consume(seg_highlights.len());
-            let row_node = parent.child(100 + line.number).child(seg_idx as u64);
+            let row_node =
+                kode_editor::visual_row_node_key(parent, line.number, seg_idx.min(u16::MAX as usize) as u16);
             emit_visual_row(
                 writer,
                 context,
@@ -286,7 +287,7 @@ fn emit_line(
         writer,
         context,
         RowEmission {
-            node: parent.child(100 + line.number),
+            node: kode_editor::visual_row_node_key(parent, line.number, 0),
             line_number: line.number,
             active,
             show_number: true,
