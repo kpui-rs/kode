@@ -30,13 +30,16 @@ pub(super) fn emit_tabbar_v5(writer: &mut SlotWriter, context: &RenderContext<'_
     let tab_ui = &context.shell.w6.tabs_ui;
     let can_back = tab_ui.nav_history.can_go_back();
     let can_fwd = tab_ui.nav_history.can_go_forward();
-    writer.container(node, context.styles.shell.editor.tabbar, |writer| {
+    writer.begin_container(node, context.styles.shell.editor.tabbar);
+    writer.a11y(SemanticRole::Tab, "编辑器标签页");
+    {
         emit_history_nav(writer, context, node.child(20), (can_back, can_fwd));
         writer.begin_container(node.child(21), context.styles.shell.editor.tab_divider);
         writer.end();
         emit_tab_rail(writer, context, node.child(1), true);
         emit_tab_actions(writer, context, node.child(2));
-    });
+    }
+    writer.end();
 }
 
 fn emit_history_nav(

@@ -74,6 +74,7 @@ fn emit_dock(writer: &mut SlotWriter, context: &RenderContext<'_>, area: DockAre
     };
     writer.begin_container(node, style);
     writer.on_wheel(context.routes.w10.node_wheel.bind(wheel_tag));
+    writer.a11y(SemanticRole::Pane, &format!("{}面板", dock.active.label()));
     if let Some(w10) = context.w10 {
         let vis = crate::workbench_app::shell_state::SideDockVisibility {
             left: context.left_visible,
@@ -107,7 +108,9 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
     } else {
         panel.label()
     };
-    writer.container(node, context.styles.shell.dock.header, |writer| {
+    writer.begin_container(node, context.styles.shell.dock.header);
+    writer.a11y(SemanticRole::Toolbar, &format!("{}工具栏", title));
+    {
         if panel == PanelId::Project && !context.view.title.is_empty() {
             let ws_name = super::topbar::truncate_display_units(&context.view.title, 10.0);
             writer.container(
@@ -164,7 +167,8 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
                 );
             },
         );
-    });
+    }
+    writer.end();
 }
 
 /// Routes the active side panel to its real controller-backed body.

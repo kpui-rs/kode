@@ -15,7 +15,9 @@ use crate::workbench_app::messages::{Command, WindowAction};
 /// Emits the leading and trailing v5 topbar groups (no theme toggle button in top bar).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
-    writer.container(key("kode/topbar"), styles.frame.topbar, |writer| {
+    writer.begin_container(key("kode/topbar"), styles.frame.topbar);
+    writer.a11y(SemanticRole::Toolbar, "顶部标题栏");
+    {
         writer.container(
             key("kode/topbar/left"),
             styles.frame.topbar_group,
@@ -37,7 +39,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         );
         spacer(writer, context, key("kode/topbar/drag-space"));
         emit_trailing_controls(writer, context);
-    });
+    }
+    writer.end();
 }
 
 /// Emits trailing Search, Settings, and native Minimize/Maximize/Close caption buttons.

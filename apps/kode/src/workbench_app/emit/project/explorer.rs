@@ -3,7 +3,7 @@
 //! Real Explorer tree rows with compact dirs, 1px indent guides, file-type tints, and Git status.
 
 use kode_core::workspace::GitFileStatus;
-use kpui::prelude::{BoundAction, IconId, Route, SlotWriter, StyleId};
+use kpui::prelude::{BoundAction, IconId, Route, SemanticExpandState, SemanticRole, SlotWriter, StyleId};
 use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use super::super::common::{RenderContext, git_style, key};
@@ -63,7 +63,9 @@ pub(crate) fn emit_with_context_menu(
         track_height_px,
     );
 
-    writer.container(node, context.styles.shell.dock.body, |writer| {
+    writer.begin_container(node, context.styles.shell.dock.body);
+    writer.a11y(SemanticRole::Tree, "文件树");
+    {
         if rows.is_empty() {
             writer.text_static(node.child(1), context.styles.text.dim, "暂无文件");
         }
@@ -91,7 +93,8 @@ pub(crate) fn emit_with_context_menu(
                 track_height_px,
             );
         }
-    });
+    }
+    writer.end();
 }
 
 /// Emits one compacted Explorer tree row with indent guides, icon tint, and Git indicator.
@@ -121,9 +124,18 @@ fn emit_row(
         file_icon_style(context, &row.label)
     };
     let label_style = file_label_style(context, &row.label, row.status);
+    let expand_state = if !directory {
+        SemanticExpandState::Leaf
+    } else if row.expanded {
+        SemanticExpandState::Expanded
+    } else {
+        SemanticExpandState::Collapsed
+    };
     writer.row(row.key, style, |writer| {
         writer.on_click(action);
         bind_row_secondary_click(writer, secondary);
+        writer.a11y(SemanticRole::TreeItem, &row.label);
+        writer.a11y_expand_state(expand_state);
         emit_indent_guides(writer, context, row_node, row.depth);
         if directory {
             let chevron = if row.expanded {

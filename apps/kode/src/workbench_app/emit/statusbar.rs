@@ -36,7 +36,9 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     );
     let styles = &context.styles.statusbar;
     let root = key("kode/statusbar");
-    writer.container(root, styles.bar, |writer| {
+    writer.begin_container(root, styles.bar);
+    writer.a11y(SemanticRole::StatusBar, "状态栏");
+    {
         writer.container(root.child(1), styles.left_group, |writer| {
             if let Some(mode) = context.view.vim_badge {
                 emit_vim_indicator(writer, context, root.child(90), mode);
@@ -59,7 +61,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                 emit_right_pill(writer, context, root, placement.item, &snapshot);
             }
         });
-    });
+    }
+    writer.end();
 }
 
 /// Emits the left-side `18px` Vim mode pill, pending keyseq, and inline Ex bar (`kode/15` §4.1).
@@ -236,6 +239,7 @@ fn emit_right_pill(
                     styles.notice_pill,
                     styles.text_tnum_accent,
                     &notice.label,
+                    &format!("关闭通知: {}", notice.label),
                     action,
                 );
             }
@@ -248,37 +252,47 @@ fn emit_right_pill(
             }
         }
         StatusItemId::LspStatus => emit_lsp_badge(writer, context, node, snapshot.lsp_state),
-        StatusItemId::CodeFontSize => emit_clickable_pill(
-            writer,
-            node,
-            styles.font_size_pill,
-            styles.text_tnum,
-            &format!("{}px", snapshot.code_font_size_px),
-            sb.bind(StatusbarMsg::QuickCycleFontSize.encode()),
-        ),
-        StatusItemId::Language => emit_picker_pill(writer, node, styles.language_pill, styles.text_tnum, snapshot.language, sb, StatusbarPickerKind::Language),
-        StatusItemId::Encoding => emit_picker_pill(writer, node, styles.encoding_pill, styles.text_tnum, snapshot.encoding, sb, StatusbarPickerKind::Encoding),
-        StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, sb, StatusbarPickerKind::Eol),
-        StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, sb, StatusbarPickerKind::Indent),
-        StatusItemId::CursorPos => emit_clickable_pill(
-            writer,
-            node,
-            styles.cursor_pill,
-            styles.text_tnum,
-            &format!("Ln {}, Col {}", snapshot.cursor_line, snapshot.cursor_col),
-            sb.bind(StatusbarMsg::OpenGoToLine.encode()),
-        ),
+        StatusItemId::CodeFontSize => {
+            let label = format!("{}px", snapshot.code_font_size_px);
+            emit_clickable_pill(
+                writer,
+                node,
+                styles.font_size_pill,
+                styles.text_tnum,
+                &label,
+                &format!("切换字体大小: {label}"),
+                sb.bind(StatusbarMsg::QuickCycleFontSize.encode()),
+            );
+        }
+        StatusItemId::Language => emit_picker_pill(writer, node, styles.language_pill, styles.text_tnum, snapshot.language, &format!("切换语言模式: {}", snapshot.language), sb, StatusbarPickerKind::Language),
+        StatusItemId::Encoding => emit_picker_pill(writer, node, styles.encoding_pill, styles.text_tnum, snapshot.encoding, &format!("切换字符编码: {}", snapshot.encoding), sb, StatusbarPickerKind::Encoding),
+        StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, &format!("切换行尾序列: {}", snapshot.eol), sb, StatusbarPickerKind::Eol),
+        StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, &format!("切换缩进: {}", snapshot.indent_label), sb, StatusbarPickerKind::Indent),
+        StatusItemId::CursorPos => {
+            let label = format!("Ln {}, Col {}", snapshot.cursor_line, snapshot.cursor_col);
+            emit_clickable_pill(
+                writer,
+                node,
+                styles.cursor_pill,
+                styles.text_tnum,
+                &label,
+                &format!("跳转到行列: {label}"),
+                sb.bind(StatusbarMsg::OpenGoToLine.encode()),
+            );
+        }
         StatusItemId::Diagnostics | StatusItemId::Breadcrumbs => {}
     }
 }
 
 /// Emits a clickable pill that toggles the matching `StatusbarPickerKind` popover.
+#[allow(clippy::too_many_arguments, reason = "Explicit action a11y label avoids ambiguous statusbar names")]
 fn emit_picker_pill(
     writer: &mut SlotWriter,
     node: NodeKey,
     container_style: kpui::prelude::StyleId,
     text_style: kpui::prelude::StyleId,
     label: &str,
+    a11y_label: &str,
     route: &kpui::prelude::Route<u64>,
     kind: StatusbarPickerKind,
 ) {
@@ -288,6 +302,7 @@ fn emit_picker_pill(
         container_style,
         text_style,
         label,
+        a11y_label,
         route.bind(StatusbarMsg::TogglePicker(kind).encode()),
     );
 }
@@ -325,6 +340,7 @@ fn emit_lsp_badge(
         styles.lsp_pill,
         text_style,
         "LSP",
+        "查看语言服务状态: LSP",
         context
             .routes
             .statusbar
@@ -339,11 +355,12 @@ fn emit_clickable_pill(
     container_style: kpui::prelude::StyleId,
     text_style: kpui::prelude::StyleId,
     label: &str,
+    a11y_label: &str,
     action: kpui::prelude::BoundAction,
 ) {
     writer.begin_container(node, container_style);
     writer.on_click(action);
-    writer.a11y(SemanticRole::Button, label);
+    writer.a11y(SemanticRole::Button, a11y_label);
     writer.text_styled(node.child(1), text_style, label);
     writer.end();
 }
