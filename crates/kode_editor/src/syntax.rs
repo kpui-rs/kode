@@ -15,6 +15,8 @@ pub mod oklch;
 pub mod query_map;
 pub mod ts_engine;
 pub mod ts_loader_win32;
+pub mod ts_predicates;
+mod ts_regex;
 pub mod ts_types;
 mod source;
 mod stream;
@@ -71,6 +73,10 @@ pub const TOKEN_TYPE: u16 = 5;
 pub const TOKEN_TAG: u16 = 6;
 /// Markdown fenced-code token category.
 pub const TOKEN_MARKDOWN_CODE: u16 = 7;
+/// Function or method name token category.
+pub const TOKEN_FUNCTION: u16 = 8;
+/// Attribute, decorator, or annotation token category.
+pub const TOKEN_ATTRIBUTE: u16 = 9;
 
 /// Line-relative syntax highlight span record (exact 12 bytes; offsets are relative to the owning `LineHighlight::line_base`).
 #[repr(C)]
@@ -217,6 +223,9 @@ pub trait SyntaxBackend: core::fmt::Debug + Send + Sync {
 #[cfg(test)]
 #[path = "syntax/tests_treesitter.rs"]
 mod tests_treesitter;
+#[cfg(test)]
+#[path = "syntax/tests_treesitter_golden.rs"]
+mod tests_treesitter_golden;
 
 #[cfg(test)]
 mod tests {

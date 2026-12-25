@@ -69,7 +69,7 @@ fn all_ten_first_batch_query_files_exist() {
 #[cfg(windows)]
 #[test]
 fn real_rust_dll_parses_queries_and_handles_incremental_edit() {
-    let grammars_dir = workspace_root().join("target").join("release").join("grammars");
+    let grammars_dir = grammars_test_dir();
     let dll = grammars_dir.join("rust.dll");
     if !dll.is_file() {
         return;
@@ -92,7 +92,7 @@ fn real_rust_dll_parses_queries_and_handles_incremental_edit() {
         .unwrap_or_else(|| panic!("expected TsDocument"));
     let src = "// greeting\nfn main() { let s = \"hi\"; let n = 42; }\n";
     assert!(doc.parse(src));
-    let spans = grammar.query_spans(&doc, 0, src.len());
+    let spans = grammar.query_spans(&doc, src, 0, src.len());
     assert!(spans.iter().any(|s| s.token_kind == TOKEN_COMMENT));
     assert!(spans.iter().any(|s| s.token_kind == TOKEN_KEYWORD));
     assert!(spans.iter().any(|s| s.token_kind == TOKEN_STRING));
@@ -110,7 +110,7 @@ fn real_rust_dll_parses_queries_and_handles_incremental_edit() {
         new_end_point: TsPoint { row: 1, column: start - 8 },
     });
     assert!(doc.parse(edited));
-    let updated = grammar.query_spans(&doc, 0, edited.len());
+    let updated = grammar.query_spans(&doc, edited, 0, edited.len());
     assert!(
         updated
             .iter()
@@ -118,10 +118,38 @@ fn real_rust_dll_parses_queries_and_handles_incremental_edit() {
     );
 }
 
+#[test]
+fn missing_query_degrades_to_load_failed_instead_of_false_ready() {
+    let grammars_dir = grammars_test_dir();
+    if !grammars_dir.join("rust.dll").is_file() {
+        return;
+    }
+    let empty_q = std::env::temp_dir().join("kode_ts_empty_queries");
+    let _ = std::fs::create_dir_all(&empty_q);
+    let mut reg = GrammarRegistry::new(&grammars_dir, &empty_q);
+    let status = reg.ensure_loaded("rust");
+    assert!(matches!(status, GrammarStatus::LoadFailed(_)), "expected LoadFailed, got {status:?}");
+    let _ = std::fs::remove_dir_all(&empty_q);
+}
+
+fn grammars_test_dir() -> PathBuf {
+    if let Ok(explicit) = std::env::var("KODE_GRAMMARS_DIR") {
+        let p = PathBuf::from(explicit);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    let final_dir = workspace_root().parent().map(|p| p.join(".target-final/release/grammars"));
+    if let Some(p) = final_dir && p.is_dir() {
+        return p;
+    }
+    workspace_root().join("target").join("release").join("grammars")
+}
+
 #[cfg(windows)]
 #[test]
 fn all_ten_grammar_dlls_load_and_validate_abi() {
-    let grammars_dir = workspace_root().join("target").join("release").join("grammars");
+    let grammars_dir = grammars_test_dir();
     let queries_dir = workspace_root().join("apps").join("kode").join("assets").join("queries");
     let mut failures = Vec::new();
     for lang in FIRST_BATCH_LANGUAGES {
@@ -129,8 +157,9 @@ fn all_ten_grammar_dlls_load_and_validate_abi() {
         if !dll.is_file() {
             continue;
         }
-        let scm = std::fs::read_to_string(queries_dir.join(lang).join("highlights.scm")).ok();
-        let grammar = LoadedGrammar::load(&grammars_dir, lang, scm.as_deref())
+        let hi = std::fs::read_to_string(queries_dir.join(lang).join("highlights.scm")).ok();
+        let inj = std::fs::read_to_string(queries_dir.join(lang).join("injections.scm")).ok();
+        let grammar = LoadedGrammar::load_bundle(&grammars_dir, lang, hi.as_deref(), inj.as_deref())
             .unwrap_or_else(|err| panic!("failed to load {lang}.dll: {err:?}"));
         assert!(
             (13..=15).contains(&grammar.abi_version()),
@@ -138,11 +167,16 @@ fn all_ten_grammar_dlls_load_and_validate_abi() {
             grammar.abi_version()
         );
         if let Some((offset, code)) = grammar.query_error() {
-            let src = scm.as_deref().unwrap_or("");
+            let src = hi.as_deref().unwrap_or("");
             let start = floor_char_boundary(src, offset as usize);
             let end = floor_char_boundary(src, src.len().min(start.saturating_add(40)));
-            let near = &src[start..end];
-            failures.push(format!("{lang}: err={code} @{offset} near {near:?}"));
+            failures.push(format!("{lang}/highlights.scm: err={code} @{offset} near {:?}", &src[start..end]));
+        }
+        if let Some((offset, code)) = grammar.injection_error() {
+            let src = inj.as_deref().unwrap_or("");
+            let start = floor_char_boundary(src, offset as usize);
+            let end = floor_char_boundary(src, src.len().min(start.saturating_add(40)));
+            failures.push(format!("{lang}/injections.scm: err={code} @{offset} near {:?}", &src[start..end]));
         }
     }
     assert!(failures.is_empty(), "query errors:\n{}", failures.join("\n"));

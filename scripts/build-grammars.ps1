@@ -3,6 +3,7 @@
 # cache into external Helix-style grammars/<lang>.dll packs beside kode.exe.
 param(
     [string]$OutDir = "target\release\grammars",
+    [string]$QueriesOutDir = "",
     [string]$RegistrySrc = (Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName),
     [string[]]$Only = @()
 )
@@ -68,4 +69,16 @@ foreach ($g in $grammars) {
 }
 
 Remove-Item -Recurse -Force $objDir -ErrorAction SilentlyContinue
+
+if (-not $QueriesOutDir) {
+    $QueriesOutDir = Join-Path (Split-Path -Parent $absOut) "queries"
+}
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$queriesSrc = Join-Path $repoRoot "apps\kode\assets\queries"
+if (Test-Path $queriesSrc) {
+    New-Item -ItemType Directory -Force -Path $QueriesOutDir | Out-Null
+    Copy-Item -Recurse -Force (Join-Path $queriesSrc "*") $QueriesOutDir
+    Write-Host "Copied external .scm query bundles to $QueriesOutDir"
+}
+
 Write-Host "All $($grammars.Count) grammar DLL(s) built in $absOut"

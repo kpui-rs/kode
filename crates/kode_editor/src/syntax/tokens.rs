@@ -102,6 +102,8 @@ impl SemanticTokenKind {
             crate::TOKEN_TYPE => Some(Self::Type),
             crate::TOKEN_TAG => Some(Self::Property),
             crate::TOKEN_MARKDOWN_CODE => Some(Self::Macro),
+            crate::TOKEN_FUNCTION => Some(Self::Function),
+            crate::TOKEN_ATTRIBUTE => Some(Self::Decorator),
             _ => None,
         }
     }

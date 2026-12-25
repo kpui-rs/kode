@@ -1,6 +1,16 @@
-; JSON highlight query captures
-(comment) @comment
+(pair
+  key: (_) @string.special.key)
+
 (string) @string
+
 (number) @number
-(pair key: (string) @property)
-[(true) (false) (null)] @keyword
+
+[
+  (null)
+  (true)
+  (false)
+] @constant.builtin
+
+(escape_sequence) @escape
+
+(comment) @comment

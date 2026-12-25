@@ -4,8 +4,8 @@
 
 use kode_buffer::{ByteOffset, TextBuffer};
 use kode_editor::{
-    FastLexer, Language, LexerState, TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE,
-    TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
+    FastLexer, Language, LexerState, TOKEN_ATTRIBUTE, TOKEN_COMMENT, TOKEN_FUNCTION, TOKEN_KEYWORD,
+    TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
 };
 use kpui::types::text_span::compute_grapheme_boundaries;
 
@@ -76,7 +76,7 @@ pub(crate) fn visible_editor_lines_window(
     let mut lines = Vec::with_capacity(slices.len());
     for (pos, (index, slice)) in slices.into_iter().enumerate() {
         let spans = if let Some(ref batch) = ts_window {
-            grapheme_safe_spans(&slice.text, &batch[pos], path)?
+            grapheme_safe_spans(&slice.text, &batch[pos], path, true)?
         } else if slice.slice_applied {
             let mut local_state = LexerState::INITIAL;
             syntax_line_slice(path, &slice.text, &mut local_state)?
@@ -287,15 +287,17 @@ pub(crate) fn syntax_line(
 ) -> Result<Vec<SyntaxSpanView>, String> {
     let language = resolve_editor_language(path);
     let mut highlights = Vec::new();
+    let mut from_treesitter = false;
     if let Some(lang) = language
         && text.chars().count() <= kode_editor::syntax::MAX_MINIFIED_LINE_CHARS
         && let Some(spans) = treesitter::highlight_line(lang, text)
     {
         highlights = spans;
+        from_treesitter = true;
     } else if let Some(lexer) = language.map(FastLexer::new) {
         *state = lexer.tokenize_line_capped(text, *state, &mut highlights);
     }
-    grapheme_safe_spans(text, &highlights, path)
+    grapheme_safe_spans(text, &highlights, path, from_treesitter)
 }
 
 /// Tokenizes a bounded slice of an oversized line without corrupting whole-line state.
@@ -348,24 +350,22 @@ struct SemanticSpan {
     kind: SyntaxKind,
 }
 
-/// Converts lexer tokens and supplemental function/attribute roles to cluster-safe ranges.
+/// Converts lexer or Tree-sitter tokens to cluster-safe ranges without masking AST spans.
 fn grapheme_safe_spans(
     text: &str,
     highlights: &[kode_editor::HighlightSpan],
     path: &str,
+    from_treesitter: bool,
 ) -> Result<Vec<SyntaxSpanView>, String> {
     let mut semantic = base_spans(text, highlights);
-    let language = resolve_editor_language(path);
-    if language.is_some() {
-        semantic.extend(function_spans(text));
-    }
-    if language == Some(Language::Rust) && text.trim_start().starts_with('#') && !text.is_empty() {
-        semantic.push(SemanticSpan {
-            start: 0,
-            end: text.len(),
-            priority: 0,
-            kind: SyntaxKind::Attribute,
-        });
+    if !from_treesitter {
+        let language = resolve_editor_language(path);
+        if language.is_some() {
+            semantic.extend(function_spans(text));
+        }
+        if language == Some(Language::Rust) && text.trim_start().starts_with('#') && !text.is_empty() {
+            semantic.push(SemanticSpan { start: 0, end: text.len(), priority: 0, kind: SyntaxKind::Attribute });
+        }
     }
     normalize_clusters(text, &mut semantic)
 }
@@ -388,6 +388,8 @@ fn base_spans(text: &str, highlights: &[kode_editor::HighlightSpan]) -> Vec<Sema
                 TOKEN_NUMBER => SyntaxKind::Number,
                 TOKEN_TAG => SyntaxKind::Tag,
                 TOKEN_MARKDOWN_CODE => SyntaxKind::MarkdownCode,
+                TOKEN_FUNCTION => SyntaxKind::Function,
+                TOKEN_ATTRIBUTE => SyntaxKind::Attribute,
                 _ => SyntaxKind::Body,
             };
             Some(SemanticSpan {

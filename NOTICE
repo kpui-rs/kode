@@ -1,0 +1,27 @@
+# Third-Party Notices
+
+This repository (`kode`) is licensed under the GNU General Public License v3.0 or later
+(`GPL-3.0-or-later`). The following third-party components and query bundles are included under
+GPL-3.0-compatible licenses:
+
+## Embedded Tree-sitter Runtime
+- **tree-sitter `0.26.11`** (`crates/kode_editor/vendor/tree-sitter/`) — **MIT License**
+  (see `crates/kode_editor/vendor/tree-sitter/LICENSE` and `unicode/LICENSE`).
+
+## External Tree-sitter Query Bundles (`apps/kode/assets/queries/`)
+Copied/adapted for external runtime loading (`<exe_dir>/queries/<lang>/`) without inflating
+the `kode.exe` binary `.rdata` section:
+
+- `rust/highlights.scm`, `rust/injections.scm` — `tree-sitter-rust 0.24.2` (**MIT License**)
+- `toml/highlights.scm` — `adot-tree-sitter-toml 0.1.0` (**MIT License**)
+- `json/highlights.scm` — `tree-sitter-json 0.24.8` (**MIT License**)
+- `markdown/highlights.scm`, `markdown/injections.scm` — `tree-sitter-md 0.5.3` (**MIT License**)
+- `typescript/highlights.scm` — combined `tree-sitter-javascript 0.25.0` + `tree-sitter-typescript 0.23.2` (**MIT License**)
+- `typescript/locals.scm` — `tree-sitter-typescript 0.23.2` (**MIT License**)
+- `python/highlights.scm` — `tree-sitter-python 0.25.0` (**MIT License**)
+- `c/highlights.scm` — `tree-sitter-c 0.24.2` (**MIT License**)
+- `bash/highlights.scm` — `tree-sitter-bash 0.25.1` (**MIT License**)
+- `yaml/highlights.scm` — `tree-sitter-yaml 0.7.2` (**MIT License**)
+- `html/highlights.scm`, `html/injections.scm` — `tree-sitter-html 0.23.2` (**MIT License**)
+- `c/injections.scm`, `bash/injections.scm`, `yaml/injections.scm` — Zed Editor
+  `crates/grammars/src/` (**GPL-3.0-or-later**)
