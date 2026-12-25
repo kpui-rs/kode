@@ -1,166 +1,197 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Controller-backed global Search panel with option toggles and openable hit rows.
+//! Controller-backed global Search panel with grouped collapsible hits, `GlobFilter`, and Replace UI.
 
-use kpui::prelude::{IconId, SlotWriter};
+mod styles;
+mod toolbar;
+mod tree;
 
-use super::super::common::{RenderContext, command_action, key, text_button};
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use kode_core::search::SearchHit;
+use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter};
+
+use self::styles::SearchPanelStyles;
+use self::toolbar::{emit_glob_filter_rows, emit_query_row, emit_replace_rows};
+use self::tree::{SearchHitSnippet, build_grouped_rows, emit_grouped_rows};
+use super::super::common::{RenderContext, key};
 use crate::search_panel::SearchPanelState as PanelState;
-use crate::workbench_app::messages::Command;
+use crate::search_panel::view_state::SearchPanelViewState;
 
-/// Emits the query field, exact option toggles, and bounded live hit list.
+/// Optional route bindings wired by Integration Owner for interactive Wave 8 search controls.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SearchPanelActions {
+    pub(crate) toggle_filters: Option<BoundAction>,
+    pub(crate) focus_include_glob: Option<BoundAction>,
+    pub(crate) focus_exclude_glob: Option<BoundAction>,
+    pub(crate) toggle_replace: Option<BoundAction>,
+    pub(crate) focus_replace: Option<BoundAction>,
+    pub(crate) replace_current: Option<BoundAction>,
+    pub(crate) replace_all: Option<BoundAction>,
+    pub(crate) confirm_replace_all: Option<BoundAction>,
+    pub(crate) cancel_replace_all: Option<BoundAction>,
+    pub(crate) collapse_all: Option<BoundAction>,
+    pub(crate) expand_all: Option<BoundAction>,
+    pub(crate) toggle_file_route: Option<Route<u64>>,
+}
+
+/// Complete borrowed inputs for rendering the Wave 8 grouped search and replace panel.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SearchEmitState<'a> {
+    pub(crate) view_state: &'a SearchPanelViewState,
+    pub(crate) hits: &'a [SearchHit],
+    pub(crate) snippets: &'a BTreeMap<(String, u64, u64), SearchHitSnippet>,
+    pub(crate) styles: Option<&'a SearchPanelStyles>,
+    pub(crate) actions: SearchPanelActions,
+}
+
+/// Emits the query bar, compact `Aa`/`\b`/`.*` chips, and grouped live hit tree.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let node = key("kode/search");
+    let default_state = SearchPanelViewState::default();
+    let empty_snippets = BTreeMap::new();
+    let converted_hits: Vec<SearchHit> = context
+        .view
+        .search
+        .hits
+        .iter()
+        .map(|hit| SearchHit {
+            path: hit.path.clone(),
+            line: hit.line,
+            column: hit.column,
+            matched_text: hit.matched_text.clone(),
+        })
+        .collect();
+    let state = SearchEmitState {
+        view_state: &default_state,
+        hits: &converted_hits,
+        snippets: &empty_snippets,
+        styles: None,
+        actions: SearchPanelActions::default(),
+    };
+    emit_with_state(writer, context, &state);
+}
+
+/// Emits the full Wave 8 Search panel with live glob filtering, collapse state, and Replace UI.
+pub(crate) fn emit_with_state(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    state: &SearchEmitState<'_>,
+) {
+    let fallback_styles = SearchPanelStyles::fallback_from_chrome(context.styles);
+    let panel_styles = state.styles.unwrap_or(&fallback_styles);
+    let filter = state.view_state.filters.compile();
+    let (rows, _summaries, stats) = build_grouped_rows(state.hits, &filter, &state.view_state.tree);
+    let node: NodeKey = key("kode/search");
+    let header_overhead = compute_header_overhead_px(state.view_state);
+
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.begin_container(node.child(1), context.styles.shell.dock.input);
-        writer.on_click(command_action(context, Command::FocusSearch));
-        writer.icon(node.child(2), IconId::Search, context.styles.text.muted);
-        if context.shell.search_query.is_empty() {
-            writer.text_static(node.child(3), context.styles.text.dim, "在项目中搜索…");
-        } else {
-            writer.text_styled(
-                node.child(3),
-                context.styles.text.body,
-                &context.shell.search_query,
-            );
-        }
-        writer.end();
-        writer.container(
-            node.child(4),
-            context.styles.shell.frame.fit_row,
-            |writer| {
-                option(
-                    writer,
-                    context,
-                    node.child(5),
-                    "Aa",
-                    context.shell.search_case_sensitive,
-                    Command::ToggleSearchCase,
-                );
-                option(
-                    writer,
-                    context,
-                    node.child(6),
-                    "\\b",
-                    context.shell.search_whole_word,
-                    Command::ToggleSearchWholeWord,
-                );
-                option(
-                    writer,
-                    context,
-                    node.child(7),
-                    ".*",
-                    context.shell.search_regex,
-                    Command::ToggleSearchRegex,
-                );
-            },
+        emit_query_row(
+            writer,
+            context,
+            node,
+            panel_styles,
+            &state.view_state.filters,
+            &state.view_state.replace,
+            &state.actions,
         );
-        writer.text_styled(node.child(8), context.styles.text.dim, &metadata(context));
-        emit_hits(writer, context, node);
+        emit_glob_filter_rows(
+            writer,
+            context,
+            node,
+            &state.view_state.filters,
+            &state.actions,
+        );
+        emit_replace_rows(
+            writer,
+            context,
+            node,
+            &state.view_state.replace,
+            &state.actions,
+            stats.visible_files,
+            stats.visible_matches,
+        );
+        let summary = format_metadata(SearchMetadataSummary {
+            state: context.view.search.state,
+            total_hits: if filter.is_empty() {
+                context.view.search.total_hits
+            } else {
+                stats.visible_matches
+            },
+            files_scanned: context.view.search.files_scanned,
+            truncated: context.view.search.truncated,
+            visible_files: stats.visible_files,
+            filtered: !filter.is_empty(),
+        });
+        writer.text_styled(node.child(60), context.styles.text.dim, &summary);
+        emit_grouped_rows(
+            writer,
+            context,
+            node,
+            panel_styles,
+            &rows,
+            state.snippets,
+            &state.actions,
+            header_overhead,
+        );
     });
 }
 
-/// Emits only the viewport-bounded search hits plus a slim scrollbar thumb when overflowing.
-fn emit_hits(writer: &mut SlotWriter, context: &RenderContext<'_>, node: kpui::prelude::NodeKey) {
-    let visible_rows = crate::workbench_app::shell_state::side_dock_visible_rows(
-        context.viewport.height.0,
-        context.drawer,
-        context.diff_toolbar,
-        110.0,
-        24.0,
-    );
-    let vp = crate::workbench_app::shell_state::ListViewport::new(
-        context.shell.w6.scroll.search,
-        visible_rows,
-        2,
-        context.view.search.total_hits,
-    );
-    let has_scroll = vp.scrollbar_thumb(visible_rows as f32 * 24.0).is_some();
-    for (slot, hit) in context.view.search.hits.iter().enumerate() {
-        let row_node = node.child(20 + slot as u64);
-        let raw_label = format!(
-            "{}:{}:{}  {}",
-            hit.path, hit.line, hit.column, hit.matched_text
-        );
-        let label = truncate_search_label(&raw_label, 32);
-        writer.begin_container(row_node, context.styles.shell.dock.tree_row);
-        writer.on_click(
-            context
-                .routes
-                .open_location
-                .bind(context.intern_location(&hit.path, hit.line, hit.column)),
-        );
-        writer.icon(row_node.child(1), IconId::File, context.styles.text.muted);
-        writer.text_styled(row_node.child(2), context.styles.text.muted, &label);
-        writer.end();
+/// Estimates vertical chrome consumed by visible toolbar, filter, and replace rows.
+fn compute_header_overhead_px(state: &SearchPanelViewState) -> f32 {
+    let mut overhead = 110.0;
+    if state.filters.open || state.filters.has_active_filter() {
+        overhead += 56.0;
     }
-    if has_scroll {
-        writer.begin_container(node.child(999), context.styles.shell.dock.scrollbar_track);
-        writer.begin_container(node.child(1000), context.styles.shell.dock.scrollbar_thumb);
-        writer.end();
-        writer.end();
+    if state.replace.expanded {
+        overhead += 58.0;
+        if state.replace.confirm_pending.is_some() {
+            overhead += 44.0;
+        }
     }
+    if state.replace.status_message.is_some() {
+        overhead += 20.0;
+    }
+    overhead
 }
 
-/// Emits one search option with independent active styling and a real command binding.
-fn option(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: kpui::prelude::NodeKey,
-    label: &str,
-    active: bool,
-    command: Command,
-) {
-    let style = context.styles.shell.controls.button_for(label, active);
-    let foreground = if active {
-        context.styles.text.white
-    } else {
-        context.styles.text.muted
-    };
-    text_button(
-        writer,
-        node,
-        style,
-        label,
-        foreground,
-        command_action(context, command),
-    );
-}
-
-/// Formats only bounded search lifecycle metadata, keeping total hits independent of the slice.
-fn metadata(context: &RenderContext<'_>) -> String {
-    format_metadata(
-        context.view.search.state,
-        context.view.search.total_hits,
-        context.view.search.files_scanned,
-        context.view.search.truncated,
-    )
-}
-
-fn format_metadata(
+/// Bounded summary inputs used to format the global search metadata line.
+#[derive(Clone, Copy, Debug)]
+struct SearchMetadataSummary {
     state: PanelState,
     total_hits: usize,
     files_scanned: usize,
     truncated: bool,
-) -> String {
-    match state {
-        PanelState::Closed => "就绪".to_string(),
-        PanelState::Searching => "搜索中…".to_string(),
-        PanelState::Complete => format!(
-            "{total_hits} 条匹配 · {files_scanned} 个文件{}",
-            if truncated { " · 已截断" } else { "" }
-        ),
-    }
+    visible_files: usize,
+    filtered: bool,
 }
 
-/// Truncates a single-line search hit preview cleanly at a Unicode character boundary.
-fn truncate_search_label(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let prefix: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{prefix}…")
-    } else {
-        prefix
+/// Formats bounded search lifecycle metadata including file count and active glob filter status.
+fn format_metadata(summary: SearchMetadataSummary) -> String {
+    match summary.state {
+        PanelState::Closed => "就绪".to_string(),
+        PanelState::Searching => "搜索中…".to_string(),
+        PanelState::Complete => {
+            let truncated_suffix = if summary.truncated {
+                " · 已截断"
+            } else {
+                ""
+            };
+            if summary.filtered {
+                format!(
+                    "{} 条匹配（{} 个文件已筛选） · 共扫描 {} 个文件{truncated_suffix}",
+                    summary.total_hits, summary.visible_files, summary.files_scanned
+                )
+            } else {
+                format!(
+                    "{} 条匹配 · {} 个文件{truncated_suffix}",
+                    summary.total_hits, summary.files_scanned
+                )
+            }
+        }
     }
 }
 
@@ -172,7 +203,7 @@ mod repro_tests {
     use kpui::platform::PlatformEvent;
     use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
 
-    use super::{PanelState, format_metadata};
+    use super::{PanelState, SearchMetadataSummary, format_metadata};
     use crate::fixture::create_workbench_runtime_with_settings;
     use crate::search_panel::SearchPanelState;
     use crate::workbench_app::input::handle_platform_event;
@@ -181,14 +212,49 @@ mod repro_tests {
 
     #[test]
     fn formats_localized_search_metadata() {
-        assert_eq!(format_metadata(PanelState::Closed, 0, 0, false), "就绪");
         assert_eq!(
-            format_metadata(PanelState::Searching, 0, 0, false),
+            format_metadata(SearchMetadataSummary {
+                state: PanelState::Closed,
+                total_hits: 0,
+                files_scanned: 0,
+                truncated: false,
+                visible_files: 0,
+                filtered: false,
+            }),
+            "就绪"
+        );
+        assert_eq!(
+            format_metadata(SearchMetadataSummary {
+                state: PanelState::Searching,
+                total_hits: 0,
+                files_scanned: 0,
+                truncated: false,
+                visible_files: 0,
+                filtered: false,
+            }),
             "搜索中…"
         );
         assert_eq!(
-            format_metadata(PanelState::Complete, 1234, 42, true),
+            format_metadata(SearchMetadataSummary {
+                state: PanelState::Complete,
+                total_hits: 1234,
+                files_scanned: 42,
+                truncated: true,
+                visible_files: 12,
+                filtered: false,
+            }),
             "1234 条匹配 · 42 个文件 · 已截断"
+        );
+        assert_eq!(
+            format_metadata(SearchMetadataSummary {
+                state: PanelState::Complete,
+                total_hits: 5,
+                files_scanned: 42,
+                truncated: false,
+                visible_files: 2,
+                filtered: true,
+            }),
+            "5 条匹配（2 个文件已筛选） · 共扫描 42 个文件"
         );
     }
 

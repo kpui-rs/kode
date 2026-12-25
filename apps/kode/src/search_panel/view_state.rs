@@ -1,0 +1,286 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+#![allow(
+    dead_code,
+    reason = "Wave 8 search panel view state methods are consumed once Integration Owner wires message routing"
+)]
+
+//! Presentation state for grouped global search trees, glob filters, and replace confirmation.
+
+use std::collections::BTreeSet;
+
+use kode_core::search_groups::GlobFilter;
+
+use super::replace::GlobalReplaceReport;
+
+/// Normalizes path separators to `/` and strips leading `./` prefixes.
+pub(crate) fn normalize_search_path(path: &str) -> String {
+    let replaced = path.replace('\\', "/");
+    let mut slice = replaced.as_str();
+    while let Some(rest) = slice.strip_prefix("./") {
+        slice = rest;
+    }
+    slice.to_owned()
+}
+
+/// Tracks collapsed file headers inside the grouped global search result tree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SearchTreeState {
+    collapsed_files: BTreeSet<String>,
+}
+
+impl SearchTreeState {
+    /// Creates an empty tree state where all file groups start expanded.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns whether the given normalized or raw workspace-relative path is collapsed.
+    #[must_use]
+    pub(crate) fn is_collapsed(&self, path: &str) -> bool {
+        let normalized = normalize_search_path(path);
+        self.collapsed_files.contains(&normalized)
+    }
+
+    /// Toggles collapse state for one file header and returns `true` when it is now collapsed.
+    pub(crate) fn toggle_file(&mut self, path: &str) -> bool {
+        let normalized = normalize_search_path(path);
+        if self.collapsed_files.remove(&normalized) {
+            false
+        } else {
+            self.collapsed_files.insert(normalized);
+            true
+        }
+    }
+
+    /// Sets collapse state for one file path explicitly.
+    pub(crate) fn set_collapsed(&mut self, path: &str, collapsed: bool) {
+        let normalized = normalize_search_path(path);
+        if collapsed {
+            self.collapsed_files.insert(normalized);
+        } else {
+            self.collapsed_files.remove(&normalized);
+        }
+    }
+
+    /// Collapses every file path supplied by the active grouped search result.
+    pub(crate) fn collapse_all<I, S>(&mut self, paths: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for path in paths {
+            self.collapsed_files
+                .insert(normalize_search_path(path.as_ref()));
+        }
+    }
+
+    /// Expands all file groups by clearing the collapsed set.
+    pub(crate) fn expand_all(&mut self) {
+        self.collapsed_files.clear();
+    }
+
+    /// Drops collapsed entries that no longer exist in the latest result snapshot.
+    pub(crate) fn prune_missing(&mut self, active_paths: &BTreeSet<String>) {
+        self.collapsed_files
+            .retain(|path| active_paths.contains(path));
+    }
+
+    /// Returns the number of currently collapsed file groups.
+    #[must_use]
+    pub(crate) fn collapsed_count(&self) -> usize {
+        self.collapsed_files.len()
+    }
+
+    /// Returns an iterator over collapsed normalized file paths.
+    pub(crate) fn collapsed_paths(&self) -> impl Iterator<Item = &str> {
+        self.collapsed_files.iter().map(String::as_str)
+    }
+}
+
+/// Include/exclude glob filter input specs backed by `kode_core::search_groups::GlobFilter`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SearchFilterState {
+    /// Whether the include/exclude filter row is expanded below the query toolbar.
+    pub(crate) open: bool,
+    /// Comma-separated include patterns (for example `*.rs, src/**`).
+    pub(crate) include_spec: String,
+    /// Comma-separated exclude patterns (for example `target/**, *.log`).
+    pub(crate) exclude_spec: String,
+}
+
+impl SearchFilterState {
+    /// Creates a new filter state with empty include and exclude specs.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns `true` when at least one non-empty include or exclude token is configured.
+    #[must_use]
+    pub(crate) fn has_active_filter(&self) -> bool {
+        !self.compile().is_empty()
+    }
+
+    /// Compiles both input specs into one `kode_core::search_groups::GlobFilter`.
+    ///
+    /// Empty tokens are ignored, and tokens in `exclude_spec` are normalized with a single
+    /// leading `!` so callers never need to type negation prefixes manually.
+    #[must_use]
+    pub(crate) fn compile(&self) -> GlobFilter {
+        let mut combined = Vec::new();
+        for token in self.include_spec.split(',') {
+            let trimmed = token.trim();
+            if !trimmed.is_empty() {
+                combined.push(trimmed.to_owned());
+            }
+        }
+        for token in self.exclude_spec.split(',') {
+            let trimmed = token.trim();
+            let body = trimmed.trim_start_matches('!').trim();
+            if !body.is_empty() {
+                combined.push(format!("!{body}"));
+            }
+        }
+        if combined.is_empty() {
+            GlobFilter::default()
+        } else {
+            GlobFilter::parse(&combined.join(", "))
+        }
+    }
+
+    /// Clears both include and exclude glob inputs.
+    pub(crate) fn clear(&mut self) {
+        self.include_spec.clear();
+        self.exclude_spec.clear();
+    }
+}
+
+/// UI state for the expandable global Replace row and multi-file confirmation prompt.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SearchReplaceUiState {
+    /// Whether the replace input and action row are visible.
+    pub(crate) expanded: bool,
+    /// Current replacement text draft.
+    pub(crate) replacement: String,
+    /// Pending confirmation metadata `(file_count, match_count)` before multi-file Replace All.
+    pub(crate) confirm_pending: Option<(usize, usize)>,
+    /// Last honest execution report surfaced for partial-failure recovery feedback.
+    pub(crate) last_report: Option<GlobalReplaceReport>,
+    /// Optional inline status or error message displayed below the replace actions.
+    pub(crate) status_message: Option<String>,
+}
+
+impl SearchReplaceUiState {
+    /// Toggles the expandable Replace row and cancels any stale confirmation prompt.
+    pub(crate) fn toggle_expanded(&mut self) -> bool {
+        self.expanded = !self.expanded;
+        if !self.expanded {
+            self.confirm_pending = None;
+        }
+        self.expanded
+    }
+
+    /// Arms confirmation when replacing across multiple files, or returns `true` for immediate run.
+    pub(crate) fn request_replace_all(&mut self, file_count: usize, match_count: usize) -> bool {
+        if file_count == 0 || match_count == 0 {
+            self.confirm_pending = None;
+            return false;
+        }
+        if file_count > 1 {
+            self.confirm_pending = Some((file_count, match_count));
+            false
+        } else {
+            self.confirm_pending = None;
+            true
+        }
+    }
+
+    /// Cancels any pending multi-file confirmation prompt.
+    pub(crate) fn cancel_confirm(&mut self) {
+        self.confirm_pending = None;
+    }
+
+    /// Consumes a pending confirmation prompt, returning `true` when one was active.
+    pub(crate) fn confirm_replace_all(&mut self) -> bool {
+        self.confirm_pending.take().is_some()
+    }
+
+    /// Stores the final execution report and derives a concise localized status summary.
+    pub(crate) fn record_report(&mut self, report: GlobalReplaceReport) {
+        self.confirm_pending = None;
+        self.status_message = Some(report.summary_label());
+        self.last_report = Some(report);
+    }
+
+    /// Clears the last report and inline status banner.
+    pub(crate) fn clear_feedback(&mut self) {
+        self.last_report = None;
+        self.status_message = None;
+    }
+}
+
+/// Complete presentation state bundle for Wave 8 grouped global search and replace.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SearchPanelViewState {
+    pub(crate) tree: SearchTreeState,
+    pub(crate) filters: SearchFilterState,
+    pub(crate) replace: SearchReplaceUiState,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_state_tracks_collapse_expand_and_prunes_stale_paths() {
+        let mut tree = SearchTreeState::new();
+        assert!(!tree.is_collapsed("src\\main.rs"));
+        assert!(tree.toggle_file("src\\main.rs"));
+        assert!(tree.is_collapsed("./src/main.rs"));
+        assert!(!tree.toggle_file("src/main.rs"));
+        assert!(!tree.is_collapsed("src/main.rs"));
+
+        tree.collapse_all(["src/a.rs", "src/b.rs"]);
+        assert_eq!(tree.collapsed_count(), 2);
+        let active: BTreeSet<String> = ["src/a.rs".to_owned()].into_iter().collect();
+        tree.prune_missing(&active);
+        assert_eq!(tree.collapsed_count(), 1);
+        assert!(tree.is_collapsed("src/a.rs"));
+        assert!(!tree.is_collapsed("src/b.rs"));
+
+        tree.expand_all();
+        assert_eq!(tree.collapsed_count(), 0);
+    }
+
+    #[test]
+    fn filter_state_compiles_includes_and_auto_negated_excludes() {
+        let mut filters = SearchFilterState::new();
+        assert!(!filters.has_active_filter());
+
+        filters.include_spec = "*.rs, src/**".to_owned();
+        filters.exclude_spec = "target/, !*.gen.rs, ".to_owned();
+        let compiled = filters.compile();
+        assert!(compiled.matches("src/lib.rs"));
+        assert!(!compiled.matches("target/debug.rs"));
+        assert!(!compiled.matches("src/schema.gen.rs"));
+        assert!(!compiled.matches("README.md"));
+
+        filters.clear();
+        assert!(!filters.has_active_filter());
+    }
+
+    #[test]
+    fn replace_ui_requires_confirmation_only_for_multiple_files() {
+        let mut ui = SearchReplaceUiState::default();
+        assert!(!ui.request_replace_all(0, 0));
+        assert!(ui.request_replace_all(1, 3));
+        assert!(ui.confirm_pending.is_none());
+
+        assert!(!ui.request_replace_all(4, 12));
+        assert_eq!(ui.confirm_pending, Some((4, 12)));
+        assert!(ui.confirm_replace_all());
+        assert!(ui.confirm_pending.is_none());
+    }
+}

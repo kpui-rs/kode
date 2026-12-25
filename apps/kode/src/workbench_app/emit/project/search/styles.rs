@@ -1,0 +1,188 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Pre-registered style tokens for compact search option chips, count badges, and match highlights.
+
+use kpui::kernel::RegisterError;
+use kpui::prelude::{
+    AppSetup, ColorVal, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
+    StyleId, ValueState, VariantSet,
+};
+use kpui::style::{AlignItems, JustifyContent};
+use kpui::types::{Color, Corners, StateMask};
+
+use crate::workbench_app::chrome::ChromeStyles;
+use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::theme::{ThemeColors, rgba};
+
+/// Exact compact chip width and height for `Aa`, `\b`, and `.*` toggles.
+pub(crate) const SEARCH_CHIP_WIDTH_PX: f32 = 24.0;
+pub(crate) const SEARCH_CHIP_HEIGHT_PX: f32 = 22.0;
+
+/// Style bundle driving compact search controls, group badges, and exact match overlays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SearchPanelStyles {
+    pub(crate) chip_idle: StyleId,
+    pub(crate) chip_active: StyleId,
+    pub(crate) chip_wide_idle: StyleId,
+    pub(crate) chip_wide_active: StyleId,
+    pub(crate) count_badge: StyleId,
+    pub(crate) match_highlight_bg: StyleId,
+    pub(crate) line_number_col: StyleId,
+}
+
+impl SearchPanelStyles {
+    /// Registers dedicated `24x22px` chip, badge, and match highlight styles for one theme.
+    #[allow(
+        dead_code,
+        reason = "Ready for Integration Owner registration inside chrome/layout.rs"
+    )]
+    pub(crate) fn register(
+        setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+        colors: ThemeColors,
+    ) -> Result<Self, RegisterError> {
+        let chip_idle = register_chip_style(setup, colors, SEARCH_CHIP_WIDTH_PX, false)?;
+        let chip_active = register_chip_style(setup, colors, SEARCH_CHIP_WIDTH_PX, true)?;
+        let chip_wide_idle = register_chip_style(setup, colors, 28.0, false)?;
+        let chip_wide_active = register_chip_style(setup, colors, 28.0, true)?;
+        let count_badge = register_count_badge(setup, colors)?;
+        let match_highlight_bg = intern(
+            setup,
+            StyleEntry::new().with_paint(
+                PaintStyle::new().with_background(ColorVal::literal(rgba(0xe5, 0x9b, 0x42, 118))),
+            ),
+        )?;
+        let line_number_col = register_line_number_col(setup, colors)?;
+        Ok(Self {
+            chip_idle,
+            chip_active,
+            chip_wide_idle,
+            chip_wide_active,
+            count_badge,
+            match_highlight_bg,
+            line_number_col,
+        })
+    }
+
+    /// Derives compact fallback tokens from already-registered `ChromeStyles`.
+    ///
+    /// Keeps the grouped search tree and compact `Aa`/`\b`/`.*` chips sharp before the
+    /// Integration Owner wires `SearchPanelStyles::register` into `chrome/layout.rs`.
+    pub(crate) const fn fallback_from_chrome(styles: &ChromeStyles) -> Self {
+        Self {
+            chip_idle: styles.shell.controls.header_icon_button,
+            chip_active: styles.shell.controls.badge,
+            chip_wide_idle: styles.shell.controls.icon_button,
+            chip_wide_active: styles.shell.frame.stripe_button_active,
+            count_badge: styles.shell.controls.badge,
+            match_highlight_bg: styles.editor_highlights.find_active_bg,
+            line_number_col: styles.text.dim,
+        }
+    }
+}
+
+/// Registers one compact rounded toggle chip style with optional active accent fill.
+fn register_chip_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    width_px: f32,
+    active: bool,
+) -> Result<StyleId, RegisterError> {
+    let layout = LayoutStyle::new()
+        .with_width(Sizing::Fixed(Px(width_px)))
+        .with_height(Sizing::Fixed(Px(SEARCH_CHIP_HEIGHT_PX)))
+        .with_padding(Edges::all(Px(0.0)))
+        .with_align_items(AlignItems::Center)
+        .with_justify_content(JustifyContent::Center);
+    let paint = if active {
+        PaintStyle::new()
+            .with_background(ColorVal::literal(colors.accent_fill))
+            .with_foreground(ColorVal::literal(Color::WHITE))
+            .with_border_color(ColorVal::literal(colors.accent_fill))
+            .with_border_widths(Edges::all(Px(1.0)))
+            .with_corner_radii(Corners::all(Px(4.0)))
+            .with_font_size(Px(11.0))
+    } else {
+        PaintStyle::new()
+            .with_background(ColorVal::literal(Color::TRANSPARENT))
+            .with_foreground(ColorVal::literal(colors.text_muted))
+            .with_border_color(ColorVal::literal(colors.input_border))
+            .with_border_widths(Edges::all(Px(1.0)))
+            .with_corner_radii(Corners::all(Px(4.0)))
+            .with_font_size(Px(11.0))
+    };
+    let entry = StyleEntry::new().with_layout(layout).with_paint(paint);
+    let entry = if active {
+        entry
+    } else {
+        entry.with_variants(hover_variant(colors.active_row))
+    };
+    intern(setup, entry)
+}
+
+/// Registers the rounded pill badge displaying a file group's hit count.
+fn register_count_badge(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(Sizing::FitContent)
+                    .with_height(Sizing::Fixed(Px(16.0)))
+                    .with_padding(Edges::new(Px(0.0), Px(5.0), Px(0.0), Px(5.0)))
+                    .with_align_items(AlignItems::Center)
+                    .with_justify_content(JustifyContent::Center),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.active_row))
+                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_corner_radii(Corners::all(Px(8.0)))
+                    .with_font_size(Px(10.5)),
+            ),
+    )
+}
+
+/// Registers the fixed right-aligned dimmed line number column for hit rows.
+fn register_line_number_col(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(Sizing::Fixed(Px(32.0)))
+                    .with_height(Sizing::FitContent)
+                    .with_align_items(AlignItems::End)
+                    .with_justify_content(JustifyContent::End),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(colors.text_dim))
+                    .with_font_size(Px(11.0)),
+            ),
+    )
+}
+
+/// Builds a hover background variant for compact chip controls.
+fn hover_variant(color: Color) -> VariantSet {
+    VariantSet::new().with_rule(
+        StateMask::HOVER,
+        PaintOverride::new().with_background(ColorVal::literal(color)),
+    )
+}
+
+/// Interns one checked style entry and preserves the application's error contract.
+fn intern(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    entry: StyleEntry,
+) -> Result<StyleId, RegisterError> {
+    setup
+        .intern_style(entry)
+        .map_err(|_| RegisterError::RegistryFull)
+}
