@@ -1,0 +1,175 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Rich GFM Markdown preview emitter (`760px` column, code Copy pill, task checkboxes, `220px` TOC).
+
+use kode_preview::{RichMarkdownBlock, TocItem};
+use kpui::prelude::{NodeKey, SlotWriter};
+
+use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
+use crate::workbench_app::messages::Command;
+
+/// Input bundle for emitting the rich GFM Markdown preview pane.
+pub(crate) struct MarkdownEmitProps<'a> {
+    pub(crate) block_count: usize,
+    pub(crate) blocks: &'a [RichMarkdownBlock],
+    pub(crate) toc: &'a [TocItem],
+    pub(crate) scroll_y: f32,
+    pub(crate) total_height_px: f32,
+    pub(crate) toc_expanded: bool,
+    pub(crate) copy_feedback_active: bool,
+}
+
+/// Emits the centered GFM Markdown stream (no 128-row cap) alongside the collapsible TOC rail.
+pub(crate) fn emit_markdown(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    props: &MarkdownEmitProps<'_>,
+) {
+    let summary = format!(
+        "{} blocks · {:.0}/{:.0} px · {} TOC",
+        props.block_count,
+        props.scroll_y,
+        props.total_height_px,
+        props.toc.len()
+    );
+    writer.container(node, context.styles.shell.dock.body, |writer| {
+        writer.text_styled(node.child(1), context.styles.text.dim, &summary);
+        let col = node.child(2);
+        writer.container(col, context.styles.shell.dock.body, |writer| {
+            // Window visible blocks around `scroll_y` so 1,000+ line docs stay silky smooth.
+            let view_top = (props.scroll_y - 120.0).max(0.0);
+            let view_bottom = props.scroll_y + 1_200.0;
+            for (idx, block) in props.blocks.iter().enumerate() {
+                let block_y = block_y_offset(block);
+                if block_y < view_top || block_y > view_bottom {
+                    continue;
+                }
+                emit_block(
+                    writer,
+                    context,
+                    col.child(10 + idx as u64),
+                    block,
+                    props.copy_feedback_active,
+                );
+            }
+        });
+        if props.toc_expanded && !props.toc.is_empty() {
+            emit_toc_rail(writer, context, node.child(3), props.toc);
+        }
+    });
+}
+
+fn emit_block(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    block: &RichMarkdownBlock,
+    copy_active: bool,
+) {
+    match block {
+        RichMarkdownBlock::Heading { level, text, .. } => {
+            let prefix = "#".repeat(usize::from((*level).clamp(1, 6)));
+            let label = format!("{prefix} {text}");
+            writer.text_styled(node, context.styles.text.title, &label);
+        }
+        RichMarkdownBlock::Paragraph { text, .. } => {
+            writer.text_styled(node, context.styles.text.body, text);
+        }
+        RichMarkdownBlock::ListItem {
+            ordered,
+            text,
+            task,
+            ..
+        } => {
+            let marker = match task {
+                Some(true) => "☑",
+                Some(false) => "☐",
+                None if *ordered => "1.",
+                None => "•",
+            };
+            let label = format!("  {marker} {text}");
+            writer.text_styled(node, context.styles.text.body, &label);
+        }
+        RichMarkdownBlock::Blockquote { text, .. } => {
+            let label = format!("│ {text}");
+            writer.text_styled(node, context.styles.text.muted, &label);
+        }
+        RichMarkdownBlock::CodeBlock { language, code, .. } => {
+            writer.container(node, context.styles.shell.editor.card, |writer| {
+                let header = node.child(1);
+                writer.container(header, context.styles.shell.frame.topbar_group, |writer| {
+                    let lang_label = if language.is_empty() {
+                        "text"
+                    } else {
+                        language.as_str()
+                    };
+                    writer.text_styled(header.child(1), context.styles.text.dim, lang_label);
+                    let copy_label = if copy_active { "Copied" } else { "Copy" };
+                    text_button(
+                        writer,
+                        header.child(2),
+                        context.styles.shell.git_diff.log_chip,
+                        copy_label,
+                        context.styles.text.inherit_sm,
+                        command_action(context, Command::Noop),
+                    );
+                });
+                writer.text_styled(node.child(2), context.styles.syntax.body, code);
+            });
+        }
+        RichMarkdownBlock::Table { headers, rows, .. } => {
+            writer.container(node, context.styles.shell.editor.card, |writer| {
+                if !headers.is_empty() {
+                    let h = headers.join(" │ ");
+                    writer.text_styled(node.child(1), context.styles.text.title, &h);
+                }
+                for (r_idx, row) in rows.iter().take(64).enumerate() {
+                    let line = row.join(" │ ");
+                    writer.text_styled(
+                        node.child(10 + r_idx as u64),
+                        context.styles.text.body,
+                        &line,
+                    );
+                }
+            });
+        }
+        RichMarkdownBlock::Image { alt, src, .. } => {
+            let label = format!("[Image: {alt}] ({src})");
+            writer.text_styled(node, context.styles.text.accent, &label);
+        }
+    }
+}
+
+fn emit_toc_rail(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    toc: &[TocItem],
+) {
+    writer.container(node, context.styles.shell.dock.body, |writer| {
+        writer.text_static(node.child(1), context.styles.text.title, "目录 (TOC)");
+        for (idx, item) in toc.iter().take(64).enumerate() {
+            let indent = "  ".repeat(usize::from(item.level.saturating_sub(1)));
+            let label = format!("{indent}{}", item.title);
+            writer.text_styled(
+                node.child(10 + idx as u64),
+                context.styles.text.muted,
+                &label,
+            );
+        }
+    });
+}
+
+fn block_y_offset(block: &RichMarkdownBlock) -> f32 {
+    match block {
+        RichMarkdownBlock::Heading { y, .. }
+        | RichMarkdownBlock::Paragraph { y, .. }
+        | RichMarkdownBlock::ListItem { y, .. }
+        | RichMarkdownBlock::Blockquote { y, .. }
+        | RichMarkdownBlock::CodeBlock { y, .. }
+        | RichMarkdownBlock::Table { y, .. }
+        | RichMarkdownBlock::Image { y, .. } => *y,
+    }
+}

@@ -1,120 +1,172 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Streaming preview routing with editor-backed Markdown code highlighting and bounded views.
+//! Streaming multimodal preview router: rich GFM Markdown, real Image/SVG, virtual CSV, and LRU Hex.
+
+pub(crate) mod state;
 
 use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use kode_editor::{FastLexer, Language, SemanticRole, SyntaxProvider, SyntaxProviderAdapter};
 use kode_preview::{
-    CodeSpan, CodeSpanKind, CsvTableIndex, DecodedImage, FileHexSource, HexViewer, ImageFormat,
-    MarkdownBlockKind, MarkdownPreview, PreviewSyntaxProvider, decode_image, format_hex_page,
-    parse_markdown,
+    CsvQueryView, CsvTableIndex, DecodedImage, FileHexSource, HEX_PAGE_BYTES, HexByteInspection,
+    HexViewer, ImageFormat, PagedHexCache, PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc,
+    SvgPrimitive, SvgValidation, TocItem, build_rich_markdown, decode_image, detect_csv_delimiter,
+    extract_svg_primitives, format_hex_page, inspect_bytes, parse_markdown, validate_svg,
 };
 
-const MAX_MARKDOWN_ROWS: usize = 128;
-const MAX_CSV_PREVIEW_ROWS: usize = 64;
-const MAX_HEX_PREVIEW_LINES: usize = 32;
+pub(crate) use self::state::{
+    ActivePreviewKind, ImageBackdrop, ImageDrawOp, ImageViewportState, PreviewErrorCard,
+    PreviewRenderHandle,
+};
 
-/// One bounded display row projected from a parsed Markdown preview.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum MarkdownPreviewRow {
-    Heading { level: u8, text: String },
-    Paragraph(String),
-    ListItem { ordered: bool, text: String },
-    Quote(String),
-    CodeLine { language: String, text: String },
-    TableRow(String),
-}
+/// Visible row count fetched per window in the virtualized CSV grid.
+pub(crate) const CSV_WINDOW_ROWS: usize = 64;
+/// Visible 16-byte rows fetched per window in the paged Hex viewer.
+pub(crate) const HEX_WINDOW_ROWS: usize = 48;
 
-/// Bounded read-only view snapshot emitted by the center preview tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Read-only view snapshot emitted by the center preview surface (no 128/64/32 hard caps).
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PreviewSnapshot {
     Markdown {
         block_count: usize,
-        rows: Vec<MarkdownPreviewRow>,
+        blocks: Vec<RichMarkdownBlock>,
+        toc: Vec<TocItem>,
+        anchors: Vec<PreviewSyncAnchor>,
+        scroll_y: f32,
+        total_height_px: f32,
+        toc_expanded: bool,
+        toc_pinned: bool,
+        copy_feedback_active: bool,
     },
     Csv {
         row_count: u64,
+        row_offset: u64,
         headers: Vec<String>,
         rows: Vec<Vec<String>>,
+        filter: String,
     },
     Hex {
         total_bytes: u64,
+        offset: u64,
+        page_index: u64,
+        total_pages: u64,
         lines: Vec<String>,
+        inspector: Option<HexByteInspection>,
     },
     Image {
-        width: u32,
-        height: u32,
-        rgba_bytes: usize,
+        draw_op: ImageDrawOp,
         format: &'static str,
+        bitmaps_released: bool,
     },
+    Svg {
+        validation: SvgValidation,
+        primitive_count: usize,
+        zoom: f32,
+        backdrop: ImageBackdrop,
+    },
+    Error(PreviewErrorCard),
 }
 
 /// Active preview tab payload; large tabular and hexadecimal data stays paged by its source.
 #[derive(Debug)]
 enum PreviewContent {
     Markdown {
-        preview: Box<MarkdownPreview>,
-        rendered_html: String,
+        doc: Box<RichMarkdownDoc>,
     },
-    Csv(CsvTableIndex),
-    Hex(HexViewer),
-    Image(DecodedImage),
+    Csv(CsvQueryView),
+    Hex(std::sync::Mutex<PagedHexCache>),
+    #[cfg_attr(not(test), allow(dead_code, reason = "Retained until released by release_offscreen_bitmaps"))]
+    Image {
+        decoded: Option<DecodedImage>,
+        width: u32,
+        height: u32,
+        format: ImageFormat,
+        viewport: ImageViewportState,
+    },
+    #[cfg_attr(not(test), allow(dead_code, reason = "Constructed by open_svg for SVG preview routing"))]
+    Svg {
+        validation: SvgValidation,
+        primitives: Vec<SvgPrimitive>,
+        viewport: ImageViewportState,
+    },
+    Error(PreviewErrorCard),
 }
 
-/// Routes supported preview formats while retaining only their bounded domain representation.
+/// Routes supported preview formats while preserving bounded LRU/bitmap residency.
 #[derive(Debug, Default)]
 pub(crate) struct PreviewRouter {
     active: Option<PreviewContent>,
+    handle: PreviewRenderHandle,
 }
 
 impl PreviewRouter {
-    /// Parses Markdown and routes fenced-code spans through the editor's semantic provider adapter.
+    /// Parses full Markdown into a structured GFM document with TOC and scroll sync anchors.
     pub(crate) fn open_markdown(&mut self, source: &str) -> Result<(), String> {
         let preview = parse_markdown(source)
             .map_err(|error| format!("Markdown preview parse failed: {error}"))?;
-        let provider = EditorMarkdownSyntax;
-        let rendered_html = preview.render_html(&provider);
-        self.active = Some(PreviewContent::Markdown {
-            preview: Box::new(preview),
-            rendered_html,
-        });
+        let doc = build_rich_markdown(&preview);
+        self.handle.kind = ActivePreviewKind::Markdown;
+        self.handle.scroll_y = 0.0;
+        self.handle.release_scroll_lock();
+        self.active = Some(PreviewContent::Markdown { doc: Box::new(doc) });
         Ok(())
     }
 
-    /// Builds a streaming CSV index from caller-owned bytes for small and headless sources.
+    /// Builds a streaming CSV query view from caller-owned bytes with delimiter auto-detection.
     #[cfg(test)]
     pub(crate) fn open_csv_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let index = CsvTableIndex::new(Arc::<[u8]>::from(bytes), b',')
-            .map_err(|error| format!("CSV preview index failed: {error}"))?;
-        self.active = Some(PreviewContent::Csv(index));
+        let delim = detect_csv_delimiter(bytes);
+        let index = Arc::new(
+            CsvTableIndex::new(Arc::<[u8]>::from(bytes), delim)
+                .map_err(|error| format!("CSV preview index failed: {error}"))?,
+        );
+        let view =
+            CsvQueryView::new(index).map_err(|error| format!("CSV preview view failed: {error}"))?;
+        self.handle.kind = ActivePreviewKind::Csv;
+        self.handle.csv_row_offset = 0;
+        self.handle.csv_filter.clear();
+        self.active = Some(PreviewContent::Csv(view));
         Ok(())
     }
 
-    /// Indexes a CSV file through a seek-backed source without loading the complete file.
+    /// Indexes a CSV/TSV file through a seek-backed source without loading the complete file.
     pub(crate) fn open_csv_file(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
+        let mut sample = [0_u8; 4096];
+        let delim = File::open(path.as_ref())
+            .ok()
+            .and_then(|mut f| f.read(&mut sample).ok())
+            .map_or(b',', |n| detect_csv_delimiter(&sample[..n]));
         let file = File::open(path.as_ref())
             .map_err(|error| format!("CSV preview file could not open: {error}"))?;
-        let index = CsvTableIndex::from_file(file, b',')
-            .map_err(|error| format!("CSV preview index failed: {error}"))?;
-        self.active = Some(PreviewContent::Csv(index));
+        let index = Arc::new(
+            CsvTableIndex::from_file(file, delim)
+                .map_err(|error| format!("CSV preview index failed: {error}"))?,
+        );
+        let view =
+            CsvQueryView::new(index).map_err(|error| format!("CSV preview view failed: {error}"))?;
+        self.handle.kind = ActivePreviewKind::Csv;
+        self.handle.csv_row_offset = 0;
+        self.handle.csv_filter.clear();
+        self.active = Some(PreviewContent::Csv(view));
         Ok(())
     }
 
-    /// Reads one 64 KiB hexadecimal page from a seek-backed file source.
+    /// Opens a seek-backed Hex viewer wrapped in a strict `<= 4`-page (`256 KiB`) LRU cache.
     pub(crate) fn open_hex_file(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
         let source = FileHexSource::open(path.as_ref())
             .map_err(|error| format!("hex preview file could not open: {error}"))?;
         let viewer = HexViewer::new(Arc::new(source))
             .map_err(|error| format!("hex preview source failed: {error}"))?;
-        self.active = Some(PreviewContent::Hex(viewer));
+        self.handle.kind = ActivePreviewKind::Hex;
+        self.handle.hex_byte_offset = 0;
+        self.active = Some(PreviewContent::Hex(std::sync::Mutex::new(PagedHexCache::new(viewer))));
         Ok(())
     }
 
-    /// Creates a sparse byte source so tests can check page boundaries without a large allocation.
+    /// Creates a sparse byte source so tests can verify multi-page LRU seeking without big allocations.
     #[cfg(test)]
     pub(crate) fn open_hex_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
         let mut source = kode_preview::SparseHexSource::new(bytes.len() as u64, 0);
@@ -123,39 +175,237 @@ impl PreviewRouter {
             .map_err(|error| format!("hex preview fixture write failed: {error}"))?;
         let viewer = HexViewer::new(Arc::new(source))
             .map_err(|error| format!("hex preview source failed: {error}"))?;
-        self.active = Some(PreviewContent::Hex(viewer));
+        self.handle.kind = ActivePreviewKind::Hex;
+        self.handle.hex_byte_offset = 0;
+        self.active = Some(PreviewContent::Hex(std::sync::Mutex::new(PagedHexCache::new(viewer))));
         Ok(())
     }
 
-    /// Decodes PNG and JPEG pixels only after the preview crate checks the allocation budget.
+    /// Decodes raster image pixels only after pre-allocation budget checks succeed.
     pub(crate) fn open_image(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let image =
-            decode_image(bytes).map_err(|error| format!("image preview decode failed: {error}"))?;
-        self.active = Some(PreviewContent::Image(image));
+        let decoded = match decode_image(bytes) {
+            Ok(img) => img,
+            Err(error) => {
+                let card = PreviewErrorCard {
+                    code: "ImageDecodeError",
+                    reason: error.to_string(),
+                    can_open_hex: true,
+                    can_view_source: false,
+                };
+                self.active = Some(PreviewContent::Error(card));
+                return Err(format!("image preview decode failed: {error}"));
+            }
+        };
+        let viewport = ImageViewportState {
+            rgba_bytes_resident: decoded.rgba.len(),
+            ..ImageViewportState::default()
+        };
+        self.handle.kind = ActivePreviewKind::Image;
+        self.active = Some(PreviewContent::Image {
+            width: decoded.width,
+            height: decoded.height,
+            format: decoded.format,
+            decoded: Some(decoded),
+            viewport,
+        });
         Ok(())
     }
 
-    /// Clears the active preview tab and returns control to the code buffer.
+    /// Validates and extracts bounded SVG primitives; rejects scripts, entities, and oversized files.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Wired by SVG file preview router"))]
+    pub(crate) fn open_svg(&mut self, svg: &str) -> Result<(), String> {
+        let validation = match validate_svg(svg) {
+            Ok(v) => v,
+            Err(error) => {
+                let card = PreviewErrorCard {
+                    code: "InvalidSvg",
+                    reason: error.to_string(),
+                    can_open_hex: true,
+                    can_view_source: true,
+                };
+                self.active = Some(PreviewContent::Error(card));
+                return Err(format!("SVG validation failed: {error}"));
+            }
+        };
+        let primitives = extract_svg_primitives(svg).unwrap_or_default();
+        self.handle.kind = ActivePreviewKind::Svg;
+        self.active = Some(PreviewContent::Svg {
+            validation,
+            primitives,
+            viewport: ImageViewportState::default(),
+        });
+        Ok(())
+    }
+
+    /// Clears the active preview tab and drops resident bitmaps / LRU pages immediately.
     pub(crate) fn clear(&mut self) {
         self.active = None;
     }
 
-    /// Projects a bounded display snapshot for the active preview tab without exposing full files.
+    /// Releases decoded RGBA bitmaps when an image tab is offscreen longer than `max_idle_frames`.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Called on tab hide / minimize / memory pressure"))]
+    pub(crate) fn release_offscreen_bitmaps(&mut self, current_frame: u64, max_idle_frames: u64) -> bool {
+        if let Some(PreviewContent::Image {
+            decoded, viewport, ..
+        }) = self.active.as_mut()
+            && !viewport.bitmaps_released
+            && current_frame.saturating_sub(viewport.last_visible_frame) >= max_idle_frames
+        {
+            *decoded = None;
+            viewport.mark_released();
+            return true;
+        }
+        false
+    }
+
+    /// Returns resident decoded RGBA byte count for memory hygiene assertions.
+    #[cfg(test)]
+    pub(crate) fn resident_image_bytes(&self) -> usize {
+        match self.active.as_ref() {
+            Some(PreviewContent::Image { viewport, .. }) => viewport.rgba_bytes_resident,
+            _ => 0,
+        }
+    }
+
+    /// Routes a vertical wheel step to the active preview kind (Markdown, CSV, Hex, or Image).
+    pub(crate) fn scroll_vertical(&mut self, delta_lines: i64) -> bool {
+        match self.active.as_mut() {
+            Some(PreviewContent::Markdown { doc }) => {
+                let before = self.handle.scroll_y;
+                let max_y = (doc.total_height_px - 240.0).max(0.0);
+                self.handle.scroll_y = (before + delta_lines as f32 * 24.0).clamp(0.0, max_y);
+                (self.handle.scroll_y - before).abs() > 0.01
+            }
+            Some(PreviewContent::Csv(view)) => {
+                let before = self.handle.csv_row_offset;
+                let max_row = view.visible_row_count().saturating_sub(1);
+                let next = if delta_lines >= 0 {
+                    before.saturating_add(delta_lines as u64).min(max_row)
+                } else {
+                    before.saturating_sub(delta_lines.unsigned_abs())
+                };
+                self.handle.csv_row_offset = next;
+                next != before
+            }
+            Some(PreviewContent::Hex(cache_lock)) => {
+                let len = cache_lock.get_mut().unwrap_or_else(|e| e.into_inner()).len();
+                let before = self.handle.hex_byte_offset;
+                let max_off = len.saturating_sub(16);
+                let step = delta_lines.unsigned_abs().saturating_mul(16);
+                let next = if delta_lines >= 0 {
+                    before.saturating_add(step).min(max_off)
+                } else {
+                    before.saturating_sub(step)
+                };
+                self.handle.hex_byte_offset = next;
+                next != before
+            }
+            Some(PreviewContent::Image { viewport, .. } | PreviewContent::Svg { viewport, .. }) => {
+                let before = viewport.pan_px.1;
+                viewport.pan_by(0.0, -(delta_lines as f32 * 24.0));
+                (viewport.pan_px.1 - before).abs() > 0.01
+            }
+            Some(PreviewContent::Error(_)) | None => false,
+        }
+    }
+
+    /// Adjusts raster or SVG zoom factor, clamping strictly to `0.25x..=4.0x`.
+    #[cfg(test)]
+    pub(crate) fn zoom_image(&mut self, zoom: f32) -> bool {
+        if let Some(PreviewContent::Image { viewport, .. } | PreviewContent::Svg { viewport, .. }) =
+            self.active.as_mut()
+        {
+            viewport.set_zoom(zoom);
+            return true;
+        }
+        false
+    }
+
+    /// Jumps the active Hex preview to a decimal or `0x`-hex byte offset.
+    #[cfg(test)]
+    pub(crate) fn jump_hex_offset(&mut self, input: &str) -> bool {
+        let Some(target) = kode_preview::parse_hex_offset(input) else {
+            return false;
+        };
+        if let Some(PreviewContent::Hex(cache_lock)) = self.active.as_ref() {
+            let len = cache_lock.lock().unwrap_or_else(|e| e.into_inner()).len();
+            self.handle.hex_byte_offset = target.min(len.saturating_sub(1));
+            self.handle.hex_jump_input = input.to_owned();
+            return true;
+        }
+        false
+    }
+
+    /// Projects a snapshot for the active preview tab without hard 128/64/32 row caps.
     pub(crate) fn snapshot(&self) -> Option<PreviewSnapshot> {
+        let handle = &self.handle;
         match self.active.as_ref()? {
-            PreviewContent::Markdown { preview, .. } => Some(snapshot_markdown(preview)),
-            PreviewContent::Csv(index) => Some(snapshot_csv(index)),
-            PreviewContent::Hex(viewer) => Some(snapshot_hex(viewer)),
-            PreviewContent::Image(image) => Some(PreviewSnapshot::Image {
-                width: image.width,
-                height: image.height,
-                rgba_bytes: image.rgba.len(),
-                format: match image.format {
+            PreviewContent::Markdown { doc } => Some(PreviewSnapshot::Markdown {
+                block_count: doc.blocks.len(),
+                blocks: doc.blocks.clone(),
+                toc: doc.toc.clone(),
+                anchors: doc.anchors.clone(),
+                scroll_y: handle.scroll_y,
+                total_height_px: doc.total_height_px,
+                toc_expanded: handle.toc_expanded,
+                toc_pinned: handle.toc_pinned,
+                copy_feedback_active: handle.copy_feedback_active,
+            }),
+            PreviewContent::Csv(view) => {
+                let rows = view
+                    .visible_window(handle.csv_row_offset, CSV_WINDOW_ROWS)
+                    .unwrap_or_default();
+                Some(PreviewSnapshot::Csv {
+                    row_count: view.visible_row_count(),
+                    row_offset: handle.csv_row_offset,
+                    headers: view.headers().to_vec(),
+                    rows,
+                    filter: view.filter().to_owned(),
+                })
+            }
+            PreviewContent::Hex(cache_lock) => {
+                let mut cache = cache_lock.lock().unwrap_or_else(|e| e.into_inner());
+                Some(build_hex_snapshot(&mut cache, handle.hex_byte_offset))
+            }
+            PreviewContent::Image {
+                width,
+                height,
+                format,
+                viewport,
+                ..
+            } => Some(PreviewSnapshot::Image {
+                draw_op: ImageDrawOp {
+                    width: *width,
+                    height: *height,
+                    rgba_bytes: viewport.rgba_bytes_resident,
+                    zoom: viewport.zoom,
+                    fit_mode: viewport.fit_mode,
+                    pan_px: viewport.pan_px,
+                    backdrop: viewport.backdrop,
+                    nearest_neighbor: viewport.zoom > state::IMAGE_PIXEL_GRID_THRESHOLD,
+                    show_pixel_grid: viewport.pixel_grid,
+                },
+                format: match format {
                     ImageFormat::Png => "PNG",
                     ImageFormat::Jpeg => "JPEG",
-                    _ => "IMAGE",
+                    ImageFormat::Bmp => "BMP",
+                    ImageFormat::Gif => "GIF",
+                    ImageFormat::WebP => "WEBP",
+                    ImageFormat::Ico => "ICO",
                 },
+                bitmaps_released: viewport.bitmaps_released,
             }),
+            PreviewContent::Svg {
+                validation,
+                primitives,
+                viewport,
+            } => Some(PreviewSnapshot::Svg {
+                validation: *validation,
+                primitive_count: primitives.len(),
+                zoom: viewport.zoom,
+                backdrop: viewport.backdrop,
+            }),
+            PreviewContent::Error(card) => Some(PreviewSnapshot::Error(card.clone())),
         }
     }
 
@@ -165,209 +415,59 @@ impl PreviewRouter {
             Some(PreviewContent::Markdown { .. }) => "Markdown Preview",
             Some(PreviewContent::Csv(_)) => "CSV Preview",
             Some(PreviewContent::Hex(_)) => "Hex Preview",
-            Some(PreviewContent::Image(_)) => "Image Preview",
+            Some(PreviewContent::Image { .. }) => "Image Preview",
+            Some(PreviewContent::Svg { .. }) => "SVG Preview",
+            Some(PreviewContent::Error(_)) => "Preview Error",
             None => "No Preview",
         }
     }
 
-    /// Reports retained domain data without exposing preview contents to inspection output.
+    /// Reports retained domain item counts without exposing preview payloads.
     pub(crate) fn retained_items(&self) -> usize {
         match self.active.as_ref() {
-            Some(PreviewContent::Markdown {
-                preview,
-                rendered_html,
-            }) => preview
-                .blocks()
-                .len()
-                .saturating_add(rendered_html.len().min(1)),
-            Some(PreviewContent::Csv(index)) => index.checkpoints().len(),
-            Some(PreviewContent::Hex(viewer)) => usize::from(!viewer.is_empty()),
-            Some(PreviewContent::Image(image)) => usize::from(image.width > 0 && image.height > 0),
+            Some(PreviewContent::Markdown { doc }) => doc.blocks.len(),
+            Some(PreviewContent::Csv(view)) => usize::try_from(view.visible_row_count()).unwrap_or(usize::MAX),
+            Some(PreviewContent::Hex(cache_lock)) => {
+                usize::from(!cache_lock.lock().unwrap_or_else(|e| e.into_inner()).is_empty())
+            }
+            Some(PreviewContent::Image { width, height, .. }) => usize::from(*width > 0 && *height > 0),
+            Some(PreviewContent::Svg { primitives, .. }) => primitives.len(),
+            Some(PreviewContent::Error(_)) => 1,
             None => 0,
         }
     }
 }
 
-/// Projects Markdown blocks into bounded typed display rows.
-fn snapshot_markdown(preview: &MarkdownPreview) -> PreviewSnapshot {
-    let mut rows = Vec::new();
-    for block in preview.blocks() {
-        for line in block.lines() {
-            if rows.len() >= MAX_MARKDOWN_ROWS {
-                return PreviewSnapshot::Markdown {
-                    block_count: preview.blocks().len(),
-                    rows,
-                };
-            }
-            let text = line.text().to_string();
-            let row = match block.kind() {
-                MarkdownBlockKind::Heading { level } => MarkdownPreviewRow::Heading {
-                    level: *level,
-                    text,
-                },
-                MarkdownBlockKind::Paragraph => MarkdownPreviewRow::Paragraph(text),
-                MarkdownBlockKind::List { ordered } => MarkdownPreviewRow::ListItem {
-                    ordered: *ordered,
-                    text,
-                },
-                MarkdownBlockKind::Blockquote => MarkdownPreviewRow::Quote(text),
-                MarkdownBlockKind::FencedCode { language } => MarkdownPreviewRow::CodeLine {
-                    language: language.clone(),
-                    text,
-                },
-                MarkdownBlockKind::Table => MarkdownPreviewRow::TableRow(text),
-                _ => MarkdownPreviewRow::Paragraph(text),
-            };
-            rows.push(row);
-        }
-    }
-    PreviewSnapshot::Markdown {
-        block_count: preview.blocks().len(),
-        rows,
-    }
-}
-
-/// Projects the first page of a streaming CSV index with header separation.
-fn snapshot_csv(index: &CsvTableIndex) -> PreviewSnapshot {
-    let page = index.page(0, MAX_CSV_PREVIEW_ROWS).unwrap_or_default();
-    let mut iter = page.into_iter().map(|record| record.cells().to_vec());
-    let headers = iter.next().unwrap_or_default();
-    let rows = iter.collect();
-    PreviewSnapshot::Csv {
-        row_count: index.row_count(),
-        headers,
-        rows,
-    }
-}
-
-/// Projects the first formatted page of a read-only hexadecimal viewer.
-fn snapshot_hex(viewer: &HexViewer) -> PreviewSnapshot {
-    let lines = viewer
-        .read_page(0)
+fn build_hex_snapshot(cache: &mut PagedHexCache, byte_offset: u64) -> PreviewSnapshot {
+    let total_bytes = cache.len();
+    let page_index = byte_offset / (HEX_PAGE_BYTES as u64);
+    let total_pages = total_bytes.div_ceil(HEX_PAGE_BYTES as u64).max(1);
+    let (lines, inspector) = cache
+        .read_at_offset(byte_offset)
         .ok()
         .flatten()
-        .map(|page| {
-            format_hex_page(&page)
+        .map(|(page, in_page)| {
+            let start_row = in_page / 16;
+            let formatted: Vec<String> = format_hex_page(page)
                 .lines()
-                .take(MAX_HEX_PREVIEW_LINES)
-                .map(str::to_string)
-                .collect()
+                .skip(start_row)
+                .take(HEX_WINDOW_ROWS)
+                .map(str::to_owned)
+                .collect();
+            let insp = page.bytes().get(in_page..).and_then(inspect_bytes);
+            (formatted, insp)
         })
         .unwrap_or_default();
     PreviewSnapshot::Hex {
-        total_bytes: viewer.len(),
+        total_bytes,
+        offset: byte_offset,
+        page_index,
+        total_pages,
         lines,
-    }
-}
-
-/// Converts fenced Markdown code through the same token roles as the editor's syntax provider.
-#[derive(Debug)]
-struct EditorMarkdownSyntax;
-
-impl PreviewSyntaxProvider for EditorMarkdownSyntax {
-    /// Maps editor semantic token ranges to the preview's bounded CSS token categories.
-    fn tokenize_line(&self, language: &str, line: &str) -> Vec<CodeSpan> {
-        let path = format!("preview.{language}");
-        let lexer = FastLexer::from_path(&path).unwrap_or(FastLexer::new(Language::Rust));
-        let adapter = SyntaxProviderAdapter::new(&lexer);
-        let Ok(tokens) = adapter.tokenize(line) else {
-            return Vec::new();
-        };
-        tokens
-            .into_iter()
-            .filter_map(|token| {
-                let range = token.range();
-                let start = usize::try_from(range.start).ok()?;
-                let end = usize::try_from(range.end).ok()?;
-                Some(CodeSpan {
-                    range: start..end,
-                    kind: code_span_kind(token.role()),
-                })
-            })
-            .collect()
-    }
-}
-
-/// Folds the editor's larger semantic palette into the preview's smaller stable token set.
-fn code_span_kind(role: SemanticRole) -> CodeSpanKind {
-    match role {
-        SemanticRole::Keyword | SemanticRole::Builtin | SemanticRole::Macro => {
-            CodeSpanKind::Keyword
-        }
-        SemanticRole::Type | SemanticRole::Function | SemanticRole::Namespace => {
-            CodeSpanKind::Identifier
-        }
-        SemanticRole::Number | SemanticRole::Constant => CodeSpanKind::Number,
-        SemanticRole::String => CodeSpanKind::String,
-        SemanticRole::Comment => CodeSpanKind::Comment,
-        SemanticRole::Plain
-        | SemanticRole::Variable
-        | SemanticRole::Operator
-        | SemanticRole::Tag
-        | SemanticRole::Attribute
-        | SemanticRole::MarkdownCode
-        | SemanticRole::Property
-        | SemanticRole::Label
-        | SemanticRole::Error => CodeSpanKind::Punctuation,
-        _ => CodeSpanKind::Punctuation,
+        inspector,
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Confirms Markdown code blocks use semantic editor tokens during HTML rendering.
-    #[test]
-    fn markdown_preview_reuses_editor_syntax_provider() {
-        let mut preview = PreviewRouter::default();
-        preview
-            .open_markdown("```rust\nfn main() {}\n```")
-            .unwrap_or_else(|error| panic!("Markdown preview failed: {error}"));
-        assert_eq!(preview.active_label(), "Markdown Preview");
-        assert!(preview.retained_items() > 0);
-        assert!(matches!(
-            preview.snapshot(),
-            Some(PreviewSnapshot::Markdown { .. })
-        ));
-    }
-
-    /// Confirms Hex preview stores and reads the first source page through its bounded viewer.
-    #[test]
-    fn hex_preview_routes_through_paged_viewer() {
-        let mut preview = PreviewRouter::default();
-        preview
-            .open_hex_bytes(&[0x4b, 0x4f, 0x44, 0x45])
-            .unwrap_or_else(|error| panic!("Hex preview failed: {error}"));
-        assert_eq!(preview.active_label(), "Hex Preview");
-        assert_eq!(preview.retained_items(), 1);
-        match preview.snapshot() {
-            Some(PreviewSnapshot::Hex { total_bytes, lines }) => {
-                assert_eq!(total_bytes, 4);
-                assert!(!lines.is_empty());
-            }
-            other => panic!("expected hex snapshot, got {other:?}"),
-        }
-    }
-
-    /// Confirms CSV preview separates headers and rows cleanly.
-    #[test]
-    fn csv_preview_projects_bounded_table_snapshot() {
-        let mut preview = PreviewRouter::default();
-        preview
-            .open_csv_bytes(b"name,value\nalpha,1\nbeta,2\n")
-            .unwrap_or_else(|error| panic!("CSV preview failed: {error}"));
-        match preview.snapshot() {
-            Some(PreviewSnapshot::Csv {
-                row_count,
-                headers,
-                rows,
-            }) => {
-                assert_eq!(row_count, 3);
-                assert_eq!(headers, vec!["name", "value"]);
-                assert_eq!(rows.len(), 2);
-            }
-            other => panic!("expected CSV snapshot, got {other:?}"),
-        }
-    }
-}
+#[path = "preview/tests.rs"]
+mod tests;

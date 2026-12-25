@@ -1,0 +1,194 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! WP-G2 tests: image draw/release, Markdown >128 scroll, 3-icon switcher, CSV 50k, Hex LRU.
+
+use super::state::{
+    IMAGE_OFFSCREEN_RELEASE_FRAMES, PREVIEW_SWITCHER_ICON_COUNT, PreviewRenderHandle,
+    PreviewTicketTracker, SPLIT_MIN_EDITOR_WIDTH_PX, ScrollOrigin, TOC_HOVER_DELAY_MS,
+    default_mode_for_path,
+};
+use super::*;
+use crate::workbench_app::tabs_state::PreviewMode;
+
+fn minimal_bmp_rgba(width: u32, height: u32) -> Vec<u8> {
+    let stride = (width * 3).div_ceil(4) * 4;
+    let img_bytes = stride * height;
+    let mut bmp = vec![0_u8; 54 + img_bytes as usize];
+    bmp[0..2].copy_from_slice(b"BM");
+    let total_len = bmp.len() as u32;
+    bmp[2..6].copy_from_slice(&total_len.to_le_bytes());
+    bmp[10..14].copy_from_slice(&54_u32.to_le_bytes());
+    bmp[14..18].copy_from_slice(&40_u32.to_le_bytes());
+    bmp[18..22].copy_from_slice(&(width as i32).to_le_bytes());
+    bmp[22..26].copy_from_slice(&(height as i32).to_le_bytes());
+    bmp[26..28].copy_from_slice(&1_u16.to_le_bytes());
+    bmp[28..30].copy_from_slice(&24_u16.to_le_bytes());
+    bmp
+}
+
+#[test]
+fn preview_image_emits_texture_op_and_releases_offscreen() {
+    let mut preview = PreviewRouter::default();
+    let bmp = minimal_bmp_rgba(64, 64);
+    preview
+        .open_image(&bmp)
+        .unwrap_or_else(|e| panic!("image open failed: {e}"));
+    assert_eq!(preview.resident_image_bytes(), 64 * 64 * 4);
+    assert!(preview.zoom_image(3.0));
+    match preview.snapshot() {
+        Some(PreviewSnapshot::Image {
+            draw_op,
+            format,
+            bitmaps_released,
+        }) => {
+            assert_eq!(format, "BMP");
+            assert_eq!((draw_op.width, draw_op.height), (64, 64));
+            assert!(draw_op.nearest_neighbor);
+            assert!(draw_op.show_pixel_grid);
+            assert!(!bitmaps_released);
+        }
+        other => panic!("expected image snapshot, got {other:?}"),
+    }
+    assert!(preview.release_offscreen_bitmaps(IMAGE_OFFSCREEN_RELEASE_FRAMES, IMAGE_OFFSCREEN_RELEASE_FRAMES));
+    assert_eq!(preview.resident_image_bytes(), 0);
+}
+
+#[test]
+fn preview_markdown_exceeds_128_rows_and_scrolls() {
+    let mut src = String::from("# Top\n\n## Section\n\n```rust\nfn main() {}\n```\n\n");
+    for i in 0..1_000 {
+        src.push_str(&format!("Body line {i}\n\n"));
+    }
+    let mut preview = PreviewRouter::default();
+    preview
+        .open_markdown(&src)
+        .unwrap_or_else(|e| panic!("md failed: {e}"));
+    assert!(preview.retained_items() > 128);
+    assert!(preview.scroll_vertical(20));
+    match preview.snapshot() {
+        Some(PreviewSnapshot::Markdown {
+            block_count,
+            scroll_y,
+            toc,
+            ..
+        }) => {
+            assert!(block_count > 128);
+            assert!(scroll_y > 0.0);
+            assert_eq!(toc.len(), 2);
+        }
+        other => panic!("expected markdown snapshot, got {other:?}"),
+    }
+}
+
+#[test]
+fn preview_markdown_switcher_has_three_pure_icons() {
+    assert_eq!(PREVIEW_SWITCHER_ICON_COUNT, 3);
+    assert_eq!(default_mode_for_path("README.md", 960.0), PreviewMode::Split);
+    assert_eq!(
+        default_mode_for_path("README.md", SPLIT_MIN_EDITOR_WIDTH_PX - 1.0),
+        PreviewMode::Source
+    );
+    assert_eq!(default_mode_for_path("photo.png", 960.0), PreviewMode::Preview);
+    assert_eq!(default_mode_for_path("data.csv", 960.0), PreviewMode::Preview);
+}
+
+#[test]
+fn preview_csv_streams_50k_rows_and_sorts() {
+    let mut buf = Vec::with_capacity(50_001 * 12);
+    buf.extend_from_slice(b"k,v\n");
+    for i in 0..50_000_u32 {
+        buf.extend_from_slice(format!("{i},val{i}\n").as_bytes());
+    }
+    let mut preview = PreviewRouter::default();
+    preview
+        .open_csv_bytes(&buf)
+        .unwrap_or_else(|e| panic!("csv failed: {e}"));
+    assert!(preview.scroll_vertical(200));
+    match preview.snapshot() {
+        Some(PreviewSnapshot::Csv {
+            row_count,
+            row_offset,
+            headers,
+            rows,
+            ..
+        }) => {
+            assert_eq!(row_count, 50_000);
+            assert_eq!(row_offset, 200);
+            assert_eq!(headers, vec!["k", "v"]);
+            assert!(!rows.is_empty());
+        }
+        other => panic!("expected csv snapshot, got {other:?}"),
+    }
+}
+
+#[test]
+fn preview_hex_seeks_past_first_page() {
+    let mut preview = PreviewRouter::default();
+    let payload = vec![0x42_u8; 512 * 1024];
+    preview
+        .open_hex_bytes(&payload)
+        .unwrap_or_else(|e| panic!("hex failed: {e}"));
+    assert!(preview.jump_hex_offset("0x40000"));
+    match preview.snapshot() {
+        Some(PreviewSnapshot::Hex {
+            total_bytes,
+            offset,
+            page_index,
+            total_pages,
+            lines,
+            inspector,
+        }) => {
+            assert_eq!(total_bytes, 512 * 1024);
+            assert_eq!(offset, 0x40000);
+            assert_eq!(page_index, 4);
+            assert_eq!(total_pages, 8);
+            assert!(!lines.is_empty());
+            assert_eq!(inspector.map(|i| i.u8_val), Some(0x42));
+        }
+        other => panic!("expected hex snapshot, got {other:?}"),
+    }
+}
+
+#[test]
+fn preview_svg_error_card_and_sync_lock_and_tickets() {
+    let mut preview = PreviewRouter::default();
+    assert!(preview.open_svg("<svg><script>x()</script></svg>").is_err());
+    assert!(matches!(
+        preview.snapshot(),
+        Some(PreviewSnapshot::Error(PreviewErrorCard {
+            can_open_hex: true,
+            can_view_source: true,
+            ..
+        }))
+    ));
+
+    let mut handle = PreviewRenderHandle {
+        toc_hover_timer_ms: Some(0),
+        ..Default::default()
+    };
+    handle.poll_toc_hover(TOC_HOVER_DELAY_MS);
+    assert!(handle.toc_expanded);
+
+    let anchors = vec![
+        PreviewSyncAnchor {
+            source_line: 1,
+            preview_y: 0.0,
+        },
+        PreviewSyncAnchor {
+            source_line: 100,
+            preview_y: 1000.0,
+        },
+    ];
+    assert!(handle.sync_scroll_with_lock(ScrollOrigin::Source, &anchors, 50.0).is_some());
+    // Opposite origin must be blocked while lock is active (no ping-pong oscillation).
+    assert!(handle.sync_scroll_with_lock(ScrollOrigin::Preview, &anchors, 200.0).is_none());
+    handle.release_scroll_lock();
+    assert!(handle.sync_scroll_with_lock(ScrollOrigin::Preview, &anchors, 200.0).is_some());
+
+    let mut tickets = PreviewTicketTracker::default();
+    let t1 = tickets.next_ticket();
+    let t2 = tickets.next_ticket();
+    assert!(!tickets.is_current(t1));
+    assert!(tickets.is_current(t2));
+}

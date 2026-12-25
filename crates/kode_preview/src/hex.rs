@@ -8,8 +8,14 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex};
 
+mod cache;
+
 #[cfg(test)]
 mod tests;
+
+pub use cache::{
+    HexByteInspection, MAX_HEX_RESIDENT_PAGES, PagedHexCache, inspect_bytes, parse_hex_offset,
+};
 
 /// Fixed byte count read for each hexadecimal preview page.
 pub const HEX_PAGE_BYTES: usize = 65_536;

@@ -12,7 +12,7 @@ mod tests;
 
 pub use decode::{DecodedImage, decode_image};
 pub use sniff::{ImageDimensions, ImageFormat, sniff_image_dimensions};
-pub use svg::{SvgValidation, validate_svg};
+pub use svg::{SvgPrimitive, SvgValidation, extract_svg_primitives, validate_svg};
 pub use transform::PreviewTransform;
 
 /// Failure returned by an image, SVG, or viewport transform boundary.

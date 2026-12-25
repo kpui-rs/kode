@@ -33,7 +33,121 @@ pub fn decode_image(bytes: &[u8]) -> Result<DecodedImage, MediaError> {
     match dimensions.format {
         ImageFormat::Png => decode_png(bytes, dimensions.width, dimensions.height, rgba_len),
         ImageFormat::Jpeg => decode_jpeg(bytes, dimensions.width, dimensions.height, rgba_len),
+        ImageFormat::Bmp => decode_bmp(bytes, dimensions.width, dimensions.height, rgba_len),
+        ImageFormat::Ico => decode_ico(bytes, dimensions.width, dimensions.height, rgba_len),
         _ => Err(MediaError::UnsupportedDecodeFormat),
+    }
+}
+
+/// Decodes uncompressed 24/32-bit `BI_RGB` BMP images into RGBA8 after budget validation.
+fn decode_bmp(
+    bytes: &[u8],
+    expected_width: u32,
+    expected_height: u32,
+    rgba_len: usize,
+) -> Result<DecodedImage, MediaError> {
+    let pixel_offset = bytes
+        .get(10..14)
+        .and_then(|b| usize::try_from(u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok())
+        .ok_or(MediaError::DecodeFailed)?;
+    let dib_size = bytes
+        .get(14..18)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .ok_or(MediaError::DecodeFailed)?;
+    if dib_size < 40 {
+        return Err(MediaError::UnsupportedDecodeFormat);
+    }
+    let raw_h = bytes
+        .get(22..26)
+        .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .ok_or(MediaError::DecodeFailed)?;
+    let bpp = bytes
+        .get(28..30)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .ok_or(MediaError::DecodeFailed)?;
+    let compression = bytes
+        .get(30..34)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .ok_or(MediaError::DecodeFailed)?;
+    if compression != 0 || (bpp != 24 && bpp != 32) {
+        return Err(MediaError::UnsupportedDecodeFormat);
+    }
+    let top_down = raw_h < 0;
+    let width = usize::try_from(expected_width).map_err(|_| MediaError::ImageBudgetExceeded)?;
+    let height = usize::try_from(expected_height).map_err(|_| MediaError::ImageBudgetExceeded)?;
+    let bytes_per_px = usize::from(bpp / 8);
+    let raw_stride = width
+        .checked_mul(bytes_per_px)
+        .ok_or(MediaError::ImageBudgetExceeded)?;
+    let stride = (raw_stride.saturating_add(3)) & !3;
+    let src_end = pixel_offset
+        .checked_add(stride.checked_mul(height).ok_or(MediaError::ImageBudgetExceeded)?)
+        .ok_or(MediaError::DecodeFailed)?;
+    if src_end > bytes.len() {
+        return Err(MediaError::DecodeFailed);
+    }
+    let mut rgba = reserve_pixels(rgba_len)?;
+    for y in 0..height {
+        let src_y = if top_down { y } else { height - 1 - y };
+        let src_row_off = pixel_offset + src_y * stride;
+        let dst_row_off = y * width * 4;
+        for x in 0..width {
+            let si = src_row_off + x * bytes_per_px;
+            let di = dst_row_off + x * 4;
+            let b = bytes[si];
+            let g = bytes[si + 1];
+            let r = bytes[si + 2];
+            let a = if bytes_per_px == 4 { bytes[si + 3] } else { u8::MAX };
+            rgba[di..di + 4].copy_from_slice(&[r, g, b, a]);
+        }
+    }
+    Ok(DecodedImage {
+        width: expected_width,
+        height: expected_height,
+        format: ImageFormat::Bmp,
+        rgba,
+    })
+}
+
+/// Decodes the largest PNG-encoded frame inside a Windows ICO container.
+fn decode_ico(
+    bytes: &[u8],
+    expected_width: u32,
+    expected_height: u32,
+    rgba_len: usize,
+) -> Result<DecodedImage, MediaError> {
+    let count = bytes
+        .get(4..6)
+        .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
+        .ok_or(MediaError::DecodeFailed)?;
+    let mut best: Option<(u64, usize, usize)> = None;
+    for idx in 0..count.min(256) {
+        let off = 6_usize.saturating_add(idx.saturating_mul(16));
+        let Some(entry) = bytes.get(off..off.saturating_add(16)) else {
+            return Err(MediaError::DecodeFailed);
+        };
+        let w = if entry[0] == 0 { 256 } else { u32::from(entry[0]) };
+        let h = if entry[1] == 0 { 256 } else { u32::from(entry[1]) };
+        let size = usize::try_from(u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]))
+            .map_err(|_| MediaError::DecodeFailed)?;
+        let img_off = usize::try_from(u32::from_le_bytes([
+            entry[12], entry[13], entry[14], entry[15],
+        ]))
+        .map_err(|_| MediaError::DecodeFailed)?;
+        let area = u64::from(w).saturating_mul(u64::from(h));
+        if best.is_none_or(|(best_area, _, _)| area > best_area) {
+            best = Some((area, img_off, size));
+        }
+    }
+    let (_, img_off, size) = best.ok_or(MediaError::DecodeFailed)?;
+    let end = img_off.checked_add(size).ok_or(MediaError::DecodeFailed)?;
+    let payload = bytes.get(img_off..end).ok_or(MediaError::DecodeFailed)?;
+    if payload.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let mut decoded = decode_png(payload, expected_width, expected_height, rgba_len)?;
+        decoded.format = ImageFormat::Ico;
+        Ok(decoded)
+    } else {
+        Err(MediaError::UnsupportedDecodeFormat)
     }
 }
 
