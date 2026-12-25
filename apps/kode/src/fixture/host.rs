@@ -12,10 +12,6 @@ use kpui::text::TextBackend;
 use kpui::types::{DevicePx, Rect, WindowControlArea};
 
 use crate::workbench_app::ViewportShare;
-#[cfg(any(target_os = "windows", test))]
-use crate::workbench_app::geometry::{GeometryInput, LayoutGeometry};
-#[cfg(any(target_os = "windows", test))]
-use crate::workbench_app::layout_prefs::PersistedLayoutPrefs;
 use crate::workbench_app::messages::WINDOW_CLOSE_EFFECT;
 
 const MAX_PHYSICAL_EXTENT: f64 = 16_384.0;
@@ -106,23 +102,14 @@ impl HitTestHostExt for kpui::host::macos::MacosRuntimeHost {}
 #[cfg(target_os = "linux")]
 impl HitTestHostExt for kpui::host::linux::LinuxRuntimeHost {}
 
-/// Computes Z-ordered client-relative `WindowControlArea` regions from `LayoutGeometry`.
+/// Computes Z-ordered client-relative `WindowControlArea` regions directly from topbar metrics.
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn topbar_hit_test_regions(
     viewport: Size<Px>,
     scale_factor: ScaleFactor,
     maximized: bool,
 ) -> Vec<(Rect<DevicePx>, WindowControlArea)> {
-    let prefs = PersistedLayoutPrefs::default();
-    LayoutGeometry::compute(
-        viewport,
-        &prefs,
-        GeometryInput {
-            maximized,
-            ..GeometryInput::default()
-        },
-    )
-    .to_hit_test_regions(scale_factor)
+    crate::workbench_app::geometry::topbar_control_hit_regions(viewport, scale_factor, maximized)
 }
 
 /// Validates that a logical viewport at `scale_factor` fits KPUI's physical backing limit.
