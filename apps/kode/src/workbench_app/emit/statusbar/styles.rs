@@ -135,6 +135,8 @@ fn intern_bar(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(colors.dock))
                     .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_border_color(ColorVal::literal(colors.divider))
+                    .with_border_widths(Edges::new(Px(1.0), Px(0.0), Px(0.0), Px(0.0)))
                     .with_font_size(Px(META_FONT_PX))
                     .with_font_features(FontFeatures::TNUM),
             ),

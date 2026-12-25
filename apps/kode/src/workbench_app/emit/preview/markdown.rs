@@ -71,12 +71,12 @@ fn emit_block(
     match block {
         RichMarkdownBlock::Heading { level, text, .. } => {
             let clean = strip_inline_md(text);
-            let style = if *level <= 2 {
-                context.styles.text.white
-            } else {
-                context.styles.text.accent
+            let (style, label) = match level {
+                1 => (context.styles.text.white, format!("▌ {clean}")),
+                2 => (context.styles.text.title, clean),
+                _ => (context.styles.text.accent, format!("· {clean}")),
             };
-            writer.text_styled(node, style, &clean);
+            writer.text_styled(node, style, &label);
         }
         RichMarkdownBlock::Paragraph { text, .. } => {
             let clean = strip_inline_md(text);
@@ -117,29 +117,7 @@ fn emit_block(
             });
         }
         RichMarkdownBlock::Table { headers, rows, .. } => {
-            // Use FitContent height (`dock.commit_footer`) so tables stay compact with no blank gaps.
-            writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
-                if !headers.is_empty() {
-                    let h = headers
-                        .iter()
-                        .map(|c| strip_inline_md(c))
-                        .collect::<Vec<_>>()
-                        .join(" │ ");
-                    writer.text_styled(node.child(1), context.styles.text.title, &h);
-                }
-                for (r_idx, row) in rows.iter().take(64).enumerate() {
-                    let line = row
-                        .iter()
-                        .map(|c| strip_inline_md(c))
-                        .collect::<Vec<_>>()
-                        .join(" │ ");
-                    writer.text_styled(
-                        node.child(10 + r_idx as u64),
-                        context.styles.text.body,
-                        &line,
-                    );
-                }
-            });
+            emit_aligned_table(writer, context, node, headers, rows);
         }
         RichMarkdownBlock::Image { alt, src, .. } => {
             let label = format!("[Image: {alt}] ({src})");
@@ -171,15 +149,128 @@ fn emit_list_item(
     writer.text_styled(node, context.styles.text.body, &label);
 }
 
-/// Strips raw inline Markdown emphasis/code markers (`**`, `__`, `` ` ``) for clean display.
+/// Emits a compact Markdown table with padded column alignment and subtle divider rule.
+fn emit_aligned_table(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    headers: &[String],
+    rows: &[Vec<String>],
+) {
+    let clean_headers: Vec<String> = headers.iter().map(|c| strip_inline_md(c)).collect();
+    let clean_rows: Vec<Vec<String>> = rows
+        .iter()
+        .take(64)
+        .map(|row| row.iter().map(|c| strip_inline_md(c)).collect())
+        .collect();
+    let col_count = clean_headers
+        .len()
+        .max(clean_rows.iter().map(Vec::len).max().unwrap_or(0));
+    let mut widths = vec![0_usize; col_count];
+    for (i, cell) in clean_headers.iter().enumerate() {
+        widths[i] = widths[i].max(display_cols(cell));
+    }
+    for row in &clean_rows {
+        for (i, cell) in row.iter().enumerate() {
+            widths[i] = widths[i].max(display_cols(cell));
+        }
+    }
+    let fmt_row = |cells: &[String]| -> String {
+        (0..col_count)
+            .map(|i| {
+                let text = cells.get(i).map_or("", String::as_str);
+                let pad = widths[i].saturating_sub(display_cols(text));
+                format!("{text}{}", " ".repeat(pad))
+            })
+            .collect::<Vec<_>>()
+            .join(" │ ")
+    };
+    writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
+        if !clean_headers.is_empty() {
+            writer.text_styled(
+                node.child(1),
+                context.styles.text.title,
+                &fmt_row(&clean_headers),
+            );
+            let sep = widths
+                .iter()
+                .map(|w| "─".repeat((*w).max(3)))
+                .collect::<Vec<_>>()
+                .join("─┼─");
+            writer.text_styled(node.child(2), context.styles.text.dim, &sep);
+        }
+        for (r_idx, row) in clean_rows.iter().enumerate() {
+            writer.text_styled(
+                node.child(10 + r_idx as u64),
+                context.styles.text.body,
+                &fmt_row(row),
+            );
+        }
+    });
+}
+
+fn display_cols(text: &str) -> usize {
+    text.chars().map(|ch| if ch.is_ascii() { 1 } else { 2 }).sum()
+}
+
+/// Strips inline Markdown emphasis, code ticks, nested badge links, images, and raw URLs.
 fn strip_inline_md(input: &str) -> String {
-    input
+    let delinked = strip_md_links_and_badges(input);
+    delinked
         .replace("**", "")
         .replace("__", "")
         .replace('`', "")
         .trim_start_matches('#')
         .trim()
         .to_owned()
+}
+
+/// Rewrites `[![alt](img)](url)` -> `[alt]`, `![alt](img)` -> `[alt]`, and `[text](url)` -> `text`.
+fn strip_md_links_and_badges(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("[![")
+            && let Some(end_alt) = after.find("](")
+            && let Some(after_img) = after[end_alt + 2..].find(")](")
+        {
+            let img_tail = &after[end_alt + 2 + after_img + 3..];
+            if let Some(end_link) = img_tail.find(')') {
+                let alt = &after[..end_alt];
+                out.push('[');
+                out.push_str(alt);
+                out.push(']');
+                rest = &img_tail[end_link + 1..];
+                continue;
+            }
+        }
+        if let Some(after) = rest.strip_prefix("![")
+            && let Some(end_alt) = after.find("](")
+            && let Some(end_url) = after[end_alt + 2..].find(')')
+        {
+            let alt = &after[..end_alt];
+            out.push('[');
+            out.push_str(alt);
+            out.push(']');
+            rest = &after[end_alt + 2 + end_url + 1..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix('[')
+            && let Some(end_txt) = after.find("](")
+            && let Some(end_url) = after[end_txt + 2..].find(')')
+        {
+            out.push_str(&after[..end_txt]);
+            rest = &after[end_txt + 2 + end_url + 1..];
+            continue;
+        }
+        if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 /// Strips redundant Markdown list markers and task checkboxes so icons never double up.
@@ -261,5 +352,17 @@ mod tests {
         assert_eq!(clean_list_item_text("- **bold** bullet", false), "bold bullet");
         assert_eq!(clean_list_item_text("1. ordered item", false), "ordered item");
         assert_eq!(clean_list_item_text("-", false), "");
+    }
+
+    #[test]
+    fn strips_nested_badges_images_and_links() {
+        assert_eq!(
+            super::strip_inline_md("[![License](https://img.shields.io/a)](https://example.com)"),
+            "[License]"
+        );
+        assert_eq!(
+            super::strip_inline_md("See [Docs](https://example.com/docs) and ![Logo](logo.png)"),
+            "See Docs and [Logo]"
+        );
     }
 }

@@ -102,18 +102,8 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
     } else {
         LspBadgeState::Hidden
     };
-    let notice = context.notice.map(|text| {
-        let short = if text.chars().count() > 24 {
-            let prefix: String = text.chars().take(23).collect();
-            format!("{prefix}…")
-        } else {
-            text.to_owned()
-        };
-        NoticeBadge {
-            label: short,
-            is_error: false,
-        }
-    });
+    let _ = context.notice;
+    let notice: Option<NoticeBadge> = None;
     StatusSnapshot {
         errors: context.view.diagnostics.errors,
         warnings: context.view.diagnostics.warnings,
@@ -229,6 +219,7 @@ fn emit_right_pill(
     let node = root.child(10 + item as u64);
     let sb = &context.routes.statusbar;
     match item {
+        // Notices render in the floating bottom-right Toast card (`build_snapshot` leaves `notice: None`).
         StatusItemId::Notice => {
             if let Some(notice) = &snapshot.notice {
                 let action = super::common::command_action(

@@ -23,6 +23,9 @@ pub(crate) enum StatusbarMsg {
     QuickCycleFontSize,
     SetFontSize(u8),
     SetTabSize(u8),
+    SetEol(u8),
+    SetEncoding(u8),
+    SetLanguage(u8),
     TogglePicker(StatusbarPickerKind),
     ClosePicker,
     ToggleVisibility(StatusItemId),
@@ -42,6 +45,9 @@ impl StatusbarMsg {
             Self::QuickCycleFontSize => 4,
             Self::SetFontSize(size) => 100 | ((size as u64) << 8),
             Self::SetTabSize(size) => 101 | ((size as u64) << 8),
+            Self::SetEol(idx) => 105 | ((idx as u64) << 8),
+            Self::SetEncoding(idx) => 106 | ((idx as u64) << 8),
+            Self::SetLanguage(idx) => 107 | ((idx as u64) << 8),
             Self::TogglePicker(kind) => 102 | ((picker_code(kind) as u64) << 8),
             Self::ClosePicker => 5,
             Self::ToggleVisibility(item) => 103 | ((item as u64) << 8),
@@ -75,6 +81,9 @@ impl StatusbarMsg {
                 None => Self::Noop,
             },
             104 => Self::BreadcrumbClick(arg as usize),
+            105 => Self::SetEol(arg as u8),
+            106 => Self::SetEncoding(arg as u8),
+            107 => Self::SetLanguage(arg as u8),
             _ => Self::Noop,
         }
     }
@@ -122,6 +131,15 @@ pub(crate) fn reduce_statusbar(
             );
         }
         StatusbarMsg::SetTabSize(size) => return apply_tab_size(state, size),
+        StatusbarMsg::SetEol(idx) => {
+            apply_choice_notice(state, "已切换行尾序列", &super::pickers::EOL_OPTIONS, idx, "LF");
+        }
+        StatusbarMsg::SetEncoding(idx) => {
+            apply_choice_notice(state, "已切换文件编码", &super::pickers::ENCODING_OPTIONS, idx, "UTF-8");
+        }
+        StatusbarMsg::SetLanguage(idx) => {
+            apply_choice_notice(state, "已切换语言模式", &super::pickers::LANGUAGE_OPTIONS, idx, "Plain Text");
+        }
         StatusbarMsg::TogglePicker(kind) => {
             state.shell.breadcrumb_dropdown.close();
             state.shell.statusbar_picker.toggle(kind);
@@ -150,6 +168,19 @@ pub(crate) fn reduce_statusbar(
         StatusbarMsg::Noop => {}
     }
     Ok(())
+}
+
+/// Closes the active picker and emits a concise Chinese status notice for the selected option.
+fn apply_choice_notice(
+    state: &mut WorkbenchState,
+    prefix: &str,
+    options: &[&str],
+    idx: u8,
+    fallback: &str,
+) {
+    let label = options.get(idx as usize).copied().unwrap_or(fallback);
+    state.shell.statusbar_picker.close();
+    state.shell.notice = Some(format!("{prefix}：{label}"));
 }
 
 /// Applies and persists the editor indentation width (`2`, `4`, or `8` spaces).

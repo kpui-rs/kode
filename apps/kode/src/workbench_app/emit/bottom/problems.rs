@@ -68,7 +68,7 @@ impl ProblemsPanelState {
     }
 }
 
-/// Emits the Problems panel toolbar and file-grouped diagnostic rows.
+/// Emits the Problems panel toolbar, clickable scope pills, empty state, and grouped rows.
 pub(crate) fn emit_problems_panel(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -76,19 +76,44 @@ pub(crate) fn emit_problems_panel(
     items: &[ProblemItemView],
     quick_fix_action: Option<BoundAction>,
 ) {
+    use crate::workbench_app::emit::common::command_action;
+    use crate::workbench_app::messages::Command;
+
     let root = key("kode/bottom/problems");
     let grouped = state.group_items(items);
     writer.container(root, context.styles.shell.dock.body, |writer| {
         let bar = root.child(1);
         writer.container(bar, context.styles.shell.frame.topbar_group, |writer| {
-            let scope_label = match state.scope {
-                ProblemsScope::CurrentFile => "Current File",
-                ProblemsScope::Workspace => "Workspace",
+            let current_active = state.scope == ProblemsScope::CurrentFile;
+            let cur_style = if current_active {
+                context.styles.text.accent
+            } else {
+                context.styles.text.muted
             };
-            let counts = format!("{} files · {} items", grouped.len(), items.len());
-            writer.text_static(bar.child(1), context.styles.text.muted, scope_label);
-            writer.text_styled(bar.child(2), context.styles.text.dim, &counts);
+            let ws_style = if !current_active {
+                context.styles.text.accent
+            } else {
+                context.styles.text.muted
+            };
+            writer.begin_container(bar.child(1), context.styles.shell.git_diff.log_chip);
+            writer.on_click(command_action(context, Command::ProblemsCurrent));
+            writer.text_static(bar.child(1).child(1), cur_style, "当前文件");
+            writer.end();
+            writer.begin_container(bar.child(2), context.styles.shell.git_diff.log_chip);
+            writer.on_click(command_action(context, Command::ProblemsProject));
+            writer.text_static(bar.child(2).child(1), ws_style, "工作区");
+            writer.end();
+            let counts = format!("{} 文件 · {} 项", grouped.len(), items.len());
+            writer.text_styled(bar.child(3), context.styles.text.dim, &counts);
         });
+        if grouped.is_empty() {
+            let empty_msg = match state.scope {
+                ProblemsScope::CurrentFile => "当前文件无错误或警告",
+                ProblemsScope::Workspace => "当前工作区无错误或警告",
+            };
+            writer.text_static(root.child(2), context.styles.text.dim, empty_msg);
+            return;
+        }
         let mut row_idx = 0_u64;
         for (file_path, file_items) in grouped {
             let group_node = root.child(100 + row_idx);

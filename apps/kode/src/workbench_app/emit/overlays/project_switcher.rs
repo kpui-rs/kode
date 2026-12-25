@@ -108,13 +108,15 @@ pub(crate) fn emit_contents(
     emit_utility_actions(writer, context, menu.child(40));
 }
 
-/// Emits the popup title header showing the current workspace name.
+/// Emits the popup title header showing the switcher title and current workspace name.
 fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.container(node, context.styles.shell.dock.header, |writer| {
         writer.icon(node.child(1), IconId::Project, context.styles.text.accent);
+        writer.text_static(node.child(2), context.styles.text.title, "切换项目");
+        spacer(writer, context, node.child(3));
         writer.text_styled(
-            node.child(2),
-            context.styles.text.title,
+            node.child(4),
+            context.styles.text.dim,
             &context.view.title,
         );
     });
