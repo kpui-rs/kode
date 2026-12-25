@@ -1,31 +1,36 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Unified diff stream emission and shared line-truncation helper.
+//! Unified diff stream emission with intraline highlights, horizontal scroll, and soft wrapping.
+
+use std::borrow::Cow;
 
 use kode_git::{DiffLine, DiffRow, DiffViewLayout, DiffViewRow};
-use kpui::prelude::{NodeKey, SlotWriter, StyleId};
+use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextHighlight};
 
 use super::super::common::RenderContext;
 use super::highlight;
+use super::panes::{row_intraline_highlights, wrapped_row_key};
 use super::rows::{MAX_SINGLE_PANE_CHARS, emit_fold_bar};
+use super::viewport::{
+    LineSlice, clip_highlights_to_slice, format_clipped_display, wrap_line_segments,
+};
+
+/// Window and wrapping configuration passed into the Unified diff stream emitter.
+#[derive(Clone, Copy)]
+pub(super) struct UnifiedViewport {
+    pub(super) start: usize,
+    pub(super) window: usize,
+    pub(super) scroll_col: usize,
+    pub(super) word_wrap: bool,
+}
 
 /// Counts physical emitted rows for `layout` (in `Unified`, each `Modified` pair emits 2 rows).
 pub(crate) fn visual_row_count(rows: &[DiffViewRow], layout: DiffViewLayout) -> usize {
     if layout != DiffViewLayout::Unified {
         return rows.len();
     }
-    rows.iter()
-        .map(|row| match row {
-            DiffViewRow::Content {
-                row: DiffRow::Modified { .. },
-                ..
-            } => 2,
-            DiffViewRow::Content {
-                row: DiffRow::Gap, ..
-            } => 0,
-            _ => 1,
-        })
-        .sum()
+    rows.iter().map(unified_row_span).sum()
 }
 
 /// Maps a logical `DiffViewRow` index to its starting visual row offset under `layout`.
@@ -37,82 +42,122 @@ pub(crate) fn visual_row_offset(
     visual_row_count(&rows[..logical_idx.min(rows.len())], layout)
 }
 
+const fn unified_row_span(row: &DiffViewRow) -> usize {
+    match row {
+        DiffViewRow::Content {
+            row: DiffRow::Modified { .. },
+            ..
+        } => 2,
+        DiffViewRow::Content {
+            row: DiffRow::Gap, ..
+        } => 0,
+        _ => 1,
+    }
+}
+
 /// Emits unified inline diff rows windowed by physical visual row offset (`start`, `window`).
 pub(super) fn emit_unified(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     diff: &crate::workbench_app::controller::DiffViewData,
-    start: usize,
-    window: usize,
+    vp: UnifiedViewport,
     parent: NodeKey,
 ) {
-    let styles = &context.styles.shell.git_diff;
-    let end = start.saturating_add(window);
+    let end = vp.start.saturating_add(vp.window);
     let mut cursor = 0_usize;
+    let mut emitted = 0_usize;
     for row in &diff.rows {
-        let span = match row {
-            DiffViewRow::Content {
-                row: DiffRow::Modified { .. },
-                ..
-            } => 2,
-            DiffViewRow::Content {
-                row: DiffRow::Gap, ..
-            } => 0,
-            _ => 1,
-        };
+        let span = unified_row_span(row);
         if span == 0 {
             continue;
         }
         let next = cursor.saturating_add(span);
-        if next <= start {
+        if next <= vp.start {
             cursor = next;
             continue;
         }
-        if cursor >= end {
+        if cursor >= end || emitted >= vp.window {
             break;
         }
-        let node = parent.child(row.id().raw());
-        match row {
-            DiffViewRow::UnchangedFold {
-                fold_id,
-                line_count,
-                expanded,
-                ..
-            } => emit_fold_bar(writer, context, node, *fold_id, *line_count, *expanded),
-            DiffViewRow::Content {
-                row: DiffRow::Modified { old, new, .. },
-                whitespace_ignored,
-                ..
-            } => emit_unified_modified(
+        emitted += emit_unified_row(
+            writer,
+            context,
+            &diff.path,
+            row,
+            parent.child(row.id().raw()),
+            cursor,
+            end,
+            vp.window.saturating_sub(emitted),
+            vp,
+        );
+        cursor = next;
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Passes row cursor bounds and viewport config without intermediate heap allocation"
+)]
+fn emit_unified_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    path: &str,
+    row: &DiffViewRow,
+    node: NodeKey,
+    cursor: usize,
+    win_end: usize,
+    remaining: usize,
+    vp: UnifiedViewport,
+) -> usize {
+    let styles = &context.styles.shell.git_diff;
+    match row {
+        DiffViewRow::UnchangedFold {
+            fold_id,
+            line_count,
+            expanded,
+            ..
+        } => {
+            emit_fold_bar(writer, context, node, *fold_id, *line_count, *expanded);
+            1
+        }
+        DiffViewRow::Content {
+            row: content @ DiffRow::Modified { old, new, .. },
+            whitespace_ignored,
+            ..
+        } => {
+            let (old_hl, new_hl) = row_intraline_highlights(styles, content, *whitespace_ignored);
+            emit_unified_modified(
                 writer,
                 context,
                 node,
                 old,
                 new,
                 UnifiedModifiedCtx {
-                    path: &diff.path,
+                    path,
                     whitespace_ignored: *whitespace_ignored,
                     row_start: cursor,
-                    win_start: start,
-                    win_end: end,
+                    win_end,
+                    remaining,
+                    vp,
+                    old_highlights: &old_hl,
+                    new_highlights: &new_hl,
                 },
-                styles,
-            ),
-            DiffViewRow::Content {
-                row: content,
-                whitespace_ignored,
-                ..
-            } => emit_unified_content(
-                writer,
-                context,
-                node,
-                &diff.path,
-                content,
-                *whitespace_ignored,
-                styles,
-            ),
+            )
         }
-        cursor = next;
+        DiffViewRow::Content {
+            row: content,
+            whitespace_ignored,
+            ..
+        } => emit_unified_content(
+            writer,
+            context,
+            node,
+            path,
+            content,
+            *whitespace_ignored,
+            vp,
+            remaining,
+        ),
     }
 }
 
@@ -120,8 +165,11 @@ struct UnifiedModifiedCtx<'a> {
     path: &'a str,
     whitespace_ignored: bool,
     row_start: usize,
-    win_start: usize,
     win_end: usize,
+    remaining: usize,
+    vp: UnifiedViewport,
+    old_highlights: &'a [TextHighlight],
+    new_highlights: &'a [TextHighlight],
 }
 
 fn emit_unified_modified(
@@ -131,8 +179,8 @@ fn emit_unified_modified(
     old: &DiffLine,
     new: &DiffLine,
     ctx: UnifiedModifiedCtx<'_>,
-    styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
-) {
+) -> usize {
+    let styles = &context.styles.shell.git_diff;
     let pick = |active: StyleId| {
         if ctx.whitespace_ignored {
             styles.diff_row
@@ -140,8 +188,9 @@ fn emit_unified_modified(
             active
         }
     };
-    if ctx.row_start >= ctx.win_start && ctx.row_start < ctx.win_end {
-        emit_unified_line(
+    let mut emitted = 0_usize;
+    if ctx.row_start >= ctx.vp.start && ctx.row_start < ctx.win_end && emitted < ctx.remaining {
+        emitted += emit_unified_line_entry(
             writer,
             context,
             UnifiedLine {
@@ -151,12 +200,15 @@ fn emit_unified_modified(
                 line_number: old.line_number(),
                 line: old,
                 bg_style: pick(styles.diff_row_del),
+                highlights: ctx.old_highlights,
+                vp: ctx.vp,
+                remaining: ctx.remaining.saturating_sub(emitted),
             },
         );
     }
     let second = ctx.row_start.saturating_add(1);
-    if second >= ctx.win_start && second < ctx.win_end {
-        emit_unified_line(
+    if second >= ctx.vp.start && second < ctx.win_end && emitted < ctx.remaining {
+        emitted += emit_unified_line_entry(
             writer,
             context,
             UnifiedLine {
@@ -166,11 +218,19 @@ fn emit_unified_modified(
                 line_number: new.line_number(),
                 line: new,
                 bg_style: pick(styles.diff_row_add),
+                highlights: ctx.new_highlights,
+                vp: ctx.vp,
+                remaining: ctx.remaining.saturating_sub(emitted),
             },
         );
     }
+    emitted
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Passes unified viewport config and remaining budget without extra allocations"
+)]
 fn emit_unified_content(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -178,8 +238,10 @@ fn emit_unified_content(
     path: &str,
     content: &DiffRow,
     whitespace_ignored: bool,
-    styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
-) {
+    vp: UnifiedViewport,
+    remaining: usize,
+) -> usize {
+    let styles = &context.styles.shell.git_diff;
     let pick = |active: StyleId| {
         if whitespace_ignored {
             styles.diff_row
@@ -187,64 +249,53 @@ fn emit_unified_content(
             active
         }
     };
-    let single = |w: &mut SlotWriter, n: NodeKey, m: &str, num: u64, line: &DiffLine, bg| {
-        emit_unified_line(
-            w,
+    match content {
+        DiffRow::Equal(line) => emit_unified_line_entry(
+            writer,
             context,
             UnifiedLine {
-                node: n,
+                node,
                 path,
-                marker: m,
-                line_number: num,
+                marker: " ",
+                line_number: line.new_line_number(),
                 line,
-                bg_style: bg,
+                bg_style: styles.diff_row,
+                highlights: &[],
+                vp,
+                remaining,
             },
-        );
-    };
-    match content {
-        DiffRow::Equal(line) => single(
-            writer,
-            node,
-            " ",
-            line.new_line_number(),
-            line,
-            styles.diff_row,
         ),
-        DiffRow::Added(line) => single(
+        DiffRow::Added(line) => emit_unified_line_entry(
             writer,
-            node,
-            "+",
-            line.line_number(),
-            line,
-            pick(styles.diff_row_add),
+            context,
+            UnifiedLine {
+                node,
+                path,
+                marker: "+",
+                line_number: line.line_number(),
+                line,
+                bg_style: pick(styles.diff_row_add),
+                highlights: &[],
+                vp,
+                remaining,
+            },
         ),
-        DiffRow::Removed(line) => single(
+        DiffRow::Removed(line) => emit_unified_line_entry(
             writer,
-            node,
-            "-",
-            line.line_number(),
-            line,
-            pick(styles.diff_row_del),
+            context,
+            UnifiedLine {
+                node,
+                path,
+                marker: "-",
+                line_number: line.line_number(),
+                line,
+                bg_style: pick(styles.diff_row_del),
+                highlights: &[],
+                vp,
+                remaining,
+            },
         ),
-        DiffRow::Modified { old, new, .. } => {
-            single(
-                writer,
-                node.child(1),
-                "-",
-                old.line_number(),
-                old,
-                pick(styles.diff_row_del),
-            );
-            single(
-                writer,
-                node.child(2),
-                "+",
-                new.line_number(),
-                new,
-                pick(styles.diff_row_add),
-            );
-        }
-        DiffRow::Gap => {}
+        DiffRow::Modified { .. } | DiffRow::Gap => 0,
     }
 }
 
@@ -255,39 +306,96 @@ struct UnifiedLine<'a> {
     line_number: u64,
     line: &'a DiffLine,
     bg_style: StyleId,
+    highlights: &'a [TextHighlight],
+    vp: UnifiedViewport,
+    remaining: usize,
 }
 
-fn emit_unified_line(writer: &mut SlotWriter, context: &RenderContext<'_>, item: UnifiedLine<'_>) {
+fn emit_unified_line_entry(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    item: UnifiedLine<'_>,
+) -> usize {
+    if item.remaining == 0 {
+        return 0;
+    }
+    if !item.vp.word_wrap {
+        let (display, slice) =
+            format_clipped_display(item.line.text(), item.vp.scroll_col, MAX_SINGLE_PANE_CHARS);
+        emit_unified_segment(writer, context, &item, item.node, &display, slice, true);
+        return 1;
+    }
+    let mut count = 0_usize;
+    for (seg_idx, slice) in wrap_line_segments(item.line.text(), MAX_SINGLE_PANE_CHARS)
+        .into_iter()
+        .enumerate()
+    {
+        if count >= item.remaining {
+            break;
+        }
+        let seg_node = if seg_idx == 0 {
+            item.node
+        } else {
+            item.node.child(wrapped_row_key(0x55aa, seg_idx))
+        };
+        let display = Cow::Borrowed(slice.text);
+        emit_unified_segment(
+            writer,
+            context,
+            &item,
+            seg_node,
+            &display,
+            slice,
+            seg_idx == 0,
+        );
+        count += 1;
+    }
+    count
+}
+
+fn emit_unified_segment(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    item: &UnifiedLine<'_>,
+    node: NodeKey,
+    display_text: &str,
+    slice: LineSlice<'_>,
+    first_segment: bool,
+) {
     let styles = &context.styles.shell.git_diff;
-    writer.container(item.node, item.bg_style, |writer| {
-        writer.container(item.node.child(1), styles.diff_gutter, |writer| {
-            let num = item.line_number.to_string();
-            writer.text_styled(
-                item.node.child(1).child(1),
-                context.styles.text.gutter_dim,
-                &num,
-            );
+    let clipped_hl = clip_highlights_to_slice(&slice, item.highlights);
+    writer.container(node, item.bg_style, |writer| {
+        writer.container(node.child(1), styles.diff_gutter, |writer| {
+            let num = if first_segment {
+                item.line_number.to_string()
+            } else {
+                String::new()
+            };
+            writer.text_styled(node.child(1).child(1), context.styles.text.gutter_dim, &num);
         });
         let marker_style = match item.marker {
             "+" => context.styles.text.git_a,
             "-" => context.styles.text.git_d,
             _ => context.styles.text.dim,
         };
-        writer.text_styled(item.node.child(2), marker_style, item.marker);
-        writer.container(item.node.child(3), styles.diff_pane, |writer| {
-            let clipped = truncate_line(item.line.text(), MAX_SINGLE_PANE_CHARS);
-            highlight::emit_highlighted_code(
+        let marker = if first_segment { item.marker } else { " " };
+        writer.text_styled(node.child(2), marker_style, marker);
+        writer.container(node.child(3), styles.diff_pane, |writer| {
+            highlight::emit_highlighted_code_with_highlights(
                 writer,
-                item.node.child(3).child(1),
+                node.child(3).child(1),
                 item.path,
-                &clipped,
+                display_text,
+                slice.text,
                 &context.styles.syntax,
+                &clipped_hl,
             );
         });
     });
 }
 
 /// Truncates a code line cleanly by Unicode scalar count with an ellipsis when overflowing.
+#[cfg(test)]
 pub(super) fn truncate_line(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
     let prefix: String = chars.by_ref().take(max_chars.saturating_sub(1)).collect();

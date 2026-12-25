@@ -1,21 +1,28 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Pure 1:1 IDEA Diff viewer with a single-row 34px icon-only toolbar and NO left file list.
+//! Pure 1:1 IDEA Diff viewer with a single-row 34px non-overlapping toolbar and NO left file list.
 
 mod highlight;
+mod panes;
 mod rows;
 pub(crate) mod unified;
+mod viewport;
 
 use kode_git::DiffViewLayout;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
-use super::common::{RenderContext, g3_action, icon_button, key, spacer};
-use crate::workbench_app::controller::DiffViewData;
+use self::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
+use super::common::{RenderContext, g3_action, icon_button, key};
+use crate::workbench_app::controller::{DiffViewData, GitLogController};
 use crate::workbench_app::messages::G3Command;
 
-const MAX_TOOLBAR_PATH_CHARS: usize = 26;
+/// Unused WP-G3 raw command ID reserved for toggling Diff soft word wrap (`140..=179`).
+pub(crate) const DIFF_CMD_TOGGLE_WORD_WRAP: u64 = 170;
+/// Unused WP-G3 raw command ID reserved for `F4` Jump-to-Source from the Diff viewer (`140..=179`).
+pub(crate) const DIFF_CMD_JUMP_TO_SOURCE: u64 = 179;
 
-/// Emits the pure 1:1 Diff viewer (34px icon-only toolbar + synchronized diff surface).
+/// Emits the pure 1:1 Diff viewer (34px toolbar + synchronized diff surface).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
     let styles = &context.styles.shell.git_diff;
     let root = key("kode/diff/root");
@@ -33,17 +40,28 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &
     });
 }
 
-/// Emits the single-row 34px toolbar (`↑↓`, `←→`, badges, mode toggles, Stage/Revert, layout, close).
+/// Emits the single-row 34px toolbar with a flexible `grow_min_zero()` path region preventing overlap.
 fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
     let styles = &context.styles.shell.git_diff;
     let bar = key("kode/diff/toolbar");
     writer.container(bar, styles.diff_toolbar, |writer| {
         emit_nav_group(writer, context, diff, bar.child(1));
-        emit_badges_group(writer, context, diff, bar.child(2));
-        emit_actions_group(writer, context, diff, bar.child(3));
-        spacer(writer, context, bar.child(4));
-        emit_layout_group(writer, context, diff, bar.child(5));
+        emit_toolbar_divider(writer, context, bar.child(2));
+        emit_badges_group(writer, context, diff, bar.child(3));
+        emit_path_slot(writer, context, diff, bar.child(4));
+        emit_stats_group(writer, context, diff, bar.child(5));
+        if !diff.is_commit_diff || diff.allows_stage || diff.allows_revert {
+            emit_toolbar_divider(writer, context, bar.child(6));
+            emit_actions_group(writer, context, diff, bar.child(7));
+        }
+        emit_toolbar_divider(writer, context, bar.child(8));
+        emit_layout_group(writer, context, diff, bar.child(9));
     });
+}
+
+fn emit_toolbar_divider(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    writer.begin_container(node, context.styles.shell.git_diff.diff_divider_v);
+    writer.end();
 }
 
 fn emit_nav_group(
@@ -59,7 +77,7 @@ fn emit_nav_group(
             node.child(1),
             styles.diff_icon_btn,
             IconId::ArrowUp,
-            context.styles.text.muted,
+            context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffPrevHunk),
         );
         icon_button(
@@ -67,7 +85,7 @@ fn emit_nav_group(
             node.child(2),
             styles.diff_icon_btn,
             IconId::ArrowDown,
-            context.styles.text.muted,
+            context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffNextHunk),
         );
         icon_button(
@@ -75,7 +93,7 @@ fn emit_nav_group(
             node.child(3),
             styles.diff_icon_btn,
             IconId::ArrowLeft,
-            context.styles.text.muted,
+            context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffPrevFile),
         );
         icon_button(
@@ -83,7 +101,7 @@ fn emit_nav_group(
             node.child(4),
             styles.diff_icon_btn,
             IconId::ArrowRight,
-            context.styles.text.muted,
+            context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffNextFile),
         );
         let nav_counter = if diff.hunk_count == 0 {
@@ -118,15 +136,45 @@ fn emit_badges_group(
                 diff.right_badge,
             );
         });
-        let short_path = truncate_path_tail(&diff.path, MAX_TOOLBAR_PATH_CHARS);
-        writer.text_styled(node.child(4), context.styles.text.body, &short_path);
+    });
+}
+
+/// Emits the flexible `grow_min_zero()` path cell using Unicode-safe left truncation.
+fn emit_path_slot(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    node: NodeKey,
+) {
+    let max_chars = toolbar_path_max_chars(ToolbarBudgetInput {
+        viewport_width: context.viewport.width.0,
+        left_visible: context.left_visible,
+        right_visible: context.right_visible,
+        is_commit_diff: diff.is_commit_diff,
+        allows_stage: diff.allows_stage,
+        allows_revert: diff.allows_revert,
+    });
+    let short_path = truncate_path_tail(&diff.path, max_chars);
+    writer.container(node, context.styles.shell.git_diff.diff_pane, |writer| {
+        writer.text_styled(node.child(1), context.styles.text.body, &short_path);
+    });
+}
+
+fn emit_stats_group(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
         let added = format!("+{}", diff.added_lines);
         let removed = format!("-{}", diff.removed_lines);
-        writer.text_styled(node.child(5), context.styles.text.git_a, &added);
-        writer.text_styled(node.child(6), context.styles.text.git_d, &removed);
+        writer.text_styled(node.child(1), context.styles.text.git_a, &added);
+        writer.text_styled(node.child(2), context.styles.text.git_d, &removed);
         if !diff.allows_stage && !diff.allows_revert {
-            writer.container(node.child(7), styles.diff_badge, |writer| {
-                writer.text_static(node.child(7).child(1), context.styles.text.dim, "只读");
+            writer.container(node.child(3), styles.diff_badge, |writer| {
+                writer.text_static(node.child(3).child(1), context.styles.text.dim, "只读");
             });
         }
     });
@@ -149,7 +197,7 @@ fn emit_actions_group(
                 key("kode/diff/mode_worktree"),
                 "工作区",
                 wt_active,
-                G3Command::DiffModeIndexVsWorktree,
+                g3_action(context, G3Command::DiffModeIndexVsWorktree),
             );
             toolbar_chip(
                 writer,
@@ -157,7 +205,7 @@ fn emit_actions_group(
                 key("kode/diff/mode_index"),
                 "暂存区",
                 idx_active,
-                G3Command::DiffModeHeadVsIndex,
+                g3_action(context, G3Command::DiffModeHeadVsIndex),
             );
         }
         if diff.allows_stage {
@@ -167,7 +215,7 @@ fn emit_actions_group(
                 key("kode/diff/stage_hunk"),
                 "暂存块",
                 false,
-                G3Command::DiffStageActiveHunk,
+                g3_action(context, G3Command::DiffStageActiveHunk),
             );
         }
         if diff.allows_revert {
@@ -177,7 +225,7 @@ fn emit_actions_group(
                 key("kode/diff/revert_hunk"),
                 "还原块",
                 false,
-                G3Command::DiffRevertActiveHunk,
+                g3_action(context, G3Command::DiffRevertActiveHunk),
             );
         }
     });
@@ -189,7 +237,7 @@ fn toolbar_chip(
     node: NodeKey,
     label: &str,
     active: bool,
-    command: G3Command,
+    action: kpui::prelude::BoundAction,
 ) {
     let styles = &context.styles.shell.git_diff;
     let style = if active {
@@ -197,18 +245,13 @@ fn toolbar_chip(
     } else {
         styles.log_chip
     };
-    let fg = if active {
-        context.styles.text.accent
-    } else {
-        context.styles.text.muted
-    };
     writer.begin_container(node, style);
-    writer.on_click(g3_action(context, command));
-    writer.text_styled(node.child(1), fg, label);
+    writer.on_click(action);
+    writer.text_styled(node.child(1), context.styles.text.inherit_sm, label);
     writer.end();
 }
 
-/// Emits the icon-only layout toggle (`SideBySide | TopBottom | Unified`), whitespace, and close.
+/// Emits layout toggles (`SideBySide | TopBottom | Unified`), whitespace, wrap, jump (`F4`), and close.
 fn emit_layout_group(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -216,6 +259,7 @@ fn emit_layout_group(
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
+    let word_wrap = GitLogController::active_diff_viewport_state().word_wrap;
     writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
         layout_icon(
             writer,
@@ -249,12 +293,28 @@ fn emit_layout_group(
             diff.ignore_whitespace,
             G3Command::DiffToggleIgnoreWhitespace,
         );
+        toolbar_chip(
+            writer,
+            context,
+            node.child(5),
+            "换行",
+            word_wrap,
+            context.routes.command.bind(DIFF_CMD_TOGGLE_WORD_WRAP),
+        );
         icon_button(
             writer,
-            node.child(5),
+            node.child(6),
+            styles.diff_icon_btn,
+            IconId::Code,
+            context.styles.text.inherit_sm,
+            context.routes.command.bind(DIFF_CMD_JUMP_TO_SOURCE),
+        );
+        icon_button(
+            writer,
+            node.child(7),
             styles.diff_icon_btn,
             IconId::Close,
-            context.styles.text.muted,
+            context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffClose),
         );
     });
@@ -274,33 +334,12 @@ fn layout_icon(
     } else {
         styles.diff_icon_btn
     };
-    let fg = if active {
-        context.styles.text.accent
-    } else {
-        context.styles.text.muted
-    };
     icon_button(
         writer,
         node,
         container_style,
         icon,
-        fg,
+        context.styles.text.inherit_sm,
         g3_action(context, command),
     );
-}
-
-/// Truncates long paths from the left while preserving the filename tail and directory boundary.
-fn truncate_path_tail(path: &str, max_chars: usize) -> String {
-    let chars: Vec<char> = path.chars().collect();
-    if chars.len() <= max_chars || max_chars <= 1 {
-        return path.to_owned();
-    }
-    let keep = max_chars - 1;
-    let tail_start = chars.len() - keep;
-    let aligned_start = chars[tail_start..]
-        .iter()
-        .position(|ch| *ch == '/' || *ch == '\\')
-        .map_or(tail_start, |offset| tail_start + offset);
-    let tail: String = chars[aligned_start..].iter().collect();
-    format!("…{tail}")
 }

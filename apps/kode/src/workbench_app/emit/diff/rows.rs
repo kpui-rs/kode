@@ -1,18 +1,41 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Bounded Side-by-Side (1:1), Top-Bottom, and Unified row emission with syntax highlighting.
+//! Bounded Side-by-Side (1:1), Top-Bottom, and Unified row emission with intraline highlights.
 
-use kode_git::{ConnectorKind, DiffLine, DiffRow, DiffViewLayout, DiffViewRow};
-use kpui::prelude::{IconId, NodeKey, SlotWriter, StyleId};
+use std::borrow::Cow;
+
+use kode_git::{DiffRow, DiffViewLayout, DiffViewRow};
+use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::common::RenderContext;
 use super::highlight;
-use super::unified::{emit_unified, truncate_line, visual_row_count};
+use super::panes::{
+    EMPTY_SLICE, PaneEmit, cell_text, connector_kind_style, connector_style_for_row, emit_pane,
+    emit_sbs_visual_row, row_intraline_highlights, split_row_panes, wrapped_row_key,
+};
+use super::unified::{UnifiedViewport, emit_unified, visual_row_count};
+use super::viewport::{format_clipped_display, wrap_line_segments};
 use crate::workbench_app::controller::{DiffViewData, GitLogController};
 use crate::workbench_app::shell_state::ListViewport;
 
 const MAX_SIDE_BY_SIDE_CHARS: usize = 54;
 pub(super) const MAX_SINGLE_PANE_CHARS: usize = 108;
+
+/// Shared horizontal/vertical window parameters passed to diff row emitters.
+#[derive(Clone, Copy)]
+struct StreamViewport {
+    start: usize,
+    limit: usize,
+    scroll_col: usize,
+    word_wrap: bool,
+}
+
+#[derive(Clone, Copy)]
+enum DiffPaneSide {
+    Left,
+    Right,
+}
 
 /// Dispatches viewport-windowed row emission while preserving snapshot-stable `DiffRowId` keys.
 pub(super) fn emit_rows(
@@ -22,12 +45,19 @@ pub(super) fn emit_rows(
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
+    let vp_state = GitLogController::active_diff_viewport_state();
     let window =
         GitLogController::visible_diff_rows(context.viewport.height.0, context.drawer, diff.layout);
     let start = diff.scroll_row.min(GitLogController::max_diff_scroll_row(
         diff.total_rows,
         window,
     ));
+    let stream = StreamViewport {
+        start,
+        limit: window,
+        scroll_col: vp_state.scroll_col,
+        word_wrap: vp_state.word_wrap,
+    };
     writer.container(parent, styles.diff_scroll, |writer| {
         if diff.rows.is_empty() {
             writer.text_static(parent.child(1), context.styles.text.dim, "无差异");
@@ -38,33 +68,48 @@ pub(super) fn emit_rows(
             writer.begin_container(parent.child(17), styles.diff_divider_h);
             writer.end();
         }
-        let body_row = parent.child(19);
-        let total_visual = visual_row_count(&diff.rows, diff.layout);
-        let vp = ListViewport::new(start, window, 0, total_visual);
-        let track_px = window as f32 * GitLogController::DIFF_ROW_HEIGHT_PX as f32;
-        writer.container(body_row, styles.diff_body_row, |writer| {
-            let body = parent.child(20);
-            writer.container(body, styles.diff_scroll, |writer| match diff.layout {
-                DiffViewLayout::SideBySide => {
-                    emit_side_by_side(writer, context, diff, start, window, body);
-                }
-                DiffViewLayout::TopBottom => {
-                    emit_top_bottom(writer, context, diff, start, window, body);
-                }
-                DiffViewLayout::Unified => {
-                    emit_unified(writer, context, diff, start, window, body);
-                }
-            });
-            if let Some(track_style) = highlight::scrollbar_track_style(styles, vp, track_px) {
-                writer.container(parent.child(22), track_style, |writer| {
-                    writer.begin_container(
-                        parent.child(22).child(1),
-                        context.styles.shell.dock.scrollbar_thumb,
-                    );
-                    writer.end();
-                });
-            }
+        emit_body_with_scrollbar(writer, context, diff, stream, parent);
+    });
+}
+
+fn emit_body_with_scrollbar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    stream: StreamViewport,
+    parent: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let total_visual = visual_row_count(&diff.rows, diff.layout);
+    let vp = ListViewport::new(stream.start, stream.limit, 0, total_visual);
+    let track_px = stream.limit as f32 * GitLogController::DIFF_ROW_HEIGHT_PX as f32;
+    writer.container(parent.child(19), styles.diff_body_row, |writer| {
+        let body = parent.child(20);
+        writer.container(body, styles.diff_scroll, |writer| match diff.layout {
+            DiffViewLayout::SideBySide => emit_side_by_side(writer, context, diff, stream, body),
+            DiffViewLayout::TopBottom => emit_top_bottom(writer, context, diff, stream, body),
+            DiffViewLayout::Unified => emit_unified(
+                writer,
+                context,
+                diff,
+                UnifiedViewport {
+                    start: stream.start,
+                    window: stream.limit,
+                    scroll_col: stream.scroll_col,
+                    word_wrap: stream.word_wrap,
+                },
+                body,
+            ),
         });
+        if let Some(track_style) = highlight::scrollbar_track_style(styles, vp, track_px) {
+            writer.container(parent.child(22), track_style, |writer| {
+                writer.begin_container(
+                    parent.child(22).child(1),
+                    context.styles.shell.dock.scrollbar_thumb,
+                );
+                writer.end();
+            });
+        }
     });
 }
 
@@ -100,61 +145,140 @@ fn emit_side_by_side(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     diff: &DiffViewData,
-    start: usize,
-    window: usize,
+    stream: StreamViewport,
     parent: NodeKey,
 ) {
-    let styles = &context.styles.shell.git_diff;
-    for (local_idx, row) in diff.rows.iter().skip(start).take(window).enumerate() {
-        let node = parent.child(row.id().raw());
-        match row {
+    let mut emitted = 0_usize;
+    for (local_idx, row) in diff.rows.iter().skip(stream.start).enumerate() {
+        if emitted >= stream.limit {
+            break;
+        }
+        let base_id = row.id().raw();
+        emitted += match row {
             DiffViewRow::UnchangedFold {
                 fold_id,
                 line_count,
                 expanded,
                 ..
-            } => emit_fold_bar(writer, context, node, *fold_id, *line_count, *expanded),
+            } => {
+                emit_fold_bar(
+                    writer,
+                    context,
+                    parent.child(base_id),
+                    *fold_id,
+                    *line_count,
+                    *expanded,
+                );
+                1
+            }
             DiffViewRow::Content {
                 row: content,
                 whitespace_ignored,
                 ..
-            } => {
-                let (left, right, left_bg, right_bg) =
-                    split_row_panes(styles, content, *whitespace_ignored);
-                let divider_style = connector_style_for_row(styles, &diff.connectors, local_idx);
-                writer.container(node, styles.diff_row, |writer| {
-                    emit_pane(
-                        writer,
-                        context,
-                        node.child(1),
-                        &diff.path,
-                        left,
-                        left_bg,
-                        MAX_SIDE_BY_SIDE_CHARS,
-                    );
-                    writer.begin_container(node.child(2), divider_style);
-                    writer.end();
-                    emit_pane(
-                        writer,
-                        context,
-                        node.child(3),
-                        &diff.path,
-                        right,
-                        right_bg,
-                        MAX_SIDE_BY_SIDE_CHARS,
-                    );
-                });
-            }
-        }
+            } => emit_sbs_content_row(
+                writer,
+                context,
+                diff,
+                parent,
+                base_id,
+                local_idx,
+                content,
+                *whitespace_ignored,
+                stream,
+                stream.limit.saturating_sub(emitted),
+            ),
+        };
     }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Passes aligned row data and remaining viewport budget without heap allocation"
+)]
+fn emit_sbs_content_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    parent: NodeKey,
+    base_id: u64,
+    local_idx: usize,
+    content: &DiffRow,
+    whitespace_ignored: bool,
+    stream: StreamViewport,
+    remaining: usize,
+) -> usize {
+    let styles = &context.styles.shell.git_diff;
+    let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
+    let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
+    let divider_style = connector_style_for_row(styles, &diff.connectors, local_idx);
+    if !stream.word_wrap {
+        let (ld, ls) =
+            format_clipped_display(cell_text(left), stream.scroll_col, MAX_SIDE_BY_SIDE_CHARS);
+        let (rd, rs) =
+            format_clipped_display(cell_text(right), stream.scroll_col, MAX_SIDE_BY_SIDE_CHARS);
+        emit_sbs_visual_row(
+            writer,
+            context,
+            parent.child(base_id),
+            &diff.path,
+            divider_style,
+            PaneEmit {
+                cell: left,
+                display: ld,
+                slice: ls,
+                bg_style: left_bg,
+                highlights: &left_hl,
+                show_number: true,
+            },
+            PaneEmit {
+                cell: right,
+                display: rd,
+                slice: rs,
+                bg_style: right_bg,
+                highlights: &right_hl,
+                show_number: true,
+            },
+        );
+        return 1;
+    }
+    let left_segs = wrap_line_segments(cell_text(left), MAX_SIDE_BY_SIDE_CHARS);
+    let right_segs = wrap_line_segments(cell_text(right), MAX_SIDE_BY_SIDE_CHARS);
+    let count = left_segs.len().max(right_segs.len()).min(remaining);
+    for seg_idx in 0..count {
+        let ls = left_segs.get(seg_idx).copied().unwrap_or(EMPTY_SLICE);
+        let rs = right_segs.get(seg_idx).copied().unwrap_or(EMPTY_SLICE);
+        emit_sbs_visual_row(
+            writer,
+            context,
+            parent.child(wrapped_row_key(base_id, seg_idx)),
+            &diff.path,
+            divider_style,
+            PaneEmit {
+                cell: left,
+                display: Cow::Borrowed(ls.text),
+                slice: ls,
+                bg_style: left_bg,
+                highlights: &left_hl,
+                show_number: seg_idx == 0,
+            },
+            PaneEmit {
+                cell: right,
+                display: Cow::Borrowed(rs.text),
+                slice: rs,
+                bg_style: right_bg,
+                highlights: &right_hl,
+                show_number: seg_idx == 0,
+            },
+        );
+    }
+    count
 }
 
 fn emit_top_bottom(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     diff: &DiffViewData,
-    start: usize,
-    half: usize,
+    stream: StreamViewport,
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
@@ -167,23 +291,16 @@ fn emit_top_bottom(
                 &diff.left_header,
             );
         });
-        for row in diff.rows.iter().skip(start).take(half) {
-            emit_single_side_row(writer, context, top_node.child(2), &diff.path, row, true);
-        }
+        emit_single_side_stream(
+            writer,
+            context,
+            top_node.child(2),
+            diff,
+            stream,
+            DiffPaneSide::Left,
+        );
     });
-    if diff.connectors.is_empty() {
-        writer.begin_container(parent.child(11), styles.diff_divider_h);
-        writer.end();
-    } else {
-        let strip = parent.child(11);
-        writer.container(strip, styles.diff_connector_bar, |writer| {
-            for (idx, band) in diff.connectors.iter().enumerate() {
-                let seg_style = connector_kind_style(styles, band.kind);
-                writer.begin_container(strip.child(idx as u64 + 1), seg_style);
-                writer.end();
-            }
-        });
-    }
+    emit_connector_strip(writer, context, diff, parent.child(11));
     let bot_node = parent.child(12);
     writer.container(bot_node, styles.diff_scroll, |writer| {
         writer.container(bot_node.child(1), styles.diff_fold_bar, |writer| {
@@ -193,61 +310,161 @@ fn emit_top_bottom(
                 &diff.right_header,
             );
         });
-        for row in diff.rows.iter().skip(start).take(half) {
-            emit_single_side_row(writer, context, bot_node.child(2), &diff.path, row, false);
+        emit_single_side_stream(
+            writer,
+            context,
+            bot_node.child(2),
+            diff,
+            stream,
+            DiffPaneSide::Right,
+        );
+    });
+}
+
+fn emit_connector_strip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    if diff.connectors.is_empty() {
+        writer.begin_container(node, styles.diff_divider_h);
+        writer.end();
+        return;
+    }
+    writer.container(node, styles.diff_connector_bar, |writer| {
+        for (idx, band) in diff.connectors.iter().enumerate() {
+            writer.begin_container(
+                node.child(idx as u64 + 1),
+                connector_kind_style(styles, band.kind),
+            );
+            writer.end();
         }
     });
 }
 
-fn emit_single_side_row(
+fn emit_single_side_stream(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     parent: NodeKey,
-    path: &str,
-    row: &DiffViewRow,
-    left_side: bool,
+    diff: &DiffViewData,
+    stream: StreamViewport,
+    side: DiffPaneSide,
 ) {
-    let styles = &context.styles.shell.git_diff;
-    let node = parent.child(row.id().raw());
-    match row {
-        DiffViewRow::UnchangedFold {
-            fold_id,
-            line_count,
-            expanded,
-            ..
-        } => emit_fold_bar(writer, context, node, *fold_id, *line_count, *expanded),
-        DiffViewRow::Content {
-            row: content,
-            whitespace_ignored,
-            ..
-        } => {
-            let (left, right, left_bg, right_bg) =
-                split_row_panes(styles, content, *whitespace_ignored);
-            if left_side {
-                emit_pane(
-                    writer,
-                    context,
-                    node,
-                    path,
-                    left,
-                    left_bg,
-                    MAX_SINGLE_PANE_CHARS,
-                );
-            } else {
-                emit_pane(
-                    writer,
-                    context,
-                    node,
-                    path,
-                    right,
-                    right_bg,
-                    MAX_SINGLE_PANE_CHARS,
-                );
-            }
+    let mut emitted = 0_usize;
+    for row in diff.rows.iter().skip(stream.start) {
+        if emitted >= stream.limit {
+            break;
         }
+        let base_id = row.id().raw();
+        emitted += match row {
+            DiffViewRow::UnchangedFold {
+                fold_id,
+                line_count,
+                expanded,
+                ..
+            } => {
+                emit_fold_bar(
+                    writer,
+                    context,
+                    parent.child(base_id),
+                    *fold_id,
+                    *line_count,
+                    *expanded,
+                );
+                1
+            }
+            DiffViewRow::Content {
+                row: content,
+                whitespace_ignored,
+                ..
+            } => emit_single_content_row(
+                writer,
+                context,
+                parent,
+                base_id,
+                &diff.path,
+                content,
+                *whitespace_ignored,
+                stream,
+                side,
+                stream.limit.saturating_sub(emitted),
+            ),
+        };
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Passes row payload and wrap budget directly without allocating a wrapper"
+)]
+fn emit_single_content_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: NodeKey,
+    base_id: u64,
+    path: &str,
+    content: &DiffRow,
+    whitespace_ignored: bool,
+    stream: StreamViewport,
+    side: DiffPaneSide,
+    remaining: usize,
+) -> usize {
+    let styles = &context.styles.shell.git_diff;
+    let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
+    let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
+    let (cell, bg_style, highlights) = match side {
+        DiffPaneSide::Left => (left, left_bg, left_hl),
+        DiffPaneSide::Right => (right, right_bg, right_hl),
+    };
+    if !stream.word_wrap {
+        let (display, slice) =
+            format_clipped_display(cell_text(cell), stream.scroll_col, MAX_SINGLE_PANE_CHARS);
+        emit_pane(
+            writer,
+            context,
+            parent.child(base_id),
+            path,
+            PaneEmit {
+                cell,
+                display,
+                slice,
+                bg_style,
+                highlights: &highlights,
+                show_number: true,
+            },
+        );
+        return 1;
+    }
+    let mut count = 0_usize;
+    for (seg_idx, slice) in wrap_line_segments(cell_text(cell), MAX_SINGLE_PANE_CHARS)
+        .into_iter()
+        .enumerate()
+    {
+        if count >= remaining {
+            break;
+        }
+        emit_pane(
+            writer,
+            context,
+            parent.child(wrapped_row_key(base_id, seg_idx)),
+            path,
+            PaneEmit {
+                cell,
+                display: Cow::Borrowed(slice.text),
+                slice,
+                bg_style,
+                highlights: &highlights,
+                show_number: seg_idx == 0,
+            },
+        );
+        count += 1;
+    }
+    count
+}
+
+/// Emits one clickable unchanged-fold bar styled with smooth hover feedback and pointer cursor.
 pub(super) fn emit_fold_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -264,131 +481,12 @@ pub(super) fn emit_fold_bar(
     } else {
         IconId::ChevronRight
     };
-    writer.icon(node.child(1), icon, context.styles.text.muted);
-    let label = format!("{line_count} 行未更改");
-    writer.text_styled(node.child(2), context.styles.text.muted, &label);
+    writer.icon(node.child(1), icon, context.styles.text.inherit_sm);
+    let label = if expanded {
+        format!("收起 {line_count} 行未更改")
+    } else {
+        format!("… {line_count} 行未更改 …")
+    };
+    writer.text_styled(node.child(2), context.styles.text.inherit_sm, &label);
     writer.end();
-}
-
-type PaneCell<'a> = Option<(&'a DiffLine, u64)>;
-
-fn emit_pane(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    path: &str,
-    cell: PaneCell<'_>,
-    bg_style: StyleId,
-    max_chars: usize,
-) {
-    let styles = &context.styles.shell.git_diff;
-    writer.container(node, bg_style, |writer| {
-        writer.container(node.child(1), styles.diff_gutter, |writer| {
-            let number = cell.map_or_else(String::new, |(_, line_no)| line_no.to_string());
-            writer.text_styled(
-                node.child(1).child(1),
-                context.styles.text.gutter_dim,
-                &number,
-            );
-        });
-        writer.container(node.child(2), styles.diff_pane, |writer| {
-            let text = cell.map_or("", |(item, _)| item.text());
-            let clipped = truncate_line(text, max_chars);
-            highlight::emit_highlighted_code(
-                writer,
-                node.child(2).child(1),
-                path,
-                &clipped,
-                &context.styles.syntax,
-            );
-        });
-    });
-}
-
-/// Maps diff rows onto equal-width 50/50 `diff_half_pane_*` styles (`grow_min_zero`).
-fn split_row_panes<'a>(
-    styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
-    row: &'a DiffRow,
-    whitespace_ignored: bool,
-) -> (PaneCell<'a>, PaneCell<'a>, StyleId, StyleId) {
-    match row {
-        DiffRow::Equal(line) => (
-            Some((line, line.line_number())),
-            Some((line, line.new_line_number())),
-            styles.diff_half_pane,
-            styles.diff_half_pane,
-        ),
-        DiffRow::Added(line) => {
-            let bg = if whitespace_ignored {
-                styles.diff_half_pane
-            } else {
-                styles.diff_half_pane_add
-            };
-            (
-                None,
-                Some((line, line.line_number())),
-                styles.diff_half_pane_gap,
-                bg,
-            )
-        }
-        DiffRow::Removed(line) => {
-            let bg = if whitespace_ignored {
-                styles.diff_half_pane
-            } else {
-                styles.diff_half_pane_del
-            };
-            (
-                Some((line, line.line_number())),
-                None,
-                bg,
-                styles.diff_half_pane_gap,
-            )
-        }
-        DiffRow::Modified { old, new, .. } => {
-            let bg = if whitespace_ignored {
-                styles.diff_half_pane
-            } else {
-                styles.diff_half_pane_mod
-            };
-            (
-                Some((old, old.line_number())),
-                Some((new, new.line_number())),
-                bg,
-                bg,
-            )
-        }
-        DiffRow::Gap => (
-            None,
-            None,
-            styles.diff_half_pane_gap,
-            styles.diff_half_pane_gap,
-        ),
-    }
-}
-
-/// Maps viewport-relative connector band coordinates onto each side-by-side divider row.
-fn connector_style_for_row(
-    styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
-    connectors: &[kode_git::DiffConnectorBand],
-    local_row_index: usize,
-) -> StyleId {
-    let top = local_row_index as f64 * GitLogController::DIFF_ROW_HEIGHT_PX;
-    let bottom = top + GitLogController::DIFF_ROW_HEIGHT_PX;
-    connectors
-        .iter()
-        .find(|band| band.left_top < bottom && band.left_bottom > top)
-        .map_or(styles.diff_divider_v, |band| {
-            connector_kind_style(styles, band.kind)
-        })
-}
-
-const fn connector_kind_style(
-    styles: &crate::workbench_app::chrome::layout::GitDiffStyles,
-    kind: ConnectorKind,
-) -> StyleId {
-    match kind {
-        ConnectorKind::Added => styles.diff_connector_add,
-        ConnectorKind::Removed => styles.diff_connector_del,
-        ConnectorKind::Modified => styles.diff_connector_mod,
-    }
 }

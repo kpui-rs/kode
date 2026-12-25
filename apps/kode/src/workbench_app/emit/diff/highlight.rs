@@ -3,7 +3,10 @@
 //! Grapheme-safe syntax highlighting and slim scrollbar helpers for the Diff viewer.
 
 use kode_editor::LexerState;
-use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextPaintSpan, validate_text_paint_spans};
+use kpui::prelude::{
+    NodeKey, SlotWriter, StyleId, TextHighlight, TextPaintSpan, validate_text_paint_spans,
+};
+use kpui::types::text_highlight::validate_text_highlights;
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use crate::workbench_app::chrome::layout::GitDiffStyles;
@@ -12,6 +15,10 @@ use crate::workbench_app::shell_state::ListViewport;
 use crate::workbench_app::syntax::syntax_line;
 
 /// Emits one code line using `FastLexer` syntax spans with safe plain-text fallback.
+#[allow(
+    dead_code,
+    reason = "Retained for callers without intraline highlights"
+)]
 pub(super) fn emit_highlighted_code(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -19,14 +26,38 @@ pub(super) fn emit_highlighted_code(
     text: &str,
     styles: &SyntaxStyles,
 ) {
-    if text.is_empty() {
+    emit_highlighted_code_with_highlights(writer, node, path, text, text, styles, &[]);
+}
+
+/// Emits one code line preserving syntax foreground colors alongside background highlights.
+///
+/// `display_text` may carry a synthetic trailing `…` outside `source_text`'s byte range; syntax
+/// and intraline spans stay strictly bounded within `0..source_text.len()`.
+pub(super) fn emit_highlighted_code_with_highlights(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    path: &str,
+    display_text: &str,
+    source_text: &str,
+    styles: &SyntaxStyles,
+    highlights: &[TextHighlight],
+) {
+    if display_text.is_empty() {
         writer.text_static(node, styles.body, "");
         return;
     }
-    if let Some(spans) = build_paint_spans(path, text, styles) {
-        writer.text_spans(node, text, &spans, styles.body);
+    if let Some(spans) = build_paint_spans(path, source_text, styles) {
+        let bounds = compute_grapheme_boundaries(display_text);
+        if validate_text_paint_spans(display_text, &spans, &bounds).is_ok() {
+            writer.text_spans(node, display_text, &spans, styles.body);
+        } else {
+            writer.text_styled(node, styles.body, display_text);
+        }
     } else {
-        writer.text_styled(node, styles.body, text);
+        writer.text_styled(node, styles.body, display_text);
+    }
+    if !highlights.is_empty() && validate_text_highlights(display_text.len(), highlights).is_ok() {
+        writer.text_highlights(highlights);
     }
 }
 
