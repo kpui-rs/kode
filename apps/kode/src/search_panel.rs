@@ -7,6 +7,9 @@
 
 //! Generation-aware global search panel controller and bounded result state.
 
+pub(crate) mod replace;
+pub(crate) mod view_state;
+
 use kode_core::search::SearchSubscription;
 use kode_core::search::{
     GlobalSearchEngine, MAX_RETAINED_SEARCH_BYTES, MAX_RETAINED_SEARCH_HITS, SearchBatch,

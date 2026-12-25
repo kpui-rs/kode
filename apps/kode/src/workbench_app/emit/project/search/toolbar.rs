@@ -1,0 +1,372 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Compact search toolbar, `Aa`/`\b`/`.*` chips, `GlobFilter` inputs, and expandable Replace row.
+
+use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
+
+use super::super::super::common::{RenderContext, command_action, icon_button, text_button};
+use super::SearchPanelActions;
+use super::styles::SearchPanelStyles;
+use crate::search_panel::view_state::{SearchFilterState, SearchReplaceUiState};
+use crate::workbench_app::messages::Command;
+
+/// Compact option chip descriptor sized around `24x22px` for search matching toggles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SearchOptionChip {
+    pub(crate) label: &'static str,
+    pub(crate) active: bool,
+    pub(crate) wide: bool,
+}
+
+/// Matching toggle flags controlling the three compact search option chips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SearchMatchFlags {
+    pub(crate) case_sensitive: bool,
+    pub(crate) whole_word: bool,
+    pub(crate) regex: bool,
+}
+
+/// Returns the three compact matching chips in canonical visual order.
+#[must_use]
+pub(crate) fn option_chips(flags: SearchMatchFlags) -> [SearchOptionChip; 3] {
+    [
+        SearchOptionChip {
+            label: "Aa",
+            active: flags.case_sensitive,
+            wide: false,
+        },
+        SearchOptionChip {
+            label: "\\b",
+            active: flags.whole_word,
+            wide: false,
+        },
+        SearchOptionChip {
+            label: ".*",
+            active: flags.regex,
+            wide: false,
+        },
+    ]
+}
+
+/// Emits the query input bar with inline compact `Aa`/`\b`/`.*` chips and filter/replace toggles.
+pub(super) fn emit_query_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    panel_styles: &SearchPanelStyles,
+    filters: &SearchFilterState,
+    replace: &SearchReplaceUiState,
+    actions: &SearchPanelActions,
+) {
+    writer.container(
+        node.child(1),
+        context.styles.shell.frame.fit_row,
+        |writer| {
+            emit_optional_icon(
+                writer,
+                context,
+                node.child(10),
+                if replace.expanded {
+                    IconId::ChevronDown
+                } else {
+                    IconId::ChevronRight
+                },
+                replace.expanded,
+                actions.toggle_replace,
+            );
+            writer.begin_container(node.child(2), context.styles.shell.dock.input);
+            writer.on_click(command_action(context, Command::FocusSearch));
+            writer.icon(node.child(3), IconId::Search, context.styles.text.muted);
+            if context.shell.search_query.is_empty() {
+                writer.text_static(node.child(4), context.styles.text.dim, "在项目中搜索…");
+            } else {
+                writer.text_styled(
+                    node.child(4),
+                    context.styles.text.body,
+                    &context.shell.search_query,
+                );
+            }
+            writer.end();
+        },
+    );
+    emit_option_chip_row(writer, context, node, panel_styles, filters, actions);
+}
+
+/// Emits the compact `Aa`/`\b`/`.*` chips alongside filter and expand/collapse buttons.
+fn emit_option_chip_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    panel_styles: &SearchPanelStyles,
+    filters: &SearchFilterState,
+    actions: &SearchPanelActions,
+) {
+    let chips = option_chips(SearchMatchFlags {
+        case_sensitive: context.shell.search_case_sensitive,
+        whole_word: context.shell.search_whole_word,
+        regex: context.shell.search_regex,
+    });
+    let commands = [
+        Command::ToggleSearchCase,
+        Command::ToggleSearchWholeWord,
+        Command::ToggleSearchRegex,
+    ];
+    writer.container(
+        node.child(5),
+        context.styles.shell.frame.fit_row,
+        |writer| {
+            for (index, (chip, command)) in chips.into_iter().zip(commands).enumerate() {
+                emit_compact_chip(
+                    writer,
+                    context,
+                    node.child(6 + index as u64),
+                    panel_styles,
+                    chip,
+                    command_action(context, command),
+                );
+            }
+            emit_optional_icon(
+                writer,
+                context,
+                node.child(11),
+                IconId::Sliders,
+                filters.open || filters.has_active_filter(),
+                actions.toggle_filters,
+            );
+            emit_optional_icon(
+                writer,
+                context,
+                node.child(12),
+                IconId::CollapseAll,
+                false,
+                actions.collapse_all,
+            );
+            emit_optional_icon(
+                writer,
+                context,
+                node.child(13),
+                IconId::ExpandAll,
+                false,
+                actions.expand_all,
+            );
+        },
+    );
+}
+
+/// Emits include and exclude `GlobFilter` input descriptors when open or populated.
+pub(super) fn emit_glob_filter_rows(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    filters: &SearchFilterState,
+    actions: &SearchPanelActions,
+) {
+    if !filters.open && !filters.has_active_filter() {
+        return;
+    }
+    emit_input_row(
+        writer,
+        context,
+        node.child(30),
+        "包含文件: *.rs, src/**",
+        &filters.include_spec,
+        actions.focus_include_glob,
+    );
+    emit_input_row(
+        writer,
+        context,
+        node.child(35),
+        "排除文件: target/**",
+        &filters.exclude_spec,
+        actions.focus_exclude_glob,
+    );
+}
+
+/// Emits the expandable Replace input row, action pills, confirmation prompt, and report banner.
+pub(super) fn emit_replace_rows(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    replace: &SearchReplaceUiState,
+    actions: &SearchPanelActions,
+    matched_files: usize,
+    matched_hits: usize,
+) {
+    if replace.expanded {
+        emit_input_row(
+            writer,
+            context,
+            node.child(40),
+            "替换为…",
+            &replace.replacement,
+            actions.focus_replace,
+        );
+        writer.container(
+            node.child(45),
+            context.styles.shell.frame.fit_row,
+            |writer| {
+                emit_optional_text_button(
+                    writer,
+                    context,
+                    node.child(46),
+                    "替换",
+                    false,
+                    actions.replace_current,
+                );
+                emit_optional_text_button(
+                    writer,
+                    context,
+                    node.child(47),
+                    "全部替换",
+                    matched_hits > 0,
+                    actions.replace_all,
+                );
+            },
+        );
+        if let Some((files, hits)) = replace.confirm_pending {
+            let prompt = format!("确认在 {files} 个文件中替换 {hits} 处匹配？");
+            writer.container(
+                node.child(50),
+                context.styles.shell.dock.commit_footer,
+                |writer| {
+                    writer.text_styled(node.child(51), context.styles.text.warn, &prompt);
+                    writer.container(
+                        node.child(52),
+                        context.styles.shell.frame.fit_row,
+                        |writer| {
+                            emit_optional_text_button(
+                                writer,
+                                context,
+                                node.child(53),
+                                "确认替换",
+                                true,
+                                actions.confirm_replace_all,
+                            );
+                            emit_optional_text_button(
+                                writer,
+                                context,
+                                node.child(54),
+                                "取消",
+                                false,
+                                actions.cancel_replace_all,
+                            );
+                        },
+                    );
+                },
+            );
+        }
+    }
+    if let Some(status) = &replace.status_message {
+        let style = if replace
+            .last_report
+            .as_ref()
+            .is_some_and(|report| report.has_issues())
+        {
+            context.styles.text.warn
+        } else {
+            context.styles.text.muted
+        };
+        writer.text_styled(node.child(56), style, status);
+    } else if replace.expanded && matched_files > 0 && matched_hits == 0 {
+        writer.text_static(node.child(56), context.styles.text.dim, "无匹配可替换");
+    }
+}
+
+/// Emits one compact `24x22px` toggle chip with crisp active contrast.
+fn emit_compact_chip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    panel_styles: &SearchPanelStyles,
+    chip: SearchOptionChip,
+    action: BoundAction,
+) {
+    let style = match (chip.wide, chip.active) {
+        (false, false) => panel_styles.chip_idle,
+        (false, true) => panel_styles.chip_active,
+        (true, false) => panel_styles.chip_wide_idle,
+        (true, true) => panel_styles.chip_wide_active,
+    };
+    let foreground = if chip.active {
+        context.styles.text.white
+    } else {
+        context.styles.text.muted
+    };
+    text_button(writer, node, style, chip.label, foreground, action);
+}
+
+/// Emits one optional compact icon control only when a route binding was supplied.
+fn emit_optional_icon(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    icon: IconId,
+    active: bool,
+    action: Option<BoundAction>,
+) {
+    let Some(bound) = action else {
+        return;
+    };
+    let fg = if active {
+        context.styles.text.accent
+    } else {
+        context.styles.text.muted
+    };
+    icon_button(
+        writer,
+        node,
+        context.styles.shell.controls.header_icon_button,
+        icon,
+        fg,
+        bound,
+    );
+}
+
+/// Emits one labeled glob or replace input row descriptor.
+fn emit_input_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    placeholder: &'static str,
+    value: &str,
+    focus_action: Option<BoundAction>,
+) {
+    writer.begin_container(node, context.styles.shell.dock.input);
+    if let Some(bound) = focus_action {
+        writer.on_click(bound);
+    }
+    if value.is_empty() {
+        writer.text_static(node.child(1), context.styles.text.dim, placeholder);
+    } else {
+        writer.text_styled(node.child(1), context.styles.text.body, value);
+    }
+    writer.end();
+}
+
+/// Emits a pill action button when its route binding is wired by the Integration Owner.
+fn emit_optional_text_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    primary: bool,
+    action: Option<BoundAction>,
+) {
+    let Some(bound) = action else {
+        return;
+    };
+    let fg = if primary {
+        context.styles.text.white
+    } else {
+        context.styles.text.body
+    };
+    text_button(
+        writer,
+        node,
+        context.styles.shell.controls.button_for(label, primary),
+        label,
+        fg,
+        bound,
+    );
+}
