@@ -429,42 +429,35 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
             }
         },
     );
-    writer.container(
-        row.node.child(3),
-        context.styles.shell.editor.code_layer,
-        |writer| {
-            let caret_hl = row.local_cursor.map(|cursor_byte| {
-                let snapped = snap_caret_byte(row.text, cursor_byte);
-                TextHighlight::caret(snapped as u32, context.styles.shell.editor.caret)
-            });
-            if row.text.is_empty() {
-                writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
-                if let Some(hl) = caret_hl {
-                    writer.text_highlights(&[hl]);
-                }
-            } else if let Some(hl) = caret_hl {
-                let mut combined = Vec::with_capacity(row.highlights.len() + 1);
-                combined.extend_from_slice(row.highlights);
-                combined.push(hl);
-                emit_styled_text_with_highlights(
-                    writer,
-                    row.node.child(4),
-                    row.text,
-                    row.spans,
-                    &context.editor_font_tier.syntax,
-                    &combined,
-                );
-            } else {
-                emit_styled_text_with_highlights(
-                    writer,
-                    row.node.child(4),
-                    row.text,
-                    row.spans,
-                    &context.editor_font_tier.syntax,
-                    row.highlights,
-                );
-            }
-        },
-    );
+    writer.container(row.node.child(3), context.styles.shell.editor.code_layer, |writer| {
+        emit_row_code_layer(writer, context, &row);
+    });
     writer.end();
+}
+
+/// Emits code text, caret highlight, and optional collapsed fold summary pill for one row.
+fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>) {
+    let caret_hl = row.local_cursor.map(|cursor_byte| {
+        let snapped = snap_caret_byte(row.text, cursor_byte);
+        TextHighlight::caret(snapped as u32, context.styles.shell.editor.caret)
+    });
+    if row.text.is_empty() {
+        writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
+        if let Some(hl) = caret_hl {
+            writer.text_highlights(&[hl]);
+        }
+    } else if let Some(hl) = caret_hl {
+        let mut combined = Vec::with_capacity(row.highlights.len() + 1);
+        combined.extend_from_slice(row.highlights);
+        combined.push(hl);
+        emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, &combined);
+    } else {
+        emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, row.highlights);
+    }
+    if let Some((true, end_line)) = row.fold_chevron {
+        row_chrome::emit_collapsed_pill(
+            writer, row.node.child(5), row.line_number, end_line,
+            context.styles.shell.editor.selection_bg, context.styles.text.dim, context.routes.w10.toggle_editor_fold,
+        );
+    }
 }

@@ -304,7 +304,8 @@ pub(super) fn emit_tab_in_pane(
         node.child(2),
         context.styles.shell.editor.tab_content,
         |writer| {
-            writer.icon(node.child(3), IconId::File, context.styles.text.inherit_sm);
+            let icon_style = super::super::project::explorer::file_icon_style(context, &tab.label);
+            writer.icon(node.child(3), IconId::File, icon_style);
             if let Some(rename) = renaming {
                 writer.begin_container(node.child(4), context.styles.shell.editor.rename_input);
                 writer.text_styled(node.child(4).child(1), context.styles.text.body, &rename.draft);

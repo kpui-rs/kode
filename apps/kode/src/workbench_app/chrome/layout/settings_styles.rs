@@ -6,6 +6,8 @@
 mod content;
 mod switches;
 
+pub(crate) use self::content::ThemeSwatchStyles;
+
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId,
@@ -41,7 +43,7 @@ pub(crate) struct SettingsStyles {
     pub(crate) grid_row: StyleId,
     pub(crate) theme_card: StyleId,
     pub(crate) theme_card_active: StyleId,
-    pub(crate) theme_swatches: [StyleId; 8],
+    pub(crate) theme_swatches: [ThemeSwatchStyles; 8],
     pub(crate) compact_btn: StyleId,
     pub(crate) compact_btn_active: StyleId,
     pub(crate) switch_track_off: StyleId,

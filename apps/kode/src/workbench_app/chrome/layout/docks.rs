@@ -40,7 +40,7 @@ pub(crate) fn register(
         colors.dock,
         colors.text_body,
         Px(13.0),
-        colors.divider,
+        colors.popup_border,
         Px(RADIUS_PANEL),
     )?;
     let (input, commit_bar, commit_footer, tree_row, tree_row_selected) =
@@ -80,7 +80,7 @@ fn register_surfaces(
             colors.dock,
             colors.text_body,
             Px(13.0),
-            colors.divider,
+            colors.popup_border,
             Px(RADIUS_PANEL),
         )?,
         card(
@@ -94,7 +94,7 @@ fn register_surfaces(
             colors.dock,
             colors.text_body,
             Px(13.0),
-            colors.divider,
+            colors.popup_border,
             Px(RADIUS_PANEL),
         )?,
         card(
@@ -104,7 +104,7 @@ fn register_surfaces(
             colors.dock,
             colors.text_body,
             Px(13.0),
-            colors.divider,
+            colors.popup_border,
             Px(RADIUS_PANEL),
         )?,
         container(

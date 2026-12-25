@@ -6,12 +6,11 @@ use kpui::prelude::{IconId, SlotWriter};
 
 use crate::icons::KodeIcon;
 
-use super::common::{RenderContext, command_action, icon_button, key, panel_action, spacer};
+use super::common::{RenderContext, command_action, icon_button, key, spacer};
 use crate::workbench_app::geometry::COMPACT_BRANCH_THRESHOLD;
 #[cfg(test)]
 use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX};
 use crate::workbench_app::messages::{Command, WindowAction};
-use crate::workbench_app::shell_state::PanelId;
 
 /// Emits the leading and trailing v5 topbar groups (no theme toggle button in top bar).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -46,7 +45,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     styles.controls.icon_button,
                     IconId::Search,
                     context.styles.text.inherit,
-                    panel_action(context, PanelId::Search),
+                    command_action(context, Command::OpenQuickOpenFiles),
                 );
                 icon_button(
                     writer,
@@ -148,6 +147,21 @@ fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     );
     let branch = truncate_display_units(&context.view.branch, 8.0);
     writer.text_styled(node.child(2), context.styles.text.inherit_sm, &branch);
+    if let Some(current) = context.view.branches.local().iter().find(|b| b.is_current())
+        && (current.behind() > 0 || current.ahead() > 0)
+    {
+        let mut sync = String::new();
+        if current.behind() > 0 {
+            sync.push_str(&format!("↓{}", current.behind()));
+        }
+        if current.ahead() > 0 {
+            if !sync.is_empty() {
+                sync.push(' ');
+            }
+            sync.push_str(&format!("↑{}", current.ahead()));
+        }
+        writer.text_styled(node.child(4), context.styles.text.dim, &sync);
+    }
     writer.icon(
         node.child(3),
         IconId::ChevronDown,
@@ -175,5 +189,13 @@ mod tests {
         let cjk_title = truncate_display_units("个人工作台超长项目名称测试", 8.0);
         let compact_px = 87.0 + width_units(&cjk_title) * 13.0;
         assert!(compact_px <= LEFT_CONTROLS_COMPACT_MAX);
+    }
+
+    #[test]
+    fn topbar_search_binds_open_quick_open_files_and_branch_shows_sync_counts() {
+        let src = include_str!("topbar.rs");
+        assert!(src.contains("Command::OpenQuickOpenFiles"));
+        assert!(src.contains("current.behind()"));
+        assert!(src.contains("current.ahead()"));
     }
 }

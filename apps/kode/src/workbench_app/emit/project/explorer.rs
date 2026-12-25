@@ -135,6 +135,7 @@ fn emit_row(
         };
         writer.icon(row_node.child(3), file_icon, icon_style);
         writer.text_styled(row_node.child(4), label_style, &row.label);
+        super::super::common::spacer(writer, context, row_node.child(6));
         emit_row_git_indicator(writer, context, row_node, row);
     });
 }
@@ -256,13 +257,13 @@ fn is_dimmed_filename(label: &str) -> bool {
 }
 
 /// Maps a filename to a pre-registered theme style for crisp file-type differentiation.
-fn file_icon_style(context: &RenderContext<'_>, label: &str) -> StyleId {
+pub(crate) fn file_icon_style(context: &RenderContext<'_>, label: &str) -> StyleId {
     match classify_file_tint(label) {
-        FileTint::Rust => context.styles.syntax.keyword,
-        FileTint::Config => context.styles.text.warn,
+        FileTint::Rust => context.styles.syntax.attribute,
+        FileTint::Config => context.styles.syntax.type_,
         FileTint::Markdown => context.styles.text.accent,
-        FileTint::Script => context.styles.syntax.type_,
-        FileTint::JvmOrXml => context.styles.syntax.attribute,
+        FileTint::Script => context.styles.syntax.function,
+        FileTint::JvmOrXml => context.styles.syntax.keyword,
         FileTint::DotGit => context.styles.text.dim,
         FileTint::Default => context.styles.text.muted,
     }

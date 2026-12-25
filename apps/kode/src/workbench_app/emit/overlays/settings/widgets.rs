@@ -275,20 +275,19 @@ pub(super) fn theme_thumbnail_grid_8(
                     } else {
                         s.theme_card
                     };
-                    let fg = if active {
-                        context.styles.text.white
-                    } else {
-                        context.styles.text.body
-                    };
+                    let sw = s.theme_swatches[preset_idx];
                     let card_node = row_node.child(1 + col_idx as u64);
                     writer.begin_container(card_node, style);
-                    writer.on_click(h3_action(
-                        context,
-                        SettingsH3Action::SetThemePreset(preset_idx as u8),
-                    ));
-                    writer.begin_container(card_node.child(1), s.theme_swatches[preset_idx]);
-                    writer.end();
-                    writer.text_static(card_node.child(2), fg, label);
+                    writer.on_click(h3_action(context, SettingsH3Action::SetThemePreset(preset_idx as u8)));
+                    let sw_node = card_node.child(1);
+                    writer.container(sw_node, sw.frame, |writer| {
+                        writer.container(sw_node.child(1), sw.rail_left, |_| {});
+                        writer.container(sw_node.child(2), sw.pane, |writer| {
+                            writer.container(sw_node.child(3), sw.accent, |_| {});
+                        });
+                        writer.container(sw_node.child(4), sw.rail_right, |_| {});
+                    });
+                    writer.text_static(card_node.child(2), context.styles.text.body, label);
                     writer.end();
                 }
             });
