@@ -7,7 +7,7 @@
 mod editing;
 mod gesture_scroll;
 mod history;
-pub(super) mod persistence;
+mod persistence;
 mod pointer;
 mod search;
 mod search_scan;

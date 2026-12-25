@@ -172,6 +172,17 @@ fn atomic_save_and_external_reload_handle_append_full_and_conflict() {
     assert!(rt_spec.has_bom);
     assert_eq!(rt_spec.line_ending, LineEnding::CrLf);
     assert_eq!(wb.active_encoding_kind(), TextEncoding::Utf8);
+
+    // Two workbenches on the same thread keep isolated per-workbench disk_stamps.
+    let dir2 = temp_ws("reload_iso");
+    fs::write(dir2.join("other.txt"), "different content\n")
+        .unwrap_or_else(|e| panic!("write other failed: {e}"));
+    let mut wb2 = KodeWorkbench::new(&dir2).unwrap_or_else(|e| panic!("wb2 failed: {e}"));
+    wb2.open_file("other.txt").unwrap_or_else(|e| panic!("open other failed: {e}"));
+    let doc1 = wb.registry.active_document_id().unwrap_or_else(|| panic!("no doc1"));
+    let doc2 = wb2.registry.active_document_id().unwrap_or_else(|| panic!("no doc2"));
+    assert_ne!(wb.w8.disk_stamps.get(&doc1), wb2.w8.disk_stamps.get(&doc2));
+    let _ = fs::remove_dir_all(&dir2);
     let _ = fs::remove_dir_all(&dir);
 }
 

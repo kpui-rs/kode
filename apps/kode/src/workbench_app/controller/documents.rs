@@ -48,7 +48,7 @@ impl KodeWorkbench {
             .registry
             .open_file(&path, relative)
             .map_err(|error| format!("document buffer could not be opened: {error}"))?;
-        super::editor_ops::persistence::record_document_disk_stamp(opened.document_id(), &path);
+        self.record_document_disk_stamp(opened.document_id(), &path);
         self.refresh_active_document_with_git(sync_git)?;
         self.sync_cursor_from_active_view();
         Ok(opened)
@@ -324,7 +324,7 @@ impl KodeWorkbench {
                     .document(document_id)
                     .and_then(|t| t.buffer().metadata().path().map(std::path::Path::to_path_buf))
                 {
-                    super::editor_ops::persistence::record_document_disk_stamp(document_id, &path);
+                    self.record_document_disk_stamp(document_id, &path);
                 }
                 self.refresh_saved_document(document_id);
             }
@@ -464,7 +464,7 @@ impl KodeWorkbench {
         if let Some(doc_id) = closed_doc
             && self.registry.views_for_document(doc_id).is_empty()
         {
-            super::editor_ops::persistence::clear_document_disk_stamp(doc_id);
+            self.clear_document_disk_stamp(doc_id);
         }
         if self.registry.active_document_id().is_some() {
             self.refresh_active_document()?;

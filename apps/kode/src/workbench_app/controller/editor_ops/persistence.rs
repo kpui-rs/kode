@@ -5,9 +5,8 @@
 //! documents: atomic save (`temp + sync_all + rename`), BOM/UTF-8/UTF-16/CRLF/LF round-trip
 //! codecs, `AppendedTail` external reload fast-path, and dirty-buffer conflict protection.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -20,53 +19,28 @@ use kode_core::services::DocumentId;
 
 use super::super::KodeWorkbench;
 
-thread_local! {
-    /// Tracks last known on-disk `DiskStamp` per open `DocumentId` so `WorkspaceWatcher`
-    /// batches trigger live `AppendedTail` / `FullReload` / `ConflictDirty` reconciliation.
-    static DOCUMENT_DISK_STAMPS: RefCell<BTreeMap<DocumentId, DiskStamp>> =
-        const { RefCell::new(BTreeMap::new()) };
-}
-
-/// Records the authoritative on-disk `DiskStamp` for `doc_id` after open, save, or reload.
-pub(crate) fn record_document_disk_stamp(doc_id: DocumentId, path: &Path) {
-    if let Some(stamp) = read_disk_stamp(path) {
-        DOCUMENT_DISK_STAMPS.with(|map| {
-            if let Ok(mut guard) = map.try_borrow_mut() {
-                guard.insert(doc_id, stamp);
-            }
-        });
-    }
-}
-
-/// Removes retained `DiskStamp` metadata when a document is closed.
-pub(crate) fn clear_document_disk_stamp(doc_id: DocumentId) {
-    DOCUMENT_DISK_STAMPS.with(|map| {
-        if let Ok(mut guard) = map.try_borrow_mut() {
-            guard.remove(&doc_id);
-        }
-    });
-}
-
-fn lookup_document_disk_stamp(doc_id: DocumentId) -> Option<DiskStamp> {
-    DOCUMENT_DISK_STAMPS.with(|map| map.try_borrow().ok()?.get(&doc_id).copied())
-}
-
 impl KodeWorkbench {
-    /// Captures the active document's `EncodingSpec` (encoding, BOM policy, line ending).
+    /// Records the authoritative on-disk `DiskStamp` for `doc_id` inside this workbench.
+    pub(crate) fn record_document_disk_stamp(&mut self, doc_id: DocumentId, path: &Path) {
+        if let Some(stamp) = read_disk_stamp(path) {
+            self.w8.disk_stamps.insert(doc_id, stamp);
+        }
+    }
+
+    /// Removes retained `DiskStamp` metadata when a document is closed in this workbench.
+    pub(crate) fn clear_document_disk_stamp(&mut self, doc_id: DocumentId) {
+        self.w8.disk_stamps.remove(&doc_id);
+    }
+
+    /// Captures the active document's `EncodingSpec` (encoding, BOM policy, line ending),
+    /// reading at most 4 leading bytes to probe BOM markers.
     #[must_use]
     pub(crate) fn active_encoding_spec(&self) -> EncodingSpec {
         let Some(tab) = self.active_tab() else {
             return EncodingSpec::default();
         };
         let buf = tab.buffer();
-        let has_bom = buf
-            .metadata()
-            .path()
-            .and_then(|p| fs::read(p).ok())
-            .is_some_and(|raw| {
-                let (_, bom) = kode_buffer::save_reload::detect_encoding(&raw);
-                bom
-            });
+        let has_bom = buf.metadata().path().is_some_and(read_has_bom);
         EncodingSpec {
             encoding: buf.metadata().encoding(),
             has_bom,
@@ -90,8 +64,7 @@ impl KodeWorkbench {
     ) -> Result<Option<SaveJobResult>, String> {
         let Some((path, text, spec)) = self.registry.document(doc_id).and_then(|tab| {
             let path = tab.buffer().metadata().path()?.to_path_buf();
-            let raw = fs::read(&path).ok()?;
-            let (_, has_bom) = kode_buffer::save_reload::detect_encoding(&raw);
+            let has_bom = read_has_bom(&path);
             let encoding = tab.buffer().metadata().encoding();
             if !has_bom && matches!(encoding, TextEncoding::Utf8) {
                 return None;
@@ -118,11 +91,7 @@ impl KodeWorkbench {
         if let Some(entry) = self.undo_history.get_mut(&doc_id) {
             entry.mark_saved();
         }
-        DOCUMENT_DISK_STAMPS.with(|map| {
-            if let Ok(mut guard) = map.try_borrow_mut() {
-                guard.insert(doc_id, result.stamp);
-            }
-        });
+        self.w8.disk_stamps.insert(doc_id, result.stamp);
         self.git_refresh_dirty = true;
         Ok(Some(result))
     }
@@ -164,11 +133,7 @@ impl KodeWorkbench {
         if let Some(entry) = self.undo_history.get_mut(&doc_id) {
             entry.mark_saved();
         }
-        DOCUMENT_DISK_STAMPS.with(|map| {
-            if let Ok(mut guard) = map.try_borrow_mut() {
-                guard.insert(doc_id, result.stamp);
-            }
-        });
+        self.w8.disk_stamps.insert(doc_id, result.stamp);
         self.git_refresh_dirty = true;
         Ok(result)
     }
@@ -184,8 +149,8 @@ impl KodeWorkbench {
         else {
             return false;
         };
-        let Some(baseline) = lookup_document_disk_stamp(doc_id) else {
-            record_document_disk_stamp(doc_id, &path);
+        let Some(baseline) = self.w8.disk_stamps.get(&doc_id).copied() else {
+            self.record_document_disk_stamp(doc_id, &path);
             return false;
         };
         match self.check_active_external_change(&baseline) {
@@ -199,7 +164,7 @@ impl KodeWorkbench {
             Ok(kind) => match self.apply_active_external_reload(&kind) {
                 Ok(changed) => {
                     if changed {
-                        record_document_disk_stamp(doc_id, &path);
+                        self.record_document_disk_stamp(doc_id, &path);
                     }
                     changed
                 }
@@ -303,6 +268,23 @@ impl KodeWorkbench {
     pub(crate) fn active_encoding_kind(&self) -> TextEncoding {
         self.active_encoding_spec().encoding
     }
+}
+
+/// Reads at most 4 leading bytes to detect UTF-8/UTF-16/UTF-32 BOM markers without loading
+/// the full file into memory.
+fn read_has_bom(path: &Path) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut head = [0_u8; 4];
+    let Ok(read) = file.read(&mut head) else {
+        return false;
+    };
+    let prefix = &head[..read];
+    let (_, has_bom) = kode_buffer::save_reload::detect_encoding(prefix);
+    has_bom
+        || prefix.starts_with(&[0xFF, 0xFE, 0x00, 0x00])
+        || prefix.starts_with(&[0x00, 0x00, 0xFE, 0xFF])
 }
 
 /// Reads bytes + mtime for `path` into a `DiskStamp`.
