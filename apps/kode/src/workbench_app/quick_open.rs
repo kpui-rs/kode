@@ -1,0 +1,445 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Unified centered Quick Open, Go-to-Line, Command Palette, and Outline Symbols state machine.
+
+pub(crate) mod commands_catalog;
+pub(crate) mod fuzzy_text;
+pub(crate) mod index_worker;
+pub(crate) mod mode;
+mod symbol_parsers;
+pub(crate) mod symbols;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use kode_core::WorkspaceFileIndex;
+use kpui::prelude::IconId;
+
+pub(crate) use self::commands_catalog::{PaletteCommand, QuickOpenAction, filter_commands};
+pub(crate) use self::fuzzy_text::fuzzy_match_text;
+pub(crate) use self::index_worker::{FileIndexCoordinator, IndexWorkerState, WakeCallback};
+pub(crate) use self::mode::{
+    GoToLineError, GoToLinePreview, QuickOpenMode, parse_go_to_line, split_relative_dir_and_name,
+};
+pub(crate) use self::symbols::{OutlineSymbol, SymbolKind, extract_symbols, filter_symbols};
+
+/// Maximum number of result rows displayed inside the scrollable Quick Open modal window.
+pub(crate) const DEFAULT_MAX_VISIBLE_ROWS: usize = 10;
+
+/// Maximum number of ranked matches materialized per query refresh.
+pub(crate) const MAX_QUERY_RESULTS: usize = 128;
+
+/// Kind-specific payload backing one rendered Quick Open row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum QuickOpenItemKind {
+    File {
+        path: String,
+    },
+    Command {
+        id: &'static str,
+        action: QuickOpenAction,
+    },
+    Symbol {
+        kind: SymbolKind,
+        line: u64,
+        col: u64,
+        byte_offset: usize,
+    },
+}
+
+/// Unified renderable Quick Open result row across Files, Commands, and Symbols modes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct QuickOpenItem {
+    pub(crate) title: String,
+    pub(crate) subtitle: String,
+    pub(crate) badge: &'static str,
+    pub(crate) icon: IconId,
+    /// UTF-8 byte offsets of matched characters inside `title` (on valid char boundaries).
+    pub(crate) match_positions: Vec<usize>,
+    pub(crate) kind: QuickOpenItemKind,
+}
+
+/// Typed acceptance event emitted when the user presses `Enter` or clicks a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum QuickOpenAccept {
+    OpenFile {
+        path: String,
+    },
+    GoToLine {
+        line: u64,
+        col: u64,
+    },
+    RunCommand {
+        id: &'static str,
+        action: QuickOpenAction,
+    },
+    GoToSymbol {
+        name: String,
+        line: u64,
+        col: u64,
+        byte_offset: usize,
+    },
+}
+
+/// Pure presentation state for the unified Quick Open modal (`Clone + Debug + Default`).
+///
+/// The background [`FileIndexCoordinator`] lives on the controller (`KodeWorkbench`), mirroring
+/// `GlobalSearchEngine`, and feeds immutable `Arc<WorkspaceFileIndex>` snapshots into this state.
+#[derive(Clone, Debug)]
+pub(crate) struct QuickOpenState {
+    pub(crate) open: bool,
+    pub(crate) query: String,
+    pub(crate) selected: usize,
+    pub(crate) scroll_offset: usize,
+    pub(crate) max_visible: usize,
+    pub(crate) loading: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) workspace_gen: u64,
+    pub(crate) index: Arc<WorkspaceFileIndex>,
+    pub(crate) active_line_count: u64,
+    pub(crate) active_line_max_col: u64,
+    pub(crate) active_symbols: Vec<OutlineSymbol>,
+    pub(crate) items: Vec<QuickOpenItem>,
+    pub(crate) go_to_line: Result<GoToLinePreview, GoToLineError>,
+}
+
+impl Default for QuickOpenState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl QuickOpenState {
+    /// Creates a closed Quick Open state with an empty index and 10-row viewport cap.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self {
+            open: false,
+            query: String::new(),
+            selected: 0,
+            scroll_offset: 0,
+            max_visible: DEFAULT_MAX_VISIBLE_ROWS,
+            loading: false,
+            error: None,
+            workspace_gen: 0,
+            index: Arc::new(WorkspaceFileIndex::default()),
+            active_line_count: 1,
+            active_line_max_col: 0,
+            active_symbols: Vec::new(),
+            items: Vec::new(),
+            go_to_line: Err(GoToLineError::Empty),
+        }
+    }
+
+    /// Returns the active mode derived strictly from `self.query`'s leading prefix.
+    #[must_use]
+    pub(crate) fn mode(&self) -> QuickOpenMode {
+        QuickOpenMode::from_query(&self.query)
+    }
+
+    /// Opens the modal in the requested mode and refreshes its result list immediately.
+    pub(crate) fn open_with_mode(&mut self, mode: QuickOpenMode) {
+        self.open = true;
+        self.query = mode.prefix().to_owned();
+        self.selected = 0;
+        self.scroll_offset = 0;
+        self.error = None;
+        self.refresh_results();
+    }
+
+    /// Closes the modal cleanly and resets selection and scroll window state.
+    pub(crate) fn close(&mut self) {
+        self.open = false;
+        self.query.clear();
+        self.selected = 0;
+        self.scroll_offset = 0;
+        self.error = None;
+        self.items.clear();
+        self.go_to_line = Err(GoToLineError::Empty);
+    }
+
+    /// Switches mode while keeping the modal open.
+    pub(crate) fn switch_mode(&mut self, mode: QuickOpenMode) {
+        let inner = QuickOpenMode::strip_prefix(&self.query).to_owned();
+        let next = if mode == QuickOpenMode::GoToLine {
+            mode.prefix().to_owned()
+        } else {
+            format!("{}{}", mode.prefix(), inner)
+        };
+        self.set_query(next);
+    }
+
+    /// Replaces the query, resets selection/scroll to `0`, and recomputes visible matches.
+    pub(crate) fn set_query(&mut self, query: String) {
+        self.query = query;
+        self.selected = 0;
+        self.scroll_offset = 0;
+        self.error = None;
+        self.refresh_results();
+    }
+
+    /// Appends committed text (filtering control chars) and resets selection to `0`.
+    pub(crate) fn push_text(&mut self, text: &str) -> bool {
+        let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if filtered.is_empty() {
+            return false;
+        }
+        self.query.push_str(&filtered);
+        self.selected = 0;
+        self.scroll_offset = 0;
+        self.error = None;
+        self.refresh_results();
+        true
+    }
+
+    /// Deletes the trailing scalar character from the query and resets selection to `0`.
+    pub(crate) fn pop_char(&mut self) -> bool {
+        if self.query.pop().is_none() {
+            return false;
+        }
+        self.selected = 0;
+        self.scroll_offset = 0;
+        self.error = None;
+        self.refresh_results();
+        true
+    }
+
+    /// Installs a generation-checked file index snapshot, discarding stale generations.
+    pub(crate) fn apply_index_snapshot(&mut self, snapshot: Arc<WorkspaceFileIndex>) -> bool {
+        if snapshot.workspace_gen() < self.workspace_gen {
+            return false;
+        }
+        self.workspace_gen = snapshot.workspace_gen();
+        self.index = snapshot;
+        self.loading = false;
+        if self.open && self.mode() == QuickOpenMode::Files {
+            self.refresh_results();
+        }
+        true
+    }
+
+    /// Resets workspace generation and clears stale file results when switching workspaces.
+    pub(crate) fn set_workspace_gen(&mut self, workspace_gen: u64) {
+        if self.workspace_gen == workspace_gen {
+            return;
+        }
+        self.workspace_gen = workspace_gen;
+        self.index = Arc::new(WorkspaceFileIndex::from_paths(Vec::new(), workspace_gen));
+        self.loading = true;
+        self.selected = 0;
+        self.scroll_offset = 0;
+        if self.open && self.mode() == QuickOpenMode::Files {
+            self.refresh_results();
+        }
+    }
+
+    /// Updates active document metadata used by `:line[:col]` clamping and `@` symbols.
+    pub(crate) fn set_active_document_context(
+        &mut self,
+        path: &str,
+        source: &str,
+        line_count: u64,
+    ) {
+        self.active_line_count = line_count.max(1);
+        self.active_line_max_col = source.lines().map(|l| l.len() as u64).max().unwrap_or(0);
+        self.active_symbols = extract_symbols(path, source);
+        if self.open
+            && matches!(
+                self.mode(),
+                QuickOpenMode::GoToLine | QuickOpenMode::Symbols
+            )
+        {
+            self.refresh_results();
+        }
+    }
+
+    /// Moves selection down by one with wrap-around and keeps it inside the scroll window.
+    pub(crate) fn select_next(&mut self) {
+        if self.items.is_empty() {
+            self.selected = 0;
+            self.scroll_offset = 0;
+            return;
+        }
+        self.selected = if self.selected + 1 >= self.items.len() {
+            0
+        } else {
+            self.selected + 1
+        };
+        self.ensure_selected_visible();
+    }
+
+    /// Moves selection up by one with wrap-around and keeps it inside the scroll window.
+    pub(crate) fn select_prev(&mut self) {
+        if self.items.is_empty() {
+            self.selected = 0;
+            self.scroll_offset = 0;
+            return;
+        }
+        self.selected = if self.selected == 0 {
+            self.items.len() - 1
+        } else {
+            self.selected - 1
+        };
+        self.ensure_selected_visible();
+    }
+
+    /// Moves selection by one page (`max_visible` rows), clamping at list bounds.
+    pub(crate) fn select_page(&mut self, forward: bool) {
+        if self.items.is_empty() {
+            return;
+        }
+        let step = self.max_visible.max(1);
+        let max_idx = self.items.len() - 1;
+        self.selected = if forward {
+            self.selected.saturating_add(step).min(max_idx)
+        } else {
+            self.selected.saturating_sub(step)
+        };
+        self.ensure_selected_visible();
+    }
+
+    /// Jumps selection directly to the first or last row.
+    pub(crate) fn select_edge(&mut self, to_end: bool) {
+        if self.items.is_empty() {
+            return;
+        }
+        self.selected = if to_end { self.items.len() - 1 } else { 0 };
+        self.ensure_selected_visible();
+    }
+
+    /// Returns `(scroll_offset, visible_items)` capped at `max_visible`.
+    #[must_use]
+    pub(crate) fn visible_window(&self) -> (usize, &[QuickOpenItem]) {
+        let cap = self.max_visible.max(1);
+        let start = self.scroll_offset.min(self.items.len());
+        let end = start.saturating_add(cap).min(self.items.len());
+        (start, &self.items[start..end])
+    }
+
+    /// Accepts the currently selected entry (or active `:line[:col]` preview) and closes.
+    pub(crate) fn accept_selected(&mut self) -> Option<QuickOpenAccept> {
+        if self.mode() == QuickOpenMode::GoToLine {
+            let preview = self.go_to_line.as_ref().ok()?.clone();
+            self.close();
+            return Some(QuickOpenAccept::GoToLine {
+                line: preview.line,
+                col: preview.col,
+            });
+        }
+        self.accept_index(self.selected)
+    }
+
+    /// Accepts a specific row index (used by mouse clicks) and closes the modal.
+    pub(crate) fn accept_index(&mut self, index: usize) -> Option<QuickOpenAccept> {
+        let item = self.items.get(index)?.clone();
+        let accepted = match item.kind {
+            QuickOpenItemKind::File { path } => QuickOpenAccept::OpenFile { path },
+            QuickOpenItemKind::Command { id, action } => QuickOpenAccept::RunCommand { id, action },
+            QuickOpenItemKind::Symbol {
+                line,
+                col,
+                byte_offset,
+                ..
+            } => QuickOpenAccept::GoToSymbol {
+                name: item.title,
+                line,
+                col,
+                byte_offset,
+            },
+        };
+        self.close();
+        Some(accepted)
+    }
+
+    /// Recomputes `items` or `go_to_line` from the active prefix mode and filter text.
+    pub(crate) fn refresh_results(&mut self) {
+        let inner = QuickOpenMode::strip_prefix(&self.query);
+        self.items.clear();
+        match self.mode() {
+            QuickOpenMode::Files => {
+                self.items = self
+                    .index
+                    .search_fuzzy(inner, MAX_QUERY_RESULTS)
+                    .into_iter()
+                    .map(|m| {
+                        let (dir, name) = split_relative_dir_and_name(&m.path);
+                        let name_offset = m.path.len().saturating_sub(name.len());
+                        let match_positions = m
+                            .match_positions
+                            .into_iter()
+                            .filter_map(|pos| pos.checked_sub(name_offset))
+                            .filter(|&rel| name.is_char_boundary(rel))
+                            .collect();
+                        QuickOpenItem {
+                            title: name.to_owned(),
+                            subtitle: dir.to_owned(),
+                            badge: "",
+                            icon: IconId::File,
+                            match_positions,
+                            kind: QuickOpenItemKind::File { path: m.path },
+                        }
+                    })
+                    .collect();
+            }
+            QuickOpenMode::GoToLine => {
+                let max_col = self.active_line_max_col;
+                self.go_to_line = parse_go_to_line(inner, self.active_line_count, |_| max_col);
+            }
+            QuickOpenMode::Commands => {
+                self.items = filter_commands(inner, MAX_QUERY_RESULTS)
+                    .into_iter()
+                    .map(|m| QuickOpenItem {
+                        title: m.command.title.to_owned(),
+                        subtitle: m.command.category.to_owned(),
+                        badge: m.command.shortcut,
+                        icon: IconId::Keyboard,
+                        match_positions: m.match_positions,
+                        kind: QuickOpenItemKind::Command {
+                            id: m.command.id,
+                            action: m.command.action,
+                        },
+                    })
+                    .collect();
+            }
+            QuickOpenMode::Symbols => {
+                self.items = filter_symbols(&self.active_symbols, inner, MAX_QUERY_RESULTS)
+                    .into_iter()
+                    .map(|m| QuickOpenItem {
+                        title: m.symbol.name.clone(),
+                        subtitle: format!("第 {} 行 · 第 {} 列", m.symbol.line, m.symbol.col),
+                        badge: m.symbol.kind.badge(),
+                        icon: m.symbol.kind.icon(),
+                        match_positions: m.match_positions,
+                        kind: QuickOpenItemKind::Symbol {
+                            kind: m.symbol.kind,
+                            line: m.symbol.line,
+                            col: m.symbol.col,
+                            byte_offset: m.symbol.byte_offset,
+                        },
+                    })
+                    .collect();
+            }
+        }
+        if self.selected >= self.items.len() {
+            self.selected = 0;
+        }
+        self.ensure_selected_visible();
+    }
+
+    /// Adjusts `scroll_offset` so `selected` always remains inside the visible row window.
+    fn ensure_selected_visible(&mut self) {
+        let cap = self.max_visible.max(1);
+        if self.items.is_empty() {
+            self.scroll_offset = 0;
+            return;
+        }
+        if self.selected < self.scroll_offset {
+            self.scroll_offset = self.selected;
+        } else if self.selected >= self.scroll_offset.saturating_add(cap) {
+            self.scroll_offset = self.selected + 1 - cap;
+        }
+    }
+}
