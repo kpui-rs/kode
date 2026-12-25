@@ -8,6 +8,7 @@ pub(crate) mod context_menu;
 mod explorer_menu;
 pub(crate) mod lsp_popups;
 mod menu;
+pub(crate) mod mru_switcher;
 pub(crate) mod project_switcher;
 mod prompt;
 mod quick_open;
@@ -38,6 +39,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             copy_path: Some(context.routes.tab_context_action.bind(5)),
             reveal_in_explorer: Some(context.routes.tab_context_action.bind(6)),
             open_in_secondary_split: Some(context.routes.tab_context_action.bind(7)),
+            close_to_left: Some(context.routes.tab_context_action.bind(8)),
+            toggle_pin: Some(context.routes.tab_context_action.bind(9)),
+            rename: Some(context.routes.tab_context_action.bind(10)),
+            split_down: Some(context.routes.tab_context_action.bind(11)),
+            move_to_new_window: Some(context.routes.tab_context_action.bind(12)),
+            copy_relative_path: Some(context.routes.tab_context_action.bind(13)),
         };
         super::editor::tab_menu::emit_tab_context_menu(
             writer,
@@ -77,6 +84,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     super::bottom::git_log::emit_overlays(writer, context);
     settings::emit(writer, context);
     emit_w10_overlays(writer, context);
+    mru_switcher::emit(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);
 }

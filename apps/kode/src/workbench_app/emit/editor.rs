@@ -12,7 +12,7 @@ mod row_chrome;
 pub(crate) mod split;
 mod split_bridge;
 pub(crate) mod tab_menu;
-mod tabs;
+pub(crate) mod tabs;
 
 #[allow(unused_imports, reason = "Find/Replace overlay hooks")]
 pub(crate) use self::find_bar::{FindBarActions, FindBarProps, emit_find_replace_bar};
@@ -30,36 +30,43 @@ pub(crate) use self::helpers::{editor_columns_for, resolve_line_scroll_col};
 pub(crate) use self::highlight_styles::EditorHighlightStyles;
 use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
 use self::row_chrome::{build_doc_folds, emit_editor_chrome_strips, snap_caret_byte};
-use self::tabs::{emit_tab, max_tab_label_chars, tab_rail_budget_px};
-pub(crate) use self::tabs::{fit_tab_label_chars, hidden_tabs, visible_tab_window};
-use super::common::{RenderContext, command_action, icon_button, key, text_button};
+#[cfg(test)]
+pub(crate) use self::tabs::{fit_tab_label_chars, visible_tab_window};
+pub(crate) use self::tabs::hidden_tabs;
+use super::common::{RenderContext, command_action, key};
 use crate::workbench_app::controller::editor_line_budget;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::EditorLineView;
 use crate::workbench_app::shell_state::{ActiveCenterSurface, CenterSurfaceInputs};
-use kpui::prelude::{IconId, SlotWriter, TextHighlight};
+use kpui::prelude::{SlotWriter, TextHighlight};
 
-/// Emits the flexible center editor island and its independent 34px tab bar.
+/// Emits the center editor island backed by `kpui_dock::DockTree` and `32px` underline tabs.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    if let Some(sec) = context.split_secondary
-        && context.shell.active_center_surface(CenterSurfaceInputs {
-            diff_active: context.view.diff.is_some(),
-            has_preview_snapshot: context.view.preview_snapshot.is_some(),
-        }) == ActiveCenterSurface::Editor
-    {
-        split_bridge::emit_from_context(writer, context, sec);
-        return;
+    let inputs = CenterSurfaceInputs {
+        diff_active: context.view.diff.is_some(),
+        has_preview_snapshot: context.view.preview_snapshot.is_some(),
+    };
+    let surface = context.shell.active_center_surface(inputs);
+    if surface == ActiveCenterSurface::Editor && context.split_secondary.is_some() {
+        let (tree, panes) =
+            crate::workbench_app::tabs_state::dock_panes::RecursiveSplitState::from_projection(
+                &context.view.tabs,
+                context.split_secondary,
+            );
+        if let Some(kpui::dock::DockNode::Split { .. }) = tree.node(tree.root())
+            && let Some(sec) = context.split_secondary
+            && panes.len() >= 2
+        {
+            split_bridge::emit_from_context(writer, context, sec);
+            return;
+        }
     }
     writer.container(
         key("kode/editor/card"),
         context.styles.shell.editor.card,
         |writer| {
-            emit_tabbar(writer, context);
-            let inputs = CenterSurfaceInputs {
-                diff_active: context.view.diff.is_some(),
-                has_preview_snapshot: context.view.preview_snapshot.is_some(),
-            };
-            match context.shell.active_center_surface(inputs) {
+            tabs::emit_tabbar_v5(writer, context, key("kode/editor/tabbar"));
+            match surface {
                 ActiveCenterSurface::Diff => {
                     if let Some(diff_data) = &context.view.diff {
                         super::diff::emit(writer, context, diff_data);
@@ -74,87 +81,6 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             }
         },
     );
-}
-
-/// Emits unique real tabs inside a bounded window centered on the active tab.
-fn emit_tabbar(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let node = key("kode/editor/tabbar");
-    writer.container(node, context.styles.shell.editor.tabbar, |writer| {
-        writer.container(
-            node.child(1),
-            context.styles.shell.editor.tabs_scroll,
-            |writer| {
-                let tab_count = context.view.tabs.len().max(1);
-                let label_cap = max_tab_label_chars(context.viewport.width.0, tab_count);
-                let available = tab_rail_budget_px(context);
-                let (range, hidden) = visible_tab_window(&context.view.tabs, available, label_cap);
-                let active_rail = if hidden > 0 {
-                    (available - 30.0).max(56.0)
-                } else {
-                    available
-                };
-                for tab in &context.view.tabs[range] {
-                    let per_tab_cap = if tab.active {
-                        fit_tab_label_chars(&tab.label, label_cap, active_rail)
-                    } else {
-                        label_cap
-                    };
-                    emit_tab(writer, context, tab, node.child(1), per_tab_cap);
-                }
-                if let Some(diff) = &context.view.diff {
-                    tabs::emit_diff_tab(writer, context, diff, node.child(1).child(998_000));
-                }
-                if hidden > 0 {
-                    let badge = format!("+{hidden}");
-                    text_button(
-                        writer,
-                        node.child(1).child(999_999),
-                        context.styles.shell.controls.button,
-                        &badge,
-                        context.styles.text.dim,
-                        command_action(context, Command::ToggleTabOverflow),
-                    );
-                }
-            },
-        );
-        writer.container(
-            node.child(2),
-            context.styles.shell.editor.tab_actions,
-            |writer| {
-                if context
-                    .view
-                    .tabs
-                    .iter()
-                    .any(|tab| tab.active && tab.markdown)
-                {
-                    icon_button(
-                        writer,
-                        node.child(3),
-                        context.styles.shell.controls.icon_button,
-                        IconId::Preview,
-                        context.styles.text.muted,
-                        command_action(context, Command::TogglePreview),
-                    );
-                }
-                icon_button(
-                    writer,
-                    node.child(4),
-                    context.styles.shell.controls.icon_button,
-                    IconId::Plus,
-                    context.styles.text.muted,
-                    command_action(context, Command::NewTab),
-                );
-                icon_button(
-                    writer,
-                    node.child(5),
-                    context.styles.shell.controls.icon_button,
-                    IconId::DiffSideBySide,
-                    context.styles.text.muted,
-                    command_action(context, Command::SplitEditor),
-                );
-            },
-        );
-    });
 }
 
 /// Optional live overlay payload supplied by the Integration Owner when wired.
@@ -234,7 +160,7 @@ pub(crate) fn emit_code_with_overlays(
                 writer.text_static(
                     lines_node.child(1),
                     context.styles.text.dim,
-                    "打开文件以开始编辑",
+                    "打开文件以开始编辑 · Double Shift 搜索 · Ctrl+Shift+N 打开文件 · Ctrl+Alt+S 设置",
                 );
             } else if let Some(error) = &context.view.editor_error {
                 writer.text_styled(lines_node.child(2), context.styles.text.error, error);

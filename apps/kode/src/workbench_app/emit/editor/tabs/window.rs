@@ -1,0 +1,166 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Tab rail width budgeting, `80..180px` clamping, windowing, and Unicode-safe truncation.
+
+use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::model::TabView;
+use crate::workbench_app::tabs_state::{TAB_MAX_WIDTH_PX, TAB_MIN_WIDTH_PX, clamped_tab_width};
+
+/// Returns tabs currently outside the visible rail window for `[v]` overflow selection.
+pub(crate) fn hidden_tabs<'a>(context: &'a RenderContext<'_>) -> Vec<&'a TabView> {
+    let tab_count = context.view.tabs.len().max(1);
+    let label_cap = max_tab_label_chars(context.viewport.width.0, tab_count);
+    let available = tab_rail_budget_px(context);
+    let (range, _) = visible_tab_window(&context.view.tabs, available, label_cap);
+    context
+        .view
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !range.contains(index))
+        .map(|(_, tab)| tab)
+        .collect()
+}
+
+/// Estimates tab-rail width available after stripes, docks, `[<][>]`, and right actions.
+pub(super) fn tab_rail_budget_px(context: &RenderContext<'_>) -> f32 {
+    let left_dock = if context.left_visible { 268.0 } else { 0.0 };
+    let right_dock = if context.right_visible { 288.0 } else { 0.0 };
+    let stripes_and_gaps = 64.0 + 16.0;
+    let has_md = context
+        .view
+        .tabs
+        .iter()
+        .any(|tab| tab.active && tab.markdown);
+    let nav_and_actions = 52.0 + if has_md { 156.0 } else { 80.0 };
+    (context.viewport.width.0 - stripes_and_gaps - left_dock - right_dock - nav_and_actions).max(80.0)
+}
+
+/// Computes a bounded visible tab range anchored on the active tab.
+pub(crate) fn visible_tab_window(
+    tabs: &[TabView],
+    available_width: f32,
+    label_cap: usize,
+) -> (std::ops::Range<usize>, usize) {
+    if tabs.is_empty() {
+        return (0..0, 0);
+    }
+    let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
+    let widths: Vec<f32> = tabs
+        .iter()
+        .map(|tab| estimate_tab_width(&truncate_tab_label(&tab.label, label_cap), tab.dirty))
+        .collect();
+    let total: f32 = widths.iter().sum();
+    if total <= available_width {
+        return (0..tabs.len(), 0);
+    }
+    let budget = (available_width - 24.0).max(TAB_MIN_WIDTH_PX);
+    let mut start = active;
+    let mut end = active + 1;
+    let mut used = widths[active];
+    loop {
+        let mut expanded = false;
+        if end < tabs.len() && used + widths[end] <= budget {
+            used += widths[end];
+            end += 1;
+            expanded = true;
+        }
+        if start > 0 && used + widths[start - 1] <= budget {
+            start -= 1;
+            used += widths[start];
+            expanded = true;
+        }
+        if !expanded {
+            break;
+        }
+    }
+    (start..end, tabs.len().saturating_sub(end - start))
+}
+
+/// Conservatively estimates one tab's clamped width inside `[80.0, 180.0]`.
+pub(super) fn estimate_tab_width(display_label: &str, dirty: bool) -> f32 {
+    let text: f32 = display_label
+        .chars()
+        .map(|ch| if ch.is_ascii() { 7.2 } else { 12.5 })
+        .sum();
+    let raw = 56.0 + text + if dirty { 4.0 } else { 0.0 };
+    clamped_tab_width(raw)
+}
+
+/// Computes a compact tab-label character cap keeping labels readable inside `80..180px`.
+pub(crate) fn max_tab_label_chars(viewport_width: f32, tab_count: usize) -> usize {
+    if viewport_width < 520.0 {
+        return (10_usize / tab_count.max(1)).max(4);
+    }
+    if viewport_width < 760.0 {
+        return (24_usize / tab_count.max(1)).max(8);
+    }
+    24
+}
+
+/// Constrains one tab label cap so the rendered tab stays within `max_tab_width_px`.
+pub(crate) fn fit_tab_label_chars(label: &str, max_chars: usize, max_tab_width_px: f32) -> usize {
+    let capped = max_tab_width_px.min(TAB_MAX_WIDTH_PX);
+    let full_width = estimate_tab_width(&truncate_tab_label(label, max_chars), false);
+    if full_width <= capped {
+        return max_chars;
+    }
+    let usable = (capped - 56.0 - 12.5).max(0.0);
+    let mut used = 0.0_f32;
+    let mut fit = 0_usize;
+    for ch in label.chars().take(max_chars.saturating_sub(1)) {
+        let width = if ch.is_ascii() { 7.2 } else { 12.5 };
+        if used + width > usable {
+            break;
+        }
+        used += width;
+        fit += 1;
+    }
+    fit.saturating_add(1).max(2).min(max_chars)
+}
+
+/// Truncates a tab label at a valid Unicode scalar boundary when constrained by viewport width.
+pub(super) fn truncate_tab_label(label: &str, max_chars: usize) -> String {
+    if label.chars().count() <= max_chars {
+        return label.to_string();
+    }
+    let keep = max_chars.saturating_sub(1).max(1);
+    let mut out: String = label.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kode_core::services::ViewId;
+
+    fn tab(id: u64, label: &str, active: bool) -> TabView {
+        TabView {
+            view_id: ViewId::new(id),
+            label: label.to_string(),
+            path: label.to_string(),
+            active,
+            dirty: false,
+            markdown: false,
+        }
+    }
+
+    #[test]
+    fn tabs_clamp_within_80_to_180_px_and_preserve_unicode() {
+        assert!((TAB_MIN_WIDTH_PX..=TAB_MAX_WIDTH_PX).contains(&estimate_tab_width("a", false)));
+        assert!(
+            (TAB_MIN_WIDTH_PX..=TAB_MAX_WIDTH_PX)
+                .contains(&estimate_tab_width("extremely_long_filename_here_123456.rs", true))
+        );
+        assert_eq!(truncate_tab_label("你好世界.rs", 4), "你好世…");
+        let tabs: Vec<TabView> = (0..15)
+            .map(|i| tab(i + 1, &format!("very_long_component_name_{i}.rs"), i == 7))
+            .collect();
+        let (range, hidden) = visible_tab_window(&tabs, 800.0, 24);
+        assert!(hidden > 0);
+        assert!(range.contains(&7));
+        assert!(range.start > 0 && range.end < tabs.len());
+    }
+}

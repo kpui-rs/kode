@@ -12,7 +12,7 @@ use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::Color;
 
 use super::super::{
-    card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row, text,
+    card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
 use super::EditorStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -29,7 +29,7 @@ type SurfaceStyles = (
     StyleId,
 );
 
-type ExtraStyles = (StyleId, StyleId, StyleId, StyleId, StyleId);
+type ExtraStyles = (StyleId, StyleId, StyleId, StyleId);
 
 /// Registers editor surfaces, tabs, caret, minimap, scrollbar, and find bar styles.
 pub(crate) fn register(
@@ -38,30 +38,38 @@ pub(crate) fn register(
 ) -> Result<EditorStyles, RegisterError> {
     let (area, card, surface, lines_col, row, row_active, gutter, code_layer) =
         register_surfaces(setup, colors)?;
-    let (
-        tabbar,
-        tabs_scroll,
-        tab,
-        tab_active,
-        tab_accent,
-        tab_accent_idle,
-        tab_content,
-        tab_close,
-        tab_actions,
-    ) = tabs::register_tabs(setup, colors)?;
-    let (caret, selection_bg, dirty_dot, find_bar, fold_slot) = register_extras(setup, colors)?;
+    let t = tabs::register_tabs(setup, colors)?;
+    let (caret, selection_bg, find_bar, fold_slot) = register_extras(setup, colors)?;
     Ok(EditorStyles {
         area,
         card,
-        tabbar,
-        tabs_scroll,
-        tab,
-        tab_active,
-        tab_accent,
-        tab_accent_idle,
-        tab_content,
-        tab_close,
-        tab_actions,
+        tabbar: t.tabbar,
+        tabs_scroll: t.tabs_scroll,
+        tab: t.tab,
+        tab_active: t.tab_active,
+        tab_active_inactive: t.tab_active_inactive,
+        tab_accent: t.tab_accent,
+        tab_accent_inactive: t.tab_accent_inactive,
+        tab_accent_idle: t.tab_accent_idle,
+        tab_content: t.tab_content,
+        tab_label: t.tab_label,
+        tab_label_italic: t.tab_label_italic,
+        tab_close: t.tab_close,
+        tab_dirty_dot: t.tab_dirty_dot,
+        tab_divider: t.tab_divider,
+        tab_fade_left: t.tab_fade_left,
+        tab_fade_right: t.tab_fade_right,
+        tab_nav_btn: t.tab_nav_btn,
+        tab_nav_btn_disabled: t.tab_nav_btn_disabled,
+        tab_actions: t.tab_actions,
+        seg_track: t.seg_track,
+        seg_btn: t.seg_btn,
+        seg_btn_active: t.seg_btn_active,
+        seg_btn_disabled: t.seg_btn_disabled,
+        rename_input: t.rename_input,
+        mru_card: t.mru_card,
+        mru_row: t.mru_row,
+        mru_row_selected: t.mru_row_selected,
         surface,
         lines_col,
         row,
@@ -71,7 +79,6 @@ pub(crate) fn register(
         code_layer,
         caret,
         selection_bg,
-        dirty_dot,
         find_bar,
     })
 }
@@ -183,7 +190,7 @@ fn register_extras(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<ExtraStyles, RegisterError> {
-    let (caret, selection_bg, dirty_dot) = register_caret_and_selection(setup, colors)?;
+    let (caret, selection_bg) = register_caret_and_selection(setup, colors)?;
     let find_bar = register_find_bar(setup, colors)?;
     let fold_slot = container(
         setup,
@@ -193,14 +200,14 @@ fn register_extras(
         colors.gutter_dim,
         Px(12.0),
     )?;
-    Ok((caret, selection_bg, dirty_dot, find_bar, fold_slot))
+    Ok((caret, selection_bg, find_bar, fold_slot))
 }
 
-/// Registers the 2px accent caret bar, translucent selection fill, and dirty-tab dot style.
+/// Registers the 2px accent caret bar and translucent selection fill.
 fn register_caret_and_selection(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId), RegisterError> {
+) -> Result<(StyleId, StyleId), RegisterError> {
     let caret = container(
         setup,
         column(fixed(2.0), fixed(18.0), no_padding(), AlignItems::Stretch),
@@ -220,8 +227,7 @@ fn register_caret_and_selection(
         colors.selection_fg,
         Px(14.0),
     )?;
-    let dirty_dot = text(setup, colors.accent, Px(10.0))?;
-    Ok((caret, selection_bg, dirty_dot))
+    Ok((caret, selection_bg))
 }
 
 /// Registers the floating find-and-replace bar style.

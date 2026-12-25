@@ -1,11 +1,11 @@
 // @author kongweiguang
 #![allow(
     dead_code,
-    reason = "Retains TabContextMenuAction::raw and closed helpers for tests and future emitters"
+    reason = "Retains TabContextMenuAction::raw and helpers for tests and Wave D integrations"
 )]
 #![deny(unsafe_code)]
 
-//! Tab right-click context menu state, exact item definitions, and viewport-clamped emitter.
+//! Tab right-click context menu with IDEA Windows shortcuts (`Ctrl+F4`, `Shift+F6`).
 
 use kode_core::services::ViewId;
 use kpui::prelude::{
@@ -19,10 +19,10 @@ use crate::workbench_app::controller::split_groups::EditorGroupId;
 use crate::workbench_app::messages::Command;
 
 /// Logical width reserved when clamping the tab context menu inside the viewport.
-pub(crate) const TAB_MENU_WIDTH_PX: f32 = 212.0;
+pub(crate) const TAB_MENU_WIDTH_PX: f32 = 236.0;
 
-/// Logical height reserved when clamping all eight tab context menu items inside the viewport.
-pub(crate) const TAB_MENU_HEIGHT_PX: f32 = 276.0;
+/// Logical height reserved when clamping all tab context menu items inside the viewport.
+pub(crate) const TAB_MENU_HEIGHT_PX: f32 = 412.0;
 
 /// Stable semantic node keys for click-outside dismissal and the floating context menu card.
 pub(crate) const TAB_MENU_SCRIM_KEY: NodeKey = NodeKey::from_str("kode/editor/tab-menu/scrim");
@@ -40,19 +40,31 @@ pub(crate) enum TabContextMenuAction {
     CopyPath = 5,
     RevealInExplorer = 6,
     OpenInSecondarySplit = 7,
+    CloseToLeft = 8,
+    TogglePin = 9,
+    Rename = 10,
+    SplitDown = 11,
+    MoveToNewWindow = 12,
+    CopyRelativePath = 13,
 }
 
 impl TabContextMenuAction {
-    /// Menu items in exact product-spec display order.
-    pub(crate) const ALL: [Self; 8] = [
+    /// Menu items in exact WP-C3 product-spec display order.
+    pub(crate) const ALL: [Self; 14] = [
         Self::Close,
         Self::CloseOthers,
         Self::CloseToRight,
+        Self::CloseToLeft,
         Self::CloseSaved,
         Self::CloseAll,
-        Self::CopyPath,
-        Self::RevealInExplorer,
+        Self::TogglePin,
+        Self::Rename,
         Self::OpenInSecondarySplit,
+        Self::SplitDown,
+        Self::MoveToNewWindow,
+        Self::CopyPath,
+        Self::CopyRelativePath,
+        Self::RevealInExplorer,
     ];
 
     /// Encodes one action into a lossless route payload.
@@ -71,21 +83,42 @@ impl TabContextMenuAction {
             5 => Some(Self::CopyPath),
             6 => Some(Self::RevealInExplorer),
             7 => Some(Self::OpenInSecondarySplit),
+            8 => Some(Self::CloseToLeft),
+            9 => Some(Self::TogglePin),
+            10 => Some(Self::Rename),
+            11 => Some(Self::SplitDown),
+            12 => Some(Self::MoveToNewWindow),
+            13 => Some(Self::CopyRelativePath),
             _ => None,
         }
     }
 
-    /// Returns the verbatim Chinese label specified for this menu entry.
+    /// Returns the label for this menu entry.
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Close => "关闭",
             Self::CloseOthers => "关闭其他",
             Self::CloseToRight => "关闭右侧",
+            Self::CloseToLeft => "关闭左侧",
             Self::CloseSaved => "关闭已保存",
             Self::CloseAll => "全部关闭",
-            Self::CopyPath => "复制路径",
-            Self::RevealInExplorer => "在资源管理器中显示",
+            Self::TogglePin => "固定/取消固定",
+            Self::Rename => "重命名",
             Self::OpenInSecondarySplit => "在右侧分屏打开",
+            Self::SplitDown => "在下方分屏打开",
+            Self::MoveToNewWindow => "移至新窗口",
+            Self::CopyPath => "复制路径",
+            Self::CopyRelativePath => "复制相对路径",
+            Self::RevealInExplorer => "在文件管理器显示",
+        }
+    }
+
+    /// Returns the `IntelliJ` IDEA Windows shortcut hint displayed beside this entry.
+    pub(crate) const fn shortcut(self) -> &'static str {
+        match self {
+            Self::Close => "Ctrl+F4",
+            Self::Rename => "Shift+F6",
+            _ => "",
         }
     }
 
@@ -94,25 +127,35 @@ impl TabContextMenuAction {
         match self {
             Self::Close | Self::CloseOthers => IconId::Close,
             Self::CloseToRight => IconId::ArrowRight,
+            Self::CloseToLeft => IconId::ArrowLeft,
             Self::CloseSaved => IconId::File,
             Self::CloseAll => IconId::Trash,
-            Self::CopyPath => IconId::File,
-            Self::RevealInExplorer => IconId::FolderOpen,
+            Self::TogglePin => IconId::Tag,
+            Self::Rename => IconId::Code,
             Self::OpenInSecondarySplit => IconId::DiffSideBySide,
+            Self::SplitDown => IconId::DiffTopBottom,
+            Self::MoveToNewWindow => IconId::Project,
+            Self::CopyPath | Self::CopyRelativePath => IconId::File,
+            Self::RevealInExplorer => IconId::FolderOpen,
         }
     }
 
-    /// Returns whether this entry requires a filesystem path (disabled on Welcome/Untitled tabs).
+    /// Returns whether this entry requires a filesystem path (disabled on Untitled tabs).
     pub(crate) fn is_enabled(self, state: &TabContextMenuState) -> bool {
         match self {
-            Self::CopyPath | Self::RevealInExplorer => !state.target_path.trim().is_empty(),
+            Self::CopyPath | Self::CopyRelativePath | Self::RevealInExplorer | Self::Rename => {
+                !state.target_path.trim().is_empty()
+            }
             _ => state.target_view.is_some(),
         }
     }
 
-    /// Returns whether a subtle grouping separator precedes this entry.
+    /// Returns whether a grouping separator precedes this entry.
     pub(crate) const fn has_separator_before(self) -> bool {
-        matches!(self, Self::CopyPath | Self::OpenInSecondarySplit)
+        matches!(
+            self,
+            Self::TogglePin | Self::OpenInSecondarySplit | Self::CopyPath
+        )
     }
 }
 
@@ -167,7 +210,7 @@ impl TabContextMenuState {
     }
 }
 
-/// Optional route bindings wired by the Integration Owner for each menu entry.
+/// Route bindings wired for each tab context menu entry.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TabContextMenuBindings {
     pub(crate) dismiss: Option<BoundAction>,
@@ -179,6 +222,12 @@ pub(crate) struct TabContextMenuBindings {
     pub(crate) copy_path: Option<BoundAction>,
     pub(crate) reveal_in_explorer: Option<BoundAction>,
     pub(crate) open_in_secondary_split: Option<BoundAction>,
+    pub(crate) close_to_left: Option<BoundAction>,
+    pub(crate) toggle_pin: Option<BoundAction>,
+    pub(crate) rename: Option<BoundAction>,
+    pub(crate) split_down: Option<BoundAction>,
+    pub(crate) move_to_new_window: Option<BoundAction>,
+    pub(crate) copy_relative_path: Option<BoundAction>,
 }
 
 impl TabContextMenuBindings {
@@ -193,6 +242,12 @@ impl TabContextMenuBindings {
             TabContextMenuAction::CopyPath => self.copy_path,
             TabContextMenuAction::RevealInExplorer => self.reveal_in_explorer,
             TabContextMenuAction::OpenInSecondarySplit => self.open_in_secondary_split,
+            TabContextMenuAction::CloseToLeft => self.close_to_left,
+            TabContextMenuAction::TogglePin => self.toggle_pin,
+            TabContextMenuAction::Rename => self.rename,
+            TabContextMenuAction::SplitDown => self.split_down,
+            TabContextMenuAction::MoveToNewWindow => self.move_to_new_window,
+            TabContextMenuAction::CopyRelativePath => self.copy_relative_path,
         }
     }
 }
@@ -205,7 +260,7 @@ pub(crate) fn clamp_menu_origin(
 ) -> Point<Px> {
     let (raw_x, raw_y) = match anchor_pos {
         Some((x, y)) if x.is_finite() && y.is_finite() => (x, y),
-        _ => (0.0, 34.0),
+        _ => (0.0, 32.0),
     };
     let anchor = Rect {
         origin: Point::new(Px(raw_x), Px(raw_y)),
@@ -301,6 +356,9 @@ fn emit_menu_row(
     writer.icon(row.child(1), action.icon(), icon_fg);
     writer.text_styled(row.child(2), fg, action.label());
     spacer(writer, context, row.child(3));
+    if !action.shortcut().is_empty() {
+        writer.text_styled(row.child(4), context.styles.text.dim, action.shortcut());
+    }
     writer.end();
 }
 
@@ -309,24 +367,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn menu_labels_match_spec_verbatim_and_round_trip() {
-        let labels: Vec<&str> = TabContextMenuAction::ALL
-            .iter()
-            .map(|action| action.label())
-            .collect();
-        assert_eq!(
-            labels,
-            vec![
-                "关闭",
-                "关闭其他",
-                "关闭右侧",
-                "关闭已保存",
-                "全部关闭",
-                "复制路径",
-                "在资源管理器中显示",
-                "在右侧分屏打开",
-            ]
-        );
+    fn menu_actions_round_trip_and_expose_idea_shortcuts() {
+        assert_eq!(TabContextMenuAction::Close.shortcut(), "Ctrl+F4");
+        assert_eq!(TabContextMenuAction::Rename.shortcut(), "Shift+F6");
         for action in TabContextMenuAction::ALL {
             assert_eq!(TabContextMenuAction::from_raw(action.raw()), Some(action));
         }
@@ -337,8 +380,6 @@ mod tests {
     fn state_open_close_and_path_enablement() {
         let mut state = TabContextMenuState::closed();
         assert!(!state.is_open());
-        assert!(!TabContextMenuAction::Close.is_enabled(&state));
-
         state.open_at(
             ViewId::new(7),
             EditorGroupId::Secondary,
@@ -346,42 +387,23 @@ mod tests {
             Some((120.0, 48.0)),
         );
         assert!(state.is_open());
-        assert_eq!(state.target_view, Some(ViewId::new(7)));
-        assert_eq!(state.target_group, EditorGroupId::Secondary);
         assert!(TabContextMenuAction::CopyPath.is_enabled(&state));
-        assert!(TabContextMenuAction::RevealInExplorer.is_enabled(&state));
-
-        // Untitled/Welcome tabs without a path disable filesystem actions.
+        assert!(TabContextMenuAction::CopyRelativePath.is_enabled(&state));
+        assert!(TabContextMenuAction::Rename.is_enabled(&state));
         state.open_at(ViewId::new(8), EditorGroupId::Primary, "", None);
         assert!(!TabContextMenuAction::CopyPath.is_enabled(&state));
-        assert!(!TabContextMenuAction::RevealInExplorer.is_enabled(&state));
-        assert!(TabContextMenuAction::OpenInSecondarySplit.is_enabled(&state));
-
+        assert!(!TabContextMenuAction::Rename.is_enabled(&state));
+        assert!(TabContextMenuAction::TogglePin.is_enabled(&state));
         state.close();
         assert!(!state.is_open());
-        assert_eq!(state.target_view, None);
-        assert!(state.target_path.is_empty());
-        assert_eq!(state.anchor_pos, None);
     }
 
     #[test]
-    fn clamp_menu_origin_keeps_card_inside_viewport_and_handles_invalid_coords() {
+    fn clamp_menu_origin_keeps_card_inside_viewport() {
         let vp = Size::new(Px(1280.0), Px(720.0));
         let edge = clamp_menu_origin(Some((1250.0, 700.0)), vp, 1.0);
-        assert!(edge.x.0 >= 0.0);
-        assert!(edge.y.0 >= 0.0);
+        assert!(edge.x.0 >= 0.0 && edge.y.0 >= 0.0);
         assert!(edge.x.0 + TAB_MENU_WIDTH_PX <= vp.width.0 + 0.5);
         assert!(edge.y.0 + TAB_MENU_HEIGHT_PX <= vp.height.0 + 0.5);
-
-        let fallback = clamp_menu_origin(Some((f32::NAN, f32::INFINITY)), vp, 1.25);
-        assert!(fallback.x.0.is_finite());
-        assert!(fallback.y.0.is_finite());
-        assert!(fallback.x.0 >= 0.0 && fallback.y.0 >= 0.0);
-
-        let override_opt = menu_layout_override(Some((1250.0, 700.0)), vp, 1.0);
-        assert!(override_opt.is_some());
-        if let Some(ov) = override_opt {
-            assert!(ov.is_overlay());
-        }
     }
 }

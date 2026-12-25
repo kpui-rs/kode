@@ -127,6 +127,15 @@ impl KodeWorkbench {
             .start_scan(self.root.clone(), self.w8.workspace_gen);
     }
 
+    /// Returns all currently open `ViewId`s in document registry order.
+    pub(crate) fn registry_view_ids(&self) -> Vec<kode_core::services::ViewId> {
+        let mut live = Vec::new();
+        for doc in self.registry.documents() {
+            live.extend(self.registry.views_for_document(doc.document_id()));
+        }
+        live
+    }
+
     /// Removes duplicate `active_view_id` (already defined in `cursor.rs`).
     /// Returns the display path for `view_id`, or `None` if unknown or untitled.
     pub(crate) fn display_path_for_view(
