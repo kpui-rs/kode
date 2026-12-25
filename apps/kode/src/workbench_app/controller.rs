@@ -14,6 +14,7 @@ mod git_log;
 mod p1_services;
 mod search_replace;
 pub(crate) mod split_groups;
+mod startup;
 mod view;
 mod w8_split_view;
 mod w8_state;
@@ -109,52 +110,38 @@ pub(crate) struct KodeWorkbench {
     last_terminal_rows: usize,
     pane_heights: CommittedPaneHeights,
     w8: w8_state::Wave8ControllerState,
+    startup: startup::StartupHydrationState,
 }
 
 impl KodeWorkbench {
-    /// Opens one workspace root and assembles all product domains around stable owners.
+    /// Opens one workspace root synchronously (retained for tests and CLI summary modes).
     pub(crate) fn new(root: impl AsRef<Path>) -> Result<Self, String> {
-        let root = std::fs::canonicalize(root.as_ref())
-            .map_err(|error| format!("workspace root could not be opened: {error}"))?;
-        let (explorer, search) = mount_workspace_projections(&root)?;
-        let CommandRuntime {
-            runtime,
-            registry: commands,
-            leases: command_leases,
-            pending_actions,
-            dispatch: _command_dispatch,
-        } = create_command_runtime()?;
+        Self::new_with_mode(root, true)
+    }
+
+    /// Creates a pure in-memory skeleton workbench with zero Git or file-content blocking I/O.
+    pub(crate) fn new_skeleton(root: impl AsRef<Path>) -> Result<Self, String> {
+        Self::new_with_mode(root, false)
+    }
+
+    fn new_with_mode(root: impl AsRef<Path>, eager_sync: bool) -> Result<Self, String> {
+        let root = Self::canonical_root(root.as_ref())?;
+        let (explorer, search) = mount_workspace_projections(&root, eager_sync)?;
+        let CommandRuntime { runtime, registry: commands, leases: command_leases, pending_actions, dispatch: _command_dispatch } = create_command_runtime()?;
         let mut registry = DocumentRegistry::new();
-        registry
-            .open_welcome(DEFAULT_DOCUMENT)
-            .map_err(|error| format!("welcome document could not be created: {error}"))?;
+        registry.open_welcome(DEFAULT_DOCUMENT).map_err(|error| format!("welcome document could not be created: {error}"))?;
         let mut editor = EditorComposition::new()?;
         let mut lsp = LspIntegration::new(runtime.trust().current())?;
         refresh_initial_document(&registry, &mut editor, &mut lsp)?;
         let _service_views = (runtime.themes(), runtime.tasks(), runtime.dock_presets(), runtime.sessions(), runtime.recovery());
-        let initial_directory = first_expandable_directory(&explorer);
+        let initial_directory = eager_sync.then(|| first_expandable_directory(&explorer)).flatten();
         let file_ops = FileOpLifecycle::new(root.clone());
-        let git_service = kode_git::resolve_git_dirs(&root)
-            .ok()
-            .map(|dirs| Arc::new(kode_git::SharedGitService::new(kode_git::RepoId::new(1), dirs)));
+        let (git_service, git, git_log, w8, startup) = Self::build_startup_parts(&root, eager_sync);
         let mut workbench = Self {
-            git: GitPanel::new_with_service(root.clone(), git_service.clone()),
-            git_log: GitLogController::new_with_service(root.clone(), git_service.clone()),
-            git_service,
-            w8: w8_state::Wave8ControllerState::new(
-                root.clone(),
-                w8_state::Wave8ControllerState::recent_store_path(),
-            ),
-            root,
-            file_ops,
+            git, git_log, git_service, w8, startup, root, file_ops,
             clipboard: FileClipboard::default(),
             show_ignored_files: false,
-            explorer,
-            search,
-            runtime,
-            commands,
-            command_leases,
-            pending_actions,
+            explorer, search, runtime, commands, command_leases, pending_actions,
             #[cfg(test)]
             command_dispatch: _command_dispatch,
             registry,
@@ -183,7 +170,9 @@ impl KodeWorkbench {
             last_terminal_rows: 24,
             pane_heights: CommittedPaneHeights::default(),
         };
-        Self::finish_init(&mut workbench, initial_directory)?;
+        if eager_sync {
+            Self::finish_init(&mut workbench, initial_directory)?;
+        }
         Ok(workbench)
     }
 
@@ -448,6 +437,7 @@ impl KodeWorkbench {
 /// Builds the initial Explorer tree and global search engine over one workspace root.
 fn mount_workspace_projections(
     root: &Path,
+    expand_root: bool,
 ) -> Result<(ExplorerController, SearchPanelController), String> {
     let workspace_fs = Arc::new(StdWorkspaceFs::new(root.to_path_buf()));
     let root_label = root
@@ -457,9 +447,11 @@ fn mount_workspace_projections(
         .unwrap_or("workspace");
     let mut workspace = WorkspaceTree::new(root_label, workspace_fs)
         .map_err(|error| format!("workspace tree could not be created: {error}"))?;
-    workspace
-        .expand_dir("")
-        .map_err(|error| format!("workspace root could not be projected: {error}"))?;
+    if expand_root {
+        workspace
+            .expand_dir("")
+            .map_err(|error| format!("workspace root could not be projected: {error}"))?;
+    }
     let explorer = ExplorerController::mount(workspace.clone())
         .map_err(|error| format!("explorer controller could not be mounted: {error}"))?;
     let engine = GlobalSearchEngine::from_source(workspace.search_source(), 2);

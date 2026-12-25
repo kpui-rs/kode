@@ -169,42 +169,28 @@ impl KodeWorkbench {
 
     /// Polls Explorer, Search, Terminal, and LSP diagnostics, returning whether redraw is needed.
     pub(crate) fn poll_async_services(&mut self) -> bool {
+        let poll_started = std::time::Instant::now();
         let had_error = self.oldest_service_error().is_some();
+        let startup_changed = self.poll_startup_hydration();
         let diagnostics_applied = self.lsp.poll_diagnostics();
         let explorer_applied = self.poll_explorer();
         let search_changed = self.poll_search_changed();
         let terminal_changed = self.terminal.poll_deltas();
         let now = std::time::Instant::now();
-        // Explorer directory hydration is read-only; do not treat it as an on-disk FS edit.
         let mut git_watcher_changed = self.git.poll_async_refresh();
         let async_git = self.git_log.poll_async_git();
         if async_git.refresh_panel { self.refresh_git_state(); }
         git_watcher_changed |= async_git.changed;
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        if self.git_log.poll_filter_debounce(now_ms).is_some() {
-            git_watcher_changed = true;
-        }
+        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        if self.git_log.poll_filter_debounce(now_ms).is_some() { git_watcher_changed = true; }
         if let Some(svc) = self.git_service.clone() {
             let actions = svc.poll_watcher(now);
-            if actions.refresh_status {
-                let _ = self.git.request_async_refresh(|| {});
-                git_watcher_changed = true;
-            }
-            if actions.reload_log {
-                self.git_refresh_dirty = true;
-                git_watcher_changed = true;
-            }
+            if actions.refresh_status { let _ = self.git.request_async_refresh(|| {}); git_watcher_changed = true; }
+            if actions.reload_log { self.git_refresh_dirty = true; git_watcher_changed = true; }
         }
         let has_error = self.oldest_service_error().is_some();
-        diagnostics_applied > 0
-            || explorer_applied > 0
-            || search_changed
-            || git_watcher_changed
-            || terminal_changed
-            || (!had_error && has_error)
+        super::startup::warn_if_slow("poll_async_services", poll_started);
+        startup_changed || diagnostics_applied > 0 || explorer_applied > 0 || search_changed || git_watcher_changed || terminal_changed || (!had_error && has_error)
     }
 
     /// Sets Explorer ignore traversal policy explicitly (used by Settings -> Search).

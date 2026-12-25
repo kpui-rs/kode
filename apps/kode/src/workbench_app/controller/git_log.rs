@@ -111,46 +111,49 @@ impl GitLogController {
         root: PathBuf,
         service: Option<std::sync::Arc<kode_git::SharedGitService>>,
     ) -> Self {
-        let repo_name = root
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or("workspace")
-            .to_owned();
-        let repo = GitCliRepo::open(&root).ok();
-        let mut controller = Self {
-            root,
-            repo_name,
-            repo,
-            refs: Vec::new(),
-            paginator: GraphPaginator::new(GitLogFilter::default(), DEFAULT_PAGE_SIZE),
-            graph_scroll_offset: 0,
-            details_scroll_offset: 0,
-            selected_handle: None,
-            selected_details: None,
-            collapsed_dirs: BTreeSet::new(),
-            tree_mode: true,
-            console: GitConsoleLog::default(),
-            service,
-            diff_doc: None,
-            diff_layout: DiffViewLayout::SideBySide,
-            diff_active_hunk: 0,
-            diff_active_hunk_id: None,
-            diff_scroll_row: 0,
-            diff_viewport: diff::DiffViewViewportState::default(),
-            diff_visible_rows: DEFAULT_DIFF_VISIBLE_ROWS,
-            diff_file_list: Vec::new(),
-            diff_file_index: 0,
-            diff_snapshot_seq: 1,
-            ignore_whitespace: false,
-            last_error: None,
-            w9: Wave9GitLogState::default(),
-            e4: WpE4State::default(),
-            async_git: async_git::AsyncGitState::default(),
-        };
+        let mut controller = Self::new_lazy(root, service);
+        controller.repo = GitCliRepo::open(&controller.root).ok();
         if controller.repo.is_some() {
             let _ = controller.refresh();
         }
         controller
+    }
+
+    /// Creates a pure in-memory Git Log placeholder with zero Git subprocesses on cold start.
+    pub(crate) fn new_lazy(
+        root: PathBuf,
+        service: Option<std::sync::Arc<kode_git::SharedGitService>>,
+    ) -> Self {
+        let repo_name = root.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or("workspace").to_owned();
+        Self {
+            root, repo_name, repo: None, refs: Vec::new(),
+            paginator: GraphPaginator::new(GitLogFilter::default(), DEFAULT_PAGE_SIZE),
+            graph_scroll_offset: 0, details_scroll_offset: 0, selected_handle: None,
+            selected_details: None, collapsed_dirs: BTreeSet::new(), tree_mode: true,
+            console: GitConsoleLog::default(), service, diff_doc: None,
+            diff_layout: DiffViewLayout::SideBySide, diff_active_hunk: 0, diff_active_hunk_id: None,
+            diff_scroll_row: 0, diff_viewport: diff::DiffViewViewportState::default(),
+            diff_visible_rows: DEFAULT_DIFF_VISIBLE_ROWS, diff_file_list: Vec::new(),
+            diff_file_index: 0, diff_snapshot_seq: 1, ignore_whitespace: false,
+            last_error: None, w9: Wave9GitLogState::default(), e4: WpE4State::default(),
+            async_git: async_git::AsyncGitState::default(),
+        }
+    }
+
+    /// Installs the background-opened repository handle and shared service without loading history.
+    pub(crate) fn set_repo_and_service(&mut self, repo: Option<GitCliRepo>, service: Option<std::sync::Arc<kode_git::SharedGitService>>) {
+        self.repo = repo;
+        self.service = service;
+    }
+
+    /// Lazily loads refs and the first commit graph page when the Git Log panel is opened.
+    pub(crate) fn ensure_loaded(&mut self) {
+        if (self.repo.is_some() || self.service.is_some())
+            && self.refs.is_empty()
+            && self.paginator.commits().is_empty()
+        {
+            let _ = self.refresh();
+        }
     }
 
     /// Reloads refs and the first commit graph page while logging a sanitized console entry.

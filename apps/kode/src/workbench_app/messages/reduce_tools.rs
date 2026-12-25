@@ -231,11 +231,19 @@ fn reduce_tool_view_message(
             state.shell.close_popup();
             state.shell.git_console = false;
             state.shell.activate_panel(PanelId::Git);
+            let _ = with_controller(state, |c| {
+                c.ensure_git_log_loaded();
+                Ok(())
+            });
         }
         WorkbenchMsg::OpenCommit => {
             state.shell.close_popup();
             state.shell.activate_panel(PanelId::Commit);
             state.shell.active_input = ActiveInput::Commit;
+            let _ = with_controller(state, |c| {
+                c.ensure_commit_metadata_loaded();
+                Ok(())
+            });
         }
         WorkbenchMsg::CommitStub => {
             state.shell.notice = Some("Commit actions are reserved for WP-G2".to_string());
