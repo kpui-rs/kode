@@ -7,7 +7,7 @@ pub(crate) mod problems;
 mod terminal;
 pub(crate) use self::terminal::MAX_TERMINAL_VISIBLE_ROWS;
 
-use kpui::prelude::{IconId, SlotWriter};
+use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
 use super::stripes::zone_raw;
@@ -21,6 +21,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/bottom");
     writer.begin_container(node, style);
     writer.on_wheel(context.routes.w10.node_wheel.bind(3));
+    writer.a11y(SemanticRole::Pane, &format!("{}面板", panel.label()));
     if context.drawer == DrawerMode::Split
         && let Some(w10) = context.w10
     {
@@ -46,10 +47,11 @@ fn emit_header(
     parent: kpui::prelude::NodeKey,
 ) {
     let node = parent.child(2);
-    writer.container(node, context.styles.shell.dock.header, |writer| {
-        emit_header_leading(writer, context, panel, node);
-        emit_header_tools(writer, context, panel, node);
-    });
+    writer.begin_container(node, context.styles.shell.dock.header);
+    writer.a11y(SemanticRole::Toolbar, "底部工具栏");
+    emit_header_leading(writer, context, panel, node);
+    emit_header_tools(writer, context, panel, node);
+    writer.end();
 }
 
 /// Emits the tool title and only that tool's independent subtabs.

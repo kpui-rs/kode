@@ -343,6 +343,9 @@ fn toggle_in_area(
             state.shell.active_input = ActiveInput::Search;
         } else if panel == PanelId::Commit && state.shell.is_active(PanelId::Commit) {
             state.shell.active_input = ActiveInput::Commit;
+            let _ = with_controller(state, |c| { c.ensure_commit_metadata_loaded(); Ok(()) });
+        } else if panel == PanelId::Git && state.shell.is_active(PanelId::Git) {
+            let _ = with_controller(state, |c| { c.ensure_git_log_loaded(); Ok(()) });
         } else if panel == PanelId::Terminal && state.shell.is_active(PanelId::Terminal) {
             let command = state.shell.settings.terminal_shell.command();
             crate::workbench_app::sync_terminal_geometry_for_state(state);

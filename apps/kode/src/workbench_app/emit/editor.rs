@@ -43,7 +43,7 @@ use super::common::{RenderContext, command_action, key};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::EditorLineView;
 use crate::workbench_app::shell_state::{ActiveCenterSurface, CenterSurfaceInputs};
-use kpui::prelude::{SlotWriter, TextHighlight};
+use kpui::prelude::{SemanticRole, SlotWriter, TextHighlight};
 
 /// Emits the center editor island backed by `kpui_dock::DockTree` and `32px` underline tabs.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -66,10 +66,9 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             return;
         }
     }
-    writer.container(
-        key("kode/editor/card"),
-        context.styles.shell.editor.card,
-        |writer| {
+    writer.begin_container(key("kode/editor/card"), context.styles.shell.editor.card);
+    writer.a11y(SemanticRole::Pane, "编辑器");
+    {
             tabs::emit_tabbar_v5(writer, context, key("kode/editor/tabbar"));
             match surface {
                 ActiveCenterSurface::Diff => {
@@ -122,8 +121,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     }
                 }
             }
-        },
-    );
+    }
+    writer.end();
 }
 
 /// Optional live overlay payload supplied by the Integration Owner when wired.
@@ -195,6 +194,14 @@ pub(crate) fn emit_code_with_overlays(
     let node = key("kode/editor/surface");
     writer.begin_container(node, context.styles.shell.editor.surface);
     writer.on_click(command_action(context, Command::FocusEditor));
+    let doc_name = editor_document_name(context);
+    writer.a11y(SemanticRole::Document, &doc_name);
+    if context.view.has_active_document && context.view.editor_error.is_none() {
+        let preview = collect_editor_a11y_value(&context.view.editor_lines);
+        if !preview.is_empty() {
+            writer.a11y_value(&preview);
+        }
+    }
     let lines_node = node.child(10);
     writer.container(
         lines_node,
@@ -459,4 +466,33 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
             context.styles.shell.editor.selection_bg, context.styles.text.dim, context.routes.w10.toggle_editor_fold,
         );
     }
+}
+
+/// Returns the active document title for UIA `Document` naming without concatenating code text.
+fn editor_document_name(context: &RenderContext<'_>) -> String {
+    context
+        .view
+        .tabs
+        .iter()
+        .find(|tab| tab.active)
+        .map(|tab| tab.label.clone())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| "编辑器".to_owned())
+}
+
+/// Joins visible editor lines into a bounded UTF-8 snapshot for UIA `Value`/`Text` patterns.
+fn collect_editor_a11y_value(lines: &[EditorLineView]) -> String {
+    const MAX_EDITOR_A11Y_BYTES: usize = 16 * 1024;
+    let mut out = String::new();
+    for (idx, line) in lines.iter().enumerate() {
+        let sep = usize::from(idx > 0);
+        if out.len() + sep + line.text.len() > MAX_EDITOR_A11Y_BYTES {
+            break;
+        }
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(&line.text);
+    }
+    out
 }

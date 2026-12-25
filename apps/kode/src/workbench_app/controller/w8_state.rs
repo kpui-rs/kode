@@ -22,17 +22,22 @@ pub(crate) struct Wave8ControllerState {
 impl Wave8ControllerState {
     /// Initializes Wave 8 state for a freshly opened workspace root.
     pub(crate) fn new(root: PathBuf, recent_store: Option<PathBuf>) -> Self {
+        let mut state = Self::new_lazy(root.clone(), recent_store);
+        state.quick_open_index.start_scan(root, 1);
+        state
+    }
+
+    /// Initializes Wave 8 state without launching background file scanning before frame 0.
+    pub(crate) fn new_lazy(root: PathBuf, recent_store: Option<PathBuf>) -> Self {
         let explorer_ops = match recent_store {
-            Some(path) => ExplorerOpsController::with_recent_store(root.clone(), 1, path),
-            None => ExplorerOpsController::new(root.clone(), 1),
+            Some(path) => ExplorerOpsController::with_recent_store(root, 1, path),
+            None => ExplorerOpsController::new(root, 1),
         };
-        let mut quick_open_index = FileIndexCoordinator::new();
-        quick_open_index.start_scan(root, 1);
         Self {
             workspace_gen: 1,
             explorer_ops,
             split: SplitLayoutState::new(),
-            quick_open_index,
+            quick_open_index: FileIndexCoordinator::new(),
         }
     }
 

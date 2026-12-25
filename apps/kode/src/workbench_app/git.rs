@@ -59,13 +59,24 @@ impl GitPanel {
         root: impl Into<PathBuf>,
         service: Option<Arc<SharedGitService>>,
     ) -> Self {
-        let root = root.into();
-        let repo = GitCliRepo::open(&root).ok();
-        let mut panel = Self {
-            root,
-            repo,
+        let mut panel = Self::new_lazy(root, service);
+        panel.repo = GitCliRepo::open(&panel.root).ok();
+        if let Err(error) = panel.refresh() {
+            panel.last_warning = Some(error);
+        }
+        panel
+    }
+
+    /// Creates a pure in-memory panel placeholder with zero Git subprocesses on cold start.
+    pub(crate) fn new_lazy(
+        root: impl Into<PathBuf>,
+        service: Option<Arc<SharedGitService>>,
+    ) -> Self {
+        Self {
+            root: root.into(),
+            repo: None,
             service,
-            branch: String::from("No repository"),
+            branch: String::new(),
             changed_files: Vec::new(),
             commit_entries: Vec::new(),
             folder_summaries: BTreeMap::new(),
@@ -78,11 +89,35 @@ impl GitPanel {
             git_gen: 1,
             latest_ticket: 0,
             pending_status: None,
-        };
-        if let Err(error) = panel.refresh() {
-            panel.last_warning = Some(error);
         }
-        panel
+    }
+
+    /// Installs the background-opened repository handle and shared service without blocking.
+    pub(crate) fn set_repo_and_service(
+        &mut self,
+        repo: Option<GitCliRepo>,
+        service: Option<Arc<SharedGitService>>,
+    ) {
+        self.service = service;
+        if repo.is_none() && self.branch.is_empty() {
+            self.branch = String::from("No repository");
+        }
+        self.repo = repo;
+    }
+
+    /// Returns whether a live Git repository handle has been attached.
+    pub(crate) const fn has_repo(&self) -> bool {
+        self.repo.is_some()
+    }
+
+    /// Lazily captures Commit panel metadata if not yet populated.
+    pub(crate) fn ensure_commit_metadata_loaded(&mut self) {
+        if self.repo.is_some()
+            && self.reviewed_preflight.is_none()
+            && self.branches.local().is_empty()
+        {
+            self.refresh_commit_metadata();
+        }
     }
 
     /// Returns the shared repository service handle when attached.

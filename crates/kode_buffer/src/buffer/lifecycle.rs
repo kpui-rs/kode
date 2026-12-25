@@ -40,6 +40,8 @@ impl TextBuffer {
         buffer.metadata.path = Some(path);
         buffer.saved_state = None;
         buffer.saved_state_revision = buffer.saved_revision;
+        buffer.saved_content_digest = None;
+        buffer.content_matches_saved = false;
         buffer.dirty = true;
         Ok(buffer)
     }
@@ -98,6 +100,7 @@ impl TextBuffer {
             PieceTable::from_text(detected.text.as_deref().unwrap_or_default())
                 .map_err(|_| BufferError::IoFailure)?
         };
+        let saved_content_digest = Self::bounded_content_digest(&table);
         Ok(Self {
             id,
             revision: DocumentRevision::INITIAL,
@@ -129,6 +132,8 @@ impl TextBuffer {
                 detected.has_bom,
                 detected.line_ending,
             ),
+            saved_content_digest,
+            content_matches_saved: true,
             save_active: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             orphaned_deleted: false,
             external_fingerprint: Some(detected.fingerprint),
@@ -244,6 +249,13 @@ impl TextBuffer {
         } else {
             buffer.recovered_undo_state = None;
         }
+        buffer.saved_content_digest = if report.replayed()
+            || report.revision() > report.saved_revision()
+        {
+            None
+        } else {
+            Self::bounded_content_digest(&buffer.table)
+        };
         buffer.refresh_dirty();
         buffer.recovered_undo = recovered_undo;
         let worker = std::sync::Arc::new(persistence::RecoveryWorker::new());
@@ -262,6 +274,8 @@ impl TextBuffer {
         } else {
             LineEnding::Lf
         };
+        let table = PieceTable::from_text(text).map_err(|_| BufferError::IoFailure)?;
+        let saved_content_digest = Self::bounded_content_digest(&table);
         Ok(Self {
             id,
             revision: DocumentRevision::INITIAL,
@@ -282,13 +296,15 @@ impl TextBuffer {
                 source_policy: SourceConsistencyPolicy::OwnedMemory,
                 original_len: text.len() as u64,
             },
-            table: PieceTable::from_text(text).map_err(|_| BufferError::IoFailure)?,
+            table,
             dirty: false,
             current_state: HistoryStateId::INITIAL,
             saved_state: Some(HistoryStateId::INITIAL),
             saved_state_revision: DocumentRevision::INITIAL,
             next_state: HistoryStateId::INITIAL.next(),
             saved_metadata: MetadataSnapshot::new(TextEncoding::Utf8, false, line_ending),
+            saved_content_digest,
+            content_matches_saved: true,
             save_active: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             orphaned_deleted: false,
             external_fingerprint: None,
@@ -406,37 +422,11 @@ impl TextBuffer {
         snapshot.saved_state = Some(self.current_state);
         snapshot.saved_state_revision = snapshot.saved_revision;
         snapshot.saved_metadata = self.saved_metadata;
+        snapshot.saved_content_digest = Self::bounded_content_digest(&snapshot.table);
         snapshot.orphaned_deleted = false;
         snapshot.refresh_dirty();
         *self = snapshot;
         Ok(snapshot_path)
-    }
-
-    /// Pins `state` and the current persistent metadata as the clean savepoint.
-    pub fn mark_saved(&mut self, state: HistoryStateId) {
-        let metadata = self.metadata.persistent_snapshot();
-        self.mark_saved_with_metadata(state, metadata);
-    }
-
-    /// Pins the exact content and metadata snapshots produced by one save.
-    pub(crate) fn mark_saved_with_metadata(
-        &mut self,
-        state: HistoryStateId,
-        metadata: MetadataSnapshot,
-    ) {
-        self.saved_state = Some(state);
-        self.saved_state_revision = self.saved_revision;
-        self.saved_metadata = metadata;
-        self.orphaned_deleted = false;
-        self.refresh_dirty();
-    }
-
-    /// Pins the current content state as the clean savepoint and returns its identity.
-    #[must_use]
-    pub fn mark_saved_current(&mut self) -> HistoryStateId {
-        let state = self.current_state;
-        self.mark_saved(state);
-        state
     }
 
     /// Marks encoding, BOM, or line-ending metadata as changed since the savepoint.

@@ -6,7 +6,7 @@
 mod projection;
 
 use kpui::prelude::{
-    BoundAction, NodeKey, Route, SlotWriter, StyleId, TextHighlight, TextPaintSpan,
+    BoundAction, NodeKey, Route, SemanticRole, SlotWriter, StyleId, TextHighlight, TextPaintSpan,
 };
 
 use self::projection::{format_line_with_cursor, project_row_decorations};
@@ -40,6 +40,7 @@ pub(crate) fn emit_with_extras(
     let node = key("kode/terminal/root");
     writer.begin_container(node, context.styles.shell.dock.body);
     writer.on_click(focus_action);
+    writer.a11y(SemanticRole::Document, "终端");
     if let Some(menu_action) = extras.context_menu_action {
         writer.on_secondary_click(menu_action);
     }

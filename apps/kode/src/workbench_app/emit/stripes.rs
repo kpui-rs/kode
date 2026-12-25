@@ -35,19 +35,17 @@ fn emit_stripe(writer: &mut SlotWriter, context: &RenderContext<'_>, left: bool)
     } else {
         [StripeZone::RightTop, StripeZone::RightBottom]
     };
-    writer.container(
-        key(if left {
-            "kode/stripe/left"
-        } else {
-            "kode/stripe/right"
-        }),
-        context.styles.shell.frame.stripe,
-        |writer| {
-            for zone in zones {
-                emit_zone(writer, context, zone);
-            }
-        },
-    );
+    let (stripe_key, stripe_label) = if left {
+        ("kode/stripe/left", "左侧工具栏")
+    } else {
+        ("kode/stripe/right", "右侧工具栏")
+    };
+    writer.begin_container(key(stripe_key), context.styles.shell.frame.stripe);
+    writer.a11y(SemanticRole::Toolbar, stripe_label);
+    for zone in zones {
+        emit_zone(writer, context, zone);
+    }
+    writer.end();
 }
 
 /// Emits one height-constrained stripe zone and its optional overflow trigger.

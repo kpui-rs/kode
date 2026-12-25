@@ -236,11 +236,13 @@ pub(crate) fn run_native_workbench_with_backend(
     root: impl AsRef<Path>,
     cli_backend: Option<kpui::host::RenderBackendPreference>,
 ) -> Result<(), String> {
+    let launch_started = std::time::Instant::now();
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let (mut loaded_settings, prebuilt_controller) = {
         let _ = settings;
         let loaded = crate::workbench_app::shell_state::SettingsState::load_startup();
-        let controller = Rc::new(RefCell::new(KodeWorkbench::new(root)?));
+        // Pure in-memory skeleton (< 10ms) so the native HWND appears and answers UIA immediately.
+        let controller = Rc::new(RefCell::new(KodeWorkbench::new_skeleton(root)?));
         (loaded, controller)
     };
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -279,6 +281,20 @@ pub(crate) fn run_native_workbench_with_backend(
             window_id,
         )
         .map_err(|error| format!("native workbench composition failed: {error}"))?;
+        let first_frame_ms = launch_started.elapsed().as_secs_f64() * 1000.0;
+        if first_frame_ms > 300.0 {
+            #[allow(
+                clippy::print_stderr,
+                reason = "Explicit cold-start budget diagnostic warning emitted only above 300ms"
+            )]
+            {
+                eprintln!("[kode-perf] startup first frame exceeded 300ms budget: {first_frame_ms:.2}ms");
+            }
+        }
+        // Defer workspace scanning, entry-file probing, and Git discovery until frame 0 is live.
+        if let Ok(mut controller) = session.controller.try_borrow_mut() {
+            controller.start_background_hydration();
+        }
         session
             .runtime
             .run_until_close()
