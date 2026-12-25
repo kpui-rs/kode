@@ -152,3 +152,74 @@ fn full_git_workflow_stage_commit_diff_branch_and_trust_isolation() {
             .any(|arg| arg.to_string_lossy().contains("core.fsmonitor=false"))
     );
 }
+
+#[test]
+fn hunk_stage_revert_optimistic_locks_and_commit_amend() {
+    let temp = TempRepo::new("hunk-amend");
+    let file_path = temp.path().join("lib.rs");
+    let initial = "line 1\nline 2\nline 3\nline 4\n";
+    let edited = "line 1\nline 2 updated\nline 3\nline 4\n";
+    fs::write(&file_path, initial).unwrap_or_else(|e| panic!("{e}"));
+    temp.git(&["add", "lib.rs"]);
+    temp.git(&["commit", "-m", "base"]);
+
+    let repo = GitCliRepo::open(temp.path()).unwrap_or_else(|e| panic!("open failed: {e}"));
+    fs::write(&file_path, edited).unwrap_or_else(|e| panic!("{e}"));
+
+    let repo_rev = RepositoryRevision::new(10);
+    let doc_rev = DocumentRevision::new(20);
+    let doc = compute_repo_diff_document(
+        &repo,
+        1,
+        "lib.rs",
+        DiffCompareMode::IndexVsWorktree,
+        DiffWhitespacePolicy::Exact,
+        repo_rev,
+        doc_rev,
+    )
+    .unwrap_or_else(|e| panic!("diff failed: {e}"));
+    let hunk_id = doc.visible_hunk_ids()[0];
+
+    // Stale repository and document revisions must be rejected before mutating text.
+    assert!(
+        doc.stage_hunk_exact(hunk_id, initial, RepositoryRevision::new(11), doc_rev, false)
+            .is_err()
+    );
+    assert!(
+        doc.stage_hunk_exact(hunk_id, initial, repo_rev, DocumentRevision::new(21), false)
+            .is_err()
+    );
+
+    // Matching revisions stage cleanly and revert cleanly back to the original content.
+    let staged_text = doc
+        .stage_hunk_exact(hunk_id, initial, repo_rev, doc_rev, false)
+        .unwrap_or_else(|e| panic!("stage_hunk_exact failed: {e}"));
+    assert_eq!(staged_text, edited);
+    let reverted_text = doc
+        .revert_hunk_exact(hunk_id, edited, repo_rev, doc_rev, false)
+        .unwrap_or_else(|e| panic!("revert_hunk_exact failed: {e}"));
+    assert_eq!(reverted_text, initial);
+
+    // Verify HEAD commit + amend keeps total commit count unchanged while updating subject.
+    stage_whole_files(&repo, &["lib.rs".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
+    let (_, preflight1) = CommitPreflightSnapshot::capture_reviewed(&repo)
+        .unwrap_or_else(|e| panic!("preflight1 failed: {e}"));
+    let first = commit_checked(&repo, &preflight1, "feat: first msg", false)
+        .unwrap_or_else(|e| panic!("commit failed: {e}"));
+    let count_before = temp.git(&["rev-list", "--count", "HEAD"]).trim().to_owned();
+
+    let (_, preflight2) = CommitPreflightSnapshot::capture_reviewed(&repo)
+        .unwrap_or_else(|e| panic!("preflight2 failed: {e}"));
+    let amended = commit_checked(&repo, &preflight2, "feat: amended msg", true)
+        .unwrap_or_else(|e| panic!("amend failed: {e}"));
+    let count_after = temp.git(&["rev-list", "--count", "HEAD"]).trim().to_owned();
+    assert_eq!(count_before, count_after);
+    assert_ne!(first.oid(), amended.oid());
+    assert_eq!(
+        temp.git(&["log", "-1", "--format=%s"]).trim(),
+        "feat: amended msg"
+    );
+
+    // Checking out a non-existent branch must return a structured error.
+    assert!(checkout_branch(&repo, "refs/heads/does-not-exist").is_err());
+}

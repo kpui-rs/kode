@@ -355,3 +355,34 @@ fn reset_guard_and_repo_op_banner_state_machine() {
     assert!(resolved_banner.can_continue);
     assert!(resolved_banner.can_abort);
 }
+
+#[test]
+fn ensure_loaded_dispatches_initial_git_log_asynchronously() {
+    let temp = TempRepo::new("async-init-log");
+    temp.write("hello.txt", "hello\n");
+    temp.commit("initial commit");
+
+    let mut controller = GitLogController::new_lazy(temp.dir.clone(), None);
+    let repo = kode_git::GitCliRepo::open(&temp.dir).ok();
+    controller.set_repo_and_service(repo, None);
+    let wake = crate::fixture::host::AsyncWakeHandle::default();
+    controller.set_wake_handle(wake.clone());
+    let _ = wake.take();
+    assert!(controller.refs.is_empty());
+    assert!(controller.paginator.commits().is_empty());
+
+    let started = std::time::Instant::now();
+    controller.ensure_loaded();
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(50),
+        "ensure_loaded must return immediately without blocking the UI thread"
+    );
+    assert!(controller.has_async_git_in_flight());
+
+    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    assert!(polled.changed);
+    assert!(wake.take(), "async initial load must signal AsyncWakeHandle");
+    assert!(!controller.has_async_git_in_flight());
+    assert!(!controller.paginator.commits().is_empty());
+    assert!(!controller.refs.is_empty());
+}
