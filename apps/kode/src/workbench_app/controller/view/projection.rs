@@ -11,10 +11,11 @@ use super::super::super::model::{
     CloseView, DiagnosticCounts, EditorLineView, OutlineRow, SearchHitView, SearchView,
     WorkbenchView, encoding_label,
 };
+use crate::theme::metrics::TOP_BAR;
 use super::super::super::shell_state::{
     DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
-    EDITOR_SURFACE_PAD_TOP_PX, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
-    VERTICAL_CHROME_GAPS_PX, split_bottom_height,
+    EDITOR_SURFACE_PAD_TOP_PX, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
+    split_bottom_height,
 };
 use super::super::super::syntax::{LineWindow, language_label, visible_editor_lines_window};
 use super::super::KodeWorkbench;
@@ -326,7 +327,7 @@ pub(crate) fn editor_line_budget(
     } else {
         0.0
     };
-    let reserved = TOPBAR_HEIGHT_PX
+    let reserved = TOP_BAR
         + STATUSBAR_HEIGHT_PX
         + TABBAR_HEIGHT_PX
         + EDITOR_SURFACE_PAD_TOP_PX
@@ -373,7 +374,7 @@ pub(crate) fn terminal_visible_rows_for_area(
             0.0
         };
         viewport_height
-            - TOPBAR_HEIGHT_PX
+            - TOP_BAR
             - STATUSBAR_HEIGHT_PX
             - VERTICAL_CHROME_GAPS_PX
             - bottom_h
@@ -382,7 +383,7 @@ pub(crate) fn terminal_visible_rows_for_area(
     } else if drawer == DrawerMode::Hidden {
         return 0;
     } else if drawer == DrawerMode::FullBody {
-        viewport_height - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX - TERMINAL_CHROME_OVERHEAD_PX
+        viewport_height - TOP_BAR - STATUSBAR_HEIGHT_PX - TERMINAL_CHROME_OVERHEAD_PX
     } else {
         split_bottom_height(viewport_height, diff_toolbar) - TERMINAL_CHROME_OVERHEAD_PX
     };
@@ -412,7 +413,7 @@ pub(crate) fn explorer_visible_rows(
         0.0
     };
     let available = (viewport_height
-        - TOPBAR_HEIGHT_PX
+        - TOP_BAR
         - STATUSBAR_HEIGHT_PX
         - 32.0
         - VERTICAL_CHROME_GAPS_PX

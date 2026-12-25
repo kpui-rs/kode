@@ -64,7 +64,16 @@ impl AsyncWakeHandle {
 /// Host extension that publishes declarative `WindowControlArea` hit-test maps and wake hooks.
 pub(crate) trait HitTestHostExt: RuntimeHost {
     /// Publishes Z-ordered topbar `WindowControlArea` regions from `LayoutGeometry`.
-    fn apply_topbar_hit_test(&mut self, _viewport: Size<Px>, _scale_factor: ScaleFactor) {}
+    ///
+    /// On Windows, `kpui_platform_windows::CommittedHitTestMap::hit_test` additionally reads live
+    /// OS `IsZoomed(hwnd)` when executing `WM_NCHITTEST` so maximized Fitts extension stays exact.
+    fn apply_topbar_hit_test(
+        &mut self,
+        _viewport: Size<Px>,
+        _scale_factor: ScaleFactor,
+        _maximized: bool,
+    ) {
+    }
 
     /// Connects a platform kernel wakeup callback to `wake` when supported by the host.
     fn connect_wake_handle(&self, _wake: &AsyncWakeHandle) {}
@@ -74,8 +83,13 @@ impl HitTestHostExt for HeadlessHost {}
 
 #[cfg(target_os = "windows")]
 impl HitTestHostExt for kpui::host::windows::WindowsRuntimeHost {
-    fn apply_topbar_hit_test(&mut self, viewport: Size<Px>, scale_factor: ScaleFactor) {
-        let regions = topbar_hit_test_regions(viewport, scale_factor, false);
+    fn apply_topbar_hit_test(
+        &mut self,
+        viewport: Size<Px>,
+        scale_factor: ScaleFactor,
+        maximized: bool,
+    ) {
+        let regions = topbar_hit_test_regions(viewport, scale_factor, maximized);
         let _ = <Self as RuntimeHost>::publish_hit_test_map(self, &regions);
     }
 
@@ -141,6 +155,7 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
     viewport: ViewportShare,
     last_valid_size: Size<Px>,
     last_valid_scale: ScaleFactor,
+    maximized: bool,
     window_id: WindowId,
     wake: AsyncWakeHandle,
     last_async_poll: Instant,
@@ -151,7 +166,7 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
     pub(crate) fn new(mut inner: H, window_id: WindowId) -> Self {
         let initial = inner.viewport();
         let scale = inner.scale_factor();
-        inner.apply_topbar_hit_test(initial, scale);
+        inner.apply_topbar_hit_test(initial, scale, false);
         let wake = AsyncWakeHandle::default();
         inner.connect_wake_handle(&wake);
         let now = Instant::now();
@@ -160,9 +175,23 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
             viewport: ViewportShare::new(std::cell::Cell::new(initial)),
             last_valid_size: initial,
             last_valid_scale: scale,
+            maximized: false,
             window_id,
             wake,
             last_async_poll: now,
+        }
+    }
+
+    /// Updates tracked maximized state and republishes topbar hit-test regions immediately.
+    #[allow(
+        dead_code,
+        reason = "Called by window state observers and tests when zoom state changes"
+    )]
+    pub(crate) fn set_maximized(&mut self, maximized: bool) {
+        if self.maximized != maximized {
+            self.maximized = maximized;
+            self.inner
+                .apply_topbar_hit_test(self.last_valid_size, self.last_valid_scale, maximized);
         }
     }
 
@@ -213,19 +242,26 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
     fn refresh_after_event(&mut self, event: &PlatformEvent) -> Result<(), HostError> {
         match event {
             PlatformEvent::Moved { .. } => {
-                self.inner
-                    .apply_topbar_hit_test(self.last_valid_size, self.last_valid_scale);
+                self.inner.apply_topbar_hit_test(
+                    self.last_valid_size,
+                    self.last_valid_scale,
+                    self.maximized,
+                );
             }
             PlatformEvent::Resized {
                 size, scale_factor, ..
             } if validate_extent(*size, *scale_factor).is_ok() => {
-                self.inner.apply_topbar_hit_test(*size, *scale_factor);
+                self.inner
+                    .apply_topbar_hit_test(*size, *scale_factor, self.maximized);
             }
             PlatformEvent::ScaleFactorChanged { scale_factor, .. }
                 if validate_extent(self.last_valid_size, *scale_factor).is_ok() =>
             {
-                self.inner
-                    .apply_topbar_hit_test(self.last_valid_size, *scale_factor);
+                self.inner.apply_topbar_hit_test(
+                    self.last_valid_size,
+                    *scale_factor,
+                    self.maximized,
+                );
             }
             _ => {}
         }
@@ -243,7 +279,8 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         self.last_valid_size = size;
         self.last_valid_scale = scale_factor;
         self.viewport.set(size);
-        self.inner.apply_topbar_hit_test(size, scale_factor);
+        self.inner
+            .apply_topbar_hit_test(size, scale_factor, self.maximized);
         Ok(())
     }
 
@@ -253,7 +290,8 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         validate_extent(viewport, scale_factor)?;
         self.inner.handle_scale_factor_changed(scale_factor)?;
         self.last_valid_scale = scale_factor;
-        self.inner.apply_topbar_hit_test(viewport, scale_factor);
+        self.inner
+            .apply_topbar_hit_test(viewport, scale_factor, self.maximized);
         Ok(())
     }
 

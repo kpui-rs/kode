@@ -73,7 +73,7 @@ fn responsive_clamping_protects_center_editor_without_mutating_persisted_prefs()
     // Tight 860px dual-dock viewport guarantees >= 240px center editor width.
     let eff_l = prefs.effective_left_width(860.0, docks);
     let eff_r = prefs.effective_right_width(860.0, docks);
-    let center = 860.0 - 2.0 * STRIPE_WIDTH_PX - eff_l - eff_r - 2.0 * DOCK_SPLITTER_GAP_PX;
+    let center = 860.0 - 2.0 * STRIPE_W - eff_l - eff_r - 2.0 * DOCK_SPLITTER_GAP_PX;
     assert!(
         center >= MIN_CENTER_EDITOR_WIDTH_PX - 0.01,
         "center width dropped to {center}"

@@ -73,7 +73,7 @@ fn drag_clamps_keep_center_editor_and_bottom_drawer_usable() {
         .update_drag(Point::new(Px(950.0), Px(200.0)), viewport, &prefs)
         .unwrap_or_else(|| panic!("expected clamped left dock update"));
     assert_eq!(updated.left_dock_width_px, MAX_LEFT_DOCK_WIDTH_PX);
-    let body = viewport.width.0 - 2.0 * STRIPE_WIDTH_PX;
+    let body = viewport.width.0 - 2.0 * STRIPE_W;
     assert!(body - updated.left_dock_width_px - DOCK_SPLITTER_GAP_PX >= MIN_CENTER_EDITOR_WIDTH_PX);
     let (cap, committed) = state.end_drag();
     assert_eq!(cap, CaptureRequest::Release);
@@ -191,7 +191,7 @@ fn narrow_window_hides_side_dock_splitters_and_git_splitters_skip_header() {
         .unwrap_or_else(|| panic!("expected left dock rect"));
     assert_eq!(
         left.origin.x.0,
-        STRIPE_WIDTH_PX
+        STRIPE_W
             + PANEL_GAP
             + prefs.effective_left_width(
                 1440.0,
@@ -243,7 +243,7 @@ fn drag_away_and_back_clears_dirty_and_reserves_opposite_dock() {
     let clamped = state
         .update_drag_with_metrics(Point::new(Px(900.0), Px(200.0)), &metrics, &prefs)
         .unwrap_or_else(|| panic!("expected clamped prefs"));
-    let body = 900.0 - 2.0 * STRIPE_WIDTH_PX;
+    let body = 900.0 - 2.0 * STRIPE_W;
     assert!(
         body - clamped.left_dock_width_px - (MIN_RIGHT_DOCK_WIDTH_PX + 16.0)
             >= MIN_CENTER_EDITOR_WIDTH_PX
