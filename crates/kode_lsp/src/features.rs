@@ -4,7 +4,7 @@
 //! Stamped typed requests and UTF-8 LSP feature result models.
 
 mod client;
-mod decode;
+pub(crate) mod decode;
 mod edit;
 mod formatter;
 pub(crate) mod position;
