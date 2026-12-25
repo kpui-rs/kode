@@ -457,7 +457,7 @@ fn mount_workspace_projections(
     }
     let explorer = ExplorerController::mount(workspace.clone())
         .map_err(|error| format!("explorer controller could not be mounted: {error}"))?;
-    let engine = GlobalSearchEngine::from_source(workspace.search_source(), 2);
+    let engine = GlobalSearchEngine::from_source(workspace.search_source(), 4);
     Ok((explorer, SearchPanelController::mount(engine)))
 }
 

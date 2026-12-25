@@ -23,7 +23,8 @@ use crate::icons::KodeIcon;
 pub(crate) use self::commands_catalog::{QuickOpenAction, filter_commands};
 pub(crate) use self::index_worker::FileIndexCoordinator;
 pub(crate) use self::mode::{
-    GoToLineError, GoToLinePreview, QuickOpenMode, parse_go_to_line, split_relative_dir_and_name,
+    GoToLineError, GoToLinePreview, QuickOpenMode, parse_go_to_line, parse_path_with_position,
+    split_relative_dir_and_name,
 };
 pub(crate) use self::symbols::{OutlineSymbol, SymbolKind, extract_symbols, filter_symbols};
 
@@ -68,6 +69,11 @@ pub(crate) struct QuickOpenItem {
 pub(crate) enum QuickOpenAccept {
     OpenFile {
         path: String,
+    },
+    OpenFileAt {
+        path: String,
+        line: u64,
+        col: u64,
     },
     GoToLine {
         line: u64,
@@ -337,7 +343,18 @@ impl QuickOpenState {
     pub(crate) fn accept_index(&mut self, index: usize) -> Option<QuickOpenAccept> {
         let item = self.items.get(index)?.clone();
         let accepted = match item.kind {
-            QuickOpenItemKind::File { path } => QuickOpenAccept::OpenFile { path },
+            QuickOpenItemKind::File { path } => {
+                let target = parse_path_with_position(QuickOpenMode::strip_prefix(&self.query));
+                if let Some(line) = target.line {
+                    QuickOpenAccept::OpenFileAt {
+                        path,
+                        line,
+                        col: target.col.unwrap_or(1),
+                    }
+                } else {
+                    QuickOpenAccept::OpenFile { path }
+                }
+            }
             QuickOpenItemKind::Command { id, action } => QuickOpenAccept::RunCommand { id, action },
             QuickOpenItemKind::Symbol {
                 line,
@@ -357,40 +374,16 @@ impl QuickOpenState {
 
     /// Recomputes `items` or `go_to_line` from the active prefix mode and filter text.
     pub(crate) fn refresh_results(&mut self) {
-        let inner = QuickOpenMode::strip_prefix(&self.query);
+        let inner = QuickOpenMode::strip_prefix(&self.query).to_owned();
         self.items.clear();
         match self.mode() {
-            QuickOpenMode::Files => {
-                self.items = self
-                    .index
-                    .search_fuzzy(inner, MAX_QUERY_RESULTS)
-                    .into_iter()
-                    .map(|m| {
-                        let (dir, name) = split_relative_dir_and_name(&m.path);
-                        let name_offset = m.path.len().saturating_sub(name.len());
-                        let match_positions = m
-                            .match_positions
-                            .into_iter()
-                            .filter_map(|pos| pos.checked_sub(name_offset))
-                            .filter(|&rel| name.is_char_boundary(rel))
-                            .collect();
-                        QuickOpenItem {
-                            title: name.to_owned(),
-                            subtitle: dir.to_owned(),
-                            badge: String::new(),
-                            icon: KodeIcon::File.source(),
-                            match_positions,
-                            kind: QuickOpenItemKind::File { path: m.path },
-                        }
-                    })
-                    .collect();
-            }
+            QuickOpenMode::Files => self.refresh_file_results(&inner),
             QuickOpenMode::GoToLine => {
                 let max_col = self.active_line_max_col;
-                self.go_to_line = parse_go_to_line(inner, self.active_line_count, |_| max_col);
+                self.go_to_line = parse_go_to_line(&inner, self.active_line_count, |_| max_col);
             }
             QuickOpenMode::Commands => {
-                self.items = filter_commands(inner, MAX_QUERY_RESULTS)
+                self.items = filter_commands(&inner, MAX_QUERY_RESULTS)
                     .into_iter()
                     .map(|m| QuickOpenItem {
                         title: m.title,
@@ -406,7 +399,7 @@ impl QuickOpenState {
                     .collect();
             }
             QuickOpenMode::Symbols => {
-                self.items = filter_symbols(&self.active_symbols, inner, MAX_QUERY_RESULTS)
+                self.items = filter_symbols(&self.active_symbols, &inner, MAX_QUERY_RESULTS)
                     .into_iter()
                     .map(|m| QuickOpenItem {
                         title: m.symbol.name.clone(),
@@ -434,6 +427,46 @@ impl QuickOpenState {
             self.selected = 0;
         }
         self.ensure_selected_visible();
+    }
+
+    /// Populates fuzzy file results and preserves any optional `:line[:col]` badge suffix.
+    fn refresh_file_results(&mut self, inner: &str) {
+        let target = parse_path_with_position(inner);
+        let needle = if target.line.is_some() {
+            target.path
+        } else {
+            inner
+        };
+        let badge = target
+            .line
+            .map(|line| match target.col {
+                Some(col) => format!(":{line}:{col}"),
+                None => format!(":{line}"),
+            })
+            .unwrap_or_default();
+        self.items = self
+            .index
+            .search_fuzzy(needle, MAX_QUERY_RESULTS)
+            .into_iter()
+            .map(|m| {
+                let (dir, name) = split_relative_dir_and_name(&m.path);
+                let name_offset = m.path.len().saturating_sub(name.len());
+                let match_positions = m
+                    .match_positions
+                    .into_iter()
+                    .filter_map(|pos| pos.checked_sub(name_offset))
+                    .filter(|&rel| name.is_char_boundary(rel))
+                    .collect();
+                QuickOpenItem {
+                    title: name.to_owned(),
+                    subtitle: dir.to_owned(),
+                    badge: badge.clone(),
+                    icon: KodeIcon::File.source(),
+                    match_positions,
+                    kind: QuickOpenItemKind::File { path: m.path },
+                }
+            })
+            .collect();
     }
 
     /// Adjusts `scroll_offset` so `selected` always remains inside the visible row window.

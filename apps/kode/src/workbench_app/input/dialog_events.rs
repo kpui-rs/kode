@@ -246,26 +246,34 @@ fn handle_trash_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
 fn handle_search_aux_backspace(state: &mut WorkbenchState) -> Option<bool> {
     use crate::workbench_app::shell_state::ActiveInput;
     match state.shell.active_input {
-        ActiveInput::SearchInclude => Some(
-            state
+        ActiveInput::SearchInclude => {
+            let changed = state
                 .shell
                 .w6
                 .search_view
                 .filters
                 .include_spec
                 .pop()
-                .is_some(),
-        ),
-        ActiveInput::SearchExclude => Some(
-            state
+                .is_some();
+            if changed {
+                super::filter::restart_search(state);
+            }
+            Some(changed)
+        }
+        ActiveInput::SearchExclude => {
+            let changed = state
                 .shell
                 .w6
                 .search_view
                 .filters
                 .exclude_spec
                 .pop()
-                .is_some(),
-        ),
+                .is_some();
+            if changed {
+                super::filter::restart_search(state);
+            }
+            Some(changed)
+        }
         ActiveInput::SearchReplace => Some(
             state
                 .shell
@@ -312,6 +320,7 @@ fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
                 .filters
                 .include_spec
                 .push_str(&filtered);
+            super::filter::restart_search(state);
             Some(true)
         }
         ActiveInput::SearchExclude => {
@@ -322,6 +331,7 @@ fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
                 .filters
                 .exclude_spec
                 .push_str(&filtered);
+            super::filter::restart_search(state);
             Some(true)
         }
         ActiveInput::SearchReplace => {

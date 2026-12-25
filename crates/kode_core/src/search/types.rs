@@ -68,6 +68,10 @@ pub struct SearchQuery {
     pub max_file_bytes: u64,
     /// Matching mode passed to `kode_buffer::search`.
     pub mode: SearchMode,
+    /// Optional brace-aware include glob patterns (`**/*.rs`, `crates/{a,b}/**`).
+    pub include_globs: Vec<String>,
+    /// Optional brace-aware exclude glob patterns (`**/target/**`, `*.lock`).
+    pub exclude_globs: Vec<String>,
 }
 
 impl SearchQuery {
@@ -82,6 +86,8 @@ impl SearchQuery {
             max_results_per_file: usize::MAX,
             max_file_bytes: u64::MAX,
             mode: SearchMode::Literal,
+            include_globs: Vec::new(),
+            exclude_globs: Vec::new(),
         }
     }
 
@@ -122,6 +128,20 @@ impl SearchQuery {
     pub const fn with_limits(mut self, results_per_file: usize, file_bytes: u64) -> Self {
         self.max_results_per_file = results_per_file;
         self.max_file_bytes = file_bytes;
+        self
+    }
+
+    /// Restricts traversal to paths matching at least one include glob pattern.
+    #[must_use]
+    pub fn with_include_globs(mut self, globs: impl IntoIterator<Item = String>) -> Self {
+        self.include_globs = globs.into_iter().collect();
+        self
+    }
+
+    /// Excludes traversal paths matching any exclude glob pattern.
+    #[must_use]
+    pub fn with_exclude_globs(mut self, globs: impl IntoIterator<Item = String>) -> Self {
+        self.exclude_globs = globs.into_iter().collect();
         self
     }
 

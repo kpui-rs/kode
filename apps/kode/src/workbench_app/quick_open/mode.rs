@@ -205,3 +205,116 @@ pub(crate) fn split_relative_dir_and_name(path: &str) -> (&str, &str) {
         None => ("", path),
     }
 }
+
+/// Result of parsing an optional `:line[:col]` suffix from a Quick Open file query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PathWithPosition<'a> {
+    pub(crate) path: &'a str,
+    pub(crate) line: Option<u64>,
+    pub(crate) col: Option<u64>,
+}
+
+/// Parses `path[:line[:col]]` (supporting ASCII `:` and full-width `U+FF1A`) without breaking Windows drive letters.
+#[must_use]
+pub(crate) fn parse_path_with_position(raw: &str) -> PathWithPosition<'_> {
+    let trimmed = raw.trim();
+    let is_sep = |ch: char| ch == ':' || ch == '\u{ff1a}';
+    let mut seps = Vec::new();
+    for (idx, ch) in trimmed.char_indices() {
+        if is_sep(ch) {
+            seps.push((idx, idx + ch.len_utf8()));
+        }
+    }
+    if seps.is_empty() {
+        return PathWithPosition {
+            path: trimmed,
+            line: None,
+            col: None,
+        };
+    }
+    // Try `:line:col` first, then `:line`, guarding drive prefixes like `C:\foo`.
+    if seps.len() >= 2 {
+        let (l_idx, l_end) = seps[seps.len() - 2];
+        let (c_idx, c_end) = seps[seps.len() - 1];
+        if !is_drive_colon(trimmed, l_idx)
+            && let (Some(line), Some(col)) = (
+                parse_positive_u64(&trimmed[l_end..c_idx]),
+                parse_positive_u64(&trimmed[c_end..]),
+            )
+        {
+            return PathWithPosition {
+                path: trimmed[..l_idx].trim_end(),
+                line: Some(line),
+                col: Some(col),
+            };
+        }
+    }
+    let (last_idx, last_end) = seps[seps.len() - 1];
+    if !is_drive_colon(trimmed, last_idx)
+        && let Some(line) = parse_positive_u64(&trimmed[last_end..])
+    {
+        return PathWithPosition {
+            path: trimmed[..last_idx].trim_end(),
+            line: Some(line),
+            col: None,
+        };
+    }
+    PathWithPosition {
+        path: trimmed,
+        line: None,
+        col: None,
+    }
+}
+
+fn is_drive_colon(text: &str, colon_idx: usize) -> bool {
+    colon_idx == 1 && text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+}
+
+fn parse_positive_u64(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse::<u64>().ok().map(|v| v.max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PathWithPosition, parse_path_with_position};
+
+    #[test]
+    fn parses_path_line_col_with_drive_and_fullwidth_safety() {
+        assert_eq!(
+            parse_path_with_position("src/main.rs:42:7"),
+            PathWithPosition {
+                path: "src/main.rs",
+                line: Some(42),
+                col: Some(7),
+            }
+        );
+        assert_eq!(
+            parse_path_with_position("src/main.rs\u{ff1a}12"),
+            PathWithPosition {
+                path: "src/main.rs",
+                line: Some(12),
+                col: None,
+            }
+        );
+        assert_eq!(
+            parse_path_with_position(r"C:\repo\main.rs:9:3"),
+            PathWithPosition {
+                path: r"C:\repo\main.rs",
+                line: Some(9),
+                col: Some(3),
+            }
+        );
+        assert_eq!(
+            parse_path_with_position("foo:bar"),
+            PathWithPosition {
+                path: "foo:bar",
+                line: None,
+                col: None,
+            }
+        );
+    }
+}

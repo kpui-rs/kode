@@ -3,6 +3,7 @@
 //! Bounded, generation-aware global workspace search.
 
 mod engine;
+mod globs;
 mod registry_source;
 mod replace;
 mod scan;
@@ -17,6 +18,7 @@ mod worker;
 mod tests;
 
 pub use engine::{GlobalSearchEngine, SearchError, SearchSource, SearchSubscription};
+pub use globs::{GlobFilter, split_glob_patterns};
 pub use registry_source::RegistrySearchSource;
 pub use replace::{
     DiskFingerprint, EncodingMeta, RegistryReplaceGuard, ReplaceAllExecutor, ReplaceAllReport,

@@ -4,7 +4,6 @@
 
 use std::cell::RefMut;
 
-use kode_core::search::SearchQuery;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{CloseDecision, Effect, ReduceError, TopicId, Tx, ValueState, WindowId};
 
@@ -375,10 +374,7 @@ pub(super) fn with_controller(
 
 fn run_search(state: &mut WorkbenchState) -> Result<(), String> {
     super::explorer_tabs_ops::reset_search_replace_state(state);
-    let query = SearchQuery::new(state.shell.search_query.clone())
-        .with_case_sensitive(state.shell.search_case_sensitive)
-        .with_whole_word(state.shell.search_whole_word)
-        .with_regex(state.shell.search_regex);
+    let query = crate::workbench_app::input::build_live_search_query(state);
     with_controller(state, |controller| controller.search_with_options(query))
 }
 

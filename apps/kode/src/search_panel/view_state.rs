@@ -134,15 +134,11 @@ impl SearchFilterState {
     #[must_use]
     pub(crate) fn compile(&self) -> GlobFilter {
         let mut combined = Vec::new();
-        for token in self.include_spec.split(',') {
-            let trimmed = token.trim();
-            if !trimmed.is_empty() {
-                combined.push(trimmed.to_owned());
-            }
+        for token in kode_core::search::split_glob_patterns(&self.include_spec) {
+            combined.push(token);
         }
-        for token in self.exclude_spec.split(',') {
-            let trimmed = token.trim();
-            let body = trimmed.trim_start_matches('!').trim();
+        for token in kode_core::search::split_glob_patterns(&self.exclude_spec) {
+            let body = token.trim_start_matches('!').trim();
             if !body.is_empty() {
                 combined.push(format!("!{body}"));
             }
