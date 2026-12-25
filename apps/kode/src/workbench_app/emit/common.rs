@@ -100,6 +100,23 @@ pub(crate) fn icon_button(
     writer.end();
 }
 
+/// Emits an icon button with an explicit accessibility role and human-readable label.
+pub(crate) fn icon_button_a11y(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    container_style: StyleId,
+    icon: IconId,
+    icon_style: StyleId,
+    action: BoundAction,
+    a11y: (kpui::prelude::SemanticRole, &str),
+) {
+    writer.begin_container(node, container_style);
+    writer.on_click(action);
+    writer.a11y(a11y.0, a11y.1);
+    writer.icon(node.child(1), icon, icon_style);
+    writer.end();
+}
+
 /// Emits an open `IconSource` button whose full container owns the click binding.
 pub(crate) fn icon_source_button(
     writer: &mut SlotWriter,
@@ -115,6 +132,23 @@ pub(crate) fn icon_source_button(
     writer.end();
 }
 
+/// Emits an open `IconSource` button with an explicit accessibility role and label.
+pub(crate) fn icon_source_button_a11y(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    container_style: StyleId,
+    icon: kpui::render::IconSource,
+    icon_style: StyleId,
+    action: BoundAction,
+    a11y: (kpui::prelude::SemanticRole, &str),
+) {
+    writer.begin_container(node, container_style);
+    writer.on_click(action);
+    writer.a11y(a11y.0, a11y.1);
+    writer.icon_source(node.child(1), icon, icon_style);
+    writer.end();
+}
+
 /// Emits a text button with the same full-container interaction contract.
 pub(crate) fn text_button(
     writer: &mut SlotWriter,
@@ -126,6 +160,7 @@ pub(crate) fn text_button(
 ) {
     writer.begin_container(node, container_style);
     writer.on_click(action);
+    writer.a11y(kpui::prelude::SemanticRole::Button, label);
     writer.text_styled(node.child(1), label_style, label);
     writer.end();
 }

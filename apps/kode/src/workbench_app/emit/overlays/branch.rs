@@ -4,7 +4,7 @@
 //! `Alt` -> `Pull --rebase`, 5 quick actions, `Create branch "<query>"` fallback, and badges).
 
 use kode_git::{BranchEntry, score_branch_query};
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 
@@ -145,6 +145,7 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
 fn emit_filter_input(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.begin_container(node, context.styles.shell.dock.input);
     writer.on_click(command_action(context, Command::FocusBranchFilter));
+    writer.a11y(SemanticRole::TextBox, "筛选分支");
     writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
     if context.shell.branch_filter.is_empty() {
         writer.text_static(node.child(2), context.styles.text.dim, "筛选分支…");
@@ -203,6 +204,7 @@ fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node
         if let Some(bound) = bound_opt {
             writer.on_click(bound);
         }
+        writer.a11y(SemanticRole::MenuItem, label);
         writer.icon_source(row.child(1), icon, context.styles.text.muted);
         writer.text_static(row.child(2), context.styles.text.body, label);
         if !shortcut.is_empty() {
@@ -239,6 +241,7 @@ fn emit_new_branch_section(writer: &mut SlotWriter, context: &RenderContext<'_>,
 
         writer.begin_container(form.child(3), context.styles.shell.frame.topbar_group);
         writer.on_click(command_action(context, Command::ToggleNewBranchCheckout));
+        writer.a11y(SemanticRole::CheckBox, "创建后切换");
         let glyph = if context.shell.new_branch_checkout {
             "☑"
         } else {
@@ -394,6 +397,7 @@ fn emit_branch_row(
     if !branch.is_current() {
         writer.on_click(context.routes.checkout_branch.bind(ref_id));
     }
+    writer.a11y(SemanticRole::ListItem, branch.name());
     let has_sync = branch.ahead() > 0 || branch.behind() > 0;
     let has_wt = branch.occupied_by_other_worktree();
     let show_local_ops = is_local && !branch.is_current() && !has_wt;
@@ -425,23 +429,26 @@ fn emit_branch_row(
         };
         writer.begin_container(row.child(8), context.styles.shell.git_diff.diff_icon_btn);
         writer.on_click(context.routes.extra_w9.branch_toggle_favorite.bind(ref_id));
+        writer.a11y(SemanticRole::ToggleButton, &format!("收藏 {}", branch.name()));
         writer.text_static(row.child(9), context.styles.text.accent, star);
         writer.end();
-        super::super::common::icon_source_button(
+        super::super::common::icon_source_button_a11y(
             writer,
             row.child(6),
             context.styles.shell.git_diff.diff_icon_btn,
             KodeIcon::GitPull.source(),
             context.styles.text.muted,
             context.routes.extra_w9.branch_merge.bind(ref_id),
+            (SemanticRole::Button, &format!("合并 {}", branch.name())),
         );
-        super::super::common::icon_button(
+        super::super::common::icon_button_a11y(
             writer,
             row.child(7),
             context.styles.shell.git_diff.diff_icon_btn,
             IconId::Trash,
             context.styles.text.muted,
             context.routes.extra_w9.branch_delete.bind(ref_id),
+            (SemanticRole::Button, &format!("删除 {}", branch.name())),
         );
     }
     writer.end();

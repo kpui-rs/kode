@@ -13,12 +13,12 @@ mod tests_wp_h3;
 mod widgets;
 
 use kode_core::workbench::SettingsCategory16;
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
 use kpui::render::IconSource;
 
 use crate::icons::KodeIcon;
 
-use super::super::common::{RenderContext, command_action, icon_button, key, text_button};
+use super::super::common::{RenderContext, command_action, icon_button_a11y, key, text_button};
 use crate::workbench_app::messages::Command;
 
 /// Canonical Settings Center card width (logical px).
@@ -228,6 +228,7 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
                         context,
                         Command::SettingsToggleWorkspaceTrust,
                     ));
+                    writer.a11y(SemanticRole::ToggleButton, "信任工作区");
                     widgets::trust_badge(writer, context, badge_node.child(1), true);
                     writer.end();
                 }
@@ -256,13 +257,14 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
                         widgets::h3_action(context, action),
                     );
                 }
-                icon_button(
+                icon_button_a11y(
                     writer,
                     node.child(5),
                     context.styles.shell.controls.icon_button,
                     IconId::Close,
                     context.styles.text.muted,
                     command_action(context, Command::ToggleSettings),
+                    (SemanticRole::Button, "关闭设置"),
                 );
             },
         );
@@ -311,6 +313,7 @@ fn emit_sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: No
                 let row = node.child(index as u64);
                 writer.begin_container(row, style);
                 writer.on_click(command_action(context, Command::SettingsCategory(index)));
+                writer.a11y(SemanticRole::ListItem, category_label_zh(cat));
                 writer.icon_source(row.child(1), category_icon(cat), foreground);
                 writer.text_static(row.child(2), foreground, category_label_zh(cat));
                 writer.end();
@@ -332,6 +335,7 @@ fn emit_search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     };
     writer.begin_container(node, box_style);
     writer.on_click(command_action(context, Command::SettingsFocusSearch));
+    writer.a11y(SemanticRole::TextBox, "搜索设置");
     writer.icon(node.child(1), IconId::Search, context.styles.text.dim);
     let (label, style) = if settings.search_query.is_empty() {
         ("搜索设置…", context.styles.text.dim)
@@ -340,13 +344,14 @@ fn emit_search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     };
     writer.text_styled(node.child(2), style, label);
     if !settings.search_query.is_empty() {
-        icon_button(
+        icon_button_a11y(
             writer,
             node.child(3),
             context.styles.shell.controls.header_icon_button,
             IconId::Close,
             context.styles.text.dim,
             command_action(context, Command::SettingsClearSearch),
+            (SemanticRole::Button, "清空搜索"),
         );
     }
     writer.end();
