@@ -10,6 +10,7 @@ use serde_json::{Map, Number, Value};
 use crate::error::LspError;
 
 /// One zero-based LSP position measured in the negotiated encoding.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LspPosition {
     /// Zero-based logical line.
     pub line: u64,
@@ -18,6 +19,7 @@ pub struct LspPosition {
 }
 
 /// One half-open range measured in the negotiated LSP encoding.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LspRange {
     /// Inclusive start position.
     pub start: LspPosition,
