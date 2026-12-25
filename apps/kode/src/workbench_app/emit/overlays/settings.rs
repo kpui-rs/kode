@@ -380,6 +380,8 @@ fn active_category(context: &RenderContext<'_>) -> SettingsCategory16 {
 }
 
 /// Emits the selected category page across all 16 Settings categories plus modified status bar.
+#[cold]
+#[inline(never)]
 fn emit_content(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let node = parent.child(2);
     let category = active_category(context);

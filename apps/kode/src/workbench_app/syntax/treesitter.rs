@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use kode_editor::{
-    GrammarStatus, HighlightSpan, Language, MAX_QUERY_RANGE_BYTES, PluggableSyntaxEngine,
-    TreeSitterEngine, TsDocument, TsGrammarRegistry, TsInputEdit, TsPoint,
+    GrammarStatus, HighlightSpan, Language, MAX_QUERY_RANGE_BYTES, TsDocument, TsGrammarRegistry,
+    TsInputEdit, TsPoint,
 };
 
 const MAX_CACHED_TS_DOCS: usize = 8;
@@ -135,20 +135,6 @@ fn shared_state() -> &'static Mutex<SharedState> {
     })
 }
 
-fn shared_engine() -> &'static TreeSitterEngine {
-    static ENGINE: OnceLock<TreeSitterEngine> = OnceLock::new();
-    ENGINE.get_or_init(|| {
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from("."));
-        TreeSitterEngine::new(TsGrammarRegistry::new(
-            exe_dir.join("grammars"),
-            exe_dir.join("assets").join("queries"),
-        ))
-    })
-}
-
 /// Incrementally highlights a multi-line window using a cached per-buffer `TsDocument`.
 pub(super) fn highlight_window(
     path: &str,
@@ -161,14 +147,24 @@ pub(super) fn highlight_window(
     cache.highlight_window(registry, path, ts_id, lines)
 }
 
-/// Highlights one standalone line via `TreeSitterEngine` when its grammar DLL is ready.
+/// Highlights one standalone line via the shared `TsGrammarRegistry` when its DLL is ready.
+///
+/// Shares `shared_state()` with `highlight_window` so grammar DLLs are never loaded twice.
 pub(super) fn highlight_line(lang: Language, line: &str) -> Option<Vec<HighlightSpan>> {
     let ts_id = treesitter_lang_id(lang)?;
-    let engine = shared_engine();
-    if !matches!(engine.status(ts_id), GrammarStatus::Ready { .. }) {
+    let mut state = shared_state().lock().ok()?;
+    if !matches!(
+        state.registry.ensure_loaded(ts_id),
+        GrammarStatus::Ready { .. }
+    ) {
         return None;
     }
-    Some(engine.highlight_line(ts_id, line, None))
+    let grammar = state.registry.grammar(ts_id)?;
+    let mut doc = grammar.new_document()?;
+    if !doc.parse(line) {
+        return None;
+    }
+    Some(grammar.query_spans(&doc, 0, line.len()))
 }
 
 /// Returns the canonical `grammars/<id>.dll` stem for the 10 first-batch languages.

@@ -233,6 +233,8 @@ pub(crate) fn run_native_workbench(
 }
 
 /// Runs the native workbench honoring an optional CLI `--renderer gpu|cpu|auto` override.
+#[cold]
+#[inline(never)]
 pub(crate) fn run_native_workbench_with_backend(
     settings: &WorkbenchSettings,
     descriptor: WindowConfig,

@@ -31,7 +31,7 @@ pub(crate) fn emit_toasts(
     let root = key("kode/overlay/toasts");
     writer.container(root, context.styles.shell.controls.toast_anchor, |writer| {
         let card_stack = root.child(1);
-        writer.begin_container(card_stack, context.styles.shell.controls.menu);
+        writer.begin_container(card_stack, context.styles.shell.controls.dialog);
         if let Some(ov) = layout_override_fixed_w(TOAST_WIDTH_PX) {
             writer.set_layout_override(ov);
         }

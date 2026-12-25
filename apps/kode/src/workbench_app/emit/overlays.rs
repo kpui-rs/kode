@@ -113,6 +113,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
 }
 
 /// Emits the Floating Picker, Key Chord Recorder, Find in Files, and Interactive Rebase overlays.
+#[cold]
+#[inline(never)]
 fn emit_picker_and_rebase_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let close = super::common::command_action(
         context,
@@ -160,6 +162,8 @@ fn emit_picker_and_rebase_overlays(writer: &mut SlotWriter, context: &RenderCont
 }
 
 /// Emits the IDEA-style floating `Find in Files` dialog inside a centered dismissible scrim.
+#[cold]
+#[inline(never)]
 fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     if !context.shell.w6.find_in_files_open {
         return;
@@ -323,6 +327,8 @@ fn editor_caret_anchor(context: &RenderContext<'_>) -> kpui::prelude::Point<kpui
 }
 
 /// Emits active LSP hover card, completion list, signature help, peek, rename preview, and trust dialog.
+#[cold]
+#[inline(never)]
 fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let Some(lsp_bridge) = context.lsp_bridge else {
         return;

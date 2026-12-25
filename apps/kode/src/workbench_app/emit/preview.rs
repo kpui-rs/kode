@@ -26,6 +26,8 @@ pub(crate) fn emit(
     });
 }
 
+#[cold]
+#[inline(never)]
 fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, body: NodeKey, snapshot: &PreviewSnapshot) {
     match snapshot {
         PreviewSnapshot::Markdown { block_count, blocks, toc, scroll_y, total_height_px, toc_expanded, copy_feedback_active, .. } => {

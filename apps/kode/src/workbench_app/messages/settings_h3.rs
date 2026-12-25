@@ -131,11 +131,21 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::ResetToDefaults => {
             let file_path = state.shell.settings.file_path.clone();
             let workspace_trusted = state.shell.settings.workspace_trusted;
-            state.shell.settings = crate::workbench_app::shell_state::SettingsState {
-                file_path,
+            let reset = crate::workbench_app::shell_state::SettingsState {
+                file_path: file_path.clone(),
                 workspace_trusted,
                 ..Default::default()
             };
+            if let Some(path) = file_path.as_deref()
+                && let Err(err) = reset.persist_to_file(path)
+            {
+                state.shell.notice = Some(err);
+                return Ok(());
+            }
+            state.shell.settings = reset;
+            if let Ok(controller) = state.controller.try_borrow() {
+                state.shell.settings.lsp_status_label = controller.lsp_status_label();
+            }
             state.shell.notice = Some(crate::workbench_app::i18n::tr("common-settings-reset-done"));
             Ok(())
         }
