@@ -168,18 +168,30 @@ fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'
         context.viewport.width.0,
         context.viewport.height.0,
     );
-    let x = ((context.viewport.width.0 - geom.width) * 0.5).max(8.0);
-    let y = ((context.viewport.height.0 - geom.height) * 0.5).max(12.0);
+    // Use `settings_card` (`grow_max(800x560)`, zero padding, `Overflow::Clip`, popup border)
+    // instead of `controls.dialog` (`grow_max(420.0)`), which clamped the modal to 420px off-center.
+    // `controls.scrim` applies `padding(12.0)`, so compensate when passing overlay offsets
+    // relative to the scrim content box to land the modal dead-center in the viewport.
+    const SCRIM_PAD_PX: f32 = 12.0;
+    let card_w = geom.width.min(800.0);
+    let card_h = geom.height.min(560.0);
+    let x = ((context.viewport.width.0 - card_w) * 0.5 - SCRIM_PAD_PX).max(0.0);
+    let y = ((context.viewport.height.0 - card_h) * 0.5 - SCRIM_PAD_PX).max(0.0);
     let dismiss = super::common::command_action(
         context,
         crate::workbench_app::messages::Command::CloseOverlays,
+    );
+    let noop = super::common::command_action(
+        context,
+        crate::workbench_app::messages::Command::Noop,
     );
     let scrim = super::common::key("kode/overlay/find_in_files/scrim");
     let frame = super::common::key("kode/overlay/find_in_files/frame");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
     writer.on_click(dismiss);
-    writer.begin_container(frame, context.styles.shell.controls.dialog);
-    let _ = kpui::kit::Anchored::apply_box(writer, x, y, geom.width, geom.height);
+    writer.begin_container(frame, context.styles.shell.controls.settings_card);
+    writer.on_click(noop);
+    let _ = kpui::kit::Anchored::apply_box(writer, x, y, card_w, card_h);
     let projected_hits: Vec<kode_core::search::SearchHit> = context
         .view
         .search
@@ -201,7 +213,7 @@ fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'
         selected_index: 0,
         hits: &projected_hits,
         view_state: &context.shell.w6.search_view,
-        requested_size: (geom.width, geom.height),
+        requested_size: (card_w, card_h),
     };
     find_in_files_dialog::emit(
         writer,
