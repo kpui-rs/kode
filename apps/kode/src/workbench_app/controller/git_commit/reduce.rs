@@ -488,12 +488,11 @@ fn run_create_branch(state: &mut WorkbenchState) -> Result<(), String> {
 
 fn handle_checkout_branch(state: &mut WorkbenchState, id: u64) -> Result<(), String> {
     let target = resolve_path(state, id)?;
-    let switched = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?
-        .checkout_branch_named(&target)?;
+    let res = state.controller.try_borrow_mut().map_err(|_| "workbench controller is already borrowed".to_owned())?.checkout_branch_named(&target);
     state.shell.close_popup();
-    state.shell.notice = Some(tr_args("git-branch-switched", &[("name", ArgValue::Str(&switched))]));
+    state.shell.notice = Some(match res {
+        Ok(switched) => tr_args("git-branch-switched", &[("name", ArgValue::Str(&switched))]),
+        Err(error) => error,
+    });
     Ok(())
 }

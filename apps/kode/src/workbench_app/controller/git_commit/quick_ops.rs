@@ -144,7 +144,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         stage_whole_files(repo, &[normalized.as_str()])
             .map_err(|error| format!("stage failed: {error}"))?;
         self.refresh_git_state();
@@ -158,7 +158,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         unstage_whole_files(repo, &[normalized.as_str()])
             .map_err(|error| format!("unstage failed: {error}"))?;
         self.refresh_git_state();
@@ -187,7 +187,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let was_untracked = entry.is_untracked();
         let worktree_exists = repo.worktree_dir().join(Path::new(&normalized)).is_file();
         let (backup_path, timestamp_secs) = if !was_untracked && !worktree_exists {
@@ -258,7 +258,7 @@ impl KodeWorkbench {
         ok_notice: String,
     ) -> Result<(), String> {
         if self.git.repo().is_none() {
-            return Err("Git repository is unavailable".to_owned());
+            return Err(tr("git-repo-unavailable"));
         }
         self.git_log.spawn_commit_op(args, false, label, ok_notice)
     }
@@ -270,7 +270,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let gitignore_path = repo.worktree_dir().join(Path::new(".gitignore"));
         let existing = match std::fs::read_to_string(&gitignore_path) {
             Ok(text) => text,
@@ -306,7 +306,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         kode_git::resolve_default_push_target(repo).map_err(|error| {
             let msg = error.to_string();
             tr_args("git-err-resolve-push-target", &[("err", ArgValue::Str(&msg))])

@@ -131,9 +131,8 @@ impl GitLogController {
         mode: DiffCompareMode,
     ) -> Result<(), String> {
         let started = Instant::now();
-        let Some(repo) = self.repo.as_ref() else {
-            return Err("Git repository is unavailable".to_owned());
-        };
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
         self.diff_snapshot_seq = self.diff_snapshot_seq.saturating_add(1);
         let policy = if self.ignore_whitespace {
             DiffWhitespacePolicy::IgnoreWhitespace
@@ -324,9 +323,8 @@ impl GitLogController {
     pub(crate) fn stage_active_hunk(&mut self) -> Result<(), String> {
         let started = Instant::now();
         let (path, mode, prev_hunk, result) = {
-            let Some(repo) = self.repo.as_ref() else {
-                return Err("Git repository is unavailable".to_owned());
-            };
+            self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
             let Some(doc) = self.diff_doc.as_ref() else {
                 return Err("no active diff view".to_owned());
             };
@@ -355,9 +353,8 @@ impl GitLogController {
     pub(crate) fn revert_active_hunk(&mut self) -> Result<Option<String>, String> {
         let started = Instant::now();
         let (path, mode, prev_hunk, result) = {
-            let Some(repo) = self.repo.as_ref() else {
-                return Err("Git repository is unavailable".to_owned());
-            };
+            self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
             let Some(doc) = self.diff_doc.as_ref() else {
                 return Err("no active diff view".to_owned());
             };

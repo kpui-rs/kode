@@ -386,3 +386,4 @@ git-rebase-plan-validated = Interactive rebase plan validated ({ $count } commit
 
 # WP-P5-HYGIENE
 git-no-repo = No repository
+git-repo-unavailable = Git repository is unavailable

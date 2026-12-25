@@ -255,10 +255,10 @@ impl GitLogController {
         let Some(menu) = self.w9.commit_menu.take() else {
             return Err(tr("git-menu-not-open"));
         };
-        let Some(repo) = self.repo.as_ref() else {
-            return Err("Git repository is unavailable".to_owned());
-        };
-        let outcome = match plan_menu_action(repo, &menu, action, self.w9.repo_gen) {
+        let repo_gen = self.w9.repo_gen;
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| tr("git-repo-unavailable"))?;
+        let outcome = match plan_menu_action(repo, &menu, action, repo_gen) {
             MenuActionPlan::Immediate(immediate) => immediate,
             MenuActionPlan::AsyncOp(plan) => {
                 self.spawn_menu_op(
@@ -291,9 +291,8 @@ impl GitLogController {
         };
         guard.confirmed = true;
         validate_reset_guard(&guard, self.w9.repo_gen)?;
-        let Some(repo) = self.repo.as_ref() else {
-            return Err("Git repository is unavailable".to_owned());
-        };
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| tr("git-repo-unavailable"))?;
         let backup_ref = create_pre_reset_backup_ref(repo)?;
         let args = [
             ("short", ArgValue::Str(&guard.short_oid)),
@@ -313,10 +312,10 @@ impl GitLogController {
 
     /// Continues the active multi-step Git operation (`merge`/`rebase`/`cherry-pick`/`revert`).
     pub(crate) fn continue_repo_op(&mut self) -> Result<String, String> {
-        let Some(repo) = self.repo.as_ref() else {
-            return Err("Git repository is unavailable".to_owned());
-        };
-        let Some(plan) = plan_continue_repo_op(repo, self.w9.repo_gen)? else {
+        let repo_gen = self.w9.repo_gen;
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| tr("git-repo-unavailable"))?;
+        let Some(plan) = plan_continue_repo_op(repo, repo_gen)? else {
             return Ok(tr("git-no-conflict-op"));
         };
         self.spawn_menu_op(
@@ -331,9 +330,8 @@ impl GitLogController {
 
     /// Aborts the active multi-step Git operation and refreshes the repository snapshot.
     pub(crate) fn abort_repo_op(&mut self) -> Result<String, String> {
-        let Some(repo) = self.repo.as_ref() else {
-            return Err("Git repository is unavailable".to_owned());
-        };
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| tr("git-repo-unavailable"))?;
         let Some(plan) = plan_abort_repo_op(repo)? else {
             return Ok(tr("git-no-conflict-op"));
         };

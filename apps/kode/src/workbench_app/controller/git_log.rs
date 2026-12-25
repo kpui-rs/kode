@@ -146,6 +146,19 @@ impl GitLogController {
         self.service = service;
     }
 
+    /// Lazily opens `GitCliRepo` on demand so deferred cold starts never break diff or log actions.
+    pub(crate) fn ensure_repo(&mut self) -> Result<(), String> {
+        if self.repo.is_none() {
+            self.repo = GitCliRepo::open(&self.root).ok();
+        }
+        if self.repo.is_none() {
+            let msg = crate::workbench_app::i18n::tr("git-repo-unavailable");
+            self.last_error = Some(msg.clone());
+            return Err(msg);
+        }
+        Ok(())
+    }
+
     /// Lazily schedules refs and the first commit graph page off the UI thread.
     pub(crate) fn ensure_loaded(&mut self) {
         if (self.repo.is_some() || self.service.is_some())
@@ -159,13 +172,8 @@ impl GitLogController {
     /// Reloads refs and the first commit graph page while logging a sanitized console entry.
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
         let started = Instant::now();
-        if self.repo.is_none() {
-            self.repo = GitCliRepo::open(&self.root).ok();
-        }
-        let Some(repo) = self.repo.as_ref() else {
-            self.last_error = Some("Git repository is unavailable".to_owned());
-            return Err("Git repository is unavailable".to_owned());
-        };
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
         match load_refs(repo) {
             Ok(refs) => self.refs = refs,
             Err(error) => {
@@ -216,9 +224,8 @@ impl GitLogController {
     /// Appends the next graph page while preserving active lane continuity and exposing new rows.
     pub(crate) fn load_more(&mut self) -> Result<(), String> {
         let started = Instant::now();
-        let Some(repo) = self.repo.as_ref() else {
-            return Err("Git repository is unavailable".to_owned());
-        };
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
         let prev_len = self.paginator.commits().len();
         match self.paginator.load_next_page(repo) {
             Ok(_) => {
@@ -306,9 +313,8 @@ impl GitLogController {
             return self.select_virtual_uncommitted();
         }
         let started = Instant::now();
-        let Some(repo) = self.repo.as_ref() else {
-            return Err("Git repository is unavailable".to_owned());
-        };
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
         let Some(oid) = self.paginator.handles().resolve(handle).cloned() else {
             return Err("selected commit is no longer loaded".to_owned());
         };
@@ -383,9 +389,8 @@ impl GitLogController {
         let started = Instant::now();
         self.graph_scroll_offset = 0;
         self.details_scroll_offset = 0;
-        let Some(repo) = self.repo.as_ref() else {
-            return Err("Git repository is unavailable".to_owned());
-        };
+        self.ensure_repo()?;
+        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
         match self.paginator.load_next_page(repo) {
             Ok(_) => {
                 self.record_console("git log (filtered)", started, Some(0), "");
