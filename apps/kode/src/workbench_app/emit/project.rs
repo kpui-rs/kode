@@ -3,7 +3,7 @@
 //! Left and right dock shells with independent 32px headers and real panel bodies.
 
 pub(crate) mod commit;
-mod explorer;
+pub(crate) mod explorer;
 mod misc;
 pub(crate) mod outline;
 pub(crate) mod search;

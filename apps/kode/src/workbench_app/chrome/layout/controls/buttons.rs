@@ -83,7 +83,8 @@ pub(super) fn register_button_tiers(
             fixed(27.0),
             Edges::new(Px(0.0), Px(12.0), Px(0.0), Px(12.0)),
             AlignItems::Center,
-        );
+        )
+        .with_justify_content(JustifyContent::Center);
         secondary[index] = secondary_pill(setup, layout, colors)?;
         primary[index] = primary_pill(setup, layout, colors)?;
     }

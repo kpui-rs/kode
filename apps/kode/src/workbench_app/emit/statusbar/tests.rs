@@ -241,3 +241,183 @@ fn inline_ime_composition_routes_clauses_blocks_shortcuts_and_keeps_undo_clean()
     assert_eq!(state.ime_composition, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn statusbar_right_pills_sit_inside_700_to_1280_at_1280x820() {
+    use kpui::prelude::{HeadlessHost, NodeKey, Px, Size, WindowId};
+
+    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let session = crate::fixture::create_workbench_runtime(
+        &settings,
+        host,
+        env!("CARGO_MANIFEST_DIR"),
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("init failed: {e}"));
+    let frame = session.runtime.frame_plan();
+    assert_eq!((frame.viewport().width.0, frame.viewport().height.0), (1280, 820));
+
+    // Regression guard: `Sizing::Percent(100.0)` previously stretched the bar to 128,000 px.
+    let bar_quad = frame
+        .quads()
+        .iter()
+        .find(|q| q.bounds[1] >= 793.0 && q.bounds[3] >= 25.0 && q.bounds[3] <= 27.0)
+        .unwrap_or_else(|| panic!("missing 26px bottom statusbar quad"));
+    assert!(
+        bar_quad.bounds[2] > 1200.0 && bar_quad.bounds[2] <= 1280.5,
+        "statusbar quad width out of viewport: {:?}",
+        bar_quad.bounds
+    );
+
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or_else(|| panic!("missing root scope slots"));
+    let state = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("state read failed: {e}"));
+    let scopes = [session.scope];
+    let palette = state.0.shell.theme.palette();
+    let input = kpui::runtime::CommittedFrameInput::new(
+        session.runtime.kernel(),
+        &scopes,
+        session.runtime.style_table(),
+        &palette,
+        Size::new(Px(1280.0), Px(820.0)),
+        kpui::prelude::ScaleFactor::STANDARD_1X,
+    );
+    let mut pipeline = kpui::runtime::FramePipeline::default();
+    let snapshot = pipeline
+        .project_snapshot(&input)
+        .unwrap_or_else(|e| panic!("project_snapshot failed: {e}"));
+    let root = NodeKey::from_str("kode/statusbar");
+    assert_statusbar_rect(&session, slots, &snapshot, root.child(4), "right_group");
+    for item in [
+        StatusItemId::CodeFontSize,
+        StatusItemId::Language,
+        StatusItemId::Encoding,
+        StatusItemId::Eol,
+        StatusItemId::Indent,
+        StatusItemId::CursorPos,
+    ] {
+        assert_statusbar_rect(
+            &session,
+            slots,
+            &snapshot,
+            root.child(10 + item as u64),
+            item.label(),
+        );
+    }
+}
+
+fn assert_statusbar_rect(
+    session: &crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost>,
+    slots: &[kpui::prelude::Slot],
+    snapshot: &kpui::runtime::DerivedFrameSnapshot,
+    target: kpui::prelude::NodeKey,
+    label: &str,
+) {
+    let slot_idx = slots
+        .iter()
+        .position(|s| s.key == target)
+        .unwrap_or_else(|| panic!("missing statusbar slot {label}"));
+    let node_id = session
+        .runtime
+        .kernel()
+        .committed_scope_node_id(session.scope, slot_idx)
+        .unwrap_or_else(|| panic!("missing node id for {label}"));
+    let rect = snapshot
+        .snapped_bounds()
+        .iter()
+        .find(|(id, _)| *id == node_id)
+        .map(|(_, rect)| *rect)
+        .unwrap_or_else(|| panic!("missing snapped bounds for {label}"));
+    assert!(
+        rect.origin.x.0 >= 700
+            && rect.origin.x.0 + rect.size.width.0 <= 1280
+            && rect.origin.y.0 >= 794
+            && rect.origin.y.0 + rect.size.height.0 <= 820
+            && rect.size.width.0 > 0
+            && rect.size.height.0 > 0,
+        "{label} out of [700..1280, 794..820]: {rect:?}"
+    );
+}
+
+#[test]
+fn layout_geometry_420x300_stays_strictly_in_bounds() {
+    use crate::workbench_app::geometry::{GeometryInput, LayoutGeometry};
+    use crate::workbench_app::layout_prefs::PersistedLayoutPrefs;
+    use kpui::prelude::{Px, Size};
+
+    let geom = LayoutGeometry::compute(
+        Size::new(Px(420.0), Px(300.0)),
+        &PersistedLayoutPrefs::default(),
+        GeometryInput::default(),
+    );
+    let close = geom.window_controls[2];
+    assert!(close.origin.x.0 >= 0.0 && close.origin.x.0 + close.size.width.0 <= 420.0);
+    assert!(geom.right_stripe.origin.x.0 + geom.right_stripe.size.width.0 <= 420.0);
+    assert!(geom.status_bar.origin.y.0 + geom.status_bar.size.height.0 <= 300.0);
+    assert!(geom.editor_area.size.width.0 > 0.0 && geom.editor_area.size.height.0 > 0.0);
+}
+
+#[test]
+fn explorer_collapsed_dir_shows_dirty_dot_from_commit_folders() {
+    use crate::workbench_app::emit::project::explorer::dir_has_dirty_git_entry;
+    use kode_git::FolderStateSummary;
+    use std::collections::BTreeMap;
+
+    let mut folders = BTreeMap::new();
+    folders.insert("src".to_owned(), FolderStateSummary::default());
+    assert!(dir_has_dirty_git_entry(&folders, &[], "src"));
+    assert!(!dir_has_dirty_git_entry(&folders, &[], "docs"));
+    assert!(!dir_has_dirty_git_entry(&folders, &[], "src2"));
+}
+
+#[test]
+fn toasts_anchor_pins_notices_to_bottom_right_above_statusbar() {
+    use kpui::prelude::{HeadlessHost, NodeKey, Px, Size, WindowId};
+
+    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &settings,
+        host,
+        env!("CARGO_MANIFEST_DIR"),
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("init failed: {e}"));
+    // Fire a real theme-preset switch to bridge a Notice toast into `NotificationStore`.
+    let _ = session.dispatch_message(
+        crate::workbench_app::messages::WorkbenchMsg::SettingsH3(
+            crate::workbench_app::messages::settings_h3::SettingsH3Action::SetThemePreset(1)
+                .encode(),
+        ),
+    );
+    let _ = session.runtime.rebuild_frame();
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or_else(|| panic!("missing slots"));
+    let toast_root = NodeKey::from_str("kode/overlay/toasts");
+    let root_slot = slots
+        .iter()
+        .find(|s| s.key == toast_root)
+        .unwrap_or_else(|| panic!("missing toast root slot"));
+    let entry = session
+        .runtime
+        .style_table()
+        .get(root_slot.style)
+        .unwrap_or_else(|e| panic!("missing toast anchor style: {e}"));
+    assert_eq!(entry.layout().padding().bottom, Px(38.0));
+    assert_eq!(entry.layout().padding().right, Px(12.0));
+    assert_eq!(
+        entry.layout().justify_content(),
+        kpui::style::JustifyContent::End
+    );
+    assert_eq!(entry.layout().align_items(), kpui::style::AlignItems::End);
+}

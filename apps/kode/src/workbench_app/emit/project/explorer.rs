@@ -196,9 +196,42 @@ fn emit_row_git_indicator(
 ) {
     if let Some(text) = row.badge {
         writer.text_static(parent.child(5), git_style(context, row.status), text);
-    } else if row.has_children && (row.dirty_descendant || is_dirty_status(row.status)) {
+    } else if row.has_children
+        && (row.dirty_descendant
+            || is_dirty_status(row.status)
+            || has_dirty_git_descendant(context, &row.path))
+    {
         writer.text_static(parent.child(5), context.styles.text.accent, "•");
     }
+}
+
+/// Checks live Git status entries so collapsed parent folders (e.g. `src`) show a dirty dot.
+fn has_dirty_git_descendant(context: &RenderContext<'_>, dir_path: &str) -> bool {
+    dir_has_dirty_git_entry(
+        &context.view.commit_folders,
+        &context.view.commit_entries,
+        dir_path,
+    )
+}
+
+/// Pure helper checking whether any uncommitted Git change sits under `dir_path`.
+pub(crate) fn dir_has_dirty_git_entry(
+    commit_folders: &std::collections::BTreeMap<String, kode_git::FolderStateSummary>,
+    commit_entries: &[kode_git::ChangeTreeEntry],
+    dir_path: &str,
+) -> bool {
+    let normalized = dir_path.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return !commit_entries.is_empty();
+    }
+    if commit_folders.contains_key(trimmed) {
+        return true;
+    }
+    commit_entries.iter().any(|entry| {
+        let p = entry.path().replace('\\', "/");
+        p.starts_with(trimmed) && p.as_bytes().get(trimmed.len()) == Some(&b'/')
+    })
 }
 
 /// Classifies a filename into a crisp visual icon tint category.
