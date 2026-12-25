@@ -74,6 +74,7 @@ pub(crate) struct KodeWorkbench {
     clipboard: FileClipboard,
     show_ignored_files: bool,
     explorer: ExplorerController,
+    workspace_watcher: Option<kode_core::workspace::WorkspaceWatcher>,
     search: SearchPanelController,
     runtime: WorkbenchRuntime,
     commands: CommandRegistry,
@@ -141,7 +142,9 @@ impl KodeWorkbench {
             git, git_log, git_service, w8, startup, root, file_ops,
             clipboard: FileClipboard::default(),
             show_ignored_files: false,
-            explorer, search, runtime, commands, command_leases, pending_actions,
+            explorer,
+            workspace_watcher: None,
+            search, runtime, commands, command_leases, pending_actions,
             #[cfg(test)]
             command_dispatch: _command_dispatch,
             registry,

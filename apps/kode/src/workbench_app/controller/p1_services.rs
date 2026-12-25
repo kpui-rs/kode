@@ -28,6 +28,7 @@ impl KodeWorkbench {
                 wake_qo.notify();
             }));
         self.wake = Some(wake);
+        self.start_workspace_watcher();
     }
 
     /// Signals the host event loop to wake and poll completed background work.
@@ -173,7 +174,8 @@ impl KodeWorkbench {
         let had_error = self.oldest_service_error().is_some();
         let startup_changed = self.poll_startup_hydration();
         let diagnostics_applied = self.lsp.poll_diagnostics();
-        let explorer_applied = self.poll_explorer();
+        let watcher_applied = self.poll_workspace_watcher();
+        let explorer_applied = self.poll_explorer().saturating_add(watcher_applied);
         let search_changed = self.poll_search_changed();
         let terminal_changed = self.terminal.poll_deltas();
         let now = std::time::Instant::now();

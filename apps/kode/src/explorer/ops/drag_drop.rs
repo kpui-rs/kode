@@ -189,13 +189,12 @@ impl ExplorerDragState {
         target_dir: &str,
         expected_gen: u64,
     ) -> Result<DragDropOutcome, DropRejectReason> {
-        let validation = self.validate_drop_target(file_ops, target_dir, expected_gen);
-        let DropValidation::Valid { moves, .. } = validation else {
-            self.cancel_drag();
-            return match validation {
-                DropValidation::Reject(reason) => Err(reason),
-                DropValidation::Valid { .. } => unreachable!(),
-            };
+        let moves = match self.validate_drop_target(file_ops, target_dir, expected_gen) {
+            DropValidation::Valid { moves, .. } => moves,
+            DropValidation::Reject(reason) => {
+                self.cancel_drag();
+                return Err(reason);
+            }
         };
         self.cancel_drag();
         let mut outcome = DragDropOutcome::default();

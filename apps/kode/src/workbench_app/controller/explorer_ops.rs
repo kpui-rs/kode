@@ -16,8 +16,8 @@ use kpui::platform::PlatformCommand;
 use kpui::prelude::WindowId;
 
 pub(crate) use crate::explorer::ops::{
-    ExplorerClipboardMode, ExplorerMenuAction, ExplorerOpError, ExplorerOpsState,
-    ExplorerPasteOutcome, PathRewrite,
+    DragDropOutcome, DropRejectReason, ExplorerClipboardMode, ExplorerDragState,
+    ExplorerMenuAction, ExplorerOpError, ExplorerOpsState, ExplorerPasteOutcome, PathRewrite,
 };
 pub(crate) use crate::explorer::recent::RecentProjectsService;
 
@@ -38,6 +38,7 @@ pub(crate) enum ExplorerMenuDispatch {
 #[derive(Clone, Debug)]
 pub(crate) struct ExplorerOpsController {
     state: ExplorerOpsState,
+    drag: ExplorerDragState,
     recent: RecentProjectsService,
 }
 
@@ -47,6 +48,7 @@ impl ExplorerOpsController {
     pub(crate) fn new(workspace_root: PathBuf, workspace_gen: u64) -> Self {
         Self {
             state: ExplorerOpsState::new(workspace_root, workspace_gen),
+            drag: ExplorerDragState::new(),
             recent: RecentProjectsService::in_memory(),
         }
     }
@@ -60,8 +62,49 @@ impl ExplorerOpsController {
     ) -> Self {
         Self {
             state: ExplorerOpsState::new(workspace_root, workspace_gen),
+            drag: ExplorerDragState::new(),
             recent: RecentProjectsService::load_or_default(recent_store_path),
         }
+    }
+
+    /// Starts a generation-fenced drag-and-drop move session for Explorer rows.
+    #[allow(dead_code, reason = "Invoked by Explorer row pointer-drag handlers")]
+    pub(crate) fn begin_drag(
+        &mut self,
+        sources: Vec<String>,
+        workspace_gen: u64,
+    ) -> Result<(), ExplorerOpError> {
+        self.drag.begin_drag(sources, workspace_gen)
+    }
+
+    /// Updates the hovered destination directory during an active drag-and-drop session.
+    #[allow(dead_code, reason = "Invoked by Explorer row pointer-drag handlers")]
+    pub(crate) fn hover_drop_target(&mut self, target_dir: Option<String>) {
+        self.drag.update_hover(target_dir);
+    }
+
+    /// Cancels any active drag-and-drop session cleanly.
+    #[allow(dead_code, reason = "Invoked by Escape/pointer-cancel handlers")]
+    pub(crate) fn cancel_drag(&mut self) {
+        self.drag.cancel_drag();
+    }
+
+    /// Commits a validated drag-and-drop move batch, returning open-document path rewrites.
+    #[allow(dead_code, reason = "Invoked by Explorer drop handlers")]
+    pub(crate) fn commit_drop(
+        &mut self,
+        file_ops: &FileOpLifecycle,
+        target_dir: &str,
+        expected_gen: u64,
+    ) -> Result<DragDropOutcome, DropRejectReason> {
+        self.drag.commit_drop(file_ops, target_dir, expected_gen)
+    }
+
+    /// Returns the currently hovered drop directory during an active Explorer drag.
+    #[allow(dead_code, reason = "Consumed by Explorer tree drop-target highlight")]
+    #[must_use]
+    pub(crate) fn drag_hover_dir(&self) -> Option<&str> {
+        self.drag.hover_dir()
     }
 
     /// Returns mutable access to the underlying Explorer ops state machine.
@@ -83,6 +126,7 @@ impl ExplorerOpsController {
     /// Advances the workspace root/generation and cancels all stale Explorer ops state.
     pub(crate) fn switch_workspace(&mut self, new_root: PathBuf, new_gen: u64) {
         self.state.switch_workspace(new_root, new_gen);
+        self.drag.switch_workspace(new_gen);
     }
 
     /// Dispatches one clicked context-menu action against the active fenced target.
