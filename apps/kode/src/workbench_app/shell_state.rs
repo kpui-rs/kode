@@ -15,9 +15,7 @@ pub(crate) use self::viewport::{
     ListViewport, PaneScrollOffsets, ScrollRegion, hit_test_scroll_region, side_dock_visible_rows,
 };
 
-pub(crate) use self::settings::{
-    ConfirmCloseChoice, SettingsState, TerminalShellChoice, category_matches_query,
-};
+pub(crate) use self::settings::{ConfirmCloseChoice, SettingsState, TerminalShellChoice};
 pub(crate) use self::statusbar_prefs::{
     MAX_CODE_FONT_SIZE_PX, MIN_CODE_FONT_SIZE_PX, StatusItemId, StatusbarVisibility,
     code_font_line_height_px, next_code_font_quick_cycle,

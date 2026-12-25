@@ -17,10 +17,17 @@ pub mod theme;
 pub mod trust;
 
 pub use config::{
-    ConfigDiagnostic, ConfigSource, ConfigTier, DiagnosticSeverity, ExecutableDescriptor,
-    ExecutableKind, ReloadError, ReloadStage, ResolvedSetting, WorkbenchConfigSnapshot,
-    native_user_settings_path, native_user_settings_path_for, native_user_settings_path_for_os,
-    native_user_settings_path_with, native_user_settings_path_with_os, workspace_settings_path,
+    BUILTIN_KODE_THEMES, ConfigDiagnostic, ConfigSource, ConfigTier, ConfigTier5,
+    DEFAULT_CJK_FALLBACK, DEFAULT_EDITOR_FONT_SIZE_PX, DEFAULT_EDITOR_LINE_HEIGHT_PX,
+    DEFAULT_KEYMAP_PRESET, DEFAULT_THEME_ID, DensityMetrics, DiagnosticSeverity,
+    DiskConflictStatus, EditorFontConfig, EffectiveTieredConfig, ExecutableDescriptor,
+    ExecutableKind, FONT_SIZE_MAX_PX, FONT_SIZE_MIN_PX, FONT_SIZE_PRESETS, MONO_FONT_PRESETS,
+    ModuleFlags, ReloadError, ReloadStage, ResolvedSetting, SETTINGS_SEARCH_DEBOUNCE_MS,
+    SettingsCategory16, TieredConfigMerger, TieredSettingValue, UiDensity,
+    WorkbenchConfigSnapshot, detect_disk_conflict, fnv1a_64_bytes, is_restricted_v5_setting,
+    line_height_for_size, native_user_settings_path, native_user_settings_path_for,
+    native_user_settings_path_for_os, native_user_settings_path_with,
+    native_user_settings_path_with_os, workspace_settings_path,
 };
 pub use dock::{
     DockError, DockPane, DockPreset, EDITOR_PANEL_ID, LAYOUT_COMPAT_PANEL_IDS, LEGACY_PANEL_IDS,

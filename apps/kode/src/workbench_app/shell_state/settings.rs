@@ -1,7 +1,9 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Live nine-category Settings state backed by comment-preserving JSONC editing.
+//! Live Settings state backed by comment-preserving JSONC editing.
+
+mod settings_v5;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -100,6 +102,7 @@ pub(crate) struct SettingsState {
     pub(crate) observed_disk_bytes: Option<Vec<u8>>,
     pub(crate) last_updated_key: Option<String>,
     pub(crate) last_error: Option<String>,
+    pub(crate) v5: settings_v5::SettingsV5State,
 }
 
 impl Default for SettingsState {
@@ -134,6 +137,7 @@ impl Default for SettingsState {
             observed_disk_bytes: None,
             last_updated_key: None,
             last_error: None,
+            v5: settings_v5::SettingsV5State::default(),
         }
     }
 }
@@ -402,9 +406,11 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
     if let Some(v) = root.get("plugins.autoActivate").and_then(|v| v.as_bool()) {
         settings.plugins_auto_activate = v;
     }
+    settings_v5::hydrate_v5(&mut settings.v5, root);
 }
 
-/// Static search keywords for each of the nine Settings categories.
+/// Static search keywords for each of the nine legacy Settings categories.
+#[cfg(test)]
 pub(crate) const CATEGORY_KEYWORDS: [&str; 9] = [
     "外观 主题 深色 浅色 theme dark light appearance",
     "编辑器 字体 字号 缩进 制表符 换行 行号 缩略图 自动保存 editor font tab wrap minimap autosave",
@@ -418,6 +424,7 @@ pub(crate) const CATEGORY_KEYWORDS: [&str; 9] = [
 ];
 
 /// Returns whether category `index` matches the current live Settings search query.
+#[cfg(test)]
 pub(crate) fn category_matches_query(index: usize, label: &str, query: &str) -> bool {
     let trimmed = query.trim().to_ascii_lowercase();
     if trimmed.is_empty() {

@@ -151,9 +151,10 @@ impl KodeWorkbench {
 
     /// Returns whether background Git status refresh is enabled.
     #[cfg(test)]
-    pub(crate) const fn git_auto_refresh(&self) -> bool {
-        self.git_auto_refresh
-    }
+    pub(crate) const fn git_auto_refresh(&self) -> bool { self.git_auto_refresh }
+    /// Exposes the shared Git service handle to unit tests verifying watcher gating.
+    #[cfg(test)]
+    pub(crate) fn git_service_for_test(&self) -> Option<std::sync::Arc<kode_git::SharedGitService>> { self.git_service.clone() }
 
     /// Returns whether a rich preview snapshot is currently mounted in the center card.
     pub(crate) fn has_preview_snapshot(&self) -> bool {

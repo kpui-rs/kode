@@ -66,6 +66,16 @@ pub(super) fn emit_appearance(
                     );
                 },
             );
+            super::widgets::theme_thumbnail_grid_8(writer, context, parent.child(15));
+            setting_row(
+                writer,
+                context,
+                parent.child(16),
+                "界面密度",
+                "Compact / Default / Comfortable（Default 对齐 Kode v5 尺寸）",
+                false,
+                |writer| super::widgets::density_selector(writer, context, parent.child(17)),
+            );
         },
     );
 }
@@ -125,6 +135,7 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
             );
         },
     );
+    super::widgets::font_family_bar(writer, context, parent.child(19));
     setting_row(
         writer,
         context,

@@ -15,11 +15,23 @@ use super::theme::Theme;
 
 mod paths;
 mod resolve;
+pub mod schema_16;
+pub mod tiers;
 pub use paths::{
     native_user_settings_path, native_user_settings_path_for, native_user_settings_path_for_os,
     native_user_settings_path_with, native_user_settings_path_with_os, workspace_settings_path,
 };
 pub(super) use resolve::resolve_packs;
+pub use schema_16::{
+    BUILTIN_KODE_THEMES, DEFAULT_CJK_FALLBACK, DEFAULT_EDITOR_FONT_SIZE_PX,
+    DEFAULT_EDITOR_LINE_HEIGHT_PX, DEFAULT_KEYMAP_PRESET, DEFAULT_THEME_ID, DensityMetrics,
+    EditorFontConfig, FONT_SIZE_MAX_PX, FONT_SIZE_MIN_PX, FONT_SIZE_PRESETS, MONO_FONT_PRESETS,
+    ModuleFlags, SETTINGS_SEARCH_DEBOUNCE_MS, SettingsCategory16, UiDensity, line_height_for_size,
+};
+pub use tiers::{
+    ConfigTier5, DiskConflictStatus, EffectiveTieredConfig, TieredConfigMerger, TieredSettingValue,
+    detect_disk_conflict, fnv1a_64_bytes, is_restricted_v5_setting,
+};
 
 /// Stable settings and contribution precedence from lowest to highest authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

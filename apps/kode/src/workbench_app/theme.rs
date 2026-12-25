@@ -3,6 +3,8 @@
 
 //! Compatibility bridge projecting `crate::theme::KodeThemeId` into `kpui::kit::ThemeColor`.
 
+pub(crate) mod json_import;
+
 use kpui::kit::ThemeColor;
 use kpui::prelude::{Color, Palette};
 
