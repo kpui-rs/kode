@@ -25,8 +25,10 @@ pub(crate) use crate::theme::metrics::{
     BUTTON_GAP, EDITOR_MIN_H, EDITOR_MIN_W, GIT_LOG_DEFAULT, GIT_LOG_MIN, LEFT_DOCK, LEFT_DOCK_MAX,
     LEFT_DOCK_MIN, PANEL_GAP, RADIUS_PANEL, RADIUS_ROW, RIGHT_DOCK, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN,
     STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TAB_HEIGHT, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR,
-    TREE_ROW, WIN_BTN, WIN_CONTROLS_W, WIN_RIGHT_INSET,
+    TREE_ROW, WIN_BTN, WIN_RIGHT_INSET,
 };
+#[cfg(test)]
+pub(crate) use crate::theme::metrics::WIN_CONTROLS_W;
 /// Single-tool dock header height in logical pixels.
 pub(crate) const PANEL_HEADER_H: f32 = 30.0;
 /// Gap between topbar action icons (search/settings) and the window control cluster.
