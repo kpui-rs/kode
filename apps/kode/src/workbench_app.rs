@@ -73,6 +73,7 @@ pub(crate) struct WorkbenchApp {
     last_ime_area: Option<Rect<Px>>,
     pending_capture: CaptureRequest,
     clock_origin: std::time::Instant,
+    backend_bridge: Option<crate::fixture::host::BackendBridge>,
 }
 
 impl WorkbenchApp {
@@ -94,7 +95,17 @@ impl WorkbenchApp {
             last_ime_area: None,
             pending_capture: CaptureRequest::Keep,
             clock_origin: std::time::Instant::now(),
+            backend_bridge: None,
         }
+    }
+
+    /// Attaches the shared backend preference and fallback notice bridge.
+    pub(crate) fn with_backend_bridge(
+        mut self,
+        bridge: crate::fixture::host::BackendBridge,
+    ) -> Self {
+        self.backend_bridge = Some(bridge);
+        self
     }
 
     /// Supplies the actual host viewport, resize cell, and native window identity.
@@ -249,6 +260,9 @@ impl Application for WorkbenchApp {
 
     /// Publishes the active Dark or Light palette so `run_until_close` switches themes live.
     fn desired_palette(&self, state: &Self::State) -> Option<Palette> {
+        if let Some(bridge) = &self.backend_bridge {
+            bridge.set_desired(state.0.shell.settings.v5.render_backend_preference());
+        }
         Some(theme::palette_for_preset(crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id).unwrap_or_else(|| state.0.shell.theme.preset())))
     }
 

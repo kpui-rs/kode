@@ -2,6 +2,8 @@
 
 //! Shared native and headless runtime construction for the stateful Kode workbench.
 
+pub(crate) mod backend_bridge;
+pub(crate) mod bench;
 pub(crate) mod host;
 
 use std::cell::RefCell;
@@ -108,7 +110,9 @@ fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
     let effective_settings = WorkbenchSettings::new()
         .with_font_size_px(f32::from(loaded_settings.font_size))
         .with_tab_spaces(loaded_settings.tab_size);
-    let host = WorkbenchHost::new(host, window_id);
+    let host = WorkbenchHost::new(host, window_id)
+        .with_backend_preference(loaded_settings.v5.render_backend_preference());
+    let backend_bridge = host.backend_bridge();
     {
         let mut wb = controller
             .try_borrow_mut()
@@ -119,7 +123,8 @@ fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
     let viewport = host.viewport();
     let shared = host.viewport_share();
     let app = WorkbenchApp::new(Rc::clone(&controller), &effective_settings)
-        .with_host_context(viewport, shared, window_id);
+        .with_host_context(viewport, shared, window_id)
+        .with_backend_bridge(backend_bridge);
     let mut runtime = AppRuntime::new(app, host)
         .map_err(|error| format!("workbench app registration failed: {error}"))?;
     runtime.register_asset_source(std::sync::Arc::new(crate::icons::KodeAssetSource));
@@ -215,20 +220,43 @@ pub(crate) fn fixture_smoke_summary(
 }
 
 /// Runs the shared workbench application inside the platform-native KPUI host event loop.
+#[allow(dead_code, reason = "Convenience entry point defaulting to settings/auto backend")]
 pub(crate) fn run_native_workbench(
     settings: &WorkbenchSettings,
     descriptor: WindowConfig,
     root: impl AsRef<Path>,
 ) -> Result<(), String> {
+    run_native_workbench_with_backend(settings, descriptor, root, None)
+}
+
+/// Runs the native workbench honoring an optional CLI `--renderer gpu|cpu|auto` override.
+pub(crate) fn run_native_workbench_with_backend(
+    settings: &WorkbenchSettings,
+    descriptor: WindowConfig,
+    root: impl AsRef<Path>,
+    cli_backend: Option<kpui::host::RenderBackendPreference>,
+) -> Result<(), String> {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    let (loaded_settings, prebuilt_controller) = {
+    let (mut loaded_settings, prebuilt_controller) = {
         let _ = settings;
         let loaded = crate::workbench_app::shell_state::SettingsState::load_startup();
         let controller = Rc::new(RefCell::new(KodeWorkbench::new(root)?));
         (loaded, controller)
     };
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let startup_pref = if let Some(pref) = cli_backend {
+        loaded_settings.v5.render_backend = match pref {
+            kpui::host::RenderBackendPreference::Gpu => "gpu",
+            kpui::host::RenderBackendPreference::Cpu => "cpu",
+            _ => "auto",
+        }
+        .to_owned();
+        pref
+    } else {
+        loaded_settings.v5.render_backend_preference()
+    };
     #[cfg(target_os = "windows")]
-    let host = kpui::host::windows::WindowsRuntimeHost::new(descriptor)
+    let host = kpui::host::windows::WindowsRuntimeHost::new_with_backend(descriptor, startup_pref)
         .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
     #[cfg(target_os = "macos")]
     let host = kpui::host::macos::MacosRuntimeHost::new(descriptor)
@@ -238,7 +266,7 @@ pub(crate) fn run_native_workbench(
         .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
-        let _ = (settings, descriptor, root);
+        let _ = (settings, descriptor, root, cli_backend);
         return Err("native Kode desktop launch is unsupported on this target".to_string());
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

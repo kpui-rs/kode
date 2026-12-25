@@ -34,17 +34,25 @@ mod search_panel;
 pub(crate) mod theme;
 mod workbench_app;
 
-use fixture::{DEFAULT_VIEWPORT, WINDOW_TITLE, fixture_smoke_summary, run_native_workbench};
+use fixture::bench::bench_cpu_4k_summary;
+use fixture::{
+    DEFAULT_VIEWPORT, WINDOW_TITLE, fixture_smoke_summary, run_native_workbench_with_backend,
+};
 use kode_core::WorkbenchSettings;
+use kpui::host::RenderBackendPreference;
 use kpui::prelude::WindowConfig;
 use workbench_app::{current_workspace_root, inspect_summary_json};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CliMode {
-    Launch(Option<PathBuf>),
+    Launch {
+        path: Option<PathBuf>,
+        renderer: Option<RenderBackendPreference>,
+    },
     FixtureSmoke,
     CheckConfig,
     InspectSummary,
+    BenchBackend,
 }
 
 /// Validates startup settings before constructing any native window descriptor.
@@ -57,24 +65,75 @@ fn build_startup_window_config(settings: &WorkbenchSettings) -> Result<WindowCon
         .map_err(|error| format!("Kode window descriptor rejected: {error}"))
 }
 
+/// Parses `--renderer` value (`gpu`, `cpu`, `auto`).
+fn parse_renderer_value(raw: &str) -> Result<RenderBackendPreference, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "auto" => Ok(RenderBackendPreference::Auto),
+        "gpu" | "d3d11" => Ok(RenderBackendPreference::Gpu),
+        "cpu" | "software" => Ok(RenderBackendPreference::Cpu),
+        other => Err(format!(
+            "unknown renderer '{other}'. Expected one of: auto, gpu, cpu"
+        )),
+    }
+}
+
 /// Parses public application flags after the private PTY helper switch was handled in `main`.
 fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
-    match args {
-        [] => Ok(CliMode::Launch(None)),
-        [flag] if flag == "--fixture-smoke" => Ok(CliMode::FixtureSmoke),
-        [flag] if flag == "--check-config" => Ok(CliMode::CheckConfig),
-        [flag] if flag == "--inspect-summary" || flag == "--inspect" => {
-            Ok(CliMode::InspectSummary)
+    let usage = "Usage: kode [path] [--renderer auto|gpu|cpu] [--fixture-smoke|--check-config|--inspect-summary|--bench-backend]";
+    let mut path: Option<PathBuf> = None;
+    let mut renderer: Option<RenderBackendPreference> = None;
+    let mut single_mode: Option<CliMode> = None;
+    let mut idx = 0_usize;
+    while idx < args.len() {
+        let arg = args[idx].as_str();
+        if let Some(value) = arg.strip_prefix("--renderer=") {
+            renderer = Some(parse_renderer_value(value)?);
+            idx += 1;
+            continue;
         }
-        [path] if !path.starts_with('-') => Ok(CliMode::Launch(Some(PathBuf::from(path)))),
-        [unknown] => Err(format!(
-            "unknown argument '{unknown}'. Usage: kode [path] [--fixture-smoke|--check-config|--inspect-summary]"
-        )),
-        _ => Err(
-            "expected at most one option. Usage: kode [--fixture-smoke|--check-config|--inspect-summary]"
-                .to_owned(),
-        ),
+        match arg {
+            "--renderer" => {
+                let value = args
+                    .get(idx + 1)
+                    .ok_or_else(|| format!("missing value for '--renderer'. {usage}"))?;
+                renderer = Some(parse_renderer_value(value)?);
+                idx += 2;
+            }
+            "--fixture-smoke" => {
+                single_mode = Some(CliMode::FixtureSmoke);
+                idx += 1;
+            }
+            "--check-config" => {
+                single_mode = Some(CliMode::CheckConfig);
+                idx += 1;
+            }
+            "--inspect-summary" | "--inspect" => {
+                single_mode = Some(CliMode::InspectSummary);
+                idx += 1;
+            }
+            "--bench-backend" => {
+                single_mode = Some(CliMode::BenchBackend);
+                idx += 1;
+            }
+            flag if flag.starts_with('-') => {
+                return Err(format!("unknown argument '{flag}'. {usage}"));
+            }
+            positional if path.is_none() => {
+                path = Some(PathBuf::from(positional));
+                idx += 1;
+            }
+            extra => {
+                return Err(format!("unexpected extra argument '{extra}'. {usage}"));
+            }
+        }
     }
+    if let Some(mode) = single_mode {
+        if path.is_some() || renderer.is_some() {
+            return Err(format!("expected at most one option. {usage}"));
+        }
+        return Ok(mode);
+    }
+    Ok(CliMode::Launch { path, renderer })
 }
 
 /// Runs one CLI mode and returns only its concise machine-readable result.
@@ -95,12 +154,15 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             fixture_smoke_summary(&settings, &descriptor, current_workspace_root()?)
         }
         CliMode::InspectSummary => inspect_summary_json(current_workspace_root()?),
-        CliMode::Launch(path) => {
+        CliMode::BenchBackend => {
+            bench_cpu_4k_summary(&settings, &descriptor, current_workspace_root()?)
+        }
+        CliMode::Launch { path, renderer } => {
             let root = match path {
                 Some(path) => path,
                 None => current_workspace_root()?,
             };
-            run_native_workbench(&settings, descriptor, root)?;
+            run_native_workbench_with_backend(&settings, descriptor, root, renderer)?;
             Ok("Kode closed cleanly.".to_owned())
         }
     }
@@ -158,7 +220,13 @@ mod tests {
     /// Parses the absence of user flags as the real native launch mode.
     #[test]
     fn cli_defaults_to_native_launch_mode() {
-        assert_eq!(parse_cli_args(&[]), Ok(CliMode::Launch(None)));
+        assert_eq!(
+            parse_cli_args(&[]),
+            Ok(CliMode::Launch {
+                path: None,
+                renderer: None
+            })
+        );
     }
 
     /// Parses the bounded one-frame headless smoke mode.
@@ -206,8 +274,30 @@ mod tests {
     fn cli_parses_positional_workspace_path_and_rejects_unknown_flags() {
         assert_eq!(
             parse_cli_args(&[String::from("workspace")]),
-            Ok(CliMode::Launch(Some(PathBuf::from("workspace"))))
+            Ok(CliMode::Launch {
+                path: Some(PathBuf::from("workspace")),
+                renderer: None,
+            })
         );
+        assert_eq!(
+            parse_cli_args(&[
+                String::from("--renderer"),
+                String::from("cpu"),
+                String::from("workspace"),
+            ]),
+            Ok(CliMode::Launch {
+                path: Some(PathBuf::from("workspace")),
+                renderer: Some(RenderBackendPreference::Cpu),
+            })
+        );
+        assert_eq!(
+            parse_cli_args(&[String::from("--renderer=gpu")]),
+            Ok(CliMode::Launch {
+                path: None,
+                renderer: Some(RenderBackendPreference::Gpu),
+            })
+        );
+        assert!(parse_cli_args(&[String::from("--renderer=vulkan")]).is_err());
         let error = match parse_cli_args(&[String::from("--unknown")]) {
             Ok(mode) => panic!("unknown flag unexpectedly parsed as {mode:?}"),
             Err(error) => error,
