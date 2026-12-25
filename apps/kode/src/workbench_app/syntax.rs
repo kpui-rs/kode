@@ -110,7 +110,7 @@ pub(crate) fn visible_editor_lines(
     visible_editor_lines_from(buffer, path, 0, max_lines)
 }
 
-/// Recovers multiline lexer state (such as open Rust/C block comments) above `start_line`.
+/// Recovers multiline lexer state via bounded 64-line checkpoint steps (never scanning past budget).
 fn recover_lexer_state(buffer: &TextBuffer, path: &str, start_line: u64) -> LexerState {
     if start_line == 0 {
         return LexerState::INITIAL;
@@ -132,7 +132,7 @@ fn recover_lexer_state(buffer: &TextBuffer, path: &str, start_line: u64) -> Lexe
             break;
         }
         sink.clear();
-        state = lexer.tokenize_fragment(&slice.text, state, &mut sink, true);
+        state = lexer.tokenize_line_capped(&slice.text, state, &mut sink);
     }
     state
 }
@@ -252,6 +252,8 @@ fn trim_to_utf8_boundaries(bytes: &[u8]) -> (String, usize) {
 }
 
 /// Projects one line into non-overlapping semantic ranges on exact grapheme boundaries.
+///
+/// Lines exceeding `kode_editor::syntax::MAX_MINIFIED_LINE_CHARS` degrade cleanly to plain text.
 pub(crate) fn syntax_line(
     path: &str,
     text: &str,
@@ -260,7 +262,7 @@ pub(crate) fn syntax_line(
     let language = Language::from_path(path);
     let mut highlights = Vec::new();
     if let Some(lexer) = language.map(FastLexer::new) {
-        *state = lexer.tokenize_fragment(text, *state, &mut highlights, true);
+        *state = lexer.tokenize_line_capped(text, *state, &mut highlights);
     }
     grapheme_safe_spans(text, &highlights, path)
 }
@@ -274,30 +276,23 @@ fn syntax_line_slice(
     syntax_line(path, text, state)
 }
 
-/// Returns the statusbar language name with an explicit Plain Text fallback.
+/// Returns the statusbar language name covering all 26 built-in languages with Plain Text fallback.
 pub(crate) fn language_label(path: &str) -> &'static str {
-    match Language::from_path(path) {
-        Some(Language::Rust) => "Rust",
-        Some(Language::C) => "C",
-        Some(Language::Cpp) => "C++",
-        Some(Language::JavaScript) => "JavaScript",
-        Some(Language::TypeScript) => "TypeScript",
-        Some(Language::Jsx) => "JSX",
-        Some(Language::Tsx) => "TSX",
-        Some(Language::Python) => "Python",
-        Some(Language::Go) => "Go",
-        Some(Language::Json) => "JSON",
-        Some(Language::Toml) => "TOML",
-        Some(Language::Markdown) => "Markdown",
-        Some(Language::Shell) => "Shell",
-        Some(Language::Sql) => "SQL",
-        Some(Language::Css) => "CSS",
-        Some(Language::Html) => "HTML",
-        Some(Language::Dockerfile) => "Dockerfile",
-        Some(Language::Makefile) => "Makefile",
-        Some(Language::CMake) => "CMake",
-        _ => "Plain Text",
-    }
+    Language::from_path(path).map_or("Plain Text", Language::display_name)
+}
+
+/// Returns the statusbar language name using path lookup with optional first-line shebang fallback.
+#[allow(dead_code, reason = "Used when document first-line shebang detection is wired")]
+pub(crate) fn language_label_for(path: &str, first_line: Option<&str>) -> &'static str {
+    Language::from_path_or_shebang(path, first_line).map_or("Plain Text", Language::display_name)
+}
+
+/// Exposes the active `kode_editor::syntax::HighlightCache` and LSP `SemanticTokenOverlay` pair.
+#[allow(dead_code, reason = "Session holder for async incremental highlight queries")]
+#[derive(Debug, Default)]
+pub(crate) struct HighlightSession {
+    pub(crate) cache: kode_editor::HighlightCache,
+    pub(crate) semantic_overlay: kode_editor::syntax::SemanticTokenOverlay,
 }
 
 /// Returns true only for the two Markdown extensions that expose the v7 preview eye.

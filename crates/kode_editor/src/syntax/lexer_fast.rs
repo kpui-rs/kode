@@ -45,6 +45,22 @@ impl FastLexer {
     ) -> LexerState {
         tokenize_fragment(self.language, fragment, state_in, out, final_fragment)
     }
+
+    /// Tokenizes one line, degrading to plain text when exceeding `MAX_MINIFIED_LINE_CHARS`.
+    pub fn tokenize_line_capped(
+        &self,
+        line: &str,
+        state_in: LexerState,
+        out: &mut Vec<HighlightSpan>,
+    ) -> LexerState {
+        if line.len() > super::MAX_MINIFIED_LINE_CHARS.saturating_mul(4)
+            || line.chars().count() > super::MAX_MINIFIED_LINE_CHARS
+        {
+            out.clear();
+            return state_in;
+        }
+        self.tokenize_fragment(line, state_in, out, true)
+    }
 }
 
 impl SyntaxBackend for FastLexer {

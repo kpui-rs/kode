@@ -1,9 +1,12 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Code-folding state projection, caret grapheme snapping, and editor chrome strip emission.
+//! Code-folding state projection, SVG chevron helper, caret grapheme snapping, and editor strips.
 
-use kpui::prelude::{NodeKey, SlotWriter};
+use std::collections::BTreeSet;
+
+use kode_editor::FoldingMap;
+use kpui::prelude::{IconId, NodeKey, Route, SlotWriter, StyleId};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::folding_minimap::{FoldRange, FoldState, detect_fold_ranges};
@@ -11,7 +14,34 @@ use super::helpers::{emit_minimap, emit_scrollbar};
 use crate::workbench_app::controller::editor_line_budget;
 use crate::workbench_app::emit::common::RenderContext;
 
+/// Builds document-line-indexed fold ranges from a full-document `FoldingMap` while retaining collapse anchors.
+#[allow(dead_code, reason = "Direct full-doc FoldingMap entry point for emit/editor.rs")]
+#[must_use]
+pub(crate) fn build_doc_folds_from_map(
+    map: &FoldingMap,
+    collapsed_anchors: &BTreeSet<usize>,
+) -> (Vec<FoldRange>, FoldState) {
+    let ranges: Vec<FoldRange> = map
+        .regions()
+        .iter()
+        .map(|r| FoldRange {
+            start_line: r.start_line().saturating_add(1) as usize,
+            end_line: r.end_line().saturating_add(1) as usize,
+        })
+        .collect();
+    let mut folds = FoldState::default();
+    for range in &ranges {
+        if collapsed_anchors.contains(&range.start_line) {
+            folds.toggle_range(range.start_line, range.end_line);
+        }
+    }
+    (ranges, folds)
+}
+
 /// Builds document-line-indexed fold ranges and synced fold state for visible editor lines.
+///
+/// Preserves off-viewport collapsed regions stored on `W10State::editor_folds` so scrolling past
+/// the header of a long block keeps its fold range intact.
 pub(super) fn build_doc_folds(context: &RenderContext<'_>) -> (Vec<FoldRange>, FoldState) {
     let lines = &context.view.editor_lines;
     let text_refs: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
@@ -33,7 +63,58 @@ pub(super) fn build_doc_folds(context: &RenderContext<'_>) -> (Vec<FoldRange>, F
     (ranges, folds)
 }
 
-/// Emits optional clickable density minimap and proportional overlay scrollbar beside editor lines.
+/// Input descriptor for emitting a `10.0px` SVG fold chevron button.
+#[allow(dead_code, reason = "Ready hook replacing ASCII chevron in WP-D1b-owned emit/editor.rs")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FoldChevronArgs {
+    pub(crate) line_number: u64,
+    pub(crate) collapsed: bool,
+    pub(crate) end_line: usize,
+    pub(crate) fold_slot_style: StyleId,
+    pub(crate) icon_style: StyleId,
+    pub(crate) toggle_route: Route<u64>,
+}
+
+/// Emits a `10.0px` vector SVG chevron icon replacing ASCII `>`/`v` fold indicators.
+#[allow(dead_code, reason = "Ready hook replacing ASCII chevron in WP-D1b-owned emit/editor.rs")]
+pub(crate) fn emit_fold_chevron_svg(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    args: FoldChevronArgs,
+) {
+    let icon = if args.collapsed {
+        IconId::ChevronRight
+    } else {
+        IconId::ChevronDown
+    };
+    let packed = (args.line_number << 32) | (args.end_line as u64 & 0xFFFF_FFFF);
+    writer.begin_container(node, args.fold_slot_style);
+    writer.on_click(args.toggle_route.bind(packed));
+    writer.icon(node.child(1), icon, args.icon_style);
+    writer.end();
+}
+
+/// Emits the inline collapsed summary pill (`⋯ N lines`) after a folded header line.
+#[allow(dead_code, reason = "Ready hook for emit/editor.rs collapsed indicator pill")]
+pub(crate) fn emit_collapsed_pill(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    line_number: u64,
+    end_line: usize,
+    pill_style: StyleId,
+    text_style: StyleId,
+    toggle_route: Route<u64>,
+) {
+    let hidden = end_line.saturating_sub(line_number as usize);
+    let label = format!("⋯ {hidden} lines");
+    let packed = (line_number << 32) | (end_line as u64 & 0xFFFF_FFFF);
+    writer.begin_container(node, pill_style);
+    writer.on_click(toggle_route.bind(packed));
+    writer.text_styled(node.child(1), text_style, &label);
+    writer.end();
+}
+
+/// Emits optional clickable document-wide minimap and proportional overlay scrollbar beside editor lines.
 pub(super) fn emit_editor_chrome_strips(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

@@ -11,6 +11,8 @@ use kpui::prelude::{
 use kpui::style::AlignItems;
 use kpui::types::{Color, Corners, StateMask};
 
+use kode_editor::minimap::{MINIMAP_WIDTH_PX, MinimapSnapshot};
+
 use super::MinimapBand;
 use crate::workbench_app::chrome::{column, grow};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -37,7 +39,7 @@ impl MinimapBandStyles {
                 StyleEntry::new()
                     .with_layout(
                         column(
-                            Sizing::Fixed(Px(52.0)),
+                            Sizing::Fixed(Px(MINIMAP_WIDTH_PX)),
                             grow(),
                             Edges::new(Px(4.0), Px(4.0), Px(4.0), Px(4.0)),
                             AlignItems::Stretch,
@@ -65,6 +67,24 @@ impl MinimapBandStyles {
             changed,
         })
     }
+}
+
+/// Converts a document-wide `MinimapSnapshot` into renderer bands covering the full file.
+#[must_use]
+pub(crate) fn snapshot_to_bands(snapshot: &MinimapSnapshot) -> Vec<MinimapBand> {
+    snapshot
+        .blocks()
+        .iter()
+        .map(|block| {
+            let density_0_to_4 = ((u16::from(block.density()) * 4) / 255).min(4) as u8;
+            MinimapBand {
+                start_line: block.first_line().saturating_add(1) as usize,
+                end_line: block.end_line() as usize,
+                density_0_to_4,
+                has_change: false,
+            }
+        })
+        .collect()
 }
 
 /// Emits clickable density minimap bands jumping to each band's `start_line`.

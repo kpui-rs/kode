@@ -9,16 +9,27 @@
 use kode_buffer::{ByteOffset, DocumentRevision};
 
 mod cache;
+pub mod color_literal;
 mod lexer_fast;
+pub mod oklch;
 mod source;
 mod stream;
+pub mod tokens;
 
 pub use cache::{
     HighlightCache, HighlightCacheStats, SyntaxCancellation, SyntaxEdit, SyntaxMetrics,
     SyntaxProgress, SyntaxSplice, SyntaxWorkBudget,
 };
+pub use color_literal::{
+    ColorFormat, ColorLiteral, ColorPickerState, RgbaF32, detect_color_literals, format_color,
+};
 pub use lexer_fast::{FastLexer, Language, LanguageResolution};
 pub use source::{SyntaxError, SyntaxSource};
+pub use tokens::{
+    MAX_MINIFIED_LINE_CHARS, MIN_CODE_CONTRAST, MIN_COMMENT_CONTRAST, OklchColor, RgbColor,
+    SemanticTokenKind, SemanticTokenOverlay, SemanticTokenPalette, SemanticTokenSpan,
+    SyntaxBaseColors, contrast_ratio, ensure_contrast, oklch_to_srgb, srgb_to_oklch,
+};
 
 /// Maximum number of physical lines processed by one incremental worker slice.
 pub const MAX_LEX_LINES_PER_STEP: usize = 2_048;

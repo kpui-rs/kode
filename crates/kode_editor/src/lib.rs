@@ -401,3 +401,6 @@ mod syntax_acceptance;
 #[cfg(test)]
 #[path = "tests/view.rs"]
 mod view_acceptance;
+#[cfg(test)]
+#[path = "tests/wp_d2.rs"]
+mod wp_d2_tests;

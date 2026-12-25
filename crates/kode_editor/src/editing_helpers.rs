@@ -118,6 +118,7 @@ pub const fn comment_prefix_for(
         Language::Rust
         | Language::C
         | Language::Cpp
+        | Language::CSharp
         | Language::Java
         | Language::Kotlin
         | Language::JavaScript
@@ -131,6 +132,7 @@ pub const fn comment_prefix_for(
         | Language::Yaml
         | Language::GitIgnore
         | Language::Shell
+        | Language::PowerShell
         | Language::Dockerfile
         | Language::Makefile
         | Language::CMake => Some(("# ", "")),
