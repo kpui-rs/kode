@@ -387,6 +387,127 @@ function Invoke-CaseE2E00MissingAssets {
     }
 }
 
+function Get-RgbDistance {
+    param($A, $B)
+    $dr = [double]($A.R - $B.R)
+    $dg = [double]($A.G - $B.G)
+    $db = [double]($A.B - $B.B)
+    return [math]::Sqrt($dr * $dr + $dg * $dg + $db * $db)
+}
+
+function Get-RgbChroma {
+    param($Color)
+    $mx = [math]::Max($Color.R, [math]::Max($Color.G, $Color.B))
+    $mn = [math]::Min($Color.R, [math]::Min($Color.G, $Color.B))
+    return ($mx - $mn)
+}
+
+function Test-SyntaxHighlightPixels {
+    # Verifies real rendered RGB colors for comment (line 1), keyword (lines 2-3),
+    # and string literal (line 3) in the E2E-12 scratch src/main.rs screenshot.
+    param([Parameter(Mandatory)][string]$PngPath)
+    if (-not (Test-Path -LiteralPath $PngPath)) {
+        return [pscustomobject]@{ Ok = $false; Detail = 'missing_screenshot'; KeywordRgb = ''; StringRgb = ''; CommentRgb = '' }
+    }
+    Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+    $bmp = [System.Drawing.Bitmap]::new($PngPath)
+    try {
+        $w = $bmp.Width
+        $h = $bmp.Height
+        $bg = $bmp.GetPixel([int]($w * 0.72), [int]($h * 0.55))
+        $xStart = [int]($w * 0.295)
+        $xEnd = [int]($w * 0.65)
+        $yStart = [int]($h * 0.088)
+        $yEnd = [int]($h * 0.30)
+
+        $bands = [System.Collections.Generic.List[object]]::new()
+        $inBand = $false
+        $by0 = 0
+        for ($y = $yStart; $y -lt $yEnd; $y++) {
+            $cnt = 0
+            for ($x = $xStart; $x -lt $xEnd; $x += 2) {
+                if ((Get-RgbDistance ($bmp.GetPixel($x, $y)) $bg) -gt 48) { $cnt++ }
+            }
+            if (-not $inBand -and $cnt -ge 6) {
+                $inBand = $true
+                $by0 = $y
+            } elseif ($inBand -and $cnt -lt 3) {
+                $inBand = $false
+                if (($y - $by0) -ge 6 -and ($y - $by0) -le 50) {
+                    $bands.Add([pscustomobject]@{ Y0 = $by0; Y1 = $y - 1 })
+                }
+            }
+        }
+        if ($bands.Count -lt 3) {
+            return [pscustomobject]@{ Ok = $false; Detail = "insufficient_code_bands=$($bands.Count)"; KeywordRgb = ''; StringRgb = ''; CommentRgb = '' }
+        }
+
+        $bandSamples = [System.Collections.Generic.List[object]]::new()
+        for ($bi = 0; $bi -lt 3; $bi++) {
+            $band = $bands[$bi]
+            $bandHeight = $band.Y1 - $band.Y0 + 1
+            $colCounts = @{}
+            $raw = [System.Collections.Generic.List[object]]::new()
+            for ($y = $band.Y0; $y -le $band.Y1; $y++) {
+                for ($x = $xStart; $x -lt $xEnd; $x++) {
+                    $c = $bmp.GetPixel($x, $y)
+                    $dist = Get-RgbDistance $c $bg
+                    if ($dist -gt 60) {
+                        $raw.Add([pscustomobject]@{ X = $x; C = $c; Chroma = (Get-RgbChroma $c); Dist = $dist })
+                        $colCounts[$x] = $(if ($colCounts.ContainsKey($x)) { $colCounts[$x] + 1 } else { 1 })
+                    }
+                }
+            }
+            # Exclude vertical caret columns spanning nearly the full band height.
+            $pxs = @($raw | Where-Object { $colCounts[$_.X] -lt [int]($bandHeight * 0.85) })
+            if ($pxs.Count -eq 0) {
+                $bandSamples.Add($null)
+                continue
+            }
+            $minX = ($pxs | Measure-Object -Property X -Minimum).Minimum
+            $maxX = ($pxs | Measure-Object -Property X -Maximum).Maximum
+            $span = [math]::Max(1, ($maxX - $minX))
+            $leftTop = $pxs | Where-Object { $_.X -le ($minX + [int]($span * 0.25)) } | Sort-Object { $_.Chroma * 1.5 + $_.Dist * 0.3 } -Descending | Select-Object -First 1
+            $rightTop = $pxs | Where-Object { $_.X -ge ($minX + [int]($span * 0.65)) } | Sort-Object { $_.Chroma * 1.5 + $_.Dist * 0.3 } -Descending | Select-Object -First 1
+            $anyTop = $pxs | Sort-Object { $_.Chroma * 1.2 + $_.Dist * 0.4 } -Descending | Select-Object -First 1
+            $bandSamples.Add([pscustomobject]@{ Left = $leftTop; Right = $rightTop; Any = $anyTop })
+        }
+
+        $cmt = if ($null -ne $bandSamples[0]) { $bandSamples[0].Any } else { $null }
+        $kwPub = if ($null -ne $bandSamples[1]) { $bandSamples[1].Left } else { $null }
+        $kwLet = if ($null -ne $bandSamples[2]) { $bandSamples[2].Left } else { $null }
+        $strLit = if ($null -ne $bandSamples[2]) { $bandSamples[2].Right } else { $null }
+        if ($null -eq $cmt -or $null -eq $kwPub -or $null -eq $kwLet -or $null -eq $strLit) {
+            return [pscustomobject]@{ Ok = $false; Detail = 'missing_token_cluster'; KeywordRgb = ''; StringRgb = ''; CommentRgb = '' }
+        }
+
+        $cmtDistBg = Get-RgbDistance $cmt.C $bg
+        $cmtIsNeutralWhite = ($cmt.C.R -ge 205 -and $cmt.C.G -ge 205 -and $cmt.C.B -ge 205 -and $cmt.Chroma -lt 15)
+        $kwStrDist = Get-RgbDistance $kwLet.C $strLit.C
+        $cmtKwDist = Get-RgbDistance $cmt.C $kwLet.C
+        $cmtStrDist = Get-RgbDistance $cmt.C $strLit.C
+
+        $ok = ($kwPub.Chroma -ge 30) -and ($kwLet.Chroma -ge 30) -and ($strLit.Chroma -ge 30) `
+            -and ($kwStrDist -ge 55) -and ($cmtDistBg -ge 50) -and (-not $cmtIsNeutralWhite) `
+            -and ($cmtKwDist -ge 45) -and ($cmtStrDist -ge 45)
+
+        $kwDesc = "$($kwLet.C.R),$($kwLet.C.G),$($kwLet.C.B)"
+        $pubDesc = "$($kwPub.C.R),$($kwPub.C.G),$($kwPub.C.B)"
+        $strDesc = "$($strLit.C.R),$($strLit.C.G),$($strLit.C.B)"
+        $cmtDesc = "$($cmt.C.R),$($cmt.C.G),$($cmt.C.B)"
+        $detail = "pub=($pubDesc,chr=$($kwPub.Chroma)) let=($kwDesc,chr=$($kwLet.Chroma)) str=($strDesc,chr=$($strLit.Chroma)) cmt=($cmtDesc,chr=$($cmt.Chroma)) kw_str_dist=$([math]::Round($kwStrDist,1)) cmt_kw_dist=$([math]::Round($cmtKwDist,1)) cmt_str_dist=$([math]::Round($cmtStrDist,1))"
+        return [pscustomobject]@{
+            Ok         = $ok
+            Detail     = $detail
+            KeywordRgb = $kwDesc
+            StringRgb  = $strDesc
+            CommentRgb = $cmtDesc
+        }
+    } finally {
+        $bmp.Dispose()
+    }
+}
+
 function Invoke-CaseE2E12SyntaxGrammar {
     param([string]$Exe, [string]$Backend, [string]$RunRoot, [string]$ShotDir, [ref]$TrackedPids)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -395,6 +516,7 @@ function Invoke-CaseE2E12SyntaxGrammar {
     $hasRustDll = Test-Path -LiteralPath (Join-Path $exeDir 'grammars/rust.dll')
 
     $readyOk = $null
+    $readyPx = [pscustomobject]@{ Ok = $false; Detail = 'skipped'; KeywordRgb = ''; StringRgb = ''; CommentRgb = '' }
     $shotReady = Join-Path $ShotDir "E2E-12-ready-$Backend-en-US.png"
     if ($hasRustDll) {
         $sessR = New-CuaSessionLabel -Prefix "e2e12r-$Backend"
@@ -416,7 +538,9 @@ function Invoke-CaseE2E12SyntaxGrammar {
                     Start-Sleep -Milliseconds 400
                 }
                 $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessR; pid = $launchR.Pid; window_id = $launchR.WindowId; screenshot_out_file = $shotReady; include_accessibility_tree = $true }
-                $readyOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Tree-sitter|Change language mode: Rust"')
+                $readyTextOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Tree-sitter|Change language mode: Rust"')
+                $readyPx = Test-SyntaxHighlightPixels -PngPath $shotReady
+                $readyOk = $readyTextOk -and $readyPx.Ok
             }
         } finally {
             $null = Stop-OwnPid -ProcessId $launchR.Pid -Session $sessR
@@ -433,6 +557,7 @@ function Invoke-CaseE2E12SyntaxGrammar {
     $TrackedPids.Value.Add($launchF.Pid)
     $shotFallback = Join-Path $ShotDir "E2E-12-fallback-$Backend-en-US.png"
     $fallbackOk = $false
+    $fallbackPx = [pscustomobject]@{ Ok = $false; Detail = 'not_run'; KeywordRgb = ''; StringRgb = ''; CommentRgb = '' }
     try {
         if ($null -ne $launchF.WindowId) {
             Start-Sleep -Milliseconds 400
@@ -449,7 +574,9 @@ function Invoke-CaseE2E12SyntaxGrammar {
                 Start-Sleep -Milliseconds 400
             }
             $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessF; pid = $launchF.Pid; window_id = $launchF.WindowId; screenshot_out_file = $shotFallback; include_accessibility_tree = $true }
-            $fallbackOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Fallback|Built-in fallback')
+            $fallbackTextOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Fallback|Built-in fallback')
+            $fallbackPx = Test-SyntaxHighlightPixels -PngPath $shotFallback
+            $fallbackOk = $fallbackTextOk -and $fallbackPx.Ok
         }
     } finally {
         $null = Stop-OwnPid -ProcessId $launchF.Pid -Session $sessF
@@ -458,8 +585,9 @@ function Invoke-CaseE2E12SyntaxGrammar {
     if ($hasRustDll) { $shots = @($shotReady) + $shots }
     $ok = $fallbackOk -and (-not $hasRustDll -or ($readyOk -eq $true))
     $status = if ($ok -and $hasRustDll) { 'PASS' } elseif ($ok) { 'SKIP' } else { 'FAIL' }
-    $reason = if (-not $ok) { "ready=$readyOk,fallback=$fallbackOk" } elseif (-not $hasRustDll) { 'rust_dll_not_beside_exe' } else { '' }
-    return New-CaseResult -Id 'E2E-12' -Status $status -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail "has_rust_dll=$hasRustDll ready_ok=$readyOk fallback_ok=$fallbackOk" -Screenshots $shots
+    $reason = if (-not $ok) { "ready=$readyOk,ready_px=$($readyPx.Ok),fallback=$fallbackOk,fallback_px=$($fallbackPx.Ok)" } elseif (-not $hasRustDll) { 'rust_dll_not_beside_exe' } else { '' }
+    $detail = "has_rust_dll=$hasRustDll ready_ok=$readyOk ready_px=[$($readyPx.Detail)] fallback_ok=$fallbackOk fallback_px=[$($fallbackPx.Detail)]"
+    return New-CaseResult -Id 'E2E-12' -Status $status -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail $detail -Screenshots $shots -Metrics @{ ready_kw_rgb = $readyPx.KeywordRgb; ready_str_rgb = $readyPx.StringRgb; ready_cmt_rgb = $readyPx.CommentRgb; fallback_kw_rgb = $fallbackPx.KeywordRgb; fallback_str_rgb = $fallbackPx.StringRgb; fallback_cmt_rgb = $fallbackPx.CommentRgb }
 }
 
 function Invoke-CaseE2E13IdleCpuAndKeyboard {

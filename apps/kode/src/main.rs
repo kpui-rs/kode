@@ -158,6 +158,53 @@ fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
     })
 }
 
+/// Checks whether an environment variable holds a non-empty value.
+fn env_var_is_non_empty(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+/// Checks whether a boolean-style environment flag is enabled (`1`, `true`, etc.).
+fn env_flag_is_enabled(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| {
+        let trimmed = value.trim();
+        !trimmed.is_empty() && trimmed != "0" && !trimmed.eq_ignore_ascii_case("false")
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IsolationSource {
+    CliFlag,
+    KodeHome,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GuardReason {
+    DebugBuild,
+    E2eEnv,
+    CiEnv,
+}
+
+/// Refuses unisolated GUI launches in debug, E2E, or CI runs so real user data stays untouched.
+fn ensure_isolated_user_data_dir(
+    isolation: IsolationSource,
+    guard_reason: Option<GuardReason>,
+) -> Result<(), String> {
+    if guard_reason.is_none() || isolation != IsolationSource::None {
+        return Ok(());
+    }
+    let reason = match guard_reason {
+        Some(GuardReason::DebugBuild) => "debug build",
+        Some(GuardReason::E2eEnv) => "KODE_E2E",
+        Some(GuardReason::CiEnv) => "CI",
+        None => "guarded run",
+    };
+    Err(format!(
+        "Refusing unisolated GUI launch ({reason}): pass --user-data-dir <temp-dir> or set \
+         KODE_HOME so real user data stays untouched."
+    ))
+}
+
 /// Runs one CLI mode and returns only its concise machine-readable result.
 #[cold]
 #[inline(never)]
@@ -186,6 +233,23 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             renderer,
             user_data_dir,
         } => {
+            let isolation = if user_data_dir.is_some() {
+                IsolationSource::CliFlag
+            } else if env_var_is_non_empty("KODE_HOME") {
+                IsolationSource::KodeHome
+            } else {
+                IsolationSource::None
+            };
+            let guard_reason = if cfg!(debug_assertions) {
+                Some(GuardReason::DebugBuild)
+            } else if env_flag_is_enabled("KODE_E2E") {
+                Some(GuardReason::E2eEnv)
+            } else if env_flag_is_enabled("CI") {
+                Some(GuardReason::CiEnv)
+            } else {
+                None
+            };
+            ensure_isolated_user_data_dir(isolation, guard_reason)?;
             if let Some(dir) = user_data_dir {
                 let _ = kode_core::workbench::set_user_data_dir_override(dir);
             }
@@ -374,5 +438,20 @@ mod tests {
             .find("dispatch_cli(&args)")
             .unwrap_or_else(|| panic!("user CLI dispatch was not found"));
         assert!(pty < reference && reference < cli);
+    }
+
+    /// Refuses unisolated GUI launches in debug, E2E, or CI environments and allows explicit overrides.
+    #[test]
+    fn launch_guard_requires_isolation_in_debug_e2e_or_ci() {
+        for reason in [
+            GuardReason::DebugBuild,
+            GuardReason::E2eEnv,
+            GuardReason::CiEnv,
+        ] {
+            assert!(ensure_isolated_user_data_dir(IsolationSource::None, Some(reason)).is_err());
+            assert!(ensure_isolated_user_data_dir(IsolationSource::CliFlag, Some(reason)).is_ok());
+            assert!(ensure_isolated_user_data_dir(IsolationSource::KodeHome, Some(reason)).is_ok());
+        }
+        assert!(ensure_isolated_user_data_dir(IsolationSource::None, None).is_ok());
     }
 }
