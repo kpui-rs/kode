@@ -4,8 +4,16 @@
 //! Daily editor operations: selection replacement, delete forward, undo/redo, bounded find,
 //! mouse hit-testing, word selection, line moves, and safe auto-save.
 
+mod editing;
 mod history;
+mod pointer;
 mod search;
+mod search_scan;
+
+#[cfg(test)]
+pub(crate) use self::editing::CharInsertOutcome;
+#[cfg(test)]
+pub(crate) use self::search::FindOptions;
 
 use kode_buffer::{
     BufferError, ByteOffset, EditTransaction, SearchDirection, TextBuffer, UndoTree,
@@ -49,7 +57,7 @@ impl KodeWorkbench {
     }
 
     /// Applies one replacement edit while recording an explicit post-edit caret when supplied.
-    fn apply_tracked_edit_with_cursor(
+    pub(super) fn apply_tracked_edit_with_cursor(
         &mut self,
         start: ByteOffset,
         end: ByteOffset,
@@ -476,3 +484,5 @@ fn active_line_range(buffer: &TextBuffer, state: super::cursor::ViewCursorState)
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod w7_tests;

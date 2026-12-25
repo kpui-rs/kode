@@ -4,8 +4,27 @@
 //! Daily editor keybindings, clipboard bridge, inline find bar, Git log filter, and auto-save.
 
 mod clipboard;
+mod find_replace;
+mod pointer;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};
+#[allow(
+    unused_imports,
+    reason = "Public-crate Wave 7B Find & Replace hooks wired by Integration Owner"
+)]
+pub(crate) use self::find_replace::{
+    FindReplaceState, handle_find_replace_key, handle_find_replace_text, replace_all_with_state,
+    replace_current_with_state, run_find_with_state,
+};
+#[allow(
+    unused_imports,
+    reason = "Public-crate Wave 7B pointer/IME hooks wired by Integration Owner"
+)]
+pub(crate) use self::pointer::{
+    EditorPointerTarget, compute_ime_cursor_area, handle_horizontal_wheel,
+    handle_ime_composition_change, handle_pointer_cancel_or_blur, handle_pointer_down,
+    handle_pointer_move, handle_pointer_up, resolve_pointer_target,
+};
 use kode_buffer::SearchDirection;
 use kpui::platform::PlatformCommand;
 
@@ -20,13 +39,16 @@ const VK_DELETE: u32 = 0x2E;
 const VK_F3: u32 = 0x72;
 const VK_A: u32 = 0x41;
 const VK_C: u32 = 0x43;
+const VK_D: u32 = 0x44;
 const VK_F: u32 = 0x46;
+const VK_H: u32 = 0x48;
 const VK_N: u32 = 0x4E;
 const VK_V: u32 = 0x56;
 const VK_W: u32 = 0x57;
 const VK_X: u32 = 0x58;
 const VK_Y: u32 = 0x59;
 const VK_Z: u32 = 0x5A;
+const VK_OEM_2: u32 = 0xBF;
 
 /// Routes editor `Ctrl`, `Ctrl+Shift`, `Alt`, `Shift+nav`, and `Delete` actions.
 pub(super) fn handle_editor_key(
@@ -99,6 +121,24 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
             state.shell.w6.open_find();
             state.shell.active_input = ActiveInput::EditorFind;
             Some(true)
+        }
+        VK_H if editor_owns_input(state) => {
+            state.shell.suppress_ctrl_char = Some('h');
+            state.shell.w6.open_find();
+            state.shell.active_input = ActiveInput::EditorFind;
+            Some(true)
+        }
+        VK_D if editor_owns_input(state) => {
+            state.shell.suppress_ctrl_char = Some('d');
+            Some(with_notice(state, |c| {
+                c.select_next_occurrence().map(|_| ())
+            }))
+        }
+        VK_OEM_2 if editor_owns_input(state) => {
+            state.shell.suppress_ctrl_char = Some('/');
+            Some(with_notice(state, |c| {
+                c.toggle_line_comment_active().map(|_| ())
+            }))
         }
         VK_N => {
             state.shell.suppress_ctrl_char = Some('n');
@@ -352,6 +392,41 @@ pub(super) fn handle_focus_lost_auto_save(state: &mut WorkbenchState) {
     if let Ok(mut controller) = state.controller.try_borrow_mut() {
         let _ = controller.auto_save_dirty_file_backed();
     }
+}
+
+/// Inserts a newline using language-aware indentation matching `settings.tab_size`.
+#[allow(
+    dead_code,
+    reason = "Called by input.rs handle_enter once Integration Owner wires auto-indent"
+)]
+pub(crate) fn handle_editor_enter(state: &mut WorkbenchState) -> bool {
+    let tab_width = match state.shell.settings.tab_size {
+        2 => 2,
+        8 => 8,
+        _ => 4,
+    };
+    with_notice(state, |c| c.insert_newline_auto_indent(tab_width))
+}
+
+/// Inserts committed editor text while applying bracket auto-close/skip-over ONLY outside IME.
+#[allow(
+    dead_code,
+    reason = "Called by input.rs handle_text_input once Integration Owner passes ime_composing"
+)]
+pub(crate) fn handle_editor_text_char(
+    state: &mut WorkbenchState,
+    text: &str,
+    ime_composing: bool,
+) -> bool {
+    let mut chars = text.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next())
+        && !ch.is_control()
+    {
+        return with_notice(state, |c| {
+            c.insert_char_with_pairs(ch, ime_composing).map(|_| ())
+        });
+    }
+    with_notice(state, |c| c.replace_selection_or_insert(text))
 }
 
 /// Forwards encoded VT key sequences to the active terminal PTY session.

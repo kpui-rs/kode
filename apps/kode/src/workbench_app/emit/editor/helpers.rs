@@ -2,12 +2,12 @@
 
 //! Caret splitting, word wrapping, minimap, and scrollbar helpers for editor emission.
 
-use kpui::prelude::{NodeKey, SlotWriter, TextPaintSpan, validate_text_paint_spans};
+use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextPaintSpan, validate_text_paint_spans};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::super::common::RenderContext;
 use crate::workbench_app::chrome::text::SyntaxStyles;
-use crate::workbench_app::model::SyntaxSpanView;
+use crate::workbench_app::model::{EditorLineView, SyntaxSpanView};
 use crate::workbench_app::shell_state::ListViewport;
 
 /// Hard upper bound on emitted minimap indicator rows per frame.
@@ -126,12 +126,28 @@ pub(crate) fn clip_line_window_with_bounds<'a>(
 }
 
 /// Emits one text run with validated syntax spans, falling back to plain styled text on mismatch.
+#[allow(
+    dead_code,
+    reason = "Retained as direct non-highlighted helper alongside emit_styled_text_with_highlights"
+)]
 pub(crate) fn emit_styled_text(
     writer: &mut SlotWriter,
     node: NodeKey,
     text: &str,
     source_spans: &[SyntaxSpanView],
     syntax: &SyntaxStyles,
+) {
+    emit_styled_text_with_highlights(writer, node, text, source_spans, syntax, &[]);
+}
+
+/// Emits one text run with syntax foreground spans and optional non-layout `TextHighlight` overlays.
+pub(crate) fn emit_styled_text_with_highlights(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    text: &str,
+    source_spans: &[SyntaxSpanView],
+    syntax: &SyntaxStyles,
+    highlights: &[TextHighlight],
 ) {
     if text.is_empty() {
         return;
@@ -140,6 +156,9 @@ pub(crate) fn emit_styled_text(
         writer.text_spans(node, text, &spans, syntax.body);
     } else {
         writer.text_styled(node, syntax.body, text);
+    }
+    if !highlights.is_empty() {
+        writer.text_highlights(highlights);
     }
 }
 
@@ -230,6 +249,80 @@ fn paint_spans(
     validate_text_paint_spans(text, &spans, &boundaries)
         .ok()
         .map(|()| spans)
+}
+
+/// Estimates visible monospace column capacity from the live logical viewport width.
+pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
+    let minimap_w = if context.shell.settings.minimap {
+        56.0
+    } else {
+        0.0
+    };
+    editor_columns_for(
+        (context.viewport.width.0 - minimap_w).max(160.0),
+        crate::workbench_app::shell_state::SideDockVisibility {
+            left: context.left_visible,
+            right: context.right_visible,
+        },
+    )
+}
+
+/// Computes visible monospace columns for a given width and effective side-dock flags.
+pub(crate) fn editor_columns_for(
+    viewport_width: f32,
+    docks: crate::workbench_app::shell_state::SideDockVisibility,
+) -> usize {
+    let left_dock = if docks.left { 270.0 } else { 0.0 };
+    let right_dock = if docks.right { 286.0 } else { 0.0 };
+    let stripes = 76.0;
+    let gutter_and_padding = 56.0 + 22.0 + 18.0;
+    let available =
+        (viewport_width - stripes - left_dock - right_dock - gutter_and_padding).max(120.0);
+    (available / 8.4).floor().max(16.0) as usize
+}
+
+/// Computes the horizontal grapheme scroll offset relative to a projected line slice.
+pub(crate) fn resolve_line_scroll_col(
+    line: &EditorLineView,
+    view_scroll_col: usize,
+    max_cols: usize,
+) -> usize {
+    let base = view_scroll_col.saturating_sub(line.slice_start_col);
+    if let Some(cursor_byte) = line.cursor_in_slice {
+        let bounds = compute_grapheme_boundaries(&line.text);
+        let cluster_count = bounds.len().saturating_sub(1);
+        if cluster_count == 0 {
+            return 0;
+        }
+        let raw_col = bounds
+            .partition_point(|b| *b <= cursor_byte)
+            .saturating_sub(1);
+        let cursor_col = if cursor_byte >= line.text.len() {
+            cluster_count.saturating_sub(1)
+        } else {
+            raw_col.min(cluster_count.saturating_sub(1))
+        };
+        let window = max_cols.max(1);
+        if cursor_col >= base.saturating_add(window) {
+            return cursor_col.saturating_add(1).saturating_sub(window);
+        }
+        if cursor_col < base {
+            return cursor_col;
+        }
+    }
+    base
+}
+
+/// Slices a horizontal window `[start_col, start_col + max_cols)` cleanly on grapheme boundaries.
+#[cfg(test)]
+pub(crate) fn clip_line_window<'a>(
+    text: &'a str,
+    spans: &[SyntaxSpanView],
+    start_col: usize,
+    max_cols: usize,
+) -> (&'a str, Vec<SyntaxSpanView>) {
+    let (clipped, remapped, _, _) = clip_line_window_with_bounds(text, spans, start_col, max_cols);
+    (clipped, remapped)
 }
 
 #[cfg(test)]

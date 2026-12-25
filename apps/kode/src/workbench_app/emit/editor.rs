@@ -2,16 +2,39 @@
 
 //! Center editor card with registry tabs, dirty dot, active caret, minimap, and scrollbar.
 
+mod find_bar;
+mod gutter_bars;
 mod helpers;
+mod highlight_styles;
+mod highlights;
 mod tabs;
 
-use kpui::prelude::{IconId, SlotWriter};
-use kpui::types::text_span::compute_grapheme_boundaries;
-
+#[allow(
+    unused_imports,
+    reason = "Public-crate hooks consumed by Integration Owner once shared chrome/controller wiring lands"
+)]
+pub(crate) use self::find_bar::{FindBarActions, FindBarProps, emit_find_replace_bar};
+#[allow(
+    unused_imports,
+    reason = "Public-crate hooks consumed by Integration Owner once Git gutter diff snapshots land"
+)]
+pub(crate) use self::gutter_bars::{
+    GitGutterSnapshot, GitLineStatus, GutterBarDescriptor, visible_gutter_bars,
+};
+#[cfg(test)]
+pub(crate) use self::helpers::clip_line_window;
+pub(crate) use self::helpers::editor_columns_for;
+pub(crate) use self::helpers::resolve_line_scroll_col;
 use self::helpers::{
     caret_split_window, clip_line_window_with_bounds, emit_minimap, emit_scrollbar,
-    emit_styled_text, wrap_line_window_with_bounds,
+    emit_styled_text_with_highlights, visible_editor_columns, wrap_line_window_with_bounds,
 };
+pub(crate) use self::highlight_styles::EditorHighlightStyles;
+use self::highlights::{
+    HighlightBudget, LineOverlayRanges, compute_slice_highlights, split_highlights_at,
+};
+use kpui::prelude::{IconId, SlotWriter};
+
 use self::tabs::{emit_tab, max_tab_label_chars, tab_rail_budget_px};
 pub(crate) use self::tabs::{fit_tab_label_chars, hidden_tabs, visible_tab_window};
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
@@ -129,8 +152,35 @@ fn emit_tabbar(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     });
 }
 
+/// Optional live overlay payload supplied by the Integration Owner when wired.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EditorOverlayInput<'a> {
+    pub(crate) selection: Option<(u64, u64)>,
+    pub(crate) find_matches: &'a [(u64, u64)],
+    pub(crate) active_find: Option<(u64, u64)>,
+    pub(crate) bracket_pair: Option<(u64, u64)>,
+    pub(crate) git_gutter: Option<&'a GitGutterSnapshot>,
+    pub(crate) active_doc_rev: u64,
+    pub(crate) active_repo_gen: u64,
+    pub(crate) highlight_styles: Option<&'a EditorHighlightStyles>,
+    pub(crate) find_bar: Option<&'a FindBarProps<'a>>,
+}
+
 /// Emits visible lines, empty states, optional minimap strip, and slim vertical scrollbar.
 fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let default_overlay = EditorOverlayInput::default();
+    emit_code_with_overlays(writer, context, &default_overlay);
+}
+
+/// Emits the code surface with multi-layer highlights, Git gutter bars, and Find & Replace bar.
+pub(crate) fn emit_code_with_overlays(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    overlay: &EditorOverlayInput<'_>,
+) {
+    let fallback_styles = EditorHighlightStyles::fallback_from_chrome(context.styles);
+    let hl_styles = overlay.highlight_styles.unwrap_or(&fallback_styles);
+    let mut hl_budget = HighlightBudget::new();
     let node = key("kode/editor/surface");
     writer.begin_container(node, context.styles.shell.editor.surface);
     writer.on_click(command_action(context, Command::FocusEditor));
@@ -139,8 +189,11 @@ fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         lines_node,
         context.styles.shell.editor.lines_col,
         |writer| {
-            if context.shell.w6.find_open {
-                emit_find_bar(writer, context, lines_node.child(5));
+            if let Some(find_props) = overlay.find_bar {
+                emit_find_replace_bar(writer, context, lines_node.child(5), find_props);
+            } else if context.shell.w6.find_open {
+                let find_props = FindBarProps::from_wave6_shell(context);
+                emit_find_replace_bar(writer, context, lines_node.child(5), &find_props);
             }
             if !context.view.has_active_document {
                 writer.text_static(
@@ -168,87 +221,106 @@ fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     } else {
                         usize::MAX
                     };
-                    emitted_rows = emitted_rows
-                        .saturating_add(emit_line(writer, context, line, lines_node, remaining));
+                    let emitted = emit_line(
+                        writer,
+                        context,
+                        line,
+                        lines_node,
+                        remaining,
+                        overlay,
+                        hl_styles,
+                        &mut hl_budget,
+                    );
+                    emitted_rows = emitted_rows.saturating_add(emitted);
                 }
             }
         },
     );
-    if context.view.has_active_document
-        && context.view.editor_error.is_none()
-        && !context.view.editor_lines.is_empty()
-    {
-        if context.shell.settings.minimap {
-            emit_minimap(writer, context, node.child(20));
-        }
-        let visible_lines = editor_line_budget(
-            context.viewport.height.0,
-            context.drawer,
-            context.diff_toolbar,
-        ) as usize;
-        let first_line = context
-            .view
-            .editor_lines
-            .first()
-            .map_or(0, |line| line.number.saturating_sub(1) as usize);
-        let total_hint = (context.view.editor_total_lines as usize)
-            .max(first_line.saturating_add(context.view.editor_lines.len()));
-        if total_hint > visible_lines && visible_lines > 0 {
-            emit_scrollbar(
-                writer,
-                context,
-                node.child(30),
-                first_line,
-                visible_lines,
-                total_hint,
-            );
-        }
-    }
-    let _reserved_styles = context.styles.shell.editor.selection_bg;
+    emit_editor_chrome_strips(writer, context, node);
     writer.end();
 }
 
-/// Emits the inline `Ctrl+F` find bar above visible editor lines.
-fn emit_find_bar(
+/// Emits optional minimap strip and slim vertical scrollbar beside the editor lines column.
+fn emit_editor_chrome_strips(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    find_node: kpui::prelude::NodeKey,
+    node: kpui::prelude::NodeKey,
 ) {
-    writer.container(find_node, context.styles.shell.editor.find_bar, |writer| {
-        let clipped: String = context.shell.w6.find_query.chars().take(120).collect();
-        let query = if context.shell.w6.find_query.is_empty() {
-            "查找… (Enter 下一个 · Shift+Enter 上一个 · Esc 关闭)"
-        } else {
-            clipped.as_str()
-        };
-        let fg = if context.shell.w6.find_query.is_empty() {
-            context.styles.text.dim
-        } else {
-            context.styles.text.body
-        };
-        writer.text_styled(find_node.child(1), fg, query);
-        if let Some(status) = &context.shell.w6.find_match_status {
-            super::common::spacer(writer, context, find_node.child(2));
-            writer.text_styled(find_node.child(3), context.styles.text.muted, status);
-        }
-    });
+    if !context.view.has_active_document
+        || context.view.editor_error.is_some()
+        || context.view.editor_lines.is_empty()
+    {
+        return;
+    }
+    if context.shell.settings.minimap {
+        emit_minimap(writer, context, node.child(20));
+    }
+    let visible_lines = editor_line_budget(
+        context.viewport.height.0,
+        context.drawer,
+        context.diff_toolbar,
+    ) as usize;
+    let first_line = context
+        .view
+        .editor_lines
+        .first()
+        .map_or(0, |line| line.number.saturating_sub(1) as usize);
+    let total_hint = (context.view.editor_total_lines as usize)
+        .max(first_line.saturating_add(context.view.editor_lines.len()));
+    if total_hint > visible_lines && visible_lines > 0 {
+        emit_scrollbar(
+            writer,
+            context,
+            node.child(30),
+            first_line,
+            visible_lines,
+            total_hint,
+        );
+    }
 }
 
 /// Emits one physical line (or bounded wrapped segments) with active-line caret splitting.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Passes shared emission context, overlay input, highlight style table, and remaining budget without heap allocation"
+)]
 fn emit_line(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     line: &EditorLineView,
     parent: kpui::prelude::NodeKey,
     max_rows: usize,
+    overlay: &EditorOverlayInput<'_>,
+    hl_styles: &EditorHighlightStyles,
+    hl_budget: &mut HighlightBudget,
 ) -> usize {
     let active = line.number == context.view.cursor_line;
     let max_cols = visible_editor_columns(context);
+    let git_status = overlay.git_gutter.and_then(|snap| {
+        snap.status_for_line(overlay.active_doc_rev, overlay.active_repo_gen, line.number)
+    });
+    let line_overlays = LineOverlayRanges {
+        selection: overlay.selection,
+        find_matches: overlay.find_matches,
+        active_find: overlay.active_find,
+        bracket_pair: overlay.bracket_pair,
+        diagnostics: &context.view.problems_current,
+        active_path: &context.view.active_path,
+    };
     if context.shell.settings.word_wrap {
         let segments = wrap_line_window_with_bounds(&line.text, &line.spans, max_cols);
         let count = segments.len().min(max_rows.max(1));
         for (seg_idx, segment) in segments.into_iter().take(count).enumerate() {
             let local_cursor = active_caret_offset(line, segment.byte_start, segment.byte_end);
+            let seg_highlights = compute_slice_highlights(
+                line,
+                segment.text,
+                segment.byte_start,
+                line_overlays,
+                hl_styles,
+                hl_budget.remaining(),
+            );
+            hl_budget.consume(seg_highlights.len());
             let row_node = parent.child(100 + line.number).child(seg_idx as u64);
             emit_visual_row(
                 writer,
@@ -260,21 +332,28 @@ fn emit_line(
                     show_number: seg_idx == 0,
                     text: segment.text,
                     spans: &segment.spans,
+                    highlights: &seg_highlights,
                     local_cursor,
+                    git_status: (seg_idx == 0).then_some(git_status).flatten(),
+                    hl_styles,
                 },
             );
         }
         return count;
     }
     let scroll_col = resolve_line_scroll_col(line, context.view.editor_scroll_col, max_cols);
-    let (visible_text, visible_spans, local_cursor) = if line.cursor_in_slice.is_some() {
-        let (text, spans, byte_start, byte_end) =
-            clip_line_window_with_bounds(&line.text, &line.spans, scroll_col, max_cols);
-        (text, spans, active_caret_offset(line, byte_start, byte_end))
-    } else {
-        let (text, spans) = clip_line_window(&line.text, &line.spans, scroll_col, max_cols);
-        (text, spans, None)
-    };
+    let (visible_text, visible_spans, byte_start, byte_end) =
+        clip_line_window_with_bounds(&line.text, &line.spans, scroll_col, max_cols);
+    let local_cursor = active_caret_offset(line, byte_start, byte_end);
+    let row_highlights = compute_slice_highlights(
+        line,
+        visible_text,
+        byte_start,
+        line_overlays,
+        hl_styles,
+        hl_budget.remaining(),
+    );
+    hl_budget.consume(row_highlights.len());
     emit_visual_row(
         writer,
         context,
@@ -285,7 +364,10 @@ fn emit_line(
             show_number: true,
             text: visible_text,
             spans: &visible_spans,
+            highlights: &row_highlights,
             local_cursor,
+            git_status,
+            hl_styles,
         },
     );
     1
@@ -299,7 +381,10 @@ struct RowEmission<'a> {
     show_number: bool,
     text: &'a str,
     spans: &'a [crate::workbench_app::model::SyntaxSpanView],
+    highlights: &'a [kpui::prelude::TextHighlight],
     local_cursor: Option<usize>,
+    git_status: Option<GitLineStatus>,
+    hl_styles: &'a EditorHighlightStyles,
 }
 
 /// Resolves the caret byte offset relative to `[byte_start, byte_end]` when inside that window.
@@ -308,7 +393,7 @@ fn active_caret_offset(line: &EditorLineView, byte_start: usize, byte_end: usize
     (cursor >= byte_start && cursor <= byte_end).then(|| cursor - byte_start)
 }
 
-/// Emits a single 22px editor row with gutter, syntax spans, and optional 2px accent caret bar.
+/// Emits a single 22px editor row with gutter, Git bar, syntax spans, highlights, and caret bar.
 fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: RowEmission<'_>) {
     let row_style = if row.active {
         context.styles.shell.editor.row_active
@@ -320,6 +405,9 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         row.node.child(1),
         context.styles.shell.editor.gutter,
         |writer| {
+            if let Some(status) = row.git_status {
+                gutter_bars::emit_gutter_bar(writer, row.node.child(7), status, row.hl_styles);
+            }
             if row.show_number && context.shell.settings.line_numbers {
                 let number = row.line_number.to_string();
                 let style = if row.active {
@@ -337,107 +425,38 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         |writer| {
             if let Some(cursor_byte) = row.local_cursor {
                 let split = caret_split_window(row.text, row.spans, cursor_byte);
-                emit_styled_text(
+                let (pre_hl, suf_hl) = split_highlights_at(row.highlights, split.prefix.len());
+                emit_styled_text_with_highlights(
                     writer,
                     row.node.child(4),
                     split.prefix,
                     &split.prefix_spans,
                     &context.editor_font_tier.syntax,
+                    &pre_hl,
                 );
                 writer.begin_container(row.node.child(5), context.styles.shell.editor.caret);
                 writer.end();
-                emit_styled_text(
+                emit_styled_text_with_highlights(
                     writer,
                     row.node.child(6),
                     split.suffix,
                     &split.suffix_spans,
                     &context.editor_font_tier.syntax,
+                    &suf_hl,
                 );
             } else if row.text.is_empty() {
                 writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
             } else {
-                emit_styled_text(
+                emit_styled_text_with_highlights(
                     writer,
                     row.node.child(4),
                     row.text,
                     row.spans,
                     &context.editor_font_tier.syntax,
+                    row.highlights,
                 );
             }
         },
     );
     writer.end();
-}
-
-/// Estimates visible monospace column capacity from the live logical viewport width.
-pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
-    let minimap_w = if context.shell.settings.minimap {
-        56.0
-    } else {
-        0.0
-    };
-    editor_columns_for(
-        (context.viewport.width.0 - minimap_w).max(160.0),
-        crate::workbench_app::shell_state::SideDockVisibility {
-            left: context.left_visible,
-            right: context.right_visible,
-        },
-    )
-}
-
-/// Computes visible monospace columns for a given width and effective side-dock flags.
-pub(crate) fn editor_columns_for(
-    viewport_width: f32,
-    docks: crate::workbench_app::shell_state::SideDockVisibility,
-) -> usize {
-    let left_dock = if docks.left { 270.0 } else { 0.0 };
-    let right_dock = if docks.right { 286.0 } else { 0.0 };
-    let stripes = 76.0;
-    let gutter_and_padding = 56.0 + 22.0 + 18.0;
-    let available =
-        (viewport_width - stripes - left_dock - right_dock - gutter_and_padding).max(120.0);
-    (available / 8.4).floor().max(16.0) as usize
-}
-
-/// Computes the horizontal grapheme scroll offset relative to a projected line slice.
-pub(crate) fn resolve_line_scroll_col(
-    line: &EditorLineView,
-    view_scroll_col: usize,
-    max_cols: usize,
-) -> usize {
-    let base = view_scroll_col.saturating_sub(line.slice_start_col);
-    if let Some(cursor_byte) = line.cursor_in_slice {
-        let bounds = compute_grapheme_boundaries(&line.text);
-        let cluster_count = bounds.len().saturating_sub(1);
-        if cluster_count == 0 {
-            return 0;
-        }
-        let raw_col = bounds
-            .partition_point(|b| *b <= cursor_byte)
-            .saturating_sub(1);
-        let cursor_col = if cursor_byte >= line.text.len() {
-            cluster_count.saturating_sub(1)
-        } else {
-            raw_col.min(cluster_count.saturating_sub(1))
-        };
-        let window = max_cols.max(1);
-        if cursor_col >= base.saturating_add(window) {
-            return cursor_col.saturating_add(1).saturating_sub(window);
-        }
-        if cursor_col < base {
-            return cursor_col;
-        }
-    }
-    base
-}
-
-/// Slices a horizontal window `[start_col, start_col + max_cols)` cleanly on grapheme boundaries.
-pub(crate) fn clip_line_window<'a>(
-    text: &'a str,
-    spans: &[crate::workbench_app::model::SyntaxSpanView],
-    start_col: usize,
-    max_cols: usize,
-) -> (&'a str, Vec<crate::workbench_app::model::SyntaxSpanView>) {
-    let (clipped, remapped, _, _) = clip_line_window_with_bounds(text, spans, start_col, max_cols);
-    (clipped, remapped)
 }
