@@ -22,6 +22,7 @@ pub mod minimap;
 pub mod modal;
 pub mod multicursor;
 pub mod navigation;
+pub mod scroll_anchor;
 pub mod symbols;
 pub mod syntax;
 pub mod view;
@@ -67,6 +68,12 @@ pub use layout_map::{
 pub use multicursor::{
     AtomicTextEdit, CursorId, CursorRange, CursorSnapshot, MAX_CURSOR_HISTORY, MAX_MULTI_CURSORS,
     MultiCursorEditOutcome, SelectionSet,
+};
+pub use scroll_anchor::{
+    DEFAULT_MIN_THUMB_PX, ScrollAnchor, ScrollController, ScrollMetrics, ScrollbarConfig,
+    ScrollbarDragState, ScrollbarOrientation, ScrollbarThumb, SharedScrollAnchor,
+    TrackClickOutcome, ViewportWindow, compute_scrollbar_thumb, compute_viewport_window,
+    drag_pointer_to_scroll, track_click_to_scroll,
 };
 pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
 pub use symbols::LocalSymbolIndex;
