@@ -1,0 +1,26 @@
+# Unified command titles shared by menus, command palette, keymap, and toolbars.
+cmd-file-new = 新建文件
+cmd-file-open = 打开文件
+cmd-file-open-folder = 打开文件夹
+cmd-file-save = 保存
+cmd-file-save-all = 全部保存
+cmd-file-close-tab = 关闭标签页
+cmd-edit-undo = 撤销
+cmd-edit-redo = 重做
+cmd-edit-find = 查找
+cmd-edit-replace = 替换
+cmd-edit-find-in-files = 在文件中查找
+cmd-view-toggle-left-dock = 切换左侧面板
+cmd-view-toggle-right-dock = 切换右侧面板
+cmd-view-toggle-bottom-dock = 切换底部面板
+cmd-view-toggle-terminal = 切换终端
+cmd-view-toggle-git-log = 切换 Git 日志
+cmd-view-toggle-problems = 切换问题面板
+cmd-view-toggle-outline = 切换大纲
+cmd-view-split-editor = 拆分编辑器
+cmd-view-command-palette = 命令面板
+cmd-view-quick-open = 转到文件
+cmd-view-settings = 设置
+cmd-theme-switch-light = 切换为浅色主题
+cmd-theme-switch-dark = 切换为深色主题
+cmd-app-quit = 退出 Kode

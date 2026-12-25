@@ -1,0 +1,26 @@
+# Unified command titles shared by menus, command palette, keymap, and toolbars.
+cmd-file-new = New File
+cmd-file-open = Open File
+cmd-file-open-folder = Open Folder
+cmd-file-save = Save
+cmd-file-save-all = Save All
+cmd-file-close-tab = Close Tab
+cmd-edit-undo = Undo
+cmd-edit-redo = Redo
+cmd-edit-find = Find
+cmd-edit-replace = Replace
+cmd-edit-find-in-files = Find in Files
+cmd-view-toggle-left-dock = Toggle Left Panel
+cmd-view-toggle-right-dock = Toggle Right Panel
+cmd-view-toggle-bottom-dock = Toggle Bottom Panel
+cmd-view-toggle-terminal = Toggle Terminal
+cmd-view-toggle-git-log = Toggle Git Log
+cmd-view-toggle-problems = Toggle Problems
+cmd-view-toggle-outline = Toggle Structure
+cmd-view-split-editor = Split Editor
+cmd-view-command-palette = Command Palette
+cmd-view-quick-open = Go to File
+cmd-view-settings = Settings
+cmd-theme-switch-light = Switch to Light Theme
+cmd-theme-switch-dark = Switch to Dark Theme
+cmd-app-quit = Quit Kode

@@ -1,0 +1,93 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+#![allow(
+    dead_code,
+    reason = "WP-BASE-2 runtime bridge; UI call sites migrate onto Fluent keys in follow-up WPs"
+)]
+
+//! Thin runtime bridge connecting `apps/kode` to `kode_core::i18n`.
+//!
+//! Centralizes locale detection, atomic revision reads, and shorthand lookup
+//! helpers so UI emitters never depend directly on `.ftl` storage details.
+
+use kode_core::i18n::{
+    self, ArgValue, LocaleChoice, LocaleId, normalize_locale_tag, resolve_locale_choice,
+};
+
+/// Returns the formatted string for `key` in the active workbench locale.
+pub(crate) fn tr(key: &str) -> String {
+    i18n::t(key)
+}
+
+/// Returns the formatted string for `key` with named arguments.
+pub(crate) fn tr_args(key: &str, args: &[(&str, ArgValue<'_>)]) -> String {
+    i18n::t_args(key, args)
+}
+
+/// Returns the formatted string for a pluralized message keyed by `$count`.
+pub(crate) fn tr_count(key: &str, count: i64) -> String {
+    i18n::t_count(key, count)
+}
+
+/// Returns the currently active UI locale.
+pub(crate) fn app_locale() -> LocaleId {
+    i18n::current_locale()
+}
+
+/// Switches the active UI locale atomically, bumping `app_locale_revision()` on change.
+pub(crate) fn set_app_locale(locale: LocaleId) {
+    i18n::set_locale(locale);
+}
+
+/// Returns the monotonic revision incremented on locale, debug, or override updates.
+pub(crate) fn app_locale_revision() -> u64 {
+    i18n::revision()
+}
+
+/// Detects the preferred locale from standard environment variables, defaulting to `en-US`.
+pub(crate) fn detect_os_locale() -> LocaleId {
+    let raw = std::env::var("KODE_LOCALE")
+        .ok()
+        .or_else(|| std::env::var("LC_ALL").ok())
+        .or_else(|| std::env::var("LANG").ok());
+    resolve_locale_choice(LocaleChoice::Auto, raw.as_deref())
+}
+
+/// Parses a persisted locale setting (`"auto"`, `"en-US"`, `"zh-CN"`, etc.) and applies it.
+pub(crate) fn apply_locale_setting(value: &str) -> LocaleId {
+    let choice = if value.trim().eq_ignore_ascii_case("auto") {
+        LocaleChoice::Auto
+    } else if let Some(locale) = normalize_locale_tag(value) {
+        LocaleChoice::Fixed(locale)
+    } else {
+        LocaleChoice::Auto
+    };
+    let resolved = match choice {
+        LocaleChoice::Auto => detect_os_locale(),
+        LocaleChoice::Fixed(locale) => locale,
+    };
+    set_app_locale(resolved);
+    resolved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_formats_keys_and_resolves_locale_settings() {
+        assert_eq!(apply_locale_setting("zh-CN"), LocaleId::ZhCn);
+        assert_eq!(app_locale(), LocaleId::ZhCn);
+        assert_eq!(tr("common-save"), "保存");
+        assert_eq!(tr_count("explorer-file-count", 2), "2 个文件");
+        assert_eq!(
+            tr_args("editor-tab-close", &[("name", ArgValue::Str("mod.rs"))]),
+            "关闭 mod.rs"
+        );
+        assert!(app_locale_revision() >= 1);
+
+        assert_eq!(apply_locale_setting("en-US"), LocaleId::EnUs);
+        assert_eq!(tr("common-save"), "Save");
+        assert_eq!(tr_count("explorer-file-count", 1), "1 file");
+    }
+}

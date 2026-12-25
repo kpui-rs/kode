@@ -13,6 +13,7 @@ mod emit;
 mod git;
 pub(crate) mod geometry;
 mod grapheme;
+pub(crate) mod i18n;
 mod input;
 pub(crate) mod layout_prefs;
 mod lsp;

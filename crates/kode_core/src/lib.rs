@@ -10,6 +10,7 @@ use core::fmt;
 pub mod commands;
 pub mod contributions;
 pub mod file_index;
+pub mod i18n;
 pub mod keymap;
 pub mod recent_workspaces;
 pub mod search;
