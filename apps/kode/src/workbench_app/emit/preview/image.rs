@@ -3,10 +3,12 @@
 
 //! Image/SVG preview canvas emitter with backdrop toggle, zoom/pan info bar, and error cards.
 
+use kode_core::i18n::ArgValue;
 use kode_preview::SvgValidation;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::preview::{ImageBackdrop, ImageDrawOp, PreviewErrorCard};
 
@@ -48,9 +50,13 @@ pub(crate) fn emit_image(
                     writer.set_layout_override(spec);
                 }
             } else {
-                let status = format!(
-                    "{format} · {}×{} px · bitmap released (offscreen)",
-                    draw_op.width, draw_op.height
+                let status = tr_args(
+                    "editor-preview-released",
+                    &[
+                        ("format", ArgValue::Str(format)),
+                        ("width", ArgValue::Int(draw_op.width as i64)),
+                        ("height", ArgValue::Int(draw_op.height as i64)),
+                    ],
                 );
                 writer.text_styled(canvas.child(2), context.styles.text.title, &status);
             }
@@ -70,15 +76,18 @@ pub(crate) fn emit_svg(
     backdrop: ImageBackdrop,
 ) {
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        let title = format!(
-            "SVG · {} nodes · {} paths · {} primitives · {}%",
-            validation.nodes,
-            validation.paths,
-            primitive_count,
-            (zoom * 100.0).round() as i32
+        let title = tr_args(
+            "editor-preview-svg-title",
+            &[
+                ("nodes", ArgValue::Int(validation.nodes as i64)),
+                ("paths", ArgValue::Int(validation.paths as i64)),
+                ("count", ArgValue::Int(primitive_count as i64)),
+                ("zoom", ArgValue::Int((zoom * 100.0).round() as i64)),
+            ],
         );
         writer.text_styled(node.child(1), context.styles.text.title, &title);
-        let meta = format!("Backdrop: {} · Safe offline vector mode", backdrop.label());
+        let bd = backdrop.label();
+        let meta = tr_args("editor-preview-svg-meta", &[("backdrop", ArgValue::Str(&bd))]);
         writer.text_styled(node.child(2), context.styles.text.dim, &meta);
     });
 }
@@ -103,7 +112,7 @@ pub(crate) fn emit_error_card(
             context.styles.shell.frame.fit_row,
             |writer| {
                 if card.can_open_hex {
-                    let lbl = crate::workbench_app::i18n::tr("editor-preview-open-hex");
+                    let lbl = tr("editor-preview-open-hex");
                     text_button(
                         writer,
                         node.child(5),
@@ -114,7 +123,7 @@ pub(crate) fn emit_error_card(
                     );
                 }
                 if card.can_view_source {
-                    let lbl = crate::workbench_app::i18n::tr("editor-preview-view-source");
+                    let lbl = tr("editor-preview-view-source");
                     text_button(
                         writer,
                         node.child(6),
@@ -156,11 +165,12 @@ fn emit_image_toolbar(
     );
     writer.container(node, context.styles.shell.dock.header, |writer| {
         writer.text_styled(node.child(1), context.styles.text.dim, &info);
+        let fit_lbl = tr("editor-preview-fit");
         text_button(
             writer,
             node.child(2),
-            context.styles.shell.controls.button_for("Fit", draw_op.fit_mode),
-            "Fit",
+            context.styles.shell.controls.button_for(&fit_lbl, draw_op.fit_mode),
+            &fit_lbl,
             context.styles.text.body,
             command_action(context, Command::ImageFitReset),
         );

@@ -49,7 +49,7 @@ pub(crate) fn import_custom_theme_file(
 pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportResult, String> {
     let parsed = JsoncParser
         .parse(raw)
-        .map_err(|err| format!("theme JSONC parse failed: {err}"))?;
+        .map_err(|err| format!("theme JSONC parse failed: {err}"))?; // I18N-ALLOW: internal theme JSONC parse diagnostic
     let name = parsed
         .get("name")
         .and_then(JsonValue::as_str)

@@ -206,7 +206,10 @@ fn p1_lsp_trust_gate_and_rich_preview_toggle() {
             .start_lsp_server("rust-analyzer", &[])
             .expect_err("untrusted workspace must block external LSP server");
         assert!(err.contains("trust"), "unexpected error: {err}");
-        assert!(controller.lsp_status_label().contains("已阻止"));
+        assert_eq!(
+            controller.lsp_status_label(),
+            crate::workbench_app::i18n::tr("settings-lsp-blocked")
+        );
         controller
             .open_file("README.md")
             .unwrap_or_else(|e| panic!("{e}"));

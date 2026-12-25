@@ -68,7 +68,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         }
     }
     writer.begin_container(key("kode/editor/card"), context.styles.shell.editor.card);
-    writer.a11y(SemanticRole::Pane, "编辑器");
+    writer.a11y(SemanticRole::Pane, &crate::workbench_app::i18n::tr("editor-a11y-pane"));
     {
             tabs::emit_tabbar_v5(writer, context, key("kode/editor/tabbar"));
             match surface {
@@ -203,15 +203,13 @@ pub(crate) fn emit_code_with_overlays(
         context.styles.shell.editor.lines_col,
         |writer| {
             if !context.view.has_active_document {
-                writer.text_static(
-                    lines_node.child(1),
-                    context.styles.text.dim,
-                    "打开文件以开始编辑 · Double Shift 搜索 · Ctrl+Shift+N 打开文件 · Ctrl+Alt+S 设置",
-                );
+                let hint = crate::workbench_app::i18n::tr("editor-empty-hint");
+                writer.text_styled(lines_node.child(1), context.styles.text.dim, &hint);
             } else if let Some(error) = &context.view.editor_error {
                 writer.text_styled(lines_node.child(2), context.styles.text.error, error);
             } else if context.view.editor_lines.is_empty() {
-                writer.text_static(lines_node.child(3), context.styles.text.dim, "空文件");
+                let empty = crate::workbench_app::i18n::tr("editor-empty-file");
+                writer.text_styled(lines_node.child(3), context.styles.text.dim, &empty);
             } else {
                 let row_budget = context.view.pane_heights.editor_visible_lines(
                     context.viewport.height.0,
@@ -472,7 +470,7 @@ fn editor_document_name(context: &RenderContext<'_>) -> String {
         .find(|tab| tab.active)
         .map(|tab| tab.label.clone())
         .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| "编辑器".to_owned())
+        .unwrap_or_else(|| crate::workbench_app::i18n::tr("editor-a11y-pane"))
 }
 
 /// Joins visible editor lines into a bounded UTF-8 snapshot for UIA `Value`/`Text` patterns.

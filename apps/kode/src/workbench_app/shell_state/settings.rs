@@ -194,10 +194,10 @@ impl SettingsState {
     pub(crate) fn load_from_file(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read(path).map_err(|error| format!("settings read failed: {error}"))?;
         let source = String::from_utf8(raw.clone())
-            .map_err(|error| format!("settings UTF-8 decode failed: {error}"))?;
+            .map_err(|error| format!("settings UTF-8 decode failed: {error}"))?; // I18N-ALLOW: internal settings IO diagnostic
         let parsed = JsoncParser
             .parse(&source)
-            .map_err(|error| format!("settings JSONC parse failed: {error}"))?;
+            .map_err(|error| format!("settings JSONC parse failed: {error}"))?; // I18N-ALLOW: internal settings parse diagnostic
         let mut settings = Self {
             jsonc_source: source,
             file_path: Some(path.to_path_buf()),
@@ -264,7 +264,7 @@ impl SettingsState {
             self.last_error = Some(error.clone());
         })?;
         let updated = update_jsonc_setting(&base, key, json_literal)
-            .map_err(|error| format!("JSONC update failed for '{key}': {error:?}"))?;
+            .map_err(|error| format!("JSONC update failed for '{key}': {error:?}"))?; // I18N-ALLOW: internal settings parse diagnostic
         if let Some(path) = self.file_path.as_deref() {
             write_atomic(path, updated.as_bytes()).inspect_err(|error| {
                 self.last_error = Some(error.clone());
@@ -296,10 +296,10 @@ impl SettingsState {
             return Ok((self.jsonc_source.clone(), false));
         }
         let source = String::from_utf8(disk_bytes)
-            .map_err(|error| format!("settings file changed to invalid UTF-8: {error}"))?;
+            .map_err(|error| format!("settings file changed to invalid UTF-8: {error}"))?; // I18N-ALLOW: internal settings IO diagnostic
         JsoncParser
             .parse(&source)
-            .map_err(|error| format!("external settings JSONC is malformed: {error}"))?;
+            .map_err(|error| format!("external settings JSONC is malformed: {error}"))?; // I18N-ALLOW: internal settings parse diagnostic
         Ok((source, true))
     }
 

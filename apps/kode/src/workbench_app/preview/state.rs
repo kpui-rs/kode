@@ -48,14 +48,14 @@ pub(crate) enum ImageBackdrop {
 }
 
 impl ImageBackdrop {
-    /// Returns a concise UI label for the image toolbar.
+    /// Returns a concise localized UI label for the image toolbar.
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Checkerboard => "棋盘格",
-            Self::Dark => "暗色",
-            Self::Light => "亮色",
-        }
+    pub(crate) fn label(self) -> String {
+        crate::workbench_app::i18n::tr(match self {
+            Self::Checkerboard => "editor-preview-backdrop-checker",
+            Self::Dark => "editor-preview-backdrop-dark",
+            Self::Light => "editor-preview-backdrop-light",
+        })
     }
 }
 

@@ -134,7 +134,7 @@ impl PreviewRouter {
     /// Parses full Markdown into a structured GFM document with TOC and scroll sync anchors.
     pub(crate) fn open_markdown(&mut self, source: &str) -> Result<(), String> {
         let preview = parse_markdown(source)
-            .map_err(|error| format!("Markdown preview parse failed: {error}"))?;
+            .map_err(|error| format!("Markdown preview parse failed: {error}"))?; // I18N-ALLOW: internal preview parse diagnostic
         let doc = build_rich_markdown(&preview);
         self.handle.kind = ActivePreviewKind::Markdown;
         self.handle.scroll_y = 0.0;
@@ -149,10 +149,10 @@ impl PreviewRouter {
         let delim = detect_csv_delimiter(bytes);
         let index = Arc::new(
             CsvTableIndex::new(Arc::<[u8]>::from(bytes), delim)
-                .map_err(|error| format!("CSV preview index failed: {error}"))?,
+                .map_err(|error| format!("CSV preview index failed: {error}"))?, // I18N-ALLOW: internal preview parse diagnostic
         );
         let view =
-            CsvQueryView::new(index).map_err(|error| format!("CSV preview view failed: {error}"))?;
+            CsvQueryView::new(index).map_err(|error| format!("CSV preview view failed: {error}"))?; // I18N-ALLOW: internal preview diagnostic
         self.handle.kind = ActivePreviewKind::Csv;
         self.handle.csv_row_offset = 0;
         self.handle.csv_filter.clear();
@@ -168,13 +168,13 @@ impl PreviewRouter {
             .and_then(|mut f| f.read(&mut sample).ok())
             .map_or(b',', |n| detect_csv_delimiter(&sample[..n]));
         let file = File::open(path.as_ref())
-            .map_err(|error| format!("CSV preview file could not open: {error}"))?;
+            .map_err(|error| format!("CSV preview file could not open: {error}"))?; // I18N-ALLOW: internal preview IO diagnostic
         let index = Arc::new(
             CsvTableIndex::from_file(file, delim)
-                .map_err(|error| format!("CSV preview index failed: {error}"))?,
+                .map_err(|error| format!("CSV preview index failed: {error}"))?, // I18N-ALLOW: internal preview parse diagnostic
         );
         let view =
-            CsvQueryView::new(index).map_err(|error| format!("CSV preview view failed: {error}"))?;
+            CsvQueryView::new(index).map_err(|error| format!("CSV preview view failed: {error}"))?; // I18N-ALLOW: internal preview diagnostic
         self.handle.kind = ActivePreviewKind::Csv;
         self.handle.csv_row_offset = 0;
         self.handle.csv_filter.clear();
@@ -280,7 +280,7 @@ impl PreviewRouter {
                     can_view_source: true,
                 };
                 self.active = Some(PreviewContent::Error(card));
-                return Err(format!("SVG validation failed: {error}"));
+                return Err(format!("SVG validation failed: {error}")); // I18N-ALLOW: internal preview validation diagnostic
             }
         };
         let primitives = extract_svg_primitives(svg).unwrap_or_default();

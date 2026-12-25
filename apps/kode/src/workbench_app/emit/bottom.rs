@@ -250,9 +250,13 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                 problems::ProblemsScope::Workspace => tr("terminal-bottom-project"),
                 problems::ProblemsScope::CurrentFile => tr("terminal-bottom-current-file"),
             };
-            let header = format!(
-                "{scope_label} · {} errors · {} warnings",
-                counts_pair.errors, counts_pair.warnings
+            let header = tr_args(
+                "common-problems-summary",
+                &[
+                    ("scope", ArgValue::Str(&scope_label)),
+                    ("errors", ArgValue::Int(counts_pair.errors as i64)),
+                    ("warnings", ArgValue::Int(counts_pair.warnings as i64)),
+                ],
             );
             writer.text_styled(node.child(1), context.styles.text.title, &header);
             if items.is_empty() {
@@ -299,11 +303,12 @@ fn emit_output_panel(
                 fb.bind(FeedbackMsg::SwitchOutputChannel(channel).encode()),
             );
         }
+        let wrap_lbl = tr("common-output-wrap");
         text_button(
             writer,
             header.child(20),
-            context.styles.shell.controls.button_for("Wrap", hub.word_wrap),
-            "Wrap",
+            context.styles.shell.controls.button_for(&wrap_lbl, hub.word_wrap),
+            &wrap_lbl,
             if hub.word_wrap {
                 context.styles.text.white
             } else {
@@ -311,11 +316,12 @@ fn emit_output_panel(
             },
             fb.bind(FeedbackMsg::ToggleOutputWrap.encode()),
         );
+        let tail_lbl = tr("common-output-tail");
         text_button(
             writer,
             header.child(21),
-            context.styles.shell.controls.button_for("Tail", hub.tail_lock),
-            "Tail",
+            context.styles.shell.controls.button_for(&tail_lbl, hub.tail_lock),
+            &tail_lbl,
             if hub.tail_lock {
                 context.styles.text.white
             } else {
@@ -323,11 +329,12 @@ fn emit_output_panel(
             },
             fb.bind(FeedbackMsg::ToggleOutputTail.encode()),
         );
+        let clear_lbl = tr("common-output-clear");
         text_button(
             writer,
             header.child(22),
-            context.styles.shell.controls.button_for("Clear", false),
-            "Clear",
+            context.styles.shell.controls.button_for(&clear_lbl, false),
+            &clear_lbl,
             context.styles.text.muted,
             fb.bind(FeedbackMsg::ClearOutputChannel.encode()),
         );

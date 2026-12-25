@@ -202,7 +202,7 @@ impl PluginGuiState {
                     OutputChannel::PluginHost,
                     OutputLevel::Warn,
                     now_ms,
-                    &format!("{} rejected SpecChunk v1: {err:?}", self.plugin_id),
+                    &format!("{} rejected SpecChunk v1: {err:?}", self.plugin_id), // I18N-ALLOW: internal plugin protocol diagnostic
                 );
                 Err(err)
             }

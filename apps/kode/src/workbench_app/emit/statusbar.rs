@@ -14,6 +14,7 @@ pub(crate) mod types;
 #[cfg(test)]
 mod tests;
 
+use kode_core::i18n::ArgValue;
 use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
 
 use self::actions::StatusbarMsg;
@@ -24,6 +25,7 @@ use self::types::{
     compute_statusbar_layout,
 };
 use super::common::{RenderContext, key};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::shell_state::StatusItemId;
 
 /// Emits the Kode v5 `26px` statusbar without branch pills or dock collapse toggles.
@@ -37,7 +39,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.statusbar;
     let root = key("kode/statusbar");
     writer.begin_container(root, styles.bar);
-    writer.a11y(SemanticRole::StatusBar, "状态栏");
+    writer.a11y(SemanticRole::StatusBar, &tr("statusbar-a11y-bar"));
     {
         writer.container(root.child(1), styles.left_group, |writer| {
             if let Some(mode) = context.view.vim_badge {
@@ -114,7 +116,10 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
         selection_summary: None,
         cursor_line: context.view.cursor_line,
         cursor_col: context.view.cursor_column,
-        indent_label: format!("Spaces: {}", context.tab_spaces),
+        indent_label: tr_args(
+            "statusbar-indent-spaces",
+            &[("count", ArgValue::Int(context.tab_spaces as i64))],
+        ),
         eol: context.view.eol,
         encoding: context.view.encoding,
         language: context.view.language,
@@ -152,7 +157,13 @@ fn emit_diagnostics_pill(
     );
     writer.a11y(
         SemanticRole::Button,
-        &format!("诊断 {} 错误 {} 警告", snapshot.errors, snapshot.warnings),
+        &tr_args(
+            "statusbar-a11y-diag",
+            &[
+                ("errors", ArgValue::Int(snapshot.errors as i64)),
+                ("warnings", ArgValue::Int(snapshot.warnings as i64)),
+            ],
+        ),
     );
     writer.icon(node.child(1), IconId::ErrorCircle, err_style);
     writer.text_styled(node.child(2), err_style, &snapshot.errors.to_string());
@@ -172,7 +183,8 @@ fn emit_breadcrumbs(
     let styles = &context.styles.statusbar;
     writer.container(node, styles.breadcrumb_row, |writer| {
         if snapshot.breadcrumbs.is_empty() {
-            writer.text_static(node.child(1), styles.text_dim, "未打开文件");
+            let empty = tr("statusbar-no-file");
+            writer.text_styled(node.child(1), styles.text_dim, &empty);
             return;
         }
         let collapsed = collapse_breadcrumb_segments(&snapshot.breadcrumbs, available_width);
@@ -239,7 +251,7 @@ fn emit_right_pill(
                     styles.notice_pill,
                     styles.text_tnum_accent,
                     &notice.label,
-                    &format!("关闭通知: {}", notice.label),
+                    &tr_args("statusbar-a11y-dismiss-notice", &[("label", ArgValue::Str(&notice.label))]),
                     action,
                 );
             }
@@ -260,23 +272,29 @@ fn emit_right_pill(
                 styles.font_size_pill,
                 styles.text_tnum,
                 &label,
-                &format!("切换字体大小: {label}"),
+                &tr_args("statusbar-a11y-font-size", &[("label", ArgValue::Str(&label))]),
                 sb.bind(StatusbarMsg::QuickCycleFontSize.encode()),
             );
         }
-        StatusItemId::Language => emit_picker_pill(writer, node, styles.language_pill, styles.text_tnum, snapshot.language, &format!("切换语言模式: {}", snapshot.language), sb, StatusbarPickerKind::Language),
-        StatusItemId::Encoding => emit_picker_pill(writer, node, styles.encoding_pill, styles.text_tnum, snapshot.encoding, &format!("切换字符编码: {}", snapshot.encoding), sb, StatusbarPickerKind::Encoding),
-        StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, &format!("切换行尾序列: {}", snapshot.eol), sb, StatusbarPickerKind::Eol),
-        StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, &format!("切换缩进: {}", snapshot.indent_label), sb, StatusbarPickerKind::Indent),
+        StatusItemId::Language => emit_picker_pill(writer, node, styles.language_pill, styles.text_tnum, snapshot.language, &tr_args("statusbar-a11y-language", &[("label", ArgValue::Str(snapshot.language))]), sb, StatusbarPickerKind::Language),
+        StatusItemId::Encoding => emit_picker_pill(writer, node, styles.encoding_pill, styles.text_tnum, snapshot.encoding, &tr_args("statusbar-a11y-encoding", &[("label", ArgValue::Str(snapshot.encoding))]), sb, StatusbarPickerKind::Encoding),
+        StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, &tr_args("statusbar-a11y-eol", &[("label", ArgValue::Str(snapshot.eol))]), sb, StatusbarPickerKind::Eol),
+        StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, &tr_args("statusbar-a11y-indent", &[("label", ArgValue::Str(&snapshot.indent_label))]), sb, StatusbarPickerKind::Indent),
         StatusItemId::CursorPos => {
-            let label = format!("Ln {}, Col {}", snapshot.cursor_line, snapshot.cursor_col);
+            let label = tr_args(
+                "statusbar-cursor-pos",
+                &[
+                    ("line", ArgValue::Int(snapshot.cursor_line as i64)),
+                    ("col", ArgValue::Int(snapshot.cursor_col as i64)),
+                ],
+            );
             emit_clickable_pill(
                 writer,
                 node,
                 styles.cursor_pill,
                 styles.text_tnum,
                 &label,
-                &format!("跳转到行列: {label}"),
+                &tr_args("statusbar-a11y-goto", &[("label", ArgValue::Str(&label))]),
                 sb.bind(StatusbarMsg::OpenGoToLine.encode()),
             );
         }
@@ -340,7 +358,7 @@ fn emit_lsp_badge(
         styles.lsp_pill,
         text_style,
         "LSP",
-        "查看语言服务状态: LSP",
+        &tr("statusbar-a11y-lsp"),
         context
             .routes
             .statusbar

@@ -134,10 +134,10 @@ impl FindCardState {
             find: FindBarState::new(),
             query_input: MultilineTextInput::new("")
                 .with_min_height(FIND_INPUT_BASE_H)
-                .with_placeholder("查找"),
+                .with_placeholder(crate::workbench_app::i18n::tr("editor-find-input-label")),
             replace_input: MultilineTextInput::new("")
                 .with_min_height(FIND_INPUT_BASE_H)
-                .with_placeholder("替换为"),
+                .with_placeholder(crate::workbench_app::i18n::tr("editor-find-replace-input-label")),
             history_dropdown_open: false,
         }
     }
@@ -414,8 +414,10 @@ pub(crate) fn emit_find_card(
                 .replace_input
                 .emit_interactive(writer, FIND_CARD_KEY.child(30), styles.input, kpui::kit::FocusSpec::default());
             emit_chip(writer, FIND_CARD_KEY.child(31), styles, "AB", card_state.find.options.preserve_case, actions.toggle_preserve_case.unwrap_or(noop), context.styles.text.muted);
-            text_button(writer, FIND_CARD_KEY.child(32), styles.chip, "替换", context.styles.text.body, actions.replace_one.unwrap_or(noop));
-            text_button(writer, FIND_CARD_KEY.child(33), styles.chip, "全部", context.styles.text.body, actions.replace_all.unwrap_or(noop));
+            let rep_lbl = crate::workbench_app::i18n::tr("editor-find-replace-short");
+            let all_lbl = crate::workbench_app::i18n::tr("editor-find-replace-all-short");
+            text_button(writer, FIND_CARD_KEY.child(32), styles.chip, &rep_lbl, context.styles.text.body, actions.replace_one.unwrap_or(noop));
+            text_button(writer, FIND_CARD_KEY.child(33), styles.chip, &all_lbl, context.styles.text.body, actions.replace_all.unwrap_or(noop));
         });
     }
     if let Some(ref err) = card_state.find.regex_error {

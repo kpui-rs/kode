@@ -187,7 +187,7 @@ impl NotificationStore {
             NotificationRequest {
                 progress_key: None,
                 severity: ToastSeverity::Info,
-                title: "Notice".to_owned(),
+                title: crate::workbench_app::i18n::tr("common-notice-title"),
                 body: text.to_owned(),
                 progress: None,
                 actions: Vec::new(),
