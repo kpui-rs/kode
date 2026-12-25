@@ -15,8 +15,11 @@ pub mod commands;
 pub mod editing_helpers;
 pub mod folding;
 pub mod grammars;
+pub mod idea_ops;
+pub mod layout_map;
 pub mod minimap;
 pub mod modal;
+pub mod multicursor;
 pub mod navigation;
 pub mod symbols;
 pub mod syntax;
@@ -41,6 +44,20 @@ pub use grammars::{
     SyntaxProviderAdapter, Tabstop, TokenizeReport,
 };
 pub use minimap::{DEFAULT_MINIMAP_BLOCK_LIMIT, MiniBlock, MiniColor, MinimapSnapshot};
+pub use idea_ops::{
+    SortLinesOptions, delete_lines, extend_semantic_selection, join_lines, sort_lines,
+    trim_trailing_whitespace, wrap_or_close_pair,
+};
+pub use layout_map::{
+    DEFAULT_BOTTOM_OVERSCROLL_FRACTION, GUTTER_BLAME_WIDTH_PX, GUTTER_DIAG_DOT_PX,
+    GUTTER_FOLD_CHEVRON_PX, GUTTER_GIT_BAR_HIT_PX, GUTTER_GIT_BAR_VISUAL_PX, GutterColumns,
+    GutterLayoutConfig, PRIMARY_CARET_WIDTH_PX, VisualHit, VisualLayoutMap, VisualLayoutParams,
+    VisualRowEntry, bottom_overscroll_lines, compute_max_scroll_top, visual_row_node_key,
+};
+pub use multicursor::{
+    AtomicTextEdit, CursorId, CursorRange, CursorSnapshot, MAX_CURSOR_HISTORY, MAX_MULTI_CURSORS,
+    MultiCursorEditOutcome, SelectionSet,
+};
 pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
 pub use symbols::LocalSymbolIndex;
 pub use syntax::{
@@ -401,3 +418,6 @@ mod syntax_acceptance;
 #[cfg(test)]
 #[path = "tests/view.rs"]
 mod view_acceptance;
+#[cfg(test)]
+#[path = "tests/wp_d1b_multicursor.rs"]
+mod wp_d1b_tests;

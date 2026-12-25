@@ -70,6 +70,8 @@ pub enum EditorMsg {
     },
     /// Applies the configured policy and advances the session on focus loss.
     FocusLost(ImeCancelPolicy),
+    /// Updates transient inline IME preedit without touching document bytes or Undo.
+    SetImePreedit(Option<kpui::types::ImeComposition>),
 }
 
 /// `ComponentDriver` implementation for virtualized source editing.
@@ -219,6 +221,11 @@ fn reduce_editor_message(state: &mut EditorState, props: &EditorProps, msg: Edit
         }
         EditorMsg::FocusLost(policy) => {
             state.text_session.on_focus_lost(policy);
+            state.ime_preedit = None;
+            state.last_ime_accepted = true;
+        }
+        EditorMsg::SetImePreedit(preedit) => {
+            state.set_ime_preedit(preedit);
             state.last_ime_accepted = true;
         }
     }
