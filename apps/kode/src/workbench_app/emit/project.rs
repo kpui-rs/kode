@@ -5,6 +5,7 @@
 pub(crate) mod commit;
 mod explorer;
 mod misc;
+pub(crate) mod outline;
 pub(crate) mod search;
 
 use kpui::prelude::{IconId, SlotWriter};
@@ -87,8 +88,13 @@ fn emit_dock(writer: &mut SlotWriter, context: &RenderContext<'_>, area: DockAre
 /// Emits a panel title and its tool set, including the exact five Project actions.
 fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelId) {
     let node = key("kode/dock/header");
+    let title = if panel == PanelId::Outline {
+        "Structure"
+    } else {
+        panel.label()
+    };
     writer.container(node, context.styles.shell.dock.header, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.title, panel.label());
+        writer.text_styled(node.child(1), context.styles.text.title, title);
         writer.container(
             node.child(2),
             context.styles.shell.frame.topbar_group,
