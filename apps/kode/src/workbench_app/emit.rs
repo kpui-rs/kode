@@ -11,7 +11,7 @@ mod preview;
 pub(crate) mod project;
 pub(crate) mod scrollbar;
 pub(crate) mod statusbar;
-mod stripes;
+pub(crate) mod stripes;
 mod topbar;
 
 use kpui::prelude::SlotWriter;
@@ -34,13 +34,12 @@ pub(crate) fn emit_workbench(writer: &mut SlotWriter, context: RenderContext<'_>
             writer.container(key("kode/body"), styles.frame.body, |writer| {
                 stripes::emit_left(writer, &context);
                 writer.container(key("kode/workbench"), styles.frame.workbench, |writer| {
-                    if context.drawer != DrawerMode::FullBody {
-                        writer.container(key("kode/upper-row"), styles.editor.area, |writer| {
-                            project::emit_left(writer, &context);
-                            editor::emit(writer, &context);
-                            project::emit_right(writer, &context);
-                        });
-                    }
+                    // Always emit the upper row so shrinking height never hides the center editor.
+                    writer.container(key("kode/upper-row"), styles.editor.area, |writer| {
+                        project::emit_left(writer, &context);
+                        editor::emit(writer, &context);
+                        project::emit_right(writer, &context);
+                    });
                     if context.drawer != DrawerMode::Hidden {
                         if context.drawer == DrawerMode::Split {
                             let h_node =

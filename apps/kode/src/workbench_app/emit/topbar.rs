@@ -1,14 +1,17 @@
 // @author kongweiguang
 
-//! Ultra-clean 40px v7 topbar with no theme, sidebar, download, or Quick Open actions.
+//! Compact 34px v5 topbar with left 32px menu slot, project/branch pills, search, settings, and 28px controls.
 
 use kpui::prelude::{IconId, SlotWriter};
 
 use super::common::{RenderContext, command_action, icon_button, key, panel_action, spacer};
+use crate::workbench_app::geometry::COMPACT_BRANCH_THRESHOLD;
+#[cfg(test)]
+use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX};
 use crate::workbench_app::messages::{Command, WindowAction};
 use crate::workbench_app::shell_state::PanelId;
 
-/// Emits the exact leading and trailing v7 topbar groups.
+/// Emits the leading and trailing v5 topbar groups (no theme toggle button in top bar).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     writer.container(key("kode/topbar"), styles.frame.topbar, |writer| {
@@ -25,7 +28,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     command_action(context, Command::ToggleMenuPopup),
                 );
                 emit_project_pill(writer, context);
-                if context.viewport.width.0 >= 640.0 {
+                if context.viewport.width.0 >= COMPACT_BRANCH_THRESHOLD {
                     emit_branch_pill(writer, context);
                 }
             },
@@ -51,19 +54,26 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     context.styles.text.inherit,
                     command_action(context, Command::ToggleSettings),
                 );
-                for (index, (icon, action)) in [
-                    (IconId::WindowMinimize, WindowAction::Minimize),
-                    (IconId::WindowMaximize, WindowAction::Maximize),
-                    (IconId::WindowClose, WindowAction::Close),
+                for (index, (icon, action, button_style)) in [
+                    (
+                        IconId::WindowMinimize,
+                        WindowAction::Minimize,
+                        styles.controls.window_button_min,
+                    ),
+                    (
+                        IconId::WindowMaximize,
+                        WindowAction::Maximize,
+                        styles.controls.window_button_max,
+                    ),
+                    (
+                        IconId::WindowClose,
+                        WindowAction::Close,
+                        styles.controls.window_close_button,
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
                 {
-                    let button_style = if action == WindowAction::Close {
-                        styles.controls.window_close_button
-                    } else {
-                        styles.controls.window_button
-                    };
                     icon_button(
                         writer,
                         key("kode/topbar/window").child(index as u64),
@@ -158,10 +168,10 @@ mod tests {
                 .sum()
         };
         let wide_px = 136.0 + width_units(&wide_title) * 13.0 + width_units(&wide_branch) * 12.0;
-        assert!(wide_px <= crate::fixture::host::LEFT_CONTROLS_WIDE_PX);
+        assert!(wide_px <= LEFT_CONTROLS_WIDE_MAX);
 
         let cjk_title = truncate_display_units("个人工作台超长项目名称测试", 8.0);
         let compact_px = 87.0 + width_units(&cjk_title) * 13.0;
-        assert!(compact_px <= crate::fixture::host::LEFT_CONTROLS_COMPACT_PX);
+        assert!(compact_px <= LEFT_CONTROLS_COMPACT_MAX);
     }
 }

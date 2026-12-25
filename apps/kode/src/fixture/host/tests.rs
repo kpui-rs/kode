@@ -1,37 +1,40 @@
 // @author kongweiguang
 
-//! Unit tests for `WorkbenchHost` caption exclusions, extent guards, and wake deadlines.
+//! Unit tests for `WorkbenchHost` declarative hit-test maps, error propagation, and wake deadlines.
 
 use super::*;
 
 #[test]
-fn topbar_exclusions_scale_and_keep_drag_gap_at_normal_width() {
+fn topbar_hit_test_regions_declare_drag_maximize_and_close_fitts() {
     let scale =
         ScaleFactor::new(1.5).unwrap_or_else(|error| panic!("valid 1.5x scale rejected: {error}"));
-    let rects = topbar_hit_test_exclusions(Size::new(Px(960.0), Px(600.0)), scale);
-    assert_eq!(rects.len(), 2);
-    assert_eq!(rects[0].size.height.0, 60);
-    assert!(rects[0].origin.x.0 + rects[0].size.width.0 < rects[1].origin.x.0);
-    assert_eq!(rects[1].origin.x.0 + rects[1].size.width.0, 1440);
+    let regions = topbar_hit_test_regions(Size::new(Px(1280.0), Px(820.0)), scale, true);
+    assert!(regions.iter().any(|(_, area)| *area == WindowControlArea::Drag));
+    assert!(regions.iter().any(|(_, area)| *area == WindowControlArea::Minimize));
+    assert!(regions.iter().any(|(_, area)| *area == WindowControlArea::Maximize));
+    let close = regions
+        .iter()
+        .find(|(_, area)| *area == WindowControlArea::Close)
+        .map(|(r, _)| *r)
+        .unwrap_or_else(|| panic!("expected Close region"));
+    assert_eq!(close.origin.x.0 + close.size.width.0, 1920);
+    assert_eq!(close.origin.y.0, 0);
 }
 
 #[test]
-fn topbar_exclusions_merge_cleanly_at_narrow_width() {
-    let rects =
-        topbar_hit_test_exclusions(Size::new(Px(320.0), Px(480.0)), ScaleFactor::STANDARD_1X);
-    assert_eq!(rects.len(), 1);
-    assert_eq!(rects[0].size.width.0, 320);
-    assert_eq!(rects[0].size.height.0, 40);
-}
-
-#[test]
-fn oversized_resize_retains_last_valid_viewport_and_recovers() {
+fn oversized_resize_returns_error_and_retains_last_valid_viewport() {
     let inner = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
     let mut host = WorkbenchHost::new(inner, WindowId::INVALID);
     let scale =
         ScaleFactor::new(2.0).unwrap_or_else(|error| panic!("valid 2x scale rejected: {error}"));
     let oversized = Size::new(Px(10_000.0), Px(600.0));
-    assert!(host.handle_resize(oversized, scale).is_ok());
+    let err = host.handle_resize(oversized, scale);
+    assert!(matches!(
+        err,
+        Err(HostError::Platform(
+            PlatformError::SurfaceDimensionOutOfRange { .. }
+        ))
+    ));
     assert_eq!(host.viewport(), Size::new(Px(1280.0), Px(720.0)));
     let recovered = Size::new(Px(960.0), Px(540.0));
     assert!(host.handle_resize(recovered, scale).is_ok());
@@ -67,7 +70,7 @@ impl PlatformHost for OriginClockPlatform {
     fn create_window(
         &mut self,
         _config: kpui::platform::WindowConfig,
-    ) -> Result<WindowId, kpui::platform::PlatformError> {
+    ) -> Result<WindowId, PlatformError> {
         Ok(WindowId::INVALID)
     }
 
@@ -78,23 +81,23 @@ impl PlatformHost for OriginClockPlatform {
     fn next_event(
         &mut self,
         deadline: Option<kpui::platform::Deadline>,
-    ) -> Result<PlatformEvent, kpui::platform::PlatformError> {
+    ) -> Result<PlatformEvent, PlatformError> {
         self.seen_deadline = deadline;
         Ok(PlatformEvent::IdleTimeout)
     }
 
-    fn request_wakeup(&self) -> Result<(), kpui::platform::PlatformError> {
+    fn request_wakeup(&self) -> Result<(), PlatformError> {
         Ok(())
     }
 
     fn apply(
         &mut self,
         _command: kpui::platform::PlatformCommand,
-    ) -> Result<(), kpui::platform::PlatformError> {
+    ) -> Result<(), PlatformError> {
         Ok(())
     }
 
-    fn close_window(&mut self, _window: WindowId) -> Result<(), kpui::platform::PlatformError> {
+    fn close_window(&mut self, _window: WindowId) -> Result<(), PlatformError> {
         Ok(())
     }
 }

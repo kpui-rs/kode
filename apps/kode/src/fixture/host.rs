@@ -1,30 +1,24 @@
 // @author kongweiguang
 
-//! Safe `RuntimeHost` delegation for viewport sharing, hit-test exclusions, and close effects.
+//! Safe `RuntimeHost` delegation for viewport sharing, declarative hit-test maps, and close effects.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kpui::host::{AtlasPageUpload, HostCapabilities, HostError, RuntimeHost};
-use kpui::platform::{CoalescedWaker, PlatformEvent, PlatformHost};
+use kpui::platform::{CoalescedWaker, PlatformError, PlatformEvent, PlatformEventPump, PlatformHost};
 use kpui::prelude::{Effect, FramePlan, HeadlessHost, Px, ScaleFactor, Size, WindowId};
 use kpui::text::TextBackend;
 #[cfg(any(target_os = "windows", test))]
-use kpui::types::{DevicePx, Point, Rect};
+use kpui::types::{DevicePx, Rect, WindowControlArea};
 
 use crate::workbench_app::ViewportShare;
+#[cfg(any(target_os = "windows", test))]
+use crate::workbench_app::geometry::{GeometryInput, LayoutGeometry};
+#[cfg(any(target_os = "windows", test))]
+use crate::workbench_app::layout_prefs::PersistedLayoutPrefs;
 use crate::workbench_app::messages::WINDOW_CLOSE_EFFECT;
 
-#[cfg(any(target_os = "windows", test))]
-const TOPBAR_HEIGHT_PX: f32 = 40.0;
-#[cfg(any(target_os = "windows", test))]
-const RIGHT_CONTROLS_WIDTH_PX: f32 = 212.0;
-#[cfg(any(target_os = "windows", test))]
-pub(crate) const LEFT_CONTROLS_WIDE_PX: f32 = 340.0;
-#[cfg(any(target_os = "windows", test))]
-pub(crate) const LEFT_CONTROLS_COMPACT_PX: f32 = 216.0;
-#[cfg(any(target_os = "windows", test))]
-pub(crate) const COMPACT_BRANCH_THRESHOLD_PX: f32 = 640.0;
 const MAX_PHYSICAL_EXTENT: f64 = 16_384.0;
 const ASYNC_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -67,10 +61,10 @@ impl AsyncWakeHandle {
     }
 }
 
-/// Host extension that publishes borderless caption exclusion rects and native wake hooks.
+/// Host extension that publishes declarative `WindowControlArea` hit-test maps and wake hooks.
 pub(crate) trait HitTestHostExt: RuntimeHost {
-    /// Updates borderless caption exclusions after viewport or DPI changes.
-    fn apply_topbar_exclusions(&mut self, _viewport: Size<Px>, _scale_factor: ScaleFactor) {}
+    /// Publishes Z-ordered topbar `WindowControlArea` regions from `LayoutGeometry`.
+    fn apply_topbar_hit_test(&mut self, _viewport: Size<Px>, _scale_factor: ScaleFactor) {}
 
     /// Connects a platform kernel wakeup callback to `wake` when supported by the host.
     fn connect_wake_handle(&self, _wake: &AsyncWakeHandle) {}
@@ -80,9 +74,9 @@ impl HitTestHostExt for HeadlessHost {}
 
 #[cfg(target_os = "windows")]
 impl HitTestHostExt for kpui::host::windows::WindowsRuntimeHost {
-    fn apply_topbar_exclusions(&mut self, viewport: Size<Px>, scale_factor: ScaleFactor) {
-        let rects = topbar_hit_test_exclusions(viewport, scale_factor);
-        let _ = self.set_hit_test_exclusions(rects);
+    fn apply_topbar_hit_test(&mut self, viewport: Size<Px>, scale_factor: ScaleFactor) {
+        let regions = topbar_hit_test_regions(viewport, scale_factor, false);
+        let _ = <Self as RuntimeHost>::publish_hit_test_map(self, &regions);
     }
 
     fn connect_wake_handle(&self, wake: &AsyncWakeHandle) {
@@ -100,58 +94,44 @@ impl HitTestHostExt for kpui::host::macos::MacosRuntimeHost {}
 #[cfg(target_os = "linux")]
 impl HitTestHostExt for kpui::host::linux::LinuxRuntimeHost {}
 
-/// Computes left and right topbar client-control rects in physical pixels.
+/// Computes Z-ordered client-relative `WindowControlArea` regions from `LayoutGeometry`.
 #[cfg(any(target_os = "windows", test))]
-pub(crate) fn topbar_hit_test_exclusions(
+pub(crate) fn topbar_hit_test_regions(
     viewport: Size<Px>,
     scale_factor: ScaleFactor,
-) -> Vec<Rect<DevicePx>> {
-    if viewport.width.0 <= 0.0 || viewport.height.0 <= 0.0 {
-        return Vec::new();
-    }
-    let scale = scale_factor.value();
-    let height = (f64::from(TOPBAR_HEIGHT_PX) * scale).round().max(1.0) as i32;
-    let total_width = (f64::from(viewport.width.0) * scale).round().max(1.0) as i32;
-    let left_logical = if viewport.width.0 >= COMPACT_BRANCH_THRESHOLD_PX {
-        LEFT_CONTROLS_WIDE_PX
-    } else {
-        LEFT_CONTROLS_COMPACT_PX
-    };
-    let left_width = ((f64::from(left_logical) * scale).round() as i32).clamp(0, total_width);
-    let right_width =
-        ((f64::from(RIGHT_CONTROLS_WIDTH_PX) * scale).round() as i32).clamp(0, total_width);
-    let right_x = total_width.saturating_sub(right_width);
-    if left_width >= right_x {
-        return vec![Rect {
-            origin: Point::new(DevicePx(0), DevicePx(0)),
-            size: Size::new(DevicePx(total_width), DevicePx(height)),
-        }];
-    }
-    vec![
-        Rect {
-            origin: Point::new(DevicePx(0), DevicePx(0)),
-            size: Size::new(DevicePx(left_width), DevicePx(height)),
+    maximized: bool,
+) -> Vec<(Rect<DevicePx>, WindowControlArea)> {
+    let prefs = PersistedLayoutPrefs::default();
+    LayoutGeometry::compute(
+        viewport,
+        &prefs,
+        GeometryInput {
+            maximized,
+            ..GeometryInput::default()
         },
-        Rect {
-            origin: Point::new(DevicePx(right_x), DevicePx(0)),
-            size: Size::new(DevicePx(right_width), DevicePx(height)),
-        },
-    ]
+    )
+    .to_hit_test_regions(scale_factor)
 }
 
-/// Returns whether a logical viewport at `scale_factor` fits KPUI's physical backing limit.
-fn is_supported_extent(size: Size<Px>, scale_factor: ScaleFactor) -> bool {
+/// Validates that a logical viewport at `scale_factor` fits KPUI's physical backing limit.
+fn validate_extent(size: Size<Px>, scale_factor: ScaleFactor) -> Result<(), HostError> {
     let scale = scale_factor.value();
-    if !scale.is_finite() || scale <= 0.0 {
-        return false;
+    if !scale.is_finite() || scale <= 0.0 || !size.width.0.is_finite() || !size.height.0.is_finite()
+        || size.width.0 < 0.0 || size.height.0 < 0.0
+    {
+        return Err(HostError::Platform(PlatformError::InvalidWindowConfig));
     }
-    let width_ok = size.width.0.is_finite()
-        && size.width.0 >= 0.0
-        && (f64::from(size.width.0) * scale).round() <= MAX_PHYSICAL_EXTENT;
-    let height_ok = size.height.0.is_finite()
-        && size.height.0 >= 0.0
-        && (f64::from(size.height.0) * scale).round() <= MAX_PHYSICAL_EXTENT;
-    width_ok && height_ok
+    let width = (f64::from(size.width.0) * scale).round();
+    let height = (f64::from(size.height.0) * scale).round();
+    if width > MAX_PHYSICAL_EXTENT || height > MAX_PHYSICAL_EXTENT {
+        return Err(HostError::Platform(
+            PlatformError::SurfaceDimensionOutOfRange {
+                width: width.min(f64::from(u32::MAX)) as u32,
+                height: height.min(f64::from(u32::MAX)) as u32,
+            },
+        ));
+    }
+    Ok(())
 }
 
 /// Delegates all rendering and platform work while sharing logical viewport updates.
@@ -167,11 +147,11 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
 }
 
 impl<H: HitTestHostExt> WorkbenchHost<H> {
-    /// Wraps one concrete host, captures its initial viewport, and seeds caption exclusions.
+    /// Wraps one concrete host, captures its initial viewport, and seeds declarative hit testing.
     pub(crate) fn new(mut inner: H, window_id: WindowId) -> Self {
         let initial = inner.viewport();
         let scale = inner.scale_factor();
-        inner.apply_topbar_exclusions(initial, scale);
+        inner.apply_topbar_hit_test(initial, scale);
         let wake = AsyncWakeHandle::default();
         inner.connect_wake_handle(&wake);
         let now = Instant::now();
@@ -226,43 +206,62 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         self.inner.text_backend()
     }
 
-    /// Publishes resize state and recomputes borderless topbar hit-test exclusions.
-    ///
-    /// Unsupported extents (for example >16,384 physical pixels on multi-monitor desktops)
-    /// retain the last valid rendering size so close negotiation is never bypassed.
+    fn event_pump(&self) -> Option<Box<dyn PlatformEventPump>> {
+        self.inner.event_pump()
+    }
+
+    fn refresh_after_event(&mut self, event: &PlatformEvent) -> Result<(), HostError> {
+        match event {
+            PlatformEvent::Moved { .. } => {
+                self.inner
+                    .apply_topbar_hit_test(self.last_valid_size, self.last_valid_scale);
+            }
+            PlatformEvent::Resized {
+                size, scale_factor, ..
+            } if validate_extent(*size, *scale_factor).is_ok() => {
+                self.inner.apply_topbar_hit_test(*size, *scale_factor);
+            }
+            PlatformEvent::ScaleFactorChanged { scale_factor, .. }
+                if validate_extent(self.last_valid_size, *scale_factor).is_ok() =>
+            {
+                self.inner
+                    .apply_topbar_hit_test(self.last_valid_size, *scale_factor);
+            }
+            _ => {}
+        }
+        self.inner.refresh_after_event(event)
+    }
+
+    /// Validates and forwards resize state, surfacing errors instead of swallowing them.
     fn handle_resize(
         &mut self,
         size: Size<Px>,
         scale_factor: ScaleFactor,
     ) -> Result<(), HostError> {
-        if !is_supported_extent(size, scale_factor) {
-            return Ok(());
-        }
-        if self.inner.handle_resize(size, scale_factor).is_err() {
-            return Ok(());
-        }
+        validate_extent(size, scale_factor)?;
+        self.inner.handle_resize(size, scale_factor)?;
         self.last_valid_size = size;
         self.last_valid_scale = scale_factor;
         self.viewport.set(size);
-        self.inner.apply_topbar_exclusions(size, scale_factor);
+        self.inner.apply_topbar_hit_test(size, scale_factor);
         Ok(())
     }
 
+    /// Validates and forwards DPI scale changes, surfacing errors instead of swallowing them.
     fn handle_scale_factor_changed(&mut self, scale_factor: ScaleFactor) -> Result<(), HostError> {
         let viewport = self.last_valid_size;
-        if !is_supported_extent(viewport, scale_factor) {
-            return Ok(());
-        }
-        if self
-            .inner
-            .handle_scale_factor_changed(scale_factor)
-            .is_err()
-        {
-            return Ok(());
-        }
+        validate_extent(viewport, scale_factor)?;
+        self.inner.handle_scale_factor_changed(scale_factor)?;
         self.last_valid_scale = scale_factor;
-        self.inner.apply_topbar_exclusions(viewport, scale_factor);
+        self.inner.apply_topbar_hit_test(viewport, scale_factor);
         Ok(())
+    }
+
+    fn publish_hit_test_map(
+        &mut self,
+        regions: &[(Rect<DevicePx>, WindowControlArea)],
+    ) -> Result<(), HostError> {
+        self.inner.publish_hit_test_map(regions)
     }
 
     fn present(&mut self, plan: &FramePlan) -> Result<(), HostError> {
@@ -313,30 +312,11 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         let poll_ms = ASYNC_POLL_INTERVAL.as_millis() as u64;
         let wait_ms = timeout_ms.map_or(poll_ms, |ms| ms.min(poll_ms));
         let event = if let Some(platform) = self.inner.platform_host() {
-            // Compute the fallback deadline from the platform host's own monotonic clock origin
-            // so late initialization never produces an expired 0ms idle busy loop.
             let deadline = platform.deadline_after(wait_ms);
             let next = platform
                 .next_event(Some(deadline))
                 .map_err(HostError::Platform)?;
-            match next {
-                PlatformEvent::Moved { .. } => {
-                    self.inner
-                        .apply_topbar_exclusions(self.last_valid_size, self.last_valid_scale);
-                }
-                PlatformEvent::Resized {
-                    size, scale_factor, ..
-                } if is_supported_extent(size, scale_factor) => {
-                    self.inner.apply_topbar_exclusions(size, scale_factor);
-                }
-                PlatformEvent::ScaleFactorChanged { scale_factor, .. }
-                    if is_supported_extent(self.last_valid_size, scale_factor) =>
-                {
-                    self.inner
-                        .apply_topbar_exclusions(self.last_valid_size, scale_factor);
-                }
-                _ => {}
-            }
+            self.refresh_after_event(&next)?;
             Some(next)
         } else {
             self.inner.next_event_with_timeout(Some(wait_ms))?

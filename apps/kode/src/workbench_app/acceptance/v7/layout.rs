@@ -11,11 +11,8 @@ use crate::workbench_app::shell_state::{DockState, DrawerMode, PanelId, drawer_m
 fn drawer_switches_to_full_body_below_512_and_split_at_normal_sizes() {
     let workspace =
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
-    for (width, height, expected, returns, has_editor) in [
-        (960.0, 480.0, DrawerMode::FullBody, true, false),
-        (960.0, 600.0, DrawerMode::Split, false, true),
-        (1440.0, 900.0, DrawerMode::Split, false, true),
-    ] {
+    // Kode v5 never auto-hides the center editor; bottom drawer stays Split at all heights.
+    for (width, height) in [(960.0, 480.0), (960.0, 600.0), (1440.0, 900.0)] {
         let mut session = new_session(&workspace, width, height);
         session
             .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Git))
@@ -27,17 +24,15 @@ fn drawer_switches_to_full_body_below_512_and_split_at_normal_sizes() {
             .0
             .shell
             .drawer_mode(height);
-        assert_eq!(actual, expected, "viewport {width}x{height}");
+        assert_eq!(actual, DrawerMode::Split, "viewport {width}x{height}");
         let all_text = texts(&session, &slots(&session));
-        assert_eq!(
-            all_text.iter().any(|text| text == "返回编辑器"),
-            returns,
-            "return button at {width}x{height}"
+        assert!(
+            !all_text.iter().any(|text| text == "返回编辑器"),
+            "v5 must never show full-body return button at {width}x{height}"
         );
-        assert_eq!(
+        assert!(
             !subtree(&session, key("kode/editor/card")).is_empty(),
-            has_editor,
-            "editor presence at {width}x{height}"
+            "editor must remain visible at {width}x{height}"
         );
     }
 }
@@ -48,10 +43,15 @@ fn exact_threshold_boundaries_are_not_off_by_one() {
         open: true,
         active: PanelId::Git,
     };
-    assert_eq!(drawer_mode(511.0, open, false), DrawerMode::FullBody);
+    let closed = DockState {
+        open: false,
+        active: PanelId::Git,
+    };
+    assert_eq!(drawer_mode(300.0, open, false), DrawerMode::Split);
     assert_eq!(drawer_mode(512.0, open, false), DrawerMode::Split);
-    assert_eq!(drawer_mode(545.0, open, true), DrawerMode::FullBody);
+    assert_eq!(drawer_mode(545.0, open, true), DrawerMode::Split);
     assert_eq!(drawer_mode(546.0, open, true), DrawerMode::Split);
+    assert_eq!(drawer_mode(820.0, closed, false), DrawerMode::Hidden);
 }
 
 #[test]

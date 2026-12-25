@@ -4,6 +4,7 @@
 //! Unit tests for splitter hit testing, drag clamping, capture transitions, and overrides.
 
 use super::*;
+use crate::workbench_app::geometry::PANEL_GAP;
 
 fn desktop_metrics(prefs: PersistedLayoutPrefs) -> SplitterLayoutMetrics {
     SplitterLayoutMetrics {
@@ -167,21 +168,23 @@ fn layout_override_helpers_validate_finite_non_negative_dimensions() {
 fn narrow_window_hides_side_dock_splitters_and_git_splitters_skip_header() {
     let prefs = PersistedLayoutPrefs::default();
     let mut narrow = desktop_metrics(prefs);
-    narrow.viewport_width = 600.0;
+    narrow.viewport_width = 480.0;
     assert_eq!(narrow.splitter_rect(SplitterId::LeftDock), None);
     assert_eq!(narrow.splitter_rect(SplitterId::RightDock), None);
 
     let wide = desktop_metrics(prefs);
-    let bottom_h = prefs.effective_bottom_height(900.0, false);
-    let bottom_top = 900.0 - STATUSBAR_HEIGHT_PX - bottom_h;
+    let bottom = wide
+        .geometry()
+        .bottom_dock
+        .unwrap_or_else(|| panic!("expected bottom dock"));
     let git_refs = wide
         .splitter_rect(SplitterId::GitRefs)
         .unwrap_or_else(|| panic!("expected git refs rect"));
     let git_details = wide
         .splitter_rect(SplitterId::GitDetails)
         .unwrap_or_else(|| panic!("expected git details rect"));
-    assert_eq!(git_refs.origin.y.0, bottom_top + 32.0);
-    assert_eq!(git_details.origin.y.0, bottom_top + 32.0);
+    assert_eq!(git_refs.origin.y.0, bottom.origin.y.0 + 30.0);
+    assert_eq!(git_details.origin.y.0, bottom.origin.y.0 + 30.0);
 
     let left = wide
         .splitter_rect(SplitterId::LeftDock)
@@ -189,7 +192,7 @@ fn narrow_window_hides_side_dock_splitters_and_git_splitters_skip_header() {
     assert_eq!(
         left.origin.x.0,
         STRIPE_WIDTH_PX
-            + 12.0
+            + PANEL_GAP
             + prefs.effective_left_width(
                 1440.0,
                 SideDockVisibility {

@@ -11,17 +11,12 @@ use kpui::prelude::{IconId, SlotWriter};
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
 use super::stripes::zone_raw;
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::shell_state::{DrawerMode, PanelId, split_bottom_tier};
+use crate::workbench_app::shell_state::{DrawerMode, PanelId};
 
-/// Emits only the active bottom tool in split or full-body drawer mode.
+/// Emits only the active bottom tool with continuous clamped height.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let panel = context.shell.bottom.active;
-    let style = if context.drawer == DrawerMode::FullBody {
-        context.styles.shell.dock.full
-    } else {
-        let tier = split_bottom_tier(context.viewport.height.0, context.diff_toolbar);
-        context.styles.shell.dock.bottom_tiers[tier]
-    };
+    let style = context.styles.shell.dock.bottom;
     let node = key("kode/bottom");
     writer.begin_container(node, style);
     if context.drawer == DrawerMode::Split

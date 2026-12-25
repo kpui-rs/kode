@@ -8,16 +8,18 @@ use kpui::prelude::{
     ValueState,
 };
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
-use kpui::types::{Color, Corners, StateMask};
+use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 
 use super::super::super::{card, fixed, grow, intern, no_padding, row};
 use super::super::BUTTON_WIDTH_TIERS;
+use crate::workbench_app::geometry::{RADIUS_ROW, WIN_BTN};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 type StyleTuple3 = (StyleId, StyleId, StyleId);
-type StyleTuple4 = (StyleId, StyleId, StyleId, StyleId);
-type StyleTuple7 = (
+type StyleTuple5 = (StyleId, StyleId, StyleId, StyleId, StyleId);
+type StyleTuple8 = (
+    StyleId,
     StyleId,
     StyleId,
     StyleId,
@@ -27,19 +29,20 @@ type StyleTuple7 = (
     StyleId,
 );
 
-/// Registers secondary, icon, window (with red close hover), menu, and badge controls.
+/// Registers secondary, icon, window (28x28 rounded, theme close hover), menu, and badge controls.
 pub(super) fn register_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple7, RegisterError> {
+) -> Result<StyleTuple8, RegisterError> {
     let (button, icon_button, header_icon_button) = register_action_buttons(setup, colors)?;
-    let (window_button, window_close_button, menu_item, badge) =
+    let (window_button_min, window_button_max, window_close_button, menu_item, badge) =
         register_chrome_buttons(setup, colors)?;
     Ok((
         button,
         icon_button,
         header_icon_button,
-        window_button,
+        window_button_min,
+        window_button_max,
         window_close_button,
         menu_item,
         badge,
@@ -165,39 +168,45 @@ fn primary_pill(
     )
 }
 
-/// Registers window caption controls (with red close hover), popup rows, and project badge.
+/// Registers 28x28 rounded window controls declaring `WindowControlArea`, popup rows, and badge.
 fn register_chrome_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple4, RegisterError> {
-    let close_hover = rgba(0xC4, 0x2B, 0x1C, 255);
-    let close_active = rgba(0xA3, 0x22, 0x16, 255);
+) -> Result<StyleTuple5, RegisterError> {
     let close_variants = VariantSet::new()
         .with_rule(
             StateMask::HOVER,
             PaintOverride::new()
-                .with_background(ColorVal::literal(close_hover))
+                .with_background(ColorVal::literal(colors.err))
                 .with_foreground(ColorVal::literal(Color::WHITE)),
         )
         .with_rule(
             StateMask::ACTIVE,
             PaintOverride::new()
-                .with_background(ColorVal::literal(close_active))
+                .with_background(ColorVal::literal(colors.err))
                 .with_foreground(ColorVal::literal(Color::WHITE)),
         );
     Ok((
-        hover_box_style(setup, 46.0, 40.0, colors)?,
+        hover_box_style(setup, WIN_BTN, WIN_BTN, WindowControlArea::Minimize, colors)?,
+        hover_box_style(setup, WIN_BTN, WIN_BTN, WindowControlArea::Maximize, colors)?,
         intern(
             setup,
             StyleEntry::new()
                 .with_layout(
-                    row(fixed(46.0), fixed(40.0), no_padding(), AlignItems::Center)
-                        .with_justify_content(JustifyContent::Center),
+                    row(
+                        fixed(WIN_BTN),
+                        fixed(WIN_BTN),
+                        no_padding(),
+                        AlignItems::Center,
+                    )
+                    .with_justify_content(JustifyContent::Center)
+                    .with_window_control_area(WindowControlArea::Close),
                 )
                 .with_paint(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_muted))
+                        .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
                         .with_font_size(Px(13.0)),
                 )
                 .with_variants(close_variants)
@@ -304,11 +313,12 @@ fn hover_icon_style(
     )
 }
 
-/// Builds a flat rectangular window control style with hover and press feedback.
+/// Builds a rounded 28x28 window control style declaring its native `WindowControlArea`.
 fn hover_box_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     width: f32,
     height: f32,
+    control_area: WindowControlArea,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
     intern(
@@ -321,12 +331,14 @@ fn hover_box_style(
                     no_padding(),
                     AlignItems::Center,
                 )
-                .with_justify_content(JustifyContent::Center),
+                .with_justify_content(JustifyContent::Center)
+                .with_window_control_area(control_area),
             )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
                     .with_font_size(Px(13.0)),
             )
             .with_variants(

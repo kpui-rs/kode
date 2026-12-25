@@ -131,7 +131,7 @@ fn diff_viewer_triggers_546_drawer_threshold_below_boundary() {
         .0
         .shell
         .drawer_mode_with_diff(540.0, true);
-    assert_eq!(mode, DrawerMode::FullBody);
+    assert_eq!(mode, DrawerMode::Split);
 }
 
 #[test]
