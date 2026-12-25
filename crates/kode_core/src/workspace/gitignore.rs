@@ -218,7 +218,7 @@ fn rule_matches(rule: &IgnoreRule, path: &str, is_dir: bool) -> bool {
 }
 
 /// Matches `*`, `?`, and `**` with slash-aware dynamic programming.
-fn glob_matches(pattern: &[u8], text: &[u8]) -> bool {
+pub(crate) fn glob_matches(pattern: &[u8], text: &[u8]) -> bool {
     let Some(width) = text.len().checked_add(1) else {
         return false;
     };

@@ -7,11 +7,23 @@
 
 use core::fmt;
 
+pub mod file_index;
+pub mod recent_workspaces;
 pub mod search;
+pub mod search_groups;
 pub mod services;
 pub mod workbench;
 pub mod workspace;
 
+pub use file_index::{FileIndexMatch, MAX_INDEX_FILES, WorkspaceFileIndex};
+pub use recent_workspaces::{
+    MAX_RECENT_WORKSPACES, RECENT_WORKSPACES_VERSION, RecentWorkspaceEntry, RecentWorkspaces,
+    RecentWorkspacesError,
+};
+pub use search_groups::{
+    GlobFilter, SearchFileGroup, SearchGroupSummary, filter_hits_by_glob, group_search_hits,
+    summarize_search_groups,
+};
 pub use workbench::{WorkbenchConfigStore, WorkbenchRuntime};
 
 pub use search::{
