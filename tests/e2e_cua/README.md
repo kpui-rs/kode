@@ -31,8 +31,15 @@ pwsh tests/e2e_cua/run-e2e.ps1 -Exe <path\to\kode.exe> -OutDir <report_dir>
 
 ## Output Layout
 
-- `<OutDir>/report.json`: machine-readable summary (`kpui_rev`, `kode_rev`, `kode_exe_bytes`, `renderer`, `user_data_dir`, `real_config_mtime_unchanged`, `startup_cold_ms`, `startup_warm_ms`, `uia_cold_ms`, `uia_warm_ms`, `en_us_uia_cjk_leaks`, `summary`, `cases[]`, `own_pids_alive_after[]`, `uncovered_scope[]`).
+- `<OutDir>/report.json`: machine-readable summary (`kpui_rev`, `kode_rev`, `kode_exe_bytes`, `renderer`, `user_data_dir`, `real_config_mtime_unchanged`, `startup_cold_ms`, `startup_warm_ms`, `uia_cold_ms`, `uia_warm_ms`, `en_us_uia_cjk_leaks`, `perf_budget_table` per backend, `summary`, `cases[]`, `own_pids_alive_after[]`, `uncovered_scope[]`).
 - `<OutDir>/screenshots/<case_id>-<backend>-<locale>.png`: visual checkpoints.
+
+## Extended Phase 6 Cases
+
+- `E2E-04`: asserts live external file creation appears in Explorer (`FAIL` if missed).
+- `E2E-05`: asserts `large_100k.txt` opens in `< 500 ms`.
+- `E2E-12`: checks `grammars/rust.dll` live AST highlighting (`Rust`) and isolated missing-grammar fallback (`Rust · Fallback`).
+- `E2E-13`: checks steady-state idle CPU (`< 2.0%` over `5s`) and keyboard-only `Tab`/`Escape` responsiveness.
 
 ## Uncovered Scope
 

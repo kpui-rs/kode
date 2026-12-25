@@ -359,6 +359,44 @@ fn legacy_encoding_save_rejects_unmappable_characters_without_replacing_source()
     assert_eq!(fs::read(path).unwrap_or_default(), original);
 }
 
+#[test]
+fn binary_probe_8k_nul_boundary_and_16mib_large_file_guard() {
+    let directory = TempDir::new();
+
+    let nul_inside = directory.file("nul_at_8191.bin");
+    let mut inside_bytes = vec![b'a'; 8192];
+    inside_bytes[8191] = 0;
+    fs::write(&nul_inside, &inside_bytes).unwrap_or_else(|error| panic!("{error}"));
+    let mut protected =
+        TextBuffer::open(&nul_inside).unwrap_or_else(|error| panic!("{error}"));
+    assert!(protected.metadata().is_binary_protected());
+    assert_eq!(
+        protected.apply_edit(ByteOffset::ZERO, ByteOffset::ZERO, "x"),
+        Err(BufferError::ContentProtected)
+    );
+    assert_eq!(protected.save(), Err(BufferError::ContentProtected));
+
+    let large_path = directory.file("large_16mib.txt");
+    let target_len = 16 * MIB + 1;
+    write_ascii(&large_path, target_len);
+    let large = TextBuffer::open(&large_path).unwrap_or_else(|error| panic!("{error}"));
+    assert!(!large.metadata().is_binary_protected());
+    assert_eq!(large.len(), target_len);
+    let cancel = crate::CancelToken::new();
+    let regex = crate::SearchQuery::Regex {
+        pattern: "a+".to_owned(),
+        case_sensitive: true,
+    };
+    let res = regex.find_all_checked(&large, large.revision(), &cancel);
+    assert!(
+        matches!(
+            res,
+            Err(crate::search::SearchError::RegexSizeLimitExceeded { .. })
+        ),
+        "expected bounded regex guard on 16 MiB+ file, got {res:?}"
+    );
+}
+
 /// Produces fixture bytes using the same documented encoding rules as the file saver.
 fn encode_fixture(text: &str, encoding: TextEncoding, has_bom: bool) -> Vec<u8> {
     let mut output = Vec::new();

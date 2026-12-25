@@ -98,8 +98,8 @@ function Invoke-CaseE2E04ExplorerWatcher {
             }
         }
         $null = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shot; include_accessibility_tree = $false }
-        $status = if ($found) { 'PASS' } else { 'SKIP' }
-        $reason = if ($found) { '' } else { 'watcher_not_wired_or_pending_merge' }
+        $status = if ($found) { 'PASS' } else { 'FAIL' }
+        $reason = if ($found) { '' } else { 'external_watcher_missed_create' }
         return New-CaseResult -Id 'E2E-04' -Status $status -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail "external_create_seen=$found" -Screenshots @($shot)
     } finally {
         $null = Stop-OwnPid -ProcessId $launch.Pid -Session $sess
@@ -118,14 +118,41 @@ function Invoke-CaseE2E05EditorLarge {
         Start-Sleep -Milliseconds 400
         $s1 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; include_accessibility_tree = $true }
         $tok = Find-TokenByRegex -Snapshot $s1 -Pattern 'TreeItem "large_100k\.txt"'
+        $openMs = -1
         if ($null -ne $tok) {
+            Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+            Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+            $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle([System.IntPtr]::new([long]$launch.WindowId))
+            $tabCond = [System.Windows.Automation.AndCondition]::new(
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::NameProperty,
+                    'large_100k.txt'
+                ),
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                    [System.Windows.Automation.ControlType]::TabItem
+                )
+            )
+            $openSw = [System.Diagnostics.Stopwatch]::StartNew()
             $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $tok }
-            Start-Sleep -Milliseconds 500
+            # Use in-process UIA FindFirst to avoid charging cua-driver CLI spawn time against open latency.
+            for ($i = 0; $i -lt 200; $i++) {
+                $hit = $rootEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $tabCond)
+                if ($null -ne $hit) {
+                    break
+                }
+                Start-Sleep -Milliseconds 10
+            }
+            $openSw.Stop()
+            $openMs = [int]$openSw.ElapsedMilliseconds
         }
         $shot = Join-Path $ShotDir "E2E-05-$Backend-en-US.png"
         $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shot; include_accessibility_tree = $true }
-        $ok = ($null -ne (Get-Process -Id $launch.Pid -ErrorAction SilentlyContinue)) -and ($null -ne $s2.PSObject.Properties['tree_markdown'])
-        return New-CaseResult -Id 'E2E-05' -Status $(if ($ok) { 'PASS' } else { 'FAIL' }) -DurationMs $sw.ElapsedMilliseconds -Detail "large_100k_clicked=$($null -ne $tok)" -Screenshots @($shot)
+        $alive = ($null -ne (Get-Process -Id $launch.Pid -ErrorAction SilentlyContinue)) -and ($null -ne $s2.PSObject.Properties['tree_markdown'])
+        $withinBudget = ($openMs -ge 0) -and ($openMs -lt 500)
+        $status = if ($alive -and $withinBudget) { 'PASS' } else { 'FAIL' }
+        $reason = if (-not $alive) { 'process_exited' } elseif (-not $withinBudget) { "open_slow_${openMs}ms" } else { '' }
+        return New-CaseResult -Id 'E2E-05' -Status $status -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail "large_100k_open_ms=$openMs (budget <500ms)" -Screenshots @($shot) -Metrics @{ large_100k_open_ms = $openMs }
     } finally {
         $null = Stop-OwnPid -ProcessId $launch.Pid -Session $sess
     }
@@ -313,6 +340,118 @@ function Invoke-CaseE2E00MissingAssets {
         }
         $ok = $null -ne $launch.WindowId
         return New-CaseResult -Id 'E2E-00' -Status $(if ($ok) { 'PASS' } else { 'FAIL' }) -DurationMs $sw.ElapsedMilliseconds -Detail "missing_grammars_graceful=$ok" -Screenshots @($shot)
+    } finally {
+        $null = Stop-OwnPid -ProcessId $launch.Pid -Session $sess
+    }
+}
+
+function Invoke-CaseE2E12SyntaxGrammar {
+    param([string]$Exe, [string]$Backend, [string]$RunRoot, [string]$ShotDir, [ref]$TrackedPids)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $scratch = New-ScratchCase -RunRoot $RunRoot -CaseId "E2E-12-$Backend"
+    $exeDir = Split-Path -Parent $Exe
+    $hasRustDll = Test-Path -LiteralPath (Join-Path $exeDir 'grammars/rust.dll')
+
+    $readyOk = $null
+    $shotReady = Join-Path $ShotDir "E2E-12-ready-$Backend-en-US.png"
+    if ($hasRustDll) {
+        $sessR = New-CuaSessionLabel -Prefix "e2e12r-$Backend"
+        $launchR = Start-KodeIsolated -Exe $Exe -Backend $Backend -UserDataDir $scratch.UserDataDir -Workspace $scratch.Workspace -Session $sessR
+        $TrackedPids.Value.Add($launchR.Pid)
+        try {
+            if ($null -ne $launchR.WindowId) {
+                Start-Sleep -Milliseconds 400
+                $s1 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessR; pid = $launchR.Pid; window_id = $launchR.WindowId; include_accessibility_tree = $true }
+                $srcTok = Find-TokenByRegex -Snapshot $s1 -Pattern 'TreeItem "src"'
+                if ($null -ne $srcTok) {
+                    $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sessR; pid = $launchR.Pid; window_id = $launchR.WindowId; element_token = $srcTok }
+                    Start-Sleep -Milliseconds 250
+                    $s1 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessR; pid = $launchR.Pid; window_id = $launchR.WindowId; include_accessibility_tree = $true }
+                }
+                $rsTok = Find-TokenByRegex -Snapshot $s1 -Pattern 'TreeItem "main\.rs"'
+                if ($null -ne $rsTok) {
+                    $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sessR; pid = $launchR.Pid; window_id = $launchR.WindowId; element_token = $rsTok }
+                    Start-Sleep -Milliseconds 400
+                }
+                $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessR; pid = $launchR.Pid; window_id = $launchR.WindowId; screenshot_out_file = $shotReady; include_accessibility_tree = $true }
+                $readyOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Tree-sitter|Change language mode: Rust"')
+            }
+        } finally {
+            $null = Stop-OwnPid -ProcessId $launchR.Pid -Session $sessR
+        }
+    }
+
+    # Isolated copy with no grammars/ directory must fall back gracefully with visible statusbar indicator.
+    $emptyBin = Join-Path $scratch.CaseDir 'no-grammars'
+    New-Item -ItemType Directory -Force -Path $emptyBin | Out-Null
+    $isoExe = Join-Path $emptyBin 'kode.exe'
+    Copy-Item -LiteralPath $Exe -Destination $isoExe -Force
+    $sessF = New-CuaSessionLabel -Prefix "e2e12f-$Backend"
+    $launchF = Start-KodeIsolated -Exe $isoExe -Backend $Backend -UserDataDir $scratch.UserDataDir -Workspace $scratch.Workspace -Session $sessF
+    $TrackedPids.Value.Add($launchF.Pid)
+    $shotFallback = Join-Path $ShotDir "E2E-12-fallback-$Backend-en-US.png"
+    $fallbackOk = $false
+    try {
+        if ($null -ne $launchF.WindowId) {
+            Start-Sleep -Milliseconds 400
+            $s1 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessF; pid = $launchF.Pid; window_id = $launchF.WindowId; include_accessibility_tree = $true }
+            $srcTok = Find-TokenByRegex -Snapshot $s1 -Pattern 'TreeItem "src"'
+            if ($null -ne $srcTok) {
+                $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sessF; pid = $launchF.Pid; window_id = $launchF.WindowId; element_token = $srcTok }
+                Start-Sleep -Milliseconds 250
+                $s1 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessF; pid = $launchF.Pid; window_id = $launchF.WindowId; include_accessibility_tree = $true }
+            }
+            $rsTok = Find-TokenByRegex -Snapshot $s1 -Pattern 'TreeItem "main\.rs"'
+            if ($null -ne $rsTok) {
+                $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sessF; pid = $launchF.Pid; window_id = $launchF.WindowId; element_token = $rsTok }
+                Start-Sleep -Milliseconds 400
+            }
+            $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessF; pid = $launchF.Pid; window_id = $launchF.WindowId; screenshot_out_file = $shotFallback; include_accessibility_tree = $true }
+            $fallbackOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Fallback|Built-in fallback')
+        }
+    } finally {
+        $null = Stop-OwnPid -ProcessId $launchF.Pid -Session $sessF
+    }
+    $shots = @($shotFallback)
+    if ($hasRustDll) { $shots = @($shotReady) + $shots }
+    $ok = $fallbackOk -and (-not $hasRustDll -or ($readyOk -eq $true))
+    $status = if ($ok -and $hasRustDll) { 'PASS' } elseif ($ok) { 'SKIP' } else { 'FAIL' }
+    $reason = if (-not $ok) { "ready=$readyOk,fallback=$fallbackOk" } elseif (-not $hasRustDll) { 'rust_dll_not_beside_exe' } else { '' }
+    return New-CaseResult -Id 'E2E-12' -Status $status -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail "has_rust_dll=$hasRustDll ready_ok=$readyOk fallback_ok=$fallbackOk" -Screenshots $shots
+}
+
+function Invoke-CaseE2E13IdleCpuAndKeyboard {
+    param([string]$Exe, [string]$Backend, [string]$RunRoot, [string]$ShotDir, [ref]$TrackedPids)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $scratch = New-ScratchCase -RunRoot $RunRoot -CaseId "E2E-13-$Backend" -WithGitRepo
+    $sess = New-CuaSessionLabel -Prefix "e2e13-$Backend"
+    $launch = Start-KodeIsolated -Exe $Exe -Backend $Backend -UserDataDir $scratch.UserDataDir -Workspace $scratch.Workspace -Session $sess
+    $TrackedPids.Value.Add($launch.Pid)
+    try {
+        if ($null -eq $launch.WindowId) { return New-CaseResult -Id 'E2E-13' -Status 'FAIL' -DurationMs $sw.ElapsedMilliseconds -Reason 'window_timeout' }
+        # Wait for initial hydration to settle, then sample steady-state idle CPU over 5s.
+        Start-Sleep -Seconds 2
+        $p0 = Get-Process -Id $launch.Pid -ErrorAction Stop
+        $t0 = $p0.TotalProcessorTime.TotalMilliseconds
+        $wallSw = [System.Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Seconds 5
+        $wallSw.Stop()
+        $p1 = Get-Process -Id $launch.Pid -ErrorAction Stop
+        $t1 = $p1.TotalProcessorTime.TotalMilliseconds
+        $cpuPct = [math]::Round((($t1 - $t0) / ($wallSw.ElapsedMilliseconds * [Environment]::ProcessorCount)) * 100.0, 2)
+
+        # Keyboard-only smoke (Tab + Escape posted to window; no crash/trap).
+        $null = Invoke-CuaTool -Tool 'press_key' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; key = 'tab' }
+        Start-Sleep -Milliseconds 120
+        $null = Invoke-CuaTool -Tool 'press_key' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; key = 'escape' }
+        Start-Sleep -Milliseconds 150
+        $shot = Join-Path $ShotDir "E2E-13-$Backend-en-US.png"
+        $sAfter = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shot; include_accessibility_tree = $true }
+        $alive = ($null -ne (Get-Process -Id $launch.Pid -ErrorAction SilentlyContinue)) -and ($null -ne $sAfter.PSObject.Properties['tree_markdown'])
+        $cpuOk = $cpuPct -lt 2.0
+        $status = if ($alive -and $cpuOk) { 'PASS' } else { 'FAIL' }
+        $reason = if (-not $alive) { 'keyboard_nav_unresponsive' } elseif (-not $cpuOk) { "idle_cpu_${cpuPct}pct" } else { '' }
+        return New-CaseResult -Id 'E2E-13' -Status $status -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail "idle_cpu_pct=$cpuPct% (<2.0%) kb_nav_alive=$alive" -Screenshots @($shot) -Metrics @{ idle_cpu_pct = $cpuPct }
     } finally {
         $null = Stop-OwnPid -ProcessId $launch.Pid -Session $sess
     }
