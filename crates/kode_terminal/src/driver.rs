@@ -12,6 +12,7 @@ use kpui::kernel::{
 use kpui::types::NodeKey;
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -56,6 +57,26 @@ pub enum TerminalTransport {
     ConPty { command: String },
     /// Single-binary helper transport with process-level crash isolation.
     Helper { command: String },
+}
+
+impl TerminalTransport {
+    /// Pairs this transport specification with an optional initial working directory.
+    #[must_use]
+    pub fn with_working_dir(self, working_dir: Option<PathBuf>) -> TerminalTransportConfig {
+        TerminalTransportConfig {
+            transport: self,
+            working_dir,
+        }
+    }
+}
+
+/// Transport selection paired with an optional initial working directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalTransportConfig {
+    /// Underlying transport variant.
+    pub transport: TerminalTransport,
+    /// Optional initial working directory for the spawned shell process.
+    pub working_dir: Option<PathBuf>,
 }
 
 /// Driver messages that cross the framework's typed component boundary.
@@ -261,16 +282,39 @@ impl TerminalDriver {
         transport: TerminalTransport,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<TerminalViewState> {
+        Self::mount_with_transport_in(props, transport, None, wake)
+    }
+
+    /// Builds a view state from a transport paired with an optional working directory.
+    pub fn mount_with_config(
+        props: &TerminalProps,
+        config: TerminalTransportConfig,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<TerminalViewState> {
+        Self::mount_with_transport_in(props, config.transport, config.working_dir, wake)
+    }
+
+    /// Builds a view state with an explicit transport and optional initial working directory.
+    pub fn mount_with_transport_in(
+        props: &TerminalProps,
+        transport: TerminalTransport,
+        working_dir: Option<PathBuf>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<TerminalViewState> {
         let session = match transport {
             TerminalTransport::LoopbackForTests => {
                 TerminalSession::loopback_for_tests(props.cols, props.rows, wake)
             }
             TerminalTransport::ConPty { command } => {
-                TerminalSession::spawn_pty(command, props.cols, props.rows, wake)?
+                TerminalSession::spawn_pty_in(command, props.cols, props.rows, working_dir, wake)?
             }
-            TerminalTransport::Helper { command } => {
-                TerminalSession::spawn_helper_session(command, props.cols, props.rows, wake)?
-            }
+            TerminalTransport::Helper { command } => TerminalSession::spawn_helper_session_in(
+                command,
+                props.cols,
+                props.rows,
+                working_dir,
+                wake,
+            )?,
         };
         Ok(TerminalViewState::new(session))
     }

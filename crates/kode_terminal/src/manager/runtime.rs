@@ -15,6 +15,7 @@ use super::types::{
 use crate::session::TerminalSessionEvent;
 use crate::{PtyTransport, TerminalSession, TerminalSessionState};
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
@@ -54,10 +55,21 @@ impl TerminalSessionManager {
         cols: u16,
         rows: u16,
     ) -> TerminalSessionId {
+        self.spawn_helper_session_in_async(command, cols, rows, None)
+    }
+
+    /// Registers a single-binary helper session in an optional working directory off the UI thread.
+    pub fn spawn_helper_session_in_async(
+        &self,
+        command: impl Into<String>,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<PathBuf>,
+    ) -> TerminalSessionId {
         let command = command.into();
         let metadata = TerminalSessionMetadata::for_command(&command);
         self.spawn_session_async_with_factory(metadata, move |wake| {
-            TerminalSession::spawn_helper_session(&command, cols, rows, wake)
+            TerminalSession::spawn_helper_session_in(&command, cols, rows, working_dir, wake)
         })
     }
 
@@ -68,10 +80,21 @@ impl TerminalSessionManager {
         cols: u16,
         rows: u16,
     ) -> TerminalSessionId {
+        self.spawn_conpty_session_in_async(command, cols, rows, None)
+    }
+
+    /// Registers a Windows ConPTY session in an optional working directory off the UI thread.
+    pub fn spawn_conpty_session_in_async(
+        &self,
+        command: impl Into<String>,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<PathBuf>,
+    ) -> TerminalSessionId {
         let command = command.into();
         let metadata = TerminalSessionMetadata::for_command(&command);
         self.spawn_session_async_with_factory(metadata, move |wake| {
-            TerminalSession::spawn_conpty(&command, cols, rows, wake)
+            TerminalSession::spawn_conpty_in(&command, cols, rows, working_dir, wake)
         })
     }
 

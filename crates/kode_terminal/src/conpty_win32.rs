@@ -18,6 +18,8 @@ mod windows_impl {
     use core::mem::size_of;
     use core::ptr::{null, null_mut};
     use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
         WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -123,6 +125,17 @@ mod windows_impl {
     impl ConPty {
         /// Creates a child process attached to a new Windows pseudo-console.
         pub fn spawn(command: &str, cols: u16, rows: u16) -> io::Result<Self> {
+            Self::spawn_in(command, cols, rows, None)
+        }
+
+        /// Creates a child process attached to a new Windows pseudo-console in an optional working directory.
+        pub fn spawn_in(
+            command: &str,
+            cols: u16,
+            rows: u16,
+            working_dir: Option<&Path>,
+        ) -> io::Result<Self> {
+            let resolved_dir = crate::resolve_working_dir(working_dir);
             let (input_read, input_write) = create_pipe()?;
             let (output_read, output_write) = create_pipe()?;
             let size = COORD {
@@ -133,7 +146,8 @@ mod windows_impl {
             drop(input_read);
             drop(output_write);
             set_nonblocking(&input_write)?;
-            let (process, process_thread) = Self::spawn_child(command, &console)?;
+            let (process, process_thread) =
+                Self::spawn_child(command, resolved_dir.as_deref(), &console)?;
             Ok(Self {
                 console,
                 input_write: Some(input_write),
@@ -146,6 +160,7 @@ mod windows_impl {
 
         fn spawn_child(
             command: &str,
+            working_dir: Option<&Path>,
             console: &OwnedPseudoConsole,
         ) -> io::Result<(OwnedHandle, OwnedHandle)> {
             let mut attribute_bytes = 0_usize;
@@ -187,7 +202,7 @@ mod windows_impl {
             {
                 return Err(last_error());
             }
-            create_child_process(command, attribute_pointer)
+            create_child_process(command, working_dir, attribute_pointer)
         }
 
         /// Polls for available output and returns immediately when the pipe is empty.
@@ -355,10 +370,18 @@ mod windows_impl {
 
     fn create_child_process(
         command: &str,
+        working_dir: Option<&Path>,
         attributes: *mut c_void,
     ) -> io::Result<(OwnedHandle, OwnedHandle)> {
         let mut command_line: Vec<u16> =
             command.encode_utf16().chain(core::iter::once(0)).collect();
+        let current_dir: Option<Vec<u16>> = working_dir.map(|dir| {
+            dir.as_os_str()
+                .encode_wide()
+                .chain(core::iter::once(0))
+                .collect()
+        });
+        let current_dir_ptr = current_dir.as_ref().map_or(null(), Vec::as_ptr);
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -367,7 +390,7 @@ mod windows_impl {
         startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
         startup.lpAttributeList = attributes.cast();
         let mut info = PROCESS_INFORMATION::default();
-        // SAFETY: The command buffer is writable and NUL-terminated; startup and output structures are initialized.
+        // SAFETY: command_line is writable and NUL-terminated; current_dir_ptr is null or points to a live NUL-terminated UTF-16 Vec; startup and info are initialized.
         if unsafe {
             CreateProcessW(
                 null(),
@@ -377,7 +400,7 @@ mod windows_impl {
                 0,
                 EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
                 null(),
-                null(),
+                current_dir_ptr,
                 &startup.StartupInfo,
                 &mut info,
             )
@@ -408,45 +431,10 @@ mod windows_impl {
 pub use windows_impl::ConPty;
 
 #[cfg(not(windows))]
-#[derive(Debug)]
-pub struct ConPty;
+mod stub;
 
 #[cfg(not(windows))]
-impl ConPty {
-    /// Reports that native ConPTY is only available on Windows.
-    pub fn spawn(_command: &str, _cols: u16, _rows: u16) -> io::Result<Self> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "ConPTY is only available on Windows",
-        ))
-    }
-
-    /// Returns no output on unsupported hosts.
-    pub fn try_read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
-        Ok(0)
-    }
-
-    /// Reports that native input is unsupported on this host.
-    pub fn write_bytes(&mut self, _bytes: &[u8]) -> io::Result<usize> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "ConPTY is only available on Windows",
-        ))
-    }
-
-    /// Reports that native resize is unsupported on this host.
-    pub fn resize(&mut self, _cols: u16, _rows: u16) -> io::Result<()> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "ConPTY is only available on Windows",
-        ))
-    }
-
-    /// Completes an empty shutdown on unsupported hosts.
-    pub fn shutdown(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
+pub use stub::ConPty;
 
 impl crate::PtyTransport for ConPty {
     /// Adapts the compatibility read method to the worker transport contract.

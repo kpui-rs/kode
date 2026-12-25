@@ -19,11 +19,12 @@ pub mod helper;
 pub mod manager;
 pub mod pty_unix;
 pub mod session;
+pub mod shell;
 pub mod utf8_stream;
 pub mod vt_parser;
 
 pub use conpty_win32::{ConPty, ConPtyError};
-pub use driver::{TerminalDriver, TerminalProps, TerminalViewState};
+pub use driver::{TerminalDriver, TerminalProps, TerminalTransportConfig, TerminalViewState};
 pub use grid::{ScrollbackBudget, TermGrid, global_scrollback_budget};
 pub use helper::{HelperError, HelperMessage, PtyHelperClient, maybe_run_pty_helper_from_args};
 pub use manager::*;
@@ -34,6 +35,7 @@ pub use session::{
     CancellationToken, TerminalCommand, TerminalSession, TerminalSessionState, WRITE_CREDIT_BYTES,
     WriteReport,
 };
+pub use shell::{detect_available_shells, resolve_working_dir};
 pub use utf8_stream::{Utf8Output, Utf8StreamDecoder};
 pub use vt_parser::{VtParser, VtSink, sanitize_osc_link};
 
