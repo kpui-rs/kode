@@ -1,23 +1,17 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Interactive splitter handles, cursor resolution, drag state machine, and layout overrides.
+//! Interactive splitter handles, committed-bounds hit testing, drag state machine, and overrides.
 
-mod metrics;
 mod styles;
 
-pub(crate) use self::metrics::SplitterLayoutMetrics;
 pub(crate) use self::styles::SplitterStyles;
 
-#[cfg(test)]
-use kpui::prelude::CursorIcon;
-#[cfg(test)]
-use kpui::prelude::Size;
 use kpui::prelude::{
-    CaptureRequest, LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect,
+    CaptureRequest, EventCtx, LayoutOverride, LayoutOverrideFlags, LocalNodeKey, NodeKey, Point,
+    Px, Rect,
 };
 
-use crate::theme::metrics::{STRIPE_W, TOP_BAR};
 use crate::workbench_app::layout_prefs::{
     DOCK_SPLITTER_GAP_PX, GIT_LOG_RAIL_PX, MAX_BOTTOM_DRAWER_HEIGHT_PX, MAX_GIT_DETAILS_WIDTH_PX,
     MAX_GIT_REFS_WIDTH_PX, MAX_LEFT_DOCK_WIDTH_PX, MAX_RIGHT_DOCK_WIDTH_PX,
@@ -25,21 +19,16 @@ use crate::workbench_app::layout_prefs::{
     MIN_GIT_GRAPH_WIDTH_PX, MIN_GIT_REFS_WIDTH_PX, MIN_LEFT_DOCK_WIDTH_PX, MIN_RIGHT_DOCK_WIDTH_PX,
     PersistedLayoutPrefs,
 };
-#[cfg(test)]
-use crate::workbench_app::shell_state::DrawerMode;
 use crate::workbench_app::shell_state::{
     EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX, EDITOR_SURFACE_PAD_TOP_PX,
-    STATUSBAR_HEIGHT_PX, SideDockVisibility, TABBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
+    SideDockVisibility,
 };
 
-/// Mirrors `shell_state::drawer::MIN_EDITOR_LINES` (kept local to avoid editing `shell_state.rs`).
+/// Minimum visible editor lines reserved when dragging the bottom drawer upward.
 const MIN_EDITOR_LINES: f32 = 12.0;
-
 /// Total hit-target thickness in logical pixels for every splitter handle.
 pub(crate) const SPLITTER_HIT_PX: f32 = 4.0;
-/// Extra perpendicular grab slop added on each side of a splitter during pointer hit testing.
-///
-/// Covers both the 4px seam itself and minor layout padding shifts (e.g. dock gap vs seam).
+/// Extra perpendicular grab slop added on each side of a committed splitter handle.
 pub(crate) const SPLITTER_GRAB_SLOP_PX: f32 = 8.0;
 /// Crisp visible center divider thickness drawn inside the 4px hit handle.
 pub(crate) const SPLITTER_LINE_PX: f32 = 1.0;
@@ -64,15 +53,15 @@ impl SplitterId {
         Self::GitDetails,
     ];
 
-    /// Returns the OS resize cursor matching this boundary's drag axis.
-    #[cfg(test)]
+    /// Compact integer code for node-level event route payloads.
     #[must_use]
-    pub(crate) const fn cursor(self) -> CursorIcon {
+    pub(crate) const fn raw(self) -> u64 {
         match self {
-            Self::BottomDrawer => CursorIcon::NsResize,
-            Self::LeftDock | Self::RightDock | Self::GitRefs | Self::GitDetails => {
-                CursorIcon::EwResize
-            }
+            Self::LeftDock => 0,
+            Self::RightDock => 1,
+            Self::BottomDrawer => 2,
+            Self::GitRefs => 3,
+            Self::GitDetails => 4,
         }
     }
 
@@ -89,6 +78,19 @@ impl SplitterId {
     }
 }
 
+/// Real committed container dimensions driving splitter drag clamps without chrome constants.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SplitterDragConstraints {
+    pub(crate) body_width: f32,
+    pub(crate) workbench_height: f32,
+    pub(crate) git_body_width: f32,
+    pub(crate) viewport_width: f32,
+    pub(crate) left_open: bool,
+    pub(crate) right_open: bool,
+    pub(crate) git_refs_visible: bool,
+    pub(crate) git_details_visible: bool,
+}
+
 /// Active splitter drag anchor stored relative to the initial pointer-down position.
 #[derive(Clone, Copy, Debug)]
 struct ActiveSplitterDrag {
@@ -99,7 +101,7 @@ struct ActiveSplitterDrag {
     dirty: bool,
 }
 
-/// Pure drag state machine managing hit testing, pointer capture, clamping, and commit.
+/// Pure drag state machine managing committed-node hit testing, capture, clamping, and commit.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SplitterDragState {
     active: Option<ActiveSplitterDrag>,
@@ -118,18 +120,14 @@ impl SplitterDragState {
         self.active.map(|drag| drag.id)
     }
 
-    /// Returns which visible splitter handle sits beneath `point`, if any.
+    /// Hit-tests all committed splitter handle nodes directly against KPUI's layout bounds.
     #[must_use]
-    pub(crate) fn hit_test(
-        point: Point<Px>,
-        layout_metrics: &SplitterLayoutMetrics,
-    ) -> Option<SplitterId> {
+    pub(crate) fn hit_test_committed(point: Point<Px>, ctx: &EventCtx<'_>) -> Option<SplitterId> {
         if !point.x.0.is_finite() || !point.y.0.is_finite() {
             return None;
         }
         SplitterId::ALL.into_iter().find(|id| {
-            layout_metrics
-                .splitter_rect(*id)
+            ctx.node_bounds(LocalNodeKey::semantic(id.key()))
                 .is_some_and(|rect| rect_contains_with_slop(rect, *id, point))
         })
     }
@@ -153,55 +151,29 @@ impl SplitterDragState {
     }
 
     /// Recomputes clamped layout preferences from the pointer-down anchor without drift.
-    ///
-    /// Keeps the center editor at least `MIN_CENTER_EDITOR_WIDTH_PX` (240px) wide and the
-    /// bottom drawer at least `MIN_BOTTOM_DRAWER_HEIGHT_PX` (120px) tall. Returns `Some`
-    /// only when the resulting preference changed, without persisting to JSONC.
-    pub(crate) fn update_drag_with_metrics(
+    pub(crate) fn update_drag_with_constraints(
         &mut self,
         point: Point<Px>,
-        metrics: &SplitterLayoutMetrics,
+        constraints: &SplitterDragConstraints,
         prefs: &PersistedLayoutPrefs,
     ) -> Option<PersistedLayoutPrefs> {
         let drag = self.active.as_mut()?;
         if !point.x.0.is_finite()
             || !point.y.0.is_finite()
-            || !metrics.viewport_width.is_finite()
-            || !metrics.viewport_height.is_finite()
+            || !constraints.body_width.is_finite()
+            || !constraints.workbench_height.is_finite()
         {
             return None;
         }
         let dx = point.x.0 - drag.start_point.x.0;
         let dy = point.y.0 - drag.start_point.y.0;
-        let next = apply_drag_delta(drag.id, drag.start_prefs, dx, dy, metrics);
+        let next = apply_drag_delta(drag.id, drag.start_prefs, dx, dy, constraints);
         if prefs_nearly_equal(next, *prefs) {
             return None;
         }
         drag.latest_prefs = next;
         drag.dirty = !prefs_nearly_equal(next, drag.start_prefs);
         Some(next)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn update_drag(
-        &mut self,
-        point: Point<Px>,
-        viewport: Size<Px>,
-        prefs: &PersistedLayoutPrefs,
-    ) -> Option<PersistedLayoutPrefs> {
-        let metrics = SplitterLayoutMetrics {
-            viewport_width: viewport.width.0,
-            viewport_height: viewport.height.0,
-            drawer_mode: DrawerMode::Split,
-            diff_toolbar_active: false,
-            left_open: true,
-            right_open: false,
-            git_panel_active: true,
-            git_refs_visible: true,
-            git_details_visible: false,
-            prefs: *prefs,
-        };
-        self.update_drag_with_metrics(point, &metrics, prefs)
     }
 
     /// Ends the active drag, releasing pointer capture and returning prefs only if changed.
@@ -221,20 +193,6 @@ impl SplitterDragState {
             CaptureRequest::Keep
         }
     }
-
-    /// Resolves the resize cursor for the active drag or hovered splitter handle.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn active_cursor(
-        &self,
-        hover_point: Point<Px>,
-        metrics: &SplitterLayoutMetrics,
-    ) -> Option<CursorIcon> {
-        if let Some(drag) = self.active {
-            return Some(drag.id.cursor());
-        }
-        Self::hit_test(hover_point, metrics).map(SplitterId::cursor)
-    }
 }
 
 /// Applies pointer delta from the initial anchor while protecting opposite open panes.
@@ -243,16 +201,16 @@ fn apply_drag_delta(
     start: PersistedLayoutPrefs,
     dx: f32,
     dy: f32,
-    metrics: &SplitterLayoutMetrics,
+    constraints: &SplitterDragConstraints,
 ) -> PersistedLayoutPrefs {
     let mut next = start;
-    let body = (metrics.viewport_width - 2.0 * STRIPE_W).max(0.0);
-    let git_body = (body - GIT_LOG_RAIL_PX).max(0.0);
+    let body = constraints.body_width.max(0.0);
+    let git_body = (constraints.git_body_width - GIT_LOG_RAIL_PX).max(0.0);
     let docks = crate::workbench_app::shell_state::effective_side_docks(
-        metrics.viewport_width,
+        constraints.viewport_width,
         SideDockVisibility {
-            left: metrics.left_open,
-            right: metrics.right_open,
+            left: constraints.left_open,
+            right: constraints.right_open,
         },
     );
     match id {
@@ -279,25 +237,17 @@ fn apply_drag_delta(
             next.right_dock_width_px = (start.right_dock_width_px - dx).clamp(min_w, max_w).round();
         }
         SplitterId::BottomDrawer => {
-            let diff_h = if metrics.diff_toolbar_active {
-                34.0
-            } else {
-                0.0
-            };
-            let fixed_chrome =
-                TOP_BAR + STATUSBAR_HEIGHT_PX + VERTICAL_CHROME_GAPS_PX + diff_h;
-            let upper_reserve = TABBAR_HEIGHT_PX
-                + EDITOR_SURFACE_PAD_TOP_PX
+            let upper_reserve = EDITOR_SURFACE_PAD_TOP_PX
                 + EDITOR_SURFACE_PAD_BOTTOM_PX
                 + MIN_EDITOR_LINES * EDITOR_LINE_HEIGHT_PX;
-            let max_h = (metrics.viewport_height - fixed_chrome - upper_reserve)
+            let max_h = (constraints.workbench_height - upper_reserve)
                 .clamp(MIN_BOTTOM_DRAWER_HEIGHT_PX, MAX_BOTTOM_DRAWER_HEIGHT_PX);
             next.bottom_drawer_height_px = (start.bottom_drawer_height_px - dy)
                 .clamp(MIN_BOTTOM_DRAWER_HEIGHT_PX, max_h)
                 .round();
         }
         SplitterId::GitRefs => {
-            let details_reserve = if metrics.git_details_visible {
+            let details_reserve = if constraints.git_details_visible {
                 MIN_GIT_DETAILS_WIDTH_PX + DOCK_SPLITTER_GAP_PX
             } else {
                 0.0
@@ -309,7 +259,7 @@ fn apply_drag_delta(
             next.git_refs_width_px = (start.git_refs_width_px + dx).clamp(min_w, max_w).round();
         }
         SplitterId::GitDetails => {
-            let refs_reserve = if metrics.git_refs_visible {
+            let refs_reserve = if constraints.git_refs_visible {
                 MIN_GIT_REFS_WIDTH_PX + DOCK_SPLITTER_GAP_PX
             } else {
                 0.0

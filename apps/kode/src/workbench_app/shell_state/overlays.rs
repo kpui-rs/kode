@@ -53,6 +53,7 @@ pub(crate) struct PendingCutTarget {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Wave6ShellState {
     pub(crate) last_pointer_pos: Option<Point<Px>>,
+    pub(crate) last_scroll_region: Option<super::viewport::ScrollRegion>,
     pub(crate) scroll: PaneScrollOffsets,
     pub(crate) editor_dragging: bool,
     pub(crate) find_open: bool,

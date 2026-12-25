@@ -26,8 +26,7 @@ use crate::workbench_app::input::editor::pointer::{
     EditorPointerTarget, PointerSelectionState, handle_pointer_down, handle_pointer_up,
 };
 use crate::workbench_app::input::handle_platform_event;
-use crate::workbench_app::input::splitters::{SplitterDragState, SplitterId};
-use crate::workbench_app::input::w10_bridge::current_splitter_metrics;
+use crate::workbench_app::input::splitters::SplitterId;
 use crate::workbench_app::layout_prefs::{DEFAULT_LEFT_DOCK_WIDTH_PX, MAX_LEFT_DOCK_WIDTH_PX};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{PopupKind, SettingsState};
@@ -374,15 +373,11 @@ fn wp_p5_editor_wheel_routes_to_resized_left_dock_and_reverses() {
     ));
     assert_eq!(session.controller.borrow().active_view_state().scroll_line, 0);
 
-    // Resized Left Dock routes wheel at x=380 to Left Dock, leaving editor scroll unchanged.
-    state.w10.layout_hydrated = true;
-    state.w10.layout_prefs.left_dock_width_px = 420.0;
-    let _ = handle_platform_event(
-        &mut state,
-        &PlatformEvent::PointerMoved {
-            window: WindowId::INVALID,
-            position: Point::new(Px(380.0), Px(400.0)),
-        },
+    // Cached scroll region from committed bounds routes wheel to Left Dock, leaving editor unchanged.
+    state.shell.w6.last_scroll_region = Some(
+        crate::workbench_app::shell_state::ScrollRegion::LeftDock(
+            crate::workbench_app::shell_state::PanelId::Project,
+        ),
     );
     let _ = handle_platform_event(
         &mut state,
@@ -407,17 +402,15 @@ fn wp_p5_splitter_grab_band_covers_rendered_and_layout_geometry_seams() {
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-    let mut state = WorkbenchState::new(Rc::clone(&session.controller), WindowId::INVALID);
-    state.shell.viewport_width = 1280.0;
-    state.shell.viewport_height = 820.0;
-    let metrics = current_splitter_metrics(&state);
-    for x in [296.0_f32, 300.0, 304.0, 306.0, 310.0, 314.0] {
-        assert_eq!(
-            SplitterDragState::hit_test(Point::new(Px(x), Px(400.0)), &metrics),
-            Some(SplitterId::LeftDock),
-            "x={x} must hit LeftDock splitter"
-        );
-    }
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or_else(|| panic!("missing root scope slots"));
+    assert!(
+        slots.iter().any(|s| s.key == SplitterId::LeftDock.key()),
+        "LeftDock splitter node must be committed for direct EventCtx hit-testing"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

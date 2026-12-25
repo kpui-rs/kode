@@ -42,20 +42,20 @@ pub(crate) fn emit_workbench(writer: &mut SlotWriter, context: RenderContext<'_>
                     });
                     if context.drawer != DrawerMode::Hidden {
                         if context.drawer == DrawerMode::Split {
-                            let h_node =
-                                crate::workbench_app::input::splitters::SplitterId::BottomDrawer
-                                    .key();
-                            writer.container(
+                            let splitter =
+                                crate::workbench_app::input::splitters::SplitterId::BottomDrawer;
+                            let h_node = splitter.key();
+                            writer.begin_container(
                                 h_node,
                                 context.styles.splitters.horizontal_hit,
-                                |w| {
-                                    w.begin_container(
-                                        h_node.child(1),
-                                        context.styles.splitters.horizontal_line,
-                                    );
-                                    w.end();
-                                },
                             );
+                            project::bind_splitter_events(writer, &context, splitter);
+                            writer.begin_container(
+                                h_node.child(1),
+                                context.styles.splitters.horizontal_line,
+                            );
+                            writer.end();
+                            writer.end();
                         }
                         bottom::emit(writer, &context);
                     }
