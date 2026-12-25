@@ -13,6 +13,7 @@ use kode_buffer::{ByteOffset, DocumentRevision};
 
 pub mod commands;
 pub mod editing_helpers;
+pub mod find;
 pub mod folding;
 pub mod grammars;
 pub mod minimap;
@@ -30,6 +31,15 @@ pub use commands::{
 pub use editing_helpers::{
     auto_indent_after_newline, closing_pair_for, comment_prefix_for, find_matching_bracket,
     toggle_line_comments, word_bounds_at,
+};
+pub use find::{
+    ASYNC_STREAM_THRESHOLD_BYTES, BACKTRACK_LIMIT, BACKTRACK_TIMEOUT_MS, CompiledMatcher,
+    FIND_BATCH_MATCH_LIMIT, FIND_BATCH_TIME_BUDGET_MS, FIND_DEBOUNCE_MS, FilterLinesProjection,
+    FindBarState, FindCancelToken, FindError, FindHighlightSnapshot, FindOptions,
+    FindProgressBatch, FindStatus, FindStreamScanner, HiddenLineGap, MAX_EXACT_MATCHES,
+    MAX_HISTORY_ENTRIES, MAX_OVERVIEW_RULER_MARKS, MatchSpan, ReplaceEdit, ReplacePlan,
+    RulerMarkSegment, apply_replace_plan, build_highlight_snapshot, expand_replacement,
+    plan_replace_all, plan_replace_one, preserve_case,
 };
 pub use folding::{FoldKind, FoldRegion, FoldingMap};
 pub use grammars::{
