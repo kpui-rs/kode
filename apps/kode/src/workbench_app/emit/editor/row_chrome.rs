@@ -161,6 +161,37 @@ pub(super) fn snap_caret_byte(text: &str, cursor_byte: usize) -> usize {
     if idx == 0 { 0 } else { bounds[idx - 1] }
 }
 
+/// Appends primary and any `Alt+Click` secondary carets falling inside `[slice_start_doc, slice_end_doc]`.
+pub(super) fn collect_row_caret_highlights(
+    text: &str,
+    local_cursor: Option<usize>,
+    slice_start_doc: u64,
+    extra_doc_carets: &[u64],
+    caret_style: StyleId,
+) -> Vec<kpui::prelude::TextHighlight> {
+    let mut out = Vec::new();
+    if let Some(cursor_byte) = local_cursor {
+        let snapped = snap_caret_byte(text, cursor_byte);
+        out.push(kpui::prelude::TextHighlight::caret(snapped as u32, caret_style));
+    }
+    if extra_doc_carets.is_empty() {
+        return out;
+    }
+    let slice_end_doc = slice_start_doc.saturating_add(text.len() as u64);
+    for &doc_off in extra_doc_carets {
+        if doc_off < slice_start_doc || doc_off > slice_end_doc {
+            continue;
+        }
+        let local = (doc_off - slice_start_doc) as usize;
+        let snapped = snap_caret_byte(text, local);
+        if Some(snapped) == local_cursor.map(|c| snap_caret_byte(text, c)) {
+            continue;
+        }
+        out.push(kpui::prelude::TextHighlight::caret(snapped as u32, caret_style));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

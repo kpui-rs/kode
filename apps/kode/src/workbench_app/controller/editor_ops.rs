@@ -5,6 +5,7 @@
 //! mouse hit-testing, word selection, line moves, and safe auto-save.
 
 mod editing;
+mod gesture_scroll;
 mod history;
 mod pointer;
 mod search;

@@ -22,7 +22,7 @@ pub(crate) use self::find_replace::{
 )]
 pub(crate) use self::pointer::{
     EditorPointerTarget, compute_ime_cursor_area, handle_horizontal_wheel,
-    handle_ime_composition_change, handle_pointer_cancel_or_blur, handle_pointer_down,
+    handle_ime_composition_change, handle_pointer_cancel_or_blur,
     handle_pointer_move, handle_pointer_up, resolve_pointer_target,
 };
 use kode_buffer::SearchDirection;
