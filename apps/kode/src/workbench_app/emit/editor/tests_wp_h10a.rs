@@ -139,34 +139,15 @@ fn wp_h10a_markdown_split_keeps_right_stripe_inside_1280_and_clamps_columns() {
         .dispatch_message(Command::decode(Command::PreviewModeSplit.raw()))
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let offenders: Vec<[f32; 4]> = session
-        .runtime
-        .frame_plan()
-        .quads()
-        .iter()
-        .filter(|q| q.bounds[0] + q.bounds[2] > 1281.0)
-        .map(|q| q.bounds)
-        .take(5)
-        .collect();
-    let huge: Vec<[f32; 4]> = session
-        .runtime
-        .frame_plan()
-        .quads()
-        .iter()
-        .filter(|q| q.bounds[0] + q.bounds[2] > 3000.0)
-        .map(|q| q.bounds)
-        .take(5)
-        .collect();
-    let max_right = session
-        .runtime
-        .frame_plan()
-        .quads()
-        .iter()
-        .map(|q| q.bounds[0] + q.bounds[2])
-        .fold(0.0_f32, f32::max);
+    let quads = session.runtime.frame_plan().quads();
+    let max_right = quads.iter().map(|q| q.bounds[0] + q.bounds[2]).fold(0.0_f32, f32::max);
+    let first_10: Vec<[f32; 4]> = quads.iter().take(10).map(|q| q.bounds).collect();
+    let max_q = quads.iter().max_by(|a, b| (a.bounds[0] + a.bounds[2]).total_cmp(&(b.bounds[0] + b.bounds[2]))).map(|q| q.bounds);
     assert!(
         max_right <= 1281.0,
-        "Markdown Split pushed content off right edge: max_right={max_right}, offenders={offenders:?}, huge={huge:?}"
+        "vp={:?} total={} max_right={max_right} max_q={max_q:?} first_10={first_10:?}",
+        session.runtime.frame_plan().viewport(),
+        quads.len()
     );
     assert!(visible_editor_columns_for_surface_width(450.0) < 60);
     assert!(

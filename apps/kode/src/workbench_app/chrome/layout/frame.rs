@@ -112,8 +112,9 @@ fn register_core(
             setup,
             LayoutStyle::new()
                 .with_display(DisplayMode::Stack)
-                .with_width(grow())
-                .with_height(grow()),
+                .with_width(grow_min_zero())
+                .with_height(grow_min_zero())
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.frame,
             colors.text_body,
             Px(13.0),
