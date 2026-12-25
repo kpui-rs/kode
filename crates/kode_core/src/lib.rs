@@ -7,13 +7,29 @@
 
 use core::fmt;
 
+pub mod commands;
 pub mod file_index;
+pub mod keymap;
 pub mod recent_workspaces;
 pub mod search;
 pub mod search_groups;
 pub mod services;
 pub mod workbench;
 pub mod workspace;
+
+pub use commands::{
+    ActionCategory, ActionRegistry, ActionSpec, WhenContext, WhenExpr, WhenParseError,
+    builtin_actions, when_may_overlap,
+};
+pub use keymap::{
+    BONUS_BASENAME_EXACT, BONUS_OPEN_TAB, BONUS_RECENCY_MAX, BONUS_WORD_BOUNDARY, BindingSource,
+    CHORD_TIMEOUT_MS, FuzzyCandidate, FuzzyScoreInput, ImportReport, ImportWarning, KeyBinding,
+    KeyModifiers, KeyStroke, KeymapConflict, KeymapEngine, KeymapPresetId, PENALTY_PER_DEPTH,
+    ResolveOutcome, UserBindingDelta, UserKeymapConfig, bindings_to_deltas, eclipse_preset,
+    format_chord, fuzzy_match_score, import_jetbrains_json, import_jetbrains_xml,
+    import_vscode_keybindings_json, intellij_idea_preset, parse_chord, preset_bindings,
+    rank_fuzzy_candidates, vscode_preset,
+};
 
 pub use file_index::{FileIndexMatch, MAX_INDEX_FILES, WorkspaceFileIndex};
 pub use recent_workspaces::{
