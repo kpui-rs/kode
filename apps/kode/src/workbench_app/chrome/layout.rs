@@ -86,10 +86,6 @@ pub(crate) struct EditorStyles {
     pub(crate) caret: StyleId,
     pub(crate) selection_bg: StyleId,
     pub(crate) dirty_dot: StyleId,
-    pub(crate) minimap_rail: StyleId,
-    pub(crate) minimap_bar: StyleId,
-    pub(crate) scrollbar_track: StyleId,
-    pub(crate) scrollbar_thumb: StyleId,
     pub(crate) find_bar: StyleId,
 }
 

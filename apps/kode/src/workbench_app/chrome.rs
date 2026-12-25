@@ -68,6 +68,14 @@ pub(crate) struct ChromeStyles {
     pub(crate) ansi_palette: crate::workbench_app::terminal::palette::AnsiPalette,
     pub(crate) search_panel: crate::workbench_app::emit::project::search::styles::SearchPanelStyles,
     pub(crate) lsp_popups: crate::workbench_app::emit::overlays::lsp_popups::LspPopupStyles,
+    pub(crate) splitters: crate::workbench_app::input::splitters::SplitterStyles,
+    pub(crate) scrollbar: crate::workbench_app::emit::scrollbar::ScrollbarStyles,
+    pub(crate) tooltip: crate::workbench_app::emit::overlays::tooltip::TooltipStyles,
+    pub(crate) stripe_menu: crate::workbench_app::emit::overlays::stripe_menu::StripeMenuStyles,
+    pub(crate) shortcuts_modal:
+        crate::workbench_app::emit::overlays::shortcuts_modal::ShortcutsModalStyles,
+    pub(crate) minimap_bands:
+        crate::workbench_app::emit::editor::folding_minimap::MinimapBandStyles,
 }
 
 /// Registers Dark and Light independently to keep live native theme swaps deterministic.
@@ -129,6 +137,22 @@ fn register_theme(
         lsp_popups: crate::workbench_app::emit::overlays::lsp_popups::LspPopupStyles::register(
             setup, colors,
         )?,
+        splitters: crate::workbench_app::input::splitters::SplitterStyles::register(setup, colors)?,
+        scrollbar: crate::workbench_app::emit::scrollbar::ScrollbarStyles::register(setup, colors)?,
+        tooltip: crate::workbench_app::emit::overlays::tooltip::TooltipStyles::register(
+            setup, colors,
+        )?,
+        stripe_menu: crate::workbench_app::emit::overlays::stripe_menu::StripeMenuStyles::register(
+            setup, colors,
+        )?,
+        shortcuts_modal:
+            crate::workbench_app::emit::overlays::shortcuts_modal::ShortcutsModalStyles::register(
+                setup, colors,
+            )?,
+        minimap_bands:
+            crate::workbench_app::emit::editor::folding_minimap::MinimapBandStyles::register(
+                setup, colors,
+            )?,
     })
 }
 

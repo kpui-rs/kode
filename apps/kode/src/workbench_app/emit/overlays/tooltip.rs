@@ -35,7 +35,6 @@ pub(crate) enum TooltipTargetId {
     WindowClose,
     // Stripes
     StripePanel(PanelId),
-    StripeOverflow,
     // Explorer header & panel
     ExplorerNewFile,
     ExplorerNewFolder,
@@ -43,21 +42,6 @@ pub(crate) enum TooltipTargetId {
     ExplorerCollapseAll,
     ExplorerLocateActive,
     ExplorerMore,
-    // Search toolbar
-    SearchToggleReplace,
-    SearchToggleCase,
-    SearchToggleWholeWord,
-    SearchToggleRegex,
-    SearchToggleFilters,
-    SearchCollapseAll,
-    SearchExpandAll,
-    // Commit toolbar
-    CommitGroupByStatus,
-    CommitGroupByDir,
-    CommitGroupByFlat,
-    CommitExpandAll,
-    CommitCollapseAll,
-    CommitRefresh,
     // Diff toolbar
     DiffPrevHunk,
     DiffNextHunk,
@@ -69,7 +53,7 @@ pub(crate) enum TooltipTargetId {
     DiffIgnoreWhitespace,
     DiffJumpToSource,
     DiffClose,
-    // Git Log rail & console
+    // Git Log rail
     GitLogToggleTreeCollapse,
     GitLogBranchPopup,
     GitLogFetch,
@@ -78,13 +62,9 @@ pub(crate) enum TooltipTargetId {
     GitLogToggleOptions,
     GitLogExpandAll,
     GitLogCollapseAll,
-    GitLogClearConsole,
     // Editor tabs & dock header
-    EditorTogglePreview,
     EditorNewTab,
     EditorSplit,
-    EditorCloseTab,
-    EditorTabOverflow,
     DockMore,
     // Terminal header
     TerminalNew,
@@ -102,26 +82,12 @@ pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Opti
         TooltipTargetId::WindowMaximize => ("最大化 / 还原窗口", None),
         TooltipTargetId::WindowClose => ("关闭窗口", Some("Alt+F4")),
         TooltipTargetId::StripePanel(panel) => stripe_panel_spec(panel),
-        TooltipTargetId::StripeOverflow => ("更多面板与隐藏项", None),
         TooltipTargetId::ExplorerNewFile => ("新建文件", Some("Ctrl+N")),
         TooltipTargetId::ExplorerNewFolder => ("新建文件夹", None),
         TooltipTargetId::ExplorerRefresh => ("刷新资源管理器", None),
         TooltipTargetId::ExplorerCollapseAll => ("折叠全部目录", None),
         TooltipTargetId::ExplorerLocateActive => ("定位当前文件", None),
         TooltipTargetId::ExplorerMore => ("更多文件选项", None),
-        TooltipTargetId::SearchToggleReplace => ("展开 / 收起替换", Some("Ctrl+Shift+H")),
-        TooltipTargetId::SearchToggleCase => ("区分大小写", Some("Alt+C")),
-        TooltipTargetId::SearchToggleWholeWord => ("全词匹配", Some("Alt+W")),
-        TooltipTargetId::SearchToggleRegex => ("正则表达式", Some("Alt+R")),
-        TooltipTargetId::SearchToggleFilters => ("包含 / 排除过滤", None),
-        TooltipTargetId::SearchCollapseAll => ("折叠全部搜索结果", None),
-        TooltipTargetId::SearchExpandAll => ("展开全部搜索结果", None),
-        TooltipTargetId::CommitGroupByStatus => ("按状态分组", None),
-        TooltipTargetId::CommitGroupByDir => ("按目录分组", None),
-        TooltipTargetId::CommitGroupByFlat => ("平铺列表", None),
-        TooltipTargetId::CommitExpandAll => ("展开全部变更", None),
-        TooltipTargetId::CommitCollapseAll => ("折叠全部变更", None),
-        TooltipTargetId::CommitRefresh => ("刷新变更状态", None),
         TooltipTargetId::DiffPrevHunk => ("上一处差异块", Some("F7")),
         TooltipTargetId::DiffNextHunk => ("下一处差异块", Some("Shift+F7")),
         TooltipTargetId::DiffPrevFile => ("上一个差异文件", None),
@@ -140,12 +106,8 @@ pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Opti
         TooltipTargetId::GitLogToggleOptions => ("分支视图选项", None),
         TooltipTargetId::GitLogExpandAll => ("展开全部变更目录", None),
         TooltipTargetId::GitLogCollapseAll => ("折叠全部变更目录", None),
-        TooltipTargetId::GitLogClearConsole => ("清空 Git 控制台", None),
-        TooltipTargetId::EditorTogglePreview => ("切换预览视图", None),
         TooltipTargetId::EditorNewTab => ("新建标签页", Some("Ctrl+N")),
         TooltipTargetId::EditorSplit => ("拆分编辑器", None),
-        TooltipTargetId::EditorCloseTab => ("关闭标签页", Some("Ctrl+W")),
-        TooltipTargetId::EditorTabOverflow => ("更多打开的标签页", None),
         TooltipTargetId::DockMore => ("面板更多选项", None),
         TooltipTargetId::TerminalNew => ("新建终端", None),
         TooltipTargetId::TerminalClose => ("关闭当前终端", None),
@@ -170,6 +132,7 @@ const fn stripe_panel_spec(panel: PanelId) -> (&'static str, Option<&'static str
 }
 
 /// Formats a tooltip specification as `"<label> · <shortcut>"` or plain `"<label>"`.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn format_tooltip_label(target: TooltipTargetId) -> String {
     let (label, shortcut) = tooltip_spec(target);
@@ -189,29 +152,12 @@ pub(crate) struct ActiveTooltip {
     shown_gen: u64,
 }
 
+#[cfg(test)]
 impl ActiveTooltip {
     /// Returns the hovered target identity.
     #[must_use]
     pub(crate) const fn target(&self) -> TooltipTargetId {
         self.target
-    }
-
-    /// Returns the trigger button's logical screen rectangle.
-    #[must_use]
-    pub(crate) const fn anchor(&self) -> Rect<Px> {
-        self.anchor
-    }
-
-    /// Returns the primary Chinese label.
-    #[must_use]
-    pub(crate) const fn label(&self) -> &'static str {
-        self.label
-    }
-
-    /// Returns the optional keyboard chord hint.
-    #[must_use]
-    pub(crate) const fn shortcut(&self) -> Option<&'static str> {
-        self.shortcut
     }
 
     /// Returns the generation token fenced when this tooltip was displayed.
@@ -310,16 +256,22 @@ impl TooltipTracker {
         Some(active)
     }
 
-    /// Returns the next wake-up instant needed to materialize a pending hover dwell.
-    #[must_use]
-    pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        self.pending.map(|pending| pending.due)
-    }
-
     /// Returns the currently visible tooltip, if any.
     #[must_use]
     pub(crate) const fn active(&self) -> Option<&ActiveTooltip> {
         self.active.as_ref()
+    }
+
+    /// Returns the active or pending hover target so intra-button moves do not reset dwell.
+    #[must_use]
+    pub(crate) const fn current_target(&self) -> Option<TooltipTargetId> {
+        if let Some(active) = &self.active {
+            Some(active.target)
+        } else if let Some(pending) = &self.pending {
+            Some(pending.target)
+        } else {
+            None
+        }
     }
 
     /// Immediately hides any visible tooltip and fences all earlier hover tokens.

@@ -123,6 +123,9 @@ pub(super) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
         state.shell.settings_open = false;
         changed = true;
     }
+    if super::w10_bridge::dismiss_top_w10_overlay(state) {
+        changed = true;
+    }
     if super::w9_bridge::dismiss_top_w9_overlay(state) {
         changed = true;
     }

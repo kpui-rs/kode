@@ -122,6 +122,9 @@ pub(super) fn try_reduce_w9(
     state: &mut WorkbenchState,
     message: WorkbenchMsg,
 ) -> Result<Option<WorkbenchMsg>, String> {
+    let Some(message) = super::reduce_w10::try_reduce_w10(state, message)? else {
+        return Ok(None);
+    };
     if message == WorkbenchMsg::CloseOverlays {
         if let Ok(mut c) = state.controller.try_borrow_mut() {
             let log = c.git_log_mut();

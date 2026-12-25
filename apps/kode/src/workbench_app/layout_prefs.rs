@@ -7,7 +7,9 @@
 //! the user's persisted dock widths or drawer height. JSONC updates are written only
 //! when explicitly requested (for example, on splitter pointer-up).
 
-use kode_core::workbench::{JsonValue, JsoncParser, update_jsonc_setting};
+#[cfg(test)]
+use kode_core::workbench::update_jsonc_setting;
+use kode_core::workbench::{JsonValue, JsoncParser};
 
 use crate::workbench_app::shell_state::{
     DIFF_TOOLBAR_HEIGHT_PX, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
@@ -383,7 +385,7 @@ impl PersistedLayoutPrefs {
         ]
     }
 
-    /// Persists all `workbench.layout.*` keys into `settings` preserving JSONC comments.
+    /// Persists only changed `workbench.layout.*` keys into `settings` preserving JSONC comments.
     ///
     /// Call this only from explicit user commit boundaries such as splitter pointer-up,
     /// never during responsive viewport resize clamping.
@@ -391,8 +393,11 @@ impl PersistedLayoutPrefs {
         &self,
         settings: &mut SettingsState,
     ) -> Result<(), String> {
-        for (key, literal) in self.jsonc_entries() {
-            settings.apply_jsonc_update(key, &literal)?;
+        let existing = Self::from_settings_state(settings).jsonc_entries();
+        for ((key, next_val), (_, prev_val)) in self.jsonc_entries().into_iter().zip(existing) {
+            if next_val != prev_val {
+                settings.apply_jsonc_update(key, &next_val)?;
+            }
         }
         Ok(())
     }
@@ -401,6 +406,7 @@ impl PersistedLayoutPrefs {
 /// Applies all `workbench.layout.*` keys to a comment-preserving JSONC document string.
 ///
 /// Intended for explicit save paths (such as pointer-up) and headless persistence checks.
+#[cfg(test)]
 pub(crate) fn apply_layout_prefs_jsonc(
     source: &str,
     prefs: &PersistedLayoutPrefs,

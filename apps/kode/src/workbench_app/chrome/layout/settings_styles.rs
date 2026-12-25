@@ -277,12 +277,19 @@ fn register_nav_items(
                         .with_font_size(Px(12.5)),
                 )
                 .with_variants(
-                    VariantSet::new().with_rule(
-                        StateMask::HOVER,
-                        PaintOverride::new()
-                            .with_background(ColorVal::literal(colors.accent_hover))
-                            .with_border_color(ColorVal::literal(colors.accent_hover)),
-                    ),
+                    VariantSet::new()
+                        .with_rule(
+                            StateMask::HOVER,
+                            PaintOverride::new()
+                                .with_background(ColorVal::literal(colors.accent_hover))
+                                .with_border_color(ColorVal::literal(colors.accent_hover)),
+                        )
+                        .with_rule(
+                            StateMask::ACTIVE,
+                            PaintOverride::new()
+                                .with_background(ColorVal::literal(colors.accent_active))
+                                .with_border_color(ColorVal::literal(colors.accent_active)),
+                        ),
                 )
                 .with_cursor(CursorIcon::Pointer)
                 .with_transition(TransitionSpec::fast()),

@@ -8,6 +8,7 @@ mod g3;
 mod reduce;
 mod reduce_p1;
 mod reduce_tools;
+pub(crate) mod reduce_w10;
 pub(crate) mod reduce_w8;
 pub(crate) mod reduce_w8_ops;
 pub(crate) mod reduce_w9;
@@ -230,6 +231,7 @@ pub(crate) enum WorkbenchMsg {
     ExplorerTrashConfirm,
     ExplorerTrashCancel,
     W9(reduce_w9::W9Msg),
+    W10(reduce_w10::W10Msg),
     Noop,
 }
 /// Application-owned state sharing the existing domain controller and additive path interner.
@@ -243,6 +245,7 @@ pub(crate) struct WorkbenchState {
     pub(crate) lsp_bridge: super::lsp_bridge::LspBridge,
     pub(crate) amend_draft: super::controller::git_commit::quick_ops::AmendDraftState,
     pub(crate) ime_composing: bool,
+    pub(crate) w10: reduce_w10::W10State,
 }
 
 impl WorkbenchState {
@@ -265,6 +268,7 @@ impl WorkbenchState {
             lsp_bridge: super::lsp_bridge::LspBridge::new(trust),
             amend_draft: super::controller::git_commit::quick_ops::AmendDraftState::default(),
             ime_composing: false,
+            w10: reduce_w10::W10State::default(),
         }
     }
 }
@@ -309,6 +313,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) git_log_w9: crate::workbench_app::emit::bottom::git_log::GitLogW9Routes,
     pub(crate) lsp_w9: reduce_w9::LspW9Routes,
     pub(crate) extra_w9: reduce_w9::ExtraW9Routes,
+    pub(crate) w10: reduce_w10::W10Routes,
 }
 
 impl WorkbenchRoutes {
@@ -354,6 +359,7 @@ impl WorkbenchRoutes {
             git_log_w9: reduce_w9::register_git_log_w9_routes(setup)?,
             lsp_w9: reduce_w9::register_lsp_w9_routes(setup)?,
             extra_w9: reduce_w9::register_extra_w9_routes(setup)?,
+            w10: reduce_w10::register_w10_routes(setup)?,
         })
     }
 }

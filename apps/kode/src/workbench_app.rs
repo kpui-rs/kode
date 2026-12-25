@@ -13,6 +13,7 @@ mod emit;
 mod git;
 mod grapheme;
 mod input;
+pub(crate) mod layout_prefs;
 mod lsp;
 pub(crate) mod lsp_bridge;
 pub(crate) mod messages;
@@ -44,7 +45,6 @@ use self::chrome::ThemeStyleSets;
 pub(crate) use self::controller::KodeWorkbench;
 use self::emit::RenderContext;
 use self::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState, reduce_workbench};
-use self::model::InspectSummary;
 use self::shell_state::{DrawerMode, SideDockVisibility, effective_side_docks};
 pub(crate) use self::util::current_workspace_root;
 
@@ -185,6 +185,7 @@ impl Application for WorkbenchApp {
             workspace_root: &frame.workspace_root,
             split_secondary: frame.split_secondary.as_ref(),
             lsp_bridge: Some(&state.0.lsp_bridge),
+            w10: Some(&state.0.w10),
         };
         emit::emit_workbench(writer, context);
     }
@@ -436,15 +437,11 @@ fn collect_emit_frame(
         term_rows,
     );
     let editor_selection = controller.active_view_state().selection_range();
-    let editor_bracket_pair = controller.matching_bracket_for_active();
     let find_state = &shell.w6.find_replace;
     let editor_find_matches = visible_find_matches(&controller, &view, find_state);
     let editor_active_find = (find_state.open && !find_state.query.is_empty())
         .then_some(editor_selection)
         .flatten();
-    let terminal_selection = controller.terminal_slot().active_selection().cloned();
-    let recent_workspaces = controller.explorer_ops().recent().entries().to_vec();
-    let workspace_root = controller.workspace_root_str();
     let split_secondary =
         controller.build_secondary_pane_view(viewport, drawer, diff_toolbar, &view.tabs);
     Some(EmitFrame {
@@ -453,12 +450,12 @@ fn collect_emit_frame(
         diff_toolbar,
         service_error,
         editor_selection,
-        editor_bracket_pair,
+        editor_bracket_pair: controller.matching_bracket_for_active(),
         editor_find_matches,
         editor_active_find,
-        terminal_selection,
-        recent_workspaces,
-        workspace_root,
+        terminal_selection: controller.terminal_slot().active_selection().cloned(),
+        recent_workspaces: controller.explorer_ops().recent().entries().to_vec(),
+        workspace_root: controller.workspace_root_str(),
         split_secondary,
     })
 }
@@ -493,7 +490,5 @@ fn visible_find_matches(
 
 /// Builds one redacted semantic summary without creating a native window.
 pub(crate) fn inspect_summary_json(root: impl AsRef<std::path::Path>) -> Result<String, String> {
-    let workbench = KodeWorkbench::new(root)?;
-    let summary: InspectSummary = workbench.inspect_summary();
-    Ok(summary.to_json())
+    Ok(KodeWorkbench::new(root)?.inspect_summary().to_json())
 }

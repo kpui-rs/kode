@@ -3,20 +3,12 @@
 
 //! Bounded code-folding detection, indent guides, and density minimap projection.
 
+mod minimap_ui;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use kpui::kernel::RegisterError;
-use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, NodeKey, PaintOverride, PaintStyle, Px, Route, Sizing,
-    SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
-};
-use kpui::style::AlignItems;
-use kpui::types::{Color, Corners, StateMask};
-
-use crate::workbench_app::chrome::{column, grow};
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+pub(crate) use self::minimap_ui::{MinimapBandStyles, emit_minimap_bands};
 
 /// Hard cap on detected foldable regions to keep rendering and toggling strictly bounded.
 pub(crate) const MAX_FOLD_RANGES: usize = 512;
@@ -170,12 +162,14 @@ pub(crate) struct FoldState {
 
 impl FoldState {
     /// Creates an expanded folding state with no collapsed regions.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Refreshes cached range bounds and drops collapsed keys that no longer exist.
+    #[cfg(test)]
     pub(crate) fn sync_ranges(&mut self, ranges: &[FoldRange]) {
         self.ranges_by_start.clear();
         for range in ranges.iter().take(MAX_FOLD_RANGES) {
@@ -188,7 +182,30 @@ impl FoldState {
             .retain(|start| self.ranges_by_start.contains_key(start));
     }
 
+    /// Merges visible-window fold ranges while preserving collapsed headers scrolled out of view.
+    pub(crate) fn sync_visible_ranges(
+        &mut self,
+        ranges: &[FoldRange],
+        vis_start: usize,
+        vis_end: usize,
+    ) {
+        self.ranges_by_start.retain(|&start, end| {
+            (*end > start || self.collapsed.contains(&start))
+                && (start < vis_start || start > vis_end)
+        });
+        for range in ranges.iter().take(MAX_FOLD_RANGES) {
+            if range.end_line > range.start_line {
+                self.ranges_by_start
+                    .insert(range.start_line, range.end_line);
+            }
+        }
+        self.collapsed.retain(|&start| {
+            start < vis_start || start > vis_end || self.ranges_by_start.contains_key(&start)
+        });
+    }
+
     /// Toggles the collapsed state of `start_line`, returning `true` if now collapsed.
+    #[cfg(test)]
     pub(crate) fn toggle(&mut self, start_line: usize) -> bool {
         if self.collapsed.remove(&start_line) {
             false
@@ -198,7 +215,21 @@ impl FoldState {
         }
     }
 
+    /// Toggles a fold range while recording `end_line` so scrolled-out collapsed blocks stay hidden.
+    pub(crate) fn toggle_range(&mut self, start_line: usize, end_line: usize) -> bool {
+        if self.collapsed.remove(&start_line) {
+            false
+        } else {
+            if end_line > start_line {
+                self.ranges_by_start.insert(start_line, end_line);
+            }
+            self.collapsed.insert(start_line);
+            true
+        }
+    }
+
     /// Syncs `ranges` before toggling `start_line` so `is_line_hidden` stays immediately accurate.
+    #[cfg(test)]
     pub(crate) fn toggle_with_ranges(&mut self, start_line: usize, ranges: &[FoldRange]) -> bool {
         self.sync_ranges(ranges);
         if !self.ranges_by_start.contains_key(&start_line) {
@@ -208,6 +239,7 @@ impl FoldState {
     }
 
     /// Collapses every valid fold range in `ranges`.
+    #[cfg(test)]
     pub(crate) fn collapse_all(&mut self, ranges: &[FoldRange]) {
         self.sync_ranges(ranges);
         for start in self.ranges_by_start.keys().copied() {
@@ -216,11 +248,13 @@ impl FoldState {
     }
 
     /// Expands all collapsed regions immediately.
+    #[cfg(test)]
     pub(crate) fn expand_all(&mut self) {
         self.collapsed.clear();
     }
 
     /// Returns whether `start_line` is currently collapsed.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn is_collapsed(&self, start_line: usize) -> bool {
         self.collapsed.contains(&start_line)
@@ -243,6 +277,7 @@ impl FoldState {
     }
 
     /// Returns `Some(true)` for a collapsed chevron (`>`), `Some(false)` for expanded (`v`).
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn chevron_for(&self, line_idx: usize, ranges: &[FoldRange]) -> Option<bool> {
         ranges
@@ -250,12 +285,26 @@ impl FoldState {
             .any(|range| range.start_line == line_idx && range.end_line > range.start_line)
             .then(|| self.collapsed.contains(&line_idx))
     }
+
+    /// Returns `Some((collapsed, end_line))` when `line_idx` starts a valid foldable range.
+    #[must_use]
+    pub(crate) fn chevron_range_for(
+        &self,
+        line_idx: usize,
+        ranges: &[FoldRange],
+    ) -> Option<(bool, usize)> {
+        ranges
+            .iter()
+            .find(|range| range.start_line == line_idx && range.end_line > range.start_line)
+            .map(|range| (self.collapsed.contains(&line_idx), range.end_line))
+    }
 }
 
 /// Computes zero-based visual column positions for subtle vertical indent guides.
 ///
 /// For a non-blank line indented by `N` visual columns with tab width `tab_spaces`,
 /// guides are placed at `0, tab_spaces, 2 * tab_spaces, ...` strictly less than `N`.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn indent_guide_columns(line: &str, tab_spaces: usize) -> Vec<usize> {
     if tab_spaces == 0 {
@@ -327,6 +376,7 @@ pub(crate) fn build_minimap_bands_with_changes(
 }
 
 /// Maps a vertical click coordinate inside the minimap to a zero-based target line index.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn minimap_click_to_line(
     click_y_px: f32,
@@ -367,116 +417,6 @@ fn band_density(slice: &[&str]) -> u8 {
     } else {
         4
     }
-}
-
-/// Pre-registered Wave 8.5 style bundle for clickable density minimap bands.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct MinimapBandStyles {
-    pub(crate) rail: StyleId,
-    pub(crate) bands: [StyleId; 5],
-    pub(crate) changed: StyleId,
-}
-
-impl MinimapBandStyles {
-    /// Registers clickable density tiers using `CursorIcon::Pointer` and `TransitionSpec::micro()`.
-    pub(crate) fn register(
-        setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-        colors: ThemeColors,
-    ) -> Result<Self, RegisterError> {
-        let [tr, tg, tb, _] = colors.text_muted.to_rgba8_premul();
-        let [ar, ag, ab, _] = colors.accent.to_rgba8_premul();
-        let rail = setup
-            .intern_style(
-                StyleEntry::new()
-                    .with_layout(
-                        column(
-                            Sizing::Fixed(Px(52.0)),
-                            grow(),
-                            Edges::new(Px(4.0), Px(4.0), Px(4.0), Px(4.0)),
-                            AlignItems::Stretch,
-                        )
-                        .with_gap(Px(1.0)),
-                    )
-                    .with_paint(PaintStyle::new().with_background(ColorVal::literal(colors.dock)))
-                    .with_cursor(CursorIcon::Pointer),
-            )
-            .map_err(|_| RegisterError::RegistryFull)?;
-        let alphas = [0_u8, 42, 82, 130, 185];
-        let mut bands = [rail; 5];
-        for (idx, alpha) in alphas.into_iter().enumerate() {
-            let bg = if alpha == 0 {
-                Color::TRANSPARENT
-            } else {
-                rgba(tr, tg, tb, alpha)
-            };
-            bands[idx] = intern_band(setup, bg, rgba(ar, ag, ab, 96))?;
-        }
-        let changed = intern_band(setup, colors.git_m, colors.accent)?;
-        Ok(Self {
-            rail,
-            bands,
-            changed,
-        })
-    }
-}
-
-/// Emits clickable density minimap bands jumping to each band's `start_line`.
-#[allow(
-    dead_code,
-    reason = "Optional renderer hook for Integration Owner minimap wiring"
-)]
-pub(crate) fn emit_minimap_bands(
-    writer: &mut SlotWriter,
-    node: NodeKey,
-    styles: &MinimapBandStyles,
-    bands: &[MinimapBand],
-    jump_route: Route<u64>,
-) {
-    writer.begin_container(node, styles.rail);
-    for (idx, band) in bands.iter().enumerate() {
-        let level = (band.density_0_to_4 as usize).min(4);
-        let style = if band.has_change {
-            styles.changed
-        } else {
-            styles.bands[level]
-        };
-        let row_node = node.child(1 + idx as u64);
-        writer.begin_container(row_node, style);
-        writer.on_click(jump_route.bind(band.start_line as u64));
-        writer.end();
-    }
-    writer.end();
-}
-
-/// Registers one clickable 3px minimap bar with subtle hover highlight.
-fn intern_band(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    bg: Color,
-    hover_bg: Color,
-) -> Result<StyleId, RegisterError> {
-    let variants = VariantSet::new().with_rule(
-        StateMask::HOVER,
-        PaintOverride::new().with_background(ColorVal::literal(hover_bg)),
-    );
-    setup
-        .intern_style(
-            StyleEntry::new()
-                .with_layout(column(
-                    grow(),
-                    Sizing::Fixed(Px(3.0)),
-                    Edges::all(Px(0.0)),
-                    AlignItems::Stretch,
-                ))
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(bg))
-                        .with_corner_radii(Corners::all(Px(1.0))),
-                )
-                .with_variants(variants)
-                .with_cursor(CursorIcon::Pointer)
-                .with_transition(TransitionSpec::micro()),
-        )
-        .map_err(|_| RegisterError::RegistryFull)
 }
 
 #[cfg(test)]

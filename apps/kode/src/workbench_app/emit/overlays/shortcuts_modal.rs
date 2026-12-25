@@ -116,15 +116,6 @@ impl ShortcutsModalState {
         self.query.clear();
     }
 
-    /// Toggles visibility, clearing the filter when closing.
-    pub(crate) fn toggle(&mut self) {
-        if self.open {
-            self.close();
-        } else {
-            self.open();
-        }
-    }
-
     /// Returns whether the modal is currently displayed.
     #[must_use]
     pub(crate) const fn is_open(&self) -> bool {

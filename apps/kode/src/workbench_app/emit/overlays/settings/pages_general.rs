@@ -313,6 +313,24 @@ pub(super) fn emit_shortcuts(
                 "关闭弹层 / 对话框",
                 "Esc",
             );
+            setting_row(
+                writer,
+                context,
+                parent.child(16),
+                "快捷键速查表",
+                "打开可搜索的完整快捷键列表（Ctrl+K Ctrl+S）",
+                false,
+                |writer| {
+                    super::super::super::common::text_button(
+                        writer,
+                        parent.child(17),
+                        context.styles.shell.controls.button,
+                        "查看全部",
+                        context.styles.text.accent,
+                        context.routes.w10.open_shortcuts_modal.bind(0),
+                    );
+                },
+            );
         },
     );
 }

@@ -26,6 +26,11 @@ impl KodeWorkbench {
         Some((text, rev))
     }
 
+    /// Returns the active tab's display path without reading document bytes.
+    pub(crate) fn active_display_path(&self) -> Option<String> {
+        self.display_path_for_view(self.registry.active_view()?)
+    }
+
     /// Returns the active tab's path and 1-based `(line, col)` cursor position for navigation.
     pub(crate) fn active_nav_location(&self) -> Option<(String, u64, u64)> {
         let view_id = self.registry.active_view()?;

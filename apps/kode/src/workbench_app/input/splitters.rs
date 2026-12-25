@@ -3,23 +3,31 @@
 
 //! Interactive splitter handles, cursor resolution, drag state machine, and layout overrides.
 
+mod metrics;
 mod styles;
 
+pub(crate) use self::metrics::SplitterLayoutMetrics;
 pub(crate) use self::styles::SplitterStyles;
 
+#[cfg(test)]
+use kpui::prelude::CursorIcon;
+#[cfg(test)]
+use kpui::prelude::Size;
 use kpui::prelude::{
-    CaptureRequest, CursorIcon, LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect, Size,
+    CaptureRequest, LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect,
 };
 
 use crate::workbench_app::layout_prefs::{
-    DOCK_SPLITTER_GAP_PX, GIT_LOG_RAIL_PX, GitPaneVisibility, MAX_BOTTOM_DRAWER_HEIGHT_PX,
-    MAX_GIT_DETAILS_WIDTH_PX, MAX_GIT_REFS_WIDTH_PX, MAX_LEFT_DOCK_WIDTH_PX,
-    MAX_RIGHT_DOCK_WIDTH_PX, MIN_BOTTOM_DRAWER_HEIGHT_PX, MIN_CENTER_EDITOR_WIDTH_PX,
-    MIN_GIT_DETAILS_WIDTH_PX, MIN_GIT_GRAPH_WIDTH_PX, MIN_GIT_REFS_WIDTH_PX,
-    MIN_LEFT_DOCK_WIDTH_PX, MIN_RIGHT_DOCK_WIDTH_PX, PersistedLayoutPrefs, STRIPE_WIDTH_PX,
+    DOCK_SPLITTER_GAP_PX, GIT_LOG_RAIL_PX, MAX_BOTTOM_DRAWER_HEIGHT_PX, MAX_GIT_DETAILS_WIDTH_PX,
+    MAX_GIT_REFS_WIDTH_PX, MAX_LEFT_DOCK_WIDTH_PX, MAX_RIGHT_DOCK_WIDTH_PX,
+    MIN_BOTTOM_DRAWER_HEIGHT_PX, MIN_CENTER_EDITOR_WIDTH_PX, MIN_GIT_DETAILS_WIDTH_PX,
+    MIN_GIT_GRAPH_WIDTH_PX, MIN_GIT_REFS_WIDTH_PX, MIN_LEFT_DOCK_WIDTH_PX, MIN_RIGHT_DOCK_WIDTH_PX,
+    PersistedLayoutPrefs, STRIPE_WIDTH_PX,
 };
+#[cfg(test)]
+use crate::workbench_app::shell_state::DrawerMode;
 use crate::workbench_app::shell_state::{
-    DrawerMode, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX, EDITOR_SURFACE_PAD_TOP_PX,
+    EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX, EDITOR_SURFACE_PAD_TOP_PX,
     STATUSBAR_HEIGHT_PX, SideDockVisibility, TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
     VERTICAL_CHROME_GAPS_PX,
 };
@@ -53,6 +61,7 @@ impl SplitterId {
     ];
 
     /// Returns the OS resize cursor matching this boundary's drag axis.
+    #[cfg(test)]
     #[must_use]
     pub(crate) const fn cursor(self) -> CursorIcon {
         match self {
@@ -73,176 +82,6 @@ impl SplitterId {
             Self::GitRefs => NodeKey::from_str("kode/splitter/git-refs"),
             Self::GitDetails => NodeKey::from_str("kode/splitter/git-details"),
         }
-    }
-
-    /// Reports whether this handle renders as a vertical bar (horizontal resize drag).
-    #[must_use]
-    pub(crate) const fn is_vertical_bar(self) -> bool {
-        !matches!(self, Self::BottomDrawer)
-    }
-}
-
-/// Snapshot of live workbench chrome geometry consumed by splitter hit testing.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SplitterLayoutMetrics {
-    pub(crate) viewport_width: f32,
-    pub(crate) viewport_height: f32,
-    pub(crate) drawer_mode: DrawerMode,
-    pub(crate) diff_toolbar_active: bool,
-    pub(crate) left_open: bool,
-    pub(crate) right_open: bool,
-    pub(crate) git_panel_active: bool,
-    pub(crate) git_refs_visible: bool,
-    pub(crate) git_details_visible: bool,
-    pub(crate) prefs: PersistedLayoutPrefs,
-}
-
-impl SplitterLayoutMetrics {
-    /// Computes the logical 4px hit rectangle of `id` when that boundary is currently visible.
-    #[must_use]
-    pub(crate) fn splitter_rect(&self, id: SplitterId) -> Option<Rect<Px>> {
-        let vw = self.viewport_width;
-        let vh = self.viewport_height;
-        if !vw.is_finite() || !vh.is_finite() || vw <= 0.0 || vh <= 0.0 {
-            return None;
-        }
-        let bottom_h = match self.drawer_mode {
-            DrawerMode::Hidden => 0.0,
-            DrawerMode::Split => self
-                .prefs
-                .effective_bottom_height(vh, self.diff_toolbar_active),
-            DrawerMode::FullBody => (vh - TOPBAR_HEIGHT_PX - STATUSBAR_HEIGHT_PX).max(0.0),
-        };
-        let bottom_top = vh - STATUSBAR_HEIGHT_PX - bottom_h;
-        let upper_gap = if self.drawer_mode == DrawerMode::Split {
-            DOCK_SPLITTER_GAP_PX
-        } else {
-            0.0
-        };
-        let upper_h = (bottom_top - upper_gap - TOPBAR_HEIGHT_PX).max(0.0);
-        let center_offset = (DOCK_SPLITTER_GAP_PX - SPLITTER_HIT_PX) * 0.5;
-        let outer_offset = (DOCK_SPLITTER_GAP_PX + SPLITTER_HIT_PX) * 0.5;
-
-        match id {
-            SplitterId::LeftDock => self.left_dock_rect(upper_h, center_offset),
-            SplitterId::RightDock => self.right_dock_rect(upper_h, outer_offset),
-            SplitterId::BottomDrawer => self.bottom_drawer_rect(bottom_top, outer_offset),
-            SplitterId::GitRefs => self.git_refs_rect(bottom_top, bottom_h, center_offset),
-            SplitterId::GitDetails => self.git_details_rect(bottom_top, bottom_h, outer_offset),
-        }
-    }
-
-    fn left_dock_rect(&self, upper_h: f32, center_offset: f32) -> Option<Rect<Px>> {
-        if self.drawer_mode == DrawerMode::FullBody || upper_h <= 0.0 {
-            return None;
-        }
-        let docks = SideDockVisibility {
-            left: self.left_open,
-            right: self.right_open,
-        };
-        let eff_left = self.prefs.effective_left_width(self.viewport_width, docks);
-        (eff_left > 0.0).then(|| {
-            rect_px(
-                STRIPE_WIDTH_PX + eff_left + center_offset,
-                TOPBAR_HEIGHT_PX,
-                SPLITTER_HIT_PX,
-                upper_h,
-            )
-        })
-    }
-
-    fn right_dock_rect(&self, upper_h: f32, outer_offset: f32) -> Option<Rect<Px>> {
-        if self.drawer_mode == DrawerMode::FullBody || upper_h <= 0.0 {
-            return None;
-        }
-        let docks = SideDockVisibility {
-            left: self.left_open,
-            right: self.right_open,
-        };
-        let eff_right = self.prefs.effective_right_width(self.viewport_width, docks);
-        (eff_right > 0.0).then(|| {
-            rect_px(
-                self.viewport_width - STRIPE_WIDTH_PX - eff_right - outer_offset,
-                TOPBAR_HEIGHT_PX,
-                SPLITTER_HIT_PX,
-                upper_h,
-            )
-        })
-    }
-
-    fn bottom_drawer_rect(&self, bottom_top: f32, outer_offset: f32) -> Option<Rect<Px>> {
-        if self.drawer_mode != DrawerMode::Split {
-            return None;
-        }
-        let w = (self.viewport_width - 2.0 * STRIPE_WIDTH_PX).max(0.0);
-        (w > 0.0).then(|| {
-            rect_px(
-                STRIPE_WIDTH_PX,
-                bottom_top - outer_offset,
-                w,
-                SPLITTER_HIT_PX,
-            )
-        })
-    }
-
-    fn git_refs_rect(
-        &self,
-        bottom_top: f32,
-        bottom_h: f32,
-        center_offset: f32,
-    ) -> Option<Rect<Px>> {
-        if self.drawer_mode == DrawerMode::Hidden
-            || !self.git_panel_active
-            || !self.git_refs_visible
-            || bottom_h <= 0.0
-        {
-            return None;
-        }
-        let panes = GitPaneVisibility {
-            refs_visible: self.git_refs_visible,
-            details_visible: self.git_details_visible,
-        };
-        let eff_refs = self
-            .prefs
-            .effective_git_refs_width(self.viewport_width, panes);
-        (eff_refs > 0.0).then(|| {
-            rect_px(
-                STRIPE_WIDTH_PX + GIT_LOG_RAIL_PX + eff_refs + center_offset,
-                bottom_top,
-                SPLITTER_HIT_PX,
-                bottom_h,
-            )
-        })
-    }
-
-    fn git_details_rect(
-        &self,
-        bottom_top: f32,
-        bottom_h: f32,
-        outer_offset: f32,
-    ) -> Option<Rect<Px>> {
-        if self.drawer_mode == DrawerMode::Hidden
-            || !self.git_panel_active
-            || !self.git_details_visible
-            || bottom_h <= 0.0
-        {
-            return None;
-        }
-        let panes = GitPaneVisibility {
-            refs_visible: self.git_refs_visible,
-            details_visible: self.git_details_visible,
-        };
-        let eff_details = self
-            .prefs
-            .effective_git_details_width(self.viewport_width, panes);
-        (eff_details > 0.0).then(|| {
-            rect_px(
-                self.viewport_width - STRIPE_WIDTH_PX - eff_details - outer_offset,
-                bottom_top,
-                SPLITTER_HIT_PX,
-                bottom_h,
-            )
-        })
     }
 }
 
@@ -273,12 +112,6 @@ impl SplitterDragState {
     #[must_use]
     pub(crate) fn active_drag(&self) -> Option<SplitterId> {
         self.active.map(|drag| drag.id)
-    }
-
-    /// Returns the layout preferences captured at pointer-down for cancel rollback.
-    #[must_use]
-    pub(crate) fn start_prefs(&self) -> Option<PersistedLayoutPrefs> {
-        self.active.map(|drag| drag.start_prefs)
     }
 
     /// Returns which visible splitter handle sits beneath `point`, if any.
@@ -320,29 +153,51 @@ impl SplitterDragState {
     /// Keeps the center editor at least `MIN_CENTER_EDITOR_WIDTH_PX` (240px) wide and the
     /// bottom drawer at least `MIN_BOTTOM_DRAWER_HEIGHT_PX` (120px) tall. Returns `Some`
     /// only when the resulting preference changed, without persisting to JSONC.
+    pub(crate) fn update_drag_with_metrics(
+        &mut self,
+        point: Point<Px>,
+        metrics: &SplitterLayoutMetrics,
+        prefs: &PersistedLayoutPrefs,
+    ) -> Option<PersistedLayoutPrefs> {
+        let drag = self.active.as_mut()?;
+        if !point.x.0.is_finite()
+            || !point.y.0.is_finite()
+            || !metrics.viewport_width.is_finite()
+            || !metrics.viewport_height.is_finite()
+        {
+            return None;
+        }
+        let dx = point.x.0 - drag.start_point.x.0;
+        let dy = point.y.0 - drag.start_point.y.0;
+        let next = apply_drag_delta(drag.id, drag.start_prefs, dx, dy, metrics);
+        if prefs_nearly_equal(next, *prefs) {
+            return None;
+        }
+        drag.latest_prefs = next;
+        drag.dirty = !prefs_nearly_equal(next, drag.start_prefs);
+        Some(next)
+    }
+
+    #[cfg(test)]
     pub(crate) fn update_drag(
         &mut self,
         point: Point<Px>,
         viewport: Size<Px>,
         prefs: &PersistedLayoutPrefs,
     ) -> Option<PersistedLayoutPrefs> {
-        let drag = self.active.as_mut()?;
-        if !point.x.0.is_finite()
-            || !point.y.0.is_finite()
-            || !viewport.width.0.is_finite()
-            || !viewport.height.0.is_finite()
-        {
-            return None;
-        }
-        let dx = point.x.0 - drag.start_point.x.0;
-        let dy = point.y.0 - drag.start_point.y.0;
-        let next = apply_drag_delta(drag.id, drag.start_prefs, dx, dy, viewport);
-        if prefs_nearly_equal(next, *prefs) {
-            return None;
-        }
-        drag.latest_prefs = next;
-        drag.dirty = true;
-        Some(next)
+        let metrics = SplitterLayoutMetrics {
+            viewport_width: viewport.width.0,
+            viewport_height: viewport.height.0,
+            drawer_mode: DrawerMode::Split,
+            diff_toolbar_active: false,
+            left_open: true,
+            right_open: false,
+            git_panel_active: true,
+            git_refs_visible: true,
+            git_details_visible: false,
+            prefs: *prefs,
+        };
+        self.update_drag_with_metrics(point, &metrics, prefs)
     }
 
     /// Ends the active drag, releasing pointer capture and returning prefs only if changed.
@@ -364,6 +219,7 @@ impl SplitterDragState {
     }
 
     /// Resolves the resize cursor for the active drag or hovered splitter handle.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn active_cursor(
         &self,
@@ -377,50 +233,84 @@ impl SplitterDragState {
     }
 }
 
-/// Applies pointer delta from the initial anchor while protecting minimum pane extents.
+/// Applies pointer delta from the initial anchor while protecting opposite open panes.
 fn apply_drag_delta(
     id: SplitterId,
     start: PersistedLayoutPrefs,
     dx: f32,
     dy: f32,
-    viewport: Size<Px>,
+    metrics: &SplitterLayoutMetrics,
 ) -> PersistedLayoutPrefs {
     let mut next = start;
-    let body = (viewport.width.0 - 2.0 * STRIPE_WIDTH_PX).max(0.0);
+    let body = (metrics.viewport_width - 2.0 * STRIPE_WIDTH_PX).max(0.0);
     let git_body = (body - GIT_LOG_RAIL_PX).max(0.0);
+    let docks = crate::workbench_app::shell_state::effective_side_docks(
+        metrics.viewport_width,
+        SideDockVisibility {
+            left: metrics.left_open,
+            right: metrics.right_open,
+        },
+    );
     match id {
         SplitterId::LeftDock => {
-            let max_w = (body - MIN_CENTER_EDITOR_WIDTH_PX - DOCK_SPLITTER_GAP_PX)
+            let right_reserve = if docks.right {
+                MIN_RIGHT_DOCK_WIDTH_PX + 16.0
+            } else {
+                0.0
+            };
+            let max_w = (body - 12.0 - 16.0 - MIN_CENTER_EDITOR_WIDTH_PX - right_reserve)
                 .clamp(0.0, MAX_LEFT_DOCK_WIDTH_PX);
             let min_w = MIN_LEFT_DOCK_WIDTH_PX.min(max_w);
             next.left_dock_width_px = (start.left_dock_width_px + dx).clamp(min_w, max_w).round();
         }
         SplitterId::RightDock => {
-            let max_w = (body - MIN_CENTER_EDITOR_WIDTH_PX - DOCK_SPLITTER_GAP_PX)
+            let left_reserve = if docks.left {
+                MIN_LEFT_DOCK_WIDTH_PX + 16.0
+            } else {
+                0.0
+            };
+            let max_w = (body - 12.0 - 16.0 - MIN_CENTER_EDITOR_WIDTH_PX - left_reserve)
                 .clamp(0.0, MAX_RIGHT_DOCK_WIDTH_PX);
             let min_w = MIN_RIGHT_DOCK_WIDTH_PX.min(max_w);
             next.right_dock_width_px = (start.right_dock_width_px - dx).clamp(min_w, max_w).round();
         }
         SplitterId::BottomDrawer => {
-            let fixed_chrome = TOPBAR_HEIGHT_PX + STATUSBAR_HEIGHT_PX + VERTICAL_CHROME_GAPS_PX;
+            let diff_h = if metrics.diff_toolbar_active {
+                34.0
+            } else {
+                0.0
+            };
+            let fixed_chrome =
+                TOPBAR_HEIGHT_PX + STATUSBAR_HEIGHT_PX + VERTICAL_CHROME_GAPS_PX + diff_h;
             let upper_reserve = TABBAR_HEIGHT_PX
                 + EDITOR_SURFACE_PAD_TOP_PX
                 + EDITOR_SURFACE_PAD_BOTTOM_PX
                 + MIN_EDITOR_LINES * EDITOR_LINE_HEIGHT_PX;
-            let max_h = (viewport.height.0 - fixed_chrome - upper_reserve)
+            let max_h = (metrics.viewport_height - fixed_chrome - upper_reserve)
                 .clamp(MIN_BOTTOM_DRAWER_HEIGHT_PX, MAX_BOTTOM_DRAWER_HEIGHT_PX);
             next.bottom_drawer_height_px = (start.bottom_drawer_height_px - dy)
                 .clamp(MIN_BOTTOM_DRAWER_HEIGHT_PX, max_h)
                 .round();
         }
         SplitterId::GitRefs => {
-            let max_w = (git_body - MIN_GIT_GRAPH_WIDTH_PX - DOCK_SPLITTER_GAP_PX)
-                .clamp(0.0, MAX_GIT_REFS_WIDTH_PX);
+            let details_reserve = if metrics.git_details_visible {
+                MIN_GIT_DETAILS_WIDTH_PX + DOCK_SPLITTER_GAP_PX
+            } else {
+                0.0
+            };
+            let max_w =
+                (git_body - MIN_GIT_GRAPH_WIDTH_PX - DOCK_SPLITTER_GAP_PX - details_reserve)
+                    .clamp(0.0, MAX_GIT_REFS_WIDTH_PX);
             let min_w = MIN_GIT_REFS_WIDTH_PX.min(max_w);
             next.git_refs_width_px = (start.git_refs_width_px + dx).clamp(min_w, max_w).round();
         }
         SplitterId::GitDetails => {
-            let max_w = (git_body - MIN_GIT_GRAPH_WIDTH_PX - DOCK_SPLITTER_GAP_PX)
+            let refs_reserve = if metrics.git_refs_visible {
+                MIN_GIT_REFS_WIDTH_PX + DOCK_SPLITTER_GAP_PX
+            } else {
+                0.0
+            };
+            let max_w = (git_body - MIN_GIT_GRAPH_WIDTH_PX - DOCK_SPLITTER_GAP_PX - refs_reserve)
                 .clamp(0.0, MAX_GIT_DETAILS_WIDTH_PX);
             let min_w = MIN_GIT_DETAILS_WIDTH_PX.min(max_w);
             next.git_details_width_px = (start.git_details_width_px - dx)
@@ -456,10 +346,6 @@ pub(crate) fn layout_override_fixed_h(px: f32) -> Option<LayoutOverride> {
         return None;
     }
     LayoutOverride::new_checked(0.0, px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H).ok()
-}
-
-const fn rect_px(x: f32, y: f32, w: f32, h: f32) -> Rect<Px> {
-    Rect::from_xywh(x, y, w, h)
 }
 
 fn rect_contains(rect: Rect<Px>, point: Point<Px>) -> bool {

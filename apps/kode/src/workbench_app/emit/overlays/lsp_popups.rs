@@ -241,7 +241,9 @@ pub(crate) fn emit_trust_consent_dialog(
     writer.container(dialog.child(3), styles.path_box, |writer| {
         writer.text_styled(dialog.child(4), context.styles.text.body, &exe_path);
     });
-    let workspace_label = format!("工作区: {}", prompt.workspace_root.to_string_lossy());
+    let raw_ws = prompt.workspace_root.to_string_lossy();
+    let display_ws = raw_ws.strip_prefix(r"\\?\").unwrap_or(&raw_ws);
+    let workspace_label = format!("工作区: {display_ws}");
     writer.text_styled(dialog.child(5), context.styles.text.dim, &workspace_label);
     writer.container(
         dialog.child(6),

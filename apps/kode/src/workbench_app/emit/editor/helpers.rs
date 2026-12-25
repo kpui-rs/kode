@@ -8,7 +8,6 @@ use kpui::types::text_span::compute_grapheme_boundaries;
 use super::super::common::RenderContext;
 use crate::workbench_app::chrome::text::SyntaxStyles;
 use crate::workbench_app::model::{EditorLineView, SyntaxSpanView};
-use crate::workbench_app::shell_state::ListViewport;
 
 /// Hard upper bound on emitted minimap indicator rows per frame.
 pub(crate) const MAX_MINIMAP_ROWS: usize = 64;
@@ -164,29 +163,33 @@ pub(crate) fn emit_styled_text_with_highlights(
     }
 }
 
-/// Emits a crisp bounded minimap strip (at most `MAX_MINIMAP_ROWS` bars) along the right edge.
+/// Emits clickable density minimap bands jumping directly to each band's line.
 pub(crate) fn emit_minimap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let lines = &context.view.editor_lines;
     if lines.is_empty() {
         return;
     }
-    let sample_count = lines.len().min(MAX_MINIMAP_ROWS);
-    let step = lines.len().max(1) as f32 / sample_count.max(1) as f32;
-    writer.begin_container(node, context.styles.shell.editor.minimap_rail);
-    for row_idx in 0..sample_count {
-        let src_idx = ((row_idx as f32 * step).floor() as usize).min(lines.len() - 1);
-        let bar_style = if lines[src_idx].number == context.view.cursor_line {
-            context.styles.shell.editor.tab_accent
-        } else {
-            context.styles.shell.editor.minimap_bar
-        };
-        writer.begin_container(node.child(row_idx as u64 + 1), bar_style);
-        writer.end();
-    }
-    writer.end();
+    let text_refs: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+    let bands = super::folding_minimap::build_minimap_bands(&text_refs, MAX_MINIMAP_ROWS);
+    let base_line = lines.first().map_or(1, |l| l.number);
+    let shifted: Vec<super::folding_minimap::MinimapBand> = bands
+        .into_iter()
+        .map(|mut b| {
+            b.start_line = (base_line as usize).saturating_add(b.start_line);
+            b.end_line = (base_line as usize).saturating_add(b.end_line);
+            b
+        })
+        .collect();
+    super::folding_minimap::emit_minimap_bands(
+        writer,
+        node,
+        &context.styles.minimap_bands,
+        &shifted,
+        context.routes.w10.minimap_jump_line,
+    );
 }
 
-/// Emits a slim vertical scrollbar when `total_lines > visible_lines` using `ListViewport`.
+/// Emits a proportional overlay scrollbar using `emit::scrollbar` when content overflows.
 pub(crate) fn emit_scrollbar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -195,15 +198,58 @@ pub(crate) fn emit_scrollbar(
     visible_lines: usize,
     total_lines: usize,
 ) {
-    let vp = ListViewport::new(first_line, visible_lines, 0, total_lines);
-    let track_px = (visible_lines.max(1) as f32 * 22.0).max(24.0);
-    if vp.scrollbar_thumb(track_px).is_none() {
+    let track_h = (visible_lines.max(1) as f32 * 22.0).max(24.0);
+    let Some(thumb) =
+        super::super::scrollbar::compute_thumb(first_line, visible_lines, total_lines, track_h)
+    else {
         return;
+    };
+    let vw = context.viewport.width.0;
+    let docks = crate::workbench_app::shell_state::effective_side_docks(
+        vw,
+        crate::workbench_app::shell_state::SideDockVisibility {
+            left: context.left_visible,
+            right: context.right_visible,
+        },
+    );
+    let (left_w, right_w) = match context.w10 {
+        Some(w10) => (
+            if docks.left {
+                w10.layout_prefs.effective_left_width(vw, docks)
+            } else {
+                0.0
+            },
+            if docks.right {
+                w10.layout_prefs.effective_right_width(vw, docks)
+            } else {
+                0.0
+            },
+        ),
+        None => (
+            if docks.left { 270.0 } else { 0.0 },
+            if docks.right { 286.0 } else { 0.0 },
+        ),
+    };
+    // Exact editor surface width: stripes (76) + upper-row padding (12) + per-dock (16 = 6+4+6) + borders (2).
+    let mut surface_w = vw - 76.0 - 12.0 - 2.0;
+    if docks.left {
+        surface_w -= left_w + 16.0;
     }
-    writer.begin_container(node, context.styles.shell.editor.scrollbar_track);
-    writer.begin_container(node.child(1), context.styles.shell.editor.scrollbar_thumb);
-    writer.end();
-    writer.end();
+    if docks.right {
+        surface_w -= right_w + 16.0;
+    }
+    if context.shell.settings.minimap {
+        surface_w -= 52.0;
+    }
+    let track_x = (surface_w - super::super::scrollbar::SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(0.0);
+    super::super::scrollbar::emit_overlay_scrollbar(
+        writer,
+        &context.styles.scrollbar,
+        node,
+        thumb,
+        track_x,
+        track_h,
+    );
 }
 
 /// Clips and shifts syntax spans into local coordinates `[byte_start, byte_end)`.

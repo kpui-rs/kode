@@ -3,10 +3,12 @@
 //! Center editor card with registry tabs, dirty dot, active caret, minimap, and scrollbar.
 
 mod find_bar;
+pub(crate) mod folding_minimap;
 mod gutter_bars;
 mod helpers;
 mod highlight_styles;
 mod highlights;
+mod row_chrome;
 pub(crate) mod split;
 mod split_bridge;
 pub(crate) mod tab_menu;
@@ -21,12 +23,13 @@ pub(crate) use self::gutter_bars::{
 #[cfg(test)]
 pub(crate) use self::helpers::clip_line_window;
 use self::helpers::{
-    clip_line_window_with_bounds, emit_minimap, emit_scrollbar, emit_styled_text_with_highlights,
-    visible_editor_columns, wrap_line_window_with_bounds,
+    clip_line_window_with_bounds, emit_styled_text_with_highlights, visible_editor_columns,
+    wrap_line_window_with_bounds,
 };
 pub(crate) use self::helpers::{editor_columns_for, resolve_line_scroll_col};
 pub(crate) use self::highlight_styles::EditorHighlightStyles;
 use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
+use self::row_chrome::{build_doc_folds, emit_editor_chrome_strips, snap_caret_byte};
 use self::tabs::{emit_tab, max_tab_label_chars, tab_rail_budget_px};
 pub(crate) use self::tabs::{fit_tab_label_chars, hidden_tabs, visible_tab_window};
 use super::common::{RenderContext, command_action, icon_button, key, text_button};
@@ -35,7 +38,6 @@ use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::EditorLineView;
 use crate::workbench_app::shell_state::{ActiveCenterSurface, CenterSurfaceInputs};
 use kpui::prelude::{IconId, SlotWriter, TextHighlight};
-use kpui::types::text_span::compute_grapheme_boundaries;
 
 /// Emits the flexible center editor island and its independent 34px tab bar.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -244,8 +246,13 @@ pub(crate) fn emit_code_with_overlays(
                     context.drawer,
                     context.diff_toolbar,
                 ) as usize;
+                let (ranges, folds) = build_doc_folds(context);
                 let mut emitted_rows = 0_usize;
                 for line in &context.view.editor_lines {
+                    let doc_line = line.number as usize;
+                    if folds.is_line_hidden(doc_line) {
+                        continue;
+                    }
                     if row_budget > 0 && emitted_rows >= row_budget {
                         break;
                     }
@@ -254,6 +261,7 @@ pub(crate) fn emit_code_with_overlays(
                     } else {
                         usize::MAX
                     };
+                    let chevron = folds.chevron_range_for(doc_line, &ranges);
                     let emitted = emit_line(
                         writer,
                         context,
@@ -263,6 +271,7 @@ pub(crate) fn emit_code_with_overlays(
                         overlay,
                         hl_styles,
                         &mut hl_budget,
+                        chevron,
                     );
                     emitted_rows = emitted_rows.saturating_add(emitted);
                 }
@@ -271,45 +280,6 @@ pub(crate) fn emit_code_with_overlays(
     );
     emit_editor_chrome_strips(writer, context, node);
     writer.end();
-}
-
-/// Emits optional minimap strip and slim vertical scrollbar beside the editor lines column.
-fn emit_editor_chrome_strips(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: kpui::prelude::NodeKey,
-) {
-    if !context.view.has_active_document
-        || context.view.editor_error.is_some()
-        || context.view.editor_lines.is_empty()
-    {
-        return;
-    }
-    if context.shell.settings.minimap {
-        emit_minimap(writer, context, node.child(20));
-    }
-    let visible_lines = editor_line_budget(
-        context.viewport.height.0,
-        context.drawer,
-        context.diff_toolbar,
-    ) as usize;
-    let first_line = context
-        .view
-        .editor_lines
-        .first()
-        .map_or(0, |line| line.number.saturating_sub(1) as usize);
-    let total_hint = (context.view.editor_total_lines as usize)
-        .max(first_line.saturating_add(context.view.editor_lines.len()));
-    if total_hint > visible_lines && visible_lines > 0 {
-        emit_scrollbar(
-            writer,
-            context,
-            node.child(30),
-            first_line,
-            visible_lines,
-            total_hint,
-        );
-    }
 }
 
 /// Emits one physical line (or bounded wrapped segments) with active-line caret bar.
@@ -323,6 +293,7 @@ fn emit_line(
     overlay: &EditorOverlayInput<'_>,
     hl_styles: &EditorHighlightStyles,
     hl_budget: &mut HighlightBudget,
+    fold_chevron: Option<(bool, usize)>,
 ) -> usize {
     let active = line.number == context.view.cursor_line;
     let max_cols = visible_editor_columns(context);
@@ -366,6 +337,7 @@ fn emit_line(
                     local_cursor,
                     git_status: (seg_idx == 0).then_some(git_status).flatten(),
                     hl_styles,
+                    fold_chevron: (seg_idx == 0).then_some(fold_chevron).flatten(),
                 },
             );
         }
@@ -398,6 +370,7 @@ fn emit_line(
             local_cursor,
             git_status,
             hl_styles,
+            fold_chevron,
         },
     );
     1
@@ -415,6 +388,7 @@ struct RowEmission<'a> {
     local_cursor: Option<usize>,
     git_status: Option<GitLineStatus>,
     hl_styles: &'a EditorHighlightStyles,
+    fold_chevron: Option<(bool, usize)>,
 }
 
 /// Resolves the caret byte offset relative to `[byte_start, byte_end]` when inside that window.
@@ -446,6 +420,14 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
                     context.editor_font_tier.gutter_dim
                 };
                 writer.text_styled(row.node.child(2), style, &number);
+            }
+            if let Some((collapsed, end_line)) = row.fold_chevron {
+                let ch = if collapsed { " >" } else { " v" };
+                let packed = (row.line_number << 32) | (end_line as u64 & 0xFFFF_FFFF);
+                writer.begin_container(row.node.child(8), context.styles.shell.editor.tab_content);
+                writer.on_click(context.routes.w10.toggle_editor_fold.bind(packed));
+                writer.text_static(row.node.child(9), context.styles.text.dim, ch);
+                writer.end();
             }
         },
     );
@@ -487,14 +469,4 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         },
     );
     writer.end();
-}
-
-/// Snaps a slice-local byte offset down to a valid UTF-8 grapheme boundary for `TextHighlight::caret`.
-fn snap_caret_byte(text: &str, cursor_byte: usize) -> usize {
-    if text.is_empty() || cursor_byte == 0 {
-        return 0;
-    }
-    let bounds = compute_grapheme_boundaries(text);
-    let idx = bounds.partition_point(|&b| b <= cursor_byte.min(text.len()));
-    if idx == 0 { 0 } else { bounds[idx - 1] }
 }

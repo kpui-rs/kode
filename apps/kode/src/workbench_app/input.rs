@@ -7,7 +7,9 @@ mod editor;
 mod filter;
 mod pointer_bridge;
 mod quick_open;
+pub(crate) mod splitters;
 mod terminal;
+mod w10_bridge;
 mod w8_bridge;
 mod w9_bridge;
 mod wheel;
@@ -54,10 +56,11 @@ const DEFAULT_TAB_SPACES: u8 = 4;
 
 /// Applies one platform event to live workbench state and returns whether re-emit is required.
 pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
+    let w10_idle = matches!(event, PlatformEvent::IdleTimeout) && w10_bridge::poll_w10_idle(state);
     if let Some(handled) = w9_bridge::try_handle_w9_event(state, event, false) {
-        return handled;
+        return handled || w10_idle;
     }
-    handle_platform_event_without_w9(state, event)
+    handle_platform_event_without_w9(state, event) || w10_idle
 }
 
 /// Dispatches non-Wave-9 events (called directly by `pointer_bridge` after W9 already ran once).
@@ -65,6 +68,9 @@ pub(super) fn handle_platform_event_without_w9(
     state: &mut WorkbenchState,
     event: &PlatformEvent,
 ) -> bool {
+    if let Some((rebuild, _)) = w10_bridge::try_handle_w10_event(state, event) {
+        return rebuild;
+    }
     if let Some(handled) = w8_bridge::try_handle_w8_event(state, event) {
         return handled;
     }
@@ -88,12 +94,16 @@ pub(super) fn handle_platform_event_without_w9(
             false
         }
         PlatformEvent::Focused { focused: false, .. } => {
+            let (w10_cancel, _) = w10_bridge::cancel_w10_on_blur(state);
             editor::handle_focus_lost_auto_save(state);
-            wheel::handle_pointer_lifecycle(state, event)
+            wheel::handle_pointer_lifecycle(state, event) || w10_cancel
+        }
+        PlatformEvent::PointerCaptureLost { .. } => {
+            let (w10_cancel, _) = w10_bridge::cancel_w10_on_blur(state);
+            wheel::handle_pointer_lifecycle(state, event) || w10_cancel
         }
         PlatformEvent::PointerMoved { .. }
         | PlatformEvent::PointerLeft { .. }
-        | PlatformEvent::PointerCaptureLost { .. }
         | PlatformEvent::Focused { .. } => wheel::handle_pointer_lifecycle(state, event),
         PlatformEvent::PointerWheel { delta, .. } if !has_blocking_overlay(state) => {
             wheel::handle_wheel_delta(state, delta.y.0)
@@ -108,7 +118,7 @@ fn has_pending_close(state: &WorkbenchState) -> bool {
     state
         .controller
         .try_borrow()
-        .is_ok_and(|controller| controller.pending_close_report().is_some())
+        .is_ok_and(|c| c.pending_close_report().is_some())
 }
 
 /// Returns whether the active document currently shows the Diff toolbar.
@@ -116,7 +126,14 @@ fn diff_toolbar_active(state: &WorkbenchState) -> bool {
     state
         .controller
         .try_borrow()
-        .is_ok_and(|controller| controller.is_diff_toolbar_active())
+        .is_ok_and(|c| c.is_diff_toolbar_active())
+}
+
+fn terminal_owns_input(state: &WorkbenchState) -> bool {
+    state.shell.active_input == ActiveInput::Terminal
+        && state
+            .shell
+            .is_panel_effectively_visible(PanelId::Terminal, diff_toolbar_active(state))
 }
 
 /// Returns whether any blocking modal or popup currently owns keyboard focus.
@@ -130,6 +147,8 @@ fn has_blocking_overlay(state: &WorkbenchState) -> bool {
         || state.shell.w6.explorer_menu_target.is_some()
         || state.shell.w6.explorer_rename_prompt.is_some()
         || state.shell.w6.explorer_trash_confirm.is_some()
+        || state.w10.shortcuts_modal.is_open()
+        || state.w10.stripe_menu.is_open()
         || has_pending_close(state)
 }
 
@@ -179,20 +198,12 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         if is_blocked_editor_ctrl_key(state, virtual_key) {
             return false;
         }
-        if state.shell.active_input == ActiveInput::Terminal
-            && state
-                .shell
-                .is_panel_effectively_visible(PanelId::Terminal, diff_toolbar_active(state))
-        {
+        if terminal_owns_input(state) {
             return editor::route_terminal_key(state, virtual_key, exact_mods);
         }
         return false;
     }
-    if state.shell.active_input == ActiveInput::Terminal
-        && state
-            .shell
-            .is_panel_effectively_visible(PanelId::Terminal, diff_toolbar_active(state))
-    {
+    if terminal_owns_input(state) {
         return editor::route_terminal_key(state, virtual_key, exact_mods);
     }
     if let Some(handled) = editor::handle_editor_key(state, virtual_key, exact_mods) {
@@ -409,22 +420,15 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
     if let Some(handled) = editor::handle_aux_text_input(state, text) {
         return handled;
     }
+    let panel_vis = |p| state.shell.is_panel_effectively_visible(p, diff);
     match state.shell.active_input {
-        ActiveInput::Terminal
-            if state
-                .shell
-                .is_panel_effectively_visible(PanelId::Terminal, diff) =>
-        {
+        ActiveInput::Terminal if panel_vis(PanelId::Terminal) => {
             let Ok(controller) = state.controller.try_borrow() else {
                 return false;
             };
             terminal::send_text(controller.terminal_slot(), text).is_ok()
         }
-        ActiveInput::Search
-            if state
-                .shell
-                .is_panel_effectively_visible(PanelId::Search, diff) =>
-        {
+        ActiveInput::Search if panel_vis(PanelId::Search) => {
             let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
             if filtered.is_empty() {
                 return false;
@@ -433,11 +437,7 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
             restart_search(state);
             true
         }
-        ActiveInput::Commit
-            if state
-                .shell
-                .is_panel_effectively_visible(PanelId::Commit, diff) =>
-        {
+        ActiveInput::Commit if panel_vis(PanelId::Commit) => {
             let filtered = normalize_multiline_text(text);
             if filtered.is_empty() {
                 return false;
@@ -476,15 +476,16 @@ fn move_cursor(state: &mut WorkbenchState, delta_line: i64, delta_col: i64) -> b
 
 /// Moves the active document cursor to the start (`Home`) or end (`End`) of its line.
 fn move_cursor_edge(state: &mut WorkbenchState, to_end: bool) -> bool {
-    let diff = diff_toolbar_active(state);
-    state.shell.reconcile_active_input_with_diff(diff);
+    state
+        .shell
+        .reconcile_active_input_with_diff(diff_toolbar_active(state));
     if !editor_owns_input(state) {
         return false;
     }
-    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+    let Ok(mut c) = state.controller.try_borrow_mut() else {
         return false;
     };
-    controller.set_cursor_column_edge(to_end);
-    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+    c.set_cursor_column_edge(to_end);
+    state.shell.editor_scroll_line = c.active_view_state().scroll_line;
     true
 }

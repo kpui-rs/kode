@@ -9,6 +9,7 @@ pub(crate) mod editor;
 pub(crate) mod overlays;
 mod preview;
 pub(crate) mod project;
+pub(crate) mod scrollbar;
 mod statusbar;
 mod stripes;
 mod topbar;
@@ -41,6 +42,22 @@ pub(crate) fn emit_workbench(writer: &mut SlotWriter, context: RenderContext<'_>
                         });
                     }
                     if context.drawer != DrawerMode::Hidden {
+                        if context.drawer == DrawerMode::Split {
+                            let h_node =
+                                crate::workbench_app::input::splitters::SplitterId::BottomDrawer
+                                    .key();
+                            writer.container(
+                                h_node,
+                                context.styles.splitters.horizontal_hit,
+                                |w| {
+                                    w.begin_container(
+                                        h_node.child(1),
+                                        context.styles.splitters.horizontal_line,
+                                    );
+                                    w.end();
+                                },
+                            );
+                        }
                         bottom::emit(writer, &context);
                     }
                 });

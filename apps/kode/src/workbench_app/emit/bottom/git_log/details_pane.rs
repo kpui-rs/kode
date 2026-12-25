@@ -20,41 +20,55 @@ const MAX_DISPLAYED_PARENTS: usize = 6;
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
-    writer.container(node, styles.log_details_pane, |writer| {
-        if data.virtual_row_selected
-            && let Some(uncommitted) = data.virtual_uncommitted.as_ref()
-        {
-            emit_virtual_uncommitted_top(writer, context, uncommitted, node.child(2));
-            writer.begin_container(node.child(3), styles.diff_divider_h);
-            writer.end();
-            emit_files_bottom(
-                writer,
-                context,
-                None,
-                uncommitted.total_files,
-                node.child(4),
-            );
-            return;
-        }
-        let Some(details) = &data.selected_details else {
-            writer.text_static(
-                node.child(1),
-                context.styles.text.dim,
-                "选择一次提交以查看详情",
-            );
-            return;
+    writer.begin_container(node, styles.log_details_pane);
+    if let Some(w10) = context.w10 {
+        let panes = crate::workbench_app::layout_prefs::GitPaneVisibility {
+            refs_visible: !context.shell.git_tree_collapsed,
+            details_visible: true,
         };
-        emit_metadata_top(writer, context, details, node.child(2));
+        let w = w10
+            .layout_prefs
+            .effective_git_details_width(context.viewport.width.0, panes);
+        if let Some(ov) = crate::workbench_app::input::splitters::layout_override_fixed_w(w) {
+            writer.set_layout_override(ov);
+        }
+    }
+    if data.virtual_row_selected
+        && let Some(uncommitted) = data.virtual_uncommitted.as_ref()
+    {
+        emit_virtual_uncommitted_top(writer, context, uncommitted, node.child(2));
         writer.begin_container(node.child(3), styles.diff_divider_h);
         writer.end();
         emit_files_bottom(
             writer,
             context,
-            Some(details),
-            details.files.len(),
+            None,
+            uncommitted.total_files,
             node.child(4),
         );
-    });
+        writer.end();
+        return;
+    }
+    let Some(details) = &data.selected_details else {
+        writer.text_static(
+            node.child(1),
+            context.styles.text.dim,
+            "选择一次提交以查看详情",
+        );
+        writer.end();
+        return;
+    };
+    emit_metadata_top(writer, context, details, node.child(2));
+    writer.begin_container(node.child(3), styles.diff_divider_h);
+    writer.end();
+    emit_files_bottom(
+        writer,
+        context,
+        Some(details),
+        details.files.len(),
+        node.child(4),
+    );
+    writer.end();
 }
 
 /// Emits Virtual Row 0 (uncommitted changes) summary header with live bucket counts and `repo_gen`.

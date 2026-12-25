@@ -51,11 +51,16 @@ pub(crate) fn handle_event_with_ctx(
     ctx: &EventCtx<'_>,
     now_ms: u64,
 ) -> (bool, CaptureRequest) {
+    if let Some((rebuild, cap)) = super::w10_bridge::try_handle_w10_event(state, event) {
+        return (rebuild, cap);
+    }
+    let w10_idle =
+        matches!(event, PlatformEvent::IdleTimeout) && super::w10_bridge::poll_w10_idle(state);
     if let Some(handled) = super::w9_bridge::try_handle_w9_event(state, event, bridge.shift_held) {
-        return (handled, CaptureRequest::Keep);
+        return (handled || w10_idle, CaptureRequest::Keep);
     }
     if let Some(handled) = super::w8_bridge::try_handle_w8_event(state, event) {
-        return (handled, CaptureRequest::Keep);
+        return (handled || w10_idle, CaptureRequest::Keep);
     }
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
@@ -91,36 +96,16 @@ pub(crate) fn handle_event_with_ctx(
         } => handle_primary_up(state, bridge, ctx, *position, &mut capture),
         PlatformEvent::PointerCaptureLost { .. }
         | PlatformEvent::Focused { focused: false, .. } => {
-            bridge.shift_held = false;
-            let ed_cap = handle_pointer_cancel_or_blur(state, &mut bridge.editor);
-            let term_cap = clear_terminal_drag(state, bridge);
-            capture = if ed_cap == CaptureRequest::Release || term_cap == CaptureRequest::Release {
-                CaptureRequest::Release
-            } else {
-                CaptureRequest::Keep
-            };
-            let base = super::handle_platform_event_without_w9(state, event);
-            base || capture != CaptureRequest::Keep
+            handle_capture_lost_or_blur(state, bridge, event, &mut capture)
         }
         PlatformEvent::KeyInput {
             pressed: true,
             virtual_key,
             modifiers,
             ..
-        } => {
-            bridge.editor.reset_click_streak();
-            if state.shell.active_input == ActiveInput::Terminal
-                && !super::has_blocking_overlay(state)
-                && let Some(handled) = handle_terminal_chord(state, *virtual_key, *modifiers)
-            {
-                handled
-            } else {
-                super::handle_platform_event_without_w9(state, event)
-            }
-        }
+        } => handle_key_event(state, bridge, event, *virtual_key, *modifiers),
         PlatformEvent::TextInput { text, .. } => {
-            let ime_composing = bridge.editor.is_ime_composing();
-            handle_text_with_ime(state, text, ime_composing)
+            handle_text_with_ime(state, text, bridge.editor.is_ime_composing())
         }
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
             handle_wheel(state, bridge.shift_held, delta.x.0, delta.y.0)
@@ -130,7 +115,47 @@ pub(crate) fn handle_event_with_ctx(
     if state.window_id.is_defined() {
         sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
     }
-    (rebuild, capture)
+    (rebuild || w10_idle, capture)
+}
+
+fn handle_capture_lost_or_blur(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+    event: &PlatformEvent,
+    capture: &mut CaptureRequest,
+) -> bool {
+    bridge.shift_held = false;
+    let (w10_rebuild, w10_cap) = super::w10_bridge::cancel_w10_on_blur(state);
+    let ed_cap = handle_pointer_cancel_or_blur(state, &mut bridge.editor);
+    let term_cap = clear_terminal_drag(state, bridge);
+    *capture = if w10_cap == CaptureRequest::Release
+        || ed_cap == CaptureRequest::Release
+        || term_cap == CaptureRequest::Release
+    {
+        CaptureRequest::Release
+    } else {
+        CaptureRequest::Keep
+    };
+    let base = super::handle_platform_event_without_w9(state, event);
+    base || w10_rebuild || *capture != CaptureRequest::Keep
+}
+
+fn handle_key_event(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+    event: &PlatformEvent,
+    virtual_key: u32,
+    modifiers: u16,
+) -> bool {
+    bridge.editor.reset_click_streak();
+    if state.shell.active_input == ActiveInput::Terminal
+        && !super::has_blocking_overlay(state)
+        && let Some(handled) = handle_terminal_chord(state, virtual_key, modifiers)
+    {
+        handled
+    } else {
+        super::handle_platform_event_without_w9(state, event)
+    }
 }
 
 /// Routes primary pointer down into terminal drag-select or editor caret/word/line select.

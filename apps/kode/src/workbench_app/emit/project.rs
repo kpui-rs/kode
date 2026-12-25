@@ -14,18 +14,40 @@ use super::stripes::zone_raw;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{DockArea, PanelId};
 
-/// Emits the 264px left dock only while open and inline space allows it.
+/// Emits the left dock with persisted responsive width and vertical splitter handle.
 pub(crate) fn emit_left(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     if context.left_visible {
         emit_dock(writer, context, DockArea::Left);
+        emit_vertical_splitter(
+            writer,
+            context,
+            crate::workbench_app::input::splitters::SplitterId::LeftDock,
+        );
     }
 }
 
-/// Emits the 280px right dock only while open and inline space allows it.
+/// Emits the right dock with vertical splitter handle and persisted responsive width.
 pub(crate) fn emit_right(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     if context.right_visible {
+        emit_vertical_splitter(
+            writer,
+            context,
+            crate::workbench_app::input::splitters::SplitterId::RightDock,
+        );
         emit_dock(writer, context, DockArea::Right);
     }
+}
+
+fn emit_vertical_splitter(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    id: crate::workbench_app::input::splitters::SplitterId,
+) {
+    let node = id.key();
+    writer.container(node, context.styles.splitters.vertical_hit, |w| {
+        w.begin_container(node.child(1), context.styles.splitters.vertical_line);
+        w.end();
+    });
 }
 
 /// Emits one side dock without sharing tab state with any other tool.
@@ -36,12 +58,30 @@ fn emit_dock(writer: &mut SlotWriter, context: &RenderContext<'_>, area: DockAre
         DockArea::Right => (key("kode/dock/right"), context.styles.shell.dock.right),
         DockArea::Bottom => return,
     };
-    writer.container(node, style, |writer| {
-        emit_header(writer, context, dock.active);
-        writer.container(node.child(1), context.styles.shell.dock.body, |writer| {
-            emit_panel(writer, context, dock.active);
-        });
+    writer.begin_container(node, style);
+    if let Some(w10) = context.w10 {
+        let vis = crate::workbench_app::shell_state::SideDockVisibility {
+            left: context.left_visible,
+            right: context.right_visible,
+        };
+        let eff_w = match area {
+            DockArea::Left => w10
+                .layout_prefs
+                .effective_left_width(context.viewport.width.0, vis),
+            DockArea::Right => w10
+                .layout_prefs
+                .effective_right_width(context.viewport.width.0, vis),
+            DockArea::Bottom => 0.0,
+        };
+        if let Some(ov) = crate::workbench_app::input::splitters::layout_override_fixed_w(eff_w) {
+            writer.set_layout_override(ov);
+        }
+    }
+    emit_header(writer, context, dock.active);
+    writer.container(node.child(1), context.styles.shell.dock.body, |writer| {
+        emit_panel(writer, context, dock.active);
     });
+    writer.end();
 }
 
 /// Emits a panel title and its tool set, including the exact five Project actions.

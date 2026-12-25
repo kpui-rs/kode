@@ -162,3 +162,88 @@ fn layout_override_helpers_validate_finite_non_negative_dimensions() {
     assert!(layout_override_fixed_h(f32::INFINITY).is_none());
     assert!(layout_override_fixed_h(-0.5).is_none());
 }
+
+#[test]
+fn narrow_window_hides_side_dock_splitters_and_git_splitters_skip_header() {
+    let prefs = PersistedLayoutPrefs::default();
+    let mut narrow = desktop_metrics(prefs);
+    narrow.viewport_width = 600.0;
+    assert_eq!(narrow.splitter_rect(SplitterId::LeftDock), None);
+    assert_eq!(narrow.splitter_rect(SplitterId::RightDock), None);
+
+    let wide = desktop_metrics(prefs);
+    let bottom_h = prefs.effective_bottom_height(900.0, false);
+    let bottom_top = 900.0 - STATUSBAR_HEIGHT_PX - bottom_h;
+    let git_refs = wide
+        .splitter_rect(SplitterId::GitRefs)
+        .unwrap_or_else(|| panic!("expected git refs rect"));
+    let git_details = wide
+        .splitter_rect(SplitterId::GitDetails)
+        .unwrap_or_else(|| panic!("expected git details rect"));
+    assert_eq!(git_refs.origin.y.0, bottom_top + 32.0);
+    assert_eq!(git_details.origin.y.0, bottom_top + 32.0);
+
+    let left = wide
+        .splitter_rect(SplitterId::LeftDock)
+        .unwrap_or_else(|| panic!("expected left dock rect"));
+    assert_eq!(
+        left.origin.x.0,
+        STRIPE_WIDTH_PX
+            + 12.0
+            + prefs.effective_left_width(
+                1440.0,
+                SideDockVisibility {
+                    left: true,
+                    right: true
+                }
+            )
+    );
+}
+
+#[test]
+fn drag_away_and_back_clears_dirty_and_reserves_opposite_dock() {
+    let prefs = PersistedLayoutPrefs::default();
+    let metrics = SplitterLayoutMetrics {
+        viewport_width: 900.0,
+        viewport_height: 700.0,
+        drawer_mode: DrawerMode::Split,
+        diff_toolbar_active: true,
+        left_open: true,
+        right_open: true,
+        git_panel_active: false,
+        git_refs_visible: false,
+        git_details_visible: false,
+        prefs,
+    };
+    let mut state = SplitterDragState::new();
+    let _ = state.begin_drag(
+        SplitterId::LeftDock,
+        Point::new(Px(300.0), Px(200.0)),
+        prefs,
+    );
+    let moved = state
+        .update_drag_with_metrics(Point::new(Px(340.0), Px(200.0)), &metrics, &prefs)
+        .unwrap_or_else(|| panic!("expected moved prefs"));
+    assert!(moved.left_dock_width_px > prefs.left_dock_width_px);
+    let back = state
+        .update_drag_with_metrics(Point::new(Px(300.0), Px(200.0)), &metrics, &moved)
+        .unwrap_or_else(|| panic!("expected return to start"));
+    assert_eq!(back, prefs);
+    assert_eq!(state.end_drag(), (CaptureRequest::Release, None));
+
+    // Extreme drag with opposite right dock open reserves right min + splitter gap.
+    let _ = state.begin_drag(
+        SplitterId::LeftDock,
+        Point::new(Px(300.0), Px(200.0)),
+        prefs,
+    );
+    let clamped = state
+        .update_drag_with_metrics(Point::new(Px(900.0), Px(200.0)), &metrics, &prefs)
+        .unwrap_or_else(|| panic!("expected clamped prefs"));
+    let body = 900.0 - 2.0 * STRIPE_WIDTH_PX;
+    assert!(
+        body - clamped.left_dock_width_px - (MIN_RIGHT_DOCK_WIDTH_PX + 16.0)
+            >= MIN_CENTER_EDITOR_WIDTH_PX
+    );
+    let _ = state.cancel_drag();
+}

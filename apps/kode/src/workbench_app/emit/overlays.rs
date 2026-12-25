@@ -12,6 +12,9 @@ pub(crate) mod project_switcher;
 mod prompt;
 mod quick_open;
 mod settings;
+pub(crate) mod shortcuts_modal;
+pub(crate) mod stripe_menu;
+pub(crate) mod tooltip;
 
 use kpui::prelude::SlotWriter;
 
@@ -73,8 +76,40 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     emit_lsp_overlays(writer, context);
     super::bottom::git_log::emit_overlays(writer, context);
     settings::emit(writer, context);
+    emit_w10_overlays(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);
+}
+
+/// Emits Wave 10 stripe context menu, searchable shortcuts modal, and 350ms hover tooltip.
+fn emit_w10_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let Some(w10) = context.w10 else {
+        return;
+    };
+    if w10.stripe_menu.is_open() {
+        stripe_menu::emit_stripe_context_menu(
+            writer,
+            context,
+            &context.styles.stripe_menu,
+            &w10.stripe_menu,
+            stripe_menu::StripeMenuBindings {
+                dismiss: context.routes.w10.close_stripe_menu.bind(0),
+                action_route: context.routes.w10.stripe_menu_action,
+            },
+        );
+    }
+    if w10.shortcuts_modal.is_open() {
+        shortcuts_modal::emit_shortcuts_modal(
+            writer,
+            context,
+            &context.styles.shortcuts_modal,
+            &w10.shortcuts_modal,
+            context.routes.w10.close_shortcuts_modal.bind(0),
+        );
+    }
+    if let Some(active) = w10.tooltip.active() {
+        tooltip::emit_tooltip(writer, context, &context.styles.tooltip, active);
+    }
 }
 
 /// Computes an approximate caret anchor inside the active editor pane for LSP popups.

@@ -41,16 +41,6 @@ impl Default for StripeContextMenuState {
 }
 
 impl StripeContextMenuState {
-    /// Creates an open menu state anchored at `anchor` for `panel`.
-    #[must_use]
-    pub(crate) const fn new(panel: PanelId, anchor: Point<Px>) -> Self {
-        Self {
-            panel,
-            anchor,
-            is_open: true,
-        }
-    }
-
     /// Opens the context menu for `panel` at the requested logical pointer position.
     pub(crate) fn open_at(&mut self, panel: PanelId, anchor: Point<Px>) {
         self.panel = panel;

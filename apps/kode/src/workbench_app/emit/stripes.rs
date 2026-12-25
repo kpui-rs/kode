@@ -67,14 +67,12 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                     context.styles.shell.frame.stripe_button
                 };
                 let icon_style = context.styles.text.inherit;
-                icon_button(
-                    writer,
-                    super::common::panel_key(panel),
-                    style,
-                    panel.icon(),
-                    icon_style,
-                    panel_action(context, panel),
-                );
+                let btn_key = super::common::panel_key(panel);
+                writer.begin_container(btn_key, style);
+                writer.on_click(panel_action(context, panel));
+                writer.on_secondary_click(context.routes.w10.open_stripe_menu.bind(panel.raw()));
+                writer.icon(btn_key.child(1), panel.icon(), icon_style);
+                writer.end();
             }
             if overflow || hidden {
                 icon_button(

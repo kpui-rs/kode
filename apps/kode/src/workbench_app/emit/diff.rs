@@ -173,6 +173,7 @@ fn emit_stats_group(
         writer.text_styled(node.child(1), context.styles.text.git_a, &added);
         writer.text_styled(node.child(2), context.styles.text.git_d, &removed);
         if !diff.allows_stage && !diff.allows_revert {
+            writer.text_static(node.child(4), context.styles.text.dim, " ");
             writer.container(node.child(3), styles.diff_badge, |writer| {
                 writer.text_static(node.child(3).child(1), context.styles.text.dim, "只读");
             });

@@ -19,6 +19,8 @@ use self::popups::{
     emit_commit_context_menu, emit_destructive_reset_dialog, emit_filter_dropdown_popup,
 };
 use super::super::common::{RenderContext, command_action, g3_action, icon_button, key, spacer};
+use crate::workbench_app::input::splitters::{SplitterId, layout_override_fixed_w};
+use crate::workbench_app::layout_prefs::GitPaneVisibility;
 use crate::workbench_app::messages::{Command, G3Command};
 use crate::workbench_app::shell_state::{DrawerMode, ListViewport, split_bottom_height};
 
@@ -104,13 +106,19 @@ pub(crate) fn emit_log_with_routes(
         writer.end();
         if !context.shell.git_tree_collapsed {
             emit_refs_pane(writer, context, root.child(3));
-            writer.begin_container(root.child(4), styles.diff_divider_v);
-            writer.end();
+            emit_git_splitter(writer, context, SplitterId::GitRefs);
         }
         graph_pane::emit(writer, context, root.child(5), w9_routes);
-        writer.begin_container(root.child(6), styles.diff_divider_v);
-        writer.end();
+        emit_git_splitter(writer, context, SplitterId::GitDetails);
         details_pane::emit(writer, context, root.child(7));
+    });
+}
+
+fn emit_git_splitter(writer: &mut SlotWriter, context: &RenderContext<'_>, id: SplitterId) {
+    let node = id.key();
+    writer.container(node, context.styles.splitters.vertical_hit, |w| {
+        w.begin_container(node.child(1), context.styles.splitters.vertical_line);
+        w.end();
     });
 }
 
@@ -265,53 +273,65 @@ fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
         flat_rows.len(),
     );
     let track_px = visible_rows as f32 * REF_ROW_HEIGHT_PX;
-    writer.container(node, styles.log_refs_pane, |writer| {
-        let heading = format!("分支 / 标签 · {}", data.refs.len());
-        writer.text_styled(node.child(1), context.styles.text.dim, &heading);
-        if context.shell.git_options_open {
-            emit_options_popover(writer, context, node.child(2));
+    writer.begin_container(node, styles.log_refs_pane);
+    if let Some(w10) = context.w10 {
+        let panes = GitPaneVisibility {
+            refs_visible: !context.shell.git_tree_collapsed,
+            details_visible: true,
+        };
+        let w = w10
+            .layout_prefs
+            .effective_git_refs_width(context.viewport.width.0, panes);
+        if let Some(ov) = layout_override_fixed_w(w) {
+            writer.set_layout_override(ov);
         }
-        let body_row = node.child(3);
-        writer.container(body_row, styles.diff_body_row, |writer| {
-            let list = body_row.child(1);
-            writer.container(list, styles.log_center_pane, |writer| {
-                for row in &flat_rows[vp.visible_range()] {
-                    match row {
-                        RefRow::Header(title, gid) => {
-                            writer.text_styled(list.child(*gid), context.styles.text.dim, title);
-                        }
-                        RefRow::Entry(index, entry) => {
-                            emit_ref_entry(
-                                writer,
-                                context,
-                                list.child(100 + *index as u64),
-                                *index,
-                                entry,
-                            );
-                        }
+    }
+    let heading = format!("分支 / 标签 · {}", data.refs.len());
+    writer.text_styled(node.child(1), context.styles.text.dim, &heading);
+    if context.shell.git_options_open {
+        emit_options_popover(writer, context, node.child(2));
+    }
+    let body_row = node.child(3);
+    writer.container(body_row, styles.diff_body_row, |writer| {
+        let list = body_row.child(1);
+        writer.container(list, styles.log_center_pane, |writer| {
+            for row in &flat_rows[vp.visible_range()] {
+                match row {
+                    RefRow::Header(title, gid) => {
+                        writer.text_styled(list.child(*gid), context.styles.text.dim, title);
+                    }
+                    RefRow::Entry(index, entry) => {
+                        emit_ref_entry(
+                            writer,
+                            context,
+                            list.child(100 + *index as u64),
+                            *index,
+                            entry,
+                        );
                     }
                 }
-            });
-            if let Some((top_px, thumb_px)) = vp.scrollbar_thumb(track_px) {
-                let travel = (track_px - thumb_px).max(1.0);
-                let progress = (top_px / travel).clamp(0.0, 1.0);
-                let track = if progress < 0.33 {
-                    styles.scroll_track_top
-                } else if progress > 0.66 {
-                    styles.scroll_track_bot
-                } else {
-                    styles.scroll_track_mid
-                };
-                writer.container(body_row.child(2), track, |writer| {
-                    writer.begin_container(
-                        body_row.child(2).child(1),
-                        context.styles.shell.dock.scrollbar_thumb,
-                    );
-                    writer.end();
-                });
             }
         });
+        if let Some((top_px, thumb_px)) = vp.scrollbar_thumb(track_px) {
+            let travel = (track_px - thumb_px).max(1.0);
+            let progress = (top_px / travel).clamp(0.0, 1.0);
+            let track = if progress < 0.33 {
+                styles.scroll_track_top
+            } else if progress > 0.66 {
+                styles.scroll_track_bot
+            } else {
+                styles.scroll_track_mid
+            };
+            writer.container(body_row.child(2), track, |writer| {
+                writer.begin_container(
+                    body_row.child(2).child(1),
+                    context.styles.shell.dock.scrollbar_thumb,
+                );
+                writer.end();
+            });
+        }
     });
+    writer.end();
 }
 
 fn collect_ref_rows(refs: &[GitRefEntry]) -> Vec<RefRow<'_>> {

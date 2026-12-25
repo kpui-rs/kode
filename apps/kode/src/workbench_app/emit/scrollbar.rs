@@ -27,6 +27,7 @@ const MIN_TRACK_HEIGHT_PX: f32 = 16.0;
 const MIN_THUMB_HEIGHT_PX: f32 = 20.0;
 
 /// Scrollable workbench panes that host an overlay proportional scrollbar.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ScrollPaneId {
     Editor,
@@ -40,6 +41,7 @@ pub(crate) enum ScrollPaneId {
     Terminal,
 }
 
+#[cfg(test)]
 impl ScrollPaneId {
     /// All scrollable panes supported by the workbench overlay scrollbar system.
     pub(crate) const ALL: [Self; 9] = [
@@ -234,6 +236,7 @@ pub(crate) fn compute_thumb(
 }
 
 /// Computes the page-step target row offset when clicking above or below the thumb.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn track_click_target_offset(
     click_y_px: f32,
@@ -256,6 +259,7 @@ pub(crate) fn track_click_target_offset(
 }
 
 /// Maps a thumb drag pointer position and grab offset inside the thumb to a clamped row offset.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn drag_thumb_to_offset(
     grab_y_px: f32,
@@ -287,7 +291,7 @@ pub(crate) fn drag_thumb_to_offset(
 pub(crate) fn emit_overlay_scrollbar(
     writer: &mut SlotWriter,
     styles: &ScrollbarStyles,
-    pane: ScrollPaneId,
+    track_key: NodeKey,
     thumb: ScrollbarThumb,
     track_offset_x_px: f32,
     track_height_px: f32,
@@ -317,9 +321,9 @@ pub(crate) fn emit_overlay_scrollbar(
         return;
     };
 
-    writer.begin_container(pane.track_key(), styles.track);
+    writer.begin_container(track_key, styles.track);
     writer.set_layout_override(track_override);
-    writer.begin_container(pane.thumb_key(), styles.thumb);
+    writer.begin_container(track_key.child(1), styles.thumb);
     writer.set_layout_override(thumb_override);
     writer.end();
     writer.end();

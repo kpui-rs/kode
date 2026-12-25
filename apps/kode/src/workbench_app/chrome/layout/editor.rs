@@ -6,18 +6,17 @@ mod tabs;
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
-    StyleId, TransitionSpec, ValueState, VariantSet,
+    AppSetup, ColorVal, CursorIcon, Edges, PaintStyle, Px, Sizing, StyleEntry, StyleId, ValueState,
 };
 use kpui::style::{AlignItems, JustifyContent};
-use kpui::types::{Color, Corners, StateMask};
+use kpui::types::Color;
 
 use super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row, text,
 };
 use super::EditorStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 type SurfaceStyles = (
     StyleId,
@@ -30,16 +29,7 @@ type SurfaceStyles = (
     StyleId,
 );
 
-type ExtraStyles = (
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-);
+type ExtraStyles = (StyleId, StyleId, StyleId, StyleId);
 
 /// Registers editor surfaces, tabs, caret, minimap, scrollbar, and find bar styles.
 pub(crate) fn register(
@@ -59,16 +49,7 @@ pub(crate) fn register(
         tab_close,
         tab_actions,
     ) = tabs::register_tabs(setup, colors)?;
-    let (
-        caret,
-        selection_bg,
-        dirty_dot,
-        minimap_rail,
-        minimap_bar,
-        scrollbar_track,
-        scrollbar_thumb,
-        find_bar,
-    ) = register_extras(setup, colors)?;
+    let (caret, selection_bg, dirty_dot, find_bar) = register_extras(setup, colors)?;
     Ok(EditorStyles {
         area,
         card,
@@ -90,10 +71,6 @@ pub(crate) fn register(
         caret,
         selection_bg,
         dirty_dot,
-        minimap_rail,
-        minimap_bar,
-        scrollbar_track,
-        scrollbar_thumb,
         find_bar,
     })
 }
@@ -206,18 +183,8 @@ fn register_extras(
     colors: ThemeColors,
 ) -> Result<ExtraStyles, RegisterError> {
     let (caret, selection_bg, dirty_dot) = register_caret_and_selection(setup, colors)?;
-    let (minimap_rail, minimap_bar, scrollbar_track, scrollbar_thumb, find_bar) =
-        register_editor_overlays(setup, colors)?;
-    Ok((
-        caret,
-        selection_bg,
-        dirty_dot,
-        minimap_rail,
-        minimap_bar,
-        scrollbar_track,
-        scrollbar_thumb,
-        find_bar,
-    ))
+    let find_bar = register_find_bar(setup, colors)?;
+    Ok((caret, selection_bg, dirty_dot, find_bar))
 }
 
 /// Registers the 2px accent caret bar, translucent selection fill, and dirty-tab dot style.
@@ -248,52 +215,12 @@ fn register_caret_and_selection(
     Ok((caret, selection_bg, dirty_dot))
 }
 
-/// Registers minimap strip, slim vertical scrollbar, and floating find bar styles.
-fn register_editor_overlays(
+/// Registers the floating find-and-replace bar style.
+fn register_find_bar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple5, RegisterError> {
-    let [dr, dg, db, _] = colors.text_dim.to_rgba8_premul();
-    let minimap_fill = rgba(dr, dg, db, 90);
-    let thumb_fill = rgba(dr, dg, db, 115);
-    let thumb_hover = rgba(dr, dg, db, 180);
-    let thumb_active = rgba(dr, dg, db, 225);
-    let minimap_rail = container(
-        setup,
-        column(
-            fixed(56.0),
-            grow_min_zero(),
-            Edges::new(Px(8.0), Px(6.0), Px(8.0), Px(6.0)),
-            AlignItems::Stretch,
-        )
-        .with_gap(Px(1.0)),
-        colors.dock,
-        colors.text_dim,
-        Px(10.0),
-    )?;
-    let minimap_bar = card(
-        setup,
-        row(grow(), fixed(3.0), no_padding(), AlignItems::Center),
-        minimap_fill,
-        minimap_fill,
-        Px(10.0),
-        Color::TRANSPARENT,
-        Px(1.0),
-    )?;
-    let scrollbar_track = container(
-        setup,
-        column(
-            fixed(8.0),
-            grow_min_zero(),
-            Edges::new(Px(2.0), Px(1.0), Px(2.0), Px(1.0)),
-            AlignItems::Center,
-        ),
-        Color::TRANSPARENT,
-        Color::TRANSPARENT,
-        Px(10.0),
-    )?;
-    let scrollbar_thumb = register_scrollbar_thumb(setup, thumb_fill, thumb_hover, thumb_active)?;
-    let find_bar = card(
+) -> Result<StyleId, RegisterError> {
+    card(
         setup,
         row(
             grow(),
@@ -307,51 +234,5 @@ fn register_editor_overlays(
         Px(12.0),
         colors.popup_border,
         Px(6.0),
-    )?;
-    Ok((
-        minimap_rail,
-        minimap_bar,
-        scrollbar_track,
-        scrollbar_thumb,
-        find_bar,
-    ))
-}
-
-/// Registers an interactive editor scrollbar thumb with hover and drag brighten transitions.
-fn register_scrollbar_thumb(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    idle: Color,
-    hover: Color,
-    active: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(column(
-                fixed(4.0),
-                fixed(24.0),
-                no_padding(),
-                AlignItems::Stretch,
-            ))
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(idle))
-                    .with_corner_radii(Corners::all(Px(2.0))),
-            )
-            .with_variants(
-                VariantSet::new()
-                    .with_rule(
-                        StateMask::HOVER,
-                        PaintOverride::new().with_background(ColorVal::literal(hover)),
-                    )
-                    .with_rule(
-                        StateMask::ACTIVE,
-                        PaintOverride::new().with_background(ColorVal::literal(active)),
-                    ),
-            )
-            .with_cursor(CursorIcon::Pointer)
-            .with_transition(TransitionSpec::fast()),
     )
 }
-
-type StyleTuple5 = (StyleId, StyleId, StyleId, StyleId, StyleId);
