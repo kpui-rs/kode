@@ -2,12 +2,22 @@
 
 //! Control-character suppression and multiline text normalization for keyboard routing.
 
-/// Starts or clears the workspace search generation from the live shell fields.
-pub(super) fn restart_search(state: &mut super::WorkbenchState) {
-    let query = kode_core::search::SearchQuery::new(state.shell.search_query.clone())
+/// Builds the active `SearchQuery` with case, whole-word, regex, and brace-aware glob filters.
+pub(crate) fn build_live_search_query(
+    state: &super::WorkbenchState,
+) -> kode_core::search::SearchQuery {
+    let filters = &state.shell.w6.search_view.filters;
+    kode_core::search::SearchQuery::new(state.shell.search_query.clone())
         .with_case_sensitive(state.shell.search_case_sensitive)
         .with_whole_word(state.shell.search_whole_word)
-        .with_regex(state.shell.search_regex);
+        .with_regex(state.shell.search_regex)
+        .with_include_globs(kode_core::search::split_glob_patterns(&filters.include_spec))
+        .with_exclude_globs(kode_core::search::split_glob_patterns(&filters.exclude_spec))
+}
+
+/// Starts or clears the workspace search generation from the live shell fields.
+pub(crate) fn restart_search(state: &mut super::WorkbenchState) {
+    let query = build_live_search_query(state);
     if let Ok(mut controller) = state.controller.try_borrow_mut()
         && let Err(error) = controller.search_with_options(query)
     {

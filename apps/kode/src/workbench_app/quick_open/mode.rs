@@ -214,7 +214,7 @@ pub(crate) struct PathWithPosition<'a> {
     pub(crate) col: Option<u64>,
 }
 
-/// Parses `path[:line[:col]]` (supporting ASCII `:` and full-width `：`) without breaking Windows drive letters.
+/// Parses `path[:line[:col]]` (supporting ASCII `:` and full-width `U+FF1A`) without breaking Windows drive letters.
 #[must_use]
 pub(crate) fn parse_path_with_position(raw: &str) -> PathWithPosition<'_> {
     let trimmed = raw.trim();
