@@ -22,7 +22,7 @@ use crate::workbench_app::{KodeWorkbench, WorkbenchApp};
 
 pub(crate) const WINDOW_TITLE: &str = "Kode";
 pub(crate) const DEFAULT_VIEWPORT: kpui::types::Size<kpui::prelude::Px> =
-    kpui::types::Size::new(kpui::prelude::Px(1440.0), kpui::prelude::Px(900.0));
+    kpui::types::Size::new(kpui::prelude::Px(1280.0), kpui::prelude::Px(820.0));
 
 /// Holds the concrete runtime and controller handle so tests and automation inspect the same state.
 pub(crate) struct WorkbenchSession<H: HitTestHostExt> {

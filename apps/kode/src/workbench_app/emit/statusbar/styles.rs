@@ -68,7 +68,7 @@ impl StatusbarStyles {
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
         let bar = intern_bar(setup, colors)?;
-        let left_group = intern_row_group(setup, Sizing::FitContent, 2.0)?;
+        let left_group = intern_row_group(setup, grow_min_zero(), 2.0)?;
         let right_group = intern_row_group(setup, Sizing::FitContent, STATUS_PILL_GAP_PX)?;
         let breadcrumb_row = intern_row_group(setup, grow_min_zero(), 0.0)?;
         let breadcrumb_seg = intern_pill(setup, colors, Sizing::FitContent, 4.0, JustifyContent::Start)?;

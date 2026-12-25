@@ -216,11 +216,11 @@ fn register_chrome_buttons(
         menu_item_style(setup, colors)?,
         card(
             setup,
-            row(fixed(18.0), fixed(18.0), no_padding(), AlignItems::Center)
+            row(fixed(22.0), fixed(18.0), no_padding(), AlignItems::Center)
                 .with_justify_content(JustifyContent::Center),
             colors.accent_fill,
             Color::WHITE,
-            Px(10.5),
+            Px(9.5),
             colors.accent_fill,
             Px(5.0),
         )?,

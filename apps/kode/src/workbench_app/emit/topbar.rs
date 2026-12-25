@@ -97,7 +97,7 @@ fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleProjectPopup));
     writer.begin_container(node.child(1), styles.controls.badge);
-    writer.text_static(node.child(2), context.styles.text.white, "K");
+    writer.text_static(node.child(2), context.styles.text.white, "KO");
     writer.end();
     if context.viewport.width.0 >= 440.0 {
         let title = truncate_display_units(&context.view.title, 8.0);

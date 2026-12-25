@@ -3,7 +3,6 @@
 //! Safe `RuntimeHost` delegation for viewport sharing, declarative hit-test maps, and close effects.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use kpui::host::{AtlasPageUpload, HostCapabilities, HostError, RuntimeHost};
 use kpui::platform::{CoalescedWaker, PlatformError, PlatformEvent, PlatformEventPump, PlatformHost};
@@ -20,7 +19,6 @@ use crate::workbench_app::layout_prefs::PersistedLayoutPrefs;
 use crate::workbench_app::messages::WINDOW_CLOSE_EFFECT;
 
 const MAX_PHYSICAL_EXTENT: f64 = 16_384.0;
-const ASYNC_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 type NativeWakeFn = Box<dyn Fn() + Send + Sync>;
 
@@ -158,7 +156,6 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
     maximized: bool,
     window_id: WindowId,
     wake: AsyncWakeHandle,
-    last_async_poll: Instant,
 }
 
 impl<H: HitTestHostExt> WorkbenchHost<H> {
@@ -169,7 +166,6 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
         inner.apply_topbar_hit_test(initial, scale, false);
         let wake = AsyncWakeHandle::default();
         inner.connect_wake_handle(&wake);
-        let now = Instant::now();
         Self {
             inner,
             viewport: ViewportShare::new(std::cell::Cell::new(initial)),
@@ -178,7 +174,6 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
             maximized: false,
             window_id,
             wake,
-            last_async_poll: now,
         }
     }
 
@@ -251,12 +246,16 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
             PlatformEvent::Resized {
                 size, scale_factor, ..
             } if validate_extent(*size, *scale_factor).is_ok() => {
+                self.last_valid_size = *size;
+                self.last_valid_scale = *scale_factor;
+                self.viewport.set(*size);
                 self.inner
                     .apply_topbar_hit_test(*size, *scale_factor, self.maximized);
             }
             PlatformEvent::ScaleFactorChanged { scale_factor, .. }
                 if validate_extent(self.last_valid_size, *scale_factor).is_ok() =>
             {
+                self.last_valid_scale = *scale_factor;
                 self.inner.apply_topbar_hit_test(
                     self.last_valid_size,
                     *scale_factor,
@@ -344,33 +343,22 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         timeout_ms: Option<u64>,
     ) -> Result<Option<PlatformEvent>, HostError> {
         if self.wake.take() {
-            self.last_async_poll = Instant::now();
             return Ok(Some(PlatformEvent::WakeRequested));
         }
-        let poll_ms = ASYNC_POLL_INTERVAL.as_millis() as u64;
-        let wait_ms = timeout_ms.map_or(poll_ms, |ms| ms.min(poll_ms));
+        // Block indefinitely when no caller supplied a deadline; background completions signal
+        // the attached kernel wake handle via `AsyncWakeHandle::notify`.
         let event = if let Some(platform) = self.inner.platform_host() {
-            let deadline = platform.deadline_after(wait_ms);
+            let deadline = timeout_ms.map(|ms| platform.deadline_after(ms));
             let next = platform
-                .next_event(Some(deadline))
+                .next_event(deadline)
                 .map_err(HostError::Platform)?;
             self.refresh_after_event(&next)?;
             Some(next)
         } else {
-            self.inner.next_event_with_timeout(Some(wait_ms))?
+            self.inner.next_event_with_timeout(timeout_ms)?
         };
-        if let Some(ref other) = event
-            && *other != PlatformEvent::IdleTimeout
-        {
-            return Ok(event);
-        }
         if self.wake.take() {
-            self.last_async_poll = Instant::now();
             return Ok(Some(PlatformEvent::WakeRequested));
-        }
-        if self.last_async_poll.elapsed() >= ASYNC_POLL_INTERVAL {
-            self.last_async_poll = Instant::now();
-            return Ok(Some(PlatformEvent::IdleTimeout));
         }
         Ok(event)
     }
