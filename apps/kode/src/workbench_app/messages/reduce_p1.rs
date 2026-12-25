@@ -12,6 +12,9 @@ pub(super) fn try_reduce_p1(
     message: WorkbenchMsg,
 ) -> Result<Option<WorkbenchMsg>, String> {
     match message {
+        WorkbenchMsg::SettingsH3(raw) => {
+            super::settings_h3::reduce_settings_h3(state, raw).map(|()| None)
+        }
         WorkbenchMsg::Statusbar(msg) => {
             crate::workbench_app::emit::statusbar::actions::reduce_statusbar(state, msg)
                 .map(|()| None)

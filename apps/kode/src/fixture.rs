@@ -49,16 +49,18 @@ impl<H: HitTestHostExt> WorkbenchSession<H> {
         self.sync_palette()
     }
 
-    /// Applies the current theme to KPUI's palette and presents a fresh derived frame.
+    /// Applies the current 8-preset theme to KPUI's palette and presents a fresh derived frame.
     pub(crate) fn sync_palette(&mut self) -> Result<(), String> {
-        let theme = self
-            .runtime
-            .state()
-            .map_err(|error| format!("workbench state read failed: {error}"))?
-            .0
-            .shell
-            .theme;
-        self.runtime.set_palette(theme.palette());
+        let preset = {
+            let st = self
+                .runtime
+                .state()
+                .map_err(|error| format!("workbench state read failed: {error}"))?;
+            crate::theme::KodeThemeId::from_id(&st.0.shell.settings.v5.selected_theme_id)
+                .unwrap_or_else(|| st.0.shell.theme.preset())
+        };
+        self.runtime
+            .set_palette(crate::workbench_app::theme::palette_for_preset(preset));
         self.runtime
             .rebuild_frame()
             .map_err(|error| format!("workbench palette frame failed: {error}"))?;

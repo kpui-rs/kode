@@ -12,47 +12,49 @@ use super::widgets::{
 };
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{ConfirmCloseChoice, TerminalShellChoice};
-use crate::workbench_app::theme::UiTheme;
 
-/// Emits the Appearance page with a segmented Dark / Light theme selector.
+/// Emits the Appearance page with the 2×4 pure-Kode theme swatch grid, Follow System, and density.
 pub(super) fn emit_appearance(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     parent: NodeKey,
 ) {
+    use crate::workbench_app::messages::settings_h3::SettingsH3Action;
     section_card(
         writer,
         context,
         parent.child(10),
         "主题与视觉",
         |writer| {
+            writer.text_static(parent.child(11), context.styles.text.body, "主题");
+            super::widgets::theme_thumbnail_grid_8(writer, context, parent.child(12));
             setting_row(
                 writer,
                 context,
-                parent.child(11),
-                "主题",
-                "实时切换 Dark 与 Light 配色令牌",
+                parent.child(13),
+                "跟随系统主题",
+                "自动跟随 Windows 深色/浅色模式切换（workbench.followSystemTheme）",
                 false,
                 |writer| {
-                    let options = [
-                        (
-                            "Dark",
-                            context.shell.theme == UiTheme::Dark,
-                            context.routes.set_theme.bind(UiTheme::Dark.raw()),
+                    pill_switch(
+                        writer,
+                        context,
+                        parent.child(14),
+                        SwitchState::for_flag(
+                            context.shell.settings.v5.follow_system_theme,
+                            LockState::Unlocked,
                         ),
-                        (
-                            "Light",
-                            context.shell.theme == UiTheme::Light,
-                            context.routes.set_theme.bind(UiTheme::Light.raw()),
+                        super::widgets::h3_action(
+                            context,
+                            SettingsH3Action::ToggleFollowSystemTheme,
                         ),
-                    ];
-                    segmented_selector(writer, context, parent.child(12), &options);
+                    );
                 },
             );
             setting_row(
                 writer,
                 context,
-                parent.child(13),
+                parent.child(15),
                 "缩略图预览",
                 "在编辑器右侧显示代码概览（editor.minimap）",
                 false,
@@ -60,22 +62,14 @@ pub(super) fn emit_appearance(
                     pill_switch(
                         writer,
                         context,
-                        parent.child(14),
+                        parent.child(16),
                         SwitchState::for_flag(context.shell.settings.minimap, LockState::Unlocked),
                         command_action(context, Command::SettingsToggleMinimap),
                     );
                 },
             );
-            super::widgets::theme_thumbnail_grid_8(writer, context, parent.child(15));
-            setting_row(
-                writer,
-                context,
-                parent.child(16),
-                "界面密度",
-                "Compact / Default / Comfortable（Default 对齐 Kode v5 尺寸）",
-                false,
-                |writer| super::widgets::density_selector(writer, context, parent.child(17)),
-            );
+            writer.text_static(parent.child(17), context.styles.text.body, "界面密度");
+            super::widgets::density_selector(writer, context, parent.child(18));
         },
     );
 }
@@ -135,7 +129,30 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
             );
         },
     );
-    super::widgets::font_family_bar(writer, context, parent.child(19));
+    setting_row(
+        writer,
+        context,
+        parent.child(19),
+        "字体连字",
+        "开启编程连字显示（editor.fontLigatures）",
+        false,
+        |writer| {
+            pill_switch(
+                writer,
+                context,
+                parent.child(23),
+                SwitchState::for_flag(
+                    settings.v5.font_config.ligatures,
+                    LockState::Unlocked,
+                ),
+                super::widgets::h3_action(
+                    context,
+                    crate::workbench_app::messages::settings_h3::SettingsH3Action::ToggleFontLigatures,
+                ),
+            );
+        },
+    );
+    super::widgets::font_family_bar(writer, context, parent.child(24));
     setting_row(
         writer,
         context,
@@ -218,10 +235,13 @@ pub(super) fn emit_terminal(writer: &mut SlotWriter, context: &RenderContext<'_>
             "启动终端时使用的解释器（terminal.shell）",
             shell_locked,
             |writer| {
-                let noop = command_action(context, Command::Noop);
+                let locked_notice = super::widgets::h3_action(
+                    context,
+                    crate::workbench_app::messages::settings_h3::SettingsH3Action::TrustLockedNotice,
+                );
                 let action_for = |cmd| {
                     if shell_locked {
-                        noop
+                        locked_notice
                     } else {
                         command_action(context, cmd)
                     }

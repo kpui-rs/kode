@@ -1,0 +1,313 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Wave H / WP-H3 typed route actions and real reducers for all 16-category Settings controls.
+
+use kode_core::workbench::{MONO_FONT_PRESETS, UiDensity};
+use kpui::kernel::RegisterError;
+use kpui::prelude::{AppSetup, Route, ValueState};
+
+use super::reduce::controller_mut;
+use super::{WorkbenchMsg, WorkbenchState};
+use crate::theme::KodeThemeId;
+use crate::workbench_app::theme::UiTheme;
+
+/// Every interactive WP-H3 Settings action encoded into a single compact `Route<u64>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettingsH3Action {
+    SetThemePreset(u8),
+    ToggleFollowSystemTheme,
+    SetFontFamilyPreset(u8),
+    SetFontSizePreset(u8),
+    ToggleFontLigatures,
+    SetUiDensity(u8),
+    ToggleModule(u8),
+    OpenJson,
+    OpenInTab,
+    ExportSettings,
+    ImportSettings,
+    TrustLockedNotice,
+    AbsorbCardClick,
+}
+
+impl SettingsH3Action {
+    /// Encodes an action into a stable 64-bit route payload.
+    pub(crate) const fn encode(self) -> u64 {
+        match self {
+            Self::SetThemePreset(idx) => 0x0100 | (idx as u64),
+            Self::ToggleFollowSystemTheme => 0x0200,
+            Self::SetFontFamilyPreset(idx) => 0x0300 | (idx as u64),
+            Self::SetFontSizePreset(px) => 0x0400 | (px as u64),
+            Self::ToggleFontLigatures => 0x0500,
+            Self::SetUiDensity(idx) => 0x0600 | (idx as u64),
+            Self::ToggleModule(idx) => 0x0700 | (idx as u64),
+            Self::OpenJson => 0x0800,
+            Self::OpenInTab => 0x0900,
+            Self::ExportSettings => 0x0A00,
+            Self::ImportSettings => 0x0B00,
+            Self::TrustLockedNotice => 0x0C00,
+            Self::AbsorbCardClick => 0x0D00,
+        }
+    }
+
+    /// Decodes a 64-bit route payload safely without panicking on unknown values.
+    pub(crate) const fn decode(raw: u64) -> Option<Self> {
+        let tag = raw & 0xFF00;
+        let val = (raw & 0x00FF) as u8;
+        match tag {
+            0x0100 if val < 8 => Some(Self::SetThemePreset(val)),
+            0x0200 => Some(Self::ToggleFollowSystemTheme),
+            0x0300 if val <= 6 => Some(Self::SetFontFamilyPreset(val)),
+            0x0400 if val >= 12 && val <= 24 => Some(Self::SetFontSizePreset(val)),
+            0x0500 => Some(Self::ToggleFontLigatures),
+            0x0600 if val < 3 => Some(Self::SetUiDensity(val)),
+            0x0700 if val < 7 => Some(Self::ToggleModule(val)),
+            0x0800 => Some(Self::OpenJson),
+            0x0900 => Some(Self::OpenInTab),
+            0x0A00 => Some(Self::ExportSettings),
+            0x0B00 => Some(Self::ImportSettings),
+            0x0C00 => Some(Self::TrustLockedNotice),
+            0x0D00 => Some(Self::AbsorbCardClick),
+            _ => None,
+        }
+    }
+}
+
+/// Registers the dedicated `settings_h3` route payload decoder.
+pub(crate) fn register_settings_h3_route(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+) -> Result<Route<u64>, RegisterError> {
+    setup.route(WorkbenchMsg::SettingsH3)
+}
+
+/// Executes one decoded `SettingsH3Action` against live workbench state and JSONC storage.
+pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
+    let Some(action) = SettingsH3Action::decode(raw) else {
+        return Ok(());
+    };
+    match action {
+        SettingsH3Action::SetThemePreset(idx) => apply_theme_preset(state, idx),
+        SettingsH3Action::ToggleFollowSystemTheme => toggle_follow_system(state),
+        SettingsH3Action::SetFontFamilyPreset(idx) => apply_font_family(state, idx),
+        SettingsH3Action::SetFontSizePreset(px) => apply_font_size(state, px),
+        SettingsH3Action::ToggleFontLigatures => toggle_ligatures(state),
+        SettingsH3Action::SetUiDensity(idx) => apply_density(state, idx),
+        SettingsH3Action::ToggleModule(idx) => toggle_module(state, idx),
+        SettingsH3Action::OpenJson => open_settings_json(state, false),
+        SettingsH3Action::OpenInTab => open_settings_json(state, true),
+        SettingsH3Action::ExportSettings => export_settings_snapshot(state),
+        SettingsH3Action::ImportSettings => import_settings_or_theme(state),
+        SettingsH3Action::TrustLockedNotice => {
+            state.shell.notice = Some("工作区未受信任，已锁定此受限设置。".to_owned());
+            Ok(())
+        }
+        SettingsH3Action::AbsorbCardClick => Ok(()),
+    }
+}
+
+fn apply_theme_preset(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let preset = KodeThemeId::ALL[idx as usize];
+    let polarity = if preset.is_dark() {
+        UiTheme::Dark
+    } else {
+        UiTheme::Light
+    };
+    let polarity_lit = if preset.is_dark() {
+        "\"dark\""
+    } else {
+        "\"light\""
+    };
+    let id_lit = format!("\"{}\"", preset.id());
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.themeId", &id_lit)?;
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.theme", polarity_lit)?;
+    state.shell.settings.v5.selected_theme_id = preset.id().to_owned();
+    state.shell.settings.v5.follow_system_theme = false;
+    state.shell.theme = polarity;
+    state.shell.settings.theme = polarity;
+    state.shell.notice = Some(format!("已切换主题：{}", preset.display_name()));
+    Ok(())
+}
+
+fn toggle_follow_system(state: &mut WorkbenchState) -> Result<(), String> {
+    let next = !state.shell.settings.v5.follow_system_theme;
+    let lit = if next { "true" } else { "false" };
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.followSystemTheme", lit)?;
+    state.shell.settings.v5.follow_system_theme = next;
+    state.shell.notice = Some(if next {
+        "已开启跟随系统主题".to_owned()
+    } else {
+        "已关闭跟随系统主题".to_owned()
+    });
+    Ok(())
+}
+
+fn apply_font_family(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let family = MONO_FONT_PRESETS
+        .get(idx as usize)
+        .copied()
+        .unwrap_or("Custom Mono");
+    let lit = format!("\"{family}\"");
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("editor.fontFamily", &lit)?;
+    state.shell.settings.v5.font_config.family = family.to_owned();
+    state.shell.notice = Some(format!("已切换字体：{family}"));
+    Ok(())
+}
+
+fn apply_font_size(state: &mut WorkbenchState, px: u8) -> Result<(), String> {
+    let lit = px.to_string();
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("editor.fontSize", &lit)?;
+    state.shell.settings.font_size = px;
+    state.shell.settings.v5.font_config = state
+        .shell
+        .settings
+        .v5
+        .font_config
+        .clone()
+        .with_size_clamped(px);
+    Ok(())
+}
+
+fn toggle_ligatures(state: &mut WorkbenchState) -> Result<(), String> {
+    let next = !state.shell.settings.v5.font_config.ligatures;
+    let lit = if next { "true" } else { "false" };
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("editor.fontLigatures", lit)?;
+    state.shell.settings.v5.font_config.ligatures = next;
+    Ok(())
+}
+
+fn apply_density(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let (density, slug, label) = match idx {
+        0 => (UiDensity::Compact, "compact", "Compact"),
+        2 => (UiDensity::Comfortable, "comfortable", "Comfortable"),
+        _ => (UiDensity::Default, "default", "Default"),
+    };
+    let lit = format!("\"{slug}\"");
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.density", &lit)?;
+    state.shell.settings.v5.ui_density = density;
+    state.shell.notice = Some(format!("已切换界面密度：{label}"));
+    Ok(())
+}
+
+fn toggle_module(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let (key, next) = {
+        let m = &mut state.shell.settings.v5.modules;
+        match idx {
+            0 => ("modules.git", !m.git),
+            1 => ("modules.terminal", !m.terminal),
+            2 => ("modules.lsp", !m.lsp),
+            3 => ("modules.plugins", !m.plugins),
+            4 => ("modules.debug", !m.debug),
+            5 => ("modules.remote", !m.remote),
+            _ => ("modules.ai", !m.ai),
+        }
+    };
+    let lit = if next { "true" } else { "false" };
+    state.shell.settings.apply_jsonc_update(key, lit)?;
+    let m = &mut state.shell.settings.v5.modules;
+    match idx {
+        0 => {
+            m.git = next;
+            state.shell.settings.git_auto_refresh = next;
+            if let Ok(mut c) = controller_mut(state) {
+                c.set_git_auto_refresh(next);
+            }
+        }
+        1 => m.terminal = next,
+        2 => {
+            m.lsp = next;
+            state.shell.settings.lsp_enabled = next;
+            if let Ok(mut c) = controller_mut(state) {
+                c.set_lsp_enabled(next);
+            }
+        }
+        3 => m.plugins = next,
+        4 => m.debug = next,
+        5 => m.remote = next,
+        _ => m.ai = next,
+    }
+    Ok(())
+}
+
+fn open_settings_json(state: &mut WorkbenchState, close_modal: bool) -> Result<(), String> {
+    if close_modal {
+        state.shell.settings_open = false;
+    }
+    let Some(path) = state.shell.settings.file_path.clone() else {
+        let len = state.shell.settings.jsonc_source.len();
+        state.shell.notice = Some(format!("当前使用内存 JSONC 配置（{len} B）"));
+        return Ok(());
+    };
+    if !path.exists() {
+        let _ = std::fs::write(&path, state.shell.settings.jsonc_source.as_bytes());
+    }
+    let path_str = path.to_string_lossy();
+    let res = controller_mut(state)?.open_file(path_str.as_ref());
+    match res {
+        Ok(_) => {
+            state.shell.settings_open = false;
+            Ok(())
+        }
+        Err(err) => {
+            state.shell.notice = Some(format!("无法打开设置文件：{err}"));
+            Ok(())
+        }
+    }
+}
+
+fn export_settings_snapshot(state: &mut WorkbenchState) -> Result<(), String> {
+    let bytes = state.shell.settings.jsonc_source.as_bytes();
+    if let Some(path) = state.shell.settings.file_path.clone() {
+        let export_path = path.with_file_name("settings.export.jsonc");
+        std::fs::write(&export_path, bytes)
+            .map_err(|err| format!("settings export failed: {err}"))?;
+        state.shell.notice = Some(format!("已导出配置：{}", export_path.display()));
+    } else {
+        state.shell.notice = Some(format!("已生成导出快照（{} B）", bytes.len()));
+    }
+    Ok(())
+}
+
+fn import_settings_or_theme(state: &mut WorkbenchState) -> Result<(), String> {
+    let Some(path) = state.shell.settings.file_path.clone() else {
+        state.shell.notice = Some("未绑定配置目录：请先打开或保存 settings.jsonc".to_owned());
+        return Ok(());
+    };
+    let theme_path = path.with_file_name("theme.jsonc");
+    if theme_path.exists() {
+        let raw = std::fs::read_to_string(&theme_path)
+            .map_err(|err| format!("theme import read failed: {err}"))?;
+        let parsed = crate::workbench_app::theme::json_import::import_custom_theme_jsonc(&raw)?;
+        state.shell.notice = Some(format!(
+            "已导入自定义主题：{}（{} 条提示）",
+            parsed.name,
+            parsed.warnings.len()
+        ));
+        return Ok(());
+    }
+    state.shell.notice = Some(format!(
+        "请将自定义主题放入 {} 后重试",
+        theme_path.display()
+    ));
+    Ok(())
+}

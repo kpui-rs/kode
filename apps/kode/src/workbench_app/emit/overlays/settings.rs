@@ -8,6 +8,8 @@ mod pages_general;
 mod pages_services;
 #[cfg(test)]
 mod tests_wp_g3;
+#[cfg(test)]
+mod tests_wp_h3;
 mod widgets;
 
 use kode_core::workbench::SettingsCategory16;
@@ -188,7 +190,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.on_click(command_action(context, Command::ToggleSettings));
     let card = key("kode/settings/card");
     writer.begin_container(card, context.styles.shell.controls.settings_card);
-    writer.on_click(command_action(context, Command::Noop));
+    writer.on_click(widgets::h3_action(
+        context,
+        crate::workbench_app::messages::settings_h3::SettingsH3Action::AbsorbCardClick,
+    ));
     emit_header(writer, context, card);
     writer.container(
         card.child(2),
@@ -216,29 +221,32 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
                     context.styles.shell.settings.header_title,
                     "设置",
                 );
-                widgets::trust_badge(
-                    writer,
-                    context,
-                    node.child(4),
-                    !context.shell.settings.workspace_trusted,
-                );
+                if !context.shell.settings.workspace_trusted {
+                    widgets::trust_badge(writer, context, node.child(4), true);
+                }
             },
         );
         writer.container(
             node.child(6),
             context.styles.shell.settings.header_group,
             |writer| {
-                for (idx, label) in ["Open JSON", "Open in Tab", "Export/Import"]
-                    .into_iter()
-                    .enumerate()
+                use crate::workbench_app::messages::settings_h3::SettingsH3Action;
+                for (idx, (label, action)) in [
+                    ("打开 JSON", SettingsH3Action::OpenJson),
+                    ("标签打开", SettingsH3Action::OpenInTab),
+                    ("导出", SettingsH3Action::ExportSettings),
+                    ("导入", SettingsH3Action::ImportSettings),
+                ]
+                .into_iter()
+                .enumerate()
                 {
                     text_button(
                         writer,
                         node.child(10 + idx as u64),
-                        context.styles.shell.controls.button_for(label, false),
+                        context.styles.shell.settings.header_btn,
                         label,
                         context.styles.text.muted,
-                        command_action(context, Command::Noop),
+                        widgets::h3_action(context, action),
                     );
                 }
                 icon_button(
@@ -273,7 +281,7 @@ fn emit_sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: No
             }
             writer.text_static(
                 node.child(200 + group_idx as u64),
-                context.styles.text.dim,
+                context.styles.shell.settings.group_label,
                 group_title,
             );
             for cat in group_matches {

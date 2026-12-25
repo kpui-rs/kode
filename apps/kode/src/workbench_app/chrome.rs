@@ -29,32 +29,42 @@ pub(crate) struct EditorFontTier {
     pub(crate) gutter_active: StyleId,
 }
 
-/// Both appearances are registered up front so a theme click only swaps style sets.
-#[derive(Clone, Copy, Debug)]
+/// All 8 built-in Kode theme presets are registered up front so switching themes swaps style sets.
+#[derive(Clone, Debug)]
 pub(crate) struct ThemeStyleSets {
-    pub(crate) dark: ChromeStyles,
-    pub(crate) light: ChromeStyles,
-    dark_tiers: [EditorFontTier; EDITOR_FONT_TIER_COUNT],
-    light_tiers: [EditorFontTier; EDITOR_FONT_TIER_COUNT],
+    presets: Box<[ChromeStyles; 8]>,
+    preset_tiers: Box<[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 8]>,
 }
 
 impl ThemeStyleSets {
-    /// Selects the active literal token set for emission and headless style verification.
-    pub(crate) const fn get(&self, theme: UiTheme) -> &ChromeStyles {
-        match theme {
-            UiTheme::Dark => &self.dark,
-            UiTheme::Light => &self.light,
+    /// Returns the preset index inside `KodeThemeId::ALL` (`0..8`).
+    const fn preset_index(preset: crate::theme::KodeThemeId) -> usize {
+        match preset {
+            crate::theme::KodeThemeId::Dark => 0,
+            crate::theme::KodeThemeId::Midnight => 1,
+            crate::theme::KodeThemeId::Slate => 2,
+            crate::theme::KodeThemeId::ContrastDark => 3,
+            crate::theme::KodeThemeId::Light => 4,
+            crate::theme::KodeThemeId::Paper => 5,
+            crate::theme::KodeThemeId::Mist => 6,
+            crate::theme::KodeThemeId::ContrastLight => 7,
         }
     }
 
-    /// Selects the pre-registered syntax and gutter tier matching live `editor.fontSize`.
-    pub(crate) fn editor_font_tier(&self, theme: UiTheme, font_size: u8) -> &EditorFontTier {
+    /// Selects the active literal token set for any of the 8 built-in Kode presets.
+    pub(crate) fn get_preset(&self, preset: crate::theme::KodeThemeId) -> &ChromeStyles {
+        &self.presets[Self::preset_index(preset)]
+    }
+
+    /// Selects the pre-registered syntax and gutter tier matching live preset and `editor.fontSize`.
+    pub(crate) fn editor_font_tier_preset(
+        &self,
+        preset: crate::theme::KodeThemeId,
+        font_size: u8,
+    ) -> &EditorFontTier {
         let clamped = font_size.clamp(MIN_EDITOR_FONT_PX, MAX_EDITOR_FONT_PX);
         let idx = (clamped - MIN_EDITOR_FONT_PX) as usize;
-        match theme {
-            UiTheme::Dark => &self.dark_tiers[idx],
-            UiTheme::Light => &self.light_tiers[idx],
-        }
+        &self.preset_tiers[Self::preset_index(preset)][idx]
     }
 }
 
@@ -79,29 +89,33 @@ pub(crate) struct ChromeStyles {
     pub(crate) statusbar: crate::workbench_app::emit::statusbar::styles::StatusbarStyles,
 }
 
-/// Registers Dark and Light independently to keep live native theme swaps deterministic.
+/// Registers all 8 built-in Kode theme presets independently for instant live swaps.
 pub(crate) fn register_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     font_size: Px,
 ) -> Result<ThemeStyleSets, RegisterError> {
-    let dark = register_theme(setup, UiTheme::Dark, font_size)?;
-    let light = register_theme(setup, UiTheme::Light, font_size)?;
-    let dark_tiers = register_font_tiers(setup, UiTheme::Dark)?;
-    let light_tiers = register_font_tiers(setup, UiTheme::Light)?;
+    let mut presets = Vec::with_capacity(8);
+    let mut preset_tiers = Vec::with_capacity(8);
+    for preset in crate::theme::KodeThemeId::ALL {
+        presets.push(register_theme(setup, preset, font_size)?);
+        preset_tiers.push(register_font_tiers(setup, preset)?);
+    }
+    let presets: [ChromeStyles; 8] = presets.try_into().map_err(|_| RegisterError::RegistryFull)?;
+    let preset_tiers: [[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 8] = preset_tiers
+        .try_into()
+        .map_err(|_| RegisterError::RegistryFull)?;
     Ok(ThemeStyleSets {
-        dark,
-        light,
-        dark_tiers,
-        light_tiers,
+        presets: Box::new(presets),
+        preset_tiers: Box::new(preset_tiers),
     })
 }
 
 /// Pre-registers syntax and gutter styles for `10..=24` px so `editor.fontSize` updates live.
 fn register_font_tiers(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    theme: UiTheme,
+    preset: crate::theme::KodeThemeId,
 ) -> Result<[EditorFontTier; EDITOR_FONT_TIER_COUNT], RegisterError> {
-    let colors = theme.colors();
+    let colors = super::theme::theme_colors_for_preset(preset);
     let mut tiers = Vec::with_capacity(EDITOR_FONT_TIER_COUNT);
     for size in MIN_EDITOR_FONT_PX..=MAX_EDITOR_FONT_PX {
         let px = Px(f32::from(size));
@@ -117,10 +131,15 @@ fn register_font_tiers(
 /// Registers one complete token set without sharing literal colors across appearances.
 fn register_theme(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    theme: UiTheme,
+    preset: crate::theme::KodeThemeId,
     font_size: Px,
 ) -> Result<ChromeStyles, RegisterError> {
-    let colors = theme.colors();
+    let colors = super::theme::theme_colors_for_preset(preset);
+    let polarity = if preset.is_dark() {
+        UiTheme::Dark
+    } else {
+        UiTheme::Light
+    };
     Ok(ChromeStyles {
         shell: layout::register(setup, colors)?,
         text: text::register(setup, colors, font_size)?,
@@ -129,7 +148,7 @@ fn register_theme(
             setup, colors,
         )?,
         ansi_palette: crate::workbench_app::terminal::palette::register_ansi_palette(
-            setup, theme, font_size,
+            setup, polarity, font_size,
         )?,
         search_panel:
             crate::workbench_app::emit::project::search::styles::SearchPanelStyles::register(

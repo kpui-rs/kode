@@ -167,10 +167,10 @@ impl Application for WorkbenchApp {
             .notice
             .as_deref()
             .or(frame.service_error.as_deref());
+        let active_preset = crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id).unwrap_or_else(|| state.0.shell.theme.preset());
         let context = RenderContext {
-            styles: style_sets.get(state.0.shell.theme),
-            editor_font_tier: style_sets
-                .editor_font_tier(state.0.shell.theme, state.0.shell.settings.font_size),
+            styles: style_sets.get_preset(active_preset),
+            editor_font_tier: style_sets.editor_font_tier_preset(active_preset, state.0.shell.settings.font_size),
             routes,
             view: &frame.view,
             shell: &state.0.shell,
@@ -276,7 +276,7 @@ impl Application for WorkbenchApp {
 
     /// Publishes the active Dark or Light palette so `run_until_close` switches themes live.
     fn desired_palette(&self, state: &Self::State) -> Option<Palette> {
-        Some(state.0.shell.theme.palette())
+        Some(theme::palette_for_preset(crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id).unwrap_or_else(|| state.0.shell.theme.preset())))
     }
 
     /// Routes native keyboard shortcuts, wheel scrolling, text edits, and single-commit IME text.
