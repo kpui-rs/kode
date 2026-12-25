@@ -15,7 +15,7 @@ use kode_core::search_groups::GlobFilter;
 use super::replace::GlobalReplaceReport;
 
 /// Opacity applied to stale search results while a newer search generation is running.
-pub(crate) const SEARCH_DIM_OPACITY: f32 = 0.45;
+pub(crate) use crate::workbench_app::chrome::tokens::SEARCH_DIM_OPACITY;
 
 /// Normalizes path separators to `/` and strips leading `./` prefixes.
 pub(crate) fn normalize_search_path(path: &str) -> String {

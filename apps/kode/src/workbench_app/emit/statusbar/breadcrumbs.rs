@@ -11,12 +11,11 @@ use kpui::prelude::IconId;
 
 use super::types::{BREADCRUMB_GAP_PX, BreadcrumbSegment, SegmentKind};
 
-/// Approximate per-character width used solely for deterministic breadcrumb overflow budgets.
-const CHAR_EST_PX: f32 = 7.0;
-/// Horizontal padding inside each clickable breadcrumb pill (`4px * 2`).
-const SEGMENT_PAD_X_PX: f32 = 8.0;
-/// Estimated width of the clickable middle-collapse ellipsis segment (`…`).
-const ELLIPSIS_SEGMENT_WIDTH_PX: f32 = 22.0;
+use crate::workbench_app::chrome::tokens::{
+    BREADCRUMB_CHAR_EST_PX as CHAR_EST_PX,
+    BREADCRUMB_ELLIPSIS_W_PX as ELLIPSIS_SEGMENT_WIDTH_PX,
+    BREADCRUMB_SEGMENT_PAD_X_PX as SEGMENT_PAD_X_PX,
+};
 
 /// One row displayed inside a breadcrumb directory or symbol dropdown menu.
 #[derive(Clone, Debug, PartialEq, Eq)]

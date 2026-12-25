@@ -131,7 +131,7 @@ fn execute_git(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
+        cmd.creation_flags(0x0800_0000); // TOKEN-ALLOW: Win32 CREATE_NO_WINDOW process flag
     }
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");

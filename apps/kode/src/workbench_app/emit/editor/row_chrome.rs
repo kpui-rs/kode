@@ -86,7 +86,7 @@ pub(crate) fn emit_fold_chevron_svg(
     } else {
         IconId::ChevronDown
     };
-    let packed = (args.line_number << 32) | (args.end_line as u64 & 0xFFFF_FFFF);
+    let packed = (args.line_number << 32) | (args.end_line as u64 & 0xFFFF_FFFF); // TOKEN-ALLOW: 32-bit packed line range mask
     writer.begin_container(node, args.fold_slot_style);
     writer.on_click(args.toggle_route.bind(packed));
     writer.icon(node.child(1), icon, args.icon_style);
@@ -105,7 +105,7 @@ pub(crate) fn emit_collapsed_pill(
 ) {
     let hidden = end_line.saturating_sub(line_number as usize);
     let label = format!("⋯ {hidden} lines");
-    let packed = (line_number << 32) | (end_line as u64 & 0xFFFF_FFFF);
+    let packed = (line_number << 32) | (end_line as u64 & 0xFFFF_FFFF); // TOKEN-ALLOW: 32-bit packed line range mask
     writer.begin_container(node, pill_style);
     writer.on_click(toggle_route.bind(packed));
     writer.text_styled(node.child(1), text_style, &label);

@@ -410,7 +410,7 @@ fn window_action(
         return Ok(());
     }
     state.shell.notice = Some(format!(
-        "Native {:?} command skipped because window handle is invalid",
+        "Native {:?} command skipped because window handle is invalid", // I18N-ALLOW: internal invalid HWND diagnostic
         action
     ));
     Ok(())

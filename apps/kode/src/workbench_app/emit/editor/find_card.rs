@@ -17,33 +17,17 @@ use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, FontFeatures};
 
 use super::super::common::{RenderContext, command_action, icon_button, text_button};
-use crate::theme::metrics::{META_FONT, RADIUS_PANEL, RADIUS_ROW, SCROLLBAR_HIT};
+use crate::theme::metrics::{META_FONT, RADIUS_PANEL, RADIUS_ROW};
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    FIND_CARD_DEFAULT_W, FIND_CARD_EXPANDED_H, FIND_CARD_MIN_W, FIND_CARD_NARROW_MARGIN,
+    FIND_CARD_NARROW_THRESHOLD, FIND_CARD_RIGHT_CLEARANCE_PX, FIND_CARD_SINGLE_H, FIND_CARD_TOP_PX,
+    FIND_INPUT_BASE_H, FIND_INPUT_MAX_H,
+};
+#[allow(dead_code, reason = "Used by multiline FindCardStyles builder")]
+pub(crate) use crate::workbench_app::chrome::tokens::FIND_CHIP_PX;
+use crate::workbench_app::chrome::tokens::{FIND_COUNTER_W, FIND_INPUT_MIN_W, FONT_TITLE, spacing};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
-
-/// Default card width at standard editor widths.
-pub(crate) const FIND_CARD_DEFAULT_W: f32 = 512.0;
-/// Editor width threshold below which the card narrows to `editor_w - 28.0`.
-pub(crate) const FIND_CARD_NARROW_THRESHOLD: f32 = 540.0;
-/// Horizontal margin deducted when narrowing the card below `540px`.
-pub(crate) const FIND_CARD_NARROW_MARGIN: f32 = 28.0;
-/// Hard minimum card width.
-pub(crate) const FIND_CARD_MIN_W: f32 = 280.0;
-/// Top anchor offset from the editor card top edge.
-pub(crate) const FIND_CARD_TOP_PX: f32 = 8.0;
-/// Right clearance keeping the `12px` scrollbar/ruler hit lane unobstructed (`12 + 8 = 20px`).
-pub(crate) const FIND_CARD_RIGHT_CLEARANCE_PX: f32 = SCROLLBAR_HIT + 8.0;
-/// Single-row Find card height.
-pub(crate) const FIND_CARD_SINGLE_H: f32 = 36.0;
-/// Expanded two-row Find + Replace card height.
-pub(crate) const FIND_CARD_EXPANDED_H: f32 = 72.0;
-/// Maximum height of one multiline `TextInput` inside the card.
-pub(crate) const FIND_INPUT_MAX_H: f32 = 96.0;
-/// Single-line input slot height.
-pub(crate) const FIND_INPUT_BASE_H: f32 = 24.0;
-/// Option toggle chip dimension (`Aa`, `ab`, `.*`, `AB`).
-#[allow(dead_code, reason = "Used by multiline FindCardStyles builder")]
-pub(crate) const FIND_CHIP_PX: f32 = 22.0;
 
 /// Stable semantic key for the floating Find & Replace card.
 pub(crate) const FIND_CARD_KEY: NodeKey = NodeKey::from_str("kode/editor/find-card");
@@ -183,14 +167,15 @@ impl FindCardStyles {
                 .intern_style(entry)
                 .map_err(|_| kpui::kernel::RegisterError::RegistryFull)
         };
+        let sp = spacing();
         let card = intern(
             StyleEntry::new()
                 .with_layout(
                     kpui::prelude::LayoutStyle::new()
                         .with_display(kpui::style::DisplayMode::FlexCol)
                         .with_width(Sizing::Fixed(Px(FIND_CARD_DEFAULT_W)))
-                        .with_padding(Edges::all(Px(6.0)))
-                        .with_gap(Px(6.0)),
+                        .with_padding(Edges::all(sp.s6()))
+                        .with_gap(sp.s6()),
                 )
                 .with_paint(
                     PaintStyle::new()
@@ -208,7 +193,7 @@ impl FindCardStyles {
                     .with_display(kpui::style::DisplayMode::FlexRow)
                     .with_height(Sizing::Fixed(Px(FIND_INPUT_BASE_H)))
                     .with_align_items(AlignItems::Center)
-                    .with_gap(Px(4.0)),
+                    .with_gap(sp.s4()),
             ),
         )?;
         let input = input_style(&mut intern, colors.input_bg, colors.text_body, colors.divider)?;
@@ -218,7 +203,7 @@ impl FindCardStyles {
         let filter_active = chip_style(
             &mut intern,
             colors.accent_fill,
-            Color::from_rgba8_unpremultiplied(255, 255, 255, 255),
+            Color::WHITE,
             colors.accent_fill,
         )?;
         let counter = counter_style(&mut intern, colors.text_muted)?;
@@ -252,6 +237,7 @@ fn input_style(
     fg: Color,
     border: Color,
 ) -> Result<StyleId, kpui::kernel::RegisterError> {
+    let sp = spacing();
     intern(
         StyleEntry::new()
             .with_layout(
@@ -259,11 +245,11 @@ fn input_style(
                     .with_display(kpui::style::DisplayMode::FlexRow)
                     .with_width(Sizing::Grow {
                         weight: 1.0,
-                        min: Some(Px(80.0)),
+                        min: Some(FIND_INPUT_MIN_W),
                         max: None,
                     })
                     .with_height(Sizing::Fixed(Px(FIND_INPUT_BASE_H)))
-                    .with_padding(Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)))
+                    .with_padding(Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()))
                     .with_align_items(AlignItems::Center),
             )
             .with_paint(
@@ -273,7 +259,7 @@ fn input_style(
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
-                    .with_font_size(Px(13.0)),
+                    .with_font_size(FONT_TITLE),
             ),
     )
 }
@@ -317,7 +303,7 @@ fn counter_style(
         StyleEntry::new()
             .with_layout(
                 kpui::prelude::LayoutStyle::new()
-                    .with_width(Sizing::Fixed(Px(56.0)))
+                    .with_width(Sizing::Fixed(FIND_COUNTER_W))
                     .with_align_items(AlignItems::Center)
                     .with_justify_content(JustifyContent::End),
             )

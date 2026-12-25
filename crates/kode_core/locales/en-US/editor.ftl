@@ -74,3 +74,7 @@ editor-preview-svg-title = SVG · { $nodes } nodes · { $paths } paths · { $cou
 editor-preview-svg-meta = Backdrop: { $backdrop } · Safe offline vector mode
 editor-preview-fit = Fit
 editor-preview-image-alt = [Image: { $alt }] ({ $src })
+
+editor-md-mode-source = Source only
+editor-md-mode-split = Split preview
+editor-md-mode-preview = Preview only

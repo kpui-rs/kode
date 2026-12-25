@@ -98,10 +98,19 @@ fn emit_rows_list(
     if state.mode == PickerMode::GoToLine
         && let Some(target) = state.live_line_target()
     {
-        let note = if target.clamped {
-            format!("Preview line {}:{} (clamped)", target.line, target.col)
-        } else {
-            format!("Preview line {}:{}", target.line, target.col)
+        let note = {
+            let key = if target.clamped {
+                "common-picker-preview-line-clamped"
+            } else {
+                "common-picker-preview-line"
+            };
+            crate::workbench_app::i18n::tr_args(
+                key,
+                &[
+                    ("line", kode_core::i18n::ArgValue::Int(target.line as i64)),
+                    ("col", kode_core::i18n::ArgValue::Int(target.col as i64)),
+                ],
+            )
         };
         writer.text_styled(list_node.child(1), context.styles.text.accent, &note);
         return;

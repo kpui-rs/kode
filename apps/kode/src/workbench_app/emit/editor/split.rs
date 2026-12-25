@@ -30,7 +30,7 @@ use crate::workbench_app::model::{EditorLineView, SyntaxSpanView, TabView};
 pub(crate) const SPLIT_DIVIDER_KEY: NodeKey = NodeKey::from_str("kode/editor/split-divider");
 
 /// Logical width of the vertical divider separating Primary and Secondary panes.
-pub(crate) const SPLIT_DIVIDER_WIDTH_PX: f32 = 1.0;
+pub(crate) use crate::workbench_app::chrome::tokens::SPLIT_DIVIDER_WIDTH_PX;
 
 /// Returns the semantic container key for one split pane.
 pub(crate) const fn split_pane_node_key(group: EditorGroupId) -> NodeKey {

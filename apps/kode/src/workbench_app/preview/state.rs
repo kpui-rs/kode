@@ -8,12 +8,9 @@ use kode_preview::PreviewSyncAnchor;
 
 use crate::workbench_app::tabs_state::PreviewMode;
 
-/// Minimum zoom factor allowed on raster and SVG previews.
-pub(crate) const IMAGE_ZOOM_MIN: f32 = 0.25;
-/// Maximum zoom factor allowed on raster and SVG previews.
-pub(crate) const IMAGE_ZOOM_MAX: f32 = 4.0;
-/// Zoom threshold above which nearest-neighbor sampling and optional `1px` pixel grid activate.
-pub(crate) const IMAGE_PIXEL_GRID_THRESHOLD: f32 = 2.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    IMAGE_PIXEL_GRID_THRESHOLD, IMAGE_ZOOM_MAX, IMAGE_ZOOM_MIN,
+};
 /// Idle frames (~5s at 60Hz) after which offscreen image bitmaps are released.
 #[cfg(test)]
 pub(crate) const IMAGE_OFFSCREEN_RELEASE_FRAMES: u64 = 300;

@@ -46,3 +46,5 @@ settings-lsp-failed = 失败：{ $reason }
 settings-lsp-blocked = 已阻止（需信任工作区）
 settings-lsp-disabled = 已禁用
 settings-lsp-idle = 未启动（内置会话）
+
+settings-key-conflict = 与 { $other } 冲突

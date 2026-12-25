@@ -15,12 +15,8 @@ use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
 
-/// Fixed width of the optional left Gutter Blame annotation slot (px).
-pub(crate) const GUTTER_BLAME_WIDTH_PX: f32 = 176.0;
-/// Age-intensity indicator stripe width inside the Gutter Blame slot (px).
-pub(crate) const GUTTER_BLAME_STRIPE_PX: f32 = 3.0;
-/// Gap between active line content end and Inline EOL Blame ghost text (px).
-pub(crate) const EOL_BLAME_GAP_PX: f32 = 24.0;
+#[cfg(test)]
+pub(crate) use crate::workbench_app::chrome::tokens::GUTTER_BLAME_WIDTH_PX;
 /// Hover delay before surfacing the rich Inline EOL Blame Hover Card (ms).
 pub(crate) const EOL_BLAME_HOVER_DELAY_MS: u64 = 900;
 /// Hide grace period after pointer exits the ghost text or Hover Card (ms).

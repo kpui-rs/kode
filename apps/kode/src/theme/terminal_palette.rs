@@ -26,6 +26,9 @@ pub(crate) const DEFAULT_LIGHT_TERM_BG_RGBA: u32 = 0xFFFF_FFFF;
 /// Opaque black fallback foreground when VT100 inverse-video swaps a transparent background.
 pub(crate) const INVERSE_BLACK_RGBA: u32 = 0x0000_00FF;
 
+/// RGB white bitmask preserving the caller's alpha byte for contrast fallback.
+pub(crate) const WHITE_RGB_MASK: u32 = 0xFFFF_FF00;
+
 /// Reference RGB table matching `kode_terminal::grid::vt_ops::ansi_color` (normal 0..7, bright 8..15).
 pub(crate) const CANONICAL_ANSI_RGB: [[u8; 3]; TERMINAL_ANSI_BG_SLOTS] = [
     [0x00, 0x00, 0x00],

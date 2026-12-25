@@ -5,25 +5,20 @@
 
 use std::collections::BTreeSet;
 
-use crate::theme::metrics::RIGHT_DOCK;
-
 /// Default right-dock width for the standalone `Structure` tool window (`Alt+7`).
-pub(crate) const OUTLINE_RIGHT_DOCK_W_PX: f32 = RIGHT_DOCK;
-/// Default height when Outline is docked as a collapsible bottom section of `Project`.
+pub(crate) use crate::theme::metrics::RIGHT_DOCK as OUTLINE_RIGHT_DOCK_W_PX;
 #[allow(dead_code, reason = "Used by Project-bottom split layout toggle")]
-pub(crate) const OUTLINE_PROJECT_BOTTOM_DEFAULT_H_PX: f32 = 240.0;
-/// Minimum dragged height when Outline is docked beneath `Project`.
-#[cfg_attr(not(test), allow(dead_code, reason = "Used by Project-bottom split layout toggle"))]
-pub(crate) const OUTLINE_PROJECT_BOTTOM_MIN_H_PX: f32 = 72.0;
+pub(crate) use crate::workbench_app::chrome::tokens::OUTLINE_PROJECT_BOTTOM_DEFAULT_H_PX;
+#[cfg(test)]
+pub(crate) use crate::workbench_app::chrome::tokens::OUTLINE_PROJECT_BOTTOM_MIN_H_PX;
 /// Debounce delay before issuing LSP `textDocument/documentSymbol` after edits.
 #[allow(dead_code, reason = "Consumed by LSP documentSymbol debounce scheduler")]
 pub(crate) const OUTLINE_DEBOUNCE_MS: u64 = 180;
 /// Duration of the highlight pulse after jumping to a symbol from Outline.
 #[cfg_attr(not(test), allow(dead_code, reason = "Flash pulse state driven by editor click animations"))]
 pub(crate) const OUTLINE_FLASH_DURATION_MS: u64 = 450;
-/// Symbol kind icon edge size in logical pixels.
 #[allow(dead_code, reason = "Symbol icon metric shared with Structure styling")]
-pub(crate) const OUTLINE_ICON_PX: f32 = 14.0;
+pub(crate) use crate::workbench_app::chrome::tokens::OUTLINE_ICON_PX;
 
 /// Active symbol provider surfaced as a compact `LSP` or `AST` badge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

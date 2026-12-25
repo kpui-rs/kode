@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Gutter bookmark flag edge size in logical pixels.
-pub(crate) const BOOKMARK_GUTTER_ICON_PX: f32 = 10.0;
+pub(crate) use crate::workbench_app::chrome::tokens::BOOKMARK_GUTTER_ICON_PX;
 
 /// One persisted editor bookmark entry.
 #[derive(Clone, Debug, PartialEq, Eq)]

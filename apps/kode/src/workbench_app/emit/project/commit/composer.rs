@@ -18,14 +18,11 @@ use crate::workbench_app::emit::common::{RenderContext, command_action, text_but
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
-/// Minimum composer height (`2 * 20px + 6px * 2`).
-pub(crate) const COMPOSER_MIN_HEIGHT_PX: f32 = 52.0;
-/// Maximum composer height (`8 * 20px + 6px * 2`).
+pub(crate) use crate::workbench_app::chrome::tokens::COMPOSER_MIN_HEIGHT_PX;
 #[cfg_attr(not(test), allow(dead_code, reason = "Used by dynamic composer layout sizing."))]
-pub(crate) const COMPOSER_MAX_HEIGHT_PX: f32 = 172.0;
-/// Line height inside the multiline commit message editor.
-#[cfg_attr(not(test), allow(dead_code, reason = "Used by dynamic composer layout sizing."))]
-pub(crate) const COMPOSER_LINE_HEIGHT_PX: f32 = 20.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    COMPOSER_LINE_HEIGHT_PX, COMPOSER_MAX_HEIGHT_PX,
+};
 /// Soft ruler warning threshold on commit subject line.
 pub(crate) const SUBJECT_SOFT_WARN_CHARS: usize = 50;
 /// Hard soft-wrap recommendation threshold on commit subject line.

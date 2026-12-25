@@ -412,7 +412,14 @@ pub(crate) fn build_search_editor_snapshot(query: &str, hits: &[SearchHit]) -> (
         format!("{slug}{SEARCH_EDITOR_TAB_SUFFIX}")
     };
     let mut out = String::new();
-    out.push_str(&format!("# Search: {query} ({} matches)\n\n", hits.len()));
+    let header = crate::workbench_app::i18n::tr_args(
+        "search-editor-header",
+        &[
+            ("query", kode_core::i18n::ArgValue::Str(query)),
+            ("count", kode_core::i18n::ArgValue::Int(hits.len() as i64)),
+        ],
+    );
+    out.push_str(&format!("{header}\n\n"));
     for hit in hits {
         let snippet = if hit.snippet.is_empty() {
             hit.matched_text.as_str()

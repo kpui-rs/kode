@@ -30,7 +30,7 @@ use crate::workbench_app::layout_prefs::GitPaneVisibility;
 use crate::workbench_app::messages::{Command, G3Command};
 use crate::workbench_app::shell_state::{DrawerMode, ListViewport, split_bottom_height};
 
-const REF_ROW_HEIGHT_PX: f32 = 22.0;
+use crate::workbench_app::chrome::tokens::REF_ROW_HEIGHT_PX;
 
 /// Typed action descriptor for each slot of the 8-icon vertical utility rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

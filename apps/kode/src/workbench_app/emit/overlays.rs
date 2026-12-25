@@ -172,7 +172,7 @@ fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'
     // instead of `controls.dialog` (`grow_max(420.0)`), which clamped the modal to 420px off-center.
     // `controls.scrim` applies `padding(12.0)`, so compensate when passing overlay offsets
     // relative to the scrim content box to land the modal dead-center in the viewport.
-    const SCRIM_PAD_PX: f32 = 12.0;
+    use crate::workbench_app::chrome::tokens::SCRIM_PAD_PX;
     let card_w = geom.width.min(800.0);
     let card_h = geom.height.min(560.0);
     let x = ((context.viewport.width.0 - card_w) * 0.5 - SCRIM_PAD_PX).max(0.0);
@@ -348,8 +348,8 @@ fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     }
     if lsp_bridge.completion().is_open() {
         let popup_size = kpui::prelude::Size::new(
-            kpui::prelude::Px(340.0), // TOKEN-ALLOW: completion popup width bound
-            kpui::prelude::Px(220.0), // TOKEN-ALLOW: completion popup height bound
+            crate::workbench_app::chrome::tokens::LSP_COMPLETION_MAX_W,
+            crate::workbench_app::chrome::tokens::LSP_COMPLETION_MAX_H,
         );
         let origin = lsp_popups::extra::compute_caret_popup_origin(
             caret,

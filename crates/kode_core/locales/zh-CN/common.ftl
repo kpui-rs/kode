@@ -382,3 +382,6 @@ common-output-wrap = 换行
 common-output-tail = 追踪
 common-output-clear = 清空
 common-problems-summary = { $scope } · { $errors } 个错误 · { $warnings } 个警告
+
+common-picker-preview-line = 预览第 { $line } 行第 { $col } 列
+common-picker-preview-line-clamped = 预览第 { $line } 行第 { $col } 列（已钳制）

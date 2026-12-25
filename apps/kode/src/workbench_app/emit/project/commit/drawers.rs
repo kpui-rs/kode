@@ -14,12 +14,7 @@ pub(crate) const HOVER_CARD_OPEN_MS: u64 = 120;
 /// Hover card dismissal delay after pointer leaves the recent-history row.
 #[allow(dead_code, reason = "Blueprint hover card timing constant.")]
 pub(crate) const HOVER_CARD_CLOSE_MS: u64 = 160;
-/// Maximum expanded drawer height in logical pixels.
-#[allow(dead_code, reason = "Blueprint drawer layout constant.")]
-pub(crate) const DRAWER_MAX_HEIGHT_PX: f32 = 120.0;
-/// Width of the floating recent-history hover card.
-#[allow(dead_code, reason = "Blueprint hover card layout constant.")]
-pub(crate) const HOVER_CARD_WIDTH_PX: f32 = 280.0;
+
 
 /// Expand/collapse state for the three auxiliary bottom drawers inside the Commit panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

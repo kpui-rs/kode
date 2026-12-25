@@ -7,12 +7,9 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Pointer-transparent Perf HUD width (`kode/16` section 4).
-pub(crate) const PERF_HUD_WIDTH_PX: f32 = 320.0;
-/// Maximum HUD height in logical pixels (`kode/16` section 4).
-pub(crate) const PERF_HUD_MAX_HEIGHT_PX: f32 = 260.0;
-/// Stacked frame-stage bar height (`kode/16` section 4).
-pub(crate) const PERF_HUD_STAGE_BAR_H_PX: f32 = 48.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    PERF_HUD_MAX_HEIGHT_PX, PERF_HUD_STAGE_BAR_H_PX, PERF_HUD_WIDTH_PX,
+};
 /// Number of recent frame samples retained while the HUD is enabled.
 #[cfg_attr(not(test), allow(dead_code, reason = "Used by record_frame once WP-G0 merges"))]
 pub(crate) const PERF_HUD_FRAME_SAMPLES: usize = 120;

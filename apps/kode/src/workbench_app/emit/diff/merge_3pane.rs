@@ -11,15 +11,10 @@ use super::ribbons::BezierRibbon;
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::{tr, tr_args};
 
-/// Minimum width of each pane inside the full-width 3-Pane Merge view (logical px).
-#[cfg_attr(not(test), allow(dead_code, reason = "Layout constraint used by 3-Pane Merge splitter sizing"))]
-pub(crate) const MERGE_PANE_MIN_W_PX: f32 = 240.0;
-/// Width of each curved Bezier transfer ribbon between adjacent merge panes (logical px).
-#[cfg_attr(not(test), allow(dead_code, reason = "Used by merge_transfer_ribbon geometry helper"))]
-pub(crate) const MERGE_TRANSFER_RIBBON_W_PX: f32 = 48.0;
-/// Height of the bottom 3-Pane Merge footer bar (`Apply & Mark Resolved`).
-#[cfg_attr(not(test), allow(dead_code, reason = "Footer height constant matching v5 merge spec"))]
-pub(crate) const MERGE_FOOTER_HEIGHT_PX: f32 = 44.0;
+#[cfg_attr(not(test), allow(dead_code, unused_imports, reason = "Layout constraints used by 3-Pane Merge view"))]
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    MERGE_FOOTER_HEIGHT_PX, MERGE_PANE_MIN_W_PX, MERGE_TRANSFER_RIBBON_W_PX,
+};
 
 /// Saved side/bottom dock visibility restored when exiting the full-width 3-Pane Merge view.
 #[cfg_attr(not(test), allow(dead_code, reason = "Consumed by controller entering/exiting 3-Pane Merge"))]

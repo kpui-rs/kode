@@ -381,3 +381,5 @@ git-err-staged-no-hunk = Git staged diff has no hunk
 git-err-unstage-tx = Git unstage transaction failed: { $err }
 git-err-unstage-pub = Git unstage publication failed: { $err }
 git-err-line-len-check = Git diff line-length check failed: { $err }
+
+git-rebase-plan-validated = Interactive rebase plan validated ({ $count } commits)

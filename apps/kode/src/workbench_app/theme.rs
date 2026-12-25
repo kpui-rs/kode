@@ -9,6 +9,9 @@ use kpui::kit::ThemeColor;
 use kpui::prelude::{Color, Palette};
 
 use crate::theme::KodeThemeId;
+use crate::theme::compat_colors::compat_accent_tints;
+#[cfg(test)]
+use crate::theme::compat_colors::rgb;
 use crate::theme::kode_theme_presets::{kode_dark_tokens, kode_light_tokens};
 use crate::theme::kode_themes::KodeThemeTokens;
 
@@ -124,31 +127,7 @@ pub(crate) struct ThemeColors {
 
 /// Projects raw canonical Kode v5 tokens into the flat compatibility `ThemeColors` view.
 const fn from_kode_tokens(t: KodeThemeTokens) -> ThemeColors {
-    let ink_alpha = if t.dark {
-        rgba(0xFF, 0xFF, 0xFF, 13) // TOKEN-ALLOW: theme compatibility layer
-    } else {
-        rgba(0x00, 0x00, 0x00, 10) // TOKEN-ALLOW: theme compatibility layer
-    };
-    let active_alpha = if t.dark {
-        rgba(0xFF, 0xFF, 0xFF, 20) // TOKEN-ALLOW: theme compatibility layer
-    } else {
-        rgba(0x00, 0x00, 0x00, 18) // TOKEN-ALLOW: theme compatibility layer
-    };
-    let accent_soft = if t.dark {
-        rgba(0x4C, 0x9E, 0xFF, 38) // TOKEN-ALLOW: theme compatibility layer
-    } else {
-        rgba(0x00, 0x5B, 0xBF, 28) // TOKEN-ALLOW: theme compatibility layer
-    };
-    let accent_hover = if t.dark {
-        rgb(0x32, 0x85, 0xE6) // TOKEN-ALLOW: theme compatibility layer
-    } else {
-        rgb(0x00, 0x4F, 0xA6) // TOKEN-ALLOW: theme compatibility layer
-    };
-    let accent_active = if t.dark {
-        rgb(0x16, 0x5F, 0xB8) // TOKEN-ALLOW: theme compatibility layer
-    } else {
-        rgb(0x00, 0x40, 0x88) // TOKEN-ALLOW: theme compatibility layer
-    };
+    let tints = compat_accent_tints(t);
     ThemeColors {
         frame: t.frame,
         dock: t.chrome,
@@ -156,8 +135,8 @@ const fn from_kode_tokens(t: KodeThemeTokens) -> ThemeColors {
         card_elevated: t.popup,
         active_line: t.caret_row,
         active_row: t.selected,
-        hover_row: ink_alpha,
-        active_surface: active_alpha,
+        hover_row: tints.hover_row,
+        active_surface: tints.active_surface,
         popup: t.popup,
         popup_border: t.border,
         input_bg: t.input_bg,
@@ -171,9 +150,9 @@ const fn from_kode_tokens(t: KodeThemeTokens) -> ThemeColors {
         gutter_active: t.gutter_cur,
         accent: t.accent,
         accent_fill: t.accent_fill,
-        accent_hover,
-        accent_active,
-        accent_soft,
+        accent_hover: tints.accent_hover,
+        accent_active: tints.accent_active,
+        accent_soft: tints.accent_soft,
         selection_bg: t.selected,
         selection_fg: t.ident,
         syn_comment: t.syntax.cmt,
@@ -201,16 +180,6 @@ pub(crate) const DARK: ThemeColors = from_kode_tokens(kode_dark_tokens());
 
 /// Flagship `Kode Light` tokens projected from `crate::theme::kode_theme_presets`.
 pub(crate) const LIGHT: ThemeColors = from_kode_tokens(kode_light_tokens());
-
-/// Creates an opaque color from hexadecimal RGB channels.
-pub(crate) const fn rgb(red: u8, green: u8, blue: u8) -> Color { // TOKEN-ALLOW: theme color constructor
-    Color::from_rgba8_unpremultiplied(red, green, blue, 255) // TOKEN-ALLOW: theme color constructor
-}
-
-/// Creates a translucent color from straight RGBA8 channels.
-pub(crate) const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color { // TOKEN-ALLOW: theme color constructor
-    Color::from_rgba8_unpremultiplied(red, green, blue, alpha) // TOKEN-ALLOW: theme color constructor
-}
 
 #[cfg(test)]
 mod tests {

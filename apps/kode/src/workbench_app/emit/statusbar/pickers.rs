@@ -57,10 +57,10 @@ pub(crate) const LANGUAGE_OPTIONS: [&str; 9] = [
 pub(crate) const INDENT_OPTIONS: [(&str, u8); 3] =
     [("Spaces: 2", 2), ("Spaces: 4", 4), ("Spaces: 8", 8)];
 
-/// Width of the anchored statusbar picker card (logical px).
-const PICKER_CARD_WIDTH_PX: f32 = 200.0;
-/// Single picker row height (logical px).
-const PICKER_ROW_HEIGHT_PX: f32 = 22.0;
+use crate::workbench_app::chrome::tokens::{
+    STATUS_PICKER_CARD_W_PX as PICKER_CARD_WIDTH_PX,
+    STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX,
+};
 
 /// Mutable transient state for statusbar pickers and encoding safety guards.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
