@@ -17,7 +17,7 @@ use crate::workbench_app::KodeWorkbench;
 use crate::workbench_app::emit::overlays::interactive_rebase::InteractiveRebaseState;
 use crate::workbench_app::messages::reduce_w10::{W10Msg, reduce_w10_for_test};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::quick_open::commands_catalog::COMMANDS;
+use crate::workbench_app::quick_open::commands_catalog::resolved_commands;
 
 const FN_PLACEHOLDER: &str = "fn main() {}\nlet a = 1;\nlet b = 2;\n";
 
@@ -277,7 +277,7 @@ fn wp_h10a_real_git_repo_populates_non_empty_gutter_snapshot_and_blame() {
 
 #[test]
 fn wp_h14_goto_def_uses_ctrl_b_and_gutter_path_prevents_stale_leak() {
-    let goto = COMMANDS.iter().find(|c| c.id == "lsp.goto_definition");
+    let goto = resolved_commands().iter().find(|c| c.id == "lsp.goto_definition");
     assert_eq!(goto.map(|c| c.shortcut), Some("Ctrl+B"));
     let mut state = {
         let dir = make_temp_dir("h14-gutter-path");
@@ -310,7 +310,7 @@ fn wp_h10a_command_palette_uses_canonical_idea_shortcut_hints() {
         "Ctrl+J",
     ] {
         assert!(
-            !COMMANDS.iter().any(|c| c.shortcut == stale),
+            !resolved_commands().iter().any(|c| c.shortcut == stale),
             "stale non-IDEA shortcut hint remained in catalog: {stale}"
         );
     }
@@ -328,7 +328,7 @@ fn wp_h10a_command_palette_uses_canonical_idea_shortcut_hints() {
         "Alt+F12",
     ] {
         assert!(
-            COMMANDS.iter().any(|c| c.shortcut == expected),
+            resolved_commands().iter().any(|c| c.shortcut == expected),
             "missing canonical IDEA shortcut hint in catalog: {expected}"
         );
     }

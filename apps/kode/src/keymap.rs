@@ -1,11 +1,11 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Default keyboard shortcut bindings for Kode (100% `IntelliJ` IDEA Windows keymap).
+//! Default keyboard shortcut bindings for Kode, loaded from `assets/keymaps/idea-windows.jsonc`.
 
 pub(crate) mod idea_windows;
 
 pub(crate) use idea_windows::{
-    IdeaAction, IdeaBinding, IdeaChord, IdeaKey, IdeaMods, all_bindings, conflicts, lookup,
-    shortcut_label,
+    IdeaAction, IdeaBinding, IdeaChord, IdeaKey, IdeaMods, all_bindings, command_id_for_action,
+    conflicts, default_effective_keymap, effective_shortcut_for_command, lookup, shortcut_label,
 };

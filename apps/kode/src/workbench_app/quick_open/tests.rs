@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kode_core::WorkspaceFileIndex;
 
-use super::commands_catalog::{COMMANDS, QuickOpenAction, filter_commands};
+use super::commands_catalog::{QuickOpenAction, filter_commands, resolved_commands};
 use super::fuzzy_text::fuzzy_match_text;
 use super::index_worker::{FileIndexCoordinator, IndexWorkerState, scan_workspace_index};
 use super::symbols::{SymbolKind, extract_symbols, filter_symbols};
@@ -126,12 +126,13 @@ fn go_to_line_parses_clamps_and_rejects_invalid_inputs() {
 
 #[test]
 fn command_palette_filters_chinese_titles_and_maps_actions() {
-    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+Shift+F"));
-    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+R"));
-    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+Shift+N"));
-    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+F12"));
-    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+Alt+S"));
-    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+B"));
+    let commands = resolved_commands();
+    assert!(commands.iter().any(|c| c.shortcut == "Ctrl+Shift+F"));
+    assert!(commands.iter().any(|c| c.shortcut == "Ctrl+R"));
+    assert!(commands.iter().any(|c| c.shortcut == "Ctrl+Shift+N"));
+    assert!(commands.iter().any(|c| c.shortcut == "Ctrl+F12"));
+    assert!(commands.iter().any(|c| c.shortcut == "Ctrl+Alt+S"));
+    assert!(commands.iter().any(|c| c.shortcut == "Ctrl+B"));
 
     let save_matches = filter_commands("保存", 10);
     assert!(!save_matches.is_empty());

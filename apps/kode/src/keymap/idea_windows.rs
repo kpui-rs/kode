@@ -1,7 +1,20 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Canonical `IntelliJ` IDEA default Windows keymap table for Kode.
+//! Canonical `IntelliJ` IDEA default Windows keymap backed by `assets/keymaps/idea-windows.jsonc`.
+//!
+//! Keeping the default shortcut table in a single externalized JSONC asset eliminates drift
+//! between Command Palette badges, menus, toolbars, and keyboard dispatch.
+
+use std::sync::OnceLock;
+
+use kode_core::workbench::{
+    EffectiveKeymap, KeySequence, TargetOsProfile, parse_keymap_jsonc,
+};
+
+/// Embedded canonical IDEA Windows preset JSONC asset.
+const IDEA_WINDOWS_KEYMAP_JSONC: &str =
+    include_str!("../../assets/keymaps/idea-windows.jsonc");
 
 /// Logical workbench actions bound by the default Windows keymap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,7 +78,7 @@ impl IdeaMods {
         Self(self.0 | other.0)
     }
 
-    /// Returns whether `self` equals `other`.
+    /// Returns modifier bitflags for equality and conflict checks.
     pub(crate) const fn bits(self) -> u8 {
         self.0
     }
@@ -79,12 +92,13 @@ pub(crate) struct IdeaChord {
 }
 
 impl IdeaChord {
-    const fn new(mods: IdeaMods, key: IdeaKey) -> Self {
+    /// Creates a new logical chord.
+    pub(crate) const fn new(mods: IdeaMods, key: IdeaKey) -> Self {
         Self { mods, key }
     }
 }
 
-/// One default action binding with display label.
+/// One default action binding with display label derived from the externalized JSONC preset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IdeaBinding {
     pub(crate) action: IdeaAction,
@@ -92,174 +106,163 @@ pub(crate) struct IdeaBinding {
     pub(crate) label: &'static str,
 }
 
-const C: IdeaMods = IdeaMods::CTRL;
-const A: IdeaMods = IdeaMods::ALT;
-const S: IdeaMods = IdeaMods::SHIFT;
-const CS: IdeaMods = C.with(S);
-const CA: IdeaMods = C.with(A);
+/// Maps each `IdeaAction` to its canonical command identifier in `idea-windows.jsonc`.
+#[must_use]
+pub(crate) const fn command_id_for_action(action: IdeaAction) -> &'static str {
+    match action {
+        IdeaAction::SearchEverywhere => "search.everywhere",
+        IdeaAction::QuickOpenFile => "quickopen.files",
+        IdeaAction::FindAction => "quickopen.actions",
+        IdeaAction::Settings => "view.settings",
+        IdeaAction::ToggleProject => "view.toggle_left_dock",
+        IdeaAction::ToggleCommit => "git.commit.toggle_panel",
+        IdeaAction::ToggleGit => "git.log",
+        IdeaAction::ToggleProblems => "problems.current",
+        IdeaAction::ToggleOutline => "view.toggle_right_dock",
+        IdeaAction::ToggleTerminal => "view.toggle_bottom_dock",
+        IdeaAction::Commit => "git.commit",
+        IdeaAction::Push => "git.push",
+        IdeaAction::UpdateProject => "git.update",
+        IdeaAction::DuplicateLine => "editor.duplicate_line",
+        IdeaAction::GoToDeclaration => "lsp.goto_definition",
+        IdeaAction::FindUsages => "lsp.find_usages",
+        IdeaAction::Rename => "lsp.rename",
+        IdeaAction::DeleteLine => "editor.delete_line",
+        IdeaAction::ExtendSelection => "editor.extend_selection",
+        IdeaAction::AddNextOccurrence => "editor.add_next_occurrence",
+        IdeaAction::CloseActiveTab => "file.close_tab",
+        IdeaAction::ReplaceInFile => "editor.replace",
+        IdeaAction::FindInFiles => "search.workspace",
+        IdeaAction::ReplaceInFiles => "search.replace_in_files",
+        IdeaAction::ReformatCode => "editor.reformat_code",
+        IdeaAction::SwitchScheme => "view.switch_scheme",
+        IdeaAction::GoToLine => "quickopen.goto_line",
+        IdeaAction::JumpToNavBar => "nav.jump_to_bar",
+        IdeaAction::HideActiveToolWindow => "view.hide_active_tool_window",
+        IdeaAction::HideAllToolWindows => "view.hide_all_tool_windows",
+    }
+}
 
-/// Complete canonical `IntelliJ` IDEA default Windows keymap table.
-const BINDINGS: [IdeaBinding; 30] = [
-    IdeaBinding {
-        action: IdeaAction::SearchEverywhere,
-        chord: IdeaChord::new(IdeaMods::NONE, IdeaKey::DoubleShift),
-        label: "Double Shift",
-    },
-    IdeaBinding {
-        action: IdeaAction::QuickOpenFile,
-        chord: IdeaChord::new(CS, IdeaKey::Letter('N')),
-        label: "Ctrl+Shift+N",
-    },
-    IdeaBinding {
-        action: IdeaAction::FindAction,
-        chord: IdeaChord::new(CS, IdeaKey::Letter('A')),
-        label: "Ctrl+Shift+A",
-    },
-    IdeaBinding {
-        action: IdeaAction::Settings,
-        chord: IdeaChord::new(CA, IdeaKey::Letter('S')),
-        label: "Ctrl+Alt+S",
-    },
-    IdeaBinding {
-        action: IdeaAction::ToggleProject,
-        chord: IdeaChord::new(A, IdeaKey::Digit(1)),
-        label: "Alt+1",
-    },
-    IdeaBinding {
-        action: IdeaAction::ToggleCommit,
-        chord: IdeaChord::new(A, IdeaKey::Digit(0)),
-        label: "Alt+0",
-    },
-    IdeaBinding {
-        action: IdeaAction::ToggleGit,
-        chord: IdeaChord::new(A, IdeaKey::Digit(9)),
-        label: "Alt+9",
-    },
-    IdeaBinding {
-        action: IdeaAction::ToggleProblems,
-        chord: IdeaChord::new(A, IdeaKey::Digit(6)),
-        label: "Alt+6",
-    },
-    IdeaBinding {
-        action: IdeaAction::ToggleOutline,
-        chord: IdeaChord::new(A, IdeaKey::Digit(7)),
-        label: "Alt+7",
-    },
-    IdeaBinding {
-        action: IdeaAction::ToggleTerminal,
-        chord: IdeaChord::new(A, IdeaKey::F(12)),
-        label: "Alt+F12",
-    },
-    IdeaBinding {
-        action: IdeaAction::Commit,
-        chord: IdeaChord::new(C, IdeaKey::Letter('K')),
-        label: "Ctrl+K",
-    },
-    IdeaBinding {
-        action: IdeaAction::Push,
-        chord: IdeaChord::new(CS, IdeaKey::Letter('K')),
-        label: "Ctrl+Shift+K",
-    },
-    IdeaBinding {
-        action: IdeaAction::UpdateProject,
-        chord: IdeaChord::new(C, IdeaKey::Letter('T')),
-        label: "Ctrl+T",
-    },
-    IdeaBinding {
-        action: IdeaAction::DuplicateLine,
-        chord: IdeaChord::new(C, IdeaKey::Letter('D')),
-        label: "Ctrl+D",
-    },
-    IdeaBinding {
-        action: IdeaAction::GoToDeclaration,
-        chord: IdeaChord::new(C, IdeaKey::Letter('B')),
-        label: "Ctrl+B",
-    },
-    IdeaBinding {
-        action: IdeaAction::FindUsages,
-        chord: IdeaChord::new(A, IdeaKey::F(7)),
-        label: "Alt+F7",
-    },
-    IdeaBinding {
-        action: IdeaAction::Rename,
-        chord: IdeaChord::new(S, IdeaKey::F(6)),
-        label: "Shift+F6",
-    },
-    IdeaBinding {
-        action: IdeaAction::DeleteLine,
-        chord: IdeaChord::new(C, IdeaKey::Letter('Y')),
-        label: "Ctrl+Y",
-    },
-    IdeaBinding {
-        action: IdeaAction::ExtendSelection,
-        chord: IdeaChord::new(C, IdeaKey::Letter('W')),
-        label: "Ctrl+W",
-    },
-    IdeaBinding {
-        action: IdeaAction::AddNextOccurrence,
-        chord: IdeaChord::new(A, IdeaKey::Letter('J')),
-        label: "Alt+J",
-    },
-    IdeaBinding {
-        action: IdeaAction::CloseActiveTab,
-        chord: IdeaChord::new(C, IdeaKey::F(4)),
-        label: "Ctrl+F4",
-    },
-    IdeaBinding {
-        action: IdeaAction::ReplaceInFile,
-        chord: IdeaChord::new(C, IdeaKey::Letter('R')),
-        label: "Ctrl+R",
-    },
-    IdeaBinding {
-        action: IdeaAction::FindInFiles,
-        chord: IdeaChord::new(CS, IdeaKey::Letter('F')),
-        label: "Ctrl+Shift+F",
-    },
-    IdeaBinding {
-        action: IdeaAction::ReplaceInFiles,
-        chord: IdeaChord::new(CS, IdeaKey::Letter('R')),
-        label: "Ctrl+Shift+R",
-    },
-    IdeaBinding {
-        action: IdeaAction::ReformatCode,
-        chord: IdeaChord::new(CA, IdeaKey::Letter('L')),
-        label: "Ctrl+Alt+L",
-    },
-    IdeaBinding {
-        action: IdeaAction::SwitchScheme,
-        chord: IdeaChord::new(CS, IdeaKey::Backtick),
-        label: "Ctrl+Shift+`",
-    },
-    IdeaBinding {
-        action: IdeaAction::GoToLine,
-        chord: IdeaChord::new(C, IdeaKey::Letter('G')),
-        label: "Ctrl+G",
-    },
-    IdeaBinding {
-        action: IdeaAction::JumpToNavBar,
-        chord: IdeaChord::new(A, IdeaKey::Home),
-        label: "Alt+Home",
-    },
-    IdeaBinding {
-        action: IdeaAction::HideActiveToolWindow,
-        chord: IdeaChord::new(S, IdeaKey::Escape),
-        label: "Shift+Esc",
-    },
-    IdeaBinding {
-        action: IdeaAction::HideAllToolWindows,
-        chord: IdeaChord::new(CS, IdeaKey::F(12)),
-        label: "Ctrl+Shift+F12",
-    },
-];
+/// Maps a command identifier back to its typed `IdeaAction`, if part of the canonical 30-entry set.
+fn action_for_command_id(id: &str) -> Option<IdeaAction> {
+    match id {
+        "search.everywhere" => Some(IdeaAction::SearchEverywhere),
+        "quickopen.files" => Some(IdeaAction::QuickOpenFile),
+        "quickopen.actions" => Some(IdeaAction::FindAction),
+        "view.settings" => Some(IdeaAction::Settings),
+        "view.toggle_left_dock" => Some(IdeaAction::ToggleProject),
+        "git.commit.toggle_panel" => Some(IdeaAction::ToggleCommit),
+        "git.log" => Some(IdeaAction::ToggleGit),
+        "problems.current" => Some(IdeaAction::ToggleProblems),
+        "view.toggle_right_dock" => Some(IdeaAction::ToggleOutline),
+        "view.toggle_bottom_dock" => Some(IdeaAction::ToggleTerminal),
+        "git.commit" => Some(IdeaAction::Commit),
+        "git.push" => Some(IdeaAction::Push),
+        "git.update" => Some(IdeaAction::UpdateProject),
+        "editor.duplicate_line" => Some(IdeaAction::DuplicateLine),
+        "lsp.goto_definition" => Some(IdeaAction::GoToDeclaration),
+        "lsp.find_usages" => Some(IdeaAction::FindUsages),
+        "lsp.rename" => Some(IdeaAction::Rename),
+        "editor.delete_line" => Some(IdeaAction::DeleteLine),
+        "editor.extend_selection" => Some(IdeaAction::ExtendSelection),
+        "editor.add_next_occurrence" => Some(IdeaAction::AddNextOccurrence),
+        "file.close_tab" => Some(IdeaAction::CloseActiveTab),
+        "editor.replace" => Some(IdeaAction::ReplaceInFile),
+        "search.workspace" => Some(IdeaAction::FindInFiles),
+        "search.replace_in_files" => Some(IdeaAction::ReplaceInFiles),
+        "editor.reformat_code" => Some(IdeaAction::ReformatCode),
+        "view.switch_scheme" => Some(IdeaAction::SwitchScheme),
+        "quickopen.goto_line" => Some(IdeaAction::GoToLine),
+        "nav.jump_to_bar" => Some(IdeaAction::JumpToNavBar),
+        "view.hide_active_tool_window" => Some(IdeaAction::HideActiveToolWindow),
+        "view.hide_all_tool_windows" => Some(IdeaAction::HideAllToolWindows),
+        _ => None,
+    }
+}
 
-/// Returns all default bindings in canonical order.
-pub(crate) const fn all_bindings() -> &'static [IdeaBinding] {
-    &BINDINGS
+/// Converts a single normalized `KeySequence` stroke into an `IdeaChord`.
+fn chord_from_sequence(sequence: &KeySequence) -> Option<IdeaChord> {
+    let [stroke] = sequence.strokes() else {
+        return None;
+    };
+    let mut mods = IdeaMods::NONE;
+    if stroke.control() {
+        mods = mods.with(IdeaMods::CTRL);
+    }
+    if stroke.alt() {
+        mods = mods.with(IdeaMods::ALT);
+    }
+    if stroke.shift() {
+        mods = mods.with(IdeaMods::SHIFT);
+    }
+    let key = match stroke.key() {
+        "double-shift" => IdeaKey::DoubleShift,
+        "escape" | "esc" => IdeaKey::Escape,
+        "home" => IdeaKey::Home,
+        "`" => IdeaKey::Backtick,
+        other if other.len() == 1 => {
+            let ch = other.chars().next()?;
+            if ch.is_ascii_alphabetic() {
+                IdeaKey::Letter(ch.to_ascii_uppercase())
+            } else if let Some(digit) = ch.to_digit(10) {
+                IdeaKey::Digit(digit as u8)
+            } else {
+                return None;
+            }
+        }
+        other if other.starts_with('f') => {
+            let num = other.strip_prefix('f')?.parse::<u8>().ok()?;
+            if (1..=12).contains(&num) {
+                IdeaKey::F(num)
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    Some(IdeaChord::new(mods, key))
+}
+
+/// Parses and caches the embedded `idea-windows.jsonc` preset exactly once.
+pub(crate) fn default_effective_keymap() -> &'static EffectiveKeymap {
+    static KEYMAP: OnceLock<EffectiveKeymap> = OnceLock::new();
+    KEYMAP.get_or_init(|| {
+        let entries = parse_keymap_jsonc(IDEA_WINDOWS_KEYMAP_JSONC).unwrap_or_default();
+        EffectiveKeymap::from_layers(&entries, &[], &[], TargetOsProfile::Windows)
+            .unwrap_or_else(|_| EffectiveKeymap::empty(TargetOsProfile::Windows))
+    })
+}
+
+/// Returns the static display label bound to `command_id` in `idea-windows.jsonc`.
+pub(crate) fn effective_shortcut_for_command(command_id: &str) -> Option<&'static str> {
+    default_effective_keymap().shortcut_for(command_id)
+}
+
+/// Returns all canonical IDEA Windows bindings materialized from `idea-windows.jsonc`.
+pub(crate) fn all_bindings() -> &'static [IdeaBinding] {
+    static BINDINGS: OnceLock<Vec<IdeaBinding>> = OnceLock::new();
+    BINDINGS
+        .get_or_init(|| {
+            default_effective_keymap()
+                .bindings()
+                .iter()
+                .filter_map(|binding| {
+                    let action = action_for_command_id(binding.command())?;
+                    let chord = chord_from_sequence(binding.sequence())?;
+                    Some(IdeaBinding {
+                        action,
+                        chord,
+                        label: binding.display_label(),
+                    })
+                })
+                .collect()
+        })
+        .as_slice()
 }
 
 /// Looks up the action bound to `chord`.
 pub(crate) fn lookup(chord: IdeaChord) -> Option<IdeaAction> {
-    BINDINGS
+    all_bindings()
         .iter()
         .find(|binding| binding.chord == chord)
         .map(|binding| binding.action)
@@ -267,18 +270,17 @@ pub(crate) fn lookup(chord: IdeaChord) -> Option<IdeaAction> {
 
 /// Returns the formatted shortcut label for `action`.
 pub(crate) fn shortcut_label(action: IdeaAction) -> Option<&'static str> {
-    BINDINGS
-        .iter()
-        .find(|binding| binding.action == action)
-        .map(|binding| binding.label)
+    effective_shortcut_for_command(command_id_for_action(action))
 }
 
 /// Returns any duplicate chords colliding inside the default keymap table.
 pub(crate) fn conflicts() -> Vec<(IdeaChord, IdeaAction, IdeaAction)> {
+    let bindings = all_bindings();
     let mut found = Vec::new();
-    for (idx, left) in BINDINGS.iter().enumerate() {
-        for right in &BINDINGS[idx + 1..] {
-            if left.chord.key == right.chord.key && left.chord.mods.bits() == right.chord.mods.bits()
+    for (idx, left) in bindings.iter().enumerate() {
+        for right in &bindings[idx + 1..] {
+            if left.chord.key == right.chord.key
+                && left.chord.mods.bits() == right.chord.mods.bits()
             {
                 found.push((left.chord, left.action, right.action));
             }
@@ -291,9 +293,10 @@ pub(crate) fn conflicts() -> Vec<(IdeaChord, IdeaAction, IdeaAction)> {
 mod tests {
     use super::*;
 
-    /// Verifies the canonical IDEA Windows keymap has zero duplicate chords and keeps Ctrl+W free for selection.
+    /// Verifies the JSONC-loaded IDEA Windows keymap has zero duplicate or prefix conflicts.
     #[test]
     fn idea_windows_keymap_is_conflict_free_and_preserves_ctrl_w() {
+        assert!(default_effective_keymap().conflicts().is_empty());
         assert!(conflicts().is_empty());
         assert_eq!(all_bindings().len(), 30);
         assert_eq!(
@@ -305,6 +308,13 @@ mod tests {
             Some(IdeaAction::CloseActiveTab)
         );
         assert_eq!(shortcut_label(IdeaAction::ToggleTerminal), Some("Alt+F12"));
-        assert_eq!(shortcut_label(IdeaAction::HideAllToolWindows), Some("Ctrl+Shift+F12"));
+        assert_eq!(
+            shortcut_label(IdeaAction::HideAllToolWindows),
+            Some("Ctrl+Shift+F12")
+        );
+        assert_eq!(
+            effective_shortcut_for_command("dev.toggle_perf_hud"),
+            Some("Ctrl+Shift+Alt+P")
+        );
     }
 }
