@@ -173,8 +173,8 @@ pub(super) fn reduce_g3(
             super::reduce::with_controller(state, |c| {
                 let expected_gen = raw_payload >> 32;
                 if expected_gen != 0 || c.git_log().is_virtual_row_selected() {
-                    let file_index = (raw_payload & 0xFFFF_FFFF) as usize;
-                    let current_low_gen = c.git_log().repo_gen() & 0xFFFF_FFFF;
+                    let file_index = (raw_payload & 0xFFFF_FFFF) as usize; // TOKEN-ALLOW: 32-bit payload mask
+                    let current_low_gen = c.git_log().repo_gen() & 0xFFFF_FFFF; // TOKEN-ALLOW: 32-bit gen mask
                     if expected_gen == 0 || expected_gen != current_low_gen {
                         return Err("未提交更改快照已过期，请刷新后重试".to_owned());
                     }

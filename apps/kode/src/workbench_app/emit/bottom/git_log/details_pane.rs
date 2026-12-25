@@ -307,7 +307,7 @@ fn emit_file_tree_row(
             && let Some(file_idx) = uncommitted.files.iter().position(|f| f.path == item.path)
         {
             let packed =
-                ((file_idx as u64) & 0xFFFF_FFFF) | ((uncommitted.repo_gen & 0xFFFF_FFFF) << 32);
+                ((file_idx as u64) & 0xFFFF_FFFF) | ((uncommitted.repo_gen & 0xFFFF_FFFF) << 32); // TOKEN-ALLOW: 32-bit index/gen bitmask, not a color
             writer.on_click(context.routes.git_log_open_file.bind(packed));
         }
     } else if let Some(details) = details

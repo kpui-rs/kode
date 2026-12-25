@@ -12,9 +12,9 @@ use super::super::super::common::{RenderContext, git_style};
 use crate::workbench_app::shell_state::{CommitGroup, ListViewport};
 
 /// Disjoint `LocalNodeKey` namespaces preventing collisions across headers, folders, and files.
-const STATUS_HEADER_KEY_BASE: u64 = 0x0100_0000;
-const FOLDER_KEY_BASE: u64 = 0x1000_0000;
-const FILE_KEY_BASE: u64 = 0x2000_0000;
+const STATUS_HEADER_KEY_BASE: u64 = 0x0100_0000; // TOKEN-ALLOW: LocalNodeKey namespace tag
+const FOLDER_KEY_BASE: u64 = 0x1000_0000; // TOKEN-ALLOW: LocalNodeKey namespace tag
+const FILE_KEY_BASE: u64 = 0x2000_0000; // TOKEN-ALLOW: LocalNodeKey namespace tag
 pub(crate) const COMMIT_HEADER_OVERHEAD_PX: f32 = 180.0;
 pub(crate) const COMMIT_ROW_HEIGHT_PX: f32 = 24.0;
 

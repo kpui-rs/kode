@@ -18,9 +18,17 @@ use kpui::types::{Color, Corners, StateMask};
 
 use super::super::common::{RenderContext, command_action, key, text_button};
 use super::context_menu::solve_anchor_point;
-use crate::workbench_app::chrome::{column, grow, row};
+use crate::workbench_app::chrome::{column, grow, row, tokens};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
+
+const LSP_CARD_TRIGGER_H: Px = Px(18.0); // TOKEN-ALLOW: hover/completion anchor trigger height
+const LSP_HOVER_MAX_W: Px = Px(420.0); // TOKEN-ALLOW: hover card max width
+const LSP_HOVER_MAX_H: Px = Px(220.0); // TOKEN-ALLOW: hover card popup height bound
+const LSP_COMPLETION_MAX_W: Px = Px(340.0); // TOKEN-ALLOW: completion popup max width
+const LSP_COMPLETION_MAX_H: Px = Px(220.0); // TOKEN-ALLOW: completion popup height bound
+const LSP_CARD_PAD: Px = Px(8.0); // TOKEN-ALLOW: matches SpacingScale::s8
+const LSP_CARD_GAP: Px = Px(5.0); // TOKEN-ALLOW: matches chrome::tokens::STEP_5
 
 /// Pre-registered Wave 8.5 style bundle for LSP hover, completion, trust dialog, and status pill.
 #[derive(Clone, Copy, Debug)]
@@ -47,37 +55,23 @@ impl LspPopupStyles {
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
-        let [er, eg, eb, _] = colors.err.to_rgba8_premul();
-        let [wr, wg, wb, _] = colors.warn.to_rgba8_premul();
-        let [ar, ag, ab, _] = colors.accent.to_rgba8_premul();
-        let row_ink = intern_inherit_ink(setup, Px(12.0))?;
-        let status_pill_ink = intern_inherit_ink(setup, Px(11.5))?;
+        let (fs, sp) = (tokens::font_scale(), tokens::spacing());
+        let row_ink = intern_inherit_ink(setup, fs.sm())?;
+        let status_pill_ink = intern_inherit_ink(setup, tokens::FONT_STATUS)?;
         Ok(Self {
             card: intern_card(setup, colors, 420.0, 260.0)?,
-            code_block: intern_box(setup, colors.dock, colors.popup_border, Px(8.0), Px(6.0))?,
-            diag_error_banner: intern_box(
-                setup,
-                rgba(er, eg, eb, 36),
-                colors.err,
-                Px(8.0),
-                Px(5.0),
-            )?,
-            diag_warn_banner: intern_box(
-                setup,
-                rgba(wr, wg, wb, 36),
-                colors.warn,
-                Px(8.0),
-                Px(5.0),
-            )?,
+            code_block: intern_box(setup, colors.dock, colors.popup_border, sp.s8(), sp.s6())?,
+            diag_error_banner: intern_box(setup, kpui::kit::with_alpha(colors.err, 36.0 / 255.0), colors.err, sp.s8(), tokens::STEP_5)?,
+            diag_warn_banner: intern_box(setup, kpui::kit::with_alpha(colors.warn, 36.0 / 255.0), colors.warn, sp.s8(), tokens::STEP_5)?,
             completion_list: intern_card(setup, colors, 340.0, 240.0)?,
             completion_row: intern_completion_row(setup, colors, false)?,
             completion_row_selected: intern_completion_row(setup, colors, true)?,
             row_ink,
-            path_box: intern_path_box(setup, colors, rgba(ar, ag, ab, 28))?,
+            path_box: intern_path_box(setup, colors, kpui::kit::with_alpha(colors.accent, 28.0 / 255.0))?,
             status_pill: intern_pill(setup, colors.text_muted, colors.hover_row)?,
-            status_pill_error: intern_pill(setup, colors.err, rgba(er, eg, eb, 34))?,
-            status_pill_warn: intern_pill(setup, colors.warn, rgba(wr, wg, wb, 34))?,
-            status_pill_ready: intern_pill(setup, colors.accent, rgba(ar, ag, ab, 28))?,
+            status_pill_error: intern_pill(setup, colors.err, kpui::kit::with_alpha(colors.err, 34.0 / 255.0))?,
+            status_pill_warn: intern_pill(setup, colors.warn, kpui::kit::with_alpha(colors.warn, 34.0 / 255.0))?,
+            status_pill_ready: intern_pill(setup, colors.accent, kpui::kit::with_alpha(colors.accent, 28.0 / 255.0))?,
             status_pill_ink,
         })
     }
@@ -98,9 +92,9 @@ pub(crate) fn emit_hover_card(
     let clamped = solve_anchor_point(
         Rect {
             origin: anchor,
-            size: Size::new(Px(1.0), Px(18.0)),
+            size: Size::new(Px(1.0), LSP_CARD_TRIGGER_H),
         },
-        Size::new(Px(420.0), Px(220.0)),
+        Size::new(LSP_HOVER_MAX_W, LSP_HOVER_MAX_H),
         context.viewport,
         context.shell.scale_factor,
     );
@@ -168,9 +162,9 @@ pub(crate) fn emit_completion_popup(
     let clamped = solve_anchor_point(
         Rect {
             origin: anchor,
-            size: Size::new(Px(1.0), Px(18.0)),
+            size: Size::new(Px(1.0), LSP_CARD_TRIGGER_H),
         },
-        Size::new(Px(340.0), Px(220.0)),
+        Size::new(LSP_COMPLETION_MAX_W, LSP_COMPLETION_MAX_H),
         context.viewport,
         context.shell.scale_factor,
     );
@@ -303,23 +297,25 @@ fn intern_card(
     max_width: f32,
     max_height: f32,
 ) -> Result<StyleId, RegisterError> {
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     setup
         .intern_style(
             StyleEntry::new()
                 .with_layout(
                     column(
                         Sizing::MinMax {
-                            min: Px(180.0),
+                            min: tokens::MENU_MIN_W,
                             max: Px(max_width),
                         },
                         Sizing::MinMax {
                             min: Px(0.0),
                             max: Px(max_height),
                         },
-                        Edges::all(Px(8.0)),
+                        Edges::all(LSP_CARD_PAD),
                         AlignItems::Stretch,
                     )
-                    .with_gap(Px(5.0)),
+                    .with_gap(LSP_CARD_GAP),
                 )
                 .with_paint(
                     PaintStyle::new()
@@ -327,8 +323,8 @@ fn intern_card(
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.popup_border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(Px(8.0)))
-                        .with_font_size(Px(12.0)),
+                        .with_corner_radii(Corners::all(rad.lg()))
+                        .with_font_size(fs.sm()),
                 ),
         )
         .map_err(|_| RegisterError::RegistryFull)
@@ -356,7 +352,7 @@ fn intern_box(
                         .with_background(ColorVal::literal(bg))
                         .with_border_color(ColorVal::literal(border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(Px(5.0))),
+                        .with_corner_radii(Corners::all(tokens::STEP_5)),
                 ),
         )
         .map_err(|_| RegisterError::RegistryFull)
@@ -368,13 +364,15 @@ fn intern_path_box(
     colors: ThemeColors,
     bg: Color,
 ) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
     setup
         .intern_style(
             StyleEntry::new()
                 .with_layout(row(
                     grow(),
                     Sizing::FitContent,
-                    Edges::new(Px(6.0), Px(8.0), Px(6.0), Px(8.0)),
+                    Edges::new(sp.s6(), sp.s8(), sp.s6(), sp.s8()),
                     AlignItems::Center,
                 ))
                 .with_paint(
@@ -383,7 +381,7 @@ fn intern_path_box(
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.popup_border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(Px(6.0))),
+                        .with_corner_radii(Corners::all(rad.md())),
                 )
                 .with_cursor(CursorIcon::Text)
                 .with_transition(TransitionSpec::fast()),
@@ -413,26 +411,12 @@ fn intern_completion_row(
             .with_background(ColorVal::literal(colors.hover_row))
             .with_foreground(ColorVal::literal(colors.selection_fg)),
     );
+    let (sp, rad, fs) = (tokens::spacing(), tokens::radii(), tokens::font_scale());
     setup
         .intern_style(
             StyleEntry::new()
-                .with_layout(
-                    row(
-                        grow(),
-                        Sizing::Fixed(Px(24.0)),
-                        Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
-                        AlignItems::Center,
-                    )
-                    .with_gap(Px(8.0))
-                    .with_justify_content(JustifyContent::SpaceBetween),
-                )
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(base_bg))
-                        .with_foreground(ColorVal::literal(base_fg))
-                        .with_corner_radii(Corners::all(Px(4.0)))
-                        .with_font_size(Px(12.0)),
-                )
+                .with_layout(row(grow(), Sizing::Fixed(sp.s24()), Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()), AlignItems::Center).with_gap(sp.s8()).with_justify_content(JustifyContent::SpaceBetween))
+                .with_paint(PaintStyle::new().with_background(ColorVal::literal(base_bg)).with_foreground(ColorVal::literal(base_fg)).with_corner_radii(Corners::all(rad.sm())).with_font_size(fs.sm()))
                 .with_variants(variants)
                 .with_cursor(CursorIcon::Pointer)
                 .with_transition(TransitionSpec::fast()),
@@ -450,24 +434,26 @@ fn intern_pill(
         StateMask::HOVER,
         PaintOverride::new().with_background(ColorVal::literal(hover_bg)),
     );
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
     setup
         .intern_style(
             StyleEntry::new()
                 .with_layout(
                     row(
                         Sizing::FitContent,
-                        Sizing::Fixed(Px(20.0)),
-                        Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
+                        Sizing::Fixed(sp.s20()),
+                        Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()),
                         AlignItems::Center,
                     )
-                    .with_gap(Px(4.0)),
+                    .with_gap(sp.s4()),
                 )
                 .with_paint(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(fg))
-                        .with_corner_radii(Corners::all(Px(4.0)))
-                        .with_font_size(Px(11.5)),
+                        .with_corner_radii(Corners::all(rad.sm()))
+                        .with_font_size(tokens::FONT_STATUS),
                 )
                 .with_variants(variants)
                 .with_cursor(CursorIcon::Pointer)

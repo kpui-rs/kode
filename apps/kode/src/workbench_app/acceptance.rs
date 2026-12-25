@@ -382,7 +382,7 @@ fn headless_component_driver_emits_editor_text_from_shared_props() {
         driver: None,
         props,
     };
-    let mut host = TestHost::new(TestConfig::new(Size::new(Px(900.0), Px(600.0))), app)
+    let mut host = TestHost::new(TestConfig::new(Size::new(Px(900.0), Px(600.0))), app) // TOKEN-ALLOW: headless test viewport
         .unwrap_or_else(|error| panic!("headless editor host failed: {error:?}"));
     assert!(host.assert_lints().is_ok());
 
