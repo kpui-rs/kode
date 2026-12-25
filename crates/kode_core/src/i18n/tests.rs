@@ -99,6 +99,15 @@ fn all_embedded_messages_format_across_counts_and_platforms() {
         ("label", ArgValue::Str("Rust")),
         ("index", ArgValue::Int(1)),
         ("code", ArgValue::Int(0)),
+        ("reason", ArgValue::Str("timeout")),
+        ("query", ArgValue::Str("main")),
+        ("matches", ArgValue::Str("1/3")),
+        ("files", ArgValue::Int(2)),
+        ("hits", ArgValue::Int(4)),
+        ("skipped", ArgValue::Int(0)),
+        ("failed", ArgValue::Int(0)),
+        ("items", ArgValue::Int(3)),
+        ("err", ArgValue::Str("io error")),
     ];
 
     for (locale, catalog) in [(LocaleId::EnUs, &en), (LocaleId::ZhCn, &zh)] {

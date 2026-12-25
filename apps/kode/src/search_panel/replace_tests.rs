@@ -389,7 +389,15 @@ fn partial_failure_report_tracks_replaced_skipped_and_failed_honestly() {
     assert!(report.failed[0].message.contains("undo limit reached"));
     assert_eq!(
         report.summary_label(),
-        "已替换 1 个文件（1 处） · 跳过 1 · 失败 1"
+        kode_core::i18n::t_args(
+            "search-summary-issues",
+            &[
+                ("files", kode_core::i18n::ArgValue::Int(1)),
+                ("hits", kode_core::i18n::ArgValue::Int(1)),
+                ("skipped", kode_core::i18n::ArgValue::Int(1)),
+                ("failed", kode_core::i18n::ArgValue::Int(1)),
+            ],
+        )
     );
 }
 

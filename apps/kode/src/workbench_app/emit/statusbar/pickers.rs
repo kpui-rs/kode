@@ -10,6 +10,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 use super::actions::StatusbarMsg;
 use super::styles::StatusbarStyles;
 use crate::workbench_app::emit::common::{RenderContext, key};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::{
     MAX_CODE_FONT_SIZE_PX, MIN_CODE_FONT_SIZE_PX, StatusItemId, code_font_line_height_px,
 };
@@ -214,17 +215,11 @@ fn emit_encoding_picker(
     root: NodeKey,
 ) {
     if state.encoding_lossy_warning {
-        writer.text_styled(
-            root.child(100),
-            styles.text_tnum_warn,
-            "只读预览，禁直接覆盖保存",
-        );
+        let warning = tr("statusbar-encoding-lossy-warning");
+        writer.text_styled(root.child(100), styles.text_tnum_warn, &warning);
     } else if state.encoding_dirty_confirm {
-        writer.text_styled(
-            root.child(101),
-            styles.text_tnum_warn,
-            "存在未保存更改，请先确认",
-        );
+        let confirm = tr("statusbar-encoding-dirty-confirm");
+        writer.text_styled(root.child(101), styles.text_tnum_warn, &confirm);
     }
     for (idx, option) in ENCODING_OPTIONS.iter().enumerate() {
         let mark = if context.view.encoding.eq_ignore_ascii_case(option) {
@@ -346,11 +341,12 @@ fn emit_visibility_menu(
         );
         writer.end();
     }
+    let reset_label = tr("statusbar-restore-default");
     emit_action_row(
         writer,
         styles,
         root.child(99),
-        "恢复默认",
+        &reset_label,
         context
             .routes
             .statusbar

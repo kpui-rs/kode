@@ -4,9 +4,11 @@
 //! Inline Find & Replace state machine and revision-validated Replace / Replace All handlers.
 
 use kode_buffer::SearchDirection;
+use kode_core::i18n::ArgValue;
 
 use super::super::{MOD_CONTROL, MOD_SHIFT, VK_BACK, VK_ESCAPE, VK_RETURN, VK_TAB};
 use super::VK_F3;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::ActiveInput;
 
@@ -312,7 +314,7 @@ pub(crate) fn replace_current_with_state(
             return false;
         };
         if expected_view != Some(view_id.raw()) || current_rev != expected_rev {
-            Err("文档已变更，请重新查找后再替换".to_string())
+            Err(tr("search-doc-changed"))
         } else {
             controller.replace_current_match_with_flags(
                 &query,
@@ -341,7 +343,7 @@ pub(crate) fn replace_all_with_state(
     find: &mut FindReplaceState,
 ) -> bool {
     let Some(expected_rev) = find.match_revision else {
-        find.error = Some("请先执行查找再全部替换".to_string());
+        find.error = Some(tr("search-run-find-first"));
         find.sync_to_w6(state);
         return true;
     };
@@ -357,7 +359,7 @@ pub(crate) fn replace_all_with_state(
             return false;
         };
         if expected_view != Some(view_id.raw()) || current_rev != expected_rev {
-            Err("文档已变更，请重新查找后再替换".to_string())
+            Err(tr("search-doc-changed"))
         } else {
             controller
                 .replace_all_atomic_with_flags(&query, &replacement, option_bits, expected_rev)
@@ -369,8 +371,14 @@ pub(crate) fn replace_all_with_state(
             find.error = None;
             find.match_view_raw = next_identity.map(|(v, _)| v.raw());
             find.match_revision = next_identity.map(|(_, r)| r);
-            find.match_status = Some(format!("已替换 {count} 处"));
-            state.shell.notice = Some(format!("已替换 {count} 处（可一次撤销）"));
+            find.match_status = Some(tr_args(
+                "search-replaced-count",
+                &[("count", ArgValue::Int(count as i64))],
+            ));
+            state.shell.notice = Some(tr_args(
+                "search-replaced-count-undo",
+                &[("count", ArgValue::Int(count as i64))],
+            ));
         }
         Err(err) => {
             find.error = Some(err);
@@ -422,7 +430,7 @@ mod tests {
         assert!(replace_all_with_state(&mut state, &mut find));
         assert_eq!(
             find.error.as_deref(),
-            Some("文档已变更，请重新查找后再替换")
+            Some(tr("search-doc-changed").as_str())
         );
 
         let _ = std::fs::remove_dir_all(&root);

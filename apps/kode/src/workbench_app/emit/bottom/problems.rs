@@ -5,9 +5,11 @@
 
 use std::collections::BTreeMap;
 
+use kode_core::i18n::ArgValue;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, key};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::lsp::ProblemItemView;
 
 /// Scope mode of the Problems panel.
@@ -95,25 +97,33 @@ pub(crate) fn emit_problems_panel(
             } else {
                 context.styles.text.muted
             };
+            let current_label = tr("statusbar-problems-current");
+            let workspace_label = tr("statusbar-problems-workspace");
             writer.begin_container(bar.child(1), context.styles.shell.git_diff.log_chip);
             writer.on_click(command_action(context, Command::ProblemsCurrent));
-            writer.a11y(SemanticRole::ToggleButton, "当前文件");
-            writer.text_static(bar.child(1).child(1), cur_style, "当前文件");
+            writer.a11y(SemanticRole::ToggleButton, &current_label);
+            writer.text_styled(bar.child(1).child(1), cur_style, &current_label);
             writer.end();
             writer.begin_container(bar.child(2), context.styles.shell.git_diff.log_chip);
             writer.on_click(command_action(context, Command::ProblemsProject));
-            writer.a11y(SemanticRole::ToggleButton, "工作区");
-            writer.text_static(bar.child(2).child(1), ws_style, "工作区");
+            writer.a11y(SemanticRole::ToggleButton, &workspace_label);
+            writer.text_styled(bar.child(2).child(1), ws_style, &workspace_label);
             writer.end();
-            let counts = format!("{} 文件 · {} 项", grouped.len(), items.len());
+            let counts = tr_args(
+                "statusbar-problems-counts",
+                &[
+                    ("files", ArgValue::Int(grouped.len() as i64)),
+                    ("items", ArgValue::Int(items.len() as i64)),
+                ],
+            );
             writer.text_styled(bar.child(3), context.styles.text.dim, &counts);
         });
         if grouped.is_empty() {
             let empty_msg = match state.scope {
-                ProblemsScope::CurrentFile => "当前文件无错误或警告",
-                ProblemsScope::Workspace => "当前工作区无错误或警告",
+                ProblemsScope::CurrentFile => tr("statusbar-problems-empty-file"),
+                ProblemsScope::Workspace => tr("statusbar-problems-empty-workspace"),
             };
-            writer.text_static(root.child(2), context.styles.text.dim, empty_msg);
+            writer.text_styled(root.child(2), context.styles.text.dim, &empty_msg);
             return;
         }
         let mut row_idx = 0_u64;
@@ -161,7 +171,8 @@ fn emit_problem_row(
     if let Some(action) = quick_fix_action {
         writer.begin_container(node.child(3), context.styles.shell.git_diff.log_chip);
         writer.on_click(action);
-        writer.text_static(node.child(3).child(1), context.styles.text.inherit_sm, "Quick Fix");
+        let quick_fix = tr("statusbar-problems-quick-fix");
+        writer.text_styled(node.child(3).child(1), context.styles.text.inherit_sm, &quick_fix);
         writer.end();
     }
     writer.end();

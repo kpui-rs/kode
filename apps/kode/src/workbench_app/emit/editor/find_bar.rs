@@ -6,6 +6,7 @@
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::super::common::{RenderContext, spacer, text_button};
+use crate::workbench_app::i18n::tr;
 
 /// Optional route bindings for interactive Find & Replace controls.
 #[derive(Clone, Copy, Debug, Default)]
@@ -77,8 +78,9 @@ fn emit_find_replace_bar_inner(
         let _ = kpui::kit::Anchored::apply_box(writer, x, y, w, h);
     }
     let clipped: String = props.query.chars().take(120).collect();
+    let find_placeholder = tr("search-find-short");
     let query_text = if props.query.is_empty() {
-        "查找…"
+        find_placeholder.as_str()
     } else {
         clipped.as_str()
     };
@@ -92,8 +94,9 @@ fn emit_find_replace_bar_inner(
     writer.text_styled(find_node.child(1), query_fg, query_text);
     if props.replace_open {
         let repl_clipped: String = props.replacement.chars().take(80).collect();
+        let repl_placeholder = tr("search-replace-placeholder");
         let repl_text = if props.replacement.is_empty() {
-            "替换为…"
+            repl_placeholder.as_str()
         } else {
             repl_clipped.as_str()
         };
@@ -166,14 +169,14 @@ fn emit_find_bar_controls(
             writer,
             context,
             find_node.child(15),
-            "替换",
+            &tr("search-replace-one"),
             props.actions.replace_one,
         );
         emit_optional_button(
             writer,
             context,
             find_node.child(16),
-            "全部",
+            &tr("search-replace-all-short"),
             props.actions.replace_all,
         );
     }

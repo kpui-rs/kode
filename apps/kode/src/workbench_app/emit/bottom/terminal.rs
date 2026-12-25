@@ -11,9 +11,11 @@ use kpui::prelude::{
 
 use self::projection::{format_line_with_cursor, project_row_decorations};
 use super::super::common::{RenderContext, key, text_button};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::terminal::{
     AnsiPalette, AnsiStyleRun, TerminalScreenView, TerminalSelection, TerminalTabView,
 };
+use kode_core::i18n::ArgValue;
 
 /// Hard ceiling on terminal grid rows emitted per frame to bound shaping and layout cost.
 pub(crate) const MAX_TERMINAL_VISIBLE_ROWS: usize = 48;
@@ -40,7 +42,7 @@ pub(crate) fn emit_with_extras(
     let node = key("kode/terminal/root");
     writer.begin_container(node, context.styles.shell.dock.body);
     writer.on_click(focus_action);
-    writer.a11y(SemanticRole::Document, "终端");
+    writer.a11y(SemanticRole::Document, &tr("terminal-title"));
     if let Some(menu_action) = extras.context_menu_action {
         writer.on_secondary_click(menu_action);
     }
@@ -223,20 +225,24 @@ fn emit_grid_body(
     writer.container(node, context.styles.shell.editor.lines_col, |writer| {
         let all_blank = screen.lines.iter().all(String::is_empty);
         if screen.is_starting && all_blank {
-            writer.text_static(node.child(1), context.styles.text.muted, "正在启动终端…");
+            let starting = tr("terminal-starting");
+            writer.text_styled(node.child(1), context.styles.text.muted, &starting);
             return;
         }
         if let Some(reason) = screen.failure_reason.as_deref()
             && !screen.has_live_session
         {
-            let msg = format!("终端启动失败：{reason}");
+            let msg = tr_args("terminal-start-failed", &[("reason", ArgValue::Str(reason))]);
             writer.text_styled(node.child(2), context.styles.text.error, &msg);
-            writer.text_static(node.child(3), context.styles.text.dim, "点击此处输入命令");
+            let hint = tr("terminal-click-to-type");
+            writer.text_styled(node.child(3), context.styles.text.dim, &hint);
             return;
         }
         if screen.is_exited && !screen.has_live_session {
-            writer.text_static(node.child(4), context.styles.text.muted, "终端已退出");
-            writer.text_static(node.child(5), context.styles.text.dim, "点击此处输入命令");
+            let exited = tr("terminal-exited-hint");
+            let hint = tr("terminal-click-to-type");
+            writer.text_styled(node.child(4), context.styles.text.muted, &exited);
+            writer.text_styled(node.child(5), context.styles.text.dim, &hint);
             return;
         }
         if screen.lines.is_empty() {
@@ -252,11 +258,11 @@ fn emit_grid_body(
                 area,
             ) == 0
             {
-                "高度不足"
+                tr("terminal-insufficient-height")
             } else {
-                "点击此处输入命令"
+                tr("terminal-click-to-type")
             };
-            writer.text_static(node.child(6), context.styles.text.dim, msg);
+            writer.text_styled(node.child(6), context.styles.text.dim, &msg);
             return;
         }
 
@@ -396,17 +402,17 @@ fn emit_status_bar(
 ) {
     writer.container(node, context.styles.shell.dock.commit_bar, |writer| {
         let hint = if screen.is_starting {
-            "正在启动终端…"
+            tr("terminal-starting")
         } else if screen.is_exited && !screen.has_live_session {
-            "终端已退出"
+            tr("terminal-exited-hint")
         } else if !focused {
-            "点击此处输入命令"
+            tr("terminal-click-to-type")
         } else if screen.has_live_session {
-            "终端已聚焦"
+            tr("terminal-focused-hint")
         } else {
-            "点击此处输入命令"
+            tr("terminal-click-to-type")
         };
-        writer.text_static(node.child(1), context.styles.text.status, hint);
+        writer.text_styled(node.child(1), context.styles.text.status, &hint);
         writer.begin_container(node.child(2), context.styles.shell.frame.spacer);
         writer.end();
         writer.text_styled(node.child(3), context.styles.text.dim, &screen.status_label);
@@ -431,7 +437,13 @@ fn emit_find_bar(
     ) {
         writer.set_layout_override(ov);
     }
-    let label = format!("查找：{} ({})", screen.find_query, screen.find_match_label);
+    let label = tr_args(
+        "terminal-find-label",
+        &[
+            ("query", ArgValue::Str(&screen.find_query)),
+            ("matches", ArgValue::Str(&screen.find_match_label)),
+        ],
+    );
     writer.text_styled(node.child(1), context.styles.text.body, &label);
     writer.end();
 }

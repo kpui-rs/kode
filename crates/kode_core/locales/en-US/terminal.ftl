@@ -9,3 +9,42 @@ terminal-exited = Process exited ({ $code })
 terminal-restart = Restart Shell
 terminal-copy = Copy Selection
 terminal-paste = Paste
+terminal-starting = Starting terminal…
+terminal-start-failed = Failed to start terminal: { $reason }
+terminal-start-failed-short = Terminal start failed · { $reason }
+terminal-click-to-type = Click here to enter commands
+terminal-exited-hint = Terminal exited
+terminal-insufficient-height = Insufficient height
+terminal-focused-hint = Terminal focused
+terminal-find-label = Find: { $query } ({ $matches })
+terminal-status-ready = Terminal ready
+terminal-status-active = { $count ->
+    [one] Terminal · { $count } active session
+   *[other] Terminal · { $count } active sessions
+}
+terminal-status-exited = { $count ->
+    [one] Terminal · { $count } exited session
+   *[other] Terminal · { $count } exited sessions
+}
+terminal-menu-copy = Copy
+terminal-menu-paste = Paste
+terminal-menu-select-all = Select All
+terminal-menu-find = Find (Ctrl+F)
+terminal-menu-clear = Clear Output
+terminal-menu-clear-screen = Clear Screen
+terminal-menu-split-h = Split Horizontal
+terminal-menu-split-v = Split Vertical
+terminal-menu-switch-profile = Switch Shell Profile
+terminal-menu-move-bottom = Move to Bottom
+terminal-menu-move-right = Move to Right
+terminal-menu-move-editor = Move to Editor
+terminal-menu-kill = Kill Session
+terminal-panel-suffix = { $name } Panel
+terminal-bottom-toolbar = Bottom Toolbar
+terminal-bottom-log = Log
+terminal-bottom-console = Console
+terminal-bottom-current-file = Current File
+terminal-bottom-project = Project
+terminal-bottom-return-editor = Return to Editor
+terminal-bottom-no-diagnostics = No diagnostics in current scope.
+terminal-bottom-no-logs = No log output on this channel.

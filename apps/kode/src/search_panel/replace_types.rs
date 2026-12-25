@@ -141,18 +141,24 @@ impl GlobalReplaceReport {
     /// Formats a concise localized summary banner for the search panel UI.
     #[must_use]
     pub(crate) fn summary_label(&self) -> String {
+        use kode_core::i18n::{ArgValue, t_args};
         if self.has_issues() {
-            format!(
-                "已替换 {} 个文件（{} 处） · 跳过 {} · 失败 {}",
-                self.replaced_files,
-                self.replaced_matches,
-                self.skipped.len(),
-                self.failed.len()
+            t_args(
+                "search-summary-issues",
+                &[
+                    ("files", ArgValue::Int(self.replaced_files as i64)),
+                    ("hits", ArgValue::Int(self.replaced_matches as i64)),
+                    ("skipped", ArgValue::Int(self.skipped.len() as i64)),
+                    ("failed", ArgValue::Int(self.failed.len() as i64)),
+                ],
             )
         } else {
-            format!(
-                "已替换 {} 个文件（{} 处匹配）",
-                self.replaced_files, self.replaced_matches
+            t_args(
+                "search-summary-clean",
+                &[
+                    ("files", ArgValue::Int(self.replaced_files as i64)),
+                    ("hits", ArgValue::Int(self.replaced_matches as i64)),
+                ],
             )
         }
     }

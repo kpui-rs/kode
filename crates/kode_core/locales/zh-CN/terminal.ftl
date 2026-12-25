@@ -9,3 +9,42 @@ terminal-exited = 进程已退出 ({ $code })
 terminal-restart = 重启终端
 terminal-copy = 复制选区
 terminal-paste = 粘贴
+terminal-starting = 正在启动终端…
+terminal-start-failed = 终端启动失败：{ $reason }
+terminal-start-failed-short = 终端启动失败 · { $reason }
+terminal-click-to-type = 点击此处输入命令
+terminal-exited-hint = 终端已退出
+terminal-insufficient-height = 高度不足
+terminal-focused-hint = 终端已聚焦
+terminal-find-label = 查找：{ $query } ({ $matches })
+terminal-status-ready = 终端就绪
+terminal-status-active = { $count ->
+    [one] 终端 · { $count } 个活跃会话
+   *[other] 终端 · { $count } 个活跃会话
+}
+terminal-status-exited = { $count ->
+    [one] 终端 · { $count } 个会话已退出
+   *[other] 终端 · { $count } 个会话已退出
+}
+terminal-menu-copy = 复制
+terminal-menu-paste = 粘贴
+terminal-menu-select-all = 全选
+terminal-menu-find = 查找 (Ctrl+F)
+terminal-menu-clear = 清空输出
+terminal-menu-clear-screen = 清屏
+terminal-menu-split-h = 水平分屏
+terminal-menu-split-v = 垂直分屏
+terminal-menu-switch-profile = 切换 Shell Profile
+terminal-menu-move-bottom = 移至底部
+terminal-menu-move-right = 移至右侧
+terminal-menu-move-editor = 移至编辑器
+terminal-menu-kill = 终止会话
+terminal-panel-suffix = { $name }面板
+terminal-bottom-toolbar = 底部工具栏
+terminal-bottom-log = 日志
+terminal-bottom-console = 控制台
+terminal-bottom-current-file = 当前文件
+terminal-bottom-project = 项目
+terminal-bottom-return-editor = 返回编辑器
+terminal-bottom-no-diagnostics = 当前范围内无诊断问题。
+terminal-bottom-no-logs = 当前通道暂无日志输出。

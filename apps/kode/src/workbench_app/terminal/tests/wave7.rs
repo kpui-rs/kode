@@ -219,7 +219,14 @@ fn mouse_drag_selection_extracts_unicode_and_clears_on_resize_or_clear() {
     let menu = slot.context_menu_items();
     assert_eq!(
         menu.iter().map(|item| item.label).collect::<Vec<_>>(),
-        vec!["复制", "粘贴", "全选", "清屏", "新建终端", "关闭终端"]
+        vec![
+            "terminal-menu-copy",
+            "terminal-menu-paste",
+            "terminal-menu-select-all",
+            "terminal-menu-clear-screen",
+            "terminal-new-tab",
+            "terminal-close-tab",
+        ]
     );
     assert!(
         menu.iter()
@@ -374,7 +381,10 @@ fn workspace_gen_fences_cwd_resolution_and_status_copy_is_chinese() {
     assert_eq!(fallback.as_ref().map(|r| r.fell_back), Some(true));
 
     let mut slot = TerminalSlot::new();
-    assert_eq!(slot.status_label(), "终端就绪");
+    assert_eq!(
+        slot.status_label(),
+        crate::workbench_app::i18n::tr("terminal-status-ready")
+    );
     slot.set_workspace_root(Some(dir.clone()), 5);
     assert_eq!(slot.workspace_gen(), 5);
     assert!(
@@ -385,12 +395,18 @@ fn workspace_gen_fences_cwd_resolution_and_status_copy_is_chinese() {
         slot.open_in(TerminalTransport::LoopbackForTests, Some(&missing), 5)
             .is_ok()
     );
-    assert_eq!(slot.status_label(), "终端 · 1 个活跃会话");
+    assert_eq!(
+        slot.status_label(),
+        crate::workbench_app::i18n::tr_count("terminal-status-active", 1)
+    );
     assert!(
         slot.open_in(TerminalTransport::LoopbackForTests, Some(&dir), 5)
             .is_ok()
     );
-    assert_eq!(slot.status_label(), "终端 · 2 个活跃会话");
+    assert_eq!(
+        slot.status_label(),
+        crate::workbench_app::i18n::tr_count("terminal-status-active", 2)
+    );
 
     // Host shell discovery returns real executable paths.
     let shells = slot.available_shells();
