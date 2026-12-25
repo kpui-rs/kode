@@ -257,7 +257,7 @@ fn reduce_settings_message(
             }
         }
         WorkbenchMsg::SetSettingsCategory(index) => {
-            state.shell.settings_category = index.min(8);
+            state.shell.settings_category = index.min(15);
         }
         WorkbenchMsg::SetTheme(theme) => {
             let literal = match theme {
