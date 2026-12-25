@@ -68,8 +68,8 @@ pub(crate) const FONT_TITLE: Px = Px(12.5); // TOKEN-ALLOW: compact chrome title
 pub(crate) const HEADER_TITLE_MIN_W: Px = Px(32.0); // TOKEN-ALLOW: settings header bound
 pub(crate) const HEADER_TITLE_MAX_W: Px = Px(58.0); // TOKEN-ALLOW: settings header bound
 /// Minimum and maximum width bounds for Settings workspace trust badges.
-pub(crate) const TRUST_BADGE_MIN_W: Px = Px(52.0); // TOKEN-ALLOW: trust badge width bound
-pub(crate) const TRUST_BADGE_MAX_W: Px = Px(84.0); // TOKEN-ALLOW: trust badge width bound
+pub(crate) const TRUST_BADGE_MIN_W: Px = Px(60.0); // TOKEN-ALLOW: trust badge width bound
+pub(crate) const TRUST_BADGE_MAX_W: Px = Px(124.0); // TOKEN-ALLOW: trust badge width bound
 /// Minimum and maximum width bounds for the Settings navigation sidebar.
 pub(crate) const SETTINGS_SIDEBAR_MIN_W: Px = Px(148.0); // TOKEN-ALLOW: sidebar width bound
 pub(crate) const SETTINGS_SIDEBAR_MAX_W: Px = Px(200.0); // TOKEN-ALLOW: sidebar width bound
