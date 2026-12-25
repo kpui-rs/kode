@@ -37,6 +37,79 @@ impl KodeWorkbench {
         Ok(opened)
     }
 
+    /// Routes image/SVG/CSV/binary files straight into `PreviewRouter` so UTF-8 buffer open never fails.
+    ///
+    /// Returns `Ok(Some(PreviewAutoKind))` when the file opened directly in the preview surface.
+    pub(crate) fn open_file_routed(
+        &mut self,
+        relative_path: &str,
+    ) -> Result<Option<crate::workbench_app::preview::ActivePreviewKind>, String> {
+        let requested = self.root.join(relative_path);
+        let path = std::fs::canonicalize(&requested)
+            .map_err(|error| format!("document could not be opened: {error}"))?;
+        if !path.starts_with(&self.root) || !path.is_file() {
+            return Err("document path is outside the active workspace".to_string());
+        }
+        let path_str = path.to_string_lossy().replace('\\', "/");
+        let mut head = [0_u8; 4096];
+        let head_len = std::fs::File::open(&path)
+            .ok()
+            .and_then(|mut f| std::io::Read::read(&mut f, &mut head).ok())
+            .unwrap_or(0);
+        let detected = crate::workbench_app::preview::state::detect_preview_kind_for_path(
+            &path_str,
+            &head[..head_len],
+        );
+        match detected {
+            Some(crate::workbench_app::preview::ActivePreviewKind::Image) => {
+                let bytes = std::fs::read(&path)
+                    .map_err(|error| format!("image read failed: {error}"))?;
+                self.preview.set_source_path(path.clone());
+                let _ = self.preview.open_image(&bytes);
+                return Ok(Some(crate::workbench_app::preview::ActivePreviewKind::Image));
+            }
+            Some(crate::workbench_app::preview::ActivePreviewKind::Svg) => {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|error| format!("SVG read failed: {error}"))?;
+                self.preview.set_source_path(path.clone());
+                let _ = self.preview.open_svg(&text);
+                return Ok(Some(crate::workbench_app::preview::ActivePreviewKind::Svg));
+            }
+            Some(crate::workbench_app::preview::ActivePreviewKind::Csv) => {
+                self.preview.set_source_path(path.clone());
+                let _ = self.preview.open_csv_file(&path);
+                return Ok(Some(crate::workbench_app::preview::ActivePreviewKind::Csv));
+            }
+            Some(crate::workbench_app::preview::ActivePreviewKind::Hex) => {
+                self.preview.set_source_path(path.clone());
+                let _ = self.preview.open_hex_file(&path);
+                return Ok(Some(crate::workbench_app::preview::ActivePreviewKind::Hex));
+            }
+            Some(crate::workbench_app::preview::ActivePreviewKind::Markdown) => {
+                let _ = self.open_file(relative_path)?;
+                let _ = self.preview_active_markdown();
+                return Ok(None);
+            }
+            None => {}
+        }
+        self.preview.clear();
+        let _ = self.open_file(relative_path)?;
+        Ok(None)
+    }
+
+    /// Opens the currently previewed file directly in the paged Hex viewer.
+    pub(crate) fn open_preview_source_as_hex(&mut self) -> Result<(), String> {
+        if let Some(path) = self.preview.source_path().map(std::path::Path::to_path_buf) {
+            return self.preview.open_hex_file(path);
+        }
+        self.preview_active_hex()
+    }
+
+    /// Resets image/SVG zoom to Fit mode.
+    pub(crate) fn reset_preview_image_fit(&mut self) {
+        self.preview.reset_image_fit();
+    }
+
     /// Opens `relative_path` and positions the active caret at 1-based `(line, col)`.
     pub(crate) fn open_file_at(
         &mut self,

@@ -3,6 +3,7 @@
 
 //! Streaming multimodal preview router: rich GFM Markdown, real Image/SVG, virtual CSV, and LRU Hex.
 
+mod helpers;
 pub(crate) mod state;
 
 use std::fs::File;
@@ -11,10 +12,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use kode_preview::{
-    CsvQueryView, CsvTableIndex, DecodedImage, FileHexSource, HEX_PAGE_BYTES, HexByteInspection,
-    HexViewer, ImageFormat, PagedHexCache, PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc,
+    CsvQueryView, CsvTableIndex, DecodedImage, FileHexSource, HexByteInspection, HexViewer,
+    ImageFormat, PagedHexCache, PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc,
     SvgPrimitive, SvgValidation, TocItem, build_rich_markdown, decode_image, detect_csv_delimiter,
-    extract_svg_primitives, format_hex_page, inspect_bytes, parse_markdown, validate_svg,
+    extract_svg_primitives, parse_markdown, validate_svg,
 };
 
 pub(crate) use self::state::{
@@ -58,6 +59,7 @@ pub(crate) enum PreviewSnapshot {
     },
     Image {
         draw_op: ImageDrawOp,
+        image_key: Option<kpui::types::ImageKey>,
         format: &'static str,
         bitmaps_released: bool,
     },
@@ -78,9 +80,10 @@ enum PreviewContent {
     },
     Csv(CsvQueryView),
     Hex(std::sync::Mutex<PagedHexCache>),
-    #[cfg_attr(not(test), allow(dead_code, reason = "Retained until released by release_offscreen_bitmaps"))]
     Image {
         decoded: Option<DecodedImage>,
+        premul_rgba: Option<Vec<u8>>,
+        image_key: Option<kpui::types::ImageKey>,
         width: u32,
         height: u32,
         format: ImageFormat,
@@ -100,9 +103,34 @@ enum PreviewContent {
 pub(crate) struct PreviewRouter {
     active: Option<PreviewContent>,
     handle: PreviewRenderHandle,
+    source_path: Option<std::path::PathBuf>,
+    image_gen: u32,
+    uploaded_image_key: Option<kpui::types::ImageKey>,
 }
 
 impl PreviewRouter {
+    /// Stores the backing file path for recovery actions such as `Open as Hex`.
+    pub(crate) fn set_source_path(&mut self, path: std::path::PathBuf) {
+        self.source_path = Some(path);
+    }
+
+    /// Returns the backing file path of the active non-buffer preview, if any.
+    pub(crate) fn source_path(&self) -> Option<&Path> {
+        self.source_path.as_deref()
+    }
+
+    /// Resets image/SVG viewport zoom back to Fit mode and centers pan.
+    pub(crate) fn reset_image_fit(&mut self) {
+        if let Some(PreviewContent::Image { viewport, .. } | PreviewContent::Svg { viewport, .. }) =
+            self.active.as_mut()
+        {
+            viewport.fit_mode = true;
+            viewport.zoom = 1.0;
+            viewport.pan_px = (0.0, 0.0);
+            viewport.pixel_grid = false;
+        }
+    }
+
     /// Parses full Markdown into a structured GFM document with TOC and scroll sync anchors.
     pub(crate) fn open_markdown(&mut self, source: &str) -> Result<(), String> {
         let preview = parse_markdown(source)
@@ -196,8 +224,18 @@ impl PreviewRouter {
                 return Err(format!("image preview decode failed: {error}"));
             }
         };
+        let premul = helpers::straight_to_premul_rgba(&decoded.rgba);
+        self.image_gen = self.image_gen.wrapping_add(1).max(1);
+        let key = kpui::types::ImageKey::new(
+            kpui::types::AssetKey::from_content(&premul),
+            kpui::types::ScopeId::from_raw(1),
+            decoded.width,
+            decoded.height,
+            kpui::types::BitmapFormat::Rgba8Premul,
+            self.image_gen,
+        );
         let viewport = ImageViewportState {
-            rgba_bytes_resident: decoded.rgba.len(),
+            rgba_bytes_resident: premul.len(),
             ..ImageViewportState::default()
         };
         self.handle.kind = ActivePreviewKind::Image;
@@ -206,9 +244,27 @@ impl PreviewRouter {
             height: decoded.height,
             format: decoded.format,
             decoded: Some(decoded),
+            premul_rgba: Some(premul),
+            image_key: Some(key),
             viewport,
         });
         Ok(())
+    }
+
+    /// Returns incremental `ImageUpdate` commands syncing the active raster preview to `SpritePool`.
+    pub(crate) fn drain_image_updates(&mut self) -> Vec<kpui::prelude::ImageUpdate> {
+        let desired = match self.active.as_ref() {
+            Some(PreviewContent::Image {
+                image_key: Some(key),
+                premul_rgba: Some(rgba),
+                width,
+                height,
+                viewport,
+                ..
+            }) if !viewport.bitmaps_released => Some((*key, *width, *height, rgba.as_slice())),
+            _ => None,
+        };
+        helpers::diff_image_updates(&mut self.uploaded_image_key, desired)
     }
 
     /// Validates and extracts bounded SVG primitives; rejects scripts, entities, and oversized files.
@@ -246,12 +302,18 @@ impl PreviewRouter {
     #[cfg_attr(not(test), allow(dead_code, reason = "Called on tab hide / minimize / memory pressure"))]
     pub(crate) fn release_offscreen_bitmaps(&mut self, current_frame: u64, max_idle_frames: u64) -> bool {
         if let Some(PreviewContent::Image {
-            decoded, viewport, ..
+            decoded,
+            premul_rgba,
+            image_key,
+            viewport,
+            ..
         }) = self.active.as_mut()
             && !viewport.bitmaps_released
             && current_frame.saturating_sub(viewport.last_visible_frame) >= max_idle_frames
         {
             *decoded = None;
+            *premul_rgba = None;
+            *image_key = None;
             viewport.mark_released();
             return true;
         }
@@ -365,12 +427,13 @@ impl PreviewRouter {
             }
             PreviewContent::Hex(cache_lock) => {
                 let mut cache = cache_lock.lock().unwrap_or_else(|e| e.into_inner());
-                Some(build_hex_snapshot(&mut cache, handle.hex_byte_offset))
+                Some(helpers::build_hex_snapshot(&mut cache, handle.hex_byte_offset))
             }
             PreviewContent::Image {
                 width,
                 height,
                 format,
+                image_key,
                 viewport,
                 ..
             } => Some(PreviewSnapshot::Image {
@@ -385,14 +448,8 @@ impl PreviewRouter {
                     nearest_neighbor: viewport.zoom > state::IMAGE_PIXEL_GRID_THRESHOLD,
                     show_pixel_grid: viewport.pixel_grid,
                 },
-                format: match format {
-                    ImageFormat::Png => "PNG",
-                    ImageFormat::Jpeg => "JPEG",
-                    ImageFormat::Bmp => "BMP",
-                    ImageFormat::Gif => "GIF",
-                    ImageFormat::WebP => "WEBP",
-                    ImageFormat::Ico => "ICO",
-                },
+                image_key: *image_key,
+                format: helpers::image_format_label(*format),
                 bitmaps_released: viewport.bitmaps_released,
             }),
             PreviewContent::Svg {
@@ -435,36 +492,6 @@ impl PreviewRouter {
             Some(PreviewContent::Error(_)) => 1,
             None => 0,
         }
-    }
-}
-
-fn build_hex_snapshot(cache: &mut PagedHexCache, byte_offset: u64) -> PreviewSnapshot {
-    let total_bytes = cache.len();
-    let page_index = byte_offset / (HEX_PAGE_BYTES as u64);
-    let total_pages = total_bytes.div_ceil(HEX_PAGE_BYTES as u64).max(1);
-    let (lines, inspector) = cache
-        .read_at_offset(byte_offset)
-        .ok()
-        .flatten()
-        .map(|(page, in_page)| {
-            let start_row = in_page / 16;
-            let formatted: Vec<String> = format_hex_page(page)
-                .lines()
-                .skip(start_row)
-                .take(HEX_WINDOW_ROWS)
-                .map(str::to_owned)
-                .collect();
-            let insp = page.bytes().get(in_page..).and_then(inspect_bytes);
-            (formatted, insp)
-        })
-        .unwrap_or_default();
-    PreviewSnapshot::Hex {
-        total_bytes,
-        offset: byte_offset,
-        page_index,
-        total_pages,
-        lines,
-        inspector,
     }
 }
 

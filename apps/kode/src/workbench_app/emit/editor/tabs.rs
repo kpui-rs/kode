@@ -72,7 +72,7 @@ fn emit_history_nav(
         back_style,
         IconId::ArrowLeft,
         back_fg,
-        command_action(context, Command::Noop),
+        command_action(context, Command::TabHistoryBack),
     );
     icon_button(
         writer,
@@ -80,7 +80,7 @@ fn emit_history_nav(
         fwd_style,
         IconId::ArrowRight,
         fwd_fg,
-        command_action(context, Command::Noop),
+        command_action(context, Command::TabHistoryForward),
     );
 }
 
@@ -230,13 +230,21 @@ fn emit_markdown_preview_toggle(
                 };
                 let fg = if disabled {
                     context.styles.text.dim
+                } else if selected {
+                    context.styles.text.white
                 } else {
                     context.styles.text.muted
                 };
                 let action = if disabled {
                     command_action(context, Command::Noop)
                 } else {
-                    command_action(context, Command::TogglePreview)
+                    match mode {
+                        PreviewMode::Source => command_action(context, Command::PreviewModeSource),
+                        PreviewMode::Split => command_action(context, Command::PreviewModeSplit),
+                        PreviewMode::Preview => {
+                            command_action(context, Command::PreviewModePreview)
+                        }
+                    }
                 };
                 icon_source_button(
                     writer,

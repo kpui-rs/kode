@@ -10,12 +10,13 @@ use crate::workbench_app::emit::common::{RenderContext, command_action, text_but
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::preview::{ImageBackdrop, ImageDrawOp, PreviewErrorCard};
 
-/// Emits the decoded raster image preview canvas and `28px` info/controls toolbar.
+/// Emits the real RGBA `image_sprite` preview canvas and `28px` info/controls toolbar.
 pub(crate) fn emit_image(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     draw_op: &ImageDrawOp,
+    image_key: Option<kpui::types::ImageKey>,
     format: &str,
     bitmaps_released: bool,
 ) {
@@ -25,38 +26,19 @@ pub(crate) fn emit_image(
     };
     writer.container(node, backdrop_style, |writer| {
         let canvas = node.child(1);
-        writer.container(canvas, context.styles.shell.editor.surface, |writer| {
-            let status = if bitmaps_released {
-                format!(
+        writer.container(canvas, context.styles.shell.dock.body, |writer| {
+            if let Some(key) = image_key
+                && !bitmaps_released
+            {
+                // Real GPU/CPU RGBA8 sprite emission via KPUI's SpritePool.
+                writer.image_sprite(canvas.child(1), key, context.styles.shell.editor.surface);
+            } else {
+                let status = format!(
                     "{format} · {}×{} px · bitmap released (offscreen)",
                     draw_op.width, draw_op.height
-                )
-            } else {
-                format!(
-                    "{format} · {}×{} px · {}%{}",
-                    draw_op.width,
-                    draw_op.height,
-                    (draw_op.zoom * 100.0).round() as i32,
-                    if draw_op.show_pixel_grid {
-                        " · 1px Grid"
-                    } else {
-                        ""
-                    }
-                )
-            };
-            writer.text_styled(canvas.child(1), context.styles.text.title, &status);
-            let mem = format!(
-                "RGBA8 {} bytes · pan ({:.0}, {:.0}) · {}",
-                draw_op.rgba_bytes,
-                draw_op.pan_px.0,
-                draw_op.pan_px.1,
-                if draw_op.nearest_neighbor {
-                    "Nearest"
-                } else {
-                    "Linear"
-                }
-            );
-            writer.text_styled(canvas.child(2), context.styles.text.dim, &mem);
+                );
+                writer.text_styled(canvas.child(2), context.styles.text.title, &status);
+            }
         });
         emit_image_toolbar(writer, context, node.child(2), draw_op, format);
     });
@@ -112,7 +94,7 @@ pub(crate) fn emit_error_card(
                         context.styles.shell.controls.button_for("以 Hex 打开", true),
                         "以 Hex 打开",
                         context.styles.text.white,
-                        command_action(context, Command::Noop),
+                        command_action(context, Command::OpenActiveAsHex),
                     );
                 }
                 if card.can_view_source {
@@ -152,7 +134,7 @@ fn emit_image_toolbar(
             context.styles.shell.controls.button_for("Fit", draw_op.fit_mode),
             "Fit",
             context.styles.text.body,
-            command_action(context, Command::Noop),
+            command_action(context, Command::ImageFitReset),
         );
     });
 }

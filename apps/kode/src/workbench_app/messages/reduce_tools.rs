@@ -152,16 +152,25 @@ fn interned_path(state: &WorkbenchState, id: u64) -> Result<String, String> {
         .ok_or_else(|| "the requested path is no longer available".to_string())
 }
 
-/// Opens a file by interned path ID, clearing any active Diff overlay first.
-pub(super) fn open_file(state: &WorkbenchState, id: u64) -> Result<(), String> {
+/// Opens a file by interned path ID, auto-routing image/SVG/CSV/binary files to Preview.
+pub(super) fn open_file(state: &mut WorkbenchState, id: u64) -> Result<(), String> {
     let path = interned_path(state, id)?;
-    with_controller(state, |controller| {
+    let (auto_preview, has_preview) = {
+        let mut controller = controller_mut(state)?;
         if controller.is_diff_toolbar_active() {
             controller.git_log_mut().close_diff();
             controller.sync_diff_active();
         }
-        controller.open_file(&path).map(|_| ())
-    })
+        let auto = controller.open_file_routed(&path)?;
+        (auto, controller.has_preview_snapshot())
+    };
+    if auto_preview.is_some() {
+        state.shell.preview_active = true;
+    } else if has_preview {
+        // Markdown auto-opened live preview for side-by-side Split mode without hiding source.
+        state.shell.preview_active = false;
+    }
+    Ok(())
 }
 
 /// Opens a file at a 1-based `(line, col)` target, clearing any active Diff overlay first.

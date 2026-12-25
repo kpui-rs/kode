@@ -41,6 +41,11 @@ pub(super) fn try_reduce_p1(
         | WorkbenchMsg::SettingsClearSearch
         | WorkbenchMsg::SettingsFocusSearch) => reduce_service_settings(state, msg).map(|()| None),
         msg @ (WorkbenchMsg::ClosePreview
+        | WorkbenchMsg::TabHistoryBack
+        | WorkbenchMsg::TabHistoryForward
+        | WorkbenchMsg::PreviewModeSet(_)
+        | WorkbenchMsg::ImageFitReset
+        | WorkbenchMsg::OpenActiveAsHex
         | WorkbenchMsg::OpenCsvPreview
         | WorkbenchMsg::OpenHexPreview
         | WorkbenchMsg::OpenImagePreview
@@ -214,6 +219,20 @@ fn reduce_preview_or_clipboard(
                 Ok(())
             })
         }
+        WorkbenchMsg::TabHistoryBack => navigate_tab_history(state, true),
+        WorkbenchMsg::TabHistoryForward => navigate_tab_history(state, false),
+        WorkbenchMsg::PreviewModeSet(mode) => set_preview_mode(state, mode),
+        WorkbenchMsg::ImageFitReset => {
+            with_controller(state, |c| {
+                c.reset_preview_image_fit();
+                Ok(())
+            })
+        }
+        WorkbenchMsg::OpenActiveAsHex => {
+            with_controller(state, |c| c.open_preview_source_as_hex())?;
+            state.shell.preview_active = true;
+            Ok(())
+        }
         WorkbenchMsg::OpenCsvPreview => {
             with_controller(state, |controller| controller.preview_active_csv())?;
             state.shell.preview_active = true;
@@ -266,6 +285,55 @@ fn reduce_preview_or_clipboard(
         }
         _ => Ok(()),
     }
+}
+
+fn navigate_tab_history(state: &mut WorkbenchState, back: bool) -> Result<(), String> {
+    let cur = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_nav_location())
+        .map(|(p, l, col)| (std::path::PathBuf::from(p), l as u32, col as u32));
+    let dest = if back {
+        state.shell.w6.tabs_ui.nav_history.go_back(cur)
+    } else {
+        state.shell.w6.tabs_ui.nav_history.go_forward(cur)
+    };
+    if let Some((path, line, col)) = dest {
+        let path_str = path.to_string_lossy().replace('\\', "/");
+        let _ = with_controller(state, |c| {
+            c.open_file_at(&path_str, u64::from(line.max(1)), u64::from(col.max(1)))
+                .map(|_| ())
+        });
+    }
+    Ok(())
+}
+
+fn set_preview_mode(
+    state: &mut WorkbenchState,
+    mode: crate::workbench_app::tabs_state::PreviewMode,
+) -> Result<(), String> {
+    use crate::workbench_app::tabs_state::PreviewMode;
+    if let Some(view_raw) = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_view_id().map(kode_core::services::ViewId::raw))
+    {
+        state.shell.w6.tabs_ui.set_preview_mode(view_raw, mode);
+    }
+    match mode {
+        PreviewMode::Source => state.shell.preview_active = false,
+        PreviewMode::Split => {
+            let _ = with_controller(state, |c| c.preview_active_markdown());
+            state.shell.preview_active = false;
+        }
+        PreviewMode::Preview => {
+            let _ = with_controller(state, |c| c.preview_active_markdown());
+            state.shell.preview_active = true;
+        }
+    }
+    Ok(())
 }
 
 /// Toggles one boolean setting atomically after its JSONC edit passes trust and parse checks.

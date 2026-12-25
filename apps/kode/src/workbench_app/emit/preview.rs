@@ -13,14 +13,14 @@ use super::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::preview::PreviewSnapshot;
 
-/// Emits the active preview surface with header bar and return-to-editor control.
+/// Emits the active preview surface stacked vertically (`header` on top, full-width `body` below).
 pub(crate) fn emit(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     snapshot: &PreviewSnapshot,
 ) {
     let node = key("kode/preview/surface");
-    writer.container(node, context.styles.shell.editor.surface, |writer| {
+    writer.container(node, context.styles.shell.dock.body, |writer| {
         emit_header(writer, context, node.child(1), context.view.preview_label);
         emit_body(writer, context, node.child(2), snapshot);
     });
@@ -50,8 +50,8 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, body: NodeKey
                 total_pages: *total_pages, lines, inspector: inspector.as_ref(),
             });
         }
-        PreviewSnapshot::Image { draw_op, format, bitmaps_released } => {
-            image::emit_image(writer, context, body, draw_op, format, *bitmaps_released);
+        PreviewSnapshot::Image { draw_op, image_key, format, bitmaps_released } => {
+            image::emit_image(writer, context, body, draw_op, *image_key, format, *bitmaps_released);
         }
         PreviewSnapshot::Svg { validation, primitive_count, zoom, backdrop } => {
             image::emit_svg(writer, context, body, *validation, *primitive_count, *zoom, *backdrop);
