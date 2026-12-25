@@ -34,28 +34,18 @@ pub(crate) enum QuickOpenAction {
     CloseActiveTab,
     /// Cycles keyboard focus to the active workspace panel.
     ToggleRightDock,
+    /// Toggles the zero-overhead `320px` Perf HUD overlay (`Ctrl+Shift+Alt+P`).
+    TogglePerfHud,
 }
 
 impl QuickOpenAction {
     /// Returns the underlying `Command` when this action maps directly without extra wiring.
-    #[allow(
-        dead_code,
-        reason = "Retained for catalog tests and direct route mapping"
-    )]
+    #[allow(dead_code, reason = "Retained for catalog tests and direct route mapping")]
     #[must_use]
     pub(crate) const fn to_command(self) -> Option<Command> {
         match self {
             Self::Command(command) => Some(command),
-            Self::SwitchMode(_)
-            | Self::OpenFindInFile
-            | Self::OpenReplaceInFile
-            | Self::GoToDefinition
-            | Self::SetThemeDark
-            | Self::SetThemeLight
-            | Self::Undo
-            | Self::Redo
-            | Self::CloseActiveTab
-            | Self::ToggleRightDock => None,
+            _ => None,
         }
     }
 }
@@ -441,6 +431,7 @@ pub(crate) const COMMANDS: &[PaletteCommand] = &[
         keywords: "focus editor",
         action: QuickOpenAction::Command(Command::FocusEditor),
     },
+    PaletteCommand { id: "dev.toggle_perf_hud", title: "Dev: Toggle Perf HUD", category: "开发", shortcut: "Ctrl+Shift+Alt+P", keywords: "perf hud profiler telemetry fps", action: QuickOpenAction::TogglePerfHud },
 ];
 
 /// Filters and ranks built-in commands against `query`, returning up to `limit` matches.

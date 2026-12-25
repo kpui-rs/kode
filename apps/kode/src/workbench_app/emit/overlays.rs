@@ -15,6 +15,7 @@ pub(crate) mod lsp_popups;
 mod menu;
 pub(crate) mod modal_dialog;
 pub(crate) mod mru_switcher;
+pub(crate) mod perf_hud;
 pub(crate) mod plugin_consent;
 pub(crate) mod project_switcher;
 pub(crate) mod push_preview;
@@ -33,6 +34,7 @@ use super::common::RenderContext;
 
 /// Emits overlays after the base shell so their interactive nodes paint last.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let _emit_guard = crate::workbench_app::telemetry::EmitPhaseGuard::enter();
     menu::emit(writer, context);
     terminal_menu::emit(writer, context);
     explorer_menu::emit(writer, context);
@@ -106,6 +108,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     emit_feedback_overlays(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);
+    perf_hud::emit_perf_hud(writer, context, &context.shell.w6.telemetry);
 }
 
 /// Emits live right-top Toast stack (bridging `shell.notice`) and any active consent modal.
