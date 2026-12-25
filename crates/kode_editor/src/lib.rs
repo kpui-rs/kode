@@ -22,6 +22,7 @@ pub mod minimap;
 pub mod modal;
 pub mod multicursor;
 pub mod navigation;
+pub mod selection_gesture;
 pub mod symbols;
 pub mod syntax;
 pub mod view;
@@ -69,6 +70,10 @@ pub use multicursor::{
     MultiCursorEditOutcome, SelectionSet,
 };
 pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
+pub use selection_gesture::{
+    ClickGranularity, ContextMenuAnchor, EditorPointerSession, HorizontalStep, PendingSelection,
+    PointerGestureModifiers, RowMetrics, RowXCluster, RowXLayout, SelectionMode, VerticalStep,
+};
 pub use symbols::LocalSymbolIndex;
 pub use syntax::{
     FastLexer, HighlightCache, Language, LanguageResolution, MAX_LEX_LINES_PER_STEP,
