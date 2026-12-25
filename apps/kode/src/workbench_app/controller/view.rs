@@ -10,16 +10,6 @@ mod tabs;
 pub(crate) use self::explorer_cache::{ExplorerProjectionCache, ExplorerProjectionKey};
 pub(crate) use self::pane_heights::CommittedPaneHeights;
 
-/// Transitional shim for `input/wheel.rs` until `WP-CORE-3b` migrates wheel handling to node events.
-pub(crate) fn terminal_visible_rows_for_area(
-    viewport_height: f32,
-    drawer: crate::workbench_app::shell_state::DrawerMode,
-    diff_toolbar: bool,
-    area: crate::workbench_app::shell_state::DockArea,
-) -> usize {
-    CommittedPaneHeights::default().terminal_visible_rows(viewport_height, drawer, diff_toolbar, area)
-}
-
 use super::super::editor::DocumentTab;
 use super::super::model::InspectSummary;
 use super::KodeWorkbench;

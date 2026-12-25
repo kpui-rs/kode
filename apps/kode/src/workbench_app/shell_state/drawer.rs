@@ -103,32 +103,6 @@ pub(crate) fn effective_side_docks(
     requested
 }
 
-/// Transitional row-count estimator retained only for `WP-CORE-3a` panel callers.
-pub(crate) fn side_dock_visible_rows(
-    viewport_height: f32,
-    drawer: DrawerMode,
-    diff_toolbar: bool,
-    header_overhead_px: f32,
-    row_height_px: f32,
-) -> usize {
-    if drawer == DrawerMode::FullBody || !viewport_height.is_finite() || row_height_px <= 0.0 {
-        return 0;
-    }
-    let bottom_h = if drawer == DrawerMode::Split {
-        split_bottom_height(viewport_height, diff_toolbar)
-    } else {
-        0.0
-    };
-    let available = (viewport_height
-        - TOP_BAR
-        - STATUSBAR_HEIGHT_PX
-        - VERTICAL_CHROME_GAPS_PX
-        - bottom_h
-        - header_overhead_px)
-        .max(row_height_px);
-    (available / row_height_px).floor().max(1.0) as usize
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

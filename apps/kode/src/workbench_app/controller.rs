@@ -46,7 +46,7 @@ pub(crate) use self::git_log::{
     CommitMenuExecution, DIFF_HORIZONTAL_SCROLL_COLS, DiffViewData, GitLogController,
     GitLogViewData,
 };
-pub(crate) use self::view::{CommittedPaneHeights, terminal_visible_rows_for_area};
+pub(crate) use self::view::CommittedPaneHeights;
 pub(crate) use self::w8_split_view::SecondaryPaneView;
 use super::clipboard::FileClipboard;
 #[cfg(test)]

@@ -22,8 +22,7 @@ pub(crate) use self::statusbar_prefs::{
 pub(crate) use self::drawer::{
     DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
     EDITOR_SURFACE_PAD_TOP_PX, STATUSBAR_HEIGHT_PX, SideDockVisibility, TABBAR_HEIGHT_PX,
-    VERTICAL_CHROME_GAPS_PX, drawer_mode, effective_side_docks, side_dock_visible_rows,
-    split_bottom_height,
+    VERTICAL_CHROME_GAPS_PX, drawer_mode, effective_side_docks, split_bottom_height,
 };
 use std::collections::BTreeSet;
 
