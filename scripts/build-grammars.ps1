@@ -1,0 +1,71 @@
+# @author kongweiguang
+# Compiles the 10 first-batch upstream tree-sitter grammar crates from the Cargo registry
+# cache into external Helix-style grammars/<lang>.dll packs beside kode.exe.
+param(
+    [string]$OutDir = "target\release\grammars",
+    [string]$RegistrySrc = (Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName),
+    [string[]]$Only = @()
+)
+
+$ErrorActionPreference = "Stop"
+
+if (-not $RegistrySrc -or -not (Test-Path $RegistrySrc)) {
+    throw "Cargo registry src directory not found: $RegistrySrc"
+}
+
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (-not (Test-Path $vswhere)) {
+    throw "vswhere.exe not found; Visual Studio C++ Build Tools are required."
+}
+$vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+if (-not (Test-Path $vcvars)) {
+    throw "vcvars64.bat not found at $vcvars"
+}
+
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$absOut = (Resolve-Path $OutDir).Path
+
+$grammars = @(
+    @{ Lang = "rust";       Crate = "tree-sitter-rust-0.24.2";       Sub = "";                      Export = "tree_sitter_rust";       Files = @("src\parser.c", "src\scanner.c") },
+    @{ Lang = "toml";       Crate = "adot-tree-sitter-toml-0.1.0";   Sub = "";                      Export = "tree_sitter_toml";       Files = @("src\parser.c", "src\scanner.c") },
+    @{ Lang = "json";       Crate = "tree-sitter-json-0.24.8";       Sub = "";                      Export = "tree_sitter_json";       Files = @("src\parser.c") },
+    @{ Lang = "markdown";   Crate = "tree-sitter-md-0.5.3";          Sub = "tree-sitter-markdown";  Export = "tree_sitter_markdown";   Files = @("src\parser.c", "src\scanner.c") },
+    @{ Lang = "typescript"; Crate = "tree-sitter-typescript-0.23.2"; Sub = "typescript";            Export = "tree_sitter_typescript"; Files = @("src\parser.c", "src\scanner.c") },
+    @{ Lang = "python";     Crate = "tree-sitter-python-0.25.0";     Sub = "";                      Export = "tree_sitter_python";     Files = @("src\parser.c", "src\scanner.c") },
+    @{ Lang = "c";          Crate = "tree-sitter-c-0.24.2";          Sub = "";                      Export = "tree_sitter_c";          Files = @("src\parser.c") },
+    @{ Lang = "bash";       Crate = "tree-sitter-bash-0.25.1";       Sub = "";                      Export = "tree_sitter_bash";       Files = @("src\parser.c", "src\scanner.c") },
+    @{ Lang = "yaml";       Crate = "tree-sitter-yaml-0.7.2";        Sub = "";                      Export = "tree_sitter_yaml";       Files = @("src\parser.c", "src\scanner.c", "src\schema.core.c", "src\schema.json.c", "src\schema.legacy.c") },
+    @{ Lang = "html";       Crate = "tree-sitter-html-0.23.2";       Sub = "";                      Export = "tree_sitter_html";       Files = @("src\parser.c", "src\scanner.c") }
+)
+
+if ($Only.Count -gt 0) {
+    $grammars = $grammars | Where-Object { $Only -contains $_.Lang }
+}
+
+$objDir = Join-Path $absOut "_obj"
+New-Item -ItemType Directory -Force -Path $objDir | Out-Null
+
+foreach ($g in $grammars) {
+    $base = Join-Path $RegistrySrc $g.Crate
+    if ($g.Sub) { $base = Join-Path $base $g.Sub }
+    if (-not (Test-Path $base)) {
+        throw "Grammar crate source missing: $base"
+    }
+    $srcDir = Join-Path $base "src"
+    $sources = ($g.Files | ForEach-Object { "`"$(Join-Path $base $_)`"" }) -join " "
+    $dllOut = Join-Path $absOut "$($g.Lang).dll"
+    $langObj = Join-Path $objDir $g.Lang
+    New-Item -ItemType Directory -Force -Path $langObj | Out-Null
+    $cmd = "call `"$vcvars`" >nul && cl.exe /nologo /LD /O2 /MD /I`"$srcDir`" /Fo`"$langObj\\`" $sources /link /EXPORT:$($g.Export) /OUT:`"$dllOut`" /IMPLIB:`"$langObj\$($g.Lang).lib`""
+    Write-Host "Building $($g.Lang).dll ..."
+    cmd.exe /c $cmd
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed building $($g.Lang).dll (exit=$LASTEXITCODE)"
+    }
+    $size = (Get-Item $dllOut).Length
+    Write-Host ("  OK {0}.dll ({1:N0} bytes)" -f $g.Lang, $size)
+}
+
+Remove-Item -Recurse -Force $objDir -ErrorAction SilentlyContinue
+Write-Host "All $($grammars.Count) grammar DLL(s) built in $absOut"

@@ -1,0 +1,147 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Integration tests for pure-C `tree-sitter 0.26.11` runtime, confined DLL loader,
+//! incremental `ts_tree_edit`, `.scm` query bundles, and graceful `FastLexer` fallback.
+
+use std::path::PathBuf;
+
+use super::{
+    FIRST_BATCH_LANGUAGES, GrammarLoadError, GrammarRegistry, GrammarStatus, LoadedGrammar,
+    PluggableSyntaxEngine, TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_NUMBER, TOKEN_STRING,
+    TreeSitterEngine, TsInputEdit, TsPoint, confine_grammar_dll_path,
+};
+
+fn workspace_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+}
+
+#[test]
+fn confine_rejects_traversal_and_invalid_language_ids() {
+    let tmp = std::env::temp_dir().join("kode_ts_confine_test");
+    let _ = std::fs::create_dir_all(&tmp);
+    assert!(matches!(
+        confine_grammar_dll_path(&tmp, "../evil"),
+        Err(GrammarLoadError::InvalidLanguageId(_))
+    ));
+    assert!(matches!(
+        confine_grammar_dll_path(&tmp, "Rust"),
+        Err(GrammarLoadError::InvalidLanguageId(_))
+    ));
+    assert!(matches!(
+        confine_grammar_dll_path(&tmp, "a/b"),
+        Err(GrammarLoadError::InvalidLanguageId(_))
+    ));
+    assert!(matches!(
+        confine_grammar_dll_path(&tmp, "nonexistent_lang"),
+        Err(GrammarLoadError::Missing(_))
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn missing_dll_falls_back_gracefully_to_fast_lexer() {
+    let tmp = std::env::temp_dir().join("kode_ts_empty_grammars");
+    let _ = std::fs::create_dir_all(&tmp);
+    let queries = workspace_root().join("apps").join("kode").join("assets").join("queries");
+    let engine = TreeSitterEngine::new(GrammarRegistry::new(&tmp, queries));
+    let status = engine.status("rust");
+    assert_eq!(status, GrammarStatus::Missing);
+    assert_eq!(status.statusbar_key(), "syntax-backend-fallback-missing");
+    let spans = engine.highlight_line("rs", "fn main() {}", None);
+    assert!(spans.iter().any(|s| s.token_kind == TOKEN_KEYWORD));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn all_ten_first_batch_query_files_exist() {
+    let queries = workspace_root().join("apps").join("kode").join("assets").join("queries");
+    assert_eq!(FIRST_BATCH_LANGUAGES.len(), 10);
+    for lang in FIRST_BATCH_LANGUAGES {
+        let scm = queries.join(lang).join("highlights.scm");
+        assert!(scm.is_file(), "missing query file: {}", scm.display());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn real_rust_dll_parses_queries_and_handles_incremental_edit() {
+    let grammars_dir = workspace_root().join("target").join("release").join("grammars");
+    let dll = grammars_dir.join("rust.dll");
+    if !dll.is_file() {
+        return;
+    }
+    let scm_path = workspace_root()
+        .join("apps")
+        .join("kode")
+        .join("assets")
+        .join("queries")
+        .join("rust")
+        .join("highlights.scm");
+    let scm = std::fs::read_to_string(scm_path).unwrap_or_default();
+    let grammar = LoadedGrammar::load(&grammars_dir, "rust", Some(&scm))
+        .unwrap_or_else(|err| panic!("failed to load rust.dll: {err:?}"));
+    assert!((13..=15).contains(&grammar.abi_version()));
+    assert!(grammar.has_query(), "rust/highlights.scm failed to compile");
+
+    let mut doc = grammar
+        .new_document()
+        .unwrap_or_else(|| panic!("expected TsDocument"));
+    let src = "// greeting\nfn main() { let s = \"hi\"; let n = 42; }\n";
+    assert!(doc.parse(src));
+    let spans = grammar.query_spans(&doc, 0, src.len());
+    assert!(spans.iter().any(|s| s.token_kind == TOKEN_COMMENT));
+    assert!(spans.iter().any(|s| s.token_kind == TOKEN_KEYWORD));
+    assert!(spans.iter().any(|s| s.token_kind == TOKEN_STRING));
+    assert!(spans.iter().any(|s| s.token_kind == TOKEN_NUMBER));
+
+    // Apply incremental edit replacing `42` with `1337` and verify re-parse updates span end.
+    let edited = "// greeting\nfn main() { let s = \"hi\"; let n = 1337; }\n";
+    let start = src.find("42").unwrap_or(0) as u32;
+    doc.edit(TsInputEdit {
+        start_byte: start,
+        old_end_byte: start + 2,
+        new_end_byte: start + 4,
+        start_point: TsPoint { row: 1, column: start - 12 },
+        old_end_point: TsPoint { row: 1, column: start - 10 },
+        new_end_point: TsPoint { row: 1, column: start - 8 },
+    });
+    assert!(doc.parse(edited));
+    let updated = grammar.query_spans(&doc, 0, edited.len());
+    assert!(
+        updated
+            .iter()
+            .any(|s| s.token_kind == TOKEN_NUMBER && s.byte_len() == 4)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn all_ten_grammar_dlls_load_and_validate_abi() {
+    let grammars_dir = workspace_root().join("target").join("release").join("grammars");
+    let queries_dir = workspace_root().join("apps").join("kode").join("assets").join("queries");
+    let mut failures = Vec::new();
+    for lang in FIRST_BATCH_LANGUAGES {
+        let dll = grammars_dir.join(format!("{lang}.dll"));
+        if !dll.is_file() {
+            continue;
+        }
+        let scm = std::fs::read_to_string(queries_dir.join(lang).join("highlights.scm")).ok();
+        let grammar = LoadedGrammar::load(&grammars_dir, lang, scm.as_deref())
+            .unwrap_or_else(|err| panic!("failed to load {lang}.dll: {err:?}"));
+        assert!(
+            (13..=15).contains(&grammar.abi_version()),
+            "{lang}.dll ABI out of range: {}",
+            grammar.abi_version()
+        );
+        if let Some((offset, code)) = grammar.query_error() {
+            let src = scm.as_deref().unwrap_or("");
+            let near = &src[offset as usize..src.len().min(offset as usize + 40)];
+            failures.push(format!("{lang}: err={code} @{offset} near {near:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "query errors:\n{}", failures.join("\n"));
+}

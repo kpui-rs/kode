@@ -13,6 +13,9 @@ pub mod color_literal;
 pub(crate) mod lexer_fast;
 pub mod oklch;
 pub mod query_map;
+pub mod ts_engine;
+pub mod ts_loader_win32;
+pub mod ts_types;
 mod source;
 mod stream;
 pub mod tokens;
@@ -28,6 +31,12 @@ pub use lexer_fast::{FastLexer, Language, LanguageResolution};
 pub use query_map::{
     HighlightQueryTable, PlainFallbackEngine, PluggableSyntaxEngine, capture_to_token_kind,
     load_query_table_or_default,
+};
+pub use ts_engine::{FIRST_BATCH_LANGUAGES, GrammarRegistry, GrammarStatus, TreeSitterEngine};
+pub use ts_loader_win32::{
+    GrammarLoadError, LoadedGrammar, MAX_QUERY_RANGE_BYTES, TREE_SITTER_LANGUAGE_VERSION,
+    TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION, TsDocument, TsInputEdit, TsPoint,
+    confine_grammar_dll_path,
 };
 pub use source::{SyntaxError, SyntaxSource};
 pub use tokens::{
@@ -204,6 +213,10 @@ pub trait SyntaxBackend: core::fmt::Debug + Send + Sync {
         self.tokenize_line(fragment, state_in, out)
     }
 }
+
+#[cfg(test)]
+#[path = "syntax/tests_treesitter.rs"]
+mod tests_treesitter;
 
 #[cfg(test)]
 mod tests {

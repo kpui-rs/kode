@@ -1,6 +1,7 @@
-; Markdown highlight query captures
+; Markdown highlight query captures (block grammar)
 (atx_heading) @keyword
-(inline_link) @string
-(code_span) @code
+(setext_heading) @keyword
 (fenced_code_block) @code
-(emphasis) @type
+(indented_code_block) @code
+(block_quote) @comment
+(link_destination) @string

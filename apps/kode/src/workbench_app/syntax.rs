@@ -9,6 +9,8 @@ use kode_editor::{
 };
 use kpui::types::text_span::compute_grapheme_boundaries;
 
+mod treesitter;
+
 use super::grapheme::{
     MAX_SINGLE_CLUSTER_BYTES, ceil_grapheme_boundary, offset_at_grapheme_col, prev_editing_boundary,
 };
@@ -253,7 +255,8 @@ fn trim_to_utf8_boundaries(bytes: &[u8]) -> (String, usize) {
 
 /// Projects one line into non-overlapping semantic ranges on exact grapheme boundaries.
 ///
-/// Lines exceeding `kode_editor::syntax::MAX_MINIFIED_LINE_CHARS` degrade cleanly to plain text.
+/// Prefers an ABI-validated external `grammars/<lang>.dll` via `TreeSitterEngine` when present,
+/// falling back cleanly to `FastLexer` (or plain text above `MAX_MINIFIED_LINE_CHARS`).
 pub(crate) fn syntax_line(
     path: &str,
     text: &str,
@@ -261,7 +264,12 @@ pub(crate) fn syntax_line(
 ) -> Result<Vec<SyntaxSpanView>, String> {
     let language = resolve_editor_language(path);
     let mut highlights = Vec::new();
-    if let Some(lexer) = language.map(FastLexer::new) {
+    if let Some(lang) = language
+        && text.chars().count() <= kode_editor::syntax::MAX_MINIFIED_LINE_CHARS
+        && let Some(spans) = treesitter::highlight_line(lang, text)
+    {
+        highlights = spans;
+    } else if let Some(lexer) = language.map(FastLexer::new) {
         *state = lexer.tokenize_line_capped(text, *state, &mut highlights);
     }
     grapheme_safe_spans(text, &highlights, path)

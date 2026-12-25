@@ -3,4 +3,4 @@
 (string) @string
 (number) @number
 (pair key: (string) @property)
-["true" "false" "null"] @keyword
+[(true) (false) (null)] @keyword

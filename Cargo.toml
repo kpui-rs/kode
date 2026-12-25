@@ -35,6 +35,7 @@ png = "=0.18.1"
 zune-jpeg = "=0.5.15"
 pulldown-cmark = "=0.13.4"
 regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "syntax", "meta", "nfa-thompson", "nfa-pikevm", "hybrid", "dfa-onepass", "perf-literal", "unicode-case", "unicode-perl"] }
+cc = "=1.15.0"
 
 kode_core = { path = "crates/kode_core", version = "0.1.0" }
 kode_buffer = { path = "crates/kode_buffer", version = "0.1.0" }

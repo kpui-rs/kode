@@ -13,4 +13,5 @@
 (macro_invocation macro: (identifier) @function.macro)
 (attribute_item) @attribute
 (identifier) @variable
-["fn" "let" "mut" "pub" "impl" "struct" "enum" "trait" "match" "if" "else" "for" "while" "loop" "return" "use" "mod" "const" "static" "async" "await" "where"] @keyword
+(mutable_specifier) @keyword
+["fn" "let" "pub" "impl" "struct" "enum" "trait" "match" "if" "else" "for" "while" "loop" "return" "use" "mod" "const" "static" "async" "where"] @keyword
