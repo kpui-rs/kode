@@ -176,7 +176,7 @@ pub(super) fn reduce_g3(
                     let file_index = (raw_payload & 0xFFFF_FFFF) as usize; // TOKEN-ALLOW: 32-bit payload mask
                     let current_low_gen = c.git_log().repo_gen() & 0xFFFF_FFFF; // TOKEN-ALLOW: 32-bit gen mask
                     if expected_gen == 0 || expected_gen != current_low_gen {
-                        return Err("未提交更改快照已过期，请刷新后重试".to_owned());
+                        return Err(crate::workbench_app::i18n::tr("git-uncommitted-stale-short"));
                     }
                     let req = c
                         .git_log()
