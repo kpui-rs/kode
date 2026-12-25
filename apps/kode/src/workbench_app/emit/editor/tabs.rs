@@ -2,7 +2,7 @@
 
 //! Tab rail windowing, intrinsic width budgeting, and dirty-dot marker helpers.
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
 
 use super::super::common::RenderContext;
 use crate::workbench_app::model::TabView;
@@ -18,6 +18,39 @@ pub(super) fn emit_tab(
     parent: NodeKey,
     label_cap: usize,
 ) {
+    emit_tab_with_context(writer, context, tab, parent, label_cap, None);
+}
+
+/// Emits one tab with an optional secondary-click (right-click) context menu binding.
+pub(super) fn emit_tab_with_context(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    tab: &TabView,
+    parent: NodeKey,
+    label_cap: usize,
+    secondary_action: Option<BoundAction>,
+) {
+    emit_tab_in_pane(
+        writer,
+        context,
+        tab,
+        parent,
+        label_cap,
+        true,
+        secondary_action,
+    );
+}
+
+/// Emits one tab inside a pane, gating its top accent bar on `pane_focused` for split clarity.
+pub(super) fn emit_tab_in_pane(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    tab: &TabView,
+    parent: NodeKey,
+    label_cap: usize,
+    pane_focused: bool,
+    secondary_action: Option<BoundAction>,
+) {
     let node = parent.child(tab.view_id.raw());
     let is_active = tab.active && context.view.diff.is_none();
     let style = if is_active {
@@ -28,7 +61,10 @@ pub(super) fn emit_tab(
     let display_label = truncate_tab_label(&tab.label, label_cap);
     writer.begin_container(node, style);
     writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
-    let accent = if is_active {
+    if let Some(action) = secondary_action {
+        writer.on_secondary_click(action);
+    }
+    let accent = if is_active && pane_focused {
         context.styles.shell.editor.tab_accent
     } else {
         context.styles.shell.editor.tab_accent_idle
@@ -265,5 +301,13 @@ mod tests {
         let (range, hidden) = visible_tab_window(&tabs, clean_total + 4.0, 28);
         assert_eq!(range.len(), 1);
         assert_eq!(hidden, 1);
+    }
+
+    #[test]
+    fn truncate_and_fit_preserve_unicode_boundaries() {
+        assert_eq!(truncate_tab_label("你好世界.rs", 4), "你好世…");
+        assert_eq!(truncate_tab_label("main.rs", 28), "main.rs");
+        let fitted = fit_tab_label_chars("very_long_filename_here.rs", 28, 120.0);
+        assert!((2..28).contains(&fitted));
     }
 }
