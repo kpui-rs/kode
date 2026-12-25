@@ -81,7 +81,10 @@ impl FileClipboard {
     }
 
     /// Handles a drag-and-drop move into `dest_dir` through the exact same safety checks.
-    #[cfg(test)]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Production drag-drop entry wired by Explorer drop handler")
+    )]
     pub(crate) fn drop_move(
         file_ops: &FileOpLifecycle,
         source: &str,

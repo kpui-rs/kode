@@ -3,6 +3,7 @@
 
 //! Decoupled multi-session terminal slot backed by `TerminalSessionManager`.
 
+mod cwd_actions;
 mod keymap;
 mod mirror;
 pub(crate) mod palette;
@@ -58,6 +59,7 @@ pub(crate) struct TerminalSlot {
     last_synced_resize: Option<(TerminalSessionId, u16, u16)>,
     workspace_root: Option<PathBuf>,
     workspace_gen: u64,
+    session_cwds: BTreeMap<TerminalSessionId, PathBuf>,
     active_shell_command: Option<String>,
     pub(self) selection: TerminalSelection,
     pub(self) selection_session: Option<TerminalSessionId>,
@@ -85,6 +87,7 @@ impl TerminalSlot {
             last_synced_resize: None,
             workspace_root: None,
             workspace_gen: 0,
+            session_cwds: BTreeMap::new(),
             active_shell_command: None,
             selection: TerminalSelection::new(),
             selection_session: None,
@@ -166,26 +169,24 @@ impl TerminalSlot {
             return Err("stale workspace generation for terminal spawn".to_string());
         };
         let working_dir = resolved.working_dir;
+        let recorded_cwd = working_dir.clone();
         let (cols, rows) = self.desired_size;
         let id = match transport {
-            TerminalTransport::Helper { command } => {
-                let id =
-                    self.manager
-                        .spawn_helper_session_in_async(command, cols, rows, working_dir);
-                ensure_defined_id(id)?
-            }
-            TerminalTransport::ConPty { command } => {
-                let id =
-                    self.manager
-                        .spawn_conpty_session_in_async(command, cols, rows, working_dir);
-                ensure_defined_id(id)?
-            }
+            TerminalTransport::Helper { command } => ensure_defined_id(
+                self.manager.spawn_helper_session_in_async(command, cols, rows, working_dir),
+            )?,
+            TerminalTransport::ConPty { command } => ensure_defined_id(
+                self.manager.spawn_conpty_session_in_async(command, cols, rows, working_dir),
+            )?,
             TerminalTransport::LoopbackForTests => {
                 let session = TerminalSession::loopback_for_tests(cols, rows, Arc::new(|| {}));
                 self.manager.insert_session(session)
             }
         };
         let _ = self.manager.set_active_session(id);
+        if let Some(dir) = recorded_cwd {
+            self.session_cwds.insert(id, dir);
+        }
         self.mirrors
             .entry(id)
             .or_insert_with(|| TermScreenMirror::new(cols, rows));
@@ -211,12 +212,8 @@ impl TerminalSlot {
             return Ok(());
         }
         self.active_shell_command = Some(command.to_string());
-        self.open_in(
-            native_transport_for_command(command),
-            workspace_root,
-            workspace_gen,
-        )
-        .map(|_| ())
+        let transport = native_transport_for_command(command);
+        self.open_in(transport, workspace_root, workspace_gen).map(|_| ())
     }
 
     /// Opens a new session running the requested shell command in the current workspace root.

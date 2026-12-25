@@ -167,6 +167,13 @@ impl ExplorerOpsController {
                 self.state.close_context_menu();
                 Ok(ExplorerMenuDispatch::CopyClipboardText(target.path))
             }
+            ExplorerMenuAction::CopyAsPrompt => {
+                self.state.close_context_menu();
+                Ok(ExplorerMenuDispatch::CopyClipboardText(format!(
+                    "`{}`",
+                    target.path
+                )))
+            }
             ExplorerMenuAction::OpenInTerminal => {
                 let abs = self.state.resolve_absolute_path(&base_dir, expected_gen)?;
                 self.state.close_context_menu();

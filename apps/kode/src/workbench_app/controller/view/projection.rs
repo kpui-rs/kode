@@ -164,7 +164,7 @@ impl KodeWorkbench {
         }
     }
 
-    /// Applies live Git badges and windows Explorer rows from the full snapshot at `scroll_offset`.
+    /// Applies live Git badges via generation-gated cache and slices only visible rows.
     fn explorer_projection(
         &self,
         viewport_height: f32,
@@ -175,14 +175,27 @@ impl KodeWorkbench {
         if !self.explorer.is_mounted() || drawer == DrawerMode::FullBody {
             return (Vec::new(), 0);
         }
-        let mut rows = self.explorer.snapshot().rows;
-        for row in &mut rows {
-            if let Some(status) = self.git.status_for(&row.path) {
-                row.status = status;
-                row.badge = status.badge_text();
+        let key = super::ExplorerProjectionKey {
+            workspace_gen: self.workspace_gen(),
+            index_gen: self.explorer.index_gen(),
+            git_gen: self.git.git_gen(),
+            diag_gen: self.lsp.diagnostics_count() as u64,
+            dirty_set_rev: 0,
+            filter_rev: 0,
+            compact_folders: true,
+        };
+        let mut cache = self.explorer_cache.borrow_mut();
+        let rows = cache.get_or_rebuild(key, || {
+            let mut rows = self.explorer.snapshot().rows;
+            for row in &mut rows {
+                if let Some(status) = self.git.status_for(&row.path) {
+                    row.status = status;
+                    row.badge = status.badge_text();
+                }
             }
-        }
-        crate::explorer::propagate_dirty_status(&mut rows);
+            crate::explorer::propagate_dirty_status(&mut rows);
+            rows
+        });
         let total = rows.len();
         let visible_rows = explorer_visible_rows(viewport_height, drawer, diff_toolbar);
         let vp = crate::workbench_app::shell_state::ListViewport::new(
@@ -192,8 +205,7 @@ impl KodeWorkbench {
             total,
         );
         let range = vp.visible_range();
-        let slice: Vec<_> = rows.drain(range).collect();
-        (slice, total)
+        (rows[range].to_vec(), total)
     }
 
     /// Projects only the viewport-bounded search rows directly from the full retained hit list.

@@ -49,6 +49,7 @@ fn context_menu_contains_all_eleven_required_actions_in_order() {
         (ExplorerMenuAction::Paste, "粘贴"),
         (ExplorerMenuAction::CopyPath, "复制路径"),
         (ExplorerMenuAction::CopyRelativePath, "复制相对路径"),
+        (ExplorerMenuAction::CopyAsPrompt, "作为提示词复制"),
         (ExplorerMenuAction::OpenInTerminal, "在终端打开"),
         (
             ExplorerMenuAction::RevealInFileManager,

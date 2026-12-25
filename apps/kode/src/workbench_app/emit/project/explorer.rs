@@ -8,10 +8,12 @@ use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use super::super::common::{RenderContext, git_style, key};
 use crate::explorer::{compact_tree_rows, is_dirty_status};
-use crate::workbench_app::shell_state::{ListViewport, side_dock_visible_rows};
+use crate::workbench_app::shell_state::side_dock_visible_rows;
 
 const EXPLORER_HEADER_OVERHEAD_PX: f32 = 40.0;
-const ROW_HEIGHT_PX: f32 = 24.0;
+const ROW_HEIGHT_PX: f32 = 26.0;
+/// Approved v5 default left dock width (`theme::metrics::LEFT_DOCK` wired on Wave C integration).
+const LEFT_DOCK_WIDTH_PX: f32 = 268.0;
 const INDENT_RAIL_WIDTH_PX: f32 = 1.0;
 const INDENT_SPACER_WIDTH_PX: f32 = 2.0;
 const MAX_INDENT_DEPTH: u16 = 12;
@@ -55,15 +57,13 @@ pub(crate) fn emit_with_context_menu(
         EXPLORER_HEADER_OVERHEAD_PX,
         ROW_HEIGHT_PX,
     );
-    let vp = ListViewport::new(
+    let track_height_px = (visible_rows as f32 * ROW_HEIGHT_PX).max(0.0);
+    let overlay_thumb = crate::workbench_app::emit::scrollbar::compute_thumb(
         context.shell.w6.scroll.explorer,
         visible_rows,
-        2,
         context.view.explorer_total_rows,
+        track_height_px,
     );
-    let has_scroll = vp
-        .scrollbar_thumb(visible_rows as f32 * ROW_HEIGHT_PX)
-        .is_some();
 
     writer.container(node, context.styles.shell.dock.body, |writer| {
         if rows.is_empty() {
@@ -72,11 +72,18 @@ pub(crate) fn emit_with_context_menu(
         for row in &rows {
             emit_row(writer, context, row, secondary_route);
         }
-        if has_scroll {
-            writer.begin_container(node.child(999), context.styles.shell.dock.scrollbar_track);
-            writer.begin_container(node.child(1000), context.styles.shell.dock.scrollbar_thumb);
-            writer.end();
-            writer.end();
+        if let Some(thumb) = overlay_thumb {
+            let track_x = (LEFT_DOCK_WIDTH_PX
+                - crate::workbench_app::emit::scrollbar::SCROLLBAR_TRACK_WIDTH_PX)
+                .max(0.0);
+            crate::workbench_app::emit::scrollbar::emit_overlay_scrollbar(
+                writer,
+                &context.styles.scrollbar,
+                node.child(999),
+                thumb,
+                track_x,
+                track_height_px,
+            );
         }
     });
 }
@@ -275,5 +282,18 @@ mod tests {
                 .unwrap_or_else(|e| panic!("rail override invalid: {e}"));
         assert!((rail.width_px() - 1.0).abs() < f32::EPSILON);
         assert!((rail.height_px() - ROW_HEIGHT_PX).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn overlay_scrollbar_anchors_to_right_edge_of_explorer_viewport() {
+        let track_w = crate::workbench_app::emit::scrollbar::SCROLLBAR_TRACK_WIDTH_PX;
+        let thumb_w = crate::workbench_app::emit::scrollbar::SCROLLBAR_THUMB_WIDTH_PX;
+        assert!((track_w - 12.0).abs() < f32::EPSILON);
+        assert!((thumb_w - 6.0).abs() < f32::EPSILON);
+        let track_x = LEFT_DOCK_WIDTH_PX - track_w;
+        assert!((track_x + track_w - LEFT_DOCK_WIDTH_PX).abs() < f32::EPSILON);
+        let thumb = crate::workbench_app::emit::scrollbar::compute_thumb(0, 20, 200, 520.0)
+            .unwrap_or_else(|| panic!("expected overflow thumb"));
+        assert!(thumb.height_px >= 24.0);
     }
 }

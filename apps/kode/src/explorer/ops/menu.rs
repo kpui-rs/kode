@@ -14,6 +14,7 @@ pub(crate) enum ExplorerMenuAction {
     Paste,
     CopyPath,
     CopyRelativePath,
+    CopyAsPrompt,
     OpenInTerminal,
     RevealInFileManager,
 }
@@ -89,6 +90,13 @@ pub(crate) const EXPLORER_CONTEXT_MENU: &[ExplorerMenuDescriptor] = &[
     ExplorerMenuDescriptor {
         action: ExplorerMenuAction::CopyRelativePath,
         label: "复制相对路径",
+        shortcut: "",
+        requires_non_root: true,
+        requires_clipboard: false,
+    },
+    ExplorerMenuDescriptor {
+        action: ExplorerMenuAction::CopyAsPrompt,
+        label: "作为提示词复制",
         shortcut: "",
         requires_non_root: true,
         requires_clipboard: false,

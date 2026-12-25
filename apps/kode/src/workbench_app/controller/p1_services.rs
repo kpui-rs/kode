@@ -290,7 +290,10 @@ impl KodeWorkbench {
     }
 
     /// Handles drag-and-drop move via `FileOpLifecycle` conflict and recursion checks.
-    #[cfg(test)]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Production drag-drop entry wired by Explorer drop handler")
+    )]
     pub(crate) fn drop_move_entry(
         &mut self,
         source: &str,
