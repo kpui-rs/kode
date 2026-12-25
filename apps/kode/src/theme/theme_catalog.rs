@@ -1,0 +1,313 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Externalized JSONC theme catalog with embedded built-ins and confined `include` loading.
+//!
+//! Security boundary: `include` chains enforce directory confinement (rejecting `..`, absolute,
+//! drive-prefix, and symlink escapes), cycle detection, max depth (`16`), and a shared `1 MiB`
+//! byte budget so untrusted user theme packs cannot hang or exfiltrate host files.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use kode_core::workbench::JsoncParser;
+
+use super::kode_theme_json::{
+    ThemeJsonError, apply_theme_value_layer, parse_custom_theme_jsonc,
+};
+use super::kode_themes::{KodePalette, KodeThemeId};
+
+/// Maximum nested `include` depth allowed inside a custom theme JSONC file.
+pub(crate) const MAX_INCLUDE_DEPTH: usize = 16;
+/// Shared maximum total bytes read across a single theme and all its `include` ancestors.
+pub(crate) const MAX_THEME_BYTES: u64 = 1024 * 1024;
+
+/// Embedded external JSONC source for one built-in Kode theme preset.
+pub(crate) const fn builtin_theme_jsonc(id: KodeThemeId) -> &'static str {
+    match id {
+        KodeThemeId::Dark => include_str!("../../assets/themes/kode-dark.jsonc"),
+        KodeThemeId::Midnight => include_str!("../../assets/themes/kode-midnight.jsonc"),
+        KodeThemeId::Slate => include_str!("../../assets/themes/kode-slate.jsonc"),
+        KodeThemeId::ContrastDark => include_str!("../../assets/themes/kode-contrast-dark.jsonc"),
+        KodeThemeId::Light => include_str!("../../assets/themes/kode-light.jsonc"),
+        KodeThemeId::Paper => include_str!("../../assets/themes/kode-paper.jsonc"),
+        KodeThemeId::Mist => include_str!("../../assets/themes/kode-mist.jsonc"),
+        KodeThemeId::ContrastLight => include_str!("../../assets/themes/kode-contrast-light.jsonc"),
+    }
+}
+
+/// Loads one built-in theme directly from its embedded `assets/themes/*.jsonc` source.
+pub(crate) fn load_builtin_theme_from_jsonc(id: KodeThemeId) -> Result<KodePalette, ThemeJsonError> {
+    let fallback_id = if id.is_dark() {
+        KodeThemeId::Dark
+    } else {
+        KodeThemeId::Light
+    };
+    let fallback = KodePalette::build(fallback_id.tokens());
+    parse_custom_theme_jsonc(builtin_theme_jsonc(id), &fallback).map(|parsed| parsed.palette)
+}
+
+/// One loaded theme entry from the catalog (built-in or user override directory).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CatalogThemeEntry {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) is_user: bool,
+    pub(crate) palette: KodePalette,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// Snapshot of all built-in + user override themes plus any non-fatal load diagnostics.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ThemeCatalogSnapshot {
+    pub(crate) entries: BTreeMap<String, CatalogThemeEntry>,
+    pub(crate) problems: Vec<String>,
+}
+
+impl ThemeCatalogSnapshot {
+    /// Loads all 8 embedded JSONC built-ins and overlays valid user `.json`/`.jsonc` files.
+    pub(crate) fn load(user_dir: Option<&Path>) -> Self {
+        Self::load_with_assets(None, user_dir)
+    }
+
+    /// Loads externalized themes from `asset_dir` when present, gracefully falling back to
+    /// embedded JSONC (and then compiled presets) so missing or corrupt assets never block startup.
+    pub(crate) fn load_with_assets(asset_dir: Option<&Path>, user_dir: Option<&Path>) -> Self {
+        let mut snapshot = Self::default();
+        for id in KodeThemeId::ALL {
+            let disk_palette = asset_dir
+                .filter(|dir| dir.is_dir())
+                .and_then(|dir| load_disk_builtin_asset(dir, id, &mut snapshot.problems));
+            let palette = match disk_palette {
+                Some(loaded) => loaded,
+                None => match load_builtin_theme_from_jsonc(id) {
+                    Ok(loaded) => loaded,
+                    Err(err) => {
+                        snapshot.problems.push(format!(
+                            "built-in theme '{}' failed JSONC parse ({err}); using compiled fallback",
+                            id.id()
+                        ));
+                        id.build_palette()
+                    }
+                },
+            };
+            snapshot.entries.insert(
+                id.id().to_owned(),
+                CatalogThemeEntry {
+                    id: id.id().to_owned(),
+                    name: id.display_name().to_owned(),
+                    is_user: false,
+                    palette,
+                    warnings: Vec::new(),
+                },
+            );
+        }
+        if let Some(dir) = user_dir
+            && dir.is_dir()
+        {
+            load_user_themes_dir(dir, &mut snapshot);
+        }
+        snapshot
+    }
+}
+
+/// Attempts to read `<asset_dir>/<id>.jsonc` within `asset_dir` confinement, recording warnings on error.
+fn load_disk_builtin_asset(
+    asset_dir: &Path,
+    id: KodeThemeId,
+    problems: &mut Vec<String>,
+) -> Option<KodePalette> {
+    let path = asset_dir.join(format!("{}.jsonc", id.id()));
+    if !path.is_file() {
+        return None;
+    }
+    let fallback = id.build_palette();
+    match load_theme_file_with_includes(&path, asset_dir, &fallback) {
+        Ok(parsed) => {
+            for warning in parsed.warnings {
+                problems.push(format!("asset theme '{}': {warning}", id.id()));
+            }
+            Some(parsed.palette)
+        }
+        Err(err) => {
+            problems.push(format!(
+                "asset theme '{}' invalid ({err}); using embedded fallback",
+                id.id()
+            ));
+            None
+        }
+    }
+}
+
+/// Resolves the platform user themes override directory without mutating the workspace repo.
+#[allow(dead_code, reason = "Used by runtime ThemeWatcher integration")]
+pub(crate) fn user_themes_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        let appdata = std::env::var_os("APPDATA")?;
+        if appdata.is_empty() {
+            return None;
+        }
+        return Some(PathBuf::from(appdata).join("kode").join("themes"));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("kode").join("themes"));
+    }
+    let home = std::env::var_os("HOME")?;
+    if home.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(home).join(".config").join("kode").join("themes"))
+}
+
+fn load_user_themes_dir(dir: &Path, snapshot: &mut ThemeCatalogSnapshot) {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        snapshot
+            .problems
+            .push(format!("cannot read themes dir '{}'", dir.display()));
+        return;
+    };
+    let mut paths: Vec<PathBuf> = read_dir
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| is_theme_extension(path))
+        .collect();
+    paths.sort();
+
+    let fallback = KodePalette::build(KodeThemeId::Dark.tokens());
+    for path in paths {
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let id = stem.to_ascii_lowercase();
+        match load_theme_file_with_includes(&path, dir, &fallback) {
+            Ok(parsed) => {
+                snapshot.entries.insert(
+                    id.clone(),
+                    CatalogThemeEntry {
+                        id,
+                        name: parsed.name.unwrap_or_else(|| stem.to_owned()),
+                        is_user: true,
+                        palette: parsed.palette,
+                        warnings: parsed.warnings,
+                    },
+                );
+            }
+            Err(err) => {
+                snapshot
+                    .problems
+                    .push(format!("theme '{}' ignored: {err}", path.display()));
+            }
+        }
+    }
+}
+
+/// Checks whether a filename carries `.json` or `.jsonc`.
+pub(crate) fn is_theme_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json") || ext.eq_ignore_ascii_case("jsonc"))
+}
+
+/// Loads one theme file and resolves nested `include` chains strictly inside `allowed_root`.
+pub(crate) fn load_theme_file_with_includes(
+    path: &Path,
+    allowed_root: &Path,
+    fallback: &KodePalette,
+) -> Result<super::kode_theme_json::ParsedTheme, ThemeJsonError> {
+    let canon_root = fs::canonicalize(allowed_root)
+        .map_err(|err| ThemeJsonError::new(format!("theme root unavailable: {err}")))?;
+    let mut ctx = IncludeCtx {
+        canon_root,
+        visited: BTreeSet::new(),
+        bytes_read: 0,
+        tokens: fallback.raw,
+        name: None,
+        warnings: Vec::new(),
+    };
+    ctx.load_recursive(path, 0)?;
+    Ok(super::kode_theme_json::ParsedTheme {
+        name: ctx.name,
+        palette: KodePalette::build(ctx.tokens),
+        warnings: ctx.warnings,
+    })
+}
+
+struct IncludeCtx {
+    canon_root: PathBuf,
+    visited: BTreeSet<PathBuf>,
+    bytes_read: u64,
+    tokens: super::kode_themes::KodeThemeTokens,
+    name: Option<String>,
+    warnings: Vec<String>,
+}
+
+impl IncludeCtx {
+    fn load_recursive(&mut self, path: &Path, depth: usize) -> Result<(), ThemeJsonError> {
+        if depth > MAX_INCLUDE_DEPTH {
+            return Err(ThemeJsonError::new(format!(
+                "theme include depth exceeded limit ({MAX_INCLUDE_DEPTH})"
+            )));
+        }
+        let canon = fs::canonicalize(path)
+            .map_err(|err| ThemeJsonError::new(format!("cannot open '{}': {err}", path.display())))?;
+        if !canon.starts_with(&self.canon_root) {
+            return Err(ThemeJsonError::new(format!(
+                "theme include '{}' escapes allowed directory",
+                path.display()
+            )));
+        }
+        if !self.visited.insert(canon.clone()) {
+            return Err(ThemeJsonError::new(format!(
+                "cyclic theme include detected at '{}'",
+                canon.display()
+            )));
+        }
+        let meta = fs::metadata(&canon)
+            .map_err(|err| ThemeJsonError::new(format!("cannot stat theme file: {err}")))?;
+        let next_bytes = self.bytes_read.saturating_add(meta.len());
+        if next_bytes > MAX_THEME_BYTES {
+            return Err(ThemeJsonError::new(format!(
+                "theme include byte budget exceeded ({MAX_THEME_BYTES} B)"
+            )));
+        }
+        self.bytes_read = next_bytes;
+        let source = fs::read_to_string(&canon)
+            .map_err(|err| ThemeJsonError::new(format!("cannot read theme file: {err}")))?;
+        let root = JsoncParser
+            .parse(source.trim().strip_prefix('\u{feff}').unwrap_or(source.trim()))
+            .map_err(|err| ThemeJsonError::new(format!("theme JSONC parse failed: {err}")))?;
+
+        if let Some(include_rel) = root.get("include").and_then(|v| v.as_str()) {
+            validate_relative_include(include_rel)?;
+            let parent = canon.parent().unwrap_or(&self.canon_root);
+            let child_path = parent.join(include_rel);
+            self.load_recursive(&child_path, depth + 1)?;
+        }
+        apply_theme_value_layer(&root, &mut self.tokens, &mut self.name, &mut self.warnings)?;
+        self.visited.remove(&canon);
+        Ok(())
+    }
+}
+
+fn validate_relative_include(raw: &str) -> Result<(), ThemeJsonError> {
+    let candidate = Path::new(raw);
+    if candidate.is_absolute() {
+        return Err(ThemeJsonError::new(format!(
+            "theme include '{raw}' must be a relative path"
+        )));
+    }
+    for comp in candidate.components() {
+        if matches!(
+            comp,
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir
+        ) {
+            return Err(ThemeJsonError::new(format!(
+                "theme include '{raw}' escapes allowed directory"
+            )));
+        }
+    }
+    Ok(())
+}

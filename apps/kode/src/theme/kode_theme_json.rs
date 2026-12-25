@@ -1,23 +1,28 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Dependency-free custom Kode JSON theme parser with graceful fallback on malformed input.
+//! Grouped JSONC custom Kode theme parser reusing `kode_core::workbench::JsoncParser`.
+//!
+//! Supports comments, trailing commas, `name`/`base`/`dark`, grouped `colors.{gutter,git,syntax,
+//! lanes,ansi}`, and backward-compatible flat key overrides while preserving the active palette on
+//! malformed input.
 
 use core::fmt;
 
+use kode_core::workbench::{JsonValue, JsoncParser};
 use kpui::prelude::Color;
 
-use super::kode_themes::{KodePalette, KodeThemeTokens};
+use super::kode_themes::{KodePalette, KodeThemeId, KodeThemeTokens};
 
-/// Structured error returned when a custom theme JSON document cannot be applied.
+/// Structured error returned when a custom theme JSONC document cannot be applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ThemeJsonError {
     message: String,
 }
 
 impl ThemeJsonError {
-    /// Creates a new custom theme JSON error diagnostic.
-    fn new(message: impl Into<String>) -> Self {
+    /// Creates a new custom theme JSONC error diagnostic.
+    pub(crate) fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
         }
@@ -32,121 +37,295 @@ impl fmt::Display for ThemeJsonError {
 
 impl std::error::Error for ThemeJsonError {}
 
-/// Parses flat custom theme JSON overrides (`"frame": "#1E1F23"`, `"dark": true`, etc.) over `fallback`.
-///
-/// Rationale: keeping custom theme parsing self-contained avoids adding `serde_json` to `apps/kode`
-/// while preserving the active valid palette whenever user JSON contains syntax or color errors.
+/// Parsed custom theme metadata, derived palette, and recoverable field warnings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ParsedTheme {
+    pub(crate) name: Option<String>,
+    pub(crate) palette: KodePalette,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// Parses a custom JSONC theme document over `fallback` (supports grouped and flat forms).
 pub(crate) fn parse_custom_theme_json(
     source: &str,
     fallback: &KodePalette,
 ) -> Result<KodePalette, ThemeJsonError> {
+    parse_custom_theme_jsonc(source, fallback).map(|parsed| parsed.palette)
+}
+
+/// Parses a custom JSONC theme document and returns optional `name` plus recoverable warnings.
+pub(crate) fn parse_custom_theme_jsonc(
+    source: &str,
+    fallback: &KodePalette,
+) -> Result<ParsedTheme, ThemeJsonError> {
     let trimmed = source.trim().strip_prefix('\u{feff}').unwrap_or(source.trim());
-    let inner = trimmed
-        .strip_prefix('{')
-        .and_then(|s| s.strip_suffix('}'))
-        .ok_or_else(|| ThemeJsonError::new("theme JSON must be an object delimited by braces"))?;
-    let mut tokens: KodeThemeTokens = fallback.raw;
-    let body = inner.trim();
-    if body.is_empty() {
-        return Ok(KodePalette::build(tokens));
+    let root = JsoncParser
+        .parse(trimmed)
+        .map_err(|err| ThemeJsonError::new(format!("theme JSONC parse failed: {err}")))?;
+    let object = root
+        .as_object()
+        .ok_or_else(|| ThemeJsonError::new("theme JSONC root must be an object"))?;
+
+    let mut warnings = Vec::new();
+    let mut name = None;
+    let mut tokens = resolve_base_tokens(object.get("base"), fallback, &mut warnings);
+
+    if let Some(raw_name) = object.get("name") {
+        match raw_name.as_str() {
+            Some(text) => name = Some(text.to_owned()),
+            None => warnings.push("'name' must be a string; ignored".to_owned()),
+        }
     }
-    for raw_pair in split_top_level_pairs(body)? {
-        let pair = raw_pair.trim();
-        if pair.is_empty() {
+    if let Some(raw_dark) = object.get("dark") {
+        match raw_dark.as_bool() {
+            Some(flag) => tokens.dark = flag,
+            None => return Err(ThemeJsonError::new("'dark' must be a boolean")),
+        }
+    }
+
+    // Apply grouped `colors` object when present.
+    if let Some(colors_val) = object.get("colors") {
+        apply_colors_object(colors_val, &mut tokens, &mut warnings)?;
+    }
+
+    // Preserve backward compatibility with flat top-level color overrides (`"frame": "#1E1F23"`).
+    for (key, value) in object {
+        if matches!(key.as_str(), "name" | "base" | "dark" | "include" | "colors") {
             continue;
         }
-        let (raw_key, raw_val) = pair
-            .split_once(':')
-            .ok_or_else(|| ThemeJsonError::new(format!("missing ':' in entry '{pair}'")))?;
-        let key = parse_quoted(raw_key.trim())?;
-        let value = raw_val.trim();
-        apply_override(&mut tokens, key, value)?;
+        let hex = value
+            .as_str()
+            .ok_or_else(|| ThemeJsonError::new(format!("expected hex color string for '{key}'")))?;
+        let color = parse_hex_color(hex)?;
+        apply_flat_or_core_color(&mut tokens, key, color, &mut warnings);
     }
-    Ok(KodePalette::build(tokens))
+
+    Ok(ParsedTheme {
+        name,
+        palette: KodePalette::build(tokens),
+        warnings,
+    })
 }
 
-/// Splits comma-separated JSON key/value entries while respecting quoted strings.
-fn split_top_level_pairs(body: &str) -> Result<Vec<&str>, ThemeJsonError> {
-    let mut pairs = Vec::new();
-    let mut start = 0_usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (idx, ch) in body.char_indices() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
+/// Applies an overlay `JsonValue` onto an existing `KodeThemeTokens` during `include` resolution.
+pub(crate) fn apply_theme_value_layer(
+    root: &JsonValue,
+    tokens: &mut KodeThemeTokens,
+    name: &mut Option<String>,
+    warnings: &mut Vec<String>,
+) -> Result<(), ThemeJsonError> {
+    let object = root
+        .as_object()
+        .ok_or_else(|| ThemeJsonError::new("included theme JSONC root must be an object"))?;
+    if let Some(base) = object.get("base").and_then(JsonValue::as_str)
+        && let Some(preset) = KodeThemeId::from_id(base)
+    {
+        *tokens = preset.tokens();
+    }
+    if let Some(text) = object.get("name").and_then(JsonValue::as_str) {
+        *name = Some(text.to_owned());
+    }
+    if let Some(flag) = object.get("dark").and_then(JsonValue::as_bool) {
+        tokens.dark = flag;
+    }
+    if let Some(colors_val) = object.get("colors") {
+        apply_colors_object(colors_val, tokens, warnings)?;
+    }
+    for (key, value) in object {
+        if matches!(key.as_str(), "name" | "base" | "dark" | "include" | "colors") {
             continue;
         }
-        match ch {
-            '"' => in_string = true,
-            ',' => {
-                pairs.push(&body[start..idx]);
-                start = idx + 1;
-            }
-            '{' | '[' | '}' | ']' => {
-                return Err(ThemeJsonError::new(
-                    "nested objects and arrays are not supported in flat theme JSON",
-                ));
-            }
-            _ => {}
+        if let Some(hex) = value.as_str() {
+            let color = parse_hex_color(hex)?;
+            apply_flat_or_core_color(tokens, key, color, warnings);
+        } else {
+            warnings.push(format!("ignored non-string override '{key}'"));
         }
     }
-    if in_string {
-        return Err(ThemeJsonError::new("unterminated string literal in theme JSON"));
+    Ok(())
+}
+
+fn resolve_base_tokens(
+    base_val: Option<&JsonValue>,
+    fallback: &KodePalette,
+    warnings: &mut Vec<String>,
+) -> KodeThemeTokens {
+    let Some(val) = base_val else {
+        return fallback.raw;
+    };
+    let Some(id) = val.as_str() else {
+        warnings.push("'base' must be a string; keeping active palette".to_owned());
+        return fallback.raw;
+    };
+    if let Some(preset) = KodeThemeId::from_id(id) {
+        preset.tokens()
+    } else {
+        warnings.push(format!("unknown base theme '{id}'; keeping active palette"));
+        fallback.raw
     }
-    pairs.push(&body[start..]);
-    Ok(pairs)
 }
 
-/// Parses a plain double-quoted JSON string token without heap allocation.
-fn parse_quoted(token: &str) -> Result<&str, ThemeJsonError> {
-    token
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .ok_or_else(|| ThemeJsonError::new(format!("expected quoted string, got '{token}'")))
+fn apply_colors_object(
+    colors_val: &JsonValue,
+    tokens: &mut KodeThemeTokens,
+    warnings: &mut Vec<String>,
+) -> Result<(), ThemeJsonError> {
+    let colors = colors_val
+        .as_object()
+        .ok_or_else(|| ThemeJsonError::new("'colors' must be an object"))?;
+    for (key, value) in colors {
+        match key.as_str() {
+            "gutter" => apply_gutter_group(value, tokens, warnings),
+            "git" => apply_git_group(value, tokens, warnings),
+            "syntax" => apply_syntax_group(value, tokens, warnings),
+            "lanes" => apply_color_array(value, &mut tokens.lanes, "colors.lanes", warnings),
+            "ansi" => apply_color_array(value, &mut tokens.ansi, "colors.ansi", warnings),
+            _ => {
+                if let Some(hex) = value.as_str() {
+                    let color = parse_hex_color(hex)?;
+                    apply_flat_or_core_color(tokens, key, color, warnings);
+                } else {
+                    warnings.push(format!("expected hex string for 'colors.{key}'; ignored"));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
-/// Parses `#RRGGBB` or `#RRGGBBAA` hex color literals.
-fn parse_hex_color(literal: &str) -> Result<Color, ThemeJsonError> {
+fn apply_gutter_group(value: &JsonValue, tokens: &mut KodeThemeTokens, warnings: &mut Vec<String>) {
+    let Some(obj) = value.as_object() else {
+        warnings.push("'colors.gutter' must be an object; ignored".to_owned());
+        return;
+    };
+    for (k, v) in obj {
+        let Some(color) = read_hex_warn(v, &format!("colors.gutter.{k}"), warnings) else {
+            continue;
+        };
+        match k.as_str() {
+            "idle" | "normal" => tokens.gutter_idle = color,
+            "current" => tokens.gutter_cur = color,
+            _ => warnings.push(format!("unknown key 'colors.gutter.{k}'; ignored")),
+        }
+    }
+}
+
+fn apply_git_group(value: &JsonValue, tokens: &mut KodeThemeTokens, warnings: &mut Vec<String>) {
+    let Some(obj) = value.as_object() else {
+        warnings.push("'colors.git' must be an object; ignored".to_owned());
+        return;
+    };
+    for (k, v) in obj {
+        let Some(color) = read_hex_warn(v, &format!("colors.git.{k}"), warnings) else {
+            continue;
+        };
+        match k.as_str() {
+            "add" | "added" => tokens.git_add = color,
+            "add_bright" => tokens.git_add_bright = color,
+            "mod" | "modified" => tokens.git_mod = color,
+            "rename" | "renamed" => tokens.git_rename = color,
+            "del" | "deleted" => tokens.git_del = color,
+            "conflict" => tokens.git_conflict = color,
+            "merged" => tokens.git_merged = color,
+            "untracked" => tokens.git_untracked = color,
+            _ => warnings.push(format!("unknown key 'colors.git.{k}'; ignored")),
+        }
+    }
+}
+
+fn apply_syntax_group(value: &JsonValue, tokens: &mut KodeThemeTokens, warnings: &mut Vec<String>) {
+    let Some(obj) = value.as_object() else {
+        warnings.push("'colors.syntax' must be an object; ignored".to_owned());
+        return;
+    };
+    for (k, v) in obj {
+        let Some(color) = read_hex_warn(v, &format!("colors.syntax.{k}"), warnings) else {
+            continue;
+        };
+        match k.as_str() {
+            "kw" | "keyword" => tokens.syntax.kw = color,
+            "str" | "string" => tokens.syntax.str_lit = color,
+            "type" => tokens.syntax.ty = color,
+            "field" | "property" => tokens.syntax.field = color,
+            "iface" | "interface" => tokens.syntax.iface = color,
+            "fn" | "function" => tokens.syntax.fn_name = color,
+            "num" | "number" => tokens.syntax.num = color,
+            "const" | "constant" => tokens.syntax.const_val = color,
+            "attr" | "attribute" => tokens.syntax.attr = color,
+            "builtin" => tokens.syntax.builtin = color,
+            "macro" => tokens.syntax.macro_name = color,
+            "cmt" | "comment" => tokens.syntax.cmt = color,
+            _ => warnings.push(format!("unknown key 'colors.syntax.{k}'; ignored")),
+        }
+    }
+}
+
+fn apply_color_array<const N: usize>(
+    value: &JsonValue,
+    target: &mut [Color; N],
+    label: &str,
+    warnings: &mut Vec<String>,
+) {
+    let Some(items) = value.as_array() else {
+        warnings.push(format!("'{label}' must be an array; ignored"));
+        return;
+    };
+    if items.len() != N {
+        warnings.push(format!("'{label}' expected {N} colors, got {}", items.len()));
+    }
+    for (idx, item) in items.iter().take(N).enumerate() {
+        if let Some(color) = read_hex_warn(item, &format!("{label}[{idx}]"), warnings) {
+            target[idx] = color;
+        }
+    }
+}
+
+fn read_hex_warn(value: &JsonValue, key: &str, warnings: &mut Vec<String>) -> Option<Color> {
+    let Some(raw) = value.as_str() else {
+        warnings.push(format!("'{key}' must be a hex string; ignored"));
+        return None;
+    };
+    match parse_hex_color(raw) {
+        Ok(color) => Some(color),
+        Err(err) => {
+            warnings.push(format!("'{key}': {err}"));
+            None
+        }
+    }
+}
+
+/// Parses `#RGB`, `#RGBA`, `#RRGGBB`, or `#RRGGBBAA` hex color literals.
+pub(crate) fn parse_hex_color(literal: &str) -> Result<Color, ThemeJsonError> {
     let digits = literal
+        .trim()
         .strip_prefix('#')
         .ok_or_else(|| ThemeJsonError::new(format!("color '{literal}' must start with '#'")))?;
-    let bytes = digits.as_bytes();
-    let (r, g, b, a) = match bytes.len() {
-        6 => (
-            hex_byte(bytes, 0)?,
-            hex_byte(bytes, 2)?,
-            hex_byte(bytes, 4)?,
-            255,
+    let b = digits.as_bytes();
+    let (r, g, bl, a) = match b.len() {
+        3 => (hex_nibble(b[0])? * 17, hex_nibble(b[1])? * 17, hex_nibble(b[2])? * 17, 255),
+        4 => (
+            hex_nibble(b[0])? * 17,
+            hex_nibble(b[1])? * 17,
+            hex_nibble(b[2])? * 17,
+            hex_nibble(b[3])? * 17,
         ),
-        8 => (
-            hex_byte(bytes, 0)?,
-            hex_byte(bytes, 2)?,
-            hex_byte(bytes, 4)?,
-            hex_byte(bytes, 6)?,
-        ),
+        6 => (hex_byte(b, 0)?, hex_byte(b, 2)?, hex_byte(b, 4)?, 255),
+        8 => (hex_byte(b, 0)?, hex_byte(b, 2)?, hex_byte(b, 4)?, hex_byte(b, 6)?),
         _ => {
             return Err(ThemeJsonError::new(format!(
-                "color '{literal}' must use #RRGGBB or #RRGGBBAA"
+                "color '{literal}' must use #RGB, #RGBA, #RRGGBB, or #RRGGBBAA"
             )));
         }
     };
-    Ok(Color::from_rgba8_unpremultiplied(r, g, b, a))
+    Ok(Color::from_rgba8_unpremultiplied(r, g, bl, a))
 }
 
-/// Decodes two ASCII hex characters at `start..start+2`.
 fn hex_byte(bytes: &[u8], start: usize) -> Result<u8, ThemeJsonError> {
     let hi = hex_nibble(*bytes.get(start).ok_or_else(|| ThemeJsonError::new("short hex"))?)?;
     let lo = hex_nibble(*bytes.get(start + 1).ok_or_else(|| ThemeJsonError::new("short hex"))?)?;
     Ok((hi << 4) | lo)
 }
 
-/// Converts a single ASCII hex digit into `0..=15`.
 fn hex_nibble(ch: u8) -> Result<u8, ThemeJsonError> {
     match ch {
         b'0'..=b'9' => Ok(ch - b'0'),
@@ -156,22 +335,12 @@ fn hex_nibble(ch: u8) -> Result<u8, ThemeJsonError> {
     }
 }
 
-/// Applies one validated override key into `KodeThemeTokens`.
-fn apply_override(tokens: &mut KodeThemeTokens, key: &str, value: &str) -> Result<(), ThemeJsonError> {
-    if key == "dark" {
-        tokens.dark = match value {
-            "true" => true,
-            "false" => false,
-            _ => return Err(ThemeJsonError::new("'dark' must be a boolean")),
-        };
-        return Ok(());
-    }
-    if key == "name" {
-        let _ = parse_quoted(value)?;
-        return Ok(());
-    }
-    let hex = parse_quoted(value)?;
-    let color = parse_hex_color(hex)?;
+fn apply_flat_or_core_color(
+    tokens: &mut KodeThemeTokens,
+    key: &str,
+    color: Color,
+    warnings: &mut Vec<String>,
+) {
     match key {
         "frame" => tokens.frame = color,
         "chrome" => tokens.chrome = color,
@@ -203,7 +372,6 @@ fn apply_override(tokens: &mut KodeThemeTokens, key: &str, value: &str) -> Resul
         "syntax.fn" => tokens.syntax.fn_name = color,
         "syntax.num" => tokens.syntax.num = color,
         "syntax.cmt" => tokens.syntax.cmt = color,
-        _ => {}
+        _ => warnings.push(format!("unknown theme color key '{key}'; ignored")),
     }
-    Ok(())
 }

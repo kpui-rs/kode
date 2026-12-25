@@ -1,0 +1,37 @@
+// @author kongweiguang
+// Soft blue-gray Kode Slate theme inheriting shared hues from kode-dark.
+{
+  "name": "Kode Slate",
+  "base": "kode-dark",
+  "dark": true,
+  "colors": {
+    "frame": "#23272E",
+    "chrome": "#292D36",
+    "card": "#2E333D",
+    "caret_row": "#363B47",
+    "popup": "#323742",
+    "input_bg": "#252932",
+    "border": "#434957",
+    "divider": "#3B414E",
+    "selected": "#334C6B",
+    "text": "#E6E8EC",
+    "muted": "#B4BAC4",
+    "dim": "#9EA5B2",
+    "accent_fill": "#1E6CCC",
+    "error": "#FF767B",
+    "syntax": {
+      "kw": "#FF8FBE",
+      "str": "#FF9482",
+      "type": "#94EAFF",
+      "field": "#6CC4DD",
+      "iface": "#7CE4FF",
+      "fn": "#88CEC0",
+      "num": "#E2D492",
+      "const": "#FFB260",
+      "attr": "#FFCA7B",
+      "builtin": "#E2C5FF",
+      "macro": "#FF8FBE",
+      "cmt": "#9AA6B2",
+    },
+  },
+}

@@ -1,0 +1,26 @@
+// @author kongweiguang
+// Accessibility-focused Kode High Contrast Dark theme.
+{
+  "name": "Kode High Contrast Dark",
+  "base": "kode-dark",
+  "dark": true,
+  "colors": {
+    "frame": "#090A0D",
+    "chrome": "#0F1115",
+    "card": "#121418",
+    "caret_row": "#1C2029",
+    "popup": "#14171D",
+    "input_bg": "#0B0C10",
+    "border": "#6D7688",
+    "divider": "#525A68",
+    "selected": "#1A4E8A",
+    "text": "#FFFFFF",
+    "ident": "#FFFFFF",
+    "muted": "#D2D7E0",
+    "dim": "#B4BCC8",
+    "accent": "#73B7FF",
+    "accent_fill": "#0066D6",
+    "error": "#FF757A",
+    "warning": "#FFDC5C",
+  },
+}
