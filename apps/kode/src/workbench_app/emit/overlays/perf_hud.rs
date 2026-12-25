@@ -3,6 +3,7 @@
 
 //! Pointer-transparent `320px` Perf HUD overlay (OFF by default, semantic tokens only).
 
+use kpui::kit::Anchored;
 use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
 use super::super::common::{RenderContext, key};
@@ -24,15 +25,13 @@ pub(crate) fn emit_perf_hud(
     let offset_x = (context.viewport.width.0 - PERF_HUD_WIDTH_PX - 12.0).max(8.0);
     let offset_y = 46.0_f32;
     writer.begin_container(root, context.styles.shell.controls.menu);
-    if let Ok(ov) = LayoutOverride::new_checked(
-        PERF_HUD_WIDTH_PX,
-        PERF_HUD_MAX_HEIGHT_PX,
+    Anchored::apply_box(
+        writer,
         offset_x,
         offset_y,
-        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+        PERF_HUD_WIDTH_PX,
+        PERF_HUD_MAX_HEIGHT_PX,
+    );
 
     emit_header_row(writer, context, root.child(1), hub);
     emit_stage_bar(writer, context, root.child(2), hub);

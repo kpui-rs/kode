@@ -117,6 +117,52 @@ fn csv_cell_over_1mib_rejected() {
 }
 
 #[test]
+fn png_128x128_decodes_blue_square_and_green_circle_pixels() {
+    let mut raw = vec![0_u8; 128 * 128 * 4];
+    for y in 0..128_usize {
+        for x in 0..128_usize {
+            let dx = x as f32 - 64.0;
+            let dy = y as f32 - 64.0;
+            let color = if dx * dx + dy * dy <= 32.0 * 32.0 {
+                [40, 210, 90, 255]
+            } else {
+                [20, 100, 220, 255]
+            };
+            let idx = (y * 128 + x) * 4;
+            raw[idx..idx + 4].copy_from_slice(&color);
+        }
+    }
+    let mut encoded = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut encoded, 128, 128);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap_or_else(|e| panic!("{e}"));
+        writer.write_image_data(&raw).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let decoded = decode_image(&encoded).unwrap_or_else(|e| panic!("png decode failed: {e}"));
+    assert_eq!((decoded.width, decoded.height), (128, 128));
+    assert_eq!(&decoded.rgba[0..4], &[20, 100, 220, 255]);
+    let center = (64 * 128 + 64) * 4;
+    assert_eq!(&decoded.rgba[center..center + 4], &[40, 210, 90, 255]);
+}
+
+#[test]
+fn rich_markdown_filters_table_separator_row() {
+    let src = "| A | B | C |\n| --- | :---: | ---: |\n| 1 | 2 | 3 |\n";
+    let preview = parse_markdown(src).unwrap_or_else(|e| panic!("{e}"));
+    let doc = build_rich_markdown(&preview);
+    let table = doc.blocks.iter().find_map(|block| match block {
+        crate::RichMarkdownBlock::Table { headers, rows, .. } => Some((headers, rows)),
+        _ => None,
+    });
+    let (headers, rows) = table.unwrap_or_else(|| panic!("expected table block"));
+    assert_eq!(headers, &vec!["A", "B", "C"]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0], vec!["1", "2", "3"]);
+}
+
+#[test]
 fn preview_hex_seeks_past_first_page() {
     let len = 512 * 1024_u64;
     let mut sparse = SparseHexSource::new(len, 0xAA);

@@ -3,6 +3,7 @@
 
 //! Caret-flip geometry, Signature Help, Peek Definition/References (`260px`), and Rename preview dialog.
 
+use kpui::kit::Anchored;
 use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, Point, Px, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, key, text_button};
@@ -63,15 +64,7 @@ pub(crate) fn emit_signature_help(
     );
     let node = key("kode/lsp/signature");
     writer.begin_container(node, styles.card);
-    if let Ok(ov) = LayoutOverride::new_checked(
-        0.0,
-        0.0,
-        origin.x.0,
-        origin.y.0,
-        LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
     writer.text_styled(node.child(1), context.styles.text.dim, &counter);
     writer.text_styled(node.child(2), context.styles.text.body, text);
     writer.end();

@@ -19,7 +19,7 @@ pub(crate) const TOAST_WIDTH_PX: f32 = 340.0;
 /// Slide-out Notifications Center drawer width.
 pub(crate) const DRAWER_WIDTH_PX: f32 = 288.0;
 
-/// Emits up to 4 stacked Toast cards anchored cleanly at the top-right without blocking chrome.
+/// Emits up to 4 stacked Toast cards pinned to bottom-right above the `26px` statusbar.
 pub(crate) fn emit_toasts(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -30,21 +30,24 @@ pub(crate) fn emit_toasts(
         return;
     }
     let root = key("kode/overlay/toasts");
-    writer.begin_container(root, context.styles.shell.controls.popup_anchor_stripe_right);
-    if let Some(ov) = layout_override_fixed_w(TOAST_WIDTH_PX) {
-        writer.set_layout_override(ov);
-    }
-    for (idx, item) in visible.iter().enumerate() {
-        emit_toast_card(writer, context, root.child(10 + idx as u64), item);
-    }
-    if overflow > 0 {
-        let label = format!("+{overflow} 条通知");
-        writer.text_styled(root.child(90), context.styles.text.accent, &label);
-    }
-    writer.end();
+    writer.container(root, context.styles.shell.controls.toast_anchor, |writer| {
+        let card_stack = root.child(1);
+        writer.begin_container(card_stack, context.styles.shell.controls.menu);
+        if let Some(ov) = layout_override_fixed_w(TOAST_WIDTH_PX) {
+            writer.set_layout_override(ov);
+        }
+        for (idx, item) in visible.iter().enumerate() {
+            emit_toast_card(writer, context, root.child(10 + idx as u64), item);
+        }
+        if overflow > 0 {
+            let label = format!("+{overflow} 条通知");
+            writer.text_styled(root.child(90), context.styles.text.accent, &label);
+        }
+        writer.end();
+    });
 }
 
-/// Emits the `288px` Notifications Center history drawer showing up to 200 entries.
+/// Emits the `288px` Notifications Center history drawer anchored along the right edge.
 pub(crate) fn emit_notifications_drawer(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -54,31 +57,38 @@ pub(crate) fn emit_notifications_drawer(
         return;
     }
     let root = key("kode/overlay/notifications-drawer");
-    writer.begin_container(root, context.styles.shell.controls.popup_anchor_stripe_right);
-    if let Some(ov) = layout_override_fixed_w(DRAWER_WIDTH_PX) {
-        writer.set_layout_override(ov);
-    }
-    let unread = store.unread_count();
-    let header = format!("通知中心 ({unread} 未读)");
-    writer.text_styled(root.child(1), context.styles.text.title, &header);
-    let items = store.filtered_history();
-    if items.is_empty() {
-        writer.text_static(root.child(2), context.styles.text.dim, "暂无历史通知");
-    } else {
-        for (idx, item) in items.iter().enumerate() {
-            let row = root.child(10 + idx as u64);
-            let style = severity_text_style(context, item.severity);
-            let line = format!(
-                "[{}] [{}] {}: {}",
-                item.severity.label(),
-                item.source,
-                item.title,
-                item.body
-            );
-            writer.text_styled(row, style, &line);
-        }
-    }
-    writer.end();
+    writer.container(
+        root,
+        context.styles.shell.controls.popup_anchor_stripe_right,
+        |writer| {
+            let panel = root.child(1);
+            writer.begin_container(panel, context.styles.shell.controls.menu);
+            if let Some(ov) = layout_override_fixed_w(DRAWER_WIDTH_PX) {
+                writer.set_layout_override(ov);
+            }
+            let unread = store.unread_count();
+            let header = format!("通知中心 ({unread} 未读)");
+            writer.text_styled(root.child(2), context.styles.text.title, &header);
+            let items = store.filtered_history();
+            if items.is_empty() {
+                writer.text_static(root.child(3), context.styles.text.dim, "暂无历史通知");
+            } else {
+                for (idx, item) in items.iter().enumerate() {
+                    let row = root.child(10 + idx as u64);
+                    let style = severity_text_style(context, item.severity);
+                    let line = format!(
+                        "[{}] [{}] {}: {}",
+                        item.severity.label(),
+                        item.source,
+                        item.title,
+                        item.body
+                    );
+                    writer.text_styled(row, style, &line);
+                }
+            }
+            writer.end();
+        },
+    );
 }
 
 fn emit_toast_card(

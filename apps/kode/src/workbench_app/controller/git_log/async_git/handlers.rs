@@ -1,0 +1,270 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Completion handlers for draining `AsyncGitEvent` payloads without blocking the UI thread.
+
+use std::time::Instant;
+
+use kode_git::detect_repo_op_state;
+
+use super::{AsyncGitEvent, AsyncGitPollResult};
+use crate::workbench_app::controller::git_log::GitLogController;
+use crate::workbench_app::controller::git_log::context_menu::RepoOpBannerModel;
+use crate::workbench_app::controller::git_log::virtual_row::capture_virtual_uncommitted;
+use crate::workbench_app::git::exec_worker::GitOpResult;
+
+impl GitLogController {
+    pub(super) fn apply_async_git_event(&mut self, event: AsyncGitEvent) -> AsyncGitPollResult {
+        match event {
+            AsyncGitEvent::Fetch { started, result } => self.finish_fetch(started, result),
+            AsyncGitEvent::MenuOp {
+                label,
+                success_notice,
+                can_enter_conflict,
+                backup_ref,
+                started,
+                result,
+            } => self.finish_menu_op(
+                label,
+                success_notice,
+                can_enter_conflict,
+                backup_ref,
+                started,
+                result,
+            ),
+            AsyncGitEvent::CommitOp {
+                label,
+                ok_notice,
+                started,
+                result,
+            } => self.finish_simple_git_op(&label, ok_notice, &label, None, started, result),
+            AsyncGitEvent::BranchDelete {
+                branch,
+                force,
+                started,
+                result,
+            } => self.finish_branch_delete(&branch, force, started, result),
+            AsyncGitEvent::BranchMerge {
+                source,
+                started,
+                result,
+            } => self.finish_branch_merge(&source, started, result),
+            AsyncGitEvent::HeadMessage { message } => {
+                self.async_git.head_msg_in_flight = false;
+                let changed = self.async_git.head_meta.full_message != message;
+                self.async_git.head_meta.full_message = message;
+                AsyncGitPollResult {
+                    changed,
+                    refresh_panel: false,
+                }
+            }
+            AsyncGitEvent::MergedRefs { refs } => {
+                self.async_git.merged_in_flight = false;
+                let changed = self.async_git.merged_refs != refs;
+                self.async_git.merged_refs = refs;
+                AsyncGitPollResult {
+                    changed,
+                    refresh_panel: false,
+                }
+            }
+            AsyncGitEvent::DiffExtras { key, extras } => self.finish_diff_extras(key, extras),
+        }
+    }
+
+    fn finish_fetch(
+        &mut self,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    ) -> AsyncGitPollResult {
+        self.async_git.fetch_in_flight = false;
+        self.finish_simple_git_op(
+            "git fetch --prune",
+            "已完成 git fetch --prune".to_owned(),
+            "git fetch failed",
+            None,
+            started,
+            result,
+        )
+    }
+
+    fn finish_menu_op(
+        &mut self,
+        label: &'static str,
+        success_notice: String,
+        can_enter_conflict: bool,
+        backup_ref: Option<String>,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    ) -> AsyncGitPollResult {
+        if can_enter_conflict
+            && let Ok(ref res) = result
+            && !res.success
+            && let Some(banner) = self.detect_conflict_banner()
+        {
+            self.record_console(label, started, res.exit_code, &res.stderr_redacted);
+            let _ = self.refresh();
+            self.async_git.pending_notices.push_back(format!(
+                "{label} 存在 {} 个冲突文件，请解决后继续或中止",
+                banner.conflict_paths.len()
+            ));
+            return AsyncGitPollResult {
+                changed: true,
+                refresh_panel: true,
+            };
+        }
+        self.finish_simple_git_op(
+            label,
+            success_notice,
+            label,
+            backup_ref.as_deref(),
+            started,
+            result,
+        )
+    }
+
+    fn finish_branch_delete(
+        &mut self,
+        branch: &str,
+        force: bool,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    ) -> AsyncGitPollResult {
+        let ok_msg = if force {
+            format!("已强制删除分支 (-D)：{branch}")
+        } else {
+            format!("已删除分支：{branch}")
+        };
+        self.finish_simple_git_op("git branch", ok_msg, "删除分支失败", None, started, result)
+    }
+
+    fn finish_diff_extras(
+        &mut self,
+        key: super::DiffExtrasKey,
+        extras: crate::workbench_app::git::exec_worker::DiffExtraPayloads,
+    ) -> AsyncGitPollResult {
+        if self.async_git.diff_extras_in_flight.as_ref() == Some(&key) {
+            self.async_git.diff_extras_in_flight = None;
+        }
+        if key.snapshot_seq == self.diff_snapshot_seq {
+            self.async_git.diff_extras_cache = Some((key, extras));
+            AsyncGitPollResult {
+                changed: true,
+                refresh_panel: false,
+            }
+        } else {
+            AsyncGitPollResult::default()
+        }
+    }
+
+    fn finish_simple_git_op(
+        &mut self,
+        console_label: &str,
+        success_notice: String,
+        fallback_err_label: &str,
+        backup_ref: Option<&str>,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    ) -> AsyncGitPollResult {
+        match result {
+            Ok(res) => {
+                self.record_console(console_label, started, res.exit_code, &res.stderr_redacted);
+                let _ = self.refresh();
+                if res.success {
+                    self.last_error = None;
+                    if !success_notice.is_empty() {
+                        self.async_git.pending_notices.push_back(success_notice);
+                    }
+                } else {
+                    let suffix = backup_ref
+                        .map(|r| format!("（已保留备份引用 {r}）"))
+                        .unwrap_or_default();
+                    let msg = if res.stderr_redacted.is_empty() {
+                        format!("{fallback_err_label} 失败{suffix}")
+                    } else {
+                        format!("{fallback_err_label} 失败: {}{suffix}", res.stderr_redacted)
+                    };
+                    self.last_error = Some(msg.clone());
+                    self.async_git.pending_notices.push_back(msg);
+                }
+                AsyncGitPollResult {
+                    changed: true,
+                    refresh_panel: true,
+                }
+            }
+            Err(msg) => {
+                self.record_console(console_label, started, None, &msg);
+                self.last_error = Some(msg.clone());
+                self.async_git.pending_notices.push_back(msg);
+                AsyncGitPollResult {
+                    changed: true,
+                    refresh_panel: false,
+                }
+            }
+        }
+    }
+
+    fn finish_branch_merge(
+        &mut self,
+        source: &str,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    ) -> AsyncGitPollResult {
+        match result {
+            Ok(res) => {
+                self.record_console(
+                    "git merge --no-edit",
+                    started,
+                    res.exit_code,
+                    &res.stderr_redacted,
+                );
+                let _ = self.refresh();
+                if res.success {
+                    let stdout = String::from_utf8_lossy(&res.stdout).trim().to_owned();
+                    let msg = if stdout.contains("Already up to date") {
+                        "当前分支已是最新，无需合并".to_owned()
+                    } else if stdout.is_empty() {
+                        format!("已合并分支：{source}")
+                    } else {
+                        format!("合并完成：{stdout}")
+                    };
+                    self.async_git.pending_notices.push_back(msg);
+                } else if let Some(banner) = self.detect_conflict_banner() {
+                    self.async_git.pending_notices.push_back(format!(
+                        "合并存在 {} 个冲突文件，请在 Git 日志中继续或中止",
+                        banner.conflict_paths.len()
+                    ));
+                } else {
+                    let msg = if res.stderr_redacted.is_empty() {
+                        "合并分支失败".to_owned()
+                    } else {
+                        format!("合并分支失败: {}", res.stderr_redacted)
+                    };
+                    self.last_error = Some(msg.clone());
+                    self.async_git.pending_notices.push_back(msg);
+                }
+                AsyncGitPollResult {
+                    changed: true,
+                    refresh_panel: true,
+                }
+            }
+            Err(msg) => {
+                self.record_console("git merge --no-edit", started, None, &msg);
+                self.last_error = Some(msg.clone());
+                self.async_git.pending_notices.push_back(msg);
+                AsyncGitPollResult {
+                    changed: true,
+                    refresh_panel: false,
+                }
+            }
+        }
+    }
+
+    fn detect_conflict_banner(&self) -> Option<RepoOpBannerModel> {
+        let repo = self.repo.as_ref()?;
+        let next_op = detect_repo_op_state(repo);
+        let conflicts = capture_virtual_uncommitted(repo, self.w9.repo_gen)
+            .map(|row| row.conflict_paths())
+            .unwrap_or_default();
+        RepoOpBannerModel::from_repo_state(next_op, conflicts)
+    }
+}

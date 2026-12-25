@@ -1,6 +1,9 @@
 // @author kongweiguang
 
-//! Race-safe Commit right-click context menu execution, reset guard, and Continue/Abort ops.
+//! Race-safe Commit right-click context menu planners, reset guard, and Continue/Abort ops.
+//!
+//! All subprocess execution is decoupled into `PlannedGitOp` descriptions dispatched
+//! non-blockingly by `GitLogController::spawn_menu_op`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,6 +16,16 @@ use super::virtual_row::capture_virtual_uncommitted;
 pub(super) use crate::workbench_app::emit::bottom::git_log::w9_types::{
     CommitContextMenuState, CommitMenuAction, DestructiveResetGuard, RepoOpBannerModel,
 };
+
+/// Non-blocking Git subprocess plan executed on the async worker pool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PlannedGitOp {
+    pub(crate) args: Vec<String>,
+    pub(crate) label: &'static str,
+    pub(crate) success_notice: String,
+    pub(crate) pending_notice: String,
+    pub(crate) can_enter_conflict: bool,
+}
 
 /// Captures exact dirty/untracked path lists and recoverable backup instructions.
 pub(crate) fn capture_destructive_reset_guard(
@@ -80,6 +93,7 @@ pub(crate) enum CommitMenuExecution {
     Completed {
         notice: String,
     },
+    #[allow(dead_code, reason = "Conflict entry reported via async wake banner and retained for API stability")]
     EnteredConflict {
         banner: RepoOpBannerModel,
     },
@@ -88,14 +102,10 @@ pub(crate) enum CommitMenuExecution {
     },
 }
 
-/// Runs a `git` subcommand on the bounded background worker, returning `(success, stderr)`.
-pub(crate) fn run_git_op(repo: &GitCliRepo, args: &[&str]) -> Result<(bool, String), String> {
-    let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
-        repo.worktree_dir(),
-        args,
-        false,
-    )?;
-    Ok((res.success, res.stderr_redacted))
+/// Result of planning a commit context menu action prior to async worker dispatch.
+pub(crate) enum MenuActionPlan {
+    Immediate(CommitMenuExecution),
+    AsyncOp(PlannedGitOp),
 }
 
 /// Creates a recoverable backup ref at `refs/kode-backup/reset-<epoch_ms>` prior to hard reset.
@@ -105,18 +115,19 @@ pub(crate) fn create_pre_reset_backup_ref(repo: &GitCliRepo) -> Result<String, S
         .unwrap_or_default();
     let seq = NEXT_RESET_REF_SEQ.fetch_add(1, Ordering::Relaxed);
     let stamp = (dur.as_millis() as u64).saturating_add(seq);
-    kode_git::create_reset_backup_ref(repo, stamp).map_err(|err| format!("无法创建硬重置备份引用: {err}"))
+    kode_git::create_reset_backup_ref(repo, stamp)
+        .map_err(|err| format!("无法创建硬重置备份引用: {err}"))
 }
 
-/// Executes one non-destructive commit context menu action with live `repo_gen` validation.
-pub(crate) fn execute_menu_action(
+/// Plans one commit context menu action with live `repo_gen` validation without blocking.
+pub(crate) fn plan_menu_action(
     repo: &GitCliRepo,
     menu: &CommitContextMenuState,
     action: CommitMenuAction,
     current_repo_gen: u64,
-) -> Result<CommitMenuExecution, String> {
+) -> MenuActionPlan {
     if menu.repo_gen != current_repo_gen {
-        return Ok(CommitMenuExecution::Rejected {
+        return MenuActionPlan::Immediate(CommitMenuExecution::Rejected {
             reason: format!(
                 "提交菜单已过期（期望 gen={}，当前 gen={current_repo_gen}），请重新右键选择",
                 menu.repo_gen
@@ -124,130 +135,116 @@ pub(crate) fn execute_menu_action(
         });
     }
     match action {
-        CommitMenuAction::CopyHash => Ok(CommitMenuExecution::CopiedToClipboard {
-            label: "哈希",
-            text: menu.oid.clone(),
-        }),
-        CommitMenuAction::CopyMessage => Ok(CommitMenuExecution::CopiedToClipboard {
-            label: "提交信息",
-            text: menu.subject.clone(),
-        }),
-        CommitMenuAction::CreateBranchHere => Ok(CommitMenuExecution::RequestCreateBranch {
-            target_oid: menu.oid.clone(),
-            short_oid: menu.short_oid.clone(),
-        }),
-        CommitMenuAction::ResetHard => Ok(CommitMenuExecution::NeedsDestructiveConfirm(
-            capture_destructive_reset_guard(repo, &menu.oid, &menu.short_oid, current_repo_gen),
-        )),
-        CommitMenuAction::Checkout => run_checkout_detached(repo, menu, current_repo_gen),
-        CommitMenuAction::CherryPick => run_conflict_capable_op(
+        CommitMenuAction::CopyHash => {
+            MenuActionPlan::Immediate(CommitMenuExecution::CopiedToClipboard {
+                label: "哈希",
+                text: menu.oid.clone(),
+            })
+        }
+        CommitMenuAction::CopyMessage => {
+            MenuActionPlan::Immediate(CommitMenuExecution::CopiedToClipboard {
+                label: "提交信息",
+                text: menu.subject.clone(),
+            })
+        }
+        CommitMenuAction::CreateBranchHere => {
+            MenuActionPlan::Immediate(CommitMenuExecution::RequestCreateBranch {
+                target_oid: menu.oid.clone(),
+                short_oid: menu.short_oid.clone(),
+            })
+        }
+        CommitMenuAction::ResetHard => {
+            MenuActionPlan::Immediate(CommitMenuExecution::NeedsDestructiveConfirm(
+                capture_destructive_reset_guard(repo, &menu.oid, &menu.short_oid, current_repo_gen),
+            ))
+        }
+        CommitMenuAction::Checkout => plan_checkout_detached(repo, menu, current_repo_gen),
+        CommitMenuAction::CherryPick => plan_conflict_capable_op(
             repo,
-            &["cherry-pick", &menu.oid],
-            &format!("已遴选提交 {}", menu.short_oid),
-            current_repo_gen,
+            vec!["cherry-pick".to_owned(), menu.oid.clone()],
+            "遴选提交",
+            format!("正在遴选提交 {}…", menu.short_oid),
+            format!("已遴选提交 {}", menu.short_oid),
         ),
-        CommitMenuAction::Revert => run_conflict_capable_op(
+        CommitMenuAction::Revert => plan_conflict_capable_op(
             repo,
-            &["revert", "--no-edit", &menu.oid],
-            &format!("已回退提交 {}", menu.short_oid),
-            current_repo_gen,
+            vec!["revert".to_owned(), "--no-edit".to_owned(), menu.oid.clone()],
+            "回退提交",
+            format!("正在回退提交 {}…", menu.short_oid),
+            format!("已回退提交 {}", menu.short_oid),
         ),
-        CommitMenuAction::ResetMixed => run_reset_mixed(repo, menu),
+        CommitMenuAction::ResetMixed => plan_reset_mixed(repo, menu),
     }
 }
 
-fn run_checkout_detached(
+fn plan_checkout_detached(
     repo: &GitCliRepo,
     menu: &CommitContextMenuState,
     repo_gen: u64,
-) -> Result<CommitMenuExecution, String> {
+) -> MenuActionPlan {
     let op = detect_repo_op_state(repo);
     if !op.is_normal() {
-        return Ok(CommitMenuExecution::Rejected {
+        return MenuActionPlan::Immediate(CommitMenuExecution::Rejected {
             reason: format!("当前正在进行 {}，不能检出提交", op.label()),
         });
     }
     if capture_virtual_uncommitted(repo, repo_gen).is_some() {
-        return Ok(CommitMenuExecution::Rejected {
+        return MenuActionPlan::Immediate(CommitMenuExecution::Rejected {
             reason: "工作区有未提交更改，请先提交或暂存后再检出提交".to_owned(),
         });
     }
-    let (ok, stderr) = run_git_op(repo, &["switch", "--detach", &menu.oid])?;
-    if !ok {
-        return Ok(CommitMenuExecution::Rejected {
-            reason: if stderr.is_empty() {
-                "检出提交失败".to_owned()
-            } else {
-                format!("检出提交失败: {stderr}")
-            },
-        });
-    }
-    Ok(CommitMenuExecution::Completed {
-        notice: format!("已检出游离提交 {}", menu.short_oid),
+    MenuActionPlan::AsyncOp(PlannedGitOp {
+        args: vec!["switch".to_owned(), "--detach".to_owned(), menu.oid.clone()],
+        label: "检出提交",
+        pending_notice: format!("正在检出游离提交 {}…", menu.short_oid),
+        success_notice: format!("已检出游离提交 {}", menu.short_oid),
+        can_enter_conflict: false,
     })
 }
 
-fn run_reset_mixed(
-    repo: &GitCliRepo,
-    menu: &CommitContextMenuState,
-) -> Result<CommitMenuExecution, String> {
+fn plan_reset_mixed(repo: &GitCliRepo, menu: &CommitContextMenuState) -> MenuActionPlan {
     let op = detect_repo_op_state(repo);
     if !op.is_normal() {
-        return Ok(CommitMenuExecution::Rejected {
+        return MenuActionPlan::Immediate(CommitMenuExecution::Rejected {
             reason: format!("当前正在进行 {}，不能执行 Mixed 重置", op.label()),
         });
     }
-    let (ok, stderr) = run_git_op(repo, &["reset", "--mixed", &menu.oid])?;
-    if !ok {
-        return Ok(CommitMenuExecution::Rejected {
-            reason: if stderr.is_empty() {
-                "Mixed 重置失败".to_owned()
-            } else {
-                format!("Mixed 重置失败: {stderr}")
-            },
-        });
-    }
-    Ok(CommitMenuExecution::Completed {
-        notice: format!("已 Mixed 重置到 {}（工作区更改已保留）", menu.short_oid),
+    MenuActionPlan::AsyncOp(PlannedGitOp {
+        args: vec!["reset".to_owned(), "--mixed".to_owned(), menu.oid.clone()],
+        label: "Mixed 重置",
+        pending_notice: format!("正在 Mixed 重置到 {}…", menu.short_oid),
+        success_notice: format!("已 Mixed 重置到 {}（工作区更改已保留）", menu.short_oid),
+        can_enter_conflict: false,
     })
 }
 
-fn run_conflict_capable_op(
+fn plan_conflict_capable_op(
     repo: &GitCliRepo,
-    args: &[&str],
-    success_notice: &str,
-    repo_gen: u64,
-) -> Result<CommitMenuExecution, String> {
+    args: Vec<String>,
+    label: &'static str,
+    pending_notice: String,
+    success_notice: String,
+) -> MenuActionPlan {
     let op = detect_repo_op_state(repo);
     if !op.is_normal() {
-        return Ok(CommitMenuExecution::Rejected {
+        return MenuActionPlan::Immediate(CommitMenuExecution::Rejected {
             reason: format!("已有进行中的 {} 操作，请先继续或中止", op.label()),
         });
     }
-    let (ok, stderr) = run_git_op(repo, args)?;
-    if ok {
-        return Ok(CommitMenuExecution::Completed {
-            notice: success_notice.to_owned(),
-        });
-    }
-    let next_op = detect_repo_op_state(repo);
-    let conflicts = capture_virtual_uncommitted(repo, repo_gen)
-        .map(|row| row.conflict_paths())
-        .unwrap_or_default();
-    if let Some(banner) = RepoOpBannerModel::from_repo_state(next_op, conflicts) {
-        return Ok(CommitMenuExecution::EnteredConflict { banner });
-    }
-    Ok(CommitMenuExecution::Rejected {
-        reason: if stderr.is_empty() {
-            "Git 操作失败".to_owned()
-        } else {
-            stderr
-        },
+    MenuActionPlan::AsyncOp(PlannedGitOp {
+        args,
+        label,
+        pending_notice,
+        success_notice,
+        can_enter_conflict: true,
     })
 }
 
-/// Continues the currently active multi-step Git operation after conflicts are resolved.
-pub(crate) fn continue_active_repo_op(repo: &GitCliRepo, repo_gen: u64) -> Result<String, String> {
+/// Plans continuing the active multi-step Git operation after conflicts are resolved.
+pub(crate) fn plan_continue_repo_op(
+    repo: &GitCliRepo,
+    repo_gen: u64,
+) -> Result<Option<PlannedGitOp>, String> {
     let op = detect_repo_op_state(repo);
     let conflicts = capture_virtual_uncommitted(repo, repo_gen)
         .map(|row| row.conflict_paths())
@@ -258,45 +255,41 @@ pub(crate) fn continue_active_repo_op(repo: &GitCliRepo, repo_gen: u64) -> Resul
             conflicts.len()
         ));
     }
-    let args: &[&str] = match op {
-        RepoOpState::Merge => &["commit", "--no-edit"],
-        RepoOpState::Rebase => &["rebase", "--continue"],
-        RepoOpState::CherryPick => &["cherry-pick", "--continue"],
-        RepoOpState::Revert => &["revert", "--continue"],
-        RepoOpState::ApplyMailbox => &["am", "--continue"],
-        RepoOpState::Normal => return Ok("当前没有进行中的冲突操作".to_owned()),
+    let args: Vec<String> = match op {
+        RepoOpState::Merge => vec!["commit".to_owned(), "--no-edit".to_owned()],
+        RepoOpState::Rebase => vec!["rebase".to_owned(), "--continue".to_owned()],
+        RepoOpState::CherryPick => vec!["cherry-pick".to_owned(), "--continue".to_owned()],
+        RepoOpState::Revert => vec!["revert".to_owned(), "--continue".to_owned()],
+        RepoOpState::ApplyMailbox => vec!["am".to_owned(), "--continue".to_owned()],
+        RepoOpState::Normal => return Ok(None),
         _ => return Err(format!("暂不支持继续 {} 操作", op.label())),
     };
-    let (ok, stderr) = run_git_op(repo, args)?;
-    if !ok {
-        return Err(if stderr.is_empty() {
-            format!("继续 {} 失败", op.label())
-        } else {
-            format!("继续 {} 失败: {stderr}", op.label())
-        });
-    }
-    Ok(format!("已完成 {}", op.label()))
+    Ok(Some(PlannedGitOp {
+        args,
+        label: "继续操作",
+        pending_notice: format!("正在继续 {}…", op.label()),
+        success_notice: format!("已完成 {}", op.label()),
+        can_enter_conflict: true,
+    }))
 }
 
-/// Aborts the currently active multi-step Git operation and restores pre-operation state.
-pub(crate) fn abort_active_repo_op(repo: &GitCliRepo) -> Result<String, String> {
+/// Plans aborting the active multi-step Git operation and restoring pre-operation state.
+pub(crate) fn plan_abort_repo_op(repo: &GitCliRepo) -> Result<Option<PlannedGitOp>, String> {
     let op = detect_repo_op_state(repo);
-    let args: &[&str] = match op {
-        RepoOpState::Merge => &["merge", "--abort"],
-        RepoOpState::Rebase => &["rebase", "--abort"],
-        RepoOpState::CherryPick => &["cherry-pick", "--abort"],
-        RepoOpState::Revert => &["revert", "--abort"],
-        RepoOpState::ApplyMailbox => &["am", "--abort"],
-        RepoOpState::Normal => return Ok("当前没有进行中的冲突操作".to_owned()),
+    let args: Vec<String> = match op {
+        RepoOpState::Merge => vec!["merge".to_owned(), "--abort".to_owned()],
+        RepoOpState::Rebase => vec!["rebase".to_owned(), "--abort".to_owned()],
+        RepoOpState::CherryPick => vec!["cherry-pick".to_owned(), "--abort".to_owned()],
+        RepoOpState::Revert => vec!["revert".to_owned(), "--abort".to_owned()],
+        RepoOpState::ApplyMailbox => vec!["am".to_owned(), "--abort".to_owned()],
+        RepoOpState::Normal => return Ok(None),
         _ => return Err(format!("暂不支持中止 {} 操作", op.label())),
     };
-    let (ok, stderr) = run_git_op(repo, args)?;
-    if !ok {
-        return Err(if stderr.is_empty() {
-            format!("中止 {} 失败", op.label())
-        } else {
-            format!("中止 {} 失败: {stderr}", op.label())
-        });
-    }
-    Ok(format!("已中止 {}", op.label()))
+    Ok(Some(PlannedGitOp {
+        args,
+        label: "中止操作",
+        pending_notice: format!("正在中止 {}…", op.label()),
+        success_notice: format!("已中止 {}", op.label()),
+        can_enter_conflict: false,
+    }))
 }

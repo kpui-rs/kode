@@ -128,21 +128,6 @@ fn write_discard_backup(repo: &GitCliRepo, normalized_rel: &str) -> Result<(Path
     Ok((backup_path, ts))
 }
 
-/// Reads the full commit message of `HEAD`, or `None` for unborn/missing `HEAD`.
-pub(crate) fn read_head_commit_message(repo: &GitCliRepo) -> Option<String> {
-    let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
-        repo.worktree_dir(),
-        &["log", "-1", "--format=%B", "HEAD"],
-        false,
-    )
-    .ok()?;
-    if !res.success {
-        return None;
-    }
-    let msg = String::from_utf8_lossy(&res.stdout).trim().to_owned();
-    (!msg.is_empty()).then_some(msg)
-}
-
 impl KodeWorkbench {
     /// Inline quick-action wrapper to stage one relative file path.
     #[cfg(test)]
@@ -214,21 +199,20 @@ impl KodeWorkbench {
                     backup_path.display()
                 )
             })?;
+            self.refresh_git_state();
         } else {
-            let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
-                repo.worktree_dir(),
-                &["restore", "--worktree", "--", &normalized],
+            self.git_log.spawn_commit_op(
+                vec![
+                    "restore".to_owned(),
+                    "--worktree".to_owned(),
+                    "--".to_owned(),
+                    normalized.clone(),
+                ],
                 true,
+                format!("还原 {normalized}"),
+                format!("已还原 {normalized}（备份：{}）", backup_path.display()),
             )?;
-            if !res.success {
-                return Err(format!(
-                    "还原文件失败（备份保留在 {}）: {}",
-                    backup_path.display(),
-                    res.stderr_redacted
-                ));
-            }
         }
-        self.refresh_git_state();
         Ok(DiscardBackupRecord {
             path: normalized,
             backup_path,
@@ -237,9 +221,20 @@ impl KodeWorkbench {
         })
     }
 
-    /// Reads the active `HEAD` commit message for non-clobbering Amend toggles.
+    /// Reads the cached `HEAD` commit message without blocking the UI thread.
     pub(crate) fn head_commit_message(&self) -> Option<String> {
-        self.git.repo().and_then(read_head_commit_message)
+        let meta = self.git_log.cached_head_meta();
+        meta.full_message.clone().or_else(|| meta.subject.clone())
+    }
+
+    /// Returns whether cached `HEAD` exists (non-blocking in-memory check).
+    pub(crate) const fn has_head_cached(&self) -> bool {
+        self.git_log.cached_head_meta().has_head
+    }
+
+    /// Returns whether cached `HEAD` has at least one parent commit (non-blocking).
+    pub(crate) const fn has_head_parent_cached(&self) -> bool {
+        self.git_log.cached_head_meta().has_parent
     }
 
     /// Returns the active repository multi-step operation state (Normal/Rebase/Merge/...).
@@ -247,18 +242,17 @@ impl KodeWorkbench {
         self.git.repo_op_state()
     }
 
-    /// Runs a redacted Git subcommand via the background worker bound to the active worktree.
-    pub(crate) fn run_commit_git_op(&self, args: &[&str]) -> Result<(bool, String), String> {
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
-            repo.worktree_dir(),
-            args,
-            false,
-        )?;
-        Ok((res.success, res.stderr_redacted))
+    /// Dispatches a non-blocking redacted Git subcommand bound to the active worktree.
+    pub(crate) fn spawn_commit_git_op(
+        &mut self,
+        args: Vec<String>,
+        label: String,
+        ok_notice: String,
+    ) -> Result<(), String> {
+        if self.git.repo().is_none() {
+            return Err("Git repository is unavailable".to_owned());
+        }
+        self.git_log.spawn_commit_op(args, false, label, ok_notice)
     }
 
     /// Appends `normalized` to `<worktree>/.gitignore` with exact/anchored deduplication.
@@ -304,7 +298,7 @@ impl KodeWorkbench {
             .map_err(|error| format!("无法解析推送目标: {error}"))
     }
 
-    /// Inspects live repository state to compute exact Undo Last Commit guards and header labels.
+    /// Inspects cached repository state to compute Undo Last Commit guards without blocking.
     pub(crate) fn inspect_undo_last_commit(
         &self,
     ) -> Option<(
@@ -313,14 +307,12 @@ impl KodeWorkbench {
     )> {
         let repo = self.git.repo()?;
         let status = repo.status().ok();
-        let is_unborn = status.as_ref().is_some_and(|s| s.branch().is_unborn())
-            || self
-                .run_commit_git_op(&["rev-parse", "--verify", "HEAD"])
-                .is_ok_and(|(ok, _)| !ok);
-        let has_parent = !is_unborn
-            && self
-                .run_commit_git_op(&["rev-parse", "--verify", "HEAD~1"])
-                .is_ok_and(|(ok, _)| ok);
+        let meta = self.git_log.cached_head_meta();
+        let is_unborn = status
+            .as_ref()
+            .is_some_and(|s| s.branch().is_unborn())
+            || !meta.has_head;
+        let has_parent = !is_unborn && meta.has_parent;
         let has_upstream = status
             .as_ref()
             .is_some_and(|s| s.branch().upstream().is_some());
@@ -337,7 +329,7 @@ impl KodeWorkbench {
         let (head_short_oid, head_subject) = if is_unborn {
             (None, None)
         } else {
-            read_head_summary(repo)
+            (meta.short_oid.clone(), meta.subject.clone())
         };
         Some((
             kode_git::UndoCommitInputs {
@@ -354,29 +346,6 @@ impl KodeWorkbench {
                 head_subject,
             },
         ))
-    }
-}
-
-fn read_head_summary(repo: &GitCliRepo) -> (Option<String>, Option<String>) {
-    let Ok(res) = crate::workbench_app::git::exec_worker::run_git_on_worker(
-        repo.worktree_dir(),
-        &["log", "-1", "--format=%h%x00%s", "HEAD"],
-        false,
-    ) else {
-        return (None, None);
-    };
-    if !res.success {
-        return (None, None);
-    }
-    let text = String::from_utf8_lossy(&res.stdout);
-    let trimmed = text.trim_end_matches(['\r', '\n']);
-    if let Some((short, subject)) = trimmed.split_once('\0') {
-        (
-            (!short.is_empty()).then(|| short.to_owned()),
-            (!subject.is_empty()).then(|| subject.to_owned()),
-        )
-    } else {
-        (None, None)
     }
 }
 

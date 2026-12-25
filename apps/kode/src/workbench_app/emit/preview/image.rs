@@ -30,8 +30,23 @@ pub(crate) fn emit_image(
             if let Some(key) = image_key
                 && !bitmaps_released
             {
-                // Real GPU/CPU RGBA8 sprite emission via KPUI's SpritePool.
+                // Real GPU/CPU RGBA8 sprite emission via KPUI's SpritePool with explicit fitted size.
                 writer.image_sprite(canvas.child(1), key, context.styles.shell.editor.surface);
+                let (draw_w, draw_h) = fitted_image_size(
+                    draw_op,
+                    (context.viewport.width.0 - 320.0).max(64.0),
+                    (context.viewport.height.0 - 180.0).max(64.0),
+                );
+                if let Ok(spec) = kpui::types::LayoutOverride::new_checked(
+                    draw_w,
+                    draw_h,
+                    0.0,
+                    0.0,
+                    kpui::types::LayoutOverrideFlags::FIXED_W
+                        | kpui::types::LayoutOverrideFlags::FIXED_H,
+                ) {
+                    writer.set_layout_override(spec);
+                }
             } else {
                 let status = format!(
                     "{format} · {}×{} px · bitmap released (offscreen)",
@@ -110,6 +125,17 @@ pub(crate) fn emit_error_card(
             },
         );
     });
+}
+
+fn fitted_image_size(draw_op: &ImageDrawOp, avail_w: f32, avail_h: f32) -> (f32, f32) {
+    let raw_w = draw_op.width.max(1) as f32;
+    let raw_h = draw_op.height.max(1) as f32;
+    let scale = if draw_op.fit_mode {
+        (avail_w / raw_w).min(avail_h / raw_h).min(1.0)
+    } else {
+        draw_op.zoom.clamp(0.25, 4.0)
+    };
+    ((raw_w * scale).max(1.0), (raw_h * scale).max(1.0))
 }
 
 fn emit_image_toolbar(

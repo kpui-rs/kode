@@ -242,7 +242,9 @@ fn push_table(
 ) -> f32 {
     let mut rows_iter = block.lines().iter().map(|l| split_table_row(l.text()));
     let headers = rows_iter.next().unwrap_or_default();
-    let rows: Vec<Vec<String>> = rows_iter.collect();
+    let rows: Vec<Vec<String>> = rows_iter
+        .filter(|row| !is_table_separator_row(row))
+        .collect();
     let row_count = rows.len() as f32;
     blocks.push(RichMarkdownBlock::Table {
         headers,
@@ -251,6 +253,16 @@ fn push_table(
         y,
     });
     y + 32.0 + row_count * 26.0
+}
+
+fn is_table_separator_row(cells: &[String]) -> bool {
+    !cells.is_empty()
+        && cells.iter().all(|cell| {
+            let trimmed = cell.trim();
+            !trimmed.is_empty()
+                && trimmed.bytes().any(|b| b == b'-')
+                && trimmed.bytes().all(|b| matches!(b, b'-' | b':' | b' '))
+        })
 }
 
 /// Piecewise-linear interpolation mapping a 1-based source line to preview Y pixels.
