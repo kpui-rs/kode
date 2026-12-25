@@ -255,6 +255,27 @@ pub(crate) fn cell_cols_to_byte_range(
     (byte_end > start).then_some((start, byte_end))
 }
 
+/// Converts a UTF-8 byte offset within `line` into its grapheme-aware terminal cell column.
+pub(crate) fn byte_offset_to_cell_col(line: &str, byte_offset: usize) -> usize {
+    if line.is_empty() || byte_offset == 0 {
+        return 0;
+    }
+    let target = byte_offset.min(line.len());
+    let boundaries = compute_grapheme_boundaries(line);
+    let mut col = 0_usize;
+    for pair in boundaries.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        if target <= start {
+            break;
+        }
+        col = col.saturating_add(cluster_cell_width(&line[start..end]));
+        if target < end {
+            break;
+        }
+    }
+    col
+}
+
 /// Computes the total terminal cell column width of `line`.
 #[cfg_attr(
     not(test),

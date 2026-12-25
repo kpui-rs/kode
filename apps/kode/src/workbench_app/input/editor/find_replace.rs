@@ -24,6 +24,8 @@ pub(crate) struct FindReplaceState {
     pub(crate) regex: bool,
     pub(crate) match_status: Option<String>,
     pub(crate) error: Option<String>,
+    pub(crate) match_revision: Option<u64>,
+    pub(crate) match_view_raw: Option<u64>,
 }
 
 impl FindReplaceState {
@@ -37,6 +39,8 @@ impl FindReplaceState {
         self.replace_open = false;
         self.focus_replace = false;
         self.error = None;
+        self.match_revision = None;
+        self.match_view_raw = None;
         self.session_id = self.session_id.wrapping_add(1);
     }
 
@@ -50,6 +54,8 @@ impl FindReplaceState {
         self.replace_open = true;
         self.focus_replace = false;
         self.error = None;
+        self.match_revision = None;
+        self.match_view_raw = None;
         self.session_id = self.session_id.wrapping_add(1);
     }
 
@@ -63,6 +69,8 @@ impl FindReplaceState {
         self.focus_replace = false;
         self.match_status = None;
         self.error = None;
+        self.match_revision = None;
+        self.match_view_raw = None;
     }
 
     /// Returns packed option flag bits (`1` = case-sensitive, `2` = whole-word, `4` = regex).
@@ -88,6 +96,8 @@ impl FindReplaceState {
     pub(crate) fn toggle_case_sensitive(&mut self) {
         self.case_sensitive = !self.case_sensitive;
         self.error = None;
+        self.match_revision = None;
+        self.match_view_raw = None;
     }
 
     /// Toggles whole-word matching and clears stale error status.
@@ -98,6 +108,8 @@ impl FindReplaceState {
     pub(crate) fn toggle_whole_word(&mut self) {
         self.whole_word = !self.whole_word;
         self.error = None;
+        self.match_revision = None;
+        self.match_view_raw = None;
     }
 
     /// Toggles regex matching and clears stale error status.
@@ -108,6 +120,8 @@ impl FindReplaceState {
     pub(crate) fn toggle_regex(&mut self) {
         self.regex = !self.regex;
         self.error = None;
+        self.match_revision = None;
+        self.match_view_raw = None;
     }
 
     /// Switches keyboard focus between query and replacement inputs when Replace is open.
@@ -212,7 +226,7 @@ pub(crate) fn handle_find_replace_text(
     handled
 }
 
-/// Executes one option-aware find query and selects the matched range.
+/// Executes one option-aware find query and records the `(view, rev)` for safe replacement.
 pub(crate) fn run_find_with_state(
     state: &mut WorkbenchState,
     find: &mut FindReplaceState,
@@ -221,6 +235,8 @@ pub(crate) fn run_find_with_state(
     if find.query.is_empty() {
         find.match_status = None;
         find.error = None;
+        find.match_revision = None;
+        find.match_view_raw = None;
         find.sync_to_w6(state);
         return true;
     }
@@ -230,6 +246,9 @@ pub(crate) fn run_find_with_state(
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
         };
+        let identity = controller
+            .active_document_identity()
+            .map(|(view_id, rev)| (view_id.raw(), rev));
         let view_state = controller.active_view_state();
         let from = match direction {
             SearchDirection::Forward => view_state
@@ -243,35 +262,45 @@ pub(crate) fn run_find_with_state(
             Ok(Some((start, end, idx, total))) => {
                 controller.select_byte_range(start, end);
                 state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-                Ok(Some((idx, total)))
+                Ok((Some((idx, total)), identity))
             }
-            Ok(None) => Ok(None),
+            Ok(None) => Ok((None, identity)),
             Err(err) => Err(err),
         }
     };
     match result {
-        Ok(Some((idx, total))) => {
+        Ok((Some((idx, total)), identity)) => {
             find.match_status = Some(format!("{}/{total}", idx + 1));
             find.error = None;
+            find.match_view_raw = identity.map(|(v, _)| v);
+            find.match_revision = identity.map(|(_, r)| r);
         }
-        Ok(None) => {
+        Ok((None, identity)) => {
             find.match_status = Some("0/0".to_string());
             find.error = None;
+            find.match_view_raw = identity.map(|(v, _)| v);
+            find.match_revision = identity.map(|(_, r)| r);
         }
         Err(err) => {
             find.match_status = None;
             find.error = Some(err);
+            find.match_revision = None;
+            find.match_view_raw = None;
         }
     }
     find.sync_to_w6(state);
     true
 }
 
-/// Replaces the currently selected match at its exact active revision and advances to next match.
+/// Replaces the currently selected match only if the document matches the searched `(view, rev)`.
 pub(crate) fn replace_current_with_state(
     state: &mut WorkbenchState,
     find: &mut FindReplaceState,
 ) -> bool {
+    let Some(expected_rev) = find.match_revision else {
+        return run_find_with_state(state, find, SearchDirection::Forward);
+    };
+    let expected_view = find.match_view_raw;
     let query = find.query.clone();
     let replacement = find.replacement.clone();
     let option_bits = find.option_bits();
@@ -279,17 +308,25 @@ pub(crate) fn replace_current_with_state(
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
         };
-        let Some((_, rev)) = controller.active_document_identity() else {
+        let Some((view_id, current_rev)) = controller.active_document_identity() else {
             return false;
         };
-        controller.replace_current_match_with_flags(&query, &replacement, option_bits, rev)
+        if expected_view != Some(view_id.raw()) || current_rev != expected_rev {
+            Err("文档已变更，请重新查找后再替换".to_string())
+        } else {
+            controller.replace_current_match_with_flags(
+                &query,
+                &replacement,
+                option_bits,
+                expected_rev,
+            )
+        }
     };
     match outcome {
-        Ok(true) => {
+        Ok(true) | Ok(false) => {
             find.error = None;
             run_find_with_state(state, find, SearchDirection::Forward)
         }
-        Ok(false) => run_find_with_state(state, find, SearchDirection::Forward),
         Err(err) => {
             find.error = Some(err);
             find.sync_to_w6(state);
@@ -298,11 +335,17 @@ pub(crate) fn replace_current_with_state(
     }
 }
 
-/// Replaces all matches atomically in a SINGLE `UndoTree` step after validating active revision.
+/// Replaces all matches atomically in a SINGLE `UndoTree` step only at the searched `(view, rev)`.
 pub(crate) fn replace_all_with_state(
     state: &mut WorkbenchState,
     find: &mut FindReplaceState,
 ) -> bool {
+    let Some(expected_rev) = find.match_revision else {
+        find.error = Some("请先执行查找再全部替换".to_string());
+        find.sync_to_w6(state);
+        return true;
+    };
+    let expected_view = find.match_view_raw;
     let query = find.query.clone();
     let replacement = find.replacement.clone();
     let option_bits = find.option_bits();
@@ -310,14 +353,22 @@ pub(crate) fn replace_all_with_state(
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
         };
-        let Some((_, rev)) = controller.active_document_identity() else {
+        let Some((view_id, current_rev)) = controller.active_document_identity() else {
             return false;
         };
-        controller.replace_all_atomic_with_flags(&query, &replacement, option_bits, rev)
+        if expected_view != Some(view_id.raw()) || current_rev != expected_rev {
+            Err("文档已变更，请重新查找后再替换".to_string())
+        } else {
+            controller
+                .replace_all_atomic_with_flags(&query, &replacement, option_bits, expected_rev)
+                .map(|count| (count, controller.active_document_identity()))
+        }
     };
     match outcome {
-        Ok(count) => {
+        Ok((count, next_identity)) => {
             find.error = None;
+            find.match_view_raw = next_identity.map(|(v, _)| v.raw());
+            find.match_revision = next_identity.map(|(_, r)| r);
             find.match_status = Some(format!("已替换 {count} 处"));
             state.shell.notice = Some(format!("已替换 {count} 处（可一次撤销）"));
         }
@@ -327,4 +378,53 @@ pub(crate) fn replace_all_with_state(
     }
     find.sync_to_w6(state);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench_app::controller::KodeWorkbench;
+    use kpui::prelude::WindowId;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn replace_all_rejects_stale_revision_after_document_edit() {
+        let root = std::env::temp_dir().join(format!("kode_w7b_find_stale_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let file = root.join("sample.txt");
+        std::fs::write(&file, "foo bar foo").expect("write");
+        let mut controller = KodeWorkbench::new(&root).expect("wb");
+        controller.open_file("sample.txt").expect("open");
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
+
+        let mut find = FindReplaceState {
+            open: true,
+            replace_open: true,
+            query: "foo".to_string(),
+            replacement: "baz".to_string(),
+            ..FindReplaceState::default()
+        };
+        assert!(run_find_with_state(
+            &mut state,
+            &mut find,
+            SearchDirection::Forward
+        ));
+        assert!(find.match_revision.is_some());
+
+        // Edit document after find so the stored revision becomes stale.
+        state
+            .controller
+            .borrow_mut()
+            .insert_text_at_cursor("!")
+            .expect("edit");
+        assert!(replace_all_with_state(&mut state, &mut find));
+        assert_eq!(
+            find.error.as_deref(),
+            Some("文档已变更，请重新查找后再替换")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

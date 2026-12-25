@@ -32,7 +32,7 @@ pub(crate) use self::mirror::{TermScreenMirror, TerminalScreenView, TerminalTabV
 pub(crate) use self::palette::{AnsiPalette, BG_DEFAULT};
 #[cfg(test)]
 pub(crate) use self::selection::TermPos;
-pub(crate) use self::selection::{TerminalSelection, cluster_cell_width};
+pub(crate) use self::selection::{TerminalSelection, byte_offset_to_cell_col, cluster_cell_width};
 use self::shell_selector::{
     ShellProfile, available_shell_profiles, concise_shell_label, lifecycle_detail, lifecycle_tag,
     native_transport_for_command, resolve_spawn_cwd,
@@ -488,12 +488,8 @@ impl TerminalSlot {
         &self.manager
     }
 }
-
-/// Converts an undefined manager spawn result into a clear error string.
 fn ensure_defined_id(id: TerminalSessionId) -> Result<TerminalSessionId, String> {
-    if id.is_defined() {
-        Ok(id)
-    } else {
-        Err("terminal manager is not accepting new sessions".to_string())
-    }
+    id.is_defined()
+        .then_some(id)
+        .ok_or_else(|| "terminal manager is not accepting new sessions".to_string())
 }

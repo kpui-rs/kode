@@ -402,3 +402,33 @@ fn workspace_gen_fences_cwd_resolution_and_status_copy_is_chinese() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn byte_offset_to_cell_col_handles_ascii_and_wide_cjk() {
+    let line = "a中b文c";
+    assert_eq!(
+        crate::workbench_app::terminal::byte_offset_to_cell_col(line, 0),
+        0
+    );
+    assert_eq!(
+        crate::workbench_app::terminal::byte_offset_to_cell_col(line, 1),
+        1
+    );
+    // The wide CJK glyph occupies 3 UTF-8 bytes and 2 terminal display cells.
+    assert_eq!(
+        crate::workbench_app::terminal::byte_offset_to_cell_col(line, 4),
+        3
+    );
+    assert_eq!(
+        crate::workbench_app::terminal::byte_offset_to_cell_col(line, 5),
+        4
+    );
+    assert_eq!(
+        crate::workbench_app::terminal::byte_offset_to_cell_col(line, 8),
+        6
+    );
+    assert_eq!(
+        crate::workbench_app::terminal::byte_offset_to_cell_col(line, 9),
+        7
+    );
+}
