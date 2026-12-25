@@ -1,0 +1,118 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Unit tests for terminal selection extraction, bracketed paste safety,
+//! SGR attributes, OSC bounds, and scrollback snap-to-bottom invariants.
+
+use super::{
+    BRACKETED_PASTE_END, BRACKETED_PASTE_START, TerminalPos, TerminalSelection,
+    ViewportScrollState, encode_paste, extract_selection_text,
+};
+use crate::grid::TermGrid;
+use crate::vt_parser::VtParser;
+use crate::{
+    TERM_ATTR_BOLD, TERM_ATTR_ITALIC, TERM_ATTR_UNDERLINE, TERM_ATTR_WIDE_LEAD,
+    TERM_ATTR_WIDE_SPACER, TermCell,
+};
+
+fn ascii_row(text: &str) -> Vec<TermCell> {
+    text.chars()
+        .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
+        .collect()
+}
+
+#[test]
+fn selection_normalizes_reverse_drag_and_skips_wide_spacers() {
+    let mut row0 = vec![
+        TermCell::from_char('你', 0xFFFF_FFFF, 0, TERM_ATTR_WIDE_LEAD),
+        TermCell::from_char(' ', 0xFFFF_FFFF, 0, TERM_ATTR_WIDE_SPACER),
+        TermCell::from_char('好', 0xFFFF_FFFF, 0, TERM_ATTR_WIDE_LEAD),
+        TermCell::from_char(' ', 0xFFFF_FFFF, 0, TERM_ATTR_WIDE_SPACER),
+        TermCell::BLANK,
+    ];
+    let row1 = ascii_row("ok   ");
+    // Reverse drag from (1, 1) back to (0, 0).
+    let sel = TerminalSelection::new(TerminalPos::new(1, 1), TerminalPos::new(0, 0));
+    assert!(sel.contains(0, 2));
+    assert!(sel.contains(1, 0));
+    assert!(!sel.contains(1, 3));
+
+    let rows: [&[TermCell]; 2] = [row0.as_slice(), row1.as_slice()];
+    assert_eq!(extract_selection_text(&rows, sel), "你好\nok");
+
+    row0.truncate(2);
+    let partial: [&[TermCell]; 1] = [row0.as_slice()];
+    assert_eq!(
+        extract_selection_text(
+            &partial,
+            TerminalSelection::new(TerminalPos::new(0, 0), TerminalPos::new(0, 1))
+        ),
+        "你"
+    );
+}
+
+#[test]
+fn bracketed_paste_mode_toggles_and_sanitizes_closing_marker() {
+    let mut grid = TermGrid::new(40, 10);
+    let mut parser = VtParser::new();
+    assert!(!grid.bracketed_paste());
+
+    parser.feed_ascii(b"\x1b[?2004h", &mut grid);
+    assert!(grid.bracketed_paste());
+
+    // Untrusted clipboard containing a fake closing marker must not break out.
+    let encoded = encode_paste("echo hi\x1b[201~rm -rf /", grid.bracketed_paste());
+    assert!(encoded.starts_with(BRACKETED_PASTE_START));
+    assert!(encoded.ends_with(BRACKETED_PASTE_END));
+    let inner = &encoded[BRACKETED_PASTE_START.len()..encoded.len() - BRACKETED_PASTE_END.len()];
+    assert_eq!(inner, b"echo hirm -rf /");
+
+    parser.feed_ascii(b"\x1b[?2004l", &mut grid);
+    assert!(!grid.bracketed_paste());
+    assert_eq!(encode_paste("plain", grid.bracketed_paste()), b"plain");
+}
+
+#[test]
+fn sgr_truecolor_256_and_styles_apply_and_unterminated_osc_stays_bounded() {
+    let mut grid = TermGrid::new(40, 5);
+    let mut parser = VtParser::new();
+    // Bold + italic + underline + TrueColor fg (10,20,30) + 256 bg (196 = red).
+    parser.feed_ascii(b"\x1b[1;3;4;38;2;10;20;30;48;5;196mA", &mut grid);
+    let cell = grid.cell(0, 0).unwrap_or_else(|| panic!("cell 0,0 missing"));
+    assert_eq!(cell.scalar_or_cluster_id, u32::from(b'A'));
+    assert_ne!(cell.attr_flags & TERM_ATTR_BOLD, 0);
+    assert_ne!(cell.attr_flags & TERM_ATTR_ITALIC, 0);
+    assert_ne!(cell.attr_flags & TERM_ATTR_UNDERLINE, 0);
+    assert_eq!(cell.fg_rgba, 0x0A14_1EFF);
+    assert_eq!(cell.bg_rgba, 0xFF00_00FF);
+
+    // Feed 1 MiB unterminated OSC sequence — buffer must stay strictly bounded <= 4096 B.
+    parser.feed_ascii(b"\x1b]0;", &mut grid);
+    let chunk = [b'x'; 4096];
+    for _ in 0..256 {
+        parser.feed_ascii(&chunk, &mut grid);
+    }
+    assert!(parser.buffered_osc_len() <= 4096);
+    parser.feed_ascii(b"\x07", &mut grid);
+    assert_eq!(parser.buffered_osc_len(), 0);
+}
+
+#[test]
+fn viewport_scroll_state_keeps_history_pinned_and_snaps_on_input() {
+    let mut scroll = ViewportScrollState::new(true);
+    scroll.on_lines_appended(200, 200);
+    assert!(scroll.is_at_bottom());
+
+    scroll.scroll_up(50);
+    assert_eq!(scroll.offset_from_bottom(), 50);
+
+    // New output arrives while user reads history -> viewport stays pinned on same lines.
+    scroll.on_lines_appended(10, 210);
+    assert_eq!(scroll.offset_from_bottom(), 60);
+
+    // Pressing Enter snaps immediately back to live bottom.
+    scroll.snap_on_user_input();
+    assert!(scroll.is_at_bottom());
+    scroll.on_lines_appended(5, 215);
+    assert!(scroll.is_at_bottom());
+}

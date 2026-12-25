@@ -79,6 +79,7 @@ pub struct TermGrid {
     saved_primary: Option<SavedTerminalState>,
     alternate_active: bool,
     cursor_visible: bool,
+    bracketed_paste: bool,
     scroll_top: usize,
     scroll_bottom: usize,
     scrollback_rows: Vec<Vec<TermCell>>,
@@ -193,6 +194,7 @@ impl TermGrid {
             saved_primary: None,
             alternate_active: false,
             cursor_visible: true,
+            bracketed_paste: false,
             scroll_top: 0,
             scroll_bottom: rows - 1,
             scrollback_rows: (0..max_scrollback).map(|_| Vec::new()).collect(),
@@ -233,6 +235,12 @@ impl TermGrid {
     #[must_use]
     pub const fn rows(&self) -> u16 {
         self.rows as u16
+    }
+
+    /// Returns `true` when the active program enabled bracketed paste mode (`DEC ?2004h`).
+    #[must_use]
+    pub const fn bracketed_paste(&self) -> bool {
+        self.bracketed_paste
     }
 
     /// Materializes and returns one cell from the active viewport.

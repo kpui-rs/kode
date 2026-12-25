@@ -18,6 +18,7 @@ pub mod grid;
 pub mod helper;
 pub mod manager;
 pub mod pty_unix;
+pub mod selection;
 pub mod session;
 pub mod shell;
 pub mod utf8_stream;
@@ -35,6 +36,10 @@ pub use manager::*;
 #[cfg(unix)]
 pub use pty_unix::UnixPty;
 pub use pty_unix::UnixPtyError;
+pub use selection::{
+    BRACKETED_PASTE_END, BRACKETED_PASTE_START, TerminalPos, TerminalSelection,
+    ViewportScrollState, encode_paste, extract_selection_text,
+};
 pub use session::{
     CancellationToken, TerminalCommand, TerminalSession, TerminalSessionState, WRITE_CREDIT_BYTES,
     WriteReport,
