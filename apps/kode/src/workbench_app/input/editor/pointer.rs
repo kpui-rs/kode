@@ -64,10 +64,6 @@ pub(crate) struct PointerSelectionState {
 
 impl PointerSelectionState {
     /// Creates an idle pointer selection state machine.
-    #[allow(
-        dead_code,
-        reason = "Constructed by Integration Owner when pointer event routing is wired"
-    )]
     pub(crate) const fn new() -> Self {
         Self {
             click_count: 0,
@@ -227,51 +223,85 @@ pub(crate) enum EditorPointerTarget {
 }
 
 /// Resolves a window-logical `Px` pointer position into gutter vs code hit target.
-#[allow(
-    dead_code,
-    reason = "Invoked by Integration Owner when pointer callbacks pass EventCtx"
-)]
+///
+/// Individual editor rows, gutters, and text runs do not register click bindings, so
+/// `ctx.hit_test(pt)` reports `EDITOR_SURFACE_KEY`. We verify the surface is topmost
+/// (unoccluded by modals/popups) and then resolve the exact row and text span via
+/// `ctx.node_bounds` and `ctx.text_hit_test`.
 pub(crate) fn resolve_pointer_target(
     ctx: &EventCtx<'_>,
     pt: Point<Px>,
     visible_line_numbers: &[u64],
+    active_line_caret: Option<(u64, usize)>,
 ) -> EditorPointerTarget {
     let Some(hit) = ctx.hit_test(pt) else {
         return EditorPointerTarget::Outside;
     };
-    let hit_key = hit.local_key();
+    let surface_key = LocalNodeKey::semantic(EDITOR_SURFACE_KEY);
+    let inside_surface = hit.local_key() == surface_key
+        || ctx
+            .ancestors(hit)
+            .any(|ancestor| ancestor.local_key() == surface_key);
+    if !inside_surface {
+        return EditorPointerTarget::Outside;
+    }
     for &line_number in visible_line_numbers {
         let row_key = EDITOR_LINES_KEY.child(ROW_KEY_BASE.saturating_add(line_number));
-        let gutter_key = LocalNodeKey::semantic(row_key.child(1));
-        if hit_key == gutter_key {
+        let row_bounds = ctx
+            .node_bounds(LocalNodeKey::semantic(row_key))
+            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(row_key.child(0))));
+        let Some(bounds) = row_bounds else {
+            continue;
+        };
+        if pt.y.0 < bounds.origin.y.0 || pt.y.0 >= bounds.origin.y.0 + bounds.size.height.0 {
+            continue;
+        }
+        if let Some(gutter_bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key.child(1)))
+            && pt.x.0 < gutter_bounds.origin.x.0 + gutter_bounds.size.width.0
+        {
             return EditorPointerTarget::Gutter { line_number };
         }
-        let code_key = LocalNodeKey::semantic(row_key.child(3));
-        let text_key = LocalNodeKey::semantic(row_key.child(4));
+        let prefix_key = LocalNodeKey::semantic(row_key.child(4));
         let suffix_key = LocalNodeKey::semantic(row_key.child(6));
-        if hit_key == text_key || hit_key == suffix_key {
-            let caret = ctx.text_hit_test(hit_key, pt);
-            return EditorPointerTarget::CodeLine {
-                line_number,
-                byte_in_line: caret.map(|c| c.byte_offset()),
+        let prefix_bounds = ctx.node_bounds(prefix_key);
+        let suffix_bounds = ctx.node_bounds(suffix_key);
+        if let (Some((act_line, caret_byte)), Some(suf_bounds)) = (active_line_caret, suffix_bounds)
+            && act_line == line_number
+            && pt.x.0 >= suf_bounds.origin.x.0
+        {
+            let byte_in_line = if pt.x.0 >= suf_bounds.origin.x.0 + suf_bounds.size.width.0 {
+                Some(usize::MAX)
+            } else {
+                ctx.text_hit_test(suffix_key, pt)
+                    .map(|c| caret_byte.saturating_add(c.byte_offset()))
             };
-        }
-        if hit_key == code_key {
-            let byte_in_line = ctx.text_hit_test(text_key, pt).map(|c| c.byte_offset());
             return EditorPointerTarget::CodeLine {
                 line_number,
                 byte_in_line,
             };
         }
+        if let Some(pre_bounds) = prefix_bounds {
+            let byte_in_line = if suffix_bounds.is_none()
+                && pt.x.0 >= pre_bounds.origin.x.0 + pre_bounds.size.width.0
+            {
+                Some(usize::MAX)
+            } else {
+                ctx.text_hit_test(prefix_key, pt).map(|c| c.byte_offset())
+            };
+            return EditorPointerTarget::CodeLine {
+                line_number,
+                byte_in_line,
+            };
+        }
+        return EditorPointerTarget::CodeLine {
+            line_number,
+            byte_in_line: Some(0),
+        };
     }
     EditorPointerTarget::Outside
 }
 
 /// Handles mouse button down: single, double, triple, gutter, Shift+Click, and IME cancel.
-#[allow(
-    dead_code,
-    reason = "Invoked by Integration Owner when platform pointer-down events are routed"
-)]
 pub(crate) fn handle_pointer_down(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
@@ -337,10 +367,6 @@ pub(crate) fn handle_pointer_down(
 }
 
 /// Extends active drag selection and applies elapsed-time edge auto-scroll when near top/bottom.
-#[allow(
-    dead_code,
-    reason = "Invoked by Integration Owner when platform pointer-move events are routed"
-)]
 pub(crate) fn handle_pointer_move(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
@@ -376,10 +402,6 @@ pub(crate) fn handle_pointer_move(
 }
 
 /// Completes a drag selection gesture and releases pointer capture.
-#[allow(
-    dead_code,
-    reason = "Invoked by Integration Owner when platform pointer-up events are routed"
-)]
 pub(crate) fn handle_pointer_up(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
@@ -389,10 +411,6 @@ pub(crate) fn handle_pointer_up(
 }
 
 /// Converges drag, click streak, and IME state safely on Escape, blur, or capture loss.
-#[allow(
-    dead_code,
-    reason = "Invoked by Integration Owner on FocusLost, CaptureLost, and Escape"
-)]
 pub(crate) fn handle_pointer_cancel_or_blur(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
@@ -402,19 +420,11 @@ pub(crate) fn handle_pointer_cancel_or_blur(
 }
 
 /// Tracks active IME composition state and resets click chains when composition starts.
-#[allow(
-    dead_code,
-    reason = "Invoked by Integration Owner on PlatformEvent::ImeComposition"
-)]
 pub(crate) fn handle_ime_composition_change(pointer: &mut PointerSelectionState, composing: bool) {
     pointer.set_ime_composing(composing);
 }
 
 /// Handles `Shift+Wheel` horizontal scrolling inside the active editor view.
-#[allow(
-    dead_code,
-    reason = "Invoked by Integration Owner when Shift+Wheel arrives"
-)]
 pub(crate) fn handle_horizontal_wheel(state: &mut WorkbenchState, delta_y: f32) -> bool {
     if !delta_y.is_finite() || delta_y == 0.0 || !editor_owns_input(state) {
         return false;
@@ -433,10 +443,6 @@ pub(crate) fn handle_horizontal_wheel(state: &mut WorkbenchState, delta_y: f32) 
 }
 
 /// Computes the window-logical caret rectangle for `PlatformCommand::SetImeCursorArea`.
-#[allow(
-    dead_code,
-    reason = "Invoked by Integration Owner after frame commit to keep IME candidate window aligned"
-)]
 pub(crate) fn compute_ime_cursor_area(
     ctx: &EventCtx<'_>,
     line_number: u64,

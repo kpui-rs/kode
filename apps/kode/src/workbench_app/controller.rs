@@ -96,6 +96,7 @@ pub(crate) struct KodeWorkbench {
     cursor_column: u64,
     visible_lines: u64,
     visible_cols: usize,
+    last_terminal_rows: usize,
 }
 
 impl KodeWorkbench {
@@ -165,6 +166,7 @@ impl KodeWorkbench {
             cursor_column: 1,
             visible_lines: 24,
             visible_cols: 60,
+            last_terminal_rows: 24,
         };
         if let Some(directory) = initial_directory {
             workbench.expand_directory(&directory)?;

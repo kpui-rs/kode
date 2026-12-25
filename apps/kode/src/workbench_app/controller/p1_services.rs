@@ -87,6 +87,16 @@ impl KodeWorkbench {
             .map_or(1, |tab| tab.buffer().line_count().max(1))
     }
 
+    /// Records the exact terminal row budget used by the latest emitted frame.
+    pub(crate) fn set_terminal_visible_rows(&mut self, rows: usize) {
+        self.last_terminal_rows = rows.max(1);
+    }
+
+    /// Returns the exact terminal row budget used by the latest emitted frame.
+    pub(crate) const fn terminal_visible_rows(&self) -> usize {
+        self.last_terminal_rows
+    }
+
     /// Opens the default native shell session rooted at the active workspace when none are open.
     pub(crate) fn ensure_default_terminal(&mut self, command: &str) -> Result<(), String> {
         let workspace_gen = self.terminal.workspace_gen();

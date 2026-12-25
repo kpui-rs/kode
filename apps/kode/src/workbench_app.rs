@@ -419,6 +419,7 @@ fn collect_emit_frame(
         controller::GitLogController::visible_diff_rows(viewport.height.0, drawer, diff_layout);
     controller.git_log_mut().set_diff_viewport_rows(diff_rows);
     let term_rows = sync_terminal_geometry(&mut controller, shell, viewport, drawer, diff_toolbar);
+    controller.set_terminal_visible_rows(term_rows);
     let view = controller.view_for_viewport_with_terminal_rows(
         viewport,
         drawer,

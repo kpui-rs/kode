@@ -14,7 +14,23 @@ pub fn resolve_working_dir(dir: Option<&Path>) -> Option<PathBuf> {
     if candidate.as_os_str().is_empty() || !candidate.is_dir() {
         return None;
     }
-    Some(candidate.to_path_buf())
+    Some(strip_verbatim_prefix(candidate))
+}
+
+/// Strips Windows extended-length (`\\?\`) prefixes so ConPTY shells display clean prompts.
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str() {
+            if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{unc}"));
+            }
+            if let Some(drive) = raw.strip_prefix(r"\\?\") {
+                return PathBuf::from(drive);
+            }
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Discovers available interactive shells on the current host as `(display_label, command_path)` pairs.
@@ -211,6 +227,17 @@ mod tests {
         assert_eq!(resolve_working_dir(Some(Path::new(""))), None);
         assert_eq!(resolve_working_dir(Some(&dir)), Some(dir.clone()));
         assert_eq!(resolve_working_dir(Some(&missing)), None);
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                strip_verbatim_prefix(Path::new(r"\\?\C:\kong\project")),
+                PathBuf::from(r"C:\kong\project")
+            );
+            assert_eq!(
+                strip_verbatim_prefix(Path::new(r"\\?\UNC\server\share\repo")),
+                PathBuf::from(r"\\server\share\repo")
+            );
+        }
         assert_eq!(resolve_working_dir(Some(&file)), None);
 
         let _ = fs::remove_dir_all(&dir);

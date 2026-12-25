@@ -189,7 +189,7 @@ fn emit_toggle_chip(
         text_button(
             writer,
             node,
-            context.styles.shell.controls.button,
+            context.styles.shell.controls.button_for(label, active),
             label,
             fg,
             bound,
@@ -211,7 +211,7 @@ fn emit_optional_button(
         text_button(
             writer,
             node,
-            context.styles.shell.controls.button,
+            context.styles.shell.controls.button_for(label, false),
             label,
             context.styles.text.muted,
             bound,

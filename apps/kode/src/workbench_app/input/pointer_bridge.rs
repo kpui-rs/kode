@@ -149,7 +149,12 @@ fn handle_primary_down(
     }
     if editor_owns_input(state) {
         let visible = visible_editor_line_numbers(state);
-        let target = resolve_pointer_target(ctx, position, &visible);
+        let active_caret = state
+            .controller
+            .try_borrow()
+            .ok()
+            .and_then(|c| c.active_cursor_line_and_slice_byte());
+        let target = resolve_pointer_target(ctx, position, &visible, active_caret);
         if !matches!(target, super::editor::EditorPointerTarget::Outside) {
             *capture = handle_pointer_down(
                 state,
@@ -188,7 +193,12 @@ fn handle_pointer_moved(
     }
     if bridge.editor.active_drag().is_some() {
         let visible = visible_editor_line_numbers(state);
-        let target = resolve_pointer_target(ctx, position, &visible);
+        let active_caret = state
+            .controller
+            .try_borrow()
+            .ok()
+            .and_then(|c| c.active_cursor_line_and_slice_byte());
+        let target = resolve_pointer_target(ctx, position, &visible, active_caret);
         let bounds = ctx.node_bounds(LocalNodeKey::semantic(EDITOR_SURFACE_KEY));
         *capture = handle_pointer_move(state, &mut bridge.editor, now_ms, position, target, bounds);
         return true;
@@ -272,7 +282,14 @@ fn resolve_terminal_hit(
         return None;
     }
     let visible_rows = super::super::emit::bottom::MAX_TERMINAL_VISIBLE_ROWS;
-    for row_idx in 0..visible_rows {
+    let term_rows = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map_or(visible_rows, |c| {
+            c.terminal_visible_rows().clamp(1, visible_rows)
+        });
+    for row_idx in 0..term_rows {
         let row_key = TERMINAL_GRID_KEY.child(TERMINAL_ROW_KEY_BASE.saturating_add(row_idx as u64));
         let Some(row_bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key)) else {
             break;
@@ -285,10 +302,10 @@ fn resolve_terminal_hit(
                 (
                     ((pt.x.0 - row_bounds.origin.x.0).max(0.0) / TERMINAL_CELL_WIDTH_FALLBACK_PX)
                         .floor() as usize,
-                    visible_rows,
+                    term_rows,
                 ),
                 |c| {
-                    let screen = c.terminal_slot().screen_view(visible_rows);
+                    let screen = c.terminal_slot().screen_view(term_rows);
                     let row_text = screen.lines.get(row_idx).map_or("", String::as_str);
                     let cell_col = ctx
                         .text_hit_test(text_key, pt)
@@ -302,7 +319,7 @@ fn resolve_terminal_hit(
                             let rel_x = (pt.x.0 - row_bounds.origin.x.0).max(0.0);
                             (rel_x / TERMINAL_CELL_WIDTH_FALLBACK_PX).floor() as usize
                         });
-                    (cell_col, screen.lines.len().max(1))
+                    (cell_col, term_rows)
                 },
             );
             return Some((row_idx, col, max_rows));
