@@ -41,14 +41,20 @@ pub struct LspPillInput<'a> {
 }
 
 /// Compact clickable statusbar pill model for live LSP status.
+///
+/// Stores locale-neutral Fluent message keys so callers render in the active UI locale.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LspStatusPill {
     /// Semantic visual category driving pill foreground/hover styling.
     pub kind: LspPillKind,
-    /// Concise statusbar label shown inline.
-    pub label: String,
-    /// Tooltip text shown on pointer hover or accessibility readback.
-    pub tooltip: String,
+    /// Display name of the active language server (for example `"rust-analyzer"` or `"LSP"`).
+    pub server_name: String,
+    /// Optional fatal error text when `kind == LspPillKind::Fault`.
+    pub fault_reason: Option<String>,
+    /// Fluent message key for the concise inline statusbar label.
+    pub label_key: &'static str,
+    /// Fluent message key for the hover/accessibility tooltip.
+    pub tooltip_key: &'static str,
     /// Error count associated with this snapshot.
     pub error_count: usize,
     /// Warning count associated with this snapshot.
@@ -56,15 +62,17 @@ pub struct LspStatusPill {
 }
 
 impl LspStatusPill {
-    /// Builds the statusbar pill deterministically from runtime LSP state.
+    /// Builds the locale-neutral statusbar pill deterministically from runtime LSP state.
     #[must_use]
     pub fn from_input(input: LspPillInput<'_>) -> Self {
-        let server = input.server_name.unwrap_or("LSP");
+        let server_name = input.server_name.unwrap_or("LSP").to_owned();
         if !input.trusted {
             return Self {
                 kind: LspPillKind::Untrusted,
-                label: "未信任".to_owned(),
-                tooltip: format!("{server}: 需要信任工作区并确认可执行文件路径"),
+                server_name,
+                fault_reason: None,
+                label_key: "statusbar-untrusted",
+                tooltip_key: "statusbar-lsp-untrusted-tip",
                 error_count: 0,
                 warning_count: 0,
             };
@@ -72,8 +80,10 @@ impl LspStatusPill {
         if let Some(reason) = input.fault {
             return Self {
                 kind: LspPillKind::Fault,
-                label: "故障".to_owned(),
-                tooltip: format!("{server}: {reason}"),
+                server_name,
+                fault_reason: Some(reason.to_owned()),
+                label_key: "statusbar-lsp-fault",
+                tooltip_key: "statusbar-lsp-fault-tip",
                 error_count: input.errors,
                 warning_count: input.warnings,
             };
@@ -81,8 +91,10 @@ impl LspStatusPill {
         if !input.running {
             return Self {
                 kind: LspPillKind::Idle,
-                label: "未启动".to_owned(),
-                tooltip: format!("{server}: 点击启动语言服务"),
+                server_name,
+                fault_reason: None,
+                label_key: "statusbar-lsp-idle",
+                tooltip_key: "statusbar-lsp-idle-tip",
                 error_count: 0,
                 warning_count: 0,
             };
@@ -90,26 +102,31 @@ impl LspStatusPill {
         if input.indexing {
             return Self {
                 kind: LspPillKind::Indexing,
-                label: "索引中".to_owned(),
-                tooltip: format!("{server}: 正在索引工作区"),
+                server_name,
+                fault_reason: None,
+                label_key: "statusbar-lsp-indexing",
+                tooltip_key: "statusbar-lsp-indexing-tip",
                 error_count: input.errors,
                 warning_count: input.warnings,
             };
         }
         if input.errors > 0 || input.warnings > 0 {
-            let label = format!("错误 {} · 警告 {}", input.errors, input.warnings);
             return Self {
                 kind: LspPillKind::Issues,
-                label: label.clone(),
-                tooltip: format!("{server}: {label}"),
+                server_name,
+                fault_reason: None,
+                label_key: "statusbar-lsp-issues",
+                tooltip_key: "statusbar-lsp-issues-tip",
                 error_count: input.errors,
                 warning_count: input.warnings,
             };
         }
         Self {
             kind: LspPillKind::Ready,
-            label: "就绪".to_owned(),
-            tooltip: format!("{server}: 已就绪"),
+            server_name,
+            fault_reason: None,
+            label_key: "statusbar-lsp-ready",
+            tooltip_key: "statusbar-lsp-ready-tip",
             error_count: 0,
             warning_count: 0,
         }

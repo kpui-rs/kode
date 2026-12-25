@@ -120,6 +120,11 @@ impl CommitComposerState {
         self.input.text()
     }
 
+    /// Refreshes the localized placeholder while keeping buffer text, caret, selection, and undo.
+    pub(crate) fn refresh_placeholder(&mut self) {
+        self.input = self.input.clone().with_placeholder(tr("git-commit-placeholder"));
+    }
+
     /// Computes dynamic composer height clamped strictly to `2..=8` lines (`52..=172px`).
     #[cfg_attr(not(test), allow(dead_code, reason = "Used by dynamic composer layout sizing."))]
     pub(crate) fn desired_height_px(&self) -> f32 {

@@ -228,3 +228,15 @@ fn undo_last_commit_guard_and_partial_staged_actions() {
     assert!(drawers.tick_hover(100 + HOVER_CARD_OPEN_MS));
     assert!(drawers.hover_card_visible);
 }
+
+#[test]
+fn composer_placeholder_refreshes_preserving_text() {
+    use kpui::kit::MultilineTextInput;
+    let mut composer = CommitComposerState::new();
+    let expected = MultilineTextInput::new("draft msg")
+        .with_placeholder(crate::workbench_app::i18n::tr("git-commit-placeholder"));
+    composer.input = MultilineTextInput::new("draft msg").with_placeholder("STALE_PLACEHOLDER");
+    composer.refresh_placeholder();
+    assert_eq!(composer.text(), "draft msg");
+    assert_eq!(composer.input, expected);
+}
