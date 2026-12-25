@@ -12,6 +12,7 @@
 use kode_buffer::{ByteOffset, DocumentRevision};
 
 pub mod commands;
+pub mod editing_helpers;
 pub mod folding;
 pub mod grammars;
 pub mod minimap;
@@ -25,6 +26,10 @@ pub use commands::{
     IndentUnit, LineMoveResult, UndoGroupKind, classify_undo_group, duplicate_lines, indent_lines,
     line_start_offset, move_lines_down, move_lines_up, outdent_lines, smart_home_column,
     toggle_fold, undo_groups_merge,
+};
+pub use editing_helpers::{
+    auto_indent_after_newline, closing_pair_for, comment_prefix_for, find_matching_bracket,
+    toggle_line_comments, word_bounds_at,
 };
 pub use folding::{FoldKind, FoldRegion, FoldingMap};
 pub use grammars::{
@@ -378,6 +383,9 @@ mod tests {
 #[cfg(test)]
 #[path = "tests/commands.rs"]
 mod command_acceptance;
+#[cfg(test)]
+#[path = "tests/editing_and_languages.rs"]
+mod editing_and_languages_tests;
 #[cfg(test)]
 #[path = "tests/host.rs"]
 mod host_acceptance;

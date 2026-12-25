@@ -362,3 +362,78 @@ fn built_in_grammars_keep_jsx_tsx_and_build_rules_distinct() {
             .any(|token| { token.role() == SemanticRole::Keyword && token.range() == (0..9) })
     );
 }
+
+/// Checks distinct semantic roles emitted by the built-in grammars for Java, Kotlin, XML, YAML, and `GitIgnore`.
+#[test]
+fn builtin_grammars_emit_distinct_roles_for_new_languages() {
+    let _lock = lock_grammar_budget();
+    let registry = GrammarRegistry::new();
+    let cases: &[(Language, &str, &[SemanticRole])] = &[
+        (
+            Language::Java,
+            "@Override\npublic String name = \"ok\"; // note\n",
+            &[
+                SemanticRole::Attribute,
+                SemanticRole::Keyword,
+                SemanticRole::Type,
+                SemanticRole::String,
+                SemanticRole::Comment,
+            ],
+        ),
+        (
+            Language::Kotlin,
+            "@JvmStatic\nfun value(): Int = 10 /* block */\n",
+            &[
+                SemanticRole::Attribute,
+                SemanticRole::Keyword,
+                SemanticRole::Type,
+                SemanticRole::Number,
+                SemanticRole::Comment,
+            ],
+        ),
+        (
+            Language::Xml,
+            "<!-- c -->\n<node attr=\"v\">text</node>\n",
+            &[
+                SemanticRole::Comment,
+                SemanticRole::Tag,
+                SemanticRole::String,
+                SemanticRole::Attribute,
+            ],
+        ),
+        (
+            Language::Yaml,
+            "# cfg\nenabled: true\ncount: 2\n",
+            &[
+                SemanticRole::Comment,
+                SemanticRole::Property,
+                SemanticRole::Keyword,
+                SemanticRole::Number,
+            ],
+        ),
+        (
+            Language::GitIgnore,
+            "# ignore\ntarget/\n!keep.log\n",
+            &[
+                SemanticRole::Comment,
+                SemanticRole::Tag,
+                SemanticRole::Keyword,
+            ],
+        ),
+    ];
+    for &(language, sample, expected_roles) in cases {
+        reload_when_slot_opens(&registry, &LanguageDefinition::builtin(language)).unwrap();
+        let tokens = registry
+            .get(language.id())
+            .unwrap()
+            .tokenize(sample)
+            .unwrap();
+        for &role in expected_roles {
+            assert!(
+                tokens.iter().any(|token| token.role() == role),
+                "{} missing {role:?}",
+                language.id()
+            );
+        }
+    }
+}
