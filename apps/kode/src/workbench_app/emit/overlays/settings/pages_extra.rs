@@ -149,7 +149,12 @@ pub(super) fn emit_modules(writer: &mut SlotWriter, context: &RenderContext<'_>,
                         context,
                         parent.child(base + 1),
                         SwitchState::for_flag(enabled, LockState::Unlocked),
-                        command_action(context, Command::Noop),
+                        super::widgets::h3_action(
+                            context,
+                            crate::workbench_app::messages::settings_h3::SettingsH3Action::ToggleModule(
+                                idx as u8,
+                            ),
+                        ),
                     );
                 },
             );

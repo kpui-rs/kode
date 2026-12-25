@@ -1,12 +1,31 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Reusable rounded cards, pill toggle switches, segmented controls, and trust badges.
+//! Reusable rounded cards, pill toggle switches, 2×4 theme swatch grid, and compact bars.
 
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, text_button};
+use crate::theme::KodeThemeId;
 use crate::workbench_app::messages::Command;
+use crate::workbench_app::messages::settings_h3::SettingsH3Action;
+
+/// Concise non-overlapping display labels for the 2×4 theme swatch grid.
+const THEME_CARD_LABELS: [(&str, KodeThemeId); 8] = [
+    ("Dark", KodeThemeId::Dark),
+    ("Midnight", KodeThemeId::Midnight),
+    ("Slate", KodeThemeId::Slate),
+    ("Contrast", KodeThemeId::ContrastDark),
+    ("Light", KodeThemeId::Light),
+    ("Paper", KodeThemeId::Paper),
+    ("Mist", KodeThemeId::Mist),
+    ("Hi-Light", KodeThemeId::ContrastLight),
+];
+
+/// Binds one WP-H3 Settings action onto the dedicated `settings_h3` route.
+pub(super) fn h3_action(context: &RenderContext<'_>, action: SettingsH3Action) -> BoundAction {
+    context.routes.settings_h3.bind(action.encode())
+}
 
 /// Emits one rounded section card with a compact heading and tight stacked rows.
 pub(super) fn section_card(
@@ -121,7 +140,7 @@ pub(super) fn pill_switch(
         context.styles.shell.settings.switch_track_off
     };
     let click = if locked {
-        command_action(context, Command::Noop)
+        h3_action(context, SettingsH3Action::TrustLockedNotice)
     } else {
         action
     };
@@ -236,111 +255,111 @@ pub(super) fn info_row(
     });
 }
 
-/// Emits the 8 pure-Kode theme thumbnail picker grid plus the Follow System indicator.
+/// Emits the 8 pure-Kode theme swatch cards in a clipped **2-row × 4-column** grid.
 pub(super) fn theme_thumbnail_grid_8(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
     let selected = context.shell.settings.v5.selected_theme_id.as_str();
-    let follow_system = context.shell.settings.v5.follow_system_theme;
-    writer.container(
-        node,
-        context.styles.shell.settings.segmented_group,
-        |writer| {
-            for (index, theme_id) in crate::theme::KodeThemeId::ALL.into_iter().enumerate() {
-                let active = selected == theme_id.id();
-                let label = theme_id.display_name();
-                let style = context.styles.shell.controls.button_for(label, active);
-                let fg = if active {
-                    context.styles.text.white
-                } else {
-                    context.styles.text.body
-                };
-                let target_polarity = if theme_id.is_dark() {
-                    crate::workbench_app::theme::UiTheme::Dark
-                } else {
-                    crate::workbench_app::theme::UiTheme::Light
-                };
-                text_button(
-                    writer,
-                    node.child(1 + index as u64),
-                    style,
-                    label,
-                    fg,
-                    context.routes.set_theme.bind(target_polarity.raw()),
-                );
-            }
-            let follow_style = context
-                .styles
-                .shell
-                .controls
-                .button_for("Follow System", follow_system);
-            text_button(
-                writer,
-                node.child(20),
-                follow_style,
-                "Follow System",
-                if follow_system {
-                    context.styles.text.white
-                } else {
-                    context.styles.text.body
-                },
-                command_action(context, Command::Noop),
-            );
-        },
-    );
+    let s = &context.styles.shell.settings;
+    writer.container(node, s.grid_col, |writer| {
+        for (row_idx, chunk) in THEME_CARD_LABELS.chunks(4).enumerate() {
+            let row_node = node.child(1 + row_idx as u64);
+            writer.container(row_node, s.grid_row, |writer| {
+                for (col_idx, (label, theme_id)) in chunk.iter().enumerate() {
+                    let preset_idx = row_idx * 4 + col_idx;
+                    let active = selected == theme_id.id();
+                    let style = if active {
+                        s.theme_card_active
+                    } else {
+                        s.theme_card
+                    };
+                    let fg = if active {
+                        context.styles.text.white
+                    } else {
+                        context.styles.text.body
+                    };
+                    let card_node = row_node.child(1 + col_idx as u64);
+                    writer.begin_container(card_node, style);
+                    writer.on_click(h3_action(
+                        context,
+                        SettingsH3Action::SetThemePreset(preset_idx as u8),
+                    ));
+                    writer.begin_container(card_node.child(1), s.theme_swatches[preset_idx]);
+                    writer.end();
+                    writer.text_static(card_node.child(2), fg, label);
+                    writer.end();
+                }
+            });
+        }
+    });
 }
 
-/// Emits the 6 built-in monospace font presets, Custom label, ligatures toggle, and `14..18px` bar.
+/// Emits the 6 monospace font presets (wrapped 2 rows), Custom button, and `14..18px` size bar.
 pub(super) fn font_family_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
     let font = &context.shell.settings.v5.font_config;
-    writer.container(
-        node,
-        context.styles.shell.settings.setting_text_col,
-        |writer| {
-            font_presets_row(writer, context, node.child(1), &font.family, !font.is_builtin_family());
-            font_size_and_ligatures_row(writer, context, node.child(2), font.ligatures);
-        },
-    );
+    let s = &context.styles.shell.settings;
+    writer.container(node, s.grid_col, |writer| {
+        font_presets_row(writer, context, node.child(1), &font.family, 0, 3, false);
+        font_presets_row(
+            writer,
+            context,
+            node.child(2),
+            &font.family,
+            3,
+            6,
+            !font.is_builtin_family(),
+        );
+        font_size_bar(writer, context, node.child(3));
+    });
 }
 
-/// Emits the 6 built-in monospace font preset pills plus the Custom fallback pill.
+/// Emits one compact clipped row of monospace font preset buttons.
 fn font_presets_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     family: &str,
-    custom_active: bool,
+    start: usize,
+    end: usize,
+    include_custom_active: bool,
 ) {
-    writer.container(
-        node,
-        context.styles.shell.settings.segmented_group,
-        |writer| {
-            for (idx, preset) in kode_core::workbench::MONO_FONT_PRESETS
-                .into_iter()
-                .enumerate()
-            {
-                let active = family.eq_ignore_ascii_case(preset);
-                let fg = if active {
-                    context.styles.text.white
-                } else {
-                    context.styles.text.body
-                };
-                text_button(
-                    writer,
-                    node.child(10 + idx as u64),
-                    context.styles.shell.controls.button_for(preset, active),
-                    preset,
-                    fg,
-                    command_action(context, Command::Noop),
-                );
-            }
-            let custom_fg = if custom_active {
+    let s = &context.styles.shell.settings;
+    writer.container(node, s.grid_row, |writer| {
+        for idx in start..end {
+            let preset = kode_core::workbench::MONO_FONT_PRESETS[idx];
+            let active = family.eq_ignore_ascii_case(preset);
+            let style = if active {
+                s.compact_btn_active
+            } else {
+                s.compact_btn
+            };
+            let fg = if active {
+                context.styles.text.white
+            } else {
+                context.styles.text.body
+            };
+            text_button(
+                writer,
+                node.child(1 + idx as u64),
+                style,
+                preset,
+                fg,
+                h3_action(context, SettingsH3Action::SetFontFamilyPreset(idx as u8)),
+            );
+        }
+        if end == 6 {
+            let style = if include_custom_active {
+                s.compact_btn_active
+            } else {
+                s.compact_btn
+            };
+            let fg = if include_custom_active {
                 context.styles.text.white
             } else {
                 context.styles.text.body
@@ -348,97 +367,87 @@ fn font_presets_row(
             text_button(
                 writer,
                 node.child(19),
-                context
-                    .styles
-                    .shell
-                    .controls
-                    .button_for("Custom", custom_active),
+                style,
                 "Custom",
-                custom_fg,
-                command_action(context, Command::Noop),
+                fg,
+                h3_action(context, SettingsH3Action::SetFontFamilyPreset(6)),
             );
-        },
-    );
+        }
+    });
 }
 
-/// Emits the `14/15/16/17/18px` quick font-size buttons and ligatures toggle pill.
-fn font_size_and_ligatures_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    ligatures: bool,
-) {
-    writer.container(
-        node,
-        context.styles.shell.settings.segmented_group,
-        |writer| {
-            for (idx, size) in kode_core::workbench::FONT_SIZE_PRESETS
-                .into_iter()
-                .enumerate()
-            {
-                let active = context.shell.settings.font_size == size;
-                let label = format!("{size}px");
-                let fg = if active {
-                    context.styles.text.white
-                } else {
-                    context.styles.text.body
-                };
-                text_button(
-                    writer,
-                    node.child(30 + idx as u64),
-                    context.styles.shell.controls.button_for(&label, active),
-                    &label,
-                    fg,
-                    command_action(context, Command::Noop),
-                );
-            }
-            let lig_label = if ligatures { "连字: 开" } else { "连字: 关" };
-            let lig_fg = if ligatures {
+/// Emits the `14/15/16/17/18px` quick size preset buttons inside a single equal-width row.
+fn font_size_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let s = &context.styles.shell.settings;
+    writer.container(node, s.grid_row, |writer| {
+        for (idx, size) in kode_core::workbench::FONT_SIZE_PRESETS
+            .into_iter()
+            .enumerate()
+        {
+            let active = context.shell.settings.font_size == size;
+            let label = format!("{size}px");
+            let style = if active {
+                s.compact_btn_active
+            } else {
+                s.compact_btn
+            };
+            let fg = if active {
                 context.styles.text.white
             } else {
                 context.styles.text.body
             };
             text_button(
                 writer,
-                node.child(39),
-                context
-                    .styles
-                    .shell
-                    .controls
-                    .button_for(lig_label, ligatures),
-                lig_label,
-                lig_fg,
-                command_action(context, Command::Noop),
+                node.child(1 + idx as u64),
+                style,
+                &label,
+                fg,
+                h3_action(context, SettingsH3Action::SetFontSizePreset(size)),
             );
-        },
-    );
+        }
+    });
 }
 
-/// Emits the `Compact / Default / Comfortable` UI density selector.
+/// Emits the `Compact / Default / Comfortable` UI density selector filling one clipped row.
 pub(super) fn density_selector(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
     let density = context.shell.settings.v5.ui_density;
-    let options = [
-        (
-            "Compact",
-            density == kode_core::workbench::UiDensity::Compact,
-            command_action(context, Command::Noop),
-        ),
-        (
-            "Default",
-            density == kode_core::workbench::UiDensity::Default,
-            command_action(context, Command::Noop),
-        ),
+    let s = &context.styles.shell.settings;
+    let choices = [
+        ("Compact", kode_core::workbench::UiDensity::Compact, 0_u8),
+        ("Default", kode_core::workbench::UiDensity::Default, 1_u8),
         (
             "Comfortable",
-            density == kode_core::workbench::UiDensity::Comfortable,
-            command_action(context, Command::Noop),
+            kode_core::workbench::UiDensity::Comfortable,
+            2_u8,
         ),
     ];
-    segmented_selector(writer, context, node, &options);
+    writer.container(node, s.grid_row, |writer| {
+        for (idx, (label, variant, code)) in choices.into_iter().enumerate() {
+            let active = density == variant;
+            let style = if active {
+                s.compact_btn_active
+            } else {
+                s.compact_btn
+            };
+            let fg = if active {
+                context.styles.text.white
+            } else {
+                context.styles.text.body
+            };
+            text_button(
+                writer,
+                node.child(1 + idx as u64),
+                style,
+                label,
+                fg,
+                h3_action(context, SettingsH3Action::SetUiDensity(code)),
+            );
+        }
+    });
 }
 
 /// Emits a compact modified-settings banner showing the last written JSONC key or v5 status.

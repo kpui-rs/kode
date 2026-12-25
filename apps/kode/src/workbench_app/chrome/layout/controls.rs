@@ -84,20 +84,22 @@ pub(crate) fn register(
     })
 }
 
-/// Registers the max-900x600 Settings card and its flex body container.
+/// Registers the clamped `800x560` Settings card and its flex body container with strict clipping.
 fn register_settings(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple2, RegisterError> {
+    let clip = kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip);
     Ok((
         card(
             setup,
             column(
-                grow_max(900.0),
-                grow_max(600.0),
+                grow_max(800.0),
+                grow_max(560.0),
                 Edges::all(Px(0.0)),
                 AlignItems::Stretch,
-            ),
+            )
+            .with_overflow(clip),
             colors.popup,
             colors.text_body,
             Px(13.0),
@@ -111,7 +113,8 @@ fn register_settings(
                 grow_min_zero(),
                 Edges::all(Px(0.0)),
                 AlignItems::Stretch,
-            ),
+            )
+            .with_overflow(clip),
             colors.popup,
             colors.text_body,
             Px(13.0),

@@ -1,12 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "WP-G3 custom theme JSONC importer ready for file-dialog import command wiring."
-    )
-)]
 
 //! Custom Theme JSON/JSONC importer (comments, trailing commas, VS Code `colors` compatibility,
 //! missing panel slot derivation, and luminance contrast floor).

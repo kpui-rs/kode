@@ -13,6 +13,7 @@ pub(crate) mod reduce_w10;
 pub(crate) mod reduce_w8;
 pub(crate) mod reduce_w8_ops;
 pub(crate) mod reduce_w9;
+pub(crate) mod settings_h3;
 pub(crate) mod terminal_g1;
 
 pub(crate) use self::g3::G3Command;
@@ -239,6 +240,7 @@ pub(crate) enum WorkbenchMsg {
     W9(reduce_w9::W9Msg),
     W10(reduce_w10::W10Msg),
     TerminalG1Action(u64),
+    SettingsH3(u64),
     Statusbar(super::emit::statusbar::actions::StatusbarMsg),
     CommitE2(super::emit::project::commit::actions::CommitE2Msg),
     Feedback(feedback::FeedbackMsg),
@@ -330,6 +332,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) extra_w9: reduce_w9::ExtraW9Routes,
     pub(crate) w10: reduce_w10::W10Routes,
     pub(crate) terminal_g1: Route<u64>,
+    pub(crate) settings_h3: Route<u64>,
     pub(crate) statusbar: Route<u64>,
     pub(crate) commit_e2: Route<u64>,
     pub(crate) feedback: Route<u64>,
@@ -383,6 +386,7 @@ impl WorkbenchRoutes {
             extra_w9: reduce_w9::register_extra_w9_routes(setup)?,
             w10: reduce_w10::register_w10_routes(setup)?,
             terminal_g1: terminal_g1::register_terminal_g1_route(setup)?,
+            settings_h3: settings_h3::register_settings_h3_route(setup)?,
             statusbar: super::emit::statusbar::actions::register_statusbar_route(setup)?,
             commit_e2: super::emit::project::commit::actions::register_commit_e2_route(setup)?,
             feedback: feedback::register_feedback_route(setup)?,

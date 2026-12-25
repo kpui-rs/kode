@@ -12,6 +12,16 @@ use crate::theme::KodeThemeId;
 use crate::theme::kode_theme_presets::{kode_dark_tokens, kode_light_tokens};
 use crate::theme::kode_themes::KodeThemeTokens;
 
+/// Projects any of the 8 built-in `KodeThemeId` presets into `ThemeColors`.
+pub(crate) const fn theme_colors_for_preset(preset: KodeThemeId) -> ThemeColors {
+    from_kode_tokens(preset.tokens())
+}
+
+/// Builds the 64-slot `Palette` for any of the 8 built-in `KodeThemeId` presets.
+pub(crate) fn palette_for_preset(preset: KodeThemeId) -> Palette {
+    preset.build_palette().to_kpui_theme_color().to_palette()
+}
+
 /// Runtime-selectable workbench appearance polarity. Unknown values fall back to Dark.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum UiTheme {
