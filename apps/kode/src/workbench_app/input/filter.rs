@@ -76,14 +76,18 @@ pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_
     matches!(virtual_key, 0x56 | 0x58 | 0x59 | 0x5A) && !editor_owns_input(state)
 }
 
-/// Polls background Explorer, Search, Terminal, and LSP completions on idle/wake events.
+/// Polls background Explorer, Search, Terminal, Git, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
-    let changed = {
+    let (changed, notices) = {
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
         };
-        controller.poll_async_services()
+        let dirty = controller.poll_async_services();
+        (dirty, controller.git_log_mut().take_async_notices())
     };
+    if let Some(last) = notices.into_iter().last() {
+        state.shell.notice = Some(last);
+    }
     let revealed = reconcile_explorer_reveal(state);
     changed || revealed
 }

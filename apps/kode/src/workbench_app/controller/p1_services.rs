@@ -20,6 +20,7 @@ impl KodeWorkbench {
         self.search.set_wake_handle(wake.clone());
         self.lsp.set_wake_handle(wake.clone());
         self.terminal.set_wake_handle(wake.clone());
+        self.git_log.set_wake_handle(wake.clone());
         let wake_qo = wake.clone();
         self.w8
             .quick_open_index
@@ -175,6 +176,9 @@ impl KodeWorkbench {
             svc.notify_fs_change(now, false);
         }
         let mut git_watcher_changed = self.git.poll_async_refresh();
+        let async_git = self.git_log.poll_async_git();
+        if async_git.refresh_panel { self.refresh_git_state(); }
+        git_watcher_changed |= async_git.changed;
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -205,11 +209,7 @@ impl KodeWorkbench {
     /// Sets Explorer ignore traversal policy explicitly (used by Settings -> Search).
     pub(crate) fn set_ignored_files_visible(&mut self, show_ignored: bool) -> Result<(), String> {
         self.show_ignored_files = show_ignored;
-        let policy = if show_ignored {
-            IgnoreTraversal::BrowseIgnored
-        } else {
-            IgnoreTraversal::RespectRules
-        };
+        let policy = if show_ignored { IgnoreTraversal::BrowseIgnored } else { IgnoreTraversal::RespectRules };
         self.explorer
             .set_ignore_traversal(policy)
             .map_err(|error| format!("explorer ignore policy update failed: {error}"))

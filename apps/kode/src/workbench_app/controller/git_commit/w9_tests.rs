@@ -93,6 +93,9 @@ fn inline_quick_stage_unstage_and_discard_with_backup() {
         .discard_file_with_backup("app.txt")
         .unwrap_or_else(|e| panic!("discard tracked failed: {e}"));
     assert!(!tracked_backup.was_untracked);
+    let _ = wb
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
     let saved_tracked = std::fs::read(&tracked_backup.backup_path)
         .unwrap_or_else(|e| panic!("read backup failed: {e}"));
     assert_eq!(saved_tracked, b"modified local bytes\n");
@@ -169,6 +172,9 @@ fn branch_delete_and_merge_preflight_enforce_safety_rules() {
     dir.git(&["checkout", &current]);
 
     let mut wb = open_wb(&dir);
+    let _ = wb
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
     // Reject deleting current branch.
     let cur_check = wb.preflight_delete_branch(&current);
     assert!(!cur_check.allowed);
@@ -221,4 +227,8 @@ fn branch_delete_and_merge_preflight_enforce_safety_rules() {
         .merge_branch_checked("feature/unmerged")
         .unwrap_or_else(|e| panic!("merge failed: {e}"));
     assert!(matches!(outcome, MergeOutcome::Merged { .. }));
+    let _ = wb
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    assert_eq!(dir.git(&["log", "-1", "--format=%s"]).trim(), "unmerged work");
 }

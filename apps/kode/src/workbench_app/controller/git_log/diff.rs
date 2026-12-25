@@ -160,7 +160,10 @@ impl GitLogController {
                 }
                 self.diff_scroll_row = 0;
                 self.reset_diff_horizontal_scroll();
+                let is_conflict = matches!(localized_diff_sides(doc.mode()), ("CONFLICT", _, _, _) | (_, "CONFLICT", _, _));
+                let doc_path = doc.path().to_owned();
                 self.diff_doc = Some(doc);
+                self.request_diff_extras_async(&doc_path, is_conflict);
                 self.reconcile_active_hunk(None, 0);
                 Ok(())
             }
@@ -458,8 +461,7 @@ impl GitLogController {
         let connectors =
             compute_visible_connectors(&rows, DIFF_ROW_HEIGHT_PX, viewport_top, viewport_bottom)
                 .unwrap_or_default();
-        let is_conflict = left_badge == "CONFLICT" || right_badge == "CONFLICT";
-        let extras = crate::workbench_app::git::exec_worker::load_diff_extras(&self.root, doc.path(), is_conflict);
+        let extras = self.cached_diff_extras(doc.path(), left_badge == "CONFLICT" || right_badge == "CONFLICT");
         Some(DiffViewData {
             path: doc.path().to_owned(),
             left_badge,
