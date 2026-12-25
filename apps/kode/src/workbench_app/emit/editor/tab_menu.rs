@@ -8,9 +8,8 @@
 //! Tab right-click context menu with IDEA Windows shortcuts (`Ctrl+F4`, `Shift+F6`).
 
 use kode_core::services::ViewId;
-use kpui::prelude::{
-    BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect, Size, SlotWriter,
-};
+use kpui::kit::Anchored;
+use kpui::prelude::{BoundAction, NodeKey, Point, Px, Rect, Size, SlotWriter};
 use kpui::render::IconSource;
 
 use crate::icons::KodeIcon;
@@ -272,21 +271,15 @@ pub(crate) fn clamp_menu_origin(
     solve_anchor_point(anchor, size, viewport, scale_factor)
 }
 
-/// Converts the clamped menu origin into a validated KPUI `LayoutOverride` offset.
-pub(crate) fn menu_layout_override(
+/// Applies the clamped menu origin through `kpui::kit::Anchored`.
+fn apply_menu_origin(
+    writer: &mut SlotWriter,
     anchor_pos: Option<(f32, f32)>,
     viewport: Size<Px>,
     scale_factor: f64,
-) -> Option<LayoutOverride> {
+) {
     let origin = clamp_menu_origin(anchor_pos, viewport, scale_factor);
-    LayoutOverride::new_checked(
-        0.0,
-        0.0,
-        origin.x.0,
-        origin.y.0,
-        LayoutOverrideFlags::OVERLAY_OFFSET,
-    )
-    .ok()
+    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
 }
 
 /// Emits the tab right-click context menu overlay positioned cleanly inside viewport bounds.
@@ -308,13 +301,12 @@ pub(crate) fn emit_tab_context_menu(
     );
     writer.on_click(dismiss);
     writer.begin_container(TAB_MENU_CARD_KEY, context.styles.shell.controls.menu);
-    if let Some(offset) = menu_layout_override(
+    apply_menu_origin(
+        writer,
         state.anchor_pos,
         context.viewport,
         context.shell.scale_factor,
-    ) {
-        writer.set_layout_override(offset);
-    }
+    );
     writer.on_click(command_action(context, Command::Noop));
     for (idx, action) in TabContextMenuAction::ALL.iter().copied().enumerate() {
         if action.has_separator_before() {

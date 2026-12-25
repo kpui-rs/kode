@@ -6,9 +6,10 @@
 use std::time::{Duration, Instant};
 
 use kpui::kernel::RegisterError;
+use kpui::kit::Anchored;
 use kpui::prelude::{
-    AppSetup, ColorVal, Edges, LayoutOverride, LayoutOverrideFlags, PaintStyle, Px, Rect, Size,
-    Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState,
+    AppSetup, ColorVal, Edges, PaintStyle, Px, Rect, Size, Sizing, SlotWriter, StyleEntry, StyleId,
+    TransitionSpec, ValueState,
 };
 use kpui::style::AlignItems;
 use kpui::types::Corners;
@@ -346,7 +347,7 @@ impl TooltipStyles {
     }
 }
 
-/// Emits a non-blocking floating tooltip positioned via `OVERLAY_OFFSET` and `solve_anchor_point`.
+/// Emits a non-blocking floating tooltip positioned via `kpui::kit::Anchored`.
 ///
 /// Intentionally omits any scrim or click handler so underlying controls remain immediately clickable.
 pub(crate) fn emit_tooltip(
@@ -364,15 +365,7 @@ pub(crate) fn emit_tooltip(
     );
     let node = key("kode/overlay/tooltip");
     writer.begin_container(node, styles.pill);
-    if let Ok(ov) = LayoutOverride::new_checked(
-        0.0,
-        0.0,
-        origin.x.0,
-        origin.y.0,
-        LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
     writer.text_static(node.child(1), styles.label_ink, active.label);
     if let Some(chord) = active.shortcut {
         let suffix = format!("· {chord}");

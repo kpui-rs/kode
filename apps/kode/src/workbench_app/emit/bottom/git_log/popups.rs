@@ -2,9 +2,8 @@
 
 //! Overlay emitters for the 4 filter dropdowns, commit context menu, reset guard, and conflict banner.
 
-use kpui::prelude::{
-    LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect, Route, Size, SlotWriter,
-};
+use kpui::kit::Anchored;
+use kpui::prelude::{NodeKey, Point, Px, Rect, Route, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, spacer};
 use super::super::super::overlays::context_menu::solve_anchor_point;
@@ -93,7 +92,7 @@ pub(super) fn emit_repo_op_banner(
     });
 }
 
-/// Emits the active filter dropdown menu as a floating `OVERLAY_OFFSET` popup with dismiss scrim.
+/// Emits the active filter dropdown menu as a floating anchored popup with dismiss scrim.
 pub(super) fn emit_filter_dropdown_popup(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -202,17 +201,9 @@ fn emit_filter_dropdown_items(
     }
 }
 
-/// Applies a checked `OVERLAY_OFFSET` override to the currently open floating overlay container.
+/// Applies a checked offset override to the currently open floating overlay container.
 fn apply_overlay_offset(writer: &mut SlotWriter, point: Point<Px>) {
-    if let Ok(ov) = LayoutOverride::new_checked(
-        0.0,
-        0.0,
-        point.x.0,
-        point.y.0,
-        LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    Anchored::apply_offset(writer, point.x.0, point.y.0);
 }
 
 fn emit_string_candidates(
@@ -246,7 +237,7 @@ fn emit_string_candidates(
     }
 }
 
-/// Emits the typed 8-item commit right-click context menu as a floating `OVERLAY_OFFSET` menu.
+/// Emits the typed 8-item commit right-click context menu as a floating anchored menu.
 pub(super) fn emit_commit_context_menu(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

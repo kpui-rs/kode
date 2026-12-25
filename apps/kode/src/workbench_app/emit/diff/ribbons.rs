@@ -197,23 +197,15 @@ pub(crate) fn emit_ruler_ticks(
     parent: NodeKey,
     rects: &[DiffRulerRect],
 ) {
-    use kpui::prelude::{LayoutOverride, LayoutOverrideFlags};
     let styles = &context.styles.shell.git_diff;
-    let flags = LayoutOverrideFlags::FIXED_W
-        | LayoutOverrideFlags::FIXED_H
-        | LayoutOverrideFlags::OVERLAY_OFFSET;
     for (idx, rect) in rects.iter().take(64).enumerate() {
-        let Ok(ov) = LayoutOverride::new_checked(rect.w_px, rect.h_px, rect.x_px, rect.y_px, flags)
-        else {
-            continue;
-        };
         let style = match rect.kind {
             DiffRulerKind::Deleted | DiffRulerKind::Conflict => styles.diff_connector_del,
             DiffRulerKind::Added => styles.diff_connector_add,
             DiffRulerKind::Modified => styles.diff_connector_mod,
         };
         writer.begin_container(parent.child(100 + idx as u64), style);
-        writer.set_layout_override(ov);
+        kpui::kit::Anchored::apply_box(writer, rect.x_px, rect.y_px, rect.w_px, rect.h_px);
         writer.end();
     }
 }

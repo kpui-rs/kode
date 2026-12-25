@@ -4,10 +4,11 @@
 //! Right-click context menu for Stripe panel icons (move dock, hide, restore hidden panels).
 
 use kpui::kernel::RegisterError;
+use kpui::kit::Anchored;
 use kpui::prelude::{
-    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, IconId, LayoutOverride,
-    LayoutOverrideFlags, NodeKey, PaintOverride, PaintStyle, Point, Px, Rect, Route, Size, Sizing,
-    SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
+    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, IconId, NodeKey, PaintOverride, PaintStyle,
+    Point, Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec,
+    ValueState, VariantSet,
 };
 use kpui::style::AlignItems;
 use kpui::types::{Color, Corners, StateMask};
@@ -265,7 +266,7 @@ fn intern_menu_item(
         .map_err(|_| RegisterError::RegistryFull)
 }
 
-/// Emits the floating `OVERLAY_OFFSET` Stripe panel context menu when `state.is_open` is `true`.
+/// Emits the floating Stripe panel context menu when `state.is_open` is `true`.
 pub(crate) fn emit_stripe_context_menu(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -298,15 +299,7 @@ pub(crate) fn emit_stripe_context_menu(
     writer.on_click(bindings.dismiss);
     writer.begin_container(menu, styles.card);
     writer.on_click(command_action(context, Command::Noop));
-    if let Ok(ov) = LayoutOverride::new_checked(
-        0.0,
-        0.0,
-        origin.x.0,
-        origin.y.0,
-        LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
     emit_primary_actions(
         writer,
         context,

@@ -7,10 +7,11 @@ pub(crate) mod extra;
 
 use kode_lsp::{CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill, LspTrustPrompt};
 use kpui::kernel::RegisterError;
+use kpui::kit::Anchored;
 use kpui::prelude::{
-    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, IconId, LayoutOverride,
-    LayoutOverrideFlags, PaintOverride, PaintStyle, Point, Px, Rect, Route, Size, Sizing,
-    SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
+    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, IconId, PaintOverride, PaintStyle, Point,
+    Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState,
+    VariantSet,
 };
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
@@ -109,15 +110,7 @@ pub(crate) fn emit_hover_card(
     let card = key("kode/lsp/hover/card");
     writer.begin_container(card, styles.card);
     writer.on_click(command_action(context, Command::Noop));
-    if let Ok(ov) = LayoutOverride::new_checked(
-        0.0,
-        0.0,
-        clamped.x.0,
-        clamped.y.0,
-        LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    Anchored::apply_offset(writer, clamped.x.0, clamped.y.0);
     for (idx, block) in blocks.iter().enumerate() {
         let row = card.child(1 + idx as u64);
         match block {
@@ -189,15 +182,7 @@ pub(crate) fn emit_completion_popup(
     let selected = popup.selected_index();
     writer.begin_container(list, styles.completion_list);
     writer.on_click(command_action(context, Command::Noop));
-    if let Ok(ov) = LayoutOverride::new_checked(
-        0.0,
-        0.0,
-        clamped.x.0,
-        clamped.y.0,
-        LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    Anchored::apply_offset(writer, clamped.x.0, clamped.y.0);
     for (idx, item) in visible.iter().take(12).enumerate() {
         let row = list.child(1 + idx as u64);
         let row_style = if idx == selected {
