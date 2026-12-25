@@ -60,8 +60,25 @@ pub(super) fn emit_sbs_visual_row(
     let styles = &context.styles.shell.git_diff;
     writer.container(node, styles.diff_row, |writer| {
         emit_pane(writer, context, node.child(1), path, left);
-        writer.begin_container(node.child(2), divider_style);
-        writer.end();
+        if divider_style != styles.diff_divider_v {
+            let color = if divider_style == styles.diff_connector_add {
+                context.shell.theme.colors().git_a
+            } else if divider_style == styles.diff_connector_del {
+                context.shell.theme.colors().git_d
+            } else {
+                context.shell.theme.colors().git_m
+            };
+            super::ribbons::emit_connector_ribbon(
+                writer,
+                node.child(2),
+                divider_style,
+                color,
+                GitLogController::DIFF_ROW_HEIGHT_PX as f32,
+            );
+        } else {
+            writer.begin_container(node.child(2), divider_style);
+            writer.end();
+        }
         emit_pane(writer, context, node.child(3), path, right);
     });
 }

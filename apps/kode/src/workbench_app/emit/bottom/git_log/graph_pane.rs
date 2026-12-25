@@ -9,6 +9,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 
 use self::filter_bar::emit_filter_bar;
 use super::super::super::common::{RenderContext, g3_action, spacer};
+use super::canvas_graph::{RowGraphStyle, emit_row_graph_canvas};
 use super::graph_lanes_ui::{
     compact_date, display_width, emit_lane_cell, lane_cells_for_row, truncate_width,
 };
@@ -18,14 +19,14 @@ use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::G3Command;
 use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 
-/// Computes visible graph rows from viewport and drawer height with zero 8-row cap.
+/// Computes visible graph rows filling the bottom dock smoothly (minimum 10 rows when open).
 fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
     let bottom_h = match context.drawer {
         DrawerMode::Hidden => 332.0,
         DrawerMode::Split => split_bottom_height(context.viewport.height.0, context.diff_toolbar),
-        DrawerMode::FullBody => (context.viewport.height.0 - 66.0).max(160.0),
+        DrawerMode::FullBody => (context.viewport.height.0 - 66.0).max(240.0),
     };
-    GitLogController::visible_graph_rows_for(bottom_h)
+    GitLogController::visible_graph_rows_for(bottom_h).max(10)
 }
 
 /// Emits the center commit graph pane with wide filter bar, Virtual Row 0, and 10-lane graph.
@@ -292,35 +293,25 @@ fn emit_commit_row(
     if let Some(menu_route) = routes.open_commit_menu {
         writer.on_secondary_click(menu_route.bind(commit.handle.raw()));
     }
-    let fallback_cells = graph_layout.map(|layout| lane_cells_for_row(layout, lanes));
-    writer.container(
-        node.child(1),
-        context.styles.shell.frame.fit_row,
-        |writer| {
-            for lane in 0..lanes {
-                let marker = node.child(1).child(lane as u64 + 1);
-                if let Some(cells) = fallback_cells.as_ref()
-                    && let Some(cell) = cells.get(lane).copied()
-                {
-                    emit_lane_cell(writer, context, marker, cell);
-                } else if lane == commit.lane {
-                    let dot_style =
-                        styles.log_lane_colors[commit.color_slot % styles.log_lane_colors.len()];
-                    writer.begin_container(marker, dot_style);
-                    writer.end();
-                } else {
-                    let glyph = if commit.incoming_lanes.contains(&lane)
-                        || commit.outgoing_lanes.contains(&lane)
-                    {
-                        "│"
-                    } else {
-                        " "
-                    };
-                    writer.text_static(marker, context.styles.text.dim, glyph);
-                }
-            }
-        },
-    );
+    let is_dark = matches!(context.shell.theme, crate::workbench_app::theme::UiTheme::Dark);
+    let card_bg = context.shell.theme.colors().card;
+    if let Some(layout) = graph_layout {
+        let opts = RowGraphStyle {
+            is_merge_commit: commit.parents.len() > 1,
+            is_dark,
+        };
+        emit_row_graph_canvas(
+            writer,
+            node.child(1),
+            context.styles.shell.frame.fit_row,
+            layout,
+            lanes,
+            opts,
+            card_bg,
+        );
+    } else {
+        emit_row_lane_fallback(writer, context, commit, graph_layout, lanes, node.child(1));
+    }
     let ref_summary = merge_commit_refs(&commit.refs, context.view.git_log.head_branch.as_deref());
     let mut ref_budget = 0.0_f32;
     for (badge_idx, badge) in ref_summary.visible.iter().enumerate() {
@@ -350,6 +341,42 @@ fn emit_commit_row(
     writer.text_styled(node.child(5), context.styles.text.dim, &short_author);
     writer.text_styled(node.child(6), context.styles.text.dim, &short_date);
     writer.end();
+}
+
+fn emit_row_lane_fallback(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    commit: &GitLogCommit,
+    graph_layout: Option<&GraphRowLayout>,
+    lanes: usize,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let fallback_cells = graph_layout.map(|layout| lane_cells_for_row(layout, lanes));
+    writer.container(node, context.styles.shell.frame.fit_row, |writer| {
+        for lane in 0..lanes {
+            let marker = node.child(lane as u64 + 1);
+            if let Some(cells) = fallback_cells.as_ref()
+                && let Some(cell) = cells.get(lane).copied()
+            {
+                emit_lane_cell(writer, context, marker, cell);
+            } else if lane == commit.lane {
+                let dot_style =
+                    styles.log_lane_colors[commit.color_slot % styles.log_lane_colors.len()];
+                writer.begin_container(marker, dot_style);
+                writer.end();
+            } else {
+                let glyph = if commit.incoming_lanes.contains(&lane)
+                    || commit.outgoing_lanes.contains(&lane)
+                {
+                    "│"
+                } else {
+                    " "
+                };
+                writer.text_static(marker, context.styles.text.dim, glyph);
+            }
+        }
+    });
 }
 
 /// Computes responsive display-column budget for the commit subject so author and date never overlap.

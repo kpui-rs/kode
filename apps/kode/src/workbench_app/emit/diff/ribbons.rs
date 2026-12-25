@@ -21,7 +21,6 @@ pub(crate) const CENTER_COLUMN_WIDTH_PX: f32 =
 /// Height of the `N unchanged lines` fold bar with centered `↕` handle.
 pub(crate) const FOLD_BAR_HEIGHT_PX: f32 = 24.0;
 /// Duration of the `»` hunk revert fade/collapse animation in milliseconds.
-#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by HunkRevertAnim frame sampler"))]
 pub(crate) const HUNK_REVERT_ANIM_MS: f32 = 420.0;
 
 /// Embedded dual-lane overview ruler constants strictly inside `SCROLLBAR_HIT = 12.0px`.
@@ -37,7 +36,6 @@ const _: () = assert!(RULER_ADD_MOD_X + RULER_ADD_MOD_W <= 10.0);
 const _: () = assert!(RULER_ADD_MOD_X + RULER_ADD_MOD_W <= RULER_TRACK_WIDTH_PX);
 
 /// Closed cubic Bezier ribbon polygon linking a left vertical span to a right vertical span.
-#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by kpui_canvas 18px center ribbon pass"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BezierRibbon {
     pub(crate) x0: f32,
@@ -49,7 +47,6 @@ pub(crate) struct BezierRibbon {
     pub(crate) ctrl_mid_x: f32,
 }
 
-#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by kpui_canvas 18px center ribbon pass"))]
 impl BezierRibbon {
     /// Builds a smooth horizontal S-curve ribbon with midpoint cubic control handles.
     #[must_use]
@@ -240,7 +237,50 @@ pub(crate) fn emit_fold_bar_v5(
     writer.end();
 }
 
-#[cfg_attr(not(test), allow(dead_code, reason = "Used by BezierRibbon::top_point/bottom_point"))]
+/// Builds a filled `VectorCommand::FillPolygon` ribbon connecting left/right row spans.
+#[must_use]
+pub(crate) fn build_ribbon_polygon(
+    ribbon: BezierRibbon,
+    color: kpui::types::Color,
+    segments: usize,
+) -> kpui::types::VectorCommand {
+    let steps = segments.max(2);
+    let mut points = Vec::with_capacity((steps + 1) * 2);
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let (x, y) = ribbon.top_point(t);
+        points.push(kpui::types::Point::new(kpui::types::Px(x), kpui::types::Px(y)));
+    }
+    for i in (0..=steps).rev() {
+        let t = i as f32 / steps as f32;
+        let (x, y) = ribbon.bottom_point(t);
+        points.push(kpui::types::Point::new(kpui::types::Px(x), kpui::types::Px(y)));
+    }
+    kpui::types::VectorCommand::FillPolygon { points, color }
+}
+
+/// Emits a live `SlotKind::Canvas` cubic Bezier connector ribbon in the side-by-side Diff gutter.
+pub(crate) fn emit_connector_ribbon(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    style: kpui::prelude::StyleId,
+    color: kpui::types::Color,
+    row_height_px: f32,
+) {
+    let ribbon = BezierRibbon::new(0.0, CENTER_BEZIER_WIDTH_PX, 1.0, row_height_px - 1.0, 1.0, row_height_px - 1.0);
+    let cmd = build_ribbon_polygon(ribbon, color, 6);
+    writer.canvas(node, style, vec![cmd]);
+    if let Ok(ov) = kpui::types::LayoutOverride::new_checked(
+        CENTER_BEZIER_WIDTH_PX,
+        row_height_px,
+        0.0,
+        0.0,
+        kpui::types::LayoutOverrideFlags::FIXED_W | kpui::types::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+}
+
 fn eval_cubic_bezier(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
     let u = 1.0 - t;
     let b0 = u * u * u;
