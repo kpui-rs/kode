@@ -13,21 +13,15 @@ use kpui::types::LocalNodeKey;
 
 use crate::theme::metrics::TOP_BAR;
 use crate::workbench_app::shell_state::{
-    DIFF_TOOLBAR_HEIGHT_PX, DockArea, DrawerMode, EDITOR_SURFACE_PAD_BOTTOM_PX,
-    EDITOR_SURFACE_PAD_TOP_PX, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
-    split_bottom_height,
+    DIFF_TOOLBAR_HEIGHT_PX, DockArea, DrawerMode, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX,
+    VERTICAL_CHROME_GAPS_PX, split_bottom_height,
 };
 
 /// Actual rendered height of one editor line row (`chrome/layout/editor.rs` uses `fixed(22.0)`).
-pub(crate) const EDITOR_ACTUAL_ROW_HEIGHT_PX: f32 = 22.0;
-/// Total vertical chrome inside the Terminal drawer (`tabs 30 + status 30 + pad 16`).
-pub(crate) const TERMINAL_CHROME_OVERHEAD_PX: f32 = 108.0;
-/// Fixed rendered height of each monospace terminal row.
-pub(crate) const TERMINAL_ROW_HEIGHT_PX: f32 = 22.0;
-/// Vertical padding inside `kode/editor/surface` (`lines_col` top + bottom).
-const EDITOR_SURFACE_PADDING_PX: f32 = EDITOR_SURFACE_PAD_TOP_PX + EDITOR_SURFACE_PAD_BOTTOM_PX;
-/// Minimum change threshold (in logical pixels) triggering a re-emit after layout resize.
-const HEIGHT_CHANGE_EPS_PX: f32 = 0.5;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    EDITOR_ACTUAL_ROW_HEIGHT_PX, EDITOR_SURFACE_PADDING_PX, HEIGHT_CHANGE_EPS_PX,
+    TERMINAL_CHROME_OVERHEAD_PX, TERMINAL_ROW_HEIGHT_PX,
+};
 
 /// Snapshot of real committed container heights synced from KPUI's last layout pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

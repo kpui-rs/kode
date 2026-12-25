@@ -10,18 +10,16 @@ use crate::workbench_app::messages::WorkbenchState;
 
 /// OS-standard double/triple-click timing threshold in milliseconds.
 pub(crate) const DOUBLE_CLICK_MS: u64 = 500;
-/// OS-standard maximum pointer drift (Euclidean logical px) for multi-click chains.
-pub(crate) const DOUBLE_CLICK_MAX_DRIFT_PX: f32 = 4.0;
-/// Vertical margin in logical pixels triggering drag edge auto-scrolling.
-pub(crate) const EDGE_SCROLL_MARGIN_PX: f32 = 24.0;
+/// OS-standard multi-click drift, edge-scroll margin, and horizontal wheel step tokens.
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    DOUBLE_CLICK_MAX_DRIFT_PX, EDGE_SCROLL_MARGIN_PX, HORIZONTAL_WHEEL_COLS_PER_STEP,
+};
 /// Minimum elapsed milliseconds between consecutive drag edge auto-scroll steps.
 pub(crate) const EDGE_SCROLL_INTERVAL_MS: u64 = 45;
 /// Base semantic node key for the center editor surface matching `emit/editor.rs`.
 const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 /// Container key holding emitted visible editor rows (`node.child(10)`).
 const EDITOR_LINES_KEY: NodeKey = EDITOR_SURFACE_KEY.child(10);
-/// Default horizontal scroll columns per wheel notch when holding `Shift`.
-const HORIZONTAL_WHEEL_COLS_PER_STEP: f32 = 4.0;
 /// Base child index offset used by `emit/editor.rs` for each 1-based physical row.
 const ROW_KEY_BASE: u64 = 100;
 
