@@ -384,6 +384,9 @@ fn paste_into_editor(
     if normalized.is_empty() {
         return false;
     }
+    if super::ime_clipboard_wire::try_apply_smart_paste(state, &normalized) {
+        return true;
+    }
     with_notice(state, |c| c.replace_selection_or_insert(&normalized))
 }
 
@@ -405,7 +408,7 @@ pub(in crate::workbench_app::input) fn handle_clipboard_write_result(
         ));
         return true;
     }
-    let valid = editor_owns_input(state)
+    let is_selection_cut = editor_owns_input(state)
         && state.controller.try_borrow().ok().is_some_and(|c| {
             c.active_document_identity()
                 == Some((
@@ -414,8 +417,32 @@ pub(in crate::workbench_app::input) fn handle_clipboard_write_result(
                 ))
                 && c.active_view_state().selection_range() == Some((target.start, target.end))
         });
-    if !valid {
-        return false;
+    let is_whole_line_cut = !is_selection_cut
+        && editor_owns_input(state)
+        && state.controller.try_borrow().ok().is_some_and(|c| {
+            let vs = c.active_view_state();
+            c.active_document_identity()
+                == Some((
+                    kode_core::services::ViewId::new(target.view_raw),
+                    target.revision,
+                ))
+                && vs.selection_range().is_none()
+                && vs.offset >= target.start
+                && vs.offset <= target.end
+                && target.start < target.end
+        });
+    if is_selection_cut {
+        return with_notice(state, |c| c.delete_forward_at_cursor().map(|_| ()));
     }
-    with_notice(state, |c| c.delete_forward_at_cursor().map(|_| ()))
+    if is_whole_line_cut {
+        return with_notice(state, |c| {
+            c.edit_active_with_caret(
+                kode_buffer::ByteOffset(target.start),
+                kode_buffer::ByteOffset(target.end),
+                "",
+                target.start,
+            )
+        });
+    }
+    false
 }

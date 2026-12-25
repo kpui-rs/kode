@@ -5,7 +5,8 @@
 
 use std::collections::BTreeSet;
 
-use kode_buffer::UndoTree;
+use kode_buffer::history::{DEFAULT_MERGE_WINDOW, GroupedHistory, MAX_UNDO_BYTES};
+use kode_buffer::{ByteOffset, Edit as HistoryEdit, UndoTree};
 use kode_core::services::{DocumentId, ViewId};
 
 use super::super::KodeWorkbench;
@@ -32,12 +33,26 @@ pub(super) struct HistoryStepRestore {
     pub(super) views: Vec<(ViewId, ViewCursorState)>,
 }
 
-/// Per-document undo tree paired with lockstep before/after cursor and sibling-view snapshots.
-#[derive(Debug, Default)]
+/// Per-document undo tree paired with lockstep before/after cursor snapshots and a
+/// `GroupedHistory` (`1000ms` merge window, `64 MiB` cap) tracking clean/saved versions.
+#[derive(Debug)]
 pub(crate) struct DocumentUndoState {
     pub(super) tree: UndoTree,
+    grouped: GroupedHistory,
     undo_cursors: Vec<CursorHistoryEntry>,
     redo_cursors: Vec<CursorHistoryEntry>,
+}
+
+impl Default for DocumentUndoState {
+    /// Creates an empty undo state with `DEFAULT_MERGE_WINDOW` (`1000ms`) and `MAX_UNDO_BYTES` (`64 MiB`).
+    fn default() -> Self {
+        Self {
+            tree: UndoTree::new(),
+            grouped: GroupedHistory::new(DEFAULT_MERGE_WINDOW, MAX_UNDO_BYTES),
+            undo_cursors: Vec::new(),
+            redo_cursors: Vec::new(),
+        }
+    }
 }
 
 impl DocumentUndoState {
@@ -88,6 +103,49 @@ impl DocumentUndoState {
             last.after_views = step.after_views;
             last.edit_new_end = step.edit_new_end;
         }
+    }
+
+    /// Marks the active document version as saved and seals the `1000ms` merge window.
+    pub(crate) fn mark_saved(&mut self) {
+        self.tree.break_coalescing();
+        self.grouped.mark_saved();
+    }
+
+    /// Seals the active `GroupedHistory` merge window so the next edit begins a fresh group.
+    pub(crate) fn seal_merge(&mut self) {
+        self.grouped.seal();
+    }
+
+    /// Records one committed edit in `GroupedHistory` honoring the `1000ms` merge window and
+    /// `64 MiB` byte budget.
+    pub(crate) fn record_grouped_edit(&mut self, start: u64, end: u64, replacement: &str) {
+        let fwd = vec![HistoryEdit::new(
+            ByteOffset(start),
+            ByteOffset(end),
+            replacement.to_owned(),
+        )];
+        let inv = vec![HistoryEdit::new(
+            ByteOffset(start),
+            ByteOffset(start.saturating_add(replacement.len() as u64)),
+            String::new(),
+        )];
+        let _ = self
+            .grouped
+            .record(fwd, inv, None, None, std::time::Instant::now());
+    }
+
+    /// Returns the `GroupedHistory` undo transaction count.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn grouped_undo_len(&self) -> usize {
+        self.grouped.undo_len()
+    }
+
+    /// Returns whether `GroupedHistory` considers the document dirty relative to last save.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn is_grouped_dirty(&self) -> bool {
+        self.grouped.is_dirty()
     }
 
     /// Transfers one snapshot pair between undo and redo stacks on history traversal.

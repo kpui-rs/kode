@@ -120,6 +120,7 @@ pub(crate) fn dispatch_esc_priority(state: &mut WorkbenchState) -> bool {
         }
         Some(EscLayer::MultiCursor) => {
             state.shell.w6.multi_cursor_count = 1;
+            state.shell.w6.editor_extra_carets.clear();
             if let Ok(mut c) = state.controller.try_borrow_mut() {
                 let offset = c.active_view_state().offset;
                 c.select_byte_range(offset, offset);

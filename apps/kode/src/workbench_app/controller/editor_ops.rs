@@ -7,6 +7,7 @@
 mod editing;
 mod gesture_scroll;
 mod history;
+pub(super) mod persistence;
 mod pointer;
 mod search;
 mod search_scan;
@@ -81,6 +82,7 @@ impl KodeWorkbench {
             let entry = self.undo_history.entry(document_id).or_default();
             if break_coalescing {
                 entry.tree.break_coalescing();
+                entry.seal_merge();
             }
             let prev_depth = entry.tree.undo_depth();
             let tx = EditTransaction::single(buffer.revision(), start, end, replacement);
@@ -116,6 +118,7 @@ impl KodeWorkbench {
         let after_views = self.capture_views_for_document(document_id);
         let edit_new_end = start.0.saturating_add(replacement.len() as u64);
         if let Some(entry) = self.undo_history.get_mut(&document_id) {
+            entry.record_grouped_edit(start.0, end.0, replacement);
             entry.record_transition(
                 prev_depth,
                 reset_history,
@@ -134,6 +137,17 @@ impl KodeWorkbench {
             self.git_refresh_dirty = true;
         }
         Ok(())
+    }
+
+    /// Applies one replacement edit with an explicit post-edit caret byte offset.
+    pub(crate) fn edit_active_with_caret(
+        &mut self,
+        start: ByteOffset,
+        end: ByteOffset,
+        replacement: &str,
+        caret_offset: u64,
+    ) -> Result<(), String> {
+        self.apply_tracked_edit_with_cursor(start, end, replacement, true, Some(caret_offset))
     }
 
     /// Deletes the active selection or the single CRLF/grapheme cluster after the caret.
@@ -174,14 +188,9 @@ impl KodeWorkbench {
     }
 
     /// Reverts the newest undo entry for the active document and refreshes editor/LSP state.
-    pub(crate) fn undo_active(&mut self) -> Result<bool, String> {
-        self.apply_history_step(true)
-    }
-
+    pub(crate) fn undo_active(&mut self) -> Result<bool, String> { self.apply_history_step(true) }
     /// Reapplies the newest undone entry for the active document and refreshes editor/LSP state.
-    pub(crate) fn redo_active(&mut self) -> Result<bool, String> {
-        self.apply_history_step(false)
-    }
+    pub(crate) fn redo_active(&mut self) -> Result<bool, String> { self.apply_history_step(false) }
 
     /// Shared undo/redo execution path keeping cursor clamping and projections synchronized.
     fn apply_history_step(&mut self, is_undo: bool) -> Result<bool, String> {
@@ -363,14 +372,9 @@ impl KodeWorkbench {
     }
 
     /// Moves the active line or selected line range up by one line using `kode_editor::commands`.
-    pub(crate) fn move_active_lines_up(&mut self) -> Result<bool, String> {
-        self.move_active_lines(true)
-    }
-
+    pub(crate) fn move_active_lines_up(&mut self) -> Result<bool, String> { self.move_active_lines(true) }
     /// Moves the active line or selected line range down by one line using `kode_editor::commands`.
-    pub(crate) fn move_active_lines_down(&mut self) -> Result<bool, String> {
-        self.move_active_lines(false)
-    }
+    pub(crate) fn move_active_lines_down(&mut self) -> Result<bool, String> { self.move_active_lines(false) }
 
     /// Shared implementation for moving lines up or down within bounded document size.
     fn move_active_lines(&mut self, up: bool) -> Result<bool, String> {
@@ -485,5 +489,7 @@ fn active_line_range(buffer: &TextBuffer, state: super::cursor::ViewCursorState)
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_ed1cd;
 #[cfg(test)]
 mod w7_tests;

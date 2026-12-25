@@ -4,7 +4,7 @@
 
 mod branch;
 mod cursor_nav;
-mod editor;
+pub(crate) mod editor;
 pub(crate) mod esc_double_shift;
 mod filter;
 mod idea_shortcuts;

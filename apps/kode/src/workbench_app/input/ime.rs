@@ -93,6 +93,22 @@ fn apply_ime_payload(
     payload: Option<ImeComposition>,
 ) {
     let composing = payload.as_ref().is_some_and(|c| !c.is_empty());
+    let anchor = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map_or(0, |c| c.active_view_state().offset as usize);
+    if let Some(comp) = payload.as_ref() {
+        let s = comp.text[..comp.caret_range_utf8.start.min(comp.text.len())]
+            .encode_utf16()
+            .count();
+        let e = comp.text[..comp.caret_range_utf8.end.min(comp.text.len())]
+            .encode_utf16()
+            .count();
+        super::editor::ime_clipboard_wire::sync_ime_composition(anchor, &comp.text, s..e);
+    } else {
+        super::editor::ime_clipboard_wire::sync_ime_composition(anchor, "", 0..0);
+    }
     state.ime_composing = composing;
     state.ime_composition = payload;
     if let Some(ptr) = pointer {
