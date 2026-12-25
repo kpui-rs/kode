@@ -324,7 +324,7 @@ pub(crate) fn editor_columns_for(
     let left_dock = if docks.left { 270.0 } else { 0.0 };
     let right_dock = if docks.right { 286.0 } else { 0.0 };
     let stripes = 76.0;
-    let gutter_and_padding = 56.0 + 22.0 + 18.0;
+    let gutter_and_padding = 62.0 + 22.0 + 18.0;
     let available =
         (viewport_width - stripes - left_dock - right_dock - gutter_and_padding).max(120.0);
     (available / 8.4).floor().max(16.0) as usize

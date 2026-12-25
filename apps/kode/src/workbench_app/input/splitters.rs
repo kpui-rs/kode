@@ -37,6 +37,8 @@ const MIN_EDITOR_LINES: f32 = 12.0;
 
 /// Total hit-target thickness in logical pixels for every splitter handle.
 pub(crate) const SPLITTER_HIT_PX: f32 = 4.0;
+/// Extra perpendicular grab slop added on each side of a splitter during pointer hit testing.
+pub(crate) const SPLITTER_GRAB_SLOP_PX: f32 = 4.0;
 /// Crisp visible center divider thickness drawn inside the 4px hit handle.
 pub(crate) const SPLITTER_LINE_PX: f32 = 1.0;
 
@@ -126,7 +128,7 @@ impl SplitterDragState {
         SplitterId::ALL.into_iter().find(|id| {
             layout_metrics
                 .splitter_rect(*id)
-                .is_some_and(|rect| rect_contains(rect, point))
+                .is_some_and(|rect| rect_contains_with_slop(rect, *id, point))
         })
     }
 
@@ -348,11 +350,18 @@ pub(crate) fn layout_override_fixed_h(px: f32) -> Option<LayoutOverride> {
     LayoutOverride::new_checked(0.0, px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H).ok()
 }
 
-fn rect_contains(rect: Rect<Px>, point: Point<Px>) -> bool {
-    point.x.0 >= rect.origin.x.0
-        && point.x.0 < rect.origin.x.0 + rect.size.width.0
-        && point.y.0 >= rect.origin.y.0
-        && point.y.0 < rect.origin.y.0 + rect.size.height.0
+fn rect_contains_with_slop(rect: Rect<Px>, id: SplitterId, point: Point<Px>) -> bool {
+    let (slop_x, slop_y) = match id {
+        SplitterId::BottomDrawer => (0.0, SPLITTER_GRAB_SLOP_PX),
+        SplitterId::LeftDock
+        | SplitterId::RightDock
+        | SplitterId::GitRefs
+        | SplitterId::GitDetails => (SPLITTER_GRAB_SLOP_PX, 0.0),
+    };
+    point.x.0 >= rect.origin.x.0 - slop_x
+        && point.x.0 < rect.origin.x.0 + rect.size.width.0 + slop_x
+        && point.y.0 >= rect.origin.y.0 - slop_y
+        && point.y.0 < rect.origin.y.0 + rect.size.height.0 + slop_y
 }
 
 #[cfg(test)]

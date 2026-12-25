@@ -426,8 +426,11 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
                 let packed = (row.line_number << 32) | (end_line as u64 & 0xFFFF_FFFF);
                 writer.begin_container(row.node.child(8), context.styles.shell.editor.tab_content);
                 writer.on_click(context.routes.w10.toggle_editor_fold.bind(packed));
-                writer.text_static(row.node.child(9), context.styles.text.dim, ch);
+                writer.text_static(row.node.child(9), context.editor_font_tier.gutter_dim, ch);
                 writer.end();
+            } else {
+                // Reserve identical trailing chevron width so line numbers stay vertically aligned.
+                writer.text_static(row.node.child(8), context.editor_font_tier.gutter_dim, "  ");
             }
         },
     );

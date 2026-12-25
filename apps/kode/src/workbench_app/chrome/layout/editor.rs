@@ -132,9 +132,9 @@ fn register_surfaces(
         container(
             setup,
             row(
-                fixed(56.0),
+                fixed(62.0),
                 fixed(22.0),
-                Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(0.0)),
+                Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)),
                 AlignItems::Center,
             )
             .with_justify_content(JustifyContent::End),

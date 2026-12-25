@@ -18,6 +18,10 @@ use crate::workbench_app::shell_state::{
 
 const VK_BACK: u32 = 0x08;
 const VK_ESCAPE: u32 = 0x1B;
+const VK_PRIOR: u32 = 0x21;
+const VK_NEXT: u32 = 0x22;
+const VK_UP: u32 = 0x26;
+const VK_DOWN: u32 = 0x28;
 const VK_K: u32 = 0x4B;
 const VK_S: u32 = 0x53;
 const MOD_CONTROL: u16 = 2;
@@ -89,6 +93,17 @@ pub(super) fn try_handle_w10_event(
         }
         PlatformEvent::PointerButton { .. } | PlatformEvent::PointerMoved { .. } => {
             handle_w10_pointer(state, event)
+        }
+        PlatformEvent::PointerWheel { delta, .. } if state.w10.shortcuts_modal.is_open() => {
+            let steps = if delta.y.0 > 0.0 {
+                -3
+            } else if delta.y.0 < 0.0 {
+                3
+            } else {
+                0
+            };
+            let changed = steps != 0 && state.w10.shortcuts_modal.scroll_by(steps);
+            Some((changed, CaptureRequest::Keep))
         }
         PlatformEvent::PointerLeft { .. } => {
             state.w10.tooltip.dismiss();
@@ -220,6 +235,10 @@ fn handle_shortcuts_modal_key(state: &mut WorkbenchState, virtual_key: u32) -> b
             state.w10.shortcuts_modal.close();
             true
         }
+        VK_UP => state.w10.shortcuts_modal.scroll_by(-1),
+        VK_DOWN => state.w10.shortcuts_modal.scroll_by(1),
+        VK_PRIOR => state.w10.shortcuts_modal.scroll_by(-8),
+        VK_NEXT => state.w10.shortcuts_modal.scroll_by(8),
         VK_BACK => {
             let mut next = state.w10.shortcuts_modal.query.clone();
             let popped = next.pop().is_some();

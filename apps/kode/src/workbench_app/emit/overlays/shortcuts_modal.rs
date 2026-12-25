@@ -11,9 +11,6 @@ pub(crate) use self::styles::ShortcutsModalStyles;
 use super::super::common::{RenderContext, command_action, key, spacer};
 use crate::workbench_app::messages::Command;
 
-/// Maximum rows emitted inside the cheat sheet modal to keep frame cost bounded.
-const MAX_VISIBLE_SHORTCUT_ROWS: usize = 42;
-
 /// Canonical shortcut groups displayed in order inside the cheat sheet modal.
 pub(crate) const SHORTCUT_CATEGORIES: &[&str] = &[
     "编辑器",
@@ -91,11 +88,15 @@ pub(crate) const SHORTCUT_CATALOG: &[ShortcutEntry] = &[
     entry("LSP", "关闭补全或悬停卡片", "Esc"),
 ];
 
-/// Modal open flag and live case-insensitive search query for the cheat sheet.
+/// Strict visual row cap (headers + entries) so the modal never overflows its 540px card.
+pub(crate) const MAX_MODAL_VISIBLE_ITEMS: usize = 13;
+
+/// Modal open flag, live search query, and scroll offset for the cheat sheet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ShortcutsModalState {
     pub(crate) open: bool,
     pub(crate) query: String,
+    pub(crate) scroll_offset: usize,
 }
 
 impl ShortcutsModalState {
@@ -105,15 +106,17 @@ impl ShortcutsModalState {
         Self::default()
     }
 
-    /// Opens the shortcut cheat sheet modal.
+    /// Opens the shortcut cheat sheet modal reset to the top row.
     pub(crate) fn open(&mut self) {
         self.open = true;
+        self.scroll_offset = 0;
     }
 
-    /// Closes the modal and clears any active search filter.
+    /// Closes the modal, clears any active search filter, and resets scroll.
     pub(crate) fn close(&mut self) {
         self.open = false;
         self.query.clear();
+        self.scroll_offset = 0;
     }
 
     /// Returns whether the modal is currently displayed.
@@ -122,9 +125,47 @@ impl ShortcutsModalState {
         self.open
     }
 
-    /// Replaces the active search filter query.
+    /// Replaces the active search filter query and resets scroll to the top.
     pub(crate) fn set_query(&mut self, query: impl Into<String>) {
         self.query = query.into();
+        self.scroll_offset = 0;
+    }
+
+    /// Scrolls the flattened shortcut list by `delta` rows, clamped within valid bounds.
+    pub(crate) fn scroll_by(&mut self, delta: isize) -> bool {
+        let total = self.visual_items().len();
+        let max_offset = total.saturating_sub(MAX_MODAL_VISIBLE_ITEMS);
+        let next = if delta.is_negative() {
+            self.scroll_offset.saturating_sub(delta.unsigned_abs())
+        } else {
+            self.scroll_offset
+                .saturating_add(delta as usize)
+                .min(max_offset)
+        };
+        let changed = next != self.scroll_offset;
+        self.scroll_offset = next;
+        changed
+    }
+
+    /// Builds the ordered flat list of category headers and matching shortcut entries.
+    fn visual_items(&self) -> Vec<ModalRowItem> {
+        let entries = self.filtered_entries();
+        let mut items = Vec::new();
+        for &category in SHORTCUT_CATEGORIES {
+            let group: Vec<&'static ShortcutEntry> = entries
+                .iter()
+                .copied()
+                .filter(|entry| entry.category == category)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            items.push(ModalRowItem::Header(category));
+            for entry in group {
+                items.push(ModalRowItem::Entry(entry));
+            }
+        }
+        items
     }
 
     /// Returns matching entries across category, label, and chord using case-insensitive substring match.
@@ -165,14 +206,27 @@ pub(crate) fn emit_shortcuts_modal(
 
     emit_header(writer, context, styles, card.child(1), dismiss);
     emit_search_box(writer, context, styles, card.child(2), &state.query);
-    emit_grouped_entries(writer, context, styles, card.child(3), state);
-    writer.text_static(
-        card.child(4),
-        context.styles.text.dim,
-        "Esc 关闭 · Ctrl+K Ctrl+S 打开快捷键速查",
-    );
+    let (shown_start, shown_end, total_items) =
+        emit_grouped_entries(writer, context, styles, card.child(3), state);
+    if total_items > MAX_MODAL_VISIBLE_ITEMS {
+        let hint = format!(
+            "Esc 关闭 · ↑↓/滚轮翻页 · 显示 {shown_start}-{shown_end} / 共 {total_items} 行"
+        );
+        writer.text_styled(card.child(4), context.styles.text.dim, &hint);
+    } else {
+        writer.text_static(
+            card.child(4),
+            context.styles.text.dim,
+            "Esc 关闭 · Ctrl+K Ctrl+S 打开快捷键速查",
+        );
+    }
     writer.end();
     writer.end();
+}
+
+enum ModalRowItem {
+    Header(&'static str),
+    Entry(&'static ShortcutEntry),
 }
 
 /// Emits modal title, chord indicator, and clickable close button.
@@ -219,59 +273,48 @@ fn emit_search_box(
     });
 }
 
-/// Emits filtered entries grouped under ordered category headings within a strict row budget.
+/// Emits a strictly bounded window of filtered shortcut rows so nothing overflows the card.
 fn emit_grouped_entries(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     styles: &ShortcutsModalStyles,
     node: NodeKey,
     state: &ShortcutsModalState,
-) {
-    let entries = state.filtered_entries();
-    if entries.is_empty() {
+) -> (usize, usize, usize) {
+    let items = state.visual_items();
+    if items.is_empty() {
         writer.text_static(node.child(1), context.styles.text.dim, "未找到匹配的快捷键");
-        return;
+        return (0, 0, 0);
     }
-    let mut emitted = 0_usize;
-    let mut next_key = 10_u64;
+    let total = items.len();
+    let max_offset = total.saturating_sub(MAX_MODAL_VISIBLE_ITEMS);
+    let start = state.scroll_offset.min(max_offset);
+    let end = start.saturating_add(MAX_MODAL_VISIBLE_ITEMS).min(total);
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        for &category in SHORTCUT_CATEGORIES {
-            if emitted >= MAX_VISIBLE_SHORTCUT_ROWS {
-                break;
-            }
-            let group: Vec<&ShortcutEntry> = entries
-                .iter()
-                .copied()
-                .filter(|entry| entry.category == category)
-                .collect();
-            if group.is_empty() {
-                continue;
-            }
-            let header_key = node.child(next_key);
-            next_key += 1;
-            writer.container(header_key, styles.category_header, |writer| {
-                writer.text_static(header_key.child(1), context.styles.text.accent, category);
-            });
-            for entry in group {
-                if emitted >= MAX_VISIBLE_SHORTCUT_ROWS {
-                    break;
-                }
-                let row_key = node.child(next_key);
-                next_key += 1;
-                writer.container(row_key, styles.row, |writer| {
-                    writer.text_static(row_key.child(1), styles.row_ink, entry.label);
-                    writer.container(row_key.child(2), styles.chord_pill, |writer| {
-                        writer.text_static(
-                            row_key.child(3),
-                            context.styles.text.muted,
-                            entry.chord,
-                        );
+        for (idx, item) in items[start..end].iter().enumerate() {
+            let item_key = node.child(10 + idx as u64);
+            match item {
+                ModalRowItem::Header(category) => {
+                    writer.container(item_key, styles.category_header, |writer| {
+                        writer.text_static(item_key.child(1), context.styles.text.accent, category);
                     });
-                });
-                emitted += 1;
+                }
+                ModalRowItem::Entry(entry) => {
+                    writer.container(item_key, styles.row, |writer| {
+                        writer.text_static(item_key.child(1), styles.row_ink, entry.label);
+                        writer.container(item_key.child(2), styles.chord_pill, |writer| {
+                            writer.text_static(
+                                item_key.child(3),
+                                context.styles.text.muted,
+                                entry.chord,
+                            );
+                        });
+                    });
+                }
             }
         }
     });
+    (start + 1, end, total)
 }
 
 #[cfg(test)]
