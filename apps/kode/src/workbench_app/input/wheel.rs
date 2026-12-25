@@ -6,10 +6,12 @@
 use kpui::platform::PlatformEvent;
 use kpui::prelude::{Px, Size};
 
+use crate::workbench_app::geometry::{GeometryInput, LayoutGeometry};
+use crate::workbench_app::layout_prefs::PersistedLayoutPrefs;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{
     ActiveCenterSurface, CenterSurfaceInputs, PaneScrollOffsets, PanelId, ScrollRegion, ShellState,
-    hit_test_scroll_region, side_dock_visible_rows,
+    side_dock_visible_rows,
 };
 
 /// Tracks pointer hover position and clears stale hover/drag state on leave or blur.
@@ -53,7 +55,7 @@ pub(super) fn handle_wheel_scroll(state: &mut WorkbenchState, delta: i64) -> boo
         diff_active,
         has_preview_snapshot: has_preview,
     };
-    let region = resolve_wheel_region(&state.shell, surface_inputs);
+    let region = resolve_wheel_region(&state.shell, &state.w10.layout_prefs, surface_inputs);
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return false;
     };
@@ -75,15 +77,88 @@ struct WheelCtx {
     preview_active: bool,
 }
 
-fn resolve_wheel_region(shell: &ShellState, inputs: CenterSurfaceInputs) -> ScrollRegion {
+fn resolve_wheel_region(
+    shell: &ShellState,
+    prefs: &PersistedLayoutPrefs,
+    inputs: CenterSurfaceInputs,
+) -> ScrollRegion {
     shell
         .w6
         .last_pointer_pos
-        .map(|pos| hit_test_scroll_region(shell, pos, inputs.diff_active))
+        .map(|pos| hit_test_scroll_region_with_prefs(shell, prefs, pos, inputs.diff_active))
         .unwrap_or_else(|| match shell.active_center_surface(inputs) {
             ActiveCenterSurface::Diff => ScrollRegion::Diff,
             ActiveCenterSurface::Preview | ActiveCenterSurface::Editor => ScrollRegion::Editor,
         })
+}
+
+/// Routes wheel scroll against live persisted dock widths rather than static defaults.
+fn hit_test_scroll_region_with_prefs(
+    shell: &ShellState,
+    prefs: &PersistedLayoutPrefs,
+    pointer: kpui::prelude::Point<Px>,
+    diff_active: bool,
+) -> ScrollRegion {
+    let geom = LayoutGeometry::compute(
+        Size::new(Px(shell.viewport_width), Px(shell.viewport_height)),
+        prefs,
+        GeometryInput {
+            maximized: false,
+            left_open: shell.left.open,
+            right_open: shell.right.open,
+            bottom_open: shell.bottom.open,
+            bottom_is_git_log: shell.bottom.active == PanelId::Git && !shell.git_console,
+            collapse_progress: 1.0,
+        },
+    );
+    let inside = |r: kpui::prelude::Rect<Px>| {
+        pointer.x.0 >= r.origin.x.0
+            && pointer.x.0 < r.origin.x.0 + r.size.width.0
+            && pointer.y.0 >= r.origin.y.0
+            && pointer.y.0 < r.origin.y.0 + r.size.height.0
+    };
+    if let Some(bottom) = geom.bottom_dock
+        && inside(bottom)
+    {
+        return match shell.bottom.active {
+            PanelId::Terminal => ScrollRegion::BottomTerminal,
+            PanelId::Git if shell.git_console => ScrollRegion::BottomGitConsole,
+            PanelId::Git => {
+                let rail_right = bottom.origin.x.0 + 28.0;
+                let refs_right = rail_right
+                    + if shell.git_tree_collapsed {
+                        0.0
+                    } else {
+                        prefs.git_refs_width_px
+                    };
+                let details_left = (bottom.origin.x.0 + bottom.size.width.0 - prefs.git_details_width_px)
+                    .max(refs_right);
+                if !shell.git_tree_collapsed && pointer.x.0 >= rail_right && pointer.x.0 < refs_right {
+                    ScrollRegion::BottomGitRefs
+                } else if pointer.x.0 >= details_left {
+                    ScrollRegion::BottomGitDetails
+                } else {
+                    ScrollRegion::BottomGitGraph
+                }
+            }
+            other => ScrollRegion::BottomOther(other),
+        };
+    }
+    if let Some(left) = geom.left_dock
+        && inside(left)
+    {
+        return ScrollRegion::LeftDock(shell.left.active);
+    }
+    if let Some(right) = geom.right_dock
+        && inside(right)
+    {
+        return ScrollRegion::RightDock(shell.right.active);
+    }
+    if diff_active {
+        ScrollRegion::Diff
+    } else {
+        ScrollRegion::Editor
+    }
 }
 
 fn dispatch_wheel(

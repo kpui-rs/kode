@@ -7,10 +7,13 @@
 use kode_core::search::{
     BROWSE_DELAY_MS, SEARCH_DELAY_MS, SearchHit, SearchScopeKind,
 };
-use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
 use crate::search_panel::view_state::{SEARCH_DIM_OPACITY, SearchPanelViewState};
-use crate::workbench_app::emit::common::{RenderContext, key as make_key};
+use crate::workbench_app::emit::common::{
+    RenderContext, command_action, icon_button, key as make_key, spacer, text_button,
+};
+use crate::workbench_app::messages::Command;
 
 /// Default width of the floating `Find in Files` modal (px).
 pub(crate) const FIND_DIALOG_DEFAULT_WIDTH_PX: f32 = 760.0;
@@ -119,76 +122,199 @@ pub(crate) fn emit(
         context.viewport.width.0,
         context.viewport.height.0,
     );
+    let body_h = (geom.height - 122.0).max(160.0);
+    let results_h = (body_h * RESULTS_SPLIT_RATIO).floor();
+    let preview_h = (body_h - results_h).max(60.0);
     let node: NodeKey = make_key("kode/overlay/find_in_files");
     writer.container(node, context.styles.shell.dock.body, |w| {
-        // Header toolbar: mode label + scope pills + file mask summary.
-        let scope_label = match &state.view_state.scope.kind {
-            SearchScopeKind::Project => "In Project",
-            SearchScopeKind::Directory(dir) => dir.as_str(),
-            SearchScopeKind::OpenOnly => "Open Files",
-        };
-        let title = if state.replace_mode {
-            "Replace in Files"
-        } else {
-            "Find in Files"
-        };
-        w.container(node.child(1), context.styles.shell.frame.fit_row, |hw| {
-            hw.text_static(node.child(2), context.styles.text.title, title);
-            hw.text_styled(node.child(3), context.styles.text.muted, scope_label);
-            if let Some(mask) = state.view_state.scope.file_mask.as_deref() {
-                hw.text_styled(node.child(4), context.styles.text.dim, mask);
-            }
-        });
-        // Query summary bar.
-        let query_label = if state.query.is_empty() {
-            "Search…"
-        } else {
-            state.query
-        };
-        w.text_styled(node.child(5), context.styles.text.body, query_label);
-        // Results list (top 45%), dimmed to 0.45 while a newer search generation runs.
-        let list_style = if state.view_state.refreshing {
-            context.styles.search_panel.dimmed_results
-        } else {
-            context.styles.shell.dock.body
-        };
-        w.container(node.child(10), list_style, |lw| {
-            let max_rows = ((geom.results_height / 24.0).floor() as usize).max(1);
-            for (idx, hit) in state.hits.iter().take(max_rows).enumerate() {
-                let row_node = node.child(100 + idx as u64);
-                let text = format!(
-                    "{}:{}  {}",
-                    hit.path,
-                    hit.line,
-                    if hit.snippet.is_empty() {
-                        hit.matched_text.as_str()
-                    } else {
-                        hit.snippet.as_ref()
-                    }
-                );
-                lw.text_styled(row_node, context.styles.text.muted, &text);
-            }
-        });
-        // Live preview pane (bottom 55%) using precomputed worker snippet — zero disk I/O.
-        w.container(node.child(20), context.styles.shell.dock.body, |pw| {
-            if let Some(selected) = state.hits.get(state.selected_index) {
-                let header = format!("{}:{}", selected.path, selected.line);
-                pw.text_styled(node.child(21), context.styles.text.title, &header);
-                let body = if selected.snippet.is_empty() {
-                    selected.matched_text.as_str()
-                } else {
-                    selected.snippet.as_ref()
-                };
-                pw.text_styled(node.child(22), context.styles.text.body, body);
-            } else {
-                pw.text_static(node.child(21), context.styles.text.dim, "No match selected");
-            }
-        });
+        emit_dialog_header(w, context, node, state, actions);
+        emit_dialog_query_bar(w, context, node, state);
+        emit_dialog_divider(w, context, node.child(18));
+        emit_dialog_results(w, context, node, state, results_h);
+        emit_dialog_divider(w, context, node.child(19));
+        emit_dialog_preview(w, context, node, state, preview_h);
+        emit_dialog_divider(w, context, node.child(29));
         emit_dialog_footer(w, context, node, state, actions);
     });
 }
 
-/// Emits the dialog footer with match count, refreshing indicator, and action buttons.
+/// Applies an in-flow fixed height override without setting `OVERLAY_OFFSET`.
+fn apply_fixed_h(writer: &mut SlotWriter, height_px: f32) {
+    if let Ok(ov) = LayoutOverride::new_checked(0.0, height_px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
+    {
+        writer.set_layout_override(ov);
+    }
+}
+
+/// Emits a 1px horizontal divider separating modal sections.
+fn emit_dialog_divider(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    writer.begin_container(node, context.styles.splitters.horizontal_line);
+    writer.end();
+}
+
+/// Emits the full-width dialog header with localized title, scope label, and close icon button.
+fn emit_dialog_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    state: &FindInFilesDialogState<'_>,
+    actions: FindDialogActions,
+) {
+    let scope_label = match &state.view_state.scope.kind {
+        SearchScopeKind::Project => "在项目中",
+        SearchScopeKind::Directory(dir) => dir.as_str(),
+        SearchScopeKind::OpenOnly => "打开的文件",
+    };
+    let title = if state.replace_mode {
+        "在项目中替换"
+    } else {
+        "在项目中查找"
+    };
+    writer.begin_container(node.child(1), context.styles.shell.dock.header);
+    apply_fixed_h(writer, 38.0);
+    writer.container(node.child(2), context.styles.shell.frame.fit_row, |lw| {
+        lw.text_static(node.child(3), context.styles.text.title, title);
+        lw.text_styled(node.child(4), context.styles.text.muted, scope_label);
+        if let Some(mask) = state.view_state.scope.file_mask.as_deref() {
+            lw.text_styled(node.child(11), context.styles.text.dim, mask);
+        }
+    });
+    if let Some(dismiss) = actions.dismiss {
+        icon_button(
+            writer,
+            node.child(12),
+            context.styles.shell.controls.header_icon_button,
+            IconId::Close,
+            context.styles.text.muted,
+            dismiss,
+        );
+    }
+    writer.end();
+}
+
+/// Emits the styled search input bar and `Aa` / `\b` / `.*` matching chips.
+fn emit_dialog_query_bar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    state: &FindInFilesDialogState<'_>,
+) {
+    writer.begin_container(node.child(5), context.styles.shell.dock.header);
+    apply_fixed_h(writer, 38.0);
+    writer.begin_container(node.child(6), context.styles.shell.dock.input);
+    writer.on_click(command_action(context, Command::FocusSearch));
+    writer.icon(node.child(7), IconId::Search, context.styles.text.muted);
+    if state.query.is_empty() {
+        writer.text_static(node.child(8), context.styles.text.dim, "输入搜索内容…");
+    } else {
+        writer.text_styled(node.child(8), context.styles.text.body, state.query);
+    }
+    writer.end();
+    let chips = [
+        ("Aa", context.shell.search_case_sensitive, Command::ToggleSearchCase),
+        ("\\b", context.shell.search_whole_word, Command::ToggleSearchWholeWord),
+        (".*", context.shell.search_regex, Command::ToggleSearchRegex),
+    ];
+    writer.container(node.child(9), context.styles.shell.frame.fit_row, |cw| {
+        for (idx, (label, active, cmd)) in chips.into_iter().enumerate() {
+            let style = if active {
+                context.styles.search_panel.chip_active
+            } else {
+                context.styles.search_panel.chip_idle
+            };
+            let text_style = if active {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            };
+            text_button(
+                cw,
+                node.child(50 + idx as u64),
+                style,
+                label,
+                text_style,
+                command_action(context, cmd),
+            );
+        }
+    });
+    writer.end();
+}
+
+/// Emits the top 45% results list with an explicit fixed height so empty states never collapse.
+fn emit_dialog_results(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    state: &FindInFilesDialogState<'_>,
+    results_h: f32,
+) {
+    let list_style = if state.view_state.refreshing {
+        context.styles.search_panel.dimmed_results
+    } else {
+        context.styles.shell.dock.body
+    };
+    writer.begin_container(node.child(10), list_style);
+    apply_fixed_h(writer, results_h);
+    if state.hits.is_empty() {
+        writer.container(node.child(100), context.styles.shell.dock.tree_row, |rw| {
+            rw.text_static(node.child(101), context.styles.text.dim, "暂无匹配结果");
+        });
+    } else {
+        let max_rows = ((results_h / 26.0).floor() as usize).max(1);
+        for (idx, hit) in state.hits.iter().take(max_rows).enumerate() {
+            let row_node = node.child(100 + idx as u64);
+            let row_style = if idx == state.selected_index {
+                context.styles.shell.dock.tree_row_selected
+            } else {
+                context.styles.shell.dock.tree_row
+            };
+            let snippet = if hit.snippet.is_empty() {
+                hit.matched_text.as_str()
+            } else {
+                hit.snippet.as_ref()
+            };
+            let loc = format!("{}:{}", hit.path, hit.line);
+            writer.container(row_node, row_style, |rw| {
+                rw.text_styled(row_node.child(1), context.styles.text.body, &loc);
+                rw.text_styled(row_node.child(2), context.styles.text.muted, snippet);
+            });
+        }
+    }
+    writer.end();
+}
+
+/// Emits the bottom 55% live code preview pane using strictly precomputed in-memory snippets.
+fn emit_dialog_preview(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    state: &FindInFilesDialogState<'_>,
+    preview_h: f32,
+) {
+    writer.begin_container(node.child(20), context.styles.shell.dock.body);
+    apply_fixed_h(writer, preview_h);
+    if let Some(selected) = state.hits.get(state.selected_index) {
+        let header = format!("{}:{}", selected.path, selected.line);
+        writer.container(node.child(21), context.styles.shell.dock.header, |hw| {
+            hw.text_styled(node.child(22), context.styles.text.title, &header);
+        });
+        let body = if selected.snippet.is_empty() {
+            selected.matched_text.as_str()
+        } else {
+            selected.snippet.as_ref()
+        };
+        writer.container(node.child(23), context.styles.shell.dock.tree_row, |bw| {
+            bw.text_styled(node.child(24), context.styles.text.body, body);
+        });
+    } else {
+        writer.container(node.child(21), context.styles.shell.dock.tree_row, |pw| {
+            pw.text_static(node.child(22), context.styles.text.dim, "未选中匹配项");
+        });
+    }
+    writer.end();
+}
+
+/// Emits the full-width dialog footer with match count and non-overlapping pill action buttons.
 fn emit_dialog_footer(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -198,42 +324,67 @@ fn emit_dialog_footer(
 ) {
     let status = if state.view_state.refreshing {
         format!(
-            "{} matches (updating, opacity {:.2})",
+            "{} 个匹配项（更新中 {:.2}）",
             state.hits.len(),
             SEARCH_DIM_OPACITY
         )
     } else {
-        format!("{} matches", state.hits.len())
+        format!("{} 个匹配项", state.hits.len())
     };
-    writer.container(node.child(30), context.styles.shell.frame.fit_row, |fw| {
-        fw.text_styled(node.child(31), context.styles.text.dim, &status);
+    let controls = &context.styles.shell.controls;
+    writer.begin_container(node.child(30), context.styles.shell.dock.header);
+    apply_fixed_h(writer, 42.0);
+    writer.text_styled(node.child(31), context.styles.text.dim, &status);
+    spacer(writer, context, node.child(40));
+    writer.container(node.child(41), context.styles.shell.frame.fit_row, |fw| {
         if let Some(act) = actions.open_in_dock {
-            fw.begin_container(node.child(32), context.styles.shell.controls.header_icon_button);
-            fw.on_click(act);
-            fw.text_static(node.child(33), context.styles.text.body, "Open in Find Window");
-            fw.end();
+            let label = "打开查找窗口";
+            text_button(
+                fw,
+                node.child(32),
+                controls.button_for(label, false),
+                label,
+                context.styles.text.body,
+                act,
+            );
         }
         if let Some(act) = actions.open_in_editor_tab {
-            fw.begin_container(node.child(34), context.styles.shell.controls.header_icon_button);
-            fw.on_click(act);
-            fw.text_static(node.child(35), context.styles.text.body, "Open in Editor Tab");
-            fw.end();
+            let label = "在标签页打开";
+            text_button(
+                fw,
+                node.child(34),
+                controls.button_for(label, false),
+                label,
+                context.styles.text.body,
+                act,
+            );
         }
         if state.replace_mode
             && let Some(act) = actions.replace_all
         {
-            fw.begin_container(node.child(36), context.styles.shell.controls.header_icon_button);
-            fw.on_click(act);
-            fw.text_static(node.child(37), context.styles.text.accent, "Replace All");
-            fw.end();
+            let label = "替换全部";
+            text_button(
+                fw,
+                node.child(36),
+                controls.button_for(label, true),
+                label,
+                context.styles.text.white,
+                act,
+            );
         }
         if let Some(act) = actions.dismiss {
-            fw.begin_container(node.child(38), context.styles.shell.controls.header_icon_button);
-            fw.on_click(act);
-            fw.text_static(node.child(39), context.styles.text.muted, "Close");
-            fw.end();
+            let label = "关闭";
+            text_button(
+                fw,
+                node.child(38),
+                controls.button_for(label, false),
+                label,
+                context.styles.text.muted,
+                act,
+            );
         }
     });
+    writer.end();
 }
 
 /// Builds a virtual `.kode-search` tab title and formatted text snapshot for `Open in Editor`.

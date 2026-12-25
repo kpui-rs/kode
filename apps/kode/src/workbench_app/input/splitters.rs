@@ -38,7 +38,9 @@ const MIN_EDITOR_LINES: f32 = 12.0;
 /// Total hit-target thickness in logical pixels for every splitter handle.
 pub(crate) const SPLITTER_HIT_PX: f32 = 4.0;
 /// Extra perpendicular grab slop added on each side of a splitter during pointer hit testing.
-pub(crate) const SPLITTER_GRAB_SLOP_PX: f32 = 4.0;
+///
+/// Covers both the 4px seam itself and minor layout padding shifts (e.g. dock gap vs seam).
+pub(crate) const SPLITTER_GRAB_SLOP_PX: f32 = 8.0;
 /// Crisp visible center divider thickness drawn inside the 4px hit handle.
 pub(crate) const SPLITTER_LINE_PX: f32 = 1.0;
 

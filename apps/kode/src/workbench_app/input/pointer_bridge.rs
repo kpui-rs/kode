@@ -481,3 +481,7 @@ fn visible_editor_line_numbers(state: &WorkbenchState) -> Vec<u64> {
         .map(|idx| idx.saturating_add(1))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "tests_wp_p5.rs"]
+mod tests_wp_p5;
