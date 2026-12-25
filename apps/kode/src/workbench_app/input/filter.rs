@@ -114,9 +114,16 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
     let drawer = state
         .shell
         .drawer_mode_with_diff(state.shell.viewport_height, diff);
-    let visible = controller
-        .pane_heights()
-        .explorer_visible_rows(state.shell.viewport_height, drawer, diff, 26.0)
+    let heights = controller.pane_heights();
+    let visible = heights
+        .side_panel_visible_rows(
+            heights.explorer_tree_px,
+            state.shell.viewport_height,
+            drawer,
+            diff,
+            0.0,
+            26.0,
+        )
         .max(1);
     let total = controller.explorer_total_rows();
     drop(controller);
