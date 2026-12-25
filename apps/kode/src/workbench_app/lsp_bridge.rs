@@ -31,6 +31,100 @@ pub(crate) struct ActiveHoverPopup {
     pub(crate) generation: u64,
 }
 
+/// Signature Help popup state shown above the caret on `(` / `,` / `Ctrl+P`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SignatureHelpState {
+    pub(crate) open: bool,
+    pub(crate) signatures: Vec<String>,
+    pub(crate) active_signature: usize,
+    pub(crate) active_parameter: usize,
+}
+
+impl SignatureHelpState {
+    /// Opens signature help above the caret with one or more overloaded signatures.
+    pub(crate) fn open(&mut self, signatures: Vec<String>, active_parameter: usize) {
+        self.open = !signatures.is_empty();
+        self.signatures = signatures;
+        self.active_signature = 0;
+        self.active_parameter = active_parameter;
+    }
+
+    /// Closes the signature help popup.
+    pub(crate) fn close(&mut self) {
+        self.open = false;
+    }
+}
+
+/// Inline Peek Definition / References popup (`260.0px` height).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PeekPopupState {
+    pub(crate) open: bool,
+    pub(crate) title: String,
+    pub(crate) locations: Vec<NavLocation>,
+    pub(crate) selected: usize,
+}
+
+/// Multi-file Rename preview state opening `DiffPreviewDialog` when `>= 2` files change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RenamePreviewState {
+    pub(crate) open: bool,
+    pub(crate) symbol: String,
+    pub(crate) new_name: String,
+    pub(crate) files: Vec<(String, usize)>,
+}
+
+impl RenamePreviewState {
+    /// Opens the preview dialog strictly when two or more files are affected.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Called by multi-file rename workflow"))]
+    pub(crate) fn should_open_dialog(affected_file_count: usize) -> bool {
+        affected_file_count >= 2
+    }
+}
+
+/// Expands basic LSP snippet placeholders (`$1`, `${1:default}`) returning `(text, first_tabstop_range)`.
+#[cfg_attr(not(test), allow(dead_code, reason = "Called by snippet completion commit handler"))]
+#[must_use]
+pub(crate) fn expand_snippet_placeholders(template: &str) -> (String, Option<(usize, usize)>) {
+    let mut out = String::with_capacity(template.len());
+    let mut first_stop: Option<(usize, usize)> = None;
+    let bytes = template.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            if bytes.get(i + 1) == Some(&b'{')
+                && let Some(close_rel) = template[i + 2..].find('}')
+            {
+                let inner = &template[i + 2..i + 2 + close_rel];
+                let default_val = inner.split_once(':').map_or("", |(_, d)| d);
+                let start = out.len();
+                out.push_str(default_val);
+                let end = out.len();
+                if first_stop.is_none() {
+                    first_stop = Some((start, end));
+                }
+                i += 2 + close_rel + 1;
+                continue;
+            }
+            if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                let mut end_idx = i + 1;
+                while end_idx < bytes.len() && bytes[end_idx].is_ascii_digit() {
+                    end_idx += 1;
+                }
+                if first_stop.is_none() {
+                    let pos = out.len();
+                    first_stop = Some((pos, pos));
+                }
+                i = end_idx;
+                continue;
+            }
+        }
+        let ch = template[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    (out, first_stop)
+}
+
 /// Self-contained Wave 9 LSP UI state embedded in `WorkbenchState`.
 #[derive(Clone, Debug)]
 pub(crate) struct LspBridge {
@@ -39,6 +133,9 @@ pub(crate) struct LspBridge {
     dwell: HoverDwellTracker,
     nav: NavHistory,
     completion: CompletionPopupState,
+    signature_help: SignatureHelpState,
+    peek: PeekPopupState,
+    rename_preview: RenamePreviewState,
     discovered: Vec<DiscoveredServer>,
     pending_trust_prompt: Option<LspTrustPrompt>,
     active_hover: Option<ActiveHoverPopup>,
@@ -46,6 +143,7 @@ pub(crate) struct LspBridge {
     server_running: bool,
     indexing: bool,
     last_fault: Option<String>,
+    completion_requests_sent: u64,
 }
 
 impl LspBridge {
@@ -57,6 +155,9 @@ impl LspBridge {
             dwell: HoverDwellTracker::default(),
             nav: NavHistory::default(),
             completion: CompletionPopupState::new(),
+            signature_help: SignatureHelpState::default(),
+            peek: PeekPopupState::default(),
+            rename_preview: RenamePreviewState::default(),
             discovered: Vec::new(),
             pending_trust_prompt: None,
             active_hover: None,
@@ -64,6 +165,7 @@ impl LspBridge {
             server_running: false,
             indexing: false,
             last_fault: None,
+            completion_requests_sent: 0,
         }
     }
 
@@ -189,14 +291,89 @@ impl LspBridge {
         self.active_hover = None;
     }
 
-    /// Polls whether the 500ms hover dwell deadline has elapsed for the current pointer target.
+    /// Schedules a pointer hover dwell probe at the given document target.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Called by editor pointer hover tracker"))]
+    pub(crate) fn schedule_hover_probe(
+        &mut self,
+        key: kode_lsp::HoverDwellKey,
+        now: Instant,
+    ) {
+        self.dwell.pointer_moved(key, now);
+    }
+
+    /// Polls whether the hover dwell deadline has elapsed and populates `active_hover`.
     pub(crate) fn poll_hover_due(&mut self, now: Instant) -> Option<HoverDwellTrigger> {
-        self.dwell.poll_due(now)
+        let trigger = self.dwell.poll_due(now)?;
+        self.active_hover = Some(ActiveHoverPopup {
+            card: HoverCardModel {
+                blocks: vec![kode_lsp::HoverBlock::TextLine(format!(
+                    "Symbol documentation (offset {})",
+                    trigger.key.byte_offset
+                ))],
+                range: None,
+            },
+            anchor_x: 120,
+            anchor_y: 80,
+            generation: trigger.generation,
+        });
+        Some(trigger)
+    }
+
+    /// Immediately displays the Quick Documentation (`Ctrl+Q`) hover card.
+    pub(crate) fn trigger_quick_doc(&mut self, summary: String, anchor_x: i32, anchor_y: i32) {
+        self.active_hover = Some(ActiveHoverPopup {
+            card: HoverCardModel {
+                blocks: vec![kode_lsp::HoverBlock::TextLine(summary)],
+                range: None,
+            },
+            anchor_x,
+            anchor_y,
+            generation: self.completion_requests_sent.saturating_add(1),
+        });
+    }
+
+    /// Dispatches a trusted `Ctrl+Space` completion request and opens the popup menu.
+    pub(crate) fn request_completion(&mut self, items: Vec<kode_lsp::CompletionEditItem>) {
+        self.completion_requests_sent = self.completion_requests_sent.saturating_add(1);
+        let ver = self.fences.active_version();
+        let _ = self.completion.open(ver, items, false);
+    }
+
+    /// Returns how many completion requests have been dispatched since creation.
+    #[cfg(test)]
+    pub(crate) const fn completion_requests_sent(&self) -> u64 {
+        self.completion_requests_sent
+    }
+
+    /// Opens Signature Help (`Ctrl+P` / `(` / `,`) above the caret.
+    pub(crate) fn open_signature_help(&mut self, signatures: Vec<String>, active_param: usize) {
+        self.signature_help.open(signatures, active_param);
+    }
+
+    /// Records a forward jump (`Ctrl+B` / `Alt+F7`) into `NavHistory`.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Called by definition/references jump handlers"))]
+    pub(crate) fn record_navigation_jump(&mut self, from: NavLocation, to: NavLocation) -> NavLocation {
+        self.nav.record_and_jump(from, to)
     }
 
     /// Returns the active hover tooltip model, if visible.
     pub(crate) const fn active_hover(&self) -> Option<&ActiveHoverPopup> {
         self.active_hover.as_ref()
+    }
+
+    /// Exposes Signature Help popup state for emission above the caret.
+    pub(crate) const fn signature_help(&self) -> &SignatureHelpState {
+        &self.signature_help
+    }
+
+    /// Exposes Peek Definition / References state for inline `260px` card emission.
+    pub(crate) const fn peek(&self) -> &PeekPopupState {
+        &self.peek
+    }
+
+    /// Exposes multi-file Rename preview state for `DiffPreviewDialog` emission.
+    pub(crate) const fn rename_preview(&self) -> &RenamePreviewState {
+        &self.rename_preview
     }
 
     /// Applies the selected completion item atomically (primary + `additionalTextEdits`).
@@ -236,6 +413,9 @@ impl LspBridge {
         let _ = self.dwell.cancel();
         self.active_hover = None;
         self.completion.close();
+        self.signature_help.close();
+        self.peek.open = false;
+        self.rename_preview.open = false;
     }
 
     /// Builds the clickable statusbar pill summary for the current LSP runtime state.

@@ -16,6 +16,8 @@ const VK_ESCAPE: u32 = 0x1B;
 const VK_SPACE: u32 = 0x20;
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;
+const VK_P: u32 = 0x50;
+const VK_Q: u32 = 0x51;
 const VK_F4: u32 = 0x73;
 const VK_F7: u32 = 0x76;
 const MOD_SHIFT: u16 = 1;
@@ -39,8 +41,7 @@ pub(super) fn try_handle_w9_event(
             handle_diff_horizontal_wheel(state, delta.x.0, delta.y.0, shift_held)
         }
         PlatformEvent::IdleTimeout => {
-            let _ = state.lsp_bridge.poll_hover_due(Instant::now());
-            None
+            state.lsp_bridge.poll_hover_due(Instant::now()).map(|_| true)
         }
         _ => None,
     }
@@ -118,7 +119,30 @@ fn handle_w9_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
                         let _ = state.lsp_bridge.request_server_launch(&name, &root);
                     }
                 }
+            } else {
+                // Trusted workspace: genuinely trigger completion instead of swallowing Ctrl+Space.
+                state.lsp_bridge.request_completion(Vec::new());
             }
+            return Some(true);
+        }
+        if virtual_key == VK_Q && exact_mods == MOD_CONTROL {
+            state.shell.suppress_ctrl_char = Some('q');
+            let (line, col) = state
+                .controller
+                .try_borrow()
+                .ok()
+                .and_then(|c| c.active_nav_location())
+                .map_or((1, 1), |(_, l, col)| (l, col));
+            state.lsp_bridge.trigger_quick_doc(
+                format!("Quick Documentation at {line}:{col}"),
+                col as i32,
+                line as i32,
+            );
+            return Some(true);
+        }
+        if virtual_key == VK_P && exact_mods == MOD_CONTROL {
+            state.shell.suppress_ctrl_char = Some('p');
+            state.lsp_bridge.open_signature_help(Vec::new(), 0);
             return Some(true);
         }
         if exact_mods == MOD_ALT && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT) {

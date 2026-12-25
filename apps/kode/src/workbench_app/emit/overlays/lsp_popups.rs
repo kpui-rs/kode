@@ -3,6 +3,8 @@
 
 //! Wave 8.5 hover card, completion popup, binary trust consent dialog, and LSP status pill.
 
+pub(crate) mod extra;
+
 use kode_lsp::{CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill, LspTrustPrompt};
 use kpui::kernel::RegisterError;
 use kpui::prelude::{

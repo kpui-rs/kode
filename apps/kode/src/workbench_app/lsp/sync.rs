@@ -1,0 +1,276 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Six-way diagnostics fan-out, `100ms` `didChange` coalescer, and bounded `Format on Save` helper.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use kode_lsp::{DiagnosticsStore, DocumentId as LspDocId};
+
+use super::{ProblemItemView, TrackedDocument};
+
+/// Coalescing window batching rapid `didChange` notifications.
+pub(crate) const DID_CHANGE_COALESCE: Duration = Duration::from_millis(100);
+/// Hard ceiling for `Format on Save` so a stalled LSP server never blocks file save.
+pub(crate) const FORMAT_ON_SAVE_TIMEOUT: Duration = Duration::from_millis(2_000);
+/// Threshold beyond which incremental change batches fall back to a single `Full` sync.
+pub(crate) const FULL_SYNC_EDIT_THRESHOLD: usize = 500;
+
+/// Normalized diagnostic severity used consistently across all 6 workbench consumers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum DiagnosticSeverityKind {
+    Hint = 0,
+    Info = 1,
+    Warning = 2,
+    Error = 3,
+}
+
+impl DiagnosticSeverityKind {
+    /// Converts LSP 1-based severity integer (`1=Error, 2=Warning, 3=Info, 4=Hint`).
+    #[must_use]
+    pub(crate) const fn from_lsp(severity: Option<u32>) -> Self {
+        match severity {
+            Some(1) => Self::Error,
+            Some(2) => Self::Warning,
+            Some(3) => Self::Info,
+            _ => Self::Hint,
+        }
+    }
+}
+
+/// One editor squiggle range derived from the unified `DiagnosticsStore` snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DiagnosticSquiggle {
+    pub(crate) line: u64,
+    pub(crate) start_col: u64,
+    pub(crate) end_col: u64,
+    pub(crate) severity: DiagnosticSeverityKind,
+}
+
+/// Complete 6-way diagnostics fan-out derived atomically from one `DiagnosticsStore` revision:
+/// (1) editor squiggles, (2) gutter dots, (3) overview ruler mark lane,
+/// (4) explorer file/dir badges, (5) statusbar counts, (6) problems panel rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DiagnosticsFanoutSnapshot {
+    pub(crate) editor_squiggles: Vec<DiagnosticSquiggle>,
+    pub(crate) gutter_dots: BTreeMap<u64, DiagnosticSeverityKind>,
+    pub(crate) ruler_marks: Vec<(u64, DiagnosticSeverityKind)>,
+    pub(crate) explorer_badges: BTreeMap<String, DiagnosticSeverityKind>,
+    pub(crate) statusbar_errors: usize,
+    pub(crate) statusbar_warnings: usize,
+    pub(crate) problem_items: Vec<ProblemItemView>,
+}
+
+impl DiagnosticsFanoutSnapshot {
+    /// Aggregates ancestor directory severities in `explorer_badges` from file entries.
+    pub(crate) fn propagate_explorer_dirs(&mut self) {
+        let entries: Vec<(String, DiagnosticSeverityKind)> = self
+            .explorer_badges
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        for (path, sev) in entries {
+            let mut cur = path.as_str();
+            while let Some((parent, _)) = cur.rsplit_once('/') {
+                if parent.is_empty() {
+                    break;
+                }
+                let entry = self.explorer_badges.entry(parent.to_owned()).or_insert(sev);
+                if sev > *entry {
+                    *entry = sev;
+                }
+                cur = parent;
+            }
+        }
+    }
+}
+
+/// Time-windowed `didChange` coalescer falling back to `Full` sync past `500` scattered edits.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DidChangeCoalescer {
+    pending_edits: usize,
+    first_dirty_at: Option<Instant>,
+}
+
+impl DidChangeCoalescer {
+    /// Records one edit burst at `now`.
+    pub(crate) fn record_edit(&mut self, now: Instant) {
+        if self.first_dirty_at.is_none() {
+            self.first_dirty_at = Some(now);
+        }
+        self.pending_edits = self.pending_edits.saturating_add(1);
+    }
+
+    /// Returns `Some(use_full_sync)` when the `100ms` coalesce window expires.
+    #[must_use]
+    pub(crate) fn poll_flush(&mut self, now: Instant) -> Option<bool> {
+        let started = self.first_dirty_at?;
+        if now.saturating_duration_since(started) >= DID_CHANGE_COALESCE {
+            let use_full = self.pending_edits > FULL_SYNC_EDIT_THRESHOLD;
+            self.pending_edits = 0;
+            self.first_dirty_at = None;
+            Some(use_full)
+        } else {
+            None
+        }
+    }
+
+    /// Clears pending edits (e.g., on `didSave` or `didClose`).
+    pub(crate) fn clear(&mut self) {
+        self.pending_edits = 0;
+        self.first_dirty_at = None;
+    }
+}
+
+/// Runs a formatting closure bounded to `timeout`; timeout/error returns `Ok(None)` so save succeeds.
+pub(crate) fn run_format_on_save_guarded<F>(timeout: Duration, op: F) -> Result<Option<String>, String>
+where
+    F: FnOnce() -> Result<Option<String>, String> + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("kode-format-save".to_owned())
+        .spawn(move || {
+            let _ = tx.send(op());
+        });
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(edited)) => Ok(edited),
+        Ok(Err(_)) | Err(_) => {
+            // Never block or fail file save when formatting fails or times out.
+            Ok(None)
+        }
+    }
+}
+
+/// Builds one atomic 6-way diagnostics fan-out snapshot across all workbench consumers.
+pub(super) fn build_diagnostics_fanout(
+    store: &DiagnosticsStore,
+    tracked: &BTreeMap<LspDocId, TrackedDocument>,
+    active_id: Option<LspDocId>,
+) -> DiagnosticsFanoutSnapshot {
+    let mut out = DiagnosticsFanoutSnapshot::default();
+    for (doc_id, doc) in tracked {
+        let Some((_, diags, _)) = store.snapshot(*doc_id, doc.stamp) else {
+            continue;
+        };
+        let is_active = Some(*doc_id) == active_id;
+        let label = doc.path.rsplit('/').next().unwrap_or(&doc.path).to_string();
+        for diag in diags {
+            let sev = DiagnosticSeverityKind::from_lsp(diag.severity());
+            match sev {
+                DiagnosticSeverityKind::Error => {
+                    out.statusbar_errors = out.statusbar_errors.saturating_add(1);
+                }
+                DiagnosticSeverityKind::Warning => {
+                    out.statusbar_warnings = out.statusbar_warnings.saturating_add(1);
+                }
+                DiagnosticSeverityKind::Info | DiagnosticSeverityKind::Hint => {}
+            }
+            let entry = out.explorer_badges.entry(doc.path.clone()).or_insert(sev);
+            if sev > *entry {
+                *entry = sev;
+            }
+            let line = diag.range().start().line() as u64 + 1;
+            if is_active {
+                out.editor_squiggles.push(DiagnosticSquiggle {
+                    line,
+                    start_col: diag.range().start().character() as u64,
+                    end_col: diag.range().end().character() as u64,
+                    severity: sev,
+                });
+                let dot = out.gutter_dots.entry(line).or_insert(sev);
+                if sev > *dot {
+                    *dot = sev;
+                }
+                out.ruler_marks.push((line, sev));
+            }
+            if out.problem_items.len() < 128 {
+                out.problem_items.push(ProblemItemView {
+                    path: label.clone(),
+                    line,
+                    column: diag.range().start().character() as u64 + 1,
+                    is_error: sev == DiagnosticSeverityKind::Error,
+                    message: diag.message().to_string(),
+                });
+            }
+        }
+    }
+    out.propagate_explorer_dirs();
+    out
+}
+
+/// Returns `(errors, warnings)` for the active document stamp.
+pub(super) fn diagnostic_counts(
+    store: &DiagnosticsStore,
+    active_stamp: Option<kode_lsp::AnalysisStamp>,
+) -> (usize, usize) {
+    let Some(stamp) = active_stamp else {
+        return (0, 0);
+    };
+    let Some((_, diagnostics, _)) = store.snapshot(stamp.document_id, stamp) else {
+        return (0, 0);
+    };
+    let errors = diagnostics.iter().filter(|d| d.severity() == Some(1)).count();
+    let warnings = diagnostics.iter().filter(|d| d.severity() == Some(2)).count();
+    (errors, warnings)
+}
+
+/// Returns total `(errors, warnings)` across all tracked documents.
+pub(super) fn project_diagnostic_counts(
+    store: &DiagnosticsStore,
+    tracked: &BTreeMap<LspDocId, TrackedDocument>,
+) -> (usize, usize) {
+    let mut errors = 0_usize;
+    let mut warnings = 0_usize;
+    for doc in tracked.values() {
+        if let Some((_, diagnostics, _)) = store.snapshot(doc.stamp.document_id, doc.stamp) {
+            errors = errors.saturating_add(diagnostics.iter().filter(|d| d.severity() == Some(1)).count());
+            warnings = warnings.saturating_add(diagnostics.iter().filter(|d| d.severity() == Some(2)).count());
+        }
+    }
+    (errors, warnings)
+}
+
+/// Projects bounded problem rows for either the active file or entire workspace.
+pub(super) fn problem_items(
+    store: &DiagnosticsStore,
+    tracked: &BTreeMap<LspDocId, TrackedDocument>,
+    active_id: Option<LspDocId>,
+    project_scope: bool,
+) -> Vec<ProblemItemView> {
+    let mut items = Vec::new();
+    for (doc_id, doc) in tracked {
+        if !project_scope && Some(*doc_id) != active_id {
+            continue;
+        }
+        let Some((_, diagnostics, _)) = store.snapshot(*doc_id, doc.stamp) else {
+            continue;
+        };
+        let label = doc.path.rsplit('/').next().unwrap_or(&doc.path).to_string();
+        for diag in diagnostics.into_iter().take(64) {
+            items.push(ProblemItemView {
+                path: label.clone(),
+                line: diag.range().start().line() as u64 + 1,
+                column: diag.range().start().character() as u64 + 1,
+                is_error: diag.severity() == Some(1),
+                message: diag.message().to_string(),
+            });
+            if items.len() >= 128 {
+                return items;
+            }
+        }
+    }
+    items
+}
+
+/// Converts a slash-normalized filesystem path to a `file:///` URI.
+pub(super) fn canonical_file_uri(path: &str) -> String {
+    let trimmed = path.trim_start_matches('/');
+    format!("file:///{trimmed}")
+}
+
+/// Infers an LSP `languageId` from a document path using `kode_editor`'s shared table.
+pub(super) fn infer_language_id(path: &str) -> &'static str {
+    kode_editor::Language::from_path(path).map_or("plaintext", kode_editor::Language::id)
+}

@@ -173,12 +173,16 @@ fn editor_caret_anchor(context: &RenderContext<'_>) -> kpui::prelude::Point<kpui
     )
 }
 
-/// Emits active LSP hover card, completion list, and binary trust consent dialog.
+/// Emits active LSP hover card, completion list, signature help, peek, rename preview, and trust dialog.
 fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let Some(lsp_bridge) = context.lsp_bridge else {
         return;
     };
     let lsp_styles = &context.styles.lsp_popups;
+    let caret = editor_caret_anchor(context);
+    let line_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(
+        context.shell.settings.font_size,
+    ));
     if let Some(hover) = lsp_bridge.active_hover() {
         let anchor = kpui::prelude::Point::new(
             kpui::prelude::Px(hover.anchor_x as f32),
@@ -194,17 +198,44 @@ fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         );
     }
     if lsp_bridge.completion().is_open() {
-        let anchor = editor_caret_anchor(context);
+        let origin = lsp_popups::extra::compute_caret_popup_origin(
+            caret,
+            line_h,
+            kpui::prelude::Size::new(kpui::prelude::Px(340.0), kpui::prelude::Px(220.0)),
+            context.viewport,
+        );
         lsp_popups::emit_completion_popup(
             writer,
             context,
             lsp_styles,
             lsp_bridge.completion(),
-            anchor,
+            origin,
             context.routes.lsp_w9.accept_completion,
             context.routes.lsp_w9.close_popups.bind(0),
         );
     }
+    lsp_popups::extra::emit_signature_help(
+        writer,
+        context,
+        lsp_styles,
+        lsp_bridge.signature_help(),
+        caret,
+    );
+    lsp_popups::extra::emit_peek_popup(
+        writer,
+        context,
+        lsp_styles,
+        lsp_bridge.peek(),
+        context.routes.lsp_w9.close_popups.bind(0),
+    );
+    lsp_popups::extra::emit_rename_preview_dialog(
+        writer,
+        context,
+        lsp_styles,
+        lsp_bridge.rename_preview(),
+        context.routes.lsp_w9.close_popups.bind(0),
+        context.routes.lsp_w9.close_popups.bind(0),
+    );
     if let Some(prompt) = lsp_bridge.pending_trust_prompt() {
         lsp_popups::emit_trust_consent_dialog(
             writer,
