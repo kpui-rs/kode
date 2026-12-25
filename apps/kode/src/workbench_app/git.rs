@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use kode_buffer::{ByteOffset, TextBuffer};
+use kode_core::i18n::ArgValue;
 use kode_core::workspace::GitFileStatus;
 use kode_git::{
     BranchList, ChangeTreeEntry, CommitPreflightSnapshot, FolderStateSummary, GitCliRepo,
@@ -19,6 +20,7 @@ use kode_git::{
     aggregate_folder_states, build_change_entries, detect_repo_op_state, list_branches,
 };
 use kpui::types::DocPx;
+use super::i18n::tr_args;
 
 /// Maximum buffer size materialized for synchronous worktree Git diffing.
 pub(crate) const MAX_GIT_DIFF_BYTES: u64 = 1024 * 1024;
@@ -309,14 +311,12 @@ impl GitPanel {
                 "Git diff deferred for oversized line ({oversized} bytes exceeds {MAX_GIT_DIFF_LINE_BYTES} byte limit)"
             ));
         }
-        let text = buffer
-            .read_text()
-            .map_err(|error| format!("Git diff source could not be read: {error}"))?;
+        let text = buffer.read_text().map_err(|e| git_err("git-err-diff-read", e))?;
         let snapshot = repo
             .diff_worktree(relative_path, &text, buffer.revision())
-            .map_err(|error| format!("Git worktree diff failed: {error}"))?;
+            .map_err(|e| git_err("git-err-diff-worktree", e))?;
         let view = SideBySideView::new(snapshot.snapshot(), DocPx(24.0))
-            .map_err(|error| format!("side-by-side Git view failed: {error:?}"))?;
+            .map_err(|e| git_err("git-err-diff-side-by-side", format!("{e:?}")))?;
         self.diff_rows = view.virtual_index().row_count();
         self.diff = Some(snapshot);
         Ok(())
@@ -340,12 +340,10 @@ impl GitPanel {
             .diff
             .as_ref()
             .ok_or_else(|| "Git worktree diff is unavailable".to_owned())?;
-        let transaction = diff
-            .stage_hunk(hunk)
-            .map_err(|error| format!("Git stage transaction failed: {error}"))?;
+        let transaction = diff.stage_hunk(hunk).map_err(|e| git_err("git-err-stage-tx", e))?;
         transaction
             .execute(repo, current_document_revision)
-            .map_err(|error| format!("Git stage publication failed: {error}"))
+            .map_err(|e| git_err("git-err-stage-pub", e))
     }
 
     /// Unstages the current first hunk from the interactive Git panel.
@@ -364,7 +362,7 @@ impl GitPanel {
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
         let diff = repo
             .diff_staged(relative_path, buffer.revision())
-            .map_err(|error| format!("Git staged diff failed: {error}"))?;
+            .map_err(|e| git_err("git-err-staged-diff", e))?;
         let hunk = diff
             .snapshot()
             .hunks()
@@ -372,12 +370,10 @@ impl GitPanel {
             .ok_or_else(|| "Git staged diff has no hunk".to_owned())?
             .header()
             .id();
-        let transaction = diff
-            .unstage_hunk(hunk)
-            .map_err(|error| format!("Git unstage transaction failed: {error}"))?;
+        let transaction = diff.unstage_hunk(hunk).map_err(|e| git_err("git-err-unstage-tx", e))?;
         transaction
             .execute(repo, || buffer.revision())
-            .map_err(|error| format!("Git unstage publication failed: {error}"))
+            .map_err(|e| git_err("git-err-unstage-pub", e))
     }
 
     /// Returns a useful work branch label for the restrained statusbar.
@@ -454,7 +450,7 @@ fn find_oversized_line_len(
         let end = pos.saturating_add(chunk_size).min(doc_len);
         let bytes = buffer
             .read_range(ByteOffset(pos), ByteOffset(end))
-            .map_err(|error| format!("Git diff line-length check failed: {error}"))?;
+            .map_err(|e| git_err("git-err-line-len-check", e))?;
         if bytes.is_empty() {
             break;
         }
@@ -480,6 +476,11 @@ fn branch_label_from_preflight(preflight: &CommitPreflightSnapshot) -> Option<St
         return Some(name.to_owned());
     }
     preflight.head_oid().map(|_| String::from("detached"))
+}
+
+fn git_err(key: &str, err: impl std::fmt::Display) -> String {
+    let text = err.to_string();
+    tr_args(key, &[("err", ArgValue::Str(&text))])
 }
 
 /// Extracts a display branch label from one porcelain v2 `HEAD` state.

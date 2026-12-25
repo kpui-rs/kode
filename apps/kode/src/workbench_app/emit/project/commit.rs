@@ -21,8 +21,10 @@ use super::super::common::{
     RenderContext, command_action, icon_button_a11y, icon_source_button_a11y, key, text_button,
 };
 use crate::icons::KodeIcon;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{CommitActionPrompt, CommitGroup};
+use kode_core::i18n::ArgValue;
 
 /// Emits the icon-only grouping bar, tri-state change tree, prompts, banners, and commit footer.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -48,24 +50,9 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
             context.styles.shell.frame.topbar_group,
             |writer| {
                 let items = [
-                    (
-                        KodeIcon::GroupByStatus.source(),
-                        Command::GroupByStatus,
-                        active_group == CommitGroup::Status,
-                        "按状态分组",
-                    ),
-                    (
-                        KodeIcon::GroupByDir.source(),
-                        Command::GroupByDir,
-                        active_group == CommitGroup::Directory,
-                        "按目录分组",
-                    ),
-                    (
-                        KodeIcon::ListFlat.source(),
-                        Command::GroupByFlat,
-                        active_group == CommitGroup::Flat,
-                        "平铺列表",
-                    ),
+                    (KodeIcon::GroupByStatus.source(), Command::GroupByStatus, active_group == CommitGroup::Status, tr("git-commit-group-by-status")),
+                    (KodeIcon::GroupByDir.source(), Command::GroupByDir, active_group == CommitGroup::Directory, tr("git-commit-group-by-dir")),
+                    (KodeIcon::ListFlat.source(), Command::GroupByFlat, active_group == CommitGroup::Flat, tr("git-commit-group-by-flat")),
                 ];
                 for (index, (icon, command, active, label)) in items.into_iter().enumerate() {
                     let style = if active {
@@ -80,7 +67,7 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
                         icon,
                         style,
                         command_action(context, command),
-                        (SemanticRole::ToggleButton, label),
+                        (SemanticRole::ToggleButton, &label),
                     );
                 }
             },
@@ -90,9 +77,9 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
             context.styles.shell.frame.topbar_group,
             |writer| {
                 for (index, (icon, command, label)) in [
-                    (IconId::ExpandAll, Command::CommitExpandAll, "全部展开"),
-                    (IconId::CollapseAll, Command::CommitCollapseAll, "全部折叠"),
-                    (IconId::Refresh, Command::CommitRefresh, "刷新更改"),
+                    (IconId::ExpandAll, Command::CommitExpandAll, tr("git-commit-expand-all")),
+                    (IconId::CollapseAll, Command::CommitCollapseAll, tr("git-commit-collapse-all")),
+                    (IconId::Refresh, Command::CommitRefresh, tr("git-commit-refresh")),
                 ]
                 .into_iter()
                 .enumerate()
@@ -104,7 +91,7 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
                         icon,
                         context.styles.text.muted,
                         command_action(context, command),
-                        (SemanticRole::Button, label),
+                        (SemanticRole::Button, &label),
                     );
                 }
             },
@@ -117,9 +104,9 @@ fn emit_banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
     if let Some(pending) = &context.shell.pending_push_retry {
         let short = pending.oid.get(..7).unwrap_or(pending.oid.as_str());
         let status = if pending.rejected {
-            format!("推送被拒 {short}（未强推）")
+            tr_args("git-commit-push-rejected-short", &[("short", ArgValue::Str(short))])
         } else {
-            format!("提交 {short} 待推送")
+            tr_args("git-commit-pending-push", &[("short", ArgValue::Str(short))])
         };
         writer.container(
             node.child(1),
@@ -131,21 +118,21 @@ fn emit_banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
                     node.child(4),
                     context.styles.shell.frame.fit_row,
                     |writer| {
-                        let retry_label = "重试推送";
+                        let retry_label = tr("git-commit-retry-push");
                         text_button(
                             writer,
                             node.child(5),
-                            context.styles.shell.controls.button_for(retry_label, true),
-                            retry_label,
+                            context.styles.shell.controls.button_for(&retry_label, true),
+                            &retry_label,
                             context.styles.text.white,
                             command_action(context, Command::RetryPendingPush),
                         );
-                        let close_label = "关闭";
+                        let close_label = tr("git-commit-close");
                         text_button(
                             writer,
                             node.child(6),
-                            context.styles.shell.controls.button_for(close_label, false),
-                            close_label,
+                            context.styles.shell.controls.button_for(&close_label, false),
+                            &close_label,
                             context.styles.text.body,
                             command_action(context, Command::DismissPushBanner),
                         );
@@ -176,14 +163,14 @@ fn emit_update_banner(
     update: &crate::workbench_app::shell_state::UpdatePromptState,
 ) {
     writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
-        let title = crate::workbench_app::i18n::tr(update.title);
+        let title = tr(update.title);
         writer.text_styled(node.child(1), context.styles.text.warn, &title);
         writer.text_styled(node.child(2), context.styles.text.dim, &update.message);
         writer.container(node.child(3), context.styles.shell.frame.fit_row, |writer| {
             for (idx, (label, primary, msg)) in [
-                ("变基", true, CommitE2Msg::DivergedRebase),
-                ("合并", false, CommitE2Msg::DivergedMerge),
-                ("强推?", false, CommitE2Msg::DivergedForceConfirm),
+                (tr("git-commit-diverged-rebase"), true, CommitE2Msg::DivergedRebase),
+                (tr("git-commit-diverged-merge"), false, CommitE2Msg::DivergedMerge),
+                (tr("git-commit-diverged-force"), false, CommitE2Msg::DivergedForceConfirm),
             ]
             .into_iter()
             .enumerate()
@@ -191,8 +178,8 @@ fn emit_update_banner(
                 text_button(
                     writer,
                     node.child(4 + idx as u64),
-                    context.styles.shell.controls.button_for(label, primary),
-                    label,
+                    context.styles.shell.controls.button_for(&label, primary),
+                    &label,
                     if primary {
                         context.styles.text.white
                     } else {
@@ -201,11 +188,12 @@ fn emit_update_banner(
                     context.routes.commit_e2.bind(msg.encode()),
                 );
             }
+            let cancel_label = tr("git-commit-cancel");
             text_button(
                 writer,
                 node.child(7),
-                context.styles.shell.controls.button_for("取消", false),
-                "取消",
+                context.styles.shell.controls.button_for(&cancel_label, false),
+                &cancel_label,
                 context.styles.text.body,
                 command_action(context, Command::DismissUpdatePrompt),
             );
@@ -227,14 +215,8 @@ fn emit_prompt(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
                 emit_dirty_prompt(writer, context, node, path);
             }
         }
-        prompt_button(
-            writer,
-            context,
-            node.child(9),
-            "取消",
-            false,
-            Command::DismissCommitPrompt,
-        );
+        let cancel_label = tr("git-commit-cancel");
+        prompt_button(writer, context, node.child(9), &cancel_label, false, Command::DismissCommitPrompt);
     });
 }
 
@@ -245,7 +227,12 @@ fn emit_partial_prompt(
     node: NodeKey,
     path: &str,
 ) {
-    let title = format!("部分暂存: {path}");
+    let title = tr_args("git-commit-partial-title", &[("path", ArgValue::Str(path))]);
+    let staged_only = tr("git-commit-staged-only");
+    let switch_staging = tr("git-commit-switch-staging");
+    let stage_rem = tr("git-commit-stage-remaining");
+    let unstage_all = tr("git-commit-unstage-all");
+    let view_hunk = tr("git-commit-view-hunk");
     writer.text_styled(node.child(1), context.styles.text.body, &title);
     writer.container(
         node.child(2),
@@ -255,47 +242,22 @@ fn emit_partial_prompt(
             text_button(
                 writer,
                 node.child(3),
-                context.styles.shell.controls.button_for("仅提交已暂存", true),
-                "仅提交已暂存",
+                context.styles.shell.controls.button_for(&staged_only, true),
+                &staged_only,
                 context.styles.text.white,
                 e2.bind(CommitE2Msg::CommitStagedOnly.encode()),
             );
             text_button(
                 writer,
                 node.child(4),
-                context
-                    .styles
-                    .shell
-                    .controls
-                    .button_for("切换至 Staging 并提交", false),
-                "切换至 Staging 并提交",
+                context.styles.shell.controls.button_for(&switch_staging, false),
+                &switch_staging,
                 context.styles.text.body,
                 e2.bind(CommitE2Msg::SwitchToStagingAndCommit.encode()),
             );
-            prompt_button(
-                writer,
-                context,
-                node.child(5),
-                "暂存剩余",
-                false,
-                Command::PromptStageRemaining,
-            );
-            prompt_button(
-                writer,
-                context,
-                node.child(6),
-                "取消全部暂存",
-                false,
-                Command::PromptUnstageAll,
-            );
-            prompt_button(
-                writer,
-                context,
-                node.child(7),
-                "查看 Hunk",
-                false,
-                Command::PromptViewHunk,
-            );
+            prompt_button(writer, context, node.child(5), &stage_rem, false, Command::PromptStageRemaining);
+            prompt_button(writer, context, node.child(6), &unstage_all, false, Command::PromptUnstageAll);
+            prompt_button(writer, context, node.child(7), &view_hunk, false, Command::PromptViewHunk);
         },
     );
 }
@@ -307,28 +269,16 @@ fn emit_dirty_prompt(
     node: NodeKey,
     path: &str,
 ) {
-    let title = format!("文件有未保存修改: {path}");
+    let title = tr_args("git-commit-dirty-title", &[("path", ArgValue::Str(path))]);
+    let save_stage = tr("git-commit-save-and-stage");
+    let disk_only = tr("git-commit-stage-disk-only");
     writer.text_styled(node.child(1), context.styles.text.warn, &title);
     writer.container(
         node.child(2),
         context.styles.shell.frame.fit_row,
         |writer| {
-            prompt_button(
-                writer,
-                context,
-                node.child(3),
-                "保存并暂存",
-                true,
-                Command::PromptSaveAndStage,
-            );
-            prompt_button(
-                writer,
-                context,
-                node.child(4),
-                "仅暂存磁盘版本",
-                false,
-                Command::PromptStageDiskOnly,
-            );
+            prompt_button(writer, context, node.child(3), &save_stage, true, Command::PromptSaveAndStage);
+            prompt_button(writer, context, node.child(4), &disk_only, false, Command::PromptStageDiskOnly);
         },
     );
 }

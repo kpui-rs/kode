@@ -268,15 +268,23 @@ fn r4_p1_02_narrow_search_suspends_input_and_moved_bottom_panels_render() {
     wide.dispatch_message(WorkbenchMsg::MovePanel(PanelId::Search, DockArea::Bottom))
         .unwrap_or_else(|e| panic!("{e}"));
     let search_texts = texts(&wide, &subtree(&wide, key("kode/bottom/body")));
+    let search_ready = crate::workbench_app::i18n::tr("search-status-ready");
+    let search_placeholder = crate::workbench_app::i18n::tr("search-in-project-placeholder");
     assert!(
-        search_texts.iter().any(|t| t.contains("搜索")),
+        search_texts
+            .iter()
+            .any(|t| t == &search_ready || t == &search_placeholder),
         "expected Search body in bottom dock, got: {search_texts:?}"
     );
     wide.dispatch_message(WorkbenchMsg::MovePanel(PanelId::Commit, DockArea::Bottom))
         .unwrap_or_else(|e| panic!("{e}"));
     let commit_texts = texts(&wide, &subtree(&wide, key("kode/bottom/body")));
+    let commit_placeholder = crate::workbench_app::i18n::tr("git-commit-placeholder");
+    let commit_empty = crate::workbench_app::i18n::tr("git-commit-no-changes");
     assert!(
-        commit_texts.iter().any(|t| t.contains("提交")),
+        commit_texts
+            .iter()
+            .any(|t| t == &commit_placeholder || t == &commit_empty),
         "expected Commit body in bottom dock, got: {commit_texts:?}"
     );
 }

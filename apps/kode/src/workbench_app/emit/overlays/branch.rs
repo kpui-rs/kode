@@ -9,7 +9,9 @@ use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
 use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, spacer, text_button};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
+use kode_core::i18n::ArgValue;
 
 /// Minimum width of the unified topbar Branch Picker Popover (px).
 #[allow(dead_code, reason = "Canonical popover layout metric shared with popup frame styling")]
@@ -83,7 +85,7 @@ pub(crate) fn create_branch_fallback_label_for_names(
         return None;
     }
     let exact = names.iter().any(|name| name.eq_ignore_ascii_case(trimmed));
-    (!exact).then(|| format!("Create branch \"{trimmed}\""))
+    (!exact).then(|| tr_args("git-branch-create-fallback", &[("branch", ArgValue::Str(trimmed))]))
 }
 
 /// Returns `Some(label)` when the picker should show `Create branch "<query>"` fallback.
@@ -143,60 +145,33 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
 
 /// Emits the clickable branch filter input box.
 fn emit_filter_input(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let a11y_lbl = tr("git-branch-filter-a11y");
+    let placeholder = tr("git-branch-filter-placeholder");
     writer.begin_container(node, context.styles.shell.dock.input);
     writer.on_click(command_action(context, Command::FocusBranchFilter));
-    writer.a11y(SemanticRole::TextBox, "筛选分支");
+    writer.a11y(SemanticRole::TextBox, &a11y_lbl);
     writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
     if context.shell.branch_filter.is_empty() {
-        writer.text_static(node.child(2), context.styles.text.dim, "筛选分支…");
+        writer.text_styled(node.child(2), context.styles.text.dim, &placeholder);
     } else {
-        writer.text_styled(
-            node.child(2),
-            context.styles.text.body,
-            &context.shell.branch_filter,
-        );
+        writer.text_styled(node.child(2), context.styles.text.body, &context.shell.branch_filter);
     }
     writer.end();
 }
 
-/// Emits the 5 top quick actions with unified Chinese labels matching the Kode UI.
+/// Emits the 5 top quick actions localized via Fluent.
 fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let pull_label = if context.shell.w6.branch_alt_held {
-        "拉取 --rebase"
+        tr("git-branch-pull-rebase")
     } else {
-        "拉取"
+        tr("git-branch-pull")
     };
     let actions = [
-        (
-            KodeIcon::GitPull.source(),
-            pull_label,
-            "Ctrl+T",
-            Some(command_action(context, Command::UpdateProject)),
-        ),
-        (
-            KodeIcon::GitPush.source(),
-            "推送",
-            "Ctrl+Shift+K",
-            Some(command_action(context, Command::PushCurrentBranch)),
-        ),
-        (
-            KodeIcon::Refresh.source(),
-            "获取",
-            "",
-            Some(command_action(context, Command::UpdateProject)),
-        ),
-        (
-            KodeIcon::Plus.source(),
-            "新建分支",
-            "",
-            Some(command_action(context, Command::ToggleNewBranchInput)),
-        ),
-        (
-            KodeIcon::Folder.source(),
-            "新建工作树",
-            "",
-            Some(context.routes.extra_w9.branch_worktrees.bind(0)),
-        ),
+        (KodeIcon::GitPull.source(), pull_label, "Ctrl+T", Some(command_action(context, Command::UpdateProject))),
+        (KodeIcon::GitPush.source(), tr("git-branch-push"), "Ctrl+Shift+K", Some(command_action(context, Command::PushCurrentBranch))),
+        (KodeIcon::Refresh.source(), tr("git-branch-fetch"), "", Some(command_action(context, Command::UpdateProject))),
+        (KodeIcon::Plus.source(), tr("git-branch-new"), "", Some(command_action(context, Command::ToggleNewBranchInput))),
+        (KodeIcon::Folder.source(), tr("git-branch-new-worktree"), "", Some(context.routes.extra_w9.branch_worktrees.bind(0))),
     ];
     for (index, (icon, label, shortcut, bound_opt)) in actions.into_iter().enumerate() {
         let row = node.child(index as u64);
@@ -204,9 +179,9 @@ fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node
         if let Some(bound) = bound_opt {
             writer.on_click(bound);
         }
-        writer.a11y(SemanticRole::MenuItem, label);
+        writer.a11y(SemanticRole::MenuItem, &label);
         writer.icon_source(row.child(1), icon, context.styles.text.muted);
-        writer.text_static(row.child(2), context.styles.text.body, label);
+        writer.text_styled(row.child(2), context.styles.text.body, &label);
         if !shortcut.is_empty() {
             spacer(writer, context, row.child(3));
             writer.text_static(row.child(4), context.styles.text.dim, shortcut);
@@ -221,64 +196,40 @@ fn emit_new_branch_section(writer: &mut SlotWriter, context: &RenderContext<'_>,
         return;
     }
     let form = node.child(2);
+    let placeholder = tr("git-branch-name-placeholder");
+    let checkout_lbl = tr("git-branch-checkout-after");
+    let create_lbl = tr("git-branch-create");
+    let cancel_lbl = tr("git-commit-cancel");
     writer.container(form, context.styles.shell.dock.commit_footer, |writer| {
         if let Some((_, short_oid)) = context.shell.w6.pending_branch_base.as_ref() {
-            let base_label = format!("基于提交 {short_oid}");
+            let base_label = tr_args("git-branch-base-commit", &[("short", ArgValue::Str(short_oid))]);
             writer.text_styled(form.child(10), context.styles.text.accent, &base_label);
         }
         writer.begin_container(form.child(1), context.styles.shell.dock.input);
         writer.on_click(command_action(context, Command::Noop));
         if context.shell.new_branch_name.is_empty() {
-            writer.text_static(form.child(2), context.styles.text.dim, "例如: feature/foo");
+            writer.text_styled(form.child(2), context.styles.text.dim, &placeholder);
         } else {
-            writer.text_styled(
-                form.child(2),
-                context.styles.text.body,
-                &context.shell.new_branch_name,
-            );
+            writer.text_styled(form.child(2), context.styles.text.body, &context.shell.new_branch_name);
         }
         writer.end();
 
         writer.begin_container(form.child(3), context.styles.shell.frame.topbar_group);
         writer.on_click(command_action(context, Command::ToggleNewBranchCheckout));
-        writer.a11y(SemanticRole::CheckBox, "创建后切换");
-        let glyph = if context.shell.new_branch_checkout {
-            "☑"
-        } else {
-            "☐"
-        };
+        writer.a11y(SemanticRole::CheckBox, &checkout_lbl);
+        let glyph = if context.shell.new_branch_checkout { "☑" } else { "☐" };
         writer.text_static(form.child(4), context.styles.text.accent, glyph);
-        writer.text_static(form.child(5), context.styles.text.body, "创建后切换");
+        writer.text_styled(form.child(5), context.styles.text.body, &checkout_lbl);
         writer.end();
 
         if let Some(error) = &context.shell.new_branch_error {
             writer.text_styled(form.child(6), context.styles.text.error, error);
         }
 
-        writer.container(
-            form.child(7),
-            context.styles.shell.frame.fit_row,
-            |writer| {
-                let create = "创建";
-                text_button(
-                    writer,
-                    form.child(8),
-                    context.styles.shell.controls.button_for(create, true),
-                    create,
-                    context.styles.text.white,
-                    command_action(context, Command::ConfirmNewBranch),
-                );
-                let cancel = "取消";
-                text_button(
-                    writer,
-                    form.child(9),
-                    context.styles.shell.controls.button_for(cancel, false),
-                    cancel,
-                    context.styles.text.body,
-                    command_action(context, Command::CancelNewBranch),
-                );
-            },
-        );
+        writer.container(form.child(7), context.styles.shell.frame.fit_row, |writer| {
+            text_button(writer, form.child(8), context.styles.shell.controls.button_for(&create_lbl, true), &create_lbl, context.styles.text.white, command_action(context, Command::ConfirmNewBranch));
+            text_button(writer, form.child(9), context.styles.shell.controls.button_for(&cancel_lbl, false), &cancel_lbl, context.styles.text.body, command_action(context, Command::CancelNewBranch));
+        });
     });
 }
 
@@ -306,13 +257,15 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
         .collect();
 
     if !favorites.is_empty() {
-        writer.text_static(node.child(2), context.styles.text.dim, "收藏");
+        let lbl = tr("git-branch-section-favorites");
+        writer.text_styled(node.child(2), context.styles.text.dim, &lbl);
         for (index, branch) in favorites.iter().enumerate() {
             emit_branch_row(writer, context, node.child(20_000 + index as u64), branch, !branch.is_remote());
         }
     }
     if !recent.is_empty() {
-        writer.text_static(node.child(3), context.styles.text.dim, "最近");
+        let lbl = tr("git-branch-section-recent");
+        writer.text_styled(node.child(3), context.styles.text.dim, &lbl);
         for (index, branch) in recent.iter().enumerate() {
             emit_branch_row(writer, context, node.child(30_000 + index as u64), branch, !branch.is_remote());
         }
@@ -320,7 +273,8 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
     let total_local = local.len();
     let clamped_offset = scroll_offset.min(total_local.saturating_sub(max_visible));
     if !local.is_empty() {
-        writer.text_static(node.child(1), context.styles.text.dim, "本地");
+        let lbl = tr("git-branch-section-local");
+        writer.text_styled(node.child(1), context.styles.text.dim, &lbl);
         let slice = branch_virtual_slice(total_local, clamped_offset, max_visible);
         if total_local > max_visible {
             emit_scroll_controls(writer, context, node.child(4), slice.start, slice.end, total_local);
@@ -331,7 +285,8 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
     }
     if !remote.is_empty() {
         let remote_base = 10_000_u64;
-        writer.text_static(node.child(remote_base), context.styles.text.dim, "远程");
+        let lbl = tr("git-branch-section-remote");
+        writer.text_styled(node.child(remote_base), context.styles.text.dim, &lbl);
         let r_offset = scroll_offset.min(remote.len().saturating_sub(max_visible));
         let slice = branch_virtual_slice(remote.len(), r_offset, max_visible);
         for (index, branch) in remote[slice].iter().enumerate() {
@@ -350,7 +305,8 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
         writer.text_styled(fb_node.child(2), context.styles.text.accent, &fallback);
         writer.end();
     } else if local.is_empty() && remote.is_empty() {
-        writer.text_static(node.child(60_000), context.styles.text.dim, "暂无分支");
+        let empty = tr("git-branch-empty");
+        writer.text_styled(node.child(60_000), context.styles.text.dim, &empty);
     }
 }
 
@@ -427,9 +383,12 @@ fn emit_branch_row(
         } else {
             "☆"
         };
+        let fav_lbl = tr_args("git-branch-favorite-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+        let merge_lbl = tr_args("git-branch-merge-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+        let del_lbl = tr_args("git-branch-delete-a11y", &[("branch", ArgValue::Str(branch.name()))]);
         writer.begin_container(row.child(8), context.styles.shell.git_diff.diff_icon_btn);
         writer.on_click(context.routes.extra_w9.branch_toggle_favorite.bind(ref_id));
-        writer.a11y(SemanticRole::ToggleButton, &format!("收藏 {}", branch.name()));
+        writer.a11y(SemanticRole::ToggleButton, &fav_lbl);
         writer.text_static(row.child(9), context.styles.text.accent, star);
         writer.end();
         super::super::common::icon_source_button_a11y(
@@ -439,7 +398,7 @@ fn emit_branch_row(
             KodeIcon::GitPull.source(),
             context.styles.text.muted,
             context.routes.extra_w9.branch_merge.bind(ref_id),
-            (SemanticRole::Button, &format!("合并 {}", branch.name())),
+            (SemanticRole::Button, &merge_lbl),
         );
         super::super::common::icon_button_a11y(
             writer,
@@ -448,16 +407,16 @@ fn emit_branch_row(
             IconId::Trash,
             context.styles.text.muted,
             context.routes.extra_w9.branch_delete.bind(ref_id),
-            (SemanticRole::Button, &format!("删除 {}", branch.name())),
+            (SemanticRole::Button, &del_lbl),
         );
     }
     writer.end();
 }
 
-/// Formats a detached `HEAD` label in localized Chinese with a 7-character short OID.
+/// Formats a detached `HEAD` label via Fluent with a 7-character short OID.
 fn format_detached_head(oid: &str) -> String {
     let short = oid.get(..7).unwrap_or(oid);
-    format!("游离 HEAD @ {short}")
+    tr_args("git-branch-detached-at", &[("short", ArgValue::Str(short))])
 }
 
 /// Truncates a long branch name cleanly at Unicode character boundaries to prevent badge overlap.

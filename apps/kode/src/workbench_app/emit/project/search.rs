@@ -14,6 +14,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 
+use kode_core::i18n::ArgValue;
 use kode_core::search::SearchHit;
 use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter};
 
@@ -23,6 +24,7 @@ use self::tree::{SearchHitSnippet, build_grouped_rows, emit_grouped_rows};
 use super::super::common::{RenderContext, key};
 use crate::search_panel::SearchPanelState as PanelState;
 use crate::search_panel::view_state::SearchPanelViewState;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Optional route bindings wired by Integration Owner for interactive Wave 8 / Wave D search controls.
 #[derive(Clone, Copy, Debug, Default)]
@@ -172,23 +174,32 @@ struct SearchMetadataSummary {
 /// Formats bounded search lifecycle metadata including file count and active glob filter status.
 fn format_metadata(summary: SearchMetadataSummary) -> String {
     match summary.state {
-        PanelState::Closed => "就绪".to_string(),
-        PanelState::Searching => "搜索中…".to_string(),
+        PanelState::Closed => tr("search-status-ready"),
+        PanelState::Searching => tr("search-status-searching"),
         PanelState::Complete => {
-            let truncated_suffix = if summary.truncated {
-                " · 已截断"
+            let truncated = if summary.truncated {
+                format!(" {}", tr("search-status-truncated"))
             } else {
-                ""
+                String::new()
             };
             if summary.filtered {
-                format!(
-                    "{} 条匹配（{} 个文件已筛选） · 共扫描 {} 个文件{truncated_suffix}",
-                    summary.total_hits, summary.visible_files, summary.files_scanned
+                tr_args(
+                    "search-status-filtered",
+                    &[
+                        ("hits", ArgValue::Int(summary.total_hits as i64)),
+                        ("files", ArgValue::Int(summary.visible_files as i64)),
+                        ("count", ArgValue::Int(summary.files_scanned as i64)),
+                        ("reason", ArgValue::Str(&truncated)),
+                    ],
                 )
             } else {
-                format!(
-                    "{} 条匹配 · {} 个文件{truncated_suffix}",
-                    summary.total_hits, summary.files_scanned
+                tr_args(
+                    "search-status-complete",
+                    &[
+                        ("hits", ArgValue::Int(summary.total_hits as i64)),
+                        ("count", ArgValue::Int(summary.files_scanned as i64)),
+                        ("reason", ArgValue::Str(&truncated)),
+                    ],
                 )
             }
         }
@@ -212,6 +223,8 @@ mod repro_tests {
 
     #[test]
     fn formats_localized_search_metadata() {
+        use kode_core::i18n::ArgValue;
+        use crate::workbench_app::i18n::{tr, tr_args};
         assert_eq!(
             format_metadata(SearchMetadataSummary {
                 state: PanelState::Closed,
@@ -221,7 +234,7 @@ mod repro_tests {
                 visible_files: 0,
                 filtered: false,
             }),
-            "就绪"
+            tr("search-status-ready")
         );
         assert_eq!(
             format_metadata(SearchMetadataSummary {
@@ -232,8 +245,9 @@ mod repro_tests {
                 visible_files: 0,
                 filtered: false,
             }),
-            "搜索中…"
+            tr("search-status-searching")
         );
+        let trunc = format!(" {}", tr("search-status-truncated"));
         assert_eq!(
             format_metadata(SearchMetadataSummary {
                 state: PanelState::Complete,
@@ -243,7 +257,14 @@ mod repro_tests {
                 visible_files: 12,
                 filtered: false,
             }),
-            "1234 条匹配 · 42 个文件 · 已截断"
+            tr_args(
+                "search-status-complete",
+                &[
+                    ("hits", ArgValue::Int(1234)),
+                    ("count", ArgValue::Int(42)),
+                    ("reason", ArgValue::Str(&trunc)),
+                ],
+            )
         );
         assert_eq!(
             format_metadata(SearchMetadataSummary {
@@ -254,7 +275,15 @@ mod repro_tests {
                 visible_files: 2,
                 filtered: true,
             }),
-            "5 条匹配（2 个文件已筛选） · 共扫描 42 个文件"
+            tr_args(
+                "search-status-filtered",
+                &[
+                    ("hits", ArgValue::Int(5)),
+                    ("files", ArgValue::Int(2)),
+                    ("count", ArgValue::Int(42)),
+                    ("reason", ArgValue::Str("")),
+                ],
+            )
         );
     }
 

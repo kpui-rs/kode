@@ -23,6 +23,7 @@ use crate::icons::KodeIcon;
 use self::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
 use super::common::{RenderContext, g3_action, icon_button, icon_source_button, key};
 use crate::workbench_app::controller::DiffViewData;
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::G3Command;
 
 /// Unused WP-G3 raw command ID reserved for toggling Diff soft word wrap (`140..=179`).
@@ -264,7 +265,7 @@ fn emit_stats_group(
         if !diff.allows_stage && !diff.allows_revert {
             writer.text_static(node.child(4), context.styles.text.dim, " ");
             writer.container(node.child(3), styles.diff_badge, |writer| {
-                writer.text_static(node.child(3).child(1), context.styles.text.dim, "只读");
+                writer.text_styled(node.child(3).child(1), context.styles.text.dim, &tr("git-diff-readonly"));
             });
         }
     });
@@ -279,15 +280,15 @@ fn emit_actions_group(
 ) {
     writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
         if !diff.is_commit_diff {
-            let idx_lbl = crate::workbench_app::i18n::tr("git-diff-side-index");
-            let wt_lbl = crate::workbench_app::i18n::tr("git-diff-side-worktree");
+            let idx_lbl = tr("git-diff-side-index");
+            let wt_lbl = tr("git-diff-side-worktree");
             let wt_active = diff.left_badge == idx_lbl && diff.right_badge == wt_lbl;
             let idx_active = diff.left_badge == "HEAD" && diff.right_badge == idx_lbl;
             toolbar_chip(
                 writer,
                 context,
                 key("kode/diff/mode_worktree"),
-                "工作区",
+                &tr("git-diff-mode-worktree"),
                 wt_active,
                 g3_action(context, G3Command::DiffModeIndexVsWorktree),
             );
@@ -295,7 +296,7 @@ fn emit_actions_group(
                 writer,
                 context,
                 key("kode/diff/mode_index"),
-                "暂存区",
+                &tr("git-diff-mode-index"),
                 idx_active,
                 g3_action(context, G3Command::DiffModeHeadVsIndex),
             );
@@ -305,7 +306,7 @@ fn emit_actions_group(
                 writer,
                 context,
                 key("kode/diff/stage_hunk"),
-                "暂存块",
+                &tr("git-diff-stage-hunk"),
                 false,
                 g3_action(context, G3Command::DiffStageActiveHunk),
             );
@@ -315,7 +316,7 @@ fn emit_actions_group(
                 writer,
                 context,
                 key("kode/diff/revert_hunk"),
-                "还原块",
+                &tr("git-diff-revert-hunk"),
                 false,
                 g3_action(context, G3Command::DiffRevertActiveHunk),
             );
@@ -389,7 +390,7 @@ fn emit_layout_group(
             writer,
             context,
             node.child(5),
-            "换行",
+            &tr("git-diff-word-wrap"),
             word_wrap,
             context.routes.command.bind(DIFF_CMD_TOGGLE_WORD_WRAP),
         );

@@ -4,11 +4,13 @@
 //! Bounded literal, whole-word, and regex scanning helpers for `controller/editor_ops/search.rs`.
 
 use kode_buffer::{ByteOffset, CancelToken, SearchQuery, TextBuffer};
+use kode_core::i18n::ArgValue;
 
 use super::super::super::util::floor_utf8_boundary;
 #[cfg(test)]
 use super::super::cursor::line_end_offset;
 use super::search::FindOptions;
+use crate::workbench_app::i18n::tr_args;
 
 /// Chunk size used by bounded literal document search.
 const FIND_CHUNK_BYTES: usize = 64 * 1024;
@@ -38,7 +40,10 @@ pub(super) fn collect_matches_with_options(
         let cancel = CancelToken::new();
         let found = sq
             .find_all_checked(buffer, buffer.revision(), &cancel)
-            .map_err(|error| format!("正则表达式无效或文档超出限制: {error}"))?;
+            .map_err(|error| {
+                let msg = error.to_string();
+                tr_args("search-err-regex-invalid", &[("err", ArgValue::Str(&msg))])
+            })?;
         found
             .into_iter()
             .filter(|m| m.start().0 < m.end().0)

@@ -47,7 +47,10 @@ impl SmartCheckoutPrompt {
         match choice {
             SmartCheckoutChoice::CarryChanges => SmartCheckoutPlan::CarryChanges,
             SmartCheckoutChoice::StashAndSwitch => SmartCheckoutPlan::StashAndSwitch {
-                stash_message: format!("Smart checkout to {}", self.target_branch),
+                stash_message: tr_args(
+                    "git-branch-smart-checkout-msg",
+                    &[("branch", ArgValue::Str(&self.target_branch))],
+                ),
             },
             SmartCheckoutChoice::Cancel => SmartCheckoutPlan::Abort,
         }

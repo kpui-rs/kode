@@ -30,3 +30,12 @@ search-replaced-count = 已替换 { $count } 处
 search-replaced-count-undo = 已替换 { $count } 处（可一次撤销）
 search-summary-clean = 已替换 { $files } 个文件（{ $hits } 处匹配）
 search-summary-issues = 已替换 { $files } 个文件（{ $hits } 处） · 跳过 { $skipped } · 失败 { $failed }
+
+# WP-AST-I18N-2: Search lifecycle and error strings
+search-status-ready = 就绪
+search-status-searching = 搜索中…
+search-status-truncated = · 已截断
+search-status-filtered = { $hits } 条匹配（{ $files } 个文件已筛选） · 共扫描 { $count } 个文件{ $reason }
+search-status-complete = { $hits } 条匹配 · { $count } 个文件{ $reason }
+search-err-replace-all-cancelled = 文档已变更，已取消全部替换
+search-err-regex-invalid = 正则表达式无效或文档超出限制: { $err }

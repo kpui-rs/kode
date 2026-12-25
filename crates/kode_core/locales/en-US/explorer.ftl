@@ -41,3 +41,5 @@ explorer-trash-safe-note = If the system Recycle Bin is unavailable, Kode keeps 
 explorer-tree-a11y = File Tree
 explorer-tree-empty = No files
 explorer-dir-read-failed = Failed to read directory { $path }: { $err }
+
+explorer-outline-empty = No symbols in current file

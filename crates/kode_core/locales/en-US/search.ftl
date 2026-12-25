@@ -30,3 +30,12 @@ search-replaced-count = Replaced { $count } occurrences
 search-replaced-count-undo = Replaced { $count } occurrences (single undo)
 search-summary-clean = Replaced { $files } files ({ $hits } matches)
 search-summary-issues = Replaced { $files } files ({ $hits }) · Skipped { $skipped } · Failed { $failed }
+
+# WP-AST-I18N-2: Search lifecycle and error strings
+search-status-ready = Ready
+search-status-searching = Searching…
+search-status-truncated = · truncated
+search-status-filtered = { $hits } matches ({ $files } files filtered) · { $count } scanned{ $reason }
+search-status-complete = { $hits } matches · { $count } files{ $reason }
+search-err-replace-all-cancelled = Document changed; replace all cancelled
+search-err-regex-invalid = Invalid regex or document exceeds limit: { $err }
