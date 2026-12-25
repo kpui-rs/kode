@@ -3,7 +3,7 @@
 //! Stateful syntax backends for the `kode_editor` incremental highlight cache.
 
 mod engine;
-mod language;
+pub(crate) mod language;
 
 pub use language::{Language, LanguageResolution};
 

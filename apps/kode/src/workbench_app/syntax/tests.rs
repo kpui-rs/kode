@@ -198,3 +198,78 @@ fn p1_04_8193_byte_single_cluster_end_retains_cluster() {
     assert_eq!(lines[0].text, cluster);
     assert_eq!(lines[0].cursor_in_slice, Some(cluster.len()));
 }
+
+#[test]
+fn wp_p3_shader_and_core_languages_emit_distinct_syntax_roles() {
+    let cases: [(&str, &str, &[SyntaxKind]); 21] = [
+        ("Welcome", "fn main() { let project = \"kode\"; }", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::String]),
+        ("quad.hlsl", "float4 main(float2 uv : TEXCOORD0) : SV_Target { return tex.Sample(s, uv); }", &[SyntaxKind::Type, SyntaxKind::Tag, SyntaxKind::Keyword]),
+        ("common.hlsl", "#include \"shared.hlsli\"", &[SyntaxKind::Keyword, SyntaxKind::String]),
+        ("shader.frag", "uniform sampler2D tex; vec4 c = texture(tex, uv); // note", &[SyntaxKind::Keyword, SyntaxKind::Type, SyntaxKind::Tag, SyntaxKind::Comment]),
+        ("pass.wgsl", "@vertex fn vs_main() -> vec4<f32> { return vec4(1.0); }", &[SyntaxKind::Tag, SyntaxKind::Keyword, SyntaxKind::Type, SyntaxKind::Number]),
+        ("main.rs", "pub fn run(x: u32) -> bool { x > 0 }", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::Type, SyntaxKind::Number]),
+        ("Cargo.toml", "[workspace]", &[SyntaxKind::Tag]),
+        ("Cargo.toml", "resolver = \"2\" # v2", &[SyntaxKind::Tag, SyntaxKind::String, SyntaxKind::Comment]),
+        ("Cargo.toml", "enabled = true", &[SyntaxKind::Tag, SyntaxKind::Keyword]),
+        ("data.json", "{\"ok\": true, \"count\": 42}", &[SyntaxKind::String, SyntaxKind::Keyword, SyntaxKind::Number]),
+        ("README.md", "# Heading", &[SyntaxKind::Keyword]),
+        ("index.html", "<div class=\"card\">hi</div>", &[SyntaxKind::Tag, SyntaxKind::String]),
+        ("style.css", "/* accent */ color: #fff;", &[SyntaxKind::Comment]),
+        ("app.ts", "export function greet(name: string): Promise<number> { return 1; }", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::Type, SyntaxKind::Number]),
+        ("tool.py", "def solve(x: int) -> str: return \"ok\" # done", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::Type, SyntaxKind::String, SyntaxKind::Comment]),
+        ("script.lua", "local function add(a, b) return a + 1 end -- sum", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::Number, SyntaxKind::Comment]),
+        ("app.rb", "def hi; return true; end # ruby", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::Comment]),
+        ("index.php", "function hello(): string { return \"hi\"; } // php", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::Type, SyntaxKind::String, SyntaxKind::Comment]),
+        ("main.swift", "func build() -> Int { return 7 }", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::Type, SyntaxKind::Number]),
+        ("build.zig", "pub fn main() void { const n: u32 = 1; }", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::Type, SyntaxKind::Number]),
+        ("local.env", "API_KEY=\"secret\" ; comment", &[SyntaxKind::Tag, SyntaxKind::String, SyntaxKind::Comment]),
+    ];
+    for (path, line, expected_kinds) in cases {
+        let mut state = LexerState::INITIAL;
+        let spans = syntax_line(path, line, &mut state)
+            .unwrap_or_else(|e| panic!("{path} tokenization failed: {e}"));
+        for required in expected_kinds {
+            assert!(
+                spans.iter().any(|s| s.kind == *required),
+                "{path} missing {required:?} in {spans:?} for `{line}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp_p3_shebang_label_and_semantic_overlay_merge() {
+    use kode_buffer::DocumentRevision;
+    use kode_editor::syntax::{SemanticTokenKind, SemanticTokenSpan};
+
+    assert_eq!(language_label_for("tool", Some("#!/usr/bin/env lua")), "Lua");
+    assert_eq!(language_label_for("cli", Some("#!/usr/bin/env ruby")), "Ruby");
+    assert_eq!(language_label_for("app", Some("#!/usr/bin/env python3")), "Python");
+    assert_eq!(language_label_for("unknown", Some("plain text")), "Plain Text");
+    assert_eq!(language_label("Welcome"), "Rust");
+
+    let mut session = HighlightSession::default();
+    assert_eq!(session.cache.revision(), None);
+    let rev = DocumentRevision::new(3);
+    let base = vec![SemanticTokenSpan {
+        start_byte: 0,
+        end_byte: 6,
+        kind: SemanticTokenKind::Variable,
+        italic: false,
+        underline: false,
+    }];
+    session.semantic_overlay.set_line(
+        rev,
+        0,
+        vec![SemanticTokenSpan {
+            start_byte: 0,
+            end_byte: 6,
+            kind: SemanticTokenKind::Function,
+            italic: false,
+            underline: false,
+        }],
+    );
+    let merged = session.semantic_overlay.merge_line(rev, 0, &base);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].kind, SemanticTokenKind::Function);
+}

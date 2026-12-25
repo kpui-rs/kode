@@ -10,7 +10,7 @@ use kode_buffer::{ByteOffset, DocumentRevision};
 
 mod cache;
 pub mod color_literal;
-mod lexer_fast;
+pub(crate) mod lexer_fast;
 pub mod oklch;
 mod source;
 mod stream;
