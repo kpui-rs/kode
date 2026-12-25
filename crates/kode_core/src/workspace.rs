@@ -45,6 +45,7 @@ pub use types::{
     WorkspaceError, WorkspaceFile, WorkspaceFs,
 };
 pub use watcher::{
-    FsWatchBackend, OverflowReason, WATCH_BACKOFF_MS, WATCH_COALESCE_MS, WATCH_MAX_DEFER_MS,
-    WatchBatchOutcome, WatchPoll, WorkspaceWatcher, filter_watch_events, should_ignore_watch_path,
+    FsWatchBackend, MAX_WATCH_ENTRIES, OverflowReason, PollingFsWatchBackend, RESCAN_INTERVAL,
+    WATCH_BACKOFF_MS, WATCH_COALESCE_MS, WATCH_MAX_DEFER_MS, WatchBatchOutcome, WatchPoll,
+    WorkspaceWatcher, filter_watch_events, should_ignore_watch_path,
 };

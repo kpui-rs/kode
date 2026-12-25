@@ -3,6 +3,10 @@
 
 //! Coalesced background workspace watcher with build-storm noise filtering and overflow recovery.
 
+mod poll_backend;
+
+pub use poll_backend::{MAX_WATCH_ENTRIES, PollingFsWatchBackend, RESCAN_INTERVAL};
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};

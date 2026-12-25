@@ -3,6 +3,7 @@
 //! Explorer right-click context menu descriptors, fenced file-op state machine, and safe trash.
 
 mod clipboard;
+mod drag_drop;
 mod menu;
 
 use std::fmt;
@@ -25,6 +26,13 @@ pub(crate) use self::clipboard::{
     reason = "Integration Owner wires Explorer context menu descriptors into workbench_app."
 )]
 pub(crate) use self::menu::{EXPLORER_CONTEXT_MENU, ExplorerMenuAction, ExplorerMenuDescriptor};
+#[allow(
+    unused_imports,
+    reason = "Phase 5b Explorer drag-and-drop move state machine wired after Phase 4/5a exit."
+)]
+pub(crate) use self::drag_drop::{
+    DragDropOutcome, DropRejectReason, DropValidation, ExplorerDragState, PlannedDragMove,
+};
 
 /// Active right-click target fenced to the workspace generation that opened it.
 #[derive(Clone, Debug, PartialEq, Eq)]
