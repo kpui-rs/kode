@@ -1,0 +1,108 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Wave G / v5 extended Settings state (pure-Kode 8 themes, font config, density, modules).
+
+use kode_core::workbench::{
+    BUILTIN_KODE_THEMES, DEFAULT_THEME_ID, DiskConflictStatus, EditorFontConfig,
+    FONT_SIZE_MAX_PX, FONT_SIZE_MIN_PX, JsonValue, ModuleFlags, SettingsCategory16, UiDensity,
+};
+
+/// Extended 16-category Settings Center state attached to [`super::SettingsState`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SettingsV5State {
+    pub(crate) selected_theme_id: String,
+    pub(crate) follow_system_theme: bool,
+    pub(crate) font_config: EditorFontConfig,
+    pub(crate) ui_density: UiDensity,
+    pub(crate) ui_scale_pct: u8,
+    pub(crate) modules: ModuleFlags,
+    pub(crate) active_category: SettingsCategory16,
+    pub(crate) disk_conflict: Option<DiskConflictStatus>,
+}
+
+impl Default for SettingsV5State {
+    /// Seeds Kode v5 defaults (`kode-dark`, `16px/25px`, `Default` density, `100%` scale).
+    fn default() -> Self {
+        Self {
+            selected_theme_id: DEFAULT_THEME_ID.to_owned(),
+            follow_system_theme: false,
+            font_config: EditorFontConfig::default(),
+            ui_density: UiDensity::Default,
+            ui_scale_pct: 100,
+            modules: ModuleFlags::default(),
+            active_category: SettingsCategory16::General,
+            disk_conflict: None,
+        }
+    }
+}
+
+impl SettingsV5State {
+    /// Returns whether any v5 preference differs from factory defaults.
+    pub(crate) fn has_modified_values(&self) -> bool {
+        self.selected_theme_id != DEFAULT_THEME_ID
+            || self.follow_system_theme
+            || self.font_config != EditorFontConfig::default()
+            || self.ui_density != UiDensity::Default
+            || self.ui_scale_pct != 100
+            || self.modules != ModuleFlags::default()
+    }
+}
+
+/// Hydrates extended v5 fields from a parsed JSONC root object without failing on unknown keys.
+pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
+    if let Some(theme_id) = root.get("workbench.themeId").and_then(JsonValue::as_str)
+        && BUILTIN_KODE_THEMES.contains(&theme_id)
+    {
+        v5.selected_theme_id = theme_id.to_owned();
+    }
+    if let Some(follow) = root
+        .get("workbench.followSystemTheme")
+        .and_then(JsonValue::as_bool)
+    {
+        v5.follow_system_theme = follow;
+    }
+    if let Some(family) = root.get("editor.fontFamily").and_then(JsonValue::as_str)
+        && !family.trim().is_empty()
+    {
+        v5.font_config.family = family.trim().to_owned();
+    }
+    if let Some(size) = root.get("editor.fontSize").and_then(JsonValue::as_u64) {
+        let clamped = size.clamp(u64::from(FONT_SIZE_MIN_PX), u64::from(FONT_SIZE_MAX_PX)) as u8;
+        v5.font_config = v5.font_config.clone().with_size_clamped(clamped);
+    }
+    if let Some(ligatures) = root.get("editor.fontLigatures").and_then(JsonValue::as_bool) {
+        v5.font_config.ligatures = ligatures;
+    }
+    if let Some(density) = root.get("workbench.density").and_then(JsonValue::as_str) {
+        v5.ui_density = match density.to_ascii_lowercase().as_str() {
+            "compact" => UiDensity::Compact,
+            "comfortable" => UiDensity::Comfortable,
+            _ => UiDensity::Default,
+        };
+    }
+    if let Some(scale) = root.get("workbench.uiScale").and_then(JsonValue::as_u64) {
+        v5.ui_scale_pct = scale.clamp(75, 200) as u8;
+    }
+    if let Some(v) = root.get("modules.git").and_then(JsonValue::as_bool) {
+        v5.modules.git = v;
+    }
+    if let Some(v) = root.get("modules.terminal").and_then(JsonValue::as_bool) {
+        v5.modules.terminal = v;
+    }
+    if let Some(v) = root.get("modules.lsp").and_then(JsonValue::as_bool) {
+        v5.modules.lsp = v;
+    }
+    if let Some(v) = root.get("modules.plugins").and_then(JsonValue::as_bool) {
+        v5.modules.plugins = v;
+    }
+    if let Some(v) = root.get("modules.debug").and_then(JsonValue::as_bool) {
+        v5.modules.debug = v;
+    }
+    if let Some(v) = root.get("modules.remote").and_then(JsonValue::as_bool) {
+        v5.modules.remote = v;
+    }
+    if let Some(v) = root.get("modules.ai").and_then(JsonValue::as_bool) {
+        v5.modules.ai = v;
+    }
+}
