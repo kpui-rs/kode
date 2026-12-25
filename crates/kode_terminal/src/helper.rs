@@ -6,6 +6,7 @@ use crate::ConPty;
 use std::collections::VecDeque;
 use std::env;
 use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
@@ -98,6 +99,16 @@ pub struct PtyHelperClient {
 impl PtyHelperClient {
     /// Starts `current_exe --kode-pty-helper` with a shell command and initial dimensions.
     pub fn spawn(command: &str, cols: u16, rows: u16) -> Result<Self, HelperError> {
+        Self::spawn_in(command, cols, rows, None)
+    }
+
+    /// Starts `current_exe --kode-pty-helper` in an optional validated working directory.
+    pub fn spawn_in(
+        command: &str,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<&Path>,
+    ) -> Result<Self, HelperError> {
         let mut process = Command::new(env::current_exe()?);
         process
             .arg(HELPER_SWITCH)
@@ -110,6 +121,12 @@ impl PtyHelperClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if let Some(dir) = crate::resolve_working_dir(working_dir) {
+            process.current_dir(&dir);
+            if let Some(text) = dir.to_str() {
+                process.arg("--cwd").arg(text);
+            }
+        }
         Self::from_command(process)
     }
 
@@ -264,7 +281,8 @@ fn run_helper(args: &[String]) -> Result<i32, HelperError> {
     let rows = argument_value(args, "--rows")
         .and_then(|value| value.parse().ok())
         .unwrap_or(24_u16);
-    let mut pty = ConPty::spawn(&command, cols.max(1), rows.max(1))?;
+    let cwd = argument_value(args, "--cwd").map(PathBuf::from);
+    let mut pty = ConPty::spawn_in(&command, cols.max(1), rows.max(1), cwd.as_deref())?;
     let (sender, receiver) = mpsc::channel();
     let input_reader = thread::Builder::new()
         .name("kode-pty-helper-input".to_owned())

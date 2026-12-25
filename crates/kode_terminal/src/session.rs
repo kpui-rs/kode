@@ -12,6 +12,7 @@ mod tests;
 use crate::{GridDelta, PtyTransport};
 use credit::{CreditLedger, lock_recover};
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -181,9 +182,28 @@ impl TerminalSession {
         rows: u16,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<Self> {
+        Self::spawn_pty_in(command, cols, rows, None, wake)
+    }
+
+    /// Starts a native PTY session in an optional working directory and waits for child creation.
+    pub fn spawn_pty_in(
+        command: impl Into<String>,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<PathBuf>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
         crate::pty_unix::validate_dimensions(cols, rows)
             .map_err(crate::UnixPtyError::into_io_error)?;
-        Self::start(cols, rows, TransportSpec::Pty(command.into()), wake)
+        Self::start(
+            cols,
+            rows,
+            TransportSpec::Pty {
+                command: command.into(),
+                working_dir,
+            },
+            wake,
+        )
     }
 
     /// Starts a Windows ConPTY session and waits for child creation to finish.
@@ -193,7 +213,26 @@ impl TerminalSession {
         rows: u16,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<Self> {
-        Self::start(cols, rows, TransportSpec::ConPty(command.into()), wake)
+        Self::spawn_conpty_in(command, cols, rows, None, wake)
+    }
+
+    /// Starts a Windows ConPTY session in an optional working directory and waits for child creation.
+    pub fn spawn_conpty_in(
+        command: impl Into<String>,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<PathBuf>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
+        Self::start(
+            cols,
+            rows,
+            TransportSpec::ConPty {
+                command: command.into(),
+                working_dir,
+            },
+            wake,
+        )
     }
 
     /// Starts a single-binary helper session and waits for helper startup.
@@ -203,7 +242,26 @@ impl TerminalSession {
         rows: u16,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<Self> {
-        Self::start(cols, rows, TransportSpec::Helper(command.into()), wake)
+        Self::spawn_helper_session_in(command, cols, rows, None, wake)
+    }
+
+    /// Starts a single-binary helper session in an optional working directory and waits for startup.
+    pub fn spawn_helper_session_in(
+        command: impl Into<String>,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<PathBuf>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
+        Self::start(
+            cols,
+            rows,
+            TransportSpec::Helper {
+                command: command.into(),
+                working_dir,
+            },
+            wake,
+        )
     }
 
     /// Starts a session around an injected transport for deterministic loopback and mock tests.
