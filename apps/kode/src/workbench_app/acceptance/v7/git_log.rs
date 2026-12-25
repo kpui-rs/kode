@@ -85,7 +85,12 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     assert!(all_text.iter().any(|t| t == ".*"));
     assert!(all_text.iter().any(|t| t == "Cc"));
     assert!(all_text.iter().any(|t| t.contains("add diff_sample.rs")));
-    assert!(all_text.iter().any(|t| t.contains("个文件变更")));
+    let files_tpl = crate::workbench_app::i18n::tr_args(
+        "git-details-files-changed",
+        &[("count", kode_core::i18n::ArgValue::Str("__N__"))],
+    );
+    let files_suffix = files_tpl.split("__N__").nth(1).unwrap_or("");
+    assert!(all_text.iter().any(|t| t.contains(files_suffix)));
 
     session
         .dispatch_message(WorkbenchMsg::GitConsole)

@@ -83,7 +83,7 @@ fn en_us_and_zh_cn_have_full_key_param_and_ref_parity() {
     }
 }
 
-fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 64] {
+fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 66] {
     [
         ("count", ArgValue::Int(0)),
         ("name", ArgValue::Str("main.rs")),
@@ -141,12 +141,14 @@ fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 64] {
         ("repo", ArgValue::Str("kode")),
         ("resolved", ArgValue::Int(1)),
         ("short", ArgValue::Str("abc1234")),
+        ("staged", ArgValue::Int(1)),
         ("stderr", ArgValue::Str("err")),
         ("subject", ArgValue::Str("fix")),
         ("suffix", ArgValue::Str("")),
         ("target", ArgValue::Str("a.rs")),
         ("title", ArgValue::Str("kode")),
         ("tracked", ArgValue::Int(2)),
+        ("unstaged", ArgValue::Int(1)),
         ("untracked", ArgValue::Int(1)),
         ("total", ArgValue::Int(37)),
     ]

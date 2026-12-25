@@ -2,6 +2,7 @@
 
 //! Right Git Log pane: stacked non-overlapping metadata on top and collapsible file tree below.
 
+use kode_core::i18n::ArgValue;
 use kode_git::{CommitDetails, CommitFileTreeNode, DiffstatBlock};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
@@ -10,6 +11,7 @@ use crate::icons::KodeIcon;
 use super::graph_lanes_ui::truncate_width;
 use super::log_models::VirtualUncommittedRow;
 use crate::workbench_app::controller::GitLogController;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::G3Command;
 
 const MAX_VISIBLE_DETAIL_ROWS: usize = GitLogController::MAX_VISIBLE_DETAIL_ROWS;
@@ -51,11 +53,8 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         return;
     }
     let Some(details) = &data.selected_details else {
-        writer.text_static(
-            node.child(1),
-            context.styles.text.dim,
-            "选择一次提交以查看详情",
-        );
+        let empty = tr("git-details-empty");
+        writer.text_styled(node.child(1), context.styles.text.dim, &empty);
         writer.end();
         return;
     };
@@ -81,18 +80,35 @@ fn emit_virtual_uncommitted_top(
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, styles.log_meta_box, |writer| {
-        let title = format!("{} · {} 个文件", row.summary_label(), row.total_files);
+        let label = row.summary_label();
+        let title = tr_args(
+            "git-details-vrow-title",
+            &[
+                ("label", ArgValue::Str(&label)),
+                ("count", ArgValue::Int(row.total_files as i64)),
+            ],
+        );
         writer.text_styled(node.child(1), context.styles.text.title, &title);
-        let summary = format!(
-            "已暂存 {} · 未暂存 {} · 未跟踪 {}",
-            row.staged_count, row.unstaged_count, row.untracked_count
+        let summary = tr_args(
+            "git-details-vrow-summary",
+            &[
+                ("staged", ArgValue::Int(row.staged_count as i64)),
+                ("unstaged", ArgValue::Int(row.unstaged_count as i64)),
+                ("untracked", ArgValue::Int(row.untracked_count as i64)),
+            ],
         );
         writer.text_styled(node.child(2), context.styles.text.muted, &summary);
         if row.conflict_count > 0 {
-            let conflict = format!("存在 {} 个冲突文件，请先解决冲突", row.conflict_count);
+            let conflict = tr_args(
+                "git-details-vrow-conflicts",
+                &[("count", ArgValue::Int(row.conflict_count as i64))],
+            );
             writer.text_styled(node.child(3), context.styles.text.error, &conflict);
         }
-        let gen_label = format!("快照代数: gen #{}", row.repo_gen);
+        let gen_label = tr_args(
+            "git-details-vrow-gen",
+            &[("gen", ArgValue::Int(row.repo_gen as i64))],
+        );
         writer.text_styled(node.child(4), context.styles.text.dim, &gen_label);
     });
 }
@@ -130,7 +146,10 @@ fn emit_metadata_top(
             META_MAX_COLS,
         );
         writer.text_styled(node.child(3), context.styles.text.dim, &author_line);
-        let hash_line = format!("哈希: {}", details.short_oid);
+        let hash_line = tr_args(
+            "git-details-hash",
+            &[("short", ArgValue::Str(&details.short_oid))],
+        );
         writer.text_styled(node.child(4), context.styles.text.dim, &hash_line);
         if !details.parents.is_empty() {
             emit_parent_chips_stacked(writer, context, details, node.child(5));
@@ -155,9 +174,12 @@ fn emit_parent_chips_stacked(
 ) {
     let styles = &context.styles.shell.git_diff;
     let label = if details.parents.len() > 1 {
-        format!("父提交 ({}):", details.parents.len())
+        tr_args(
+            "git-details-parents-many",
+            &[("count", ArgValue::Int(details.parents.len() as i64))],
+        )
     } else {
-        "父提交:".to_owned()
+        tr("git-details-parents-one")
     };
     writer.text_styled(node.child(1), context.styles.text.dim, &label);
     let shown = details.parents.len().min(MAX_DISPLAYED_PARENTS);
@@ -234,7 +256,10 @@ fn emit_files_bottom(
     let data = &context.view.git_log;
     writer.container(node, styles.log_files_box, |writer| {
         writer.container(node.child(1), styles.log_filter_bar, |writer| {
-            let header = format!("{file_count} 个文件变更");
+            let header = tr_args(
+                "git-details-files-changed",
+                &[("count", ArgValue::Int(file_count as i64))],
+            );
             writer.text_styled(node.child(1).child(1), context.styles.text.muted, &header);
             spacer(writer, context, node.child(1).child(2));
             let mode_icon = if data.tree_mode {
@@ -272,7 +297,8 @@ fn emit_files_bottom(
                     let prev = footer.child(1);
                     writer.begin_container(prev, styles.diff_badge);
                     writer.on_click(g3_action(context, G3Command::GitLogDetailsScrollUp));
-                    writer.text_static(prev.child(1), context.styles.text.accent, "上一页");
+                    let prev_lbl = tr("git-log-prev-page");
+                    writer.text_styled(prev.child(1), context.styles.text.accent, &prev_lbl);
                     writer.end();
                 }
                 let range = format!("{}-{}/{}", start + 1, end, data.file_nodes.len());
@@ -281,7 +307,8 @@ fn emit_files_bottom(
                     let next = footer.child(3);
                     writer.begin_container(next, styles.diff_badge);
                     writer.on_click(g3_action(context, G3Command::GitLogDetailsScrollDown));
-                    writer.text_static(next.child(1), context.styles.text.accent, "下一页");
+                    let next_lbl = tr("git-log-next-page");
+                    writer.text_styled(next.child(1), context.styles.text.accent, &next_lbl);
                     writer.end();
                 }
             });

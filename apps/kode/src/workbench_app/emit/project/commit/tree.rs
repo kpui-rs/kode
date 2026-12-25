@@ -9,6 +9,7 @@ use kode_git::{ChangeTreeEntry, FolderStateSummary, StageCheckState};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, git_style};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::{CommitGroup, ListViewport};
 
 /// Disjoint `LocalNodeKey` namespaces preventing collisions across headers, folders, and files.
@@ -65,7 +66,8 @@ struct DirNode<'a> {
 pub(super) fn emit_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let entries = &context.view.commit_entries;
     if entries.is_empty() {
-        writer.text_static(node.child(1), context.styles.text.dim, "无变更");
+        let empty = tr("git-commit-no-changes");
+        writer.text_styled(node.child(1), context.styles.text.dim, &empty);
         return;
     }
     let rows = match context.shell.commit_group {
@@ -93,7 +95,7 @@ pub(super) fn emit_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, no
         match row {
             CommitTreeRow::StatusHeader { title, count, key } => {
                 let header = node.child(*key);
-                let label = format!("{title} ({count})");
+                let label = format!("{} ({count})", tr(title));
                 writer.container(header, context.styles.shell.dock.tree_row, |writer| {
                     writer.text_styled(header.child(1), context.styles.text.dim, &label);
                 });
@@ -142,10 +144,10 @@ fn build_flat_rows(entries: &[ChangeTreeEntry]) -> Vec<CommitTreeRow<'_>> {
 /// Flattens changed files grouped by staged/unstaged/conflict bucket without mutating index state.
 fn build_status_rows(entries: &[ChangeTreeEntry]) -> Vec<CommitTreeRow<'_>> {
     let groups = [
-        ("已暂存", StageCheckState::FullyStaged),
-        ("部分暂存", StageCheckState::PartiallyStaged),
-        ("冲突", StageCheckState::Conflict),
-        ("未暂存", StageCheckState::Unstaged),
+        ("git-commit-group-staged", StageCheckState::FullyStaged),
+        ("git-commit-group-partial", StageCheckState::PartiallyStaged),
+        ("git-commit-group-conflict", StageCheckState::Conflict),
+        ("git-commit-group-unstaged", StageCheckState::Unstaged),
     ];
     let mut rows = Vec::with_capacity(entries.len() + groups.len());
     let mut file_index = 0_u64;
