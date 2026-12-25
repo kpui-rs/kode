@@ -2,9 +2,13 @@
 
 //! Live Git repository and side-by-side diff state for one workbench workspace.
 
+mod porcelain;
+pub(crate) use self::porcelain::GitRefreshTicket;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::Receiver;
 
 use kode_buffer::{ByteOffset, TextBuffer};
 use kode_core::workspace::GitFileStatus;
@@ -42,6 +46,9 @@ pub(crate) struct GitPanel {
     diff: Option<GitDiffSnapshot>,
     diff_rows: u64,
     last_warning: Option<String>,
+    git_gen: u64,
+    latest_ticket: u64,
+    pending_status: Option<Receiver<Result<porcelain::AsyncGitSnapshot, (GitRefreshTicket, String)>>>,
 }
 
 impl GitPanel {
@@ -62,6 +69,9 @@ impl GitPanel {
             diff: None,
             diff_rows: 0,
             last_warning: None,
+            git_gen: 1,
+            latest_ticket: 0,
+            pending_status: None,
         };
         if let Err(error) = panel.refresh() {
             panel.last_warning = Some(error);
@@ -81,8 +91,49 @@ impl GitPanel {
             branch
         };
         self.changed_files = parse_changed_files(&status);
+        self.git_gen = self.git_gen.saturating_add(1);
         self.refresh_commit_metadata();
         Ok(())
+    }
+
+    /// Submits a non-blocking background Git status refresh tagged with a monotonic ticket.
+    pub(crate) fn request_async_refresh(&mut self, on_done: impl Fn() + Send + 'static) -> GitRefreshTicket {
+        self.latest_ticket = self.latest_ticket.saturating_add(1);
+        let ticket = GitRefreshTicket(self.latest_ticket);
+        if self.repo.is_some() {
+            self.pending_status = porcelain::spawn_async_status(self.root.clone(), ticket, on_done);
+        }
+        ticket
+    }
+
+    /// Non-blockingly polls any completed background Git status ticket, dropping stale results.
+    pub(crate) fn poll_async_refresh(&mut self) -> bool {
+        let Some(rx) = self.pending_status.as_ref() else {
+            return false;
+        };
+        let Ok(result) = rx.try_recv() else {
+            return false;
+        };
+        self.pending_status = None;
+        match result {
+            Ok(snapshot) if snapshot.ticket.0 == self.latest_ticket => {
+                self.branch = snapshot.branch;
+                self.changed_files = snapshot.changed_files;
+                self.git_gen = self.git_gen.saturating_add(1);
+                true
+            }
+            Err((ticket, warning)) if ticket.0 == self.latest_ticket => {
+                self.last_warning = Some(warning);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns the monotonic Git projection generation for cache invalidation.
+    #[must_use]
+    pub(crate) const fn git_gen(&self) -> u64 {
+        self.git_gen
     }
 
     /// Refreshes tri-state index entries, collapsed-safe folder summaries, and branch metadata.
@@ -354,33 +405,9 @@ fn find_oversized_line_len(
     Ok(None)
 }
 
-/// Parses portable short-status rows while preserving the last good projection on command failure.
+/// Parses portable short-status rows while preserving leading spaces on the first row.
 fn parse_changed_files(status: &str) -> Vec<GitChangedFile> {
-    status
-        .lines()
-        .filter_map(|line| {
-            let code = line.get(..2)?;
-            let raw_path = line.get(3..)?.trim();
-            if raw_path.is_empty() {
-                return None;
-            }
-            let path = raw_path
-                .rsplit_once(" -> ")
-                .map_or(raw_path, |(_, destination)| destination);
-            let status = match code {
-                "??" => GitFileStatus::Untracked,
-                "!!" => GitFileStatus::Ignored,
-                "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => GitFileStatus::Conflict,
-                _ if code.contains('D') => GitFileStatus::Deleted,
-                _ if code.contains('A') => GitFileStatus::Added,
-                _ => GitFileStatus::Modified,
-            };
-            Some(GitChangedFile {
-                path: path.to_string(),
-                status,
-            })
-        })
-        .collect()
+    porcelain::parse_changed_files_v1(status)
 }
 
 /// Extracts a display branch label from the validated preflight snapshot's symbolic `HEAD`.
@@ -414,5 +441,6 @@ fn git_output(root: &Path, arguments: &[&str]) -> Option<String> {
     }
     String::from_utf8(output.stdout)
         .ok()
-        .map(|text| text.trim().to_owned())
+        // Never use `.trim()` here: porcelain v1 encodes unstaged status with a leading space.
+        .map(|text| text.trim_end_matches(['\r', '\n']).to_owned())
 }

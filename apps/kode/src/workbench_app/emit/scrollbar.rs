@@ -14,17 +14,17 @@ use kpui::types::{Color, Corners, StateMask};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::{ThemeColors, rgba};
 
-/// Overlay scrollbar track hit width in logical pixels.
-pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
-/// Resting scrollbar thumb width in logical pixels (expands visually on hover via border).
-pub(crate) const SCROLLBAR_THUMB_WIDTH_PX: f32 = 4.0;
-/// Horizontal inset centering the 4px resting thumb inside the 8px overlay track.
+/// Overlay scrollbar track hit width in logical pixels (v5 `SCROLLBAR_HIT`).
+pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 12.0;
+/// Resting scrollbar thumb width in logical pixels (v5 `THUMB_IDLE`, widens inward to `9.0`).
+pub(crate) const SCROLLBAR_THUMB_WIDTH_PX: f32 = 6.0;
+/// Horizontal inset aligning the 6px resting thumb at the right edge of the 12px hit track.
 pub(crate) const SCROLLBAR_THUMB_INSET_PX: f32 =
-    (SCROLLBAR_TRACK_WIDTH_PX - SCROLLBAR_THUMB_WIDTH_PX) * 0.5;
+    SCROLLBAR_TRACK_WIDTH_PX - SCROLLBAR_THUMB_WIDTH_PX;
 /// Minimum track height required before emitting a scrollbar.
 const MIN_TRACK_HEIGHT_PX: f32 = 16.0;
-/// Minimum proportional thumb height keeping short thumbs grabbable.
-const MIN_THUMB_HEIGHT_PX: f32 = 20.0;
+/// Minimum proportional thumb height keeping short thumbs grabbable (v5 `MIN_THUMB`).
+const MIN_THUMB_HEIGHT_PX: f32 = 24.0;
 
 /// Scrollable workbench panes that host an overlay proportional scrollbar.
 #[cfg(test)]
@@ -367,11 +367,11 @@ mod tests {
         assert!((mid.max_travel_px - 160.0).abs() < 0.01);
         assert!((mid.top_px - 80.0).abs() < 0.01);
 
-        // Huge document enforces minimum 20px thumb height.
+        // Huge document enforces minimum 24px thumb height (v5 MIN_THUMB).
         let tiny = compute_thumb(99_999, 10, 10_000, 200.0)
             .unwrap_or_else(|| panic!("expected min-height thumb"));
         assert!((tiny.height_px - MIN_THUMB_HEIGHT_PX).abs() < 0.01);
-        assert!((tiny.top_px - 180.0).abs() < 0.01);
+        assert!((tiny.top_px - 176.0).abs() < 0.01);
     }
 
     #[test]

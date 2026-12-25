@@ -61,7 +61,6 @@ pub(super) fn handle_wheel_scroll(state: &mut WorkbenchState, delta: i64) -> boo
         region,
         delta,
         diff_active,
-        has_preview,
     };
     dispatch_wheel(&mut state.shell, &mut controller, ctx)
 }
@@ -71,7 +70,6 @@ struct WheelCtx {
     region: ScrollRegion,
     delta: i64,
     diff_active: bool,
-    has_preview: bool,
 }
 
 fn resolve_wheel_region(shell: &ShellState, inputs: CenterSurfaceInputs) -> ScrollRegion {
@@ -101,13 +99,6 @@ fn dispatch_wheel(
             controller.git_log().diff_projection().map(|d| d.scroll_row) != before
         }
         ScrollRegion::Editor => {
-            if shell.active_center_surface(CenterSurfaceInputs {
-                diff_active: ctx.diff_active,
-                has_preview_snapshot: ctx.has_preview,
-            }) == ActiveCenterSurface::Preview
-            {
-                return false;
-            }
             let changed = controller.scroll_active_vertical(ctx.delta);
             shell.editor_scroll_line = controller.active_view_state().scroll_line;
             changed

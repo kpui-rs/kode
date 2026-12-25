@@ -36,12 +36,17 @@ impl KodeWorkbench {
         self.explorer.collapse_all();
     }
 
-    /// Refreshes loaded Explorer directories and the explicit Git projection boundary.
+    /// Refreshes loaded Explorer directories and submits a non-blocking async Git ticket.
     pub(crate) fn refresh_workspace(&mut self) -> Result<(), String> {
         self.explorer
             .refresh_loaded()
             .map_err(|error| format!("explorer refresh could not start: {error}"))?;
-        self.refresh_git_boundary();
+        let wake = self.wake.clone();
+        let _ticket = self.git.request_async_refresh(move || {
+            if let Some(handle) = wake.as_ref() {
+                handle.notify();
+            }
+        });
         Ok(())
     }
 
@@ -58,16 +63,17 @@ impl KodeWorkbench {
             .map_err(|error| format!("active file could not be located: {error}"))
     }
 
-    /// Polls completed explorer, search, and LSP diagnostic work on the frame boundary.
+    /// Polls completed explorer, search, Git status, and LSP diagnostic work on the frame boundary.
     pub(crate) fn poll_services(&mut self) -> (usize, usize) {
         let _ = self.lsp.poll_diagnostics();
+        let _ = self.git.poll_async_refresh();
         (self.poll_explorer(), self.poll_search())
     }
 
-    /// Applies watcher batches after the interactive host receives filesystem notifications.
-    #[allow(
-        dead_code,
-        reason = "The native workbench host connects filesystem notifications to this handler."
+    /// Applies watcher batches forwarded from the native filesystem notification loop.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Forwarded from native host WorkspaceWatcher loop")
     )]
     pub(crate) fn apply_workspace_changes(
         &mut self,

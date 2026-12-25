@@ -2,8 +2,11 @@
 
 //! Semantic summaries and bounded visible projections for the shared workbench controller.
 
+mod explorer_cache;
 mod projection;
 mod tabs;
+
+pub(crate) use self::explorer_cache::{ExplorerProjectionCache, ExplorerProjectionKey};
 
 #[cfg(test)]
 pub(crate) use self::projection::explorer_visible_rows;

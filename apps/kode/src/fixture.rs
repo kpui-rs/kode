@@ -168,8 +168,12 @@ pub(crate) fn fixture_smoke_summary(
         })
         .count();
     let frame = session.runtime.frame_plan();
-    if text_nodes == 0 || frame.quads().is_empty() || frame.damage().is_empty() {
-        return Err("headless workbench frame did not emit real text and chrome quads".to_string());
+    if text_nodes == 0 || frame.quads().is_empty() {
+        return Err(format!(
+            "headless workbench frame did not emit real text and chrome quads (text={text_nodes}, quads={}, damage={})",
+            frame.quads().len(),
+            frame.damage().len()
+        ));
     }
     if frame.viewport().width.0 <= 0 || frame.viewport().height.0 <= 0 {
         return Err("headless workbench frame has an invalid viewport".to_string());

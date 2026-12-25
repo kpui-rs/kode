@@ -95,6 +95,7 @@ pub struct ExplorerController {
     pending_locate: Option<String>,
     wake: Option<AsyncWakeHandle>,
     mounted: bool,
+    index_gen: u64,
 }
 
 impl std::fmt::Debug for ExplorerController {
@@ -125,6 +126,7 @@ impl ExplorerController {
             pending_locate: None,
             wake: None,
             mounted: true,
+            index_gen: 1,
         })
     }
 
@@ -206,6 +208,7 @@ impl ExplorerController {
         for result in batch.prepared {
             outcomes.push(result.and_then(|prepared| {
                 if self.workspace.apply_prepared_if_current(prepared)? {
+                    self.index_gen = self.index_gen.saturating_add(1);
                     self.refresh_quick_open()?;
                     self.advance_pending_locate()
                 } else {
@@ -267,9 +270,11 @@ impl ExplorerController {
         let expanded = self.workspace.is_loaded(directory) && !self.collapsed.contains(directory);
         if expanded {
             self.collapsed.insert(directory.to_string());
+            self.index_gen = self.index_gen.saturating_add(1);
             return Ok(false);
         }
         self.collapsed.remove(directory);
+        self.index_gen = self.index_gen.saturating_add(1);
         if !self.workspace.is_loaded(directory) {
             self.request_expand(directory)?;
         }
@@ -284,6 +289,7 @@ impl ExplorerController {
             .into_iter()
             .filter(|p| !p.is_empty() && self.workspace.entry(p).is_some_and(|e| e.is_dir()))
             .collect();
+        self.index_gen = self.index_gen.saturating_add(1);
     }
 
     /// Reveals one path's ancestors progressively and selects it once loaded.
@@ -292,6 +298,7 @@ impl ExplorerController {
         if self.workspace.entry(&normalized).is_some() {
             self.pending_locate = None;
             self.selected = Some(normalized.clone());
+            self.index_gen = self.index_gen.saturating_add(1);
             return self.uncollapse_and_load_ancestors(&normalized);
         }
         self.pending_locate = Some(normalized.clone());
@@ -311,6 +318,7 @@ impl ExplorerController {
     )]
     pub fn select_path(&mut self, path: Option<String>) {
         self.selected = path;
+        self.index_gen = self.index_gen.saturating_add(1);
     }
 
     /// Updates ignore traversal policy and refreshes directories strictly root-first.
@@ -420,17 +428,24 @@ impl ExplorerController {
         self.quick_open.search(query)
     }
 
-    /// Applies watcher events once the interactive workbench host has a filesystem notification loop.
-    #[allow(
-        dead_code,
-        reason = "The native host forwards filesystem watcher batches through this boundary."
+    /// Applies watcher events from the interactive host filesystem notification loop.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Forwarded from native host WorkspaceWatcher loop")
     )]
     pub fn apply_changes(&mut self, events: &[FsChangeEvent]) -> Result<(), ExplorerError> {
         if !self.mounted {
             return Err(ExplorerError::Unmounted);
         }
         self.workspace.apply_change_batch(events)?;
+        self.index_gen = self.index_gen.saturating_add(1);
         self.refresh_quick_open()
+    }
+
+    /// Returns the monotonic index generation for `ExplorerProjectionCache` gating.
+    #[must_use]
+    pub const fn index_gen(&self) -> u64 {
+        self.index_gen
     }
 
     /// Returns whether the controller is mounted.

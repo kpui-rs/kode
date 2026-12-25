@@ -183,10 +183,10 @@ fn apply_explorer_dispatch(
             state.shell.active_input = ActiveInput::Terminal;
             crate::workbench_app::sync_terminal_geometry_for_state(state);
             let _ = super::reduce::with_controller(state, |c| {
-                let ws_gen = c.workspace_gen();
+                // Never overwrite global workspace_root; open or reuse strictly matching cwd.
                 c.terminal_slot_mut()
-                    .set_workspace_root(Some(abs_dir), ws_gen);
-                c.ensure_default_terminal(cmd)
+                    .open_in_directory_preserving_root(cmd, &abs_dir)
+                    .map(|_| ())
             });
         }
         ExplorerMenuDispatch::PlatformCommand(cmd) => {

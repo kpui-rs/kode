@@ -149,7 +149,9 @@ const fn icon_for_action(action: ExplorerMenuAction) -> IconId {
         ExplorerMenuAction::Cut | ExplorerMenuAction::Copy | ExplorerMenuAction::Paste => {
             IconId::File
         }
-        ExplorerMenuAction::CopyPath | ExplorerMenuAction::CopyRelativePath => IconId::File,
+        ExplorerMenuAction::CopyPath
+        | ExplorerMenuAction::CopyRelativePath
+        | ExplorerMenuAction::CopyAsPrompt => IconId::File,
         ExplorerMenuAction::OpenInTerminal => IconId::Terminal,
         ExplorerMenuAction::RevealInFileManager => IconId::FolderOpen,
     }

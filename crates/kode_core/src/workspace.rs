@@ -13,6 +13,7 @@ mod pool;
 mod quick_open;
 mod tree;
 mod types;
+mod watcher;
 
 pub use debounce::{
     DEFAULT_MAX_LATENCY, DEFAULT_QUIET_PERIOD, FsBatch, FsChangeDebouncer, MAX_PENDING_EVENTS,
@@ -42,4 +43,8 @@ pub use tree::WorkspaceTree;
 pub use types::{
     DirtyBufferSnapshot, FsChangeEvent, FsEntry, GitFileStatus, StdWorkspaceFs, WorkspaceEntry,
     WorkspaceError, WorkspaceFile, WorkspaceFs,
+};
+pub use watcher::{
+    FsWatchBackend, OverflowReason, WATCH_BACKOFF_MS, WATCH_COALESCE_MS, WATCH_MAX_DEFER_MS,
+    WatchBatchOutcome, WatchPoll, WorkspaceWatcher, filter_watch_events, should_ignore_watch_path,
 };
