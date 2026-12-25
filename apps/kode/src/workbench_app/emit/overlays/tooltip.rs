@@ -316,7 +316,8 @@ impl TooltipStyles {
                             .with_border_color(ColorVal::literal(colors.popup_border))
                             .with_border_widths(Edges::all(Px(1.0)))
                             .with_corner_radii(Corners::all(Px(5.0)))
-                            .with_font_size(Px(11.5)),
+                            .with_font_size(Px(11.5))
+                            .with_elevation(kpui::style::Elevation::High),
                     )
                     .with_transition(TransitionSpec::micro()),
             )

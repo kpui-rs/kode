@@ -198,7 +198,8 @@ impl FindCardStyles {
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.popup_border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(Px(RADIUS_PANEL))),
+                        .with_corner_radii(Corners::all(Px(RADIUS_PANEL)))
+                        .with_elevation(kpui::style::Elevation::High),
                 ),
         )?;
         let row = intern(

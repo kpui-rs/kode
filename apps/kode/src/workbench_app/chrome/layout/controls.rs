@@ -9,9 +9,7 @@ use kpui::prelude::{AppSetup, DisplayMode, Edges, LayoutStyle, Px, Sizing, Style
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::Color;
 
-use super::super::{
-    card, centered, column, container, grow, grow_max, grow_min_zero, padding, row,
-};
+use super::super::{centered, column, container, grow, grow_max, grow_min_zero, padding, row};
 use super::ControlStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::{ThemeColors, rgba};
@@ -93,7 +91,7 @@ fn register_settings(
 ) -> Result<StyleTuple2, RegisterError> {
     let clip = kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip);
     Ok((
-        card(
+        elevated_card(
             setup,
             column(
                 grow_max(800.0),
@@ -107,6 +105,7 @@ fn register_settings(
             Px(13.0),
             colors.popup_border,
             Px(12.0),
+            kpui::style::Elevation::Modal,
         )?,
         container(
             setup,
@@ -137,7 +136,7 @@ fn register_overlays(
             colors.text_body,
             Px(13.0),
         )?,
-        card(
+        elevated_card(
             setup,
             column(
                 grow_max(420.0),
@@ -154,8 +153,9 @@ fn register_overlays(
             Px(13.0),
             colors.popup_border,
             Px(12.0),
+            kpui::style::Elevation::Modal,
         )?,
-        card(
+        elevated_card(
             setup,
             column(
                 Sizing::MinMax {
@@ -172,6 +172,7 @@ fn register_overlays(
             Px(12.0),
             colors.popup_border,
             Px(8.0),
+            kpui::style::Elevation::Medium,
         )?,
     ))
 }
@@ -213,7 +214,7 @@ fn anchored_menu_card(
     left_px: f32,
     top_px: f32,
 ) -> Result<StyleId, RegisterError> {
-    card(
+    elevated_card(
         setup,
         column(
             Sizing::MinMax {
@@ -231,7 +232,40 @@ fn anchored_menu_card(
         Px(12.0),
         colors.popup_border,
         Px(8.0),
+        kpui::style::Elevation::Medium,
     )
+}
+
+/// Registers a rounded bordered card carrying a live GPU `Elevation` drop shadow.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Mirrors chrome::card with an explicit Elevation token for shadow.hlsl"
+)]
+fn elevated_card(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: LayoutStyle,
+    bg: Color,
+    fg: Color,
+    font_size: Px,
+    border: Color,
+    radius: Px,
+    elevation: kpui::style::Elevation,
+) -> Result<StyleId, RegisterError> {
+    let entry = kpui::prelude::StyleEntry::new()
+        .with_layout(layout)
+        .with_paint(
+            kpui::prelude::PaintStyle::new()
+                .with_background(kpui::prelude::ColorVal::literal(bg))
+                .with_foreground(kpui::prelude::ColorVal::literal(fg))
+                .with_font_size(font_size)
+                .with_border_color(kpui::prelude::ColorVal::literal(border))
+                .with_border_widths(Edges::all(Px(1.0)))
+                .with_corner_radii(kpui::types::Corners::all(radius))
+                .with_elevation(elevation),
+        );
+    setup
+        .intern_style(entry)
+        .map_err(|_| RegisterError::RegistryFull)
 }
 
 /// Builds a transparent full-viewport wrapper aligned to the right edge at any window width.
