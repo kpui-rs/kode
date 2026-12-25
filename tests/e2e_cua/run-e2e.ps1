@@ -34,7 +34,7 @@ $configBefore = Get-ConfigSnapshot -ConfigDir $realConfigDir
 $trackedPids = New-Object System.Collections.Generic.List[int]
 
 $backends = if ($Backend -eq 'both') { @('gpu', 'cpu') } else { @($Backend) }
-$defaultCases = @('E2E-00', 'E2E-01', 'E2E-02', 'E2E-04', 'E2E-05', 'E2E-07', 'E2E-08', 'E2E-09', 'E2E-10', 'E2E-11')
+$defaultCases = @('E2E-00', 'E2E-01', 'E2E-02', 'E2E-04', 'E2E-05', 'E2E-07', 'E2E-08', 'E2E-09', 'E2E-10', 'E2E-11', 'E2E-12', 'E2E-13')
 $selected = if ($Cases.Count -gt 0) {
     @($Cases | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim().ToUpperInvariant() } | Where-Object { $_ -ne '' })
 } else {
@@ -53,7 +53,7 @@ try {
     foreach ($be in $backends) {
         foreach ($cid in $selected) {
             # Spec runs full matrix on gpu; cpu runs dual-backend core subset.
-            if ($be -eq 'cpu' -and $cid -notin @('E2E-00', 'E2E-01', 'E2E-02', 'E2E-05', 'E2E-11')) {
+            if ($be -eq 'cpu' -and $cid -notin @('E2E-00', 'E2E-01', 'E2E-02', 'E2E-05', 'E2E-11', 'E2E-13')) {
                 continue
             }
             $res = switch ($cid) {
@@ -67,6 +67,8 @@ try {
                 'E2E-09' { Invoke-CaseE2E09Terminal -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
                 'E2E-10' { Invoke-CaseE2E10Search -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
                 'E2E-11' { Invoke-CaseE2E11SettingsLocale -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
+                'E2E-12' { Invoke-CaseE2E12SyntaxGrammar -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
+                'E2E-13' { Invoke-CaseE2E13IdleCpuAndKeyboard -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
                 default  { New-CaseResult -Id $cid -Status 'SKIP' -DurationMs 0 -Reason 'not_implemented' -Detail "case $cid is not registered" }
             }
             $res | Add-Member -NotePropertyName backend -NotePropertyValue $be -Force
@@ -105,6 +107,26 @@ if (Test-Path -LiteralPath $compatPath) {
     $kpuiRev = (Get-Content -Raw -LiteralPath $compatPath).Trim()
 }
 
+$perfBudget = [ordered]@{}
+foreach ($be in $backends) {
+    $beStartup = $results | Where-Object { $_.backend -eq $be -and $_.id -eq 'E2E-01' } | Select-Object -First 1
+    $beUia = $results | Where-Object { $_.backend -eq $be -and $_.id -eq 'E2E-02' } | Select-Object -First 1
+    $beLarge = $results | Where-Object { $_.backend -eq $be -and $_.id -eq 'E2E-05' } | Select-Object -First 1
+    $beIdle = $results | Where-Object { $_.backend -eq $be -and $_.id -eq 'E2E-13' } | Select-Object -First 1
+    $perfBudget[$be] = [ordered]@{
+        startup_cold_ms_budget = '< 300'
+        startup_cold_ms        = if ($null -ne $beStartup -and $beStartup.metrics.ContainsKey('startup_cold_ms')) { @($beStartup.metrics['startup_cold_ms']) } else { @() }
+        startup_warm_ms        = if ($null -ne $beStartup -and $beStartup.metrics.ContainsKey('startup_warm_ms')) { @($beStartup.metrics['startup_warm_ms']) } else { @() }
+        uia_budget_ms          = '< 500'
+        uia_cold_ms            = if ($null -ne $beUia -and $beUia.metrics.ContainsKey('uia_cold_ms')) { $beUia.metrics['uia_cold_ms'] } else { $null }
+        uia_warm_ms            = if ($null -ne $beUia -and $beUia.metrics.ContainsKey('uia_warm_ms')) { $beUia.metrics['uia_warm_ms'] } else { $null }
+        large_100k_budget_ms   = '< 500'
+        large_100k_open_ms     = if ($null -ne $beLarge -and $beLarge.metrics.ContainsKey('large_100k_open_ms')) { $beLarge.metrics['large_100k_open_ms'] } else { $null }
+        idle_cpu_budget_pct    = '< 2.0'
+        idle_cpu_pct           = if ($null -ne $beIdle -and $beIdle.metrics.ContainsKey('idle_cpu_pct')) { $beIdle.metrics['idle_cpu_pct'] } else { $null }
+    }
+}
+
 $report = [ordered]@{
     run_id                      = $runId
     kpui_rev                    = $kpuiRev
@@ -118,6 +140,7 @@ $report = [ordered]@{
     uia_cold_ms                 = $uiaColdMs
     uia_warm_ms                 = $uiaWarmMs
     en_us_uia_cjk_leaks         = @($enUsCjkLeaks)
+    perf_budget_table           = $perfBudget
     summary                     = [ordered]@{
         passed  = $passedCount
         failed  = $failedCount
