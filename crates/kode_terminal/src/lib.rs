@@ -169,6 +169,7 @@ pub struct TerminalSnapshotMeta {
     cursor_row: u16,
     scrollback_lines: u32,
     alternate_screen: bool,
+    bracketed_paste: bool,
 }
 
 impl TerminalSnapshotMeta {
@@ -185,6 +186,7 @@ impl TerminalSnapshotMeta {
             cursor_row: 0,
             scrollback_lines: 0,
             alternate_screen: false,
+            bracketed_paste: false,
         }
     }
 
@@ -209,6 +211,13 @@ impl TerminalSnapshotMeta {
     #[must_use]
     pub const fn with_alternate_screen(mut self, active: bool) -> Self {
         self.alternate_screen = active;
+        self
+    }
+
+    /// Marks by value whether `DEC ?2004h` bracketed-paste framing is active.
+    #[must_use]
+    pub const fn with_bracketed_paste(mut self, active: bool) -> Self {
+        self.bracketed_paste = active;
         self
     }
 
@@ -252,6 +261,12 @@ impl TerminalSnapshotMeta {
     #[must_use]
     pub const fn is_alternate_screen(&self) -> bool {
         self.alternate_screen
+    }
+
+    /// Returns `true` if `DEC ?2004h` bracketed-paste mode is active on the terminal grid.
+    #[must_use]
+    pub const fn is_bracketed_paste(&self) -> bool {
+        self.bracketed_paste
     }
 }
 

@@ -80,6 +80,7 @@ pub struct TermGrid {
     alternate_active: bool,
     cursor_visible: bool,
     bracketed_paste: bool,
+    meta_dirty: bool,
     scroll_top: usize,
     scroll_bottom: usize,
     scrollback_rows: Vec<Vec<TermCell>>,
@@ -195,6 +196,7 @@ impl TermGrid {
             alternate_active: false,
             cursor_visible: true,
             bracketed_paste: false,
+            meta_dirty: false,
             scroll_top: 0,
             scroll_bottom: rows - 1,
             scrollback_rows: (0..max_scrollback).map(|_| Vec::new()).collect(),
@@ -290,7 +292,7 @@ impl TermGrid {
 
     /// Packs materialized dirty rows into one immutable revision delta.
     pub fn take_delta(&mut self, base_rev: TerminalRevision) -> Option<GridDelta> {
-        if !self.full_repaint && !self.dirty.iter().any(|value| *value) {
+        if !self.full_repaint && !self.meta_dirty && !self.dirty.iter().any(|value| *value) {
             return None;
         }
         let revision = self.revision.next()?;
@@ -298,7 +300,8 @@ impl TermGrid {
         let meta = TerminalSnapshotMeta::new(revision, self.cols(), self.rows())
             .with_cursor(self.cursor().col as u16, self.cursor().row as u16)
             .with_scrollback_lines(u32::try_from(self.scrollback_len).unwrap_or(u32::MAX))
-            .with_alternate_screen(self.alternate_active);
+            .with_alternate_screen(self.alternate_active)
+            .with_bracketed_paste(self.bracketed_paste);
         let mut delta = GridDelta::new(base_rev, meta).with_full_repaint(self.full_repaint);
         for row in 0..self.rows {
             if self.full_repaint || self.dirty[row] {
@@ -318,6 +321,7 @@ impl TermGrid {
         }
         self.dirty.fill(false);
         self.full_repaint = false;
+        self.meta_dirty = false;
         Some(delta)
     }
 

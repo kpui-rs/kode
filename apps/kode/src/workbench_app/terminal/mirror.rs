@@ -3,7 +3,7 @@
 
 //! Client-side bounded terminal screen mirror, aligned ANSI style runs, and view projection.
 
-use kode_terminal::{GridDelta, TerminalRevision};
+use kode_terminal::{GridDelta, TerminalRevision, ViewportScrollState};
 
 use super::style_runs::{AnsiStyleRun, decode_row_cells_styled};
 pub(crate) use super::view_types::{
@@ -27,7 +27,7 @@ pub(crate) struct TermScreenMirror {
     last_revision: TerminalRevision,
     lines: Vec<String>,
     style_runs: Vec<Vec<AnsiStyleRun>>,
-    scroll_offset: usize,
+    scroll_state: ViewportScrollState,
     saved_primary_scrollback: Vec<String>,
     saved_primary_style_runs: Vec<Vec<AnsiStyleRun>>,
     saved_primary_cols: u16,
@@ -35,6 +35,7 @@ pub(crate) struct TermScreenMirror {
     saved_primary_scrollback_lines: u32,
     last_scrollback_lines: u32,
     alternate_screen: bool,
+    bracketed_paste: bool,
     has_applied_frame: bool,
 }
 
@@ -52,7 +53,7 @@ impl TermScreenMirror {
             last_revision: TerminalRevision::INITIAL,
             lines: vec![String::new(); row_count],
             style_runs: vec![Vec::new(); row_count],
-            scroll_offset: 0,
+            scroll_state: ViewportScrollState::new(false),
             saved_primary_scrollback: Vec::new(),
             saved_primary_style_runs: Vec::new(),
             saved_primary_cols: safe_cols,
@@ -60,6 +61,7 @@ impl TermScreenMirror {
             saved_primary_scrollback_lines: 0,
             last_scrollback_lines: 0,
             alternate_screen: false,
+            bracketed_paste: false,
             has_applied_frame: false,
         }
     }
@@ -124,15 +126,20 @@ impl TermScreenMirror {
         self.lines.len().saturating_sub(usize::from(self.rows))
     }
 
+    /// Returns whether `DEC ?2004h` bracketed-paste framing is enabled for this session.
+    pub(crate) const fn is_bracketed_paste(&self) -> bool {
+        self.bracketed_paste
+    }
+
     /// Returns this session's independent scrollback offset from live output.
     pub(crate) const fn scroll_offset(&self) -> usize {
-        self.scroll_offset
+        self.scroll_state.offset_from_bottom()
     }
 
     /// Resets the scrollback view offset straight back to live bottom output.
     pub(crate) fn snap_to_bottom(&mut self) -> bool {
-        let changed = self.scroll_offset != 0;
-        self.scroll_offset = 0;
+        let changed = !self.scroll_state.is_at_bottom();
+        self.scroll_state.snap_on_user_input();
         changed
     }
 
@@ -146,7 +153,7 @@ impl TermScreenMirror {
     )]
     pub(crate) fn clear_scrollback(&mut self) -> bool {
         let prefix = self.screen_start();
-        let had_offset = self.scroll_offset != 0;
+        let had_offset = !self.scroll_state.is_at_bottom();
         if prefix == 0 && !had_offset && self.saved_primary_scrollback.is_empty() {
             return false;
         }
@@ -158,7 +165,7 @@ impl TermScreenMirror {
         self.saved_primary_style_runs.clear();
         self.saved_primary_scroll_offset = 0;
         self.saved_primary_scrollback_lines = 0;
-        self.scroll_offset = 0;
+        self.set_scroll_offset(0, 0);
         debug_assert_eq!(self.lines.len(), self.style_runs.len());
         true
     }
@@ -167,21 +174,27 @@ impl TermScreenMirror {
     pub(crate) fn scroll_by(&mut self, delta: i64, visible: usize) -> bool {
         let total = self.lines.len();
         if visible == 0 || total <= visible {
-            let changed = self.scroll_offset != 0;
-            self.scroll_offset = 0;
+            let changed = !self.scroll_state.is_at_bottom();
+            self.set_scroll_offset(0, 0);
             return changed;
         }
         let max_offset = total.saturating_sub(visible);
-        let clamped = self.scroll_offset.min(max_offset);
-        let clamp_changed = clamped != self.scroll_offset;
-        self.scroll_offset = clamped;
-        let stepped = crate::workbench_app::shell_state::PaneScrollOffsets::step(
-            &mut self.scroll_offset,
-            delta.saturating_neg(),
-            total,
-            visible,
-        );
-        clamp_changed || stepped
+        let prev = self.scroll_state.offset_from_bottom();
+        self.set_scroll_offset(prev.min(max_offset), max_offset);
+        if delta < 0 {
+            self.scroll_state.scroll_up(delta.unsigned_abs() as usize);
+        } else if delta > 0 {
+            self.scroll_state.scroll_down(delta as usize);
+        }
+        self.scroll_state.offset_from_bottom() != prev
+    }
+
+    /// Replaces `scroll_state` with an explicit offset clamped to `max_scrollback`.
+    fn set_scroll_offset(&mut self, offset: usize, max_scrollback: usize) {
+        let mut next = ViewportScrollState::new(false);
+        next.on_lines_appended(0, max_scrollback);
+        next.scroll_up(offset.min(max_scrollback));
+        self.scroll_state = next;
     }
 
     /// Returns whether the mirror currently represents an alternate screen buffer.
@@ -253,9 +266,8 @@ impl TermScreenMirror {
         if promote_rows > 0 {
             let max_prefix = MAX_SCROLLBACK_LINES.min(meta.scrollback_lines() as usize);
             self.promote_top_rows_to_scrollback(promote_rows, new_rows_usize, max_prefix);
-            if new_rows_usize != old_rows_usize {
-                self.scroll_offset = self.scroll_offset.min(self.screen_start());
-            }
+            let max_scroll = self.screen_start();
+            self.scroll_state.on_lines_appended(promote_rows, max_scroll);
         } else {
             self.reconcile_resized_region(delta);
         }
@@ -288,6 +300,7 @@ impl TermScreenMirror {
         self.last_revision = delta.target_revision();
         self.last_scrollback_lines = meta.scrollback_lines();
         self.alternate_screen = meta.is_alternate_screen();
+        self.bracketed_paste = meta.is_bracketed_paste();
         self.has_applied_frame = true;
         debug_assert_eq!(self.lines.len(), self.style_runs.len());
         ApplyOutcome {
@@ -416,10 +429,10 @@ impl TermScreenMirror {
             self.saved_primary_scrollback = self.lines[..prefix_end].to_vec();
             self.saved_primary_style_runs = self.style_runs[..prefix_end].to_vec();
             self.saved_primary_cols = self.cols;
-            self.saved_primary_scroll_offset = self.scroll_offset;
+            self.saved_primary_scroll_offset = self.scroll_state.offset_from_bottom();
             self.saved_primary_scrollback_lines = self.last_scrollback_lines;
             self.reset_buffers(new_rows);
-            self.scroll_offset = 0;
+            self.set_scroll_offset(0, 0);
             return;
         }
         if self.alternate_screen && !meta.is_alternate_screen() {
@@ -436,10 +449,10 @@ impl TermScreenMirror {
                 self.lines = saved_lines.into_iter().take(keep).collect();
                 self.style_runs = saved_runs.into_iter().take(keep).collect();
                 self.resize_buffers(keep.saturating_add(new_rows));
-                self.scroll_offset = self.saved_primary_scroll_offset.min(keep);
+                self.set_scroll_offset(self.saved_primary_scroll_offset.min(keep), keep);
             } else {
                 self.reset_buffers(new_rows);
-                self.scroll_offset = 0;
+                self.set_scroll_offset(0, 0);
             }
             self.saved_primary_scroll_offset = 0;
             self.saved_primary_scrollback_lines = 0;
@@ -449,7 +462,7 @@ impl TermScreenMirror {
             self.saved_primary_scrollback.clear();
             self.saved_primary_style_runs.clear();
             self.reset_buffers(new_rows);
-            self.scroll_offset = 0;
+            self.set_scroll_offset(0, 0);
             return;
         }
         let current_prefix = self.screen_start();
@@ -468,14 +481,14 @@ impl TermScreenMirror {
                 let remove = current_prefix - keep;
                 self.lines.drain(0..remove);
                 self.style_runs.drain(0..remove);
-                self.scroll_offset = self.scroll_offset.min(keep);
+                self.set_scroll_offset(self.scroll_state.offset_from_bottom().min(keep), keep);
             }
             return;
         }
         self.truncate_buffers(keep);
         self.resize_buffers(keep.saturating_add(new_rows));
         if new_rows != usize::from(self.rows) || keep < current_prefix {
-            self.scroll_offset = self.scroll_offset.min(keep);
+            self.set_scroll_offset(self.scroll_state.offset_from_bottom().min(keep), keep);
         }
     }
 }

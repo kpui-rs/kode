@@ -326,12 +326,12 @@ fn shortcuts_distinguish_ctrl_shift_k_from_ctrl_l_and_auto_snap_on_keystroke() {
         Some(4)
     );
 
-    // Typing through &self write_active_bytes snaps view immediately and flushes on poll_deltas.
+    // Typing through &self write_active_bytes snaps view immediately and flushes on drain.
     slot.write_active_bytes(b"\x0c")
         .unwrap_or_else(|error| panic!("write failed: {error}"));
     let view = slot.screen_view(2);
     assert_eq!(view.lines, vec!["R6", "B6"]);
-    let _ = slot.poll_deltas();
+    assert!(slot.flush_pending_snap());
     assert_eq!(
         slot.active_mirror().map(TermScreenMirror::scroll_offset),
         Some(0)

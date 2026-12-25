@@ -237,7 +237,10 @@ impl VtSink for TermGrid {
             (1049, true) => self.switch_alternate(AlternateTransition::EnterAndSave),
             (1049, false) => self.switch_alternate(AlternateTransition::LeaveAndRestore),
             (25, enabled) => self.cursor_visible = enabled,
-            (2004, enabled) => self.bracketed_paste = enabled,
+            (2004, enabled) if self.bracketed_paste != enabled => {
+                self.bracketed_paste = enabled;
+                self.meta_dirty = true;
+            }
             _ => {}
         }
     }
