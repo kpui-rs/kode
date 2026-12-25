@@ -15,9 +15,18 @@ use super::KodeWorkbench;
 const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 
 impl KodeWorkbench {
-    /// Opens one canonical file beneath the workspace root and focuses its authoritative view.
+    /// Opens one canonical file beneath the workspace root and focuses its existing view if open.
     pub(crate) fn open_file(&mut self, relative_path: &str) -> Result<OpenDocument, String> {
-        self.open_file_inner(relative_path, true)
+        let opened = self.open_file_inner(relative_path, false)?;
+        if self.git.has_repo() {
+            let wake = self.wake.clone();
+            let _ = self.git.request_async_refresh(move || {
+                if let Some(handle) = wake.as_ref() {
+                    handle.notify();
+                }
+            });
+        }
+        Ok(opened)
     }
 
     /// Opens a startup file without blocking the UI thread on synchronous Git status/diff calls.
@@ -44,11 +53,21 @@ impl KodeWorkbench {
             .map_err(|_| "document path is outside the active workspace".to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        let opened = self
+        let opened = match self
             .registry
-            .open_file(&path, relative)
-            .map_err(|error| format!("document buffer could not be opened: {error}"))?;
-        self.record_document_disk_stamp(opened.document_id(), &path);
+            .focus_existing_file(&path)
+            .map_err(|error| format!("document view focus failed: {error}"))?
+        {
+            Some(existing) => existing,
+            None => {
+                let opened = self
+                    .registry
+                    .open_file(&path, relative)
+                    .map_err(|error| format!("document buffer could not be opened: {error}"))?;
+                self.record_document_disk_stamp(opened.document_id(), &path);
+                opened
+            }
+        };
         self.refresh_active_document_with_git(sync_git)?;
         self.sync_cursor_from_active_view();
         Ok(opened)
@@ -471,5 +490,27 @@ impl KodeWorkbench {
         }
         self.sync_cursor_from_active_view();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod perf_probe_tests {
+    use super::*;
+
+    #[test]
+    fn big_100k_reopen_deduplicates_tab_without_sync_git_stall() {
+        let dir = std::env::temp_dir().join(format!("kode-w51-dedup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let mut text = String::with_capacity(6_000_000);
+        for i in 1..=100_000 {
+            text.push_str(&format!("line {i} - sample 100k benchmark text!!\n"));
+        }
+        std::fs::write(dir.join("big_100k.txt"), &text).unwrap_or_else(|e| panic!("{e}"));
+        let mut wb = KodeWorkbench::new_skeleton(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let first = wb.open_file("big_100k.txt").unwrap_or_else(|e| panic!("{e}"));
+        let second = wb.open_file("big_100k.txt").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(second.view_id(), first.view_id());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

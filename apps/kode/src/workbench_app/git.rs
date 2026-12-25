@@ -20,7 +20,7 @@ use kode_git::{
     aggregate_folder_states, build_change_entries, detect_repo_op_state, list_branches,
 };
 use kpui::types::DocPx;
-use super::i18n::tr_args;
+use super::i18n::{tr, tr_args};
 
 /// Maximum buffer size materialized for synchronous worktree Git diffing.
 pub(crate) const MAX_GIT_DIFF_BYTES: u64 = 1024 * 1024;
@@ -294,7 +294,7 @@ impl GitPanel {
         let repo = self
             .repo
             .as_ref()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let doc_len = buffer.len();
         if doc_len > MAX_GIT_DIFF_BYTES {
             self.diff = None;
@@ -335,7 +335,7 @@ impl GitPanel {
         let repo = self
             .repo
             .as_ref()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let diff = self
             .diff
             .as_ref()
@@ -359,7 +359,7 @@ impl GitPanel {
         let repo = self
             .repo
             .as_ref()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let diff = repo
             .diff_staged(relative_path, buffer.revision())
             .map_err(|e| git_err("git-err-staged-diff", e))?;

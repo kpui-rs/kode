@@ -156,7 +156,7 @@ pub(super) fn undo_last_commit(state: &mut WorkbenchState) -> Result<(), String>
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
     let (inputs, snapshot) = controller
         .inspect_undo_last_commit()
-        .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        .ok_or_else(|| tr("git-repo-unavailable"))?;
     if !controller.commit_repo_op_state().is_normal() {
         drop(controller);
         state.shell.commit_composer.undo_snapshot = Some(snapshot);

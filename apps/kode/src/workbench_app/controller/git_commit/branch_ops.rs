@@ -194,7 +194,7 @@ impl KodeWorkbench {
                 .unwrap_or_else(|| tr("git-branch-delete-unmerged-confirm")));
         }
         if self.git.repo().is_none() {
-            return Err("Git repository is unavailable".to_owned());
+            return Err(tr("git-repo-unavailable"));
         }
         self.git_log
             .spawn_branch_delete(preflight.branch.clone(), force)?;
@@ -221,7 +221,7 @@ impl KodeWorkbench {
                 .unwrap_or_else(|| tr("git-branch-merge-rejected")));
         }
         if self.git.repo().is_none() {
-            return Err("Git repository is unavailable".to_owned());
+            return Err(tr("git-repo-unavailable"));
         }
         let branch = preflight.source_branch;
         self.git_log.spawn_branch_merge(branch.clone())?;

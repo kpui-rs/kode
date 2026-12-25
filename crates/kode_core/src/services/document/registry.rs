@@ -114,6 +114,27 @@ impl DocumentRegistry {
         self.insert_new(key, display_path.into(), document_id, buffer)
     }
 
+    /// Focuses an existing view of `canonical_path` without opening a duplicate tab.
+    pub fn focus_existing_file(
+        &mut self,
+        canonical_path: &Path,
+    ) -> Result<Option<OpenDocument>, DocumentRegistryError> {
+        let key = ResourceKey::File(canonical_path.to_path_buf());
+        let Some(resource_id) = self.resources.get(&key).copied() else {
+            return Ok(None);
+        };
+        let Some(doc) = self.documents.get(&resource_id) else {
+            return Ok(None);
+        };
+        let doc_id = doc.document_id;
+        if let Some(view_id) = self.views_for_document(doc_id).first().copied() {
+            self.focus_view(view_id)?;
+            Ok(Some(OpenDocument::new(view_id, resource_id, doc_id, false)))
+        } else {
+            self.open_view(resource_id).map(Some)
+        }
+    }
+
     /// Focuses an existing view without changing document ownership.
     pub fn focus_view(&mut self, view_id: ViewId) -> Result<(), DocumentRegistryError> {
         if !self.views.contains_key(&view_id) {

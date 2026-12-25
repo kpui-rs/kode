@@ -112,10 +112,10 @@ impl ScrollbarStyles {
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
         let rad = RadiusScale::default();
-        let thumb_rest = with_alpha(colors.text_dim, 108.0 / 255.0);
-        let thumb_hover = with_alpha(colors.text_dim, 185.0 / 255.0);
-        let thumb_active = with_alpha(colors.text_dim, 232.0 / 255.0);
-        let track_hover = with_alpha(colors.text_dim, 26.0 / 255.0);
+        let thumb_rest = with_alpha(colors.text_muted, 150.0 / 255.0);
+        let thumb_hover = with_alpha(colors.text_muted, 210.0 / 255.0);
+        let thumb_active = with_alpha(colors.text_body, 235.0 / 255.0);
+        let track_hover = with_alpha(colors.text_muted, 38.0 / 255.0);
 
         let track = intern(
             setup,

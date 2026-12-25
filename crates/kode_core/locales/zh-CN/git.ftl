@@ -386,3 +386,4 @@ git-rebase-plan-validated = 交互式变基计划已验证（{ $count } 个提�
 
 # WP-P5-HYGIENE
 git-no-repo = 无仓库
+git-repo-unavailable = Git 仓库不可用

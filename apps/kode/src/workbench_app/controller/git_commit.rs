@@ -69,7 +69,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         stage_whole_files(repo, &[relative_path])
             .map_err(|error| format!("stage failed: {error}"))?;
         self.refresh_git_state();
@@ -81,7 +81,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         unstage_whole_files(repo, &[relative_path])
             .map_err(|error| format!("unstage failed: {error}"))?;
         self.refresh_git_state();
@@ -117,7 +117,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let entries = self.git.commit_entries().to_vec();
         let current = self
             .git
@@ -153,7 +153,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         // Capture intended remote/branch BEFORE running `git commit` so post-commit drift cannot retarget push.
         let planned_push_target =
             (push_mode == CommitPushMode::CommitAndPush).then(|| resolve_default_push_target(repo));
@@ -193,7 +193,7 @@ impl KodeWorkbench {
                 oid: oid.clone(),
                 remote: "origin".to_owned(),
                 branch: self.git.branch().to_owned(),
-                reason: "Git repository is unavailable".to_owned(),
+                reason: tr("git-repo-unavailable"),
                 rejected: false,
             };
         };
@@ -255,7 +255,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let oid = repo
             .status()
             .ok()
@@ -273,7 +273,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let oid = repo
             .status()
             .map_err(|error| {
@@ -301,7 +301,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let outcome = update_project(repo).map_err(|error| format!("update failed: {error}"))?;
         self.refresh_git_state();
         Ok(outcome)
@@ -317,7 +317,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         create_branch(repo, name, start_point, checkout)
             .map_err(|error| format!("create branch failed: {error}"))?;
         self.refresh_git_state();
@@ -352,7 +352,7 @@ impl KodeWorkbench {
         let repo = self
             .git
             .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         checkout_branch(repo, &resolved_target)
             .map_err(|error| format!("checkout failed: {error}"))?;
         self.refresh_git_state();
