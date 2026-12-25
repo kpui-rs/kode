@@ -186,6 +186,11 @@ impl KodeWorkbench {
         changed
     }
 
+    /// Prevents background startup hydration from overwriting a restored session tab.
+    pub(super) fn mark_entry_file_opened(&mut self) {
+        self.startup.entry_file_opened = true;
+    }
+
     /// Triggers lazy Git Log hydration when the user opens the Git Log panel.
     pub(crate) fn ensure_git_log_loaded(&mut self) {
         self.git_log.ensure_loaded();

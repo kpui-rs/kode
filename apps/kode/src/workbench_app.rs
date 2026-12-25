@@ -137,9 +137,10 @@ impl Application for WorkbenchApp {
         state.shell.viewport_width = viewport.width.0;
         state.shell.viewport_height = viewport.height.0;
         state.shell.settings.tab_size = self.tab_spaces;
-        if let Ok(controller) = self.controller.try_borrow() {
+        if let Ok(mut controller) = self.controller.try_borrow_mut() {
             state.shell.settings.workspace_trusted = controller.is_workspace_trusted();
             state.shell.settings.lsp_status_label = controller.lsp_status_label();
+            let _ = controller.restore_default_session(&mut state.shell, &mut state.w10);
         }
         ValueState(state)
     }
@@ -222,13 +223,13 @@ impl Application for WorkbenchApp {
     fn on_close_requested(&mut self, state: &mut Self::State, window: WindowId) -> CloseDecision {
         state.0.window_id = window;
         self.window_id = window;
-        state
-            .0
-            .controller
-            .try_borrow_mut()
-            .map_or(CloseDecision::Veto, |mut controller| {
-                controller.resolve_close(false)
-            })
+        let decision = state.0.controller.try_borrow_mut().map_or(CloseDecision::Veto, |mut c| c.resolve_close(false));
+        if matches!(decision, CloseDecision::Allow)
+            && let Ok(c) = state.0.controller.try_borrow()
+        {
+            c.save_default_session(&state.0.shell, &state.0.w10);
+        }
+        decision
     }
 
     /// Updates live viewport metrics and requests re-emit when dimensions or snap thresholds change.

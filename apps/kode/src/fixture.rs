@@ -295,13 +295,18 @@ pub(crate) fn run_native_workbench_with_backend(
             }
         }
         // Defer workspace scanning, entry-file probing, and Git discovery until frame 0 is live.
+        // Restored session tabs already mark `entry_file_opened` inside `initial_state()`.
         if let Ok(mut controller) = session.controller.try_borrow_mut() {
             controller.start_background_hydration();
         }
-        session
+        let loop_res = session
             .runtime
             .run_until_close()
-            .map_err(|error| format!("native workbench event loop failed: {error}"))
+            .map_err(|error| format!("native workbench event loop failed: {error}"));
+        if let (Ok(controller), Ok(st)) = (session.controller.try_borrow(), session.runtime.state()) {
+            controller.save_default_session(&st.0.shell, &st.0.w10);
+        }
+        loop_res
     }
 }
 

@@ -16,6 +16,7 @@ pub mod recent_workspaces;
 pub mod search;
 pub mod search_groups;
 pub mod services;
+pub mod session;
 pub mod workbench;
 pub mod workspace;
 
@@ -45,6 +46,13 @@ pub use recent_workspaces::{
 pub use search_groups::{
     GlobFilter, SearchFileGroup, SearchGroupSummary, filter_hits_by_glob, group_search_hits,
     summarize_search_groups,
+};
+pub use session::{
+    DockLayoutSnapshot, HotExitDraft, MAX_HOT_EXIT_DRAFTS, MAX_OPEN_WORKSPACES, MAX_RECENT_PATHS,
+    MAX_SNAPSHOT_TABS, MultiWorkspaceRegistry, SESSION_SCHEMA_VERSION, SessionCodecError,
+    SessionTabSnapshot, SplitLayoutSnapshot, WorkspaceSessionSnapshot, decode_snapshot,
+    encode_snapshot, load_hot_exit_drafts, load_snapshot, normalize_workspace_path,
+    remove_hot_exit_draft, save_snapshot_atomic, write_hot_exit_draft_atomic,
 };
 pub use workbench::{WorkbenchConfigStore, WorkbenchRuntime};
 
