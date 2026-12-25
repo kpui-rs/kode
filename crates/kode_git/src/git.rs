@@ -24,6 +24,10 @@ mod tests_recovery;
 #[cfg(test)]
 pub(crate) mod tests_support;
 
+pub use command::{
+    GIT_COMMIT_TIMEOUT, GIT_OPERATION_TIMEOUT, GIT_SHOW_TIMEOUT, GIT_STATUS_TIMEOUT,
+    timeout_for_command,
+};
 pub use error::GitError;
 pub use identity::{
     GitDiffKind, GitDiffSnapshot, GitFileMode, GitObjectId, GitSnapshotIdentity, IndexFingerprint,

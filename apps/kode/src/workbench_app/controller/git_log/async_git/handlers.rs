@@ -18,6 +18,7 @@ use crate::workbench_app::i18n::{tr, tr_args};
 impl GitLogController {
     pub(super) fn apply_async_git_event(&mut self, event: AsyncGitEvent) -> AsyncGitPollResult {
         match event {
+            AsyncGitEvent::InitialLoad(payload) => self.finish_initial_load(*payload),
             AsyncGitEvent::Fetch { started, result } => self.finish_fetch(started, result),
             AsyncGitEvent::MenuOp {
                 label,
@@ -70,6 +71,37 @@ impl GitLogController {
                 }
             }
             AsyncGitEvent::DiffExtras { key, extras } => self.finish_diff_extras(key, extras),
+        }
+    }
+
+    fn finish_initial_load(&mut self, payload: super::InitialLoadPayload) -> AsyncGitPollResult {
+        self.async_git.initial_load_in_flight = false;
+        if let Some(repo) = payload.repo {
+            self.repo = Some(repo);
+        }
+        if let Some(err) = payload.error {
+            self.record_console("git log (async init)", payload.started, Some(1), &err);
+            self.last_error = Some(err);
+            return AsyncGitPollResult {
+                changed: true,
+                refresh_panel: false,
+            };
+        }
+        self.refs = payload.refs;
+        self.paginator = payload.paginator;
+        self.graph_scroll_offset = 0;
+        self.details_scroll_offset = 0;
+        self.selected_handle = payload.selected_handle;
+        self.selected_details = payload.selected_details;
+        self.last_error = None;
+        self.record_console("git log --topo-order", payload.started, Some(0), "");
+        self.sync_w9_snapshot();
+        self.sync_head_meta_from_commits();
+        self.spawn_head_metadata_refresh();
+        self.spawn_merged_refs_refresh();
+        AsyncGitPollResult {
+            changed: true,
+            refresh_panel: false,
         }
     }
 
