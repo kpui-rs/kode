@@ -17,6 +17,8 @@ pub enum ImageFormat {
     Gif,
     /// Web Picture format.
     WebP,
+    /// Windows Icon container format.
+    Ico,
 }
 
 /// Validated decoded image width, height, and pixel count.
@@ -44,6 +46,8 @@ pub fn sniff_image_dimensions(bytes: &[u8]) -> Result<ImageDimensions, MediaErro
         sniff_webp(bytes)?
     } else if bytes.starts_with(b"\xff\xd8") {
         sniff_jpeg(bytes)?
+    } else if bytes.starts_with(&[0, 0, 1, 0]) {
+        sniff_ico(bytes)?
     } else {
         return Err(MediaError::UnsupportedOrCorruptImage);
     };
@@ -223,6 +227,32 @@ fn sniff_jpeg(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), MediaError> {
         cursor = segment_end;
     }
     Err(MediaError::UnsupportedOrCorruptImage)
+}
+
+/// Reads the largest icon entry dimensions from a Windows ICO directory header.
+fn sniff_ico(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), MediaError> {
+    let count = usize::from(read_le_u16(bytes, 4)?);
+    if count == 0 {
+        return Err(MediaError::UnsupportedOrCorruptImage);
+    }
+    let mut best_w = 0_u32;
+    let mut best_h = 0_u32;
+    let mut best_area = 0_u64;
+    for idx in 0..count.min(256) {
+        let off = 6_usize.saturating_add(idx.saturating_mul(16));
+        let Some(entry) = bytes.get(off..off.saturating_add(16)) else {
+            return Err(MediaError::UnsupportedOrCorruptImage);
+        };
+        let w = if entry[0] == 0 { 256 } else { u32::from(entry[0]) };
+        let h = if entry[1] == 0 { 256 } else { u32::from(entry[1]) };
+        let area = u64::from(w).saturating_mul(u64::from(h));
+        if area > best_area {
+            best_w = w;
+            best_h = h;
+            best_area = area;
+        }
+    }
+    Ok((ImageFormat::Ico, best_w, best_h))
 }
 
 /// Identifies JPEG frame markers that carry width and height fields.

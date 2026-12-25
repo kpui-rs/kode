@@ -4,6 +4,7 @@
 
 mod index;
 mod parse;
+mod query;
 mod source;
 mod table;
 
@@ -12,6 +13,7 @@ mod tests;
 
 pub use index::{CsvCheckpoint, CsvRecord, CsvRecordIter, CsvTableIndex};
 pub use parse::parse_csv_record;
+pub use query::{CsvQueryView, CsvSortState, SortDirection, detect_csv_delimiter};
 pub use source::{CsvFileSource, CsvReaderSource, CsvSource, MemoryCsvSource};
 pub use table::{CsvDataTable, CsvRow};
 

@@ -25,6 +25,11 @@ pub fn validate_svg(svg: &str) -> Result<SvgValidation, MediaError> {
     {
         return Err(MediaError::ExternalSvgUrl);
     }
+    if contains_ascii_case_insensitive(bytes, b"<!entity")
+        || contains_ascii_case_insensitive(bytes, b"<!doctype")
+    {
+        return Err(MediaError::InvalidSvg);
+    }
     let mut state = SvgState::default();
     let mut cursor = 0_usize;
     while cursor < bytes.len() {
@@ -168,6 +173,62 @@ fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
             .unwrap_or_default();
     }
     bytes
+}
+
+/// One lightweight SVG drawable primitive extracted after [`validate_svg`] succeeds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SvgPrimitive {
+    /// A `<path d="...">` element.
+    Path { d: String },
+    /// A `<rect>` element with raw geometry attributes.
+    Rect { raw: String },
+    /// A `<circle>` or `<ellipse>` element.
+    Circle { raw: String },
+    /// A `<line>` or `<polyline>` element.
+    Line { raw: String },
+}
+
+/// Extracts bounded drawable primitives from an already validated SVG document.
+pub fn extract_svg_primitives(svg: &str) -> Result<Vec<SvgPrimitive>, MediaError> {
+    let _ = validate_svg(svg)?;
+    let bytes = svg.as_bytes();
+    let mut out = Vec::new();
+    let mut cursor = 0_usize;
+    while cursor < bytes.len() && out.len() < MAX_SVG_NODES_AND_PATHS {
+        if bytes[cursor] != b'<' {
+            cursor += 1;
+            continue;
+        }
+        let Some(end) = find_tag_end(bytes, cursor + 1) else {
+            break;
+        };
+        if let Some(tag_bytes) = bytes.get(cursor + 1..end) {
+            let trimmed = trim_ascii(tag_bytes);
+            let name = tag_name(trimmed);
+            let text = std::str::from_utf8(trimmed).unwrap_or_default();
+            if name.eq_ignore_ascii_case(b"path") {
+                out.push(SvgPrimitive::Path { d: text.to_owned() });
+            } else if name.eq_ignore_ascii_case(b"rect") {
+                out.push(SvgPrimitive::Rect {
+                    raw: text.to_owned(),
+                });
+            } else if name.eq_ignore_ascii_case(b"circle")
+                || name.eq_ignore_ascii_case(b"ellipse")
+            {
+                out.push(SvgPrimitive::Circle {
+                    raw: text.to_owned(),
+                });
+            } else if name.eq_ignore_ascii_case(b"line")
+                || name.eq_ignore_ascii_case(b"polyline")
+            {
+                out.push(SvgPrimitive::Line {
+                    raw: text.to_owned(),
+                });
+            }
+        }
+        cursor = end + 1;
+    }
+    Ok(out)
 }
 
 /// Finds a literal byte sequence starting at one checked offset.

@@ -9,6 +9,7 @@ use kpui::types::{DocPx, Revision, RowKey};
 
 mod parse;
 mod render;
+mod rich;
 mod tokenizer;
 
 #[cfg(test)]
@@ -16,6 +17,10 @@ mod tests;
 
 use parse::parse_blocks;
 pub use render::render_markdown_html;
+pub use rich::{
+    PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc, TocItem, build_rich_markdown,
+    interpolate_preview_y, interpolate_source_line, toggle_task_checkbox_line,
+};
 pub use tokenizer::{
     CodeSpan, CodeSpanKind, PlainSyntaxProvider, PreviewCodeTokenizer, PreviewSyntaxProvider,
     SimpleCodeTokenizer,

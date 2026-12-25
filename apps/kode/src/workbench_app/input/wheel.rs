@@ -61,6 +61,8 @@ pub(super) fn handle_wheel_scroll(state: &mut WorkbenchState, delta: i64) -> boo
         region,
         delta,
         diff_active,
+        preview_active: state.shell.active_center_surface(surface_inputs)
+            == ActiveCenterSurface::Preview,
     };
     dispatch_wheel(&mut state.shell, &mut controller, ctx)
 }
@@ -70,6 +72,7 @@ struct WheelCtx {
     region: ScrollRegion,
     delta: i64,
     diff_active: bool,
+    preview_active: bool,
 }
 
 fn resolve_wheel_region(shell: &ShellState, inputs: CenterSurfaceInputs) -> ScrollRegion {
@@ -99,9 +102,13 @@ fn dispatch_wheel(
             controller.git_log().diff_projection().map(|d| d.scroll_row) != before
         }
         ScrollRegion::Editor => {
-            let changed = controller.scroll_active_vertical(ctx.delta);
-            shell.editor_scroll_line = controller.active_view_state().scroll_line;
-            changed
+            if ctx.preview_active {
+                controller.scroll_active_preview_vertical(ctx.delta)
+            } else {
+                let changed = controller.scroll_active_vertical(ctx.delta);
+                shell.editor_scroll_line = controller.active_view_state().scroll_line;
+                changed
+            }
         }
         ScrollRegion::LeftDock(panel)
         | ScrollRegion::RightDock(panel)

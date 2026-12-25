@@ -12,22 +12,26 @@ pub mod markdown;
 pub mod media;
 
 pub use csv::{
-    CsvCheckpoint, CsvDataTable, CsvFileSource, CsvReaderSource, CsvRecord, CsvRecordIter, CsvRow,
-    CsvSource, CsvTableIndex, MAX_CSV_COLUMNS, MAX_CSV_PAGE_BYTES, MAX_CSV_PAGE_ROWS,
-    MAX_CSV_RECORD_BYTES, MemoryCsvSource, parse_csv_record,
+    CsvCheckpoint, CsvDataTable, CsvFileSource, CsvQueryView, CsvReaderSource, CsvRecord,
+    CsvRecordIter, CsvRow, CsvSortState, CsvSource, CsvTableIndex, MAX_CSV_COLUMNS,
+    MAX_CSV_PAGE_BYTES, MAX_CSV_PAGE_ROWS, MAX_CSV_RECORD_BYTES, MemoryCsvSource, SortDirection,
+    detect_csv_delimiter, parse_csv_record,
 };
 pub use hex::{
-    FileHexSource, HEX_PAGE_BYTES, HexError, HexPage, HexSource, HexViewer, SparseHexSource,
-    format_hex_page,
+    FileHexSource, HEX_PAGE_BYTES, HexByteInspection, HexError, HexPage, HexSource, HexViewer,
+    MAX_HEX_RESIDENT_PAGES, PagedHexCache, SparseHexSource, format_hex_page, inspect_bytes,
+    parse_hex_offset,
 };
 pub use markdown::{
     CodeSpan, CodeSpanKind, MarkdownBlock, MarkdownBlockKind, MarkdownError, MarkdownLine,
     MarkdownParser, MarkdownPreview, PlainSyntaxProvider, PreviewCodeTokenizer,
-    PreviewSyntaxProvider, SimpleCodeTokenizer, parse_markdown, render_markdown_html,
+    PreviewSyntaxProvider, PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc,
+    SimpleCodeTokenizer, TocItem, build_rich_markdown, interpolate_preview_y,
+    interpolate_source_line, parse_markdown, render_markdown_html, toggle_task_checkbox_line,
 };
 pub use media::{
-    DecodedImage, ImageDimensions, ImageFormat, MediaError, PreviewTransform, SvgValidation,
-    decode_image, sniff_image_dimensions, validate_svg,
+    DecodedImage, ImageDimensions, ImageFormat, MediaError, PreviewTransform, SvgPrimitive,
+    SvgValidation, decode_image, extract_svg_primitives, sniff_image_dimensions, validate_svg,
 };
 
 /// Largest decoded raster dimension on either axis.
@@ -255,6 +259,9 @@ pub const fn scan_csv_record_chunk(
         record_complete: false,
     }
 }
+
+#[cfg(test)]
+mod tests_wp_g2;
 
 /// Returns the record end for a contiguous slice, including both bytes of a CRLF terminator.
 #[must_use]

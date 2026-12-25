@@ -60,6 +60,11 @@ impl KodeWorkbench {
         self.registry.active_document()
     }
 
+    /// Scrolls the active multimodal preview pane (Markdown, CSV, Hex, or Image/SVG).
+    pub(crate) fn scroll_active_preview_vertical(&mut self, delta: i64) -> bool {
+        self.preview.scroll_vertical(delta)
+    }
+
     /// Returns the current explorer and search controller counts for end-to-end assertions.
     #[cfg(test)]
     pub(crate) fn acceptance_counts(&self) -> (usize, usize, usize) {
