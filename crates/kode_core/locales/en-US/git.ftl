@@ -218,6 +218,7 @@ git-reset-confirm-title = Confirm hard reset to { $short }?
 git-reset-keep-untracked = Keeping { $count } untracked files: { $list }
 git-reset-confirm-btn = Create Backup & Reset Hard
 git-log-open-repo = Open a Git repository to view commit history
+git-log-loading = Loading commit history...
 git-log-no-matches = No commits match current filters
 git-log-all-refs = All Refs ({ $count })
 git-log-conflict-badge = Conflicts { $count }

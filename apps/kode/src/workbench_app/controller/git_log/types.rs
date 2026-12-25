@@ -49,6 +49,7 @@ pub(crate) struct DiffViewData {
 #[derive(Clone, Debug)]
 pub(crate) struct GitLogViewData {
     pub(crate) available: bool,
+    pub(crate) loading: bool,
     pub(crate) refs: Vec<GitRefEntry>,
     pub(crate) filter: GitLogFilter,
     pub(crate) commits: Vec<GitLogCommit>,

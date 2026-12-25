@@ -81,15 +81,20 @@ pub(super) fn reduce_tool_message(
             state.shell.active_input = ActiveInput::Terminal;
             Ok(())
         }
-        WorkbenchMsg::FocusGitLogFilter => {
-            state.shell.git_console = false;
-            state.shell.git_filter_bar_open = true;
-            state.shell.activate_panel(PanelId::Git);
-            state.shell.active_input = ActiveInput::GitLogFilter;
-            Ok(())
-        }
         other => reduce_tool_view_message(state, other),
     }
+}
+
+/// Opens the Git Log filter bar and triggers deferred initial history loading.
+fn focus_git_log_filter(state: &mut WorkbenchState) {
+    state.shell.git_console = false;
+    state.shell.git_filter_bar_open = true;
+    state.shell.activate_panel(PanelId::Git);
+    let _ = with_controller(state, |c| {
+        c.ensure_git_log_loaded();
+        Ok(())
+    });
+    state.shell.active_input = ActiveInput::GitLogFilter;
 }
 
 /// Opens the inline New File / New Folder naming prompt before any filesystem mutation.
@@ -225,8 +230,14 @@ fn reduce_tool_view_message(
                 crate::workbench_app::sync_terminal_geometry_for_state(state);
                 let _ = with_controller(state, |c| c.ensure_default_terminal(command));
                 state.shell.active_input = ActiveInput::Terminal;
+            } else if state.shell.bottom.open && state.shell.bottom.active == PanelId::Git {
+                let _ = with_controller(state, |c| {
+                    c.ensure_git_log_loaded();
+                    Ok(())
+                });
             }
         }
+        WorkbenchMsg::FocusGitLogFilter => focus_git_log_filter(state),
         WorkbenchMsg::OpenGitLog => {
             state.shell.close_popup();
             state.shell.git_console = false;

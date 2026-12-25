@@ -162,9 +162,18 @@ impl KodeWorkbench {
             problems_project: self.problems_projection(true),
             close,
             diff: self.git_log.diff_projection(),
-            git_log: self.git_log.git_log_projection(),
+            git_log: self.git_log_view_data(),
             pane_heights: self.pane_heights,
         }
+    }
+
+    /// Projects Git Log view data while reporting loading during startup hydration.
+    fn git_log_view_data(&self) -> crate::workbench_app::controller::GitLogViewData {
+        let mut data = self.git_log.git_log_projection();
+        if self.is_startup_hydrating() && !data.available {
+            data.loading = true;
+        }
+        data
     }
 
     /// Applies live Git badges via generation-gated cache and slices only visible rows.
