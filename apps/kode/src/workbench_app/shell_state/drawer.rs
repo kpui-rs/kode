@@ -7,7 +7,6 @@ use crate::workbench_app::geometry::{
     EDITOR_MIN_H, PANEL_GAP, STATUS_HEIGHT, TAB_HEIGHT, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR,
 };
 
-pub(crate) const TOPBAR_HEIGHT_PX: f32 = TOP_BAR;
 pub(crate) const STATUSBAR_HEIGHT_PX: f32 = STATUS_HEIGHT;
 pub(crate) const TABBAR_HEIGHT_PX: f32 = TAB_HEIGHT;
 pub(crate) const EDITOR_SURFACE_PAD_TOP_PX: f32 = 8.0;

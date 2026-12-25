@@ -164,3 +164,81 @@ fn next_event_uses_platform_deadline_after_clock_origin() {
         Some(Deadline::from_millis(90_008))
     );
 }
+
+#[derive(Debug)]
+struct RecordingHitTestHost {
+    viewport: Size<Px>,
+    scale: ScaleFactor,
+    published: Vec<(Rect<DevicePx>, WindowControlArea)>,
+}
+
+impl RuntimeHost for RecordingHitTestHost {
+    fn window_id(&self) -> Option<WindowId> {
+        None
+    }
+    fn viewport(&self) -> Size<Px> {
+        self.viewport
+    }
+    fn scale_factor(&self) -> ScaleFactor {
+        self.scale
+    }
+    fn handle_resize(&mut self, viewport: Size<Px>, scale: ScaleFactor) -> Result<(), HostError> {
+        self.viewport = viewport;
+        self.scale = scale;
+        Ok(())
+    }
+    fn handle_scale_factor_changed(&mut self, scale: ScaleFactor) -> Result<(), HostError> {
+        self.scale = scale;
+        Ok(())
+    }
+    fn present(&mut self, _: &FramePlan) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn capabilities(&self) -> HostCapabilities {
+        HostCapabilities::default()
+    }
+    fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
+        Ok(None)
+    }
+}
+
+impl HitTestHostExt for RecordingHitTestHost {
+    fn apply_topbar_hit_test(
+        &mut self,
+        viewport: Size<Px>,
+        scale: ScaleFactor,
+        maximized: bool,
+    ) {
+        self.published = topbar_hit_test_regions(viewport, scale, maximized);
+    }
+}
+
+#[test]
+fn set_maximized_republishes_topbar_hit_test_with_live_flag() {
+    let inner = RecordingHitTestHost {
+        viewport: Size::new(Px(1280.0), Px(820.0)),
+        scale: ScaleFactor::STANDARD_1X,
+        published: Vec::new(),
+    };
+    let mut host = WorkbenchHost::new(inner, WindowId::INVALID);
+    let restored_close = host
+        .inner
+        .published
+        .iter()
+        .find(|(_, area)| *area == WindowControlArea::Close)
+        .map(|(rect, _)| *rect)
+        .unwrap_or_else(|| panic!("expected restored Close region"));
+    let restored_right = restored_close.origin.x.0 + restored_close.size.width.0;
+
+    host.set_maximized(true);
+    let max_close = host
+        .inner
+        .published
+        .iter()
+        .find(|(_, area)| *area == WindowControlArea::Close)
+        .map(|(rect, _)| *rect)
+        .unwrap_or_else(|| panic!("expected maximized Close region"));
+    assert_eq!(max_close.origin.x.0 + max_close.size.width.0, 1280);
+    assert_eq!(max_close.origin.y.0, 0);
+    assert!(max_close.origin.x.0 + max_close.size.width.0 >= restored_right);
+}

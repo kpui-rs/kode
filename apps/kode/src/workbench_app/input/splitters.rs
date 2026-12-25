@@ -17,19 +17,19 @@ use kpui::prelude::{
     CaptureRequest, LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect,
 };
 
+use crate::theme::metrics::{STRIPE_W, TOP_BAR};
 use crate::workbench_app::layout_prefs::{
     DOCK_SPLITTER_GAP_PX, GIT_LOG_RAIL_PX, MAX_BOTTOM_DRAWER_HEIGHT_PX, MAX_GIT_DETAILS_WIDTH_PX,
     MAX_GIT_REFS_WIDTH_PX, MAX_LEFT_DOCK_WIDTH_PX, MAX_RIGHT_DOCK_WIDTH_PX,
     MIN_BOTTOM_DRAWER_HEIGHT_PX, MIN_CENTER_EDITOR_WIDTH_PX, MIN_GIT_DETAILS_WIDTH_PX,
     MIN_GIT_GRAPH_WIDTH_PX, MIN_GIT_REFS_WIDTH_PX, MIN_LEFT_DOCK_WIDTH_PX, MIN_RIGHT_DOCK_WIDTH_PX,
-    PersistedLayoutPrefs, STRIPE_WIDTH_PX,
+    PersistedLayoutPrefs,
 };
 #[cfg(test)]
 use crate::workbench_app::shell_state::DrawerMode;
 use crate::workbench_app::shell_state::{
     EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX, EDITOR_SURFACE_PAD_TOP_PX,
-    STATUSBAR_HEIGHT_PX, SideDockVisibility, TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
-    VERTICAL_CHROME_GAPS_PX,
+    STATUSBAR_HEIGHT_PX, SideDockVisibility, TABBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
 };
 
 /// Mirrors `shell_state::drawer::MIN_EDITOR_LINES` (kept local to avoid editing `shell_state.rs`).
@@ -244,7 +244,7 @@ fn apply_drag_delta(
     metrics: &SplitterLayoutMetrics,
 ) -> PersistedLayoutPrefs {
     let mut next = start;
-    let body = (metrics.viewport_width - 2.0 * STRIPE_WIDTH_PX).max(0.0);
+    let body = (metrics.viewport_width - 2.0 * STRIPE_W).max(0.0);
     let git_body = (body - GIT_LOG_RAIL_PX).max(0.0);
     let docks = crate::workbench_app::shell_state::effective_side_docks(
         metrics.viewport_width,
@@ -283,7 +283,7 @@ fn apply_drag_delta(
                 0.0
             };
             let fixed_chrome =
-                TOPBAR_HEIGHT_PX + STATUSBAR_HEIGHT_PX + VERTICAL_CHROME_GAPS_PX + diff_h;
+                TOP_BAR + STATUSBAR_HEIGHT_PX + VERTICAL_CHROME_GAPS_PX + diff_h;
             let upper_reserve = TABBAR_HEIGHT_PX
                 + EDITOR_SURFACE_PAD_TOP_PX
                 + EDITOR_SURFACE_PAD_BOTTOM_PX

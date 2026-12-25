@@ -6,11 +6,12 @@
 use kpui::prelude::{Point, Px, Size};
 
 use super::drawer::{
-    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
-    VERTICAL_CHROME_GAPS_PX, split_bottom_height,
+    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
+    split_bottom_height,
 };
 use super::{DockArea, PanelId, ShellState};
-use crate::workbench_app::geometry::{GeometryInput, LayoutGeometry, STRIPE_W};
+use crate::theme::metrics::{STRIPE_W, TOP_BAR};
+use crate::workbench_app::geometry::{GeometryInput, LayoutGeometry};
 
 const GIT_LOG_RAIL_PX: f32 = 28.0;
 const GIT_LOG_REFS_PX: f32 = 164.0;
@@ -222,7 +223,7 @@ pub(crate) fn side_dock_visible_rows(
         0.0
     };
     let available = (viewport_height
-        - TOPBAR_HEIGHT_PX
+        - TOP_BAR
         - STATUSBAR_HEIGHT_PX
         - VERTICAL_CHROME_GAPS_PX
         - bottom_h

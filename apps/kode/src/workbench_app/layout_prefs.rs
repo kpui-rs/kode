@@ -11,14 +11,14 @@
 use kode_core::workbench::update_jsonc_setting;
 use kode_core::workbench::{JsonValue, JsoncParser};
 
+use crate::theme::metrics::{STRIPE_W, TOP_BAR};
 use crate::workbench_app::geometry::{
     EDITOR_MIN_H, EDITOR_MIN_W, GIT_LOG_DEFAULT, LEFT_DOCK, LEFT_DOCK_MAX, LEFT_DOCK_MIN,
-    PANEL_GAP, RIGHT_DOCK, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN, STRIPE_W, TERMINAL_DEFAULT,
-    TERMINAL_MIN,
+    PANEL_GAP, RIGHT_DOCK, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN, TERMINAL_DEFAULT, TERMINAL_MIN,
 };
 use crate::workbench_app::shell_state::{
     DIFF_TOOLBAR_HEIGHT_PX, STATUSBAR_HEIGHT_PX, SettingsState, SideDockVisibility,
-    TOPBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
+    VERTICAL_CHROME_GAPS_PX,
 };
 
 /// Visibility flags for the side panes inside the bottom Git log split view.
@@ -68,8 +68,6 @@ pub(crate) const MAX_GIT_DETAILS_WIDTH_PX: f32 = 560.0;
 
 /// Minimum center editor width guaranteed by responsive clamping and splitter drags.
 pub(crate) const MIN_CENTER_EDITOR_WIDTH_PX: f32 = EDITOR_MIN_W;
-/// Outer tool-window stripe width on each horizontal edge of the workbench.
-pub(crate) const STRIPE_WIDTH_PX: f32 = STRIPE_W;
 /// Gap reserved for each dock or Git log splitter seam between adjacent panes.
 pub(crate) const DOCK_SPLITTER_GAP_PX: f32 = PANEL_GAP;
 /// Left icon rail width inside the Git log bottom view.
@@ -181,7 +179,7 @@ impl PersistedLayoutPrefs {
         if !docks.left || !viewport_width.is_finite() {
             return 0.0;
         }
-        let body = (viewport_width - 2.0 * STRIPE_WIDTH_PX).max(0.0);
+        let body = (viewport_width - 2.0 * STRIPE_W).max(0.0);
         let right_reserve = if docks.right && viewport_width >= SINGLE_DOCK_WIDTH_PX {
             MIN_RIGHT_DOCK_WIDTH_PX + DOCK_SPLITTER_GAP_PX
         } else {
@@ -222,7 +220,7 @@ impl PersistedLayoutPrefs {
         } else {
             0.0
         };
-        let body = (viewport_width - 2.0 * STRIPE_WIDTH_PX).max(0.0);
+        let body = (viewport_width - 2.0 * STRIPE_W).max(0.0);
         let max_w = (body - MIN_CENTER_EDITOR_WIDTH_PX - DOCK_SPLITTER_GAP_PX - left_used)
             .clamp(0.0, MAX_RIGHT_DOCK_WIDTH_PX);
         if max_w < MIN_RIGHT_DOCK_WIDTH_PX {
@@ -255,7 +253,7 @@ impl PersistedLayoutPrefs {
             0.0
         };
         let fixed_chrome =
-            TOPBAR_HEIGHT_PX + STATUSBAR_HEIGHT_PX + VERTICAL_CHROME_GAPS_PX + diff_extra;
+            TOP_BAR + STATUSBAR_HEIGHT_PX + VERTICAL_CHROME_GAPS_PX + diff_extra;
         let body_h = (viewport_height - fixed_chrome).max(0.0);
         let max_h = (body_h - PANEL_GAP - EDITOR_MIN_H)
             .clamp(0.0, MAX_BOTTOM_DRAWER_HEIGHT_PX);
@@ -278,7 +276,7 @@ impl PersistedLayoutPrefs {
         if !panes.refs_visible || !viewport_width.is_finite() {
             return 0.0;
         }
-        let git_body = (viewport_width - 2.0 * STRIPE_WIDTH_PX - GIT_LOG_RAIL_PX).max(0.0);
+        let git_body = (viewport_width - 2.0 * STRIPE_W - GIT_LOG_RAIL_PX).max(0.0);
         let details_reserve = if panes.details_visible {
             MIN_GIT_DETAILS_WIDTH_PX + DOCK_SPLITTER_GAP_PX
         } else {
@@ -313,7 +311,7 @@ impl PersistedLayoutPrefs {
         } else {
             0.0
         };
-        let git_body = (viewport_width - 2.0 * STRIPE_WIDTH_PX - GIT_LOG_RAIL_PX).max(0.0);
+        let git_body = (viewport_width - 2.0 * STRIPE_W - GIT_LOG_RAIL_PX).max(0.0);
         let max_w = (git_body - MIN_GIT_GRAPH_WIDTH_PX - DOCK_SPLITTER_GAP_PX - refs_used)
             .clamp(0.0, MAX_GIT_DETAILS_WIDTH_PX);
         if max_w < MIN_GIT_DETAILS_WIDTH_PX {

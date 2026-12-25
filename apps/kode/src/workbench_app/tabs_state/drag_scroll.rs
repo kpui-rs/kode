@@ -73,6 +73,7 @@ pub(crate) struct TabRenameState {
     pub(crate) view_raw: u64,
     pub(crate) draft: String,
     pub(crate) selection_end_byte: usize,
+    pub(crate) error: Option<String>,
 }
 
 impl TabRenameState {
@@ -86,6 +87,7 @@ impl TabRenameState {
             view_raw,
             draft: filename.to_string(),
             selection_end_byte: stem_end,
+            error: None,
         }
     }
 }

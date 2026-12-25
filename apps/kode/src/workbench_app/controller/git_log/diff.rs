@@ -21,9 +21,10 @@ use self::view_ext::{
 
 use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
 use super::{DiffViewData, GitLogController};
+use crate::theme::metrics::TOP_BAR;
 use crate::workbench_app::emit::diff::unified::{visual_row_count_wrapped, visual_row_offset};
 use crate::workbench_app::shell_state::{
-    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
+    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX,
     VERTICAL_CHROME_GAPS_PX, split_bottom_height,
 };
 
@@ -53,7 +54,7 @@ pub(crate) fn visible_diff_rows(
         DiffViewLayout::TopBottom => (DIFF_ROW_HEIGHT_PX as f32) * 2.0 + 4.0,
         DiffViewLayout::Unified => 0.0,
     };
-    let reserved = TOPBAR_HEIGHT_PX
+    let reserved = TOP_BAR
         + STATUSBAR_HEIGHT_PX
         + TABBAR_HEIGHT_PX
         + DIFF_TOOLBAR_HEIGHT_PX

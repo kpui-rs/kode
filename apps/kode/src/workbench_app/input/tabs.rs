@@ -36,10 +36,7 @@ pub(super) fn handle_tab_key_down(
                 state.shell.w6.tabs_ui.rename = None;
                 Some(true)
             }
-            VK_RETURN => {
-                state.shell.w6.tabs_ui.rename = None;
-                Some(true)
-            }
+            VK_RETURN => Some(commit_tab_rename(state)),
             _ => None,
         };
     }
@@ -240,3 +237,126 @@ fn navigate_history(state: &mut WorkbenchState, forward: bool) -> bool {
     }
     true
 }
+
+/// Validates a single replacement filename component before touching disk.
+fn validate_rename_filename(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("filename cannot be empty".to_string());
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err("filename cannot be '.' or '..'".to_string());
+    }
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err("filename contains invalid path characters".to_string());
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed).to_ascii_uppercase();
+    let is_reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    );
+    if is_reserved {
+        return Err("filename is reserved on Windows".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Renames `old_abs` to `new_abs`, using a temporary sibling hop for Windows case-only renames.
+pub(crate) fn rename_file_preserving_case(
+    old_abs: &std::path::Path,
+    new_abs: &std::path::Path,
+) -> Result<(), String> {
+    let old_name = old_abs
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let new_name = new_abs
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if old_name == new_name {
+        return Ok(());
+    }
+    let case_only = old_name.eq_ignore_ascii_case(&new_name);
+    if !case_only && new_abs.exists() {
+        return Err("a file with that name already exists".to_string());
+    }
+    if !case_only {
+        return std::fs::rename(old_abs, new_abs).map_err(|e| e.to_string());
+    }
+    let Some(parent) = old_abs.parent() else {
+        return Err("cannot determine parent directory".to_string());
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_abs = parent.join(format!(".kode-case-rename-{}-{nanos}", std::process::id()));
+    std::fs::rename(old_abs, &temp_abs).map_err(|e| e.to_string())?;
+    if let Err(err) = std::fs::rename(&temp_abs, new_abs) {
+        let _ = std::fs::rename(&temp_abs, old_abs);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+/// Commits an active `Shift+F6` inline tab rename atomically and rewrites open document paths.
+///
+/// On validation or I/O failure, retains the active rename draft with its inline error message.
+pub(crate) fn commit_tab_rename(state: &mut WorkbenchState) -> bool {
+    let Some(rename) = state.shell.w6.tabs_ui.rename.clone() else {
+        return false;
+    };
+    let new_name = match validate_rename_filename(&rename.draft) {
+        Ok(name) => name,
+        Err(msg) => {
+            if let Some(active) = state.shell.w6.tabs_ui.rename.as_mut() {
+                active.error = Some(msg);
+            }
+            return true;
+        }
+    };
+    let target_info = state.controller.try_borrow().ok().and_then(|c| {
+        let old_rel = c.display_path_for_view(ViewId::new(rename.view_raw))?;
+        let root = std::path::PathBuf::from(c.workspace_root_str());
+        Some((root, old_rel))
+    });
+    let Some((root, old_rel)) = target_info else {
+        state.shell.w6.tabs_ui.rename = None;
+        return true;
+    };
+    let old_abs = root.join(&old_rel);
+    let Some(parent) = old_abs.parent() else {
+        if let Some(active) = state.shell.w6.tabs_ui.rename.as_mut() {
+            active.error = Some("cannot determine parent directory".to_string());
+        }
+        return true;
+    };
+    let new_abs = parent.join(&new_name);
+    if let Err(err) = rename_file_preserving_case(&old_abs, &new_abs) {
+        if let Some(active) = state.shell.w6.tabs_ui.rename.as_mut() {
+            active.error = Some(err);
+        }
+        return true;
+    }
+    let new_rel = new_abs
+        .strip_prefix(&root)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| new_name.clone());
+    if let Ok(mut c) = state.controller.try_borrow_mut() {
+        c.apply_path_rewrites(&[crate::explorer::ops::PathRewrite {
+            old_path: old_rel,
+            new_path: new_rel,
+        }]);
+    }
+    state.shell.w6.tabs_ui.rename = None;
+    true
+}
+
+#[cfg(test)]
+#[path = "tabs/tests.rs"]
+mod tests;
