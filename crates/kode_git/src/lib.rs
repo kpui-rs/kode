@@ -12,6 +12,8 @@
 
 use core::fmt;
 
+pub mod blame;
+pub mod branch_prefs;
 pub mod commit_flow;
 pub mod diff;
 pub mod diff_engine;
@@ -20,6 +22,34 @@ pub mod graph;
 pub mod graph_lanes;
 pub mod intraline_diff;
 pub mod log_graph;
+pub mod remotes_tags;
+pub mod stash;
+pub mod worktree;
+
+#[cfg(test)]
+mod e5_tests;
+
+pub use blame::{
+    BLAME_IDLE_REFRESH_MS, BlameLineInfo, LiveBlameCache, MAX_BLAME_FILE_BYTES, MAX_BLAME_LINES,
+    compute_blame_with_contents, parse_blame_porcelain, within_auto_blame_limits,
+};
+pub use branch_prefs::{
+    BRANCH_PREFS_FILENAME, BranchGroup, BranchPrefs, RECENT_BRANCH_CAP, SmartCheckoutPlan,
+    group_branch_prefix, score_branch_query,
+};
+pub use remotes_tags::{
+    RemoteEntry, TagEntry, add_remote, checkout_tag, create_tag, delete_local_tag,
+    delete_remote_tag, fetch_remote, list_remotes, list_tags, push_tag, remove_remote,
+    rename_remote, set_remote_url,
+};
+pub use stash::{
+    StashEntry, StashPopOutcome, StashSaveOptions, apply_stash, branch_from_stash, drop_stash,
+    list_stashes, pop_stash, preflight_stash_apply, save_stash, stash_diff, stash_paths,
+};
+pub use worktree::{
+    WorktreeEntry, add_worktree, default_worktree_sibling_path, list_worktrees, lock_worktree,
+    parse_worktree_list_porcelain, prune_worktrees, remove_worktree, unlock_worktree,
+};
 
 pub use commit_flow::{
     BranchEntry, BranchList, ChangeTreeEntry, CommitPreflightSnapshot, CommitResult,

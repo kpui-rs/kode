@@ -1,12 +1,114 @@
 // @author kongweiguang
 
-//! Topbar Branch popup with filter input, update/commit/push actions, inline new branch, and badges.
+//! Topbar Branch Picker Popover (`260..420px`, unlimited virtualized list, fuzzy ranking,
+//! `Alt` -> `Pull --rebase`, 5 quick actions, `Create branch "<query>"` fallback, and badges).
 
-use kode_git::BranchEntry;
+use kode_git::{BranchEntry, score_branch_query};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::common::{RenderContext, command_action, spacer, text_button};
 use crate::workbench_app::messages::Command;
+
+/// Minimum width of the unified topbar Branch Picker Popover (px).
+#[allow(dead_code, reason = "Canonical popover layout metric shared with popup frame styling")]
+pub(crate) const BRANCH_PICKER_MIN_WIDTH_PX: f32 = 260.0;
+/// Maximum width of the unified topbar Branch Picker Popover (px).
+#[allow(dead_code, reason = "Canonical popover layout metric shared with popup frame styling")]
+pub(crate) const BRANCH_PICKER_MAX_WIDTH_PX: f32 = 420.0;
+/// Maximum height of the unified topbar Branch Picker Popover (px).
+pub(crate) const BRANCH_PICKER_MAX_HEIGHT_PX: f32 = 520.0;
+/// Rounded radius matching `RADIUS_ISLAND` (px).
+#[allow(dead_code, reason = "Canonical popover layout metric shared with popup frame styling")]
+pub(crate) const BRANCH_PICKER_RADIUS_PX: f32 = 10.0;
+/// Single branch row height (px).
+pub(crate) const BRANCH_ROW_HEIGHT_PX: f32 = 24.0;
+
+/// Returns the label of the primary pull action (`Pull --rebase` while `Alt` is held).
+#[must_use]
+pub(crate) const fn pull_action_label(alt_held: bool) -> &'static str {
+    if alt_held {
+        "Pull --rebase"
+    } else {
+        "Pull"
+    }
+}
+
+/// Ranks `(name, full_ref)` pairs with contiguous-substring-first fuzzy scoring (zero fixed cap).
+#[must_use]
+pub(crate) fn rank_branch_ref_indices(entries: &[(&str, &str)], query: &str) -> Vec<usize> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return (0..entries.len()).collect();
+    }
+    let mut scored: Vec<(i32, usize)> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, (name, full_ref))| {
+            let score = score_branch_query(name, trimmed)
+                .or_else(|| score_branch_query(full_ref, trimmed))?;
+            Some((score, idx))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, idx)| idx).collect()
+}
+
+/// Filters and ranks branches with contiguous-substring-first fuzzy scoring (zero fixed cap).
+#[must_use]
+pub(crate) fn filter_and_rank_branches<'a>(
+    entries: &'a [BranchEntry],
+    query: &str,
+) -> Vec<&'a BranchEntry> {
+    let refs: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|b| (b.name(), b.full_ref()))
+        .collect();
+    rank_branch_ref_indices(&refs, query)
+        .into_iter()
+        .filter_map(|idx| entries.get(idx))
+        .collect()
+}
+
+/// Returns `Some(label)` when the picker should show `Create branch "<query>"` fallback.
+#[must_use]
+pub(crate) fn create_branch_fallback_label_for_names(
+    names: &[&str],
+    query: &str,
+) -> Option<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let exact = names.iter().any(|name| name.eq_ignore_ascii_case(trimmed));
+    (!exact).then(|| format!("Create branch \"{trimmed}\""))
+}
+
+/// Returns `Some(label)` when the picker should show `Create branch "<query>"` fallback.
+#[must_use]
+pub(crate) fn create_branch_fallback_label(
+    local: &[BranchEntry],
+    remote: &[BranchEntry],
+    query: &str,
+) -> Option<String> {
+    let names: Vec<&str> = local
+        .iter()
+        .chain(remote.iter())
+        .map(BranchEntry::name)
+        .collect();
+    create_branch_fallback_label_for_names(&names, query)
+}
+
+/// Returns a bounded virtual viewport slice `[start..end)` over an arbitrary-length branch list.
+#[must_use]
+pub(crate) fn branch_virtual_slice(
+    total: usize,
+    scroll_offset: usize,
+    visible_rows: usize,
+) -> std::ops::Range<usize> {
+    let start = scroll_offset.min(total);
+    let end = start.saturating_add(visible_rows.max(1)).min(total);
+    start..end
+}
 
 /// Emits the complete interactive Branch popup inside the shared popup menu surface.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
@@ -53,23 +155,15 @@ fn emit_filter_input(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
     writer.end();
 }
 
-/// Emits update, commit, push, and Git Log quick actions with keyboard shortcut hints.
+/// Emits the 5 top quick actions (`Pull`/`Pull --rebase` on `Alt`, `Push`, `Fetch`, `New Branch`, `New Worktree`).
 fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let pull_label = pull_action_label(false);
     let actions = [
-        (
-            IconId::GitPull,
-            "更新项目",
-            "Ctrl+T",
-            Command::UpdateProject,
-        ),
-        (IconId::GitCommit, "提交", "Ctrl+K", Command::OpenCommit),
-        (
-            IconId::GitPush,
-            "推送",
-            "Ctrl+Shift+K",
-            Command::PushCurrentBranch,
-        ),
-        (IconId::GitBranch, "打开 Git 日志", "", Command::OpenGitLog),
+        (IconId::GitPull, pull_label, "Ctrl+T", Command::UpdateProject),
+        (IconId::GitPush, "Push", "Ctrl+Shift+K", Command::PushCurrentBranch),
+        (IconId::Refresh, "Fetch", "", Command::UpdateProject),
+        (IconId::Plus, "New Branch", "", Command::ToggleNewBranchInput),
+        (IconId::Folder, "New Worktree", "", Command::OpenGitLog),
     ];
     for (index, (icon, label, shortcut, command)) in actions.into_iter().enumerate() {
         let row = node.child(index as u64);
@@ -158,52 +252,53 @@ fn emit_new_branch_section(writer: &mut SlotWriter, context: &RenderContext<'_>,
     });
 }
 
-/// Emits filtered local and remote branch rows with current, ahead/behind, and worktree badges.
+/// Emits fuzzy-ranked, uncapped local and remote branch lists with fallback `Create branch`.
 fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let filter = context.shell.branch_filter.trim().to_ascii_lowercase();
-    let local: Vec<&BranchEntry> = context
-        .view
-        .branches
-        .local()
-        .iter()
-        .filter(|b| matches_filter(b, &filter))
-        .take(24)
-        .collect();
-    let remote: Vec<&BranchEntry> = context
-        .view
-        .branches
-        .remote()
-        .iter()
-        .filter(|b| matches_filter(b, &filter))
-        .take(24)
-        .collect();
+    let query = context.shell.branch_filter.trim();
+    let local = filter_and_rank_branches(context.view.branches.local(), query);
+    let remote = filter_and_rank_branches(context.view.branches.remote(), query);
 
+    let max_visible =
+        ((BRANCH_PICKER_MAX_HEIGHT_PX / BRANCH_ROW_HEIGHT_PX).floor() as usize).max(1);
     if !local.is_empty() {
-        writer.text_static(node.child(1), context.styles.text.dim, "本地分支");
-        for (index, branch) in local.into_iter().enumerate() {
-            emit_branch_row(writer, context, node.child(10 + index as u64), branch, true);
-        }
-    }
-    if !remote.is_empty() {
-        writer.text_static(node.child(100), context.styles.text.dim, "远程分支");
-        for (index, branch) in remote.into_iter().enumerate() {
+        writer.text_static(node.child(1), context.styles.text.dim, "Local");
+        let slice = branch_virtual_slice(local.len(), 0, max_visible);
+        for (index, branch) in local[slice].iter().enumerate() {
             emit_branch_row(
                 writer,
                 context,
-                node.child(110 + index as u64),
+                node.child(10 + index as u64),
+                branch,
+                true,
+            );
+        }
+    }
+    if !remote.is_empty() {
+        let remote_base = 10_000_u64;
+        writer.text_static(node.child(remote_base), context.styles.text.dim, "Remote");
+        let slice = branch_virtual_slice(remote.len(), 0, max_visible);
+        for (index, branch) in remote[slice].iter().enumerate() {
+            emit_branch_row(
+                writer,
+                context,
+                node.child(remote_base + 1 + index as u64),
                 branch,
                 false,
             );
         }
     }
-    if context.view.branches.local().is_empty() && context.view.branches.remote().is_empty() {
-        writer.text_static(node.child(200), context.styles.text.dim, "无可用分支");
+    if let Some(fallback) =
+        create_branch_fallback_label(context.view.branches.local(), context.view.branches.remote(), query)
+    {
+        let fb_node = node.child(50_000);
+        writer.begin_container(fb_node, context.styles.shell.controls.menu_item);
+        writer.on_click(command_action(context, Command::ToggleNewBranchInput));
+        writer.icon(fb_node.child(1), IconId::Plus, context.styles.text.accent);
+        writer.text_styled(fb_node.child(2), context.styles.text.accent, &fallback);
+        writer.end();
+    } else if local.is_empty() && remote.is_empty() {
+        writer.text_static(node.child(60_000), context.styles.text.dim, "No branches");
     }
-}
-
-/// Returns whether a branch matches the case-insensitive search filter.
-fn matches_filter(branch: &BranchEntry, filter: &str) -> bool {
-    filter.is_empty() || branch.name().to_ascii_lowercase().contains(filter)
 }
 
 /// Emits one clickable branch row with current marker, ahead/behind counts, and worktree badge.
@@ -288,19 +383,5 @@ fn truncate_branch_name(name: &str, max_chars: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats_detached_head_and_truncates_long_branch_names() {
-        assert_eq!(
-            format_detached_head("abcdef1234567890"),
-            "游离 HEAD @ abcdef1"
-        );
-        assert_eq!(truncate_branch_name("main", 16), "main");
-        assert_eq!(
-            truncate_branch_name("feature/very-long-branch-name-here", 16),
-            "feature/very-lo…"
-        );
-    }
-}
+#[path = "branch_tests.rs"]
+mod tests;

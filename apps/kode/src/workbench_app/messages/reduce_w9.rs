@@ -3,6 +3,9 @@
 
 //! Wave 9 reducer handlers and route registrations for Git Log popups, Diff jump, and LSP UI.
 
+#[path = "reduce_w9_branch.rs"]
+mod reduce_w9_branch;
+
 use kode_git::CommitHandle;
 use kode_lsp::CompletionEditMode;
 use kpui::kernel::RegisterError;
@@ -40,6 +43,7 @@ pub(crate) enum W9Msg {
     CommitDiscardFile(u64),
     BranchMerge(u64),
     BranchDelete(u64),
+    BranchForceDelete(u64),
 }
 
 /// Route handles for Wave 9 inline Commit quick-actions and Branch popup operations.
@@ -48,6 +52,8 @@ pub(crate) struct ExtraW9Routes {
     pub(crate) commit_discard_file: Route<u64>,
     pub(crate) branch_merge: Route<u64>,
     pub(crate) branch_delete: Route<u64>,
+    #[allow(dead_code, reason = "Bound by Force Delete (-D) confirmation prompt")]
+    pub(crate) branch_force_delete: Route<u64>,
 }
 
 /// Route handles backing the clickable Wave 9 LSP status pill and floating overlays.
@@ -114,6 +120,7 @@ pub(super) fn register_extra_w9_routes(
         commit_discard_file: setup.route(|r| WorkbenchMsg::W9(W9Msg::CommitDiscardFile(r)))?,
         branch_merge: setup.route(|r| WorkbenchMsg::W9(W9Msg::BranchMerge(r)))?,
         branch_delete: setup.route(|r| WorkbenchMsg::W9(W9Msg::BranchDelete(r)))?,
+        branch_force_delete: setup.route(|r| WorkbenchMsg::W9(W9Msg::BranchForceDelete(r)))?,
     })
 }
 
@@ -151,8 +158,11 @@ fn reduce_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
         W9Msg::LspClosePopups => state.lsp_bridge.close_popups(),
         W9Msg::LspAcceptCompletion(idx) => apply_lsp_completion(state, idx)?,
         W9Msg::CommitDiscardFile(path_id) => reduce_commit_discard_file(state, path_id)?,
-        W9Msg::BranchMerge(ref_id) => reduce_branch_merge(state, ref_id)?,
-        W9Msg::BranchDelete(ref_id) => reduce_branch_delete(state, ref_id)?,
+        W9Msg::BranchMerge(ref_id) => reduce_w9_branch::reduce_branch_merge(state, ref_id)?,
+        W9Msg::BranchDelete(ref_id) => reduce_w9_branch::reduce_branch_delete(state, ref_id, false)?,
+        W9Msg::BranchForceDelete(ref_id) => {
+            reduce_w9_branch::reduce_branch_delete(state, ref_id, true)?;
+        }
         git_msg => reduce_git_log_w9(state, git_msg)?,
     }
     Ok(())
@@ -427,46 +437,6 @@ fn reduce_commit_discard_file(state: &mut WorkbenchState, path_id: u64) -> Resul
             record.backup_path.display()
         )
     });
-    Ok(())
-}
-
-fn reduce_branch_merge(state: &mut WorkbenchState, ref_id: u64) -> Result<(), String> {
-    let Some(full_ref) = lookup_interned(state, ref_id) else {
-        return Ok(());
-    };
-    let outcome = super::reduce::controller_mut(state)?.merge_branch_checked(&full_ref)?;
-    let notice = match outcome {
-        crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::AlreadyUpToDate => {
-            "当前分支已是最新，无需合并".to_owned()
-        }
-        crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::Merged {
-            summary,
-        } => {
-            if summary.is_empty() {
-                "合并完成".to_owned()
-            } else {
-                format!("合并完成：{summary}")
-            }
-        }
-        crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::Conflict {
-            paths,
-        } => format!(
-            "合并存在 {} 个冲突文件，请在 Git 日志中继续或中止",
-            paths.len()
-        ),
-    };
-    let _ = super::reduce::with_controller(state, |c| c.git_log_mut().refresh());
-    state.shell.notice = Some(notice);
-    Ok(())
-}
-
-fn reduce_branch_delete(state: &mut WorkbenchState, ref_id: u64) -> Result<(), String> {
-    let Some(full_ref) = lookup_interned(state, ref_id) else {
-        return Ok(());
-    };
-    let name = super::reduce::controller_mut(state)?.delete_branch_checked(&full_ref, false)?;
-    let _ = super::reduce::with_controller(state, |c| c.git_log_mut().refresh());
-    state.shell.notice = Some(format!("已删除分支：{name}"));
     Ok(())
 }
 
