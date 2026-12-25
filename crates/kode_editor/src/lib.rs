@@ -17,6 +17,7 @@ pub mod find;
 pub mod folding;
 pub mod grammars;
 pub mod idea_ops;
+pub mod ime_clipboard;
 pub mod layout_map;
 pub mod minimap;
 pub mod modal;
@@ -57,6 +58,11 @@ pub use minimap::{DEFAULT_MINIMAP_BLOCK_LIMIT, MiniBlock, MiniColor, MinimapSnap
 pub use idea_ops::{
     SortLinesOptions, delete_lines, extend_semantic_selection, join_lines, sort_lines,
     trim_trailing_whitespace, wrap_or_close_pair,
+};
+pub use ime_clipboard::{
+    ClipboardEntry, CopyCutPlan, ImeCompositionState, TextReplacement, plan_copy_or_cut,
+    plan_paste, resolve_relative_utf16_replace, utf8_byte_to_utf16_offset,
+    utf16_to_utf8_byte_offset,
 };
 pub use layout_map::{
     DEFAULT_BOTTOM_OVERSCROLL_FRACTION, GUTTER_BLAME_WIDTH_PX, GUTTER_DIAG_DOT_PX,
