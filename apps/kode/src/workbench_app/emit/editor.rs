@@ -40,7 +40,6 @@ use self::row_chrome::{build_doc_folds, emit_editor_chrome_strips, snap_caret_by
 pub(crate) use self::tabs::{fit_tab_label_chars, visible_tab_window};
 pub(crate) use self::tabs::hidden_tabs;
 use super::common::{RenderContext, command_action, key};
-use crate::workbench_app::controller::editor_line_budget;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::EditorLineView;
 use crate::workbench_app::shell_state::{ActiveCenterSurface, CenterSurfaceInputs};
@@ -212,7 +211,7 @@ pub(crate) fn emit_code_with_overlays(
             } else if context.view.editor_lines.is_empty() {
                 writer.text_static(lines_node.child(3), context.styles.text.dim, "空文件");
             } else {
-                let row_budget = editor_line_budget(
+                let row_budget = context.view.pane_heights.editor_visible_lines(
                     context.viewport.height.0,
                     context.drawer,
                     context.diff_toolbar,

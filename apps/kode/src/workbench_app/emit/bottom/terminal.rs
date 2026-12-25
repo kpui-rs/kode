@@ -244,7 +244,7 @@ fn emit_grid_body(
                 .placement(crate::workbench_app::shell_state::PanelId::Terminal)
                 .zone
                 .dock_area();
-            let msg = if crate::workbench_app::controller::terminal_visible_rows_for_area(
+            let msg = if context.view.pane_heights.terminal_visible_rows(
                 context.viewport.height.0,
                 context.drawer,
                 context.diff_toolbar,
@@ -264,7 +264,9 @@ fn emit_grid_body(
         } else {
             context.styles.text.dim
         };
-        let visible = screen.lines.len().min(MAX_TERMINAL_VISIBLE_ROWS);
+        let area = context.shell.placement(crate::workbench_app::shell_state::PanelId::Terminal).zone.dock_area();
+        let budget = context.view.pane_heights.terminal_visible_rows(context.viewport.height.0, context.drawer, context.diff_toolbar, area);
+        let visible = screen.lines.len().min(budget.max(1));
         for (row_idx, line) in screen.lines.iter().take(visible).enumerate() {
             let row_node = node.child(100 + row_idx as u64);
             let runs = screen

@@ -15,18 +15,15 @@ use super::graph_lanes_ui::{
 };
 use super::popups::{GitLogW9Routes, emit_repo_op_banner};
 use super::w9_types::{VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
-use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::G3Command;
-use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 
-/// Computes visible graph rows filling the bottom dock smoothly (minimum 10 rows when open).
+/// Computes visible graph rows from real committed `kode/git_log/root` height.
 fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
-    let bottom_h = match context.drawer {
-        DrawerMode::Hidden => 332.0,
-        DrawerMode::Split => split_bottom_height(context.viewport.height.0, context.diff_toolbar),
-        DrawerMode::FullBody => (context.viewport.height.0 - 66.0).max(240.0),
-    };
-    GitLogController::visible_graph_rows_for(bottom_h).max(10)
+    context.view.pane_heights.git_log_visible_rows(
+        context.viewport.height.0,
+        context.drawer,
+        context.diff_toolbar,
+    )
 }
 
 /// Emits the center commit graph pane with wide filter bar, Virtual Row 0, and 10-lane graph.

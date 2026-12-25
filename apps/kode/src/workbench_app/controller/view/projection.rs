@@ -11,12 +11,7 @@ use super::super::super::model::{
     CloseView, DiagnosticCounts, EditorLineView, OutlineRow, SearchHitView, SearchView,
     WorkbenchView, encoding_label,
 };
-use crate::theme::metrics::TOP_BAR;
-use super::super::super::shell_state::{
-    DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
-    EDITOR_SURFACE_PAD_TOP_PX, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
-    split_bottom_height,
-};
+use super::super::super::shell_state::DrawerMode;
 use super::super::super::syntax::{LineWindow, language_label, visible_editor_lines_window};
 use super::super::KodeWorkbench;
 use super::tabs::build_tabs;
@@ -74,7 +69,7 @@ impl KodeWorkbench {
             viewport,
             drawer,
             panes,
-            terminal_visible_rows_for_area(
+            self.pane_heights.terminal_visible_rows(
                 viewport.height.0,
                 drawer,
                 self.is_diff_toolbar_active(),
@@ -108,7 +103,7 @@ impl KodeWorkbench {
             &active_path,
             LineWindow {
                 start_line: clamped_scroll_line,
-                max_lines: editor_line_budget(viewport.height.0, drawer, diff_toolbar),
+                max_lines: self.pane_heights.editor_visible_lines(viewport.height.0, drawer, diff_toolbar),
                 start_col: view_state.scroll_col,
                 max_cols: approx_visible_cols(viewport.width.0),
                 cursor_offset: active.map(|_| view_state.offset),
@@ -116,9 +111,7 @@ impl KodeWorkbench {
         );
         let (errors, warnings) = self.lsp.diagnostic_counts();
         let (proj_errors, proj_warnings) = self.lsp.project_diagnostic_counts();
-        let close = self
-            .pending_close_report()
-            .map(|report| CloseView::from_report(report, self.has_unsavable_dirty_documents()));
+        let close = self.pending_close_report().map(|report| CloseView::from_report(report, self.has_unsavable_dirty_documents()));
         WorkbenchView {
             title: self.workspace_title(),
             explorer_rows,
@@ -170,6 +163,7 @@ impl KodeWorkbench {
             close,
             diff: self.git_log.diff_projection(),
             git_log: self.git_log.git_log_projection(),
+            pane_heights: self.pane_heights,
         }
     }
 
@@ -206,7 +200,9 @@ impl KodeWorkbench {
             rows
         });
         let total = rows.len();
-        let visible_rows = explorer_visible_rows(viewport_height, drawer, diff_toolbar);
+        let visible_rows =
+            self.pane_heights
+                .explorer_visible_rows(viewport_height, drawer, diff_toolbar, 26.0);
         let vp = crate::workbench_app::shell_state::ListViewport::new(
             scroll_offset,
             visible_rows,
@@ -227,7 +223,8 @@ impl KodeWorkbench {
     ) -> SearchView {
         let metadata = self.search.metadata();
         let all_hits = self.search.hits();
-        let visible_rows = crate::workbench_app::shell_state::side_dock_visible_rows(
+        let visible_rows = self.pane_heights.side_panel_visible_rows(
+            self.pane_heights.search_px,
             viewport_height,
             drawer,
             diff_toolbar,
@@ -271,12 +268,13 @@ impl KodeWorkbench {
         self.editor.symbols().map_or((Vec::new(), 0), |symbols| {
             let decls = symbols.declarations();
             let total = decls.len();
-            let visible_rows = crate::workbench_app::shell_state::side_dock_visible_rows(
+            let visible_rows = self.pane_heights.side_panel_visible_rows(
+                self.pane_heights.outline_px,
                 viewport_height,
                 drawer,
                 diff_toolbar,
                 40.0,
-                24.0,
+                26.0,
             );
             let vp = crate::workbench_app::shell_state::ListViewport::new(
                 scroll_offset,
@@ -315,122 +313,12 @@ fn editor_projection(
     }
 }
 
-/// Computes vertical editor realization from the exact quantized bottom-drawer height.
-///
-/// The upper row owns the 6px vertical padding (`VERTICAL_CHROME_GAPS_PX`), so no extra
-/// split-only gap is deducted here.
-pub(crate) fn editor_line_budget(
-    viewport_height: f32,
-    drawer: DrawerMode,
-    diff_toolbar: bool,
-) -> u64 {
-    if drawer == DrawerMode::FullBody || !viewport_height.is_finite() {
-        return 0;
-    }
-    let bottom_height = if drawer == DrawerMode::Split {
-        split_bottom_height(viewport_height, diff_toolbar)
-    } else {
-        0.0
-    };
-    let diff_extra = if diff_toolbar && drawer == DrawerMode::Split {
-        DIFF_TOOLBAR_HEIGHT_PX
-    } else {
-        0.0
-    };
-    let reserved = TOP_BAR
-        + STATUSBAR_HEIGHT_PX
-        + TABBAR_HEIGHT_PX
-        + EDITOR_SURFACE_PAD_TOP_PX
-        + EDITOR_SURFACE_PAD_BOTTOM_PX
-        + VERTICAL_CHROME_GAPS_PX
-        + bottom_height
-        + diff_extra;
-    let available = (viewport_height - reserved).max(0.0);
-    (available / EDITOR_LINE_HEIGHT_PX).floor().max(0.0) as u64
-}
-
 /// Computes a conservative horizontal column count for bounded single-line slicing.
 fn approx_visible_cols(viewport_width: f32) -> usize {
     if !viewport_width.is_finite() {
         return 120;
     }
     ((viewport_width / 7.0).ceil().max(40.0) as usize).min(512)
-}
-
-/// Total vertical chrome inside the Terminal drawer (`header 32 + tabs 30 + status 30 + pad 16`).
-pub(crate) const TERMINAL_CHROME_OVERHEAD_PX: f32 = 108.0;
-/// Fixed rendered height of each monospace terminal row.
-pub(crate) const TERMINAL_ROW_HEIGHT_PX: f32 = 22.0;
-
-/// Computes visible 22px terminal rows from the terminal's actual dock placement.
-pub(crate) fn terminal_visible_rows_for_area(
-    viewport_height: f32,
-    drawer: DrawerMode,
-    diff_toolbar: bool,
-    area: crate::workbench_app::shell_state::DockArea,
-) -> usize {
-    if !viewport_height.is_finite() {
-        return 0;
-    }
-    let body_height = if area != crate::workbench_app::shell_state::DockArea::Bottom {
-        let bottom_h = if drawer == DrawerMode::Split {
-            split_bottom_height(viewport_height, diff_toolbar)
-        } else {
-            0.0
-        };
-        let diff_extra = if drawer == DrawerMode::Split && diff_toolbar {
-            DIFF_TOOLBAR_HEIGHT_PX
-        } else {
-            0.0
-        };
-        viewport_height
-            - TOP_BAR
-            - STATUSBAR_HEIGHT_PX
-            - VERTICAL_CHROME_GAPS_PX
-            - bottom_h
-            - diff_extra
-            - TERMINAL_CHROME_OVERHEAD_PX
-    } else if drawer == DrawerMode::Hidden {
-        return 0;
-    } else if drawer == DrawerMode::FullBody {
-        viewport_height - TOP_BAR - STATUSBAR_HEIGHT_PX - TERMINAL_CHROME_OVERHEAD_PX
-    } else {
-        split_bottom_height(viewport_height, diff_toolbar) - TERMINAL_CHROME_OVERHEAD_PX
-    };
-    if body_height < TERMINAL_ROW_HEIGHT_PX {
-        return 0;
-    }
-    ((body_height / TERMINAL_ROW_HEIGHT_PX).floor() as usize).min(48)
-}
-
-/// Computes the count of Explorer rows that fit fully inside the allocated panel body.
-pub(crate) fn explorer_visible_rows(
-    viewport_height: f32,
-    drawer: DrawerMode,
-    diff_toolbar: bool,
-) -> usize {
-    if drawer == DrawerMode::FullBody || !viewport_height.is_finite() {
-        return 0;
-    }
-    let bottom_height = if drawer == DrawerMode::Split {
-        split_bottom_height(viewport_height, diff_toolbar)
-    } else {
-        0.0
-    };
-    let diff_extra = if drawer == DrawerMode::Split && diff_toolbar {
-        DIFF_TOOLBAR_HEIGHT_PX
-    } else {
-        0.0
-    };
-    let available = (viewport_height
-        - TOP_BAR
-        - STATUSBAR_HEIGHT_PX
-        - 32.0
-        - VERTICAL_CHROME_GAPS_PX
-        - bottom_height
-        - diff_extra)
-        .max(0.0);
-    usize::try_from((available / 24.0).floor().max(0.0) as u64).unwrap_or(0)
 }
 
 /// Keeps the statusbar breadcrumb short at a valid Unicode scalar boundary.
