@@ -197,7 +197,7 @@ fn format_metadata(summary: SearchMetadataSummary) -> String {
                     "search-status-complete",
                     &[
                         ("hits", ArgValue::Int(summary.total_hits as i64)),
-                        ("count", ArgValue::Int(summary.files_scanned as i64)),
+                        ("count", ArgValue::Int(summary.visible_files as i64)),
                         ("reason", ArgValue::Str(&truncated)),
                     ],
                 )
@@ -261,7 +261,7 @@ mod repro_tests {
                 "search-status-complete",
                 &[
                     ("hits", ArgValue::Int(1234)),
-                    ("count", ArgValue::Int(42)),
+                    ("count", ArgValue::Int(12)),
                     ("reason", ArgValue::Str(&trunc)),
                 ],
             )

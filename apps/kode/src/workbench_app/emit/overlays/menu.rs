@@ -101,6 +101,8 @@ fn emit_panel_row(
 }
 
 /// Emits one anchored popup card with transparent click-outside dismissal.
+#[cold]
+#[inline(never)]
 fn emit_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, popup: PopupKind) {
     let scrim = key("kode/popup/scrim");
     let menu = key("kode/popup/menu");

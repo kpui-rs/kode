@@ -171,6 +171,8 @@ fn estimate_pill_width(label: &str) -> f32 {
 }
 
 /// Registers independent style groups to keep each construction path small and auditable.
+#[cold]
+#[inline(never)]
 pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,

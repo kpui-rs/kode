@@ -13,6 +13,8 @@ use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
 /// Emits the General category page (language, auto-save, session restore, config actions).
+#[cold]
+#[inline(never)]
 pub(super) fn emit_general(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
     section_card(writer, context, parent.child(10), &tr("common-settings-gen-card"), |writer| {
@@ -45,6 +47,8 @@ pub(super) fn emit_general(writer: &mut SlotWriter, context: &RenderContext<'_>,
 }
 
 /// Emits the Files & Search category page (reusing ignore-rule settings + outline follow).
+#[cold]
+#[inline(never)]
 pub(super) fn emit_files(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     super::pages_services::emit_search(writer, context, parent);
     section_card(writer, context, parent.child(20), &tr("common-settings-files-card"), |writer| {
@@ -53,6 +57,8 @@ pub(super) fn emit_files(writer: &mut SlotWriter, context: &RenderContext<'_>, p
 }
 
 /// Emits the Markdown category page (split preview, sync scroll, TOC).
+#[cold]
+#[inline(never)]
 pub(super) fn emit_markdown(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     section_card(writer, context, parent.child(10), &tr("common-settings-md-card"), |writer| {
         info_row(writer, context, parent.child(11), &tr("common-settings-md-mode"), &tr("common-settings-md-mode-val"));
@@ -62,6 +68,8 @@ pub(super) fn emit_markdown(writer: &mut SlotWriter, context: &RenderContext<'_>
 }
 
 /// Emits the Format category page (trust-gated external formatter commands).
+#[cold]
+#[inline(never)]
 pub(super) fn emit_format(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let locked = context.shell.settings.is_locked("format.rust.command");
     section_card(writer, context, parent.child(10), &tr("common-settings-fmt-card"), |writer| {
@@ -79,6 +87,8 @@ pub(super) fn emit_format(writer: &mut SlotWriter, context: &RenderContext<'_>, 
 }
 
 /// Emits the Debug category page (trust-gated debug adapters).
+#[cold]
+#[inline(never)]
 pub(super) fn emit_debug(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let locked = context.shell.settings.is_locked("debug.rust.adapter");
     section_card(writer, context, parent.child(10), &tr("common-settings-dbg-card"), |writer| {
@@ -96,6 +106,8 @@ pub(super) fn emit_debug(writer: &mut SlotWriter, context: &RenderContext<'_>, p
 }
 
 /// Emits the Remote category page (SSH host config metadata).
+#[cold]
+#[inline(never)]
 pub(super) fn emit_remote(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     section_card(writer, context, parent.child(10), &tr("common-settings-remote-card"), |writer| {
         info_row(writer, context, parent.child(11), &tr("common-settings-remote-conn"), &tr("common-settings-remote-conn-val"));
@@ -104,6 +116,8 @@ pub(super) fn emit_remote(writer: &mut SlotWriter, context: &RenderContext<'_>, 
 }
 
 /// Emits the AI category page (trust-gated endpoint policy).
+#[cold]
+#[inline(never)]
 pub(super) fn emit_ai(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let locked = context.shell.settings.is_locked("ai.endpoint");
     section_card(writer, context, parent.child(10), &tr("common-settings-ai-card"), |writer| {
@@ -121,6 +135,8 @@ pub(super) fn emit_ai(writer: &mut SlotWriter, context: &RenderContext<'_>, pare
 }
 
 /// Emits the Modules page showing all 7 zero-thread subsystem gates and active worker count.
+#[cold]
+#[inline(never)]
 pub(super) fn emit_modules(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let modules = context.shell.settings.v5.modules;
     let active_label = tr_args(

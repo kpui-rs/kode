@@ -159,6 +159,8 @@ fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
 }
 
 /// Runs one CLI mode and returns only its concise machine-readable result.
+#[cold]
+#[inline(never)]
 fn dispatch_cli(args: &[String]) -> Result<String, String> {
     let mode = parse_cli_args(args)?;
     let settings = WorkbenchSettings::new()

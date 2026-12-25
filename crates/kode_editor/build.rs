@@ -26,6 +26,7 @@ fn main() {
 
     cc::Build::new()
         .std("c11")
+        .opt_level_str("s")
         .include(&src)
         .include(&wasm)
         .include(&include)

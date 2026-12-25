@@ -298,8 +298,8 @@ impl SettingsState {
     }
 
     /// Atomically persists the comment-preserving JSONC buffer via unique sibling temp + rename.
-    #[cfg(test)]
     pub(crate) fn persist_to_file(&self, path: &Path) -> Result<(), String> {
+        let _write_lock = SettingsWriteLock::acquire(path)?;
         write_atomic(path, self.jsonc_source.as_bytes())
     }
 }
