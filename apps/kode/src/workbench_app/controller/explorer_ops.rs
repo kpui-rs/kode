@@ -68,7 +68,6 @@ impl ExplorerOpsController {
     }
 
     /// Starts a generation-fenced drag-and-drop move session for Explorer rows.
-    #[allow(dead_code, reason = "Invoked by Explorer row pointer-drag handlers")]
     pub(crate) fn begin_drag(
         &mut self,
         sources: Vec<String>,
@@ -78,19 +77,16 @@ impl ExplorerOpsController {
     }
 
     /// Updates the hovered destination directory during an active drag-and-drop session.
-    #[allow(dead_code, reason = "Invoked by Explorer row pointer-drag handlers")]
     pub(crate) fn hover_drop_target(&mut self, target_dir: Option<String>) {
         self.drag.update_hover(target_dir);
     }
 
     /// Cancels any active drag-and-drop session cleanly.
-    #[allow(dead_code, reason = "Invoked by Escape/pointer-cancel handlers")]
     pub(crate) fn cancel_drag(&mut self) {
         self.drag.cancel_drag();
     }
 
     /// Commits a validated drag-and-drop move batch, returning open-document path rewrites.
-    #[allow(dead_code, reason = "Invoked by Explorer drop handlers")]
     pub(crate) fn commit_drop(
         &mut self,
         file_ops: &FileOpLifecycle,
@@ -100,8 +96,13 @@ impl ExplorerOpsController {
         self.drag.commit_drop(file_ops, target_dir, expected_gen)
     }
 
+    /// Returns whether an Explorer drag-and-drop session is currently active.
+    #[must_use]
+    pub(crate) fn drag_is_active(&self) -> bool {
+        self.drag.is_active()
+    }
+
     /// Returns the currently hovered drop directory during an active Explorer drag.
-    #[allow(dead_code, reason = "Consumed by Explorer tree drop-target highlight")]
     #[must_use]
     pub(crate) fn drag_hover_dir(&self) -> Option<&str> {
         self.drag.hover_dir()

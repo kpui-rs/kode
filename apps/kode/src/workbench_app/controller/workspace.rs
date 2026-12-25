@@ -118,23 +118,30 @@ impl KodeWorkbench {
             match outcome {
                 kode_core::workspace::WatchBatchOutcome::Incremental(events) => {
                     if let Err(error) = self.apply_workspace_changes(&events) {
-                        if self.service_errors.len() >= 16 {
-                            self.service_errors.pop_front();
-                        }
-                        self.service_errors.push_back(error);
+                        self.push_service_error(error);
                     } else {
                         applied = applied.saturating_add(1);
                     }
                 }
-                kode_core::workspace::WatchBatchOutcome::OverflowRescan { .. }
-                    if self.explorer.refresh_loaded().is_ok() =>
-                {
-                    applied = applied.saturating_add(1);
+                kode_core::workspace::WatchBatchOutcome::OverflowRescan { .. } => {
+                    if let Err(error) = self.explorer.refresh_loaded() {
+                        self.push_service_error(error.to_string());
+                    } else {
+                        applied = applied.saturating_add(1);
+                    }
                 }
                 _ => {}
             }
         }
         applied
+    }
+
+    /// Appends one background service failure to the bounded UI error queue.
+    fn push_service_error(&mut self, error: String) {
+        if self.service_errors.len() >= 16 {
+            self.service_errors.pop_front();
+        }
+        self.service_errors.push_back(error);
     }
 
     /// Applies completed explorer work and retains typed failures for visible UI notices.

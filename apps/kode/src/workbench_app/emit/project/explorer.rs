@@ -113,7 +113,9 @@ fn emit_row(
         context.routes.open_file.bind(path_id)
     };
     let secondary = secondary_route.map(|route| route.bind(path_id));
-    let style = if row.selected {
+    let is_drop_hover = directory
+        && context.shell.w6.explorer_drag_hover.as_deref() == Some(row.path.as_str());
+    let style = if row.selected || is_drop_hover {
         context.styles.shell.dock.tree_row_selected
     } else {
         context.styles.shell.dock.tree_row
@@ -133,6 +135,26 @@ fn emit_row(
     };
     writer.row(row.key, style, |writer| {
         writer.on_click(action);
+        writer.on_pointer_down(
+            context
+                .routes
+                .explorer_drag
+                .bind(crate::workbench_app::messages::explorer_drag::encode_drag_begin(path_id)),
+        );
+        if directory {
+            writer.on_pointer_enter(
+                context
+                    .routes
+                    .explorer_drag
+                    .bind(crate::workbench_app::messages::explorer_drag::encode_drag_hover(path_id)),
+            );
+            writer.on_pointer_up(
+                context
+                    .routes
+                    .explorer_drag
+                    .bind(crate::workbench_app::messages::explorer_drag::encode_drag_drop(path_id)),
+            );
+        }
         bind_row_secondary_click(writer, secondary);
         writer.a11y(SemanticRole::TreeItem, &row.label);
         writer.a11y_expand_state(expand_state);

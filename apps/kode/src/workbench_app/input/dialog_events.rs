@@ -93,7 +93,7 @@ pub(super) fn try_handle_w8_event(
 }
 
 /// Dismisses the topmost active modal, prompt, popup, or Settings overlay.
-pub(super) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
+pub(crate) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
     if let Ok(mut controller) = state.controller.try_borrow_mut()
         && controller.pending_close_report().is_some()
     {
@@ -113,6 +113,17 @@ pub(super) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
     if state.shell.w6.tab_menu.is_open() {
         state.shell.w6.tab_menu.close();
         changed = true;
+    }
+    let had_hover = state.shell.w6.explorer_drag_hover.take().is_some();
+    let had_drag = state.controller.try_borrow_mut().is_ok_and(|mut controller| {
+        let active = controller.explorer_ops().drag_is_active();
+        if active {
+            controller.explorer_ops_mut().cancel_drag();
+        }
+        active
+    });
+    if had_hover || had_drag {
+        return true;
     }
     if state.shell.w6.explorer_menu_target.take().is_some() {
         changed = true;

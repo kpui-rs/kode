@@ -43,3 +43,4 @@ explorer-tree-empty = 暂无文件
 explorer-dir-read-failed = 无法读取目录 { $path }: { $err }
 
 explorer-outline-empty = 当前文件无符号
+explorer-drag-rejected = 无法移动到此处（{ $reason }）

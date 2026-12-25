@@ -23,6 +23,10 @@ pub(super) fn try_reduce_w8_ops(
             reduce_explorer_action(state, action_raw)?;
             Ok(None)
         }
+        WorkbenchMsg::ExplorerDrag(raw) => {
+            super::explorer_drag::reduce_explorer_drag(state, raw)?;
+            Ok(None)
+        }
         WorkbenchMsg::ExplorerRenameConfirm => {
             confirm_explorer_rename(state)?;
             Ok(None)
