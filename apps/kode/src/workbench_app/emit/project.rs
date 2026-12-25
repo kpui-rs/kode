@@ -8,9 +8,9 @@ mod misc;
 pub(crate) mod outline;
 pub(crate) mod search;
 
-use kpui::prelude::{IconId, SlotWriter};
+use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
-use super::common::{RenderContext, command_action, icon_button, key};
+use super::common::{RenderContext, command_action, icon_button_a11y, key};
 use super::stripes::zone_raw;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{DockArea, PanelId};
@@ -126,39 +126,41 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
             context.styles.shell.frame.topbar_group,
             |writer| {
                 if panel == PanelId::Project {
-                    for (index, (icon, command)) in [
-                        (IconId::NewFile, Command::NewFile),
-                        (IconId::NewFolder, Command::NewFolder),
-                        (IconId::Refresh, Command::RefreshExplorer),
-                        (IconId::CollapseAll, Command::CollapseAllDirs),
-                        (IconId::Locate, Command::LocateActiveFile),
+                    for (index, (icon, label, command)) in [
+                        (IconId::NewFile, "新建文件", Command::NewFile),
+                        (IconId::NewFolder, "新建文件夹", Command::NewFolder),
+                        (IconId::Refresh, "刷新文件树", Command::RefreshExplorer),
+                        (IconId::CollapseAll, "全部折叠", Command::CollapseAllDirs),
+                        (IconId::Locate, "定位当前文件", Command::LocateActiveFile),
                     ]
                     .into_iter()
                     .enumerate()
                     {
-                        icon_button(
+                        icon_button_a11y(
                             writer,
                             node.child(10 + index as u64),
                             context.styles.shell.controls.header_icon_button,
                             icon,
                             context.styles.text.muted,
                             command_action(context, command),
+                            (SemanticRole::Button, label),
                         );
                     }
                 }
-                let more_action = if panel == PanelId::Project {
-                    command_action(context, Command::ToggleExplorerMenu)
+                let (more_label, more_action) = if panel == PanelId::Project {
+                    ("更多文件操作", command_action(context, Command::ToggleExplorerMenu))
                 } else {
                     let zone = context.shell.placement(panel).zone;
-                    context.routes.toggle_overflow.bind(zone_raw(zone))
+                    ("更多面板操作", context.routes.toggle_overflow.bind(zone_raw(zone)))
                 };
-                icon_button(
+                icon_button_a11y(
                     writer,
                     node.child(30),
                     context.styles.shell.controls.header_icon_button,
                     IconId::MoreVertical,
                     context.styles.text.muted,
                     more_action,
+                    (SemanticRole::Button, more_label),
                 );
             },
         );

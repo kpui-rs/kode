@@ -88,10 +88,26 @@ pub(crate) fn create_workbench_runtime_with_settings<H: HitTestHostExt>(
     window_id: WindowId,
 ) -> Result<WorkbenchSession<H>, String> {
     let _ = settings;
+    let controller = Rc::new(RefCell::new(KodeWorkbench::new(root)?));
+    create_workbench_runtime_with_controller(
+        controller,
+        loaded_settings,
+        host,
+        window_id,
+    )
+}
+
+/// Builds a workbench runtime around an already-initialized controller so native hosts can
+/// finish workspace scanning before creating an HWND that external UIA clients may query.
+fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
+    controller: Rc<RefCell<KodeWorkbench>>,
+    loaded_settings: crate::workbench_app::shell_state::SettingsState,
+    host: H,
+    window_id: WindowId,
+) -> Result<WorkbenchSession<H>, String> {
     let effective_settings = WorkbenchSettings::new()
         .with_font_size_px(f32::from(loaded_settings.font_size))
         .with_tab_spaces(loaded_settings.tab_size);
-    let controller = Rc::new(RefCell::new(KodeWorkbench::new(root)?));
     let host = WorkbenchHost::new(host, window_id);
     {
         let mut wb = controller
@@ -204,6 +220,13 @@ pub(crate) fn run_native_workbench(
     descriptor: WindowConfig,
     root: impl AsRef<Path>,
 ) -> Result<(), String> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let (loaded_settings, prebuilt_controller) = {
+        let _ = settings;
+        let loaded = crate::workbench_app::shell_state::SettingsState::load_startup();
+        let controller = Rc::new(RefCell::new(KodeWorkbench::new(root)?));
+        (loaded, controller)
+    };
     #[cfg(target_os = "windows")]
     let host = kpui::host::windows::WindowsRuntimeHost::new(descriptor)
         .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
@@ -221,8 +244,13 @@ pub(crate) fn run_native_workbench(
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         let window_id = host.window();
-        let mut session = create_workbench_runtime(settings, host, root, window_id)
-            .map_err(|error| format!("native workbench composition failed: {error}"))?;
+        let mut session = create_workbench_runtime_with_controller(
+            prebuilt_controller,
+            loaded_settings,
+            host,
+            window_id,
+        )
+        .map_err(|error| format!("native workbench composition failed: {error}"))?;
         session
             .runtime
             .run_until_close()
