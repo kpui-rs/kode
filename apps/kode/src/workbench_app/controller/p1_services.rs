@@ -53,9 +53,45 @@ impl KodeWorkbench {
         self.terminal.set_confirm_close(policy);
     }
 
-    /// Opens the default native shell session when no terminal sessions are open.
+    /// Opens a native terminal session rooted at the active workspace directory.
+    pub(crate) fn open_terminal(&mut self, command: impl Into<String>) -> Result<(), String> {
+        #[cfg(windows)]
+        let transport = kode_terminal::driver::TerminalTransport::ConPty {
+            command: command.into(),
+        };
+        #[cfg(not(windows))]
+        let transport = kode_terminal::driver::TerminalTransport::Helper {
+            command: command.into(),
+        };
+        let workspace_gen = self.terminal.workspace_gen();
+        self.terminal
+            .open_in(transport, Some(&self.root), workspace_gen)
+            .map(|_| ())
+    }
+
+    /// Provides mutable access to the managed terminal slot for selection, scroll snap, and shortcuts.
+    pub(crate) fn terminal_slot_mut(
+        &mut self,
+    ) -> &mut crate::workbench_app::terminal::TerminalSlot {
+        &mut self.terminal
+    }
+
+    /// Returns the configured editor visible-line budget for pointer hit resolution.
+    pub(crate) const fn visible_lines_count(&self) -> u64 {
+        self.visible_lines
+    }
+
+    /// Returns the active document line count for keyboard and wheel bounds.
+    pub(crate) fn active_line_count(&self) -> u64 {
+        self.active_tab()
+            .map_or(1, |tab| tab.buffer().line_count().max(1))
+    }
+
+    /// Opens the default native shell session rooted at the active workspace when none are open.
     pub(crate) fn ensure_default_terminal(&mut self, command: &str) -> Result<(), String> {
-        self.terminal.ensure_default_session(command)
+        let workspace_gen = self.terminal.workspace_gen();
+        self.terminal
+            .ensure_default_session_in(command, Some(&self.root), workspace_gen)
     }
 
     /// Switches the active terminal session without tearing down existing PTYs.

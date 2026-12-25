@@ -31,6 +31,7 @@ use kode_core::workbench::WorkbenchRuntime;
 use kode_core::workspace::{
     CreateKind, FileOpLifecycle, IgnoreTraversal, StdWorkspaceFs, WorkspaceTree,
 };
+#[cfg(test)]
 use kode_terminal::driver::TerminalTransport;
 
 use self::cursor::ViewCursorState;
@@ -168,19 +169,13 @@ impl KodeWorkbench {
         if let Some(directory) = initial_directory {
             workbench.expand_directory(&directory)?;
         }
+        workbench
+            .terminal
+            .set_workspace_root(Some(workbench.root.clone()), 1);
         if let Some(path) = startup_entry_file(&workbench.root) {
             workbench.open_file(path)?;
         }
         Ok(workbench)
-    }
-
-    /// Opens an actual terminal-driver state over the isolated single-binary helper transport.
-    pub(crate) fn open_terminal(&mut self, command: impl Into<String>) -> Result<(), String> {
-        self.terminal
-            .open(TerminalTransport::Helper {
-                command: command.into(),
-            })
-            .map(|_| ())
     }
 
     /// Mounts the same terminal driver through its deterministic test transport.
@@ -210,12 +205,6 @@ impl KodeWorkbench {
     /// Exposes the managed terminal slot for input routing and lifecycle assertions.
     pub(crate) const fn terminal_slot(&self) -> &TerminalSlot {
         &self.terminal
-    }
-
-    /// Returns the active document line count for keyboard and wheel bounds.
-    pub(crate) fn active_line_count(&self) -> u64 {
-        self.active_tab()
-            .map_or(1, |tab| tab.buffer().line_count().max(1))
     }
 
     /// Returns whether the bottom Diff toolbar is currently visible for drawer threshold math.

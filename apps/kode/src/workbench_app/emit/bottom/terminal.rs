@@ -26,26 +26,6 @@ pub(crate) struct TerminalEmitExtras<'a> {
     pub(crate) context_menu_action: Option<BoundAction>,
 }
 
-/// Existing entry point preserving compatibility for callers without a wired `AnsiPalette`.
-pub(crate) fn emit(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    screen: &TerminalScreenView,
-    focused: bool,
-    focus_action: BoundAction,
-    switch_session_route: Option<Route<u64>>,
-) {
-    emit_with_extras(
-        writer,
-        context,
-        screen,
-        focused,
-        focus_action,
-        switch_session_route,
-        TerminalEmitExtras::default(),
-    );
-}
-
 /// Emits the interactive terminal pane with optional fixed 49-style ANSI palette, drag selection,
 /// and secondary-click context menu action.
 pub(crate) fn emit_with_extras(

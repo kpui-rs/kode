@@ -5,7 +5,7 @@
 
 mod keymap;
 mod mirror;
-mod palette;
+pub(crate) mod palette;
 mod selection;
 mod shell_selector;
 mod slot_ops;
@@ -193,6 +193,7 @@ impl TerminalSlot {
     }
 
     /// Opens a default native shell session only when no sessions are currently open.
+    #[cfg(test)]
     pub(crate) fn ensure_default_session(&mut self, command: &str) -> Result<(), String> {
         let root = self.workspace_root.clone();
         let workspace_gen = self.workspace_gen;

@@ -113,11 +113,23 @@ impl KodeWorkbench {
         Ok(Some((start, end, active_index, total)))
     }
 
+    /// Returns bounded matches intersecting `byte_range` using packed option flag bits.
+    pub(crate) fn visible_find_matches_with_flags(
+        &self,
+        query: &str,
+        option_bits: u8,
+        byte_range: (u64, u64),
+        max_matches: usize,
+    ) -> Result<Vec<(u64, u64)>, String> {
+        self.visible_find_matches(
+            query,
+            FindOptions::from_bits(option_bits),
+            byte_range,
+            max_matches,
+        )
+    }
+
     /// Returns bounded matches intersecting `byte_range` for highlight projection.
-    #[allow(
-        dead_code,
-        reason = "Passed into EditorOverlayInput::find_matches by Integration Owner"
-    )]
     pub(crate) fn visible_find_matches(
         &self,
         query: &str,

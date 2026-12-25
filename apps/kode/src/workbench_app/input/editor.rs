@@ -5,7 +5,7 @@
 
 mod clipboard;
 mod find_replace;
-mod pointer;
+pub(super) mod pointer;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};
 #[allow(
@@ -60,9 +60,15 @@ pub(super) fn handle_editor_key(
         return handle_clipboard_ctrl_key(state, virtual_key);
     }
     if state.shell.active_input == ActiveInput::EditorFind {
-        if state.shell.w6.find_open && clipboard::editor_surface_is_active(state) {
-            return Some(handle_find_bar_key(state, virtual_key, exact_mods));
+        if state.shell.w6.find_replace.open && clipboard::editor_surface_is_active(state) {
+            let mut find = std::mem::take(&mut state.shell.w6.find_replace);
+            let handled =
+                find_replace::handle_find_replace_key(state, &mut find, virtual_key, exact_mods);
+            find.sync_to_w6(state);
+            state.shell.w6.find_replace = find;
+            return Some(handled);
         }
+        state.shell.w6.find_replace.close();
         state.shell.w6.close_find();
         state.shell.active_input = ActiveInput::Editor;
     }
@@ -118,13 +124,19 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
     match virtual_key {
         VK_F if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('f');
-            state.shell.w6.open_find();
+            let mut find = std::mem::take(&mut state.shell.w6.find_replace);
+            find.open_find();
+            find.sync_to_w6(state);
+            state.shell.w6.find_replace = find;
             state.shell.active_input = ActiveInput::EditorFind;
             Some(true)
         }
         VK_H if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('h');
-            state.shell.w6.open_find();
+            let mut find = std::mem::take(&mut state.shell.w6.find_replace);
+            find.open_replace();
+            find.sync_to_w6(state);
+            state.shell.w6.find_replace = find;
             state.shell.active_input = ActiveInput::EditorFind;
             Some(true)
         }
@@ -271,48 +283,21 @@ fn handle_shift_nav(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool
     Some(true)
 }
 
-/// Routes keyboard events while the inline editor Find bar is focused.
-fn handle_find_bar_key(state: &mut WorkbenchState, virtual_key: u32, exact_mods: u16) -> bool {
-    match virtual_key {
-        VK_ESCAPE => {
-            state.shell.w6.close_find();
-            state.shell.active_input = ActiveInput::Editor;
-            true
-        }
-        VK_BACK => {
-            let popped = state.shell.w6.find_query.pop().is_some();
-            if popped {
-                let _ = run_find(state, SearchDirection::Forward);
-            }
-            popped
-        }
-        VK_RETURN | VK_F3 => {
-            let dir = if exact_mods == MOD_SHIFT {
-                SearchDirection::Backward
-            } else {
-                SearchDirection::Forward
-            };
-            run_find(state, dir)
-        }
-        _ => false,
-    }
-}
-
-/// Handles text input for the inline editor Find bar and Git Log filter input.
+/// Handles text input for the inline editor Find & Replace bar and Git Log filter input.
 pub(super) fn handle_aux_text_input(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     match state.shell.active_input {
         ActiveInput::EditorFind => {
-            if !state.shell.w6.find_open || !clipboard::editor_surface_is_active(state) {
+            if !state.shell.w6.find_replace.open || !clipboard::editor_surface_is_active(state) {
+                state.shell.w6.find_replace.close();
                 state.shell.w6.close_find();
                 state.shell.active_input = ActiveInput::Editor;
                 return Some(false);
             }
-            let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
-            if filtered.is_empty() {
-                return Some(false);
-            }
-            state.shell.w6.find_query.push_str(&filtered);
-            Some(run_find(state, SearchDirection::Forward))
+            let mut find = std::mem::take(&mut state.shell.w6.find_replace);
+            let handled = find_replace::handle_find_replace_text(state, &mut find, text);
+            find.sync_to_w6(state);
+            state.shell.w6.find_replace = find;
+            Some(handled)
         }
         ActiveInput::GitLogFilter => {
             let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();

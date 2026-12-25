@@ -5,8 +5,14 @@
 mod branch;
 mod editor;
 mod filter;
+mod pointer_bridge;
 mod terminal;
 mod wheel;
+
+pub(crate) use self::editor::{
+    FindReplaceState, replace_all_with_state, replace_current_with_state, run_find_with_state,
+};
+pub(crate) use self::pointer_bridge::{PointerBridgeState, handle_event_with_ctx};
 
 use kode_core::search::SearchQuery;
 use kpui::platform::PlatformEvent;
@@ -339,9 +345,7 @@ fn handle_enter(state: &mut WorkbenchState) -> bool {
             state.shell.commit_message.push('\n');
             true
         }
-        ActiveInput::Editor if editor_owns_input(state) => {
-            with_notice(state, KodeWorkbench::insert_newline_at_cursor)
-        }
+        ActiveInput::Editor if editor_owns_input(state) => editor::handle_editor_enter(state),
         _ => false,
     }
 }

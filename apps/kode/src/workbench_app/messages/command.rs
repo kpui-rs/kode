@@ -102,6 +102,14 @@ pub(crate) enum Command {
     SettingsClearSearch,
     SettingsFocusSearch,
     ClosePreview,
+    FindToggleCase,
+    FindToggleWholeWord,
+    FindToggleRegex,
+    FindPrev,
+    FindNext,
+    FindReplaceOne,
+    FindReplaceAll,
+    FindClose,
     Noop,
 }
 
@@ -112,6 +120,9 @@ impl Command {
             return id;
         }
         if let Some(id) = self.raw_p1() {
+            return id;
+        }
+        if let Some(id) = self.raw_find() {
             return id;
         }
         self.raw_base()
@@ -233,6 +244,37 @@ impl Command {
         Some(id)
     }
 
+    /// Encodes inline Find & Replace bar commands strictly reserved in `220..=227`.
+    const fn raw_find(self) -> Option<u64> {
+        let id = match self {
+            Self::FindToggleCase => 220,
+            Self::FindToggleWholeWord => 221,
+            Self::FindToggleRegex => 222,
+            Self::FindPrev => 223,
+            Self::FindNext => 224,
+            Self::FindReplaceOne => 225,
+            Self::FindReplaceAll => 226,
+            Self::FindClose => 227,
+            _ => return None,
+        };
+        Some(id)
+    }
+
+    /// Decodes inline Find & Replace bar commands strictly reserved in `220..=227`.
+    const fn decode_find(raw: u64) -> WorkbenchMsg {
+        match raw {
+            220 => WorkbenchMsg::FindToggleCase,
+            221 => WorkbenchMsg::FindToggleWholeWord,
+            222 => WorkbenchMsg::FindToggleRegex,
+            223 => WorkbenchMsg::FindPrev,
+            224 => WorkbenchMsg::FindNext,
+            225 => WorkbenchMsg::FindReplaceOne,
+            226 => WorkbenchMsg::FindReplaceAll,
+            227 => WorkbenchMsg::FindClose,
+            _ => WorkbenchMsg::Noop,
+        }
+    }
+
     /// Decodes a shared command payload and maps it to the public message.
     pub(crate) const fn decode(raw: u64) -> WorkbenchMsg {
         match raw {
@@ -242,6 +284,7 @@ impl Command {
                 None => WorkbenchMsg::Noop,
             },
             180..=219 => Self::decode_p1(raw),
+            220..=227 => Self::decode_find(raw),
             value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
             other => Self::decode_base(other),
         }

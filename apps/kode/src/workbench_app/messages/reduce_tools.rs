@@ -241,6 +241,14 @@ fn reduce_tool_view_message(
         WorkbenchMsg::GitConsole => state.shell.git_console = true,
         WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,
         WorkbenchMsg::ProblemsProject => state.shell.problems_project = true,
+        WorkbenchMsg::FindToggleCase
+        | WorkbenchMsg::FindToggleWholeWord
+        | WorkbenchMsg::FindToggleRegex
+        | WorkbenchMsg::FindPrev
+        | WorkbenchMsg::FindNext
+        | WorkbenchMsg::FindReplaceOne
+        | WorkbenchMsg::FindReplaceAll
+        | WorkbenchMsg::FindClose => reduce_find_replace(state, message),
         other @ (WorkbenchMsg::G3(_)
         | WorkbenchMsg::DiffToggleFold(_)
         | WorkbenchMsg::GitLogSelectCommit(_)
@@ -255,4 +263,63 @@ fn reduce_tool_view_message(
         }
     }
     Ok(())
+}
+
+/// Applies inline Find & Replace bar button commands against `Wave6ShellState::find_replace`.
+fn reduce_find_replace(state: &mut WorkbenchState, message: WorkbenchMsg) {
+    use kode_buffer::SearchDirection;
+    let mut find = std::mem::take(&mut state.shell.w6.find_replace);
+    match message {
+        WorkbenchMsg::FindToggleCase => {
+            find.toggle_case_sensitive();
+            let _ = crate::workbench_app::input::run_find_with_state(
+                state,
+                &mut find,
+                SearchDirection::Forward,
+            );
+        }
+        WorkbenchMsg::FindToggleWholeWord => {
+            find.toggle_whole_word();
+            let _ = crate::workbench_app::input::run_find_with_state(
+                state,
+                &mut find,
+                SearchDirection::Forward,
+            );
+        }
+        WorkbenchMsg::FindToggleRegex => {
+            find.toggle_regex();
+            let _ = crate::workbench_app::input::run_find_with_state(
+                state,
+                &mut find,
+                SearchDirection::Forward,
+            );
+        }
+        WorkbenchMsg::FindPrev => {
+            let _ = crate::workbench_app::input::run_find_with_state(
+                state,
+                &mut find,
+                SearchDirection::Backward,
+            );
+        }
+        WorkbenchMsg::FindNext => {
+            let _ = crate::workbench_app::input::run_find_with_state(
+                state,
+                &mut find,
+                SearchDirection::Forward,
+            );
+        }
+        WorkbenchMsg::FindReplaceOne => {
+            let _ = crate::workbench_app::input::replace_current_with_state(state, &mut find);
+        }
+        WorkbenchMsg::FindReplaceAll => {
+            let _ = crate::workbench_app::input::replace_all_with_state(state, &mut find);
+        }
+        WorkbenchMsg::FindClose => {
+            find.close();
+            state.shell.active_input = ActiveInput::Editor;
+        }
+        _ => {}
+    }
+    find.sync_to_w6(state);
+    state.shell.w6.find_replace = find;
 }

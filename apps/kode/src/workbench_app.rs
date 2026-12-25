@@ -32,7 +32,8 @@ use std::rc::Rc;
 use kode_core::WorkbenchSettings;
 use kpui::platform::{PlatformCommand, PlatformEvent};
 use kpui::prelude::{
-    AppSetup, Application, CloseDecision, Px, ScaleFactor, Size, SlotWriter, ValueState, WindowId,
+    AppSetup, Application, CaptureRequest, CloseDecision, EventCtx, Px, Rect, ScaleFactor, Size,
+    SlotWriter, ValueState, WindowId,
 };
 use kpui::style::Palette;
 use kpui::types::ScopeId;
@@ -59,6 +60,10 @@ pub(crate) struct WorkbenchApp {
     window_id: WindowId,
     last_viewport_key: Option<(i32, i32, DrawerMode, bool)>,
     last_window_title: Option<String>,
+    pointer: input::PointerBridgeState,
+    last_ime_area: Option<Rect<Px>>,
+    pending_capture: CaptureRequest,
+    clock_origin: std::time::Instant,
 }
 
 impl WorkbenchApp {
@@ -76,6 +81,10 @@ impl WorkbenchApp {
             window_id: WindowId::INVALID,
             last_viewport_key: None,
             last_window_title: None,
+            pointer: input::PointerBridgeState::new(),
+            last_ime_area: None,
+            pending_capture: CaptureRequest::Keep,
+            clock_origin: std::time::Instant::now(),
         }
     }
 
@@ -140,60 +149,36 @@ impl Application for WorkbenchApp {
                 right: state.0.shell.right.open,
             },
         );
-        let (view, drawer, diff_toolbar, service_error) = {
-            let Ok(mut controller) = self.controller.try_borrow_mut() else {
-                return;
-            };
-            controller.poll_services();
-            let _ = controller.apply_queued_actions();
-            let service_error = controller.oldest_service_error().map(str::to_string);
-            let diff_toolbar = controller.is_diff_toolbar_active();
-            let drawer = state
-                .0
-                .shell
-                .drawer_mode_with_diff(viewport.height.0, diff_toolbar);
-            let cols = emit::editor_columns_for(viewport.width.0, docks);
-            let lines =
-                controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
-            controller.set_viewport_metrics(lines, cols);
-            let diff_layout = controller.git_log().diff_layout();
-            let diff_rows = controller::GitLogController::visible_diff_rows(
-                viewport.height.0,
-                drawer,
-                diff_layout,
-            );
-            controller.git_log_mut().set_diff_viewport_rows(diff_rows);
-            let term_rows = sync_terminal_geometry(
-                &mut controller,
-                &state.0.shell,
-                viewport,
-                drawer,
-                diff_toolbar,
-            );
-            let view = controller.view_for_viewport_with_terminal_rows(
-                viewport,
-                drawer,
-                &state.0.shell.w6.scroll,
-                term_rows,
-            );
-            (view, drawer, diff_toolbar, service_error)
+        let Some(frame) = collect_emit_frame(&self.controller, &state.0.shell, viewport, docks)
+        else {
+            return;
         };
-        let notice = state.0.shell.notice.as_deref().or(service_error.as_deref());
+        let notice = state
+            .0
+            .shell
+            .notice
+            .as_deref()
+            .or(frame.service_error.as_deref());
         let context = RenderContext {
             styles: style_sets.get(state.0.shell.theme),
             editor_font_tier: style_sets
                 .editor_font_tier(state.0.shell.theme, state.0.shell.settings.font_size),
             routes,
-            view: &view,
+            view: &frame.view,
             shell: &state.0.shell,
             paths: state.0.paths.as_ref(),
             viewport,
-            drawer,
-            diff_toolbar,
+            drawer: frame.drawer,
+            diff_toolbar: frame.diff_toolbar,
             left_visible: docks.left,
             right_visible: docks.right,
             notice,
             tab_spaces: state.0.shell.settings.tab_size,
+            editor_selection: frame.editor_selection,
+            editor_bracket_pair: frame.editor_bracket_pair,
+            editor_find_matches: &frame.editor_find_matches,
+            editor_active_find: frame.editor_active_find,
+            terminal_selection: frame.terminal_selection.as_ref(),
         };
         emit::emit_workbench(writer, context);
     }
@@ -286,6 +271,40 @@ impl Application for WorkbenchApp {
         input::handle_platform_event(&mut state.0, event)
     }
 
+    /// Routes events with committed-frame `EventCtx` geometry for pointer selection and IME alignment.
+    fn on_platform_event_with_ctx(
+        &mut self,
+        state: &mut Self::State,
+        event: &PlatformEvent,
+        ctx: &EventCtx<'_>,
+    ) -> bool {
+        let now_ms = self
+            .clock_origin
+            .elapsed()
+            .as_millis()
+            .min(u128::from(u64::MAX)) as u64;
+        let (rebuild, capture) = input::handle_event_with_ctx(
+            &mut state.0,
+            &mut self.pointer,
+            &mut self.last_ime_area,
+            event,
+            ctx,
+            now_ms,
+        );
+        self.pending_capture = capture;
+        rebuild
+    }
+
+    /// Publishes explicit pointer capture requests computed by `on_platform_event_with_ctx`.
+    fn on_pointer_capture_request(
+        &mut self,
+        _state: &mut Self::State,
+        _event: &PlatformEvent,
+        _ctx: &EventCtx<'_>,
+    ) -> CaptureRequest {
+        std::mem::replace(&mut self.pending_capture, CaptureRequest::Keep)
+    }
+
     /// Drains queued native window commands and updates window title on workspace changes.
     fn take_platform_commands(
         &mut self,
@@ -364,6 +383,95 @@ fn sync_terminal_geometry(
         controller.resize_terminal(term_cols, term_rows as u16);
     }
     term_rows
+}
+
+/// Snapshot assembled for one `WorkbenchApp::emit` pass.
+struct EmitFrame {
+    view: model::WorkbenchView,
+    drawer: DrawerMode,
+    diff_toolbar: bool,
+    service_error: Option<String>,
+    editor_selection: Option<(u64, u64)>,
+    editor_bracket_pair: Option<(u64, u64)>,
+    editor_find_matches: Vec<(u64, u64)>,
+    editor_active_find: Option<(u64, u64)>,
+    terminal_selection: Option<terminal::TerminalSelection>,
+}
+
+/// Polls services, syncs viewport geometry, and snapshots overlays for one frame emit.
+fn collect_emit_frame(
+    controller_cell: &RefCell<KodeWorkbench>,
+    shell: &shell_state::ShellState,
+    viewport: Size<Px>,
+    docks: SideDockVisibility,
+) -> Option<EmitFrame> {
+    let mut controller = controller_cell.try_borrow_mut().ok()?;
+    controller.poll_services();
+    let _ = controller.apply_queued_actions();
+    let service_error = controller.oldest_service_error().map(str::to_string);
+    let diff_toolbar = controller.is_diff_toolbar_active();
+    let drawer = shell.drawer_mode_with_diff(viewport.height.0, diff_toolbar);
+    let cols = emit::editor_columns_for(viewport.width.0, docks);
+    let lines = controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
+    controller.set_viewport_metrics(lines, cols);
+    let diff_layout = controller.git_log().diff_layout();
+    let diff_rows =
+        controller::GitLogController::visible_diff_rows(viewport.height.0, drawer, diff_layout);
+    controller.git_log_mut().set_diff_viewport_rows(diff_rows);
+    let term_rows = sync_terminal_geometry(&mut controller, shell, viewport, drawer, diff_toolbar);
+    let view = controller.view_for_viewport_with_terminal_rows(
+        viewport,
+        drawer,
+        &shell.w6.scroll,
+        term_rows,
+    );
+    let editor_selection = controller.active_view_state().selection_range();
+    let editor_bracket_pair = controller.matching_bracket_for_active();
+    let find_state = &shell.w6.find_replace;
+    let editor_find_matches = visible_find_matches(&controller, &view, find_state);
+    let editor_active_find = (find_state.open && !find_state.query.is_empty())
+        .then_some(editor_selection)
+        .flatten();
+    let terminal_selection = controller.terminal_slot().active_selection().cloned();
+    Some(EmitFrame {
+        view,
+        drawer,
+        diff_toolbar,
+        service_error,
+        editor_selection,
+        editor_bracket_pair,
+        editor_find_matches,
+        editor_active_find,
+        terminal_selection,
+    })
+}
+
+/// Computes bounded visible Find match byte ranges for highlight projection.
+fn visible_find_matches(
+    controller: &KodeWorkbench,
+    view: &model::WorkbenchView,
+    find_state: &input::FindReplaceState,
+) -> Vec<(u64, u64)> {
+    if !find_state.open || find_state.query.is_empty() {
+        return Vec::new();
+    }
+    let (Some(first), Some(last)) = (view.editor_lines.first(), view.editor_lines.last()) else {
+        return Vec::new();
+    };
+    let start = controller
+        .line_byte_range_for_view(first.number)
+        .map_or(0, |(s, _)| s);
+    let end = controller
+        .line_byte_range_for_view(last.number)
+        .map_or(0, |(_, e)| e);
+    controller
+        .visible_find_matches_with_flags(
+            &find_state.query,
+            find_state.option_bits(),
+            (start, end),
+            512,
+        )
+        .unwrap_or_default()
 }
 
 /// Builds one redacted semantic summary without creating a native window.

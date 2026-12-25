@@ -60,6 +60,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) find_query: String,
     pub(crate) find_case_sensitive: bool,
     pub(crate) find_match_status: Option<String>,
+    pub(crate) find_replace: crate::workbench_app::input::FindReplaceState,
     pub(crate) git_log_query: String,
     pub(crate) pending_paste: VecDeque<PendingPasteTarget>,
     pub(crate) pending_cut: Option<PendingCutTarget>,
@@ -70,12 +71,6 @@ impl Wave6ShellState {
     /// Initializes Wave 6 presentation state defaults.
     pub(crate) fn new() -> Self {
         Self::default()
-    }
-
-    /// Opens the inline Find bar and assigns a fresh session ID to fence stale async pastes.
-    pub(crate) fn open_find(&mut self) {
-        self.find_open = true;
-        self.find_session_id = self.find_session_id.wrapping_add(1);
     }
 
     /// Dismisses the inline Find bar and invalidates any pending paste from that session.

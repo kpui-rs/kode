@@ -64,6 +64,8 @@ pub(crate) struct ChromeStyles {
     pub(crate) shell: layout::ShellStyles,
     pub(crate) text: text::TextStyles,
     pub(crate) syntax: text::SyntaxStyles,
+    pub(crate) editor_highlights: crate::workbench_app::emit::EditorHighlightStyles,
+    pub(crate) ansi_palette: crate::workbench_app::terminal::palette::AnsiPalette,
 }
 
 /// Registers Dark and Light independently to keep live native theme swaps deterministic.
@@ -112,6 +114,12 @@ fn register_theme(
         shell: layout::register(setup, colors)?,
         text: text::register(setup, colors, font_size)?,
         syntax: text::register_syntax(setup, colors, font_size)?,
+        editor_highlights: crate::workbench_app::emit::EditorHighlightStyles::register(
+            setup, colors,
+        )?,
+        ansi_palette: crate::workbench_app::terminal::palette::register_ansi_palette(
+            setup, theme, font_size,
+        )?,
     })
 }
 

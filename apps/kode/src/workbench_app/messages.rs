@@ -194,6 +194,14 @@ pub(crate) enum WorkbenchMsg {
     FileCopy,
     FileCut,
     FilePaste,
+    FindToggleCase,
+    FindToggleWholeWord,
+    FindToggleRegex,
+    FindPrev,
+    FindNext,
+    FindReplaceOne,
+    FindReplaceAll,
+    FindClose,
     Noop,
 }
 /// Application-owned state sharing the existing domain controller and additive path interner.

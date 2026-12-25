@@ -28,6 +28,11 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) right_visible: bool,
     pub(crate) notice: Option<&'a str>,
     pub(crate) tab_spaces: u8,
+    pub(crate) editor_selection: Option<(u64, u64)>,
+    pub(crate) editor_bracket_pair: Option<(u64, u64)>,
+    pub(crate) editor_find_matches: &'a [(u64, u64)],
+    pub(crate) editor_active_find: Option<(u64, u64)>,
+    pub(crate) terminal_selection: Option<&'a crate::workbench_app::terminal::TerminalSelection>,
 }
 
 impl RenderContext<'_> {

@@ -168,8 +168,38 @@ pub(crate) struct EditorOverlayInput<'a> {
 
 /// Emits visible lines, empty states, optional minimap strip, and slim vertical scrollbar.
 fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let default_overlay = EditorOverlayInput::default();
-    emit_code_with_overlays(writer, context, &default_overlay);
+    let find_state = &context.shell.w6.find_replace;
+    let find_props = find_state.open.then(|| FindBarProps {
+        query: find_state.query.as_str(),
+        replacement: find_state.replacement.as_str(),
+        replace_open: find_state.replace_open,
+        focus_replace: find_state.focus_replace,
+        case_sensitive: find_state.case_sensitive,
+        whole_word: find_state.whole_word,
+        regex: find_state.regex,
+        match_status: find_state.match_status.as_deref(),
+        error: find_state.error.as_deref(),
+        actions: FindBarActions {
+            toggle_case: Some(command_action(context, Command::FindToggleCase)),
+            toggle_whole_word: Some(command_action(context, Command::FindToggleWholeWord)),
+            toggle_regex: Some(command_action(context, Command::FindToggleRegex)),
+            prev_match: Some(command_action(context, Command::FindPrev)),
+            next_match: Some(command_action(context, Command::FindNext)),
+            replace_one: Some(command_action(context, Command::FindReplaceOne)),
+            replace_all: Some(command_action(context, Command::FindReplaceAll)),
+            close: Some(command_action(context, Command::FindClose)),
+        },
+    });
+    let overlay = EditorOverlayInput {
+        selection: context.editor_selection,
+        find_matches: context.editor_find_matches,
+        active_find: context.editor_active_find,
+        bracket_pair: context.editor_bracket_pair,
+        highlight_styles: Some(&context.styles.editor_highlights),
+        find_bar: find_props.as_ref(),
+        ..EditorOverlayInput::default()
+    };
+    emit_code_with_overlays(writer, context, &overlay);
 }
 
 /// Emits the code surface with multi-layer highlights, Git gutter bars, and Find & Replace bar.

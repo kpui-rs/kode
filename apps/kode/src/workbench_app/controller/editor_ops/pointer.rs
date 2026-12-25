@@ -148,6 +148,35 @@ impl KodeWorkbench {
         true
     }
 
+    /// Computes the active 1-based cursor line and UTF-8 byte offset inside the horizontally scrolled slice.
+    pub(crate) fn active_cursor_line_and_slice_byte(&self) -> Option<(u64, usize)> {
+        let tab = self.active_tab()?;
+        let buffer = tab.buffer();
+        let view = self.active_view_state();
+        let clamped = floor_utf8_boundary(buffer, view.offset.min(buffer.len())).unwrap_or(0);
+        let pos = buffer.offset_to_line_col(ByteOffset(clamped)).ok()?;
+        let line_start = buffer.line_to_offset(pos.line).ok()?.0;
+        let line_end = line_end_offset(buffer, pos.line, line_start);
+        let slice_start = if view.scroll_col == 0 {
+            line_start
+        } else {
+            let prefix_end = line_start
+                .saturating_add((view.scroll_col.saturating_mul(4)) as u64)
+                .min(line_end);
+            let bytes = buffer
+                .read_range(ByteOffset(line_start), ByteOffset(prefix_end))
+                .ok()?;
+            let text = String::from_utf8_lossy(&bytes);
+            let bounds = kpui::types::text_span::compute_grapheme_boundaries(&text);
+            let idx = view.scroll_col.min(bounds.len().saturating_sub(1));
+            line_start.saturating_add(bounds[idx] as u64)
+        };
+        Some((
+            pos.line.saturating_add(1),
+            clamped.saturating_sub(slice_start) as usize,
+        ))
+    }
+
     /// Computes word bounds around `byte_offset` using `kode_editor::editing_helpers::word_bounds_at`.
     fn word_range_for_byte(&self, byte_offset: u64) -> Option<(u64, u64)> {
         let tab = self.active_tab()?;

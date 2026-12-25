@@ -4,6 +4,7 @@
 
 pub(crate) mod git_log;
 mod terminal;
+pub(crate) use self::terminal::MAX_TERMINAL_VISIBLE_ROWS;
 
 use kpui::prelude::{IconId, SlotWriter};
 
@@ -177,6 +178,23 @@ fn subtab(
     );
 }
 
+/// Emits the active terminal pane with the pre-registered fixed 49-style ANSI palette.
+fn emit_terminal_panel(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    terminal::emit_with_extras(
+        writer,
+        context,
+        &context.view.terminal,
+        context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Terminal,
+        command_action(context, Command::FocusTerminal),
+        Some(context.routes.switch_terminal_session),
+        terminal::TerminalEmitExtras {
+            palette: Some(&context.styles.ansi_palette),
+            selection: context.terminal_selection,
+            context_menu_action: None,
+        },
+    );
+}
+
 /// Emits a bottom tool body, also reused when that tool is reassigned to a side dock.
 pub(crate) fn emit_side_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelId) {
     emit_body(writer, context, panel);
@@ -193,17 +211,7 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                 git_log::emit_log(writer, context);
             }
         }
-        PanelId::Terminal => {
-            terminal::emit(
-                writer,
-                context,
-                &context.view.terminal,
-                context.shell.active_input
-                    == crate::workbench_app::shell_state::ActiveInput::Terminal,
-                command_action(context, Command::FocusTerminal),
-                Some(context.routes.switch_terminal_session),
-            );
-        }
+        PanelId::Terminal => emit_terminal_panel(writer, context),
         PanelId::Problems => {
             let (scope, counts_pair, items) = if context.shell.problems_project {
                 (

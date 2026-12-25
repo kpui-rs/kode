@@ -357,11 +357,6 @@ impl KodeWorkbench {
         Ok(true)
     }
 
-    /// Inserts a newline transaction at the active cursor.
-    pub(crate) fn insert_newline_at_cursor(&mut self) -> Result<(), String> {
-        self.insert_text_at_cursor("\n")
-    }
-
     /// Inserts tab indentation spaces at the active cursor.
     pub(crate) fn insert_tab_at_cursor(&mut self, tab_spaces: u8) -> Result<(), String> {
         let spaces = " ".repeat(usize::from(tab_spaces.max(1)));
