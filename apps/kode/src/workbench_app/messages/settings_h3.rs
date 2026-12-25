@@ -118,6 +118,10 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
                 kode_core::i18n::LocaleId::ZhCn
             };
             crate::workbench_app::i18n::set_app_locale(locale);
+            state.shell.commit_composer.refresh_placeholder();
+            if let Ok(controller) = state.controller.try_borrow() {
+                state.shell.settings.lsp_status_label = controller.lsp_status_label();
+            }
             state.shell.notice = None;
             Ok(())
         }

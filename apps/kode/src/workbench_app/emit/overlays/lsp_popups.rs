@@ -5,6 +5,7 @@
 
 pub(crate) mod extra;
 
+use kode_core::i18n::ArgValue;
 use kode_lsp::{CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill, LspTrustPrompt};
 use kpui::kernel::RegisterError;
 use kpui::kit::Anchored;
@@ -19,6 +20,7 @@ use kpui::types::{Color, Corners, StateMask};
 use super::super::common::{RenderContext, command_action, key, text_button};
 use super::context_menu::solve_anchor_point;
 use crate::workbench_app::chrome::{column, grow, row, tokens};
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -203,12 +205,12 @@ pub(crate) fn emit_trust_consent_dialog(
     let dialog = key("kode/lsp/trust/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);
     writer.on_click(command_action(context, Command::Noop));
-    let heading = crate::workbench_app::i18n::tr_args(
+    let heading = tr_args(
         "editor-lsp-trust-heading",
-        &[("name", kode_core::i18n::ArgValue::Str(&prompt.server_name))],
+        &[("name", ArgValue::Str(&prompt.server_name))],
     );
     writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
-    let trust_prompt = crate::workbench_app::i18n::tr("editor-lsp-trust-prompt");
+    let trust_prompt = tr("editor-lsp-trust-prompt");
     writer.text_styled(dialog.child(2), context.styles.text.muted, &trust_prompt);
     let exe_path = prompt.resolved_path.to_string_lossy();
     writer.container(dialog.child(3), styles.path_box, |writer| {
@@ -216,16 +218,16 @@ pub(crate) fn emit_trust_consent_dialog(
     });
     let raw_ws = prompt.workspace_root.to_string_lossy();
     let display_ws = raw_ws.strip_prefix(r"\\?\").unwrap_or(&raw_ws);
-    let workspace_label = crate::workbench_app::i18n::tr_args(
+    let workspace_label = tr_args(
         "editor-lsp-trust-workspace",
-        &[("path", kode_core::i18n::ArgValue::Str(display_ws))],
+        &[("path", ArgValue::Str(display_ws))],
     );
     writer.text_styled(dialog.child(5), context.styles.text.dim, &workspace_label);
     writer.container(
         dialog.child(6),
         context.styles.shell.frame.fit_row,
         |writer| {
-            let approve_label = crate::workbench_app::i18n::tr("editor-lsp-trust-approve");
+            let approve_label = tr("editor-lsp-trust-approve");
             text_button(
                 writer,
                 dialog.child(7),
@@ -238,7 +240,7 @@ pub(crate) fn emit_trust_consent_dialog(
                 context.styles.text.white,
                 approve,
             );
-            let deny_label = crate::workbench_app::i18n::tr("common-cancel");
+            let deny_label = tr("common-cancel");
             text_button(
                 writer,
                 dialog.child(8),
@@ -274,11 +276,22 @@ pub(crate) fn emit_lsp_status_pill(
         LspPillKind::Idle | LspPillKind::Indexing => (styles.status_pill, IconId::Info),
         _ => (styles.status_pill, IconId::Info),
     };
+    let label = if pill.kind == LspPillKind::Issues {
+        tr_args(
+            pill.label_key,
+            &[
+                ("errors", ArgValue::Int(pill.error_count as i64)),
+                ("warnings", ArgValue::Int(pill.warning_count as i64)),
+            ],
+        )
+    } else {
+        tr(pill.label_key)
+    };
     let node = key("kode/statusbar/lsp-pill");
     writer.begin_container(node, pill_style);
     writer.on_click(on_click);
     writer.icon(node.child(1), icon, styles.status_pill_ink);
-    writer.text_styled(node.child(2), styles.status_pill_ink, &pill.label);
+    writer.text_styled(node.child(2), styles.status_pill_ink, &label);
     writer.end();
 }
 

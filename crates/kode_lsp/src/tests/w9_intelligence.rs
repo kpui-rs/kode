@@ -252,50 +252,14 @@ fn diagnostic_spans_and_position_lookup_respect_priority_and_utf8() {
 #[test]
 fn status_pill_formats_all_lifecycle_states() {
     let cases = [
-        (
-            false,
-            false,
-            false,
-            None,
-            0,
-            0,
-            LspPillKind::Untrusted,
-            "未信任",
-        ),
-        (true, false, false, None, 0, 0, LspPillKind::Idle, "未启动"),
-        (
-            true,
-            true,
-            true,
-            None,
-            0,
-            0,
-            LspPillKind::Indexing,
-            "索引中",
-        ),
-        (true, true, false, None, 0, 0, LspPillKind::Ready, "就绪"),
-        (
-            true,
-            true,
-            false,
-            None,
-            2,
-            5,
-            LspPillKind::Issues,
-            "错误 2 · 警告 5",
-        ),
-        (
-            true,
-            false,
-            false,
-            Some("exited with code 1"),
-            0,
-            0,
-            LspPillKind::Fault,
-            "故障",
-        ),
+        (false, false, false, None, 0, 0, LspPillKind::Untrusted, "statusbar-untrusted", "statusbar-lsp-untrusted-tip"),
+        (true, false, false, None, 0, 0, LspPillKind::Idle, "statusbar-lsp-idle", "statusbar-lsp-idle-tip"),
+        (true, true, true, None, 0, 0, LspPillKind::Indexing, "statusbar-lsp-indexing", "statusbar-lsp-indexing-tip"),
+        (true, true, false, None, 0, 0, LspPillKind::Ready, "statusbar-lsp-ready", "statusbar-lsp-ready-tip"),
+        (true, true, false, None, 2, 5, LspPillKind::Issues, "statusbar-lsp-issues", "statusbar-lsp-issues-tip"),
+        (true, false, false, Some("exited with code 1"), 0, 0, LspPillKind::Fault, "statusbar-lsp-fault", "statusbar-lsp-fault-tip"),
     ];
-    for (trusted, running, indexing, fault, errors, warnings, kind, label) in cases {
+    for (trusted, running, indexing, fault, errors, warnings, kind, label_key, tip_key) in cases {
         let pill = LspStatusPill::from_input(LspPillInput {
             trusted,
             running,
@@ -306,6 +270,9 @@ fn status_pill_formats_all_lifecycle_states() {
             warnings,
         });
         assert_eq!(pill.kind, kind);
-        assert_eq!(pill.label, label);
+        assert_eq!(pill.label_key, label_key);
+        assert_eq!(pill.tooltip_key, tip_key);
+        assert_eq!(pill.server_name, "rust-analyzer");
+        assert_eq!(pill.fault_reason.as_deref(), fault);
     }
 }

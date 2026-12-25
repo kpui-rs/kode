@@ -40,7 +40,7 @@ impl LocaleId {
     pub const fn native_name(self) -> &'static str {
         match self {
             Self::EnUs => "English (US)",
-            Self::ZhCn => "简体中文",
+            Self::ZhCn => "简体中文", // I18N-ALLOW: locale endonym
         }
     }
 
