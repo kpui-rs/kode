@@ -98,7 +98,7 @@ function New-ScratchCase {
     $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     [System.IO.File]::WriteAllText((Join-Path $ws 'hello.txt'), "hello kode e2e`nsecond line`nthird line`n", $utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $ws 'README.md'), "# Kode E2E Scratch`n`nSample markdown file.`n", $utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $srcDir 'main.rs'), "fn main() {`n    let greeting = `"kpui`";`n    println!(`"{greeting}`");`n}`n", $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $srcDir 'main.rs'), "// syntax highlight comment probe`npub fn main() {`n    let greeting = `"kpui`";`n    println!(`"{greeting}`");`n}`n", $utf8NoBom)
     [System.IO.File]::WriteAllText(
         (Join-Path $udd 'settings.jsonc'),
         "// Isolated E2E scratch config`n{`n  `"editor.fontSize`": 16`n}`n",
