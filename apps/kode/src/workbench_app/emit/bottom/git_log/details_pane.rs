@@ -8,7 +8,7 @@ use kpui::prelude::{IconId, NodeKey, SlotWriter};
 use super::super::super::common::{RenderContext, g3_action, icon_source_button, spacer};
 use crate::icons::KodeIcon;
 use super::graph_lanes_ui::truncate_width;
-use super::w9_types::VirtualUncommittedRow;
+use super::log_models::VirtualUncommittedRow;
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::G3Command;
 

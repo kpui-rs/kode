@@ -9,7 +9,7 @@ use super::quick_open::{
     QuickOpenInputOutcome, handle_quick_open_key, handle_quick_open_text, match_quick_open_shortcut,
 };
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::messages::reduce_w8::{
+use crate::workbench_app::messages::search_quick_open::{
     apply_quick_open_accept, open_quick_open, sync_quick_open_after_workspace_switch,
 };
 
@@ -138,10 +138,10 @@ pub(super) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
         state.shell.settings_open = false;
         changed = true;
     }
-    if super::w10_bridge::dismiss_top_w10_overlay(state) {
+    if super::chrome_shortcuts::dismiss_top_w10_overlay(state) {
         changed = true;
     }
-    if super::w9_bridge::dismiss_top_w9_overlay(state) {
+    if super::diff_lsp_events::dismiss_top_w9_overlay(state) {
         changed = true;
     }
     changed
@@ -192,7 +192,7 @@ fn handle_rename_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
         super::VK_ESCAPE => state.shell.w6.explorer_rename_prompt = None,
         super::VK_RETURN => {
             if let Err(err) =
-                crate::workbench_app::messages::reduce_w8_ops::confirm_explorer_rename(state)
+                crate::workbench_app::messages::explorer_tabs_ops::confirm_explorer_rename(state)
             {
                 state.shell.notice = Some(err);
             }
@@ -213,7 +213,7 @@ fn handle_trash_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
         super::VK_ESCAPE => state.shell.w6.explorer_trash_confirm = None,
         super::VK_RETURN => {
             if let Err(err) =
-                crate::workbench_app::messages::reduce_w8_ops::confirm_explorer_trash(state)
+                crate::workbench_app::messages::explorer_tabs_ops::confirm_explorer_trash(state)
             {
                 state.shell.notice = Some(err);
             }

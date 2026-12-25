@@ -155,7 +155,7 @@ pub(super) fn try_reduce_w8(
             state.shell.w6.rebase_dialog = None;
             Ok(Some(WorkbenchMsg::CloseOverlays))
         }
-        other => super::reduce_w8_ops::try_reduce_w8_ops(state, other),
+        other => super::explorer_tabs_ops::try_reduce_w8_ops(state, other),
     }
 }
 

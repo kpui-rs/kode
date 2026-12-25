@@ -16,9 +16,9 @@ mod search_replace;
 pub(crate) mod split_groups;
 mod startup;
 mod view;
-mod w8_split_view;
-mod w8_state;
-mod w9_state;
+mod split_view;
+mod workspace_dialog_state;
+mod git_log_overlay_state;
 mod workspace;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -48,7 +48,7 @@ pub(crate) use self::git_log::{
     GitLogViewData,
 };
 pub(crate) use self::view::CommittedPaneHeights;
-pub(crate) use self::w8_split_view::SecondaryPaneView;
+pub(crate) use self::split_view::SecondaryPaneView;
 use super::clipboard::FileClipboard;
 #[cfg(test)]
 use super::commands::CommandDispatchState;
@@ -109,7 +109,7 @@ pub(crate) struct KodeWorkbench {
     visible_cols: usize,
     last_terminal_rows: usize,
     pane_heights: CommittedPaneHeights,
-    w8: w8_state::Wave8ControllerState,
+    w8: workspace_dialog_state::Wave8ControllerState,
     startup: startup::StartupHydrationState,
 }
 

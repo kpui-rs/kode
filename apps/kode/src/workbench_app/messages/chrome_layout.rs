@@ -164,16 +164,16 @@ pub(super) fn try_reduce_w10(
     let WorkbenchMsg::W10(msg) = message else {
         return Ok(Some(message));
     };
-    reduce_w10(state, msg)?;
+    chrome_layout(state, msg)?;
     Ok(None)
 }
 
 #[cfg(test)]
 pub(crate) fn reduce_w10_for_test(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
-    reduce_w10(state, msg)
+    chrome_layout(state, msg)
 }
 
-fn reduce_w10(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
+fn chrome_layout(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
     match msg {
         W10Msg::OpenStripeMenu(raw_panel) => {
             if let Some(panel) = PanelId::from_raw(raw_panel) {

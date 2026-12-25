@@ -10,7 +10,7 @@ use kpui::prelude::EventCtx;
 
 use crate::workbench_app::controller::DIFF_HORIZONTAL_SCROLL_COLS;
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::messages::reduce_w9::jump_diff_to_source;
+use crate::workbench_app::messages::git_log_lsp::jump_diff_to_source;
 use crate::workbench_app::shell_state::{ActiveInput, ScrollRegion};
 
 const VK_ESCAPE: u32 = 0x1B;

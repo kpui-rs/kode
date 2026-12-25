@@ -210,10 +210,10 @@ impl KodeWorkbench {
         Option<Arc<SharedGitService>>,
         crate::workbench_app::git::GitPanel,
         super::GitLogController,
-        super::w8_state::Wave8ControllerState,
+        super::workspace_dialog_state::Wave8ControllerState,
         StartupHydrationState,
     ) {
-        let recent = super::w8_state::Wave8ControllerState::recent_store_path();
+        let recent = super::workspace_dialog_state::Wave8ControllerState::recent_store_path();
         if eager_sync {
             let service = resolve_git_dirs(root)
                 .ok()
@@ -226,12 +226,12 @@ impl KodeWorkbench {
                 root.to_path_buf(),
                 service.clone(),
             );
-            let w8 = super::w8_state::Wave8ControllerState::new(root.to_path_buf(), recent);
+            let w8 = super::workspace_dialog_state::Wave8ControllerState::new(root.to_path_buf(), recent);
             (service, git, git_log, w8, StartupHydrationState::idle())
         } else {
             let git = crate::workbench_app::git::GitPanel::new_lazy(root.to_path_buf(), None);
             let git_log = super::GitLogController::new_lazy(root.to_path_buf(), None);
-            let w8 = super::w8_state::Wave8ControllerState::new_lazy(root.to_path_buf(), recent);
+            let w8 = super::workspace_dialog_state::Wave8ControllerState::new_lazy(root.to_path_buf(), recent);
             (None, git, git_log, w8, StartupHydrationState::pending())
         }
     }

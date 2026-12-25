@@ -7,7 +7,7 @@ use kpui::prelude::{NodeKey, Point, Px, Rect, Route, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, spacer};
 use super::super::super::overlays::context_menu::solve_anchor_point;
-use super::w9_types::{
+use super::log_models::{
     CommitContextMenuState, CommitMenuAction, DestructiveResetGuard, GitLogFilterDropdown,
     RepoOpBannerModel,
 };

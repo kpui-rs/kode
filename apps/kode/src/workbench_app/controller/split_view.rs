@@ -1,10 +1,10 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Secondary split-pane view projection keeping `controller/w8_state.rs` and `emit/editor.rs` compact.
+//! Secondary split-pane view projection keeping `controller/workspace_dialog_state.rs` and `emit/editor.rs` compact.
 
-#[path = "w8_replace_ops.rs"]
-mod w8_replace_ops;
+#[path = "search_replace_ops.rs"]
+mod search_replace_ops;
 
 use kpui::prelude::{Px, Size};
 

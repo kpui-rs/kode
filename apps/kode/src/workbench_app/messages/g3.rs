@@ -272,7 +272,7 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
             c.git_log_mut().toggle_word_wrap();
             Ok(())
         }),
-        G3Command::DiffJumpToSource => super::reduce_w9::jump_diff_to_source(state),
+        G3Command::DiffJumpToSource => super::git_log_lsp::jump_diff_to_source(state),
         other => reduce_git_log_command(state, other),
     }
 }

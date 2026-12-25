@@ -13,7 +13,7 @@ static NEXT_RESET_REF_SEQ: AtomicU64 = AtomicU64::new(1);
 use kode_git::{GitCliRepo, RepoOpState, detect_repo_op_state};
 
 use super::virtual_row::capture_virtual_uncommitted;
-pub(super) use crate::workbench_app::emit::bottom::git_log::w9_types::{
+pub(super) use crate::workbench_app::emit::bottom::git_log::log_models::{
     CommitContextMenuState, CommitMenuAction, DestructiveResetGuard, RepoOpBannerModel,
 };
 

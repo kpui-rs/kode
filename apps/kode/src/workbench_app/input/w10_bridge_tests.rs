@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Unit tests for `w10_bridge` tooltip dismissal re-emit and committed-bounds targeting.
+//! Unit tests for `chrome_shortcuts` tooltip dismissal re-emit and committed-bounds targeting.
 
 use super::{try_handle_w10_event, update_hover_tooltip};
 use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
