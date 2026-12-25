@@ -116,42 +116,84 @@ function Invoke-CaseE2E05EditorLarge {
     try {
         if ($null -eq $launch.WindowId) { return New-CaseResult -Id 'E2E-05' -Status 'FAIL' -DurationMs $sw.ElapsedMilliseconds -Reason 'window_timeout' }
         Start-Sleep -Milliseconds 400
-        $s1 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; include_accessibility_tree = $true }
-        $tok = Find-TokenByRegex -Snapshot $s1 -Pattern 'TreeItem "large_100k\.txt"'
-        $openMs = -1
-        if ($null -ne $tok) {
-            Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
-            Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
-            $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle([System.IntPtr]::new([long]$launch.WindowId))
-            $tabCond = [System.Windows.Automation.AndCondition]::new(
-                [System.Windows.Automation.PropertyCondition]::new(
-                    [System.Windows.Automation.AutomationElement]::NameProperty,
-                    'large_100k.txt'
-                ),
-                [System.Windows.Automation.PropertyCondition]::new(
-                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-                    [System.Windows.Automation.ControlType]::TabItem
-                )
+        Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+        Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+        if (-not ('KpuiE2EClick' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class KpuiE2EClick {
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+    public static IntPtr MakeLParam(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
+}
+'@
+        }
+        $hwnd = [System.IntPtr]::new([long]$launch.WindowId)
+        $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+        $treeItemCond = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty,
+                'large_100k.txt'
+            ),
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::TreeItem
             )
-            $openSw = [System.Diagnostics.Stopwatch]::StartNew()
-            $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $tok }
-            # Use in-process UIA FindFirst to avoid charging cua-driver CLI spawn time against open latency.
-            for ($i = 0; $i -lt 200; $i++) {
-                $hit = $rootEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $tabCond)
-                if ($null -ne $hit) {
-                    break
-                }
-                Start-Sleep -Milliseconds 10
+        )
+        $tabCond = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty,
+                'large_100k.txt'
+            ),
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::TabItem
+            )
+        )
+        $treeEl = $null
+        for ($i = 0; $i -lt 50; $i++) {
+            $treeEl = $rootEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $treeItemCond)
+            if ($null -ne $treeEl) {
+                break
             }
-            $openSw.Stop()
-            $openMs = [int]$openSw.ElapsedMilliseconds
+            Start-Sleep -Milliseconds 50
+        }
+        $openMs = -1
+        $tabOpened = $false
+        $rectOk = $false
+        if ($null -ne $treeEl) {
+            $rect = $treeEl.Current.BoundingRectangle
+            if (-not $rect.IsEmpty -and $rect.Width -gt 0 -and $rect.Height -gt 0) {
+                $rectOk = $true
+                $pt = New-Object KpuiE2EClick+POINT
+                $pt.X = [int]($rect.Left + $rect.Width / 2)
+                $pt.Y = [int]($rect.Top + $rect.Height / 2)
+                [void][KpuiE2EClick]::ScreenToClient($hwnd, [ref]$pt)
+                $lParam = [KpuiE2EClick]::MakeLParam($pt.X, $pt.Y)
+                # Dispatch click via PostMessage and poll UIA in-process so neither cua-driver spawn nor UIA Invoke round-trip masks app open latency.
+                $openSw = [System.Diagnostics.Stopwatch]::StartNew()
+                [void][KpuiE2EClick]::PostMessage($hwnd, 0x0201, [IntPtr]1, $lParam)
+                [void][KpuiE2EClick]::PostMessage($hwnd, 0x0202, [IntPtr]0, $lParam)
+                for ($i = 0; $i -lt 200; $i++) {
+                    $hit = $rootEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $tabCond)
+                    if ($null -ne $hit) {
+                        $tabOpened = $true
+                        break
+                    }
+                    Start-Sleep -Milliseconds 10
+                }
+                $openSw.Stop()
+                $openMs = [int]$openSw.ElapsedMilliseconds
+            }
         }
         $shot = Join-Path $ShotDir "E2E-05-$Backend-en-US.png"
         $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shot; include_accessibility_tree = $true }
         $alive = ($null -ne (Get-Process -Id $launch.Pid -ErrorAction SilentlyContinue)) -and ($null -ne $s2.PSObject.Properties['tree_markdown'])
-        $withinBudget = ($openMs -ge 0) -and ($openMs -lt 500)
-        $status = if ($alive -and $withinBudget) { 'PASS' } else { 'FAIL' }
-        $reason = if (-not $alive) { 'process_exited' } elseif (-not $withinBudget) { "open_slow_${openMs}ms" } else { '' }
+        $withinBudget = $tabOpened -and ($openMs -ge 0) -and ($openMs -lt 500)
+        $status = if ($alive -and $rectOk -and $withinBudget) { 'PASS' } else { 'FAIL' }
+        $reason = if (-not $alive) { 'process_exited' } elseif ($null -eq $treeEl) { 'tree_item_not_found' } elseif (-not $rectOk) { 'tree_item_empty_rect' } elseif (-not $tabOpened) { 'tab_not_opened' } elseif (-not $withinBudget) { "open_slow_${openMs}ms" } else { '' }
         return New-CaseResult -Id 'E2E-05' -Status $status -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail "large_100k_open_ms=$openMs (budget <500ms)" -Screenshots @($shot) -Metrics @{ large_100k_open_ms = $openMs }
     } finally {
         $null = Stop-OwnPid -ProcessId $launch.Pid -Session $sess
