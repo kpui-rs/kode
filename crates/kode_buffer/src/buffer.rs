@@ -72,6 +72,8 @@ pub struct TextBuffer {
     pub(crate) saved_state_revision: DocumentRevision,
     pub(crate) next_state: Option<HistoryStateId>,
     pub(crate) saved_metadata: MetadataSnapshot,
+    pub(crate) saved_content_digest: Option<(u64, u64)>,
+    pub(crate) content_matches_saved: bool,
     pub(crate) orphaned_deleted: bool,
     pub(crate) external_fingerprint: Option<FileFingerprint>,
     pub(crate) backing_path: Option<PathBuf>,
@@ -219,7 +221,8 @@ impl TextBuffer {
     pub fn is_dirty(&self) -> bool {
         self.effective_meta_dirty()
             || self.orphaned_deleted
-            || self.effective_saved_state() != Some(self.current_state)
+            || (!self.content_matches_saved
+                && self.effective_saved_state() != Some(self.current_state))
     }
     /// Returns whether an active save session pins this exact history state.
     pub(crate) fn is_inflight_pinned(&self, state: HistoryStateId) -> bool {
