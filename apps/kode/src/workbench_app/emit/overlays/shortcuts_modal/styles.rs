@@ -12,16 +12,11 @@ use kpui::style::tokens::{FontScale, RadiusScale, SpacingScale};
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
-use crate::workbench_app::chrome::{column, grow, row};
+use crate::workbench_app::chrome::{column, grow, row, tokens};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-const STEP_2: Px = Px(2.0); // TOKEN-ALLOW: sub-4px compact modal spacing
-const STEP_5: Px = Px(5.0); // TOKEN-ALLOW: intermediate corner radius between s4 and s6
-const STEP_10: Px = Px(10.0); // TOKEN-ALLOW: intermediate radius/padding between s8 and s12
 const STEP_14: Px = Px(14.0); // TOKEN-ALLOW: intermediate modal card padding
-const FONT_HEADER: Px = Px(11.5); // TOKEN-ALLOW: compact modal category header size
-const FONT_TITLE: Px = Px(12.5); // TOKEN-ALLOW: compact modal card title size
 const HEADER_HEIGHT: Px = Px(22.0); // TOKEN-ALLOW: category header row height
 const SEARCH_HEIGHT: Px = Px(30.0); // TOKEN-ALLOW: search input row height
 const CARD_WIDTH: Px = Px(580.0); // TOKEN-ALLOW: shortcut cheat sheet modal width
@@ -55,10 +50,10 @@ impl ShortcutsModalStyles {
             setup,
             grow(),
             HEADER_HEIGHT,
-            Edges::new(sp.s4(), sp.s4(), STEP_2, sp.s4()),
+            Edges::new(sp.s4(), sp.s4(), tokens::STEP_2, sp.s4()),
             PaintStyle::new()
                 .with_foreground(ColorVal::literal(colors.accent))
-                .with_font_size(FONT_HEADER),
+                .with_font_size(tokens::FONT_STATUS),
         )?;
         let row_style = intern_hover_row(setup, colors)?;
         let row_ink = intern_style(
@@ -150,8 +145,8 @@ fn intern_modal_card(
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(colors.popup_border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(STEP_10))
-                    .with_font_size(FONT_TITLE),
+                    .with_corner_radii(Corners::all(tokens::STEP_10))
+                    .with_font_size(tokens::FONT_TITLE),
             ),
     )
 }
@@ -170,7 +165,7 @@ fn intern_search_box(
                 row(
                     grow(),
                     Sizing::Fixed(SEARCH_HEIGHT),
-                    Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
+                    Edges::new(Px(0.0), tokens::STEP_10, Px(0.0), tokens::STEP_10),
                     AlignItems::Center,
                 )
                 .with_gap(sp.s8()),
@@ -251,7 +246,7 @@ fn intern_close_button(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_muted))
-                    .with_corner_radii(Corners::all(STEP_5)),
+                    .with_corner_radii(Corners::all(tokens::STEP_5)),
             )
             .with_variants(variants)
             .with_cursor(CursorIcon::Pointer)

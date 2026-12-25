@@ -32,48 +32,18 @@ const MERGE_RING_GAP_PX: f32 = 1.5;
 /// Center dot radius inside double-ring merge commit nodes.
 const MERGE_DOT_RADIUS_PX: Px = Px(2.0); // TOKEN-ALLOW: merge commit inner dot radius
 
-/// SSOT 10-lane palette for `Kode Dark` (from `docs/blueprint/02-VISUAL-SYSTEM-AND-DESIGN-TOKENS.md` section 4.2.1).
-pub(crate) const KODE_DARK_LANE_HEX: [u32; MAX_VISIBLE_LANES] = [
-    0x4C9EFF, // TOKEN-ALLOW: Lane 0 canonical graph palette (5.21:1 vs #292A30)
-    0x75C2B3, // TOKEN-ALLOW: Lane 1 canonical graph palette (6.90:1)
-    0xE0C24C, // TOKEN-ALLOW: Lane 2 canonical graph palette (8.17:1)
-    0xF97BB0, // TOKEN-ALLOW: Lane 3 canonical graph palette (5.78:1)
-    0xDBB8FF, // TOKEN-ALLOW: Lane 4 canonical graph palette (8.39:1)
-    0x82E6FF, // TOKEN-ALLOW: Lane 5 canonical graph palette (10.02:1)
-    0x73BD79, // TOKEN-ALLOW: Lane 6 canonical graph palette (6.32:1)
-    0xFFA245, // TOKEN-ALLOW: Lane 7 canonical graph palette (7.16:1)
-    0xFF806C, // TOKEN-ALLOW: Lane 8 canonical graph palette (5.83:1)
-    0xCF84CF, // TOKEN-ALLOW: Lane 9 canonical graph palette (5.35:1)
-];
-
-/// SSOT 10-lane palette for `Kode Light` (from `docs/blueprint/02-VISUAL-SYSTEM-AND-DESIGN-TOKENS.md` section 4.2.1).
-pub(crate) const KODE_LIGHT_LANE_HEX: [u32; MAX_VISIBLE_LANES] = [
-    0x0066D6, // TOKEN-ALLOW: Lane 0 canonical light graph palette (5.42:1 vs #FFFFFF)
-    0x1F7A38, // TOKEN-ALLOW: Lane 1 canonical light graph palette (5.39:1)
-    0x8A6200, // TOKEN-ALLOW: Lane 2 canonical light graph palette (5.49:1)
-    0x9B2393, // TOKEN-ALLOW: Lane 3 canonical light graph palette (6.87:1)
-    0x5B21B6, // TOKEN-ALLOW: Lane 4 canonical light graph palette (8.98:1)
-    0x0E6B7A, // TOKEN-ALLOW: Lane 5 canonical light graph palette (6.17:1)
-    0x166534, // TOKEN-ALLOW: Lane 6 canonical light graph palette (7.13:1)
-    0xB45309, // TOKEN-ALLOW: Lane 7 canonical light graph palette (5.02:1)
-    0xC41A16, // TOKEN-ALLOW: Lane 8 canonical light graph palette (5.99:1)
-    0x7E22CE, // TOKEN-ALLOW: Lane 9 canonical light graph palette (6.98:1)
-];
-
 /// Returns the WCAG-verified SSOT color for `lane_index` on dark or light card backgrounds.
+///
+/// Reuses `crate::theme::kode_theme_presets::{lanes_dark, lanes_light}` instead of duplicating hex tables.
 #[must_use]
 pub(crate) fn lane_color(lane_index: u8, is_dark: bool, alpha: f32) -> Color {
     let table = if is_dark {
-        &KODE_DARK_LANE_HEX
+        crate::theme::kode_theme_presets::lanes_dark()
     } else {
-        &KODE_LIGHT_LANE_HEX
+        crate::theme::kode_theme_presets::lanes_light()
     };
-    let hex = table[(lane_index as usize) % MAX_VISIBLE_LANES];
-    let r = ((hex >> 16) & 0xFF) as u8;
-    let g = ((hex >> 8) & 0xFF) as u8;
-    let b = (hex & 0xFF) as u8;
-    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color::from_rgba8_unpremultiplied(r, g, b, a) // TOKEN-ALLOW: unpacks SSOT 10-lane hex table
+    let base = table[(lane_index as usize) % MAX_VISIBLE_LANES];
+    kpui::kit::with_alpha(base, alpha.clamp(0.0, 1.0))
 }
 
 /// Visual stroke parameters resolved for one edge after applying hover highlight state.

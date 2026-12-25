@@ -27,8 +27,6 @@ const LSP_HOVER_MAX_W: Px = Px(420.0); // TOKEN-ALLOW: hover card max width
 const LSP_HOVER_MAX_H: Px = Px(220.0); // TOKEN-ALLOW: hover card popup height bound
 const LSP_COMPLETION_MAX_W: Px = Px(340.0); // TOKEN-ALLOW: completion popup max width
 const LSP_COMPLETION_MAX_H: Px = Px(220.0); // TOKEN-ALLOW: completion popup height bound
-const LSP_CARD_PAD: Px = Px(8.0); // TOKEN-ALLOW: matches SpacingScale::s8
-const LSP_CARD_GAP: Px = Px(5.0); // TOKEN-ALLOW: matches chrome::tokens::STEP_5
 
 /// Pre-registered Wave 8.5 style bundle for LSP hover, completion, trust dialog, and status pill.
 #[derive(Clone, Copy, Debug)]
@@ -312,10 +310,10 @@ fn intern_card(
                             min: Px(0.0),
                             max: Px(max_height),
                         },
-                        Edges::all(LSP_CARD_PAD),
+                        Edges::all(tokens::spacing().s8()),
                         AlignItems::Stretch,
                     )
-                    .with_gap(LSP_CARD_GAP),
+                    .with_gap(tokens::STEP_5),
                 )
                 .with_paint(
                     PaintStyle::new()

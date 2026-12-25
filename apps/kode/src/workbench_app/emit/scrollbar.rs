@@ -4,16 +4,17 @@
 //! Overlay proportional scrollbars with hover widen/brighten styles and pure drag geometry.
 
 use kpui::kernel::RegisterError;
-use kpui::kit::Anchored;
+use kpui::kit::{Anchored, with_alpha};
 use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, NodeKey, PaintOverride,
     PaintStyle, Px, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState,
     VariantSet,
 };
+use kpui::style::tokens::RadiusScale;
 use kpui::types::{Color, Corners, StateMask};
 
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 /// Overlay scrollbar track hit width in logical pixels (v5 `SCROLLBAR_HIT`).
 pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 12.0;
@@ -116,11 +117,11 @@ impl ScrollbarStyles {
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
-        let [r, g, b, _] = colors.text_dim.to_rgba8_premul();
-        let thumb_rest = rgba(r, g, b, 108);
-        let thumb_hover = rgba(r, g, b, 185);
-        let thumb_active = rgba(r, g, b, 232);
-        let track_hover = rgba(r, g, b, 26);
+        let rad = RadiusScale::default();
+        let thumb_rest = with_alpha(colors.text_dim, 108.0 / 255.0);
+        let thumb_hover = with_alpha(colors.text_dim, 185.0 / 255.0);
+        let thumb_active = with_alpha(colors.text_dim, 232.0 / 255.0);
+        let track_hover = with_alpha(colors.text_dim, 26.0 / 255.0);
 
         let track = intern(
             setup,
@@ -139,7 +140,7 @@ impl ScrollbarStyles {
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(thumb_rest))
-                        .with_corner_radii(Corners::all(Px(4.0))),
+                        .with_corner_radii(Corners::all(rad.sm())),
                 )
                 .with_variants(
                     VariantSet::new().with_rule(
@@ -170,7 +171,7 @@ impl ScrollbarStyles {
                         .with_foreground(ColorVal::INHERIT)
                         .with_border_color(ColorVal::literal(thumb_rest))
                         .with_border_widths(Edges::all(Px(0.0)))
-                        .with_corner_radii(Corners::all(Px(3.0))),
+                        .with_corner_radii(Corners::all(rad.pill())),
                 )
                 .with_variants(
                     VariantSet::new()
