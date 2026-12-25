@@ -173,11 +173,13 @@ impl Application for WorkbenchApp {
         else {
             return;
         };
-        let notice = state
-            .0
-            .shell
-            .notice
+        let backend_notice = self
+            .backend_bridge
+            .as_ref()
+            .and_then(crate::fixture::host::BackendBridge::active_notice);
+        let notice = backend_notice
             .as_deref()
+            .or(state.0.shell.notice.as_deref())
             .or(frame.service_error.as_deref());
         let active_preset = crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id).unwrap_or_else(|| state.0.shell.theme.preset());
         let context = RenderContext {
