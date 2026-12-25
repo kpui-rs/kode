@@ -9,10 +9,11 @@ use kpui::prelude::{AppSetup, DisplayMode, Edges, LayoutStyle, Px, Sizing, Style
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::Color;
 
+use super::super::tokens::{self, DIALOG_MAX_H, MENU_MAX_W, MENU_MIN_W, STEP_2};
 use super::super::{centered, column, container, grow, grow_max, grow_min_zero, padding, row};
 use super::ControlStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 type StyleTuple2 = (StyleId, StyleId);
 type StyleTuple3 = (StyleId, StyleId, StyleId);
@@ -89,6 +90,8 @@ fn register_settings(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple2, RegisterError> {
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     let clip = kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip);
     Ok((
         elevated_card(
@@ -102,9 +105,9 @@ fn register_settings(
             .with_overflow(clip),
             colors.popup,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
             colors.popup_border,
-            Px(12.0),
+            rad.xl(),
             kpui::style::Elevation::Modal,
         )?,
         container(
@@ -118,7 +121,7 @@ fn register_settings(
             .with_overflow(clip),
             colors.popup,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
     ))
 }
@@ -128,13 +131,16 @@ fn register_overlays(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple3, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     Ok((
         container(
             setup,
-            centered(column(grow(), grow(), padding(12.0), AlignItems::Center)),
-            rgba(0, 0, 0, 120),
+            centered(column(grow(), grow(), padding(sp.s12().0), AlignItems::Center)),
+            kpui::kit::with_alpha(Color::BLACK, 120.0 / 255.0),
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
         elevated_card(
             setup,
@@ -142,36 +148,36 @@ fn register_overlays(
                 grow_max(420.0),
                 Sizing::MinMax {
                     min: Px(0.0),
-                    max: Px(600.0),
+                    max: DIALOG_MAX_H,
                 },
                 padding(18.0),
                 AlignItems::Stretch,
             )
-            .with_gap(Px(12.0)),
+            .with_gap(sp.s12()),
             colors.popup,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
             colors.popup_border,
-            Px(12.0),
+            rad.xl(),
             kpui::style::Elevation::Modal,
         )?,
         elevated_card(
             setup,
             column(
                 Sizing::MinMax {
-                    min: Px(180.0),
-                    max: Px(296.0),
+                    min: MENU_MIN_W,
+                    max: MENU_MAX_W,
                 },
                 Sizing::FitContent,
-                padding(6.0),
+                padding(sp.s6().0),
                 AlignItems::Stretch,
             )
-            .with_gap(Px(2.0)),
+            .with_gap(STEP_2),
             colors.popup,
             colors.text_body,
-            Px(12.0),
+            fs.sm(),
             colors.popup_border,
-            Px(8.0),
+            rad.lg(),
             kpui::style::Elevation::Medium,
         )?,
     ))
@@ -182,6 +188,7 @@ fn register_popup_anchors(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple8, RegisterError> {
+    let fs = tokens::font_scale();
     let popup_scrim = container(
         setup,
         LayoutStyle::new()
@@ -193,7 +200,7 @@ fn register_popup_anchors(
             .with_justify_content(JustifyContent::Start),
         Color::TRANSPARENT,
         colors.text_body,
-        Px(13.0),
+        fs.base(),
     )?;
     Ok((
         popup_scrim,
@@ -214,24 +221,27 @@ fn anchored_menu_card(
     left_px: f32,
     top_px: f32,
 ) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     elevated_card(
         setup,
         column(
             Sizing::MinMax {
-                min: Px(180.0),
-                max: Px(296.0),
+                min: MENU_MIN_W,
+                max: MENU_MAX_W,
             },
             Sizing::FitContent,
-            padding(6.0),
+            padding(sp.s6().0),
             AlignItems::Stretch,
         )
-        .with_gap(Px(2.0))
+        .with_gap(STEP_2)
         .with_margin(Edges::new(Px(top_px), Px(0.0), Px(0.0), Px(left_px))),
         colors.popup,
         colors.text_body,
-        Px(12.0),
+        fs.sm(),
         colors.popup_border,
-        Px(8.0),
+        rad.lg(),
         kpui::style::Elevation::Medium,
     )
 }
@@ -286,7 +296,7 @@ fn right_anchor_wrapper(
         .with_justify_content(JustifyContent::Start),
         Color::TRANSPARENT,
         colors.text_body,
-        Px(13.0),
+        tokens::font_scale().base(),
     )
 }
 
@@ -308,6 +318,6 @@ fn bottom_right_anchor_wrapper(
         .with_justify_content(JustifyContent::End),
         Color::TRANSPARENT,
         colors.text_body,
-        Px(13.0),
+        tokens::font_scale().base(),
     )
 }

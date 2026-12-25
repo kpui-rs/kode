@@ -18,9 +18,14 @@ use kpui::style::{
 };
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::tokens::{
+    self, FONT_STATUS, FONT_SUB_XS, FONT_TITLE, HEADER_TITLE_MAX_W, HEADER_TITLE_MIN_W,
+    SETTINGS_SIDEBAR_MAX_W, SETTINGS_SIDEBAR_MIN_W, STEP_2, STEP_3, STEP_5, STEP_10,
+    TRUST_BADGE_MAX_W, TRUST_BADGE_MIN_W,
+};
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 /// Style handles shared across the 16-category `800×560` Settings Center overlay.
 #[derive(Clone, Copy, Debug)]
@@ -120,26 +125,28 @@ fn register_sidebar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<SidebarStyles, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     let (header, header_group, header_title, header_btn) = register_header(setup, colors)?;
     let clip = OverflowAxes::all(Overflow::Clip);
     let nav_width = Sizing::Grow {
         weight: 1.0,
-        min: Some(Px(148.0)),
-        max: Some(Px(200.0)),
+        min: Some(SETTINGS_SIDEBAR_MIN_W),
+        max: Some(SETTINGS_SIDEBAR_MAX_W),
     };
     let sidebar = container(
         setup,
         column(
             nav_width,
             grow_min_zero(),
-            Edges::all(Px(6.0)),
+            Edges::all(sp.s6()),
             AlignItems::Stretch,
         )
         .with_gap(Px(1.0))
         .with_overflow(clip),
         colors.dock,
         colors.text_body,
-        Px(12.0),
+        fs.sm(),
     )?;
     let (search_box, search_box_active) = register_search_boxes(setup, colors)?;
     let group_label = intern(
@@ -149,7 +156,7 @@ fn register_sidebar(
                 row(
                     grow(),
                     fixed(15.0),
-                    Edges::new(Px(2.0), Px(6.0), Px(0.0), Px(8.0)),
+                    Edges::new(STEP_2, sp.s6(), Px(0.0), sp.s8()),
                     AlignItems::Center,
                 )
                 .with_overflow(clip),
@@ -157,7 +164,7 @@ fn register_sidebar(
             .with_paint(
                 PaintStyle::new()
                     .with_foreground(ColorVal::literal(colors.text_dim))
-                    .with_font_size(Px(10.5)),
+                    .with_font_size(FONT_SUB_XS),
             ),
     )?;
     let (nav_item, nav_item_active) = register_nav_items(setup, colors)?;
@@ -179,20 +186,22 @@ fn register_header(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
     let header = card(
         setup,
         row(
             grow(),
             fixed(44.0),
-            Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(14.0)),
+            Edges::new(Px(0.0), STEP_10, Px(0.0), sp.s16()),
             AlignItems::Center,
         )
         .with_justify_content(JustifyContent::SpaceBetween)
         .with_overflow(clip),
         colors.dock,
         colors.text_body,
-        Px(13.0),
+        fs.base(),
         colors.divider,
         Px(0.0),
     )?;
@@ -204,10 +213,10 @@ fn register_header(
             no_padding(),
             AlignItems::Center,
         )
-        .with_gap(Px(6.0)),
+        .with_gap(sp.s6()),
         Color::TRANSPARENT,
         colors.text_body,
-        Px(12.5),
+        FONT_TITLE,
     )?;
     let header_title = intern(
         setup,
@@ -215,15 +224,15 @@ fn register_header(
             .with_layout(
                 LayoutStyle::new()
                     .with_width(Sizing::MinMax {
-                        min: Px(32.0),
-                        max: Px(58.0),
+                        min: HEADER_TITLE_MIN_W,
+                        max: HEADER_TITLE_MAX_W,
                     })
                     .with_height(Sizing::FitContent),
             )
             .with_paint(
                 PaintStyle::new()
                     .with_foreground(ColorVal::literal(colors.text_body))
-                    .with_font_size(Px(13.0)),
+                    .with_font_size(fs.base()),
             ),
     )?;
     let header_btn =
@@ -236,13 +245,15 @@ fn register_search_boxes(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId), RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
     let search_layout = row(
         grow(),
         fixed(26.0),
-        Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(8.0)),
+        Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s8()),
         AlignItems::Center,
     )
-    .with_gap(Px(5.0))
+    .with_gap(STEP_5)
     .with_overflow(OverflowAxes::all(Overflow::Clip));
     Ok((
         intern(
@@ -255,8 +266,8 @@ fn register_search_boxes(
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.input_border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(Px(6.0)))
-                        .with_font_size(Px(11.5)),
+                        .with_corner_radii(Corners::all(rad.md()))
+                        .with_font_size(FONT_STATUS),
                 )
                 .with_variants(VariantSet::new().with_rule(
                     StateMask::HOVER,
@@ -275,8 +286,8 @@ fn register_search_boxes(
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.accent))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(Px(6.0)))
-                        .with_font_size(Px(11.5)),
+                        .with_corner_radii(Corners::all(rad.md()))
+                        .with_font_size(FONT_STATUS),
                 )
                 .with_cursor(CursorIcon::Text)
                 .with_transition(TransitionSpec::fast()),
@@ -289,13 +300,15 @@ fn register_nav_items(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId), RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     let nav_layout = row(
         grow(),
         fixed(22.0),
-        Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
+        Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
         AlignItems::Center,
     )
-    .with_gap(Px(6.0))
+    .with_gap(sp.s6())
     .with_overflow(OverflowAxes::all(Overflow::Clip));
     Ok((
         intern(
@@ -306,8 +319,8 @@ fn register_nav_items(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_muted))
-                        .with_corner_radii(Corners::all(Px(5.0)))
-                        .with_font_size(Px(12.0)),
+                        .with_corner_radii(Corners::all(STEP_5))
+                        .with_font_size(fs.sm()),
                 )
                 .with_variants(
                     VariantSet::new()
@@ -335,8 +348,8 @@ fn register_nav_items(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(colors.accent_fill))
                         .with_foreground(ColorVal::literal(Color::WHITE))
-                        .with_corner_radii(Corners::all(Px(5.0)))
-                        .with_font_size(Px(12.0)),
+                        .with_corner_radii(Corners::all(STEP_5))
+                        .with_font_size(fs.sm()),
                 )
                 .with_variants(
                     VariantSet::new()
@@ -362,6 +375,8 @@ fn register_controls(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
     let (switch_track_off, switch_track_on, switch_knob) =
         switches::register_switches(setup, colors)?;
     let segmented_group = card(
@@ -369,44 +384,44 @@ fn register_controls(
         row(
             Sizing::FitContent,
             Sizing::FitContent,
-            Edges::all(Px(3.0)),
+            Edges::all(STEP_3),
             AlignItems::Center,
         )
-        .with_gap(Px(4.0))
+        .with_gap(sp.s4())
         .with_overflow(OverflowAxes::all(Overflow::Clip)),
         colors.input_bg,
         colors.text_body,
-        Px(11.5),
+        FONT_STATUS,
         colors.input_border,
-        Px(8.0),
+        rad.lg(),
     )?;
     let badge_layout = row(
         Sizing::MinMax {
-            min: Px(52.0),
-            max: Px(84.0),
+            min: TRUST_BADGE_MIN_W,
+            max: TRUST_BADGE_MAX_W,
         },
         fixed(20.0),
-        Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
+        Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
         AlignItems::Center,
     )
     .with_justify_content(JustifyContent::Center);
     let trust_badge_locked = card(
         setup,
         badge_layout,
-        rgba(0xe5, 0xbe, 0x6a, 36),
+        kpui::kit::with_alpha(colors.warn, 36.0 / 255.0),
         colors.warn,
-        Px(10.5),
+        FONT_SUB_XS,
         colors.warn,
-        Px(6.0),
+        rad.md(),
     )?;
     let trust_badge_ok = card(
         setup,
         badge_layout,
-        rgba(0x63, 0xc2, 0xa3, 36),
+        kpui::kit::with_alpha(colors.git_a, 36.0 / 255.0),
         colors.git_a,
-        Px(10.5),
+        FONT_SUB_XS,
         colors.git_a,
-        Px(6.0),
+        rad.md(),
     )?;
     Ok((
         switch_track_off,

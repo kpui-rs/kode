@@ -13,6 +13,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, ConstraintBounds, FontStyle, JustifyContent, TextOverflow};
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::super::tokens::{self, FONT_TITLE, STEP_10};
 use super::super::super::{column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::tabs_state::{
@@ -134,6 +135,7 @@ fn register_tab_shell(
     tab_fill_focused: Color,
     tab_fill_inactive: Color,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
+    let sp = tokens::spacing();
     let tab_layout = column(
         Sizing::FitContent,
         grow(),
@@ -148,7 +150,7 @@ fn register_tab_shell(
                 .with_layout(row(
                     grow_min_zero(),
                     fixed(TAB_HEIGHT),
-                    Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(4.0)),
+                    Edges::new(Px(0.0), sp.s4(), Px(0.0), sp.s4()),
                     AlignItems::Center,
                 ))
                 .with_paint(
@@ -157,7 +159,7 @@ fn register_tab_shell(
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.divider))
                         .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)))
-                        .with_font_size(Px(12.5)),
+                        .with_font_size(FONT_TITLE),
                 ),
         )?,
         container(
@@ -170,7 +172,7 @@ fn register_tab_shell(
             ),
             colors.dock,
             colors.text_body,
-            Px(12.5),
+            FONT_TITLE,
         )?,
         intern(
             setup,
@@ -180,7 +182,7 @@ fn register_tab_shell(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_muted))
-                        .with_font_size(Px(12.5)),
+                        .with_font_size(FONT_TITLE),
                 )
                 .with_variants(
                     VariantSet::new()
@@ -208,7 +210,7 @@ fn register_tab_shell(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(tab_fill_focused))
                         .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_font_size(Px(12.5)),
+                        .with_font_size(FONT_TITLE),
                 )
                 .with_cursor(CursorIcon::Pointer)
                 .with_transition(TransitionSpec::fast()),
@@ -221,7 +223,7 @@ fn register_tab_shell(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(tab_fill_inactive))
                         .with_foreground(ColorVal::literal(colors.text_muted))
-                        .with_font_size(Px(12.5)),
+                        .with_font_size(FONT_TITLE),
                 )
                 .with_cursor(CursorIcon::Pointer)
                 .with_transition(TransitionSpec::fast()),
@@ -254,6 +256,9 @@ fn register_tab_items(
     ),
     RegisterError,
 > {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     let underline_layout = column(
         grow(),
         fixed(TAB_UNDERLINE_PX),
@@ -267,21 +272,21 @@ fn register_tab_items(
             underline_layout,
             colors.tab_underline,
             colors.tab_underline,
-            Px(12.0),
+            fs.sm(),
         )?,
         container(
             setup,
             underline_layout,
             tab_accent_dim,
             tab_accent_dim,
-            Px(12.0),
+            fs.sm(),
         )?,
         container(
             setup,
             underline_layout,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
-            Px(12.0),
+            fs.sm(),
         )?,
         intern(
             setup,
@@ -290,16 +295,16 @@ fn register_tab_items(
                     row(
                         grow_min_zero(),
                         fixed(TAB_HEIGHT - TAB_UNDERLINE_PX),
-                        Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
+                        Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
                         AlignItems::Center,
                     )
-                    .with_gap(Px(6.0)),
+                    .with_gap(sp.s6()),
                 )
                 .with_paint(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::INHERIT)
-                        .with_font_size(Px(12.5)),
+                        .with_font_size(FONT_TITLE),
                 ),
         )?,
         intern(
@@ -317,7 +322,7 @@ fn register_tab_items(
                 .with_paint(
                     PaintStyle::new()
                         .with_foreground(ColorVal::INHERIT)
-                        .with_font_size(Px(12.5)),
+                        .with_font_size(FONT_TITLE),
                 ),
         )?,
         intern(
@@ -335,7 +340,7 @@ fn register_tab_items(
                 .with_paint(
                     PaintStyle::new()
                         .with_foreground(ColorVal::INHERIT)
-                        .with_font_size(Px(12.5))
+                        .with_font_size(FONT_TITLE)
                         .with_font_style(FontStyle::Italic),
                 ),
         )?,
@@ -355,8 +360,8 @@ fn register_tab_items(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_dim))
-                        .with_corner_radii(Corners::all(Px(4.0)))
-                        .with_font_size(Px(12.0)),
+                        .with_corner_radii(Corners::all(rad.sm()))
+                        .with_font_size(fs.sm()),
                 )
                 .with_variants(
                     VariantSet::new()

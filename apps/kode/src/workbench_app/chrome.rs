@@ -4,6 +4,7 @@
 
 pub(crate) mod layout;
 pub(crate) mod text;
+pub(crate) mod tokens;
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{

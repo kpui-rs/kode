@@ -10,6 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
 use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 
+use super::super::super::tokens::{self, FONT_BADGE, STEP_5, STEP_10};
 use super::super::super::{card, fixed, grow, intern, no_padding, row};
 use super::super::BUTTON_WIDTH_TIERS;
 use crate::workbench_app::geometry::{RADIUS_ROW, WIN_BTN};
@@ -54,13 +55,14 @@ fn register_action_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple3, RegisterError> {
+    let sp = tokens::spacing();
     Ok((
         secondary_pill(
             setup,
             row(
                 Sizing::FitContent,
                 fixed(27.0),
-                Edges::new(Px(0.0), Px(16.0), Px(0.0), Px(12.0)),
+                Edges::new(Px(0.0), sp.s16(), Px(0.0), sp.s12()),
                 AlignItems::Center,
             ),
             colors,
@@ -75,13 +77,14 @@ pub(super) fn register_button_tiers(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<([StyleId; 6], [StyleId; 6]), RegisterError> {
+    let sp = tokens::spacing();
     let mut secondary = [StyleId::DEFAULT; 6];
     let mut primary = [StyleId::DEFAULT; 6];
     for (index, width) in BUTTON_WIDTH_TIERS.iter().enumerate() {
         let layout = row(
             fixed(*width),
             fixed(27.0),
-            Edges::new(Px(0.0), Px(12.0), Px(0.0), Px(12.0)),
+            Edges::new(Px(0.0), sp.s12(), Px(0.0), sp.s12()),
             AlignItems::Center,
         )
         .with_justify_content(JustifyContent::Center);
@@ -97,6 +100,8 @@ fn secondary_pill(
     layout: kpui::prelude::LayoutStyle,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     intern(
         setup,
         StyleEntry::new()
@@ -107,8 +112,8 @@ fn secondary_pill(
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(colors.input_border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(6.0)))
-                    .with_font_size(Px(12.0)),
+                    .with_corner_radii(Corners::all(rad.md()))
+                    .with_font_size(fs.sm()),
             )
             .with_variants(
                 VariantSet::new()
@@ -136,6 +141,8 @@ fn primary_pill(
     layout: kpui::prelude::LayoutStyle,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     intern(
         setup,
         StyleEntry::new()
@@ -146,8 +153,8 @@ fn primary_pill(
                     .with_foreground(ColorVal::literal(Color::WHITE))
                     .with_border_color(ColorVal::literal(colors.accent_fill))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(6.0)))
-                    .with_font_size(Px(12.0)),
+                    .with_corner_radii(Corners::all(rad.md()))
+                    .with_font_size(fs.sm()),
             )
             .with_variants(
                 VariantSet::new()
@@ -208,7 +215,7 @@ fn register_chrome_buttons(
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_muted))
                         .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
-                        .with_font_size(Px(13.0)),
+                        .with_font_size(tokens::font_scale().base()),
                 )
                 .with_variants(close_variants)
                 .with_cursor(CursorIcon::Pointer)
@@ -221,9 +228,9 @@ fn register_chrome_buttons(
                 .with_justify_content(JustifyContent::Center),
             colors.accent_fill,
             Color::WHITE,
-            Px(9.5),
+            FONT_BADGE,
             colors.accent_fill,
-            Px(5.0),
+            STEP_5,
         )?,
     ))
 }
@@ -233,6 +240,9 @@ fn menu_item_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     intern(
         setup,
         StyleEntry::new()
@@ -240,17 +250,17 @@ fn menu_item_style(
                 row(
                     grow(),
                     fixed(28.0),
-                    Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
+                    Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
                     AlignItems::Center,
                 )
-                .with_gap(Px(8.0)),
+                .with_gap(sp.s8()),
             )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_body))
-                    .with_corner_radii(Corners::all(Px(6.0)))
-                    .with_font_size(Px(12.0)),
+                    .with_corner_radii(Corners::all(rad.md()))
+                    .with_font_size(fs.sm()),
             )
             .with_variants(
                 VariantSet::new()
@@ -340,7 +350,7 @@ fn hover_box_style(
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_muted))
                     .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
-                    .with_font_size(Px(13.0)),
+                    .with_font_size(tokens::font_scale().base()),
             )
             .with_variants(
                 VariantSet::new()

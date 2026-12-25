@@ -11,6 +11,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::Color;
 
+use super::super::tokens::{self, STEP_10};
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use super::EditorStyles;
 use crate::workbench_app::geometry::{PANEL_GAP, RADIUS_PANEL};
@@ -87,20 +88,22 @@ fn register_surfaces(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<SurfaceStyles, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
     let area = container(
         setup,
         row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_gap(Px(PANEL_GAP)),
         colors.frame,
         colors.text_body,
-        Px(13.0),
+        fs.base(),
     )?;
     let card_style = card(
         setup,
         column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip),
         colors.card,
         colors.text_body,
-        Px(13.0),
+        fs.base(),
         colors.popup_border,
         Px(RADIUS_PANEL),
     )?;
@@ -112,35 +115,35 @@ fn register_surfaces(
     )?;
     let lines_col = container(
         setup,
-        column(grow_min_zero(), grow_min_zero(), Edges::new(Px(8.0), Px(0.0), Px(8.0), Px(0.0)), AlignItems::Stretch).with_overflow(clip),
+        column(grow_min_zero(), grow_min_zero(), Edges::new(sp.s8(), Px(0.0), sp.s8(), Px(0.0)), AlignItems::Stretch).with_overflow(clip),
         colors.card,
         colors.text_body,
-        Px(14.0),
+        fs.md(),
     )?;
     let row_style = container(
         setup,
         row(grow_min_zero(), fixed(22.0), no_padding(), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        Px(14.0),
+        fs.md(),
     )?;
     let row_active = container(
         setup,
         row(grow_min_zero(), fixed(22.0), no_padding(), AlignItems::Center).with_overflow(clip),
         colors.active_line,
         colors.text_body,
-        Px(14.0),
+        fs.md(),
     )?;
     let gutter = container(
         setup,
-        row(fixed(62.0), fixed(22.0), Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)), AlignItems::Center).with_justify_content(JustifyContent::End),
+        row(fixed(62.0), fixed(22.0), Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)), AlignItems::Center).with_justify_content(JustifyContent::End),
         Color::TRANSPARENT,
         colors.gutter_dim,
-        Px(14.0),
+        fs.md(),
     )?;
     let code_layer = text_surface(
         setup,
-        row(grow_min_zero(), fixed(22.0), Edges::new(Px(0.0), Px(16.0), Px(0.0), Px(6.0)), AlignItems::Center).with_overflow(clip),
+        row(grow_min_zero(), fixed(22.0), Edges::new(Px(0.0), sp.s16(), Px(0.0), sp.s6()), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
     )?;
@@ -162,7 +165,7 @@ fn text_surface(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(background))
                     .with_foreground(ColorVal::literal(foreground))
-                    .with_font_size(Px(14.0)),
+                    .with_font_size(tokens::font_scale().md()),
             )
             .with_cursor(CursorIcon::Text),
     )
@@ -181,7 +184,7 @@ fn register_extras(
             .with_justify_content(JustifyContent::Center),
         Color::TRANSPARENT,
         colors.gutter_dim,
-        Px(12.0),
+        tokens::font_scale().sm(),
     )?;
     Ok((caret, selection_bg, find_bar, fold_slot))
 }
@@ -191,12 +194,13 @@ fn register_caret_and_selection(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId), RegisterError> {
+    let fs = tokens::font_scale();
     let caret = container(
         setup,
         column(fixed(2.0), fixed(18.0), no_padding(), AlignItems::Stretch),
         colors.accent,
         colors.accent,
-        Px(14.0),
+        fs.md(),
     )?;
     let selection_bg = container(
         setup,
@@ -208,7 +212,7 @@ fn register_caret_and_selection(
         ),
         colors.accent_soft,
         colors.selection_fg,
-        Px(14.0),
+        fs.md(),
     )?;
     Ok((caret, selection_bg))
 }
@@ -218,19 +222,22 @@ fn register_find_bar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     card(
         setup,
         row(
             grow(),
             fixed(34.0),
-            Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
+            Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
             AlignItems::Center,
         )
-        .with_gap(Px(6.0)),
+        .with_gap(sp.s6()),
         colors.card_elevated,
         colors.text_body,
-        Px(12.0),
+        fs.sm(),
         colors.popup_border,
-        Px(6.0),
+        rad.md(),
     )
 }

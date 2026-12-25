@@ -10,6 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::tokens::{self, FONT_STATUS, FONT_TITLE, STEP_5, STEP_10};
 use super::super::{
     column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
@@ -64,6 +65,8 @@ fn register_topbar_pill(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
     let variants = VariantSet::new()
         .with_rule(
             StateMask::HOVER,
@@ -84,17 +87,17 @@ fn register_topbar_pill(
                 row(
                     Sizing::FitContent,
                     fixed(26.0),
-                    Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(5.0)),
+                    Edges::new(Px(0.0), sp.s6(), Px(0.0), STEP_5),
                     AlignItems::Center,
                 )
-                .with_gap(Px(5.0)),
+                .with_gap(STEP_5),
             )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_muted))
-                    .with_corner_radii(Corners::all(Px(6.0)))
-                    .with_font_size(Px(12.5)),
+                    .with_corner_radii(Corners::all(rad.md()))
+                    .with_font_size(FONT_TITLE),
             )
             .with_variants(variants)
             .with_cursor(CursorIcon::Pointer)
@@ -107,12 +110,14 @@ fn register_topbar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     intern(
         setup,
         StyleEntry::new()
             .with_layout(
-                row(grow_min_zero(), fixed(TOP_BAR), Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(0.0)), AlignItems::Center)
-                    .with_gap(Px(6.0)),
+                row(grow_min_zero(), fixed(TOP_BAR), Edges::new(Px(0.0), sp.s6(), Px(0.0), Px(0.0)), AlignItems::Center)
+                    .with_gap(sp.s6()),
             )
             .with_paint(
                 PaintStyle::new()
@@ -120,7 +125,7 @@ fn register_topbar(
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(colors.divider))
                     .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)))
-                    .with_font_size(Px(13.0)),
+                    .with_font_size(fs.base()),
             ),
     )
 }
@@ -130,6 +135,8 @@ fn register_core(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple7, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     Ok((
         container(
             setup,
@@ -140,7 +147,7 @@ fn register_core(
                 .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.frame,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
         container(
             setup,
@@ -148,14 +155,14 @@ fn register_core(
                 .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.frame,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
         container(
             setup,
             column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
             colors.frame,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
         register_topbar(setup, colors)?,
         container(
@@ -166,10 +173,10 @@ fn register_core(
                 no_padding(),
                 AlignItems::Center,
             )
-            .with_gap(Px(4.0)),
+            .with_gap(sp.s4()),
             Color::TRANSPARENT,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
         container(
             setup,
@@ -179,10 +186,10 @@ fn register_core(
                 no_padding(),
                 AlignItems::Center,
             )
-            .with_gap(Px(4.0)),
+            .with_gap(sp.s4()),
             Color::TRANSPARENT,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
         container(
             setup,
@@ -194,7 +201,7 @@ fn register_core(
             ),
             colors.frame,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
     ))
 }
@@ -204,6 +211,8 @@ fn register_stripes(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple6, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     Ok((
         container(
             setup,
@@ -216,7 +225,7 @@ fn register_stripes(
             .with_justify_content(JustifyContent::SpaceBetween),
             colors.frame,
             colors.text_muted,
-            Px(13.0),
+            fs.base(),
         )?,
         container(
             setup,
@@ -229,7 +238,7 @@ fn register_stripes(
             .with_gap(Px(PANEL_GAP)),
             Color::TRANSPARENT,
             colors.text_muted,
-            Px(13.0),
+            fs.base(),
         )?,
         stripe_button_style(setup, colors, false)?,
         stripe_button_style(setup, colors, true)?,
@@ -238,13 +247,13 @@ fn register_stripes(
             row(
                 grow(),
                 fixed(STATUS_HEIGHT),
-                Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
+                Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
                 AlignItems::Center,
             )
-            .with_gap(Px(6.0)),
+            .with_gap(sp.s6()),
             colors.frame,
             colors.text_muted,
-            Px(11.5),
+            FONT_STATUS,
         )?,
         intern(
             setup,
@@ -259,6 +268,7 @@ fn stripe_button_style(
     colors: ThemeColors,
     active: bool,
 ) -> Result<StyleId, RegisterError> {
+    let fs = tokens::font_scale();
     let paint = if active {
         PaintStyle::new()
             .with_background(ColorVal::literal(colors.accent_fill))
@@ -266,13 +276,13 @@ fn stripe_button_style(
             .with_border_color(ColorVal::literal(colors.accent_fill))
             .with_border_widths(Edges::all(Px(1.0)))
             .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
-            .with_font_size(Px(13.0))
+            .with_font_size(fs.base())
     } else {
         PaintStyle::new()
             .with_background(ColorVal::literal(Color::TRANSPARENT))
             .with_foreground(ColorVal::literal(colors.text_muted))
             .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
-            .with_font_size(Px(13.0))
+            .with_font_size(fs.base())
     };
     let variants = if active {
         VariantSet::new()

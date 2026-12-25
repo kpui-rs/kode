@@ -10,6 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::super::tokens::{self, FONT_STATUS, STEP_5};
 use super::super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row,
 };
@@ -44,6 +45,8 @@ pub(super) fn register_log_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<LogStyleGroup, RegisterError> {
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     let lane_colors = register_lane_colors(setup, colors)?;
     let rail = pad_col(fixed(28.0), grow_min_zero(), 4.0, 0.0, 2.0, true);
     let refs = pad_col(fixed(164.0), grow_min_zero(), 4.0, 6.0, 2.0, false);
@@ -67,20 +70,20 @@ pub(super) fn register_log_styles(
     let badge_l =
         pad_row(fixed(18.0), 18.0, 2.0, 2.0, 0.0).with_justify_content(JustifyContent::Center);
     Ok(LogStyleGroup {
-        root: container(setup, root_l, colors.dock, colors.text_body, Px(12.0))?,
-        rail: container(setup, rail, colors.card, colors.text_muted, Px(12.0))?,
-        refs_pane: container(setup, refs, colors.dock, colors.text_body, Px(12.0))?,
-        center_pane: container(setup, center, colors.card, colors.text_body, Px(12.0))?,
-        details_pane: container(setup, details, colors.dock, colors.text_body, Px(12.0))?,
-        filter_bar: container(setup, filter, colors.dock, colors.text_muted, Px(11.5))?,
+        root: container(setup, root_l, colors.dock, colors.text_body, fs.sm())?,
+        rail: container(setup, rail, colors.card, colors.text_muted, fs.sm())?,
+        refs_pane: container(setup, refs, colors.dock, colors.text_body, fs.sm())?,
+        center_pane: container(setup, center, colors.card, colors.text_body, fs.sm())?,
+        details_pane: container(setup, details, colors.dock, colors.text_body, fs.sm())?,
+        filter_bar: container(setup, filter, colors.dock, colors.text_muted, FONT_STATUS)?,
         options_bar: card(
             setup,
             options,
             colors.card_elevated,
             colors.text_body,
-            Px(11.5),
+            FONT_STATUS,
             colors.divider,
-            Px(4.0),
+            rad.sm(),
         )?,
         row: interactive_log_row(setup, colors, false)?,
         row_selected: interactive_log_row(setup, colors, true)?,
@@ -89,9 +92,9 @@ pub(super) fn register_log_styles(
             meta,
             colors.card_elevated,
             colors.text_body,
-            Px(11.5),
+            FONT_STATUS,
         )?,
-        files_box: container(setup, files, colors.dock, colors.text_body, Px(11.5))?,
+        files_box: container(setup, files, colors.dock, colors.text_body, FONT_STATUS)?,
         stat_add: stat_block(setup, colors.git_a)?,
         stat_del: stat_block(setup, colors.git_d)?,
         stat_empty: stat_block(setup, tint(colors.text_dim, 60))?,
@@ -103,7 +106,7 @@ pub(super) fn register_log_styles(
             badge_l,
             Color::TRANSPARENT,
             colors.text_muted,
-            Px(11.0),
+            fs.xs(),
         )?,
     })
 }
@@ -159,7 +162,7 @@ fn interactive_log_row(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(base_bg))
                     .with_foreground(ColorVal::literal(colors.text_body))
-                    .with_font_size(Px(12.0)),
+                    .with_font_size(tokens::font_scale().sm()),
             )
             .with_variants(
                 VariantSet::new()
@@ -193,7 +196,7 @@ fn chip_style(
             .with_layout(row(
                 Sizing::FitContent,
                 fixed(20.0),
-                Edges::new(Px(0.0), Px(5.0), Px(0.0), Px(5.0)),
+                Edges::new(Px(0.0), STEP_5, Px(0.0), STEP_5),
                 AlignItems::Center,
             ))
             .with_paint(
@@ -202,8 +205,8 @@ fn chip_style(
                     .with_foreground(ColorVal::literal(fg))
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(4.0)))
-                    .with_font_size(Px(11.0)),
+                    .with_corner_radii(Corners::all(tokens::radii().sm()))
+                    .with_font_size(tokens::font_scale().xs()),
             )
             .with_variants(
                 VariantSet::new()
@@ -274,7 +277,7 @@ fn lane_dot_style(
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(color))
-                    .with_corner_radii(Corners::all(Px(4.0))),
+                    .with_corner_radii(Corners::all(tokens::radii().sm())),
             ),
     )
 }
