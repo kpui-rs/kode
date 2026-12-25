@@ -82,6 +82,13 @@ pub(crate) struct Wave6ShellState {
     pub(crate) branch_prefs: kode_git::BranchPrefs,
     pub(crate) telemetry: crate::workbench_app::telemetry::KodeTelemetryHub,
     pub(crate) double_shift: crate::workbench_app::picker::double_shift::DoubleShiftDetector,
+    pub(crate) find_in_files_open: bool,
+    pub(crate) find_in_files_replace: bool,
+    pub(crate) floating_picker: crate::workbench_app::picker::PickerState,
+    pub(crate) rebase_dialog: Option<crate::workbench_app::emit::overlays::interactive_rebase::InteractiveRebaseState>,
+    pub(crate) multi_cursor_count: usize,
+    pub(crate) keymap_preset: crate::workbench_app::picker::KeymapPreset,
+    pub(crate) keymap_override_count: usize,
 }
 
 impl Wave6ShellState {

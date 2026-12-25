@@ -57,6 +57,8 @@ pub(crate) enum W10Msg {
     CloseShortcutsModal,
     ToggleEditorFold(u64),
     MinimapJumpLine(u64),
+    SelectKeymapPreset(u64),
+    ResetKeymapOverrides,
 }
 
 /// Route handles registered for Wave 10 interactive chrome.
@@ -69,6 +71,8 @@ pub(crate) struct W10Routes {
     pub(crate) close_shortcuts_modal: Route<u64>,
     pub(crate) toggle_editor_fold: Route<u64>,
     pub(crate) minimap_jump_line: Route<u64>,
+    pub(crate) select_keymap_preset: Route<u64>,
+    pub(crate) reset_keymap_overrides: Route<u64>,
 }
 
 /// Registers every Wave 10 route handle.
@@ -83,6 +87,8 @@ pub(super) fn register_w10_routes(
         close_shortcuts_modal: setup.route(|_| WorkbenchMsg::W10(W10Msg::CloseShortcutsModal))?,
         toggle_editor_fold: setup.route(|r| WorkbenchMsg::W10(W10Msg::ToggleEditorFold(r)))?,
         minimap_jump_line: setup.route(|r| WorkbenchMsg::W10(W10Msg::MinimapJumpLine(r)))?,
+        select_keymap_preset: setup.route(|r| WorkbenchMsg::W10(W10Msg::SelectKeymapPreset(r)))?,
+        reset_keymap_overrides: setup.route(|_| WorkbenchMsg::W10(W10Msg::ResetKeymapOverrides))?,
     })
 }
 
@@ -181,6 +187,17 @@ fn reduce_w10(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
                 Ok(())
             })?;
             state.shell.editor_scroll_line = next_scroll;
+        }
+        W10Msg::SelectKeymapPreset(idx) => {
+            use crate::workbench_app::picker::KeymapPreset;
+            if let Some(preset) = KeymapPreset::ALL.get(idx as usize).copied() {
+                state.shell.w6.keymap_preset = preset;
+            }
+        }
+        W10Msg::ResetKeymapOverrides => {
+            state.shell.w6.keymap_preset =
+                crate::workbench_app::picker::KeymapPreset::IntelliJIdea;
+            state.shell.w6.keymap_override_count = 0;
         }
     }
     Ok(())

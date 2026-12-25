@@ -213,7 +213,7 @@ impl KodeWorkbench {
         Ok(true)
     }
 
-    /// `Ctrl+D`: selects the word at the caret, or jumps selection to the next occurrence.
+    /// `Alt+J`: selects the word at the caret, or jumps selection to the next occurrence.
     pub(crate) fn select_next_occurrence(&mut self) -> Result<Option<(u64, u64)>, String> {
         let state = self.active_view_state();
         let Some((sel_start, sel_end)) = state.selection_range() else {
@@ -234,6 +234,48 @@ impl KodeWorkbench {
             return Ok(Some((start, end)));
         }
         Ok(None)
+    }
+
+    /// `Ctrl+D` (`IntelliJ` IDEA default): duplicates the active line as one atomic Undo edit.
+    pub(crate) fn duplicate_active_line(&mut self) -> Result<bool, String> {
+        let (insert_at, payload) = {
+            let tab = self
+                .active_tab()
+                .ok_or_else(|| "no active document".to_owned())?;
+            let buffer = tab.buffer();
+            let view = self.active_view_state();
+            let doc_len = buffer.len();
+            let pos = buffer
+                .offset_to_line_col(ByteOffset(view.offset.min(doc_len)))
+                .map_err(|e| format!("cursor position lookup failed: {e}"))?;
+            let line_start = buffer
+                .line_to_offset(pos.line)
+                .map_err(|e| format!("line start lookup failed: {e}"))?
+                .0;
+            let raw_end = line_end_offset(buffer, pos.line, line_start);
+            let bytes = buffer
+                .read_range(ByteOffset(line_start), ByteOffset(raw_end))
+                .map_err(|e| format!("line read failed: {e}"))?;
+            let text = String::from_utf8(bytes).unwrap_or_default();
+            let line_clean = text.strip_suffix('\n').unwrap_or(&text);
+            let mut dup = String::with_capacity(line_clean.len() + 1);
+            dup.push('\n');
+            dup.push_str(line_clean);
+            let end_without_nl = if text.ends_with('\n') {
+                raw_end.saturating_sub(1)
+            } else {
+                raw_end
+            };
+            (end_without_nl, dup)
+        };
+        self.apply_tracked_edit_with_cursor(
+            ByteOffset(insert_at),
+            ByteOffset(insert_at),
+            &payload,
+            true,
+            Some(insert_at.saturating_add(payload.len() as u64)),
+        )?;
+        Ok(true)
     }
 
     /// Returns the active document UTF-8 text (bounded by `MAX_LINE_MOVE_BYTES`) for Ex `:s`.

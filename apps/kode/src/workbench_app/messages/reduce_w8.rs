@@ -149,6 +149,10 @@ pub(super) fn try_reduce_w8(
             state.shell.w6.explorer_rename_prompt = None;
             state.shell.w6.explorer_trash_confirm = None;
             state.shell.w6.quick_open.close();
+            state.shell.w6.floating_picker.recorder.active = false;
+            state.shell.w6.floating_picker.open = false;
+            state.shell.w6.find_in_files_open = false;
+            state.shell.w6.rebase_dialog = None;
             Ok(Some(WorkbenchMsg::CloseOverlays))
         }
         other => super::reduce_w8_ops::try_reduce_w8_ops(state, other),

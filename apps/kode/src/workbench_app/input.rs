@@ -7,12 +7,16 @@ mod cursor_nav;
 mod editor;
 pub(crate) mod esc_double_shift;
 mod filter;
+mod idea_shortcuts;
 pub(crate) mod ime;
+mod lsp_local;
 mod pointer_bridge;
 mod quick_open;
 pub(crate) mod splitters;
 mod tabs;
 mod terminal;
+#[cfg(test)]
+mod tests_wp_h5;
 mod vim;
 mod w10_bridge;
 mod w8_bridge;
@@ -59,29 +63,17 @@ const VK_OEM_COMMA: u32 = 0xBC;
 const PAGE_STEP_LINES: i64 = 24;
 const DEFAULT_TAB_SPACES: u8 = 4;
 
-/// Applies one platform event to live workbench state and returns whether re-emit is required.
+/// Applies platform event to workbench state and returns whether re-emit is required.
 pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout) && w10_bridge::poll_w10_idle(state);
-    if let Some(handled) = w9_bridge::try_handle_w9_event(state, event, false) {
-        return handled || w10_idle;
-    }
+    if let Some(handled) = w9_bridge::try_handle_w9_event(state, event, false) { return handled || w10_idle; }
     handle_platform_event_without_w9(state, event) || w10_idle
 }
-
-/// Dispatches non-Wave-9 events (called directly by `pointer_bridge` after W9 already ran once).
-pub(super) fn handle_platform_event_without_w9(
-    state: &mut WorkbenchState,
-    event: &PlatformEvent,
-) -> bool {
-    if let Some((rebuild, _)) = w10_bridge::try_handle_w10_event(state, event) {
-        return rebuild;
-    }
-    if let Some(handled) = ime::try_handle_ime_event(state, None, event) {
-        return handled;
-    }
-    if let Some(handled) = w8_bridge::try_handle_w8_event(state, event) {
-        return handled;
-    }
+/// Dispatches non-Wave-9 events (after W9 already ran once).
+pub(super) fn handle_platform_event_without_w9(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
+    if let Some((rebuild, _)) = w10_bridge::try_handle_w10_event(state, event) { return rebuild; }
+    if let Some(handled) = ime::try_handle_ime_event(state, None, event) { return handled; }
+    if let Some(handled) = w8_bridge::try_handle_w8_event(state, event) { return handled; }
     match event {
         PlatformEvent::KeyInput { virtual_key, pressed: true, modifiers, .. }
             if ime::ime_should_consume_key(state, *virtual_key, *modifiers) =>
@@ -183,6 +175,9 @@ fn has_blocking_overlay(state: &WorkbenchState) -> bool {
         || state.shell.overflow_zone.is_some()
         || state.shell.new_entry_prompt.is_some()
         || state.shell.w6.quick_open.open
+        || state.shell.w6.floating_picker.open
+        || state.shell.w6.find_in_files_open
+        || state.shell.w6.rebase_dialog.is_some()
         || state.shell.w6.tab_menu.is_open()
         || state.shell.w6.explorer_menu_target.is_some()
         || state.shell.w6.explorer_rename_prompt.is_some()
@@ -220,34 +215,32 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         if virtual_key == VK_ESCAPE {
             return esc_double_shift::dispatch_esc_priority(state);
         }
-        if exact_mods == MOD_CONTROL && virtual_key == VK_OEM_COMMA && state.shell.settings_open {
+        if state.shell.settings_open
+            && ((exact_mods == MOD_CONTROL && virtual_key == VK_OEM_COMMA)
+                || (exact_mods == (MOD_CONTROL | MOD_ALT) && virtual_key == VK_S))
+        {
             state.shell.settings_open = false;
-            state.shell.suppress_ctrl_char = Some(',');
+            state.shell.suppress_ctrl_char = Some(if virtual_key == VK_S { 's' } else { ',' });
             return true;
         }
         return handle_settings_search_key(state, virtual_key);
     }
-
     if branch::handle_git_shortcut(state, virtual_key, exact_mods, MOD_CONTROL, MOD_SHIFT) {
         return true;
+    }
+    if let Some(handled) = idea_shortcuts::try_handle_idea_shortcut(state, virtual_key, exact_mods) {
+        return handled;
     }
     if let Some(handled) = vim::try_handle_vim_key(state, virtual_key, exact_mods) {
         return handled;
     }
     if exact_mods == MOD_CONTROL {
-        if handle_ctrl_shortcut(state, virtual_key) {
-            return true;
-        }
-        if let Some(handled) = editor::handle_editor_key(state, virtual_key, exact_mods) {
-            return handled;
-        }
-        if is_blocked_editor_ctrl_key(state, virtual_key) {
-            return false;
-        }
-        if terminal_owns_input(state) {
-            return editor::route_terminal_key(state, virtual_key, exact_mods);
-        }
-        return false;
+        return handle_ctrl_shortcut(state, virtual_key)
+            || editor::handle_editor_key(state, virtual_key, exact_mods).unwrap_or_else(|| {
+                !is_blocked_editor_ctrl_key(state, virtual_key)
+                    && terminal_owns_input(state)
+                    && editor::route_terminal_key(state, virtual_key, exact_mods)
+            });
     }
     if terminal_owns_input(state) {
         return editor::route_terminal_key(state, virtual_key, exact_mods);

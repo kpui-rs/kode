@@ -1,9 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![allow(
-    dead_code,
-    reason = "WP-D3 floating Find & Replace card ready for Wave D editor overlay integration"
-)]
 
 //! Floating Find/Replace overlay card (`512px`, `36px`/`72px`, `top: 8px, right: 20px`)
 //! backed by real multiline `kpui::kit::TextInput` and `kode_editor::find::FindBarState`.
@@ -46,6 +42,7 @@ pub(crate) const FIND_INPUT_MAX_H: f32 = 96.0;
 /// Single-line input slot height.
 pub(crate) const FIND_INPUT_BASE_H: f32 = 24.0;
 /// Option toggle chip dimension (`Aa`, `ab`, `.*`, `AB`).
+#[allow(dead_code, reason = "Used by multiline FindCardStyles builder")]
 pub(crate) const FIND_CHIP_PX: f32 = 22.0;
 
 /// Stable semantic key for the floating Find & Replace card.
@@ -114,6 +111,7 @@ fn input_height_for_lines(lines: usize) -> f32 {
 }
 
 /// Interactive state wrapping `kode_editor::find::FindBarState` and real multiline `MultilineTextInput`s.
+#[allow(dead_code, reason = "Alternate multiline FindCardState API tested directly")]
 #[derive(Debug)]
 pub(crate) struct FindCardState {
     pub(crate) find: FindBarState,
@@ -128,6 +126,7 @@ impl Default for FindCardState {
     }
 }
 
+#[allow(dead_code, reason = "Alternate multiline FindCardState API tested directly")]
 impl FindCardState {
     /// Creates a closed floating Find/Replace card backed by real multiline `MultilineTextInput` widgets.
     pub(crate) fn new() -> Self {
@@ -157,6 +156,7 @@ impl FindCardState {
 }
 
 /// Pre-registered styles for the floating Find & Replace card.
+#[allow(dead_code, reason = "Alternate multiline FindCardStyles API tested directly")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FindCardStyles {
     pub(crate) card: StyleId,
@@ -171,6 +171,7 @@ pub(crate) struct FindCardStyles {
     pub(crate) error_bar: StyleId,
 }
 
+#[allow(dead_code, reason = "Alternate multiline FindCardStyles API tested directly")]
 impl FindCardStyles {
     /// Registers every floating Find card style using approved Kode v5 design tokens.
     pub(crate) fn register(
@@ -243,6 +244,7 @@ impl FindCardStyles {
     }
 }
 
+#[allow(dead_code, reason = "Used by FindCardStyles::register")]
 fn input_style(
     intern: &mut impl FnMut(StyleEntry) -> Result<StyleId, kpui::kernel::RegisterError>,
     bg: Color,
@@ -275,6 +277,7 @@ fn input_style(
     )
 }
 
+#[allow(dead_code, reason = "Used by FindCardStyles::register")]
 fn chip_style(
     intern: &mut impl FnMut(StyleEntry) -> Result<StyleId, kpui::kernel::RegisterError>,
     bg: Color,
@@ -304,6 +307,7 @@ fn chip_style(
     )
 }
 
+#[allow(dead_code, reason = "Used by FindCardStyles::register")]
 fn counter_style(
     intern: &mut impl FnMut(StyleEntry) -> Result<StyleId, kpui::kernel::RegisterError>,
     fg: Color,
@@ -326,6 +330,7 @@ fn counter_style(
 }
 
 /// Optional route bindings wired to each interactive control on the floating Find card.
+#[allow(dead_code, reason = "Alternate multiline emit_find_card API")]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FindCardActions {
     pub(crate) toggle_replace: Option<BoundAction>,
@@ -344,6 +349,7 @@ pub(crate) struct FindCardActions {
 }
 
 /// Emits the floating Find & Replace overlay card anchored `(top: 8px, right: 20px)`.
+#[allow(dead_code, reason = "Alternate multiline FindCardState emitter")]
 pub(crate) fn emit_find_card(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -417,6 +423,7 @@ pub(crate) fn emit_find_card(
     writer.end();
 }
 
+#[allow(dead_code, reason = "Used by alternate emit_find_card")]
 fn emit_chip(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -428,4 +435,35 @@ fn emit_chip(
 ) {
     let style = if active { styles.chip_active } else { styles.chip };
     text_button(writer, node, style, label, fg, action);
+}
+
+/// Emits the live floating Find & Replace card anchored at `(top: 8px, right: 20px)` using
+/// pre-registered chrome styles so no separate style-table allocation is required.
+pub(crate) fn emit_find_card_live(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    props: &super::find_bar::FindBarProps<'_>,
+) {
+    let q_lines = props.query.split('\n').count();
+    let r_lines = props.replacement.split('\n').count();
+    let geom = FindCardGeometry::compute(
+        context.viewport.width.0,
+        props.replace_open,
+        q_lines,
+        r_lines,
+    );
+    writer.begin_container(FIND_CARD_KEY, context.styles.shell.controls.dialog);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        geom.width,
+        geom.height,
+        geom.x,
+        geom.y,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W
+            | kpui::prelude::LayoutOverrideFlags::FIXED_H
+            | kpui::prelude::LayoutOverrideFlags::OVERLAY_OFFSET,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    super::find_bar::emit_find_replace_bar(writer, context, FIND_CARD_KEY.child(1), props);
+    writer.end();
 }

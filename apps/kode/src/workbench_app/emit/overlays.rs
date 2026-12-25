@@ -93,6 +93,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         match_highlight_style: Some(context.styles.shell.editor.selection_bg),
     };
     quick_open::emit(writer, context, &context.shell.w6.quick_open, qo_actions);
+    emit_picker_and_rebase_overlays(writer, context);
     emit_lsp_overlays(writer, context);
     super::bottom::git_log::emit_overlays(writer, context);
     settings::emit(writer, context);
@@ -109,6 +110,109 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     prompt::emit(writer, context);
     close::emit(writer, context);
     perf_hud::emit_perf_hud(writer, context, &context.shell.w6.telemetry);
+}
+
+/// Emits the Floating Picker, Key Chord Recorder, Find in Files, and Interactive Rebase overlays.
+fn emit_picker_and_rebase_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let close = super::common::command_action(
+        context,
+        crate::workbench_app::messages::Command::CloseOverlays,
+    );
+    if context.shell.w6.floating_picker.open {
+        floating_picker::emit_floating_picker(
+            writer,
+            context,
+            &context.shell.w6.floating_picker,
+            floating_picker::FloatingPickerActions {
+                dismiss: Some(close),
+                accept_row: Some(context.routes.quick_open_accept),
+                rebind_gear: None,
+            },
+        );
+    }
+    if context.shell.w6.floating_picker.recorder.active {
+        keymap_settings::emit_key_chord_recorder_modal(
+            writer,
+            context,
+            &context.shell.w6.floating_picker.recorder,
+            Some(close),
+            Some(close),
+        );
+    }
+    emit_find_in_files_overlay(writer, context);
+    if let Some(rebase) = context.shell.w6.rebase_dialog.as_ref() {
+        interactive_rebase::emit_interactive_rebase_dialog(
+            writer,
+            context,
+            super::common::key("kode/overlay/interactive_rebase"),
+            rebase,
+            interactive_rebase::InteractiveRebaseRoutes {
+                cancel: Some(close),
+                ..interactive_rebase::InteractiveRebaseRoutes::default()
+            },
+        );
+    }
+}
+
+/// Emits the IDEA-style floating `Find in Files` dialog inside a centered dismissible scrim.
+fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    if !context.shell.w6.find_in_files_open {
+        return;
+    }
+    let geom = find_in_files_dialog::FindDialogGeometry::default_for_viewport(
+        context.viewport.width.0,
+        context.viewport.height.0,
+    );
+    let x = ((context.viewport.width.0 - geom.width) * 0.5).max(8.0);
+    let y = ((context.viewport.height.0 - geom.height) * 0.5).max(12.0);
+    let dismiss = super::common::command_action(
+        context,
+        crate::workbench_app::messages::Command::CloseOverlays,
+    );
+    let scrim = super::common::key("kode/overlay/find_in_files/scrim");
+    let frame = super::common::key("kode/overlay/find_in_files/frame");
+    writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    writer.on_click(dismiss);
+    writer.begin_container(frame, context.styles.shell.controls.dialog);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        geom.width,
+        geom.height,
+        x,
+        y,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W
+            | kpui::prelude::LayoutOverrideFlags::FIXED_H
+            | kpui::prelude::LayoutOverrideFlags::OVERLAY_OFFSET,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    let dialog_state = find_in_files_dialog::FindInFilesDialogState {
+        open: true,
+        replace_mode: context.shell.w6.find_in_files_replace,
+        query: context.shell.search_query.as_str(),
+        selected_index: 0,
+        hits: &[],
+        view_state: &context.shell.w6.search_view,
+        requested_size: (geom.width, geom.height),
+    };
+    find_in_files_dialog::emit(
+        writer,
+        context,
+        &dialog_state,
+        find_in_files_dialog::FindDialogActions {
+            dismiss: Some(dismiss),
+            open_in_dock: Some(super::common::command_action(
+                context,
+                crate::workbench_app::messages::Command::FocusSearch,
+            )),
+            open_in_editor_tab: None,
+            replace_all: Some(super::common::command_action(
+                context,
+                crate::workbench_app::messages::Command::SearchReplaceAll,
+            )),
+        },
+    );
+    writer.end();
+    writer.end();
 }
 
 /// Emits live right-top Toast stack, Notifications drawer, and real `PluginHost` consent modal.

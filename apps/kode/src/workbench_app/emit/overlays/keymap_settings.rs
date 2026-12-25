@@ -90,7 +90,6 @@ pub(crate) fn emit_preset_summary(
 }
 
 /// Emits the centered `380px` `KeyChordRecorder` modal when `state.active == true`.
-#[allow(dead_code, reason = "Mounted when KeyChordRecorder route lands")]
 pub(crate) fn emit_key_chord_recorder_modal(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

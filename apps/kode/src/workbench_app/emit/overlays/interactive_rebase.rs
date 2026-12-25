@@ -22,7 +22,7 @@ pub(crate) struct InteractiveRebaseState {
     pub(crate) validation_error: Option<String>,
 }
 
-#[cfg_attr(not(test), allow(dead_code, reason = "Wired by Integration Owner rebase dialog route"))]
+#[allow(dead_code, reason = "Interactive rebase keyboard/state methods invoked on open dialog")]
 impl InteractiveRebaseState {
     /// Creates a new dialog state selecting row 0 and computing initial validation status.
     #[must_use]
@@ -75,11 +75,10 @@ pub(crate) struct InteractiveRebaseRoutes {
     pub(crate) move_up: Option<Route<u64>>,
     pub(crate) move_down: Option<Route<u64>>,
     pub(crate) confirm: Option<Route<u64>>,
-    pub(crate) cancel: Option<Route<u64>>,
+    pub(crate) cancel: Option<kpui::prelude::BoundAction>,
 }
 
 /// Emits the `640x460` Interactive Rebase modal dialog with pushed-commit warning banner.
-#[allow(dead_code, reason = "Wired by Integration Owner when opening rebase dialog route")]
 pub(crate) fn emit_interactive_rebase_dialog(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -91,7 +90,7 @@ pub(crate) fn emit_interactive_rebase_dialog(
     let styles = &context.styles.shell.git_diff;
     writer.begin_container(node, controls.scrim);
     if let Some(cancel) = routes.cancel {
-        writer.on_click(cancel.bind(0));
+        writer.on_click(cancel);
     }
     let dialog = node.child(1);
     writer.begin_container(dialog, controls.dialog);
@@ -196,7 +195,7 @@ fn emit_rebase_footer(
         let cancel_btn = footer.child(4);
         w.begin_container(cancel_btn, styles.log_chip);
         if let Some(cancel) = routes.cancel {
-            w.on_click(cancel.bind(0));
+            w.on_click(cancel);
         }
         w.text_static(cancel_btn.child(1), context.styles.text.body, "取消");
         w.end();
