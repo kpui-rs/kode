@@ -232,6 +232,7 @@ pub(crate) enum WorkbenchMsg {
     ExplorerTrashCancel,
     W9(reduce_w9::W9Msg),
     W10(reduce_w10::W10Msg),
+    Statusbar(super::emit::statusbar::actions::StatusbarMsg),
     Noop,
 }
 /// Application-owned state sharing the existing domain controller and additive path interner.
@@ -245,6 +246,7 @@ pub(crate) struct WorkbenchState {
     pub(crate) lsp_bridge: super::lsp_bridge::LspBridge,
     pub(crate) amend_draft: super::controller::git_commit::quick_ops::AmendDraftState,
     pub(crate) ime_composing: bool,
+    pub(crate) ime_composition: Option<kpui::types::ImeComposition>,
     pub(crate) w10: reduce_w10::W10State,
 }
 
@@ -268,6 +270,7 @@ impl WorkbenchState {
             lsp_bridge: super::lsp_bridge::LspBridge::new(trust),
             amend_draft: super::controller::git_commit::quick_ops::AmendDraftState::default(),
             ime_composing: false,
+            ime_composition: None,
             w10: reduce_w10::W10State::default(),
         }
     }
@@ -314,6 +317,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) lsp_w9: reduce_w9::LspW9Routes,
     pub(crate) extra_w9: reduce_w9::ExtraW9Routes,
     pub(crate) w10: reduce_w10::W10Routes,
+    pub(crate) statusbar: Route<u64>,
 }
 
 impl WorkbenchRoutes {
@@ -360,6 +364,7 @@ impl WorkbenchRoutes {
             lsp_w9: reduce_w9::register_lsp_w9_routes(setup)?,
             extra_w9: reduce_w9::register_extra_w9_routes(setup)?,
             w10: reduce_w10::register_w10_routes(setup)?,
+            statusbar: super::emit::statusbar::actions::register_statusbar_route(setup)?,
         })
     }
 }

@@ -7,10 +7,10 @@ use kpui::platform::{PlatformCommand, PlatformEvent, PointerButton};
 use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect, WindowId};
 
 use super::editor::pointer::{
-    PointerSelectionState, compute_ime_cursor_area, handle_ime_composition_change,
-    handle_pointer_cancel_or_blur, handle_pointer_down, handle_pointer_move, handle_pointer_up,
-    resolve_pointer_target,
+    PointerSelectionState, compute_ime_cursor_area, handle_pointer_cancel_or_blur,
+    handle_pointer_down, handle_pointer_move, handle_pointer_up, resolve_pointer_target,
 };
+use super::ime;
 use super::filter::editor_owns_input;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
@@ -73,9 +73,12 @@ pub(crate) fn handle_event_with_ctx(
             false
         }
         PlatformEvent::ImeComposition { composition, .. } => {
-            state.ime_composing = !composition.is_empty();
-            handle_ime_composition_change(&mut bridge.editor, state.ime_composing);
-            false
+            ime::apply_ime_text(state, Some(&mut bridge.editor), composition);
+            true
+        }
+        PlatformEvent::ImeCompositionUpdate { state: comp, .. } => {
+            ime::apply_ime_update(state, Some(&mut bridge.editor), comp);
+            true
         }
         PlatformEvent::PointerButton {
             button: PointerButton::Primary,
@@ -125,6 +128,7 @@ fn handle_capture_lost_or_blur(
     capture: &mut CaptureRequest,
 ) -> bool {
     bridge.shift_held = false;
+    ime::clear_ime_state(state, Some(&mut bridge.editor));
     let (w10_rebuild, w10_cap) = super::w10_bridge::cancel_w10_on_blur(state);
     let ed_cap = handle_pointer_cancel_or_blur(state, &mut bridge.editor);
     let term_cap = clear_terminal_drag(state, bridge);

@@ -58,7 +58,8 @@ fn p1_settings_nine_categories_and_jsonc_preservation() {
         .unwrap_or_else(|e| panic!("{e}"));
     let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
     assert!(state.0.shell.settings.word_wrap);
-    assert_eq!(state.0.shell.settings.font_size, 14);
+    // Kode v5 default code font size is 16px, so incrementing once yields 17px.
+    assert_eq!(state.0.shell.settings.font_size, 17);
     assert!(
         state
             .0

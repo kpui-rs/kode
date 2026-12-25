@@ -76,6 +76,7 @@ pub(crate) struct ChromeStyles {
         crate::workbench_app::emit::overlays::shortcuts_modal::ShortcutsModalStyles,
     pub(crate) minimap_bands:
         crate::workbench_app::emit::editor::folding_minimap::MinimapBandStyles,
+    pub(crate) statusbar: crate::workbench_app::emit::statusbar::styles::StatusbarStyles,
 }
 
 /// Registers Dark and Light independently to keep live native theme swaps deterministic.
@@ -153,6 +154,9 @@ fn register_theme(
             crate::workbench_app::emit::editor::folding_minimap::MinimapBandStyles::register(
                 setup, colors,
             )?,
+        statusbar: crate::workbench_app::emit::statusbar::styles::StatusbarStyles::register(
+            setup, colors,
+        )?,
     })
 }
 

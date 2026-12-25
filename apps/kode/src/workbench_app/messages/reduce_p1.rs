@@ -12,6 +12,10 @@ pub(super) fn try_reduce_p1(
     message: WorkbenchMsg,
 ) -> Result<Option<WorkbenchMsg>, String> {
     match message {
+        WorkbenchMsg::Statusbar(msg) => {
+            crate::workbench_app::emit::statusbar::actions::reduce_statusbar(state, msg)
+                .map(|()| None)
+        }
         msg @ (WorkbenchMsg::SettingsToggleWordWrap
         | WorkbenchMsg::SettingsToggleLineNumbers
         | WorkbenchMsg::SettingsToggleMinimap

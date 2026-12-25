@@ -10,7 +10,7 @@ pub(crate) mod overlays;
 mod preview;
 pub(crate) mod project;
 pub(crate) mod scrollbar;
-mod statusbar;
+pub(crate) mod statusbar;
 mod stripes;
 mod topbar;
 

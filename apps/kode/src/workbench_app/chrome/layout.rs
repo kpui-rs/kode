@@ -43,6 +43,10 @@ pub(crate) struct FrameStyles {
     pub(crate) stripe_zone: StyleId,
     pub(crate) stripe_button: StyleId,
     pub(crate) stripe_button_active: StyleId,
+    #[allow(
+        dead_code,
+        reason = "Superseded by Wave C StatusbarStyles with FontFeatures::TNUM; retained for WP-C2."
+    )]
     pub(crate) statusbar: StyleId,
     pub(crate) spacer: StyleId,
 }
