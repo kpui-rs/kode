@@ -3,9 +3,12 @@
 
 //! LSP protocol transport, framed JSON-RPC messaging, and stamped session gating.
 
+mod builtin_servers;
 mod client;
+mod codec;
 mod completion_tx;
 mod diagnostics;
+mod diagnostics_merge;
 mod diagnostics_proj;
 mod discovery;
 mod error;
@@ -13,21 +16,28 @@ mod features;
 mod fence;
 mod framing;
 mod hover_nav;
+mod hub;
 mod position;
 mod protocol;
 mod session;
 mod stamp;
 mod status_pill;
 mod sync;
+mod ticket;
 mod transport;
 mod workspace_sync;
 
+pub use builtin_servers::{
+    BUILTIN_SERVERS, BuiltinServerSpec, builtin_server_configs, servers_for_language,
+};
 pub use client::JsonRpcClient;
+pub use codec::{LspCodec, canonicalize_file_uri, path_to_canonical_uri};
 pub use completion_tx::{
     CompletionEditItem, CompletionEditMode, CompletionPopupState, CompletionSuppressed,
     CompletionTransaction, decode_completion_edit_items, plan_completion_transaction,
 };
 pub use diagnostics::{Diagnostic, DiagnosticsStore, MAX_DIAGNOSTICS_PER_DOCUMENT};
+pub use diagnostics_merge::{MergedDiagnostic, PushPullDiagnosticsStore};
 pub use diagnostics_proj::{
     DiagnosticSpan, DiagnosticUnderlineKind, diagnostics_at_position,
     project_document_diagnostic_spans, project_line_diagnostic_spans,
@@ -49,6 +59,12 @@ pub use hover_nav::{
     DEFAULT_NAV_HISTORY_CAP, HOVER_DWELL_DURATION, HoverBlock, HoverCardModel, HoverDwellKey,
     HoverDwellTracker, HoverDwellTrigger, NavHistory, NavLocation, format_hover_card,
 };
+pub use hub::{
+    CRASH_BACKOFF_MS, CrashDecision, DID_CHANGE_DEBOUNCE_MS, DID_CHANGE_FULL_FALLBACK_EDITS,
+    DidChangeCoalescer, HubAcquireOutcome, HubEntry, IDLE_SHUTDOWN_SECS, LspHub, LspHubKey,
+    LspLifecycleState, MAX_CRASH_RETRIES, SHUTDOWN_TIMEOUT_MS, ServerCapabilitiesSummary,
+    SyncFlushMode, TextDocumentSyncKind, parse_capabilities_summary,
+};
 pub use kode_core::services::{CancellationToken, DocumentId, RequestId};
 pub use position::{PositionCodec, PositionEncodingKind, PositionError};
 pub use protocol::{
@@ -63,6 +79,7 @@ pub use status_pill::{LspPillInput, LspPillKind, LspStatusPill};
 pub use sync::{
     MAX_SYNC_BYTES, MAX_SYNC_LINES, SyncEligibility, SyncEligibilityPolicy, SyncIneligibilityReason,
 };
+pub use ticket::RequestTicket;
 pub use transport::{ChannelPeer, ChannelTransport, LspTransport, StdioTransport};
 pub use workspace_sync::{LspDocumentSnapshot, LspWorkspaceSync};
 
