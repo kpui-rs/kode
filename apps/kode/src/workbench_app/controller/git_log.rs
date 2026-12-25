@@ -13,9 +13,7 @@ mod virtual_row;
 mod w9_ops;
 mod wp_e4;
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::time::Instant;
+use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 use kode_git::{
     CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument,
