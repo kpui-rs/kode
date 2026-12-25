@@ -14,6 +14,7 @@ use crate::workbench_app::shell_state::ListViewport;
 pub(crate) const MAX_MINIMAP_ROWS: usize = 64;
 
 /// Result of splitting a visible line slice at a grapheme-safe caret boundary.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CaretSplit<'a> {
     pub(crate) prefix: &'a str,
@@ -32,6 +33,7 @@ pub(crate) struct WrappedSegment<'a> {
 }
 
 /// Splits `text` at `cursor_byte` (snapped to a grapheme boundary) while preserving syntax spans.
+#[cfg(test)]
 pub(crate) fn caret_split_window<'a>(
     text: &'a str,
     spans: &[SyntaxSpanView],
@@ -230,6 +232,7 @@ fn remap_spans(
 }
 
 /// Snaps `byte_offset` down to the nearest valid grapheme cluster boundary.
+#[cfg(test)]
 fn snap_to_boundary(boundaries: &[usize], byte_offset: usize) -> usize {
     let idx = boundaries.partition_point(|&b| b <= byte_offset);
     if idx == 0 { 0 } else { boundaries[idx - 1] }

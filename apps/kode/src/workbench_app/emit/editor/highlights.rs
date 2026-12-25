@@ -244,6 +244,7 @@ pub(crate) fn compute_slice_highlights(
 }
 
 /// Splits already-composed highlights cleanly across a caret byte offset.
+#[cfg(test)]
 pub(crate) fn split_highlights_at(
     highlights: &[TextHighlight],
     split_byte: usize,

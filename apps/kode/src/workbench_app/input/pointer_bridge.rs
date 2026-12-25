@@ -149,12 +149,7 @@ fn handle_primary_down(
     }
     if editor_owns_input(state) {
         let visible = visible_editor_line_numbers(state);
-        let active_caret = state
-            .controller
-            .try_borrow()
-            .ok()
-            .and_then(|c| c.active_cursor_line_and_slice_byte());
-        let target = resolve_pointer_target(ctx, position, &visible, active_caret);
+        let target = resolve_pointer_target(ctx, position, &visible);
         if !matches!(target, super::editor::EditorPointerTarget::Outside) {
             *capture = handle_pointer_down(
                 state,
@@ -193,12 +188,7 @@ fn handle_pointer_moved(
     }
     if bridge.editor.active_drag().is_some() {
         let visible = visible_editor_line_numbers(state);
-        let active_caret = state
-            .controller
-            .try_borrow()
-            .ok()
-            .and_then(|c| c.active_cursor_line_and_slice_byte());
-        let target = resolve_pointer_target(ctx, position, &visible, active_caret);
+        let target = resolve_pointer_target(ctx, position, &visible);
         let bounds = ctx.node_bounds(LocalNodeKey::semantic(EDITOR_SURFACE_KEY));
         *capture = handle_pointer_move(state, &mut bridge.editor, now_ms, position, target, bounds);
         return true;

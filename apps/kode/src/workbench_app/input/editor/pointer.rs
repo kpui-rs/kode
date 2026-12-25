@@ -224,15 +224,12 @@ pub(crate) enum EditorPointerTarget {
 
 /// Resolves a window-logical `Px` pointer position into gutter vs code hit target.
 ///
-/// Individual editor rows, gutters, and text runs do not register click bindings, so
-/// `ctx.hit_test(pt)` reports `EDITOR_SURFACE_KEY`. We verify the surface is topmost
-/// (unoccluded by modals/popups) and then resolve the exact row and text span via
-/// `ctx.node_bounds` and `ctx.text_hit_test`.
+/// Every editor row emits one continuous text node (`row_key.child(4)`), so hit-testing
+/// never needs to reconcile split prefix/suffix nodes across active lines.
 pub(crate) fn resolve_pointer_target(
     ctx: &EventCtx<'_>,
     pt: Point<Px>,
     visible_line_numbers: &[u64],
-    active_line_caret: Option<(u64, usize)>,
 ) -> EditorPointerTarget {
     let Some(hit) = ctx.hit_test(pt) else {
         return EditorPointerTarget::Outside;
@@ -261,32 +258,12 @@ pub(crate) fn resolve_pointer_target(
         {
             return EditorPointerTarget::Gutter { line_number };
         }
-        let prefix_key = LocalNodeKey::semantic(row_key.child(4));
-        let suffix_key = LocalNodeKey::semantic(row_key.child(6));
-        let prefix_bounds = ctx.node_bounds(prefix_key);
-        let suffix_bounds = ctx.node_bounds(suffix_key);
-        if let (Some((act_line, caret_byte)), Some(suf_bounds)) = (active_line_caret, suffix_bounds)
-            && act_line == line_number
-            && pt.x.0 >= suf_bounds.origin.x.0
-        {
-            let byte_in_line = if pt.x.0 >= suf_bounds.origin.x.0 + suf_bounds.size.width.0 {
+        let text_key = LocalNodeKey::semantic(row_key.child(4));
+        if let Some(text_bounds) = ctx.node_bounds(text_key) {
+            let byte_in_line = if pt.x.0 >= text_bounds.origin.x.0 + text_bounds.size.width.0 {
                 Some(usize::MAX)
             } else {
-                ctx.text_hit_test(suffix_key, pt)
-                    .map(|c| caret_byte.saturating_add(c.byte_offset()))
-            };
-            return EditorPointerTarget::CodeLine {
-                line_number,
-                byte_in_line,
-            };
-        }
-        if let Some(pre_bounds) = prefix_bounds {
-            let byte_in_line = if suffix_bounds.is_none()
-                && pt.x.0 >= pre_bounds.origin.x.0 + pre_bounds.size.width.0
-            {
-                Some(usize::MAX)
-            } else {
-                ctx.text_hit_test(prefix_key, pt).map(|c| c.byte_offset())
+                ctx.text_hit_test(text_key, pt).map(|c| c.byte_offset())
             };
             return EditorPointerTarget::CodeLine {
                 line_number,
@@ -468,8 +445,15 @@ fn resolve_doc_byte(state: &WorkbenchState, target: EditorPointerTarget) -> Opti
             byte_in_line,
         } => {
             let (start, end) = controller.line_byte_range_for_view(line_number)?;
+            let scroll_base = controller.line_scroll_byte_offset(line_number).unwrap_or(0);
             match byte_in_line {
-                Some(rel) => Some(start.saturating_add(rel as u64).min(end)),
+                Some(usize::MAX) => Some(end),
+                Some(rel) => Some(
+                    start
+                        .saturating_add(scroll_base as u64)
+                        .saturating_add(rel as u64)
+                        .min(end),
+                ),
                 None => Some(start),
             }
         }

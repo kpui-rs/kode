@@ -393,7 +393,6 @@ fn emit_status_bar(
         writer.text_static(node.child(1), context.styles.text.status, hint);
         writer.begin_container(node.child(2), context.styles.shell.frame.spacer);
         writer.end();
-        let display_status = format!("{}   ", screen.status_label);
-        writer.text_styled(node.child(3), context.styles.text.dim, &display_status);
+        writer.text_styled(node.child(3), context.styles.text.dim, &screen.status_label);
     });
 }

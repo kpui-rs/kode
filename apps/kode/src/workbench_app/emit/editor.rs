@@ -26,14 +26,13 @@ pub(crate) use self::helpers::clip_line_window;
 pub(crate) use self::helpers::editor_columns_for;
 pub(crate) use self::helpers::resolve_line_scroll_col;
 use self::helpers::{
-    caret_split_window, clip_line_window_with_bounds, emit_minimap, emit_scrollbar,
-    emit_styled_text_with_highlights, visible_editor_columns, wrap_line_window_with_bounds,
+    clip_line_window_with_bounds, emit_minimap, emit_scrollbar, emit_styled_text_with_highlights,
+    visible_editor_columns, wrap_line_window_with_bounds,
 };
 pub(crate) use self::highlight_styles::EditorHighlightStyles;
-use self::highlights::{
-    HighlightBudget, LineOverlayRanges, compute_slice_highlights, split_highlights_at,
-};
-use kpui::prelude::{IconId, SlotWriter};
+use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
+use kpui::prelude::{IconId, SlotWriter, TextHighlight};
+use kpui::types::text_span::compute_grapheme_boundaries;
 
 use self::tabs::{emit_tab, max_tab_label_chars, tab_rail_budget_px};
 pub(crate) use self::tabs::{fit_tab_label_chars, hidden_tabs, visible_tab_window};
@@ -411,7 +410,7 @@ struct RowEmission<'a> {
     show_number: bool,
     text: &'a str,
     spans: &'a [crate::workbench_app::model::SyntaxSpanView],
-    highlights: &'a [kpui::prelude::TextHighlight],
+    highlights: &'a [TextHighlight],
     local_cursor: Option<usize>,
     git_status: Option<GitLineStatus>,
     hl_styles: &'a EditorHighlightStyles,
@@ -453,29 +452,27 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         row.node.child(3),
         context.styles.shell.editor.code_layer,
         |writer| {
-            if let Some(cursor_byte) = row.local_cursor {
-                let split = caret_split_window(row.text, row.spans, cursor_byte);
-                let (pre_hl, suf_hl) = split_highlights_at(row.highlights, split.prefix.len());
+            let caret_hl = row.local_cursor.map(|cursor_byte| {
+                let snapped = snap_caret_byte(row.text, cursor_byte);
+                TextHighlight::caret(snapped as u32, context.styles.shell.editor.caret)
+            });
+            if row.text.is_empty() {
+                writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
+                if let Some(hl) = caret_hl {
+                    writer.text_highlights(&[hl]);
+                }
+            } else if let Some(hl) = caret_hl {
+                let mut combined = Vec::with_capacity(row.highlights.len() + 1);
+                combined.extend_from_slice(row.highlights);
+                combined.push(hl);
                 emit_styled_text_with_highlights(
                     writer,
                     row.node.child(4),
-                    split.prefix,
-                    &split.prefix_spans,
+                    row.text,
+                    row.spans,
                     &context.editor_font_tier.syntax,
-                    &pre_hl,
+                    &combined,
                 );
-                writer.begin_container(row.node.child(5), context.styles.shell.editor.caret);
-                writer.end();
-                emit_styled_text_with_highlights(
-                    writer,
-                    row.node.child(6),
-                    split.suffix,
-                    &split.suffix_spans,
-                    &context.editor_font_tier.syntax,
-                    &suf_hl,
-                );
-            } else if row.text.is_empty() {
-                writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
             } else {
                 emit_styled_text_with_highlights(
                     writer,
@@ -489,4 +486,15 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         },
     );
     writer.end();
+}
+
+/// Snaps a slice-local byte offset down to a valid UTF-8 grapheme boundary for `TextHighlight::caret`.
+fn snap_caret_byte(text: &str, cursor_byte: usize) -> usize {
+    if text.is_empty() || cursor_byte == 0 {
+        return 0;
+    }
+    let bounds = compute_grapheme_boundaries(text);
+    let clamped = cursor_byte.min(text.len());
+    let idx = bounds.partition_point(|&b| b <= clamped);
+    if idx == 0 { 0 } else { bounds[idx - 1] }
 }

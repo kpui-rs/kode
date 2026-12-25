@@ -148,6 +148,29 @@ impl KodeWorkbench {
         true
     }
 
+    /// Returns the horizontal-scroll UTF-8 byte offset within `line_number` (1-based).
+    pub(crate) fn line_scroll_byte_offset(&self, line_number: u64) -> Option<usize> {
+        let scroll_col = self.active_view_state().scroll_col;
+        if scroll_col == 0 {
+            return Some(0);
+        }
+        let tab = self.active_tab()?;
+        let buffer = tab.buffer();
+        let line_idx = line_number.checked_sub(1)?;
+        let line_start = buffer.line_to_offset(line_idx).ok()?.0;
+        let line_end = line_end_offset(buffer, line_idx, line_start);
+        let prefix_end = line_start
+            .saturating_add((scroll_col.saturating_mul(4)) as u64)
+            .min(line_end);
+        let bytes = buffer
+            .read_range(ByteOffset(line_start), ByteOffset(prefix_end))
+            .ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        let bounds = kpui::types::text_span::compute_grapheme_boundaries(&text);
+        let idx = scroll_col.min(bounds.len().saturating_sub(1));
+        Some(bounds[idx])
+    }
+
     /// Computes the active 1-based cursor line and UTF-8 byte offset inside the horizontally scrolled slice.
     pub(crate) fn active_cursor_line_and_slice_byte(&self) -> Option<(u64, usize)> {
         let tab = self.active_tab()?;
