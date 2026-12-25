@@ -1,7 +1,10 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Trust-gated LSP lifecycle, diagnostics polling, and formatter services for the workbench.
+//! Trust-gated LSP lifecycle with real JSON-RPC handshake, document sync, and 6-way diagnostics.
+
+#[cfg_attr(not(test), allow(dead_code, reason = "Coalescer and guarded format helpers wired on save/edit hooks"))]
+pub(crate) mod sync;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -11,9 +14,16 @@ use kode_core::workbench::authorize_capability;
 #[cfg(test)]
 use kode_lsp::StampedDiagnostics;
 use kode_lsp::{
-    AnalysisStamp, ChannelPeer, ChannelTransport, DiagnosticsStore, DocumentId as LspDocId,
-    ExternalFormatterDescriptor, FormatterPipeline, LspFeatureClient, LspSession, StdioTransport,
+    AnalysisStamp, CancellationToken, ChannelPeer, ChannelTransport, DiagnosticsStore,
+    DidChangeParams, DidCloseParams, DidOpenParams, DidSaveParams, DocumentId as LspDocId,
+    ExternalFormatterDescriptor, FormatterPipeline, LspFeatureClient, LspSession, LspTransport,
+    StdioTransport,
 };
+
+pub(crate) use self::sync::DiagnosticsFanoutSnapshot;
+
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(1_500);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1_500);
 
 /// Bounded lifecycle status surfaced in Settings and the Problems panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,12 +59,13 @@ pub(crate) struct ProblemItemView {
 }
 
 #[derive(Clone, Debug)]
-struct TrackedDocument {
-    stamp: AnalysisStamp,
-    uri: String,
-    path: String,
-    version: u64,
-    source: String,
+pub(super) struct TrackedDocument {
+    pub(super) stamp: AnalysisStamp,
+    pub(super) uri: String,
+    pub(super) path: String,
+    pub(super) version: u64,
+    pub(super) source: String,
+    pub(super) opened_on_server: bool,
 }
 
 /// Owns one language-server session and keeps analysis results tied to exact document stamps.
@@ -70,6 +81,7 @@ pub(crate) struct LspIntegration {
     tracked: BTreeMap<LspDocId, TrackedDocument>,
     trust: WorkspaceTrust,
     enabled: bool,
+    initialized: bool,
     status: LspServerStatus,
     wake: Option<crate::fixture::host::AsyncWakeHandle>,
 }
@@ -99,15 +111,13 @@ impl LspIntegration {
             tracked: BTreeMap::new(),
             trust,
             enabled: true,
+            initialized: false,
             status: LspServerStatus::Idle,
             wake: None,
         })
     }
 
     /// Installs the coalesced wake handle signaled on LSP state changes and accepted diagnostics.
-    ///
-    /// Note: `kode_lsp::LspSession` exposes only non-blocking `try_diagnostics()`, so unsolicited
-    /// background server notifications still rely on the host's platform-relative poll deadline.
     pub(crate) fn set_wake_handle(&mut self, wake: crate::fixture::host::AsyncWakeHandle) {
         self.wake = Some(wake);
     }
@@ -118,7 +128,7 @@ impl LspIntegration {
         }
     }
 
-    /// Launches a real external LSP server only when enabled and authorized by Workspace Trust.
+    /// Launches a real external LSP server with JSON-RPC `initialize -> initialized` handshake.
     pub(crate) fn start_external_server(
         &mut self,
         program: &str,
@@ -147,29 +157,70 @@ impl LspIntegration {
                 return Err(message);
             }
         };
-        let dyn_transport: Arc<dyn kode_lsp::LspTransport> = transport.clone();
-        if let Err(error) = self.session.restart(dyn_transport) {
+        let dyn_transport: Arc<dyn LspTransport> = transport.clone();
+        if let Err(error) = self.attach_and_initialize(trimmed, dyn_transport, None) {
             transport.shutdown_bounded(Duration::from_millis(200));
+            return Err(error);
+        }
+        self._peer = None;
+        self.stdio = Some(transport);
+        Ok(())
+    }
+
+    /// Attaches a transport (stdio or mock `ChannelTransport`) and executes `initialize -> initialized`.
+    pub(crate) fn attach_and_initialize(
+        &mut self,
+        server_name: &str,
+        transport: Arc<dyn LspTransport>,
+        root_uri: Option<&str>,
+    ) -> Result<(), String> {
+        if let Err(error) = self.session.restart(transport) {
             let message = format!("LSP session restart failed: {error:?}");
             self.status = LspServerStatus::Failed(message.clone());
             return Err(message);
         }
-        self._peer = None;
-        self.stdio = Some(transport);
+        let mut req = self
+            .session
+            .initialize_workspace(root_uri, HANDSHAKE_TIMEOUT, CancellationToken::default())
+            .map_err(|e| {
+                let msg = format!("LSP initialize request failed: {e:?}");
+                self.status = LspServerStatus::Failed(msg.clone());
+                msg
+            })?;
+        let resp = req.recv_timeout(HANDSHAKE_TIMEOUT).map_err(|e| {
+            let msg = format!("LSP initialize handshake failed: {e:?}");
+            self.status = LspServerStatus::Failed(msg.clone());
+            msg
+        })?;
+        self.session
+            .accept_initialize_response(&resp.response)
+            .map_err(|e| {
+                let msg = format!("LSP initialize capabilities rejected: {e:?}");
+                self.status = LspServerStatus::Failed(msg.clone());
+                msg
+            })?;
         self.client = LspFeatureClient::new(Arc::clone(&self.session), Duration::from_secs(2));
         self.formatter = FormatterPipeline::new(
             LspFeatureClient::new(Arc::clone(&self.session), Duration::from_secs(2)),
             self.trust,
         )
         .with_external_formatter(ExternalFormatterDescriptor::new("rustfmt", Vec::new()));
-        self.status = LspServerStatus::Running(trimmed.to_string());
+        self.initialized = true;
         self.tracked.clear();
         self.active_stamp = None;
+        self.status = LspServerStatus::Running(server_name.to_string());
         Ok(())
     }
 
-    /// Gracefully stops any live external LSP process and returns to the safe in-process transport.
+    /// Gracefully sends `shutdown -> exit` when initialized and restores the safe fallback transport.
     pub(crate) fn stop_external_server(&mut self) {
+        if self.initialized {
+            if let Ok(mut req) = self.session.shutdown_request(SHUTDOWN_TIMEOUT) {
+                let _ = req.recv_timeout(Duration::from_millis(400));
+            }
+            let _ = self.session.exit_notification();
+            self.initialized = false;
+        }
         if let Some(transport) = self.stdio.take() {
             transport.shutdown_bounded(Duration::from_millis(200));
             let (fallback, peer) = ChannelTransport::pair();
@@ -201,7 +252,7 @@ impl LspIntegration {
         &self.status
     }
 
-    /// Publishes the active document revision and grammar generation as one freshness identity.
+    /// Publishes the active document stamp and sends `didOpen` / `didChange` when initialized.
     pub(crate) fn refresh_stamp(
         &mut self,
         buffer: &TextBuffer,
@@ -221,12 +272,37 @@ impl LspIntegration {
         self.active_stamp = Some(stamp);
         if let Some(path) = buffer.metadata().path() {
             let display = path.to_string_lossy().replace('\\', "/");
-            let uri = format!("file:///{}", display.trim_start_matches('/'));
+            let uri = sync::canonical_file_uri(&display);
             let source = if buffer.len() <= 256 * 1024 {
                 buffer.read_text().unwrap_or_default()
             } else {
                 String::new()
             };
+            let was_open = self
+                .tracked
+                .get(&document_id)
+                .is_some_and(|d| d.opened_on_server);
+            let mut opened_on_server = was_open;
+            if self.initialized && !source.is_empty() {
+                if !was_open {
+                    let params = DidOpenParams {
+                        uri: uri.clone(),
+                        language_id: sync::infer_language_id(&display).to_owned(),
+                        version: buffer.revision().raw(),
+                        text: source.clone(),
+                    };
+                    if self.session.did_open(stamp, params).is_ok() {
+                        opened_on_server = true;
+                    }
+                } else {
+                    let params = DidChangeParams {
+                        uri: uri.clone(),
+                        version: buffer.revision().raw(),
+                        text: source.clone(),
+                    };
+                    let _ = self.session.did_change(stamp, params);
+                }
+            }
             self.tracked.insert(
                 document_id,
                 TrackedDocument {
@@ -235,15 +311,44 @@ impl LspIntegration {
                     path: display,
                     version: buffer.revision().raw(),
                     source,
+                    opened_on_server,
                 },
             );
         }
         Ok(stamp)
     }
 
-    /// Drops stale tracked diagnostics when an inactive document advances its source generation.
+    /// Emits `textDocument/didSave` when the document is synchronized on an initialized server.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Called by host save pipeline"))]
+    pub(crate) fn sync_did_save(&self, doc_id_raw: u64) -> Result<(), String> {
+        let Some(doc) = self.tracked.get(&LspDocId::new(doc_id_raw)) else {
+            return Ok(());
+        };
+        if !self.initialized || !doc.opened_on_server {
+            return Ok(());
+        }
+        self.session
+            .did_save(
+                doc.stamp,
+                DidSaveParams {
+                    uri: doc.uri.clone(),
+                    text: None,
+                },
+            )
+            .map_err(|e| format!("didSave failed: {e:?}"))
+    }
+
+    /// Emits `textDocument/didClose` and clears stale tracked diagnostics for `doc_id_raw`.
     pub(crate) fn invalidate_document_diagnostics(&mut self, doc_id_raw: u64) {
-        self.tracked.remove(&LspDocId::new(doc_id_raw));
+        if let Some(doc) = self.tracked.remove(&LspDocId::new(doc_id_raw))
+            && self.initialized
+            && doc.opened_on_server
+        {
+            let _ = self.session.did_close(
+                doc.stamp,
+                DidCloseParams { uri: doc.uri },
+            );
+        }
     }
 
     /// Rebuilds formatter authorization and stops external servers when trust is revoked.
@@ -276,6 +381,13 @@ impl LspIntegration {
         accepted
     }
 
+    /// Builds one atomic 6-way diagnostics fan-out snapshot across all workbench consumers.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Consumed by editor/ruler/explorer diagnostic fan-out"))]
+    pub(crate) fn diagnostics_fanout(&self) -> DiagnosticsFanoutSnapshot {
+        let active_id = self.active_stamp.map(|s| s.document_id);
+        sync::build_diagnostics_fanout(&self.diagnostics, &self.tracked, active_id)
+    }
+
     /// Publishes one externally received diagnostics notification under exact stamp validation.
     #[cfg(test)]
     pub(crate) fn publish_diagnostics_checked(
@@ -304,18 +416,15 @@ impl LspIntegration {
         Ok(accepted)
     }
 
-    /// Returns the active document stamp for the interactive language-service host.
     #[cfg(test)]
     pub(crate) const fn active_stamp(&self) -> Option<AnalysisStamp> {
         self.active_stamp
     }
 
-    /// Clears the active projection when no registry view remains open.
     pub(crate) fn clear_stamp(&mut self) {
         self.active_stamp = None;
     }
 
-    /// Rejects stale results before the interactive language-service host publishes them.
     #[cfg(test)]
     pub(crate) fn validate_stamp(&self, stamp: AnalysisStamp) -> Result<(), String> {
         self.session
@@ -323,7 +432,6 @@ impl LspIntegration {
             .map_err(|error| format!("stale LSP analysis stamp: {error:?}"))
     }
 
-    /// Counts only diagnostics whose complete stamp still matches the active document.
     pub(crate) fn diagnostics_count(&self) -> usize {
         self.active_stamp.map_or(0, |stamp| {
             self.diagnostics
@@ -332,79 +440,19 @@ impl LspIntegration {
         })
     }
 
-    /// Returns LSP error and warning totals from the same freshness-gated snapshot.
     pub(crate) fn diagnostic_counts(&self) -> (usize, usize) {
-        let Some(stamp) = self.active_stamp else {
-            return (0, 0);
-        };
-        let Some((_, diagnostics, _)) = self.diagnostics.snapshot(stamp.document_id, stamp) else {
-            return (0, 0);
-        };
-        let errors = diagnostics
-            .iter()
-            .filter(|d| d.severity() == Some(1))
-            .count();
-        let warnings = diagnostics
-            .iter()
-            .filter(|d| d.severity() == Some(2))
-            .count();
-        (errors, warnings)
+        sync::diagnostic_counts(&self.diagnostics, self.active_stamp)
     }
 
-    /// Returns error and warning totals across all tracked documents with valid stamps.
     pub(crate) fn project_diagnostic_counts(&self) -> (usize, usize) {
-        let mut errors = 0_usize;
-        let mut warnings = 0_usize;
-        for doc in self.tracked.values() {
-            if let Some((_, diagnostics, _)) =
-                self.diagnostics.snapshot(doc.stamp.document_id, doc.stamp)
-            {
-                errors = errors.saturating_add(
-                    diagnostics
-                        .iter()
-                        .filter(|d| d.severity() == Some(1))
-                        .count(),
-                );
-                warnings = warnings.saturating_add(
-                    diagnostics
-                        .iter()
-                        .filter(|d| d.severity() == Some(2))
-                        .count(),
-                );
-            }
-        }
-        (errors, warnings)
+        sync::project_diagnostic_counts(&self.diagnostics, &self.tracked)
     }
 
-    /// Projects bounded diagnostic rows for either current-file or project Problems scopes.
     pub(crate) fn problem_items(&self, project_scope: bool) -> Vec<ProblemItemView> {
-        let mut items = Vec::new();
         let active_id = self.active_stamp.map(|stamp| stamp.document_id);
-        for (doc_id, doc) in &self.tracked {
-            if !project_scope && Some(*doc_id) != active_id {
-                continue;
-            }
-            let Some((_, diagnostics, _)) = self.diagnostics.snapshot(*doc_id, doc.stamp) else {
-                continue;
-            };
-            let label = doc.path.rsplit('/').next().unwrap_or(&doc.path).to_string();
-            for diag in diagnostics.into_iter().take(64) {
-                items.push(ProblemItemView {
-                    path: label.clone(),
-                    line: diag.range().start().line() as u64 + 1,
-                    column: diag.range().start().character() as u64 + 1,
-                    is_error: diag.severity() == Some(1),
-                    message: diag.message().to_string(),
-                });
-                if items.len() >= 128 {
-                    return items;
-                }
-            }
-        }
-        items
+        sync::problem_items(&self.diagnostics, &self.tracked, active_id, project_scope)
     }
 
-    /// Returns whether the configured formatter passes the interactive trust gate.
     #[cfg(test)]
     pub(crate) fn formatter_authorized(&self) -> Result<bool, String> {
         self.formatter
@@ -412,25 +460,9 @@ impl LspIntegration {
             .map(|descriptor| descriptor.is_some())
             .map_err(|error| format!("formatter trust gate rejected the request: {error:?}"))
     }
-
-    /// Returns the client handle used for authorized language features.
-    pub(crate) const fn client(&self) -> &LspFeatureClient {
-        &self.client
-    }
-
-    /// Exposes the trust-aware formatter pipeline for an authorized host request.
-    pub(crate) const fn formatter(&self) -> &FormatterPipeline {
-        &self.formatter
-    }
-
-    /// Exposes the bounded diagnostics store for exact-version publication and inspection.
-    pub(crate) const fn diagnostics(&self) -> &DiagnosticsStore {
-        &self.diagnostics
-    }
 }
 
 impl Drop for LspIntegration {
-    /// Ensures any spawned external language server is cleanly terminated on teardown.
     fn drop(&mut self) {
         if let Some(transport) = self.stdio.take() {
             transport.shutdown_bounded(Duration::from_millis(200));
@@ -439,55 +471,5 @@ impl Drop for LspIntegration {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn diagnostics_publish_rejects_stale_stamp_and_accepts_current() {
-        let mut lsp = LspIntegration::new(WorkspaceTrust::Untrusted)
-            .unwrap_or_else(|e| panic!("lsp init failed: {e}"));
-        let buffer = TextBuffer::new("fn main() {}\n").unwrap_or_else(|e| panic!("{e}"));
-        let current = lsp
-            .refresh_stamp(&buffer, 1)
-            .unwrap_or_else(|e| panic!("refresh failed: {e}"));
-        let stale = lsp.session.analysis_stamp(
-            current.document_id,
-            current.revision.saturating_add(1),
-            buffer.source_generation().raw(),
-            1,
-            1,
-        );
-        let uri = "file:///main.rs";
-        let notif_stale = StampedDiagnostics {
-            stamp: stale,
-            params: kode_lsp::DiagnosticsParams {
-                uri: uri.to_string(),
-                version: Some(buffer.revision().raw()),
-                diagnostics: Vec::new(),
-            },
-        };
-        assert_eq!(
-            lsp.publish_diagnostics_checked(
-                &notif_stale,
-                uri,
-                buffer.revision().raw(),
-                "fn main() {}\n"
-            ),
-            Ok(false)
-        );
-        let notif_current = StampedDiagnostics {
-            stamp: current,
-            ..notif_stale
-        };
-        assert_eq!(
-            lsp.publish_diagnostics_checked(
-                &notif_current,
-                uri,
-                buffer.revision().raw(),
-                "fn main() {}\n"
-            ),
-            Ok(true)
-        );
-        assert_eq!(lsp.diagnostic_counts(), (0, 0));
-    }
-}
+#[path = "lsp/tests.rs"]
+mod tests;

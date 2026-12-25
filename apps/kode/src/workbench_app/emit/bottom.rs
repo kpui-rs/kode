@@ -3,6 +3,7 @@
 //! Independent bottom tool window with per-tool headers and dynamic full-body mode.
 
 pub(crate) mod git_log;
+pub(crate) mod problems;
 mod terminal;
 pub(crate) use self::terminal::MAX_TERMINAL_VISIBLE_ROWS;
 
@@ -220,19 +221,23 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
         PanelId::Problems => {
             let (scope, counts_pair, items) = if context.shell.problems_project {
                 (
-                    "项目",
+                    problems::ProblemsScope::Workspace,
                     context.view.project_diagnostics,
                     &context.view.problems_project,
                 )
             } else {
                 (
-                    "当前文件",
+                    problems::ProblemsScope::CurrentFile,
                     context.view.diagnostics,
                     &context.view.problems_current,
                 )
             };
+            let scope_label = match scope {
+                problems::ProblemsScope::Workspace => "项目",
+                problems::ProblemsScope::CurrentFile => "当前文件",
+            };
             let header = format!(
-                "{scope} · {} errors · {} warnings",
+                "{scope_label} · {} errors · {} warnings",
                 counts_pair.errors, counts_pair.warnings
             );
             writer.text_styled(node.child(1), context.styles.text.title, &header);
@@ -243,26 +248,9 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                     "当前范围内无诊断问题。",
                 );
             } else {
-                for (index, item) in items.iter().take(16).enumerate() {
-                    let row = format!(
-                        "{}:{} {} — {}",
-                        item.path, item.line, item.column, item.message
-                    );
-                    let style = if item.is_error {
-                        context.styles.text.error
-                    } else {
-                        context.styles.text.warn
-                    };
-                    let row_node = node.child(10 + index as u64);
-                    writer.begin_container(row_node, context.styles.shell.dock.tree_row);
-                    writer.on_click(context.routes.open_location.bind(context.intern_location(
-                        &item.path,
-                        item.line,
-                        item.column,
-                    )));
-                    writer.text_styled(row_node.child(1), style, &row);
-                    writer.end();
-                }
+                let mut panel_state = problems::ProblemsPanelState::new();
+                panel_state.scope = scope;
+                problems::emit_problems_panel(writer, context, &panel_state, items, None);
             }
         }
         PanelId::Output => {

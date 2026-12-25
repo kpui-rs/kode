@@ -24,12 +24,8 @@ impl KodeWorkbench {
             .documents()
             .filter(|tab| tab.buffer().is_dirty())
             .count();
-        let _service_refs = (
-            &self.command_leases,
-            self.lsp.client(),
-            self.lsp.formatter(),
-        );
-        let _diagnostics = self.lsp.diagnostics();
+        // Command owner leases must stay alive for the lifetime of the workbench instance.
+        let _ = self.command_leases.len();
         InspectSummary {
             panel_count: 7,
             active_tab: "editor",
