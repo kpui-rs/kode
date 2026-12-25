@@ -12,6 +12,7 @@
 
 use core::fmt;
 
+pub mod askpass;
 pub mod commit_flow;
 pub mod diff;
 pub mod diff_engine;
@@ -20,6 +21,13 @@ pub mod graph;
 pub mod graph_lanes;
 pub mod intraline_diff;
 pub mod log_graph;
+pub mod multi_repo;
+pub mod redact;
+pub mod service;
+pub mod trust;
+pub mod watcher;
+#[cfg(test)]
+mod tests_wp_e1;
 
 pub use commit_flow::{
     BranchEntry, BranchList, ChangeTreeEntry, CommitPreflightSnapshot, CommitResult,
@@ -57,6 +65,19 @@ pub use log_graph::{
     load_refs, redact_sensitive_text,
 };
 
+pub use askpass::{AskpassBridge, AskpassPrompt, AskpassResponse, AskpassSecret};
+pub use multi_repo::{MultiRepoRegistry, ResolvedGitDirs, discover_repos, resolve_git_dirs};
+pub use redact::{redact_argv, redact_text};
+pub use service::{
+    CancelToken, Generation, GitCommandOutcome, GitLane, INDEX_LOCK_BACKOFF_MS, IndexLockCheck,
+    STALE_INDEX_LOCK_SECS, SharedGitService, inspect_index_lock_at, is_index_lock_error,
+    retry_on_index_lock,
+};
+pub use trust::{RepoTrustState, TrustFinding, audit_common_dir_config, audit_config_str, safe_readonly_git_args};
+pub use watcher::{
+    LOG_RELOAD_COALESCE_MS, STATUS_RECHECK_MS, SUMMARY_BATCH, WATCH_COALESCE_MS, WatchActions,
+    WatchCoalescer, WatcherHealth,
+};
 pub use kode_buffer::DocumentRevision;
 
 /// Git diff display layout mode (`#[non_exhaustive]` reserves room for future three-way merge conflict views).

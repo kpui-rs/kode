@@ -25,6 +25,7 @@ pub(crate) struct AsyncGitSnapshot {
 }
 
 /// Parses porcelain v1 status output WITHOUT trimming leading spaces from the first line.
+#[cfg(test)]
 pub(crate) fn parse_changed_files_v1(status: &str) -> Vec<GitChangedFile> {
     status
         .lines()

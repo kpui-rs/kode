@@ -140,9 +140,12 @@ impl KodeWorkbench {
         self.startup_settings.take()
     }
 
-    /// Updates whether background Git status refresh is enabled.
+    /// Updates whether background Git status refresh is enabled and propagates to the watcher.
     pub(crate) fn set_git_auto_refresh(&mut self, enabled: bool) {
         self.git_auto_refresh = enabled;
+        if let Some(svc) = &self.git_service {
+            svc.set_auto_refresh(enabled);
+        }
         self.notify_wake();
     }
 
@@ -164,10 +167,15 @@ impl KodeWorkbench {
         let explorer_applied = self.poll_explorer();
         let search_changed = self.poll_search_changed();
         let terminal_changed = self.terminal.poll_deltas();
+        let watcher_changed = self.git_service.as_ref().is_some_and(|svc| {
+            let actions = svc.poll_watcher(std::time::Instant::now());
+            actions.refresh_status || actions.reload_log
+        });
         let has_error = self.oldest_service_error().is_some();
         diagnostics_applied > 0
             || explorer_applied > 0
             || search_changed
+            || watcher_changed
             || terminal_changed
             || (!had_error && has_error)
     }

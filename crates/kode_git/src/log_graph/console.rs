@@ -4,8 +4,8 @@
 
 use std::collections::VecDeque;
 
-/// Default maximum number of retained Git console audit entries.
-pub const DEFAULT_CONSOLE_CAPACITY: usize = 256;
+/// Default maximum number of retained Git console audit entries (`2000`).
+pub const DEFAULT_CONSOLE_CAPACITY: usize = 2_000;
 /// Maximum byte length retained for one redacted stderr payload.
 const MAX_STDERR_BYTES: usize = 1024;
 
@@ -88,6 +88,12 @@ impl GitConsoleLog {
         &self.entries
     }
 
+    /// Returns a newest-first slice `[offset .. offset + limit]` for virtualized console views.
+    #[must_use]
+    pub fn window_newest_first(&self, offset: usize, limit: usize) -> Vec<&GitConsoleEntry> {
+        self.entries.iter().rev().skip(offset).take(limit).collect()
+    }
+
     /// Removes all retained console audit entries.
     pub fn clear(&mut self) {
         self.entries.clear();
@@ -115,99 +121,7 @@ impl GitConsoleLog {
 /// Redacts credentials, bearer headers, URL userinfo secrets, and common token prefixes.
 #[must_use]
 pub fn redact_sensitive_text(input: &str) -> String {
-    let mut output = redact_url_userinfo(input);
-    for key in [
-        "token=",
-        "password=",
-        "passwd=",
-        "secret=",
-        "api_key=",
-        "apikey=",
-        "access_token=",
-        "bearer ",
-        "authorization:",
-    ] {
-        output = redact_key_value(&output, key);
-    }
-    for prefix in [
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "github_pat_",
-        "glpat-",
-        "sk-",
-        "AKIA",
-    ] {
-        output = redact_prefixed_token(&output, prefix);
-    }
-    output
-}
-
-fn redact_url_userinfo(input: &str) -> String {
-    let mut result = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(scheme_pos) = rest.find("://") {
-        let after_scheme = &rest[scheme_pos + 3..];
-        let boundary = after_scheme
-            .find(['/', ' ', '\t', '\r', '\n', '"', '\''])
-            .unwrap_or(after_scheme.len());
-        let authority = &after_scheme[..boundary];
-        result.push_str(&rest[..scheme_pos + 3]);
-        if let Some(at_pos) = authority.rfind('@') {
-            result.push_str("***@");
-            result.push_str(&authority[at_pos + 1..]);
-        } else {
-            result.push_str(authority);
-        }
-        rest = &after_scheme[boundary..];
-    }
-    result.push_str(rest);
-    result
-}
-
-fn redact_key_value(input: &str, needle_lower: &str) -> String {
-    let mut result = String::with_capacity(input.len());
-    let mut cursor = 0_usize;
-    let lower = input.to_lowercase();
-    while let Some(rel) = lower[cursor..].find(needle_lower) {
-        let start = cursor + rel;
-        let val_start = start + needle_lower.len();
-        result.push_str(&input[cursor..val_start]);
-        let tail = &input[val_start..];
-        let trimmed_ws = tail.len() - tail.trim_start_matches([' ', '\t']).len();
-        result.push_str(&tail[..trimmed_ws]);
-        let secret_start = val_start + trimmed_ws;
-        let secret_len = input[secret_start..]
-            .find([' ', '\t', '\r', '\n', '&', ';', '"', '\'', ','])
-            .unwrap_or(input.len() - secret_start);
-        if secret_len > 0 {
-            result.push_str("[REDACTED]");
-        }
-        cursor = secret_start + secret_len;
-    }
-    result.push_str(&input[cursor..]);
-    result
-}
-
-fn redact_prefixed_token(input: &str, prefix: &str) -> String {
-    let mut result = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(pos) = rest.find(prefix) {
-        result.push_str(&rest[..pos]);
-        let after = &rest[pos + prefix.len()..];
-        let len = after
-            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
-            .unwrap_or(after.len());
-        if len >= 6 {
-            result.push_str("[REDACTED]");
-        } else {
-            result.push_str(&rest[pos..pos + prefix.len() + len]);
-        }
-        rest = &after[len..];
-    }
-    result.push_str(rest);
-    result
+    crate::redact::redact_text(input)
 }
 
 fn truncate_utf8(text: &str, max_bytes: usize) -> String {

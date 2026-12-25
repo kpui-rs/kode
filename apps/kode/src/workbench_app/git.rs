@@ -79,18 +79,29 @@ impl GitPanel {
         panel
     }
 
-    /// Refreshes Git atomically while preserving the last good projection on failure.
+    /// Refreshes Git atomically via strict NUL-delimited `porcelain=v2 -z` without `.trim()`.
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
         let branch = git_output(&self.root, &["branch", "--show-current"])
             .ok_or_else(|| String::from("Git branch refresh failed"))?;
-        let status = git_output(&self.root, &["status", "--porcelain"])
-            .ok_or_else(|| String::from("Git status refresh failed"))?;
+        let status_bytes = git_raw_output(
+            &self.root,
+            &[
+                "-c",
+                "core.quotepath=false",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "-b",
+                "--untracked-files=all",
+            ],
+        )
+        .ok_or_else(|| String::from("Git status refresh failed"))?;
         self.branch = if branch.is_empty() {
             String::from("detached")
         } else {
             branch
         };
-        self.changed_files = parse_changed_files(&status);
+        self.changed_files = porcelain::parse_changed_files_porcelain_z(&status_bytes);
         self.git_gen = self.git_gen.saturating_add(1);
         self.refresh_commit_metadata();
         Ok(())
@@ -405,11 +416,6 @@ fn find_oversized_line_len(
     Ok(None)
 }
 
-/// Parses portable short-status rows while preserving leading spaces on the first row.
-fn parse_changed_files(status: &str) -> Vec<GitChangedFile> {
-    porcelain::parse_changed_files_v1(status)
-}
-
 /// Extracts a display branch label from the validated preflight snapshot's symbolic `HEAD`.
 fn branch_label_from_preflight(preflight: &CommitPreflightSnapshot) -> Option<String> {
     if let Some(sym) = preflight.symbolic_ref() {
@@ -428,18 +434,23 @@ fn branch_label_from_head(head: Option<&kode_git::GitHeadState>) -> Option<Strin
     }
 }
 
-/// Runs one bounded Git command and rejects failed or non-UTF-8 status output.
-fn git_output(root: &Path, arguments: &[&str]) -> Option<String> {
+/// Runs one bounded Git command and returns raw stdout bytes untouched.
+fn git_raw_output(root: &Path, arguments: &[&str]) -> Option<Vec<u8>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .args(arguments)
         .output()
         .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8(output.stdout)
+    output.status.success().then_some(output.stdout)
+}
+
+/// Runs one bounded Git command and rejects failed or non-UTF-8 status output.
+fn git_output(root: &Path, arguments: &[&str]) -> Option<String> {
+    let bytes = git_raw_output(root, arguments)?;
+    String::from_utf8(bytes)
         .ok()
         // Never use `.trim()` here: porcelain v1 encodes unstaged status with a leading space.
         .map(|text| text.trim_end_matches(['\r', '\n']).to_owned())

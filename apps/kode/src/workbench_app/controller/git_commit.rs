@@ -350,10 +350,13 @@ impl KodeWorkbench {
         Ok(self.git.branch().to_owned())
     }
 
-    /// Refreshes both short status and full tri-state commit/branch metadata.
+    /// Refreshes status and commit metadata once without redundant double refreshes.
     pub(crate) fn refresh_git_state(&mut self) {
-        let _ = self.git.refresh();
-        self.refresh_git_boundary();
+        if self.registry.active_document_id().is_some() {
+            self.refresh_git_boundary();
+        } else {
+            let _ = self.git.refresh();
+        }
     }
 }
 

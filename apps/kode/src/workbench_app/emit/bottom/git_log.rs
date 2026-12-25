@@ -183,7 +183,8 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
             writer.text_static(root.child(3), context.styles.text.dim, "暂无 Git 执行记录");
             return;
         }
-        for entry in entries.iter().rev().take(60) {
+        // Expose full 2,000-entry redacted ring buffer (no legacy `.take(60)` cap).
+        for entry in entries.iter().rev().take(kode_git::DEFAULT_CONSOLE_CAPACITY) {
             let row = root.child(100 + entry.op_id);
             writer.container(row, styles.log_row, |writer| {
                 let code = entry
