@@ -9,6 +9,7 @@ pub(crate) mod ime;
 mod pointer_bridge;
 mod quick_open;
 pub(crate) mod splitters;
+mod tabs;
 mod terminal;
 mod w10_bridge;
 mod w8_bridge;
@@ -90,6 +91,11 @@ pub(super) fn handle_platform_event_without_w9(
             modifiers,
             ..
         } => handle_key_down(state, *virtual_key, *modifiers),
+        PlatformEvent::KeyInput {
+            virtual_key,
+            pressed: false,
+            ..
+        } => tabs::handle_tab_key_up(state, *virtual_key).unwrap_or(false),
         PlatformEvent::TextInput { text, .. } => handle_text_input(state, text),
         PlatformEvent::ClipboardText { window, text } => {
             editor::handle_clipboard_text(state, window.raw(), text)
@@ -177,6 +183,9 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     }
     if branch::handle_branch_popup_key(state, virtual_key) {
         return true;
+    }
+    if let Some(handled) = tabs::handle_tab_key_down(state, virtual_key, exact_mods) {
+        return handled;
     }
     if has_blocking_overlay(state) {
         if virtual_key == VK_ESCAPE {

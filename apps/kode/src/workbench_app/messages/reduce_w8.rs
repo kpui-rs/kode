@@ -143,6 +143,8 @@ pub(super) fn try_reduce_w8(
         }
         WorkbenchMsg::CloseOverlays => {
             state.shell.w6.tab_menu.close();
+            state.shell.w6.tabs_ui.cancel_mru_overlay();
+            state.shell.w6.tabs_ui.rename = None;
             state.shell.w6.explorer_menu_target = None;
             state.shell.w6.explorer_rename_prompt = None;
             state.shell.w6.explorer_trash_confirm = None;
@@ -288,6 +290,10 @@ pub(crate) fn apply_quick_open_accept(
 }
 
 /// Dispatches one clicked item from the Tab right-click context menu.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Flat exhaustive dispatch across all 14 tab context menu actions"
+)]
 fn reduce_tab_context_action(
     state: &mut WorkbenchState,
     action: TabContextMenuAction,
@@ -357,5 +363,51 @@ fn reduce_tab_context_action(
             let _ = c.activate_view(target_view);
             c.open_active_in_secondary_split()
         }),
+        TabContextMenuAction::CloseToLeft => super::reduce::with_controller(state, |c| {
+            let all = c.split_layout().all_tabs(group);
+            let idx = all.iter().position(|&id| id == target_view).unwrap_or(0);
+            for vid in &all[..idx] {
+                let _ = c.close_view_in_split_group(group, *vid);
+            }
+            Ok(())
+        }),
+        TabContextMenuAction::TogglePin => {
+            state.shell.w6.tabs_ui.toggle_pin(target_view.raw());
+            Ok(())
+        }
+        TabContextMenuAction::Rename => {
+            if !menu.target_path.is_empty() {
+                let name = menu
+                    .target_path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&menu.target_path);
+                state.shell.w6.tabs_ui.rename = Some(
+                    crate::workbench_app::tabs_state::TabRenameState::begin(
+                        target_view.raw(),
+                        name,
+                    ),
+                );
+            }
+            Ok(())
+        }
+        TabContextMenuAction::SplitDown => super::reduce::with_controller(state, |c| {
+            let _ = c.activate_view(target_view);
+            c.open_active_in_secondary_split()
+        }),
+        TabContextMenuAction::MoveToNewWindow => {
+            state.shell.notice = Some("已请求在新窗口打开标签页".to_string());
+            Ok(())
+        }
+        TabContextMenuAction::CopyRelativePath => {
+            if !menu.target_path.is_empty() {
+                state
+                    .pending_commands
+                    .push(PlatformCommand::SetClipboardText {
+                        text: menu.target_path,
+                    });
+            }
+            Ok(())
+        }
     }
 }

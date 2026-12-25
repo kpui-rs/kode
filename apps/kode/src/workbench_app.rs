@@ -23,6 +23,7 @@ mod preview;
 pub(crate) mod quick_open;
 pub(crate) mod shell_state;
 mod syntax;
+pub(crate) mod tabs_state;
 mod terminal;
 pub(crate) mod theme;
 mod util;

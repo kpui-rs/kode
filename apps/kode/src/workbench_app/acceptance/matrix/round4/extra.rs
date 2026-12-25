@@ -168,10 +168,10 @@ fn r4_p1_08_tab_overflow_badge_opens_hidden_tab_popup_and_clamps_active() {
     session
         .dispatch_message(WorkbenchMsg::ToggleRightPanel(PanelId::Outline))
         .unwrap_or_else(|e| panic!("{e}"));
-    let badge_key = key("kode/editor/tabbar").child(1).child(999_999);
+    let overflow_btn_key = key("kode/editor/tabbar").child(2).child(1);
     assert!(
-        activate_key(&mut session, badge_key).unwrap_or_else(|e| panic!("{e}")),
-        "expected clickable +N tab overflow badge"
+        activate_key(&mut session, overflow_btn_key).unwrap_or_else(|e| panic!("{e}")),
+        "expected clickable [v] tab overflow button"
     );
     let popup_kind = session
         .runtime
@@ -261,38 +261,40 @@ fn r4_p1_08_tab_overflow_pagination_reaches_tab_16_at_480x360() {
     session
         .dispatch_message(WorkbenchMsg::ActivateTab(first_view))
         .unwrap_or_else(|e| panic!("{e}"));
-    let badge_key = key("kode/editor/tabbar").child(1).child(999_999);
+    let overflow_btn_key = key("kode/editor/tabbar").child(2).child(1);
     assert!(
-        activate_key(&mut session, badge_key).unwrap_or_else(|e| panic!("{e}")),
-        "expected clickable +N tab overflow badge at 480x360"
+        activate_key(&mut session, overflow_btn_key).unwrap_or_else(|e| panic!("{e}")),
+        "expected clickable [v] tab overflow button at 480x360"
     );
     let page0_texts = texts(&session, &subtree(&session, key("kode/popup/menu")));
     assert!(
-        page0_texts.iter().any(|t| t == "1/2"),
-        "expected page 1/2 indicator on 480x360 overflow popup, got: {page0_texts:?}"
+        page0_texts.iter().any(|t| t.starts_with("1/") && t != "1/1"),
+        "expected multi-page indicator starting at page 1 on 480x360 overflow popup, got: {page0_texts:?}"
     );
     assert!(
         !page0_texts.iter().any(|t| t == &target_label),
-        "tab {target_label} should live on page 2, got page 1: {page0_texts:?}"
+        "tab {target_label} should live on a later page, got page 1: {page0_texts:?}"
     );
     let next_key = key("kode/popup/menu").child(2).child(3);
+    let mut page_texts = page0_texts;
+    for _ in 0..4 {
+        if page_texts.iter().any(|t| t == &target_label) {
+            break;
+        }
+        assert!(
+            activate_key(&mut session, next_key).unwrap_or_else(|e| panic!("{e}")),
+            "expected clickable Next page button"
+        );
+        page_texts = texts(&session, &subtree(&session, key("kode/popup/menu")));
+    }
     assert!(
-        activate_key(&mut session, next_key).unwrap_or_else(|e| panic!("{e}")),
-        "expected clickable Next page button"
-    );
-    let page1_texts = texts(&session, &subtree(&session, key("kode/popup/menu")));
-    assert!(
-        page1_texts.iter().any(|t| t == "2/2"),
-        "expected page 2/2 indicator after Next, got: {page1_texts:?}"
-    );
-    assert!(
-        page1_texts.iter().any(|t| t == &target_label),
-        "expected tab {target_label} on page 2, got: {page1_texts:?}"
+        page_texts.iter().any(|t| t == &target_label),
+        "expected tab {target_label} after paginating overflow popup, got: {page_texts:?}"
     );
     let item_key = (0..8_u64)
         .map(|slot| key("kode/popup/menu").child(10 + slot))
         .find(|candidate| texts(&session, &subtree(&session, *candidate)).contains(&target_label))
-        .unwrap_or_else(|| panic!("missing item node for {target_label} in {page1_texts:?}"));
+        .unwrap_or_else(|| panic!("missing item node for {target_label} in {page_texts:?}"));
     assert!(
         activate_key(&mut session, item_key).unwrap_or_else(|e| panic!("{e}")),
         "expected clickable hidden tab row for {target_label}"

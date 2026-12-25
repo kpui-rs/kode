@@ -1,54 +1,256 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Tab rail windowing, intrinsic width budgeting, and dirty-dot marker helpers.
+//! `32px` underline tab bar emission with `2px` focus/inactive indicators, edge fades, and toggles.
+
+mod window;
+
+pub(crate) use self::window::{fit_tab_label_chars, hidden_tabs, visible_tab_window};
+pub(super) use self::window::max_tab_label_chars;
+use self::window::{tab_rail_budget_px, truncate_tab_label};
 
 use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
 
-use super::super::common::RenderContext;
+use super::super::common::{RenderContext, command_action, icon_button};
+use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::TabView;
+use crate::workbench_app::tabs_state::PreviewMode;
 
-/// Marker glyph rendered on tabs with unsaved modifications.
-pub(super) const DIRTY_TAB_DOT: &str = "●";
+/// Semantic key prefix for the active tab's bottom `2px` underline indicator.
+pub(crate) const TAB_UNDERLINE_CHILD: u64 = 1;
+/// Semantic key prefix for the `24px` left/right edge fade slots.
+pub(crate) const TAB_FADE_LEFT_KEY: u64 = 999_991;
+pub(crate) const TAB_FADE_RIGHT_KEY: u64 = 999_992;
+/// Semantic key prefix for the Markdown 3-icon `[Source | Split | Preview]` segmented track.
+pub(crate) const PREVIEW_SEG_TRACK_KEY: u64 = 10;
 
-/// Emits one tab with a 2px top-edge active marker, dirty dot, bounded label, and close icon.
-pub(super) fn emit_tab(
+/// Emits the complete `32px` tab bar: `[<][>] | tabs + 24px fade | [v] [Src|Split|Prev] [+] [split]`.
+pub(super) fn emit_tabbar_v5(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let tab_ui = &context.shell.w6.tabs_ui;
+    let can_back = tab_ui.nav_history.can_go_back();
+    let can_fwd = tab_ui.nav_history.can_go_forward();
+    writer.container(node, context.styles.shell.editor.tabbar, |writer| {
+        emit_history_nav(writer, context, node.child(20), (can_back, can_fwd));
+        writer.begin_container(node.child(21), context.styles.shell.editor.tab_divider);
+        writer.end();
+        emit_tab_rail(writer, context, node.child(1), true);
+        emit_tab_actions(writer, context, node.child(2));
+    });
+}
+
+fn emit_history_nav(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    tab: &TabView,
-    parent: NodeKey,
-    label_cap: usize,
+    node: NodeKey,
+    enabled: (bool, bool),
 ) {
-    emit_tab_with_context(
+    let (can_back, can_fwd) = enabled;
+    let back_style = if can_back {
+        context.styles.shell.editor.tab_nav_btn
+    } else {
+        context.styles.shell.editor.tab_nav_btn_disabled
+    };
+    let fwd_style = if can_fwd {
+        context.styles.shell.editor.tab_nav_btn
+    } else {
+        context.styles.shell.editor.tab_nav_btn_disabled
+    };
+    let back_fg = if can_back {
+        context.styles.text.muted
+    } else {
+        context.styles.text.dim
+    };
+    let fwd_fg = if can_fwd {
+        context.styles.text.muted
+    } else {
+        context.styles.text.dim
+    };
+    icon_button(
         writer,
-        context,
-        tab,
-        parent,
-        label_cap,
-        Some(context.routes.open_tab_menu.bind(tab.view_id.raw())),
+        node.child(1),
+        back_style,
+        IconId::ArrowLeft,
+        back_fg,
+        command_action(context, Command::Noop),
+    );
+    icon_button(
+        writer,
+        node.child(2),
+        fwd_style,
+        IconId::ArrowRight,
+        fwd_fg,
+        command_action(context, Command::Noop),
     );
 }
 
-/// Emits one tab with an optional secondary-click (right-click) context menu binding.
-pub(super) fn emit_tab_with_context(
+/// Emits visible tabs separated by `1x16` dividers (hidden next to active/hovered) and edge fades.
+fn emit_tab_rail(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    tab: &TabView,
-    parent: NodeKey,
-    label_cap: usize,
-    secondary_action: Option<BoundAction>,
+    rail_node: NodeKey,
+    pane_focused: bool,
 ) {
-    emit_tab_in_pane(
-        writer,
-        context,
-        tab,
-        parent,
-        label_cap,
-        true,
-        secondary_action,
+    writer.container(
+        rail_node,
+        context.styles.shell.editor.tabs_scroll,
+        |writer| {
+            let tab_count = context.view.tabs.len().max(1);
+            let label_cap = max_tab_label_chars(context.viewport.width.0, tab_count);
+            let available = tab_rail_budget_px(context);
+            let (range, hidden) = visible_tab_window(&context.view.tabs, available, label_cap);
+            let left_fade = range.start > 0;
+            let right_fade = range.end < context.view.tabs.len();
+            if left_fade {
+                writer.begin_container(
+                    rail_node.child(TAB_FADE_LEFT_KEY),
+                    context.styles.shell.editor.tab_fade_left,
+                );
+                writer.end();
+            }
+            let hovered = context.shell.w6.tabs_ui.hovered_tab;
+            let slice = &context.view.tabs[range];
+            for (idx, tab) in slice.iter().enumerate() {
+                if idx > 0 {
+                    let prev = &slice[idx - 1];
+                    let adj_active_or_hover = prev.active
+                        || tab.active
+                        || hovered == Some(prev.view_id.raw())
+                        || hovered == Some(tab.view_id.raw());
+                    if !adj_active_or_hover {
+                        writer.begin_container(
+                            rail_node.child(700_000 + tab.view_id.raw()),
+                            context.styles.shell.editor.tab_divider,
+                        );
+                        writer.end();
+                    }
+                }
+                let per_tab_cap = if tab.active {
+                    fit_tab_label_chars(&tab.label, label_cap, available)
+                } else {
+                    label_cap
+                };
+                emit_tab_in_pane(
+                    writer,
+                    context,
+                    tab,
+                    rail_node,
+                    per_tab_cap,
+                    pane_focused,
+                    Some(context.routes.open_tab_menu.bind(tab.view_id.raw())),
+                );
+            }
+            if let Some(diff) = &context.view.diff {
+                emit_diff_tab(writer, context, diff, rail_node.child(998_000));
+            }
+            if right_fade || hidden > 0 {
+                writer.begin_container(
+                    rail_node.child(TAB_FADE_RIGHT_KEY),
+                    context.styles.shell.editor.tab_fade_right,
+                );
+                writer.end();
+            }
+        },
     );
 }
 
-/// Emits one tab inside a pane, gating its top accent bar on `pane_focused` for split clarity.
+/// Emits `[v]` overflow, Markdown 3 pure-icon `[Source | Split | Preview]`, `[+]`, and `[split]`.
+fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    writer.container(node, context.styles.shell.editor.tab_actions, |writer| {
+        icon_button(
+            writer,
+            node.child(1),
+            context.styles.shell.editor.tab_nav_btn,
+            IconId::ChevronDown,
+            context.styles.text.muted,
+            command_action(context, Command::ToggleTabOverflow),
+        );
+        if let Some(active_tab) = context.view.tabs.iter().find(|tab| tab.active)
+            && active_tab.markdown
+        {
+            emit_markdown_preview_toggle(writer, context, node.child(PREVIEW_SEG_TRACK_KEY), active_tab);
+        }
+        icon_button(
+            writer,
+            node.child(4),
+            context.styles.shell.editor.tab_nav_btn,
+            IconId::Plus,
+            context.styles.text.muted,
+            command_action(context, Command::NewTab),
+        );
+        icon_button(
+            writer,
+            node.child(5),
+            context.styles.shell.editor.tab_nav_btn,
+            IconId::DiffSideBySide,
+            context.styles.text.muted,
+            command_action(context, Command::SplitEditor),
+        );
+    });
+}
+
+/// Emits the pure-icon 3-segment `[Source | Split | Preview]` toggle without text labels.
+fn emit_markdown_preview_toggle(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    track_node: NodeKey,
+    active_tab: &TabView,
+) {
+    let editor_w = tab_rail_budget_px(context) + 120.0;
+    let split_allowed = PreviewMode::is_split_allowed(editor_w);
+    let stored = context
+        .shell
+        .w6
+        .tabs_ui
+        .preview_mode_for(active_tab.view_id.raw(), &active_tab.path)
+        .unwrap_or(PreviewMode::Split);
+    let effective = if context.shell.preview_active {
+        PreviewMode::Preview
+    } else {
+        stored.effective_for_width(editor_w)
+    };
+    let icons = [
+        (PreviewMode::Source, IconId::Code),
+        (PreviewMode::Split, IconId::DiffSideBySide),
+        (PreviewMode::Preview, IconId::Preview),
+    ];
+    writer.container(
+        track_node,
+        context.styles.shell.editor.seg_track,
+        |writer| {
+            for (idx, (mode, icon)) in icons.into_iter().enumerate() {
+                let disabled = mode == PreviewMode::Split && !split_allowed;
+                let selected = !disabled && mode == effective;
+                let btn_style = if disabled {
+                    context.styles.shell.editor.seg_btn_disabled
+                } else if selected {
+                    context.styles.shell.editor.seg_btn_active
+                } else {
+                    context.styles.shell.editor.seg_btn
+                };
+                let fg = if disabled {
+                    context.styles.text.dim
+                } else {
+                    context.styles.text.muted
+                };
+                let action = if disabled {
+                    command_action(context, Command::Noop)
+                } else {
+                    command_action(context, Command::TogglePreview)
+                };
+                icon_button(
+                    writer,
+                    track_node.child(1 + idx as u64),
+                    btn_style,
+                    icon,
+                    fg,
+                    action,
+                );
+            }
+        },
+    );
+}
+
+/// Emits one tab with a `2.0px` bottom `tab_underline`, italic preview, and pinned/dirty slot.
 pub(super) fn emit_tab_in_pane(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -59,9 +261,19 @@ pub(super) fn emit_tab_in_pane(
     secondary_action: Option<BoundAction>,
 ) {
     let node = parent.child(tab.view_id.raw());
+    let tab_ui = &context.shell.w6.tabs_ui;
     let is_active = tab.active && context.view.diff.is_none();
-    let style = if is_active {
+    let is_pinned = tab_ui.is_pinned(tab.view_id.raw());
+    let is_preview = tab_ui.is_preview(tab.view_id.raw());
+    let is_hovered = tab_ui.hovered_tab == Some(tab.view_id.raw());
+    let renaming = tab_ui
+        .rename
+        .as_ref()
+        .filter(|r| r.view_raw == tab.view_id.raw());
+    let style = if is_active && pane_focused {
         context.styles.shell.editor.tab_active
+    } else if is_active {
+        context.styles.shell.editor.tab_active_inactive
     } else {
         context.styles.shell.editor.tab
     };
@@ -71,44 +283,91 @@ pub(super) fn emit_tab_in_pane(
     if let Some(action) = secondary_action {
         writer.on_secondary_click(action);
     }
-    let accent = if is_active && pane_focused {
-        context.styles.shell.editor.tab_accent
-    } else {
-        context.styles.shell.editor.tab_accent_idle
-    };
-    writer.begin_container(node.child(1), accent);
-    writer.end();
     writer.container(
         node.child(2),
         context.styles.shell.editor.tab_content,
         |writer| {
             writer.icon(node.child(3), IconId::File, context.styles.text.inherit_sm);
-            writer.text_styled(
-                node.child(4),
-                context.styles.text.inherit_sm,
-                &display_label,
-            );
-            if tab.dirty {
-                writer.text_static(
-                    node.child(6),
-                    context.styles.shell.editor.dirty_dot,
-                    DIRTY_TAB_DOT,
-                );
+            if let Some(rename) = renaming {
+                writer.begin_container(node.child(4), context.styles.shell.editor.rename_input);
+                writer.text_styled(node.child(4).child(1), context.styles.text.body, &rename.draft);
+                writer.end();
+            } else {
+                let label_style = if is_preview {
+                    context.styles.shell.editor.tab_label_italic
+                } else {
+                    context.styles.shell.editor.tab_label
+                };
+                writer.text_styled(node.child(4), label_style, &display_label);
             }
-            super::super::common::icon_button(
+            emit_right_slot(
                 writer,
+                context,
                 node.child(5),
-                context.styles.shell.editor.tab_close,
-                IconId::Close,
-                context.styles.text.inherit_sm,
-                context.routes.close_tab.bind(tab.view_id.raw()),
+                tab,
+                (is_pinned, is_hovered),
             );
         },
     );
+    // Bottom 2.0px tab_underline: 100% accent when pane focused, 50% dimmed when inactive.
+    let underline = if is_active && pane_focused {
+        context.styles.shell.editor.tab_accent
+    } else if is_active {
+        context.styles.shell.editor.tab_accent_inactive
+    } else {
+        context.styles.shell.editor.tab_accent_idle
+    };
+    writer.begin_container(node.child(TAB_UNDERLINE_CHILD), underline);
+    writer.end();
     writer.end();
 }
 
-/// Emits the active Diff tab inside the center tab rail with close bound to `DiffClose`.
+/// Emits the reusable `16x16` right slot obeying the pinned+dirty dot rule.
+fn emit_right_slot(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    slot_node: NodeKey,
+    tab: &TabView,
+    flags: (bool, bool),
+) {
+    let (is_pinned, is_hovered) = flags;
+    if is_pinned {
+        if tab.dirty && !is_hovered {
+            writer.begin_container(slot_node, context.styles.shell.editor.tab_close);
+            writer.begin_container(slot_node.child(1), context.styles.shell.editor.tab_dirty_dot);
+            writer.end();
+            writer.end();
+        } else {
+            icon_button(
+                writer,
+                slot_node,
+                context.styles.shell.editor.tab_close,
+                IconId::Tag,
+                context.styles.text.accent,
+                context.routes.activate_tab.bind(tab.view_id.raw()),
+            );
+        }
+        return;
+    }
+    if tab.dirty && !is_hovered {
+        writer.begin_container(slot_node, context.styles.shell.editor.tab_close);
+        writer.on_click(context.routes.close_tab.bind(tab.view_id.raw()));
+        writer.begin_container(slot_node.child(1), context.styles.shell.editor.tab_dirty_dot);
+        writer.end();
+        writer.end();
+    } else {
+        icon_button(
+            writer,
+            slot_node,
+            context.styles.shell.editor.tab_close,
+            IconId::Close,
+            context.styles.text.inherit_sm,
+            context.routes.close_tab.bind(tab.view_id.raw()),
+        );
+    }
+}
+
+/// Emits the active Diff tab with its `2.0px` bottom `tab_underline`.
 pub(super) fn emit_diff_tab(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -118,8 +377,6 @@ pub(super) fn emit_diff_tab(
     let file_name = diff.path.rsplit(['/', '\\']).next().unwrap_or(&diff.path);
     let label = truncate_tab_label(&format!("差异 · {file_name}"), 28);
     writer.begin_container(node, context.styles.shell.editor.tab_active);
-    writer.begin_container(node.child(1), context.styles.shell.editor.tab_accent);
-    writer.end();
     writer.container(
         node.child(2),
         context.styles.shell.editor.tab_content,
@@ -129,8 +386,8 @@ pub(super) fn emit_diff_tab(
                 IconId::DiffSideBySide,
                 context.styles.text.accent,
             );
-            writer.text_styled(node.child(4), context.styles.text.body, &label);
-            super::super::common::icon_button(
+            writer.text_styled(node.child(4), context.styles.shell.editor.tab_label, &label);
+            icon_button(
                 writer,
                 node.child(5),
                 context.styles.shell.editor.tab_close,
@@ -143,174 +400,7 @@ pub(super) fn emit_diff_tab(
             );
         },
     );
+    writer.begin_container(node.child(TAB_UNDERLINE_CHILD), context.styles.shell.editor.tab_accent);
     writer.end();
-}
-
-/// Returns the tabs currently excluded from the visible rail window so `+N` can activate any of them.
-pub(crate) fn hidden_tabs<'a>(context: &'a RenderContext<'_>) -> Vec<&'a TabView> {
-    let tab_count = context.view.tabs.len().max(1);
-    let label_cap = max_tab_label_chars(context.viewport.width.0, tab_count);
-    let available = tab_rail_budget_px(context);
-    let (range, _) = visible_tab_window(&context.view.tabs, available, label_cap);
-    context
-        .view
-        .tabs
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !range.contains(index))
-        .map(|(_, tab)| tab)
-        .collect()
-}
-
-/// Estimates the tab-rail width available after stripes, docks, and trailing action icons.
-pub(super) fn tab_rail_budget_px(context: &RenderContext<'_>) -> f32 {
-    let left_dock = if context.left_visible { 270.0 } else { 0.0 };
-    let right_dock = if context.right_visible { 286.0 } else { 0.0 };
-    let stripes_and_gaps = 76.0 + 18.0;
-    let has_md = context
-        .view
-        .tabs
-        .iter()
-        .any(|tab| tab.active && tab.markdown);
-    let actions = if has_md { 92.0 } else { 64.0 };
-    (context.viewport.width.0 - stripes_and_gaps - left_dock - right_dock - actions).max(80.0)
-}
-
-/// Computes a bounded visible tab range anchored on the active tab so actions never overflow.
-pub(crate) fn visible_tab_window(
-    tabs: &[TabView],
-    available_width: f32,
-    label_cap: usize,
-) -> (std::ops::Range<usize>, usize) {
-    if tabs.is_empty() {
-        return (0..0, 0);
-    }
-    let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
-    let widths: Vec<f32> = tabs
-        .iter()
-        .map(|tab| estimate_tab_width(&truncate_tab_label(&tab.label, label_cap), tab.dirty))
-        .collect();
-    let total: f32 = widths.iter().sum();
-    if total <= available_width {
-        return (0..tabs.len(), 0);
-    }
-    let budget = (available_width - 30.0).max(56.0);
-    let mut start = active;
-    let mut end = active + 1;
-    let mut used = widths[active];
-    loop {
-        let mut expanded = false;
-        if end < tabs.len() && used + widths[end] <= budget {
-            used += widths[end];
-            end += 1;
-            expanded = true;
-        }
-        if start > 0 && used + widths[start - 1] <= budget {
-            start -= 1;
-            used += widths[start];
-            expanded = true;
-        }
-        if !expanded {
-            break;
-        }
-    }
-    let shown = end - start;
-    (start..end, tabs.len().saturating_sub(shown))
-}
-
-/// Conservatively estimates one tab's intrinsic pixel width including icon, dot, and close.
-fn estimate_tab_width(display_label: &str, dirty: bool) -> f32 {
-    let text: f32 = display_label
-        .chars()
-        .map(|ch| if ch.is_ascii() { 7.5 } else { 13.0 })
-        .sum();
-    56.0 + text + if dirty { 14.0 } else { 0.0 }
-}
-
-/// Computes a compact tab-label character cap so trailing actions remain inside narrow windows.
-pub(super) fn max_tab_label_chars(viewport_width: f32, tab_count: usize) -> usize {
-    if viewport_width < 520.0 {
-        return (10_usize / tab_count.max(1)).max(4);
-    }
-    if viewport_width < 760.0 {
-        return (28_usize / tab_count.max(1)).max(8);
-    }
-    28
-}
-
-/// Constrains one tab label cap so the rendered tab stays within `max_tab_width_px`.
-pub(crate) fn fit_tab_label_chars(label: &str, max_chars: usize, max_tab_width_px: f32) -> usize {
-    let full_width = estimate_tab_width(&truncate_tab_label(label, max_chars), false);
-    if full_width <= max_tab_width_px {
-        return max_chars;
-    }
-    let chrome_px = 56.0;
-    let ellipsis_px = 13.0;
-    let usable = (max_tab_width_px - chrome_px - ellipsis_px).max(0.0);
-    let mut used = 0.0_f32;
-    let mut fit = 0_usize;
-    for ch in label.chars().take(max_chars.saturating_sub(1)) {
-        let width = if ch.is_ascii() { 7.5 } else { 13.0 };
-        if used + width > usable {
-            break;
-        }
-        used += width;
-        fit += 1;
-    }
-    fit.saturating_add(1).max(2).min(max_chars)
-}
-
-/// Truncates a tab label at a valid Unicode scalar boundary when constrained by viewport width.
-fn truncate_tab_label(label: &str, max_chars: usize) -> String {
-    if label.chars().count() <= max_chars {
-        return label.to_string();
-    }
-    let keep = max_chars.saturating_sub(1).max(1);
-    let mut out: String = label.chars().take(keep).collect();
-    out.push('…');
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use kode_core::services::ViewId;
-
-    fn dirty_tab(id: u64, label: &str, active: bool) -> TabView {
-        TabView {
-            view_id: ViewId::new(id),
-            label: label.to_string(),
-            path: label.to_string(),
-            active,
-            dirty: true,
-            markdown: false,
-        }
-    }
-
-    #[test]
-    fn dirty_tab_reserves_dot_width_and_uses_filled_circle() {
-        assert_eq!(DIRTY_TAB_DOT, "●");
-        let clean = estimate_tab_width("main.rs", false);
-        let dirty = estimate_tab_width("main.rs", true);
-        assert!(dirty > clean);
-
-        let tabs = vec![
-            dirty_tab(1, "alpha.rs", true),
-            dirty_tab(2, "beta.rs", false),
-        ];
-        // Tight budget that fits two clean tabs but forces overflow when dirty dots are present.
-        let clean_total =
-            estimate_tab_width("alpha.rs", false) + estimate_tab_width("beta.rs", false);
-        let (range, hidden) = visible_tab_window(&tabs, clean_total + 4.0, 28);
-        assert_eq!(range.len(), 1);
-        assert_eq!(hidden, 1);
-    }
-
-    #[test]
-    fn truncate_and_fit_preserve_unicode_boundaries() {
-        assert_eq!(truncate_tab_label("你好世界.rs", 4), "你好世…");
-        assert_eq!(truncate_tab_label("main.rs", 28), "main.rs");
-        let fitted = fit_tab_label_chars("very_long_filename_here.rs", 28, 120.0);
-        assert!((2..28).contains(&fitted));
-    }
+    writer.end();
 }

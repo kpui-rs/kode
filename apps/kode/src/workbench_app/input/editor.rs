@@ -158,25 +158,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
             Some(with_notice(state, KodeWorkbench::new_untitled))
         }
         VK_W => {
-            state.shell.suppress_ctrl_char = Some('w');
-            if let Ok(mut controller) = state.controller.try_borrow_mut()
-                && controller.is_diff_toolbar_active()
-            {
-                controller.git_log_mut().close_diff();
-                controller.sync_diff_active();
-                return Some(true);
-            }
-            if !editor_owns_input(state) {
-                return Some(false);
-            }
-            let active_view = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| c.active_view_id());
-            if let Some(view_id) = active_view {
-                return Some(with_notice(state, |c| c.close_view(view_id)));
-            }
+            // IntelliJ IDEA Windows keymap reserves Ctrl+W for Extend Selection (tabs close on Ctrl+F4).
             Some(false)
         }
         VK_Z if editor_owns_input(state) => {

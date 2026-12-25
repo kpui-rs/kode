@@ -176,7 +176,7 @@ fn emit_pane(
     let bar_style = if pane.focused {
         context.styles.shell.editor.tab_accent
     } else {
-        context.styles.shell.editor.tab_accent_idle
+        context.styles.shell.editor.tab_accent_inactive
     };
     writer.begin_container(pane_key.child(1), bar_style);
     writer.end();
