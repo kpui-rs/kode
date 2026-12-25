@@ -218,7 +218,8 @@ fn emit_breadcrumbs(
                             .statusbar
                             .bind(StatusbarMsg::BreadcrumbClick(*original_index).encode()),
                     );
-                    writer.text_styled(seg_key.child(1), styles.text_muted, &segment.label);
+                    let seg_label = crate::workbench_app::i18n::display_tab_label(&segment.label, &segment.label);
+                    writer.text_styled(seg_key.child(1), styles.text_muted, &seg_label);
                     writer.end();
                 }
             }
@@ -276,7 +277,10 @@ fn emit_right_pill(
                 sb.bind(StatusbarMsg::QuickCycleFontSize.encode()),
             );
         }
-        StatusItemId::Language => emit_picker_pill(writer, node, styles.language_pill, styles.text_tnum, snapshot.language, &tr_args("statusbar-a11y-language", &[("label", ArgValue::Str(snapshot.language))]), sb, StatusbarPickerKind::Language),
+        StatusItemId::Language => {
+            let lang_label = crate::workbench_app::i18n::display_language_name(snapshot.language);
+            emit_picker_pill(writer, node, styles.language_pill, styles.text_tnum, &lang_label, &tr_args("statusbar-a11y-language", &[("label", ArgValue::Str(&lang_label))]), sb, StatusbarPickerKind::Language);
+        }
         StatusItemId::Encoding => emit_picker_pill(writer, node, styles.encoding_pill, styles.text_tnum, snapshot.encoding, &tr_args("statusbar-a11y-encoding", &[("label", ArgValue::Str(snapshot.encoding))]), sb, StatusbarPickerKind::Encoding),
         StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, &tr_args("statusbar-a11y-eol", &[("label", ArgValue::Str(snapshot.eol))]), sb, StatusbarPickerKind::Eol),
         StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, &tr_args("statusbar-a11y-indent", &[("label", ArgValue::Str(&snapshot.indent_label))]), sb, StatusbarPickerKind::Indent),

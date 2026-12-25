@@ -34,16 +34,24 @@ impl KodeWorkbench {
                     CloseBlockerCategory::DirtyDocument,
                     Some(document_id),
                     Some(resource_id),
-                    format!(
-                        "Dirty document {} has {} owning view(s).", // I18N-ALLOW: internal close blocker diagnostic
-                        document_id.raw(),
-                        entry.view_count()
+                    crate::workbench_app::i18n::tr_args(
+                        "common-close-dirty-views",
+                        &[
+                            ("name", kode_core::i18n::ArgValue::Str(&document_id.raw().to_string())),
+                            ("count", kode_core::i18n::ArgValue::Int(entry.view_count() as i64)),
+                        ],
                     ),
                 ));
             }
             if publication_ids.contains(&document_id) || save_phase_pending(buffer.save_phase()) {
                 let detail = self.save_issues.get(&document_id).map_or_else(
-                    || format!("Save is in {:?} phase.", buffer.save_phase()), // I18N-ALLOW: internal close blocker diagnostic
+                    || {
+                        let detail = format!("{:?}", buffer.save_phase());
+                        crate::workbench_app::i18n::tr_args(
+                            "common-close-save-phase",
+                            &[("detail", kode_core::i18n::ArgValue::Str(&detail))],
+                        )
+                    },
                     |record| record.notice().to_string(),
                 );
                 publications.insert(
@@ -70,10 +78,12 @@ impl KodeWorkbench {
                         CloseBlockerCategory::PendingWalWrite,
                         Some(document_id),
                         Some(resource_id),
-                        format!(
-                            "WAL revision {} is not durable through revision {}.", // I18N-ALLOW: internal close blocker diagnostic
-                            buffer.durable_revision().raw(),
-                            buffer.queued_revision().raw()
+                        crate::workbench_app::i18n::tr_args(
+                            "common-close-wal-lag",
+                            &[
+                                ("old", kode_core::i18n::ArgValue::Int(buffer.durable_revision().raw() as i64)),
+                                ("new", kode_core::i18n::ArgValue::Int(buffer.queued_revision().raw() as i64)),
+                            ],
                         ),
                     ),
                 );
@@ -97,11 +107,17 @@ impl KodeWorkbench {
                     CloseBlockerCategory::ActiveTerminal,
                     None,
                     None,
-                    format!(
-                        "Terminal session {} ({:?}) is still active or uncertain.", // I18N-ALLOW: internal close blocker diagnostic
-                        summary.id().raw(),
-                        summary.state()
-                    ),
+                    {
+                        let id_s = summary.id().raw().to_string();
+                        let detail = format!("{:?}", summary.state());
+                        crate::workbench_app::i18n::tr_args(
+                            "common-close-terminal-active",
+                            &[
+                                ("id", kode_core::i18n::ArgValue::Str(&id_s)),
+                                ("detail", kode_core::i18n::ArgValue::Str(&detail)),
+                            ],
+                        )
+                    },
                 )
             })
             .collect()
@@ -250,8 +266,9 @@ impl KodeWorkbench {
             saved = saved.saturating_add(1);
         }
         if unsavable > 0 {
-            return Err(format!(
-                "{unsavable} untitled or Welcome tab(s) cannot be saved automatically; discard or cancel" // I18N-ALLOW: internal close error detail
+            return Err(crate::workbench_app::i18n::tr_args(
+                "common-close-unsavable-tabs",
+                &[("count", kode_core::i18n::ArgValue::Int(unsavable as i64))],
             ));
         }
         Ok(saved)

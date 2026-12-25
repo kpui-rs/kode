@@ -21,7 +21,9 @@ pub mod schema_16;
 pub mod tiers;
 pub use paths::{
     native_user_settings_path, native_user_settings_path_for, native_user_settings_path_for_os,
-    native_user_settings_path_with, native_user_settings_path_with_os, workspace_settings_path,
+    native_user_settings_path_with, native_user_settings_path_with_os, resolve_user_data_dir,
+    resolve_user_data_dir_for, set_user_data_dir_override, user_data_dir_override,
+    workspace_settings_path,
 };
 pub(super) use resolve::resolve_packs;
 pub use schema_specs::BUILTIN_SETTING_SPECS;

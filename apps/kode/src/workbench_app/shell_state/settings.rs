@@ -159,28 +159,8 @@ impl SettingsState {
         }
         #[cfg(not(test))]
         {
-            if cfg!(windows) {
-                let appdata = std::env::var_os("APPDATA")?;
-                if appdata.is_empty() {
-                    return None;
-                }
-                return Some(PathBuf::from(appdata).join("kode").join("settings.jsonc"));
-            }
-            if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
-                && !xdg.is_empty()
-            {
-                return Some(PathBuf::from(xdg).join("kode").join("settings.jsonc"));
-            }
-            let home = std::env::var_os("HOME")?;
-            if home.is_empty() {
-                return None;
-            }
-            Some(
-                PathBuf::from(home)
-                    .join(".config")
-                    .join("kode")
-                    .join("settings.jsonc"),
-            )
+            kode_core::workbench::resolve_user_data_dir()
+                .map(|dir| dir.join("settings.jsonc"))
         }
     }
 
@@ -193,11 +173,14 @@ impl SettingsState {
     /// Loads and hydrates user settings from a comment-preserving JSONC file.
     pub(crate) fn load_from_file(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read(path).map_err(|error| format!("settings read failed: {error}"))?;
-        let source = String::from_utf8(raw.clone())
-            .map_err(|error| format!("settings UTF-8 decode failed: {error}"))?; // I18N-ALLOW: internal settings IO diagnostic
-        let parsed = JsoncParser
-            .parse(&source)
-            .map_err(|error| format!("settings JSONC parse failed: {error}"))?; // I18N-ALLOW: internal settings parse diagnostic
+        let source = String::from_utf8(raw.clone()).map_err(|error| {
+            let msg = error.to_string();
+            crate::workbench_app::i18n::tr_args("settings-err-utf8-decode", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
+        })?;
+        let parsed = JsoncParser.parse(&source).map_err(|error| {
+            let msg = error.to_string();
+            crate::workbench_app::i18n::tr_args("settings-err-jsonc-parse", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
+        })?;
         let mut settings = Self {
             jsonc_source: source,
             file_path: Some(path.to_path_buf()),
@@ -263,8 +246,16 @@ impl SettingsState {
         let (base, merged_from_disk) = self.resolve_write_base().inspect_err(|error| {
             self.last_error = Some(error.clone());
         })?;
-        let updated = update_jsonc_setting(&base, key, json_literal)
-            .map_err(|error| format!("JSONC update failed for '{key}': {error:?}"))?; // I18N-ALLOW: internal settings parse diagnostic
+        let updated = update_jsonc_setting(&base, key, json_literal).map_err(|error| {
+            let detail = format!("{error:?}");
+            crate::workbench_app::i18n::tr_args(
+                "settings-err-jsonc-update",
+                &[
+                    ("key", kode_core::i18n::ArgValue::Str(key)),
+                    ("detail", kode_core::i18n::ArgValue::Str(&detail)),
+                ],
+            )
+        })?;
         if let Some(path) = self.file_path.as_deref() {
             write_atomic(path, updated.as_bytes()).inspect_err(|error| {
                 self.last_error = Some(error.clone());
@@ -295,11 +286,14 @@ impl SettingsState {
         if self.observed_disk_bytes.as_deref() == Some(disk_bytes.as_slice()) {
             return Ok((self.jsonc_source.clone(), false));
         }
-        let source = String::from_utf8(disk_bytes)
-            .map_err(|error| format!("settings file changed to invalid UTF-8: {error}"))?; // I18N-ALLOW: internal settings IO diagnostic
-        JsoncParser
-            .parse(&source)
-            .map_err(|error| format!("external settings JSONC is malformed: {error}"))?; // I18N-ALLOW: internal settings parse diagnostic
+        let source = String::from_utf8(disk_bytes).map_err(|error| {
+            let msg = error.to_string();
+            crate::workbench_app::i18n::tr_args("settings-err-external-utf8", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
+        })?;
+        JsoncParser.parse(&source).map_err(|error| {
+            let msg = error.to_string();
+            crate::workbench_app::i18n::tr_args("settings-err-external-jsonc", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
+        })?;
         Ok((source, true))
     }
 

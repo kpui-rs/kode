@@ -385,3 +385,14 @@ common-problems-summary = { $scope } · { $errors } 个错误 · { $warnings } �
 
 common-picker-preview-line = 预览第 { $line } 行第 { $col } 列
 common-picker-preview-line-clamped = 预览第 { $line } 行第 { $col } 列（已钳制）
+
+# WP-P5-HYGIENE: UI-flowing diagnostics & Settings Modified UX
+common-settings-mod-badge = 已修改
+common-settings-reset-defaults = 重置为默认
+common-settings-reset-done = 设置已重置为默认值
+common-close-dirty-views = 未保存文档 { $name } 仍有 { $count } 个打开视图。
+common-close-save-phase = 保存当前处于 { $detail } 阶段。
+common-close-wal-lag = WAL 修订 { $old } 尚未持久化到修订 { $new }。
+common-close-terminal-active = 终端会话 { $id } ({ $detail }) 仍在运行或状态未知。
+common-close-unsavable-tabs = { $count } 个未命名或欢迎标签页无法自动保存，请放弃更改或取消
+common-term-error = 终端错误：{ $reason }

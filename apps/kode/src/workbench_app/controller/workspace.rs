@@ -159,7 +159,10 @@ impl KodeWorkbench {
             }
         }
         if let Some(reason) = self.terminal.latest_failure() {
-            let formatted = format!("Terminal error: {reason}"); // I18N-ALLOW: internal service error diagnostic
+            let formatted = crate::workbench_app::i18n::tr_args(
+                "common-term-error",
+                &[("reason", kode_core::i18n::ArgValue::Str(&reason))],
+            );
             if !self
                 .service_errors
                 .iter()

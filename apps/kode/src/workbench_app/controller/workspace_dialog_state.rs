@@ -48,14 +48,8 @@ impl Wave8ControllerState {
         if cfg!(test) {
             return None;
         }
-        let base = if cfg!(windows) {
-            std::env::var_os("APPDATA").map(PathBuf::from)
-        } else {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        }?;
-        Some(base.join("kode").join("recent-workspaces.json"))
+        kode_core::workbench::resolve_user_data_dir()
+            .map(|dir| dir.join("recent-workspaces.json"))
     }
 }
 

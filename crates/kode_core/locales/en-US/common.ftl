@@ -385,3 +385,14 @@ common-problems-summary = { $scope } · { $errors } errors · { $warnings } warn
 
 common-picker-preview-line = Preview line { $line }:{ $col }
 common-picker-preview-line-clamped = Preview line { $line }:{ $col } (clamped)
+
+# WP-P5-HYGIENE: UI-flowing diagnostics & Settings Modified UX
+common-settings-mod-badge = Modified
+common-settings-reset-defaults = Reset to Default
+common-settings-reset-done = Settings reset to defaults
+common-close-dirty-views = Dirty document { $name } has { $count } owning view(s).
+common-close-save-phase = Save is in { $detail } phase.
+common-close-wal-lag = WAL revision { $old } is not durable through revision { $new }.
+common-close-terminal-active = Terminal session { $id } ({ $detail }) is still active or uncertain.
+common-close-unsavable-tabs = { $count } untitled or Welcome tab(s) cannot be saved automatically; discard or cancel
+common-term-error = Terminal error: { $reason }

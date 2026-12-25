@@ -48,3 +48,18 @@ settings-lsp-disabled = Disabled
 settings-lsp-idle = Not started (built-in session)
 
 settings-key-conflict = Conflicts with { $other }
+
+# WP-P5-HYGIENE: UI-flowing LSP & settings diagnostics
+settings-lsp-startup-failed = LSP session startup failed: { $detail }
+settings-lsp-launch-failed = Language server failed to start: { $detail }
+settings-lsp-restart-failed = LSP session restart failed: { $detail }
+settings-lsp-init-req-failed = LSP initialize request failed: { $detail }
+settings-lsp-init-handshake-failed = LSP initialize handshake failed: { $detail }
+settings-lsp-init-caps-rejected = LSP initialize capabilities rejected: { $detail }
+settings-lsp-stamp-failed = LSP analysis stamp publication failed: { $detail }
+settings-lsp-did-save-failed = LSP didSave notification failed: { $detail }
+settings-err-utf8-decode = Settings UTF-8 decode failed: { $err }
+settings-err-jsonc-parse = Settings JSONC parse failed: { $err }
+settings-err-jsonc-update = Settings JSONC update failed for '{ $key }': { $detail }
+settings-err-external-utf8 = Settings file changed to invalid UTF-8: { $err }
+settings-err-external-jsonc = External settings JSONC is malformed: { $err }

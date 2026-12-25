@@ -425,7 +425,7 @@ pub(super) fn density_selector(
     });
 }
 
-/// Emits a compact modified-settings banner showing the last written JSONC key or v5 status.
+/// Emits a compact Zed/VS Code style modified-setting indicator with inline Reset to Default action.
 pub(super) fn modified_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -438,18 +438,45 @@ pub(super) fn modified_bar(
     {
         return;
     }
-    let summary = match settings.v5.disk_conflict {
-        Some(kode_core::workbench::DiskConflictStatus::ExternalModified) => {
-            crate::workbench_app::i18n::tr("common-settings-mod-external")
+    let (dot_style, label, show_reset) = match settings.v5.disk_conflict {
+        Some(kode_core::workbench::DiskConflictStatus::ExternalModified) => (
+            context.styles.text.warn,
+            crate::workbench_app::i18n::tr("common-settings-mod-external"),
+            false,
+        ),
+        Some(kode_core::workbench::DiskConflictStatus::CorruptJsonc) => (
+            context.styles.text.error,
+            crate::workbench_app::i18n::tr("common-settings-mod-corrupt"),
+            false,
+        ),
+        _ => {
+            let badge = crate::workbench_app::i18n::tr("common-settings-mod-badge");
+            let text = match settings.last_updated_key.as_deref() {
+                Some(key) => format!("{badge} · {key}"),
+                None => badge,
+            };
+            (context.styles.text.accent, text, true)
         }
-        Some(kode_core::workbench::DiskConflictStatus::CorruptJsonc) => {
-            crate::workbench_app::i18n::tr("common-settings-mod-corrupt")
-        }
-        _ => settings
-            .last_updated_key
-            .clone()
-            .unwrap_or_else(|| crate::workbench_app::i18n::tr("common-settings-mod-default")),
     };
-    let status_lbl = crate::workbench_app::i18n::tr("common-settings-mod-status");
-    info_row(writer, context, node, &status_lbl, &summary);
+    writer.container(node, context.styles.shell.settings.setting_row, |writer| {
+        writer.container(
+            node.child(1),
+            context.styles.shell.settings.header_group,
+            |writer| {
+                writer.text_static(node.child(2), dot_style, "▎");
+                writer.text_styled(node.child(3), context.styles.text.dim, &label);
+            },
+        );
+        if show_reset {
+            let reset_lbl = crate::workbench_app::i18n::tr("common-settings-reset-defaults");
+            text_button(
+                writer,
+                node.child(4),
+                context.styles.shell.controls.button_for(&reset_lbl, false),
+                &reset_lbl,
+                context.styles.text.body,
+                h3_action(context, SettingsH3Action::ResetToDefaults),
+            );
+        }
+    });
 }

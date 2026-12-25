@@ -275,11 +275,12 @@ pub(super) fn emit_tab_in_pane(
     } else {
         context.styles.shell.editor.tab
     };
-    let display_label = truncate_tab_label(&tab.label, label_cap);
+    let localized_label = crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
+    let display_label = truncate_tab_label(&localized_label, label_cap);
     writer.begin_container(node, style);
     window::apply_locked_tab_width(writer, tab_ui.scroll.locked_tab_width_px);
     writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
-    writer.a11y(SemanticRole::TabItem, &tab.label);
+    writer.a11y(SemanticRole::TabItem, &localized_label);
     if let Some(action) = secondary_action {
         writer.on_secondary_click(action);
     }
@@ -339,7 +340,8 @@ fn emit_right_slot(
             writer.end();
             writer.end();
         } else {
-            let pinned_lbl = tr_args("editor-tab-pinned", &[("name", kode_core::i18n::ArgValue::Str(&tab.label))]);
+            let localized_label = crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
+            let pinned_lbl = tr_args("editor-tab-pinned", &[("name", kode_core::i18n::ArgValue::Str(&localized_label))]);
             icon_button_a11y(
                 writer,
                 slot_node,
@@ -352,7 +354,8 @@ fn emit_right_slot(
         }
         return;
     }
-    let close_lbl = tr_args("editor-tab-close", &[("name", kode_core::i18n::ArgValue::Str(&tab.label))]);
+    let localized_label = crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
+    let close_lbl = tr_args("editor-tab-close", &[("name", kode_core::i18n::ArgValue::Str(&localized_label))]);
     if tab.dirty && !is_hovered {
         writer.begin_container(slot_node, context.styles.shell.editor.tab_close);
         writer.on_click(context.routes.close_tab.bind(tab.view_id.raw()));

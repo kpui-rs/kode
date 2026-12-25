@@ -227,14 +227,15 @@ fn apply_encoding_choice(state: &mut WorkbenchState, idx: u8) {
 
 /// Reports honestly that manual language-mode override is not yet backed by the syntax pipeline.
 fn apply_language_notice(state: &mut WorkbenchState, idx: u8) {
-    let label = super::pickers::LANGUAGE_OPTIONS
+    let raw = super::pickers::LANGUAGE_OPTIONS
         .get(idx as usize)
         .copied()
         .unwrap_or("Plain Text");
+    let label = crate::workbench_app::i18n::display_language_name(raw);
     state.shell.statusbar_picker.close();
     state.shell.notice = Some(tr_args(
         "statusbar-language-override-unsupported",
-        &[("label", ArgValue::Str(label))],
+        &[("label", ArgValue::Str(&label))],
     ));
 }
 

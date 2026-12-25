@@ -78,3 +78,13 @@ editor-preview-image-alt = [图片: { $alt }] ({ $src })
 editor-md-mode-source = 仅源码
 editor-md-mode-split = 分屏预览
 editor-md-mode-preview = 仅预览
+
+# WP-P5-HYGIENE: UI-flowing editor/preview diagnostics
+editor-err-svg-read = SVG 读取失败：{ $err }
+editor-err-md-preview-src = Markdown 预览源读取失败：{ $err }
+editor-err-md-preview-parse = Markdown 预览解析失败：{ $err }
+editor-err-csv-index = CSV 预览索引失败：{ $err }
+editor-err-csv-view = CSV 预览视图创建失败：{ $err }
+editor-err-csv-open = 无法打开 CSV 预览文件：{ $err }
+editor-err-svg-validate = SVG 校验失败：{ $err }
+editor-err-invalid-utf8 = 无效 UTF-8 内容：{ $err }

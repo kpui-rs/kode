@@ -383,3 +383,6 @@ git-err-unstage-pub = Git unstage publication failed: { $err }
 git-err-line-len-check = Git diff line-length check failed: { $err }
 
 git-rebase-plan-validated = Interactive rebase plan validated ({ $count } commits)
+
+# WP-P5-HYGIENE
+git-no-repo = No repository

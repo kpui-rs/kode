@@ -48,6 +48,7 @@ enum CliMode {
     Launch {
         path: Option<PathBuf>,
         renderer: Option<RenderBackendPreference>,
+        user_data_dir: Option<PathBuf>,
     },
     FixtureSmoke,
     CheckConfig,
@@ -79,9 +80,10 @@ fn parse_renderer_value(raw: &str) -> Result<RenderBackendPreference, String> {
 
 /// Parses public application flags after the private PTY helper switch was handled in `main`.
 fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
-    let usage = "Usage: kode [path] [--renderer auto|gpu|cpu] [--fixture-smoke|--check-config|--inspect-summary|--bench-backend]";
+    let usage = "Usage: kode [path] [--renderer auto|gpu|cpu] [--user-data-dir <path>] [--fixture-smoke|--check-config|--inspect-summary|--bench-backend]";
     let mut path: Option<PathBuf> = None;
     let mut renderer: Option<RenderBackendPreference> = None;
+    let mut user_data_dir: Option<PathBuf> = None;
     let mut single_mode: Option<CliMode> = None;
     let mut idx = 0_usize;
     while idx < args.len() {
@@ -91,12 +93,28 @@ fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
             idx += 1;
             continue;
         }
+        if let Some(value) = arg.strip_prefix("--user-data-dir=") {
+            if value.trim().is_empty() {
+                return Err(format!("empty value for '--user-data-dir'. {usage}"));
+            }
+            user_data_dir = Some(PathBuf::from(value));
+            idx += 1;
+            continue;
+        }
         match arg {
             "--renderer" => {
                 let value = args
                     .get(idx + 1)
                     .ok_or_else(|| format!("missing value for '--renderer'. {usage}"))?;
                 renderer = Some(parse_renderer_value(value)?);
+                idx += 2;
+            }
+            "--user-data-dir" => {
+                let value = args
+                    .get(idx + 1)
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or_else(|| format!("missing value for '--user-data-dir'. {usage}"))?;
+                user_data_dir = Some(PathBuf::from(value));
                 idx += 2;
             }
             "--fixture-smoke" => {
@@ -128,19 +146,23 @@ fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
         }
     }
     if let Some(mode) = single_mode {
-        if path.is_some() || renderer.is_some() {
+        if path.is_some() || renderer.is_some() || user_data_dir.is_some() {
             return Err(format!("expected at most one option. {usage}"));
         }
         return Ok(mode);
     }
-    Ok(CliMode::Launch { path, renderer })
+    Ok(CliMode::Launch {
+        path,
+        renderer,
+        user_data_dir,
+    })
 }
 
 /// Runs one CLI mode and returns only its concise machine-readable result.
 fn dispatch_cli(args: &[String]) -> Result<String, String> {
     let mode = parse_cli_args(args)?;
     let settings = WorkbenchSettings::new()
-        .with_font_size_px(16.0)
+        .with_font_size_px(theme::metrics::CODE_FONT)
         .with_tab_spaces(4);
     let descriptor = build_startup_window_config(&settings)?;
     match mode {
@@ -157,7 +179,14 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
         CliMode::BenchBackend => {
             bench_cpu_4k_summary(&settings, &descriptor, current_workspace_root()?)
         }
-        CliMode::Launch { path, renderer } => {
+        CliMode::Launch {
+            path,
+            renderer,
+            user_data_dir,
+        } => {
+            if let Some(dir) = user_data_dir {
+                let _ = kode_core::workbench::set_user_data_dir_override(dir);
+            }
             let root = match path {
                 Some(path) => path,
                 None => current_workspace_root()?,
@@ -224,7 +253,8 @@ mod tests {
             parse_cli_args(&[]),
             Ok(CliMode::Launch {
                 path: None,
-                renderer: None
+                renderer: None,
+                user_data_dir: None,
             })
         );
     }
@@ -277,26 +307,35 @@ mod tests {
             Ok(CliMode::Launch {
                 path: Some(PathBuf::from("workspace")),
                 renderer: None,
+                user_data_dir: None,
             })
         );
         assert_eq!(
             parse_cli_args(&[
                 String::from("--renderer"),
                 String::from("cpu"),
+                String::from("--user-data-dir"),
+                String::from("scratch/profile"),
                 String::from("workspace"),
             ]),
             Ok(CliMode::Launch {
                 path: Some(PathBuf::from("workspace")),
                 renderer: Some(RenderBackendPreference::Cpu),
+                user_data_dir: Some(PathBuf::from("scratch/profile")),
             })
         );
         assert_eq!(
-            parse_cli_args(&[String::from("--renderer=gpu")]),
+            parse_cli_args(&[
+                String::from("--renderer=gpu"),
+                String::from("--user-data-dir=scratch/alt"),
+            ]),
             Ok(CliMode::Launch {
                 path: None,
                 renderer: Some(RenderBackendPreference::Gpu),
+                user_data_dir: Some(PathBuf::from("scratch/alt")),
             })
         );
+        assert!(parse_cli_args(&[String::from("--user-data-dir=")]).is_err());
         assert!(parse_cli_args(&[String::from("--renderer=vulkan")]).is_err());
         let error = match parse_cli_args(&[String::from("--unknown")]) {
             Ok(mode) => panic!("unknown flag unexpectedly parsed as {mode:?}"),
