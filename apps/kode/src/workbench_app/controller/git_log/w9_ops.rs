@@ -9,8 +9,8 @@ use kode_git::{CommitHandle, GitLogFilter, RepoOpState, detect_repo_op_state};
 use super::GitLogController;
 use super::context_menu::{
     CommitContextMenuState, CommitMenuAction, CommitMenuExecution, DestructiveResetGuard,
-    RepoOpBannerModel, abort_active_repo_op, continue_active_repo_op, create_pre_reset_backup_ref,
-    execute_menu_action, run_git_op, validate_reset_guard,
+    MenuActionPlan, RepoOpBannerModel, create_pre_reset_backup_ref, plan_abort_repo_op,
+    plan_continue_repo_op, plan_menu_action, validate_reset_guard,
 };
 use super::filters::{
     DatePreset, FilterCandidates, GitLogFilterDropdown, count_active_filters, current_epoch_secs,
@@ -256,17 +256,23 @@ impl GitLogController {
         let Some(repo) = self.repo.as_ref() else {
             return Err("Git repository is unavailable".to_owned());
         };
-        let outcome = execute_menu_action(repo, &menu, action, self.w9.repo_gen)?;
-        match &outcome {
-            CommitMenuExecution::NeedsDestructiveConfirm(guard) => {
-                self.w9.destructive_guard = Some(guard.clone());
+        let outcome = match plan_menu_action(repo, &menu, action, self.w9.repo_gen) {
+            MenuActionPlan::Immediate(immediate) => immediate,
+            MenuActionPlan::AsyncOp(plan) => {
+                self.spawn_menu_op(
+                    plan.args,
+                    plan.label,
+                    plan.success_notice,
+                    plan.can_enter_conflict,
+                    None,
+                )?;
+                CommitMenuExecution::Completed {
+                    notice: plan.pending_notice,
+                }
             }
-            CommitMenuExecution::Completed { .. } | CommitMenuExecution::EnteredConflict { .. } => {
-                let _ = self.refresh();
-            }
-            CommitMenuExecution::CopiedToClipboard { .. }
-            | CommitMenuExecution::RequestCreateBranch { .. }
-            | CommitMenuExecution::Rejected { .. } => {}
+        };
+        if let CommitMenuExecution::NeedsDestructiveConfirm(guard) = &outcome {
+            self.w9.destructive_guard = Some(guard.clone());
         }
         Ok(outcome)
     }
@@ -287,17 +293,15 @@ impl GitLogController {
             return Err("Git repository is unavailable".to_owned());
         };
         let backup_ref = create_pre_reset_backup_ref(repo)?;
-        let (ok, stderr) = run_git_op(repo, &["reset", "--hard", &guard.target_oid])?;
-        let _ = self.refresh();
-        if !ok {
-            return Err(if stderr.is_empty() {
-                format!("硬重置失败（已保留备份引用 {backup_ref}）")
-            } else {
-                format!("硬重置失败: {stderr}（已保留备份引用 {backup_ref}）")
-            });
-        }
+        self.spawn_menu_op(
+            vec!["reset".to_owned(), "--hard".to_owned(), guard.target_oid.clone()],
+            "硬重置",
+            format!("已硬重置到 {}（备份引用: {backup_ref}）", guard.short_oid),
+            false,
+            Some(backup_ref.clone()),
+        )?;
         Ok(CommitMenuExecution::Completed {
-            notice: format!("已硬重置到 {}（备份引用: {backup_ref}）", guard.short_oid),
+            notice: format!("正在硬重置到 {}（备份引用: {backup_ref}）…", guard.short_oid),
         })
     }
 
@@ -306,9 +310,17 @@ impl GitLogController {
         let Some(repo) = self.repo.as_ref() else {
             return Err("Git repository is unavailable".to_owned());
         };
-        let msg = continue_active_repo_op(repo, self.w9.repo_gen)?;
-        let _ = self.refresh();
-        Ok(msg)
+        let Some(plan) = plan_continue_repo_op(repo, self.w9.repo_gen)? else {
+            return Ok("当前没有进行中的冲突操作".to_owned());
+        };
+        self.spawn_menu_op(
+            plan.args,
+            plan.label,
+            plan.success_notice,
+            plan.can_enter_conflict,
+            None,
+        )?;
+        Ok(plan.pending_notice)
     }
 
     /// Aborts the active multi-step Git operation and refreshes the repository snapshot.
@@ -316,9 +328,17 @@ impl GitLogController {
         let Some(repo) = self.repo.as_ref() else {
             return Err("Git repository is unavailable".to_owned());
         };
-        let msg = abort_active_repo_op(repo)?;
-        let _ = self.refresh();
-        Ok(msg)
+        let Some(plan) = plan_abort_repo_op(repo)? else {
+            return Ok("当前没有进行中的冲突操作".to_owned());
+        };
+        self.spawn_menu_op(
+            plan.args,
+            plan.label,
+            plan.success_notice,
+            plan.can_enter_conflict,
+            None,
+        )?;
+        Ok(plan.pending_notice)
     }
 
     /// Resets Wave 9 dropdown/selection state when `clear_filters()` is invoked.

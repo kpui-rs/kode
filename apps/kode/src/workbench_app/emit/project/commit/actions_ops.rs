@@ -44,46 +44,43 @@ pub(super) fn open_commit_file_diff(
     Ok(())
 }
 
-/// Executes `git pull --rebase` or `git pull --no-rebase` and reports real failures.
+/// Dispatches `git pull --rebase` or `git pull --no-rebase` asynchronously on the worker pool.
 pub(super) fn run_diverged_git_action(
     state: &mut WorkbenchState,
     args: &[&str],
     op_label: &str,
     ok_notice: &str,
 ) -> Result<(), String> {
-    let mut controller = state
+    let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    state
         .controller
         .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-    let (ok, stderr) = controller.run_commit_git_op(args)?;
-    controller.refresh_git_state();
-    drop(controller);
-    refresh_undo_snapshot(state);
-    if !ok {
-        return Err(format_git_err(op_label, &stderr));
-    }
+        .map_err(|_| "workbench controller is already borrowed".to_owned())?
+        .spawn_commit_git_op(owned, op_label.to_owned(), ok_notice.to_owned())?;
     state.shell.update_prompt = None;
-    state.shell.notice = Some(ok_notice.to_owned());
+    state.shell.notice = Some(format!("正在后台执行 {op_label}…"));
     Ok(())
 }
 
-/// Executes a guarded `git push --force-with-lease <remote> <branch>` after explicit user action.
+/// Dispatches a guarded `git push --force-with-lease <remote> <branch>` asynchronously.
 pub(super) fn run_force_with_lease_push(state: &mut WorkbenchState) -> Result<(), String> {
     let mut controller = state
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
     let (remote, branch) = controller.resolve_commit_push_target()?;
-    let (ok, stderr) =
-        controller.run_commit_git_op(&["push", "--force-with-lease", &remote, &branch])?;
-    controller.refresh_git_state();
-    drop(controller);
-    refresh_undo_snapshot(state);
-    if !ok {
-        return Err(format_git_err(&format!("安全强推 ({remote}/{branch})"), &stderr));
-    }
+    controller.spawn_commit_git_op(
+        vec![
+            "push".to_owned(),
+            "--force-with-lease".to_owned(),
+            remote.clone(),
+            branch.clone(),
+        ],
+        format!("安全强推 ({remote}/{branch})"),
+        format!("已安全强推至 {remote}/{branch} (--force-with-lease)"),
+    )?;
     state.shell.update_prompt = None;
-    state.shell.notice = Some(format!("已安全强推至 {remote}/{branch} (--force-with-lease)"));
+    state.shell.notice = Some(format!("正在安全强推至 {remote}/{branch}…"));
     Ok(())
 }
 
@@ -170,42 +167,42 @@ pub(super) fn undo_last_commit(state: &mut WorkbenchState) -> Result<(), String>
             Ok(())
         }
         UndoLastCommitPlan::SoftResetHeadParent { .. } => {
-            let (ok, stderr) = controller.run_commit_git_op(&["reset", "--soft", "HEAD~1"])?;
-            controller.refresh_git_state();
+            controller.spawn_commit_git_op(
+                vec![
+                    "reset".to_owned(),
+                    "--soft".to_owned(),
+                    "HEAD~1".to_owned(),
+                ],
+                "软撤销最近提交".to_owned(),
+                "已软撤销最近提交 (git reset --soft HEAD~1)".to_owned(),
+            )?;
             drop(controller);
-            refresh_undo_snapshot(state);
-            if !ok {
-                return Err(format_git_err("软撤销最近提交", &stderr));
-            }
-            state.shell.notice = Some("已软撤销最近提交 (git reset --soft HEAD~1)".to_owned());
+            state.shell.notice = Some("正在软撤销最近提交 (git reset --soft HEAD~1)…".to_owned());
             Ok(())
         }
     }
 }
 
-/// Deletes `HEAD` ref to unwind a verified root commit (refuses commits that have a parent).
+/// Deletes `HEAD` ref asynchronously to unwind a verified root commit.
 pub(super) fn confirm_undo_root_commit(state: &mut WorkbenchState) -> Result<(), String> {
     state.shell.commit_composer.undo_root_confirm_open = false;
     let mut controller = state
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-    let (has_head, _) = controller.run_commit_git_op(&["rev-parse", "--verify", "HEAD"])?;
-    if !has_head {
+    if !controller.has_head_cached() {
         return Err("当前分支尚无提交，无法回退根提交".to_owned());
     }
-    let (has_parent, _) = controller.run_commit_git_op(&["rev-parse", "--verify", "HEAD~1"])?;
-    if has_parent {
+    if controller.has_head_parent_cached() {
         return Err("HEAD 存在父提交，请使用软撤销而不是删除 HEAD 引用".to_owned());
     }
-    let (ok, stderr) = controller.run_commit_git_op(&["update-ref", "-d", "HEAD"])?;
-    controller.refresh_git_state();
+    controller.spawn_commit_git_op(
+        vec!["update-ref".to_owned(), "-d".to_owned(), "HEAD".to_owned()],
+        "回退根提交".to_owned(),
+        "已回退根提交至 unborn 分支".to_owned(),
+    )?;
     drop(controller);
-    refresh_undo_snapshot(state);
-    if !ok {
-        return Err(format_git_err("回退根提交", &stderr));
-    }
-    state.shell.notice = Some("已回退根提交至 unborn 分支".to_owned());
+    state.shell.notice = Some("正在回退根提交…".to_owned());
     Ok(())
 }
 
@@ -249,30 +246,27 @@ pub(super) fn confirm_push_preview(state: &mut WorkbenchState) -> Result<(), Str
                 set_upstream,
                 force_with_lease,
             } => {
-                let mut args = vec!["push"];
+                let mut args = vec!["push".to_owned()];
                 if set_upstream {
-                    args.push("-u");
+                    args.push("-u".to_owned());
                 }
                 if force_with_lease {
-                    args.push("--force-with-lease");
+                    args.push("--force-with-lease".to_owned());
                 }
-                args.push(remote.as_str());
-                args.push(refspec.as_str());
-                let (ok, stderr) = controller.run_commit_git_op(&args)?;
-                if !ok {
-                    controller.refresh_git_state();
-                    drop(controller);
-                    refresh_undo_snapshot(state);
-                    return Err(format_git_err(&format!("推送 {}", preview.label), &stderr));
-                }
-                pushed_count += preview.commits.len();
+                args.push(remote.clone());
+                args.push(refspec.clone());
+                let count = preview.commits.len();
+                controller.spawn_commit_git_op(
+                    args,
+                    format!("推送 {}", preview.label),
+                    format!("已推送 {count} 个提交至 {}", preview.label),
+                )?;
+                pushed_count += count;
             }
         }
     }
-    controller.refresh_git_state();
     drop(controller);
-    refresh_undo_snapshot(state);
-    state.shell.notice = Some(format!("已推送 {pushed_count} 个提交"));
+    state.shell.notice = Some(format!("正在后台推送 {pushed_count} 个提交…"));
     Ok(())
 }
 
@@ -312,10 +306,3 @@ pub(super) fn append_to_gitignore(
     Ok(())
 }
 
-fn format_git_err(label: &str, stderr: &str) -> String {
-    if stderr.is_empty() {
-        format!("{label}失败")
-    } else {
-        format!("{label}失败: {stderr}")
-    }
-}

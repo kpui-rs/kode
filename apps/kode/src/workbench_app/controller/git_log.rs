@@ -2,6 +2,7 @@
 
 //! Stateful controller owning the 3-mode Diff viewer and 3-pane bottom Git Log panel.
 
+mod async_git;
 mod context_menu;
 mod diff;
 mod filters;
@@ -66,6 +67,7 @@ pub(crate) struct GitLogController {
     last_error: Option<String>,
     w9: Wave9GitLogState,
     e4: WpE4State,
+    async_git: async_git::AsyncGitState,
 }
 
 impl GitLogController {
@@ -143,6 +145,7 @@ impl GitLogController {
             last_error: None,
             w9: Wave9GitLogState::default(),
             e4: WpE4State::default(),
+            async_git: async_git::AsyncGitState::default(),
         };
         if controller.repo.is_some() {
             let _ = controller.refresh();
@@ -178,6 +181,9 @@ impl GitLogController {
                 self.record_console("git log --topo-order", started, Some(0), "");
                 self.last_error = None;
                 self.sync_w9_snapshot();
+                self.sync_head_meta_from_commits();
+                self.spawn_head_metadata_refresh();
+                self.spawn_merged_refs_refresh();
                 if let Some(first) = self.paginator.commits().first() {
                     let handle = first.handle;
                     let _ = self.select_commit(handle);
@@ -199,28 +205,9 @@ impl GitLogController {
         }
     }
 
-    /// Executes a non-destructive `git fetch --prune` audit action on the background worker.
+    /// Dispatches a non-blocking `git fetch --prune` audit action on the background worker.
     pub(crate) fn fetch(&mut self) -> Result<(), String> {
-        let started = Instant::now();
-        let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
-            &self.root,
-            &["fetch", "--prune"],
-            false,
-        )
-        .inspect_err(|msg| {
-            self.record_console("git fetch --prune", started, None, msg);
-        })?;
-        self.record_console("git fetch --prune", started, res.exit_code, &res.stderr_redacted);
-        if !res.success {
-            let msg = if res.stderr_redacted.is_empty() {
-                "git fetch failed".to_owned()
-            } else {
-                res.stderr_redacted
-            };
-            self.last_error = Some(msg.clone());
-            return Err(msg);
-        }
-        self.refresh()
+        self.spawn_fetch_async()
     }
 
     /// Appends the next graph page while preserving active lane continuity and exposing new rows.

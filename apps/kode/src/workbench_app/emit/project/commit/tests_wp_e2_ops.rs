@@ -148,6 +148,11 @@ fn actions_undo_last_commit_soft_resets_preserving_partial_staging() {
     }
 
     reduce_commit_e2(&mut state, CommitE2Msg::UndoLastCommit).unwrap();
+    let _ = state
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
     assert_eq!(repo.git(&["rev-parse", "HEAD"]), first_oid);
     // Partial staging on app.txt must remain intact in index and worktree.
     assert_eq!(repo.git(&["show", ":app.txt"]), "staged-line");
@@ -189,6 +194,11 @@ fn actions_confirm_undo_root_commit_refuses_non_root_and_resets_root() {
 
     // ConfirmUndoRootCommit deletes HEAD ref back to unborn branch.
     reduce_commit_e2(&mut state, CommitE2Msg::ConfirmUndoRootCommit).unwrap();
+    let _ = state
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
     assert!(!state.shell.commit_composer.undo_root_confirm_open);
     let head_check = Command::new("git")
         .current_dir(&repo.root)
@@ -238,11 +248,22 @@ fn actions_diverged_rebase_and_force_with_lease_execute_real_remote() {
 
     // Real DivergedRebase brings peer commit underneath local commit.
     reduce_commit_e2(&mut state, CommitE2Msg::DivergedRebase).unwrap();
+    let _ = state
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    state.controller.borrow_mut().refresh_git_state();
     assert!(repo.root.join("peer.txt").is_file());
     assert_eq!(repo.commit_count(), 3);
 
     // After rebase, ConfirmPushPreview pushes cleanly to origin.
     reduce_commit_e2(&mut state, CommitE2Msg::ConfirmPushPreview).unwrap();
+    let _ = state
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
     let remote_head = git_cmd(&bare.root, &["rev-parse", &format!("refs/heads/{branch}")]);
     assert_eq!(remote_head, repo.git(&["rev-parse", "HEAD"]));
 }

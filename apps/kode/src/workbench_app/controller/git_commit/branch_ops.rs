@@ -2,9 +2,7 @@
 
 //! Branch delete and merge preflight validators and checked execution helpers.
 
-use kode_git::{
-    BranchEntry, BranchList, GitCliRepo, RepoOpState, StageCheckState, detect_repo_op_state,
-};
+use kode_git::{BranchEntry, BranchList, RepoOpState, detect_repo_op_state};
 
 use super::super::KodeWorkbench;
 
@@ -33,11 +31,13 @@ pub(crate) struct BranchMergePreflight {
     pub(crate) reject_reason: Option<String>,
 }
 
-/// Outcome of executing a preflight-validated local branch merge.
+/// Outcome of dispatching or validating a local branch merge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MergeOutcome {
+    #[allow(dead_code, reason = "Retained for exhaustive reducer compatibility")]
     AlreadyUpToDate,
     Merged { summary: String },
+    #[allow(dead_code, reason = "Conflicts are surfaced asynchronously via wakeup banner")]
     Conflict { paths: Vec<String> },
 }
 
@@ -175,33 +175,19 @@ pub(crate) fn validate_branch_merge(
     }
 }
 
-/// Returns whether `branch_ref` is an ancestor of `HEAD` (already merged).
-fn is_branch_merged_into_head(repo: &GitCliRepo, full_ref: &str) -> bool {
-    crate::workbench_app::git::exec_worker::run_git_on_worker(
-        repo.worktree_dir(),
-        &["merge-base", "--is-ancestor", full_ref, "HEAD"],
-        false,
-    )
-    .is_ok_and(|res| res.success)
-}
-
 impl KodeWorkbench {
-    /// Runs live preflight checks before deleting a local branch.
+    /// Runs non-blocking preflight checks before deleting a local branch using cached merge info.
     pub(crate) fn preflight_delete_branch(&self, name: &str) -> BranchDeletePreflight {
         let branches = self.git.branches();
-        let merged =
-            self.git
-                .repo()
-                .zip(
-                    branches.local().iter().find(|entry| {
-                        entry.name() == name.trim() || entry.full_ref() == name.trim()
-                    }),
-                )
-                .is_some_and(|(repo, entry)| is_branch_merged_into_head(repo, entry.full_ref()));
+        let merged = branches
+            .local()
+            .iter()
+            .find(|entry| entry.name() == name.trim() || entry.full_ref() == name.trim())
+            .is_some_and(|entry| self.git_log.is_ref_merged_cached(entry.full_ref()));
         validate_branch_delete(branches, name, merged)
     }
 
-    /// Deletes a local branch after passing preflight (`force` required for unmerged branches).
+    /// Dispatches a non-blocking local branch delete after passing preflight checks.
     pub(crate) fn delete_branch_checked(
         &mut self,
         name: &str,
@@ -218,20 +204,11 @@ impl KodeWorkbench {
                 .warning
                 .unwrap_or_else(|| "分支尚未合并，需显式确认强制删除".to_owned()));
         }
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        let flag = if force { "-D" } else { "-d" };
-        let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
-            repo.worktree_dir(),
-            &["branch", flag, &preflight.branch],
-            false,
-        )?;
-        if !res.success {
-            return Err(format!("删除分支失败: {}", res.stderr_redacted));
+        if self.git.repo().is_none() {
+            return Err("Git repository is unavailable".to_owned());
         }
-        self.refresh_git_state();
+        self.git_log
+            .spawn_branch_delete(preflight.branch.clone(), force)?;
         Ok(preflight.branch)
     }
 
@@ -246,7 +223,7 @@ impl KodeWorkbench {
         validate_branch_merge(self.git.branches(), source, op_state, has_dirty)
     }
 
-    /// Merges `source` into `HEAD` after preflight validation, surfacing conflicts clearly.
+    /// Dispatches a non-blocking local branch merge into `HEAD` after preflight validation.
     pub(crate) fn merge_branch_checked(&mut self, source: &str) -> Result<MergeOutcome, String> {
         let preflight = self.preflight_merge_branch(source);
         if !preflight.allowed {
@@ -254,38 +231,13 @@ impl KodeWorkbench {
                 .reject_reason
                 .unwrap_or_else(|| "分支合并被拒绝".to_owned()));
         }
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
-            repo.worktree_dir(),
-            &["merge", "--no-edit", &preflight.source_branch],
-            false,
-        )?;
-        let stdout = String::from_utf8_lossy(&res.stdout).trim().to_owned();
-        let stderr = res.stderr_redacted;
-        self.refresh_git_state();
-        if res.success {
-            if stdout.contains("Already up to date") {
-                return Ok(MergeOutcome::AlreadyUpToDate);
-            }
-            return Ok(MergeOutcome::Merged { summary: stdout });
+        if self.git.repo().is_none() {
+            return Err("Git repository is unavailable".to_owned());
         }
-        let conflicts: Vec<String> = self
-            .git
-            .commit_entries()
-            .iter()
-            .filter(|entry| entry.stage_state() == StageCheckState::Conflict)
-            .map(|entry| entry.path().to_owned())
-            .collect();
-        if !conflicts.is_empty() {
-            return Ok(MergeOutcome::Conflict { paths: conflicts });
-        }
-        Err(if stderr.is_empty() {
-            "合并分支失败".to_owned()
-        } else {
-            format!("合并分支失败: {stderr}")
+        let branch = preflight.source_branch;
+        self.git_log.spawn_branch_merge(branch.clone())?;
+        Ok(MergeOutcome::Merged {
+            summary: format!("正在后台合并 '{branch}'…"),
         })
     }
 }

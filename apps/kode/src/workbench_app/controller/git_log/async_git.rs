@@ -1,0 +1,434 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Non-blocking async Git job dispatch, metadata cache, and `AsyncWakeHandle` draining.
+//!
+//! All mutating and object-reading Git subprocesses run on dedicated worker threads through
+//! `exec_worker::spawn_git_async` / `spawn_diff_extras_async`. Completion payloads arrive over
+//! an `mpsc` channel, wake the host loop via `AsyncWakeHandle::notify()`, and are drained
+//! non-blockingly inside `poll_async_git()`.
+
+mod handlers;
+
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Instant;
+
+use super::GitLogController;
+use crate::fixture::host::AsyncWakeHandle;
+use crate::workbench_app::git::exec_worker::{
+    DiffExtraPayloads, GitOpResult, spawn_diff_extras_async, spawn_git_async,
+};
+
+/// Cache key fencing asynchronous diff extra payloads against stale diff snapshots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DiffExtrasKey {
+    pub(super) path: String,
+    pub(super) is_conflict: bool,
+    pub(super) snapshot_seq: u64,
+}
+
+/// Non-blocking snapshot of `HEAD` metadata used by Amend and Undo Last Commit guards.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CachedHeadMeta {
+    pub(crate) has_head: bool,
+    pub(crate) has_parent: bool,
+    pub(crate) short_oid: Option<String>,
+    pub(crate) subject: Option<String>,
+    pub(crate) full_message: Option<String>,
+}
+
+/// Typed completion payload emitted by background Git worker threads.
+pub(super) enum AsyncGitEvent {
+    Fetch {
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    },
+    MenuOp {
+        label: &'static str,
+        success_notice: String,
+        can_enter_conflict: bool,
+        backup_ref: Option<String>,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    },
+    CommitOp {
+        label: String,
+        ok_notice: String,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    },
+    BranchDelete {
+        branch: String,
+        force: bool,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    },
+    BranchMerge {
+        source: String,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    },
+    HeadMessage {
+        message: Option<String>,
+    },
+    MergedRefs {
+        refs: BTreeSet<String>,
+    },
+    DiffExtras {
+        key: DiffExtrasKey,
+        extras: DiffExtraPayloads,
+    },
+}
+
+/// Outcome flags produced when draining completed background Git events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AsyncGitPollResult {
+    /// Whether UI redraw should be scheduled.
+    pub(crate) changed: bool,
+    /// Whether `GitPanel` status/branch metadata should also be refreshed.
+    pub(crate) refresh_panel: bool,
+}
+
+/// Per-controller queue and cached snapshots for non-blocking background Git jobs.
+#[derive(Debug)]
+pub(super) struct AsyncGitState {
+    tx: Sender<AsyncGitEvent>,
+    rx: Receiver<AsyncGitEvent>,
+    wake: Option<AsyncWakeHandle>,
+    pub(super) fetch_in_flight: bool,
+    pub(super) active_jobs: usize,
+    pub(super) pending_notices: VecDeque<String>,
+    pub(super) head_meta: CachedHeadMeta,
+    pub(super) head_msg_in_flight: bool,
+    pub(super) merged_refs: BTreeSet<String>,
+    pub(super) merged_in_flight: bool,
+    pub(super) diff_extras_cache: Option<(DiffExtrasKey, DiffExtraPayloads)>,
+    pub(super) diff_extras_in_flight: Option<DiffExtrasKey>,
+}
+
+impl Default for AsyncGitState {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            tx,
+            rx,
+            wake: None,
+            fetch_in_flight: false,
+            active_jobs: 0,
+            pending_notices: VecDeque::new(),
+            head_meta: CachedHeadMeta::default(),
+            head_msg_in_flight: false,
+            merged_refs: BTreeSet::new(),
+            merged_in_flight: false,
+            diff_extras_cache: None,
+            diff_extras_in_flight: None,
+        }
+    }
+}
+
+impl AsyncGitState {
+    fn send_and_wake(
+        tx: &Sender<AsyncGitEvent>,
+        wake: Option<&AsyncWakeHandle>,
+        event: AsyncGitEvent,
+    ) {
+        let _ = tx.send(event);
+        if let Some(handle) = wake {
+            handle.notify();
+        }
+    }
+}
+
+impl GitLogController {
+    /// Installs the coalesced wakeup handle used when background Git jobs finish.
+    pub(crate) fn set_wake_handle(&mut self, wake: AsyncWakeHandle) {
+        self.async_git.wake = Some(wake);
+    }
+
+    /// Returns whether any background Git worker job is currently in flight.
+    #[cfg(test)]
+    pub(crate) const fn has_async_git_in_flight(&self) -> bool {
+        self.async_git.active_jobs > 0
+    }
+
+    /// Drains pending user-facing notices produced by completed background Git operations.
+    pub(crate) fn take_async_notices(&mut self) -> Vec<String> {
+        self.async_git.pending_notices.drain(..).collect()
+    }
+
+    /// Returns cached `HEAD` metadata (populated in-memory from loaded commits + async full msg).
+    pub(crate) const fn cached_head_meta(&self) -> &CachedHeadMeta {
+        &self.async_git.head_meta
+    }
+
+    /// Returns whether `full_ref` is known to be merged into `HEAD` from the async cache.
+    ///
+    /// Defaults conservatively to `false` while pending so unmerged branches are never deleted
+    /// accidentally without explicit force confirmation.
+    pub(crate) fn is_ref_merged_cached(&self, full_ref: &str) -> bool {
+        self.async_git.merged_refs.contains(full_ref)
+    }
+
+    /// Updates in-memory `HEAD` metadata directly from loaded commits without spawning Git.
+    pub(super) fn sync_head_meta_from_commits(&mut self) {
+        if let Some(head) = self.paginator.commits().first() {
+            let oid_changed =
+                self.async_git.head_meta.short_oid.as_deref() != Some(head.short_oid.as_str());
+            self.async_git.head_meta.has_head = true;
+            self.async_git.head_meta.has_parent = !head.parents.is_empty();
+            self.async_git.head_meta.short_oid = Some(head.short_oid.clone());
+            self.async_git.head_meta.subject = Some(head.subject.clone());
+            if oid_changed {
+                self.async_git.head_meta.full_message = None;
+            }
+        } else {
+            self.async_git.head_meta = CachedHeadMeta::default();
+        }
+    }
+
+    /// Shared non-blocking job spawner keeping `active_jobs` and wake signaling uniform.
+    fn dispatch_git_job(
+        &mut self,
+        args: Vec<String>,
+        literal_pathspecs: bool,
+        map_event: impl FnOnce(Instant, Result<GitOpResult, String>) -> AsyncGitEvent + Send + 'static,
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        let tx = self.async_git.tx.clone();
+        let wake = self.async_git.wake.clone();
+        self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
+        let res = spawn_git_async(self.root.clone(), args, literal_pathspecs, move |result| {
+            AsyncGitState::send_and_wake(&tx, wake.as_ref(), map_event(started, result));
+        });
+        if res.is_err() {
+            self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);
+        }
+        res
+    }
+
+    /// Spawns a single-flight background read of `HEAD`'s full commit message for Amend autofill.
+    pub(crate) fn spawn_head_metadata_refresh(&mut self) {
+        if self.repo.is_none() || self.async_git.head_msg_in_flight {
+            return;
+        }
+        if !self.async_git.head_meta.has_head {
+            self.async_git.head_meta.full_message = None;
+            return;
+        }
+        self.async_git.head_msg_in_flight = true;
+        let args = ["log", "-1", "--format=%B", "HEAD"]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect();
+        if self
+            .dispatch_git_job(args, false, |_, res| {
+                let message = res.ok().filter(|r| r.success).and_then(|r| {
+                    let msg = String::from_utf8_lossy(&r.stdout).trim().to_owned();
+                    (!msg.is_empty()).then_some(msg)
+                });
+                AsyncGitEvent::HeadMessage { message }
+            })
+            .is_err()
+        {
+            self.async_git.head_msg_in_flight = false;
+        }
+    }
+
+    /// Spawns a single-flight `git for-each-ref --merged HEAD` scan to cache merged branches.
+    pub(crate) fn spawn_merged_refs_refresh(&mut self) {
+        if self.repo.is_none() || self.async_git.merged_in_flight {
+            return;
+        }
+        self.async_git.merged_in_flight = true;
+        let args = [
+            "for-each-ref",
+            "--merged",
+            "HEAD",
+            "--format=%(refname)",
+            "refs/heads",
+        ]
+        .into_iter()
+        .map(ToOwned::to_owned)
+        .collect();
+        if self
+            .dispatch_git_job(args, false, |_, res| {
+                let refs = res
+                    .ok()
+                    .filter(|r| r.success)
+                    .map(|r| {
+                        String::from_utf8_lossy(&r.stdout)
+                            .lines()
+                            .map(str::trim)
+                            .filter(|line| !line.is_empty())
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                AsyncGitEvent::MergedRefs { refs }
+            })
+            .is_err()
+        {
+            self.async_git.merged_in_flight = false;
+        }
+    }
+
+    /// Spawns a non-blocking `git fetch --prune` worker job.
+    pub(super) fn spawn_fetch_async(&mut self) -> Result<(), String> {
+        if self.async_git.fetch_in_flight {
+            return Ok(());
+        }
+        self.async_git.fetch_in_flight = true;
+        let res = self.dispatch_git_job(
+            vec!["fetch".to_owned(), "--prune".to_owned()],
+            false,
+            |started, result| AsyncGitEvent::Fetch { started, result },
+        );
+        if res.is_err() {
+            self.async_git.fetch_in_flight = false;
+        }
+        res
+    }
+
+    /// Spawns a non-blocking commit context menu or repo-op Git command.
+    pub(super) fn spawn_menu_op(
+        &mut self,
+        args: Vec<String>,
+        label: &'static str,
+        success_notice: String,
+        can_enter_conflict: bool,
+        backup_ref: Option<String>,
+    ) -> Result<(), String> {
+        self.dispatch_git_job(args, false, move |started, result| AsyncGitEvent::MenuOp {
+            label,
+            success_notice,
+            can_enter_conflict,
+            backup_ref,
+            started,
+            result,
+        })
+    }
+
+    /// Spawns a non-blocking Commit panel Git action (restore/pull/push/undo/update-ref).
+    pub(crate) fn spawn_commit_op(
+        &mut self,
+        args: Vec<String>,
+        literal_pathspecs: bool,
+        label: String,
+        ok_notice: String,
+    ) -> Result<(), String> {
+        self.dispatch_git_job(args, literal_pathspecs, move |started, result| {
+            AsyncGitEvent::CommitOp {
+                label,
+                ok_notice,
+                started,
+                result,
+            }
+        })
+    }
+
+    /// Spawns a non-blocking local branch delete command (`-d` or `-D`).
+    pub(crate) fn spawn_branch_delete(&mut self, branch: String, force: bool) -> Result<(), String> {
+        let flag = if force { "-D" } else { "-d" };
+        let args = vec!["branch".to_owned(), flag.to_owned(), branch.clone()];
+        self.dispatch_git_job(args, false, move |started, result| {
+            AsyncGitEvent::BranchDelete {
+                branch,
+                force,
+                started,
+                result,
+            }
+        })
+    }
+
+    /// Spawns a non-blocking `git merge --no-edit <source>` worker job.
+    pub(crate) fn spawn_branch_merge(&mut self, source: String) -> Result<(), String> {
+        let args = vec!["merge".to_owned(), "--no-edit".to_owned(), source.clone()];
+        self.dispatch_git_job(args, false, move |started, result| {
+            AsyncGitEvent::BranchMerge {
+                source,
+                started,
+                result,
+            }
+        })
+    }
+
+    /// Requests asynchronous image blobs / conflict stage texts for the active diff snapshot.
+    pub(super) fn request_diff_extras_async(&mut self, path: &str, is_conflict: bool) {
+        if !(kode_git::is_image_path(path) || is_conflict) {
+            self.async_git.diff_extras_cache = None;
+            self.async_git.diff_extras_in_flight = None;
+            return;
+        }
+        let key = DiffExtrasKey {
+            path: path.to_owned(),
+            is_conflict,
+            snapshot_seq: self.diff_snapshot_seq,
+        };
+        if self
+            .async_git
+            .diff_extras_cache
+            .as_ref()
+            .is_some_and(|(k, _)| k == &key)
+            || self.async_git.diff_extras_in_flight.as_ref() == Some(&key)
+        {
+            return;
+        }
+        self.async_git.diff_extras_in_flight = Some(key.clone());
+        let tx = self.async_git.tx.clone();
+        let wake = self.async_git.wake.clone();
+        self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
+        let res = spawn_diff_extras_async(self.root.clone(), path.to_owned(), is_conflict, move |extras| {
+            AsyncGitState::send_and_wake(&tx, wake.as_ref(), AsyncGitEvent::DiffExtras { key, extras });
+        });
+        if res.is_err() {
+            self.async_git.diff_extras_in_flight = None;
+            self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);
+        }
+    }
+
+    /// Returns cached diff extra payloads matching `(path, is_conflict, diff_snapshot_seq)` in O(1).
+    pub(super) fn cached_diff_extras(&self, path: &str, is_conflict: bool) -> DiffExtraPayloads {
+        match self.async_git.diff_extras_cache.as_ref() {
+            Some((key, extras))
+                if key.path == path
+                    && key.is_conflict == is_conflict
+                    && key.snapshot_seq == self.diff_snapshot_seq =>
+            {
+                extras.clone()
+            }
+            _ => DiffExtraPayloads::default(),
+        }
+    }
+
+    /// Non-blockingly drains all completed async Git worker events from the channel.
+    pub(crate) fn poll_async_git(&mut self) -> AsyncGitPollResult {
+        let mut out = AsyncGitPollResult::default();
+        while let Ok(event) = self.async_git.rx.try_recv() {
+            self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);
+            let event_out = self.apply_async_git_event(event);
+            out.changed |= event_out.changed;
+            out.refresh_panel |= event_out.refresh_panel;
+        }
+        out
+    }
+
+    /// Waits deterministically for all in-flight async Git jobs to complete (test-only helper).
+    #[cfg(test)]
+    pub(crate) fn drain_async_git_until_idle(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> AsyncGitPollResult {
+        let deadline = Instant::now() + timeout;
+        let mut combined = AsyncGitPollResult::default();
+        loop {
+            let step = self.poll_async_git();
+            combined.changed |= step.changed;
+            combined.refresh_panel |= step.refresh_panel;
+            if self.async_git.active_jobs == 0 || Instant::now() >= deadline {
+                return combined;
+            }
+            std::thread::yield_now();
+        }
+    }
+}

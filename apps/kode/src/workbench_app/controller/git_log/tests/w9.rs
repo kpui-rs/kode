@@ -284,9 +284,41 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
         .confirm_destructive_reset()
         .unwrap_or_else(|e| panic!("confirm reset failed: {e}"));
     assert!(matches!(completed, CommitMenuExecution::Completed { .. }));
+    assert!(controller.has_async_git_in_flight());
+    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
     let refs_out = temp.git(&["for-each-ref", "refs/kode-backup"]);
     assert!(refs_out.contains("refs/kode-backup/reset-"));
     assert_eq!(temp.git(&["rev-parse", "HEAD"]).trim(), base_oid);
+}
+
+#[test]
+fn async_git_ops_return_immediately_and_signal_wake_handle() {
+    let temp = TempRepo::new("w9-async-wake");
+    temp.write("a.txt", "hello\n");
+    temp.commit("initial");
+
+    let mut controller = GitLogController::new(temp.dir.clone());
+    let wake = crate::fixture::host::AsyncWakeHandle::default();
+    controller.set_wake_handle(wake.clone());
+    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let _ = wake.take();
+
+    let started = std::time::Instant::now();
+    controller
+        .fetch()
+        .unwrap_or_else(|e| panic!("async fetch failed to dispatch: {e}"));
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(50),
+        "fetch must dispatch without blocking the controller thread"
+    );
+    assert!(controller.has_async_git_in_flight());
+
+    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    assert!(polled.changed);
+    assert!(wake.take(), "completed async git job must notify AsyncWakeHandle");
+    assert!(!controller.has_async_git_in_flight());
+    let notices = controller.take_async_notices();
+    assert!(!notices.is_empty());
 }
 
 #[test]
