@@ -131,7 +131,7 @@ impl KodeWorkbench {
         let mut editor = EditorComposition::new()?;
         let mut lsp = LspIntegration::new(runtime.trust().current())?;
         refresh_initial_document(&registry, &mut editor, &mut lsp)?;
-        let _service_views = (runtime.themes(), runtime.keymaps(), runtime.tasks(), runtime.dock_presets(), runtime.sessions(), runtime.recovery());
+        let _service_views = (runtime.themes(), runtime.tasks(), runtime.dock_presets(), runtime.sessions(), runtime.recovery());
         let initial_directory = first_expandable_directory(&explorer);
         let file_ops = FileOpLifecycle::new(root.clone());
         let git_service = kode_git::resolve_git_dirs(&root)
@@ -209,6 +209,10 @@ impl KodeWorkbench {
     pub(crate) fn terminal_session_count(&self) -> usize {
         self.terminal.open_count()
     }
+
+    /// Returns the number of active bindings registered in `WorkbenchRuntime::keymaps()`.
+    #[allow(dead_code, reason = "Exposed for Keys settings projection once wired")]
+    pub(crate) fn active_keymap_binding_count(&self) -> usize { self.runtime.keymaps().bindings().len() }
 
     /// Exposes the managed terminal slot for input routing and lifecycle assertions.
     pub(crate) const fn terminal_slot(&self) -> &TerminalSlot {

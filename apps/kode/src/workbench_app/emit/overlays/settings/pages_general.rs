@@ -266,59 +266,39 @@ pub(super) fn emit_terminal(writer: &mut SlotWriter, context: &RenderContext<'_>
     });
 }
 
-/// Emits the Keyboard Shortcuts summary card with core workbench bindings.
+/// Emits the Keyboard Shortcuts page with `IntelliJ IDEA` default preset and core bindings.
 pub(super) fn emit_shortcuts(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     parent: NodeKey,
 ) {
+    super::super::keymap_settings::emit_preset_summary(
+        writer,
+        context,
+        parent.child(9),
+        crate::workbench_app::picker::KeymapPreset::IntelliJIdea,
+        0,
+        super::super::keymap_settings::KeymapSettingsRoutes::default(),
+    );
     section_card(
         writer,
         context,
         parent.child(10),
-        "核心快捷键",
+        "核心快捷键（IntelliJ IDEA 默认）",
         |writer| {
-            info_row(
-                writer,
-                context,
-                parent.child(11),
-                "保存当前文件",
-                "Ctrl + S",
-            );
-            info_row(
-                writer,
-                context,
-                parent.child(12),
-                "打开 / 关闭设置",
-                "Ctrl + ,",
-            );
-            info_row(
-                writer,
-                context,
-                parent.child(13),
-                "切换左侧工具栏",
-                "Ctrl + B",
-            );
-            info_row(
-                writer,
-                context,
-                parent.child(14),
-                "切换底部工具栏",
-                "Ctrl + J",
-            );
-            info_row(
-                writer,
-                context,
-                parent.child(15),
-                "关闭弹层 / 对话框",
-                "Esc",
-            );
+            info_row(writer, context, parent.child(11), "随处搜索", "Double Shift");
+            info_row(writer, context, parent.child(12), "查找动作 / 命令面板", "Ctrl + Shift + A");
+            info_row(writer, context, parent.child(13), "快速打开文件", "Ctrl + Shift + N");
+            info_row(writer, context, parent.child(14), "打开 / 关闭设置", "Ctrl + Alt + S");
+            info_row(writer, context, parent.child(15), "关闭当前标签", "Ctrl + F4");
+            info_row(writer, context, parent.child(18), "Project / Git 面板", "Alt + 1 / Alt + 9");
+            info_row(writer, context, parent.child(19), "关闭弹层 / 对话框", "Esc");
             setting_row(
                 writer,
                 context,
                 parent.child(16),
                 "快捷键速查表",
-                "打开可搜索的完整快捷键列表（Ctrl+K Ctrl+S）",
+                "打开可搜索的完整快捷键列表（Ctrl+Alt+S -> Keys）",
                 false,
                 |writer| {
                     super::super::super::common::text_button(

@@ -17,17 +17,14 @@ impl QuickOpenMode {
     /// All four Quick Open modes in badge display order.
     pub(crate) const ALL: [Self; 4] = [Self::Files, Self::GoToLine, Self::Commands, Self::Symbols];
 
-    /// Derives the active mode strictly from the query prefix (`:`, `>`, `@`, or none).
+    /// Derives the active mode strictly from the query prefix (ASCII or full-width Chinese IME).
     #[must_use]
     pub(crate) fn from_query(query: &str) -> Self {
-        if query.starts_with(':') {
-            Self::GoToLine
-        } else if query.starts_with('>') {
-            Self::Commands
-        } else if query.starts_with('@') {
-            Self::Symbols
-        } else {
-            Self::Files
+        match query.chars().next() {
+            Some(':' | '\u{ff1a}') => Self::GoToLine,
+            Some('>' | '\u{ff1e}') => Self::Commands,
+            Some('@' | '\u{ff20}') => Self::Symbols,
+            _ => Self::Files,
         }
     }
 
@@ -42,11 +39,14 @@ impl QuickOpenMode {
         }
     }
 
-    /// Strips the leading mode prefix and returns the inner filter text.
+    /// Strips the leading ASCII or full-width mode prefix and returns the inner filter text.
     #[must_use]
     pub(crate) fn strip_prefix(query: &str) -> &str {
-        let prefix = Self::from_query(query).prefix();
-        query.strip_prefix(prefix).unwrap_or(query)
+        let mut chars = query.chars();
+        match chars.next() {
+            Some(':' | '\u{ff1a}' | '>' | '\u{ff1e}' | '@' | '\u{ff20}') => chars.as_str(),
+            _ => query,
+        }
     }
 
     /// Returns the localized Chinese mode pill label.
