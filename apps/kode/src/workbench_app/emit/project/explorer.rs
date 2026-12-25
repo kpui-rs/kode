@@ -135,26 +135,7 @@ fn emit_row(
     };
     writer.row(row.key, style, |writer| {
         writer.on_click(action);
-        writer.on_pointer_down(
-            context
-                .routes
-                .explorer_drag
-                .bind(crate::workbench_app::messages::explorer_drag::encode_drag_begin(path_id)),
-        );
-        if directory {
-            writer.on_pointer_enter(
-                context
-                    .routes
-                    .explorer_drag
-                    .bind(crate::workbench_app::messages::explorer_drag::encode_drag_hover(path_id)),
-            );
-            writer.on_pointer_up(
-                context
-                    .routes
-                    .explorer_drag
-                    .bind(crate::workbench_app::messages::explorer_drag::encode_drag_drop(path_id)),
-            );
-        }
+        bind_row_drag_events(writer, context, path_id, directory);
         bind_row_secondary_click(writer, secondary);
         writer.a11y(SemanticRole::TreeItem, &row.label);
         writer.a11y_expand_state(expand_state);
@@ -179,6 +160,25 @@ fn emit_row(
         super::super::common::spacer(writer, context, row_node.child(6));
         emit_row_git_indicator(writer, context, row_node, row);
     });
+}
+
+/// Attaches pointer capture drag-begin, release, and directory hover hooks on one row.
+fn bind_row_drag_events(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    path_id: u64,
+    directory: bool,
+) {
+    use crate::workbench_app::messages::explorer_drag::{
+        encode_drag_begin, encode_drag_hover, encode_drag_hover_clear, encode_drag_release,
+    };
+    let route = context.routes.explorer_drag;
+    writer.on_pointer_down(route.bind(encode_drag_begin(path_id)));
+    writer.on_pointer_up(route.bind(encode_drag_release()));
+    if directory {
+        writer.on_pointer_enter(route.bind(encode_drag_hover(path_id)));
+        writer.on_pointer_leave(route.bind(encode_drag_hover_clear(path_id)));
+    }
 }
 
 /// Attaches a secondary-click context-menu binding when a route action is supplied.

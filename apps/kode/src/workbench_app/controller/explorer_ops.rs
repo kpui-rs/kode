@@ -102,6 +102,12 @@ impl ExplorerOpsController {
         self.drag.is_active()
     }
 
+    /// Returns the normalized source paths for the active Explorer drag session.
+    #[must_use]
+    pub(crate) fn drag_sources(&self) -> &[String] {
+        self.drag.sources()
+    }
+
     /// Returns the currently hovered drop directory during an active Explorer drag.
     #[must_use]
     pub(crate) fn drag_hover_dir(&self) -> Option<&str> {
