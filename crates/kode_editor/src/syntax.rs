@@ -12,6 +12,7 @@ mod cache;
 pub mod color_literal;
 pub(crate) mod lexer_fast;
 pub mod oklch;
+pub mod query_map;
 mod source;
 mod stream;
 pub mod tokens;
@@ -24,6 +25,10 @@ pub use color_literal::{
     ColorFormat, ColorLiteral, ColorPickerState, RgbaF32, detect_color_literals, format_color,
 };
 pub use lexer_fast::{FastLexer, Language, LanguageResolution};
+pub use query_map::{
+    HighlightQueryTable, PlainFallbackEngine, PluggableSyntaxEngine, capture_to_token_kind,
+    load_query_table_or_default,
+};
 pub use source::{SyntaxError, SyntaxSource};
 pub use tokens::{
     MAX_MINIFIED_LINE_CHARS, MIN_CODE_CONTRAST, MIN_COMMENT_CONTRAST, OklchColor, RgbColor,

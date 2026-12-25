@@ -89,10 +89,11 @@ pub use selection_gesture::{
 };
 pub use symbols::LocalSymbolIndex;
 pub use syntax::{
-    FastLexer, HighlightCache, Language, LanguageResolution, MAX_LEX_LINES_PER_STEP,
-    MAX_LINE_SLICE_BYTES, SyntaxEdit, SyntaxError, SyntaxMetrics, SyntaxProgress, SyntaxSource,
-    TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG,
-    TOKEN_TYPE,
+    FastLexer, HighlightCache, HighlightQueryTable, Language, LanguageResolution,
+    MAX_LEX_LINES_PER_STEP, MAX_LINE_SLICE_BYTES, PlainFallbackEngine, PluggableSyntaxEngine,
+    SyntaxEdit, SyntaxError, SyntaxMetrics, SyntaxProgress, SyntaxSource, TOKEN_COMMENT,
+    TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
+    capture_to_token_kind, load_query_table_or_default,
 };
 pub use view::{
     AnchorAffinity, AnchorEdit, CommittedImeEdit, EditorCheckpoint, EditorDocument, EditorDriver,
