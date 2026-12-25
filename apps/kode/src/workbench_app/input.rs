@@ -3,6 +3,7 @@
 //! Normalized keyboard, wheel, text, and IME event routing for `WorkbenchApp`.
 
 mod branch;
+mod cursor_nav;
 mod editor;
 mod filter;
 pub(crate) mod ime;
@@ -20,6 +21,7 @@ pub(crate) use self::editor::{
     FindReplaceState, replace_all_with_state, replace_current_with_state, run_find_with_state,
 };
 pub(crate) use self::filter::reconcile_explorer_reveal;
+use self::cursor_nav::{move_cursor, move_cursor_edge};
 use self::filter::{
     editor_owns_input, handle_async_wake, handle_settings_search_key, handle_settings_search_text,
     is_blocked_editor_ctrl_key, is_single_control_char, is_suppressed_chord_text,
@@ -471,35 +473,4 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
         }
         _ => false,
     }
-}
-
-/// Moves the active document cursor and keeps the viewport scrolled around it.
-fn move_cursor(state: &mut WorkbenchState, delta_line: i64, delta_col: i64) -> bool {
-    let diff = diff_toolbar_active(state);
-    state.shell.reconcile_active_input_with_diff(diff);
-    if !editor_owns_input(state) {
-        return false;
-    }
-    let Ok(mut controller) = state.controller.try_borrow_mut() else {
-        return false;
-    };
-    controller.move_cursor(delta_line, delta_col);
-    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-    true
-}
-
-/// Moves the active document cursor to the start (`Home`) or end (`End`) of its line.
-fn move_cursor_edge(state: &mut WorkbenchState, to_end: bool) -> bool {
-    state
-        .shell
-        .reconcile_active_input_with_diff(diff_toolbar_active(state));
-    if !editor_owns_input(state) {
-        return false;
-    }
-    let Ok(mut c) = state.controller.try_borrow_mut() else {
-        return false;
-    };
-    c.set_cursor_column_edge(to_end);
-    state.shell.editor_scroll_line = c.active_view_state().scroll_line;
-    true
 }
