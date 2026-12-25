@@ -20,6 +20,7 @@ pub(super) fn try_reduce_p1(
             crate::workbench_app::emit::project::commit::actions::reduce_commit_e2(state, msg)
                 .map(|()| None)
         }
+        WorkbenchMsg::Feedback(msg) => super::feedback::reduce_feedback(state, msg).map(|()| None),
         msg @ (WorkbenchMsg::SettingsToggleWordWrap
         | WorkbenchMsg::SettingsToggleLineNumbers
         | WorkbenchMsg::SettingsToggleMinimap

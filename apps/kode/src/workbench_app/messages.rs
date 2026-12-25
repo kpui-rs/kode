@@ -4,6 +4,7 @@
 //! Typed workbench messages and closure-free KPUI route payloads.
 
 mod command;
+pub(crate) mod feedback;
 mod g3;
 mod reduce;
 mod reduce_p1;
@@ -240,6 +241,7 @@ pub(crate) enum WorkbenchMsg {
     TerminalG1Action(u64),
     Statusbar(super::emit::statusbar::actions::StatusbarMsg),
     CommitE2(super::emit::project::commit::actions::CommitE2Msg),
+    Feedback(feedback::FeedbackMsg),
     Noop,
 }
 /// Application-owned state sharing the existing domain controller and additive path interner.
@@ -330,6 +332,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) terminal_g1: Route<u64>,
     pub(crate) statusbar: Route<u64>,
     pub(crate) commit_e2: Route<u64>,
+    pub(crate) feedback: Route<u64>,
 }
 
 impl WorkbenchRoutes {
@@ -382,6 +385,7 @@ impl WorkbenchRoutes {
             terminal_g1: terminal_g1::register_terminal_g1_route(setup)?,
             statusbar: super::emit::statusbar::actions::register_statusbar_route(setup)?,
             commit_e2: super::emit::project::commit::actions::register_commit_e2_route(setup)?,
+            feedback: feedback::register_feedback_route(setup)?,
         })
     }
 }

@@ -111,19 +111,18 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     perf_hud::emit_perf_hud(writer, context, &context.shell.w6.telemetry);
 }
 
-/// Emits live right-top Toast stack (bridging `shell.notice`) and any active consent modal.
+/// Emits live right-top Toast stack, Notifications drawer, and real `PluginHost` consent modal.
 fn emit_feedback_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let mut store = crate::workbench_app::services::notifications::NotificationStore::new();
-    store.bridge_legacy_notice(context.shell.notice.as_deref(), 0);
-    toasts::emit_toasts(writer, context, &store);
-    toasts::emit_notifications_drawer(writer, context, &store);
-    let plugin_state = plugin_consent::PluginGuiState::new("kode.reference", "0.1.0", Vec::new());
+    use crate::workbench_app::messages::feedback::FeedbackMsg;
+    toasts::emit_toasts(writer, context, &context.shell.notifications);
+    toasts::emit_notifications_drawer(writer, context, &context.shell.notifications);
+    let fb = &context.routes.feedback;
     plugin_consent::emit_consent_dialog(
         writer,
         context,
-        &plugin_state,
-        super::common::command_action(context, crate::workbench_app::messages::Command::CloseOverlays),
-        super::common::command_action(context, crate::workbench_app::messages::Command::CloseOverlays),
+        &context.shell.plugin_gui,
+        fb.bind(FeedbackMsg::ApprovePluginConsent.encode()),
+        fb.bind(FeedbackMsg::DenyPluginConsent.encode()),
     );
 }
 

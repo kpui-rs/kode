@@ -3,8 +3,6 @@
 
 //! Real Git and filesystem executors for Wave E Commit panel actions.
 
-use std::path::Path;
-
 use kode_git::{PushExecutionPlan, PushOutcome, UndoLastCommitPlan, plan_push_execution, plan_undo_last_commit};
 
 use crate::workbench_app::controller::git_commit::quick_ops::AmendDraftState;
@@ -302,39 +300,15 @@ pub(super) fn append_to_gitignore(
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-    let worktree_dir = controller
-        .commit_git_worktree_dir()
-        .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-    let gitignore_path = worktree_dir.join(Path::new(".gitignore"));
-    let existing = match std::fs::read_to_string(&gitignore_path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(format!("读取 .gitignore 失败: {err}")),
-    };
-    let anchored = format!("/{normalized}");
-    let already_present = existing.lines().any(|line| {
-        let trimmed = line.trim_end_matches('\r');
-        trimmed == normalized || trimmed == anchored
-    });
-    if already_present {
-        controller.refresh_git_state();
-        drop(controller);
-        refresh_undo_snapshot(state);
-        state.shell.notice = Some(format!(".gitignore 已包含: {normalized}"));
-        return Ok(());
-    }
-    let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated.push_str(&normalized);
-    updated.push('\n');
-    std::fs::write(&gitignore_path, updated)
-        .map_err(|err| format!("写入 .gitignore 失败: {err}"))?;
+    let added = controller.append_to_gitignore_file(&normalized)?;
     controller.refresh_git_state();
     drop(controller);
     refresh_undo_snapshot(state);
-    state.shell.notice = Some(format!("已加入 .gitignore: {normalized}"));
+    state.shell.notice = Some(if added {
+        format!("已加入 .gitignore: {normalized}")
+    } else {
+        format!(".gitignore 已包含: {normalized}")
+    });
     Ok(())
 }
 

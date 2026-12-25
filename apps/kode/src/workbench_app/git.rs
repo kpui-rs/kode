@@ -2,6 +2,7 @@
 
 //! Live Git repository and side-by-side diff state for one workbench workspace.
 
+pub(crate) mod exec_worker;
 mod porcelain;
 pub(crate) use self::porcelain::GitRefreshTicket;
 

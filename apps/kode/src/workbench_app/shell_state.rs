@@ -35,8 +35,10 @@ pub(crate) use self::panel::{
 };
 pub(crate) use self::path::PathInterner;
 
+use super::emit::overlays::plugin_consent::PluginGuiState;
 use super::emit::project::commit::{composer::CommitComposerState, drawers::CommitDrawersState};
 use super::emit::statusbar::{breadcrumbs::BreadcrumbDropdownState, pickers::StatusbarPickerState};
+use super::services::{notifications::NotificationStore, output::OutputHub};
 use super::theme::UiTheme;
 
 /// Active overlay popup owned by topbar pills, hamburger menu, Explorer overflow, or tab `+N`.
@@ -141,6 +143,9 @@ pub(crate) struct ShellState {
     pub(crate) git_options_open: bool,
     pub(crate) problems_project: bool,
     pub(crate) notice: Option<String>,
+    pub(crate) output_hub: OutputHub,
+    pub(crate) notifications: NotificationStore,
+    pub(crate) plugin_gui: PluginGuiState,
     pub(crate) statusbar_picker: StatusbarPickerState,
     pub(crate) breadcrumb_dropdown: BreadcrumbDropdownState,
     pub(crate) w6: Wave6ShellState,
@@ -213,6 +218,9 @@ impl Default for ShellState {
             git_options_open: false,
             problems_project: false,
             notice: None,
+            output_hub: OutputHub::new_initialized(),
+            notifications: NotificationStore::new(),
+            plugin_gui: PluginGuiState::reference_default(),
             statusbar_picker: StatusbarPickerState::default(),
             breadcrumb_dropdown: BreadcrumbDropdownState::default(),
             w6: Wave6ShellState::new(),

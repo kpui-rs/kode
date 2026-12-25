@@ -2,6 +2,9 @@
 #![deny(unsafe_code)]
 
 //! Right-top stacked Toast notifications (`340px`, max 4) and `288px` Notifications Center drawer.
+//!
+//! Uses a transparent `FitContent` card (`controls.popup_anchor_stripe_right` / `controls.menu`)
+//! instead of an opaque `dock.body` container so underlying top/left/status chrome is never wiped.
 
 use kpui::prelude::{NodeKey, SlotWriter};
 
@@ -13,22 +16,10 @@ use crate::workbench_app::services::notifications::{
 
 /// Right-top Toast card width (`kode/14` §4.1).
 pub(crate) const TOAST_WIDTH_PX: f32 = 340.0;
-/// Top inset below top bar + panel gap (`34 + 4 + 8 = 46px`).
-pub(crate) const TOAST_TOP_PX: f32 = 46.0;
-/// Right inset from window edge (`4 + 8 = 12px`).
-pub(crate) const TOAST_RIGHT_PX: f32 = 12.0;
-/// Vertical gap between stacked Toast cards.
-pub(crate) const TOAST_GAP_PX: f32 = 8.0;
-/// Toast corner radius (`RADIUS_PANEL`).
-pub(crate) const TOAST_RADIUS_PX: f32 = 8.0;
-/// Width of the left semantic severity accent stripe.
-pub(crate) const TOAST_STRIPE_PX: f32 = 3.0;
-/// Height of the optional bottom progress bar.
-pub(crate) const TOAST_PROGRESS_PX: f32 = 2.0;
 /// Slide-out Notifications Center drawer width.
 pub(crate) const DRAWER_WIDTH_PX: f32 = 288.0;
 
-/// Emits up to 4 stacked Toast cards anchored at the top-right plus an overflow `"+N"` pill.
+/// Emits up to 4 stacked Toast cards anchored cleanly at the top-right without blocking chrome.
 pub(crate) fn emit_toasts(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -39,8 +30,7 @@ pub(crate) fn emit_toasts(
         return;
     }
     let root = key("kode/overlay/toasts");
-    writer.begin_container(root, context.styles.shell.dock.body);
-    let _ = (TOAST_TOP_PX, TOAST_RIGHT_PX, TOAST_GAP_PX, TOAST_RADIUS_PX, TOAST_STRIPE_PX, TOAST_PROGRESS_PX);
+    writer.begin_container(root, context.styles.shell.controls.popup_anchor_stripe_right);
     if let Some(ov) = layout_override_fixed_w(TOAST_WIDTH_PX) {
         writer.set_layout_override(ov);
     }
@@ -64,7 +54,7 @@ pub(crate) fn emit_notifications_drawer(
         return;
     }
     let root = key("kode/overlay/notifications-drawer");
-    writer.begin_container(root, context.styles.shell.dock.body);
+    writer.begin_container(root, context.styles.shell.controls.popup_anchor_stripe_right);
     if let Some(ov) = layout_override_fixed_w(DRAWER_WIDTH_PX) {
         writer.set_layout_override(ov);
     }
@@ -78,7 +68,13 @@ pub(crate) fn emit_notifications_drawer(
         for (idx, item) in items.iter().enumerate() {
             let row = root.child(10 + idx as u64);
             let style = severity_text_style(context, item.severity);
-            let line = format!("[{}] [{}] {}: {}", item.severity.label(), item.source, item.title, item.body);
+            let line = format!(
+                "[{}] [{}] {}: {}",
+                item.severity.label(),
+                item.source,
+                item.title,
+                item.body
+            );
             writer.text_styled(row, style, &line);
         }
     }
@@ -92,7 +88,7 @@ fn emit_toast_card(
     item: &NotificationItem,
 ) {
     let style = severity_text_style(context, item.severity);
-    writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
+    writer.container(node, context.styles.shell.controls.menu, |writer| {
         writer.text_styled(node.child(1), style, &item.title);
         writer.text_styled(node.child(2), context.styles.text.muted, &item.body);
         if let Some(progress) = item.progress {
@@ -100,7 +96,11 @@ fn emit_toast_card(
             writer.text_styled(node.child(3), context.styles.text.dim, &pct);
         }
         for (idx, action) in item.actions.iter().enumerate() {
-            writer.text_styled(node.child(10 + idx as u64), context.styles.text.accent, &action.label);
+            writer.text_styled(
+                node.child(10 + idx as u64),
+                context.styles.text.accent,
+                &action.label,
+            );
         }
     });
 }

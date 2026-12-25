@@ -199,26 +199,23 @@ impl GitLogController {
         }
     }
 
-    /// Executes a non-destructive `git fetch --prune` audit action and refreshes refs/log.
+    /// Executes a non-destructive `git fetch --prune` audit action on the background worker.
     pub(crate) fn fetch(&mut self) -> Result<(), String> {
         let started = Instant::now();
-        let output = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(["fetch", "--prune"])
-            .output()
-            .map_err(|error| {
-                let msg = format!("git fetch failed to start: {error}");
-                self.record_console("git fetch --prune", started, None, &msg);
-                msg
-            })?;
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        self.record_console("git fetch --prune", started, output.status.code(), &stderr);
-        if !output.status.success() {
-            let msg = if stderr.trim().is_empty() {
+        let res = crate::workbench_app::git::exec_worker::run_git_on_worker(
+            &self.root,
+            &["fetch", "--prune"],
+            false,
+        )
+        .inspect_err(|msg| {
+            self.record_console("git fetch --prune", started, None, msg);
+        })?;
+        self.record_console("git fetch --prune", started, res.exit_code, &res.stderr_redacted);
+        if !res.success {
+            let msg = if res.stderr_redacted.is_empty() {
                 "git fetch failed".to_owned()
             } else {
-                kode_git::redact_sensitive_text(stderr.trim())
+                res.stderr_redacted
             };
             self.last_error = Some(msg.clone());
             return Err(msg);

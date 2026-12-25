@@ -458,6 +458,8 @@ impl GitLogController {
         let connectors =
             compute_visible_connectors(&rows, DIFF_ROW_HEIGHT_PX, viewport_top, viewport_bottom)
                 .unwrap_or_default();
+        let is_conflict = left_badge == "CONFLICT" || right_badge == "CONFLICT";
+        let extras = crate::workbench_app::git::exec_worker::load_diff_extras(&self.root, doc.path(), is_conflict);
         Some(DiffViewData {
             path: doc.path().to_owned(),
             left_badge,
@@ -482,6 +484,11 @@ impl GitLogController {
             summary_notice,
             rows,
             connectors,
+            left_image_bytes: extras.left_image_bytes,
+            right_image_bytes: extras.right_image_bytes,
+            conflict_base_text: extras.conflict_base_text,
+            conflict_current_text: extras.conflict_current_text,
+            conflict_incoming_text: extras.conflict_incoming_text,
         })
     }
 }

@@ -69,7 +69,11 @@ fn emit_surface_body(
     root: NodeKey,
 ) {
     if kode_git::is_image_path(&diff.path) {
-        let snapshot = kode_git::ImageDiffSnapshot::from_bytes(&diff.path, None, None);
+        let snapshot = kode_git::ImageDiffSnapshot::from_bytes(
+            &diff.path,
+            diff.left_image_bytes.as_deref(),
+            diff.right_image_bytes.as_deref(),
+        );
         image_view::emit_image_diff_view(
             writer,
             context,
@@ -96,9 +100,9 @@ fn emit_surface_body(
     } else if diff.left_badge == "CONFLICT" || diff.right_badge == "CONFLICT" {
         let merge_state = kode_git::ThreeWayMergeState::from_texts(
             std::path::PathBuf::from(&diff.path),
-            "",
-            "",
-            "",
+            diff.conflict_base_text.as_deref().unwrap_or(""),
+            diff.conflict_current_text.as_deref().unwrap_or(""),
+            diff.conflict_incoming_text.as_deref().unwrap_or(""),
             false,
         );
         merge_3pane::emit_inline_conflict_strip(

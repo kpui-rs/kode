@@ -3,7 +3,7 @@
 
 //! Interactive breadcrumb parsing, middle-ellipsis collapsing, and generation-gated dir dropdown.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -284,43 +284,4 @@ impl BreadcrumbDropdownState {
             token.store(true, Ordering::Release);
         }
     }
-}
-
-/// Reads directory siblings synchronously for background workers or headless tests.
-///
-/// Honors `cancel` between entries and sorts directories before files case-insensitively.
-#[allow(
-    dead_code,
-    reason = "Used by Wave C breadcrumb IO worker and deterministic unit tests."
-)]
-pub(crate) fn list_dir_entries_sync(
-    dir: &Path,
-    cancel: &AtomicBool,
-) -> Result<Vec<BreadcrumbDropdownEntry>, String> {
-    let reader = std::fs::read_dir(dir)
-        .map_err(|error| format!("无法读取目录 {}: {error}", dir.display()))?;
-    let mut entries = Vec::new();
-    for item in reader {
-        if cancel.load(Ordering::Acquire) {
-            return Err("cancelled".to_owned());
-        }
-        let Ok(entry) = item else {
-            continue;
-        };
-        let path = entry.path();
-        let is_dir = entry.file_type().is_ok_and(|ft| ft.is_dir());
-        let label = entry.file_name().to_string_lossy().into_owned();
-        entries.push(BreadcrumbDropdownEntry {
-            label,
-            path,
-            is_dir,
-            line: None,
-        });
-    }
-    entries.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()))
-    });
-    Ok(entries)
 }
