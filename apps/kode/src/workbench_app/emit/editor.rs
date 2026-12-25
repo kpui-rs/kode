@@ -36,7 +36,7 @@ use self::helpers::{
 pub(crate) use self::helpers::{editor_columns_for, resolve_line_scroll_col};
 pub(crate) use self::highlight_styles::EditorHighlightStyles;
 use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
-use self::row_chrome::{build_doc_folds, emit_editor_chrome_strips, snap_caret_byte};
+use self::row_chrome::{build_doc_folds, collect_row_caret_highlights, emit_editor_chrome_strips};
 #[cfg(test)]
 pub(crate) use self::tabs::{fit_tab_label_chars, visible_tab_window};
 pub(crate) use self::tabs::hidden_tabs;
@@ -318,6 +318,7 @@ fn emit_line(
                     active,
                     show_number: seg_idx == 0,
                     text: segment.text,
+                    slice_start_doc: line.slice_start_byte.saturating_add(segment.byte_start as u64),
                     spans: &segment.spans,
                     highlights: &seg_highlights,
                     local_cursor,
@@ -351,6 +352,7 @@ fn emit_line(
             active,
             show_number: true,
             text: visible_text,
+            slice_start_doc: line.slice_start_byte.saturating_add(byte_start as u64),
             spans: &visible_spans,
             highlights: &row_highlights,
             local_cursor,
@@ -369,6 +371,7 @@ struct RowEmission<'a> {
     active: bool,
     show_number: bool,
     text: &'a str,
+    slice_start_doc: u64,
     spans: &'a [crate::workbench_app::model::SyntaxSpanView],
     highlights: &'a [TextHighlight],
     local_cursor: Option<usize>,
@@ -434,21 +437,24 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
     writer.end();
 }
 
-/// Emits code text, caret highlight, and optional collapsed fold summary pill for one row.
+/// Emits code text, primary + secondary carets, and optional collapsed fold summary pill.
 fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>) {
-    let caret_hl = row.local_cursor.map(|cursor_byte| {
-        let snapped = snap_caret_byte(row.text, cursor_byte);
-        TextHighlight::caret(snapped as u32, context.styles.shell.editor.caret)
-    });
+    let carets = collect_row_caret_highlights(
+        row.text,
+        row.local_cursor,
+        row.slice_start_doc,
+        &context.shell.w6.editor_extra_carets,
+        context.styles.shell.editor.caret,
+    );
     if row.text.is_empty() {
         writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
-        if let Some(hl) = caret_hl {
-            writer.text_highlights(&[hl]);
+        if !carets.is_empty() {
+            writer.text_highlights(&carets);
         }
-    } else if let Some(hl) = caret_hl {
-        let mut combined = Vec::with_capacity(row.highlights.len() + 1);
+    } else if !carets.is_empty() {
+        let mut combined = Vec::with_capacity(row.highlights.len() + carets.len());
         combined.extend_from_slice(row.highlights);
-        combined.push(hl);
+        combined.extend_from_slice(&carets);
         emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, &combined);
     } else {
         emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, row.highlights);

@@ -239,7 +239,8 @@ pub(crate) fn emit_minimap(writer: &mut SlotWriter, context: &RenderContext<'_>,
     );
 }
 
-/// Emits a proportional overlay scrollbar using `emit::scrollbar` when content overflows.
+/// Emits a proportional overlay scrollbar using `f64` `kode_editor::scroll_anchor` math when
+/// content overflows so million-line files preserve smooth, exact thumb positioning.
 pub(crate) fn emit_scrollbar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -248,11 +249,28 @@ pub(crate) fn emit_scrollbar(
     visible_lines: usize,
     total_lines: usize,
 ) {
-    let track_h = (visible_lines.max(1) as f32 * 22.0).max(24.0);
-    let Some(thumb) =
-        super::super::scrollbar::compute_thumb(first_line, visible_lines, total_lines, track_h)
-    else {
+    use crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
+    let row_h = f64::from(EDITOR_ACTUAL_ROW_HEIGHT_PX);
+    let track_h_f64 = (visible_lines.max(1) as f64 * row_h).max(24.0);
+    let max_scroll_px = (total_lines.saturating_sub(visible_lines.max(1)) as f64) * row_h;
+    let current_scroll_px = ((first_line as f64) * row_h
+        + context.shell.w6.editor_scroll_sub_line_px.max(0.0))
+    .clamp(0.0, max_scroll_px);
+    let Some(thumb_f64) = kode_editor::scroll_anchor::compute_scrollbar_thumb(
+        current_scroll_px,
+        (total_lines as f64) * row_h,
+        (visible_lines.max(1) as f64) * row_h,
+        max_scroll_px,
+        track_h_f64,
+        kode_editor::scroll_anchor::ScrollbarConfig::default(),
+    ) else {
         return;
+    };
+    let thumb = super::super::scrollbar::ScrollbarThumb {
+        top_px: thumb_f64.thumb_offset_px as f32,
+        height_px: thumb_f64.thumb_len_px as f32,
+        max_offset: total_lines.saturating_sub(visible_lines.max(1)),
+        max_travel_px: thumb_f64.scrollable_track_px as f32,
     };
     let mut surface_w = compute_editor_surface_width(context);
     if context.shell.settings.minimap && kode_editor::minimap::should_show_minimap(surface_w) {
@@ -265,7 +283,7 @@ pub(crate) fn emit_scrollbar(
         node,
         thumb,
         track_x,
-        track_h,
+        track_h_f64 as f32,
     );
 }
 

@@ -1,8 +1,12 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Editor pointer selection state machine, hit-testing, edge auto-scroll, and IME rect lookup.
+//! Editor pointer selection state machine (`disjoint + pending`), `RowXLayout` hit-testing,
+//! `Alt+Click` multi-cursor toggling, edge auto-scroll, `f64` scrollbar drag, and IME lookup.
 
+use kode_editor::selection_gesture::{
+    ClickGranularity, EditorPointerSession, PointerGestureModifiers,
+};
 use kpui::prelude::{CaptureRequest, NodeKey, Point, Px, Rect};
 
 use super::super::filter::editor_owns_input;
@@ -17,7 +21,7 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
 /// Minimum elapsed milliseconds between consecutive drag edge auto-scroll steps.
 pub(crate) const EDGE_SCROLL_INTERVAL_MS: u64 = 45;
 /// Base semantic node key for the center editor surface matching `emit/editor.rs`.
-const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
+pub(super) const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 /// Container key holding emitted visible editor rows (`node.child(10)`).
 const EDITOR_LINES_KEY: NodeKey = EDITOR_SURFACE_KEY.child(10);
 /// Base child index offset used by `emit/editor.rs` for each 1-based physical row.
@@ -29,6 +33,17 @@ pub(crate) enum EditorClickKind {
     Single,
     Double,
     Triple,
+}
+
+impl EditorClickKind {
+    /// Converts click classification to `WP-ED-1a` `ClickGranularity`.
+    pub(crate) const fn click_count(self) -> u8 {
+        match self {
+            Self::Single => 1,
+            Self::Double => 2,
+            Self::Triple => 3,
+        }
+    }
 }
 
 /// Active drag selection granularity preserved for the lifetime of one mouse drag.
@@ -47,7 +62,8 @@ impl DragMode {
     }
 }
 
-/// Self-contained mouse click, drag, edge auto-scroll, and IME safety state machine.
+/// Self-contained mouse click, `disjoint + pending` drag, multi-cursor, `f64` scrollbar,
+/// edge auto-scroll, and IME safety state machine.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PointerSelectionState {
     click_count: u8,
@@ -56,23 +72,20 @@ pub(crate) struct PointerSelectionState {
     dragging: bool,
     drag_mode: DragMode,
     drag_anchor_range: Option<(u64, u64)>,
+    pre_drag_snapshot: Option<session::CommittedSelectionSnapshot>,
+    pub(super) session: EditorPointerSession,
+    pub(crate) secondary_carets: Vec<u64>,
+    pub(crate) preferred_x_px: Option<f64>,
+    pub(crate) scroll_sub_line_px: f64,
+    pub(crate) scrollbar_drag: Option<scrollbar::ActiveScrollbarDrag>,
     last_edge_scroll_ms: Option<u64>,
     ime_composing: bool,
 }
 
 impl PointerSelectionState {
     /// Creates an idle pointer selection state machine.
-    pub(crate) const fn new() -> Self {
-        Self {
-            click_count: 0,
-            last_click_ms: None,
-            last_click_pos: None,
-            dragging: false,
-            drag_mode: DragMode::Caret,
-            drag_anchor_range: None,
-            last_edge_scroll_ms: None,
-            ime_composing: false,
-        }
+    pub(crate) fn new() -> Self {
+        Self::default()
     }
 
     /// Returns whether a drag selection gesture is currently active.
@@ -108,6 +121,11 @@ impl PointerSelectionState {
         self.click_count = 0;
         self.last_click_ms = None;
         self.last_click_pos = None;
+    }
+
+    /// Clears the sticky vertical pixel goal after horizontal movement or pointer clicks.
+    pub(crate) fn reset_preferred_x(&mut self) {
+        self.preferred_x_px = None;
     }
 
     /// Classifies a pointer-down event as Single, Double, or Triple click (`<= 500ms`, `<= 4px`).
@@ -160,7 +178,9 @@ impl PointerSelectionState {
         let was_dragging = self.dragging;
         self.dragging = false;
         self.drag_anchor_range = None;
+        self.pre_drag_snapshot = None;
         self.last_edge_scroll_ms = None;
+        session::commit_pending_session(self);
         if was_dragging {
             CaptureRequest::Release
         } else {
@@ -172,6 +192,8 @@ impl PointerSelectionState {
     pub(crate) fn cancel_on_ime_or_blur(&mut self) -> CaptureRequest {
         self.ime_composing = false;
         self.reset_click_streak();
+        self.scrollbar_drag = None;
+        let _ = self.session.cancel_pending();
         self.end_drag()
     }
 
@@ -207,12 +229,14 @@ impl PointerSelectionState {
 }
 
 /// Resolved target beneath a logical `Px` pointer event inside the editor surface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum EditorPointerTarget {
-    /// Click inside a line's code region with optional exact byte offset from `text_hit_test`.
+    /// Click inside a line's code region with optional shaped byte offset or `RowXLayout` fallback.
     CodeLine {
         line_number: u64,
         byte_in_line: Option<usize>,
+        rel_x_px: Option<f64>,
+        seg_idx: u16,
     },
     /// Click inside the line-number gutter for a 1-based physical line.
     Gutter { line_number: u64 },
@@ -221,9 +245,14 @@ pub(crate) enum EditorPointerTarget {
 }
 
 mod hit;
-pub(crate) use self::hit::{compute_ime_cursor_area, resolve_pointer_target};
+pub(crate) mod scrollbar;
+pub(crate) mod session;
 
-/// Handles mouse button down: single, double, triple, gutter, Shift+Click, and IME cancel.
+pub(crate) use self::hit::{compute_ime_cursor_area, resolve_pointer_target};
+use self::hit::resolve_doc_byte;
+
+/// Backwards-compatible pointer-down handler forwarding `shift` with `alt: false`.
+#[cfg(test)]
 pub(crate) fn handle_pointer_down(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
@@ -232,20 +261,55 @@ pub(crate) fn handle_pointer_down(
     shift: bool,
     target: EditorPointerTarget,
 ) -> CaptureRequest {
+    handle_pointer_down_with_mods(
+        state,
+        pointer,
+        now_ms,
+        pt,
+        PointerGestureModifiers { shift, alt: false },
+        target,
+    )
+}
+
+/// Handles mouse down with `Shift` extend, `Alt+Click` multi-cursor, double/triple click,
+/// gutter line-select, and `disjoint + pending` snapshot capture for lossless Escape cancel.
+pub(crate) fn handle_pointer_down_with_mods(
+    state: &mut WorkbenchState,
+    pointer: &mut PointerSelectionState,
+    now_ms: u64,
+    pt: Point<Px>,
+    mods: PointerGestureModifiers,
+    target: EditorPointerTarget,
+) -> CaptureRequest {
     if !editor_owns_input(state) {
         return pointer.cancel_on_ime_or_blur();
     }
     if pointer.is_ime_composing() {
         pointer.set_ime_composing(false);
     }
+    pointer.reset_preferred_x();
     let Some(byte_offset) = resolve_doc_byte(state, target) else {
         return CaptureRequest::Keep;
     };
+    if mods.alt && !mods.shift && matches!(target, EditorPointerTarget::CodeLine { .. }) {
+        pointer.reset_click_streak();
+        session::toggle_alt_click_caret(state, pointer, byte_offset);
+        return CaptureRequest::Keep;
+    }
+    session::clear_secondary_carets(state, pointer);
+    let pre_snapshot = state.controller.try_borrow().ok().map(|c| {
+        let vs = c.active_view_state();
+        session::CommittedSelectionSnapshot {
+            offset: vs.offset,
+            selection_anchor: vs.selection_anchor,
+        }
+    });
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return CaptureRequest::Keep;
     };
     if matches!(target, EditorPointerTarget::Gutter { .. }) {
         pointer.reset_click_streak();
+        pointer.pre_drag_snapshot = pre_snapshot;
         let line_range = controller
             .select_line_at_byte(byte_offset)
             .unwrap_or((byte_offset, byte_offset));
@@ -253,8 +317,9 @@ pub(crate) fn handle_pointer_down(
         state.shell.w6.editor_dragging = true;
         return pointer.begin_drag(DragMode::Line, line_range);
     }
-    if shift {
+    if mods.shift {
         pointer.reset_click_streak();
+        pointer.pre_drag_snapshot = pre_snapshot;
         controller.place_cursor_at_byte(byte_offset, true);
         let anchor = controller
             .active_view_state()
@@ -265,24 +330,27 @@ pub(crate) fn handle_pointer_down(
         return pointer.begin_drag(DragMode::Caret, (anchor, anchor));
     }
     let kind = pointer.register_click(now_ms, pt);
-    let (mode, anchor_range) = match kind {
-        EditorClickKind::Single => {
+    let granularity = ClickGranularity::from_click_count(kind.click_count());
+    let (mode, anchor_range) = match session::granularity_code(granularity) {
+        1 => (
+            DragMode::Word,
+            controller
+                .select_word_at_byte(byte_offset)
+                .unwrap_or((byte_offset, byte_offset)),
+        ),
+        2 => (
+            DragMode::Line,
+            controller
+                .select_line_at_byte(byte_offset)
+                .unwrap_or((byte_offset, byte_offset)),
+        ),
+        _ => {
             controller.place_cursor_at_byte(byte_offset, false);
             (DragMode::Caret, (byte_offset, byte_offset))
         }
-        EditorClickKind::Double => {
-            let range = controller
-                .select_word_at_byte(byte_offset)
-                .unwrap_or((byte_offset, byte_offset));
-            (DragMode::Word, range)
-        }
-        EditorClickKind::Triple => {
-            let range = controller
-                .select_line_at_byte(byte_offset)
-                .unwrap_or((byte_offset, byte_offset));
-            (DragMode::Line, range)
-        }
     };
+    session::begin_pending_session(pointer, "", 0, kind.click_count(), mods);
+    pointer.pre_drag_snapshot = pre_snapshot;
     state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
     state.shell.w6.editor_dragging = true;
     pointer.begin_drag(mode, anchor_range)
@@ -317,6 +385,7 @@ pub(crate) fn handle_pointer_move(
     if let Some(byte_offset) = resolve_doc_byte(state, target)
         && let Ok(mut controller) = state.controller.try_borrow_mut()
     {
+        session::update_pending_session(pointer, "", byte_offset as usize);
         controller.extend_drag_selection_by_mode(byte_offset, mode.code(), anchor_range);
         state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
     }
@@ -332,13 +401,50 @@ pub(crate) fn handle_pointer_up(
     pointer.end_drag()
 }
 
-/// Converges drag, click streak, and IME state safely on Escape, blur, or capture loss.
+/// Cancels an in-flight drag on `Escape`, restoring the exact pre-drag committed selection.
+pub(crate) fn handle_pointer_cancel_escape(
+    state: &mut WorkbenchState,
+    pointer: &mut PointerSelectionState,
+) -> (bool, CaptureRequest) {
+    if pointer.scrollbar_drag.is_some() {
+        let cap = scrollbar::handle_scrollbar_cancel(state, pointer);
+        return (true, cap);
+    }
+    if let Some(snapshot) = pointer.pre_drag_snapshot.take()
+        && pointer.dragging
+    {
+        state.shell.w6.editor_dragging = false;
+        let cap = pointer.cancel_on_ime_or_blur();
+        session::restore_pre_drag_snapshot(state, snapshot);
+        return (true, cap);
+    }
+    if !pointer.secondary_carets.is_empty() {
+        session::clear_secondary_carets(state, pointer);
+        return (true, CaptureRequest::Keep);
+    }
+    (false, CaptureRequest::Keep)
+}
+
+/// Converges drag, click streak, scrollbar drag, and IME state safely on blur or capture loss.
 pub(crate) fn handle_pointer_cancel_or_blur(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
 ) -> CaptureRequest {
     state.shell.w6.editor_dragging = false;
-    pointer.cancel_on_ime_or_blur()
+    let snapshot = pointer.pre_drag_snapshot.take();
+    let was_dragging = pointer.dragging;
+    let sb_cap = scrollbar::handle_scrollbar_cancel(state, pointer);
+    let ed_cap = pointer.cancel_on_ime_or_blur();
+    if was_dragging
+        && let Some(snap) = snapshot
+    {
+        session::restore_pre_drag_snapshot(state, snap);
+    }
+    if sb_cap == CaptureRequest::Release || ed_cap == CaptureRequest::Release {
+        CaptureRequest::Release
+    } else {
+        CaptureRequest::Keep
+    }
 }
 
 /// Tracks active IME composition state and resets click chains when composition starts.
@@ -364,35 +470,7 @@ pub(crate) fn handle_horizontal_wheel(state: &mut WorkbenchState, delta_y: f32) 
     controller.scroll_active_horizontal(delta_cols)
 }
 
-
-
-/// Converts a resolved `EditorPointerTarget` into an authoritative document byte offset.
-fn resolve_doc_byte(state: &WorkbenchState, target: EditorPointerTarget) -> Option<u64> {
-    let controller = state.controller.try_borrow().ok()?;
-    match target {
-        EditorPointerTarget::Outside => None,
-        EditorPointerTarget::Gutter { line_number } => controller
-            .line_byte_range_for_view(line_number)
-            .map(|(start, _)| start),
-        EditorPointerTarget::CodeLine {
-            line_number,
-            byte_in_line,
-        } => {
-            let (start, end) = controller.line_byte_range_for_view(line_number)?;
-            let scroll_base = controller.line_scroll_byte_offset(line_number).unwrap_or(0);
-            match byte_in_line {
-                Some(usize::MAX) => Some(end),
-                Some(rel) => Some(
-                    start
-                        .saturating_add(scroll_base as u64)
-                        .saturating_add(rel as u64)
-                        .min(end),
-                ),
-                None => Some(start),
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_ed1ab;

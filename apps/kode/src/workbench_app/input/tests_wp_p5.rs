@@ -455,6 +455,8 @@ fn wp_p5_editor_click_to_caret_hits_exact_lines_and_keys_match_hit_rs() {
             EditorPointerTarget::CodeLine {
                 line_number: expected_line as u64,
                 byte_in_line: Some(0),
+                rel_x_px: None,
+                seg_idx: 0,
             },
         );
         let _ = handle_pointer_up(&mut state, &mut pointer);

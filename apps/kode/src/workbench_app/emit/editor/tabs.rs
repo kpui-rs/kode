@@ -277,6 +277,7 @@ pub(super) fn emit_tab_in_pane(
     };
     let display_label = truncate_tab_label(&tab.label, label_cap);
     writer.begin_container(node, style);
+    window::apply_locked_tab_width(writer, tab_ui.scroll.locked_tab_width_px);
     writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
     writer.a11y(SemanticRole::TabItem, &tab.label);
     if let Some(action) = secondary_action {

@@ -120,6 +120,28 @@ pub(crate) fn fit_tab_label_chars(label: &str, max_chars: usize, max_tab_width_p
     fit.saturating_add(1).max(2).min(max_chars)
 }
 
+/// Applies `locked_tab_width_px` when consecutive tab closes lock rail widths against jumping.
+pub(super) fn apply_locked_tab_width(
+    writer: &mut kpui::prelude::SlotWriter,
+    locked_width_px: Option<f32>,
+) {
+    let Some(width_px) = locked_width_px else {
+        return;
+    };
+    if width_px.is_finite()
+        && width_px >= TAB_MIN_WIDTH_PX
+        && let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+            width_px.min(TAB_MAX_WIDTH_PX),
+            0.0,
+            0.0,
+            0.0,
+            kpui::prelude::LayoutOverrideFlags::FIXED_W,
+        )
+    {
+        writer.set_layout_override(ov);
+    }
+}
+
 /// Truncates a tab label at a valid Unicode scalar boundary when constrained by viewport width.
 pub(super) fn truncate_tab_label(label: &str, max_chars: usize) -> String {
     if label.chars().count() <= max_chars {
