@@ -206,18 +206,27 @@ fn move_lines_and_auto_save_skip_untitled_tabs() {
     assert_eq!(wb.move_active_lines_up(), Ok(true));
     assert_eq!(active_text(&wb), "one\ntwo\nthree");
 
-    // Open a dirty untitled tab alongside the dirty file-backed tab
+    // Moving a line down and back up restores disk-identical bytes, so auto-save skips it.
+    assert_eq!(
+        wb.auto_save_dirty_file_backed(),
+        Ok(0),
+        "content-identical revert must clear dirty and skip disk write"
+    );
+
+    // Dirty the file-backed tab again alongside a dirty untitled tab.
+    assert_eq!(wb.move_active_lines_down(), Ok(true));
+    assert_eq!(active_text(&wb), "two\none\nthree");
     wb.new_untitled()
         .unwrap_or_else(|e| panic!("untitled failed: {e}"));
     wb.insert_text_at_cursor("scratch")
         .unwrap_or_else(|e| panic!("insert failed: {e}"));
 
-    // Auto-save saves only dirty file-backed documents without erroring on untitled
+    // Auto-save saves only dirty file-backed documents without erroring on untitled.
     let saved = wb
         .auto_save_dirty_file_backed()
         .unwrap_or_else(|e| panic!("auto_save failed: {e}"));
     assert_eq!(saved, 1);
     let disk = std::fs::read_to_string(ws.path.join("lines.txt"))
         .unwrap_or_else(|e| panic!("read disk failed: {e}"));
-    assert_eq!(disk, "one\ntwo\nthree");
+    assert_eq!(disk, "two\none\nthree");
 }
