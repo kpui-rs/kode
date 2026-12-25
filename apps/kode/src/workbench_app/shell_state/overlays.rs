@@ -77,6 +77,9 @@ pub(crate) struct Wave6ShellState {
     pub(crate) explorer_clipboard_cut: bool,
     pub(crate) pending_replace_snapshots: Vec<crate::search_panel::replace::ReplaceSnapshot>,
     pub(crate) pending_branch_base: Option<(String, String)>,
+    pub(crate) branch_scroll_offset: usize,
+    pub(crate) branch_alt_held: bool,
+    pub(crate) branch_prefs: kode_git::BranchPrefs,
 }
 
 impl Wave6ShellState {

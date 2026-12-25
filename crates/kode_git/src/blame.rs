@@ -153,12 +153,24 @@ pub fn compute_blame_with_contents(
     let mut child = cmd.spawn().map_err(|err| GitError::GitUnavailable {
         message: err.to_string(),
     })?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(contents.as_bytes());
-    }
+    // Stream stdin on a dedicated writer thread so large inputs (> OS pipe buffer)
+    // never deadlock waiting on child stdout/stderr draining in wait_with_output().
+    let writer_handle = child.stdin.take().map(|mut stdin| {
+        let payload = contents.as_bytes().to_vec();
+        std::thread::Builder::new()
+            .name("kode-blame-stdin".to_owned())
+            .spawn(move || {
+                let _ = stdin.write_all(&payload);
+                drop(stdin);
+            })
+            .ok()
+    });
     let output = child.wait_with_output().map_err(|err| GitError::GitUnavailable {
         message: err.to_string(),
     })?;
+    if let Some(Some(handle)) = writer_handle {
+        let _ = handle.join();
+    }
     if !output.status.success() {
         return Err(GitError::CommandFailed {
             command: "blame",

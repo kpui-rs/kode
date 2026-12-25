@@ -44,6 +44,9 @@ pub(crate) enum W9Msg {
     BranchMerge(u64),
     BranchDelete(u64),
     BranchForceDelete(u64),
+    BranchScrollPage(i64),
+    BranchToggleFavorite(u64),
+    BranchOpenWorktreeDialog,
 }
 
 /// Route handles for Wave 9 inline Commit quick-actions and Branch popup operations.
@@ -54,6 +57,9 @@ pub(crate) struct ExtraW9Routes {
     pub(crate) branch_delete: Route<u64>,
     #[allow(dead_code, reason = "Bound by Force Delete (-D) confirmation prompt")]
     pub(crate) branch_force_delete: Route<u64>,
+    pub(crate) branch_scroll_page: Route<u64>,
+    pub(crate) branch_toggle_favorite: Route<u64>,
+    pub(crate) branch_worktrees: Route<u64>,
 }
 
 /// Route handles backing the clickable Wave 9 LSP status pill and floating overlays.
@@ -121,6 +127,13 @@ pub(super) fn register_extra_w9_routes(
         branch_merge: setup.route(|r| WorkbenchMsg::W9(W9Msg::BranchMerge(r)))?,
         branch_delete: setup.route(|r| WorkbenchMsg::W9(W9Msg::BranchDelete(r)))?,
         branch_force_delete: setup.route(|r| WorkbenchMsg::W9(W9Msg::BranchForceDelete(r)))?,
+        branch_scroll_page: setup.route(|r| {
+            let delta = if r == 0 { -10 } else { 10 };
+            WorkbenchMsg::W9(W9Msg::BranchScrollPage(delta))
+        })?,
+        branch_toggle_favorite: setup
+            .route(|r| WorkbenchMsg::W9(W9Msg::BranchToggleFavorite(r)))?,
+        branch_worktrees: setup.route(|_| WorkbenchMsg::W9(W9Msg::BranchOpenWorktreeDialog))?,
     })
 }
 
@@ -162,6 +175,15 @@ fn reduce_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
         W9Msg::BranchDelete(ref_id) => reduce_w9_branch::reduce_branch_delete(state, ref_id, false)?,
         W9Msg::BranchForceDelete(ref_id) => {
             reduce_w9_branch::reduce_branch_delete(state, ref_id, true)?;
+        }
+        W9Msg::BranchScrollPage(delta) => {
+            reduce_w9_branch::reduce_branch_scroll_page(state, delta);
+        }
+        W9Msg::BranchToggleFavorite(ref_id) => {
+            reduce_w9_branch::reduce_branch_toggle_favorite(state, ref_id)?;
+        }
+        W9Msg::BranchOpenWorktreeDialog => {
+            reduce_w9_branch::reduce_branch_open_worktrees(state)?;
         }
         git_msg => reduce_git_log_w9(state, git_msg)?,
     }

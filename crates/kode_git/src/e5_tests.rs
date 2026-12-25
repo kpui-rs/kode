@@ -259,3 +259,21 @@ fn live_blame_interpolation_and_idle_refresh() {
     assert!(cache.replace_if_current(fresh_gen, 2, 1, lines));
     let _ = Path::new("src.rs");
 }
+
+#[test]
+fn blame_large_file_over_128kb_streams_without_pipe_deadlock() {
+    let tmp = TempRepo::new("blame-large");
+    let line_template = "let value_sample_padding_for_pipe_buffer = 1234567890_u64;\n";
+    let line_count = 3_000_usize;
+    let body = line_template.repeat(line_count);
+    assert!(body.len() > 128 * 1024, "fixture must exceed 128 KiB");
+    tmp.write("large.rs", &body);
+    commit_all(&tmp, "add large file");
+    let repo = tmp.open();
+
+    let lines = compute_blame_with_contents(&repo, "large.rs", &body, false)
+        .unwrap_or_else(|e| panic!("large blame failed: {e}"));
+    assert_eq!(lines.len(), line_count);
+    assert_eq!(lines[0].author.as_ref(), "Alice");
+    assert_eq!(lines[line_count - 1].author.as_ref(), "Alice");
+}

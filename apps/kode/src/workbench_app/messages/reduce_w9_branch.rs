@@ -71,3 +71,66 @@ pub(super) fn reduce_branch_delete(
     });
     Ok(())
 }
+
+/// Adjusts the virtual scroll offset of the topbar Branch Picker Popover.
+pub(super) fn reduce_branch_scroll_page(state: &mut WorkbenchState, delta: i64) {
+    let next = if delta < 0 {
+        state
+            .shell
+            .w6
+            .branch_scroll_offset
+            .saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        state
+            .shell
+            .w6
+            .branch_scroll_offset
+            .saturating_add(delta as usize)
+    };
+    state.shell.w6.branch_scroll_offset = next;
+}
+
+/// Toggles a branch favorite star and persists `<common_dir>/kode-branch-prefs.json` atomically.
+pub(super) fn reduce_branch_toggle_favorite(
+    state: &mut WorkbenchState,
+    ref_id: u64,
+) -> Result<(), String> {
+    let Some(full_ref) = lookup_interned(state, ref_id) else {
+        return Ok(());
+    };
+    let starred = state.shell.w6.branch_prefs.toggle_favorite(&full_ref);
+    let root = reduce::controller_mut(state)?.workspace_root_str();
+    if let Ok(repo) = kode_git::GitCliRepo::open(std::path::Path::new(&root)) {
+        state
+            .shell
+            .w6
+            .branch_prefs
+            .save_to_common_dir(repo.common_dir())
+            .map_err(|err| err.to_string())?;
+    }
+    state.shell.notice = Some(if starred {
+        format!("Added favorite: {full_ref}")
+    } else {
+        format!("Removed favorite: {full_ref}")
+    });
+    Ok(())
+}
+
+/// Lists real linked worktrees for the active repository via `kode_git::list_worktrees`.
+pub(super) fn reduce_branch_open_worktrees(state: &mut WorkbenchState) -> Result<(), String> {
+    let root = reduce::controller_mut(state)?.workspace_root_str();
+    let repo =
+        kode_git::GitCliRepo::open(std::path::Path::new(&root)).map_err(|err| err.to_string())?;
+    let worktrees = kode_git::list_worktrees(&repo).map_err(|err| err.to_string())?;
+    let summary: Vec<String> = worktrees
+        .iter()
+        .map(|wt| format!("{} ({})", wt.dir_name(), wt.short_branch().unwrap_or("detached")))
+        .collect();
+    state.shell.close_popup();
+    state.shell.notice = Some(format!(
+        "Worktrees ({}): {}",
+        worktrees.len(),
+        summary.join(", ")
+    ));
+    Ok(())
+}

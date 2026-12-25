@@ -245,3 +245,66 @@ fn smart_checkout_stash_roundtrip() {
     );
     assert!(tmp.root.join("topic_only.txt").is_file());
 }
+
+#[test]
+fn live_branch_alt_and_scroll_offset_wiring() {
+    let tmp = UiTempRepo::new("alt-scroll");
+    tmp.write("f.txt", "ok\n");
+    tmp.git(&["add", "-A"]);
+    tmp.git(&["commit", "-m", "init"]);
+
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
+    let session = create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        SettingsState::default(),
+        host,
+        &tmp.root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let mut state = crate::workbench_app::messages::WorkbenchState::new(
+        std::rc::Rc::clone(&session.controller),
+        WindowId::INVALID,
+    );
+    state.shell.open_popup = Some(crate::workbench_app::shell_state::PopupKind::Branch);
+
+    // Alt press/release flips branch_alt_held and pull_action_label live.
+    assert!(crate::workbench_app::input::handle_platform_event(
+        &mut state,
+        &kpui::platform::PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x12,
+            pressed: true,
+            modifiers: 4,
+        },
+    ));
+    assert!(state.shell.w6.branch_alt_held);
+    assert_eq!(pull_action_label(state.shell.w6.branch_alt_held), "Pull --rebase");
+    assert!(crate::workbench_app::input::handle_platform_event(
+        &mut state,
+        &kpui::platform::PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x12,
+            pressed: false,
+            modifiers: 0,
+        },
+    ));
+    assert!(!state.shell.w6.branch_alt_held);
+    assert_eq!(pull_action_label(state.shell.w6.branch_alt_held), "Pull");
+
+    // Down/PageDown advance live branch_scroll_offset so branches past index 20 are reachable.
+    for _ in 0..3 {
+        let _ = crate::workbench_app::input::handle_platform_event(
+            &mut state,
+            &kpui::platform::PlatformEvent::KeyInput {
+                window: WindowId::INVALID,
+                virtual_key: 0x22,
+                pressed: true,
+                modifiers: 0,
+            },
+        );
+    }
+    assert_eq!(state.shell.w6.branch_scroll_offset, 30);
+    let slice = branch_virtual_slice(122, state.shell.w6.branch_scroll_offset, 21);
+    assert_eq!(slice, 30..51);
+}

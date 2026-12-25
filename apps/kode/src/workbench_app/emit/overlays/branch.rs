@@ -155,20 +155,22 @@ fn emit_filter_input(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
     writer.end();
 }
 
-/// Emits the 5 top quick actions (`Pull`/`Pull --rebase` on `Alt`, `Push`, `Fetch`, `New Branch`, `New Worktree`).
+/// Emits the 5 top quick actions (`Pull`/`Pull --rebase` on live `Alt`, `Push`, `Fetch`, `New Branch`, `New Worktree`).
 fn emit_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let pull_label = pull_action_label(false);
+    let pull_label = pull_action_label(context.shell.w6.branch_alt_held);
     let actions = [
-        (IconId::GitPull, pull_label, "Ctrl+T", Command::UpdateProject),
-        (IconId::GitPush, "Push", "Ctrl+Shift+K", Command::PushCurrentBranch),
-        (IconId::Refresh, "Fetch", "", Command::UpdateProject),
-        (IconId::Plus, "New Branch", "", Command::ToggleNewBranchInput),
-        (IconId::Folder, "New Worktree", "", Command::OpenGitLog),
+        (IconId::GitPull, pull_label, "Ctrl+T", Some(command_action(context, Command::UpdateProject))),
+        (IconId::GitPush, "Push", "Ctrl+Shift+K", Some(command_action(context, Command::PushCurrentBranch))),
+        (IconId::Refresh, "Fetch", "", Some(command_action(context, Command::UpdateProject))),
+        (IconId::Plus, "New Branch", "", Some(command_action(context, Command::ToggleNewBranchInput))),
+        (IconId::Folder, "New Worktree", "", Some(context.routes.extra_w9.branch_worktrees.bind(0))),
     ];
-    for (index, (icon, label, shortcut, command)) in actions.into_iter().enumerate() {
+    for (index, (icon, label, shortcut, bound_opt)) in actions.into_iter().enumerate() {
         let row = node.child(index as u64);
         writer.begin_container(row, context.styles.shell.controls.menu_item);
-        writer.on_click(command_action(context, command));
+        if let Some(bound) = bound_opt {
+            writer.on_click(bound);
+        }
         writer.icon(row.child(1), icon, context.styles.text.muted);
         writer.text_static(row.child(2), context.styles.text.body, label);
         if !shortcut.is_empty() {
@@ -252,44 +254,67 @@ fn emit_new_branch_section(writer: &mut SlotWriter, context: &RenderContext<'_>,
     });
 }
 
-/// Emits fuzzy-ranked, uncapped local and remote branch lists with fallback `Create branch`.
+/// Emits fuzzy-ranked, grouped (`Favorites`/`Recent`/`Local`/`Remote`), virtually scrollable branches.
 fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let query = context.shell.branch_filter.trim();
+    let prefs = &context.shell.w6.branch_prefs;
     let local = filter_and_rank_branches(context.view.branches.local(), query);
     let remote = filter_and_rank_branches(context.view.branches.remote(), query);
-
     let max_visible =
         ((BRANCH_PICKER_MAX_HEIGHT_PX / BRANCH_ROW_HEIGHT_PX).floor() as usize).max(1);
+    let scroll_offset = context.shell.w6.branch_scroll_offset;
+
+    let favorites: Vec<&BranchEntry> = local
+        .iter()
+        .chain(remote.iter())
+        .copied()
+        .filter(|b| prefs.classify_group(b.full_ref(), kode_git::BranchGroup::Local) == kode_git::BranchGroup::Favorites)
+        .collect();
+    let recent: Vec<&BranchEntry> = local
+        .iter()
+        .chain(remote.iter())
+        .copied()
+        .filter(|b| prefs.classify_group(b.full_ref(), kode_git::BranchGroup::Local) == kode_git::BranchGroup::Recent)
+        .collect();
+
+    if !favorites.is_empty() {
+        writer.text_static(node.child(2), context.styles.text.dim, "Favorites");
+        for (index, branch) in favorites.iter().enumerate() {
+            emit_branch_row(writer, context, node.child(20_000 + index as u64), branch, !branch.is_remote());
+        }
+    }
+    if !recent.is_empty() {
+        writer.text_static(node.child(3), context.styles.text.dim, "Recent");
+        for (index, branch) in recent.iter().enumerate() {
+            emit_branch_row(writer, context, node.child(30_000 + index as u64), branch, !branch.is_remote());
+        }
+    }
+    let total_local = local.len();
+    let clamped_offset = scroll_offset.min(total_local.saturating_sub(max_visible));
     if !local.is_empty() {
         writer.text_static(node.child(1), context.styles.text.dim, "Local");
-        let slice = branch_virtual_slice(local.len(), 0, max_visible);
+        let slice = branch_virtual_slice(total_local, clamped_offset, max_visible);
+        if total_local > max_visible {
+            emit_scroll_controls(writer, context, node.child(4), slice.start, slice.end, total_local);
+        }
         for (index, branch) in local[slice].iter().enumerate() {
-            emit_branch_row(
-                writer,
-                context,
-                node.child(10 + index as u64),
-                branch,
-                true,
-            );
+            emit_branch_row(writer, context, node.child(10 + index as u64), branch, true);
         }
     }
     if !remote.is_empty() {
         let remote_base = 10_000_u64;
         writer.text_static(node.child(remote_base), context.styles.text.dim, "Remote");
-        let slice = branch_virtual_slice(remote.len(), 0, max_visible);
+        let r_offset = scroll_offset.min(remote.len().saturating_sub(max_visible));
+        let slice = branch_virtual_slice(remote.len(), r_offset, max_visible);
         for (index, branch) in remote[slice].iter().enumerate() {
-            emit_branch_row(
-                writer,
-                context,
-                node.child(remote_base + 1 + index as u64),
-                branch,
-                false,
-            );
+            emit_branch_row(writer, context, node.child(remote_base + 1 + index as u64), branch, false);
         }
     }
-    if let Some(fallback) =
-        create_branch_fallback_label(context.view.branches.local(), context.view.branches.remote(), query)
-    {
+    if let Some(fallback) = create_branch_fallback_label(
+        context.view.branches.local(),
+        context.view.branches.remote(),
+        query,
+    ) {
         let fb_node = node.child(50_000);
         writer.begin_container(fb_node, context.styles.shell.controls.menu_item);
         writer.on_click(command_action(context, Command::ToggleNewBranchInput));
@@ -299,6 +324,29 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
     } else if local.is_empty() && remote.is_empty() {
         writer.text_static(node.child(60_000), context.styles.text.dim, "No branches");
     }
+}
+
+/// Emits compact prev/next paging controls so lists exceeding one viewport remain 100% reachable.
+fn emit_scroll_controls(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    start: usize,
+    end: usize,
+    total: usize,
+) {
+    let summary = format!("{}-{} / {total}", start.saturating_add(1), end);
+    writer.container(node, context.styles.shell.frame.fit_row, |w| {
+        w.text_styled(node.child(1), context.styles.text.dim, &summary);
+        w.begin_container(node.child(2), context.styles.shell.controls.header_icon_button);
+        w.on_click(context.routes.extra_w9.branch_scroll_page.bind(0));
+        w.text_static(node.child(3), context.styles.text.muted, "↑");
+        w.end();
+        w.begin_container(node.child(4), context.styles.shell.controls.header_icon_button);
+        w.on_click(context.routes.extra_w9.branch_scroll_page.bind(1));
+        w.text_static(node.child(5), context.styles.text.muted, "↓");
+        w.end();
+    });
 }
 
 /// Emits one clickable branch row with current marker, ahead/behind counts, and worktree badge.
@@ -345,6 +393,15 @@ fn emit_branch_row(
         writer.text_static(row.child(5), context.styles.text.warn, "WT");
     }
     if show_local_ops {
+        let star = if context.shell.w6.branch_prefs.favorites.contains(branch.full_ref()) {
+            "★"
+        } else {
+            "☆"
+        };
+        writer.begin_container(row.child(8), context.styles.shell.git_diff.diff_icon_btn);
+        writer.on_click(context.routes.extra_w9.branch_toggle_favorite.bind(ref_id));
+        writer.text_static(row.child(9), context.styles.text.accent, star);
+        writer.end();
         super::super::common::icon_button(
             writer,
             row.child(6),
