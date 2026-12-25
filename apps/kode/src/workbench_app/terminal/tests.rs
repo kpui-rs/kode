@@ -286,3 +286,116 @@ fn paste_active_async_handles_small_and_large_payloads_on_loopback() {
     }
     assert!(saw_small, "expected async paste output on loopback session");
 }
+
+#[test]
+fn bracketed_paste_propagates_from_grid_and_frames_payload_safely() {
+    let mut grid = kode_terminal::TermGrid::new(24, 4);
+    assert!(!grid.bracketed_paste());
+    // Enable DEC ?2004h and emit a delta.
+    let mut parser = kode_terminal::VtParser::new();
+    parser.feed_ascii(b"\x1b[?2004h", &mut grid);
+    assert!(grid.bracketed_paste());
+    let delta_on = grid
+        .take_delta(TerminalRevision::INITIAL)
+        .unwrap_or_else(|| panic!("expected delta after DEC ?2004h"));
+    assert!(delta_on.meta().is_bracketed_paste());
+
+    let mut slot = TerminalSlot::new();
+    let id = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("loopback open failed: {e}"));
+    let mirror = slot
+        .mirrors
+        .get_mut(&id)
+        .unwrap_or_else(|| panic!("expected mirror"));
+    assert!(mirror.apply_delta(&delta_on));
+    assert!(mirror.is_bracketed_paste());
+
+    // Disable DEC ?2004l and confirm mirror follows cleanly.
+    parser.feed_ascii(b"\x1b[?2004l", &mut grid);
+    assert!(!grid.bracketed_paste());
+    let delta_off = grid
+        .take_delta(delta_on.target_revision())
+        .unwrap_or_else(|| panic!("expected delta after DEC ?2004l"));
+    assert!(!delta_off.meta().is_bracketed_paste());
+    assert!(mirror.apply_delta(&delta_off));
+    assert!(!mirror.is_bracketed_paste());
+
+    // Verify encode_paste strips nested closing markers when bracketed and leaves raw when off.
+    let framed = kode_terminal::encode_paste("hi\x1b[20\x1b[201~1~there", true);
+    assert_eq!(framed, b"\x1b[200~hithere\x1b[201~");
+    assert_eq!(kode_terminal::encode_paste("raw", false), b"raw");
+}
+
+#[test]
+fn viewport_scroll_state_pins_history_on_passive_output_and_snaps_on_input() {
+    let mut mirror = TermScreenMirror::new(10, 2);
+    let mut prev = TerminalRevision::INITIAL;
+    for step in 1..=6_u32 {
+        let next = TerminalRevision::new(prev.raw() + 1);
+        let mut delta = GridDelta::new(
+            prev,
+            TerminalSnapshotMeta::new(next, 10, 2).with_scrollback_lines(step),
+        )
+        .with_full_repaint(true);
+        assert!(delta.push_dirty_row(0, &ascii_row(&format!("L{step}"), 10)));
+        assert!(delta.push_dirty_row(1, &ascii_row(&format!("B{step}"), 10)));
+        assert!(mirror.apply_delta(&delta));
+        prev = next;
+    }
+    assert!(mirror.scroll_by(-2, 2));
+    assert_eq!(mirror.scroll_offset(), 2);
+
+    // Passive output while scrolled up shifts offset upward to keep reading line pinned.
+    let next = TerminalRevision::new(prev.raw() + 1);
+    let mut delta = GridDelta::new(
+        prev,
+        TerminalSnapshotMeta::new(next, 10, 2).with_scrollback_lines(7),
+    )
+    .with_full_repaint(true);
+    assert!(delta.push_dirty_row(0, &ascii_row("L7", 10)));
+    assert!(delta.push_dirty_row(1, &ascii_row("B7", 10)));
+    assert!(mirror.apply_delta(&delta));
+    assert_eq!(mirror.scroll_offset(), 3);
+
+    // Explicit user input snaps immediately back to live bottom.
+    assert!(mirror.snap_to_bottom());
+    assert_eq!(mirror.scroll_offset(), 0);
+}
+
+#[test]
+fn multi_tab_lifecycle_isolates_scroll_and_bracketed_paste_per_session() {
+    let mut slot = TerminalSlot::new();
+    let tab1 = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("tab1 open failed: {e}"));
+    let tab2 = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("tab2 open failed: {e}"));
+    assert_eq!(slot.open_count(), 2);
+    assert_eq!(slot.active_session_raw(), Some(tab2.raw()));
+
+    // Mark tab1 bracketed while tab2 remains raw.
+    let delta_b = GridDelta::new(
+        TerminalRevision::INITIAL,
+        TerminalSnapshotMeta::new(TerminalRevision::new(1), 80, 24).with_bracketed_paste(true),
+    )
+    .with_full_repaint(true);
+    if let Some(m1) = slot.mirrors.get_mut(&tab1) {
+        assert!(m1.apply_delta(&delta_b));
+    }
+    assert!(slot.switch_session(tab1));
+    assert_eq!(
+        slot.active_mirror().map(TermScreenMirror::is_bracketed_paste),
+        Some(true)
+    );
+    assert!(slot.switch_session(tab2));
+    assert_eq!(
+        slot.active_mirror().map(TermScreenMirror::is_bracketed_paste),
+        Some(false)
+    );
+
+    assert!(slot.close_active());
+    assert_eq!(slot.open_count(), 1);
+    assert_eq!(slot.active_session_raw(), Some(tab1.raw()));
+}

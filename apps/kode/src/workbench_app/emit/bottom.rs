@@ -10,7 +10,7 @@ pub(crate) use self::terminal::MAX_TERMINAL_VISIBLE_ROWS;
 use kode_core::i18n::ArgValue;
 use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
-use super::common::{RenderContext, command_action, icon_button, key, text_button};
+use super::common::{RenderContext, command_action, icon_button, icon_button_a11y, key, text_button};
 use super::stripes::zone_raw;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
@@ -138,21 +138,23 @@ fn emit_header_tools(
                 );
             }
             if panel == PanelId::Terminal {
-                icon_button(
+                icon_button_a11y(
                     writer,
                     parent.child(7),
                     context.styles.shell.controls.icon_button,
                     IconId::Plus,
                     context.styles.text.muted,
                     command_action(context, Command::NewTerminal),
+                    (SemanticRole::Button, &tr("terminal-new-tab")),
                 );
-                icon_button(
+                icon_button_a11y(
                     writer,
                     parent.child(8),
                     context.styles.shell.controls.icon_button,
                     IconId::Trash,
                     context.styles.text.muted,
                     command_action(context, Command::CloseTerminal),
+                    (SemanticRole::Button, &tr("terminal-close-tab")),
                 );
             }
             let zone = context.shell.placement(panel).zone;

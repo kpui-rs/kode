@@ -400,7 +400,8 @@ impl TerminalSlot {
         Ok(())
     }
 
-    /// Sends pasted text asynchronously and marks the active session to snap to live bottom.
+    /// Sends pasted text asynchronously, honoring `DEC ?2004h` bracketed-paste framing,
+    /// and marks the active session to snap to live bottom.
     pub(crate) fn paste_active_async(&self, text: String) {
         if text.is_empty() {
             return;
@@ -411,10 +412,15 @@ impl TerminalSlot {
         let Some(session) = self.manager.session(active) else {
             return;
         };
+        let bracketed = self
+            .mirrors
+            .get(&active)
+            .is_some_and(TermScreenMirror::is_bracketed_paste);
+        let payload = kode_terminal::encode_paste(&text, bracketed);
         self.snap_pending_session
             .store(active.raw(), Ordering::Release);
-        if text.len() <= INLINE_PASTE_LIMIT_BYTES {
-            match session.feed_bytes(text.as_bytes()) {
+        if payload.len() <= INLINE_PASTE_LIMIT_BYTES {
+            match session.feed_bytes(&payload) {
                 Ok(()) => return,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(_) => return,
@@ -424,7 +430,7 @@ impl TerminalSlot {
             .name("kode-terminal-paste".to_string())
             .spawn(move || {
                 let cancellation = CancellationToken::new();
-                let _ = session.write_paste_chunked(text.as_bytes(), &cancellation);
+                let _ = session.write_paste_chunked(&payload, &cancellation);
             });
     }
 
