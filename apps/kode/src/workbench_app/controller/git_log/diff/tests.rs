@@ -234,15 +234,18 @@ fn horizontal_scroll_and_word_wrap_toggle_sync_cleanly() {
     assert!(!controller.diff_word_wrap());
     assert_eq!(controller.scroll_horizontal(14), 14);
     assert_eq!(controller.diff_scroll_col(), 14);
-    let _ = controller.diff_projection();
-    let synced = GitLogController::active_diff_viewport_state();
+    let synced = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing diff projection"));
     assert_eq!(synced.scroll_col, 14);
     assert!(!synced.word_wrap);
 
     assert!(controller.toggle_word_wrap());
     assert_eq!(controller.diff_scroll_col(), 0);
     assert_eq!(controller.scroll_horizontal(9), 0);
-    let synced_wrap = GitLogController::active_diff_viewport_state();
+    let synced_wrap = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing diff projection"));
     assert_eq!(synced_wrap.scroll_col, 0);
     assert!(synced_wrap.word_wrap);
 }

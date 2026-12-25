@@ -14,7 +14,7 @@ use super::panes::{
     EMPTY_SLICE, PaneEmit, cell_text, connector_kind_style, connector_style_for_row, emit_pane,
     emit_sbs_visual_row, row_intraline_highlights, split_row_panes, wrapped_row_key,
 };
-use super::unified::{UnifiedViewport, emit_unified, visual_row_count};
+use super::unified::{UnifiedViewport, emit_unified, visual_row_count_wrapped};
 use super::viewport::{format_clipped_display, wrap_line_segments};
 use crate::workbench_app::controller::{DiffViewData, GitLogController};
 use crate::workbench_app::shell_state::ListViewport;
@@ -45,7 +45,6 @@ pub(super) fn emit_rows(
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let vp_state = GitLogController::active_diff_viewport_state();
     let window =
         GitLogController::visible_diff_rows(context.viewport.height.0, context.drawer, diff.layout);
     let start = diff.scroll_row.min(GitLogController::max_diff_scroll_row(
@@ -55,8 +54,8 @@ pub(super) fn emit_rows(
     let stream = StreamViewport {
         start,
         limit: window,
-        scroll_col: vp_state.scroll_col,
-        word_wrap: vp_state.word_wrap,
+        scroll_col: diff.scroll_col,
+        word_wrap: diff.word_wrap,
     };
     writer.container(parent, styles.diff_scroll, |writer| {
         if diff.rows.is_empty() {
@@ -80,7 +79,7 @@ fn emit_body_with_scrollbar(
     parent: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let total_visual = visual_row_count(&diff.rows, diff.layout);
+    let total_visual = visual_row_count_wrapped(&diff.rows, diff.layout, stream.word_wrap);
     let vp = ListViewport::new(stream.start, stream.limit, 0, total_visual);
     let track_px = stream.limit as f32 * GitLogController::DIFF_ROW_HEIGHT_PX as f32;
     writer.container(parent.child(19), styles.diff_body_row, |writer| {
@@ -149,11 +148,12 @@ fn emit_side_by_side(
     parent: NodeKey,
 ) {
     let mut emitted = 0_usize;
-    for (local_idx, row) in diff.rows.iter().skip(stream.start).enumerate() {
+    for row in diff.rows.iter().skip(stream.start) {
         if emitted >= stream.limit {
             break;
         }
         let base_id = row.id().raw();
+        let visual_idx = emitted;
         emitted += match row {
             DiffViewRow::UnchangedFold {
                 fold_id,
@@ -181,7 +181,7 @@ fn emit_side_by_side(
                 diff,
                 parent,
                 base_id,
-                local_idx,
+                visual_idx,
                 content,
                 *whitespace_ignored,
                 stream,

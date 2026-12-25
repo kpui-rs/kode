@@ -14,7 +14,7 @@ use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use self::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
 use super::common::{RenderContext, g3_action, icon_button, key};
-use crate::workbench_app::controller::{DiffViewData, GitLogController};
+use crate::workbench_app::controller::DiffViewData;
 use crate::workbench_app::messages::G3Command;
 
 /// Unused WP-G3 raw command ID reserved for toggling Diff soft word wrap (`140..=179`).
@@ -259,7 +259,7 @@ fn emit_layout_group(
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let word_wrap = GitLogController::active_diff_viewport_state().word_wrap;
+    let word_wrap = diff.word_wrap;
     writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
         layout_icon(
             writer,

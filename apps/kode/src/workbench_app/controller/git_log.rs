@@ -22,7 +22,9 @@ use kode_git::{
     build_commit_file_tree, flatten_commit_files, load_commit_details, load_refs,
 };
 
+pub(crate) use self::context_menu::CommitMenuExecution;
 use self::diff::DEFAULT_DIFF_VISIBLE_ROWS;
+pub(crate) use self::diff::DIFF_HORIZONTAL_SCROLL_COLS;
 pub(crate) use self::types::{DiffViewData, GitLogViewData};
 use self::virtual_row::{
     VIRTUAL_UNCOMMITTED_HANDLE, build_virtual_file_tree, compute_graph_layouts,
@@ -51,6 +53,7 @@ pub(crate) struct GitLogController {
     diff_active_hunk: usize,
     diff_active_hunk_id: Option<HunkId>,
     diff_scroll_row: usize,
+    diff_viewport: diff::DiffViewViewportState,
     diff_visible_rows: usize,
     diff_file_list: Vec<(String, Option<String>)>,
     diff_file_index: usize,
@@ -118,6 +121,7 @@ impl GitLogController {
             diff_active_hunk: 0,
             diff_active_hunk_id: None,
             diff_scroll_row: 0,
+            diff_viewport: diff::DiffViewViewportState::default(),
             diff_visible_rows: DEFAULT_DIFF_VISIBLE_ROWS,
             diff_file_list: Vec::new(),
             diff_file_index: 0,
@@ -166,6 +170,9 @@ impl GitLogController {
                 } else {
                     self.selected_handle = None;
                     self.selected_details = None;
+                    self.w9.virtual_row_selected = false;
+                    self.w9.commit_menu = None;
+                    self.w9.destructive_guard = None;
                 }
                 Ok(())
             }
@@ -383,6 +390,9 @@ impl GitLogController {
                 } else {
                     self.selected_handle = None;
                     self.selected_details = None;
+                    self.w9.virtual_row_selected = false;
+                    self.w9.commit_menu = None;
+                    self.w9.destructive_guard = None;
                 }
                 Ok(())
             }

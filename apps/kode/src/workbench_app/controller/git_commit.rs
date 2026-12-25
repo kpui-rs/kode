@@ -298,17 +298,18 @@ impl KodeWorkbench {
         Ok(outcome)
     }
 
-    /// Creates a new local branch and optionally checks it out.
-    pub(crate) fn create_branch_named(
+    /// Creates a new local branch at `start_point` (or `HEAD`) and optionally checks it out.
+    pub(crate) fn create_branch_at(
         &mut self,
         name: &str,
+        start_point: Option<&str>,
         checkout: bool,
     ) -> Result<String, String> {
         let repo = self
             .git
             .repo()
             .ok_or_else(|| "Git repository is unavailable".to_owned())?;
-        create_branch(repo, name, None, checkout)
+        create_branch(repo, name, start_point, checkout)
             .map_err(|error| format!("create branch failed: {error}"))?;
         self.refresh_git_state();
         Ok(name.trim().to_owned())

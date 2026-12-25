@@ -291,7 +291,9 @@ fn emit_file_tree_row(
         if let Some(uncommitted) = context.view.git_log.virtual_uncommitted.as_ref()
             && let Some(file_idx) = uncommitted.files.iter().position(|f| f.path == item.path)
         {
-            writer.on_click(context.routes.git_log_open_file.bind(file_idx as u64));
+            let packed =
+                ((file_idx as u64) & 0xFFFF_FFFF) | ((uncommitted.repo_gen & 0xFFFF_FFFF) << 32);
+            writer.on_click(context.routes.git_log_open_file.bind(packed));
         }
     } else if let Some(details) = details
         && let Some(file_idx) = details.files.iter().position(|f| f.path == item.path)

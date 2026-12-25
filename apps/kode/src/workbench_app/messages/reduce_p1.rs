@@ -143,20 +143,15 @@ fn reduce_service_settings(
                 controller.lsp_status_label()
             };
             state.shell.settings.lsp_status_label = status;
+            if !next {
+                state
+                    .lsp_bridge
+                    .set_runtime_status(crate::workbench_app::lsp_bridge::LspRuntimeStatus::Idle);
+                state.lsp_bridge.close_popups();
+            }
             Ok(())
         }
-        WorkbenchMsg::SettingsToggleWorkspaceTrust => {
-            let next = !state.shell.settings.workspace_trusted;
-            let status = {
-                let mut controller = controller_mut(state)?;
-                controller.set_workspace_trust(next);
-                controller.lsp_status_label()
-            };
-            state.shell.settings.workspace_trusted = next;
-            state.shell.settings.last_error = None;
-            state.shell.settings.lsp_status_label = status;
-            Ok(())
-        }
+        WorkbenchMsg::SettingsToggleWorkspaceTrust => toggle_workspace_trust(state),
         WorkbenchMsg::SettingsTogglePluginsAutoActivate => {
             toggle_jsonc(state, "plugins.autoActivate", |s| {
                 &mut s.plugins_auto_activate
@@ -173,6 +168,25 @@ fn reduce_service_settings(
         }
         _ => Ok(()),
     }
+}
+
+/// Toggles workspace trust across settings, controller, and the Wave 9 LSP bridge.
+fn toggle_workspace_trust(state: &mut WorkbenchState) -> Result<(), String> {
+    let next = !state.shell.settings.workspace_trusted;
+    let status = {
+        let mut controller = controller_mut(state)?;
+        controller.set_workspace_trust(next);
+        controller.lsp_status_label()
+    };
+    state.shell.settings.workspace_trusted = next;
+    state.shell.settings.last_error = None;
+    state.shell.settings.lsp_status_label = status;
+    state.lsp_bridge.set_trust(if next {
+        kode_core::services::WorkspaceTrust::Trusted
+    } else {
+        kode_core::services::WorkspaceTrust::Untrusted
+    });
+    Ok(())
 }
 
 /// Applies preview tab routing and Explorer file clipboard transfers.

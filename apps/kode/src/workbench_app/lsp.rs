@@ -7,7 +7,6 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use kode_buffer::TextBuffer;
 use kode_core::services::WorkspaceTrust;
-#[cfg(test)]
 use kode_core::workbench::authorize_capability;
 #[cfg(test)]
 use kode_lsp::StampedDiagnostics;
@@ -22,9 +21,7 @@ pub(crate) enum LspServerStatus {
     Idle,
     BlockedUntrusted,
     Disabled,
-    #[cfg(test)]
     Running(String),
-    #[cfg(test)]
     Failed(String),
 }
 
@@ -35,9 +32,7 @@ impl LspServerStatus {
             Self::Idle => "未启动（内置会话）".to_string(),
             Self::BlockedUntrusted => "已阻止（需信任工作区）".to_string(),
             Self::Disabled => "已禁用".to_string(),
-            #[cfg(test)]
             Self::Running(name) => format!("运行中：{name}"),
-            #[cfg(test)]
             Self::Failed(reason) => format!("失败：{reason}"),
         }
     }
@@ -124,7 +119,6 @@ impl LspIntegration {
     }
 
     /// Launches a real external LSP server only when enabled and authorized by Workspace Trust.
-    #[cfg(test)]
     pub(crate) fn start_external_server(
         &mut self,
         program: &str,

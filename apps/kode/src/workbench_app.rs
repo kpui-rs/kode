@@ -14,6 +14,7 @@ mod git;
 mod grapheme;
 mod input;
 mod lsp;
+pub(crate) mod lsp_bridge;
 pub(crate) mod messages;
 mod model;
 mod preview;
@@ -183,6 +184,7 @@ impl Application for WorkbenchApp {
             recent_workspaces: &frame.recent_workspaces,
             workspace_root: &frame.workspace_root,
             split_secondary: frame.split_secondary.as_ref(),
+            lsp_bridge: Some(&state.0.lsp_bridge),
         };
         emit::emit_workbench(writer, context);
     }

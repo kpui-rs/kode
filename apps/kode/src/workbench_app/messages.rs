@@ -10,6 +10,7 @@ mod reduce_p1;
 mod reduce_tools;
 pub(crate) mod reduce_w8;
 pub(crate) mod reduce_w8_ops;
+pub(crate) mod reduce_w9;
 
 pub(crate) use self::g3::G3Command;
 
@@ -228,6 +229,7 @@ pub(crate) enum WorkbenchMsg {
     ExplorerRenameCancel,
     ExplorerTrashConfirm,
     ExplorerTrashCancel,
+    W9(reduce_w9::W9Msg),
     Noop,
 }
 /// Application-owned state sharing the existing domain controller and additive path interner.
@@ -238,17 +240,31 @@ pub(crate) struct WorkbenchState {
     pub(crate) shell: ShellState,
     pub(crate) window_id: WindowId,
     pub(crate) pending_commands: Vec<PlatformCommand>,
+    pub(crate) lsp_bridge: super::lsp_bridge::LspBridge,
+    pub(crate) amend_draft: super::controller::git_commit::quick_ops::AmendDraftState,
+    pub(crate) ime_composing: bool,
 }
 
 impl WorkbenchState {
     /// Creates inert framework state around the already assembled product domains.
     pub(crate) fn new(controller: Rc<RefCell<KodeWorkbench>>, window_id: WindowId) -> Self {
+        let trust = if controller
+            .try_borrow()
+            .is_ok_and(|c| c.is_workspace_trusted())
+        {
+            kode_core::services::WorkspaceTrust::Trusted
+        } else {
+            kode_core::services::WorkspaceTrust::Untrusted
+        };
         Self {
             controller,
             paths: Rc::new(RefCell::new(PathInterner::default())),
             shell: ShellState::default(),
             window_id,
             pending_commands: Vec::new(),
+            lsp_bridge: super::lsp_bridge::LspBridge::new(trust),
+            amend_draft: super::controller::git_commit::quick_ops::AmendDraftState::default(),
+            ime_composing: false,
         }
     }
 }
@@ -290,6 +306,9 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) open_tab_menu: Route<u64>,
     pub(crate) quick_open_accept: Route<u64>,
     pub(crate) focus_split_group: Route<u64>,
+    pub(crate) git_log_w9: crate::workbench_app::emit::bottom::git_log::GitLogW9Routes,
+    pub(crate) lsp_w9: reduce_w9::LspW9Routes,
+    pub(crate) extra_w9: reduce_w9::ExtraW9Routes,
 }
 
 impl WorkbenchRoutes {
@@ -332,6 +351,9 @@ impl WorkbenchRoutes {
             open_tab_menu: setup.route(|raw| WorkbenchMsg::OpenTabMenu(ViewId::new(raw)))?,
             quick_open_accept: setup.route(|raw| WorkbenchMsg::QuickOpenAcceptRow(raw as usize))?,
             focus_split_group: setup.route(WorkbenchMsg::FocusSplitGroup)?,
+            git_log_w9: reduce_w9::register_git_log_w9_routes(setup)?,
+            lsp_w9: reduce_w9::register_lsp_w9_routes(setup)?,
+            extra_w9: reduce_w9::register_extra_w9_routes(setup)?,
         })
     }
 }

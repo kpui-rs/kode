@@ -2,13 +2,17 @@
 
 //! Overlay emitters for the 4 filter dropdowns, commit context menu, reset guard, and conflict banner.
 
-use kpui::prelude::{NodeKey, Route, SlotWriter};
+use kpui::prelude::{
+    LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect, Route, Size, SlotWriter,
+};
 
-use super::super::super::common::{RenderContext, spacer};
+use super::super::super::common::{RenderContext, command_action, spacer};
+use super::super::super::overlays::context_menu::solve_anchor_point;
 use super::w9_types::{
     CommitContextMenuState, CommitMenuAction, DestructiveResetGuard, GitLogFilterDropdown,
     RepoOpBannerModel,
 };
+use crate::workbench_app::messages::Command;
 
 /// Optional route hooks supplied by Integration Owner once shared `messages.rs` adds Wave 9 variants.
 #[derive(Clone, Copy, Debug, Default)]
@@ -89,7 +93,7 @@ pub(super) fn emit_repo_op_banner(
     });
 }
 
-/// Emits the active filter dropdown menu (Branch / Author / Date / Path).
+/// Emits the active filter dropdown menu as a floating `OVERLAY_OFFSET` popup with dismiss scrim.
 pub(super) fn emit_filter_dropdown_popup(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -100,74 +104,115 @@ pub(super) fn emit_filter_dropdown_popup(
     if !dropdown.is_open() {
         return;
     }
+    let controls = &context.styles.shell.controls;
+    let origin = context.shell.w6.last_pointer_pos.unwrap_or_else(|| {
+        Point::new(
+            Px((context.viewport.width.0 * 0.45).max(160.0)),
+            Px((context.viewport.height.0 - 260.0).max(80.0)),
+        )
+    });
+    let clamped = solve_anchor_point(
+        Rect {
+            origin,
+            size: Size::new(Px(1.0), Px(18.0)),
+        },
+        Size::new(Px(220.0), Px(260.0)),
+        context.viewport,
+        context.shell.scale_factor,
+    );
+    writer.begin_container(node, controls.popup_scrim);
+    if let Some(route) = routes.toggle_dropdown {
+        writer.on_click(route.bind(GitLogFilterDropdown::None.raw()));
+    }
+    let menu = node.child(1);
+    writer.begin_container(menu, controls.menu);
+    apply_overlay_offset(writer, clamped);
+    writer.on_click(command_action(context, Command::Noop));
+    let heading = format!("筛选：{}", dropdown.label());
+    writer.text_styled(menu.child(1), context.styles.text.dim, &heading);
+    let clear_item = menu.child(2);
+    writer.begin_container(clear_item, controls.menu_item);
+    if let Some(route) = routes.clear_filter_dimension {
+        writer.on_click(route.bind(dropdown.raw()));
+    }
+    writer.text_static(
+        clear_item.child(1),
+        context.styles.text.muted,
+        "全部（清除此项）",
+    );
+    writer.end();
+    emit_filter_dropdown_items(writer, context, menu, dropdown, routes);
+    writer.end();
+    writer.end();
+}
+
+fn emit_filter_dropdown_items(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    menu: NodeKey,
+    dropdown: GitLogFilterDropdown,
+    routes: GitLogW9Routes,
+) {
     let data = &context.view.git_log;
     let controls = &context.styles.shell.controls;
     let candidates = &data.filter_candidates;
-    writer.container(node, controls.menu, |writer| {
-        let heading = format!("筛选：{}", dropdown.label());
-        writer.text_styled(node.child(1), context.styles.text.dim, &heading);
-        let clear_item = node.child(2);
-        writer.begin_container(clear_item, controls.menu_item);
-        if let Some(route) = routes.clear_filter_dimension {
-            writer.on_click(route.bind(dropdown.raw()));
-        }
-        writer.text_static(
-            clear_item.child(1),
-            context.styles.text.muted,
-            "全部（清除此项）",
-        );
-        writer.end();
-        match dropdown {
-            GitLogFilterDropdown::Branch => {
-                emit_string_candidates(
-                    writer,
-                    context,
-                    node,
-                    &candidates.branches,
-                    data.filter.branch.as_deref(),
-                    routes.select_branch_filter,
-                );
-            }
-            GitLogFilterDropdown::Author => {
-                emit_string_candidates(
-                    writer,
-                    context,
-                    node,
-                    &candidates.authors,
-                    data.filter.author.as_deref(),
-                    routes.select_author_filter,
-                );
-            }
-            GitLogFilterDropdown::Date => {
-                for (idx, (preset, date_from)) in candidates.date_presets.iter().enumerate() {
-                    let item = node.child(10 + idx as u64);
-                    let active = data.filter.date_from.as_deref() == date_from.as_deref();
-                    writer.begin_container(item, controls.menu_item);
-                    if let Some(route) = routes.select_date_preset {
-                        writer.on_click(route.bind(preset.raw()));
-                    }
-                    let fg = if active {
-                        context.styles.text.accent
-                    } else {
-                        context.styles.text.body
-                    };
-                    writer.text_static(item.child(1), fg, preset.label());
-                    writer.end();
+    match dropdown {
+        GitLogFilterDropdown::Branch => emit_string_candidates(
+            writer,
+            context,
+            menu,
+            &candidates.branches,
+            data.filter.branch.as_deref(),
+            routes.select_branch_filter,
+        ),
+        GitLogFilterDropdown::Author => emit_string_candidates(
+            writer,
+            context,
+            menu,
+            &candidates.authors,
+            data.filter.author.as_deref(),
+            routes.select_author_filter,
+        ),
+        GitLogFilterDropdown::Date => {
+            for (idx, (preset, date_from)) in candidates.date_presets.iter().enumerate() {
+                let item = menu.child(10 + idx as u64);
+                let active = data.filter.date_from.as_deref() == date_from.as_deref();
+                writer.begin_container(item, controls.menu_item);
+                if let Some(route) = routes.select_date_preset {
+                    writer.on_click(route.bind(preset.raw()));
                 }
+                let fg = if active {
+                    context.styles.text.accent
+                } else {
+                    context.styles.text.body
+                };
+                writer.text_static(item.child(1), fg, preset.label());
+                writer.end();
             }
-            GitLogFilterDropdown::Path => {
-                emit_string_candidates(
-                    writer,
-                    context,
-                    node,
-                    &candidates.paths,
-                    data.filter.path.as_deref(),
-                    routes.select_path_filter,
-                );
-            }
-            GitLogFilterDropdown::None => {}
         }
-    });
+        GitLogFilterDropdown::Path => emit_string_candidates(
+            writer,
+            context,
+            menu,
+            &candidates.paths,
+            data.filter.path.as_deref(),
+            routes.select_path_filter,
+        ),
+        GitLogFilterDropdown::None => {}
+    }
+}
+
+/// Applies a checked `OVERLAY_OFFSET` override to the currently open floating overlay container.
+fn apply_overlay_offset(writer: &mut SlotWriter, point: Point<Px>) {
+    if let Ok(ov) = LayoutOverride::new_checked(
+        0.0,
+        0.0,
+        point.x.0,
+        point.y.0,
+        LayoutOverrideFlags::OVERLAY_OFFSET,
+    ) {
+        writer.set_layout_override(ov);
+    }
 }
 
 fn emit_string_candidates(
@@ -201,7 +246,7 @@ fn emit_string_candidates(
     }
 }
 
-/// Emits the typed 8-item commit right-click context menu.
+/// Emits the typed 8-item commit right-click context menu as a floating `OVERLAY_OFFSET` menu.
 pub(super) fn emit_commit_context_menu(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -210,30 +255,51 @@ pub(super) fn emit_commit_context_menu(
     routes: GitLogW9Routes,
 ) {
     let controls = &context.styles.shell.controls;
-    writer.container(node, controls.menu, |writer| {
-        let header = format!(
-            "提交 {} · gen {}",
-            menu_state.short_oid, menu_state.repo_gen
-        );
-        writer.text_styled(node.child(1), context.styles.text.dim, &header);
-        for (idx, action) in CommitMenuAction::ALL.into_iter().enumerate() {
-            let item = node.child(10 + idx as u64);
-            writer.begin_container(item, controls.menu_item);
-            if let Some(route) = routes.commit_menu_action {
-                writer.on_click(route.bind(action.raw()));
-            }
-            let fg = if action.is_destructive() {
-                context.styles.text.error
-            } else {
-                context.styles.text.body
-            };
-            writer.text_static(item.child(1), fg, action.label());
-            writer.end();
-        }
+    let origin = context.shell.w6.last_pointer_pos.unwrap_or_else(|| {
+        Point::new(
+            Px((context.viewport.width.0 * 0.45).max(160.0)),
+            Px((context.viewport.height.0 - 240.0).max(80.0)),
+        )
     });
+    let clamped = solve_anchor_point(
+        Rect {
+            origin,
+            size: Size::new(Px(1.0), Px(1.0)),
+        },
+        Size::new(Px(220.0), Px(260.0)),
+        context.viewport,
+        context.shell.scale_factor,
+    );
+    writer.begin_container(node, controls.popup_scrim);
+    writer.on_click(command_action(context, Command::CloseOverlays));
+    let menu = node.child(1);
+    writer.begin_container(menu, controls.menu);
+    apply_overlay_offset(writer, clamped);
+    writer.on_click(command_action(context, Command::Noop));
+    let header = format!(
+        "提交 {} · gen {}",
+        menu_state.short_oid, menu_state.repo_gen
+    );
+    writer.text_styled(menu.child(1), context.styles.text.dim, &header);
+    for (idx, action) in CommitMenuAction::ALL.into_iter().enumerate() {
+        let item = menu.child(10 + idx as u64);
+        writer.begin_container(item, controls.menu_item);
+        if let Some(route) = routes.commit_menu_action {
+            writer.on_click(route.bind(action.raw()));
+        }
+        let fg = if action.is_destructive() {
+            context.styles.text.error
+        } else {
+            context.styles.text.body
+        };
+        writer.text_static(item.child(1), fg, action.label());
+        writer.end();
+    }
+    writer.end();
+    writer.end();
 }
 
-/// Emits the preflight destructive `Reset --hard` confirmation dialog listing exact paths and backup note.
+/// Emits the preflight destructive `Reset --hard` confirmation dialog as a modal scrim overlay.
 pub(super) fn emit_destructive_reset_dialog(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -243,58 +309,69 @@ pub(super) fn emit_destructive_reset_dialog(
 ) {
     let controls = &context.styles.shell.controls;
     let styles = &context.styles.shell.git_diff;
-    writer.container(node, controls.dialog, |writer| {
-        let title = format!("确认硬重置到 {}？", guard.short_oid);
-        writer.text_styled(node.child(1), context.styles.text.error, &title);
-        writer.text_styled(node.child(2), context.styles.text.muted, &guard.backup_note);
-        if !guard.affected_paths.is_empty() {
-            let list = guard
-                .affected_paths
+    writer.begin_container(node, controls.scrim);
+    if let Some(route) = routes.cancel_reset_hard {
+        writer.on_click(route.bind(0));
+    }
+    let dialog = node.child(1);
+    writer.begin_container(dialog, controls.dialog);
+    writer.on_click(command_action(context, Command::Noop));
+    let title = format!("确认硬重置到 {}？", guard.short_oid);
+    writer.text_styled(dialog.child(1), context.styles.text.error, &title);
+    writer.text_styled(
+        dialog.child(2),
+        context.styles.text.muted,
+        &guard.backup_note,
+    );
+    if !guard.affected_paths.is_empty() {
+        let list = guard
+            .affected_paths
+            .iter()
+            .take(8)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        writer.text_styled(dialog.child(3), context.styles.text.body, &list);
+    }
+    if !guard.untracked_paths.is_empty() {
+        let note = format!(
+            "将保留 {} 个未跟踪文件：{}",
+            guard.untracked_paths.len(),
+            guard
+                .untracked_paths
                 .iter()
-                .take(8)
+                .take(4)
                 .cloned()
                 .collect::<Vec<_>>()
-                .join("\n");
-            writer.text_styled(node.child(3), context.styles.text.body, &list);
-        }
-        if !guard.untracked_paths.is_empty() {
-            let note = format!(
-                "将保留 {} 个未跟踪文件：{}",
-                guard.untracked_paths.len(),
-                guard
-                    .untracked_paths
-                    .iter()
-                    .take(4)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            );
-            writer.text_styled(node.child(4), context.styles.text.dim, &note);
-        }
-        writer.container(
-            node.child(5),
-            context.styles.shell.frame.fit_row,
-            |writer| {
-                spacer(writer, context, node.child(5).child(1));
-                let cancel = node.child(5).child(2);
-                writer.begin_container(cancel, styles.log_chip);
-                if let Some(route) = routes.cancel_reset_hard {
-                    writer.on_click(route.bind(0));
-                }
-                writer.text_static(cancel.child(1), context.styles.text.body, "取消");
-                writer.end();
-                let confirm = node.child(5).child(3);
-                writer.begin_container(confirm, styles.log_chip_active);
-                if let Some(route) = routes.confirm_reset_hard {
-                    writer.on_click(route.bind(0));
-                }
-                writer.text_static(
-                    confirm.child(1),
-                    context.styles.text.error,
-                    "创建备份并硬重置",
-                );
-                writer.end();
-            },
+                .join(" · ")
         );
-    });
+        writer.text_styled(dialog.child(4), context.styles.text.dim, &note);
+    }
+    writer.container(
+        dialog.child(5),
+        context.styles.shell.frame.fit_row,
+        |writer| {
+            spacer(writer, context, dialog.child(5).child(1));
+            let cancel = dialog.child(5).child(2);
+            writer.begin_container(cancel, styles.log_chip);
+            if let Some(route) = routes.cancel_reset_hard {
+                writer.on_click(route.bind(0));
+            }
+            writer.text_static(cancel.child(1), context.styles.text.body, "取消");
+            writer.end();
+            let confirm = dialog.child(5).child(3);
+            writer.begin_container(confirm, styles.log_chip_active);
+            if let Some(route) = routes.confirm_reset_hard {
+                writer.on_click(route.bind(0));
+            }
+            writer.text_static(
+                confirm.child(1),
+                context.styles.text.error,
+                "创建备份并硬重置",
+            );
+            writer.end();
+        },
+    );
+    writer.end();
+    writer.end();
 }

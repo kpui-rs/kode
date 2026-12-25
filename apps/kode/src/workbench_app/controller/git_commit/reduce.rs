@@ -24,7 +24,7 @@ pub(crate) fn reduce_git_commit_message(
         WorkbenchMsg::CommitAndPush => run_commit(state, CommitPushMode::CommitAndPush),
         WorkbenchMsg::RetryPendingPush => run_retry_push(state),
         WorkbenchMsg::ToggleAmend => {
-            state.shell.commit_amend = !state.shell.commit_amend;
+            super::quick_ops::toggle_amend(state);
             Ok(())
         }
         WorkbenchMsg::CommitExpandAll => {
@@ -87,6 +87,9 @@ fn reduce_branch_message(state: &mut WorkbenchState, message: WorkbenchMsg) -> R
         WorkbenchMsg::ToggleNewBranchInput => {
             state.shell.new_branch_open = !state.shell.new_branch_open;
             state.shell.new_branch_error = None;
+            if !state.shell.new_branch_open {
+                state.shell.w6.pending_branch_base = None;
+            }
             state.shell.active_input = if state.shell.new_branch_open {
                 ActiveInput::NewBranch
             } else {
@@ -102,6 +105,7 @@ fn reduce_branch_message(state: &mut WorkbenchState, message: WorkbenchMsg) -> R
         WorkbenchMsg::CancelNewBranch => {
             state.shell.new_branch_open = false;
             state.shell.new_branch_error = None;
+            state.shell.w6.pending_branch_base = None;
             state.shell.active_input = ActiveInput::BranchFilter;
             Ok(())
         }
@@ -288,6 +292,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
         CommitExecution::Committed { oid, pushed } => {
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
+            state.amend_draft = super::quick_ops::AmendDraftState::default();
             state.shell.commit_warning = None;
             state.shell.pending_push_retry = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
@@ -300,6 +305,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
         CommitExecution::HookModified { oid, warning } => {
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
+            state.amend_draft = super::quick_ops::AmendDraftState::default();
             state.shell.pending_push_retry = None;
             state.shell.commit_warning = Some(warning);
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
@@ -316,6 +322,7 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
         } => {
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
+            state.amend_draft = super::quick_ops::AmendDraftState::default();
             state.shell.commit_warning = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
             state.shell.pending_push_retry = Some(PendingPushRetry {
@@ -438,16 +445,23 @@ fn run_update_project(state: &mut WorkbenchState) -> Result<(), String> {
 fn run_create_branch(state: &mut WorkbenchState) -> Result<(), String> {
     let name = state.shell.new_branch_name.clone();
     let checkout = state.shell.new_branch_checkout;
+    let base_oid = state
+        .shell
+        .w6
+        .pending_branch_base
+        .as_ref()
+        .map(|(o, _)| o.clone());
     let outcome = state
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())
-        .and_then(|mut c| c.create_branch_named(&name, checkout));
+        .and_then(|mut c| c.create_branch_at(&name, base_oid.as_deref(), checkout));
     match outcome {
         Ok(created) => {
             state.shell.new_branch_name.clear();
             state.shell.new_branch_open = false;
             state.shell.new_branch_error = None;
+            state.shell.w6.pending_branch_base = None;
             state.shell.close_popup();
             state.shell.notice = Some(if checkout {
                 format!("已创建并切换到分支 {created}")

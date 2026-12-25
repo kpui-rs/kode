@@ -33,6 +33,49 @@ pub(crate) fn visual_row_count(rows: &[DiffViewRow], layout: DiffViewLayout) -> 
     rows.iter().map(unified_row_span).sum()
 }
 
+/// Counts physical visual rows accounting for soft word wrapping when `word_wrap` is enabled.
+pub(crate) fn visual_row_count_wrapped(
+    rows: &[DiffViewRow],
+    layout: DiffViewLayout,
+    word_wrap: bool,
+) -> usize {
+    if !word_wrap {
+        return visual_row_count(rows, layout);
+    }
+    let wrap_cols = match layout {
+        DiffViewLayout::SideBySide => 54_usize,
+        DiffViewLayout::TopBottom | DiffViewLayout::Unified => MAX_SINGLE_PANE_CHARS,
+    };
+    rows.iter()
+        .map(|row| match row {
+            DiffViewRow::UnchangedFold { .. } => 1,
+            DiffViewRow::Content { row: content, .. } => match (layout, content) {
+                (_, DiffRow::Gap) if layout == DiffViewLayout::Unified => 0,
+                (DiffViewLayout::SideBySide, DiffRow::Modified { old, new, .. }) => {
+                    wrap_line_segments(old.text(), wrap_cols)
+                        .len()
+                        .max(wrap_line_segments(new.text(), wrap_cols).len())
+                        .max(1)
+                }
+                (DiffViewLayout::Unified, DiffRow::Modified { old, new, .. }) => {
+                    wrap_line_segments(old.text(), wrap_cols).len().max(1)
+                        + wrap_line_segments(new.text(), wrap_cols).len().max(1)
+                }
+                (_, DiffRow::Added(line)) | (_, DiffRow::Removed(line)) => {
+                    wrap_line_segments(line.text(), wrap_cols).len().max(1)
+                }
+                (_, DiffRow::Equal(line)) => {
+                    wrap_line_segments(line.text(), wrap_cols).len().max(1)
+                }
+                (_, DiffRow::Modified { new, .. }) => {
+                    wrap_line_segments(new.text(), wrap_cols).len().max(1)
+                }
+                _ => 1,
+            },
+        })
+        .sum()
+}
+
 /// Maps a logical `DiffViewRow` index to its starting visual row offset under `layout`.
 pub(crate) fn visual_row_offset(
     rows: &[DiffViewRow],

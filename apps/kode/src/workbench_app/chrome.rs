@@ -67,6 +67,7 @@ pub(crate) struct ChromeStyles {
     pub(crate) editor_highlights: crate::workbench_app::emit::EditorHighlightStyles,
     pub(crate) ansi_palette: crate::workbench_app::terminal::palette::AnsiPalette,
     pub(crate) search_panel: crate::workbench_app::emit::project::search::styles::SearchPanelStyles,
+    pub(crate) lsp_popups: crate::workbench_app::emit::overlays::lsp_popups::LspPopupStyles,
 }
 
 /// Registers Dark and Light independently to keep live native theme swaps deterministic.
@@ -125,6 +126,9 @@ fn register_theme(
             crate::workbench_app::emit::project::search::styles::SearchPanelStyles::register(
                 setup, colors,
             )?,
+        lsp_popups: crate::workbench_app::emit::overlays::lsp_popups::LspPopupStyles::register(
+            setup, colors,
+        )?,
     })
 }
 

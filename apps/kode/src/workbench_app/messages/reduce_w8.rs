@@ -178,6 +178,7 @@ pub(crate) fn sync_quick_open_after_workspace_switch(
     let qo = &mut state.shell.w6.quick_open;
     qo.set_workspace_gen(workspace_gen);
     qo.loading = true;
+    state.lsp_bridge.on_workspace_switched();
     state.shell.notice = Some(format!("已切换工作区：{workspace_title}"));
 }
 

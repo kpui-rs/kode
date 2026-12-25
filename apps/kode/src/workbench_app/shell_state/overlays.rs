@@ -75,6 +75,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) explorer_clipboard_count: usize,
     pub(crate) explorer_clipboard_cut: bool,
     pub(crate) pending_replace_snapshots: Vec<crate::search_panel::replace::ReplaceSnapshot>,
+    pub(crate) pending_branch_base: Option<(String, String)>,
 }
 
 impl Wave6ShellState {

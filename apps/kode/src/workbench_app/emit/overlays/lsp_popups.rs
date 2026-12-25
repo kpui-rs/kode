@@ -3,22 +3,20 @@
 
 //! Wave 8.5 hover card, completion popup, binary trust consent dialog, and LSP status pill.
 
-use kode_lsp::{
-    CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill, LspTrustPrompt,
-};
+use kode_lsp::{CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill, LspTrustPrompt};
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, IconId, PaintOverride, PaintStyle, Point,
-    Px, Rect, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState,
-    VariantSet,
+    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, IconId, LayoutOverride,
+    LayoutOverrideFlags, PaintOverride, PaintStyle, Point, Px, Rect, Route, Size, Sizing,
+    SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::common::{RenderContext, key, text_button};
+use super::super::common::{RenderContext, command_action, key, text_button};
 use super::context_menu::solve_anchor_point;
 use crate::workbench_app::chrome::{column, grow, row};
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::{ThemeColors, rgba};
 
 /// Pre-registered Wave 8.5 style bundle for LSP hover, completion, trust dialog, and status pill.
@@ -94,7 +92,7 @@ pub(crate) fn emit_hover_card(
     if blocks.is_empty() {
         return;
     }
-    let _clamped = solve_anchor_point(
+    let clamped = solve_anchor_point(
         Rect {
             origin: anchor,
             size: Size::new(Px(1.0), Px(18.0)),
@@ -107,44 +105,55 @@ pub(crate) fn emit_hover_card(
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
     writer.on_click(dismiss);
     let card = key("kode/lsp/hover/card");
-    writer.container(card, styles.card, |writer| {
-        for (idx, block) in blocks.iter().enumerate() {
-            let row = card.child(1 + idx as u64);
-            match block {
-                HoverBlock::DiagnosticBanner {
-                    is_error,
-                    code,
-                    message,
-                } => {
-                    let banner_style = if *is_error {
-                        styles.diag_error_banner
-                    } else {
-                        styles.diag_warn_banner
-                    };
-                    let text_style = if *is_error {
-                        context.styles.text.error
-                    } else {
-                        context.styles.text.warn
-                    };
-                    let label = match code {
-                        Some(code) => format!("[{code}] {message}"),
-                        None => message.clone(),
-                    };
-                    writer.container(row, banner_style, |writer| {
-                        writer.text_styled(row.child(1), text_style, &label);
-                    });
-                }
-                HoverBlock::CodeBlock { code, .. } => {
-                    writer.container(row, styles.code_block, |writer| {
-                        writer.text_styled(row.child(1), context.styles.text.body, code);
-                    });
-                }
-                HoverBlock::TextLine(text) => {
-                    writer.text_styled(row, context.styles.text.muted, text);
-                }
+    writer.begin_container(card, styles.card);
+    writer.on_click(command_action(context, Command::Noop));
+    if let Ok(ov) = LayoutOverride::new_checked(
+        0.0,
+        0.0,
+        clamped.x.0,
+        clamped.y.0,
+        LayoutOverrideFlags::OVERLAY_OFFSET,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    for (idx, block) in blocks.iter().enumerate() {
+        let row = card.child(1 + idx as u64);
+        match block {
+            HoverBlock::DiagnosticBanner {
+                is_error,
+                code,
+                message,
+            } => {
+                let banner_style = if *is_error {
+                    styles.diag_error_banner
+                } else {
+                    styles.diag_warn_banner
+                };
+                let text_style = if *is_error {
+                    context.styles.text.error
+                } else {
+                    context.styles.text.warn
+                };
+                let label = match code {
+                    Some(code) => format!("[{code}] {message}"),
+                    None => message.clone(),
+                };
+                writer.container(row, banner_style, |writer| {
+                    writer.text_styled(row.child(1), text_style, &label);
+                });
             }
+            HoverBlock::CodeBlock { code, .. } => {
+                writer.container(row, styles.code_block, |writer| {
+                    writer.text_styled(row.child(1), context.styles.text.body, code);
+                });
+            }
+            HoverBlock::TextLine(text) => {
+                writer.text_styled(row, context.styles.text.muted, text);
+            }
+            _ => {}
         }
-    });
+    }
+    writer.end();
     writer.end();
 }
 
@@ -155,13 +164,13 @@ pub(crate) fn emit_completion_popup(
     styles: &LspPopupStyles,
     popup: &CompletionPopupState,
     anchor: Point<Px>,
-    accept_action: BoundAction,
+    accept_route: Route<u64>,
     dismiss: BoundAction,
 ) {
     if !popup.is_open() {
         return;
     }
-    let _clamped = solve_anchor_point(
+    let clamped = solve_anchor_point(
         Rect {
             origin: anchor,
             size: Size::new(Px(1.0), Px(18.0)),
@@ -176,23 +185,33 @@ pub(crate) fn emit_completion_popup(
     let list = key("kode/lsp/completion/list");
     let visible = popup.visible_items();
     let selected = popup.selected_index();
-    writer.container(list, styles.completion_list, |writer| {
-        for (idx, item) in visible.iter().take(12).enumerate() {
-            let row = list.child(1 + idx as u64);
-            let row_style = if idx == selected {
-                styles.completion_row_selected
-            } else {
-                styles.completion_row
-            };
-            writer.begin_container(row, row_style);
-            writer.on_click(accept_action);
-            writer.text_styled(row.child(1), styles.row_ink, &item.label);
-            if let Some(detail) = item.detail.as_deref() {
-                writer.text_styled(row.child(2), context.styles.text.dim, detail);
-            }
-            writer.end();
+    writer.begin_container(list, styles.completion_list);
+    writer.on_click(command_action(context, Command::Noop));
+    if let Ok(ov) = LayoutOverride::new_checked(
+        0.0,
+        0.0,
+        clamped.x.0,
+        clamped.y.0,
+        LayoutOverrideFlags::OVERLAY_OFFSET,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    for (idx, item) in visible.iter().take(12).enumerate() {
+        let row = list.child(1 + idx as u64);
+        let row_style = if idx == selected {
+            styles.completion_row_selected
+        } else {
+            styles.completion_row
+        };
+        writer.begin_container(row, row_style);
+        writer.on_click(accept_route.bind(idx as u64));
+        writer.text_styled(row.child(1), styles.row_ink, &item.label);
+        if let Some(detail) = item.detail.as_deref() {
+            writer.text_styled(row.child(2), context.styles.text.dim, detail);
         }
-    });
+        writer.end();
+    }
+    writer.end();
     writer.end();
 }
 
@@ -209,49 +228,50 @@ pub(crate) fn emit_trust_consent_dialog(
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
     writer.on_click(deny);
     let dialog = key("kode/lsp/trust/dialog");
-    writer.container(dialog, context.styles.shell.controls.dialog, |writer| {
-        let heading = format!("允许启动语言服务：{}", prompt.server_name);
-        writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
-        writer.text_static(
-            dialog.child(2),
-            context.styles.text.muted,
-            "即将执行以下外部二进制文件，请确认路径可信：",
-        );
-        let exe_path = prompt.resolved_path.to_string_lossy();
-        writer.container(dialog.child(3), styles.path_box, |writer| {
-            writer.text_styled(dialog.child(4), context.styles.text.body, &exe_path);
-        });
-        let workspace_label = format!("工作区: {}", prompt.workspace_root.to_string_lossy());
-        writer.text_styled(dialog.child(5), context.styles.text.dim, &workspace_label);
-        writer.container(
-            dialog.child(6),
-            context.styles.shell.frame.fit_row,
-            |writer| {
-                let approve_label = "信任并启动";
-                text_button(
-                    writer,
-                    dialog.child(7),
-                    context
-                        .styles
-                        .shell
-                        .controls
-                        .button_for(approve_label, true),
-                    approve_label,
-                    context.styles.text.white,
-                    approve,
-                );
-                let deny_label = "取消";
-                text_button(
-                    writer,
-                    dialog.child(8),
-                    context.styles.shell.controls.button_for(deny_label, false),
-                    deny_label,
-                    context.styles.text.body,
-                    deny,
-                );
-            },
-        );
+    writer.begin_container(dialog, context.styles.shell.controls.dialog);
+    writer.on_click(command_action(context, Command::Noop));
+    let heading = format!("允许启动语言服务：{}", prompt.server_name);
+    writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
+    writer.text_static(
+        dialog.child(2),
+        context.styles.text.muted,
+        "即将执行以下外部二进制文件，请确认路径可信：",
+    );
+    let exe_path = prompt.resolved_path.to_string_lossy();
+    writer.container(dialog.child(3), styles.path_box, |writer| {
+        writer.text_styled(dialog.child(4), context.styles.text.body, &exe_path);
     });
+    let workspace_label = format!("工作区: {}", prompt.workspace_root.to_string_lossy());
+    writer.text_styled(dialog.child(5), context.styles.text.dim, &workspace_label);
+    writer.container(
+        dialog.child(6),
+        context.styles.shell.frame.fit_row,
+        |writer| {
+            let approve_label = "信任并启动";
+            text_button(
+                writer,
+                dialog.child(7),
+                context
+                    .styles
+                    .shell
+                    .controls
+                    .button_for(approve_label, true),
+                approve_label,
+                context.styles.text.white,
+                approve,
+            );
+            let deny_label = "取消";
+            text_button(
+                writer,
+                dialog.child(8),
+                context.styles.shell.controls.button_for(deny_label, false),
+                deny_label,
+                context.styles.text.body,
+                deny,
+            );
+        },
+    );
+    writer.end();
     writer.end();
 }
 
@@ -272,8 +292,9 @@ pub(crate) fn emit_lsp_status_pill(
                 (styles.status_pill_warn, IconId::WarningTriangle)
             }
         }
-        LspPillKind::Ready => (styles.status_pill_ready, IconId::CheckCircle),
-        LspPillKind::Idle | LspPillKind::Indexing => (styles.status_pill, IconId::Sparkles),
+        LspPillKind::Ready => (styles.status_pill_ready, IconId::Code),
+        LspPillKind::Idle | LspPillKind::Indexing => (styles.status_pill, IconId::Info),
+        _ => (styles.status_pill, IconId::Info),
     };
     let node = key("kode/statusbar/lsp-pill");
     writer.begin_container(node, pill_style);
@@ -468,13 +489,8 @@ fn intern_inherit_ink(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     font_size: Px,
 ) -> Result<StyleId, RegisterError> {
-    setup
-        .intern_style(
-            StyleEntry::new().with_paint(
-                PaintStyle::new()
-                    .with_foreground(ColorVal::INHERIT)
-                    .with_font_size(font_size),
-            ),
-        )
-        .map_err(|_| RegisterError::RegistryFull)
+    let paint = PaintStyle::new()
+        .with_foreground(ColorVal::INHERIT)
+        .with_font_size(font_size);
+    crate::workbench_app::chrome::intern(setup, StyleEntry::new().with_paint(paint))
 }

@@ -13,14 +13,15 @@ use kode_git::{
     compute_visible_connectors,
 };
 
+pub(crate) use self::view_ext::DIFF_HORIZONTAL_SCROLL_COLS;
+pub(super) use self::view_ext::DiffViewViewportState;
 use self::view_ext::{
     DIFF_HUNK_SCROLL_CONTEXT_ROWS, hunk_scroll_row_with_context, localized_diff_sides,
-    sync_active_viewport_snapshot,
 };
 
 use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
 use super::{DiffViewData, GitLogController};
-use crate::workbench_app::emit::diff::unified::{visual_row_count, visual_row_offset};
+use crate::workbench_app::emit::diff::unified::{visual_row_count_wrapped, visual_row_offset};
 use crate::workbench_app::shell_state::{
     DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX, TOPBAR_HEIGHT_PX,
     VERTICAL_CHROME_GAPS_PX, split_bottom_height,
@@ -186,13 +187,16 @@ impl GitLogController {
         self.diff_active_hunk_id = None;
         self.diff_scroll_row = 0;
         self.reset_diff_horizontal_scroll();
-        self.clear_viewport_entry();
     }
 
     /// Clamps `diff_scroll_row` against the live visual row count for the active layout.
     fn clamp_diff_scroll(&mut self) {
         if let Some(doc) = &self.diff_doc {
-            let total = visual_row_count(&doc.visible_rows(), self.diff_layout);
+            let total = visual_row_count_wrapped(
+                &doc.visible_rows(),
+                self.diff_layout,
+                self.diff_viewport.word_wrap,
+            );
             let max_row = max_diff_scroll_row(total, self.diff_visible_rows);
             self.diff_scroll_row = self.diff_scroll_row.min(max_row);
         }
@@ -220,8 +224,11 @@ impl GitLogController {
         self.reconcile_active_hunk(prev_id, prev_idx);
     }
 
-    /// Expands or collapses one unchanged fold block without changing stable row IDs.
+    /// Expands or collapses one unchanged fold block while preserving viewport scroll anchor.
     pub(crate) fn toggle_diff_fold(&mut self, fold_id: u64) {
+        if let Some(true) = self.expand_diff_fold(fold_id) {
+            return;
+        }
         let (prev_id, prev_idx) = (self.diff_active_hunk_id, self.diff_active_hunk);
         if let Some(doc) = self.diff_doc.as_mut() {
             let _ = doc.toggle_fold(fold_id);
@@ -241,7 +248,11 @@ impl GitLogController {
         let Some(doc) = &self.diff_doc else {
             return;
         };
-        let total = visual_row_count(&doc.visible_rows(), self.diff_layout);
+        let total = visual_row_count_wrapped(
+            &doc.visible_rows(),
+            self.diff_layout,
+            self.diff_viewport.word_wrap,
+        );
         let max_row = max_diff_scroll_row(total, self.diff_visible_rows);
         let next = self.diff_scroll_row.saturating_add_signed(delta);
         self.diff_scroll_row = next.min(max_row);
@@ -270,7 +281,7 @@ impl GitLogController {
         let rows = doc.visible_rows();
         let logical_row = doc.visible_hunk_row_position(target_id).unwrap_or(0);
         let target_row = visual_row_offset(&rows, logical_row, self.diff_layout);
-        let total = visual_row_count(&rows, self.diff_layout);
+        let total = visual_row_count_wrapped(&rows, self.diff_layout, self.diff_viewport.word_wrap);
         self.diff_scroll_row = hunk_scroll_row_with_context(
             target_row,
             total,
@@ -427,7 +438,7 @@ impl GitLogController {
     /// Projects the active Diff viewer snapshot for emission with scroll anchors and connectors.
     pub(crate) fn diff_projection(&self) -> Option<DiffViewData> {
         let doc = self.diff_doc.as_ref()?;
-        sync_active_viewport_snapshot(self);
+        let vp_state = self.current_diff_viewport_state();
         let (left_badge, right_badge, left_header, right_header) = localized_diff_sides(doc.mode());
         let summary_notice = doc.summary().map(|summary| {
             format!(
@@ -436,7 +447,7 @@ impl GitLogController {
             )
         });
         let rows = doc.visible_rows();
-        let total_rows = visual_row_count(&rows, self.diff_layout);
+        let total_rows = visual_row_count_wrapped(&rows, self.diff_layout, vp_state.word_wrap);
         let window_rows = self.diff_visible_rows.max(1);
         let scroll_row = self
             .diff_scroll_row
@@ -464,6 +475,8 @@ impl GitLogController {
             file_index: self.diff_file_index,
             file_count: self.diff_file_list.len().max(1),
             scroll_row,
+            scroll_col: vp_state.scroll_col,
+            word_wrap: vp_state.word_wrap,
             total_rows,
             summary_notice,
             rows,

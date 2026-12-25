@@ -36,6 +36,7 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) recent_workspaces: &'a [kode_core::RecentWorkspaceEntry],
     pub(crate) workspace_root: &'a str,
     pub(crate) split_secondary: Option<&'a crate::workbench_app::controller::SecondaryPaneView>,
+    pub(crate) lsp_bridge: Option<&'a crate::workbench_app::lsp_bridge::LspBridge>,
 }
 
 impl RenderContext<'_> {

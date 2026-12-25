@@ -3,9 +3,6 @@
 
 //! Horizontal scroll, word-wrap, fold expansion, hunk navigation, and Jump-to-Source helpers.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-
 use kode_git::{DiffCompareMode, DiffRow, DiffViewLayout, DiffViewRow};
 
 use super::super::GitLogController;
@@ -16,13 +13,9 @@ use crate::workbench_app::emit::diff::unified::{visual_row_count, visual_row_off
 pub(crate) const DIFF_HUNK_SCROLL_CONTEXT_ROWS: usize = 3;
 
 /// Default horizontal step used by Shift+Wheel scrolling when callers pass line increments.
-#[allow(
-    dead_code,
-    reason = "Exposed for Integration Owner Shift+Wheel routing"
-)]
 pub(crate) const DIFF_HORIZONTAL_SCROLL_COLS: isize = 6;
 
-/// Per-viewer horizontal scroll and soft-wrap preferences synchronized to the Diff emitter.
+/// Per-viewer horizontal scroll and soft-wrap preferences stored directly on `GitLogController`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DiffViewViewportState {
     pub(crate) scroll_col: usize,
@@ -31,10 +24,6 @@ pub(crate) struct DiffViewViewportState {
 
 impl DiffViewViewportState {
     /// Shifts `scroll_col` horizontally while keeping wrap mode pinned at column 0.
-    #[allow(
-        dead_code,
-        reason = "Exposed for Integration Owner Shift+Wheel routing"
-    )]
     pub(crate) fn scroll_horizontal(&mut self, delta_cols: isize) -> usize {
         if self.word_wrap {
             self.scroll_col = 0;
@@ -45,10 +34,6 @@ impl DiffViewViewportState {
     }
 
     /// Toggles soft wrapping and resets `scroll_col` to 0 when wrapping becomes enabled.
-    #[allow(
-        dead_code,
-        reason = "Exposed for Integration Owner word-wrap toggle routing"
-    )]
     pub(crate) fn toggle_word_wrap(&mut self) -> bool {
         self.word_wrap = !self.word_wrap;
         if self.word_wrap {
@@ -58,6 +43,10 @@ impl DiffViewViewportState {
     }
 
     /// Explicitly updates soft wrapping and clears horizontal offset when enabled.
+    #[allow(
+        dead_code,
+        reason = "Retained for settings synchronization of Diff soft wrap"
+    )]
     pub(crate) fn set_word_wrap(&mut self, enabled: bool) {
         self.word_wrap = enabled;
         if enabled {
@@ -69,29 +58,6 @@ impl DiffViewViewportState {
     pub(crate) fn reset_scroll_col(&mut self) {
         self.scroll_col = 0;
     }
-}
-
-thread_local! {
-    /// Per-thread viewport state keyed by controller instance address so `GitLogController`
-    /// remains free of extra fields until Integration Owner hoists them onto the shared struct.
-    static VIEWPORT_STATES: RefCell<BTreeMap<usize, DiffViewViewportState>> =
-        const { RefCell::new(BTreeMap::new()) };
-
-    /// Most recently projected viewport state consumed by the Diff emitter on the UI thread.
-    static ACTIVE_VIEWPORT_SNAPSHOT: RefCell<DiffViewViewportState> =
-        const { RefCell::new(DiffViewViewportState { scroll_col: 0, word_wrap: false }) };
-}
-
-fn controller_key(controller: &GitLogController) -> usize {
-    std::ptr::from_ref(controller) as usize
-}
-
-/// Publishes the active controller's viewport state for `emit::diff` on the current thread.
-pub(super) fn sync_active_viewport_snapshot(controller: &GitLogController) {
-    let state = controller.current_diff_viewport_state();
-    ACTIVE_VIEWPORT_SNAPSHOT.with(|cell| {
-        *cell.borrow_mut() = state;
-    });
 }
 
 /// Produces localized toolbar badges and revision header labels for the active comparison mode.
@@ -144,10 +110,6 @@ pub(crate) fn hunk_scroll_row_with_context(
 }
 
 /// Preserves viewport position cleanly when a fold block expands above or below the top row.
-#[allow(
-    dead_code,
-    reason = "Used by expand_diff_fold and exposed for Integration Owner routing"
-)]
 pub(crate) fn fold_expansion_scroll_row(
     current_scroll_row: usize,
     fold_bar_row: usize,
@@ -164,10 +126,6 @@ pub(crate) fn fold_expansion_scroll_row(
 }
 
 /// Resolves a 1-based `(line, column)` editor jump target for a single diff row.
-#[allow(
-    dead_code,
-    reason = "Used by jump_to_source_location and exposed for Integration Owner F4 routing"
-)]
 pub(crate) fn jump_target_for_row(row: &DiffViewRow) -> Option<(u64, u64)> {
     match row {
         DiffViewRow::Content { row: content, .. } => match content {
@@ -184,10 +142,6 @@ pub(crate) fn jump_target_for_row(row: &DiffViewRow) -> Option<(u64, u64)> {
 }
 
 /// Resolves the best 1-based `(line, column)` jump target for the active hunk or visible window.
-#[allow(
-    dead_code,
-    reason = "Used by jump_to_source_location for Integration Owner F4 routing"
-)]
 fn resolve_jump_target(
     rows: &[DiffViewRow],
     active_hunk_row: Option<usize>,
@@ -226,99 +180,50 @@ fn resolve_jump_target(
 }
 
 impl GitLogController {
-    /// Reads the viewport state last synced by `diff_projection` for `emit::diff`.
-    pub(crate) fn active_diff_viewport_state() -> DiffViewViewportState {
-        ACTIVE_VIEWPORT_SNAPSHOT.with(|cell| *cell.borrow())
-    }
-
     /// Returns the horizontal scroll offset and soft-wrap flag for this controller.
-    pub(crate) fn current_diff_viewport_state(&self) -> DiffViewViewportState {
-        let key = controller_key(self);
-        VIEWPORT_STATES.with(|map| map.borrow().get(&key).copied().unwrap_or_default())
+    pub(crate) const fn current_diff_viewport_state(&self) -> DiffViewViewportState {
+        self.diff_viewport
     }
 
     /// Returns the current horizontal grapheme scroll offset for non-wrapped diff lines.
-    #[allow(
-        dead_code,
-        reason = "Exposed for Integration Owner Shift+Wheel routing"
-    )]
-    pub(crate) fn diff_scroll_col(&self) -> usize {
-        self.current_diff_viewport_state().scroll_col
+    #[cfg(test)]
+    pub(crate) const fn diff_scroll_col(&self) -> usize {
+        self.diff_viewport.scroll_col
     }
 
     /// Returns whether soft word wrapping is currently enabled in the Diff viewer.
-    #[allow(
-        dead_code,
-        reason = "Exposed for Integration Owner word-wrap toggle routing"
-    )]
-    pub(crate) fn diff_word_wrap(&self) -> bool {
-        self.current_diff_viewport_state().word_wrap
+    #[cfg(test)]
+    pub(crate) const fn diff_word_wrap(&self) -> bool {
+        self.diff_viewport.word_wrap
     }
 
     /// Horizontally scrolls non-wrapped diff panes in lockstep by `delta_cols` graphemes.
     ///
     /// Returns the updated `scroll_col`. When `word_wrap` is enabled, offset stays pinned at `0`.
-    #[allow(
-        dead_code,
-        reason = "Exposed for Integration Owner Shift+Wheel routing"
-    )]
     pub(crate) fn scroll_horizontal(&mut self, delta_cols: isize) -> usize {
-        let key = controller_key(self);
-        let updated = VIEWPORT_STATES.with(|map| {
-            let mut map = map.borrow_mut();
-            let entry = map.entry(key).or_default();
-            entry.scroll_horizontal(delta_cols);
-            *entry
-        });
-        ACTIVE_VIEWPORT_SNAPSHOT.with(|cell| *cell.borrow_mut() = updated);
-        updated.scroll_col
+        self.diff_viewport.scroll_horizontal(delta_cols)
     }
 
     /// Toggles soft word wrap for the Diff viewer and resets horizontal scrolling when enabled.
-    #[allow(
-        dead_code,
-        reason = "Exposed for Integration Owner word-wrap toggle routing"
-    )]
     pub(crate) fn toggle_word_wrap(&mut self) -> bool {
-        let key = controller_key(self);
-        let updated = VIEWPORT_STATES.with(|map| {
-            let mut map = map.borrow_mut();
-            let entry = map.entry(key).or_default();
-            entry.toggle_word_wrap();
-            *entry
-        });
-        ACTIVE_VIEWPORT_SNAPSHOT.with(|cell| *cell.borrow_mut() = updated);
+        let wrapped = self.diff_viewport.toggle_word_wrap();
         self.clamp_diff_scroll();
-        updated.word_wrap
+        wrapped
     }
 
     /// Explicitly sets soft word wrap for the Diff viewer.
     #[allow(
         dead_code,
-        reason = "Public helper ready for settings sync and Integration Owner wiring"
+        reason = "Retained for settings synchronization of Diff soft wrap"
     )]
     pub(crate) fn set_diff_word_wrap(&mut self, enabled: bool) {
-        let key = controller_key(self);
-        let updated = VIEWPORT_STATES.with(|map| {
-            let mut map = map.borrow_mut();
-            let entry = map.entry(key).or_default();
-            entry.set_word_wrap(enabled);
-            *entry
-        });
-        ACTIVE_VIEWPORT_SNAPSHOT.with(|cell| *cell.borrow_mut() = updated);
+        self.diff_viewport.set_word_wrap(enabled);
         self.clamp_diff_scroll();
     }
 
     /// Resets horizontal scrolling back to column 0 while preserving the user's wrap toggle.
     pub(super) fn reset_diff_horizontal_scroll(&mut self) {
-        let key = controller_key(self);
-        let updated = VIEWPORT_STATES.with(|map| {
-            let mut map = map.borrow_mut();
-            let entry = map.entry(key).or_default();
-            entry.reset_scroll_col();
-            *entry
-        });
-        ACTIVE_VIEWPORT_SNAPSHOT.with(|cell| *cell.borrow_mut() = updated);
+        self.diff_viewport.reset_scroll_col();
     }
 
     /// Explicitly expands one collapsed unchanged fold block without losing viewport position.
@@ -327,7 +232,7 @@ impl GitLogController {
     /// `None` if `fold_id` does not exist in the active diff document.
     #[allow(
         dead_code,
-        reason = "Exposed for Integration Owner clickable fold routing"
+        reason = "Exposed for clickable fold expansion verification and callers"
     )]
     pub(crate) fn expand_diff_fold(&mut self, fold_id: u64) -> Option<bool> {
         let (prev_id, prev_idx) = (self.diff_active_hunk_id, self.diff_active_hunk);
@@ -367,22 +272,16 @@ impl GitLogController {
     }
 
     /// Navigates to the next visible hunk (`F7`) and scrolls it into view with context.
-    #[allow(dead_code, reason = "Exposed for Integration Owner F7 key routing")]
     pub(crate) fn next_hunk(&mut self) {
         self.step_hunk(1);
     }
 
     /// Navigates to the previous visible hunk (`Shift+F7`) and scrolls it into view with context.
-    #[allow(
-        dead_code,
-        reason = "Exposed for Integration Owner Shift+F7 key routing"
-    )]
     pub(crate) fn prev_hunk(&mut self) {
         self.step_hunk(-1);
     }
 
     /// Returns the source jump target `(relative_path, line_1based, col_1based)` for `F4`.
-    #[allow(dead_code, reason = "Exposed for Integration Owner F4 key routing")]
     pub(crate) fn jump_to_source_location(&self) -> Option<(String, u64, u64)> {
         let doc = self.diff_doc.as_ref()?;
         let rows = doc.visible_rows();
@@ -396,13 +295,5 @@ impl GitLogController {
             self.diff_layout,
         )?;
         Some((doc.path().to_owned(), line, col))
-    }
-
-    /// Releases thread-local viewport state when a controller is dropped in long-lived sessions.
-    pub(super) fn clear_viewport_entry(&self) {
-        let key = controller_key(self);
-        VIEWPORT_STATES.with(|map| {
-            map.borrow_mut().remove(&key);
-        });
     }
 }

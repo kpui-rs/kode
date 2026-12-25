@@ -314,6 +314,16 @@ fn emit_file_row(
         writer.end();
 
         writer.text_static(row.child(6), git_style(context, status), entry.badge());
+        if state != StageCheckState::Conflict {
+            super::super::super::common::icon_button(
+                writer,
+                row.child(7),
+                context.styles.shell.git_diff.diff_icon_btn,
+                IconId::Trash,
+                context.styles.text.muted,
+                context.routes.extra_w9.commit_discard_file.bind(path_id),
+            );
+        }
     });
 }
 

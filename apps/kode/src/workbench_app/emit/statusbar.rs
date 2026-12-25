@@ -55,6 +55,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     context.view.diagnostics.warnings,
                     context.styles.text.warn,
                 );
+                emit_lsp_pill(writer, context);
             },
         );
         spacer(writer, context, node.child(5));
@@ -80,6 +81,23 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             },
         );
     });
+}
+
+/// Emits the clickable LSP status pill when the Wave 9 LSP bridge is attached.
+fn emit_lsp_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let Some(lsp_bridge) = context.lsp_bridge else {
+        return;
+    };
+    let pill = lsp_bridge.status_pill(
+        context.view.diagnostics.errors,
+        context.view.diagnostics.warnings,
+    );
+    super::overlays::lsp_popups::emit_lsp_status_pill(
+        writer,
+        &context.styles.lsp_popups,
+        &pill,
+        context.routes.lsp_w9.pill_click.bind(0),
+    );
 }
 
 /// Normalizes path separators into crisp ` › ` breadcrumb separators.

@@ -31,6 +31,8 @@ pub(crate) struct DiffViewData {
     pub(crate) file_index: usize,
     pub(crate) file_count: usize,
     pub(crate) scroll_row: usize,
+    pub(crate) scroll_col: usize,
+    pub(crate) word_wrap: bool,
     pub(crate) total_rows: usize,
     pub(crate) summary_notice: Option<String>,
     pub(crate) rows: Vec<kode_git::DiffViewRow>,

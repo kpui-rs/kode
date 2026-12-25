@@ -9,6 +9,7 @@ mod pointer_bridge;
 mod quick_open;
 mod terminal;
 mod w8_bridge;
+mod w9_bridge;
 mod wheel;
 
 pub(crate) use self::editor::{
@@ -18,14 +19,13 @@ pub(crate) use self::filter::reconcile_explorer_reveal;
 use self::filter::{
     editor_owns_input, handle_async_wake, handle_settings_search_key, handle_settings_search_text,
     is_blocked_editor_ctrl_key, is_single_control_char, is_suppressed_chord_text,
-    normalize_multiline_text,
+    normalize_multiline_text, restart_search,
 };
 pub(crate) use self::pointer_bridge::{PointerBridgeState, handle_event_with_ctx};
 use self::w8_bridge::dismiss_overlays;
 use super::controller::KodeWorkbench;
 use super::messages::WorkbenchState;
 use super::shell_state::{ActiveInput, PanelId};
-use kode_core::search::SearchQuery;
 use kpui::platform::PlatformEvent;
 
 const MOD_SHIFT: u16 = 1;
@@ -54,6 +54,17 @@ const DEFAULT_TAB_SPACES: u8 = 4;
 
 /// Applies one platform event to live workbench state and returns whether re-emit is required.
 pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
+    if let Some(handled) = w9_bridge::try_handle_w9_event(state, event, false) {
+        return handled;
+    }
+    handle_platform_event_without_w9(state, event)
+}
+
+/// Dispatches non-Wave-9 events (called directly by `pointer_bridge` after W9 already ran once).
+pub(super) fn handle_platform_event_without_w9(
+    state: &mut WorkbenchState,
+    event: &PlatformEvent,
+) -> bool {
     if let Some(handled) = w8_bridge::try_handle_w8_event(state, event) {
         return handled;
     }
@@ -72,7 +83,10 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
             editor::handle_clipboard_write_result(state, window.raw(), *succeeded)
         }
         // Preedit composition updates are transient UI state and must never commit document edits.
-        PlatformEvent::ImeComposition { .. } => false,
+        PlatformEvent::ImeComposition { composition, .. } => {
+            state.ime_composing = !composition.is_empty();
+            false
+        }
         PlatformEvent::Focused { focused: false, .. } => {
             editor::handle_focus_lost_auto_save(state);
             wheel::handle_pointer_lifecycle(state, event)
@@ -286,7 +300,13 @@ fn handle_backspace(state: &mut WorkbenchState) -> bool {
                 .shell
                 .is_panel_effectively_visible(PanelId::Commit, diff) =>
         {
-            state.shell.commit_message.pop().is_some()
+            let popped = state.shell.commit_message.pop().is_some();
+            if popped {
+                state
+                    .amend_draft
+                    .mark_draft_edited(&state.shell.commit_message);
+            }
+            popped
         }
         ActiveInput::Editor if editor_owns_input(state) => {
             let result = state
@@ -322,6 +342,9 @@ fn handle_enter(state: &mut WorkbenchState) -> bool {
                 .is_panel_effectively_visible(PanelId::Commit, diff) =>
         {
             state.shell.commit_message.push('\n');
+            state
+                .amend_draft
+                .mark_draft_edited(&state.shell.commit_message);
             true
         }
         ActiveInput::Editor if editor_owns_input(state) => editor::handle_editor_enter(state),
@@ -420,6 +443,9 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
                 return false;
             }
             state.shell.commit_message.push_str(&filtered);
+            state
+                .amend_draft
+                .mark_draft_edited(&state.shell.commit_message);
             true
         }
         ActiveInput::Editor if editor_owns_input(state) => {
@@ -461,17 +487,4 @@ fn move_cursor_edge(state: &mut WorkbenchState, to_end: bool) -> bool {
     controller.set_cursor_column_edge(to_end);
     state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
     true
-}
-
-/// Starts or clears the workspace search generation from the live shell fields.
-fn restart_search(state: &mut WorkbenchState) {
-    let query = SearchQuery::new(state.shell.search_query.clone())
-        .with_case_sensitive(state.shell.search_case_sensitive)
-        .with_whole_word(state.shell.search_whole_word)
-        .with_regex(state.shell.search_regex);
-    if let Ok(mut controller) = state.controller.try_borrow_mut()
-        && let Err(error) = controller.search_with_options(query)
-    {
-        state.shell.notice = Some(error);
-    }
 }

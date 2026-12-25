@@ -51,6 +51,9 @@ pub(crate) fn handle_event_with_ctx(
     ctx: &EventCtx<'_>,
     now_ms: u64,
 ) -> (bool, CaptureRequest) {
+    if let Some(handled) = super::w9_bridge::try_handle_w9_event(state, event, bridge.shift_held) {
+        return (handled, CaptureRequest::Keep);
+    }
     if let Some(handled) = super::w8_bridge::try_handle_w8_event(state, event) {
         return (handled, CaptureRequest::Keep);
     }
@@ -65,7 +68,8 @@ pub(crate) fn handle_event_with_ctx(
             false
         }
         PlatformEvent::ImeComposition { composition, .. } => {
-            handle_ime_composition_change(&mut bridge.editor, !composition.is_empty());
+            state.ime_composing = !composition.is_empty();
+            handle_ime_composition_change(&mut bridge.editor, state.ime_composing);
             false
         }
         PlatformEvent::PointerButton {
@@ -95,7 +99,7 @@ pub(crate) fn handle_event_with_ctx(
             } else {
                 CaptureRequest::Keep
             };
-            let base = super::handle_platform_event(state, event);
+            let base = super::handle_platform_event_without_w9(state, event);
             base || capture != CaptureRequest::Keep
         }
         PlatformEvent::KeyInput {
@@ -111,7 +115,7 @@ pub(crate) fn handle_event_with_ctx(
             {
                 handled
             } else {
-                super::handle_platform_event(state, event)
+                super::handle_platform_event_without_w9(state, event)
             }
         }
         PlatformEvent::TextInput { text, .. } => {
@@ -121,7 +125,7 @@ pub(crate) fn handle_event_with_ctx(
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
             handle_wheel(state, bridge.shift_held, delta.x.0, delta.y.0)
         }
-        _ => super::handle_platform_event(state, event),
+        _ => super::handle_platform_event_without_w9(state, event),
     };
     if state.window_id.is_defined() {
         sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
@@ -391,7 +395,7 @@ fn handle_text_with_ime(state: &mut WorkbenchState, text: &str, ime_composing: b
         }
         return super::editor::handle_editor_text_char(state, &filtered, ime_composing);
     }
-    super::handle_platform_event(
+    super::handle_platform_event_without_w9(
         state,
         &PlatformEvent::TextInput {
             window: state.window_id,

@@ -2,13 +2,11 @@
 
 //! Race-safe Commit right-click context menu execution, reset guard, and Continue/Abort ops.
 
-#![allow(
-    dead_code,
-    reason = "Exposed for Wave 9 Integration Owner wiring into shared messages.rs and controller.rs."
-)]
-
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static NEXT_RESET_REF_SEQ: AtomicU64 = AtomicU64::new(1);
 
 use kode_git::{GitCliRepo, RepoOpState, detect_repo_op_state};
 
@@ -105,11 +103,13 @@ pub(crate) fn run_git_op(repo: &GitCliRepo, args: &[&str]) -> Result<(bool, Stri
 
 /// Creates a recoverable backup ref pointing at current `HEAD` prior to destructive reset.
 pub(crate) fn create_pre_reset_backup_ref(repo: &GitCliRepo) -> Result<String, String> {
-    let ts = SystemTime::now()
+    let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let ref_name = format!("refs/kode-backups/pre-reset-{ts}");
+        .unwrap_or_default();
+    let ts = dur.as_secs();
+    let nanos = dur.subsec_nanos();
+    let seq = NEXT_RESET_REF_SEQ.fetch_add(1, Ordering::Relaxed);
+    let ref_name = format!("refs/kode-backups/pre-reset-{ts}-{nanos:09}-{seq}");
     let (ok, stderr) = run_git_op(repo, &["update-ref", &ref_name, "HEAD"])?;
     if !ok {
         return Err(if stderr.is_empty() {

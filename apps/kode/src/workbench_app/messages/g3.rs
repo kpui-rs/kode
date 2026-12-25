@@ -25,6 +25,8 @@ pub(crate) enum G3Command {
     DiffPageDown,
     DiffStageActiveHunk,
     DiffRevertActiveHunk,
+    DiffToggleWordWrap,
+    DiffJumpToSource,
     GitLogRefresh,
     GitLogFetch,
     GitLogLocateHead,
@@ -81,8 +83,10 @@ impl G3Command {
             Self::GitLogClearFilters => 167,
             Self::GitLogClearConsole => 168,
             Self::DiffPageDown => 169,
+            Self::DiffToggleWordWrap => 170,
             Self::DiffStageActiveHunk => 171,
             Self::DiffRevertActiveHunk => 172,
+            Self::DiffJumpToSource => 179,
             Self::GitLogGraphScrollUp => 173,
             Self::GitLogGraphScrollDown => 174,
             Self::GitLogGraphPageUp => 175,
@@ -125,8 +129,10 @@ impl G3Command {
             167 => Self::GitLogClearFilters,
             168 => Self::GitLogClearConsole,
             169 => Self::DiffPageDown,
+            170 => Self::DiffToggleWordWrap,
             171 => Self::DiffStageActiveHunk,
             172 => Self::DiffRevertActiveHunk,
+            179 => Self::DiffJumpToSource,
             173 => Self::GitLogGraphScrollUp,
             174 => Self::GitLogGraphScrollDown,
             175 => Self::GitLogGraphPageUp,
@@ -163,11 +169,28 @@ pub(super) fn reduce_g3(
         WorkbenchMsg::GitLogSelectParent(index) => {
             super::reduce::with_controller(state, |c| c.git_log_mut().select_parent(index as usize))
         }
-        WorkbenchMsg::GitLogOpenCommitFile(index) => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().open_commit_file_by_index(index as usize)?;
-            c.sync_diff_active();
-            Ok(())
-        }),
+        WorkbenchMsg::GitLogOpenCommitFile(raw_payload) => {
+            super::reduce::with_controller(state, |c| {
+                let expected_gen = raw_payload >> 32;
+                if expected_gen != 0 || c.git_log().is_virtual_row_selected() {
+                    let file_index = (raw_payload & 0xFFFF_FFFF) as usize;
+                    let current_low_gen = c.git_log().repo_gen() & 0xFFFF_FFFF;
+                    if expected_gen == 0 || expected_gen != current_low_gen {
+                        return Err("未提交更改快照已过期，请刷新后重试".to_owned());
+                    }
+                    let req = c
+                        .git_log()
+                        .virtual_row_diff_request(file_index, c.git_log().repo_gen())?;
+                    c.git_log_mut()
+                        .open_diff_path(&req.path, req.compare_mode)?;
+                } else {
+                    c.git_log_mut()
+                        .open_commit_file_by_index(raw_payload as usize)?;
+                }
+                c.sync_diff_active();
+                Ok(())
+            })
+        }
         WorkbenchMsg::GitLogToggleDir(path_id) => toggle_log_dir(state, path_id),
         _ => Ok(()),
     }
@@ -245,6 +268,11 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
             }
             Ok(())
         }
+        G3Command::DiffToggleWordWrap => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().toggle_word_wrap();
+            Ok(())
+        }),
+        G3Command::DiffJumpToSource => super::reduce_w9::jump_diff_to_source(state),
         other => reduce_git_log_command(state, other),
     }
 }

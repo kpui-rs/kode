@@ -6,6 +6,7 @@ mod branch;
 mod close;
 pub(crate) mod context_menu;
 mod explorer_menu;
+pub(crate) mod lsp_popups;
 mod menu;
 pub(crate) mod project_switcher;
 mod prompt;
@@ -69,7 +70,75 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         match_highlight_style: Some(context.styles.shell.editor.selection_bg),
     };
     quick_open::emit(writer, context, &context.shell.w6.quick_open, qo_actions);
+    emit_lsp_overlays(writer, context);
+    super::bottom::git_log::emit_overlays(writer, context);
     settings::emit(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);
+}
+
+/// Computes an approximate caret anchor inside the active editor pane for LSP popups.
+fn editor_caret_anchor(context: &RenderContext<'_>) -> kpui::prelude::Point<kpui::prelude::Px> {
+    let left_offset = if context.left_visible {
+        38.0 + 270.0
+    } else {
+        38.0
+    };
+    let line_offset = context
+        .view
+        .cursor_line
+        .saturating_sub(context.shell.editor_scroll_line.max(1));
+    let x = left_offset + 56.0 + context.view.cursor_column.saturating_sub(1) as f32 * 7.8;
+    let y = 34.0 + 34.0 + 22.0 + line_offset as f32 * 22.0;
+    kpui::prelude::Point::new(
+        kpui::prelude::Px(x.clamp(
+            left_offset + 16.0,
+            (context.viewport.width.0 - 40.0).max(80.0),
+        )),
+        kpui::prelude::Px(y.clamp(68.0, (context.viewport.height.0 - 40.0).max(90.0))),
+    )
+}
+
+/// Emits active LSP hover card, completion list, and binary trust consent dialog.
+fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let Some(lsp_bridge) = context.lsp_bridge else {
+        return;
+    };
+    let lsp_styles = &context.styles.lsp_popups;
+    if let Some(hover) = lsp_bridge.active_hover() {
+        let anchor = kpui::prelude::Point::new(
+            kpui::prelude::Px(hover.anchor_x as f32),
+            kpui::prelude::Px(hover.anchor_y as f32),
+        );
+        lsp_popups::emit_hover_card(
+            writer,
+            context,
+            lsp_styles,
+            &hover.card.blocks,
+            anchor,
+            context.routes.lsp_w9.close_popups.bind(0),
+        );
+    }
+    if lsp_bridge.completion().is_open() {
+        let anchor = editor_caret_anchor(context);
+        lsp_popups::emit_completion_popup(
+            writer,
+            context,
+            lsp_styles,
+            lsp_bridge.completion(),
+            anchor,
+            context.routes.lsp_w9.accept_completion,
+            context.routes.lsp_w9.close_popups.bind(0),
+        );
+    }
+    if let Some(prompt) = lsp_bridge.pending_trust_prompt() {
+        lsp_popups::emit_trust_consent_dialog(
+            writer,
+            context,
+            lsp_styles,
+            prompt,
+            context.routes.lsp_w9.trust_approve.bind(0),
+            context.routes.lsp_w9.trust_dismiss.bind(0),
+        );
+    }
 }

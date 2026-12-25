@@ -37,7 +37,7 @@ pub(crate) struct ToolbarBudgetInput {
 /// Computes the available filename character budget for the single-row Diff toolbar.
 ///
 /// Subtracts live dock chrome, navigation buttons, revision badges, stats, action chips, and
-/// trailing icon controls so long paths truncate cleanly instead of overlapping `当前提交`.
+/// trailing icon controls so long paths truncate cleanly instead of overlapping revision badges.
 pub(crate) fn toolbar_path_max_chars(input: ToolbarBudgetInput) -> usize {
     if !input.viewport_width.is_finite() {
         return MIN_TOOLBAR_PATH_CHARS;

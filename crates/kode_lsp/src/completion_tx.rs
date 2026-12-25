@@ -385,6 +385,13 @@ impl CompletionPopupState {
         }
     }
 
+    /// Moves selection directly to `index`, clamped to the currently visible item range.
+    pub fn select_index(&mut self, index: usize) {
+        if !self.visible_indices.is_empty() {
+            self.selected = index.min(self.visible_indices.len() - 1);
+        }
+    }
+
     /// Returns all currently visible completion items in ranked order.
     #[must_use]
     pub fn visible_items(&self) -> Vec<&CompletionEditItem> {

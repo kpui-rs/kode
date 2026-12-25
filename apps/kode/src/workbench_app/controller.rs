@@ -16,6 +16,7 @@ pub(crate) mod split_groups;
 mod view;
 mod w8_split_view;
 mod w8_state;
+mod w9_state;
 mod workspace;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -40,7 +41,10 @@ use kode_core::workspace::{
 use kode_terminal::driver::TerminalTransport;
 
 use self::cursor::ViewCursorState;
-pub(crate) use self::git_log::{DiffViewData, GitLogController, GitLogViewData};
+pub(crate) use self::git_log::{
+    CommitMenuExecution, DIFF_HORIZONTAL_SCROLL_COLS, DiffViewData, GitLogController,
+    GitLogViewData,
+};
 #[cfg(test)]
 pub(crate) use self::view::explorer_visible_rows;
 pub(crate) use self::view::{editor_line_budget, terminal_visible_rows_for_area};

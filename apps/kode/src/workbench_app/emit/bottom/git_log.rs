@@ -14,9 +14,9 @@ pub(crate) use self::graph_lanes_ui::{LaneCellKind, lane_cells_for_row};
 use kode_git::{GitRefEntry, GitRefKind};
 use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
 
+pub(crate) use self::popups::GitLogW9Routes;
 use self::popups::{
-    GitLogW9Routes, emit_commit_context_menu, emit_destructive_reset_dialog,
-    emit_filter_dropdown_popup,
+    emit_commit_context_menu, emit_destructive_reset_dialog, emit_filter_dropdown_popup,
 };
 use super::super::common::{RenderContext, command_action, g3_action, icon_button, key, spacer};
 use crate::workbench_app::messages::{Command, G3Command};
@@ -87,7 +87,7 @@ pub(crate) const fn rail_icon_specs() -> [RailIconSpec; 8] {
 
 /// Emits the complete 3-pane Git Log workbench inside the bottom `Git` tool body.
 pub(super) fn emit_log(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    emit_log_with_routes(writer, context, GitLogW9Routes::default());
+    emit_log_with_routes(writer, context, context.routes.git_log_w9);
 }
 
 /// Emits the 3-pane Git Log workbench with optional Wave 9 popup/menu route bindings.
@@ -97,7 +97,6 @@ pub(crate) fn emit_log_with_routes(
     w9_routes: GitLogW9Routes,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let data = &context.view.git_log;
     let root = key("kode/git_log/root");
     writer.container(root, styles.log_root, |writer| {
         emit_vertical_rail(writer, context, root.child(1));
@@ -112,22 +111,40 @@ pub(crate) fn emit_log_with_routes(
         writer.begin_container(root.child(6), styles.diff_divider_v);
         writer.end();
         details_pane::emit(writer, context, root.child(7));
-        if data.active_dropdown.is_open() {
-            emit_filter_dropdown_popup(
-                writer,
-                context,
-                root.child(8),
-                data.active_dropdown,
-                w9_routes,
-            );
-        }
-        if let Some(menu_state) = data.commit_menu.as_ref() {
-            emit_commit_context_menu(writer, context, root.child(9), menu_state, w9_routes);
-        }
-        if let Some(guard) = data.destructive_guard.as_ref() {
-            emit_destructive_reset_dialog(writer, context, root.child(10), guard, w9_routes);
-        }
     });
+}
+
+/// Emits floating Git Log filter dropdown, commit context menu, and destructive reset dialog.
+pub(crate) fn emit_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let data = &context.view.git_log;
+    let w9_routes = context.routes.git_log_w9;
+    if data.active_dropdown.is_open() {
+        emit_filter_dropdown_popup(
+            writer,
+            context,
+            key("kode/git_log/dropdown_overlay"),
+            data.active_dropdown,
+            w9_routes,
+        );
+    }
+    if let Some(menu_state) = data.commit_menu.as_ref() {
+        emit_commit_context_menu(
+            writer,
+            context,
+            key("kode/git_log/commit_menu_overlay"),
+            menu_state,
+            w9_routes,
+        );
+    }
+    if let Some(guard) = data.destructive_guard.as_ref() {
+        emit_destructive_reset_dialog(
+            writer,
+            context,
+            key("kode/git_log/reset_dialog_overlay"),
+            guard,
+            w9_routes,
+        );
+    }
 }
 
 /// Emits the bounded, secret-redacted `Console` audit tab.

@@ -74,13 +74,17 @@ pub(crate) fn reduce_workbench(
             Ok(())
         }
         WorkbenchMsg::Noop => Ok(()),
-        other => match super::reduce_w8::try_reduce_w8(&mut state.0, other) {
+        other => match super::reduce_w9::try_reduce_w9(&mut state.0, other) {
             Ok(None) => Ok(()),
             Err(error) => Err(error),
-            Ok(Some(next)) => match try_reduce_p1(&mut state.0, next) {
-                Ok(Some(rest)) => reduce_tool_message(&mut state.0, rest),
+            Ok(Some(next)) => match super::reduce_w8::try_reduce_w8(&mut state.0, next) {
                 Ok(None) => Ok(()),
                 Err(error) => Err(error),
+                Ok(Some(rest)) => match try_reduce_p1(&mut state.0, rest) {
+                    Ok(Some(tail)) => reduce_tool_message(&mut state.0, tail),
+                    Ok(None) => Ok(()),
+                    Err(error) => Err(error),
+                },
             },
         },
     };
@@ -156,7 +160,9 @@ fn reduce_document_message(
             state.shell.close_popup();
             state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
-            super::reduce_tools::open_file(state, id)
+            let res = super::reduce_tools::open_file(state, id);
+            super::reduce_w9::sync_lsp_active_doc(state);
+            res
         }
         WorkbenchMsg::OpenLocation(id) => {
             state.shell.close_popup();
@@ -169,13 +175,15 @@ fn reduce_document_message(
             state.shell.close_popup();
             state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
-            with_controller(state, |controller| {
+            let res = with_controller(state, |controller| {
                 if controller.is_diff_toolbar_active() {
                     controller.git_log_mut().close_diff();
                     controller.sync_diff_active();
                 }
                 controller.activate_view(view)
-            })
+            });
+            super::reduce_w9::sync_lsp_active_doc(state);
+            res
         }
         WorkbenchMsg::CloseTab(view) => {
             state.shell.tab_overflow_page = 0;

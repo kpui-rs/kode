@@ -99,6 +99,10 @@ fn emit_new_branch_section(writer: &mut SlotWriter, context: &RenderContext<'_>,
     }
     let form = node.child(2);
     writer.container(form, context.styles.shell.dock.commit_footer, |writer| {
+        if let Some((_, short_oid)) = context.shell.w6.pending_branch_base.as_ref() {
+            let base_label = format!("基于提交 {short_oid}");
+            writer.text_styled(form.child(10), context.styles.text.accent, &base_label);
+        }
         writer.begin_container(form.child(1), context.styles.shell.dock.input);
         writer.on_click(command_action(context, Command::Noop));
         if context.shell.new_branch_name.is_empty() {
@@ -177,13 +181,19 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
     if !local.is_empty() {
         writer.text_static(node.child(1), context.styles.text.dim, "本地分支");
         for (index, branch) in local.into_iter().enumerate() {
-            emit_branch_row(writer, context, node.child(10 + index as u64), branch);
+            emit_branch_row(writer, context, node.child(10 + index as u64), branch, true);
         }
     }
     if !remote.is_empty() {
         writer.text_static(node.child(100), context.styles.text.dim, "远程分支");
         for (index, branch) in remote.into_iter().enumerate() {
-            emit_branch_row(writer, context, node.child(110 + index as u64), branch);
+            emit_branch_row(
+                writer,
+                context,
+                node.child(110 + index as u64),
+                branch,
+                false,
+            );
         }
     }
     if context.view.branches.local().is_empty() && context.view.branches.remote().is_empty() {
@@ -202,6 +212,7 @@ fn emit_branch_row(
     context: &RenderContext<'_>,
     row: NodeKey,
     branch: &BranchEntry,
+    is_local: bool,
 ) {
     let ref_id = context.intern(branch.full_ref());
     let name_style = if branch.is_current() {
@@ -217,16 +228,18 @@ fn emit_branch_row(
     }
     let has_sync = branch.ahead() > 0 || branch.behind() > 0;
     let has_wt = branch.occupied_by_other_worktree();
-    let max_name_chars = match (has_sync, has_wt) {
-        (true, true) => 16,
-        (true, false) | (false, true) => 22,
-        (false, false) => 30,
+    let show_local_ops = is_local && !branch.is_current() && !has_wt;
+    let max_name_chars = match (has_sync, has_wt, show_local_ops) {
+        (_, _, true) => 16,
+        (true, true, false) => 16,
+        (true, false, false) | (false, true, false) => 22,
+        (false, false, false) => 30,
     };
     let display_name = truncate_branch_name(branch.name(), max_name_chars);
     let marker = if branch.is_current() { "●" } else { " " };
     writer.text_static(row.child(1), name_style, marker);
     writer.text_styled(row.child(2), name_style, &display_name);
-    if has_sync || has_wt {
+    if has_sync || has_wt || show_local_ops {
         spacer(writer, context, row.child(3));
     }
     if has_sync {
@@ -235,6 +248,24 @@ fn emit_branch_row(
     }
     if has_wt {
         writer.text_static(row.child(5), context.styles.text.warn, "WT");
+    }
+    if show_local_ops {
+        super::super::common::icon_button(
+            writer,
+            row.child(6),
+            context.styles.shell.git_diff.diff_icon_btn,
+            IconId::GitPull,
+            context.styles.text.muted,
+            context.routes.extra_w9.branch_merge.bind(ref_id),
+        );
+        super::super::common::icon_button(
+            writer,
+            row.child(7),
+            context.styles.shell.git_diff.diff_icon_btn,
+            IconId::Trash,
+            context.styles.text.muted,
+            context.routes.extra_w9.branch_delete.bind(ref_id),
+        );
     }
     writer.end();
 }

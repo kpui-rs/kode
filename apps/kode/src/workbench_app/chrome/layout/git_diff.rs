@@ -36,6 +36,8 @@ pub(crate) struct GitDiffStyles {
     pub(crate) diff_half_pane_del: StyleId,
     pub(crate) diff_half_pane_mod: StyleId,
     pub(crate) diff_half_pane_gap: StyleId,
+    pub(crate) diff_intraline_add_bg: StyleId,
+    pub(crate) diff_intraline_del_bg: StyleId,
     pub(crate) diff_fold_bar: StyleId,
     pub(crate) diff_pane: StyleId,
     pub(crate) diff_gutter: StyleId,
@@ -137,6 +139,8 @@ struct DiffStyleGroup {
     half_pane_del: StyleId,
     half_pane_mod: StyleId,
     half_pane_gap: StyleId,
+    intraline_add_bg: StyleId,
+    intraline_del_bg: StyleId,
     fold_bar: StyleId,
     pane: StyleId,
     gutter: StyleId,
@@ -170,6 +174,8 @@ pub(crate) fn register(
         diff_half_pane_del: diff.half_pane_del,
         diff_half_pane_mod: diff.half_pane_mod,
         diff_half_pane_gap: diff.half_pane_gap,
+        diff_intraline_add_bg: diff.intraline_add_bg,
+        diff_intraline_del_bg: diff.intraline_del_bg,
         diff_fold_bar: diff.fold_bar,
         diff_pane: diff.pane,
         diff_gutter: diff.gutter,
@@ -212,6 +218,8 @@ fn register_diff_styles(
     let del_bg = tint(colors.git_d, 34);
     let mod_bg = tint(colors.git_m, 28);
     let gap_bg = tint(colors.text_dim, 16);
+    let intraline_add = tint(colors.git_a, 82);
+    let intraline_del = tint(colors.git_d, 82);
     let pane_l = pad_row(grow_min_zero(), row_h, 4.0, 6.0, 0.0);
     let gutter_l =
         pad_row(fixed(42.0), row_h, 4.0, 6.0, 0.0).with_justify_content(JustifyContent::End);
@@ -243,6 +251,8 @@ fn register_diff_styles(
         half_pane_del: half_pane_style(setup, del_bg, fg)?,
         half_pane_mod: half_pane_style(setup, mod_bg, fg)?,
         half_pane_gap: half_pane_style(setup, gap_bg, colors.text_dim)?,
+        intraline_add_bg: intern_bg_only(setup, intraline_add)?,
+        intraline_del_bg: intern_bg_only(setup, intraline_del)?,
         fold_bar: intern(
             setup,
             StyleEntry::new()
@@ -339,6 +349,17 @@ fn pad_row(width: Sizing, height: f32, left: f32, right: f32, gap: f32) -> Layou
         AlignItems::Center,
     )
     .with_gap(Px(gap))
+}
+
+fn intern_bg_only(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    background: Color,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_paint(PaintStyle::new().with_background(ColorVal::literal(background))),
+    )
 }
 
 fn tint(base: Color, alpha: u8) -> Color {

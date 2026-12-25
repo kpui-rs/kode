@@ -2,11 +2,6 @@
 
 //! Branch delete and merge preflight validators and checked execution helpers.
 
-#![allow(
-    dead_code,
-    reason = "Exposed for Wave 9 Integration Owner wiring into shared messages.rs and controller.rs."
-)]
-
 use std::process::Command;
 
 use kode_git::{

@@ -118,8 +118,8 @@ pub(super) fn row_intraline_highlights(
     compute_line_intraline_highlights(
         old.text(),
         new.text(),
-        styles.diff_half_pane_del,
-        styles.diff_half_pane_add,
+        styles.diff_intraline_del_bg,
+        styles.diff_intraline_add_bg,
     )
 }
 

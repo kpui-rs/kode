@@ -2,6 +2,19 @@
 
 //! Control-character suppression and multiline text normalization for keyboard routing.
 
+/// Starts or clears the workspace search generation from the live shell fields.
+pub(super) fn restart_search(state: &mut super::WorkbenchState) {
+    let query = kode_core::search::SearchQuery::new(state.shell.search_query.clone())
+        .with_case_sensitive(state.shell.search_case_sensitive)
+        .with_whole_word(state.shell.search_whole_word)
+        .with_regex(state.shell.search_regex);
+    if let Ok(mut controller) = state.controller.try_borrow_mut()
+        && let Err(error) = controller.search_with_options(query)
+    {
+        state.shell.notice = Some(error);
+    }
+}
+
 /// Returns whether `text` is the translated ASCII char or control byte of a Ctrl chord.
 pub(super) fn is_suppressed_chord_text(text: &str, chord_char: char) -> bool {
     let mut chars = text.chars();
