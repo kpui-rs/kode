@@ -17,6 +17,22 @@ const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 impl KodeWorkbench {
     /// Opens one canonical file beneath the workspace root and focuses its authoritative view.
     pub(crate) fn open_file(&mut self, relative_path: &str) -> Result<OpenDocument, String> {
+        self.open_file_inner(relative_path, true)
+    }
+
+    /// Opens a startup file without blocking the UI thread on synchronous Git status/diff calls.
+    pub(super) fn open_file_deferred_git(
+        &mut self,
+        relative_path: &str,
+    ) -> Result<OpenDocument, String> {
+        self.open_file_inner(relative_path, false)
+    }
+
+    fn open_file_inner(
+        &mut self,
+        relative_path: &str,
+        sync_git: bool,
+    ) -> Result<OpenDocument, String> {
         let requested = self.root.join(relative_path);
         let path = std::fs::canonicalize(&requested)
             .map_err(|error| format!("document could not be opened: {error}"))?;
@@ -32,7 +48,7 @@ impl KodeWorkbench {
             .registry
             .open_file(&path, relative)
             .map_err(|error| format!("document buffer could not be opened: {error}"))?;
-        self.refresh_active_document()?;
+        self.refresh_active_document_with_git(sync_git)?;
         self.sync_cursor_from_active_view();
         Ok(opened)
     }
@@ -303,6 +319,10 @@ impl KodeWorkbench {
 
     /// Refreshes editor, LSP, and explicit Git projections after an open or view switch.
     fn refresh_active_document(&mut self) -> Result<(), String> {
+        self.refresh_active_document_with_git(true)
+    }
+
+    fn refresh_active_document_with_git(&mut self, sync_git: bool) -> Result<(), String> {
         let Some(document_id) = self.registry.active_document_id() else {
             self.editor.clear();
             self.lsp.clear_stamp();
@@ -317,7 +337,11 @@ impl KodeWorkbench {
             let grammar_generation = self.editor.grammar_generation();
             self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
         }
-        self.refresh_git_document(document_id);
+        if sync_git {
+            self.refresh_git_document(document_id);
+        } else {
+            self.git_refresh_dirty = true;
+        }
         Ok(())
     }
 
