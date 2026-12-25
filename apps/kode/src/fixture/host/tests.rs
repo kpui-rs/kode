@@ -350,6 +350,7 @@ struct SpriteRecordingHost {
     uploads: Vec<(kpui::types::ScopeId, u16, u32, usize)>,
     evictions: Vec<Vec<u16>>,
     releases: Vec<kpui::types::ScopeId>,
+    accessibility: Vec<kpui::host::SemanticControl>,
 }
 
 impl RuntimeHost for SpriteRecordingHost {
@@ -386,6 +387,13 @@ impl RuntimeHost for SpriteRecordingHost {
         self.releases.push(scope);
         1
     }
+    fn publish_accessibility_snapshot(
+        &mut self,
+        controls: &[kpui::host::SemanticControl],
+    ) -> Result<(), HostError> {
+        self.accessibility.extend_from_slice(controls);
+        Ok(())
+    }
     fn capabilities(&self) -> HostCapabilities {
         HostCapabilities::default()
     }
@@ -415,4 +423,23 @@ fn workbench_host_forwards_sprite_page_lifecycle_to_inner() {
     assert_eq!(host.inner.uploads, vec![(scope, 2, 3, 4)]);
     assert_eq!(host.inner.evictions, vec![vec![2]]);
     assert_eq!(host.inner.releases, vec![scope]);
+}
+
+#[test]
+fn workbench_host_forwards_accessibility_snapshot_to_inner() {
+    let mut host = WorkbenchHost::new(SpriteRecordingHost::default(), WindowId::INVALID);
+    let node_id = kpui::types::NodeId::new(19, std::num::NonZeroU32::MIN);
+    let control = kpui::host::SemanticControl {
+        node_id,
+        name: "Project".to_owned(),
+        bounds: Rect {
+            origin: kpui::types::Point::new(DevicePx(4), DevicePx(40)),
+            size: Size::new(DevicePx(32), DevicePx(32)),
+        },
+        focusable: true,
+        enabled: true,
+    };
+    host.publish_accessibility_snapshot(std::slice::from_ref(&control))
+        .unwrap_or_else(|e| panic!("accessibility forward failed: {e}"));
+    assert_eq!(host.inner.accessibility, vec![control]);
 }
