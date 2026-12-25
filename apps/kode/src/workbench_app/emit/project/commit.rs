@@ -15,10 +15,10 @@ mod tests_wp_e2_ops;
 
 use self::actions::CommitE2Msg;
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
 
 use super::super::common::{
-    RenderContext, command_action, icon_button, icon_source_button, key, text_button,
+    RenderContext, command_action, icon_button_a11y, icon_source_button_a11y, key, text_button,
 };
 use crate::icons::KodeIcon;
 use crate::workbench_app::messages::Command;
@@ -52,31 +52,35 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
                         KodeIcon::GroupByStatus.source(),
                         Command::GroupByStatus,
                         active_group == CommitGroup::Status,
+                        "按状态分组",
                     ),
                     (
                         KodeIcon::GroupByDir.source(),
                         Command::GroupByDir,
                         active_group == CommitGroup::Directory,
+                        "按目录分组",
                     ),
                     (
                         KodeIcon::ListFlat.source(),
                         Command::GroupByFlat,
                         active_group == CommitGroup::Flat,
+                        "平铺列表",
                     ),
                 ];
-                for (index, (icon, command, active)) in items.into_iter().enumerate() {
+                for (index, (icon, command, active, label)) in items.into_iter().enumerate() {
                     let style = if active {
                         context.styles.text.accent
                     } else {
                         context.styles.text.muted
                     };
-                    icon_source_button(
+                    icon_source_button_a11y(
                         writer,
                         node.child(2 + index as u64),
                         context.styles.shell.controls.icon_button,
                         icon,
                         style,
                         command_action(context, command),
+                        (SemanticRole::ToggleButton, label),
                     );
                 }
             },
@@ -85,21 +89,22 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
             node.child(10),
             context.styles.shell.frame.topbar_group,
             |writer| {
-                for (index, (icon, command)) in [
-                    (IconId::ExpandAll, Command::CommitExpandAll),
-                    (IconId::CollapseAll, Command::CommitCollapseAll),
-                    (IconId::Refresh, Command::CommitRefresh),
+                for (index, (icon, command, label)) in [
+                    (IconId::ExpandAll, Command::CommitExpandAll, "全部展开"),
+                    (IconId::CollapseAll, Command::CommitCollapseAll, "全部折叠"),
+                    (IconId::Refresh, Command::CommitRefresh, "刷新更改"),
                 ]
                 .into_iter()
                 .enumerate()
                 {
-                    icon_button(
+                    icon_button_a11y(
                         writer,
                         node.child(11 + index as u64),
                         context.styles.shell.controls.icon_button,
                         icon,
                         context.styles.text.muted,
                         command_action(context, command),
+                        (SemanticRole::Button, label),
                     );
                 }
             },

@@ -2,7 +2,7 @@
 
 //! Actionable stripe overflow, topbar (`☰`/project/branch), and Explorer `⋮` popups.
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 
@@ -57,6 +57,7 @@ fn emit_panel_row(
     let hidden = context.shell.placement(panel).hidden;
     writer.begin_container(node, context.styles.shell.dock.tree_row);
     writer.on_click(panel_action(context, panel));
+    writer.a11y(SemanticRole::MenuItem, panel.label());
     writer.icon_source(node.child(1), panel.icon_source(), context.styles.text.muted);
     writer.text_styled(node.child(2), context.styles.text.body, panel.label());
     writer.container(
@@ -249,6 +250,7 @@ fn emit_tab_overflow_popup(writer: &mut SlotWriter, context: &RenderContext<'_>,
         let row = menu.child(10 + slot as u64);
         writer.begin_container(row, context.styles.shell.controls.menu_item);
         writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
+        writer.a11y(SemanticRole::MenuItem, &label);
         writer.icon(row.child(1), IconId::File, context.styles.text.muted);
         writer.text_styled(row.child(2), context.styles.text.body, &label);
         writer.end();

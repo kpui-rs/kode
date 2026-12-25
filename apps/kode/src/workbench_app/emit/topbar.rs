@@ -2,11 +2,11 @@
 
 //! Compact 34px v5 topbar with left 32px menu slot, project/branch pills, search, settings, and 28px controls.
 
-use kpui::prelude::{IconId, SlotWriter};
+use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 
-use super::common::{RenderContext, command_action, icon_button, key, spacer};
+use super::common::{RenderContext, command_action, icon_button_a11y, key, spacer};
 use crate::workbench_app::geometry::COMPACT_BRANCH_THRESHOLD;
 #[cfg(test)]
 use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX};
@@ -20,13 +20,14 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             key("kode/topbar/left"),
             styles.frame.topbar_group,
             |writer| {
-                icon_button(
+                icon_button_a11y(
                     writer,
                     key("kode/topbar/menu"),
                     styles.controls.icon_button,
                     IconId::Menu,
                     context.styles.text.inherit,
                     command_action(context, Command::ToggleMenuPopup),
+                    (SemanticRole::Button, "主菜单"),
                 );
                 emit_project_pill(writer, context);
                 if context.viewport.width.0 >= COMPACT_BRANCH_THRESHOLD {
@@ -35,58 +36,55 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             },
         );
         spacer(writer, context, key("kode/topbar/drag-space"));
-        writer.container(
-            key("kode/topbar/right"),
-            styles.frame.topbar_group,
-            |writer| {
-                icon_button(
-                    writer,
-                    key("kode/topbar/search"),
-                    styles.controls.icon_button,
-                    IconId::Search,
-                    context.styles.text.inherit,
-                    command_action(context, Command::OpenQuickOpenFiles),
-                );
-                icon_button(
-                    writer,
-                    key("kode/topbar/settings"),
-                    styles.controls.icon_button,
-                    IconId::Settings,
-                    context.styles.text.inherit,
-                    command_action(context, Command::ToggleSettings),
-                );
-                for (index, (icon, action, button_style)) in [
-                    (
-                        IconId::WindowMinimize,
-                        WindowAction::Minimize,
-                        styles.controls.window_button_min,
-                    ),
-                    (
-                        IconId::WindowMaximize,
-                        WindowAction::Maximize,
-                        styles.controls.window_button_max,
-                    ),
-                    (
-                        IconId::WindowClose,
-                        WindowAction::Close,
-                        styles.controls.window_close_button,
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    icon_button(
-                        writer,
-                        key("kode/topbar/window").child(index as u64),
-                        button_style,
-                        icon,
-                        context.styles.text.inherit,
-                        context.routes.window_action.bind(action.raw()),
-                    );
-                }
-            },
-        );
+        emit_trailing_controls(writer, context);
     });
+}
+
+/// Emits trailing Search, Settings, and native Minimize/Maximize/Close caption buttons.
+fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let styles = &context.styles.shell;
+    writer.container(
+        key("kode/topbar/right"),
+        styles.frame.topbar_group,
+        |writer| {
+            icon_button_a11y(
+                writer,
+                key("kode/topbar/search"),
+                styles.controls.icon_button,
+                IconId::Search,
+                context.styles.text.inherit,
+                command_action(context, Command::OpenQuickOpenFiles),
+                (SemanticRole::Button, "搜索文件"),
+            );
+            icon_button_a11y(
+                writer,
+                key("kode/topbar/settings"),
+                styles.controls.icon_button,
+                IconId::Settings,
+                context.styles.text.inherit,
+                command_action(context, Command::ToggleSettings),
+                (SemanticRole::Button, "设置"),
+            );
+            for (index, (icon, action, button_style, label)) in [
+                (IconId::WindowMinimize, WindowAction::Minimize, styles.controls.window_button_min, "最小化"),
+                (IconId::WindowMaximize, WindowAction::Maximize, styles.controls.window_button_max, "最大化"),
+                (IconId::WindowClose, WindowAction::Close, styles.controls.window_close_button, "关闭窗口"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                icon_button_a11y(
+                    writer,
+                    key("kode/topbar/window").child(index as u64),
+                    button_style,
+                    icon,
+                    context.styles.text.inherit,
+                    context.routes.window_action.bind(action.raw()),
+                    (SemanticRole::Button, label),
+                );
+            }
+        },
+    );
 }
 
 /// Emits the blue `[K]` badge, real project name, and project chevron when room allows.
@@ -95,6 +93,7 @@ fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/topbar/project");
     writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleProjectPopup));
+    writer.a11y(SemanticRole::Button, &format!("切换项目 {}", context.view.title));
     writer.begin_container(node.child(1), styles.controls.badge);
     writer.text_static(node.child(2), context.styles.text.white, "KO");
     writer.end();
@@ -140,6 +139,7 @@ fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/topbar/branch");
     writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleBranchPopup));
+    writer.a11y(SemanticRole::Button, &format!("切换分支 {}", context.view.branch));
     writer.icon_source(
         node.child(1),
         KodeIcon::GitBranch.source(),

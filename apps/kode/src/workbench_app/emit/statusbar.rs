@@ -14,7 +14,7 @@ pub(crate) mod types;
 #[cfg(test)]
 mod tests;
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
 
 use self::actions::StatusbarMsg;
 use self::breadcrumbs::{CollapsedSegment, collapse_breadcrumb_segments, parse_breadcrumb_segments};
@@ -146,6 +146,10 @@ fn emit_diagnostics_pill(
             .routes
             .statusbar
             .bind(StatusbarMsg::OpenProblems.encode()),
+    );
+    writer.a11y(
+        SemanticRole::Button,
+        &format!("诊断 {} 错误 {} 警告", snapshot.errors, snapshot.warnings),
     );
     writer.icon(node.child(1), IconId::ErrorCircle, err_style);
     writer.text_styled(node.child(2), err_style, &snapshot.errors.to_string());
@@ -339,6 +343,7 @@ fn emit_clickable_pill(
 ) {
     writer.begin_container(node, container_style);
     writer.on_click(action);
+    writer.a11y(SemanticRole::Button, label);
     writer.text_styled(node.child(1), text_style, label);
     writer.end();
 }

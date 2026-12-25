@@ -431,6 +431,7 @@ fn workbench_host_forwards_accessibility_snapshot_to_inner() {
     let node_id = kpui::types::NodeId::new(19, std::num::NonZeroU32::MIN);
     let control = kpui::host::SemanticControl {
         node_id,
+        role: kpui::prelude::SemanticRole::Button,
         name: "Project".to_owned(),
         bounds: Rect {
             origin: kpui::types::Point::new(DevicePx(4), DevicePx(40)),

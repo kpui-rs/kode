@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, key};
 use crate::workbench_app::lsp::ProblemItemView;
@@ -97,10 +97,12 @@ pub(crate) fn emit_problems_panel(
             };
             writer.begin_container(bar.child(1), context.styles.shell.git_diff.log_chip);
             writer.on_click(command_action(context, Command::ProblemsCurrent));
+            writer.a11y(SemanticRole::ToggleButton, "当前文件");
             writer.text_static(bar.child(1).child(1), cur_style, "当前文件");
             writer.end();
             writer.begin_container(bar.child(2), context.styles.shell.git_diff.log_chip);
             writer.on_click(command_action(context, Command::ProblemsProject));
+            writer.a11y(SemanticRole::ToggleButton, "工作区");
             writer.text_static(bar.child(2).child(1), ws_style, "工作区");
             writer.end();
             let counts = format!("{} 文件 · {} 项", grouped.len(), items.len());
@@ -153,6 +155,7 @@ fn emit_problem_row(
         item.line,
         item.column,
     )));
+    writer.a11y(SemanticRole::ListItem, &line_text);
     writer.text_styled(node.child(1), sev_style, if item.is_error { "⊘" } else { "△" });
     writer.text_styled(node.child(2), context.styles.text.body, &line_text);
     if let Some(action) = quick_fix_action {

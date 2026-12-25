@@ -15,7 +15,7 @@
 
 use kode_core::RecentWorkspaceEntry;
 use kpui::platform::PlatformCommand;
-use kpui::prelude::{BoundAction, IconId, NodeKey, Route, SlotWriter, WindowId};
+use kpui::prelude::{BoundAction, IconId, NodeKey, Route, SemanticRole, SlotWriter, WindowId};
 
 use super::super::common::{RenderContext, command_action, key, spacer};
 use super::context_menu::{AnchorSlot, emit_anchored_popup};
@@ -132,6 +132,7 @@ fn emit_open_folder_row(
     let action = open_folder.unwrap_or_else(|| command_action(context, Command::Noop));
     writer.begin_container(node, context.styles.shell.controls.menu_item);
     writer.on_click(action);
+    writer.a11y(SemanticRole::MenuItem, "打开文件夹");
     writer.icon(
         node.child(1),
         IconId::FolderOpen,
@@ -156,10 +157,12 @@ fn emit_recent_row(
     } else {
         context.styles.shell.controls.menu_item
     };
+    let display_name = truncate_display_name(&entry.display_name, MAX_DISPLAY_NAME_CHARS);
     writer.begin_container(row, container_style);
     if !active && let Some(route) = select_recent {
         writer.on_click(route.bind(path_id));
     }
+    writer.a11y(SemanticRole::ListItem, &entry.display_name);
     writer.icon(
         row.child(1),
         IconId::Folder,
@@ -169,7 +172,6 @@ fn emit_recent_row(
             context.styles.text.muted
         },
     );
-    let display_name = truncate_display_name(&entry.display_name, MAX_DISPLAY_NAME_CHARS);
     writer.text_styled(
         row.child(2),
         if active {
@@ -194,6 +196,7 @@ fn emit_utility_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, no
     let refresh = node.child(1);
     writer.begin_container(refresh, context.styles.shell.controls.menu_item);
     writer.on_click(command_action(context, Command::RefreshExplorer));
+    writer.a11y(SemanticRole::MenuItem, "刷新工作区");
     writer.icon(refresh.child(1), IconId::Refresh, context.styles.text.muted);
     writer.text_static(refresh.child(2), context.styles.text.body, "刷新工作区");
     writer.end();
@@ -201,6 +204,7 @@ fn emit_utility_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, no
     let settings = node.child(2);
     writer.begin_container(settings, context.styles.shell.controls.menu_item);
     writer.on_click(command_action(context, Command::ToggleSettings));
+    writer.a11y(SemanticRole::MenuItem, "打开设置");
     writer.icon(
         settings.child(1),
         IconId::Settings,
