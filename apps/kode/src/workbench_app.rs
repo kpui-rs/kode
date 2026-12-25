@@ -19,6 +19,7 @@ mod lsp;
 pub(crate) mod lsp_bridge;
 pub(crate) mod messages;
 mod model;
+pub(crate) mod navigation;
 pub(crate) mod picker;
 mod preview;
 pub(crate) mod quick_open;
