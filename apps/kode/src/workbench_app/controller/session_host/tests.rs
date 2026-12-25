@@ -1,0 +1,158 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! End-to-end persistence and recovery tests for `session_host`.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kode_buffer::ByteOffset;
+
+use super::super::KodeWorkbench;
+use super::{default_sessions_dir, workspace_session_paths};
+use crate::workbench_app::messages::chrome_layout::W10State;
+use crate::workbench_app::shell_state::ShellState;
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-feat6-wire-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn default_sessions_dir_is_disabled_under_tests() {
+    assert!(default_sessions_dir().is_none());
+}
+
+#[test]
+fn session_round_trip_restores_tabs_active_cursor_docks_and_split() {
+    let ws = Scratch::new("ws");
+    let store = Scratch::new("store");
+    let _ = fs::write(ws.0.join("alpha.rs"), "line1\nline2\nline3\nline4\n");
+    let _ = fs::write(ws.0.join("beta.rs"), "fn beta() {}\n");
+
+    let mut shell = ShellState::default();
+    let mut w10 = W10State::default();
+    shell.left.open = false;
+    shell.right.open = true;
+    shell.bottom.open = true;
+    w10.layout_prefs.left_dock_width_px = 310.0;
+    w10.layout_prefs.right_dock_width_px = 290.0;
+    w10.layout_prefs.bottom_drawer_height_px = 240.0;
+
+    let mut wb = KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file_at("alpha.rs", 3, 2).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file("beta.rs").unwrap_or_else(|e| panic!("{e}"));
+    if let Some(vid) = wb.active_view_id() {
+        shell.w6.tabs_ui.pinned_views.insert(vid.raw());
+    }
+    wb.split_layout_mut().set_ratio(0.62);
+    let _ = wb.open_active_in_secondary_split();
+    wb.save_session_to_dir(&store.0, &shell, &w10)
+        .unwrap_or_else(|e| panic!("save session failed: {e}"));
+
+    let (snap_path, _) = workspace_session_paths(&store.0, &wb.workspace_root_str());
+    assert!(snap_path.is_file());
+
+    // Simulate a clean restart into a fresh skeleton controller.
+    let mut wb2 = KodeWorkbench::new_skeleton(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let mut shell2 = ShellState::default();
+    let mut w10_2 = W10State::default();
+    assert!(wb2.restore_session_from_dir(&store.0, &mut shell2, &mut w10_2));
+
+    assert!(!shell2.left.open);
+    assert!(shell2.right.open);
+    assert!(shell2.bottom.open);
+    assert!((w10_2.layout_prefs.left_dock_width_px - 310.0).abs() < 0.5);
+    assert!((w10_2.layout_prefs.bottom_drawer_height_px - 240.0).abs() < 0.5);
+    assert_eq!(wb2.active_tab().map(|t| t.display_path()), Some("beta.rs"));
+    let active_vid = wb2.active_view_id().unwrap_or_else(|| panic!("active view missing"));
+    assert!(shell2.w6.tabs_ui.is_pinned(active_vid.raw()));
+    assert!(wb2.split_layout().split_active);
+    assert!((wb2.split_layout().ratio() - 0.62).abs() < 0.01);
+}
+
+#[test]
+fn hot_exit_draft_restores_dirty_buffer_without_mutating_disk() {
+    let ws = Scratch::new("draft-ws");
+    let store = Scratch::new("draft-store");
+    let file_path = ws.0.join("notes.txt");
+    let _ = fs::write(&file_path, "original disk text\n");
+
+    let shell = ShellState::default();
+    let w10 = W10State::default();
+    let mut wb = KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file("notes.txt").unwrap_or_else(|e| panic!("{e}"));
+    let len = wb.active_buffer().map_or(0, |b| b.len());
+    wb.edit_active(ByteOffset(0), ByteOffset(len), "unsaved hot-exit draft\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    wb.save_session_to_dir(&store.0, &shell, &w10)
+        .unwrap_or_else(|e| panic!("draft save failed: {e}"));
+
+    // Original file on disk must stay untouched.
+    assert_eq!(
+        fs::read_to_string(&file_path).unwrap_or_default(),
+        "original disk text\n"
+    );
+
+    let mut wb2 = KodeWorkbench::new_skeleton(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let mut shell2 = ShellState::default();
+    let mut w10_2 = W10State::default();
+    assert!(wb2.restore_session_from_dir(&store.0, &mut shell2, &mut w10_2));
+    assert_eq!(wb2.active_tab().map(|t| t.display_path()), Some("notes.txt"));
+    let restored = wb2
+        .active_buffer()
+        .and_then(|b| b.read_text().ok())
+        .unwrap_or_default();
+    assert_eq!(restored, "unsaved hot-exit draft\n");
+    assert!(wb2.active_buffer().is_some_and(|b| b.is_dirty()));
+}
+
+#[test]
+fn restore_ignores_mismatched_root_and_missing_files() {
+    let ws_a = Scratch::new("ws-a");
+    let ws_b = Scratch::new("ws-b");
+    let store = Scratch::new("mismatch-store");
+    let _ = fs::write(ws_a.0.join("gone.rs"), "fn gone() {}\n");
+    let _ = fs::write(ws_a.0.join("keep.rs"), "fn keep() {}\n");
+
+    let shell = ShellState::default();
+    let w10 = W10State::default();
+    let mut wb = KodeWorkbench::new(&ws_a.0).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file("gone.rs").unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file("keep.rs").unwrap_or_else(|e| panic!("{e}"));
+    wb.save_session_to_dir(&store.0, &shell, &w10)
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    // Different workspace must not inherit ws_a's snapshot.
+    let mut wb_b = KodeWorkbench::new_skeleton(&ws_b.0).unwrap_or_else(|e| panic!("{e}"));
+    let mut shell_b = ShellState::default();
+    let mut w10_b = W10State::default();
+    assert!(!wb_b.restore_session_from_dir(&store.0, &mut shell_b, &mut w10_b));
+
+    // Deleted file is skipped gracefully while keep.rs restores.
+    let _ = fs::remove_file(ws_a.0.join("gone.rs"));
+    let mut wb_a2 = KodeWorkbench::new_skeleton(&ws_a.0).unwrap_or_else(|e| panic!("{e}"));
+    let mut shell_a2 = ShellState::default();
+    let mut w10_a2 = W10State::default();
+    assert!(wb_a2.restore_session_from_dir(&store.0, &mut shell_a2, &mut w10_a2));
+    assert_eq!(wb_a2.active_tab().map(|t| t.display_path()), Some("keep.rs"));
+}

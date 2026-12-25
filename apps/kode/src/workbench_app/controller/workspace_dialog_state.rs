@@ -15,6 +15,7 @@ use crate::workbench_app::quick_open::FileIndexCoordinator;
 pub(crate) struct Wave8ControllerState {
     pub(crate) workspace_gen: u64,
     pub(crate) explorer_ops: ExplorerOpsController,
+    pub(crate) workspaces: kode_core::session::MultiWorkspaceRegistry,
     pub(crate) split: SplitLayoutState,
     pub(crate) quick_open_index: FileIndexCoordinator,
 }
@@ -29,6 +30,8 @@ impl Wave8ControllerState {
 
     /// Initializes Wave 8 state without launching background file scanning before frame 0.
     pub(crate) fn new_lazy(root: PathBuf, recent_store: Option<PathBuf>) -> Self {
+        let mut workspaces = kode_core::session::MultiWorkspaceRegistry::new();
+        let _ = workspaces.open_workspace(root.to_string_lossy().as_ref());
         let explorer_ops = match recent_store {
             Some(path) => ExplorerOpsController::with_recent_store(root, 1, path),
             None => ExplorerOpsController::new(root, 1),
@@ -36,6 +39,7 @@ impl Wave8ControllerState {
         Self {
             workspace_gen: 1,
             explorer_ops,
+            workspaces,
             split: SplitLayoutState::new(),
             quick_open_index: FileIndexCoordinator::new(),
         }
@@ -251,6 +255,8 @@ impl KodeWorkbench {
         let next = Self::new(&canonical)?;
         let next_gen = self.w8.workspace_gen.saturating_add(1);
         let mut recent = self.w8.explorer_ops.recent().clone();
+        let mut workspaces = self.w8.workspaces.clone();
+        let _ = workspaces.open_workspace(canonical.to_string_lossy().as_ref());
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -262,6 +268,7 @@ impl KodeWorkbench {
         self.w8
             .explorer_ops
             .switch_workspace(canonical.clone(), next_gen);
+        self.w8.workspaces = workspaces;
         *self.w8.explorer_ops.recent_mut() = recent;
         self.w8.quick_open_index.start_scan(canonical, next_gen);
         self.terminal
