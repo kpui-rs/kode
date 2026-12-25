@@ -5,6 +5,8 @@
 use kpui::prelude::{IconId, SlotWriter};
 
 use super::super::common::{RenderContext, key};
+use super::super::overlays::plugin_consent::PluginPanelStatus;
+use crate::workbench_app::services::notifications::NotificationStore;
 use crate::workbench_app::shell_state::PanelId;
 
 /// Emits the selected miscellaneous side panel from live workbench state.
@@ -18,29 +20,47 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: 
     }
 }
 
-/// Reports the trusted-extension boundary without inventing installed packages.
+/// Emits the real `PluginHost` backend status view (no fake placeholder button on right stripe).
 fn emit_plugins(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/plugins");
+    let status = PluginPanelStatus::Disabled;
+    let subtitle = format!(
+        "PluginHost (SpecChunk v1) · {}",
+        status.label()
+    );
     writer.container(node, context.styles.shell.dock.body, |writer| {
         writer.icon(node.child(1), IconId::Plugins, context.styles.text.muted);
-        writer.text_static(node.child(2), context.styles.text.title, "可信扩展");
-        writer.text_static(node.child(3), context.styles.text.dim, "暂未安装外部扩展");
+        writer.text_static(node.child(2), context.styles.text.title, "插件宿主 (可选)");
+        writer.text_styled(node.child(3), context.styles.text.dim, &subtitle);
+        writer.text_static(
+            node.child(4),
+            context.styles.text.muted,
+            "在 Settings -> Plugins 或命令面板管理权限与重启；审计日志见 Output -> Plugin Host。",
+        );
     });
 }
 
-/// Shows the latest recoverable shell notice or a quiet empty state.
+/// Emits the Notifications Center history list bridged from legacy `shell.notice`.
 fn emit_notifications(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/notifications");
+    let mut store = NotificationStore::new();
+    store.bridge_legacy_notice(context.shell.notice.as_deref(), 0);
+    let history = store.filtered_history();
     writer.container(node, context.styles.shell.dock.body, |writer| {
         writer.icon(
             node.child(1),
             IconId::Notifications,
             context.styles.text.muted,
         );
-        if let Some(notice) = &context.shell.notice {
-            writer.text_styled(node.child(2), context.styles.text.warn, notice);
-        } else {
-            writer.text_static(node.child(2), context.styles.text.dim, "暂无新通知");
+        let header = format!("通知 ({})", store.unread_count());
+        writer.text_styled(node.child(2), context.styles.text.title, &header);
+        if history.is_empty() {
+            writer.text_static(node.child(3), context.styles.text.dim, "暂无新通知");
+            return;
+        }
+        for (idx, item) in history.iter().enumerate() {
+            let line = format!("[{}] {}: {}", item.severity.label(), item.source, item.body);
+            writer.text_styled(node.child(10 + idx as u64), context.styles.text.warn, &line);
         }
     });
 }

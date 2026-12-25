@@ -253,16 +253,44 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                 problems::emit_problems_panel(writer, context, &panel_state, items, None);
             }
         }
-        PanelId::Output => {
-            writer.text_static(node.child(1), context.styles.text.title, "输出");
-            writer.text_styled(
-                node.child(2),
-                context.styles.text.muted,
-                context.view.preview_label,
-            );
-        }
+        PanelId::Output => emit_output_panel(writer, context, node),
         PanelId::Search => super::project::emit_search_panel(writer, context),
         PanelId::Commit => super::project::commit::emit(writer, context),
         _ => {}
     });
+}
+
+/// Emits the real 6-channel `OutputHub` with `OutputChannel::Git` projected read-only from `GitConsoleLog`.
+fn emit_output_panel(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: kpui::prelude::NodeKey,
+) {
+    use crate::workbench_app::services::output::{OutputChannel, OutputHub, OutputLevel};
+    let hub = OutputHub::new();
+    let header = node.child(1);
+    writer.container(header, context.styles.shell.frame.topbar_group, |writer| {
+        for (idx, channel) in OutputChannel::ALL.into_iter().enumerate() {
+            let style = if channel == hub.active_channel {
+                context.styles.text.accent
+            } else {
+                context.styles.text.muted
+            };
+            writer.text_static(header.child(1 + idx as u64), style, channel.label());
+        }
+    });
+    let lines = hub.filtered_lines(hub.active_channel, &context.view.git_log.console_entries);
+    if lines.is_empty() {
+        writer.text_static(node.child(2), context.styles.text.dim, "当前通道暂无日志输出。");
+        return;
+    }
+    for (idx, line) in lines.iter().enumerate() {
+        let style = match line.level {
+            OutputLevel::Error => context.styles.text.error,
+            OutputLevel::Warn => context.styles.text.warn,
+            OutputLevel::Info => context.styles.text.body,
+            OutputLevel::Trace => context.styles.text.dim,
+        };
+        writer.text_styled(node.child(10 + idx as u64), style, &line.format_display());
+    }
 }
