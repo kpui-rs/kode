@@ -3,8 +3,6 @@
 
 //! Global single-authority `Esc` consumption priority stack (`kode/10` section 4.4).
 
-#![cfg_attr(not(test), allow(dead_code, reason = "Hooked into global Esc handler during Wave F integration"))]
-
 /// Ordered `Esc` target layers from highest to lowest priority; first hit stops bubbling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum EscLayer {

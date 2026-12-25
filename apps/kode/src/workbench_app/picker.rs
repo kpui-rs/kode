@@ -14,7 +14,6 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) use self::double_shift::{DOUBLE_SHIFT_MAX_GAP_MS, DoubleShiftDetector};
-#[cfg(test)]
 pub(crate) use self::esc_stack::{EscContext, EscLayer, resolve_esc_target};
 pub(crate) use self::key_recorder::{KeyChordRecorderState, KeymapPreset, RECORDER_MODAL_W_PX};
 #[cfg(test)]

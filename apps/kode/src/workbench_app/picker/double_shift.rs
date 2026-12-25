@@ -3,8 +3,6 @@
 
 //! IME-safe `Double Shift` detector rejecting composition, held-Shift typing, and mouse noise.
 
-#![cfg_attr(not(test), allow(dead_code, reason = "Hooked into KeyInput loop during Wave F integration"))]
-
 /// Maximum allowed interval between two clean Shift taps in milliseconds.
 pub(crate) const DOUBLE_SHIFT_MAX_GAP_MS: u64 = 400;
 

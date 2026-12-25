@@ -26,6 +26,7 @@ pub(crate) mod quick_open;
 pub(crate) mod shell_state;
 mod syntax;
 pub(crate) mod tabs_state;
+pub(crate) mod telemetry;
 mod terminal;
 pub(crate) mod theme;
 mod util;

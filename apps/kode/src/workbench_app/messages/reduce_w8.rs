@@ -279,6 +279,10 @@ pub(crate) fn apply_quick_open_accept(
                 state.shell.reconcile_active_input();
                 Ok(())
             }
+            QuickOpenAction::TogglePerfHud => {
+                let _ = state.shell.w6.telemetry.toggle_hud();
+                Ok(())
+            }
             QuickOpenAction::GoToDefinition => {
                 state.shell.notice = Some("跳转定义将在 LSP 闭环中启用".to_string());
                 Ok(())

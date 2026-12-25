@@ -5,6 +5,7 @@
 mod branch;
 mod cursor_nav;
 mod editor;
+pub(crate) mod esc_double_shift;
 mod filter;
 pub(crate) mod ime;
 mod pointer_bridge;
@@ -29,7 +30,6 @@ use self::filter::{
     normalize_multiline_text, restart_search,
 };
 pub(crate) use self::pointer_bridge::{PointerBridgeState, handle_event_with_ctx};
-use self::w8_bridge::dismiss_overlays;
 use super::controller::KodeWorkbench;
 use super::messages::WorkbenchState;
 use super::shell_state::{ActiveInput, PanelId};
@@ -94,6 +94,14 @@ pub(super) fn handle_platform_event_without_w9(
             modifiers,
             ..
         } => {
+            if esc_double_shift::handle_shift_key_event(
+                state,
+                *virtual_key,
+                true,
+                esc_double_shift::event_now_ms(),
+            ) {
+                return true;
+            }
             let alt_changed =
                 branch::sync_branch_alt_state(state, *virtual_key, true, *modifiers, MOD_ALT);
             handle_key_down(state, *virtual_key, *modifiers) || alt_changed
@@ -104,9 +112,15 @@ pub(super) fn handle_platform_event_without_w9(
             modifiers,
             ..
         } => {
+            let ds = esc_double_shift::handle_shift_key_event(
+                state,
+                *virtual_key,
+                false,
+                esc_double_shift::event_now_ms(),
+            );
             let alt_changed =
                 branch::sync_branch_alt_state(state, *virtual_key, false, *modifiers, MOD_ALT);
-            tabs::handle_tab_key_up(state, *virtual_key).unwrap_or(false) || alt_changed
+            ds || tabs::handle_tab_key_up(state, *virtual_key).unwrap_or(false) || alt_changed
         }
         PlatformEvent::TextInput { text, .. } => handle_text_input(state, text),
         PlatformEvent::ClipboardText { window, text } => {
@@ -117,6 +131,7 @@ pub(super) fn handle_platform_event_without_w9(
         }
         PlatformEvent::Focused { focused: false, .. } => {
             state.shell.w6.branch_alt_held = false;
+            esc_double_shift::note_non_shift_activity(state);
             ime::clear_ime_state(state, None);
             let (w10_cancel, _) = w10_bridge::cancel_w10_on_blur(state);
             editor::handle_focus_lost_auto_save(state);
@@ -130,6 +145,7 @@ pub(super) fn handle_platform_event_without_w9(
         | PlatformEvent::PointerLeft { .. }
         | PlatformEvent::Focused { .. } => wheel::handle_pointer_lifecycle(state, event),
         PlatformEvent::PointerWheel { delta, .. } if !has_blocking_overlay(state) => {
+            esc_double_shift::note_non_shift_activity(state);
             wheel::handle_wheel_delta(state, delta.y.0)
         }
         PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout => handle_async_wake(state),
@@ -202,7 +218,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     }
     if has_blocking_overlay(state) {
         if virtual_key == VK_ESCAPE {
-            return dismiss_overlays(state);
+            return esc_double_shift::dispatch_esc_priority(state);
         }
         if exact_mods == MOD_CONTROL && virtual_key == VK_OEM_COMMA && state.shell.settings_open {
             state.shell.settings_open = false;
@@ -243,7 +259,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         return false;
     }
     match virtual_key {
-        VK_ESCAPE => dismiss_overlays(state),
+        VK_ESCAPE => esc_double_shift::dispatch_esc_priority(state),
         VK_BACK => handle_backspace(state),
         VK_RETURN => handle_enter(state),
         VK_TAB => handle_tab(state),

@@ -14,6 +14,7 @@ pub(crate) mod keymap_settings;
 pub(crate) mod lsp_popups;
 mod menu;
 pub(crate) mod mru_switcher;
+pub(crate) mod perf_hud;
 pub(crate) mod project_switcher;
 pub(crate) mod push_preview;
 mod prompt;
@@ -29,6 +30,7 @@ use super::common::RenderContext;
 
 /// Emits overlays after the base shell so their interactive nodes paint last.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let _emit_guard = crate::workbench_app::telemetry::EmitPhaseGuard::enter();
     menu::emit(writer, context);
     explorer_menu::emit(writer, context);
     if context.shell.w6.tab_menu.is_open() {
@@ -100,6 +102,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     mru_switcher::emit(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);
+    perf_hud::emit_perf_hud(writer, context, &context.shell.w6.telemetry);
 }
 
 /// Emits Wave 10 stripe context menu, searchable shortcuts modal, and 350ms hover tooltip.
