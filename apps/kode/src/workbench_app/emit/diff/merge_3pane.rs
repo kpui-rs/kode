@@ -1,6 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![cfg_attr(not(test), allow(dead_code, reason = "3-Pane Merge workbench primitives wired during Wave E integration"))]
 
 //! Full-width 3-Pane Merge workbench (`PANE_MIN = 240px`, dual `48px` Bezier transfer ribbons, `44px` footer).
 
@@ -11,13 +10,17 @@ use super::ribbons::BezierRibbon;
 use crate::workbench_app::emit::common::RenderContext;
 
 /// Minimum width of each pane inside the full-width 3-Pane Merge view (logical px).
+#[cfg_attr(not(test), allow(dead_code, reason = "Layout constraint used by 3-Pane Merge splitter sizing"))]
 pub(crate) const MERGE_PANE_MIN_W_PX: f32 = 240.0;
 /// Width of each curved Bezier transfer ribbon between adjacent merge panes (logical px).
+#[cfg_attr(not(test), allow(dead_code, reason = "Used by merge_transfer_ribbon geometry helper"))]
 pub(crate) const MERGE_TRANSFER_RIBBON_W_PX: f32 = 48.0;
 /// Height of the bottom 3-Pane Merge footer bar (`Apply & Mark Resolved`).
+#[cfg_attr(not(test), allow(dead_code, reason = "Footer height constant matching v5 merge spec"))]
 pub(crate) const MERGE_FOOTER_HEIGHT_PX: f32 = 44.0;
 
 /// Saved side/bottom dock visibility restored when exiting the full-width 3-Pane Merge view.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by controller entering/exiting 3-Pane Merge"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DockCollapseSnapshot {
     pub(crate) left_open: bool,
@@ -25,6 +28,7 @@ pub(crate) struct DockCollapseSnapshot {
     pub(crate) bottom_open: bool,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by controller entering/exiting 3-Pane Merge"))]
 impl DockCollapseSnapshot {
     /// Captures live dock visibility before entering full-width 3-Pane Merge.
     #[allow(clippy::fn_params_excessive_bools, reason = "Represents left, right, and bottom dock open states directly")]
@@ -51,12 +55,14 @@ impl DockCollapseSnapshot {
 }
 
 /// Computes `git add -- <path>` arguments issued on the Write Lane when `unresolved == 0`.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by Write Lane auto-stage after Apply & Mark Resolved"))]
 #[must_use]
 pub(crate) fn auto_stage_args_for_resolved(path: &str) -> Vec<String> {
     vec!["add".to_owned(), "--".to_owned(), path.to_owned()]
 }
 
 /// Builds left or right `48.0px` cubic Bezier transfer ribbon geometry for a merge chunk.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by kpui_canvas 48px merge transfer pass"))]
 #[must_use]
 pub(crate) const fn merge_transfer_ribbon(
     x0: f32,
@@ -84,7 +90,6 @@ pub(crate) const INLINE_CONFLICT_ACTIONS: [&str; 4] = [
 ];
 
 /// Emits the compact inline conflict action strip above a `<<<<<<<` marker in the editor.
-#[allow(dead_code, reason = "Ready inline conflict strip wired into emit/editor.rs")]
 pub(crate) fn emit_inline_conflict_strip(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -109,7 +114,6 @@ pub(crate) fn emit_inline_conflict_strip(
 }
 
 /// Emits the full-width 3-Pane Merge shell header and `44px` footer summary.
-#[allow(dead_code, reason = "Ready 3-Pane Merge shell wired when opening a conflicted file")]
 pub(crate) fn emit_merge_3pane_shell(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -118,7 +122,6 @@ pub(crate) fn emit_merge_3pane_shell(
     apply_action: Option<BoundAction>,
     cancel_action: Option<BoundAction>,
 ) {
-    let _ = (MERGE_PANE_MIN_W_PX, MERGE_FOOTER_HEIGHT_PX);
     let styles = &context.styles.shell.git_diff;
     let (resolved, unresolved) = state.conflict_counts();
     let header_title = if state.no_common_ancestor {

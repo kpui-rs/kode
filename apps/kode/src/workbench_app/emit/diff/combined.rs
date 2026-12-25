@@ -1,6 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![cfg_attr(not(test), allow(dead_code, reason = "Combined Diff tab primitives wired during Wave E integration"))]
 
 //! Virtualized continuous-scroll `"Uncommitted Changes"` Combined Diff with `O(log N)` sticky headers.
 
@@ -29,6 +28,7 @@ pub(crate) struct CombinedDiffIndex {
     total_rows: usize,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Stateful offset index consumed by Combined Diff controller"))]
 impl CombinedDiffIndex {
     /// Builds a prefix-sum offset index from ordered uncommitted file sections.
     #[must_use]
@@ -93,7 +93,6 @@ impl CombinedDiffIndex {
 }
 
 /// Emits one `28px` sticky file header inside the Combined Diff scroll container.
-#[allow(dead_code, reason = "Ready sticky header emitter for Combined Diff tab")]
 pub(crate) fn emit_combined_sticky_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -101,10 +100,18 @@ pub(crate) fn emit_combined_sticky_header(
     entry: &CombinedDiffFileEntry,
     toggle_action: BoundAction,
 ) {
-    let _ = COMBINED_STICKY_HEADER_PX;
     let marker = if entry.collapsed { "▸" } else { "▾" };
     let label = format!("{marker} {}", entry.path);
     writer.begin_container(node, context.styles.shell.git_diff.diff_fold_bar);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        0.0,
+        COMBINED_STICKY_HEADER_PX,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.on_click(toggle_action);
     writer.text_styled(node.child(1), context.styles.text.body, &label);
     writer.end();

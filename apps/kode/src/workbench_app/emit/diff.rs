@@ -29,22 +29,99 @@ pub(crate) const DIFF_CMD_TOGGLE_WORD_WRAP: u64 = 170;
 /// Unused WP-G3 raw command ID reserved for `F4` Jump-to-Source from the Diff viewer (`140..=179`).
 pub(crate) const DIFF_CMD_JUMP_TO_SOURCE: u64 = 179;
 
-/// Emits the pure 1:1 Diff viewer (34px toolbar + synchronized diff surface).
+/// Emits the pure 1:1 Diff viewer (34px toolbar + v5 Row-2 header + specialized/synchronized surface).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
     let styles = &context.styles.shell.git_diff;
     let root = key("kode/diff/root");
     writer.container(root, styles.diff_scroll, |writer| {
         emit_toolbar(writer, context, diff);
+        if diff.is_commit_diff {
+            let props = header::TwoRowHeaderProps {
+                source_label: &diff.path,
+                show_back_to_log: true,
+                left_rev: diff.left_badge,
+                right_rev: diff.right_badge,
+                hunk_index: diff.active_hunk,
+                hunk_count: diff.hunk_count,
+                added_lines: diff.added_lines,
+                removed_lines: diff.removed_lines,
+                selected_line_count: 0,
+                back_to_log: Some(g3_action(context, G3Command::DiffClose)),
+                prev_file: Some(g3_action(context, G3Command::DiffPrevFile)),
+                next_file: Some(g3_action(context, G3Command::DiffNextFile)),
+                prev_hunk: Some(g3_action(context, G3Command::DiffPrevHunk)),
+                next_hunk: Some(g3_action(context, G3Command::DiffNextHunk)),
+                stage_selected: None,
+            };
+            header::emit_row2_header(writer, context, root.child(10), &props);
+        }
         writer.begin_container(root.child(2), styles.diff_divider_h);
         writer.end();
-        if let Some(notice) = &diff.summary_notice {
-            writer.container(root.child(3), styles.diff_fold_bar, |writer| {
-                writer.text_styled(root.child(3).child(1), context.styles.text.warn, notice);
-            });
-        } else {
-            rows::emit_rows(writer, context, diff, root.child(4));
-        }
+        emit_surface_body(writer, context, diff, root);
     });
+}
+
+fn emit_surface_body(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    root: NodeKey,
+) {
+    if kode_git::is_image_path(&diff.path) {
+        let snapshot = kode_git::ImageDiffSnapshot::from_bytes(&diff.path, None, None);
+        image_view::emit_image_diff_view(
+            writer,
+            context,
+            root.child(11),
+            &snapshot,
+            image_view::ImageDiffViewState::default(),
+            image_view::ImageDiffActions::default(),
+        );
+    } else if diff.path == "Uncommitted Changes" {
+        let entry = combined::CombinedDiffFileEntry {
+            path: diff.path.clone(),
+            body_row_count: diff.total_rows,
+            collapsed: false,
+            checked: true,
+        };
+        combined::emit_combined_sticky_header(
+            writer,
+            context,
+            root.child(12),
+            &entry,
+            g3_action(context, G3Command::DiffNextFile),
+        );
+        rows::emit_rows(writer, context, diff, root.child(4));
+    } else if diff.left_badge == "CONFLICT" || diff.right_badge == "CONFLICT" {
+        let merge_state = kode_git::ThreeWayMergeState::from_texts(
+            std::path::PathBuf::from(&diff.path),
+            "",
+            "",
+            "",
+            false,
+        );
+        merge_3pane::emit_inline_conflict_strip(
+            writer,
+            context,
+            root.child(13),
+            merge_state.unresolved_count(),
+            [None, None, None, None],
+        );
+        merge_3pane::emit_merge_3pane_shell(
+            writer,
+            context,
+            root.child(14),
+            &merge_state,
+            None,
+            Some(g3_action(context, G3Command::DiffClose)),
+        );
+    } else if let Some(notice) = &diff.summary_notice {
+        writer.container(root.child(3), context.styles.shell.git_diff.diff_fold_bar, |writer| {
+            writer.text_styled(root.child(3).child(1), context.styles.text.warn, notice);
+        });
+    } else {
+        rows::emit_rows(writer, context, diff, root.child(4));
+    }
 }
 
 /// Emits the single-row 34px toolbar with a flexible `grow_min_zero()` path region preventing overlap.

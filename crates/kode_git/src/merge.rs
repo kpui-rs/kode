@@ -6,6 +6,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod align;
+
 /// Resolution action applied to one 3-way merge conflict block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeConflictAction {
@@ -75,7 +77,11 @@ impl ThreeWayMergeState {
         let chunks = if no_common_ancestor {
             build_aa_chunks(current, incoming)
         } else {
-            build_three_way_chunks(base, current, incoming)
+            align::build_three_way_chunks(
+                &split_lines(base),
+                &split_lines(current),
+                &split_lines(incoming),
+            )
         };
         Self {
             path,
@@ -334,78 +340,4 @@ fn build_aa_chunks(current: &str, incoming: &str) -> Vec<MergeChunk> {
         incoming_lines: inc,
         resolution: ConflictResolution::Unresolved,
     })]
-}
-
-fn build_three_way_chunks(base: &str, current: &str, incoming: &str) -> Vec<MergeChunk> {
-    let b = split_lines(base);
-    let c = split_lines(current);
-    let i = split_lines(incoming);
-    let max_len = b.len().max(c.len()).max(i.len());
-    let mut chunks = Vec::new();
-    let mut conflict_id = 0_usize;
-    let mut idx = 0_usize;
-    while idx < max_len {
-        let (bl, cl, il) = (b.get(idx), c.get(idx), i.get(idx));
-        if bl == cl && bl == il {
-            chunks.push(MergeChunk::Equal(take_while_lines(&b, &mut idx, max_len, |k| {
-                b.get(k) == c.get(k) && b.get(k) == i.get(k)
-            })));
-        } else if bl == il && bl != cl {
-            chunks.push(MergeChunk::LocalOnly {
-                current_lines: take_while_lines(&c, &mut idx, max_len, |k| {
-                    b.get(k) == i.get(k) && b.get(k) != c.get(k)
-                }),
-                applied: false,
-            });
-        } else if bl == cl && bl != il {
-            chunks.push(MergeChunk::IncomingOnly {
-                incoming_lines: take_while_lines(&i, &mut idx, max_len, |k| {
-                    b.get(k) == c.get(k) && b.get(k) != i.get(k)
-                }),
-                applied: false,
-            });
-        } else if cl == il {
-            chunks.push(MergeChunk::Equal(take_while_lines(&c, &mut idx, max_len, |k| {
-                c.get(k) == i.get(k) && b.get(k) != c.get(k)
-            })));
-        } else {
-            let start = idx;
-            while idx < max_len
-                && b.get(idx) != c.get(idx)
-                && b.get(idx) != i.get(idx)
-                && c.get(idx) != i.get(idx)
-            {
-                idx += 1;
-            }
-            chunks.push(MergeChunk::Conflict(ConflictChunkState {
-                id: conflict_id,
-                base_lines: slice_range(&b, start, idx),
-                current_lines: slice_range(&c, start, idx),
-                incoming_lines: slice_range(&i, start, idx),
-                resolution: ConflictResolution::Unresolved,
-            }));
-            conflict_id += 1;
-        }
-    }
-    chunks
-}
-
-fn take_while_lines(
-    src: &[String],
-    idx: &mut usize,
-    max_len: usize,
-    pred: impl Fn(usize) -> bool,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    while *idx < max_len && pred(*idx) {
-        if let Some(line) = src.get(*idx) {
-            out.push(line.clone());
-        }
-        *idx += 1;
-    }
-    out
-}
-
-fn slice_range(src: &[String], start: usize, end: usize) -> Vec<String> {
-    (start..end).filter_map(|k| src.get(k).cloned()).collect()
 }

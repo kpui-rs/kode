@@ -1,27 +1,28 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![cfg_attr(not(test), allow(dead_code, reason = "Approved v5 2-Row Diff Header primitives wired during Wave E integration"))]
 
 //! Approved v5 2-Row Diff Header (`30px + 28px`), `DiffCross` `1.8s` guard, and sync/async rediff gate.
 
 use std::time::{Duration, Instant};
 
-use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
-use super::ribbons::CENTER_COLUMN_WIDTH_PX;
 use crate::workbench_app::emit::common::{RenderContext, icon_button};
 
 /// Top context row height of the v5 2-Row Diff Header (logical px).
+#[allow(dead_code, reason = "Used by standalone emit_two_row_header wrapper")]
 pub(crate) const HEADER_ROW1_HEIGHT_PX: f32 = 30.0;
 /// Lower revision/actions row height of the v5 2-Row Diff Header (logical px).
 pub(crate) const HEADER_ROW2_HEIGHT_PX: f32 = 28.0;
 /// Double-press timeout guarding cross-file hunk navigation (`F7` / `Shift+F7`).
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by Diff F7/Shift+F7 keymap handler"))]
 pub(crate) const DIFF_CROSS_TIMEOUT: Duration = Duration::from_millis(1800);
 /// Line count threshold switching from synchronous in-place rediff to async `HeavyRead`.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by async HeavyRead rediff scheduler"))]
 pub(crate) const SYNC_REDIFF_MAX_LINES: usize = 3_000;
 
 /// Direction of a boundary hunk navigation press armed by `DiffCross`.
-#[allow(dead_code, reason = "Prev variant exercised when Shift+F7 crosses backward")]
+#[allow(dead_code, reason = "Consumed by Diff F7/Shift+F7 keymap handler")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DiffCrossDir {
     Prev,
@@ -29,11 +30,13 @@ pub(crate) enum DiffCrossDir {
 }
 
 /// Stateful `1.8s` double-press guard preventing accidental jumps across files at hunk boundaries.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by Diff F7/Shift+F7 keymap handler"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DiffCrossState {
     armed: Option<(DiffCrossDir, Instant)>,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by Diff F7/Shift+F7 keymap handler"))]
 impl DiffCrossState {
     /// Creates an unarmed cross-file navigation state.
     #[must_use]
@@ -73,12 +76,14 @@ impl DiffCrossState {
 }
 
 /// Execution lane selected when re-computing a diff after a right-pane edit.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by async HeavyRead rediff scheduler"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RediffStrategy {
     SyncInPlace,
     AsyncHeavyRead,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by async HeavyRead rediff scheduler"))]
 impl RediffStrategy {
     /// Routes documents `<= 3000` lines to sync in-place rediff and larger files to `HeavyRead`.
     #[must_use]
@@ -92,11 +97,13 @@ impl RediffStrategy {
 }
 
 /// Monotonic generation gate discarding stale async `HeavyRead` diff results.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by async HeavyRead rediff scheduler"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RediffGenerationGate {
     active_gen: u64,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by async HeavyRead rediff scheduler"))]
 impl RediffGenerationGate {
     /// Advances and returns the newly active generation token.
     pub(crate) fn next_generation(&mut self) -> u64 {
@@ -114,7 +121,9 @@ impl RediffGenerationGate {
 /// Display inputs and optional callbacks for the v5 2-Row Diff Header.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TwoRowHeaderProps<'a> {
+    #[allow(dead_code, reason = "Used by standalone emit_two_row_header wrapper")]
     pub(crate) source_label: &'a str,
+    #[allow(dead_code, reason = "Used by standalone emit_two_row_header wrapper")]
     pub(crate) show_back_to_log: bool,
     pub(crate) left_rev: &'a str,
     pub(crate) right_rev: &'a str,
@@ -123,6 +132,7 @@ pub(crate) struct TwoRowHeaderProps<'a> {
     pub(crate) added_lines: u64,
     pub(crate) removed_lines: u64,
     pub(crate) selected_line_count: usize,
+    #[allow(dead_code, reason = "Used by standalone emit_two_row_header wrapper")]
     pub(crate) back_to_log: Option<BoundAction>,
     pub(crate) prev_file: Option<BoundAction>,
     pub(crate) next_file: Option<BoundAction>,
@@ -132,19 +142,21 @@ pub(crate) struct TwoRowHeaderProps<'a> {
 }
 
 /// Emits the Approved v5 2-Row Diff Header aligned to the `108.0px` center Ln+Bezier column.
-#[allow(dead_code, reason = "Ready v5 header wired during full Diff tab switchover")]
+#[allow(dead_code, reason = "Standalone two-row header wrapper alongside live emit_row2_header")]
 pub(crate) fn emit_two_row_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     props: &TwoRowHeaderProps<'_>,
 ) {
-    let _ = (HEADER_ROW1_HEIGHT_PX, HEADER_ROW2_HEIGHT_PX, CENTER_COLUMN_WIDTH_PX);
     let styles = &context.styles.shell.git_diff;
     writer.container(node, styles.diff_scroll, |writer| {
         // Row 1 (30px): source context + optional Back to Log link.
         let r1 = node.child(1);
         writer.container(r1, styles.diff_toolbar, |writer| {
+            if let Ok(ov) = LayoutOverride::new_checked(0.0, HEADER_ROW1_HEIGHT_PX, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+                writer.set_layout_override(ov);
+            }
             writer.text_styled(r1.child(1), context.styles.text.muted, props.source_label);
             if props.show_back_to_log
                 && let Some(action) = props.back_to_log
@@ -155,37 +167,49 @@ pub(crate) fn emit_two_row_header(
                 writer.end();
             }
         });
-        // Row 2 (28px): [left rev] | Ln · Ln (108px) | [right rev] + counters + nav + Stage (N).
-        let r2 = node.child(2);
-        writer.container(r2, styles.diff_header_row, |writer| {
-            writer.container(r2.child(1), styles.diff_half_header, |writer| {
-                writer.text_styled(r2.child(1).child(1), context.styles.text.muted, props.left_rev);
-            });
-            writer.container(r2.child(2), styles.diff_gutter, |writer| {
-                writer.text_static(r2.child(2).child(1), context.styles.text.dim, "Ln · Ln");
-            });
-            writer.container(r2.child(3), styles.diff_half_header, |writer| {
-                writer.text_styled(r2.child(3).child(1), context.styles.text.muted, props.right_rev);
-                let hunk_txt = format!("{}/{}", props.hunk_index + 1, props.hunk_count.max(1));
-                let add_txt = format!("+{}", props.added_lines);
-                let del_txt = format!("-{}", props.removed_lines);
-                writer.text_styled(r2.child(3).child(2), context.styles.text.dim, &hunk_txt);
-                writer.text_styled(r2.child(3).child(3), context.styles.text.git_a, &add_txt);
-                writer.text_styled(r2.child(3).child(4), context.styles.text.git_d, &del_txt);
-                emit_nav_btn(writer, context, r2.child(3).child(5), IconId::ArrowLeft, props.prev_file);
-                emit_nav_btn(writer, context, r2.child(3).child(6), IconId::ArrowRight, props.next_file);
-                emit_nav_btn(writer, context, r2.child(3).child(7), IconId::ArrowUp, props.prev_hunk);
-                emit_nav_btn(writer, context, r2.child(3).child(8), IconId::ArrowDown, props.next_hunk);
-                if props.selected_line_count > 0
-                    && let Some(action) = props.stage_selected
-                {
-                    let label = format!("Stage ({})", props.selected_line_count);
-                    writer.begin_container(r2.child(3).child(9), styles.log_chip_active);
-                    writer.on_click(action);
-                    writer.text_styled(r2.child(3).child(9).child(1), context.styles.text.inherit_sm, &label);
-                    writer.end();
-                }
-            });
+        emit_row2_header(writer, context, node.child(2), props);
+    });
+}
+
+/// Emits Row 2 (`28px`) of the Approved v5 Diff Header aligned with the `108.0px` center column.
+pub(crate) fn emit_row2_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    r2: NodeKey,
+    props: &TwoRowHeaderProps<'_>,
+) {
+    let styles = &context.styles.shell.git_diff;
+    writer.container(r2, styles.diff_header_row, |writer| {
+        if let Ok(ov) = LayoutOverride::new_checked(0.0, HEADER_ROW2_HEIGHT_PX, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+            writer.set_layout_override(ov);
+        }
+        writer.container(r2.child(1), styles.diff_half_header, |writer| {
+            writer.text_styled(r2.child(1).child(1), context.styles.text.muted, props.left_rev);
+        });
+        writer.container(r2.child(2), styles.diff_gutter, |writer| {
+            writer.text_static(r2.child(2).child(1), context.styles.text.dim, "Ln · Ln");
+        });
+        writer.container(r2.child(3), styles.diff_half_header, |writer| {
+            writer.text_styled(r2.child(3).child(1), context.styles.text.muted, props.right_rev);
+            let hunk_txt = format!("{}/{}", props.hunk_index + 1, props.hunk_count.max(1));
+            let add_txt = format!("+{}", props.added_lines);
+            let del_txt = format!("-{}", props.removed_lines);
+            writer.text_styled(r2.child(3).child(2), context.styles.text.dim, &hunk_txt);
+            writer.text_styled(r2.child(3).child(3), context.styles.text.git_a, &add_txt);
+            writer.text_styled(r2.child(3).child(4), context.styles.text.git_d, &del_txt);
+            emit_nav_btn(writer, context, r2.child(3).child(5), IconId::ArrowLeft, props.prev_file);
+            emit_nav_btn(writer, context, r2.child(3).child(6), IconId::ArrowRight, props.next_file);
+            emit_nav_btn(writer, context, r2.child(3).child(7), IconId::ArrowUp, props.prev_hunk);
+            emit_nav_btn(writer, context, r2.child(3).child(8), IconId::ArrowDown, props.next_hunk);
+            if props.selected_line_count > 0
+                && let Some(action) = props.stage_selected
+            {
+                let label = format!("Stage ({})", props.selected_line_count);
+                writer.begin_container(r2.child(3).child(9), styles.log_chip_active);
+                writer.on_click(action);
+                writer.text_styled(r2.child(3).child(9).child(1), context.styles.text.inherit_sm, &label);
+                writer.end();
+            }
         });
     });
 }

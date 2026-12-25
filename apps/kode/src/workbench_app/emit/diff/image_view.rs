@@ -1,6 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![cfg_attr(not(test), allow(dead_code, reason = "Image Diff viewer primitives wired during Wave E integration"))]
 
 //! Image Diff view state and toolbar (`Fit`, `1:1`, `Split` slider, `OnionSkin` opacity).
 
@@ -23,6 +22,7 @@ impl Default for ImageDiffViewState {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "State mutators wired to Image Diff toolbar actions"))]
 impl ImageDiffViewState {
     /// Switches to Fit-to-Window scaling.
     #[allow(dead_code, reason = "Bound to Fit chip in Image Diff toolbar")]
@@ -57,7 +57,6 @@ pub(crate) struct ImageDiffActions {
 }
 
 /// Emits the Image Diff header bar showing mode switches and pixel/byte delta badge.
-#[allow(dead_code, reason = "Ready Image Diff surface wired when an image file is diffed")]
 pub(crate) fn emit_image_diff_view(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

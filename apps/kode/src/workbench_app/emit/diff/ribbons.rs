@@ -1,6 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![cfg_attr(not(test), allow(dead_code, reason = "108px center Ln+Bezier column primitives wired during Wave E integration"))]
 
 //! Approved v5 `108px` center Ln+Bezier column geometry, `420ms` revert anim, and dual-lane ruler.
 
@@ -22,6 +21,7 @@ pub(crate) const CENTER_COLUMN_WIDTH_PX: f32 =
 /// Height of the `N unchanged lines` fold bar with centered `↕` handle.
 pub(crate) const FOLD_BAR_HEIGHT_PX: f32 = 24.0;
 /// Duration of the `»` hunk revert fade/collapse animation in milliseconds.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by HunkRevertAnim frame sampler"))]
 pub(crate) const HUNK_REVERT_ANIM_MS: f32 = 420.0;
 
 /// Embedded dual-lane overview ruler constants strictly inside `SCROLLBAR_HIT = 12.0px`.
@@ -37,6 +37,7 @@ const _: () = assert!(RULER_ADD_MOD_X + RULER_ADD_MOD_W <= 10.0);
 const _: () = assert!(RULER_ADD_MOD_X + RULER_ADD_MOD_W <= RULER_TRACK_WIDTH_PX);
 
 /// Closed cubic Bezier ribbon polygon linking a left vertical span to a right vertical span.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by kpui_canvas 18px center ribbon pass"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BezierRibbon {
     pub(crate) x0: f32,
@@ -48,6 +49,7 @@ pub(crate) struct BezierRibbon {
     pub(crate) ctrl_mid_x: f32,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by kpui_canvas 18px center ribbon pass"))]
 impl BezierRibbon {
     /// Builds a smooth horizontal S-curve ribbon with midpoint cubic control handles.
     #[must_use]
@@ -96,12 +98,14 @@ impl BezierRibbon {
 }
 
 /// Linear fade/collapse state for one `420ms` `»` hunk revert animation.
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by revert animation ticker"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HunkRevertAnim {
     pub(crate) hunk_id: u64,
     pub(crate) started_ms: f32,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Consumed by revert animation ticker"))]
 impl HunkRevertAnim {
     /// Returns remaining visibility (`1.0` -> `0.0`) and whether the animation is still active.
     #[must_use]
@@ -116,6 +120,7 @@ impl HunkRevertAnim {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DiffRulerKind {
     Deleted,
+    #[cfg_attr(not(test), allow(dead_code, reason = "Emitted by 3-Pane Merge overview ruler"))]
     Conflict,
     Added,
     Modified,
@@ -129,6 +134,26 @@ pub(crate) struct DiffRulerRect {
     pub(crate) w_px: f32,
     pub(crate) h_px: f32,
     pub(crate) kind: DiffRulerKind,
+}
+
+/// Collects dual-lane overview ruler marks from aligned `DiffViewRow` entries.
+#[must_use]
+pub(crate) fn collect_diff_ruler_marks(rows: &[kode_git::DiffViewRow]) -> Vec<(usize, DiffRulerKind)> {
+    rows.iter()
+        .enumerate()
+        .filter_map(|(idx, row)| {
+            let kode_git::DiffViewRow::Content { row: inner, .. } = row else {
+                return None;
+            };
+            let kind = match inner {
+                kode_git::DiffRow::Added(_) => DiffRulerKind::Added,
+                kode_git::DiffRow::Removed(_) => DiffRulerKind::Deleted,
+                kode_git::DiffRow::Modified { .. } => DiffRulerKind::Modified,
+                kode_git::DiffRow::Equal(_) | kode_git::DiffRow::Gap => return None,
+            };
+            Some((idx, kind))
+        })
+        .collect()
 }
 
 /// Projects Diff markers strictly into `x=1..5` (del/conflict) and `x=6..10` (add/mod).
@@ -165,8 +190,35 @@ pub(crate) fn layout_diff_ruler_marks(
         .collect()
 }
 
+/// Emits dual-lane overview ruler tick nodes positioned strictly inside `0..12px` track bounds.
+pub(crate) fn emit_ruler_ticks(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: NodeKey,
+    rects: &[DiffRulerRect],
+) {
+    use kpui::prelude::{LayoutOverride, LayoutOverrideFlags};
+    let styles = &context.styles.shell.git_diff;
+    let flags = LayoutOverrideFlags::FIXED_W
+        | LayoutOverrideFlags::FIXED_H
+        | LayoutOverrideFlags::OVERLAY_OFFSET;
+    for (idx, rect) in rects.iter().take(64).enumerate() {
+        let Ok(ov) = LayoutOverride::new_checked(rect.w_px, rect.h_px, rect.x_px, rect.y_px, flags)
+        else {
+            continue;
+        };
+        let style = match rect.kind {
+            DiffRulerKind::Deleted | DiffRulerKind::Conflict => styles.diff_connector_del,
+            DiffRulerKind::Added => styles.diff_connector_add,
+            DiffRulerKind::Modified => styles.diff_connector_mod,
+        };
+        writer.begin_container(parent.child(100 + idx as u64), style);
+        writer.set_layout_override(ov);
+        writer.end();
+    }
+}
+
 /// Emits the Approved v5 `24px` unchanged-lines fold bar with centered `↕` handle.
-#[allow(dead_code, reason = "Ready v5 fold bar hook for full Diff switchover")]
 pub(crate) fn emit_fold_bar_v5(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -175,18 +227,28 @@ pub(crate) fn emit_fold_bar_v5(
     expanded: bool,
     toggle_action: BoundAction,
 ) {
-    let _ = FOLD_BAR_HEIGHT_PX;
     let label = if expanded {
-        format!("↕ Collapse {line_count} unchanged lines")
+        format!("↕ 收起 {line_count} 行未更改")
     } else {
-        format!("↕ {line_count} unchanged lines")
+        format!("↕ {line_count} 行未更改")
     };
-    writer.begin_container(node, context.styles.shell.git_diff.diff_fold_bar);
+    let style = context.styles.shell.git_diff.diff_fold_bar;
+    writer.begin_container(node, style);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        0.0,
+        FOLD_BAR_HEIGHT_PX,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.on_click(toggle_action);
-    writer.text_styled(node.child(1), context.styles.text.dim, &label);
+    writer.text_styled(node.child(1), context.styles.text.inherit_sm, &label);
     writer.end();
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Used by BezierRibbon::top_point/bottom_point"))]
 fn eval_cubic_bezier(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
     let u = 1.0 - t;
     let b0 = u * u * u;

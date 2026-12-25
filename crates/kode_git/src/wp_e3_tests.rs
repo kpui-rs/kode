@@ -171,9 +171,9 @@ fn crlf_and_no_eof_newline_roundtrip() {
 
 #[test]
 fn three_way_merge_resolution_and_mergetool() {
-    let base = "header\nlocal_slot\nshared\nincoming_slot\nconflict_slot\n";
-    let current = "header\nLOCAL_EDIT\nshared\nincoming_slot\nCURRENT_WIN\n";
-    let incoming = "header\nlocal_slot\nshared\nINCOMING_EDIT\nINCOMING_WIN\n";
+    let base = "header\nlocal_slot\nshared\nincoming_slot\nmid\nconflict_slot\n";
+    let current = "header\nLOCAL_EDIT\nshared\nincoming_slot\nmid\nCURRENT_WIN\n";
+    let incoming = "header\nlocal_slot\nshared\nINCOMING_EDIT\nmid\nINCOMING_WIN\n";
 
     let mut state = ThreeWayMergeState::from_texts(
         PathBuf::from("src/app.rs"),
@@ -238,6 +238,34 @@ fn three_way_merge_resolution_and_mergetool() {
     let parsed = MergetoolArgs::parse(&args).unwrap();
     assert_eq!(parsed.base, Path::new("b"));
     assert_eq!(parsed.merged, Path::new("m"));
+}
+
+#[test]
+fn lcs_three_way_merge_avoids_false_conflicts_on_top_insertion() {
+    let base = "line1\nline2\nline3\nline4\n";
+    // Current inserts a brand new line at line 0 (shifting all subsequent line indices by +1).
+    let current = "INSERTED_AT_TOP\nline1\nline2\nline3\nline4\n";
+    // Incoming edits the tail line.
+    let incoming = "line1\nline2\nline3\nline4_EDITED\n";
+
+    let mut state = ThreeWayMergeState::from_texts(
+        PathBuf::from("src/lib.rs"),
+        base,
+        current,
+        incoming,
+        false,
+    );
+    assert_eq!(
+        state.unresolved_count(),
+        0,
+        "non-overlapping top insertion + tail edit must NOT produce false conflicts: {:?}",
+        state.chunks
+    );
+    assert_eq!(state.apply_non_conflicting(), 2);
+    assert_eq!(
+        state.assemble_result(),
+        "INSERTED_AT_TOP\nline1\nline2\nline3\nline4_EDITED"
+    );
 }
 
 #[test]
