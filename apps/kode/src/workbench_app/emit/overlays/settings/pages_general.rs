@@ -70,6 +70,41 @@ pub(super) fn emit_appearance(
             );
             writer.text_static(parent.child(17), context.styles.text.body, "界面密度");
             super::widgets::density_selector(writer, context, parent.child(18));
+            emit_render_backend_row(writer, context, parent);
+        },
+    );
+}
+
+/// Emits the runtime-interchangeable GPU / CPU render backend selector row.
+fn emit_render_backend_row(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
+    use crate::workbench_app::messages::settings_h3::SettingsH3Action;
+    setting_row(
+        writer,
+        context,
+        parent.child(19),
+        "渲染后端",
+        "运行时可互换 GPU / CPU 光栅后端（render.backend）",
+        false,
+        |writer| {
+            let active = context.shell.settings.v5.render_backend.as_str();
+            let options = [
+                (
+                    "自动",
+                    active == "auto",
+                    super::widgets::h3_action(context, SettingsH3Action::SetRenderBackend(0)),
+                ),
+                (
+                    "GPU",
+                    active == "gpu",
+                    super::widgets::h3_action(context, SettingsH3Action::SetRenderBackend(1)),
+                ),
+                (
+                    "CPU",
+                    active == "cpu",
+                    super::widgets::h3_action(context, SettingsH3Action::SetRenderBackend(2)),
+                ),
+            ];
+            segmented_selector(writer, context, parent.child(20), &options);
         },
     );
 }

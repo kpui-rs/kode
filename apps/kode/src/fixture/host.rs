@@ -4,7 +4,10 @@
 
 use std::sync::Arc;
 
-use kpui::host::{AtlasPageUpload, HostCapabilities, HostError, RuntimeHost};
+use kpui::host::{
+    ActiveRenderBackend, AtlasPageUpload, HostCapabilities, HostError, RenderBackendPreference,
+    RuntimeHost,
+};
 use kpui::platform::{CoalescedWaker, PlatformError, PlatformEvent, PlatformEventPump, PlatformHost};
 use kpui::prelude::{Effect, FramePlan, HeadlessHost, Px, ScaleFactor, Size, WindowId};
 use kpui::text::TextBackend;
@@ -146,6 +149,8 @@ fn validate_extent(size: Size<Px>, scale_factor: ScaleFactor) -> Result<(), Host
     Ok(())
 }
 
+pub(crate) use super::backend_bridge::BackendBridge;
+
 /// Delegates all rendering and platform work while sharing logical viewport updates.
 #[derive(Debug)]
 pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
@@ -156,6 +161,8 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
     maximized: bool,
     window_id: WindowId,
     wake: AsyncWakeHandle,
+    backend: BackendBridge,
+    last_backend_pref: Option<RenderBackendPreference>,
 }
 
 impl<H: HitTestHostExt> WorkbenchHost<H> {
@@ -174,7 +181,21 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
             maximized: false,
             window_id,
             wake,
+            backend: BackendBridge::default(),
+            last_backend_pref: None,
         }
+    }
+
+    /// Seeds the initial backend preference so startup does not trigger a redundant hot-switch.
+    pub(crate) fn with_backend_preference(mut self, pref: RenderBackendPreference) -> Self {
+        self.backend.set_desired(pref);
+        self.last_backend_pref = Some(pref);
+        self
+    }
+
+    /// Returns a cloneable bridge sharing backend switch requests and fallback notices.
+    pub(crate) fn backend_bridge(&self) -> BackendBridge {
+        self.backend.clone()
     }
 
     /// Updates tracked maximized state and republishes topbar hit-test regions immediately.
@@ -318,7 +339,64 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         plan: &FramePlan,
         glyph_pages: &[AtlasPageUpload<'_>],
     ) -> Result<(), HostError> {
-        self.inner.present_with_atlas(plan, glyph_pages)
+        let desired = self.backend.desired();
+        if self.inner.active_render_backend().is_some()
+            && self.last_backend_pref != Some(desired)
+        {
+            let started = std::time::Instant::now();
+            match self.inner.set_render_backend(desired) {
+                Ok(active) => {
+                    let ms = started.elapsed().as_secs_f64() * 1000.0;
+                    self.last_backend_pref = Some(desired);
+                    if let Some(new_win) = self.inner.window_id() {
+                        self.window_id = new_win;
+                    }
+                    self.inner.apply_topbar_hit_test(
+                        self.last_valid_size,
+                        self.last_valid_scale,
+                        self.maximized,
+                    );
+                    let label = match active {
+                        ActiveRenderBackend::Gpu => "GPU",
+                        ActiveRenderBackend::Cpu => "CPU",
+                        _ => "Unknown",
+                    };
+                    self.backend
+                        .set_notice(format!("渲染后端已切换：{label}（{ms:.1} ms）"));
+                }
+                Err(error) => {
+                    self.last_backend_pref = Some(desired);
+                    self.backend
+                        .set_notice(format!("渲染后端切换失败，保持当前后端：{error}"));
+                }
+            }
+        }
+        let result = self.inner.present_with_atlas(plan, glyph_pages);
+        if let Some(reason) = self.inner.take_backend_fallback_notice() {
+            self.backend.set_notice(format!("已自动降级为 CPU：{reason}"));
+        }
+        result
+    }
+
+    fn active_render_backend(&self) -> Option<ActiveRenderBackend> {
+        self.inner.active_render_backend()
+    }
+
+    fn set_render_backend(
+        &mut self,
+        preference: RenderBackendPreference,
+    ) -> Result<ActiveRenderBackend, HostError> {
+        let active = self.inner.set_render_backend(preference)?;
+        self.last_backend_pref = Some(preference);
+        self.backend.set_desired(preference);
+        if let Some(new_win) = self.inner.window_id() {
+            self.window_id = new_win;
+        }
+        Ok(active)
+    }
+
+    fn take_backend_fallback_notice(&mut self) -> Option<&'static str> {
+        self.inner.take_backend_fallback_notice()
     }
 
     fn upload_sprite_pages(

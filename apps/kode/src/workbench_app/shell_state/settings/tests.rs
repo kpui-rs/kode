@@ -133,6 +133,25 @@ fn concurrent_window_updates_serialize_and_preserve_both_keys() {
 }
 
 #[test]
+fn render_backend_setting_hydrates_and_defaults_to_auto() {
+    let mut settings = SettingsState::default();
+    assert_eq!(
+        settings.v5.render_backend_preference(),
+        kpui::host::RenderBackendPreference::Auto
+    );
+    for (raw, expected) in [
+        ("gpu", kpui::host::RenderBackendPreference::Gpu),
+        ("cpu", kpui::host::RenderBackendPreference::Cpu),
+        ("auto", kpui::host::RenderBackendPreference::Auto),
+    ] {
+        let doc = format!("{{\"render.backend\": \"{raw}\"}}");
+        let parsed = JsoncParser.parse(&doc).unwrap_or_else(|e| panic!("{e}"));
+        hydrate_from_json(&mut settings, &parsed);
+        assert_eq!(settings.v5.render_backend_preference(), expected);
+    }
+}
+
+#[test]
 fn stale_lockfile_on_disk_does_not_block_settings_save() {
     let dir = std::env::temp_dir().join(format!(
         "kode-settings-stale-{}-{}",

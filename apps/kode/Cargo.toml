@@ -16,6 +16,7 @@ inspect = ["kpui/inspect"]
 kpui = { workspace = true, features = [
     "desktop",
     "gpu",
+    "cpu",
     "text-native",
     "kit",
     "dock",

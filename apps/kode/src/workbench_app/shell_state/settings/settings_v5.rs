@@ -13,6 +13,7 @@ use kode_core::workbench::{
 pub(crate) struct SettingsV5State {
     pub(crate) selected_theme_id: String,
     pub(crate) follow_system_theme: bool,
+    pub(crate) render_backend: String,
     pub(crate) font_config: EditorFontConfig,
     pub(crate) ui_density: UiDensity,
     pub(crate) ui_scale_pct: u8,
@@ -27,6 +28,7 @@ impl Default for SettingsV5State {
         Self {
             selected_theme_id: DEFAULT_THEME_ID.to_owned(),
             follow_system_theme: false,
+            render_backend: "auto".to_owned(),
             font_config: EditorFontConfig::default(),
             ui_density: UiDensity::Default,
             ui_scale_pct: 100,
@@ -38,14 +40,31 @@ impl Default for SettingsV5State {
 }
 
 impl SettingsV5State {
+    /// Returns the typed backend preference corresponding to `render.backend`.
+    pub(crate) fn render_backend_preference(&self) -> kpui::host::RenderBackendPreference {
+        parse_render_backend_str(&self.render_backend)
+            .unwrap_or(kpui::host::RenderBackendPreference::Auto)
+    }
+
     /// Returns whether any v5 preference differs from factory defaults.
     pub(crate) fn has_modified_values(&self) -> bool {
         self.selected_theme_id != DEFAULT_THEME_ID
             || self.follow_system_theme
+            || self.render_backend != "auto"
             || self.font_config != EditorFontConfig::default()
             || self.ui_density != UiDensity::Default
             || self.ui_scale_pct != 100
             || self.modules != ModuleFlags::default()
+    }
+}
+
+/// Parses `"auto" | "gpu" | "cpu"` (case-insensitive) into `RenderBackendPreference`.
+pub(crate) fn parse_render_backend_str(raw: &str) -> Option<kpui::host::RenderBackendPreference> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "auto" => Some(kpui::host::RenderBackendPreference::Auto),
+        "gpu" | "d3d11" => Some(kpui::host::RenderBackendPreference::Gpu),
+        "cpu" | "software" => Some(kpui::host::RenderBackendPreference::Cpu),
+        _ => None,
     }
 }
 
@@ -61,6 +80,16 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
         .and_then(JsonValue::as_bool)
     {
         v5.follow_system_theme = follow;
+    }
+    if let Some(backend) = root.get("render.backend").and_then(JsonValue::as_str)
+        && let Some(parsed) = parse_render_backend_str(backend)
+    {
+        v5.render_backend = match parsed {
+            kpui::host::RenderBackendPreference::Gpu => "gpu",
+            kpui::host::RenderBackendPreference::Cpu => "cpu",
+            _ => "auto",
+        }
+        .to_owned();
     }
     if let Some(family) = root.get("editor.fontFamily").and_then(JsonValue::as_str)
         && !family.trim().is_empty()

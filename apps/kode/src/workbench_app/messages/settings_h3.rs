@@ -28,6 +28,7 @@ pub(crate) enum SettingsH3Action {
     ImportSettings,
     TrustLockedNotice,
     AbsorbCardClick,
+    SetRenderBackend(u8),
 }
 
 impl SettingsH3Action {
@@ -47,6 +48,7 @@ impl SettingsH3Action {
             Self::ImportSettings => 0x0B00,
             Self::TrustLockedNotice => 0x0C00,
             Self::AbsorbCardClick => 0x0D00,
+            Self::SetRenderBackend(idx) => 0x0E00 | (idx as u64),
         }
     }
 
@@ -68,6 +70,7 @@ impl SettingsH3Action {
             0x0B00 => Some(Self::ImportSettings),
             0x0C00 => Some(Self::TrustLockedNotice),
             0x0D00 => Some(Self::AbsorbCardClick),
+            0x0E00 if val < 3 => Some(Self::SetRenderBackend(val)),
             _ => None,
         }
     }
@@ -102,7 +105,24 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
             Ok(())
         }
         SettingsH3Action::AbsorbCardClick => Ok(()),
+        SettingsH3Action::SetRenderBackend(idx) => apply_render_backend(state, idx),
     }
+}
+
+fn apply_render_backend(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let (key, label) = match idx {
+        1 => ("gpu", "GPU (D3D11)"),
+        2 => ("cpu", "CPU"),
+        _ => ("auto", "自动"),
+    };
+    let lit = format!("\"{key}\"");
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("render.backend", &lit)?;
+    state.shell.settings.v5.render_backend = key.to_owned();
+    state.shell.notice = Some(format!("已切换渲染后端：{label}"));
+    Ok(())
 }
 
 fn apply_theme_preset(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
