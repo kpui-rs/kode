@@ -3,6 +3,10 @@
 
 //! Context-aware key sequences with normalized multi-stroke chords.
 
+pub mod catalog;
+pub mod conflict;
+pub mod when;
+
 use std::fmt;
 
 use crate::services::{CommandId, ContextPredicate};

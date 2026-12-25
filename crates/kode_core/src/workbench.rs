@@ -3,6 +3,7 @@
 
 //! Declarative workbench services over frozen KH-01 host contracts.
 
+pub mod command_registry;
 pub mod config;
 pub mod dock;
 pub mod jsonc;
@@ -38,6 +39,15 @@ pub use jsonc::{
     JsonValue, JsonValueKind, JsoncError, JsoncErrorKind, JsoncParser, MAX_JSONC_BYTES,
     MAX_JSONC_DEPTH, update_jsonc_setting,
 };
+pub use command_registry::{
+    CommandSpec, UnifiedCommandError, UnifiedCommandRegistry, UnifiedMenuEntry, UnifiedPaletteEntry,
+};
+pub use keymap::catalog::{
+    EffectiveKeymap, KeymapLoadError, KeymapPresetEntry, KeymapTier, ResolvedKeyBinding,
+    format_sequence_label, parse_keymap_jsonc,
+};
+pub use keymap::conflict::{KeymapConflict, KeymapConflictKind, detect_conflicts};
+pub use keymap::when::{WhenParseError, parse_when_expression};
 pub use keymap::{KeySequence, KeyStroke, KeymapBinding, KeymapError, TargetOsProfile};
 pub use palette::{CommandPalette, CommandPaletteItem, CommandPaletteView};
 pub use registry::{

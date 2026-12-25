@@ -1,12 +1,21 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Chinese command palette catalog, action mapping, and Unicode-safe fuzzy matcher.
+//! Unified command catalog backed by `idea-windows.jsonc` and `UnifiedCommandRegistry`.
+//!
+//! No hardcoded shortcut strings live here: every `PaletteCommand.shortcut` badge is
+//! resolved once from `crate::keymap::effective_shortcut_for_command`, keeping the Command
+//! Palette, menus, toolbars, and keyboard dispatch strictly synchronized.
 
 use std::cmp::Ordering;
+use std::sync::OnceLock;
+
+use kode_core::services::{CommandId, ContextPredicate};
+use kode_core::workbench::{CommandSpec, UnifiedCommandRegistry};
 
 use super::QuickOpenMode;
 use super::fuzzy_text::fuzzy_match_text;
+use crate::keymap::effective_shortcut_for_command;
 use crate::workbench_app::messages::Command;
 
 /// Typed action emitted when the user accepts a command palette entry.
@@ -16,25 +25,25 @@ pub(crate) enum QuickOpenAction {
     Command(Command),
     /// Switches the open Quick Open modal into another prefix mode.
     SwitchMode(QuickOpenMode),
-    /// Opens the inline Find bar inside the active editor (`Ctrl+F`).
+    /// Opens the inline Find bar inside the active editor.
     OpenFindInFile,
-    /// Opens the inline Find & Replace bar inside the active editor (`Ctrl+H`).
+    /// Opens the inline Find & Replace bar inside the active editor.
     OpenReplaceInFile,
-    /// Triggers LSP Go to Definition at the active cursor (`Ctrl+B`).
+    /// Triggers LSP Go to Definition at the active cursor.
     GoToDefinition,
     /// Switches the workbench theme to dark appearance.
     SetThemeDark,
     /// Switches the workbench theme to light appearance.
     SetThemeLight,
-    /// Runs editor undo (`Ctrl+Z`).
+    /// Runs editor undo.
     Undo,
-    /// Runs editor redo (`Ctrl+Shift+Z`).
+    /// Runs editor redo.
     Redo,
-    /// Closes the active editor tab (`Ctrl+W`).
+    /// Closes the active editor tab.
     CloseActiveTab,
     /// Cycles keyboard focus to the active workspace panel.
     ToggleRightDock,
-    /// Toggles the zero-overhead `320px` Perf HUD overlay (`Ctrl+Shift+Alt+P`).
+    /// Toggles the zero-overhead `320px` Perf HUD overlay.
     TogglePerfHud,
 }
 
@@ -50,11 +59,25 @@ impl QuickOpenAction {
     }
 }
 
-/// Static descriptor for one built-in Chinese command palette entry.
+/// Static command definition without any duplicated shortcut literal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CommandEntryDef {
+    id: &'static str,
+    title_key: &'static str,
+    title: &'static str,
+    category_key: &'static str,
+    category: &'static str,
+    keywords: &'static str,
+    action: QuickOpenAction,
+}
+
+/// Materialized command palette entry whose `shortcut` badge comes from `idea-windows.jsonc`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PaletteCommand {
     pub(crate) id: &'static str,
+    pub(crate) title_key: &'static str,
     pub(crate) title: &'static str,
+    pub(crate) category_key: &'static str,
     pub(crate) category: &'static str,
     pub(crate) shortcut: &'static str,
     pub(crate) keywords: &'static str,
@@ -69,370 +92,119 @@ pub(crate) struct CommandMatch {
     pub(crate) match_positions: Vec<usize>,
 }
 
-/// Built-in command catalog ordered by everyday developer workflow frequency.
-pub(crate) const COMMANDS: &[PaletteCommand] = &[
-    PaletteCommand {
-        id: "quickopen.files",
-        title: "快速打开文件",
-        category: "导航",
-        shortcut: "Ctrl+Shift+N",
-        keywords: "open file quick",
-        action: QuickOpenAction::SwitchMode(QuickOpenMode::Files),
-    },
-    PaletteCommand {
-        id: "quickopen.goto_line",
-        title: "跳转到行",
-        category: "导航",
-        shortcut: "Ctrl+G",
-        keywords: "goto line col jump",
-        action: QuickOpenAction::SwitchMode(QuickOpenMode::GoToLine),
-    },
-    PaletteCommand {
-        id: "quickopen.symbols",
-        title: "跳转到文档符号",
-        category: "导航",
-        shortcut: "Ctrl+F12",
-        keywords: "symbol outline go to",
-        action: QuickOpenAction::SwitchMode(QuickOpenMode::Symbols),
-    },
-    PaletteCommand {
-        id: "search.workspace",
-        title: "全局搜索",
-        category: "搜索",
-        shortcut: "Ctrl+Shift+F",
-        keywords: "find search workspace global",
-        action: QuickOpenAction::Command(Command::FocusSearch),
-    },
-    PaletteCommand {
-        id: "editor.find",
-        title: "在当前文件中查找",
-        category: "编辑",
-        shortcut: "Ctrl+F",
-        keywords: "find file local",
-        action: QuickOpenAction::OpenFindInFile,
-    },
-    PaletteCommand {
-        id: "editor.replace",
-        title: "在当前文件中替换",
-        category: "编辑",
-        shortcut: "Ctrl+R",
-        keywords: "replace find substitute",
-        action: QuickOpenAction::OpenReplaceInFile,
-    },
-    PaletteCommand {
-        id: "lsp.goto_definition",
-        title: "跳转到定义",
-        category: "语言",
-        shortcut: "Ctrl+B",
-        keywords: "lsp definition goto",
-        action: QuickOpenAction::GoToDefinition,
-    },
-    PaletteCommand {
-        id: "file.save",
-        title: "保存当前文件",
-        category: "文件",
-        shortcut: "Ctrl+S",
-        keywords: "save write file",
-        action: QuickOpenAction::Command(Command::SaveActive),
-    },
-    PaletteCommand {
-        id: "file.new",
-        title: "新建文件",
-        category: "文件",
-        shortcut: "Ctrl+N",
-        keywords: "new file create",
-        action: QuickOpenAction::Command(Command::NewFile),
-    },
-    PaletteCommand {
-        id: "file.new_folder",
-        title: "新建文件夹",
-        category: "文件",
-        shortcut: "",
-        keywords: "new folder dir directory",
-        action: QuickOpenAction::Command(Command::NewFolder),
-    },
-    PaletteCommand {
-        id: "file.new_tab",
-        title: "新建标签页",
-        category: "文件",
-        shortcut: "",
-        keywords: "new tab untitled",
-        action: QuickOpenAction::Command(Command::NewTab),
-    },
-    PaletteCommand {
-        id: "file.close_tab",
-        title: "关闭当前标签页",
-        category: "文件",
-        shortcut: "Ctrl+F4",
-        keywords: "close tab",
-        action: QuickOpenAction::CloseActiveTab,
-    },
-    PaletteCommand {
-        id: "editor.undo",
-        title: "撤销",
-        category: "编辑",
-        shortcut: "Ctrl+Z",
-        keywords: "undo revert",
-        action: QuickOpenAction::Undo,
-    },
-    PaletteCommand {
-        id: "editor.redo",
-        title: "重做",
-        category: "编辑",
-        shortcut: "Ctrl+Shift+Z",
-        keywords: "redo",
-        action: QuickOpenAction::Redo,
-    },
-    PaletteCommand {
-        id: "editor.split",
-        title: "拆分编辑器",
-        category: "视图",
-        shortcut: "",
-        keywords: "split editor pane",
-        action: QuickOpenAction::Command(Command::SplitEditor),
-    },
-    PaletteCommand {
-        id: "editor.toggle_preview",
-        title: "切换预览视图",
-        category: "视图",
-        shortcut: "",
-        keywords: "preview markdown image hex csv",
-        action: QuickOpenAction::Command(Command::TogglePreview),
-    },
-    PaletteCommand {
-        id: "editor.close_preview",
-        title: "关闭预览视图",
-        category: "视图",
-        shortcut: "",
-        keywords: "close preview",
-        action: QuickOpenAction::Command(Command::ClosePreview),
-    },
-    PaletteCommand {
-        id: "view.toggle_left_dock",
-        title: "切换左侧面板",
-        category: "视图",
-        shortcut: "Alt+1",
-        keywords: "sidebar left dock toggle explorer",
-        action: QuickOpenAction::Command(Command::ToggleLeftDock),
-    },
-    PaletteCommand {
-        id: "view.toggle_right_dock",
-        title: "切换右侧面板",
-        category: "视图",
-        shortcut: "Alt+7",
-        keywords: "right dock outline toggle",
-        action: QuickOpenAction::ToggleRightDock,
-    },
-    PaletteCommand {
-        id: "view.toggle_bottom_dock",
-        title: "切换底部面板",
-        category: "视图",
-        shortcut: "Alt+F12",
-        keywords: "bottom panel drawer terminal toggle",
-        action: QuickOpenAction::Command(Command::ToggleBottomDock),
-    },
-    PaletteCommand {
-        id: "view.settings",
-        title: "打开设置",
-        category: "视图",
-        shortcut: "Ctrl+Alt+S",
-        keywords: "settings preferences config",
-        action: QuickOpenAction::Command(Command::ToggleSettings),
-    },
-    PaletteCommand {
-        id: "view.word_wrap",
-        title: "切换自动换行",
-        category: "编辑器",
-        shortcut: "",
-        keywords: "word wrap line",
-        action: QuickOpenAction::Command(Command::SettingsToggleWordWrap),
-    },
-    PaletteCommand {
-        id: "view.line_numbers",
-        title: "切换行号显示",
-        category: "编辑器",
-        shortcut: "",
-        keywords: "line numbers gutter",
-        action: QuickOpenAction::Command(Command::SettingsToggleLineNumbers),
-    },
-    PaletteCommand {
-        id: "view.minimap",
-        title: "切换缩略图",
-        category: "编辑器",
-        shortcut: "",
-        keywords: "minimap overview",
-        action: QuickOpenAction::Command(Command::SettingsToggleMinimap),
-    },
-    PaletteCommand {
-        id: "view.auto_save",
-        title: "切换自动保存",
-        category: "编辑器",
-        shortcut: "",
-        keywords: "auto save",
-        action: QuickOpenAction::Command(Command::SettingsToggleAutoSave),
-    },
-    PaletteCommand {
-        id: "view.font_inc",
-        title: "增大编辑器字号",
-        category: "外观",
-        shortcut: "",
-        keywords: "font zoom in larger",
-        action: QuickOpenAction::Command(Command::SettingsFontSizeInc),
-    },
-    PaletteCommand {
-        id: "view.font_dec",
-        title: "减小编辑器字号",
-        category: "外观",
-        shortcut: "",
-        keywords: "font zoom out smaller",
-        action: QuickOpenAction::Command(Command::SettingsFontSizeDec),
-    },
-    PaletteCommand {
-        id: "theme.dark",
-        title: "切换为深色主题",
-        category: "外观",
-        shortcut: "",
-        keywords: "theme dark appearance",
-        action: QuickOpenAction::SetThemeDark,
-    },
-    PaletteCommand {
-        id: "theme.light",
-        title: "切换为浅色主题",
-        category: "外观",
-        shortcut: "",
-        keywords: "theme light appearance",
-        action: QuickOpenAction::SetThemeLight,
-    },
-    PaletteCommand {
-        id: "explorer.refresh",
-        title: "刷新资源管理器",
-        category: "文件",
-        shortcut: "",
-        keywords: "refresh reload explorer workspace",
-        action: QuickOpenAction::Command(Command::RefreshExplorer),
-    },
-    PaletteCommand {
-        id: "explorer.collapse_all",
-        title: "折叠所有目录",
-        category: "文件",
-        shortcut: "",
-        keywords: "collapse folders tree",
-        action: QuickOpenAction::Command(Command::CollapseAllDirs),
-    },
-    PaletteCommand {
-        id: "explorer.locate_active",
-        title: "在资源管理器中定位当前文件",
-        category: "导航",
-        shortcut: "",
-        keywords: "reveal locate active file",
-        action: QuickOpenAction::Command(Command::LocateActiveFile),
-    },
-    PaletteCommand {
-        id: "explorer.toggle_ignored",
-        title: "切换显示忽略文件",
-        category: "文件",
-        shortcut: "",
-        keywords: "gitignore ignored hidden files",
-        action: QuickOpenAction::Command(Command::ToggleIgnoredFiles),
-    },
-    PaletteCommand {
-        id: "git.commit",
-        title: "打开 Git 提交面板",
-        category: "Git",
-        shortcut: "Ctrl+K",
-        keywords: "git commit stage",
-        action: QuickOpenAction::Command(Command::OpenCommit),
-    },
-    PaletteCommand {
-        id: "git.update",
-        title: "更新项目",
-        category: "Git",
-        shortcut: "Ctrl+T",
-        keywords: "git pull update project",
-        action: QuickOpenAction::Command(Command::UpdateProject),
-    },
-    PaletteCommand {
-        id: "git.push",
-        title: "推送当前分支",
-        category: "Git",
-        shortcut: "Ctrl+Shift+K",
-        keywords: "git push branch",
-        action: QuickOpenAction::Command(Command::PushCurrentBranch),
-    },
-    PaletteCommand {
-        id: "git.branches",
-        title: "切换分支",
-        category: "Git",
-        shortcut: "",
-        keywords: "git branch checkout",
-        action: QuickOpenAction::Command(Command::ToggleBranchPopup),
-    },
-    PaletteCommand {
-        id: "git.log",
-        title: "打开 Git 日志",
-        category: "Git",
-        shortcut: "Alt+9",
-        keywords: "git log history graph",
-        action: QuickOpenAction::Command(Command::OpenGitLog),
-    },
-    PaletteCommand {
-        id: "git.console",
-        title: "打开 Git 控制台",
-        category: "Git",
-        shortcut: "",
-        keywords: "git console output",
-        action: QuickOpenAction::Command(Command::GitConsole),
-    },
-    PaletteCommand {
-        id: "terminal.focus",
-        title: "聚焦终端",
-        category: "终端",
-        shortcut: "",
-        keywords: "terminal focus shell",
-        action: QuickOpenAction::Command(Command::FocusTerminal),
-    },
-    PaletteCommand {
-        id: "terminal.new",
-        title: "新建终端",
-        category: "终端",
-        shortcut: "",
-        keywords: "terminal new shell create",
-        action: QuickOpenAction::Command(Command::NewTerminal),
-    },
-    PaletteCommand {
-        id: "terminal.close",
-        title: "关闭当前终端",
-        category: "终端",
-        shortcut: "",
-        keywords: "terminal close kill",
-        action: QuickOpenAction::Command(Command::CloseTerminal),
-    },
-    PaletteCommand {
-        id: "problems.current",
-        title: "查看当前文件问题",
-        category: "语言",
-        shortcut: "Alt+6",
-        keywords: "problems diagnostics errors current",
-        action: QuickOpenAction::Command(Command::ProblemsCurrent),
-    },
-    PaletteCommand {
-        id: "problems.project",
-        title: "查看项目问题",
-        category: "语言",
-        shortcut: "",
-        keywords: "problems diagnostics errors workspace project",
-        action: QuickOpenAction::Command(Command::ProblemsProject),
-    },
-    PaletteCommand {
-        id: "editor.focus",
-        title: "聚焦编辑器",
-        category: "导航",
-        shortcut: "",
-        keywords: "focus editor",
-        action: QuickOpenAction::Command(Command::FocusEditor),
-    },
-    PaletteCommand { id: "dev.toggle_perf_hud", title: "Dev: Toggle Perf HUD", category: "开发", shortcut: "Ctrl+Shift+Alt+P", keywords: "perf hud profiler telemetry fps", action: QuickOpenAction::TogglePerfHud },
+const fn def(
+    id: &'static str,
+    title_key: &'static str,
+    title: &'static str,
+    category_key: &'static str,
+    category: &'static str,
+    keywords: &'static str,
+    action: QuickOpenAction,
+) -> CommandEntryDef {
+    CommandEntryDef {
+        id,
+        title_key,
+        title,
+        category_key,
+        category,
+        keywords,
+        action,
+    }
+}
+
+/// Single authoritative command list; shortcuts are joined dynamically from `idea-windows.jsonc`.
+const COMMAND_DEFS: &[CommandEntryDef] = &[
+    def("quickopen.files", "commands.quickopen.files", "快速打开文件", "commands.cat.nav", "导航", "open file quick", QuickOpenAction::SwitchMode(QuickOpenMode::Files)),
+    def("quickopen.goto_line", "commands.quickopen.goto_line", "跳转到行", "commands.cat.nav", "导航", "goto line col jump", QuickOpenAction::SwitchMode(QuickOpenMode::GoToLine)),
+    def("quickopen.symbols", "commands.quickopen.symbols", "跳转到文档符号", "commands.cat.nav", "导航", "symbol outline go to", QuickOpenAction::SwitchMode(QuickOpenMode::Symbols)),
+    def("search.workspace", "commands.search.workspace", "全局搜索", "commands.cat.search", "搜索", "find search workspace global", QuickOpenAction::Command(Command::FocusSearch)),
+    def("editor.find", "commands.editor.find", "在当前文件中查找", "commands.cat.edit", "编辑", "find file local", QuickOpenAction::OpenFindInFile),
+    def("editor.replace", "commands.editor.replace", "在当前文件中替换", "commands.cat.edit", "编辑", "replace find substitute", QuickOpenAction::OpenReplaceInFile),
+    def("lsp.goto_definition", "commands.lsp.goto_definition", "跳转到定义", "commands.cat.lang", "语言", "lsp definition goto", QuickOpenAction::GoToDefinition),
+    def("file.save", "commands.file.save", "保存当前文件", "commands.cat.file", "文件", "save write file", QuickOpenAction::Command(Command::SaveActive)),
+    def("file.new", "commands.file.new", "新建文件", "commands.cat.file", "文件", "new file create", QuickOpenAction::Command(Command::NewFile)),
+    def("file.new_folder", "commands.file.new_folder", "新建文件夹", "commands.cat.file", "文件", "new folder dir directory", QuickOpenAction::Command(Command::NewFolder)),
+    def("file.new_tab", "commands.file.new_tab", "新建标签页", "commands.cat.file", "文件", "new tab untitled", QuickOpenAction::Command(Command::NewTab)),
+    def("file.close_tab", "commands.file.close_tab", "关闭当前标签页", "commands.cat.file", "文件", "close tab", QuickOpenAction::CloseActiveTab),
+    def("editor.undo", "commands.editor.undo", "撤销", "commands.cat.edit", "编辑", "undo revert", QuickOpenAction::Undo),
+    def("editor.redo", "commands.editor.redo", "重做", "commands.cat.edit", "编辑", "redo", QuickOpenAction::Redo),
+    def("editor.split", "commands.editor.split", "拆分编辑器", "commands.cat.view", "视图", "split editor pane", QuickOpenAction::Command(Command::SplitEditor)),
+    def("editor.toggle_preview", "commands.editor.toggle_preview", "切换预览视图", "commands.cat.view", "视图", "preview markdown image hex csv", QuickOpenAction::Command(Command::TogglePreview)),
+    def("editor.close_preview", "commands.editor.close_preview", "关闭预览视图", "commands.cat.view", "视图", "close preview", QuickOpenAction::Command(Command::ClosePreview)),
+    def("view.toggle_left_dock", "commands.view.toggle_left_dock", "切换左侧面板", "commands.cat.view", "视图", "sidebar left dock toggle explorer", QuickOpenAction::Command(Command::ToggleLeftDock)),
+    def("view.toggle_right_dock", "commands.view.toggle_right_dock", "切换右侧面板", "commands.cat.view", "视图", "right dock outline toggle", QuickOpenAction::ToggleRightDock),
+    def("view.toggle_bottom_dock", "commands.view.toggle_bottom_dock", "切换底部面板", "commands.cat.view", "视图", "bottom panel drawer terminal toggle", QuickOpenAction::Command(Command::ToggleBottomDock)),
+    def("view.settings", "commands.view.settings", "打开设置", "commands.cat.view", "视图", "settings preferences config", QuickOpenAction::Command(Command::ToggleSettings)),
+    def("view.word_wrap", "commands.view.word_wrap", "切换自动换行", "commands.cat.editor", "编辑器", "word wrap line", QuickOpenAction::Command(Command::SettingsToggleWordWrap)),
+    def("view.line_numbers", "commands.view.line_numbers", "切换行号显示", "commands.cat.editor", "编辑器", "line numbers gutter", QuickOpenAction::Command(Command::SettingsToggleLineNumbers)),
+    def("view.minimap", "commands.view.minimap", "切换缩略图", "commands.cat.editor", "编辑器", "minimap overview", QuickOpenAction::Command(Command::SettingsToggleMinimap)),
+    def("view.auto_save", "commands.view.auto_save", "切换自动保存", "commands.cat.editor", "编辑器", "auto save", QuickOpenAction::Command(Command::SettingsToggleAutoSave)),
+    def("view.font_inc", "commands.view.font_inc", "增大编辑器字号", "commands.cat.appearance", "外观", "font zoom in larger", QuickOpenAction::Command(Command::SettingsFontSizeInc)),
+    def("view.font_dec", "commands.view.font_dec", "减小编辑器字号", "commands.cat.appearance", "外观", "font zoom out smaller", QuickOpenAction::Command(Command::SettingsFontSizeDec)),
+    def("theme.dark", "commands.theme.dark", "切换为深色主题", "commands.cat.appearance", "外观", "theme dark appearance", QuickOpenAction::SetThemeDark),
+    def("theme.light", "commands.theme.light", "切换为浅色主题", "commands.cat.appearance", "外观", "theme light appearance", QuickOpenAction::SetThemeLight),
+    def("explorer.refresh", "commands.explorer.refresh", "刷新资源管理器", "commands.cat.file", "文件", "refresh reload explorer workspace", QuickOpenAction::Command(Command::RefreshExplorer)),
+    def("explorer.collapse_all", "commands.explorer.collapse_all", "折叠所有目录", "commands.cat.file", "文件", "collapse folders tree", QuickOpenAction::Command(Command::CollapseAllDirs)),
+    def("explorer.locate_active", "commands.explorer.locate_active", "在资源管理器中定位当前文件", "commands.cat.nav", "导航", "reveal locate active file", QuickOpenAction::Command(Command::LocateActiveFile)),
+    def("explorer.toggle_ignored", "commands.explorer.toggle_ignored", "切换显示忽略文件", "commands.cat.file", "文件", "gitignore ignored hidden files", QuickOpenAction::Command(Command::ToggleIgnoredFiles)),
+    def("git.commit", "commands.git.commit", "打开 Git 提交面板", "commands.cat.git", "Git", "git commit stage", QuickOpenAction::Command(Command::OpenCommit)),
+    def("git.update", "commands.git.update", "更新项目", "commands.cat.git", "Git", "git pull update project", QuickOpenAction::Command(Command::UpdateProject)),
+    def("git.push", "commands.git.push", "推送当前分支", "commands.cat.git", "Git", "git push branch", QuickOpenAction::Command(Command::PushCurrentBranch)),
+    def("git.branches", "commands.git.branches", "切换分支", "commands.cat.git", "Git", "git branch checkout", QuickOpenAction::Command(Command::ToggleBranchPopup)),
+    def("git.log", "commands.git.log", "打开 Git 日志", "commands.cat.git", "Git", "git log history graph", QuickOpenAction::Command(Command::OpenGitLog)),
+    def("git.console", "commands.git.console", "打开 Git 控制台", "commands.cat.git", "Git", "git console output", QuickOpenAction::Command(Command::GitConsole)),
+    def("terminal.focus", "commands.terminal.focus", "聚焦终端", "commands.cat.terminal", "终端", "terminal focus shell", QuickOpenAction::Command(Command::FocusTerminal)),
+    def("terminal.new", "commands.terminal.new", "新建终端", "commands.cat.terminal", "终端", "terminal new shell create", QuickOpenAction::Command(Command::NewTerminal)),
+    def("terminal.close", "commands.terminal.close", "关闭当前终端", "commands.cat.terminal", "终端", "terminal close kill", QuickOpenAction::Command(Command::CloseTerminal)),
+    def("problems.current", "commands.problems.current", "查看当前文件问题", "commands.cat.lang", "语言", "problems diagnostics errors current", QuickOpenAction::Command(Command::ProblemsCurrent)),
+    def("problems.project", "commands.problems.project", "查看项目问题", "commands.cat.lang", "语言", "problems diagnostics errors workspace project", QuickOpenAction::Command(Command::ProblemsProject)),
+    def("editor.focus", "commands.editor.focus", "聚焦编辑器", "commands.cat.nav", "导航", "focus editor", QuickOpenAction::Command(Command::FocusEditor)),
+    def("dev.toggle_perf_hud", "commands.dev.toggle_perf_hud", "Dev: Toggle Perf HUD", "commands.cat.dev", "开发", "perf hud profiler telemetry fps", QuickOpenAction::TogglePerfHud),
 ];
+
+/// Returns all palette commands with shortcut badges resolved live from `idea-windows.jsonc`.
+pub(crate) fn resolved_commands() -> &'static [PaletteCommand] {
+    static RESOLVED: OnceLock<Vec<PaletteCommand>> = OnceLock::new();
+    RESOLVED
+        .get_or_init(|| {
+            COMMAND_DEFS
+                .iter()
+                .map(|entry| PaletteCommand {
+                    id: entry.id,
+                    title_key: entry.title_key,
+                    title: entry.title,
+                    category_key: entry.category_key,
+                    category: entry.category,
+                    shortcut: effective_shortcut_for_command(entry.id).unwrap_or(""),
+                    keywords: entry.keywords,
+                    action: entry.action,
+                })
+                .collect()
+        })
+        .as_slice()
+}
+
+/// Builds a `UnifiedCommandRegistry` containing every built-in workbench command.
+#[allow(dead_code, reason = "Shared bridge consumed by menus, toolbars, and Phase 3 tests")]
+#[must_use]
+pub(crate) fn unified_command_registry() -> UnifiedCommandRegistry {
+    let mut registry = UnifiedCommandRegistry::new();
+    for entry in COMMAND_DEFS {
+        let _ = registry.register(CommandSpec {
+            id: CommandId::new(entry.id),
+            title_key: entry.title_key.to_owned(),
+            fallback_title: entry.title.to_owned(),
+            category_key: entry.category_key.to_owned(),
+            fallback_category: entry.category.to_owned(),
+            icon: None,
+            when: ContextPredicate::All(Vec::new()),
+            when_source: String::new(),
+            default_shortcut: effective_shortcut_for_command(entry.id).map(str::to_owned),
+            keywords: entry.keywords.split_whitespace().map(str::to_owned).collect(),
+        });
+    }
+    registry
+}
 
 /// Filters and ranks built-in commands against `query`, returning up to `limit` matches.
 #[must_use]
@@ -440,9 +212,10 @@ pub(crate) fn filter_commands(query: &str, limit: usize) -> Vec<CommandMatch> {
     if limit == 0 {
         return Vec::new();
     }
+    let commands = resolved_commands();
     let trimmed = query.trim();
     if trimmed.is_empty() {
-        return COMMANDS
+        return commands
             .iter()
             .take(limit)
             .map(|command| CommandMatch {
@@ -454,7 +227,7 @@ pub(crate) fn filter_commands(query: &str, limit: usize) -> Vec<CommandMatch> {
     }
 
     let mut ranked = Vec::new();
-    for (index, command) in COMMANDS.iter().enumerate() {
+    for (index, command) in commands.iter().enumerate() {
         if let Some((score, positions)) = fuzzy_match_text(command.title, trimmed) {
             ranked.push((score + 100, index, positions));
             continue;
@@ -480,9 +253,34 @@ pub(crate) fn filter_commands(query: &str, limit: usize) -> Vec<CommandMatch> {
     ranked
         .into_iter()
         .map(|(score, index, match_positions)| CommandMatch {
-            command: &COMMANDS[index],
+            command: &commands[index],
             score,
             match_positions,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymap::default_effective_keymap;
+    use kode_core::services::ContextKeyService;
+
+    /// Confirms palette badges and `UnifiedCommandRegistry` derive identically from `idea-windows.jsonc`.
+    #[test]
+    fn catalog_and_unified_registry_share_jsonc_shortcuts() {
+        let reg = unified_command_registry();
+        assert_eq!(reg.all().len(), resolved_commands().len());
+        let ctx = ContextKeyService::default();
+        let projected = reg.palette_entries(&ctx, "dev.toggle_perf_hud", Some(default_effective_keymap()), 5);
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].shortcut, "Ctrl+Shift+Alt+P");
+
+        let by_id = |id: &str| resolved_commands().iter().find(|c| c.id == id);
+        assert_eq!(by_id("quickopen.files").map(|c| c.shortcut), Some("Ctrl+Shift+N"));
+        assert_eq!(by_id("editor.find").map(|c| c.shortcut), Some("Ctrl+F"));
+        assert_eq!(by_id("editor.replace").map(|c| c.shortcut), Some("Ctrl+R"));
+        assert_eq!(by_id("file.close_tab").map(|c| c.shortcut), Some("Ctrl+F4"));
+        assert_eq!(by_id("view.toggle_bottom_dock").map(|c| c.shortcut), Some("Alt+F12"));
+    }
 }

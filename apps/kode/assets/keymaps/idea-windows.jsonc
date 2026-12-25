@@ -1,0 +1,57 @@
+// Canonical IntelliJ IDEA default Windows keymap preset for Kode.
+// Externalized so Command Palette, menus, toolbars, and key dispatch share one source of truth.
+{
+  "version": 1,
+  "preset": "idea-windows",
+  "os": "windows",
+  "bindings": [
+    // --- Navigation & Search ---
+    { "key": "double-shift", "command": "search.everywhere", "when": "", "label": "Double Shift" },
+    { "key": "ctrl+shift+n", "command": "quickopen.files", "when": "", "label": "Ctrl+Shift+N" },
+    { "key": "ctrl+shift+a", "command": "quickopen.actions", "when": "", "label": "Ctrl+Shift+A" },
+    { "key": "ctrl+alt+s", "command": "view.settings", "when": "", "label": "Ctrl+Alt+S" },
+    { "key": "ctrl+g", "command": "quickopen.goto_line", "when": "", "label": "Ctrl+G" },
+    { "key": "ctrl+f12", "command": "quickopen.symbols", "when": "editorFocus", "label": "Ctrl+F12" },
+    { "key": "alt+home", "command": "nav.jump_to_bar", "when": "", "label": "Alt+Home" },
+
+    // --- Tool Windows ---
+    { "key": "alt+1", "command": "view.toggle_left_dock", "when": "", "label": "Alt+1" },
+    { "key": "alt+0", "command": "git.commit.toggle_panel", "when": "", "label": "Alt+0" },
+    { "key": "alt+9", "command": "git.log", "when": "", "label": "Alt+9" },
+    { "key": "alt+6", "command": "problems.current", "when": "", "label": "Alt+6" },
+    { "key": "alt+7", "command": "view.toggle_right_dock", "when": "", "label": "Alt+7" },
+    { "key": "alt+f12", "command": "view.toggle_bottom_dock", "when": "", "label": "Alt+F12" },
+    { "key": "shift+esc", "command": "view.hide_active_tool_window", "when": "", "label": "Shift+Esc" },
+    { "key": "ctrl+shift+f12", "command": "view.hide_all_tool_windows", "when": "", "label": "Ctrl+Shift+F12" },
+
+    // --- Files & Tabs ---
+    { "key": "ctrl+s", "command": "file.save", "when": "", "label": "Ctrl+S" },
+    { "key": "ctrl+n", "command": "file.new", "when": "", "label": "Ctrl+N" },
+    { "key": "ctrl+f4", "command": "file.close_tab", "when": "", "label": "Ctrl+F4" },
+
+    // --- Git ---
+    { "key": "ctrl+k", "command": "git.commit", "when": "", "label": "Ctrl+K" },
+    { "key": "ctrl+shift+k", "command": "git.push", "when": "", "label": "Ctrl+Shift+K" },
+    { "key": "ctrl+t", "command": "git.update", "when": "", "label": "Ctrl+T" },
+
+    // --- Editor ---
+    { "key": "ctrl+d", "command": "editor.duplicate_line", "when": "editorFocus", "label": "Ctrl+D" },
+    { "key": "ctrl+b", "command": "lsp.goto_definition", "when": "editorFocus", "label": "Ctrl+B" },
+    { "key": "alt+f7", "command": "lsp.find_usages", "when": "editorFocus", "label": "Alt+F7" },
+    { "key": "shift+f6", "command": "lsp.rename", "when": "editorFocus", "label": "Shift+F6" },
+    { "key": "ctrl+y", "command": "editor.delete_line", "when": "editorFocus", "label": "Ctrl+Y" },
+    { "key": "ctrl+w", "command": "editor.extend_selection", "when": "editorFocus", "label": "Ctrl+W" },
+    { "key": "alt+j", "command": "editor.add_next_occurrence", "when": "editorFocus", "label": "Alt+J" },
+    { "key": "ctrl+f", "command": "editor.find", "when": "editorFocus", "label": "Ctrl+F" },
+    { "key": "ctrl+r", "command": "editor.replace", "when": "editorFocus", "label": "Ctrl+R" },
+    { "key": "ctrl+z", "command": "editor.undo", "when": "editorFocus", "label": "Ctrl+Z" },
+    { "key": "ctrl+shift+z", "command": "editor.redo", "when": "editorFocus", "label": "Ctrl+Shift+Z" },
+    { "key": "ctrl+shift+f", "command": "search.workspace", "when": "", "label": "Ctrl+Shift+F" },
+    { "key": "ctrl+shift+r", "command": "search.replace_in_files", "when": "", "label": "Ctrl+Shift+R" },
+    { "key": "ctrl+alt+l", "command": "editor.reformat_code", "when": "editorFocus", "label": "Ctrl+Alt+L" },
+
+    // --- Appearance & Dev ---
+    { "key": "ctrl+shift+`", "command": "view.switch_scheme", "when": "", "label": "Ctrl+Shift+`" },
+    { "key": "ctrl+shift+alt+p", "command": "dev.toggle_perf_hud", "when": "", "label": "Ctrl+Shift+Alt+P" }
+  ]
+}

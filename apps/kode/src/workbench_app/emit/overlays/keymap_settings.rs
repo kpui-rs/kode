@@ -83,10 +83,67 @@ pub(crate) fn emit_preset_summary(
             let btn = node.child(14);
             w.begin_container(btn, styles.log_chip);
             w.on_click(reset);
-            w.text_static(btn.child(1), context.styles.text.muted, "重置覆写");
+            w.text_static(btn.child(1), context.styles.text.muted, "恢复默认");
             w.end();
         }
     });
+}
+
+/// Emits a concise inline keybinding conflict summary list for the Settings `Keys` page.
+#[allow(dead_code, reason = "Wired into full Keys settings table during Phase 3/4 integration")]
+pub(crate) fn emit_conflict_summary(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    conflicts: &[kode_core::workbench::KeymapConflict],
+    restore_default: Option<BoundAction>,
+) {
+    let styles = &context.styles.shell.git_diff;
+    writer.container(node, context.styles.shell.frame.fit_row, |w| {
+        let summary = if conflicts.is_empty() {
+            "快捷键冲突: 0".to_owned()
+        } else {
+            format!("快捷键冲突: {}", conflicts.len())
+        };
+        let style = if conflicts.is_empty() {
+            context.styles.text.dim
+        } else {
+            context.styles.text.warn
+        };
+        w.text_styled(node.child(1), style, &summary);
+        spacer(w, context, node.child(2));
+        if let Some(reset) = restore_default {
+            let btn = node.child(3);
+            w.begin_container(btn, styles.log_chip);
+            w.on_click(reset);
+            w.text_static(btn.child(1), context.styles.text.body, "恢复默认");
+            w.end();
+        }
+    });
+}
+
+/// Returns formatted single-line diagnostics for every detected keybinding conflict.
+#[allow(dead_code, reason = "Shared formatter for Settings Keys UI and unit tests")]
+#[must_use]
+pub(crate) fn format_conflict_lines(
+    conflicts: &[kode_core::workbench::KeymapConflict],
+) -> Vec<String> {
+    conflicts
+        .iter()
+        .map(|conflict| {
+            let kind_label = match conflict.kind {
+                kode_core::workbench::KeymapConflictKind::ExactDuplicate => "重复绑定",
+                kode_core::workbench::KeymapConflictKind::ChordPrefix => "前缀冲突",
+            };
+            format!(
+                "[{kind_label}] {} ({}) ↔ {} ({})",
+                conflict.left_command,
+                conflict.left_sequence,
+                conflict.right_command,
+                conflict.right_sequence
+            )
+        })
+        .collect()
 }
 
 /// Emits the centered `380px` `KeyChordRecorder` modal when `state.active == true`.
@@ -158,4 +215,34 @@ pub(crate) fn emit_key_chord_recorder_modal(
 
     writer.end();
     writer.end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kode_core::workbench::{KeymapConflict, KeymapConflictKind};
+
+    /// Confirms conflict formatting distinguishes exact duplicates from chord-prefix collisions.
+    #[test]
+    fn format_conflict_lines_reports_both_conflict_kinds() {
+        let lines = format_conflict_lines(&[
+            KeymapConflict {
+                kind: KeymapConflictKind::ExactDuplicate,
+                left_command: "file.save".to_owned(),
+                right_command: "custom.save".to_owned(),
+                left_sequence: "ctrl+s".to_owned(),
+                right_sequence: "ctrl+s".to_owned(),
+            },
+            KeymapConflict {
+                kind: KeymapConflictKind::ChordPrefix,
+                left_command: "git.commit".to_owned(),
+                right_command: "editor.comment".to_owned(),
+                left_sequence: "ctrl+k".to_owned(),
+                right_sequence: "ctrl+k ctrl+c".to_owned(),
+            },
+        ]);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("重复绑定") && lines[0].contains("file.save"));
+        assert!(lines[1].contains("前缀冲突") && lines[1].contains("ctrl+k ctrl+c"));
+    }
 }
