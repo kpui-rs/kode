@@ -127,7 +127,7 @@ fn register_core(
         )?,
         container(
             setup,
-            column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
             colors.frame,
             colors.text_body,
             Px(13.0),
@@ -135,7 +135,7 @@ fn register_core(
         container(
             setup,
             row(
-                grow(),
+                grow_min_zero(),
                 fixed(TOP_BAR),
                 Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)),
                 AlignItems::Center,
@@ -172,7 +172,7 @@ fn register_core(
         )?,
         container(
             setup,
-            row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
             colors.frame,
             colors.text_body,
             Px(13.0),

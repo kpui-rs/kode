@@ -151,10 +151,8 @@ fn next_event_uses_platform_deadline_after_clock_origin() {
     let _ = host
         .next_event()
         .unwrap_or_else(|error| panic!("next_event failed: {error}"));
-    assert_eq!(
-        host.inner.0.seen_deadline,
-        Some(Deadline::from_millis(90_050))
-    );
+    // Idle wait must pass `None` (infinite OS wait), never a 50ms busy-poll timer.
+    assert_eq!(host.inner.0.seen_deadline, None);
 
     let _ = host
         .next_event_with_timeout(Some(8))
@@ -241,4 +239,108 @@ fn set_maximized_republishes_topbar_hit_test_with_live_flag() {
     assert_eq!(max_close.origin.x.0 + max_close.size.width.0, 1280);
     assert_eq!(max_close.origin.y.0, 0);
     assert!(max_close.origin.x.0 + max_close.size.width.0 >= restored_right);
+}
+
+#[test]
+fn shrink_to_420x300_then_expand_to_1280x820_keeps_close_in_bounds_and_syncs_viewport() {
+    let scale = ScaleFactor::STANDARD_1X;
+    let small = Size::new(Px(420.0), Px(300.0));
+    let wide = Size::new(Px(1280.0), Px(820.0));
+    let inner = RecordingHitTestHost {
+        viewport: wide,
+        scale,
+        published: Vec::new(),
+    };
+    let mut host = WorkbenchHost::new(inner, WindowId::INVALID);
+    host.handle_resize(small, scale)
+        .unwrap_or_else(|error| panic!("shrink resize failed: {error}"));
+    assert_eq!(host.viewport(), small);
+    let close_small = host
+        .inner
+        .published
+        .iter()
+        .find(|(_, area)| *area == WindowControlArea::Close)
+        .map(|(rect, _)| *rect)
+        .unwrap_or_else(|| panic!("expected Close region at 420x300"));
+    assert!(close_small.origin.x.0 >= 0);
+    assert!(close_small.origin.x.0 + close_small.size.width.0 <= 420);
+
+    // Expanding back to 1280x820 via refresh_after_event must immediately sync viewport.
+    host.refresh_after_event(&PlatformEvent::Resized {
+        window: WindowId::INVALID,
+        size: wide,
+        scale_factor: scale,
+    })
+    .unwrap_or_else(|error| panic!("expand refresh failed: {error}"));
+    assert_eq!(host.viewport(), wide);
+    let close_wide = host
+        .inner
+        .published
+        .iter()
+        .find(|(_, area)| *area == WindowControlArea::Close)
+        .map(|(rect, _)| *rect)
+        .unwrap_or_else(|| panic!("expected Close region at 1280x820"));
+    assert!(close_wide.origin.x.0 + close_wide.size.width.0 <= 1280);
+    assert!(close_wide.origin.x.0 > 1200);
+}
+
+#[test]
+fn default_viewport_is_1280x820_and_font_is_16px() {
+    assert_eq!(
+        crate::fixture::DEFAULT_VIEWPORT,
+        Size::new(Px(1280.0), Px(820.0))
+    );
+    let shell = crate::workbench_app::shell_state::ShellState::default();
+    assert_eq!(shell.viewport_width, 1280.0);
+    assert_eq!(shell.viewport_height, 820.0);
+    assert_eq!(shell.settings.font_size, 16);
+}
+
+#[test]
+fn statusbar_and_stripes_emit_real_layout_and_active_white_icon_at_1280x820() {
+    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let session = crate::fixture::create_workbench_runtime(
+        &settings,
+        host,
+        env!("CARGO_MANIFEST_DIR"),
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or_else(|| panic!("missing root scope slots"));
+    // Right stripe top zone must host both Outline and Notifications; bottom zone empty.
+    assert!(
+        slots
+            .iter()
+            .any(|slot| slot.key == kpui::prelude::NodeKey::from_str("kode/panel").child(
+                crate::workbench_app::shell_state::PanelId::Notifications.raw()
+            ))
+    );
+    // Statusbar right group must be emitted with fixed-width cursor/indent/eol/encoding pills.
+    assert!(
+        slots
+            .iter()
+            .any(|slot| slot.key == kpui::prelude::NodeKey::from_str("kode/statusbar").child(4))
+    );
+    // Active Project stripe icon must carry an explicit white foreground (never dark-on-blue).
+    let active_icon_key = kpui::prelude::NodeKey::from_str("kode/panel")
+        .child(crate::workbench_app::shell_state::PanelId::Project.raw())
+        .child(1);
+    let active_icon = slots
+        .iter()
+        .find(|slot| slot.key == active_icon_key)
+        .unwrap_or_else(|| panic!("missing active Project icon slot"));
+    let icon_entry = session
+        .runtime
+        .style_table()
+        .get(active_icon.style)
+        .unwrap_or_else(|error| panic!("missing active icon style: {error}"));
+    assert_eq!(
+        icon_entry.paint().foreground(),
+        kpui::prelude::ColorVal::literal(kpui::types::Color::WHITE)
+    );
 }

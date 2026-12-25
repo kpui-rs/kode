@@ -66,7 +66,7 @@ pub(crate) struct WorkbenchApp {
     styles: Option<ThemeStyleSets>,
     viewport: ViewportShare,
     window_id: WindowId,
-    last_viewport_key: Option<(i32, i32, DrawerMode, bool)>,
+    last_viewport_key: Option<(i32, i32, u32, DrawerMode, bool)>,
     last_window_title: Option<String>,
     pointer: input::PointerBridgeState,
     last_ime_area: Option<Rect<Px>>,
@@ -85,7 +85,7 @@ impl WorkbenchApp {
             font_size: Px(settings.font_size_px()),
             tab_spaces: settings.tab_spaces(),
             styles: None,
-            viewport: Rc::new(Cell::new(Size::new(Px(1440.0), Px(900.0)))),
+            viewport: Rc::new(Cell::new(Size::new(Px(1280.0), Px(820.0)))),
             window_id: WindowId::INVALID,
             last_viewport_key: None,
             last_window_title: None,
@@ -263,12 +263,8 @@ impl Application for WorkbenchApp {
             );
         }
         let compact = viewport.width.0 < 680.0;
-        let next_key = (
-            viewport.width.0.round() as i32,
-            viewport.height.0.round() as i32,
-            drawer,
-            compact,
-        );
+        let scale_bits = (scale_factor.value() * 100.0).round().max(0.0) as u32;
+        let next_key = (viewport.width.0.round() as i32, viewport.height.0.round() as i32, scale_bits, drawer, compact);
         let changed = self.last_viewport_key != Some(next_key);
         self.last_viewport_key = Some(next_key);
         changed

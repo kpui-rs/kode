@@ -90,14 +90,15 @@ fn register_surfaces(
     Ok((
         container(
             setup,
-            row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_gap(Px(PANEL_GAP)),
+            row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch)
+                .with_gap(Px(PANEL_GAP)),
             colors.frame,
             colors.text_body,
             Px(13.0),
         )?,
         card(
             setup,
-            column(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
             colors.card,
             colors.text_body,
             Px(13.0),
@@ -106,7 +107,7 @@ fn register_surfaces(
         )?,
         text_surface(
             setup,
-            row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
             colors.card,
             colors.text_body,
         )?,

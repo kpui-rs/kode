@@ -146,7 +146,7 @@ fn register_tab_shell(
             setup,
             StyleEntry::new()
                 .with_layout(row(
-                    grow(),
+                    grow_min_zero(),
                     fixed(TAB_HEIGHT),
                     Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(4.0)),
                     AlignItems::Center,
@@ -265,8 +265,8 @@ fn register_tab_items(
         container(
             setup,
             underline_layout,
-            colors.accent,
-            colors.accent,
+            colors.tab_underline,
+            colors.tab_underline,
             Px(12.0),
         )?,
         container(

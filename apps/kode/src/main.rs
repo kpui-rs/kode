@@ -1,5 +1,9 @@
 // @author kongweiguang
 
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(test)),
+    windows_subsystem = "windows"
+)]
 #![deny(unsafe_code)]
 
 //! Native Kode entry point with earliest PTY helper dispatch and clean product CLI modes.
@@ -77,7 +81,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
 fn dispatch_cli(args: &[String]) -> Result<String, String> {
     let mode = parse_cli_args(args)?;
     let settings = WorkbenchSettings::new()
-        .with_font_size_px(14.0)
+        .with_font_size_px(16.0)
         .with_tab_spaces(4);
     let descriptor = build_startup_window_config(&settings)?;
     match mode {

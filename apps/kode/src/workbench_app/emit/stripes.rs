@@ -13,8 +13,8 @@ pub(crate) fn zone_panels(zone: StripeZone) -> &'static [PanelId] {
     match zone {
         StripeZone::LeftTop => &[PanelId::Project, PanelId::Commit, PanelId::Search],
         StripeZone::LeftBottom => &[PanelId::Git, PanelId::Terminal, PanelId::Problems],
-        StripeZone::RightTop => &[PanelId::Outline],
-        StripeZone::RightBottom => &[PanelId::Notifications],
+        StripeZone::RightTop => &[PanelId::Outline, PanelId::Notifications],
+        StripeZone::RightBottom => &[],
     }
 }
 
@@ -70,7 +70,11 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 } else {
                     context.styles.shell.frame.stripe_button
                 };
-                let icon_style = context.styles.text.inherit;
+                let icon_style = if active {
+                    context.styles.text.white
+                } else {
+                    context.styles.text.inherit
+                };
                 let btn_key = super::common::panel_key(panel);
                 writer.begin_container(btn_key, style);
                 writer.on_click(panel_action(context, panel));
@@ -143,11 +147,11 @@ mod tests {
 
     #[test]
     fn right_stripe_contains_only_structure_and_notifications() {
-        assert_eq!(zone_panels(StripeZone::RightTop), &[PanelId::Outline]);
         assert_eq!(
-            zone_panels(StripeZone::RightBottom),
-            &[PanelId::Notifications]
+            zone_panels(StripeZone::RightTop),
+            &[PanelId::Outline, PanelId::Notifications]
         );
+        assert_eq!(zone_panels(StripeZone::RightBottom), &[]);
         assert_eq!(
             zone_panels(StripeZone::LeftTop),
             &[PanelId::Project, PanelId::Commit, PanelId::Search]
