@@ -277,10 +277,7 @@ fn emit_right_pill(
                 sb.bind(StatusbarMsg::QuickCycleFontSize.encode()),
             );
         }
-        StatusItemId::Language => {
-            let lang_label = crate::workbench_app::i18n::display_language_name(snapshot.language);
-            emit_picker_pill(writer, node, styles.language_pill, styles.text_tnum, &lang_label, &tr_args("statusbar-a11y-language", &[("label", ArgValue::Str(&lang_label))]), sb, StatusbarPickerKind::Language);
-        }
+        StatusItemId::Language => emit_language_pill(writer, context, node, snapshot.language, sb),
         StatusItemId::Encoding => emit_picker_pill(writer, node, styles.encoding_pill, styles.text_tnum, snapshot.encoding, &tr_args("statusbar-a11y-encoding", &[("label", ArgValue::Str(snapshot.encoding))]), sb, StatusbarPickerKind::Encoding),
         StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, &tr_args("statusbar-a11y-eol", &[("label", ArgValue::Str(snapshot.eol))]), sb, StatusbarPickerKind::Eol),
         StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, &tr_args("statusbar-a11y-indent", &[("label", ArgValue::Str(&snapshot.indent_label))]), sb, StatusbarPickerKind::Indent),
@@ -304,6 +301,54 @@ fn emit_right_pill(
         }
         StatusItemId::Diagnostics | StatusItemId::Breadcrumbs => {}
     }
+}
+
+/// Emits the Language pill with a visible fallback suffix when an external grammar DLL is absent.
+fn emit_language_pill(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    language: &str,
+    route: &kpui::prelude::Route<u64>,
+) {
+    let styles = &context.styles.statusbar;
+    let lang_label = crate::workbench_app::i18n::display_language_name(language);
+    let active_lang = kode_editor::Language::from_path(&context.view.breadcrumb).or_else(|| {
+        context
+            .view
+            .tabs
+            .iter()
+            .find(|t| t.active)
+            .and_then(|t| kode_editor::Language::from_path(&t.path))
+    });
+    let (backend_key, is_fallback) =
+        crate::workbench_app::syntax::backend_status_for_language(active_lang);
+    let backend_label = tr(backend_key);
+    let pill_label = if is_fallback {
+        tr_args(
+            "syntax-backend-lang-fallback",
+            &[("label", ArgValue::Str(&lang_label))],
+        )
+    } else {
+        lang_label
+    };
+    let a11y_text = format!(
+        "{} ({backend_label})",
+        tr_args(
+            "statusbar-a11y-language",
+            &[("label", ArgValue::Str(&pill_label))]
+        )
+    );
+    emit_picker_pill(
+        writer,
+        node,
+        styles.language_pill,
+        styles.text_tnum,
+        &pill_label,
+        &a11y_text,
+        route,
+        StatusbarPickerKind::Language,
+    );
 }
 
 /// Emits a clickable pill that toggles the matching `StatusbarPickerKind` popover.

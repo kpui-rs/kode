@@ -139,9 +139,19 @@ fn all_ten_grammar_dlls_load_and_validate_abi() {
         );
         if let Some((offset, code)) = grammar.query_error() {
             let src = scm.as_deref().unwrap_or("");
-            let near = &src[offset as usize..src.len().min(offset as usize + 40)];
+            let start = floor_char_boundary(src, offset as usize);
+            let end = floor_char_boundary(src, src.len().min(start.saturating_add(40)));
+            let near = &src[start..end];
             failures.push(format!("{lang}: err={code} @{offset} near {near:?}"));
         }
     }
     assert!(failures.is_empty(), "query errors:\n{}", failures.join("\n"));
+}
+
+fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
 }

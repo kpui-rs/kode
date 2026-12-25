@@ -33,6 +33,8 @@ pub(crate) struct LineWindow {
     pub(crate) cursor_offset: Option<u64>,
 }
 
+pub(crate) use treesitter::backend_status_for_language;
+
 /// Reads the requested visible line window with bounded per-line reads and multiline state.
 pub(crate) fn visible_editor_lines_window(
     buffer: &TextBuffer,
@@ -44,17 +46,38 @@ pub(crate) fn visible_editor_lines_window(
         .start_line
         .saturating_add(window.max_lines)
         .min(total);
-    let mut state = recover_lexer_state(buffer, path, window.start_line);
-    let mut lines = Vec::new();
+    let mut slices = Vec::new();
     for index in window.start_line..end {
-        let slice = read_line_slice(
-            buffer,
+        slices.push((
             index,
-            window.start_col,
-            window.max_cols,
-            window.cursor_offset,
-        )?;
-        let spans = if slice.slice_applied {
+            read_line_slice(
+                buffer,
+                index,
+                window.start_col,
+                window.max_cols,
+                window.cursor_offset,
+            )?,
+        ));
+    }
+    let can_ts = slices.iter().all(|(_, s)| {
+        !s.slice_applied && s.text.chars().count() <= kode_editor::syntax::MAX_MINIFIED_LINE_CHARS
+    });
+    let ts_window = if can_ts && let Some(lang) = resolve_editor_language(path) {
+        let raw_lines: Vec<String> = slices.iter().map(|(_, s)| s.text.clone()).collect();
+        treesitter::highlight_window(path, lang, &raw_lines)
+    } else {
+        None
+    };
+    let mut state = if ts_window.is_none() {
+        recover_lexer_state(buffer, path, window.start_line)
+    } else {
+        LexerState::INITIAL
+    };
+    let mut lines = Vec::with_capacity(slices.len());
+    for (pos, (index, slice)) in slices.into_iter().enumerate() {
+        let spans = if let Some(ref batch) = ts_window {
+            grapheme_safe_spans(&slice.text, &batch[pos], path)?
+        } else if slice.slice_applied {
             let mut local_state = LexerState::INITIAL;
             syntax_line_slice(path, &slice.text, &mut local_state)?
         } else {

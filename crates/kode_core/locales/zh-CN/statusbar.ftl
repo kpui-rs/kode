@@ -49,6 +49,12 @@ statusbar-lsp-idle-tip = { $name }: 点击启动语言服务
 statusbar-lsp-indexing-tip = { $name }: 正在索引工作区
 statusbar-lsp-issues-tip = { $name }: 错误 { $errors } · 警告 { $warnings }
 statusbar-lsp-ready-tip = { $name }: 已就绪
+syntax-backend-builtin = 内置词法
+syntax-backend-treesitter = Tree-sitter
+syntax-backend-fallback-missing = 内置回退（缺少语法包）
+syntax-backend-fallback-abi = 内置回退（ABI 不兼容）
+syntax-backend-fallback-error = 内置回退（加载失败）
+syntax-backend-lang-fallback = { $label } · 回退
 
 # WP-P5-HYGIENE
 statusbar-lang-plain-text = 纯文本

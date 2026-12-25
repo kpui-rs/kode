@@ -111,14 +111,17 @@ opt-level = 2
 [profile.release.package.aho-corasick]
 opt-level = 2
 
-[profile.release.package.png]
-opt-level = 2
+[profile.release.package.kode_core]
+opt-level = "s"
 
-[profile.release.package.fdeflate]
-opt-level = 2
+[profile.release.package.kode_git]
+opt-level = "s"
 
-[profile.release.package.zune-jpeg]
-opt-level = 2
+[profile.release.package.kode_lsp]
+opt-level = "s"
+
+[profile.release.package.kode_preview]
+opt-level = "s"
 
 [profile.dist-size]
 inherits = "release"
