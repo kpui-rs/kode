@@ -1,0 +1,410 @@
+// @author kongweiguang
+
+//! Wave 9 Git Log state container and methods: Virtual Row 0, 4 filter dropdowns, and context menu.
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use kode_git::{CommitHandle, GitLogFilter, RepoOpState, detect_repo_op_state};
+
+use super::GitLogController;
+use super::context_menu::{
+    CommitContextMenuState, CommitMenuAction, CommitMenuExecution, DestructiveResetGuard,
+    RepoOpBannerModel, abort_active_repo_op, continue_active_repo_op, create_pre_reset_backup_ref,
+    execute_menu_action, run_git_op, validate_reset_guard,
+};
+use super::filters::{
+    DatePreset, FilterCandidates, GitLogFilterDropdown, count_active_filters, current_epoch_secs,
+};
+use super::virtual_row::{
+    VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow, WorkingTreeDiffRequest,
+    capture_virtual_uncommitted,
+};
+
+/// Mutable Wave 9 state isolated cleanly from `GitLogController`'s core pagination fields.
+#[derive(Clone, Debug)]
+pub(super) struct Wave9GitLogState {
+    pub(super) repo_gen: u64,
+    pub(super) virtual_uncommitted: Option<VirtualUncommittedRow>,
+    pub(super) virtual_row_selected: bool,
+    pub(super) active_dropdown: GitLogFilterDropdown,
+    pub(super) repo_op_state: RepoOpState,
+    pub(super) commit_menu: Option<CommitContextMenuState>,
+    pub(super) destructive_guard: Option<DestructiveResetGuard>,
+}
+
+impl Default for Wave9GitLogState {
+    fn default() -> Self {
+        Self {
+            repo_gen: 1,
+            virtual_uncommitted: None,
+            virtual_row_selected: false,
+            active_dropdown: GitLogFilterDropdown::None,
+            repo_op_state: RepoOpState::Normal,
+            commit_menu: None,
+            destructive_guard: None,
+        }
+    }
+}
+
+#[allow(
+    dead_code,
+    reason = "Exposed for Wave 9 Integration Owner wiring into shared messages.rs and controller.rs."
+)]
+impl GitLogController {
+    /// Returns the monotonic snapshot generation fencing Virtual Row 0 and commit context menus.
+    pub(crate) const fn repo_gen(&self) -> u64 {
+        self.w9.repo_gen
+    }
+
+    /// Returns the active uncommitted Virtual Row 0 snapshot when changes exist.
+    pub(crate) const fn virtual_uncommitted(&self) -> Option<&VirtualUncommittedRow> {
+        self.w9.virtual_uncommitted.as_ref()
+    }
+
+    /// Reports whether Virtual Row 0 (uncommitted changes) is currently selected.
+    pub(crate) const fn is_virtual_row_selected(&self) -> bool {
+        self.w9.virtual_row_selected
+    }
+
+    /// Returns the active filter dropdown popover.
+    pub(crate) const fn active_filter_dropdown(&self) -> GitLogFilterDropdown {
+        self.w9.active_dropdown
+    }
+
+    /// Returns the active repository multi-step operation state.
+    pub(crate) const fn repo_op_state(&self) -> RepoOpState {
+        self.w9.repo_op_state
+    }
+
+    /// Returns the active right-click commit context menu state, if open.
+    pub(crate) const fn commit_menu(&self) -> Option<&CommitContextMenuState> {
+        self.w9.commit_menu.as_ref()
+    }
+
+    /// Returns the active destructive reset preflight guard, if awaiting confirmation.
+    pub(crate) const fn destructive_guard(&self) -> Option<&DestructiveResetGuard> {
+        self.w9.destructive_guard.as_ref()
+    }
+
+    /// Advances `repo_gen`, refreshes Virtual Row 0 and `RepoOpState`, and clears stale menus.
+    pub(super) fn sync_w9_snapshot(&mut self) {
+        self.w9.repo_gen = self.w9.repo_gen.saturating_add(1);
+        let repo_gen = self.w9.repo_gen;
+        if let Some(repo) = self.repo.as_ref() {
+            self.w9.virtual_uncommitted = capture_virtual_uncommitted(repo, repo_gen);
+            self.w9.repo_op_state = detect_repo_op_state(repo);
+        } else {
+            self.w9.virtual_uncommitted = None;
+            self.w9.repo_op_state = RepoOpState::Normal;
+        }
+        if self.w9.virtual_uncommitted.is_none() {
+            self.w9.virtual_row_selected = false;
+        }
+        self.w9.commit_menu = None;
+        self.w9.destructive_guard = None;
+    }
+
+    /// Selects Virtual Row 0 (uncommitted changes) if uncommitted changes exist in the current `repo_gen`.
+    pub(crate) fn select_virtual_uncommitted(&mut self) -> Result<(), String> {
+        if self.w9.virtual_uncommitted.is_none() {
+            return Err("当前工作区没有未提交的更改".to_owned());
+        }
+        self.w9.virtual_row_selected = true;
+        self.selected_handle = Some(VIRTUAL_UNCOMMITTED_HANDLE);
+        self.selected_details = None;
+        self.collapsed_dirs.clear();
+        self.details_scroll_offset = 0;
+        Ok(())
+    }
+
+    /// Validates `expected_gen` and yields the working-tree diff request for one Virtual Row 0 file.
+    pub(crate) fn virtual_row_diff_request(
+        &self,
+        file_index: usize,
+        expected_gen: u64,
+    ) -> Result<WorkingTreeDiffRequest, String> {
+        let Some(row) = self.w9.virtual_uncommitted.as_ref() else {
+            return Err("当前工作区没有未提交的更改".to_owned());
+        };
+        row.validate_repo_gen(expected_gen)?;
+        row.diff_request_for(file_index)
+            .ok_or_else(|| "所选未提交文件已不存在".to_owned())
+    }
+
+    /// Toggles one of the 4 filter dropdown popovers (`Branch`, `Author`, `Date`, `Path`).
+    pub(crate) fn toggle_filter_dropdown(&mut self, target: GitLogFilterDropdown) {
+        if self.w9.active_dropdown == target {
+            self.w9.active_dropdown = GitLogFilterDropdown::None;
+        } else {
+            self.w9.active_dropdown = target;
+        }
+    }
+
+    /// Closes any open filter dropdown popover.
+    pub(crate) fn close_filter_dropdown(&mut self) {
+        self.w9.active_dropdown = GitLogFilterDropdown::None;
+    }
+
+    /// Applies a branch filter chosen from the Branch dropdown and reloads the graph.
+    pub(crate) fn select_branch_dropdown(&mut self, branch: Option<String>) -> Result<(), String> {
+        self.w9.active_dropdown = GitLogFilterDropdown::None;
+        let mut filter = self.paginator.filter().clone();
+        filter.branch = branch.filter(|s| !s.trim().is_empty());
+        self.paginator.reset_with_filter(filter);
+        self.refresh_page_only()
+    }
+
+    /// Applies an author filter chosen from the Author dropdown and reloads the graph.
+    pub(crate) fn select_author_filter(&mut self, author: Option<String>) -> Result<(), String> {
+        self.w9.active_dropdown = GitLogFilterDropdown::None;
+        let mut filter = self.paginator.filter().clone();
+        filter.author = author.filter(|s| !s.trim().is_empty());
+        self.paginator.reset_with_filter(filter);
+        self.refresh_page_only()
+    }
+
+    /// Applies a localized date preset from the Date dropdown and reloads the graph.
+    pub(crate) fn select_date_preset(&mut self, preset: DatePreset) -> Result<(), String> {
+        self.w9.active_dropdown = GitLogFilterDropdown::None;
+        let mut filter = self.paginator.filter().clone();
+        filter.date_from = preset.to_date_from(current_epoch_secs());
+        filter.date_to = None;
+        self.paginator.reset_with_filter(filter);
+        self.refresh_page_only()
+    }
+
+    /// Applies a path filter chosen from the Path dropdown and reloads the graph.
+    pub(crate) fn select_path_filter(&mut self, path: Option<String>) -> Result<(), String> {
+        self.w9.active_dropdown = GitLogFilterDropdown::None;
+        let mut filter = self.paginator.filter().clone();
+        filter.path = path.filter(|s| !s.trim().is_empty());
+        self.paginator.reset_with_filter(filter);
+        self.refresh_page_only()
+    }
+
+    /// Counts active filter dimensions on the current Git Log filter.
+    pub(crate) fn active_filter_count(&self) -> usize {
+        count_active_filters(self.paginator.filter())
+    }
+
+    /// Builds deduplicated candidates for all 4 interactive filter dropdowns.
+    pub(super) fn build_filter_candidates(&self) -> FilterCandidates {
+        FilterCandidates::build(
+            &self.refs,
+            self.paginator.commits(),
+            self.selected_details.as_ref(),
+            self.w9.virtual_uncommitted.as_ref(),
+            current_epoch_secs(),
+        )
+    }
+
+    /// Builds the active `RepoOpState` Continue/Abort banner model, if in a multi-step op.
+    pub(crate) fn repo_op_banner(&self) -> Option<RepoOpBannerModel> {
+        let conflicts = self
+            .w9
+            .virtual_uncommitted
+            .as_ref()
+            .map(VirtualUncommittedRow::conflict_paths)
+            .unwrap_or_default();
+        RepoOpBannerModel::from_repo_state(self.w9.repo_op_state, conflicts)
+    }
+
+    /// Opens the race-safe right-click context menu for one loaded commit handle.
+    pub(crate) fn open_commit_menu(&mut self, handle: CommitHandle) -> Result<(), String> {
+        if handle == VIRTUAL_UNCOMMITTED_HANDLE {
+            return Err("未提交的更改行不支持提交操作菜单".to_owned());
+        }
+        let Some(commit) = self
+            .paginator
+            .commits()
+            .iter()
+            .find(|entry| entry.handle == handle)
+        else {
+            return Err("所选提交已不在当前列表中".to_owned());
+        };
+        let head_target = self
+            .refs
+            .iter()
+            .find(|r| r.kind == kode_git::GitRefKind::Head)
+            .and_then(|r| r.target.as_ref());
+        let is_head = head_target.is_some_and(|oid| oid == &commit.oid);
+        self.w9.active_dropdown = GitLogFilterDropdown::None;
+        self.w9.commit_menu = Some(CommitContextMenuState {
+            handle,
+            oid: commit.oid.as_str().to_owned(),
+            short_oid: commit.short_oid.clone(),
+            subject: commit.subject.clone(),
+            repo_gen: self.w9.repo_gen,
+            is_head,
+        });
+        Ok(())
+    }
+
+    /// Closes the commit context menu without altering repository state.
+    pub(crate) fn close_commit_menu(&mut self) {
+        self.w9.commit_menu = None;
+    }
+
+    /// Dispatches one typed `CommitMenuAction` against the active race-safe context menu.
+    pub(crate) fn execute_commit_menu_action(
+        &mut self,
+        action: CommitMenuAction,
+    ) -> Result<CommitMenuExecution, String> {
+        let Some(menu) = self.w9.commit_menu.take() else {
+            return Err("提交上下文菜单未打开".to_owned());
+        };
+        let Some(repo) = self.repo.as_ref() else {
+            return Err("Git repository is unavailable".to_owned());
+        };
+        let outcome = execute_menu_action(repo, &menu, action, self.w9.repo_gen)?;
+        match &outcome {
+            CommitMenuExecution::NeedsDestructiveConfirm(guard) => {
+                self.w9.destructive_guard = Some(guard.clone());
+            }
+            CommitMenuExecution::Completed { .. } | CommitMenuExecution::EnteredConflict { .. } => {
+                let _ = self.refresh();
+            }
+            CommitMenuExecution::CopiedToClipboard { .. }
+            | CommitMenuExecution::RequestCreateBranch { .. }
+            | CommitMenuExecution::Rejected { .. } => {}
+        }
+        Ok(outcome)
+    }
+
+    /// Cancels a pending destructive `Reset --hard` confirmation dialog.
+    pub(crate) fn cancel_destructive_reset(&mut self) {
+        self.w9.destructive_guard = None;
+    }
+
+    /// Confirms and executes a guarded `git reset --hard` after verifying `repo_gen` and backup ref.
+    pub(crate) fn confirm_destructive_reset(&mut self) -> Result<CommitMenuExecution, String> {
+        let Some(mut guard) = self.w9.destructive_guard.take() else {
+            return Err("没有待确认的硬重置操作".to_owned());
+        };
+        guard.confirmed = true;
+        validate_reset_guard(&guard, self.w9.repo_gen)?;
+        let Some(repo) = self.repo.as_ref() else {
+            return Err("Git repository is unavailable".to_owned());
+        };
+        let backup_ref = create_pre_reset_backup_ref(repo)?;
+        let (ok, stderr) = run_git_op(repo, &["reset", "--hard", &guard.target_oid])?;
+        let _ = self.refresh();
+        if !ok {
+            return Err(if stderr.is_empty() {
+                format!("硬重置失败（已保留备份引用 {backup_ref}）")
+            } else {
+                format!("硬重置失败: {stderr}（已保留备份引用 {backup_ref}）")
+            });
+        }
+        Ok(CommitMenuExecution::Completed {
+            notice: format!("已硬重置到 {}（备份引用: {backup_ref}）", guard.short_oid),
+        })
+    }
+
+    /// Continues the active multi-step Git operation (`merge`/`rebase`/`cherry-pick`/`revert`).
+    pub(crate) fn continue_repo_op(&mut self) -> Result<String, String> {
+        let Some(repo) = self.repo.as_ref() else {
+            return Err("Git repository is unavailable".to_owned());
+        };
+        let msg = continue_active_repo_op(repo, self.w9.repo_gen)?;
+        let _ = self.refresh();
+        Ok(msg)
+    }
+
+    /// Aborts the active multi-step Git operation and refreshes the repository snapshot.
+    pub(crate) fn abort_repo_op(&mut self) -> Result<String, String> {
+        let Some(repo) = self.repo.as_ref() else {
+            return Err("Git repository is unavailable".to_owned());
+        };
+        let msg = abort_active_repo_op(repo)?;
+        let _ = self.refresh();
+        Ok(msg)
+    }
+
+    /// Resets Wave 9 dropdown/selection state when `clear_filters()` is invoked.
+    pub(super) fn reset_w9_filters(&mut self) {
+        self.w9.active_dropdown = GitLogFilterDropdown::None;
+        self.w9.virtual_row_selected = false;
+    }
+
+    /// Resets filter state to defaults and refreshes the graph.
+    pub(super) fn clear_all_filters_inner(&mut self) -> Result<(), String> {
+        self.reset_w9_filters();
+        self.paginator.reset_with_filter(GitLogFilter::default());
+        self.refresh_page_only()
+    }
+
+    /// Toggles between collapsible folder tree and flat changed-file list.
+    pub(crate) fn toggle_tree_flat(&mut self) {
+        self.tree_mode = !self.tree_mode;
+        self.details_scroll_offset = 0;
+    }
+
+    /// Toggles collapse state for one directory path inside the changed-files tree.
+    pub(crate) fn toggle_dir(&mut self, path: &str) {
+        if !self.collapsed_dirs.remove(path) {
+            self.collapsed_dirs.insert(path.to_owned());
+        }
+        let max_offset = self.current_file_nodes().len().saturating_sub(1);
+        self.details_scroll_offset = self.details_scroll_offset.min(max_offset);
+    }
+
+    /// Expands all directory nodes inside the changed-files tree.
+    pub(crate) fn expand_all_dirs(&mut self) {
+        self.collapsed_dirs.clear();
+    }
+
+    /// Collapses every directory node inside the changed-files tree (including Virtual Row 0).
+    pub(crate) fn collapse_all_dirs(&mut self) {
+        let paths: Vec<String> = if self.w9.virtual_row_selected
+            && let Some(row) = self.w9.virtual_uncommitted.as_ref()
+        {
+            row.files.iter().map(|f| f.path.clone()).collect()
+        } else if let Some(details) = &self.selected_details {
+            details.files.iter().map(|f| f.path.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        for path in paths {
+            let mut prefix = String::new();
+            let parts: Vec<&str> = path.split('/').collect();
+            for seg in parts.iter().take(parts.len().saturating_sub(1)) {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(seg);
+                self.collapsed_dirs.insert(prefix.clone());
+            }
+        }
+        let max_offset = self.current_file_nodes().len().saturating_sub(1);
+        self.details_scroll_offset = self.details_scroll_offset.min(max_offset);
+    }
+
+    /// Clears all retained entries from the bounded console ring buffer.
+    pub(crate) fn clear_console(&mut self) {
+        self.console.clear();
+    }
+
+    /// Records a bounded, redacted execution entry in the console ring buffer.
+    pub(super) fn record_console(
+        &mut self,
+        label: &str,
+        started: Instant,
+        exit_code: Option<i32>,
+        stderr: &str,
+    ) {
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let duration_ms = started.elapsed().as_millis() as u64;
+        let _ = self.console.record(
+            timestamp_ms,
+            self.repo_name.clone(),
+            label,
+            duration_ms,
+            exit_code,
+            stderr,
+        );
+    }
+}

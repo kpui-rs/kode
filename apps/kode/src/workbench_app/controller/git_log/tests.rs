@@ -16,6 +16,7 @@ use crate::workbench_app::shell_state::PanelId;
 
 mod r2;
 mod r3;
+mod w9;
 
 struct TempRepo {
     dir: PathBuf,

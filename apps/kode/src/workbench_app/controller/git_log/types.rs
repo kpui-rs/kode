@@ -4,8 +4,12 @@
 
 use kode_git::{
     CommitDetails, CommitFileTreeNode, CommitHandle, DiffViewLayout, GitConsoleEntry, GitLogCommit,
-    GitLogFilter, GitRefEntry,
+    GitLogFilter, GitRefEntry, GraphRowLayout, RepoOpState,
 };
+
+use super::context_menu::{CommitContextMenuState, DestructiveResetGuard, RepoOpBannerModel};
+use super::filters::{FilterCandidates, GitLogFilterDropdown};
+use super::virtual_row::VirtualUncommittedRow;
 
 /// Projection bundle passed to the Diff viewer emitter without exposing mutable internals.
 #[derive(Clone, Debug)]
@@ -40,6 +44,7 @@ pub(crate) struct GitLogViewData {
     pub(crate) refs: Vec<GitRefEntry>,
     pub(crate) filter: GitLogFilter,
     pub(crate) commits: Vec<GitLogCommit>,
+    pub(crate) graph_rows: Vec<GraphRowLayout>,
     pub(crate) has_more: bool,
     pub(crate) max_lanes: usize,
     pub(crate) graph_scroll_offset: usize,
@@ -49,4 +54,22 @@ pub(crate) struct GitLogViewData {
     pub(crate) tree_mode: bool,
     pub(crate) file_nodes: Vec<CommitFileTreeNode>,
     pub(crate) console_entries: Vec<GitConsoleEntry>,
+    #[allow(
+        dead_code,
+        reason = "Read by Wave 9 Integration Owner when wiring stale-snapshot UI indicators."
+    )]
+    pub(crate) repo_gen: u64,
+    pub(crate) virtual_uncommitted: Option<VirtualUncommittedRow>,
+    pub(crate) virtual_row_selected: bool,
+    pub(crate) active_dropdown: GitLogFilterDropdown,
+    pub(crate) active_filter_count: usize,
+    pub(crate) filter_candidates: FilterCandidates,
+    #[allow(
+        dead_code,
+        reason = "Read by Wave 9 Integration Owner when wiring RepoOpState badges."
+    )]
+    pub(crate) repo_op_state: RepoOpState,
+    pub(crate) repo_op_banner: Option<RepoOpBannerModel>,
+    pub(crate) commit_menu: Option<CommitContextMenuState>,
+    pub(crate) destructive_guard: Option<DestructiveResetGuard>,
 }

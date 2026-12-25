@@ -1,18 +1,28 @@
 // @author kongweiguang
 
-//! Center Git Log pane: localized filter bar, paginated commit rows, and lane-colored dots.
+//! Center Git Log pane: wide filter box, 4 dropdown chips, Virtual Row 0, and 8-lane graph.
 
-use kode_git::GitLogCommit;
+use kode_git::{GitLogCommit, GraphRowLayout, MAX_VISIBLE_LANES};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
-use super::super::super::common::{RenderContext, g3_action, icon_button, spacer};
+use super::super::super::common::{RenderContext, command_action, g3_action, icon_button, spacer};
+use super::graph_lanes_ui::{
+    compact_date, display_width, emit_lane_cell, lane_cells_for_row, truncate_width,
+};
+use super::popups::{GitLogW9Routes, emit_repo_op_banner};
+use super::w9_types::{GitLogFilterDropdown, VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
 use crate::workbench_app::controller::GitLogController;
-use crate::workbench_app::messages::G3Command;
+use crate::workbench_app::messages::{Command, G3Command};
 
 const MAX_VISIBLE_COMMITS: usize = GitLogController::MAX_VISIBLE_GRAPH_COMMITS;
 
-/// Emits the center commit graph pane with filter controls and pinned pagination footer.
-pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+/// Emits the center commit graph pane with wide filter bar, Virtual Row 0, and 8-lane graph.
+pub(super) fn emit(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    routes: GitLogW9Routes,
+) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
     let start = data
@@ -20,9 +30,12 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         .min(data.commits.len().saturating_sub(1));
     writer.container(node, styles.log_center_pane, |writer| {
         if context.shell.git_filter_bar_open {
-            emit_filter_bar(writer, context, node.child(1));
+            emit_filter_bar(writer, context, node.child(1), routes);
             writer.begin_container(node.child(2), styles.diff_divider_h);
             writer.end();
+        }
+        if let Some(banner) = data.repo_op_banner.as_ref() {
+            emit_repo_op_banner(writer, context, node.child(9), banner, routes);
         }
         if !data.available {
             writer.text_static(
@@ -32,21 +45,54 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             );
             return;
         }
-        if data.commits.is_empty() {
+        let show_virtual = start == 0 && data.virtual_uncommitted.is_some();
+        if data.commits.is_empty() && !show_virtual {
             writer.text_static(
                 node.child(4),
                 context.styles.text.dim,
                 "没有匹配当前筛选条件的提交",
             );
         } else {
+            let max_lanes = data
+                .graph_rows
+                .iter()
+                .map(|r| r.active_lanes as usize)
+                .fold(data.max_lanes, usize::max)
+                .clamp(1, MAX_VISIBLE_LANES);
             let rows = node.child(20);
             writer.container(rows, styles.log_center_pane, |writer| {
-                for commit in data.commits.iter().skip(start).take(MAX_VISIBLE_COMMITS) {
+                if let Some(uncommitted) = data.virtual_uncommitted.as_ref()
+                    && show_virtual
+                {
+                    emit_virtual_uncommitted_row(
+                        writer,
+                        context,
+                        uncommitted,
+                        max_lanes,
+                        rows.child(50),
+                    );
+                }
+                let take_commits = if show_virtual {
+                    MAX_VISIBLE_COMMITS.saturating_sub(1)
+                } else {
+                    MAX_VISIBLE_COMMITS
+                };
+                for (offset, commit) in data
+                    .commits
+                    .iter()
+                    .skip(start)
+                    .take(take_commits)
+                    .enumerate()
+                {
+                    let layout = data.graph_rows.get(start + offset);
                     emit_commit_row(
                         writer,
                         context,
                         commit,
+                        layout,
+                        max_lanes,
                         rows.child(100 + commit.handle.raw()),
+                        routes,
                     );
                 }
             });
@@ -56,6 +102,75 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             emit_pagination_footer(writer, context, start, end, node.child(21));
         }
     });
+}
+
+/// Emits Virtual Row 0 (uncommitted changes) pinned above commit history with a live file count badge.
+fn emit_virtual_uncommitted_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: &VirtualUncommittedRow,
+    lanes: usize,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let selected = context.view.git_log.virtual_row_selected;
+    let row_style = if selected {
+        styles.log_row_selected
+    } else {
+        styles.log_row
+    };
+    writer.begin_container(node, row_style);
+    writer.on_click(
+        context
+            .routes
+            .git_log_select_commit
+            .bind(VIRTUAL_UNCOMMITTED_HANDLE.raw()),
+    );
+    writer.container(
+        node.child(1),
+        context.styles.shell.frame.fit_row,
+        |writer| {
+            for lane in 0..lanes {
+                let marker = node.child(1).child(lane as u64 + 1);
+                if lane == 0 {
+                    let dot_style = if row.conflict_count > 0 {
+                        styles.log_lane_colors[3]
+                    } else {
+                        styles.log_lane_colors[0]
+                    };
+                    writer.begin_container(marker, dot_style);
+                    writer.end();
+                } else {
+                    writer.text_static(marker, context.styles.text.dim, " ");
+                }
+            }
+        },
+    );
+    let badge = row.count_badge();
+    writer.container(node.child(2), styles.log_chip_active, |writer| {
+        let badge_fg = if row.conflict_count > 0 {
+            context.styles.text.error
+        } else {
+            context.styles.text.accent
+        };
+        writer.text_styled(node.child(2).child(1), badge_fg, &badge);
+    });
+    writer.text_static(
+        node.child(3),
+        context.styles.text.title,
+        row.summary_label(),
+    );
+    spacer(writer, context, node.child(4));
+    let meta = if row.conflict_count > 0 {
+        format!("冲突 {}", row.conflict_count)
+    } else {
+        format!(
+            "+{} ~{} ?{}",
+            row.staged_count, row.unstaged_count, row.untracked_count
+        )
+    };
+    writer.text_styled(node.child(5), context.styles.text.dim, &meta);
+    writer.end();
 }
 
 /// Emits compact localized pagination without duplicating a Next button beside the Load More button.
@@ -99,16 +214,20 @@ fn emit_pagination_footer(
     });
 }
 
-fn emit_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+fn emit_filter_bar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    routes: GitLogW9Routes,
+) {
     let styles = &context.styles.shell.git_diff;
-    let filter = &context.view.git_log.filter;
+    let data = &context.view.git_log;
+    let filter = &data.filter;
     writer.container(node, styles.log_filter_bar, |writer| {
+        // Use `dock.input` (`grow()` width, text cursor, hover/focus border) so the search box stays wide.
         let query_node = node.child(2);
-        writer.begin_container(query_node, styles.log_chip);
-        writer.on_click(super::super::super::common::command_action(
-            context,
-            crate::workbench_app::messages::Command::FocusGitLogFilter,
-        ));
+        writer.begin_container(query_node, context.styles.shell.dock.input);
+        writer.on_click(command_action(context, Command::FocusGitLogFilter));
         writer.icon(
             query_node.child(1),
             IconId::Search,
@@ -121,7 +240,7 @@ fn emit_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         };
         let clipped: String = live_query.chars().take(120).collect();
         let (query_label, query_style) = if live_query.trim().is_empty() {
-            ("搜索提交或哈希…", context.styles.text.dim)
+            ("搜索提交、作者或哈希…", context.styles.text.dim)
         } else {
             (clipped.as_str(), context.styles.text.body)
         };
@@ -143,23 +262,17 @@ fn emit_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             filter.case_sensitive,
             G3Command::GitLogToggleCase,
         );
-        let branch = filter.branch.as_deref().unwrap_or("全部");
-        writer.container(node.child(5), styles.log_chip, |writer| {
-            writer.text_styled(node.child(5).child(1), context.styles.text.muted, branch);
-        });
-        let author = filter.author.as_deref().unwrap_or("作者");
-        writer.container(node.child(6), styles.log_chip, |writer| {
-            writer.text_styled(node.child(6).child(1), context.styles.text.muted, author);
-        });
-        let date = filter.date_from.as_deref().unwrap_or("日期");
-        writer.container(node.child(7), styles.log_chip, |writer| {
-            writer.text_styled(node.child(7).child(1), context.styles.text.muted, date);
-        });
-        let path = filter.path.as_deref().unwrap_or("路径");
-        writer.container(node.child(8), styles.log_chip, |writer| {
-            writer.text_styled(node.child(8).child(1), context.styles.text.muted, path);
-        });
-        spacer(writer, context, node.child(9));
+        emit_filter_dropdown_chips(writer, context, node, routes);
+        if data.active_filter_count > 0 {
+            icon_button(
+                writer,
+                node.child(9),
+                styles.diff_icon_btn,
+                IconId::Trash,
+                context.styles.text.accent,
+                g3_action(context, G3Command::GitLogClearFilters),
+            );
+        }
         icon_button(
             writer,
             node.child(10),
@@ -177,6 +290,83 @@ fn emit_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             g3_action(context, G3Command::GitLogLocateHead),
         );
     });
+}
+
+fn emit_filter_dropdown_chips(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    routes: GitLogW9Routes,
+) {
+    let data = &context.view.git_log;
+    let filter = &data.filter;
+    dropdown_chip(
+        writer,
+        context,
+        node.child(5),
+        filter.branch.as_deref().unwrap_or("分支"),
+        filter.branch.is_some() || data.active_dropdown == GitLogFilterDropdown::Branch,
+        GitLogFilterDropdown::Branch,
+        routes,
+    );
+    dropdown_chip(
+        writer,
+        context,
+        node.child(6),
+        filter.author.as_deref().unwrap_or("作者"),
+        filter.author.is_some() || data.active_dropdown == GitLogFilterDropdown::Author,
+        GitLogFilterDropdown::Author,
+        routes,
+    );
+    dropdown_chip(
+        writer,
+        context,
+        node.child(7),
+        filter.date_from.as_deref().unwrap_or("日期"),
+        filter.date_from.is_some() || data.active_dropdown == GitLogFilterDropdown::Date,
+        GitLogFilterDropdown::Date,
+        routes,
+    );
+    dropdown_chip(
+        writer,
+        context,
+        node.child(8),
+        filter.path.as_deref().unwrap_or("路径"),
+        filter.path.is_some() || data.active_dropdown == GitLogFilterDropdown::Path,
+        GitLogFilterDropdown::Path,
+        routes,
+    );
+}
+
+fn dropdown_chip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    active: bool,
+    dropdown: GitLogFilterDropdown,
+    routes: GitLogW9Routes,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let short = format!("{} ▾", truncate_width(label, 10));
+    writer.begin_container(
+        node,
+        if active {
+            styles.log_chip_active
+        } else {
+            styles.log_chip
+        },
+    );
+    if let Some(route) = routes.toggle_dropdown {
+        writer.on_click(route.bind(dropdown.raw()));
+    }
+    let fg = if active {
+        context.styles.text.accent
+    } else {
+        context.styles.text.muted
+    };
+    writer.text_styled(node.child(1), fg, &short);
+    writer.end();
 }
 
 fn chip_toggle(
@@ -208,31 +398,45 @@ fn emit_commit_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     commit: &GitLogCommit,
+    graph_layout: Option<&GraphRowLayout>,
+    lanes: usize,
     node: NodeKey,
+    routes: GitLogW9Routes,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let selected = context.view.git_log.selected_handle == Some(commit.handle);
-    let row_style = if selected {
-        styles.log_row_selected
-    } else {
-        styles.log_row
-    };
-    writer.begin_container(node, row_style);
+    let selected = !context.view.git_log.virtual_row_selected
+        && context.view.git_log.selected_handle == Some(commit.handle);
+    writer.begin_container(
+        node,
+        if selected {
+            styles.log_row_selected
+        } else {
+            styles.log_row
+        },
+    );
     writer.on_click(
         context
             .routes
             .git_log_select_commit
             .bind(commit.handle.raw()),
     );
-    let dot_style = styles.log_lane_colors[commit.color_slot % styles.log_lane_colors.len()];
-    let lanes = context.view.git_log.max_lanes.clamp(1, 5);
+    if let Some(menu_route) = routes.open_commit_menu {
+        writer.on_secondary_click(menu_route.bind(commit.handle.raw()));
+    }
+    let fallback_cells = graph_layout.map(|layout| lane_cells_for_row(layout, lanes));
     writer.container(
         node.child(1),
         context.styles.shell.frame.fit_row,
         |writer| {
             for lane in 0..lanes {
                 let marker = node.child(1).child(lane as u64 + 1);
-                if lane == commit.lane {
+                if let Some(cells) = fallback_cells.as_ref()
+                    && let Some(cell) = cells.get(lane).copied()
+                {
+                    emit_lane_cell(writer, context, marker, cell);
+                } else if lane == commit.lane {
+                    let dot_style =
+                        styles.log_lane_colors[commit.color_slot % styles.log_lane_colors.len()];
                     writer.begin_container(marker, dot_style);
                     writer.end();
                 } else {
@@ -279,37 +483,4 @@ fn commit_subject_budget_cols(context: &RenderContext<'_>, lanes: usize, ref_px:
     let reserved = lanes as f32 * 12.0 + ref_px + 76.0 + 76.0 + 40.0;
     let usable = (center_w - reserved).max(110.0);
     (usable / 7.2).floor().clamp(16.0, 46.0) as usize
-}
-
-/// Returns the display column width (`1` for ASCII, `2` for wide Unicode scalars).
-pub(super) fn display_width(text: &str) -> usize {
-    text.chars()
-        .map(|ch| if ch.is_ascii() { 1 } else { 2 })
-        .sum()
-}
-
-/// Keeps the compact date token (`YYYY-MM-DD`) so long timestamps never crowd the subject column.
-fn compact_date(raw: &str) -> String {
-    let token = raw.split_whitespace().next().unwrap_or(raw);
-    truncate_width(token, 10)
-}
-
-/// Truncates text by display column width (`1` ASCII, `2` CJK/wide) and appends `…` when clipped.
-pub(super) fn truncate_width(text: &str, max_cols: usize) -> String {
-    if max_cols == 0 || display_width(text) <= max_cols {
-        return text.to_owned();
-    }
-    let limit = max_cols.saturating_sub(1);
-    let mut used = 0_usize;
-    let mut out = String::new();
-    for ch in text.chars() {
-        let w = if ch.is_ascii() { 1 } else { 2 };
-        if used + w > limit {
-            break;
-        }
-        out.push(ch);
-        used += w;
-    }
-    out.push('…');
-    out
 }

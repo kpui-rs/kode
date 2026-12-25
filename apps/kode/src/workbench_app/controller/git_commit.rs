@@ -2,9 +2,13 @@
 
 //! Controller operations for tri-state staging, oid-bound commit/push, updates, and branches.
 
+pub(crate) mod branch_ops;
+pub(crate) mod quick_ops;
 mod reduce;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod w9_tests;
 
 use kode_buffer::SaveOutcome;
 use kode_git::{
