@@ -29,6 +29,7 @@ pub(crate) enum SettingsH3Action {
     TrustLockedNotice,
     AbsorbCardClick,
     SetRenderBackend(u8),
+    SetLocale(u8),
 }
 
 impl SettingsH3Action {
@@ -49,6 +50,7 @@ impl SettingsH3Action {
             Self::TrustLockedNotice => 0x0C00,
             Self::AbsorbCardClick => 0x0D00,
             Self::SetRenderBackend(idx) => 0x0E00 | (idx as u64),
+            Self::SetLocale(idx) => 0x0F00 | (idx as u64),
         }
     }
 
@@ -71,6 +73,7 @@ impl SettingsH3Action {
             0x0C00 => Some(Self::TrustLockedNotice),
             0x0D00 => Some(Self::AbsorbCardClick),
             0x0E00 if val < 3 => Some(Self::SetRenderBackend(val)),
+            0x0F00 if val < 2 => Some(Self::SetLocale(val)),
             _ => None,
         }
     }
@@ -108,6 +111,16 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         }
         SettingsH3Action::AbsorbCardClick => Ok(()),
         SettingsH3Action::SetRenderBackend(idx) => apply_render_backend(state, idx),
+        SettingsH3Action::SetLocale(idx) => {
+            let locale = if idx == 1 {
+                kode_core::i18n::LocaleId::EnUs
+            } else {
+                kode_core::i18n::LocaleId::ZhCn
+            };
+            crate::workbench_app::i18n::set_app_locale(locale);
+            state.shell.notice = None;
+            Ok(())
+        }
     }
 }
 

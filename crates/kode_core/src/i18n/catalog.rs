@@ -14,7 +14,7 @@ use super::ast::{FtlParseError, ParsedCatalog};
 use super::parser::parse_ftl;
 
 /// Ordered list of domain `.ftl` files bundled for every built-in locale.
-pub const DOMAINS: [&str; 10] = [
+pub const DOMAINS: [&str; 11] = [
     "common",
     "commands",
     "explorer",
@@ -25,6 +25,7 @@ pub const DOMAINS: [&str; 10] = [
     "settings",
     "statusbar",
     "dialogs",
+    "welcome",
 ];
 
 /// Maximum accepted byte size for an external override `.ftl` resource.
@@ -58,6 +59,7 @@ pub const fn domain_source(locale: LocaleId, domain: &str) -> Option<&'static st
             b"settings" => Some(include_str!("../../locales/en-US/settings.ftl")),
             b"statusbar" => Some(include_str!("../../locales/en-US/statusbar.ftl")),
             b"dialogs" => Some(include_str!("../../locales/en-US/dialogs.ftl")),
+            b"welcome" => Some(include_str!("../../locales/en-US/welcome.ftl")),
             _ => None,
         },
         LocaleId::ZhCn => match domain.as_bytes() {
@@ -71,6 +73,7 @@ pub const fn domain_source(locale: LocaleId, domain: &str) -> Option<&'static st
             b"settings" => Some(include_str!("../../locales/zh-CN/settings.ftl")),
             b"statusbar" => Some(include_str!("../../locales/zh-CN/statusbar.ftl")),
             b"dialogs" => Some(include_str!("../../locales/zh-CN/dialogs.ftl")),
+            b"welcome" => Some(include_str!("../../locales/zh-CN/welcome.ftl")),
             _ => None,
         },
     }

@@ -281,12 +281,8 @@ pub(crate) fn language_label(path: &str) -> &'static str {
     language_label_for(path, None)
 }
 
-/// Resolves the language for syntax highlighting, mapping Kode's default `Welcome` snippet to Rust.
+/// Resolves the language for syntax highlighting from file path alone.
 fn resolve_editor_language(path: &str) -> Option<Language> {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    if name == "Welcome" {
-        return Some(Language::Rust);
-    }
     Language::from_path(path)
 }
 
