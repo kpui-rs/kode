@@ -11,6 +11,7 @@ mod summary;
 pub mod buffer;
 pub mod cursor;
 pub mod editorconfig;
+pub mod history;
 pub mod save_reload;
 pub mod search;
 pub mod undo;
@@ -39,6 +40,9 @@ pub use buffer::{
 pub use editorconfig::{
     EditorConfigCharset, EditorConfigSettings, IndentStyle, apply_editorconfig_str,
     parse_editorconfig_for_path, resolve_editorconfig,
+};
+pub use history::{
+    DEFAULT_MERGE_WINDOW, GroupedHistory, HistoryStep, HistoryTransaction, MAX_UNDO_BYTES,
 };
 pub use cursor::SelectionSet;
 pub use save_reload::{
