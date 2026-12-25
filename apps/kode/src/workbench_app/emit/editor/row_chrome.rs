@@ -3,8 +3,10 @@
 
 //! Code-folding state projection, SVG chevron helper, caret grapheme snapping, and editor strips.
 
+#[cfg(test)]
 use std::collections::BTreeSet;
 
+#[cfg(test)]
 use kode_editor::FoldingMap;
 use kpui::prelude::{IconId, NodeKey, Route, SlotWriter, StyleId};
 use kpui::types::text_span::compute_grapheme_boundaries;
@@ -15,7 +17,7 @@ use crate::workbench_app::controller::editor_line_budget;
 use crate::workbench_app::emit::common::RenderContext;
 
 /// Builds document-line-indexed fold ranges from a full-document `FoldingMap` while retaining collapse anchors.
-#[allow(dead_code, reason = "Direct full-doc FoldingMap entry point for emit/editor.rs")]
+#[cfg(test)]
 #[must_use]
 pub(crate) fn build_doc_folds_from_map(
     map: &FoldingMap,
@@ -93,7 +95,6 @@ pub(crate) fn emit_fold_chevron_svg(
 }
 
 /// Emits the inline collapsed summary pill (`⋯ N lines`) after a folded header line.
-#[allow(dead_code, reason = "Ready hook for emit/editor.rs collapsed indicator pill")]
 pub(crate) fn emit_collapsed_pill(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -159,4 +160,29 @@ pub(super) fn snap_caret_byte(text: &str, cursor_byte: usize) -> usize {
     let bounds = compute_grapheme_boundaries(text);
     let idx = bounds.partition_point(|&b| b <= cursor_byte.min(text.len()));
     if idx == 0 { 0 } else { bounds[idx - 1] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_doc_folds_from_map_preserves_collapse_anchors() {
+        let map = FoldingMap::from_lines(["fn demo() {", "    let a = 1;", "    let b = 2;", "}"]);
+        assert!(!map.regions().is_empty());
+        let first_start = map.regions()[0].start_line().saturating_add(1) as usize;
+        let first_end = map.regions()[0].end_line().saturating_add(1) as usize;
+        let mut anchors = BTreeSet::new();
+        anchors.insert(first_start);
+        let (ranges, folds) = build_doc_folds_from_map(&map, &anchors);
+        assert_eq!(ranges[0].start_line, first_start);
+        assert_eq!(ranges[0].end_line, first_end);
+        assert!(folds.is_line_hidden(first_start + 1));
+        assert!(!folds.is_line_hidden(first_start));
+    }
+
+    #[test]
+    fn settings_default_enables_live_minimap() {
+        assert!(crate::workbench_app::shell_state::SettingsState::default().minimap);
+    }
 }

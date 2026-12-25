@@ -102,6 +102,29 @@ fn register_topbar_pill(
     )
 }
 
+/// Registers the 34px frameless topbar with its 1px bottom divider hairline.
+fn register_topbar(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(grow_min_zero(), fixed(TOP_BAR), Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(0.0)), AlignItems::Center)
+                    .with_gap(Px(6.0)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.frame))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_border_color(ColorVal::literal(colors.divider))
+                    .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)))
+                    .with_font_size(Px(13.0)),
+            ),
+    )
+}
+
 /// Registers the outer stack, flex shell, workbench column, topbar, and body.
 fn register_core(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
@@ -134,47 +157,41 @@ fn register_core(
             colors.text_body,
             Px(13.0),
         )?,
+        register_topbar(setup, colors)?,
+        container(
+            setup,
+            row(
+                Sizing::FitContent,
+                grow_min_zero(),
+                no_padding(),
+                AlignItems::Center,
+            )
+            .with_gap(Px(4.0)),
+            Color::TRANSPARENT,
+            colors.text_body,
+            Px(13.0),
+        )?,
+        container(
+            setup,
+            row(
+                Sizing::FitContent,
+                Sizing::FitContent,
+                no_padding(),
+                AlignItems::Center,
+            )
+            .with_gap(Px(4.0)),
+            Color::TRANSPARENT,
+            colors.text_body,
+            Px(13.0),
+        )?,
         container(
             setup,
             row(
                 grow_min_zero(),
-                fixed(TOP_BAR),
-                Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)),
-                AlignItems::Center,
+                grow_min_zero(),
+                Edges::new(Px(PANEL_GAP), Px(0.0), Px(PANEL_GAP), Px(0.0)),
+                AlignItems::Stretch,
             ),
-            colors.frame,
-            colors.text_body,
-            Px(13.0),
-        )?,
-        container(
-            setup,
-            row(
-                Sizing::FitContent,
-                grow_min_zero(),
-                no_padding(),
-                AlignItems::Center,
-            )
-            .with_gap(Px(4.0)),
-            Color::TRANSPARENT,
-            colors.text_body,
-            Px(13.0),
-        )?,
-        container(
-            setup,
-            row(
-                Sizing::FitContent,
-                Sizing::FitContent,
-                no_padding(),
-                AlignItems::Center,
-            )
-            .with_gap(Px(4.0)),
-            Color::TRANSPARENT,
-            colors.text_body,
-            Px(13.0),
-        )?,
-        container(
-            setup,
-            row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
             colors.frame,
             colors.text_body,
             Px(13.0),
@@ -303,4 +320,55 @@ fn stripe_button_style(
             .with_cursor(CursorIcon::Pointer)
             .with_transition(TransitionSpec::fast()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kpui::prelude::{HeadlessHost, Size, WindowId};
+
+    #[test]
+    fn frame_renders_crisp_panel_borders_top_hairline_and_active_stripe() {
+        let dir = std::env::temp_dir().join(format!("kode-p4-frame-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("fixture build failed: {e}"));
+        let colors = crate::workbench_app::theme::DARK;
+        let quads = session.runtime.frame_plan().quads();
+        let has_topbar_hairline = quads.iter().any(|q| {
+            q.bounds[1].abs() <= 1.0
+                && q.bounds[2] >= 1200.0
+                && (q.bounds[3] - TOP_BAR).abs() <= 1.0
+                && q.border_widths_q2[2] >= 4
+                && q.border_color == colors.divider.0
+        });
+        assert!(has_topbar_hairline, "expected 1px bottom hairline on topbar");
+        let panel_border_count = quads
+            .iter()
+            .filter(|q| {
+                q.bounds[1] >= TOP_BAR + PANEL_GAP - 1.0
+                    && q.bounds[2] >= 200.0
+                    && q.bounds[3] >= 200.0
+                    && q.border_widths_q2[0] >= 4
+                    && q.border_color == colors.popup_border.0
+            })
+            .count();
+        assert!(
+            panel_border_count >= 2,
+            "expected crisp 1px popup_border on dock and editor panels, got {panel_border_count}"
+        );
+        let has_active_stripe = quads.iter().any(|q| {
+            (q.bounds[2] - STRIPE_BTN).abs() <= 1.0
+                && (q.bounds[3] - STRIPE_BTN).abs() <= 1.0
+                && q.bg_color_a == colors.accent_fill.0
+        });
+        assert!(has_active_stripe, "active stripe must keep accent_fill bg");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

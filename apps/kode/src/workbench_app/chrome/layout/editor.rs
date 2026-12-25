@@ -101,7 +101,7 @@ fn register_surfaces(
         colors.card,
         colors.text_body,
         Px(13.0),
-        colors.divider,
+        colors.popup_border,
         Px(RADIUS_PANEL),
     )?;
     let surface = text_surface(

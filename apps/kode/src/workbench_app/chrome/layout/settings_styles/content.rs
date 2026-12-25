@@ -18,6 +18,16 @@ use crate::theme::KodeThemeId;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::{ThemeColors, theme_colors_for_preset};
 
+/// Multi-block mini IDE preview styles for one Settings theme swatch card.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ThemeSwatchStyles {
+    pub(crate) frame: StyleId,
+    pub(crate) rail_left: StyleId,
+    pub(crate) pane: StyleId,
+    pub(crate) accent: StyleId,
+    pub(crate) rail_right: StyleId,
+}
+
 pub(super) struct ContentStyles {
     pub(super) main_col: StyleId,
     pub(super) section_card: StyleId,
@@ -27,7 +37,7 @@ pub(super) struct ContentStyles {
     pub(super) grid_row: StyleId,
     pub(super) theme_card: StyleId,
     pub(super) theme_card_active: StyleId,
-    pub(super) theme_swatches: [StyleId; 8],
+    pub(super) theme_swatches: [ThemeSwatchStyles; 8],
     pub(super) compact_btn: StyleId,
     pub(super) compact_btn_active: StyleId,
     pub(super) quota_row: StyleId,
@@ -71,8 +81,8 @@ pub(super) fn register_content(
     )?;
     let (setting_row, setting_text_col, grid_col, grid_row, quota_row) =
         register_row_containers(setup, colors)?;
-    let theme_card = compact_button_style(setup, colors, false, grow_min_zero(), 32.0, 8.0)?;
-    let theme_card_active = compact_button_style(setup, colors, true, grow_min_zero(), 32.0, 8.0)?;
+    let theme_card = theme_card_style(setup, colors, false)?;
+    let theme_card_active = theme_card_style(setup, colors, true)?;
     let compact_btn = compact_button_style(setup, colors, false, grow_min_zero(), 26.0, 6.0)?;
     let compact_btn_active = compact_button_style(setup, colors, true, grow_min_zero(), 26.0, 6.0)?;
     let theme_swatches = register_theme_swatches(setup)?;
@@ -182,23 +192,134 @@ fn register_row_containers(
     Ok((setting_row, setting_text_col, grid_col, grid_row, quota_row))
 }
 
+/// Registers a compact column theme card housing the 34px 3-block mini IDE swatch and label.
+fn theme_card_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    active: bool,
+) -> Result<StyleId, RegisterError> {
+    let border = if active {
+        colors.accent_fill
+    } else {
+        colors.popup_border
+    };
+    let hover_border = if active {
+        colors.accent_fill
+    } else {
+        colors.border_hover
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                column(
+                    grow_min_zero(),
+                    fixed(62.0),
+                    Edges::all(Px(6.0)),
+                    AlignItems::Stretch,
+                )
+                .with_justify_content(JustifyContent::Center)
+                .with_gap(Px(4.0))
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.dock))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_border_color(ColorVal::literal(border))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(Px(6.0)))
+                    .with_font_size(Px(11.5)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_row))
+                            .with_border_color(ColorVal::literal(hover_border)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
+}
+
 fn register_theme_swatches(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-) -> Result<[StyleId; 8], RegisterError> {
-    let mut theme_swatches = [StyleId::DEFAULT; 8];
+) -> Result<[ThemeSwatchStyles; 8], RegisterError> {
+    let empty = ThemeSwatchStyles {
+        frame: StyleId::DEFAULT,
+        rail_left: StyleId::DEFAULT,
+        pane: StyleId::DEFAULT,
+        accent: StyleId::DEFAULT,
+        rail_right: StyleId::DEFAULT,
+    };
+    let mut theme_swatches = [empty; 8];
+    let clip = OverflowAxes::all(Overflow::Clip);
     for (idx, preset) in KodeThemeId::ALL.into_iter().enumerate() {
         let p = theme_colors_for_preset(preset);
-        theme_swatches[idx] = card(
+        let frame = card(
             setup,
-            row(fixed(12.0), fixed(12.0), no_padding(), AlignItems::Center),
-            p.card,
+            row(
+                grow_min_zero(),
+                fixed(34.0),
+                Edges::all(Px(3.0)),
+                AlignItems::Stretch,
+            )
+            .with_gap(Px(3.0))
+            .with_overflow(clip),
+            p.frame,
             p.text_body,
             Px(8.0),
-            p.accent,
-            Px(3.0),
+            p.popup_border,
+            Px(5.0),
         )?;
+        let rail_left = swatch_block(setup, Sizing::Percent(0.24), grow_min_zero(), no_padding(), p.card, 3.0)?;
+        let pane = swatch_block(
+            setup,
+            grow_min_zero(),
+            grow_min_zero(),
+            Edges::new(Px(5.0), Px(5.0), Px(0.0), Px(5.0)),
+            p.card,
+            3.0,
+        )?;
+        let accent = swatch_block(setup, Sizing::Percent(0.44), fixed(4.0), no_padding(), p.accent, 2.0)?;
+        let rail_right = swatch_block(setup, Sizing::Percent(0.14), grow_min_zero(), no_padding(), p.card, 3.0)?;
+        theme_swatches[idx] = ThemeSwatchStyles {
+            frame,
+            rail_left,
+            pane,
+            accent,
+            rail_right,
+        };
     }
     Ok(theme_swatches)
+}
+
+fn swatch_block(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    width: Sizing,
+    height: Sizing,
+    pad: Edges,
+    bg: Color,
+    radius: f32,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(column(width, height, pad, AlignItems::Start))
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(bg))
+                    .with_corner_radii(Corners::all(Px(radius))),
+            ),
+    )
 }
 
 /// Builds a clipped flexible button style for theme cards, header actions, and compact bars.

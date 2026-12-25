@@ -141,7 +141,7 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
         ContextMenuItem::new(
             IconId::Settings,
             "设置",
-            "Ctrl+,",
+            "Ctrl+Alt+S",
             command_action(context, Command::ToggleSettings),
         ),
         ContextMenuItem::new(
@@ -153,13 +153,13 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
         ContextMenuItem::new(
             IconId::Folder,
             "切换左侧面板",
-            "Ctrl+B",
+            "Alt+1",
             command_action(context, Command::ToggleLeftDock),
         ),
         ContextMenuItem::from_source(
             KodeIcon::Terminal.source(),
             "切换底部面板",
-            "Ctrl+J",
+            "Alt+F12",
             command_action(context, Command::ToggleBottomDock),
         ),
         ContextMenuItem::new(
@@ -303,4 +303,18 @@ fn popup_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
     writer.container(node, context.styles.shell.dock.header, |writer| {
         writer.text_styled(node.child(1), context.styles.text.title, label);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hamburger_menu_source_uses_idea_shortcut_hints() {
+        let src = include_str!("menu.rs");
+        assert!(src.contains("\"Ctrl+Alt+S\""));
+        assert!(src.contains("\"Alt+1\""));
+        assert!(src.contains("\"Alt+F12\""));
+        assert!(!src.contains("\"Ctrl+,\""));
+        assert!(!src.contains("\"Ctrl+B\""));
+        assert!(!src.contains("\"Ctrl+J\""));
+    }
 }

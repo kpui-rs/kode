@@ -94,7 +94,19 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
         panel.label()
     };
     writer.container(node, context.styles.shell.dock.header, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.title, title);
+        if panel == PanelId::Project && !context.view.title.is_empty() {
+            let ws_name = super::topbar::truncate_display_units(&context.view.title, 10.0);
+            writer.container(
+                node.child(3),
+                context.styles.shell.frame.topbar_group,
+                |writer| {
+                    writer.text_styled(node.child(1), context.styles.text.title, title);
+                    writer.text_styled(node.child(4), context.styles.text.dim, &ws_name);
+                },
+            );
+        } else {
+            writer.text_styled(node.child(1), context.styles.text.title, title);
+        }
         writer.container(
             node.child(2),
             context.styles.shell.frame.topbar_group,
