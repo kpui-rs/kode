@@ -412,3 +412,74 @@ fn stale_initial_load_does_not_overwrite_manual_refresh() {
     assert_eq!(controller.paginator.commits().len(), refreshed_count);
     assert!(!controller.async_git.initial_load_in_flight);
 }
+
+#[test]
+fn loading_state_tracks_async_init_resumes_deferred_request_and_clears_on_error() {
+    let temp = TempRepo::new("gitlog-loading-state");
+    temp.write("hello.txt", "hello\n");
+    temp.commit("initial commit");
+
+    // 1. User opens Git Log before background `.git` discovery returns.
+    let mut controller = GitLogController::new_lazy(temp.dir.clone(), None);
+    let initial_view = controller.git_log_projection();
+    assert!(!initial_view.available);
+    assert!(!initial_view.loading);
+
+    controller.ensure_loaded();
+    assert!(controller.async_git.load_requested);
+    assert!(!controller.async_git.initial_load_in_flight);
+
+    // 2. Startup hydration supplies shared service with `repo: None` (matching startup.rs:158).
+    let dirs = kode_git::resolve_git_dirs(&temp.dir)
+        .unwrap_or_else(|e| panic!("resolve_git_dirs failed: {e}"));
+    let service = std::sync::Arc::new(kode_git::SharedGitService::new(
+        kode_git::RepoId::new(1),
+        dirs,
+    ));
+    controller.set_repo_and_service(None, Some(service));
+    assert!(!controller.async_git.load_requested);
+    let loading_view = controller.git_log_projection();
+    assert!(loading_view.loading, "must project loading=true while initial load runs");
+    assert!(!loading_view.available);
+
+    // 3. Completing async load flips `available=true, loading=false`.
+    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let ready_view = controller.git_log_projection();
+    assert!(!ready_view.loading);
+    assert!(ready_view.available);
+    assert!(!ready_view.commits.is_empty());
+
+    // 4. Failing async load on a non-Git dir clears `loading` so UI never spins forever.
+    let non_git = temp.dir.parent().unwrap_or(&temp.dir).join(format!(
+        "kode-non-git-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&non_git).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    let mut failing = GitLogController::new_lazy(non_git.clone(), None);
+    failing.spawn_initial_load_async();
+    assert!(failing.git_log_projection().loading);
+    let _ = failing.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    assert!(!failing.git_log_projection().loading && !failing.git_log_projection().available);
+    let _ = std::fs::remove_dir_all(&non_git);
+
+    // 5. Verify both en-US and zh-CN bundles resolve distinct `git-log-loading` placeholders.
+    let en = kode_core::i18n::load_embedded_locale(kode_core::i18n::LocaleId::EnUs).unwrap_or_else(|e| panic!("en-US: {e:?}"));
+    let zh = kode_core::i18n::load_embedded_locale(kode_core::i18n::LocaleId::ZhCn).unwrap_or_else(|e| panic!("zh-CN: {e:?}"));
+    let mk_ctx = |locale, primary| kode_core::i18n::EvalContext { locale, args: &[], platform: "windows", primary, fallback: &en, debug_missing: false };
+    assert_eq!(kode_core::i18n::format_message(&mk_ctx(kode_core::i18n::LocaleId::EnUs, &en), "git-log-loading"), "Loading commit history...");
+    assert_eq!(kode_core::i18n::format_message(&mk_ctx(kode_core::i18n::LocaleId::ZhCn, &zh), "git-log-loading"), "正在加载提交历史…");
+}
+
+#[test]
+fn skeleton_workbench_projects_git_log_loading_during_startup_hydration() {
+    let temp = TempRepo::new("gitlog-skeleton-loading");
+    let wb = crate::workbench_app::controller::KodeWorkbench::new_skeleton(temp.dir.clone())
+        .unwrap_or_else(|e| panic!("new_skeleton failed: {e}"));
+    assert!(wb.is_startup_hydrating());
+    let view = wb.view_for_viewport(
+        kpui::prelude::Size::new(kpui::prelude::Px(1280.0), kpui::prelude::Px(800.0)),
+        crate::workbench_app::shell_state::DrawerMode::Split,
+    );
+    assert!(view.git_log.loading);
+    assert!(!view.git_log.available);
+}

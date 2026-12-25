@@ -116,6 +116,7 @@ pub(super) struct AsyncGitState {
     pub(super) merged_refs: BTreeSet<String>,
     pub(super) merged_in_flight: bool,
     pub(super) initial_load_in_flight: bool,
+    pub(super) load_requested: bool,
     pub(super) diff_extras_cache: Option<(DiffExtrasKey, DiffExtraPayloads)>,
     pub(super) diff_extras_in_flight: Option<DiffExtrasKey>,
 }
@@ -135,6 +136,7 @@ impl Default for AsyncGitState {
             merged_refs: BTreeSet::new(),
             merged_in_flight: false,
             initial_load_in_flight: false,
+            load_requested: false,
             diff_extras_cache: None,
             diff_extras_in_flight: None,
         }

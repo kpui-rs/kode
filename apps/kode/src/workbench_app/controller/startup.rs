@@ -78,7 +78,6 @@ impl StartupHydrationState {
 
 impl KodeWorkbench {
     /// Returns whether initial background workspace hydration is still in flight.
-    #[cfg(test)]
     pub(crate) const fn is_startup_hydrating(&self) -> bool {
         self.startup.in_flight
     }

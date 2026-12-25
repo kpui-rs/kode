@@ -144,6 +144,11 @@ impl GitLogController {
     pub(crate) fn set_repo_and_service(&mut self, repo: Option<GitCliRepo>, service: Option<std::sync::Arc<kode_git::SharedGitService>>) {
         self.repo = repo;
         self.service = service;
+        // Resume a lazy load requested while startup `.git` discovery was still in flight.
+        if self.async_git.load_requested && (self.repo.is_some() || self.service.is_some()) {
+            self.async_git.load_requested = false;
+            self.ensure_loaded();
+        }
     }
 
     /// Lazily opens `GitCliRepo` on demand so deferred cold starts never break diff or log actions.
@@ -161,10 +166,11 @@ impl GitLogController {
 
     /// Lazily schedules refs and the first commit graph page off the UI thread.
     pub(crate) fn ensure_loaded(&mut self) {
-        if (self.repo.is_some() || self.service.is_some())
-            && self.refs.is_empty()
-            && self.paginator.commits().is_empty()
-        {
+        if self.repo.is_none() && self.service.is_none() {
+            self.async_git.load_requested = true;
+            return;
+        }
+        if self.refs.is_empty() && self.paginator.commits().is_empty() {
             self.spawn_initial_load_async();
         }
     }
@@ -431,6 +437,7 @@ impl GitLogController {
         let head_branch = self.head_branch_name();
         GitLogViewData {
             available: self.repo.is_some(),
+            loading: self.async_git.initial_load_in_flight,
             refs: self.refs.clone(),
             filter: self.paginator.filter().clone(),
             commits,

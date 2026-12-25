@@ -218,6 +218,7 @@ git-reset-confirm-title = 确认硬重置到 { $short }？
 git-reset-keep-untracked = 将保留 { $count } 个未跟踪文件：{ $list }
 git-reset-confirm-btn = 创建备份并硬重置
 git-log-open-repo = 打开 Git 仓库以查看提交历史
+git-log-loading = 正在加载提交历史…
 git-log-no-matches = 没有匹配当前筛选条件的提交
 git-log-all-refs = 全部引用 ({ $count })
 git-log-conflict-badge = 冲突 { $count }

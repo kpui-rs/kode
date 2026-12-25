@@ -49,6 +49,11 @@ pub(super) fn emit(
         if let Some(banner) = data.repo_op_banner.as_ref() {
             emit_repo_op_banner(writer, context, node.child(9), banner, routes);
         }
+        if data.loading {
+            let msg = tr("git-log-loading");
+            writer.text_styled(node.child(3), context.styles.text.dim, &msg);
+            return;
+        }
         if !data.available {
             let msg = tr("git-log-open-repo");
             writer.text_styled(node.child(3), context.styles.text.dim, &msg);
