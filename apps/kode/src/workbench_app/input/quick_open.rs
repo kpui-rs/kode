@@ -9,9 +9,11 @@ use super::{
 };
 use crate::workbench_app::quick_open::{QuickOpenAccept, QuickOpenMode, QuickOpenState};
 
+const VK_A: u32 = 0x41;
+const VK_E: u32 = 0x45;
 const VK_G: u32 = 0x47;
-const VK_O: u32 = 0x4F;
-const VK_P: u32 = 0x50;
+const VK_N: u32 = 0x4E;
+const VK_F12: u32 = 0x7B;
 
 /// Outcome returned after routing a key or text event through Quick Open.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +28,8 @@ pub(crate) enum QuickOpenInputOutcome {
     Accepted(QuickOpenAccept),
 }
 
-/// Maps workbench launch shortcuts (`Ctrl+P`, `Ctrl+G`, `Ctrl+Shift+P`, `Ctrl+Shift+O`).
+/// Maps canonical `IntelliJ` IDEA Windows shortcuts (`Ctrl+Shift+N`, `Ctrl+Shift+A`,
+/// `Ctrl+F12`, `Ctrl+G`, `Ctrl+E`).
 #[must_use]
 pub(crate) const fn match_quick_open_shortcut(
     virtual_key: u32,
@@ -34,10 +37,11 @@ pub(crate) const fn match_quick_open_shortcut(
 ) -> Option<QuickOpenMode> {
     let exact = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
     match (exact, virtual_key) {
-        (MOD_CONTROL, VK_P) => Some(QuickOpenMode::Files),
+        (m, VK_N) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Files),
+        (MOD_CONTROL, VK_E) => Some(QuickOpenMode::Files),
         (MOD_CONTROL, VK_G) => Some(QuickOpenMode::GoToLine),
-        (m, VK_P) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Commands),
-        (m, VK_O) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Symbols),
+        (m, VK_A) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Commands),
+        (MOD_CONTROL, VK_F12) => Some(QuickOpenMode::Symbols),
         _ => None,
     }
 }
@@ -139,7 +143,11 @@ mod tests {
     #[test]
     fn shortcuts_map_to_all_four_quick_open_modes() {
         assert_eq!(
-            match_quick_open_shortcut(VK_P, MOD_CONTROL),
+            match_quick_open_shortcut(VK_N, MOD_CONTROL | MOD_SHIFT),
+            Some(QuickOpenMode::Files)
+        );
+        assert_eq!(
+            match_quick_open_shortcut(VK_E, MOD_CONTROL),
             Some(QuickOpenMode::Files)
         );
         assert_eq!(
@@ -147,14 +155,14 @@ mod tests {
             Some(QuickOpenMode::GoToLine)
         );
         assert_eq!(
-            match_quick_open_shortcut(VK_P, MOD_CONTROL | MOD_SHIFT),
+            match_quick_open_shortcut(VK_A, MOD_CONTROL | MOD_SHIFT),
             Some(QuickOpenMode::Commands)
         );
         assert_eq!(
-            match_quick_open_shortcut(VK_O, MOD_CONTROL | MOD_SHIFT),
+            match_quick_open_shortcut(VK_F12, MOD_CONTROL),
             Some(QuickOpenMode::Symbols)
         );
-        assert_eq!(match_quick_open_shortcut(VK_P, MOD_ALT), None);
+        assert_eq!(match_quick_open_shortcut(VK_N, MOD_ALT), None);
     }
 
     #[test]

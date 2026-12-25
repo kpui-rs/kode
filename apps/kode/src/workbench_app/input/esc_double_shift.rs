@@ -82,18 +82,20 @@ pub(super) fn current_esc_context(state: &WorkbenchState) -> EscContext {
             .controller
             .try_borrow()
             .is_ok_and(|c| c.pending_close_report().is_some());
-    let find_or_ex_open = state.shell.w6.find_open || state.shell.w6.find_replace.open;
+    let find_or_ex_open = state.shell.w6.find_open
+        || state.shell.w6.find_replace.open
+        || state.shell.w6.find_in_files_open;
     let active_tool_window_focused = state.shell.active_input != ActiveInput::Editor;
     let vim_insert_mode = state.controller.try_borrow().is_ok_and(|c| {
         c.editor_composition().vim_enabled() && c.editor_composition().vim_badge_label() == Some("INSERT")
     });
     EscContext {
         ime_composing: state.ime_composing,
-        recording_key_chord: false,
+        recording_key_chord: state.shell.w6.floating_picker.recorder.active,
         menu_modal_or_tooltip_open,
-        picker_open: state.shell.w6.quick_open.open,
+        picker_open: state.shell.w6.quick_open.open || state.shell.w6.floating_picker.open,
         find_or_ex_open,
-        has_multi_cursors: false,
+        has_multi_cursors: state.shell.w6.multi_cursor_count > 1,
         vim_insert_mode,
         active_tool_window_focused,
     }
@@ -104,15 +106,27 @@ pub(crate) fn dispatch_esc_priority(state: &mut WorkbenchState) -> bool {
     let ctx = current_esc_context(state);
     match resolve_esc_target(&ctx) {
         Some(EscLayer::Ime) => false,
-        Some(EscLayer::KeyChordRecorder) => true,
+        Some(EscLayer::KeyChordRecorder) => {
+            state.shell.w6.floating_picker.recorder.active = false;
+            true
+        }
         Some(EscLayer::ActiveOverlay | EscLayer::Picker) => w8_bridge::dismiss_overlays(state),
         Some(EscLayer::FindOrEx) => {
             state.shell.w6.find_replace.close();
             state.shell.w6.close_find();
+            state.shell.w6.find_in_files_open = false;
             state.shell.active_input = ActiveInput::Editor;
             true
         }
-        Some(EscLayer::MultiCursor | EscLayer::VimInsert | EscLayer::ActiveToolWindow) | None => {
+        Some(EscLayer::MultiCursor) => {
+            state.shell.w6.multi_cursor_count = 1;
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
+                let offset = c.active_view_state().offset;
+                c.select_byte_range(offset, offset);
+            }
+            true
+        }
+        Some(EscLayer::VimInsert | EscLayer::ActiveToolWindow) | None => {
             w8_bridge::dismiss_overlays(state)
         }
     }

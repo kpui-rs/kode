@@ -43,6 +43,7 @@ const VK_D: u32 = 0x44;
 const VK_F: u32 = 0x46;
 const VK_H: u32 = 0x48;
 const VK_N: u32 = 0x4E;
+const VK_R: u32 = 0x52;
 const VK_V: u32 = 0x56;
 const VK_W: u32 = 0x57;
 const VK_X: u32 = 0x58;
@@ -122,7 +123,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
         return Some(handled);
     }
     match virtual_key {
-        VK_F if editor_owns_input(state) => {
+        VK_F if clipboard::editor_surface_is_active(state) => {
             state.shell.suppress_ctrl_char = Some('f');
             let mut find = std::mem::take(&mut state.shell.w6.find_replace);
             find.open_find();
@@ -131,8 +132,8 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
             state.shell.active_input = ActiveInput::EditorFind;
             Some(true)
         }
-        VK_H if editor_owns_input(state) => {
-            state.shell.suppress_ctrl_char = Some('h');
+        VK_R | VK_H if clipboard::editor_surface_is_active(state) => {
+            state.shell.suppress_ctrl_char = Some(if virtual_key == VK_R { 'r' } else { 'h' });
             let mut find = std::mem::take(&mut state.shell.w6.find_replace);
             find.open_replace();
             find.sync_to_w6(state);
@@ -143,7 +144,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
         VK_D if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('d');
             Some(with_notice(state, |c| {
-                c.select_next_occurrence().map(|_| ())
+                c.duplicate_active_line().map(|_| ())
             }))
         }
         VK_OEM_2 if editor_owns_input(state) => {
@@ -167,7 +168,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
         }
         VK_Y if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('y');
-            Some(with_notice(state, |c| c.redo_active().map(|_| ())))
+            Some(with_notice(state, |c| c.delete_active_lines().map(|_| ())))
         }
         VK_A if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('a');

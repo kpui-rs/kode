@@ -120,29 +120,39 @@ fn handle_w9_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
                     }
                 }
             } else {
-                // Trusted workspace: genuinely trigger completion instead of swallowing Ctrl+Space.
-                state.lsp_bridge.request_completion(Vec::new());
+                // Trusted workspace: extract real local symbols/identifiers when no external LSP cache exists.
+                let items = state
+                    .controller
+                    .try_borrow()
+                    .ok()
+                    .map(|c| super::lsp_local::build_local_completions(&c))
+                    .unwrap_or_default();
+                state.lsp_bridge.request_completion(items);
             }
             return Some(true);
         }
         if virtual_key == VK_Q && exact_mods == MOD_CONTROL {
             state.shell.suppress_ctrl_char = Some('q');
-            let (line, col) = state
+            let (doc, line, col) = state
                 .controller
                 .try_borrow()
                 .ok()
-                .and_then(|c| c.active_nav_location())
-                .map_or((1, 1), |(_, l, col)| (l, col));
-            state.lsp_bridge.trigger_quick_doc(
-                format!("Quick Documentation at {line}:{col}"),
-                col as i32,
-                line as i32,
-            );
+                .and_then(|c| super::lsp_local::build_local_hover_doc(&c))
+                .unwrap_or_else(|| ("No active document".to_owned(), 1, 1));
+            state
+                .lsp_bridge
+                .trigger_quick_doc(doc, col as i32, line as i32);
             return Some(true);
         }
         if virtual_key == VK_P && exact_mods == MOD_CONTROL {
             state.shell.suppress_ctrl_char = Some('p');
-            state.lsp_bridge.open_signature_help(Vec::new(), 0);
+            let (sigs, active_param) = state
+                .controller
+                .try_borrow()
+                .ok()
+                .map(|c| super::lsp_local::build_local_signature_help(&c))
+                .unwrap_or_default();
+            state.lsp_bridge.open_signature_help(sigs, active_param);
             return Some(true);
         }
         if exact_mods == MOD_ALT && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT) {

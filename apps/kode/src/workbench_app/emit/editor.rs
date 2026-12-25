@@ -124,11 +124,13 @@ fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             close: Some(command_action(context, Command::FindClose)),
         },
     });
+    let empty_gutter = GitGutterSnapshot::new(0, 0, std::collections::BTreeMap::new());
     let overlay = EditorOverlayInput {
         selection: context.editor_selection,
         find_matches: context.editor_find_matches,
         active_find: context.editor_active_find,
         bracket_pair: context.editor_bracket_pair,
+        git_gutter: Some(&empty_gutter),
         highlight_styles: Some(&context.styles.editor_highlights),
         find_bar: find_props.as_ref(),
         ..EditorOverlayInput::default()
@@ -153,12 +155,6 @@ pub(crate) fn emit_code_with_overlays(
         lines_node,
         context.styles.shell.editor.lines_col,
         |writer| {
-            if let Some(find_props) = overlay.find_bar {
-                emit_find_replace_bar(writer, context, lines_node.child(5), find_props);
-            } else if context.shell.w6.find_open {
-                let find_props = FindBarProps::from_wave6_shell(context);
-                emit_find_replace_bar(writer, context, lines_node.child(5), &find_props);
-            }
             if !context.view.has_active_document {
                 writer.text_static(
                     lines_node.child(1),
@@ -208,6 +204,12 @@ pub(crate) fn emit_code_with_overlays(
         },
     );
     emit_editor_chrome_strips(writer, context, node);
+    if let Some(find_props) = overlay.find_bar {
+        find_card::emit_find_card_live(writer, context, find_props);
+    } else if context.shell.w6.find_open {
+        let find_props = FindBarProps::from_wave6_shell(context);
+        find_card::emit_find_card_live(writer, context, &find_props);
+    }
     writer.end();
 }
 

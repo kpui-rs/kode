@@ -119,6 +119,21 @@ pub(super) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
         state.shell.w6.quick_open.close();
         changed = true;
     }
+    if state.shell.w6.floating_picker.recorder.active {
+        state.shell.w6.floating_picker.recorder.active = false;
+        changed = true;
+    }
+    if state.shell.w6.floating_picker.open {
+        state.shell.w6.floating_picker.open = false;
+        changed = true;
+    }
+    if state.shell.w6.find_in_files_open {
+        state.shell.w6.find_in_files_open = false;
+        changed = true;
+    }
+    if state.shell.w6.rebase_dialog.take().is_some() {
+        changed = true;
+    }
     if state.shell.settings_open {
         state.shell.settings_open = false;
         changed = true;
@@ -156,9 +171,10 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
         && let Some(mode) = match_quick_open_shortcut(virtual_key, modifiers)
     {
         state.shell.suppress_ctrl_char = match virtual_key {
-            0x50 => Some('p'),
+            0x4E => Some('n'),
+            0x41 => Some('a'),
             0x47 => Some('g'),
-            0x4F => Some('o'),
+            0x45 => Some('e'),
             _ => None,
         };
         open_quick_open(state, mode);

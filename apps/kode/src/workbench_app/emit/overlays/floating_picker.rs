@@ -3,8 +3,6 @@
 
 //! Unified `560px` Floating Picker overlay emitter (`bar 36px`, `row 24/38px`, `top 52px`).
 
-#![allow(dead_code, reason = "Mounted alongside PickerState route during Wave F integration")]
-
 use kpui::prelude::{
     BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter,
 };

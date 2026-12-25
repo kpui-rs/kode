@@ -1,9 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![allow(
-    dead_code,
-    reason = "WP-D4 floating Find in Files dialog and Search Editor builder awaiting keymap overlay hook"
-)]
 
 //! IDEA-style floating `Find in Files` dialog geometry, `.kode-search` virtual tab builder,
 //! and zero-I/O preview emitter.
@@ -25,6 +21,7 @@ pub(crate) const FIND_DIALOG_MIN_WIDTH_PX: f32 = 520.0;
 /// Minimum resizable height of the floating `Find in Files` modal (px).
 pub(crate) const FIND_DIALOG_MIN_HEIGHT_PX: f32 = 360.0;
 /// Width of the Replace All summary confirmation card (px).
+#[cfg_attr(not(test), allow(dead_code, reason = "Shared geometry constant for Replace All modal"))]
 pub(crate) const REPLACE_CONFIRM_CARD_WIDTH_PX: f32 = 440.0;
 /// Corner radius matching `RADIUS_PANEL` (px).
 pub(crate) const FIND_DIALOG_RADIUS_PX: f32 = 8.0;
@@ -33,6 +30,7 @@ pub(crate) const RESULTS_SPLIT_RATIO: f32 = 0.45;
 /// Bottom live code preview split fraction inside the dialog body (`55%`).
 pub(crate) const PREVIEW_SPLIT_RATIO: f32 = 0.55;
 /// Virtual tab suffix identifying an opened Search Editor snapshot.
+#[cfg_attr(not(test), allow(dead_code, reason = "Used by build_search_editor_snapshot helper"))]
 pub(crate) const SEARCH_EDITOR_TAB_SUFFIX: &str = ".kode-search";
 
 /// Computed layout metrics for the floating `Find in Files` dialog.
@@ -239,6 +237,7 @@ fn emit_dialog_footer(
 }
 
 /// Builds a virtual `.kode-search` tab title and formatted text snapshot for `Open in Editor`.
+#[cfg_attr(not(test), allow(dead_code, reason = "Helper for opening search results in editor tab"))]
 #[must_use]
 pub(crate) fn build_search_editor_snapshot(query: &str, hits: &[SearchHit]) -> (String, String) {
     let label = if query.trim().is_empty() {

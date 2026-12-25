@@ -287,9 +287,14 @@ pub(super) fn emit_shortcuts(
         writer,
         context,
         parent.child(9),
-        crate::workbench_app::picker::KeymapPreset::IntelliJIdea,
-        0,
-        super::super::keymap_settings::KeymapSettingsRoutes::default(),
+        context.shell.w6.keymap_preset,
+        context.shell.w6.keymap_override_count,
+        super::super::keymap_settings::KeymapSettingsRoutes {
+            select_preset: Some(context.routes.w10.select_keymap_preset),
+            import_jetbrains: None,
+            import_vscode: None,
+            reset_overrides: Some(context.routes.w10.reset_keymap_overrides.bind(0)),
+        },
     );
     section_card(
         writer,
