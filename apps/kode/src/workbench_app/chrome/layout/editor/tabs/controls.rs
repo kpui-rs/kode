@@ -11,6 +11,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::super::super::tokens::{self, FONT_TITLE, STEP_2, STEP_10};
 use super::super::super::super::{column, container, fixed, grow, intern, no_padding, row};
 use super::with_alpha_factor;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -40,6 +41,9 @@ pub(super) fn register_controls_and_mru(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<ControlMruStyles, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     let nav_dim = with_alpha_factor(colors.text_muted, 0.35);
     let mru_sel = with_alpha_factor(colors.accent_fill, 0.24);
     let tab_nav_btn = intern(
@@ -52,7 +56,7 @@ pub(super) fn register_controls_and_mru(
             .with_paint(
                 PaintStyle::new()
                     .with_foreground(ColorVal::literal(colors.text_muted))
-                    .with_corner_radii(Corners::all(Px(6.0))),
+                    .with_corner_radii(Corners::all(rad.md())),
             )
             .with_variants(
                 VariantSet::new().with_rule(
@@ -78,13 +82,13 @@ pub(super) fn register_controls_and_mru(
         row(
             Sizing::FitContent,
             grow(),
-            Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(4.0)),
+            Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s4()),
             AlignItems::Center,
         )
-        .with_gap(Px(2.0)),
+        .with_gap(STEP_2),
         Color::TRANSPARENT,
         colors.text_muted,
-        Px(12.0),
+        fs.sm(),
     )?;
     let seg_track = intern(
         setup,
@@ -93,7 +97,7 @@ pub(super) fn register_controls_and_mru(
                 row(
                     Sizing::FitContent,
                     fixed(24.0),
-                    Edges::all(Px(2.0)),
+                    Edges::all(STEP_2),
                     AlignItems::Center,
                 )
                 .with_gap(Px(1.0)),
@@ -103,16 +107,11 @@ pub(super) fn register_controls_and_mru(
                     .with_background(ColorVal::literal(colors.input_bg))
                     .with_border_color(ColorVal::literal(colors.divider))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(6.0))),
+                    .with_corner_radii(Corners::all(rad.md())),
             ),
     )?;
     let seg_btn = seg_button(setup, Color::TRANSPARENT, colors.text_muted, true)?;
-    let seg_btn_active = seg_button(
-        setup,
-        colors.accent_fill,
-        Color::from_rgba8_unpremultiplied(255, 255, 255, 255),
-        true,
-    )?;
+    let seg_btn_active = seg_button(setup, colors.accent_fill, Color::WHITE, true)?;
     let seg_btn_disabled = seg_button(setup, Color::TRANSPARENT, nav_dim, false)?;
     let rename_input = intern(
         setup,
@@ -120,7 +119,7 @@ pub(super) fn register_controls_and_mru(
             .with_layout(row(
                 fixed(128.0),
                 fixed(22.0),
-                Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
+                Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()),
                 AlignItems::Center,
             ))
             .with_paint(
@@ -129,8 +128,8 @@ pub(super) fn register_controls_and_mru(
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(colors.accent))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(4.0)))
-                    .with_font_size(Px(12.5)),
+                    .with_corner_radii(Corners::all(rad.sm()))
+                    .with_font_size(FONT_TITLE),
             ),
     )?;
     let mru_card = intern(
@@ -140,10 +139,10 @@ pub(super) fn register_controls_and_mru(
                 column(
                     fixed(420.0),
                     Sizing::FitContent,
-                    Edges::all(Px(8.0)),
+                    Edges::all(sp.s8()),
                     AlignItems::Stretch,
                 )
-                .with_gap(Px(2.0)),
+                .with_gap(STEP_2),
             )
             .with_paint(
                 PaintStyle::new()
@@ -151,8 +150,8 @@ pub(super) fn register_controls_and_mru(
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(colors.popup_border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(8.0)))
-                    .with_font_size(Px(13.0)),
+                    .with_corner_radii(Corners::all(rad.lg()))
+                    .with_font_size(fs.base()),
             ),
     )?;
     let mru_row = mru_item(setup, Color::TRANSPARENT, colors.text_body)?;
@@ -187,7 +186,7 @@ fn seg_button(
             PaintStyle::new()
                 .with_background(ColorVal::literal(bg))
                 .with_foreground(ColorVal::literal(fg))
-                .with_corner_radii(Corners::all(Px(4.0))),
+                .with_corner_radii(Corners::all(tokens::radii().sm())),
         );
     if clickable {
         entry = entry.with_cursor(CursorIcon::Pointer);
@@ -207,17 +206,17 @@ fn mru_item(
                 row(
                     grow(),
                     fixed(32.0),
-                    Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
+                    Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
                     AlignItems::Center,
                 )
-                .with_gap(Px(8.0)),
+                .with_gap(tokens::spacing().s8()),
             )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(bg))
                     .with_foreground(ColorVal::literal(fg))
-                    .with_corner_radii(Corners::all(Px(6.0)))
-                    .with_font_size(Px(13.0)),
+                    .with_corner_radii(Corners::all(tokens::radii().md()))
+                    .with_font_size(tokens::font_scale().base()),
             ),
     )
 }

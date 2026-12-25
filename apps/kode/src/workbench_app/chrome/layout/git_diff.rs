@@ -12,10 +12,11 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, ScrollGutterPolicy};
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, FONT_TITLE, STEP_2};
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 /// Registered style handles for both the Diff viewer and the 3-pane bottom Git Log.
 #[derive(Clone, Copy, Debug)]
@@ -75,7 +76,7 @@ pub(crate) fn half_pane_layout() -> LayoutStyle {
     row(
         grow_min_zero(),
         fixed(GitLogController::DIFF_ROW_HEIGHT_PX as f32),
-        Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)),
+        Edges::new(Px(0.0), tokens::spacing().s4(), Px(0.0), Px(0.0)),
         AlignItems::Center,
     )
 }
@@ -213,6 +214,7 @@ fn register_diff_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<DiffStyleGroup, RegisterError> {
+    let (rad, fs) = (tokens::radii(), tokens::font_scale());
     let row_h = GitLogController::DIFF_ROW_HEIGHT_PX as f32;
     let add_bg = tint(colors.git_a, 34);
     let del_bg = tint(colors.git_d, 34);
@@ -235,14 +237,14 @@ fn register_diff_styles(
     let elev = colors.card_elevated;
     let div = colors.divider;
     Ok(DiffStyleGroup {
-        toolbar: container(setup, tb_l, colors.dock, fg, Px(12.0))?,
+        toolbar: container(setup, tb_l, colors.dock, fg, fs.sm())?,
         icon_btn: compact_icon(setup, Color::TRANSPARENT, muted, colors, false)?,
         icon_btn_active: compact_icon(setup, colors.accent_soft, colors.accent, colors, true)?,
-        badge: card(setup, bd_l, elev, muted, Px(11.0), div, Px(4.0))?,
-        scroll: container(setup, scroll_l, colors.card, fg, Px(12.5))?,
-        body_row: container(setup, body_row_l, colors.card, fg, Px(12.5))?,
-        header_row: container(setup, header_row_layout(), elev, muted, Px(11.5))?,
-        half_header: container(setup, half_header_layout(), elev, muted, Px(11.5))?,
+        badge: card(setup, bd_l, elev, muted, fs.xs(), div, rad.sm())?,
+        scroll: container(setup, scroll_l, colors.card, fg, FONT_TITLE)?,
+        body_row: container(setup, body_row_l, colors.card, fg, FONT_TITLE)?,
+        header_row: container(setup, header_row_layout(), elev, muted, FONT_STATUS)?,
+        half_header: container(setup, half_header_layout(), elev, muted, FONT_STATUS)?,
         row: row_style(setup, Color::TRANSPARENT, fg, row_h)?,
         row_add: row_style(setup, add_bg, fg, row_h)?,
         row_del: row_style(setup, del_bg, fg, row_h)?,
@@ -261,7 +263,7 @@ fn register_diff_styles(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(elev))
                         .with_foreground(ColorVal::literal(muted))
-                        .with_font_size(Px(11.5)),
+                        .with_font_size(FONT_STATUS),
                 )
                 .with_variants(
                     VariantSet::new()
@@ -281,16 +283,16 @@ fn register_diff_styles(
                 .with_cursor(CursorIcon::Pointer)
                 .with_transition(TransitionSpec::fast()),
         )?,
-        pane: container(setup, pane_l, Color::TRANSPARENT, fg, Px(12.5))?,
+        pane: container(setup, pane_l, Color::TRANSPARENT, fg, FONT_TITLE)?,
         gutter: container(
             setup,
             gutter_l,
             Color::TRANSPARENT,
             colors.gutter_dim,
-            Px(11.5),
+            FONT_STATUS,
         )?,
-        divider_v: container(setup, divider_v_layout(), div, div, Px(10.0))?,
-        divider_h: container(setup, div_h_l, div, div, Px(10.0))?,
+        divider_v: container(setup, divider_v_layout(), div, div, FONT_MICRO)?,
+        divider_h: container(setup, div_h_l, div, div, FONT_MICRO)?,
     })
 }
 
@@ -299,17 +301,17 @@ fn register_connector_styles(
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let conn_l = connector_v_layout();
-    let conn_bar_l = row(grow(), fixed(4.0), no_padding(), AlignItems::Center).with_gap(Px(2.0));
+    let conn_bar_l = row(grow(), fixed(4.0), no_padding(), AlignItems::Center).with_gap(STEP_2);
     Ok((
-        container(setup, conn_l, colors.git_a, colors.git_a, Px(10.0))?,
-        container(setup, conn_l, colors.git_d, colors.git_d, Px(10.0))?,
-        container(setup, conn_l, colors.git_m, colors.git_m, Px(10.0))?,
+        container(setup, conn_l, colors.git_a, colors.git_a, FONT_MICRO)?,
+        container(setup, conn_l, colors.git_d, colors.git_d, FONT_MICRO)?,
+        container(setup, conn_l, colors.git_m, colors.git_m, FONT_MICRO)?,
         container(
             setup,
             conn_bar_l,
             colors.card_elevated,
             colors.divider,
-            Px(10.0),
+            FONT_MICRO,
         )?,
     ))
 }
@@ -331,7 +333,7 @@ fn register_scroll_tracks(
             layout,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
-            Px(10.0),
+            FONT_MICRO,
         )
     };
     Ok((
@@ -363,8 +365,7 @@ fn intern_bg_only(
 }
 
 fn tint(base: Color, alpha: u8) -> Color {
-    let [r, g, b, _] = base.to_rgba8_premul();
-    rgba(r, g, b, alpha)
+    kpui::kit::with_alpha(base, f32::from(alpha) / 255.0)
 }
 
 fn row_style(
@@ -378,7 +379,7 @@ fn row_style(
         pad_row(grow(), height, 4.0, 4.0, 4.0),
         background,
         foreground,
-        Px(12.0),
+        tokens::font_scale().sm(),
     )
 }
 
@@ -387,7 +388,13 @@ fn half_pane_style(
     background: Color,
     foreground: Color,
 ) -> Result<StyleId, RegisterError> {
-    container(setup, half_pane_layout(), background, foreground, Px(12.0))
+    container(
+        setup,
+        half_pane_layout(),
+        background,
+        foreground,
+        tokens::font_scale().sm(),
+    )
 }
 
 fn compact_icon(
@@ -418,8 +425,8 @@ fn compact_icon(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(background))
                     .with_foreground(ColorVal::literal(foreground))
-                    .with_corner_radii(Corners::all(Px(4.0)))
-                    .with_font_size(Px(12.0)),
+                    .with_corner_radii(Corners::all(tokens::radii().sm()))
+                    .with_font_size(tokens::font_scale().sm()),
             )
             .with_variants(
                 VariantSet::new()

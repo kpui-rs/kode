@@ -6,6 +6,7 @@ use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, ColorVal, PaintStyle, Px, StyleEntry, StyleId, ValueState};
 use kpui::types::Color;
 
+use super::tokens::{self, FONT_STATUS, FONT_TITLE};
 use super::{intern, text};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::model::SyntaxKind;
@@ -70,22 +71,23 @@ pub(crate) fn register(
     colors: ThemeColors,
     font_size: Px,
 ) -> Result<TextStyles, RegisterError> {
+    let fs = tokens::font_scale();
     Ok(TextStyles {
-        body: text(setup, colors.text_body, Px(13.0))?,
-        muted: text(setup, colors.text_muted, Px(13.0))?,
-        dim: text(setup, colors.text_dim, Px(12.0))?,
-        accent: text(setup, colors.accent, Px(13.0))?,
-        white: text(setup, Color::WHITE, Px(13.0))?,
-        title: text(setup, colors.text_body, Px(12.5))?,
-        status: text(setup, colors.text_muted, Px(11.5))?,
+        body: text(setup, colors.text_body, fs.base())?,
+        muted: text(setup, colors.text_muted, fs.base())?,
+        dim: text(setup, colors.text_dim, fs.sm())?,
+        accent: text(setup, colors.accent, fs.base())?,
+        white: text(setup, Color::WHITE, fs.base())?,
+        title: text(setup, colors.text_body, FONT_TITLE)?,
+        status: text(setup, colors.text_muted, FONT_STATUS)?,
         gutter_dim: text(setup, colors.gutter_dim, font_size)?,
-        error: text(setup, colors.err, Px(12.0))?,
-        warn: text(setup, colors.warn, Px(12.0))?,
-        git_a: text(setup, colors.git_a, Px(11.0))?,
-        git_m: text(setup, colors.git_m, Px(11.0))?,
-        git_d: text(setup, colors.git_d, Px(11.0))?,
-        inherit: inherit_text(setup, Px(13.0))?,
-        inherit_sm: inherit_text(setup, Px(12.0))?,
+        error: text(setup, colors.err, fs.sm())?,
+        warn: text(setup, colors.warn, fs.sm())?,
+        git_a: text(setup, colors.git_a, fs.xs())?,
+        git_m: text(setup, colors.git_m, fs.xs())?,
+        git_d: text(setup, colors.git_d, fs.xs())?,
+        inherit: inherit_text(setup, fs.base())?,
+        inherit_sm: inherit_text(setup, fs.sm())?,
     })
 }
 

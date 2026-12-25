@@ -10,6 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, STEP_2, STEP_5, STEP_7};
 use super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
@@ -28,6 +29,7 @@ pub(crate) fn register(
     colors: ThemeColors,
 ) -> Result<DockStyles, RegisterError> {
     let (left, right, full, header, body) = register_surfaces(setup, colors)?;
+    let fs = tokens::font_scale();
     let bottom = card(
         setup,
         column(
@@ -39,7 +41,7 @@ pub(crate) fn register(
         .with_overflow(OverflowAxes::all(Overflow::Clip)),
         colors.dock,
         colors.text_body,
-        Px(13.0),
+        fs.base(),
         colors.popup_border,
         Px(RADIUS_PANEL),
     )?;
@@ -68,6 +70,8 @@ fn register_surfaces(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple5, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     Ok((
         card(
             setup,
@@ -79,7 +83,7 @@ fn register_surfaces(
             ),
             colors.dock,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
             colors.popup_border,
             Px(RADIUS_PANEL),
         )?,
@@ -93,7 +97,7 @@ fn register_surfaces(
             ),
             colors.dock,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
             colors.popup_border,
             Px(RADIUS_PANEL),
         )?,
@@ -103,7 +107,7 @@ fn register_surfaces(
                 .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.dock,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
             colors.popup_border,
             Px(RADIUS_PANEL),
         )?,
@@ -112,15 +116,15 @@ fn register_surfaces(
             row(
                 grow_min_zero(),
                 fixed(PANEL_HEADER_H),
-                Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(12.0)),
+                Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s12()),
                 AlignItems::Center,
             )
             .with_justify_content(JustifyContent::SpaceBetween)
-            .with_gap(Px(6.0))
+            .with_gap(sp.s6())
             .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.dock,
             colors.text_body,
-            Px(12.0),
+            fs.sm(),
         )?,
         container(
             setup,
@@ -128,7 +132,7 @@ fn register_surfaces(
                 .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.dock,
             colors.text_body,
-            Px(13.0),
+            fs.base(),
         )?,
     ))
 }
@@ -138,6 +142,9 @@ fn register_content(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleTuple5, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
     Ok((
         intern(
             setup,
@@ -146,10 +153,10 @@ fn register_content(
                     row(
                         grow(),
                         fixed(26.0),
-                        Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
+                        Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
                         AlignItems::Center,
                     )
-                    .with_gap(Px(4.0)),
+                    .with_gap(sp.s4()),
                 )
                 .with_paint(
                     PaintStyle::new()
@@ -157,8 +164,8 @@ fn register_content(
                         .with_foreground(ColorVal::literal(colors.text_body))
                         .with_border_color(ColorVal::literal(colors.input_border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(Px(6.0)))
-                        .with_font_size(Px(12.0)),
+                        .with_corner_radii(Corners::all(rad.md()))
+                        .with_font_size(fs.sm()),
                 )
                 .with_variants(
                     VariantSet::new()
@@ -181,26 +188,26 @@ fn register_content(
             row(
                 grow(),
                 fixed(30.0),
-                Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(8.0)),
+                Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s8()),
                 AlignItems::Center,
             )
             .with_justify_content(JustifyContent::SpaceBetween),
             colors.dock,
             colors.text_muted,
-            Px(11.5),
+            FONT_STATUS,
         )?,
         container(
             setup,
             column(
                 grow(),
                 Sizing::FitContent,
-                padding(8.0),
+                padding(sp.s8().0),
                 AlignItems::Stretch,
             )
-            .with_gap(Px(7.0)),
+            .with_gap(STEP_7),
             colors.dock,
             colors.text_body,
-            Px(12.0),
+            fs.sm(),
         )?,
         tree_row(setup, colors, false)?,
         tree_row(setup, colors, true)?,
@@ -213,6 +220,8 @@ fn tree_row(
     colors: ThemeColors,
     selected: bool,
 ) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     let base_bg = if selected {
         colors.active_row
     } else {
@@ -235,10 +244,10 @@ fn tree_row(
                 row(
                     grow(),
                     fixed(TREE_ROW),
-                    Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
+                    Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()),
                     AlignItems::Center,
                 )
-                .with_gap(Px(5.0)),
+                .with_gap(STEP_5),
             )
             .with_paint(
                 PaintStyle::new()
@@ -249,7 +258,7 @@ fn tree_row(
                         colors.text_muted
                     }))
                     .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
-                    .with_font_size(Px(13.0)),
+                    .with_font_size(fs.base()),
             )
             .with_variants(
                 VariantSet::new()
@@ -276,10 +285,9 @@ fn register_scrollbar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId), RegisterError> {
-    let [r, g, b, _] = colors.text_dim.to_rgba8_premul();
-    let thumb_color = crate::workbench_app::theme::rgba(r, g, b, 110);
-    let thumb_hover = crate::workbench_app::theme::rgba(r, g, b, 175);
-    let thumb_active = crate::workbench_app::theme::rgba(r, g, b, 220);
+    let thumb_color = kpui::kit::with_alpha(colors.text_dim, 110.0 / 255.0);
+    let thumb_hover = kpui::kit::with_alpha(colors.text_dim, 175.0 / 255.0);
+    let thumb_active = kpui::kit::with_alpha(colors.text_dim, 220.0 / 255.0);
     let track = container(
         setup,
         column(
@@ -290,7 +298,7 @@ fn register_scrollbar(
         ),
         Color::TRANSPARENT,
         Color::TRANSPARENT,
-        Px(10.0),
+        FONT_MICRO,
     )?;
     let thumb = intern(
         setup,
@@ -304,7 +312,7 @@ fn register_scrollbar(
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(thumb_color))
-                    .with_corner_radii(Corners::all(Px(2.0))),
+                    .with_corner_radii(Corners::all(STEP_2)),
             )
             .with_variants(
                 VariantSet::new()

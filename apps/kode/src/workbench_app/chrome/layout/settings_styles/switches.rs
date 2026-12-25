@@ -9,21 +9,17 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::super::tokens::{self, FONT_MICRO, STEP_2, STEP_10};
 use super::super::super::{card, fixed, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgb};
+use crate::workbench_app::theme::ThemeColors;
 
 /// Registers pill toggle tracks and circular knob style with smooth color crossfades.
 pub(super) fn register_switches(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId, StyleId), RegisterError> {
-    let [r, g, b, _] = colors.switch_on.to_rgba8_premul();
-    let on_hover = rgb(
-        r.saturating_add(18),
-        g.saturating_add(18),
-        b.saturating_add(18),
-    );
+    let on_hover = kpui::kit::mix(Color::WHITE, colors.switch_on, 0.08);
     let off = switch_track(
         setup,
         JustifyContent::Start,
@@ -45,9 +41,9 @@ pub(super) fn register_switches(
         row(fixed(16.0), fixed(16.0), no_padding(), AlignItems::Center),
         Color::WHITE,
         Color::WHITE,
-        Px(10.0),
+        FONT_MICRO,
         Color::WHITE,
-        Px(8.0),
+        tokens::radii().lg(),
     )?;
     Ok((off, on, knob))
 }
@@ -68,7 +64,7 @@ fn switch_track(
                 row(
                     fixed(36.0),
                     fixed(20.0),
-                    Edges::all(Px(2.0)),
+                    Edges::all(STEP_2),
                     AlignItems::Center,
                 )
                 .with_justify_content(justify),
@@ -79,8 +75,8 @@ fn switch_track(
                     .with_foreground(ColorVal::literal(Color::WHITE))
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(10.0)))
-                    .with_font_size(Px(10.0)),
+                    .with_corner_radii(Corners::all(STEP_10))
+                    .with_font_size(FONT_MICRO),
             )
             .with_variants(
                 VariantSet::new().with_rule(

@@ -13,6 +13,7 @@ use kpui::style::{
 };
 use kpui::types::{Color, Corners, StateMask};
 
+use super::super::super::tokens::{self, FONT_STATUS, FONT_TITLE, STEP_2, STEP_3, STEP_5, STEP_10};
 use super::super::super::{card, column, container, fixed, grow_min_zero, intern, no_padding, row};
 use crate::theme::KodeThemeId;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -48,36 +49,38 @@ pub(super) fn register_content(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<ContentStyles, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
     let main_col = clipped_box(
         setup,
         column(
             grow_min_zero(),
             grow_min_zero(),
-            Edges::new(Px(12.0), Px(16.0), Px(12.0), Px(16.0)),
+            Edges::new(sp.s12(), sp.s16(), sp.s12(), sp.s16()),
             AlignItems::Stretch,
         )
-        .with_gap(Px(10.0))
+        .with_gap(STEP_10)
         .with_overflow(clip),
         colors.popup,
         colors.text_body,
-        12.5,
+        FONT_TITLE,
     )?;
     let section_card = card(
         setup,
         column(
             grow_min_zero(),
             Sizing::FitContent,
-            Edges::new(Px(12.0), Px(14.0), Px(12.0), Px(14.0)),
+            Edges::new(sp.s12(), fs.md(), sp.s12(), fs.md()),
             AlignItems::Stretch,
         )
-        .with_gap(Px(10.0))
+        .with_gap(STEP_10)
         .with_overflow(clip),
         colors.card,
         colors.text_body,
-        Px(12.0),
+        fs.sm(),
         colors.popup_border,
-        Px(10.0),
+        STEP_10,
     )?;
     let (setting_row, setting_text_col, grid_col, grid_row, quota_row) =
         register_row_containers(setup, colors)?;
@@ -107,15 +110,17 @@ fn clipped_box(
     layout: kpui::prelude::LayoutStyle,
     bg: Color,
     fg: Color,
-    font_px: f32,
+    font_size: Px,
 ) -> Result<StyleId, RegisterError> {
-    container(setup, layout, bg, fg, Px(font_px))
+    container(setup, layout, bg, fg, font_size)
 }
 
 fn register_row_containers(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
     let setting_row = clipped_box(
         setup,
@@ -126,11 +131,11 @@ fn register_row_containers(
             AlignItems::Center,
         )
         .with_justify_content(JustifyContent::SpaceBetween)
-        .with_gap(Px(10.0))
+        .with_gap(STEP_10)
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        12.0,
+        fs.sm(),
     )?;
     let setting_text_col = clipped_box(
         setup,
@@ -140,11 +145,11 @@ fn register_row_containers(
             no_padding(),
             AlignItems::Stretch,
         )
-        .with_gap(Px(2.0))
+        .with_gap(STEP_2)
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        12.0,
+        fs.sm(),
     )?;
     let grid_col = clipped_box(
         setup,
@@ -154,11 +159,11 @@ fn register_row_containers(
             no_padding(),
             AlignItems::Stretch,
         )
-        .with_gap(Px(6.0))
+        .with_gap(sp.s6())
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        12.0,
+        fs.sm(),
     )?;
     let grid_row = clipped_box(
         setup,
@@ -168,11 +173,11 @@ fn register_row_containers(
             no_padding(),
             AlignItems::Center,
         )
-        .with_gap(Px(6.0))
+        .with_gap(sp.s6())
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        12.0,
+        fs.sm(),
     )?;
     let quota_row = clipped_box(
         setup,
@@ -183,11 +188,11 @@ fn register_row_containers(
             AlignItems::Center,
         )
         .with_justify_content(JustifyContent::SpaceBetween)
-        .with_gap(Px(8.0))
+        .with_gap(sp.s8())
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_muted,
-        12.0,
+        fs.sm(),
     )?;
     Ok((setting_row, setting_text_col, grid_col, grid_row, quota_row))
 }
@@ -198,6 +203,8 @@ fn theme_card_style(
     colors: ThemeColors,
     active: bool,
 ) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
     let border = if active {
         colors.accent_fill
     } else {
@@ -215,11 +222,11 @@ fn theme_card_style(
                 column(
                     grow_min_zero(),
                     fixed(62.0),
-                    Edges::all(Px(6.0)),
+                    Edges::all(sp.s6()),
                     AlignItems::Stretch,
                 )
                 .with_justify_content(JustifyContent::Center)
-                .with_gap(Px(4.0))
+                .with_gap(sp.s4())
                 .with_overflow(OverflowAxes::all(Overflow::Clip)),
             )
             .with_paint(
@@ -228,8 +235,8 @@ fn theme_card_style(
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(6.0)))
-                    .with_font_size(Px(11.5)),
+                    .with_corner_radii(Corners::all(rad.md()))
+                    .with_font_size(FONT_STATUS),
             )
             .with_variants(
                 VariantSet::new()
@@ -261,6 +268,7 @@ fn register_theme_swatches(
         rail_right: StyleId::DEFAULT,
     };
     let mut theme_swatches = [empty; 8];
+    let sp = tokens::spacing();
     let clip = OverflowAxes::all(Overflow::Clip);
     for (idx, preset) in KodeThemeId::ALL.into_iter().enumerate() {
         let p = theme_colors_for_preset(preset);
@@ -269,23 +277,23 @@ fn register_theme_swatches(
             row(
                 grow_min_zero(),
                 fixed(34.0),
-                Edges::all(Px(3.0)),
+                Edges::all(STEP_3),
                 AlignItems::Stretch,
             )
-            .with_gap(Px(3.0))
+            .with_gap(STEP_3)
             .with_overflow(clip),
             p.frame,
             p.text_body,
-            Px(8.0),
+            sp.s8(),
             p.popup_border,
-            Px(5.0),
+            STEP_5,
         )?;
         let rail_left = swatch_block(setup, Sizing::Percent(0.24), grow_min_zero(), no_padding(), p.card, 3.0)?;
         let pane = swatch_block(
             setup,
             grow_min_zero(),
             grow_min_zero(),
-            Edges::new(Px(5.0), Px(5.0), Px(0.0), Px(5.0)),
+            Edges::new(STEP_5, STEP_5, Px(0.0), STEP_5),
             p.card,
             3.0,
         )?;
@@ -357,7 +365,7 @@ pub(super) fn compact_button_style(
                     AlignItems::Center,
                 )
                 .with_justify_content(JustifyContent::Center)
-                .with_gap(Px(6.0))
+                .with_gap(tokens::spacing().s6())
                 .with_overflow(OverflowAxes::all(Overflow::Clip)),
             )
             .with_paint(
@@ -366,8 +374,8 @@ pub(super) fn compact_button_style(
                     .with_foreground(ColorVal::literal(fg))
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(6.0)))
-                    .with_font_size(Px(11.5)),
+                    .with_corner_radii(Corners::all(tokens::radii().md()))
+                    .with_font_size(FONT_STATUS),
             )
             .with_variants(
                 VariantSet::new()
