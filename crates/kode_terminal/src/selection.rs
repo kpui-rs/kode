@@ -78,7 +78,8 @@ impl TerminalSelection {
 /// `TERM_ATTR_WIDE_SPACER` cells so CJK and Emoji copy without phantom spaces.
 ///
 /// Trailing blank padding on each selected line is trimmed while explicit line
-/// breaks between rows are preserved.
+/// breaks between rows are preserved. High-bit grapheme cluster cells require
+/// a sidecar table and are currently skipped until UI wiring supplies one.
 #[must_use]
 pub fn extract_selection_text(rows: &[&[TermCell]], selection: TerminalSelection) -> String {
     if rows.is_empty() {
@@ -205,20 +206,21 @@ impl ViewportScrollState {
 
     /// Updates `scrollback_len` when new output lines arrive.
     ///
-    /// Keeps the user's historical view steady when scrolled up unless
-    /// `snap_on_output` is explicitly forced.
+    /// When `snap_on_output` is `true`, jumps immediately back to the live bottom
+    /// row (`offset_from_bottom = 0`). When `false`, shifts `offset_from_bottom`
+    /// by `added_lines` so historical lines stay visually pinned while scrolled up.
     pub fn on_lines_appended(&mut self, added_lines: usize, new_scrollback_len: usize) {
         self.scrollback_len = new_scrollback_len;
         if self.offset_from_bottom == 0 {
             return;
         }
         if self.snap_on_output {
+            self.offset_from_bottom = 0;
+        } else {
             self.offset_from_bottom = self
                 .offset_from_bottom
                 .saturating_add(added_lines)
                 .min(self.scrollback_len);
-        } else {
-            self.offset_from_bottom = self.offset_from_bottom.min(self.scrollback_len);
         }
     }
 
@@ -228,21 +230,31 @@ impl ViewportScrollState {
     }
 }
 
+/// Repeatedly removes all occurrences of `needle` until no nested sequence can
+/// reform a live marker (e.g., `\x1b[20\x1b[201~1~` -> empty).
 fn strip_subslice(haystack: &[u8], needle: &[u8]) -> Vec<u8> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return haystack.to_vec();
     }
-    let mut out = Vec::with_capacity(haystack.len());
-    let mut idx = 0;
-    while idx < haystack.len() {
-        if haystack[idx..].starts_with(needle) {
-            idx += needle.len();
-        } else {
-            out.push(haystack[idx]);
-            idx += 1;
+    let mut current = haystack.to_vec();
+    loop {
+        let mut next = Vec::with_capacity(current.len());
+        let mut idx = 0;
+        let mut removed = false;
+        while idx < current.len() {
+            if current[idx..].starts_with(needle) {
+                idx += needle.len();
+                removed = true;
+            } else {
+                next.push(current[idx]);
+                idx += 1;
+            }
         }
+        if !removed {
+            return next;
+        }
+        current = next;
     }
-    out
 }
 
 #[cfg(test)]

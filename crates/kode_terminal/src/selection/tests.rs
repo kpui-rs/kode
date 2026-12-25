@@ -67,6 +67,11 @@ fn bracketed_paste_mode_toggles_and_sanitizes_closing_marker() {
     let inner = &encoded[BRACKETED_PASTE_START.len()..encoded.len() - BRACKETED_PASTE_END.len()];
     assert_eq!(inner, b"echo hirm -rf /");
 
+    // Nested closing marker that would reform after a single strip pass must also be removed.
+    let nested = encode_paste("a\x1b[20\x1b[201~1~b", true);
+    let nested_inner = &nested[BRACKETED_PASTE_START.len()..nested.len() - BRACKETED_PASTE_END.len()];
+    assert_eq!(nested_inner, b"ab");
+
     parser.feed_ascii(b"\x1b[?2004l", &mut grid);
     assert!(!grid.bracketed_paste());
     assert_eq!(encode_paste("plain", grid.bracketed_paste()), b"plain");
@@ -99,20 +104,28 @@ fn sgr_truecolor_256_and_styles_apply_and_unterminated_osc_stays_bounded() {
 
 #[test]
 fn viewport_scroll_state_keeps_history_pinned_and_snaps_on_input() {
-    let mut scroll = ViewportScrollState::new(true);
-    scroll.on_lines_appended(200, 200);
-    assert!(scroll.is_at_bottom());
+    let mut pinned = ViewportScrollState::new(false);
+    pinned.on_lines_appended(200, 200);
+    assert!(pinned.is_at_bottom());
 
-    scroll.scroll_up(50);
-    assert_eq!(scroll.offset_from_bottom(), 50);
+    pinned.scroll_up(50);
+    assert_eq!(pinned.offset_from_bottom(), 50);
 
-    // New output arrives while user reads history -> viewport stays pinned on same lines.
-    scroll.on_lines_appended(10, 210);
-    assert_eq!(scroll.offset_from_bottom(), 60);
+    // snap_on_output=false keeps historical lines pinned as new output arrives.
+    pinned.on_lines_appended(10, 210);
+    assert_eq!(pinned.offset_from_bottom(), 60);
 
     // Pressing Enter snaps immediately back to live bottom.
-    scroll.snap_on_user_input();
-    assert!(scroll.is_at_bottom());
-    scroll.on_lines_appended(5, 215);
-    assert!(scroll.is_at_bottom());
+    pinned.snap_on_user_input();
+    assert!(pinned.is_at_bottom());
+    pinned.on_lines_appended(5, 215);
+    assert!(pinned.is_at_bottom());
+
+    // snap_on_output=true jumps straight to live bottom on new output.
+    let mut auto_snap = ViewportScrollState::new(true);
+    auto_snap.on_lines_appended(200, 200);
+    auto_snap.scroll_up(40);
+    assert_eq!(auto_snap.offset_from_bottom(), 40);
+    auto_snap.on_lines_appended(5, 205);
+    assert!(auto_snap.is_at_bottom());
 }
