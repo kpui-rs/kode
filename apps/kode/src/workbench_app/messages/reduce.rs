@@ -255,12 +255,12 @@ fn reduce_settings_message(
             state.shell.settings_category = index.min(15);
         }
         WorkbenchMsg::SetTheme(theme) => {
-            let preset = theme.preset();
-            let literal = format!("\"{}\"", preset.id());
-            state
-                .shell
-                .settings
-                .apply_jsonc_update("workbench.theme", &literal)?;
+            let (polarity, preset) = (
+                if matches!(theme, crate::workbench_app::theme::UiTheme::Light) { "\"light\"" } else { "\"dark\"" },
+                theme.preset(),
+            );
+            state.shell.settings.apply_jsonc_update("workbench.theme", polarity)?;
+            state.shell.settings.apply_jsonc_update("workbench.themeId", &format!("\"{}\"", preset.id()))?;
             state.shell.theme = theme;
             state.shell.settings.theme = theme;
             state.shell.settings.v5.selected_theme_id = preset.id().to_owned();
