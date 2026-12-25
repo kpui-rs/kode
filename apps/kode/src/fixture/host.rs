@@ -301,6 +301,14 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         self.inner.publish_hit_test_map(regions)
     }
 
+    /// Forwards committed interactive controls to the inner native UIA bridge.
+    fn publish_accessibility_snapshot(
+        &mut self,
+        controls: &[kpui::host::SemanticControl],
+    ) -> Result<(), HostError> {
+        self.inner.publish_accessibility_snapshot(controls)
+    }
+
     fn present(&mut self, plan: &FramePlan) -> Result<(), HostError> {
         self.inner.present(plan)
     }
