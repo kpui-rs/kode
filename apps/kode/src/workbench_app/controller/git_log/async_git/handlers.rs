@@ -76,6 +76,10 @@ impl GitLogController {
 
     fn finish_initial_load(&mut self, payload: super::InitialLoadPayload) -> AsyncGitPollResult {
         self.async_git.initial_load_in_flight = false;
+        // Drop stale initial load if a manual refresh already populated newer state.
+        if !self.refs.is_empty() || !self.paginator.commits().is_empty() {
+            return AsyncGitPollResult::default();
+        }
         if let Some(repo) = payload.repo {
             self.repo = Some(repo);
         }

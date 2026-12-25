@@ -234,9 +234,12 @@ impl GitLogController {
         let wake = self.async_git.wake.clone();
         let spawn = std::thread::Builder::new().name("kode-git-log-init".to_owned()).spawn(move || {
             let started = Instant::now();
-            let repo = kode_git::GitCliRepo::open(&root).ok();
+            let (repo, mut error) = match kode_git::GitCliRepo::open(&root) {
+                Ok(opened) => (Some(opened), None),
+                Err(e) => (None, Some(e.to_string())),
+            };
             let mut paginator = kode_git::GraphPaginator::new(filter, super::DEFAULT_PAGE_SIZE);
-            let (mut refs, mut selected_handle, mut selected_details, mut error) = (Vec::new(), None, None, None);
+            let (mut refs, mut selected_handle, mut selected_details) = (Vec::new(), None, None);
             if let Some(r) = repo.as_ref() {
                 match kode_git::load_refs(r) {
                     Ok(loaded) => refs = loaded,
@@ -255,8 +258,6 @@ impl GitLogController {
                         Err(e) => error = Some(e.to_string()),
                     }
                 }
-            } else {
-                error = Some("Git repository is unavailable".to_owned());
             }
             AsyncGitState::send_and_wake(&tx, wake.as_ref(), AsyncGitEvent::InitialLoad(Box::new(InitialLoadPayload {
                 started, repo, refs, paginator, selected_handle, selected_details, error,

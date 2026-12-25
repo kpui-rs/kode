@@ -386,3 +386,29 @@ fn ensure_loaded_dispatches_initial_git_log_asynchronously() {
     assert!(!controller.paginator.commits().is_empty());
     assert!(!controller.refs.is_empty());
 }
+
+#[test]
+fn stale_initial_load_does_not_overwrite_manual_refresh() {
+    let temp = TempRepo::new("stale-init-log");
+    temp.write("a.txt", "v1\n");
+    temp.commit("commit one");
+
+    let mut controller = GitLogController::new_lazy(temp.dir.clone(), None);
+    let repo = kode_git::GitCliRepo::open(&temp.dir).ok();
+    controller.set_repo_and_service(repo, None);
+    controller.ensure_loaded();
+
+    // Advance HEAD and run a synchronous manual refresh before draining the in-flight init load.
+    temp.write("b.txt", "v2\n");
+    temp.commit("commit two");
+    controller
+        .refresh()
+        .unwrap_or_else(|e| panic!("manual refresh failed: {e}"));
+    let refreshed_count = controller.paginator.commits().len();
+    assert!(refreshed_count >= 2);
+
+    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let _ = polled;
+    assert_eq!(controller.paginator.commits().len(), refreshed_count);
+    assert!(!controller.async_git.initial_load_in_flight);
+}
