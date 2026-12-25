@@ -1,0 +1,21 @@
+// @author kongweiguang
+// Cool fog-tinted Kode Mist theme inheriting shared hues from kode-light.
+{
+  "name": "Kode Mist",
+  "base": "kode-light",
+  "dark": false,
+  "colors": {
+    "frame": "#DCE3EC",
+    "chrome": "#E9EEF4",
+    "card": "#F5F8FB",
+    "caret_row": "#E7EEF7",
+    "popup": "#FAFCFE",
+    "input_bg": "#FFFFFF",
+    "border": "#C5CFDC",
+    "divider": "#D6DFEA",
+    "selected": "#CBDEF7",
+    "text": "#1B2330",
+    "muted": "#4E5869",
+    "dim": "#616B7D",
+  },
+}

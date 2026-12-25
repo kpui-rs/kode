@@ -1,0 +1,26 @@
+// @author kongweiguang
+// Accessibility-focused Kode High Contrast Light theme.
+{
+  "name": "Kode High Contrast Light",
+  "base": "kode-light",
+  "dark": false,
+  "colors": {
+    "frame": "#ECEEF2",
+    "chrome": "#F7F8FA",
+    "card": "#FFFFFF",
+    "caret_row": "#E5EFFC",
+    "popup": "#FFFFFF",
+    "input_bg": "#FFFFFF",
+    "border": "#525A66",
+    "divider": "#747C8A",
+    "selected": "#C2DBFF",
+    "text": "#000000",
+    "ident": "#000000",
+    "muted": "#32363E",
+    "dim": "#464C56",
+    "accent": "#004799",
+    "accent_fill": "#004DA8",
+    "error": "#A60F0C",
+    "close_hover": "#A60F0C",
+  },
+}

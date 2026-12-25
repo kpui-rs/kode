@@ -31,6 +31,17 @@ pub(crate) struct CustomThemeImportResult {
     pub(crate) warnings: Vec<String>,
 }
 
+/// Safely reads and imports a custom theme JSONC file strictly confined to `allowed_root`.
+#[allow(dead_code, reason = "Public importer helper paired with WP-BASE-1b ThemeCatalog")]
+pub(crate) fn import_custom_theme_file(
+    path: &std::path::Path,
+    allowed_root: &std::path::Path,
+) -> Result<crate::theme::ParsedTheme, String> {
+    let fallback = crate::theme::KodePalette::build(crate::theme::KodeThemeId::Dark.tokens());
+    crate::theme::load_theme_file_with_includes(path, allowed_root, &fallback)
+        .map_err(|err| err.to_string())
+}
+
 /// Imports a custom JSON/JSONC theme document without ever panicking on malformed input.
 ///
 /// Reuses `kode_core::workbench::JsoncParser` (zero `serde_json` dependency in `apps/kode`),

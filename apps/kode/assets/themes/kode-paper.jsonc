@@ -1,0 +1,21 @@
+// @author kongweiguang
+// Warm low-glare Kode Paper theme inheriting shared hues from kode-light.
+{
+  "name": "Kode Paper",
+  "base": "kode-light",
+  "dark": false,
+  "colors": {
+    "frame": "#E8E2D6",
+    "chrome": "#F3EEE3",
+    "card": "#FCF9F2",
+    "caret_row": "#F2ECDF",
+    "popup": "#FFFCF5",
+    "input_bg": "#FFFDF8",
+    "border": "#D4CCBC",
+    "divider": "#E2DBCD",
+    "selected": "#D6E2F2",
+    "text": "#23201B",
+    "muted": "#5A5348",
+    "dim": "#6E665A",
+  },
+}
