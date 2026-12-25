@@ -8,6 +8,7 @@
 use core::fmt;
 
 pub mod commands;
+pub mod contributions;
 pub mod file_index;
 pub mod keymap;
 pub mod recent_workspaces;
@@ -31,6 +32,10 @@ pub use keymap::{
     rank_fuzzy_candidates, vscode_preset,
 };
 
+pub use contributions::{
+    DockSlot, LanguageContribution, PanelContribution, StatusbarAlignment, StatusbarContribution,
+    WorkbenchContributions,
+};
 pub use file_index::{FileIndexMatch, MAX_INDEX_FILES, WorkspaceFileIndex};
 pub use recent_workspaces::{
     MAX_RECENT_WORKSPACES, RECENT_WORKSPACES_VERSION, RecentWorkspaceEntry, RecentWorkspaces,

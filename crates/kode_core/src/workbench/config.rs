@@ -15,6 +15,8 @@ use super::theme::Theme;
 
 mod paths;
 mod resolve;
+mod schema_specs;
+pub mod schema;
 pub mod schema_16;
 pub mod tiers;
 pub use paths::{
@@ -22,6 +24,12 @@ pub use paths::{
     native_user_settings_path_with, native_user_settings_path_with_os, workspace_settings_path,
 };
 pub(super) use resolve::resolve_packs;
+pub use schema_specs::BUILTIN_SETTING_SPECS;
+pub use schema::{
+    ConfigProblem, ConfigProblemSeverity, ConfigWriteError, LayeredConfigResult, SettingDefault,
+    SettingKind, SettingSpec, SettingTierPolicy, load_layered_config, search_setting_specs,
+    setting_spec, specs_for_category, write_setting_atomic_checked,
+};
 pub use schema_16::{
     BUILTIN_KODE_THEMES, DEFAULT_CJK_FALLBACK, DEFAULT_EDITOR_FONT_SIZE_PX,
     DEFAULT_EDITOR_LINE_HEIGHT_PX, DEFAULT_KEYMAP_PRESET, DEFAULT_THEME_ID, DensityMetrics,
