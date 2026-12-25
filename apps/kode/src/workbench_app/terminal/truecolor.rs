@@ -4,7 +4,7 @@
 //! Lossless 24-bit `TrueColor` passthrough and WCAG relative-luminance contrast protection.
 
 /// Default minimum foreground/background contrast ratio (`terminal.minimumContrastRatio`).
-pub(crate) const DEFAULT_MIN_CONTRAST_RATIO: f32 = 3.0;
+pub(crate) const DEFAULT_MIN_CONTRAST_RATIO: f32 = 3.0; // TOKEN-ALLOW: WCAG 2.1 minimum contrast ratio coefficient
 
 /// Resolves exact 24-bit `(fg_rgba, bg_rgba)` without lossy 49-slot quantization.
 ///

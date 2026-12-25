@@ -10,7 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::super::tokens::{self, FONT_STATUS, STEP_5};
+use super::super::super::tokens::{self, FONT_STATUS, CONTROL_GAP};
 use super::super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row,
 };
@@ -196,7 +196,7 @@ fn chip_style(
             .with_layout(row(
                 Sizing::FitContent,
                 fixed(20.0),
-                Edges::new(Px(0.0), STEP_5, Px(0.0), STEP_5),
+                Edges::new(Px(0.0), CONTROL_GAP, Px(0.0), CONTROL_GAP),
                 AlignItems::Center,
             ))
             .with_paint(

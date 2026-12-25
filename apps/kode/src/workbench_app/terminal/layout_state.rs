@@ -20,8 +20,7 @@ pub(crate) const RIGHT_TERMINAL_MIN_W: f32 = 260.0;
 /// Guaranteed minimum width reserved for the center editor (`320.0` px).
 #[cfg(test)]
 pub(crate) const EDITOR_MIN_W_FOR_TERMINAL: f32 = 320.0;
-/// Gutter column width hosting OSC-133 exit stripes and fold triangles (`14.0` px).
-pub(crate) const COMMAND_BLOCK_GUTTER_PX: f32 = 14.0;
+pub(crate) use crate::workbench_app::chrome::tokens::TERMINAL_COMMAND_BLOCK_GUTTER_PX as COMMAND_BLOCK_GUTTER_PX;
 
 /// Dock slot hosting a terminal session without recreating its PTY process.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

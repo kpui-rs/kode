@@ -9,7 +9,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::super::tokens::{self, FONT_MICRO, STEP_2, STEP_10};
+use super::super::super::tokens::{self, FONT_MICRO, TIGHT_GAP, PANEL_INSET};
 use super::super::super::{card, fixed, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
@@ -64,7 +64,7 @@ fn switch_track(
                 row(
                     fixed(36.0),
                     fixed(20.0),
-                    Edges::all(STEP_2),
+                    Edges::all(TIGHT_GAP),
                     AlignItems::Center,
                 )
                 .with_justify_content(justify),
@@ -75,7 +75,7 @@ fn switch_track(
                     .with_foreground(ColorVal::literal(Color::WHITE))
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(STEP_10))
+                    .with_corner_radii(Corners::all(PANEL_INSET))
                     .with_font_size(FONT_MICRO),
             )
             .with_variants(

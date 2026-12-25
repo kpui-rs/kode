@@ -16,7 +16,7 @@ use kpui::types::Corners;
 
 use super::super::common::{RenderContext, key};
 use super::context_menu::solve_anchor_point;
-use crate::workbench_app::chrome::row;
+use crate::workbench_app::chrome::{row, tokens};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::PanelId;
 use crate::workbench_app::theme::ThemeColors;
@@ -299,6 +299,8 @@ impl TooltipStyles {
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
+        let sp = tokens::spacing();
+        let fs = tokens::font_scale();
         let pill = setup
             .intern_style(
                 StyleEntry::new()
@@ -306,10 +308,10 @@ impl TooltipStyles {
                         row(
                             Sizing::FitContent,
                             Sizing::FitContent,
-                            Edges::new(Px(4.0), Px(8.0), Px(4.0), Px(8.0)),
+                            Edges::new(sp.s4(), sp.s8(), sp.s4(), sp.s8()),
                             AlignItems::Center,
                         )
-                        .with_gap(Px(4.0)),
+                        .with_gap(sp.s4()),
                     )
                     .with_paint(
                         PaintStyle::new()
@@ -317,8 +319,8 @@ impl TooltipStyles {
                             .with_foreground(ColorVal::literal(colors.text_body))
                             .with_border_color(ColorVal::literal(colors.popup_border))
                             .with_border_widths(Edges::all(Px(1.0)))
-                            .with_corner_radii(Corners::all(Px(5.0)))
-                            .with_font_size(Px(11.5))
+                            .with_corner_radii(Corners::all(tokens::CONTROL_GAP))
+                            .with_font_size(tokens::FONT_STATUS)
                             .with_elevation(kpui::style::Elevation::High),
                     )
                     .with_transition(TransitionSpec::micro()),
@@ -329,7 +331,7 @@ impl TooltipStyles {
                 StyleEntry::new().with_paint(
                     PaintStyle::new()
                         .with_foreground(ColorVal::INHERIT)
-                        .with_font_size(Px(11.5)),
+                        .with_font_size(tokens::FONT_STATUS),
                 ),
             )
             .map_err(|_| RegisterError::RegistryFull)?;
@@ -338,7 +340,7 @@ impl TooltipStyles {
                 StyleEntry::new().with_paint(
                     PaintStyle::new()
                         .with_foreground(ColorVal::literal(colors.text_dim))
-                        .with_font_size(Px(11.0)),
+                        .with_font_size(fs.xs()),
                 ),
             )
             .map_err(|_| RegisterError::RegistryFull)?;
@@ -387,7 +389,7 @@ fn estimate_tooltip_size(label: &str, shortcut: Option<&str>) -> Size<Px> {
     };
     let chord_w = shortcut.map_or(0.0, |s| 14.0 + text_px(s));
     let width = (18.0 + text_px(label) + chord_w).clamp(44.0, 320.0);
-    Size::new(Px(width), Px(24.0))
+    Size::new(Px(width), tokens::spacing().s24())
 }
 
 #[cfg(test)]

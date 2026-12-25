@@ -15,23 +15,14 @@ use crate::workbench_app::emit::common::{
 };
 use crate::workbench_app::messages::Command;
 
-/// Default width of the floating `Find in Files` modal (px).
-pub(crate) const FIND_DIALOG_DEFAULT_WIDTH_PX: f32 = 760.0;
-/// Default height of the floating `Find in Files` modal (px).
-pub(crate) const FIND_DIALOG_DEFAULT_HEIGHT_PX: f32 = 600.0;
-/// Minimum resizable width of the floating `Find in Files` modal (px).
-pub(crate) const FIND_DIALOG_MIN_WIDTH_PX: f32 = 520.0;
-/// Minimum resizable height of the floating `Find in Files` modal (px).
-pub(crate) const FIND_DIALOG_MIN_HEIGHT_PX: f32 = 360.0;
-/// Width of the Replace All summary confirmation card (px).
-#[cfg_attr(not(test), allow(dead_code, reason = "Shared geometry constant for Replace All modal"))]
-pub(crate) const REPLACE_CONFIRM_CARD_WIDTH_PX: f32 = 440.0;
-/// Corner radius matching `RADIUS_PANEL` (px).
-pub(crate) const FIND_DIALOG_RADIUS_PX: f32 = 8.0;
-/// Top results list split fraction inside the dialog body (`45%`).
-pub(crate) const RESULTS_SPLIT_RATIO: f32 = 0.45;
-/// Bottom live code preview split fraction inside the dialog body (`55%`).
-pub(crate) const PREVIEW_SPLIT_RATIO: f32 = 0.55;
+#[cfg_attr(not(test), allow(unused_imports, reason = "Shared geometry token for Replace All modal"))]
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    FIND_DIALOG_DEFAULT_HEIGHT_PX, FIND_DIALOG_DEFAULT_WIDTH_PX, FIND_DIALOG_MIN_HEIGHT_PX,
+    FIND_DIALOG_MIN_WIDTH_PX, FIND_DIALOG_RADIUS_PX,
+    FIND_PREVIEW_SPLIT_RATIO as PREVIEW_SPLIT_RATIO,
+    FIND_REPLACE_CONFIRM_WIDTH_PX as REPLACE_CONFIRM_CARD_WIDTH_PX,
+    FIND_RESULTS_SPLIT_RATIO as RESULTS_SPLIT_RATIO,
+};
 /// Virtual tab suffix identifying an opened Search Editor snapshot.
 #[cfg_attr(not(test), allow(dead_code, reason = "Used by build_search_editor_snapshot helper"))]
 pub(crate) const SEARCH_EDITOR_TAB_SUFFIX: &str = ".kode-search";

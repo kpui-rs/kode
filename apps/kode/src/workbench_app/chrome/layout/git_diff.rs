@@ -12,7 +12,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, ScrollGutterPolicy};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, FONT_TITLE, STEP_2};
+use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, FONT_TITLE, TIGHT_GAP};
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -301,7 +301,7 @@ fn register_connector_styles(
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let conn_l = connector_v_layout();
-    let conn_bar_l = row(grow(), fixed(4.0), no_padding(), AlignItems::Center).with_gap(STEP_2);
+    let conn_bar_l = row(grow(), fixed(4.0), no_padding(), AlignItems::Center).with_gap(TIGHT_GAP);
     Ok((
         container(setup, conn_l, colors.git_a, colors.git_a, FONT_MICRO)?,
         container(setup, conn_l, colors.git_d, colors.git_d, FONT_MICRO)?,

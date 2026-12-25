@@ -11,14 +11,15 @@ use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 use super::highlight_styles::EditorHighlightStyles;
 
 /// Approved Kode v5 Git gutter bar visual and hit-target metrics (logical px).
-#[allow(dead_code, reason = "Shared geometry constants consumed by editor gutter emission")]
+#[allow(dead_code, unused_imports, reason = "Shared geometry constants consumed by editor gutter emission")]
 pub(crate) mod metrics {
-    pub(crate) const VISUAL_WIDTH_PX: f32 = 3.0;
-    pub(crate) const HIT_WIDTH_PX: f32 = 7.0;
-    pub(crate) const HOVER_WIDTH_PX: f32 = 5.0;
-    pub(crate) const DELETE_WEDGE_HEIGHT_PX: f32 = 6.0;
-    pub(crate) const MAX_POPOVER_WIDTH_PX: f32 = 560.0;
-    pub(crate) const POPOVER_MARGIN_PX: f32 = 48.0;
+    pub(crate) use crate::workbench_app::chrome::tokens::{
+        GUTTER_BAR_HIT_WIDTH_PX as HIT_WIDTH_PX, GUTTER_BAR_HOVER_WIDTH_PX as HOVER_WIDTH_PX,
+        GUTTER_BAR_VISUAL_WIDTH_PX as VISUAL_WIDTH_PX,
+        GUTTER_DELETE_WEDGE_HEIGHT_PX as DELETE_WEDGE_HEIGHT_PX,
+        GUTTER_POPOVER_MARGIN_PX as POPOVER_MARGIN_PX,
+        GUTTER_POPOVER_MAX_WIDTH_PX as MAX_POPOVER_WIDTH_PX,
+    };
 }
 
 /// Per-line Git working-tree diff classification rendered in the editor gutter.

@@ -8,20 +8,12 @@ use kpui::prelude::{BoundAction, SlotWriter};
 use crate::workbench_app::emit::common::{RenderContext, key, text_button};
 use crate::workbench_app::input::splitters::{layout_override_fixed_h, layout_override_fixed_w};
 
-/// Canonical dialog card width (`kode/14` §4.2).
-pub(crate) const MODAL_WIDTH_PX: f32 = 460.0;
-/// Outer corner radius (`RADIUS_CARD`).
-pub(crate) const MODAL_RADIUS_PX: f32 = 12.0;
-/// Header row height.
-pub(crate) const MODAL_TITLE_H_PX: f32 = 52.0;
-/// Form field label column width.
-pub(crate) const MODAL_LABEL_W_PX: f32 = 64.0;
-/// Form input height (`RADIUS_ROW = 6px`).
-pub(crate) const MODAL_FIELD_H_PX: f32 = 24.0;
-/// Standard footer button width.
-pub(crate) const MODAL_BTN_W_PX: f32 = 72.0;
-/// Standard footer button height.
-pub(crate) const MODAL_BTN_H_PX: f32 = 28.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    MODAL_DIALOG_BTN_H_PX as MODAL_BTN_H_PX, MODAL_DIALOG_BTN_W_PX as MODAL_BTN_W_PX,
+    MODAL_DIALOG_FIELD_H_PX as MODAL_FIELD_H_PX, MODAL_DIALOG_LABEL_W_PX as MODAL_LABEL_W_PX,
+    MODAL_DIALOG_RADIUS_PX as MODAL_RADIUS_PX, MODAL_DIALOG_TITLE_H_PX as MODAL_TITLE_H_PX,
+    MODAL_DIALOG_WIDTH_PX as MODAL_WIDTH_PX,
+};
 
 /// One labeled form row inside [`ModalDialogState`].
 #[derive(Clone, Debug, PartialEq, Eq)]

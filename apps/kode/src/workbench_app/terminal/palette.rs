@@ -9,66 +9,24 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, ColorVal, PaintStyle, Px, StyleEntry, StyleId, ValueState};
-use kpui::types::Color;
-
-pub(crate) use super::truecolor::{
-    DEFAULT_MIN_CONTRAST_RATIO, enforce_min_contrast,
+pub(crate) use super::truecolor::{DEFAULT_MIN_CONTRAST_RATIO, enforce_min_contrast};
+use crate::theme::terminal_palette::{
+    CANONICAL_ANSI_RGB, EXTRA_FG_ANCHORS_RGB, TERMINAL_ANSI_BG_SLOTS, TERMINAL_ANSI_FG_SLOTS,
+    terminal_bg_colors, terminal_fg_colors,
 };
+pub(crate) use crate::theme::terminal_palette::DEFAULT_TERM_FG_RGBA as DEFAULT_FG_RGBA;
 use crate::workbench_app::chrome;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::UiTheme;
 
 /// Number of static foreground `StyleId` slots: default (0) + 16 ANSI + 16 quantized anchors.
-pub(crate) const ANSI_FG_SLOTS: usize = 33;
+pub(crate) const ANSI_FG_SLOTS: usize = TERMINAL_ANSI_FG_SLOTS;
 
 /// Number of static background `StyleId` slots covering the 16 ANSI background tones.
-pub(crate) const ANSI_BG_SLOTS: usize = 16;
+pub(crate) const ANSI_BG_SLOTS: usize = TERMINAL_ANSI_BG_SLOTS;
 
 /// Sentinel `bg_idx` indicating the terminal cell uses the default transparent background.
 pub(crate) const BG_DEFAULT: u8 = 0xFF;
-
-/// Canonical default foreground RGBA packed by `kode_terminal::grid`.
-pub(crate) const DEFAULT_FG_RGBA: u32 = 0xE6EA_F2FF; // TOKEN-ALLOW: VT100 protocol default foreground RGBA
-
-/// Reference RGB table matching `kode_terminal::grid::vt_ops::ansi_color` (normal 0..7, bright 8..15).
-const CANONICAL_ANSI_RGB: [[u8; 3]; ANSI_BG_SLOTS] = [
-    [0x00, 0x00, 0x00],
-    [0xCD, 0x31, 0x31],
-    [0x0D, 0xBC, 0x79],
-    [0xE5, 0xE5, 0x10],
-    [0x24, 0x72, 0xC8],
-    [0xBC, 0x3F, 0xBC],
-    [0x11, 0xA8, 0xCD],
-    [0xE5, 0xE5, 0xE5],
-    [0x66, 0x66, 0x66],
-    [0xF1, 0x4C, 0x4C],
-    [0x23, 0xD1, 0x8B],
-    [0xF5, 0xF5, 0x43],
-    [0x3B, 0x8E, 0xEA],
-    [0xD6, 0x70, 0xD6],
-    [0x29, 0xB8, 0xDB],
-    [0xFF, 0xFF, 0xFF],
-];
-
-/// Reference RGB anchors for foreground slots 17..=32 (16 quantized chromatic/neutral tones).
-const EXTRA_FG_ANCHORS_RGB: [[u8; 3]; 16] = [
-    [0xFF, 0x87, 0x00], // orange
-    [0xAF, 0x5F, 0x00], // dark orange / amber-brown
-    [0xFF, 0xAF, 0x5F], // soft apricot
-    [0x00, 0x87, 0x87], // deep teal
-    [0x5F, 0xD7, 0xAF], // mint
-    [0x87, 0xD7, 0x00], // lime
-    [0x5F, 0x87, 0x00], // olive
-    [0x00, 0x87, 0xFF], // azure
-    [0x5F, 0xD7, 0xFF], // sky
-    [0x5F, 0x5F, 0xD7], // indigo
-    [0x87, 0x00, 0xFF], // violet
-    [0xFF, 0x5F, 0xAF], // pink
-    [0xD7, 0x00, 0x5F], // crimson rose
-    [0x87, 0x5F, 0x5F], // muted taupe
-    [0x9E, 0x9E, 0x9E], // mid gray
-    [0xC6, 0xC6, 0xC6], // light neutral gray
-];
 
 /// Fixed 49-style ANSI palette for one appearance (33 foreground + 16 background `StyleId`s).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,8 +114,14 @@ pub(crate) fn register_ansi_palette(
     theme: UiTheme,
     font_size: Px,
 ) -> Result<AnsiPalette, RegisterError> {
-    let fg_colors = theme_fg_colors(theme);
-    let bg_colors = theme_bg_colors(theme);
+    let dark = matches!(theme, UiTheme::Dark);
+    let fg_colors = terminal_fg_colors(
+        dark,
+        theme.colors().text_body,
+        DEFAULT_MIN_CONTRAST_RATIO,
+        enforce_min_contrast,
+    );
+    let bg_colors = terminal_bg_colors(dark);
 
     let mut fg = [StyleId(0); ANSI_FG_SLOTS];
     for (slot, color) in fg.iter_mut().zip(fg_colors) {
@@ -266,146 +230,6 @@ pub(crate) fn xterm_index_to_rgba(index: u8) -> u32 {
             pack_rgba(level, level, level)
         }
     }
-}
-
-/// Builds theme-tuned foreground colors for all 33 static slots.
-#[allow(
-    dead_code,
-    reason = "used by register_ansi_palette wired by Wave 7B Integration Owner"
-)]
-fn theme_fg_colors(theme: UiTheme) -> [Color; ANSI_FG_SLOTS] {
-    let default_fg = theme.colors().text_body;
-    let bg_rgba = match theme {
-        UiTheme::Dark => 0x1E1F_22FF,
-        UiTheme::Light => 0xFFFF_FFFF,
-    };
-    let mut colors = [default_fg; ANSI_FG_SLOTS];
-    match theme {
-        UiTheme::Dark => {
-            for (idx, &[r, g, b]) in CANONICAL_ANSI_RGB.iter().enumerate() {
-                let raw = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF;
-                let safe = enforce_min_contrast(raw, bg_rgba, DEFAULT_MIN_CONTRAST_RATIO);
-                colors[1 + idx] = Color::from_rgba8_unpremultiplied(
-                    ((safe >> 24) & 0xFF) as u8,
-                    ((safe >> 16) & 0xFF) as u8,
-                    ((safe >> 8) & 0xFF) as u8,
-                    255,
-                );
-            }
-            for (idx, &[r, g, b]) in EXTRA_FG_ANCHORS_RGB.iter().enumerate() {
-                let raw = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF;
-                let safe = enforce_min_contrast(raw, bg_rgba, DEFAULT_MIN_CONTRAST_RATIO);
-                colors[17 + idx] = Color::from_rgba8_unpremultiplied(
-                    ((safe >> 24) & 0xFF) as u8,
-                    ((safe >> 16) & 0xFF) as u8,
-                    ((safe >> 8) & 0xFF) as u8,
-                    255,
-                );
-            }
-        }
-        UiTheme::Light => {
-            const LIGHT_ANSI: [[u8; 3]; ANSI_BG_SLOTS] = [
-                [0x1F, 0x23, 0x28],
-                [0xA4, 0x1E, 0x22],
-                [0x11, 0x6D, 0x3D],
-                [0x8A, 0x63, 0x00],
-                [0x09, 0x56, 0xB3],
-                [0x82, 0x2B, 0x9C],
-                [0x0B, 0x6E, 0x87],
-                [0x59, 0x63, 0x6E],
-                [0x57, 0x60, 0x6A],
-                [0xCF, 0x22, 0x2E],
-                [0x1A, 0x7F, 0x37],
-                [0x9A, 0x67, 0x00],
-                [0x21, 0x8B, 0xFF],
-                [0xA4, 0x75, 0xF9],
-                [0x1B, 0x7C, 0x83],
-                [0x24, 0x29, 0x2F],
-            ];
-            for (idx, &[r, g, b]) in LIGHT_ANSI.iter().enumerate() {
-                let raw = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF;
-                let safe = enforce_min_contrast(raw, bg_rgba, DEFAULT_MIN_CONTRAST_RATIO);
-                colors[1 + idx] = Color::from_rgba8_unpremultiplied(
-                    ((safe >> 24) & 0xFF) as u8,
-                    ((safe >> 16) & 0xFF) as u8,
-                    ((safe >> 8) & 0xFF) as u8,
-                    255,
-                );
-            }
-            for (idx, &[r, g, b]) in EXTRA_FG_ANCHORS_RGB.iter().enumerate() {
-                let r = r.saturating_mul(3) / 4;
-                let g = g.saturating_mul(3) / 4;
-                let b = b.saturating_mul(3) / 4;
-                let raw = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF;
-                let safe = enforce_min_contrast(raw, bg_rgba, DEFAULT_MIN_CONTRAST_RATIO);
-                colors[17 + idx] = Color::from_rgba8_unpremultiplied(
-                    ((safe >> 24) & 0xFF) as u8,
-                    ((safe >> 16) & 0xFF) as u8,
-                    ((safe >> 8) & 0xFF) as u8,
-                    255,
-                );
-            }
-        }
-    }
-    colors
-}
-
-/// Builds theme-tuned background highlight colors for all 16 static slots.
-#[allow(
-    dead_code,
-    reason = "used by register_ansi_palette wired by Wave 7B Integration Owner"
-)]
-fn theme_bg_colors(theme: UiTheme) -> [Color; ANSI_BG_SLOTS] {
-    let mut colors = [Color::TRANSPARENT; ANSI_BG_SLOTS];
-    match theme {
-        UiTheme::Dark => {
-            const DARK_BG: [[u8; 3]; ANSI_BG_SLOTS] = [
-                [0x18, 0x1A, 0x1F],
-                [0x5A, 0x23, 0x26],
-                [0x1C, 0x4A, 0x32],
-                [0x55, 0x4A, 0x1A],
-                [0x1E, 0x3A, 0x5F],
-                [0x4B, 0x26, 0x52],
-                [0x18, 0x44, 0x52],
-                [0x3E, 0x44, 0x51],
-                [0x2C, 0x31, 0x3A],
-                [0x78, 0x2B, 0x2F],
-                [0x22, 0x5F, 0x40],
-                [0x6E, 0x60, 0x22],
-                [0x26, 0x4F, 0x78],
-                [0x63, 0x32, 0x6C],
-                [0x1F, 0x59, 0x6B],
-                [0x54, 0x5B, 0x66],
-            ];
-            for (idx, &[r, g, b]) in DARK_BG.iter().enumerate() {
-                colors[idx] = Color::from_rgba8_unpremultiplied(r, g, b, 210);
-            }
-        }
-        UiTheme::Light => {
-            const LIGHT_BG: [[u8; 3]; ANSI_BG_SLOTS] = [
-                [0xD8, 0xDE, 0xE4],
-                [0xFF, 0xCE, 0xCB],
-                [0xC6, 0xF0, 0xD2],
-                [0xFF, 0xE8, 0xA3],
-                [0xC8, 0xE1, 0xFF],
-                [0xE6, 0xD4, 0xFF],
-                [0xC2, 0xEB, 0xF2],
-                [0xE8, 0xEC, 0xEF],
-                [0xC6, 0xCD, 0xD5],
-                [0xFF, 0xB3, 0xAE],
-                [0xA7, 0xE6, 0xB8],
-                [0xFF, 0xDB, 0x73],
-                [0xA2, 0xCC, 0xFF],
-                [0xD4, 0xB8, 0xFF],
-                [0x9D, 0xDE, 0xE8],
-                [0xF3, 0xF5, 0xF7],
-            ];
-            for (idx, &[r, g, b]) in LIGHT_BG.iter().enumerate() {
-                colors[idx] = Color::from_rgba8_unpremultiplied(r, g, b, 220);
-            }
-        }
-    }
-    colors
 }
 
 /// Checks for an exact match against the 16 canonical ANSI reference RGB triples.

@@ -143,8 +143,8 @@ fn intern_bar(
     )
 }
 
-const STEP_2: Px = Px(2.0); // TOKEN-ALLOW: compact statusbar picker row gap
-const STEP_3: Px = Px(3.0); // TOKEN-ALLOW: compact statusbar pill inline gap
+const TIGHT_GAP: Px = Px(2.0); // TOKEN-ALLOW: compact statusbar picker row gap
+const MICRO_GAP: Px = Px(3.0); // TOKEN-ALLOW: compact statusbar pill inline gap
 const FONT_MICRO: Px = Px(10.0); // TOKEN-ALLOW: breadcrumb chevron glyph size
 
 /// Registers the centered `22px` breadcrumb chevron separator slot.
@@ -200,7 +200,7 @@ fn intern_pill(
         .with_width(width)
         .with_height(fixed(STATUS_PILL_HEIGHT_PX))
         .with_padding(Edges::new(Px(0.0), Px(pad_x), Px(0.0), Px(pad_x)))
-        .with_gap(STEP_3)
+        .with_gap(MICRO_GAP)
         .with_align_items(AlignItems::Center)
         .with_justify_content(justify);
     let variants = VariantSet::new()
@@ -270,7 +270,7 @@ fn intern_picker_card(
                     .with_display(kpui::prelude::DisplayMode::FlexCol)
                     .with_width(fixed(200.0))
                     .with_padding(Edges::all(sp.s6()))
-                    .with_gap(STEP_2),
+                    .with_gap(TIGHT_GAP),
             )
             .with_paint(
                 PaintStyle::new()

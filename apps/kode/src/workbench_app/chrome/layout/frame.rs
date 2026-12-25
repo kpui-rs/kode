@@ -10,7 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::tokens::{self, FONT_STATUS, FONT_TITLE, STEP_5, STEP_10};
+use super::super::tokens::{self, FONT_STATUS, FONT_TITLE, CONTROL_GAP, PANEL_INSET};
 use super::super::{
     column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
@@ -87,10 +87,10 @@ fn register_topbar_pill(
                 row(
                     Sizing::FitContent,
                     fixed(26.0),
-                    Edges::new(Px(0.0), sp.s6(), Px(0.0), STEP_5),
+                    Edges::new(Px(0.0), sp.s6(), Px(0.0), CONTROL_GAP),
                     AlignItems::Center,
                 )
-                .with_gap(STEP_5),
+                .with_gap(CONTROL_GAP),
             )
             .with_paint(
                 PaintStyle::new()
@@ -247,7 +247,7 @@ fn register_stripes(
             row(
                 grow(),
                 fixed(STATUS_HEIGHT),
-                Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
+                Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
                 AlignItems::Center,
             )
             .with_gap(sp.s6()),

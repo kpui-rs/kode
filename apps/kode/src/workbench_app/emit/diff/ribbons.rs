@@ -9,28 +9,18 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr_args;
 
-/// Left line-number sub-column width (right-aligned, tabular numerals).
-pub(crate) const LEFT_LN_WIDTH_PX: f32 = 36.0;
-/// Center cubic Bezier ribbon width inside the Diff center column.
-pub(crate) const CENTER_BEZIER_WIDTH_PX: f32 = 18.0;
-/// Right line-number sub-column width (left-aligned, tabular numerals).
-pub(crate) const RIGHT_LN_WIDTH_PX: f32 = 36.0;
-/// Partial line-staging checkbox slot width (`12x12` centered box).
-pub(crate) const CHECKBOX_SLOT_WIDTH_PX: f32 = 18.0;
-/// Total Approved v5 center column width (`36 + 18 + 36 + 18 = 108.0px`).
-pub(crate) const CENTER_COLUMN_WIDTH_PX: f32 =
-    LEFT_LN_WIDTH_PX + CENTER_BEZIER_WIDTH_PX + RIGHT_LN_WIDTH_PX + CHECKBOX_SLOT_WIDTH_PX;
-/// Height of the `N unchanged lines` fold bar with centered `↕` handle.
-pub(crate) const FOLD_BAR_HEIGHT_PX: f32 = 24.0;
-/// Duration of the `»` hunk revert fade/collapse animation in milliseconds.
-pub(crate) const HUNK_REVERT_ANIM_MS: f32 = 420.0;
-
-/// Embedded dual-lane overview ruler constants strictly inside `SCROLLBAR_HIT = 12.0px`.
-pub(crate) const RULER_TRACK_WIDTH_PX: f32 = 12.0;
-pub(crate) const RULER_DEL_CONFLICT_X: f32 = 1.0;
-pub(crate) const RULER_DEL_CONFLICT_W: f32 = 4.0;
-pub(crate) const RULER_ADD_MOD_X: f32 = 6.0;
-pub(crate) const RULER_ADD_MOD_W: f32 = 4.0;
+#[cfg_attr(not(test), allow(unused_imports, reason = "Blueprint geometry tokens retained for tests and diff layout"))]
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    DIFF_CENTER_BEZIER_WIDTH_PX as CENTER_BEZIER_WIDTH_PX,
+    DIFF_CENTER_COLUMN_WIDTH_PX as CENTER_COLUMN_WIDTH_PX,
+    DIFF_CHECKBOX_SLOT_WIDTH_PX as CHECKBOX_SLOT_WIDTH_PX,
+    DIFF_FOLD_BAR_HEIGHT_PX as FOLD_BAR_HEIGHT_PX,
+    DIFF_HUNK_REVERT_ANIM_MS as HUNK_REVERT_ANIM_MS, DIFF_LEFT_LN_WIDTH_PX as LEFT_LN_WIDTH_PX,
+    DIFF_RIGHT_LN_WIDTH_PX as RIGHT_LN_WIDTH_PX, DIFF_RULER_ADD_MOD_W as RULER_ADD_MOD_W,
+    DIFF_RULER_ADD_MOD_X as RULER_ADD_MOD_X, DIFF_RULER_DEL_CONFLICT_W as RULER_DEL_CONFLICT_W,
+    DIFF_RULER_DEL_CONFLICT_X as RULER_DEL_CONFLICT_X,
+    DIFF_RULER_TRACK_WIDTH_PX as RULER_TRACK_WIDTH_PX,
+};
 
 const _: () = assert!((CENTER_COLUMN_WIDTH_PX - 108.0).abs() < f32::EPSILON);
 const _: () = assert!(RULER_DEL_CONFLICT_X + RULER_DEL_CONFLICT_W <= 5.0);

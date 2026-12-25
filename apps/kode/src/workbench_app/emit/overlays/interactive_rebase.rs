@@ -10,9 +10,7 @@ use kpui::prelude::{
 use super::super::common::{RenderContext, command_action, spacer};
 use crate::workbench_app::messages::Command;
 
-/// Fixed dialog dimensions specified by `git/04` section 4.3.
-pub(crate) const REBASE_DIALOG_W_PX: f32 = 640.0;
-pub(crate) const REBASE_DIALOG_H_PX: f32 = 460.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{REBASE_DIALOG_H_PX, REBASE_DIALOG_W_PX};
 
 /// Interactive dialog state holding the ordered plan, active row selection, and validation error.
 #[derive(Clone, Debug, PartialEq, Eq)]

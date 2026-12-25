@@ -4,28 +4,23 @@
 //! Overlay proportional scrollbars with hover widen/brighten styles and pure drag geometry.
 
 use kpui::kernel::RegisterError;
-use kpui::kit::Anchored;
+use kpui::kit::{Anchored, with_alpha};
 use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, NodeKey, PaintOverride,
     PaintStyle, Px, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState,
     VariantSet,
 };
+use kpui::style::tokens::RadiusScale;
 use kpui::types::{Color, Corners, StateMask};
 
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
-/// Overlay scrollbar track hit width in logical pixels (v5 `SCROLLBAR_HIT`).
-pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 12.0;
-/// Resting scrollbar thumb width in logical pixels (v5 `THUMB_IDLE`, widens inward to `9.0`).
-pub(crate) const SCROLLBAR_THUMB_WIDTH_PX: f32 = 6.0;
-/// Horizontal inset aligning the 6px resting thumb at the right edge of the 12px hit track.
-pub(crate) const SCROLLBAR_THUMB_INSET_PX: f32 =
-    SCROLLBAR_TRACK_WIDTH_PX - SCROLLBAR_THUMB_WIDTH_PX;
-/// Minimum track height required before emitting a scrollbar.
-const MIN_TRACK_HEIGHT_PX: f32 = 16.0;
-/// Minimum proportional thumb height keeping short thumbs grabbable (v5 `MIN_THUMB`).
-const MIN_THUMB_HEIGHT_PX: f32 = 24.0;
+use crate::workbench_app::chrome::tokens::SCROLLBAR_MIN_TRACK_HEIGHT_PX as MIN_TRACK_HEIGHT_PX;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    MIN_THUMB as MIN_THUMB_HEIGHT_PX, SCROLLBAR_HIT as SCROLLBAR_TRACK_WIDTH_PX,
+    SCROLLBAR_THUMB_INSET_PX, THUMB_IDLE as SCROLLBAR_THUMB_WIDTH_PX,
+};
 
 /// Scrollable workbench panes that host an overlay proportional scrollbar.
 #[cfg(test)]
@@ -116,11 +111,11 @@ impl ScrollbarStyles {
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
-        let [r, g, b, _] = colors.text_dim.to_rgba8_premul();
-        let thumb_rest = rgba(r, g, b, 108);
-        let thumb_hover = rgba(r, g, b, 185);
-        let thumb_active = rgba(r, g, b, 232);
-        let track_hover = rgba(r, g, b, 26);
+        let rad = RadiusScale::default();
+        let thumb_rest = with_alpha(colors.text_dim, 108.0 / 255.0);
+        let thumb_hover = with_alpha(colors.text_dim, 185.0 / 255.0);
+        let thumb_active = with_alpha(colors.text_dim, 232.0 / 255.0);
+        let track_hover = with_alpha(colors.text_dim, 26.0 / 255.0);
 
         let track = intern(
             setup,
@@ -139,7 +134,7 @@ impl ScrollbarStyles {
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(thumb_rest))
-                        .with_corner_radii(Corners::all(Px(4.0))),
+                        .with_corner_radii(Corners::all(rad.sm())),
                 )
                 .with_variants(
                     VariantSet::new().with_rule(
@@ -170,7 +165,7 @@ impl ScrollbarStyles {
                         .with_foreground(ColorVal::INHERIT)
                         .with_border_color(ColorVal::literal(thumb_rest))
                         .with_border_widths(Edges::all(Px(0.0)))
-                        .with_corner_radii(Corners::all(Px(3.0))),
+                        .with_corner_radii(Corners::all(rad.pill())),
                 )
                 .with_variants(
                     VariantSet::new()

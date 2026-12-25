@@ -10,7 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, STEP_2, STEP_5, STEP_7};
+use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, TIGHT_GAP, CONTROL_GAP, ICON_LABEL_GAP};
 use super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
@@ -204,7 +204,7 @@ fn register_content(
                 padding(sp.s8().0),
                 AlignItems::Stretch,
             )
-            .with_gap(STEP_7),
+            .with_gap(ICON_LABEL_GAP),
             colors.dock,
             colors.text_body,
             fs.sm(),
@@ -247,7 +247,7 @@ fn tree_row(
                     Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()),
                     AlignItems::Center,
                 )
-                .with_gap(STEP_5),
+                .with_gap(CONTROL_GAP),
             )
             .with_paint(
                 PaintStyle::new()
@@ -312,7 +312,7 @@ fn register_scrollbar(
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(thumb_color))
-                    .with_corner_radii(Corners::all(STEP_2)),
+                    .with_corner_radii(Corners::all(TIGHT_GAP)),
             )
             .with_variants(
                 VariantSet::new()

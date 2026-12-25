@@ -13,7 +13,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, ConstraintBounds, FontStyle, JustifyContent, TextOverflow};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::super::tokens::{self, FONT_TITLE, STEP_10};
+use super::super::super::tokens::{self, FONT_TITLE, PANEL_INSET};
 use super::super::super::{column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::tabs_state::{
@@ -295,7 +295,7 @@ fn register_tab_items(
                     row(
                         grow_min_zero(),
                         fixed(TAB_HEIGHT - TAB_UNDERLINE_PX),
-                        Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
+                        Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
                         AlignItems::Center,
                     )
                     .with_gap(sp.s6()),

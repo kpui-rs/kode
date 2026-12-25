@@ -55,13 +55,6 @@ pub(crate) const ICON_LABEL_GAP: Px = Px(7.0);
 /// Medium panel inset/radius (`10px`) between `s8` and `s12`.
 pub(crate) const PANEL_INSET: Px = Px(10.0);
 
-// Compatibility aliases retained strictly for parallel `emit/` migration slices.
-pub(crate) const STEP_2: Px = TIGHT_GAP;
-pub(crate) const STEP_3: Px = MICRO_GAP;
-pub(crate) const STEP_5: Px = CONTROL_GAP;
-pub(crate) const STEP_7: Px = ICON_LABEL_GAP;
-pub(crate) const STEP_10: Px = PANEL_INSET;
-
 // --- Semantic compact typography tokens ---
 /// Counter badge typography (`9.5px`).
 pub(crate) const FONT_BADGE: Px = Px(9.5);
@@ -197,3 +190,134 @@ pub(crate) const GRAPH_CHROME_HEIGHT_PX: f32 = 32.0 + 28.0 + 24.0;
 
 pub(crate) const BENCH_LOGICAL_W: f32 = 2560.0;
 pub(crate) const BENCH_LOGICAL_H: f32 = 1440.0;
+
+// --- Git graph, diff ribbon, scrollbar, gutter, and statusbar metrics ---
+pub(crate) const GRAPH_LANE_WIDTH_PX: f32 = 14.0;
+pub(crate) const GRAPH_NODE_RADIUS_PX: f32 = 4.0;
+pub(crate) const GRAPH_MERGE_NODE_RADIUS_PX: f32 = 5.0;
+pub(crate) const GRAPH_EDGE_STROKE_IDLE_PX: f32 = 1.0;
+pub(crate) const GRAPH_EDGE_STROKE_HOVER_PX: f32 = 2.2;
+pub(crate) const GRAPH_EDGE_STROKE_PX: Px = Px(1.5);
+pub(crate) const GRAPH_MERGE_RING_GAP_PX: f32 = 1.5;
+pub(crate) const GRAPH_MERGE_DOT_RADIUS_PX: Px = Px(2.0);
+pub(crate) const GRAPH_UNRELATED_EDGE_ALPHA: f32 = 0.35;
+pub(crate) const GIT_LOG_FILTER_TRIGGER_H: Px = Px(18.0);
+pub(crate) const GIT_LOG_POPUP_W: Px = Px(220.0);
+pub(crate) const GIT_LOG_POPUP_H: Px = Px(260.0);
+
+pub(crate) const DIFF_LEFT_LN_WIDTH_PX: f32 = 36.0;
+pub(crate) const DIFF_CENTER_BEZIER_WIDTH_PX: f32 = 18.0;
+pub(crate) const DIFF_RIGHT_LN_WIDTH_PX: f32 = 36.0;
+pub(crate) const DIFF_CHECKBOX_SLOT_WIDTH_PX: f32 = 18.0;
+pub(crate) const DIFF_CENTER_COLUMN_WIDTH_PX: f32 = DIFF_LEFT_LN_WIDTH_PX
+    + DIFF_CENTER_BEZIER_WIDTH_PX
+    + DIFF_RIGHT_LN_WIDTH_PX
+    + DIFF_CHECKBOX_SLOT_WIDTH_PX;
+pub(crate) const DIFF_FOLD_BAR_HEIGHT_PX: f32 = 24.0;
+pub(crate) const DIFF_HUNK_REVERT_ANIM_MS: f32 = 420.0;
+pub(crate) const DIFF_RULER_TRACK_WIDTH_PX: f32 = SCROLLBAR_HIT;
+pub(crate) const DIFF_RULER_DEL_CONFLICT_X: f32 = 1.0;
+pub(crate) const DIFF_RULER_DEL_CONFLICT_W: f32 = 4.0;
+pub(crate) const DIFF_RULER_ADD_MOD_X: f32 = 6.0;
+pub(crate) const DIFF_RULER_ADD_MOD_W: f32 = 4.0;
+
+pub(crate) const SCROLLBAR_THUMB_INSET_PX: f32 = SCROLLBAR_HIT - THUMB_IDLE;
+pub(crate) const SCROLLBAR_MIN_TRACK_HEIGHT_PX: f32 = 16.0;
+
+pub(crate) const GUTTER_BAR_VISUAL_WIDTH_PX: f32 = 3.0;
+pub(crate) const GUTTER_BAR_HIT_WIDTH_PX: f32 = 7.0;
+pub(crate) const GUTTER_BAR_HOVER_WIDTH_PX: f32 = 5.0;
+pub(crate) const GUTTER_DELETE_WEDGE_HEIGHT_PX: f32 = 6.0;
+pub(crate) const GUTTER_POPOVER_MAX_WIDTH_PX: f32 = 560.0;
+pub(crate) const GUTTER_POPOVER_MARGIN_PX: f32 = 48.0;
+
+pub(crate) const STATUS_PILL_GAP_PX: f32 = 2.0;
+pub(crate) const STATUS_PAD_X_PX: f32 = 8.0;
+pub(crate) const STATUS_DIAG_PILL_W_PX: f32 = 68.0;
+pub(crate) const STATUS_CURSOR_PILL_W_PX: f32 = 112.0;
+pub(crate) const STATUS_INDENT_PILL_W_PX: f32 = 74.0;
+pub(crate) const STATUS_EOL_PILL_W_PX: f32 = 38.0;
+pub(crate) const STATUS_ENCODING_PILL_W_PX: f32 = 56.0;
+pub(crate) const STATUS_LANGUAGE_PILL_MAX_W_PX: f32 = 96.0;
+pub(crate) const STATUS_FONT_SIZE_PILL_W_PX: f32 = 44.0;
+pub(crate) const STATUS_LSP_PILL_W_PX: f32 = 48.0;
+pub(crate) const STATUS_SELECTION_PILL_W_PX: f32 = 96.0;
+pub(crate) const STATUS_NOTICE_PILL_MAX_W_PX: f32 = 120.0;
+pub(crate) const STATUS_BREADCRUMB_GAP_PX: f32 = 22.0;
+#[allow(dead_code, reason = "Documented blueprint token referenced by breadcrumb styling")]
+pub(crate) const STATUS_BREADCRUMB_CHEVRON_PX: f32 = 6.5;
+pub(crate) const STATUS_MIN_BREADCRUMB_W_PX: f32 = 64.0;
+
+// --- Overlay, popup, modal, picker, and terminal component metrics ---
+pub(crate) const POPUP_MENU_ANCHOR_W: Px = Px(220.0);
+pub(crate) const POPUP_MENU_ANCHOR_H: Px = Px(220.0);
+pub(crate) const POPUP_PROJECT_ANCHOR_W: Px = Px(220.0);
+pub(crate) const POPUP_PROJECT_ANCHOR_H: Px = Px(110.0);
+pub(crate) const POPUP_BRANCH_ANCHOR_H: Px = Px(320.0);
+pub(crate) const POPUP_EXPLORER_ANCHOR_H: Px = Px(104.0);
+pub(crate) const POPUP_TAB_OVERFLOW_ANCHOR_W: Px = Px(240.0);
+pub(crate) const POPUP_TAB_OVERFLOW_ANCHOR_H: Px = Px(220.0);
+pub(crate) const POPUP_STRIPE_ANCHOR_W: Px = Px(280.0);
+pub(crate) const POPUP_STRIPE_ANCHOR_H: Px = Px(240.0);
+pub(crate) const STRIPE_CONTEXT_MENU_W: Px = Px(204.0);
+pub(crate) const STRIPE_CONTEXT_ITEM_H: Px = Px(26.0);
+
+pub(crate) const SHORTCUTS_CARD_PAD: Px = Px(14.0);
+pub(crate) const SHORTCUTS_HEADER_HEIGHT: Px = Px(22.0);
+pub(crate) const SHORTCUTS_SEARCH_HEIGHT: Px = Px(30.0);
+pub(crate) const SHORTCUTS_CARD_WIDTH: Px = Px(580.0);
+pub(crate) const SHORTCUTS_CARD_MIN_H: Px = Px(240.0);
+pub(crate) const SHORTCUTS_CARD_MAX_H: Px = Px(540.0);
+
+pub(crate) const LSP_CARD_TRIGGER_H: Px = Px(18.0);
+pub(crate) const LSP_HOVER_MAX_W: Px = Px(420.0);
+pub(crate) const LSP_HOVER_MAX_H: Px = Px(220.0);
+pub(crate) const LSP_COMPLETION_MAX_W: Px = Px(340.0);
+pub(crate) const LSP_COMPLETION_MAX_H: Px = Px(220.0);
+pub(crate) const LSP_COMPLETION_FLIP_THRESHOLD_PX: f32 = 220.0;
+pub(crate) const LSP_POPUP_WINDOW_MARGIN_PX: f32 = 8.0;
+pub(crate) const LSP_PEEK_CARD_HEIGHT_PX: f32 = 260.0;
+
+pub(crate) const FIND_DIALOG_DEFAULT_WIDTH_PX: f32 = 760.0;
+pub(crate) const FIND_DIALOG_DEFAULT_HEIGHT_PX: f32 = 600.0;
+pub(crate) const FIND_DIALOG_MIN_WIDTH_PX: f32 = 520.0;
+pub(crate) const FIND_DIALOG_MIN_HEIGHT_PX: f32 = 360.0;
+#[cfg_attr(not(test), allow(dead_code, reason = "Shared geometry token for Replace All modal"))]
+pub(crate) const FIND_REPLACE_CONFIRM_WIDTH_PX: f32 = 440.0;
+pub(crate) const FIND_DIALOG_RADIUS_PX: f32 = RADIUS_PANEL;
+pub(crate) const FIND_RESULTS_SPLIT_RATIO: f32 = 0.45;
+pub(crate) const FIND_PREVIEW_SPLIT_RATIO: f32 = 0.55;
+
+pub(crate) const MODAL_DIALOG_WIDTH_PX: f32 = 460.0;
+pub(crate) const MODAL_DIALOG_RADIUS_PX: f32 = RADIUS_CARD;
+pub(crate) const MODAL_DIALOG_TITLE_H_PX: f32 = 52.0;
+pub(crate) const MODAL_DIALOG_LABEL_W_PX: f32 = 64.0;
+pub(crate) const MODAL_DIALOG_FIELD_H_PX: f32 = 24.0;
+pub(crate) const MODAL_DIALOG_BTN_W_PX: f32 = 72.0;
+pub(crate) const MODAL_DIALOG_BTN_H_PX: f32 = 28.0;
+
+pub(crate) const REBASE_DIALOG_W_PX: f32 = 640.0;
+pub(crate) const REBASE_DIALOG_H_PX: f32 = 460.0;
+#[allow(dead_code, reason = "Blueprint Push Preview modal dimension token")]
+pub(crate) const PUSH_PREVIEW_WIDTH_PX: f32 = 520.0;
+#[allow(dead_code, reason = "Blueprint Push Preview modal dimension token")]
+pub(crate) const PUSH_PREVIEW_MAX_HEIGHT_PX: f32 = 480.0;
+pub(crate) const TOAST_WIDTH_PX: f32 = 340.0;
+pub(crate) const NOTIFICATION_DRAWER_WIDTH_PX: f32 = RIGHT_DOCK;
+#[allow(dead_code, reason = "Used by full Keys table during Wave F integration")]
+pub(crate) const KEYMAP_TABLE_ROW_H_PX: f32 = 28.0;
+pub(crate) const RECORDER_MODAL_W_PX: f32 = 380.0;
+
+pub(crate) const PICKER_WIDTH_PX: f32 = 560.0;
+pub(crate) const PICKER_H_MARGIN_PX: f32 = 32.0;
+pub(crate) const PICKER_NARROW_WINDOW_PX: f32 = 600.0;
+pub(crate) const PICKER_BAR_H_PX: f32 = 36.0;
+pub(crate) const PICKER_ROW_H_PX: f32 = LIST_ROW_HEIGHT_PX;
+pub(crate) const PICKER_TWO_LINE_ROW_H_PX: f32 = 38.0;
+pub(crate) const PICKER_PAD_PX: f32 = 6.0;
+pub(crate) const PICKER_RADIUS_BAR_PX: f32 = 10.0;
+pub(crate) const PICKER_TOP_OFFSET_PX: f32 = TOP_BAR + 18.0;
+
+pub(crate) const TERMINAL_FIND_WIDTH_PX: f32 = 260.0;
+pub(crate) const TERMINAL_FIND_HEIGHT_PX: f32 = 28.0;
+pub(crate) const TERMINAL_COMMAND_BLOCK_GUTTER_PX: f32 = 14.0;

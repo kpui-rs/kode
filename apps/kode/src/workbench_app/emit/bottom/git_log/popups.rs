@@ -12,6 +12,7 @@ use super::log_models::{
     CommitContextMenuState, CommitMenuAction, DestructiveResetGuard, GitLogFilterDropdown,
     RepoOpBannerModel,
 };
+use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
@@ -112,14 +113,12 @@ pub(super) fn emit_filter_dropdown_popup(
             Px((context.viewport.height.0 - 260.0).max(80.0)),
         )
     });
-    let trigger_h = Px(18.0); // TOKEN-ALLOW: filter dropdown trigger height
-    let popup_w = Px(220.0); // TOKEN-ALLOW: git log popup width bound
     let clamped = solve_anchor_point(
         Rect {
             origin,
-            size: Size::new(Px(1.0), trigger_h),
+            size: Size::new(Px(1.0), tokens::GIT_LOG_FILTER_TRIGGER_H),
         },
-        Size::new(popup_w, Px(260.0)), // TOKEN-ALLOW: git log popup height bound
+        Size::new(tokens::GIT_LOG_POPUP_W, tokens::GIT_LOG_POPUP_H),
         context.viewport,
         context.shell.scale_factor,
     );
@@ -256,13 +255,12 @@ pub(super) fn emit_commit_context_menu(
             Px((context.viewport.height.0 - 240.0).max(80.0)),
         )
     });
-    let popup_w = Px(220.0); // TOKEN-ALLOW: git log menu width bound
     let clamped = solve_anchor_point(
         Rect {
             origin,
             size: Size::new(Px(1.0), Px(1.0)),
         },
-        Size::new(popup_w, Px(260.0)), // TOKEN-ALLOW: git log menu height bound
+        Size::new(tokens::GIT_LOG_POPUP_W, tokens::GIT_LOG_POPUP_H),
         context.viewport,
         context.shell.scale_factor,
     );

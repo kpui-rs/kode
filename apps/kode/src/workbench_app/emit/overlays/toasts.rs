@@ -14,10 +14,9 @@ use crate::workbench_app::services::notifications::{
     NotificationItem, NotificationStore, ToastSeverity,
 };
 
-/// Right-top Toast card width (`kode/14` §4.1).
-pub(crate) const TOAST_WIDTH_PX: f32 = 340.0;
-/// Slide-out Notifications Center drawer width.
-pub(crate) const DRAWER_WIDTH_PX: f32 = 288.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    NOTIFICATION_DRAWER_WIDTH_PX as DRAWER_WIDTH_PX, TOAST_WIDTH_PX,
+};
 
 /// Emits up to 4 stacked Toast cards pinned to bottom-right above the `26px` statusbar.
 pub(crate) fn emit_toasts(

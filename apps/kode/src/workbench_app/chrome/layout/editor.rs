@@ -11,7 +11,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::Color;
 
-use super::super::tokens::{self, STEP_10};
+use super::super::tokens::{self, PANEL_INSET};
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use super::EditorStyles;
 use crate::workbench_app::geometry::{PANEL_GAP, RADIUS_PANEL};
@@ -230,7 +230,7 @@ fn register_find_bar(
         row(
             grow(),
             fixed(34.0),
-            Edges::new(Px(0.0), STEP_10, Px(0.0), STEP_10),
+            Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
             AlignItems::Center,
         )
         .with_gap(sp.s6()),

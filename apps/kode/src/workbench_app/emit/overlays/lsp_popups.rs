@@ -22,14 +22,6 @@ use crate::workbench_app::chrome::{column, grow, row, tokens};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-const LSP_CARD_TRIGGER_H: Px = Px(18.0); // TOKEN-ALLOW: hover/completion anchor trigger height
-const LSP_HOVER_MAX_W: Px = Px(420.0); // TOKEN-ALLOW: hover card max width
-const LSP_HOVER_MAX_H: Px = Px(220.0); // TOKEN-ALLOW: hover card popup height bound
-const LSP_COMPLETION_MAX_W: Px = Px(340.0); // TOKEN-ALLOW: completion popup max width
-const LSP_COMPLETION_MAX_H: Px = Px(220.0); // TOKEN-ALLOW: completion popup height bound
-const LSP_CARD_PAD: Px = Px(8.0); // TOKEN-ALLOW: matches SpacingScale::s8
-const LSP_CARD_GAP: Px = Px(5.0); // TOKEN-ALLOW: matches chrome::tokens::STEP_5
-
 /// Pre-registered Wave 8.5 style bundle for LSP hover, completion, trust dialog, and status pill.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LspPopupStyles {
@@ -61,8 +53,8 @@ impl LspPopupStyles {
         Ok(Self {
             card: intern_card(setup, colors, 420.0, 260.0)?,
             code_block: intern_box(setup, colors.dock, colors.popup_border, sp.s8(), sp.s6())?,
-            diag_error_banner: intern_box(setup, kpui::kit::with_alpha(colors.err, 36.0 / 255.0), colors.err, sp.s8(), tokens::STEP_5)?,
-            diag_warn_banner: intern_box(setup, kpui::kit::with_alpha(colors.warn, 36.0 / 255.0), colors.warn, sp.s8(), tokens::STEP_5)?,
+            diag_error_banner: intern_box(setup, kpui::kit::with_alpha(colors.err, 36.0 / 255.0), colors.err, sp.s8(), tokens::CONTROL_GAP)?,
+            diag_warn_banner: intern_box(setup, kpui::kit::with_alpha(colors.warn, 36.0 / 255.0), colors.warn, sp.s8(), tokens::CONTROL_GAP)?,
             completion_list: intern_card(setup, colors, 340.0, 240.0)?,
             completion_row: intern_completion_row(setup, colors, false)?,
             completion_row_selected: intern_completion_row(setup, colors, true)?,
@@ -92,9 +84,9 @@ pub(crate) fn emit_hover_card(
     let clamped = solve_anchor_point(
         Rect {
             origin: anchor,
-            size: Size::new(Px(1.0), LSP_CARD_TRIGGER_H),
+            size: Size::new(Px(1.0), tokens::LSP_CARD_TRIGGER_H),
         },
-        Size::new(LSP_HOVER_MAX_W, LSP_HOVER_MAX_H),
+        Size::new(tokens::LSP_HOVER_MAX_W, tokens::LSP_HOVER_MAX_H),
         context.viewport,
         context.shell.scale_factor,
     );
@@ -162,9 +154,9 @@ pub(crate) fn emit_completion_popup(
     let clamped = solve_anchor_point(
         Rect {
             origin: anchor,
-            size: Size::new(Px(1.0), LSP_CARD_TRIGGER_H),
+            size: Size::new(Px(1.0), tokens::LSP_CARD_TRIGGER_H),
         },
-        Size::new(LSP_COMPLETION_MAX_W, LSP_COMPLETION_MAX_H),
+        Size::new(tokens::LSP_COMPLETION_MAX_W, tokens::LSP_COMPLETION_MAX_H),
         context.viewport,
         context.shell.scale_factor,
     );
@@ -312,10 +304,10 @@ fn intern_card(
                             min: Px(0.0),
                             max: Px(max_height),
                         },
-                        Edges::all(LSP_CARD_PAD),
+                        Edges::all(tokens::spacing().s8()),
                         AlignItems::Stretch,
                     )
-                    .with_gap(LSP_CARD_GAP),
+                    .with_gap(tokens::CONTROL_GAP),
                 )
                 .with_paint(
                     PaintStyle::new()
@@ -352,7 +344,7 @@ fn intern_box(
                         .with_background(ColorVal::literal(bg))
                         .with_border_color(ColorVal::literal(border))
                         .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(tokens::STEP_5)),
+                        .with_corner_radii(Corners::all(tokens::CONTROL_GAP)),
                 ),
         )
         .map_err(|_| RegisterError::RegistryFull)

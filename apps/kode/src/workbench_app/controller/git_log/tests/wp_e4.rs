@@ -5,9 +5,10 @@
 use kode_git::{GraphEdgeKey, GraphRowLayout, MAX_VISIBLE_LANES, RebaseAction, RebasePlan, RebasePlanItem};
 
 use super::super::{GitLogController, LogPlacement};
+use crate::theme::kode_theme_presets::{lanes_dark, lanes_light};
 use crate::workbench_app::emit::bottom::git_log::canvas_graph::{
-    EDGE_STROKE_HOVER_PX, EDGE_STROKE_IDLE_PX, KODE_DARK_LANE_HEX, KODE_LIGHT_LANE_HEX,
-    RowGraphStyle, UNRELATED_EDGE_ALPHA, build_row_canvas_paths, lane_color, resolve_edge_style,
+    EDGE_STROKE_HOVER_PX, EDGE_STROKE_IDLE_PX, RowGraphStyle, UNRELATED_EDGE_ALPHA,
+    build_row_canvas_paths, lane_color, resolve_edge_style,
 };
 use crate::workbench_app::emit::overlays::interactive_rebase::{
     InteractiveRebaseState, REBASE_DIALOG_H_PX, REBASE_DIALOG_W_PX,
@@ -16,10 +17,10 @@ use crate::workbench_app::emit::overlays::interactive_rebase::{
 #[test]
 fn canvas_graph_ten_lane_ssot_palette_and_hover_highlight() {
     assert_eq!(MAX_VISIBLE_LANES, 10);
-    assert_eq!(KODE_DARK_LANE_HEX[0], 0x4C9EFF);
-    assert_eq!(KODE_DARK_LANE_HEX[9], 0xCF84CF);
-    assert_eq!(KODE_LIGHT_LANE_HEX[0], 0x0066D6);
-    assert_eq!(KODE_LIGHT_LANE_HEX[9], 0x7E22CE);
+    assert_eq!(lane_color(0, true, 1.0), lanes_dark()[0]);
+    assert_eq!(lane_color(9, true, 1.0), lanes_dark()[9]);
+    assert_eq!(lane_color(0, false, 1.0), lanes_light()[0]);
+    assert_eq!(lane_color(9, false, 1.0), lanes_light()[9]);
     assert_ne!(lane_color(0, true, 1.0), lane_color(9, true, 1.0));
 
     let active_edge = GraphEdgeKey {

@@ -13,9 +13,8 @@ use crate::workbench_app::picker::{
     KeyChordRecorderState, KeymapPreset, RECORDER_MODAL_W_PX,
 };
 
-/// Table row height matching `kode/10` section 4.2.
-#[allow(dead_code, reason = "Used by full Keys table during Wave F integration")]
-pub(crate) const KEYMAP_TABLE_ROW_H_PX: f32 = 28.0;
+#[allow(unused_imports, reason = "Used by full Keys table during Wave F integration")]
+pub(crate) use crate::workbench_app::chrome::tokens::KEYMAP_TABLE_ROW_H_PX;
 
 /// Optional route hooks for the `Keys` settings page preset switcher and importers.
 #[derive(Clone, Copy, Debug, Default)]

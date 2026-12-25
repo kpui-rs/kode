@@ -13,7 +13,7 @@ use kpui::style::{
 };
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::super::tokens::{self, FONT_STATUS, FONT_TITLE, STEP_2, STEP_3, STEP_5, STEP_10};
+use super::super::super::tokens::{self, FONT_STATUS, FONT_TITLE, TIGHT_GAP, MICRO_GAP, CONTROL_GAP, PANEL_INSET};
 use super::super::super::{card, column, container, fixed, grow_min_zero, intern, no_padding, row};
 use crate::theme::KodeThemeId;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -60,7 +60,7 @@ pub(super) fn register_content(
             Edges::new(sp.s12(), sp.s16(), sp.s12(), sp.s16()),
             AlignItems::Stretch,
         )
-        .with_gap(STEP_10)
+        .with_gap(PANEL_INSET)
         .with_overflow(clip),
         colors.popup,
         colors.text_body,
@@ -74,13 +74,13 @@ pub(super) fn register_content(
             Edges::new(sp.s12(), fs.md(), sp.s12(), fs.md()),
             AlignItems::Stretch,
         )
-        .with_gap(STEP_10)
+        .with_gap(PANEL_INSET)
         .with_overflow(clip),
         colors.card,
         colors.text_body,
         fs.sm(),
         colors.popup_border,
-        STEP_10,
+        PANEL_INSET,
     )?;
     let (setting_row, setting_text_col, grid_col, grid_row, quota_row) =
         register_row_containers(setup, colors)?;
@@ -131,7 +131,7 @@ fn register_row_containers(
             AlignItems::Center,
         )
         .with_justify_content(JustifyContent::SpaceBetween)
-        .with_gap(STEP_10)
+        .with_gap(PANEL_INSET)
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
@@ -145,7 +145,7 @@ fn register_row_containers(
             no_padding(),
             AlignItems::Stretch,
         )
-        .with_gap(STEP_2)
+        .with_gap(TIGHT_GAP)
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
@@ -277,23 +277,23 @@ fn register_theme_swatches(
             row(
                 grow_min_zero(),
                 fixed(34.0),
-                Edges::all(STEP_3),
+                Edges::all(MICRO_GAP),
                 AlignItems::Stretch,
             )
-            .with_gap(STEP_3)
+            .with_gap(MICRO_GAP)
             .with_overflow(clip),
             p.frame,
             p.text_body,
             sp.s8(),
             p.popup_border,
-            STEP_5,
+            CONTROL_GAP,
         )?;
         let rail_left = swatch_block(setup, Sizing::Percent(0.24), grow_min_zero(), no_padding(), p.card, 3.0)?;
         let pane = swatch_block(
             setup,
             grow_min_zero(),
             grow_min_zero(),
-            Edges::new(STEP_5, STEP_5, Px(0.0), STEP_5),
+            Edges::new(CONTROL_GAP, CONTROL_GAP, Px(0.0), CONTROL_GAP),
             p.card,
             3.0,
         )?;

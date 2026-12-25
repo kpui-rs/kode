@@ -9,7 +9,7 @@ use kpui::prelude::{AppSetup, DisplayMode, Edges, LayoutStyle, Px, Sizing, Style
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::Color;
 
-use super::super::tokens::{self, DIALOG_MAX_H, MENU_MAX_W, MENU_MIN_W, STEP_2};
+use super::super::tokens::{self, DIALOG_MAX_H, MENU_MAX_W, MENU_MIN_W, TIGHT_GAP};
 use super::super::{centered, column, container, grow, grow_max, grow_min_zero, padding, row};
 use super::ControlStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -172,7 +172,7 @@ fn register_overlays(
                 padding(sp.s6().0),
                 AlignItems::Stretch,
             )
-            .with_gap(STEP_2),
+            .with_gap(TIGHT_GAP),
             colors.popup,
             colors.text_body,
             fs.sm(),
@@ -235,7 +235,7 @@ fn anchored_menu_card(
             padding(sp.s6().0),
             AlignItems::Stretch,
         )
-        .with_gap(STEP_2)
+        .with_gap(TIGHT_GAP)
         .with_margin(Edges::new(Px(top_px), Px(0.0), Px(0.0), Px(left_px))),
         colors.popup,
         colors.text_body,

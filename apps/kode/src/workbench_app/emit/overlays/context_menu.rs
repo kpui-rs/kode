@@ -8,6 +8,7 @@ use kpui::prelude::{
 };
 
 use super::super::common::{RenderContext, command_action, spacer};
+use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{PopupKind, StripeZone};
 
@@ -121,12 +122,12 @@ pub(crate) fn solve_anchor_point(
     clamp_logical_origin(anchor.origin, content_size, viewport)
 }
 
-const MENU_POPUP_SIZE: Size<Px> = Size::new(Px(220.0), Px(220.0)); // TOKEN-ALLOW: popup anchor bound
-const PROJECT_POPUP_SIZE: Size<Px> = Size::new(Px(220.0), Px(110.0)); // TOKEN-ALLOW: popup anchor bound
-const BRANCH_POPUP_SIZE: Size<Px> = Size::new(Px(296.0), Px(320.0)); // TOKEN-ALLOW: popup anchor bound
-const EXPLORER_POPUP_SIZE: Size<Px> = Size::new(Px(200.0), Px(104.0)); // TOKEN-ALLOW: popup anchor bound
-const TAB_OVERFLOW_SIZE: Size<Px> = Size::new(Px(240.0), Px(220.0)); // TOKEN-ALLOW: popup anchor bound
-const STRIPE_POPUP_SIZE: Size<Px> = Size::new(Px(280.0), Px(240.0)); // TOKEN-ALLOW: popup anchor bound
+const MENU_POPUP_SIZE: Size<Px> = Size::new(tokens::POPUP_MENU_ANCHOR_W, tokens::POPUP_MENU_ANCHOR_H);
+const PROJECT_POPUP_SIZE: Size<Px> = Size::new(tokens::POPUP_PROJECT_ANCHOR_W, tokens::POPUP_PROJECT_ANCHOR_H);
+const BRANCH_POPUP_SIZE: Size<Px> = Size::new(tokens::MENU_MAX_W, tokens::POPUP_BRANCH_ANCHOR_H);
+const EXPLORER_POPUP_SIZE: Size<Px> = Size::new(tokens::SETTINGS_SIDEBAR_MAX_W, tokens::POPUP_EXPLORER_ANCHOR_H);
+const TAB_OVERFLOW_SIZE: Size<Px> = Size::new(tokens::POPUP_TAB_OVERFLOW_ANCHOR_W, tokens::POPUP_TAB_OVERFLOW_ANCHOR_H);
+const STRIPE_POPUP_SIZE: Size<Px> = Size::new(tokens::POPUP_STRIPE_ANCHOR_W, tokens::POPUP_STRIPE_ANCHOR_H);
 
 /// Selects the quantized pre-registered anchor style for a topbar or Explorer popup.
 #[must_use]
