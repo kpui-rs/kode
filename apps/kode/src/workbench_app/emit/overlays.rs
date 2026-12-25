@@ -7,6 +7,7 @@ mod close;
 pub(crate) mod context_menu;
 mod explorer_menu;
 pub(crate) mod find_in_files_dialog;
+pub(crate) mod interactive_rebase;
 pub(crate) mod lsp_popups;
 mod menu;
 pub(crate) mod mru_switcher;

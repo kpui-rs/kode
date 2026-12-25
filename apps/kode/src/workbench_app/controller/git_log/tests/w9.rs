@@ -111,7 +111,7 @@ fn virtual_row_zero_fences_repo_gen_and_yields_diff_requests() {
 }
 
 #[test]
-fn eight_lane_graph_caps_overflow_and_projects_lane_cells() {
+fn ten_lane_graph_caps_overflow_and_projects_lane_cells() {
     let mut commits = Vec::new();
     for idx in 0..12_usize {
         commits.push((format!("c_{idx}"), vec![format!("p_{idx}")]));
@@ -127,9 +127,9 @@ fn eight_lane_graph_caps_overflow_and_projects_lane_cells() {
         assert_eq!(cells.len(), layout.active_lanes as usize);
         if idx >= kode_git::MAX_VISIBLE_LANES {
             assert!(layout.overflowed);
-            assert_eq!(layout.node_lane, 7);
+            assert_eq!(layout.node_lane, 9);
             assert_eq!(
-                cells[7],
+                cells[9],
                 crate::workbench_app::emit::bottom::git_log::LaneCellKind::Dot {
                     color_index: layout.color_index,
                     overflow_marker: true,
@@ -276,7 +276,7 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
         CommitMenuExecution::NeedsDestructiveConfirm(g) => {
             assert_eq!(g.affected_paths, vec!["shared.txt".to_owned()]);
             assert_eq!(g.untracked_paths, vec!["scratch.txt".to_owned()]);
-            assert!(g.backup_note.contains("refs/kode-backups/pre-reset-"));
+            assert!(g.backup_note.contains("refs/kode-backup/reset-"));
         }
         other => panic!("expected NeedsDestructiveConfirm, got {other:?}"),
     }
@@ -284,8 +284,8 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
         .confirm_destructive_reset()
         .unwrap_or_else(|e| panic!("confirm reset failed: {e}"));
     assert!(matches!(completed, CommitMenuExecution::Completed { .. }));
-    let refs_out = temp.git(&["for-each-ref", "refs/kode-backups"]);
-    assert!(refs_out.contains("refs/kode-backups/pre-reset-"));
+    let refs_out = temp.git(&["for-each-ref", "refs/kode-backup"]);
+    assert!(refs_out.contains("refs/kode-backup/reset-"));
     assert_eq!(temp.git(&["rev-parse", "HEAD"]).trim(), base_oid);
 }
 

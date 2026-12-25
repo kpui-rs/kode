@@ -14,6 +14,7 @@ use super::{
 use crate::git::GitCliRepo;
 
 mod stdin;
+mod wp_e4;
 
 struct TempGitRepo {
     dir: PathBuf,

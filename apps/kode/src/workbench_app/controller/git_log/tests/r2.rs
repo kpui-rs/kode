@@ -375,7 +375,7 @@ fn git_log_truncates_long_subjects_uses_ref_count_and_clamps_visible_rows() {
         .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogRefresh))
         .unwrap_or_else(|e| panic!("refresh failed: {e}"));
 
-    assert_eq!(GitLogController::MAX_VISIBLE_GRAPH_COMMITS, 8);
+    assert!(GitLogController::visible_graph_rows_for(600.0) >= 20);
     let ref_count = session.controller.borrow().git_log().refs.len();
     let texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     let expected_heading = format!("分支 / 标签 · {ref_count}");

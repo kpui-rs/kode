@@ -4,12 +4,13 @@
 
 use kode_git::{
     CommitDetails, CommitFileTreeNode, CommitHandle, DiffViewLayout, GitConsoleEntry, GitLogCommit,
-    GitLogFilter, GitRefEntry, GraphRowLayout, RepoOpState,
+    GitLogFilter, GitRefEntry, GraphEdgeKey, GraphRowLayout, RepoOpState,
 };
 
 use super::context_menu::{CommitContextMenuState, DestructiveResetGuard, RepoOpBannerModel};
 use super::filters::{FilterCandidates, GitLogFilterDropdown};
 use super::virtual_row::VirtualUncommittedRow;
+use super::wp_e4::LogPlacement;
 
 /// Projection bundle passed to the Diff viewer emitter without exposing mutable internals.
 #[derive(Clone, Debug)]
@@ -74,4 +75,10 @@ pub(crate) struct GitLogViewData {
     pub(crate) repo_op_banner: Option<RepoOpBannerModel>,
     pub(crate) commit_menu: Option<CommitContextMenuState>,
     pub(crate) destructive_guard: Option<DestructiveResetGuard>,
+    #[allow(dead_code, reason = "Read when emitting ToEditor/ToPanel placement toggle")]
+    pub(crate) placement: LogPlacement,
+    #[allow(dead_code, reason = "Read when highlighting hovered Bezier edges in canvas_graph")]
+    pub(crate) hovered_edge: Option<GraphEdgeKey>,
+    pub(crate) overflow_ref_popover: Option<(CommitHandle, Vec<String>)>,
+    pub(crate) head_branch: Option<String>,
 }

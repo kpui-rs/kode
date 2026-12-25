@@ -357,14 +357,14 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
             Ok(())
         }),
         G3Command::GitLogGraphPageUp => super::reduce::with_controller(state, |c| {
-            let page = crate::workbench_app::controller::GitLogController::MAX_VISIBLE_GRAPH_COMMITS
-                as isize;
+            let page =
+                crate::workbench_app::controller::GitLogController::default_page_rows() as isize;
             c.git_log_mut().scroll_graph(-page);
             Ok(())
         }),
         G3Command::GitLogGraphPageDown => super::reduce::with_controller(state, |c| {
-            let page = crate::workbench_app::controller::GitLogController::MAX_VISIBLE_GRAPH_COMMITS
-                as isize;
+            let page =
+                crate::workbench_app::controller::GitLogController::default_page_rows() as isize;
             c.git_log_mut().scroll_graph(page);
             Ok(())
         }),

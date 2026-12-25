@@ -34,7 +34,7 @@ pub(crate) fn capture_destructive_reset_guard(
         }
     }
     let backup_note = format!(
-        "执行前将创建可恢复备份引用 refs/kode-backups/pre-reset-<时间戳>（共 {} 个跟踪改动、{} 个未跟踪文件，未跟踪文件不会被 reset --hard 删除）。",
+        "执行前将创建可恢复备份引用 refs/kode-backup/reset-<时间戳>（共 {} 个跟踪改动、{} 个未跟踪文件，未跟踪文件不会被 reset --hard 删除）。",
         affected_paths.len(),
         untracked_paths.len()
     );
@@ -101,24 +101,14 @@ pub(crate) fn run_git_op(repo: &GitCliRepo, args: &[&str]) -> Result<(bool, Stri
     Ok((output.status.success(), stderr))
 }
 
-/// Creates a recoverable backup ref pointing at current `HEAD` prior to destructive reset.
+/// Creates a recoverable backup ref at `refs/kode-backup/reset-<epoch_ms>` prior to hard reset.
 pub(crate) fn create_pre_reset_backup_ref(repo: &GitCliRepo) -> Result<String, String> {
     let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let ts = dur.as_secs();
-    let nanos = dur.subsec_nanos();
     let seq = NEXT_RESET_REF_SEQ.fetch_add(1, Ordering::Relaxed);
-    let ref_name = format!("refs/kode-backups/pre-reset-{ts}-{nanos:09}-{seq}");
-    let (ok, stderr) = run_git_op(repo, &["update-ref", &ref_name, "HEAD"])?;
-    if !ok {
-        return Err(if stderr.is_empty() {
-            "无法创建硬重置备份引用".to_owned()
-        } else {
-            format!("无法创建硬重置备份引用: {stderr}")
-        });
-    }
-    Ok(ref_name)
+    let stamp = (dur.as_millis() as u64).saturating_add(seq);
+    kode_git::create_reset_backup_ref(repo, stamp).map_err(|err| format!("无法创建硬重置备份引用: {err}"))
 }
 
 /// Executes one non-destructive commit context menu action with live `repo_gen` validation.

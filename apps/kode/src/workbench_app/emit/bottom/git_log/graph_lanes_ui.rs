@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Bounded 8-lane vector commit graph cell classifier and text width helpers.
+//! Bounded 10-lane vector commit graph cell classifier and text width helpers.
 
 use kode_git::{GraphRowLayout, MAX_VISIBLE_LANES};
 use kpui::prelude::{NodeKey, SlotWriter};
@@ -20,7 +20,7 @@ pub(crate) enum LaneCellKind {
     Empty,
 }
 
-/// Computes deterministic visual cells for one commit row across bounded `0..8` lanes.
+/// Computes deterministic visual cells for one commit row across bounded `0..10` lanes.
 pub(crate) fn lane_cells_for_row(
     layout: &GraphRowLayout,
     visible_lanes: usize,

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Live `repo_gen`-fenced Virtual Row 0 capture and bounded 8-lane graph layout builders.
+//! Live `repo_gen`-fenced Virtual Row 0 capture and bounded 10-lane graph layout builders.
 
 use std::collections::BTreeSet;
 
@@ -62,7 +62,7 @@ pub(crate) fn build_virtual_file_tree(
     }
 }
 
-/// Computes bounded 8-lane vector graph layouts for the loaded commits in display order.
+/// Computes bounded 10-lane vector graph layouts for the loaded commits in display order.
 pub(crate) fn compute_graph_layouts(commits: &[GitLogCommit]) -> Vec<GraphRowLayout> {
     let inputs: Vec<(String, Vec<String>)> = commits
         .iter()

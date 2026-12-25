@@ -2,6 +2,7 @@
 
 //! Independent 3-pane bottom Git Log (28px 8-icon rail + refs tree + graph + details) and Console.
 
+pub(crate) mod canvas_graph;
 mod details_pane;
 mod graph_lanes_ui;
 mod graph_pane;

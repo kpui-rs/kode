@@ -17,6 +17,7 @@ use crate::workbench_app::shell_state::PanelId;
 mod r2;
 mod r3;
 mod w9;
+mod wp_e4;
 
 struct TempRepo {
     dir: PathBuf,
@@ -318,6 +319,9 @@ fn git_log_load_more_exposes_page_two_and_pins_against_concurrent_commit() {
     session
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Git))
         .unwrap_or_else(|e| panic!("open Git panel failed: {e}"));
+    // Test explicit 30-row pagination explicitly now that production default is 500 (INITIAL_LOG_BATCH).
+    session.controller.borrow_mut().git_log_mut().paginator =
+        kode_git::GraphPaginator::new(GitLogFilter::default(), 30);
     session
         .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogRefresh))
         .unwrap_or_else(|e| panic!("refresh failed: {e}"));
