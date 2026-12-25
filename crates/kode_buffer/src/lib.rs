@@ -11,6 +11,7 @@ mod summary;
 pub mod buffer;
 pub mod cursor;
 pub mod editorconfig;
+pub mod save_reload;
 pub mod search;
 pub mod undo;
 
@@ -40,6 +41,11 @@ pub use editorconfig::{
     parse_editorconfig_for_path, resolve_editorconfig,
 };
 pub use cursor::SelectionSet;
+pub use save_reload::{
+    BackupDirLock, DiskStamp, EncodingSpec, ExternalReloadKind, SaveJobResult, SaveReloadError,
+    check_external_change, decode_bytes, detect_encoding, detect_line_ending, encode_text,
+    save_atomic, stamp_file_bytes,
+};
 pub use search::{CancelToken, SearchDirection, SearchMatch, SearchQuery};
 pub use selection::CursorSelection;
 pub use summary::PieceSummary;
