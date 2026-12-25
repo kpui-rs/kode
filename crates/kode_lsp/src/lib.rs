@@ -37,7 +37,7 @@ pub use completion_tx::{
     CompletionTransaction, decode_completion_edit_items, plan_completion_transaction,
 };
 pub use diagnostics::{Diagnostic, DiagnosticsStore, MAX_DIAGNOSTICS_PER_DOCUMENT};
-pub use diagnostics_merge::{MergedDiagnostic, PushPullDiagnosticsStore};
+pub use diagnostics_merge::{DiagnosticInput, MergedDiagnostic, PushPullDiagnosticsStore};
 pub use diagnostics_proj::{
     DiagnosticSpan, DiagnosticUnderlineKind, diagnostics_at_position,
     project_document_diagnostic_spans, project_line_diagnostic_spans,

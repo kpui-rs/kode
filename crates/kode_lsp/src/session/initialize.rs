@@ -16,6 +16,28 @@ use crate::protocol::{JsonRpcResponse, advertise_position_encodings};
 use super::{LspRequest, LspSession, lock_recover};
 
 impl LspSession {
+    /// Builds standard LSP 3.17 client capabilities and sends `initialize` without exposing `serde_json`.
+    pub fn initialize_workspace(
+        &self,
+        root_uri: Option<&str>,
+        timeout: Duration,
+        cancellation: CancellationToken,
+    ) -> Result<LspRequest, LspError> {
+        let params = serde_json::json!({
+            "processId": std::process::id(),
+            "rootUri": root_uri,
+            "capabilities": {
+                "textDocument": {
+                    "synchronization": { "didSave": true },
+                    "completion": { "completionItem": { "snippetSupport": true } },
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                    "publishDiagnostics": {}
+                }
+            }
+        });
+        self.initialize(params, timeout, cancellation)
+    }
+
     /// Starts initialization and advertises every losslessly supported position encoding.
     pub fn initialize(
         &self,

@@ -140,4 +140,24 @@ impl ChannelPeer {
     pub fn close_server_output(&mut self) {
         self.outbound = None;
     }
+
+    /// Sends a typed UTF-16 `initialize` response without exposing `serde_json` to callers.
+    pub fn respond_initialize_utf16(&self, id: crate::protocol::RpcId) -> Result<(), LspError> {
+        self.send(&JsonRpcMessage::Response(crate::protocol::JsonRpcResponse {
+            id,
+            result: Some(serde_json::json!({
+                "capabilities": { "positionEncoding": "utf-16" }
+            })),
+            error: None,
+        }))
+    }
+
+    /// Sends a typed JSON-RPC `null` success response without exposing `serde_json` to callers.
+    pub fn respond_null(&self, id: crate::protocol::RpcId) -> Result<(), LspError> {
+        self.send(&JsonRpcMessage::Response(crate::protocol::JsonRpcResponse {
+            id,
+            result: Some(serde_json::Value::Null),
+            error: None,
+        }))
+    }
 }

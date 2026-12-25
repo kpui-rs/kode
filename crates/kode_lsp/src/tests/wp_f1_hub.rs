@@ -313,3 +313,71 @@ fn stale_ticket_rejected_and_hub_trust_crash_idle_and_coalescer() {
     assert!(!servers_for_language("kotlin").is_empty());
     assert!(!servers_for_language("toml").is_empty());
 }
+
+#[test]
+fn typed_facade_helpers_hide_serde_json() {
+    let params = crate::DiagnosticsParams::from_typed(
+        "file:///C:/repo/main.rs".to_owned(),
+        Some(3),
+        vec![crate::DiagnosticInput {
+            range: LspRange {
+                start: LspPosition {
+                    line: 0,
+                    character: 1,
+                },
+                end: LspPosition {
+                    line: 0,
+                    character: 4,
+                },
+            },
+            severity: Some(1),
+            code: Some("E0001".to_owned()),
+            source: Some("rustc".to_owned()),
+            message: "typed error".to_owned(),
+        }],
+    );
+    assert_eq!(params.uri, "file:///C:/repo/main.rs");
+    assert_eq!(params.version, Some(3));
+    assert_eq!(params.diagnostics.len(), 1);
+
+    let (client, peer) = ChannelTransport::pair();
+    let session = crate::LspSession::new(std::sync::Arc::new(client))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let server = std::thread::Builder::new()
+        .name("kode-lsp-typed-mock".to_owned())
+        .spawn(move || {
+            let msg = peer
+                .receive(Duration::from_secs(2))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .unwrap_or_else(|| panic!("timeout"));
+            if let JsonRpcMessage::Request(req) = msg {
+                assert_eq!(req.method, "initialize");
+                peer.respond_initialize_utf16(req.id)
+                    .unwrap_or_else(|e| panic!("{e:?}"));
+            } else {
+                panic!("expected initialize");
+            }
+            let notif = peer
+                .receive(Duration::from_secs(2))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .unwrap_or_else(|| panic!("timeout"));
+            assert_eq!(method_of(&notif).as_deref(), Some("initialized"));
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let mut req = session
+        .initialize_workspace(
+            Some("file:///C:/repo"),
+            Duration::from_secs(2),
+            crate::CancellationToken::default(),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let resp = req
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let enc = session
+        .accept_initialize_response(&resp.response)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(enc, crate::PositionEncodingKind::Utf16);
+    server.join().unwrap_or_else(|_| panic!("mock panicked"));
+}
