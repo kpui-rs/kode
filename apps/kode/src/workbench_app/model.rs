@@ -146,7 +146,7 @@ pub(crate) struct DiagnosticCounts {
 /// One of the four close-veto categories and its bounded human-readable details.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CloseCategoryView {
-    pub(crate) label: &'static str,
+    pub(crate) label: String,
     pub(crate) count: usize,
     pub(crate) details: Vec<String>,
 }
@@ -164,10 +164,22 @@ impl CloseView {
     pub(crate) fn from_report(report: &CloseNegotiationReport, has_unsavable_dirty: bool) -> Self {
         Self {
             categories: [
-                category("未保存文档", report.dirty_documents()),
-                category("待发布保存", report.pending_publications()),
-                category("活动终端", report.active_terminals()),
-                category("待落盘恢复写入", report.pending_wal_writes()),
+                category(
+                    crate::workbench_app::i18n::tr("common-close-cat-dirty-docs"),
+                    report.dirty_documents(),
+                ),
+                category(
+                    crate::workbench_app::i18n::tr("common-close-cat-pending-saves"),
+                    report.pending_publications(),
+                ),
+                category(
+                    crate::workbench_app::i18n::tr("common-close-cat-active-terminals"),
+                    report.active_terminals(),
+                ),
+                category(
+                    crate::workbench_app::i18n::tr("common-close-cat-pending-wal"),
+                    report.pending_wal_writes(),
+                ),
             ],
             has_dirty_documents: !report.dirty_documents().is_empty(),
             has_unsavable_dirty,
@@ -237,7 +249,7 @@ pub(crate) const fn encoding_label(encoding: TextEncoding) -> &'static str {
 
 /// Converts one close category while bounding detail text to the first four blockers.
 fn category(
-    label: &'static str,
+    label: String,
     blockers: &[kode_core::services::CloseBlocker],
 ) -> CloseCategoryView {
     CloseCategoryView {

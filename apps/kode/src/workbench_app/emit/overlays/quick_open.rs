@@ -79,16 +79,17 @@ fn emit_mode_pills(
                 context.styles.text.muted
             };
             let pill_node = node.child(idx as u64);
+            let label = mode.label();
             let style = context
                 .styles
                 .shell
                 .controls
-                .button_for(mode.label(), active);
+                .button_for(&label, active);
             if let Some(bound) = actions.mode_pills[idx] {
-                text_button(writer, pill_node, style, mode.label(), fg, bound);
+                text_button(writer, pill_node, style, &label, fg, bound);
             } else {
                 writer.container(pill_node, style, |writer| {
-                    writer.text_static(pill_node.child(1), fg, mode.label());
+                    writer.text_styled(pill_node.child(1), fg, &label);
                 });
             }
         }
@@ -111,7 +112,8 @@ fn emit_search_input(
             writer.text_static(node.child(2), context.styles.text.accent, prefix);
         }
         if inner.is_empty() {
-            writer.text_static(node.child(3), context.styles.text.dim, mode.placeholder());
+            let ph = mode.placeholder();
+            writer.text_styled(node.child(3), context.styles.text.dim, &ph);
         } else {
             let display = truncate_end(inner, 96);
             writer.text_styled(node.child(3), context.styles.text.body, &display);
@@ -134,11 +136,8 @@ fn emit_body(
     }
 
     if state.loading && state.items.is_empty() && mode == QuickOpenMode::Files {
-        writer.text_static(
-            node.child(1),
-            context.styles.text.dim,
-            "正在索引工作区文件…",
-        );
+        let msg = crate::workbench_app::i18n::tr("cmd-qo-indexing");
+        writer.text_styled(node.child(1), context.styles.text.dim, &msg);
         return;
     }
     if let Some(error) = &state.error {
@@ -146,7 +145,8 @@ fn emit_body(
         return;
     }
     if state.items.is_empty() {
-        writer.text_static(node.child(1), context.styles.text.dim, "未找到匹配项");
+        let msg = crate::workbench_app::i18n::tr("cmd-qo-empty");
+        writer.text_styled(node.child(1), context.styles.text.dim, &msg);
         return;
     }
 
@@ -192,7 +192,8 @@ fn emit_go_to_line_preview(
                     context.styles.text.error
                 }
             };
-            writer.text_static(node.child(1), fg, err.message());
+            let msg = err.message();
+            writer.text_styled(node.child(1), fg, &msg);
         }
     }
 }
@@ -243,7 +244,7 @@ fn emit_result_row(
 
     if !item.badge.is_empty() {
         spacer(writer, context, row.child(4));
-        writer.text_styled(row.child(5), context.styles.text.dim, item.badge);
+        writer.text_styled(row.child(5), context.styles.text.dim, &item.badge);
     }
     writer.end();
 }
@@ -257,21 +258,15 @@ fn emit_footer(
 ) {
     writer.container(node, context.styles.shell.dock.header, |writer| {
         if state.mode() == QuickOpenMode::Files && state.index.is_truncated() {
-            writer.text_static(
-                node.child(1),
-                context.styles.text.warn,
-                "已索引前 50,000 个文件",
-            );
+            let truncated = crate::workbench_app::i18n::tr("cmd-qo-truncated");
+            writer.text_styled(node.child(1), context.styles.text.warn, &truncated);
         } else if state.mode() != QuickOpenMode::GoToLine && !state.items.is_empty() {
             let count_text = format!("{}/{}", state.selected + 1, state.items.len());
             writer.text_styled(node.child(1), context.styles.text.dim, &count_text);
         }
         spacer(writer, context, node.child(2));
-        writer.text_static(
-            node.child(3),
-            context.styles.text.dim,
-            "↑↓ 选择 · Enter 打开 · Esc 关闭",
-        );
+        let hints = crate::workbench_app::i18n::tr("cmd-qo-footer-hints");
+        writer.text_styled(node.child(3), context.styles.text.dim, &hints);
     });
 }
 

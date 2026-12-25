@@ -30,7 +30,11 @@ fn dwell_timer_requires_full_350ms_before_showing() {
     let active = shown.unwrap_or_else(|| panic!("tooltip should materialize at 350ms"));
     assert_eq!(active.target(), TooltipTargetId::ExplorerNewFile);
     assert_eq!(active.shown_gen(), generation);
-    assert_eq!(active.formatted_label(), "新建文件 · Ctrl+N");
+    let expected_new = format!(
+        "{} · Ctrl+N",
+        crate::workbench_app::i18n::tr("common-tooltip-explorer-new-file")
+    );
+    assert_eq!(active.formatted_label(), expected_new);
     assert!(tracker.poll_due(t0 + Duration::from_millis(500)).is_none());
     assert!(tracker.active().is_some());
 }
@@ -74,10 +78,13 @@ fn dismiss_fences_pending_dwell_and_catalog_has_non_empty_labels() {
     }
     assert_eq!(
         format_tooltip_label(TooltipTargetId::DiffJumpToSource),
-        "跳转到源码 · F4"
+        format!(
+            "{} · F4",
+            crate::workbench_app::i18n::tr("common-tooltip-diff-jump-source")
+        )
     );
     assert_eq!(
         format_tooltip_label(TooltipTargetId::TerminalNew),
-        "新建终端"
+        crate::workbench_app::i18n::tr("common-tooltip-terminal-new")
     );
 }

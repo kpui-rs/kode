@@ -108,10 +108,11 @@ fn p1_settings_trust_lock_and_trusted_extensions_page() {
         &session,
         &subtree(&session, key("kode/settings/card").child(2).child(2)),
     );
+    let expected_plugins = crate::workbench_app::i18n::tr("common-settings-plugins-card");
     assert!(
         plugins_text
             .iter()
-            .any(|t| t.contains("可信扩展（Trusted Extensions）")),
+            .any(|t| t.contains(&expected_plugins)),
         "missing honest Trusted Extensions label: {plugins_text:?}"
     );
     assert!(plugins_text.iter().any(|t| t.contains("1 MiB")));

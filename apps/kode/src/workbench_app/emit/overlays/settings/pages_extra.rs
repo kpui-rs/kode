@@ -9,19 +9,20 @@ use super::super::super::common::{RenderContext, command_action};
 use super::widgets::{
     LockState, SwitchState, info_row, pill_switch, section_card, setting_row, trust_badge,
 };
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
 /// Emits the General category page (language, auto-save, session restore, config actions).
 pub(super) fn emit_general(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
-    section_card(writer, context, parent.child(10), "通用", |writer| {
-        info_row(writer, context, parent.child(11), "界面语言", "简体中文 / English");
+    section_card(writer, context, parent.child(10), &tr("common-settings-gen-card"), |writer| {
+        info_row(writer, context, parent.child(11), &tr("common-settings-gen-lang"), &tr("common-settings-gen-lang-val"));
         setting_row(
             writer,
             context,
             parent.child(12),
-            "自动保存",
-            "失焦或空闲时安全发布修改（files.autoSave）",
+            &tr("common-settings-autosave-title"),
+            &tr("common-settings-autosave-desc"),
             false,
             |writer| {
                 pill_switch(
@@ -37,7 +38,7 @@ pub(super) fn emit_general(writer: &mut SlotWriter, context: &RenderContext<'_>,
             writer,
             context,
             parent.child(14),
-            "配置层级",
+            &tr("common-settings-gen-layers"),
             "Default < Global < Profile < Workspace < Session",
         );
     });
@@ -46,102 +47,109 @@ pub(super) fn emit_general(writer: &mut SlotWriter, context: &RenderContext<'_>,
 /// Emits the Files & Search category page (reusing ignore-rule settings + outline follow).
 pub(super) fn emit_files(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     super::pages_services::emit_search(writer, context, parent);
-    section_card(writer, context, parent.child(20), "文件浏览", |writer| {
-        info_row(writer, context, parent.child(21), "大纲跟随光标", "已启用");
+    section_card(writer, context, parent.child(20), &tr("common-settings-files-card"), |writer| {
+        info_row(writer, context, parent.child(21), &tr("common-settings-files-follow"), &tr("common-settings-enabled"));
     });
 }
 
 /// Emits the Markdown category page (split preview, sync scroll, TOC).
 pub(super) fn emit_markdown(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
-    section_card(writer, context, parent.child(10), "Markdown 预览", |writer| {
-        info_row(writer, context, parent.child(11), "默认模式", "分栏同步预览");
-        info_row(writer, context, parent.child(12), "双向滚动同步", "已启用");
-        info_row(writer, context, parent.child(13), "目录导航", "按标题级别自动提取");
+    section_card(writer, context, parent.child(10), &tr("common-settings-md-card"), |writer| {
+        info_row(writer, context, parent.child(11), &tr("common-settings-md-mode"), &tr("common-settings-md-mode-val"));
+        info_row(writer, context, parent.child(12), &tr("common-settings-md-sync"), &tr("common-settings-enabled"));
+        info_row(writer, context, parent.child(13), &tr("common-settings-md-toc"), &tr("common-settings-md-toc-val"));
     });
 }
 
 /// Emits the Format category page (trust-gated external formatter commands).
 pub(super) fn emit_format(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let locked = context.shell.settings.is_locked("format.rust.command");
-    section_card(writer, context, parent.child(10), "代码格式化", |writer| {
+    section_card(writer, context, parent.child(10), &tr("common-settings-fmt-card"), |writer| {
         setting_row(
             writer,
             context,
             parent.child(11),
-            "外部格式化器命令",
-            "format.*.command 受工作区信任保护",
+            &tr("common-settings-fmt-cmd"),
+            &tr("common-settings-fmt-desc"),
             locked,
             |writer| trust_badge(writer, context, parent.child(12), locked),
         );
-        info_row(writer, context, parent.child(13), "保存时格式化", "按语言独立配置");
+        info_row(writer, context, parent.child(13), &tr("common-settings-fmt-on-save"), &tr("common-settings-fmt-on-save-val"));
     });
 }
 
 /// Emits the Debug category page (trust-gated debug adapters).
 pub(super) fn emit_debug(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let locked = context.shell.settings.is_locked("debug.rust.adapter");
-    section_card(writer, context, parent.child(10), "调试适配器", |writer| {
+    section_card(writer, context, parent.child(10), &tr("common-settings-dbg-card"), |writer| {
         setting_row(
             writer,
             context,
             parent.child(11),
-            "自定义调试适配器",
-            "debug.*.adapter 受工作区信任保护",
+            &tr("common-settings-dbg-cmd"),
+            &tr("common-settings-dbg-desc"),
             locked,
             |writer| trust_badge(writer, context, parent.child(12), locked),
         );
-        info_row(writer, context, parent.child(13), "状态", "按需加载（未启用）");
+        info_row(writer, context, parent.child(13), &tr("common-settings-status-label"), &tr("common-settings-dbg-status-val"));
     });
 }
 
 /// Emits the Remote category page (SSH host config metadata).
 pub(super) fn emit_remote(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
-    section_card(writer, context, parent.child(10), "远程开发（Remote）", |writer| {
-        info_row(writer, context, parent.child(11), "连接状态", "仅本地工作区");
-        info_row(writer, context, parent.child(12), "后台线程", "0（禁用时不启动）");
+    section_card(writer, context, parent.child(10), &tr("common-settings-remote-card"), |writer| {
+        info_row(writer, context, parent.child(11), &tr("common-settings-remote-conn"), &tr("common-settings-remote-conn-val"));
+        info_row(writer, context, parent.child(12), &tr("common-settings-remote-threads"), &tr("common-settings-remote-threads-val"));
     });
 }
 
 /// Emits the AI category page (trust-gated endpoint policy).
 pub(super) fn emit_ai(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let locked = context.shell.settings.is_locked("ai.endpoint");
-    section_card(writer, context, parent.child(10), "AI 助手", |writer| {
+    section_card(writer, context, parent.child(10), &tr("common-settings-ai-card"), |writer| {
         setting_row(
             writer,
             context,
             parent.child(11),
-            "自定义服务端点",
-            "ai.endpoint 受工作区信任保护",
+            &tr("common-settings-ai-endpoint"),
+            &tr("common-settings-ai-desc"),
             locked,
             |writer| trust_badge(writer, context, parent.child(12), locked),
         );
-        info_row(writer, context, parent.child(13), "默认状态", "按需开启（零后台请求）");
+        info_row(writer, context, parent.child(13), &tr("common-settings-ai-default"), &tr("common-settings-ai-default-val"));
     });
 }
 
 /// Emits the Modules page showing all 7 zero-thread subsystem gates and active worker count.
 pub(super) fn emit_modules(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let modules = context.shell.settings.v5.modules;
-    let active_label = format!("{} / 7 个工作线程组", modules.enabled_worker_groups());
-    section_card(writer, context, parent.child(10), "模块按需开关", |writer| {
-        info_row(writer, context, parent.child(11), "已启用工作组", &active_label);
+    let active_label = tr_args(
+        "common-settings-mod-count",
+        &[(
+            "count",
+            kode_core::i18n::ArgValue::Int(modules.enabled_worker_groups() as i64),
+        )],
+    );
+    section_card(writer, context, parent.child(10), &tr("common-settings-mod-card"), |writer| {
+        info_row(writer, context, parent.child(11), &tr("common-settings-mod-enabled"), &active_label);
         let rows = [
-            ("Git", "关闭后停止后台仓库状态轮询", modules.git),
-            ("Terminal", "关闭后不创建 ConPTY 后台线程", modules.terminal),
-            ("LSP", "关闭后不启动语言服务器进程", modules.lsp),
-            ("Plugins", "关闭后不激活外部插件宿主", modules.plugins),
-            ("Debug", "关闭后不加载调试适配器", modules.debug),
-            ("Remote", "关闭后不维护远程会话连接", modules.remote),
-            ("AI", "关闭后不建立模型请求线程", modules.ai),
+            ("Git", "common-settings-mod-git-desc", modules.git),
+            ("Terminal", "common-settings-mod-term-desc", modules.terminal),
+            ("LSP", "common-settings-mod-lsp-desc", modules.lsp),
+            ("Plugins", "common-settings-mod-plugins-desc", modules.plugins),
+            ("Debug", "common-settings-mod-debug-desc", modules.debug),
+            ("Remote", "common-settings-mod-remote-desc", modules.remote),
+            ("AI", "common-settings-mod-ai-desc", modules.ai),
         ];
-        for (idx, (name, desc, enabled)) in rows.into_iter().enumerate() {
+        for (idx, (name, desc_key, enabled)) in rows.into_iter().enumerate() {
             let base = 20 + idx as u64 * 4;
+            let desc = tr(desc_key);
             setting_row(
                 writer,
                 context,
                 parent.child(base),
                 name,
-                desc,
+                &desc,
                 false,
                 |writer| {
                     pill_switch(

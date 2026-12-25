@@ -35,15 +35,22 @@ pub(crate) enum PluginPanelStatus {
 }
 
 impl PluginPanelStatus {
+    /// Returns the Fluent localization key for this plugin lifecycle badge.
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) const fn label_key(self) -> &'static str {
         match self {
-            Self::Disabled => "已停用",
-            Self::AwaitingConsent => "等待授权",
-            Self::Running => "运行中",
-            Self::CrashedBackoff => "退避重启中",
-            Self::CircuitBroken => "崩溃熔断",
+            Self::Disabled => "common-plugin-status-disabled",
+            Self::AwaitingConsent => "common-plugin-status-awaiting",
+            Self::Running => "common-plugin-status-running",
+            Self::CrashedBackoff => "common-plugin-status-backoff",
+            Self::CircuitBroken => "common-plugin-status-circuit-broken",
         }
+    }
+
+    /// Returns the localized display label for this plugin lifecycle badge.
+    #[must_use]
+    pub(crate) fn label(self) -> String {
+        crate::workbench_app::i18n::tr(self.label_key())
     }
 }
 
@@ -251,11 +258,17 @@ pub(crate) fn emit_consent_dialog(
         .join(", ");
     let dialog = ModalDialogState {
         open: true,
-        title: format!("插件权限确认: {}", state.plugin_id),
-        description: format!("请求权限: {caps}"),
+        title: crate::workbench_app::i18n::tr_args(
+            "common-plugin-consent-title",
+            &[("id", kode_core::i18n::ArgValue::Str(&state.plugin_id))],
+        ),
+        description: crate::workbench_app::i18n::tr_args(
+            "common-plugin-consent-body",
+            &[("caps", kode_core::i18n::ArgValue::Str(&caps))],
+        ),
         fields: Vec::new(),
-        confirm_label: "允许".to_owned(),
-        cancel_label: "拒绝".to_owned(),
+        confirm_label: crate::workbench_app::i18n::tr("common-allow"),
+        cancel_label: crate::workbench_app::i18n::tr("common-deny"),
         danger_confirm: false,
         focused_slot: 0,
         return_focus_id: None,

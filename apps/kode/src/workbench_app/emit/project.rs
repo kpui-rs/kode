@@ -103,11 +103,8 @@ fn emit_dock(writer: &mut SlotWriter, context: &RenderContext<'_>, area: DockAre
 /// Emits a panel title and its tool set, including the exact five Project actions.
 fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelId) {
     let node = key("kode/dock/header");
-    let title = if panel == PanelId::Outline {
-        "Structure"
-    } else {
-        panel.label()
-    };
+    let title = panel.label();
+    let title = title.as_str();
     writer.begin_container(node, context.styles.shell.dock.header);
     writer.a11y(SemanticRole::Toolbar, &format!("{}工具栏", title));
     {

@@ -104,7 +104,16 @@ fn go_to_line_parses_clamps_and_rejects_invalid_inputs() {
         assert_eq!(preview.line, 42);
         assert_eq!(preview.col, 5);
         assert!(!preview.clamped);
-        assert_eq!(preview.message, "跳转到第 42 行，第 5 列");
+        assert_eq!(
+            preview.message,
+            crate::workbench_app::i18n::tr_args(
+                "cmd-qo-goto-preview",
+                &[
+                    ("line", kode_core::i18n::ArgValue::Int(42)),
+                    ("col", kode_core::i18n::ArgValue::Int(5)),
+                ],
+            )
+        );
     }
 
     let clamped = parse_go_to_line("999:999", 120, |_| 10).ok();
@@ -134,7 +143,8 @@ fn command_palette_filters_chinese_titles_and_maps_actions() {
     assert!(commands.iter().any(|c| c.shortcut == "Ctrl+Alt+S"));
     assert!(commands.iter().any(|c| c.shortcut == "Ctrl+B"));
 
-    let save_matches = filter_commands("保存", 10);
+    let save_query = crate::workbench_app::i18n::tr("cmd-file-save-active");
+    let save_matches = filter_commands(&save_query, 10);
     assert!(!save_matches.is_empty());
     assert_eq!(save_matches[0].command.id, "file.save");
     assert_eq!(
@@ -142,7 +152,7 @@ fn command_palette_filters_chinese_titles_and_maps_actions() {
         Some(Command::SaveActive)
     );
     for &pos in &save_matches[0].match_positions {
-        assert!(save_matches[0].command.title.is_char_boundary(pos));
+        assert!(save_matches[0].title.is_char_boundary(pos));
     }
 
     let fuzz = fuzzy_match_text("打开 Git Log", "gitlog");
@@ -159,7 +169,8 @@ fn command_palette_filters_chinese_titles_and_maps_actions() {
         "expected gitlog keyword query to match git.log command"
     );
 
-    let switch = filter_commands("跳转到行", 5);
+    let goto_query = crate::workbench_app::i18n::tr("cmd-quickopen-goto-line");
+    let switch = filter_commands(&goto_query, 5);
     assert_eq!(
         switch[0].command.action,
         QuickOpenAction::SwitchMode(QuickOpenMode::GoToLine)

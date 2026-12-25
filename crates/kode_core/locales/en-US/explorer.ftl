@@ -20,3 +20,5 @@ explorer-file-count = { $count ->
     [one] { $count } file
    *[other] { $count } files
 }
+explorer-index-spawn-failed = Failed to start file index thread: { $err }
+explorer-index-root-missing = Workspace directory does not exist: { $path }

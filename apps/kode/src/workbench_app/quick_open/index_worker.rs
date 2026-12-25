@@ -182,7 +182,11 @@ impl FileIndexCoordinator {
         if let Err(error) = spawn_result {
             self.receiver = None;
             self.state = IndexWorkerState::Failed;
-            self.last_error = Some(format!("无法启动文件索引线程: {error}"));
+            let err_str = error.to_string();
+            self.last_error = Some(crate::workbench_app::i18n::tr_args(
+                "explorer-index-spawn-failed",
+                &[("err", kode_core::i18n::ArgValue::Str(&err_str))],
+            ));
         }
     }
 
@@ -280,7 +284,11 @@ pub(crate) fn scan_workspace_index(
     active_gen: &AtomicU64,
 ) -> Result<WorkspaceFileIndex, String> {
     if !root.is_dir() {
-        return Err(format!("工作区目录不存在: {}", root.display()));
+        let path_str = root.display().to_string();
+        return Err(crate::workbench_app::i18n::tr_args(
+            "explorer-index-root-missing",
+            &[("path", kode_core::i18n::ArgValue::Str(&path_str))],
+        ));
     }
     let mut matcher = GitignoreMatcher::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];

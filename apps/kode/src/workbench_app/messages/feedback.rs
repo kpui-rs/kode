@@ -94,7 +94,9 @@ pub(crate) fn reduce_feedback(state: &mut WorkbenchState, msg: FeedbackMsg) -> R
         FeedbackMsg::ClearOutputChannel => {
             let ch = state.shell.output_hub.active_channel;
             if !state.shell.output_hub.clear_channel(ch) {
-                state.shell.notice = Some("Git 输出通道为共享只读投影，请在 Git 控制台清空".to_owned());
+                state.shell.notice = Some(crate::workbench_app::i18n::tr(
+                    "common-feedback-git-readonly",
+                ));
             }
             Ok(())
         }

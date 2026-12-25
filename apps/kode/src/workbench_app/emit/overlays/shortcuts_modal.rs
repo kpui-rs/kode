@@ -13,14 +13,14 @@ use crate::workbench_app::messages::Command;
 
 /// Canonical shortcut groups displayed in order inside the cheat sheet modal.
 pub(crate) const SHORTCUT_CATEGORIES: &[&str] = &[
-    "编辑器",
-    "导航",
-    "搜索",
-    "Git / 差异",
-    "面板",
-    "终端",
-    "设置",
-    "LSP",
+    "common-shortcuts-cat-editor",
+    "common-shortcuts-cat-nav",
+    "common-shortcuts-cat-search",
+    "common-shortcuts-cat-git",
+    "common-shortcuts-cat-panels",
+    "common-shortcuts-cat-terminal",
+    "common-shortcuts-cat-settings",
+    "common-shortcuts-cat-lsp",
 ];
 
 /// One static entry inside the searchable shortcut catalog.
@@ -42,50 +42,50 @@ const fn entry(category: &'static str, label: &'static str, chord: &'static str)
 /// Complete workbench shortcut cheat sheet catalog covering all 8 functional areas.
 pub(crate) const SHORTCUT_CATALOG: &[ShortcutEntry] = &[
     // Editor
-    entry("编辑器", "保存当前文件", "Ctrl+S"),
-    entry("编辑器", "新建文件", "Ctrl+N"),
-    entry("编辑器", "关闭当前标签页", "Ctrl+W"),
-    entry("编辑器", "撤销", "Ctrl+Z"),
-    entry("编辑器", "重做", "Ctrl+Shift+Z"),
-    entry("编辑器", "在当前文件中查找", "Ctrl+F"),
-    entry("编辑器", "在当前文件中替换", "Ctrl+H"),
-    entry("编辑器", "查找下一个 / 上一个", "Enter / Shift+Enter"),
-    entry("编辑器", "重命名文件或目录", "F2"),
+    entry("common-shortcuts-cat-editor", "common-sc-save-file", "Ctrl+S"),
+    entry("common-shortcuts-cat-editor", "common-sc-new-file", "Ctrl+N"),
+    entry("common-shortcuts-cat-editor", "common-sc-close-tab", "Ctrl+W"),
+    entry("common-shortcuts-cat-editor", "common-sc-undo", "Ctrl+Z"),
+    entry("common-shortcuts-cat-editor", "common-sc-redo", "Ctrl+Shift+Z"),
+    entry("common-shortcuts-cat-editor", "common-sc-find-in-file", "Ctrl+F"),
+    entry("common-shortcuts-cat-editor", "common-sc-replace-in-file", "Ctrl+H"),
+    entry("common-shortcuts-cat-editor", "common-sc-find-next-prev", "Enter / Shift+Enter"),
+    entry("common-shortcuts-cat-editor", "common-sc-rename-entry", "F2"),
     // Navigation
-    entry("导航", "快速打开文件", "Ctrl+P"),
-    entry("导航", "跳转到指定行与列", "Ctrl+G"),
-    entry("导航", "打开命令面板", "Ctrl+Shift+P"),
-    entry("导航", "跳转到文档符号", "Ctrl+Shift+O"),
-    entry("导航", "打开快捷键速查", "Ctrl+K Ctrl+S"),
+    entry("common-shortcuts-cat-nav", "common-sc-quick-open", "Ctrl+P"),
+    entry("common-shortcuts-cat-nav", "common-sc-goto-line", "Ctrl+G"),
+    entry("common-shortcuts-cat-nav", "common-sc-command-palette", "Ctrl+Shift+P"),
+    entry("common-shortcuts-cat-nav", "common-sc-goto-symbol", "Ctrl+Shift+O"),
+    entry("common-shortcuts-cat-nav", "common-sc-open-shortcuts", "Ctrl+K Ctrl+S"),
     // Search
-    entry("搜索", "全局搜索", "Ctrl+Shift+F"),
-    entry("搜索", "全局查找与替换", "Ctrl+Shift+H"),
-    entry("搜索", "切换区分大小写", "Alt+C"),
-    entry("搜索", "切换全词匹配", "Alt+W"),
-    entry("搜索", "切换正则表达式", "Alt+R"),
+    entry("common-shortcuts-cat-search", "common-sc-global-search", "Ctrl+Shift+F"),
+    entry("common-shortcuts-cat-search", "common-sc-global-replace", "Ctrl+Shift+H"),
+    entry("common-shortcuts-cat-search", "common-sc-toggle-case", "Alt+C"),
+    entry("common-shortcuts-cat-search", "common-sc-toggle-whole-word", "Alt+W"),
+    entry("common-shortcuts-cat-search", "common-sc-toggle-regex", "Alt+R"),
     // Git / Diff
-    entry("Git / 差异", "打开 Git 提交面板", "Ctrl+K"),
-    entry("Git / 差异", "更新项目 (Pull)", "Ctrl+T"),
-    entry("Git / 差异", "推送当前分支", "Ctrl+Shift+K"),
-    entry("Git / 差异", "差异视图下一处变更块", "Shift+F7"),
-    entry("Git / 差异", "差异视图上一处变更块", "F7"),
-    entry("Git / 差异", "从差异跳转到源码", "F4"),
+    entry("common-shortcuts-cat-git", "common-sc-open-commit", "Ctrl+K"),
+    entry("common-shortcuts-cat-git", "common-sc-update-project", "Ctrl+T"),
+    entry("common-shortcuts-cat-git", "common-sc-push-branch", "Ctrl+Shift+K"),
+    entry("common-shortcuts-cat-git", "common-sc-diff-next-hunk", "Shift+F7"),
+    entry("common-shortcuts-cat-git", "common-sc-diff-prev-hunk", "F7"),
+    entry("common-shortcuts-cat-git", "common-sc-diff-jump-source", "F4"),
     // Panels
-    entry("面板", "切换左侧面板", "Ctrl+B"),
-    entry("面板", "切换底部面板", "Ctrl+J"),
-    entry("面板", "关闭弹窗或返回编辑器", "Esc"),
+    entry("common-shortcuts-cat-panels", "common-sc-toggle-left-dock", "Ctrl+B"),
+    entry("common-shortcuts-cat-panels", "common-sc-toggle-bottom-dock", "Ctrl+J"),
+    entry("common-shortcuts-cat-panels", "common-sc-close-overlay", "Esc"),
     // Terminal
-    entry("终端", "切换终端面板", "Ctrl+J"),
-    entry("终端", "复制终端选中文本", "Ctrl+Shift+C"),
-    entry("终端", "粘贴到终端", "Ctrl+Shift+V"),
+    entry("common-shortcuts-cat-terminal", "common-sc-toggle-terminal", "Ctrl+J"),
+    entry("common-shortcuts-cat-terminal", "common-sc-term-copy", "Ctrl+Shift+C"),
+    entry("common-shortcuts-cat-terminal", "common-sc-term-paste", "Ctrl+Shift+V"),
     // Settings
-    entry("设置", "打开设置", "Ctrl+,"),
-    entry("设置", "打开快捷键速查", "Ctrl+K Ctrl+S"),
+    entry("common-shortcuts-cat-settings", "common-sc-open-settings", "Ctrl+,"),
+    entry("common-shortcuts-cat-settings", "common-sc-open-shortcuts", "Ctrl+K Ctrl+S"),
     // LSP
-    entry("LSP", "触发代码补全", "Ctrl+Space"),
-    entry("LSP", "跳转到定义", "F12"),
-    entry("LSP", "查看悬停提示与诊断", "Ctrl+K Ctrl+I"),
-    entry("LSP", "关闭补全或悬停卡片", "Esc"),
+    entry("common-shortcuts-cat-lsp", "common-sc-lsp-complete", "Ctrl+Space"),
+    entry("common-shortcuts-cat-lsp", "common-sc-lsp-goto-def", "F12"),
+    entry("common-shortcuts-cat-lsp", "common-sc-lsp-hover", "Ctrl+K Ctrl+I"),
+    entry("common-shortcuts-cat-lsp", "common-sc-lsp-close-popup", "Esc"),
 ];
 
 /// Strict visual row cap (headers + entries) so the modal never overflows its 540px card.
@@ -178,8 +178,10 @@ impl ShortcutsModalState {
         SHORTCUT_CATALOG
             .iter()
             .filter(|entry| {
-                entry.label.to_ascii_lowercase().contains(&needle)
-                    || entry.category.to_ascii_lowercase().contains(&needle)
+                let label = crate::workbench_app::i18n::tr(entry.label);
+                let category = crate::workbench_app::i18n::tr(entry.category);
+                label.to_ascii_lowercase().contains(&needle)
+                    || category.to_ascii_lowercase().contains(&needle)
                     || entry.chord.to_ascii_lowercase().contains(&needle)
             })
             .collect()
@@ -209,16 +211,18 @@ pub(crate) fn emit_shortcuts_modal(
     let (shown_start, shown_end, total_items) =
         emit_grouped_entries(writer, context, styles, card.child(3), state);
     if total_items > MAX_MODAL_VISIBLE_ITEMS {
-        let hint = format!(
-            "Esc 关闭 · ↑↓/滚轮翻页 · 显示 {shown_start}-{shown_end} / 共 {total_items} 行"
+        let hint = crate::workbench_app::i18n::tr_args(
+            "common-shortcuts-hint-paged",
+            &[
+                ("start", kode_core::i18n::ArgValue::Int(shown_start as i64)),
+                ("end", kode_core::i18n::ArgValue::Int(shown_end as i64)),
+                ("total", kode_core::i18n::ArgValue::Int(total_items as i64)),
+            ],
         );
         writer.text_styled(card.child(4), context.styles.text.dim, &hint);
     } else {
-        writer.text_static(
-            card.child(4),
-            context.styles.text.dim,
-            "Esc 关闭 · Ctrl+K Ctrl+S 打开快捷键速查",
-        );
+        let hint = crate::workbench_app::i18n::tr("common-shortcuts-hint-short");
+        writer.text_styled(card.child(4), context.styles.text.dim, &hint);
     }
     writer.end();
     writer.end();
@@ -238,10 +242,11 @@ fn emit_header(
     dismiss: BoundAction,
 ) {
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-        writer.text_static(node.child(1), context.styles.text.title, "快捷键速查");
+        let title = crate::workbench_app::i18n::tr("common-shortcuts-title");
+        writer.text_styled(node.child(1), context.styles.text.title, &title);
         spacer(writer, context, node.child(2));
         writer.container(node.child(3), styles.chord_pill, |writer| {
-            writer.text_static(node.child(4), context.styles.text.muted, "Ctrl+K Ctrl+S");
+            writer.text_static(node.child(4), context.styles.text.muted, "Ctrl+K Ctrl+S"); // I18N-ALLOW: shortcut chord
         });
         writer.begin_container(node.child(5), styles.close_btn);
         writer.on_click(dismiss);
@@ -261,11 +266,8 @@ fn emit_search_box(
     writer.container(node, styles.search_box, |writer| {
         writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
         if query.is_empty() {
-            writer.text_static(
-                node.child(2),
-                context.styles.text.dim,
-                "输入命令名称、分类或快捷键…",
-            );
+            let ph = crate::workbench_app::i18n::tr("common-shortcuts-search-placeholder");
+            writer.text_styled(node.child(2), context.styles.text.dim, &ph);
         } else {
             let trimmed: String = query.chars().take(64).collect();
             writer.text_styled(node.child(2), context.styles.text.body, &trimmed);
@@ -283,7 +285,8 @@ fn emit_grouped_entries(
 ) -> (usize, usize, usize) {
     let items = state.visual_items();
     if items.is_empty() {
-        writer.text_static(node.child(1), context.styles.text.dim, "未找到匹配的快捷键");
+        let empty = crate::workbench_app::i18n::tr("common-shortcuts-empty");
+        writer.text_styled(node.child(1), context.styles.text.dim, &empty);
         return (0, 0, 0);
     }
     let total = items.len();
@@ -295,13 +298,15 @@ fn emit_grouped_entries(
             let item_key = node.child(10 + idx as u64);
             match item {
                 ModalRowItem::Header(category) => {
+                    let cat_label = crate::workbench_app::i18n::tr(category);
                     writer.container(item_key, styles.category_header, |writer| {
-                        writer.text_static(item_key.child(1), context.styles.text.accent, category);
+                        writer.text_styled(item_key.child(1), context.styles.text.accent, &cat_label);
                     });
                 }
                 ModalRowItem::Entry(entry) => {
+                    let label = crate::workbench_app::i18n::tr(entry.label);
                     writer.container(item_key, styles.row, |writer| {
-                        writer.text_static(item_key.child(1), styles.row_ink, entry.label);
+                        writer.text_styled(item_key.child(1), styles.row_ink, &label);
                         writer.container(item_key.child(2), styles.chord_pill, |writer| {
                             writer.text_static(
                                 item_key.child(3),

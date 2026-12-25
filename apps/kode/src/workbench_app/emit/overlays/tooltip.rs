@@ -72,63 +72,63 @@ pub(crate) enum TooltipTargetId {
     TerminalClose,
 }
 
-/// Returns `(chinese_label, optional_shortcut_chord)` for any workbench pure-icon control.
+/// Returns `(label_ftl_key, optional_shortcut_chord)` for any workbench pure-icon control.
 #[must_use]
 pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Option<&'static str>) {
     match target {
-        TooltipTargetId::TopbarMenu => ("主菜单", None),
-        TooltipTargetId::TopbarSearch => ("全局搜索", Some("Ctrl+Shift+F")),
-        TooltipTargetId::TopbarSettings => ("打开设置", Some("Ctrl+,")),
-        TooltipTargetId::WindowMinimize => ("最小化窗口", None),
-        TooltipTargetId::WindowMaximize => ("最大化 / 还原窗口", None),
-        TooltipTargetId::WindowClose => ("关闭窗口", Some("Alt+F4")),
+        TooltipTargetId::TopbarMenu => ("common-tooltip-main-menu", None),
+        TooltipTargetId::TopbarSearch => ("common-tooltip-global-search", Some("Ctrl+Shift+F")),
+        TooltipTargetId::TopbarSettings => ("common-tooltip-open-settings", Some("Ctrl+,")),
+        TooltipTargetId::WindowMinimize => ("common-tooltip-window-minimize", None),
+        TooltipTargetId::WindowMaximize => ("common-tooltip-window-maximize", None),
+        TooltipTargetId::WindowClose => ("common-tooltip-window-close", Some("Alt+F4")),
         TooltipTargetId::StripePanel(panel) => stripe_panel_spec(panel),
-        TooltipTargetId::ExplorerNewFile => ("新建文件", Some("Ctrl+N")),
-        TooltipTargetId::ExplorerNewFolder => ("新建文件夹", None),
-        TooltipTargetId::ExplorerRefresh => ("刷新资源管理器", None),
-        TooltipTargetId::ExplorerCollapseAll => ("折叠全部目录", None),
-        TooltipTargetId::ExplorerLocateActive => ("定位当前文件", None),
-        TooltipTargetId::ExplorerMore => ("更多文件选项", None),
-        TooltipTargetId::DiffPrevHunk => ("上一处差异块", Some("F7")),
-        TooltipTargetId::DiffNextHunk => ("下一处差异块", Some("Shift+F7")),
-        TooltipTargetId::DiffPrevFile => ("上一个差异文件", None),
-        TooltipTargetId::DiffNextFile => ("下一个差异文件", None),
-        TooltipTargetId::DiffLayoutSideBySide => ("并排对比视图", None),
-        TooltipTargetId::DiffLayoutTopBottom => ("上下对比视图", None),
-        TooltipTargetId::DiffLayoutUnified => ("统一对比视图", None),
-        TooltipTargetId::DiffIgnoreWhitespace => ("忽略空白字符", None),
-        TooltipTargetId::DiffJumpToSource => ("跳转到源码", Some("F4")),
-        TooltipTargetId::DiffClose => ("关闭差异视图", Some("Esc")),
-        TooltipTargetId::GitLogToggleTreeCollapse => ("折叠 / 展开分支树", None),
-        TooltipTargetId::GitLogBranchPopup => ("新建 / 切换分支", None),
-        TooltipTargetId::GitLogFetch => ("拉取远程引用 (Fetch)", None),
-        TooltipTargetId::GitLogClearFilters => ("清除全部筛选条件", None),
-        TooltipTargetId::GitLogLocateHead => ("定位当前 HEAD 提交", None),
-        TooltipTargetId::GitLogToggleOptions => ("分支视图选项", None),
-        TooltipTargetId::GitLogExpandAll => ("展开全部变更目录", None),
-        TooltipTargetId::GitLogCollapseAll => ("折叠全部变更目录", None),
-        TooltipTargetId::EditorNewTab => ("新建标签页", Some("Ctrl+N")),
-        TooltipTargetId::EditorSplit => ("拆分编辑器", None),
-        TooltipTargetId::DockMore => ("面板更多选项", None),
-        TooltipTargetId::TerminalNew => ("新建终端", None),
-        TooltipTargetId::TerminalClose => ("关闭当前终端", None),
+        TooltipTargetId::ExplorerNewFile => ("common-tooltip-explorer-new-file", Some("Ctrl+N")),
+        TooltipTargetId::ExplorerNewFolder => ("common-tooltip-explorer-new-folder", None),
+        TooltipTargetId::ExplorerRefresh => ("common-tooltip-explorer-refresh", None),
+        TooltipTargetId::ExplorerCollapseAll => ("common-tooltip-explorer-collapse-all", None),
+        TooltipTargetId::ExplorerLocateActive => ("common-tooltip-explorer-locate-active", None),
+        TooltipTargetId::ExplorerMore => ("common-tooltip-explorer-more", None),
+        TooltipTargetId::DiffPrevHunk => ("common-tooltip-diff-prev-hunk", Some("F7")),
+        TooltipTargetId::DiffNextHunk => ("common-tooltip-diff-next-hunk", Some("Shift+F7")),
+        TooltipTargetId::DiffPrevFile => ("common-tooltip-diff-prev-file", None),
+        TooltipTargetId::DiffNextFile => ("common-tooltip-diff-next-file", None),
+        TooltipTargetId::DiffLayoutSideBySide => ("common-tooltip-diff-side-by-side", None),
+        TooltipTargetId::DiffLayoutTopBottom => ("common-tooltip-diff-top-bottom", None),
+        TooltipTargetId::DiffLayoutUnified => ("common-tooltip-diff-unified", None),
+        TooltipTargetId::DiffIgnoreWhitespace => ("common-tooltip-diff-ignore-ws", None),
+        TooltipTargetId::DiffJumpToSource => ("common-tooltip-diff-jump-source", Some("F4")),
+        TooltipTargetId::DiffClose => ("common-tooltip-diff-close", Some("Esc")),
+        TooltipTargetId::GitLogToggleTreeCollapse => ("common-tooltip-git-toggle-tree", None),
+        TooltipTargetId::GitLogBranchPopup => ("common-tooltip-git-branch-popup", None),
+        TooltipTargetId::GitLogFetch => ("common-tooltip-git-fetch", None),
+        TooltipTargetId::GitLogClearFilters => ("common-tooltip-git-clear-filters", None),
+        TooltipTargetId::GitLogLocateHead => ("common-tooltip-git-locate-head", None),
+        TooltipTargetId::GitLogToggleOptions => ("common-tooltip-git-toggle-options", None),
+        TooltipTargetId::GitLogExpandAll => ("common-tooltip-git-expand-all", None),
+        TooltipTargetId::GitLogCollapseAll => ("common-tooltip-git-collapse-all", None),
+        TooltipTargetId::EditorNewTab => ("common-tooltip-editor-new-tab", Some("Ctrl+N")),
+        TooltipTargetId::EditorSplit => ("common-tooltip-editor-split", None),
+        TooltipTargetId::DockMore => ("common-tooltip-dock-more", None),
+        TooltipTargetId::TerminalNew => ("common-tooltip-terminal-new", None),
+        TooltipTargetId::TerminalClose => ("common-tooltip-terminal-close", None),
     }
 }
 
-/// Maps each `PanelId` stripe icon to its Chinese title and toggle chord when available.
+/// Maps each `PanelId` stripe icon to its Fluent label key and toggle chord when available.
 const fn stripe_panel_spec(panel: PanelId) -> (&'static str, Option<&'static str>) {
     match panel {
-        PanelId::Project => ("项目", Some("Ctrl+B")),
-        PanelId::Search => ("搜索", Some("Ctrl+Shift+F")),
-        PanelId::Commit => ("提交", Some("Ctrl+K")),
-        PanelId::Outline => ("大纲", Some("Ctrl+Shift+O")),
-        PanelId::Git => ("Git 日志", None),
-        PanelId::Terminal => ("终端", Some("Ctrl+J")),
-        PanelId::Problems => ("问题", None),
-        PanelId::Output => ("输出", None),
-        PanelId::Plugins => ("插件", None),
-        PanelId::Notifications => ("通知", None),
-        PanelId::Preview => ("预览", None),
+        PanelId::Project => ("common-panel-project", Some("Ctrl+B")),
+        PanelId::Search => ("common-panel-search", Some("Ctrl+Shift+F")),
+        PanelId::Commit => ("common-panel-commit", Some("Ctrl+K")),
+        PanelId::Outline => ("common-panel-outline", Some("Ctrl+Shift+O")),
+        PanelId::Git => ("common-tooltip-panel-git-log", None),
+        PanelId::Terminal => ("common-panel-terminal", Some("Ctrl+J")),
+        PanelId::Problems => ("common-panel-problems", None),
+        PanelId::Output => ("common-panel-output", None),
+        PanelId::Plugins => ("common-panel-plugins", None),
+        PanelId::Notifications => ("common-panel-notifications", None),
+        PanelId::Preview => ("common-panel-preview", None),
     }
 }
 
@@ -136,10 +136,11 @@ const fn stripe_panel_spec(panel: PanelId) -> (&'static str, Option<&'static str
 #[cfg(test)]
 #[must_use]
 pub(crate) fn format_tooltip_label(target: TooltipTargetId) -> String {
-    let (label, shortcut) = tooltip_spec(target);
+    let (label_key, shortcut) = tooltip_spec(target);
+    let label = crate::workbench_app::i18n::tr(label_key);
     match shortcut {
         Some(chord) => format!("{label} · {chord}"),
-        None => label.to_owned(),
+        None => label,
     }
 }
 
@@ -148,7 +149,7 @@ pub(crate) fn format_tooltip_label(target: TooltipTargetId) -> String {
 pub(crate) struct ActiveTooltip {
     target: TooltipTargetId,
     anchor: Rect<Px>,
-    label: &'static str,
+    label_key: &'static str,
     shortcut: Option<&'static str>,
     shown_gen: u64,
 }
@@ -170,9 +171,10 @@ impl ActiveTooltip {
     /// Formats the combined display text (`"<label> · <shortcut>"` when a chord exists).
     #[must_use]
     pub(crate) fn formatted_label(&self) -> String {
+        let label = crate::workbench_app::i18n::tr(self.label_key);
         match self.shortcut {
-            Some(chord) => format!("{} · {chord}", self.label),
-            None => self.label.to_owned(),
+            Some(chord) => format!("{label} · {chord}"),
+            None => label,
         }
     }
 }
@@ -245,11 +247,11 @@ impl TooltipTracker {
             return None;
         }
         self.pending = None;
-        let (label, shortcut) = tooltip_spec(pending.target);
+        let (label_key, shortcut) = tooltip_spec(pending.target);
         let active = ActiveTooltip {
             target: pending.target,
             anchor: pending.anchor,
-            label,
+            label_key,
             shortcut,
             shown_gen: pending.generation,
         };
@@ -357,7 +359,8 @@ pub(crate) fn emit_tooltip(
     styles: &TooltipStyles,
     active: &ActiveTooltip,
 ) {
-    let est_size = estimate_tooltip_size(active.label, active.shortcut);
+    let label = crate::workbench_app::i18n::tr(active.label_key);
+    let est_size = estimate_tooltip_size(&label, active.shortcut);
     let origin = solve_anchor_point(
         active.anchor,
         est_size,
@@ -367,7 +370,7 @@ pub(crate) fn emit_tooltip(
     let node = key("kode/overlay/tooltip");
     writer.begin_container(node, styles.pill);
     Anchored::apply_offset(writer, origin.x.0, origin.y.0);
-    writer.text_static(node.child(1), styles.label_ink, active.label);
+    writer.text_styled(node.child(1), styles.label_ink, &label);
     if let Some(chord) = active.shortcut {
         let suffix = format!("· {chord}");
         writer.text_styled(node.child(2), styles.chord_ink, &suffix);

@@ -331,27 +331,23 @@ fn emit_primary_actions(
     panel: PanelId,
     route: Route<u64>,
 ) {
-    let heading = format!("{} 面板", panel.label());
+    let panel_label = panel.label();
+    let heading = crate::workbench_app::i18n::tr_args(
+        "common-stripe-panel-heading",
+        &[("panel", kode_core::i18n::ArgValue::Str(&panel_label))],
+    );
     writer.container(menu.child(1), styles.section_label, |writer| {
         writer.text_styled(menu.child(2), context.styles.text.dim, &heading);
     });
+    let move_left = crate::workbench_app::i18n::tr("common-stripe-move-left");
+    let move_right = crate::workbench_app::i18n::tr("common-stripe-move-right");
+    let move_bottom = crate::workbench_app::i18n::tr("common-stripe-move-bottom");
+    let hide_panel = crate::workbench_app::i18n::tr("common-stripe-hide-panel");
     let rows = [
-        (
-            IconId::ArrowLeft,
-            "移动到左侧",
-            StripeMenuAction::MoveToLeft,
-        ),
-        (
-            IconId::ArrowRight,
-            "移动到右侧",
-            StripeMenuAction::MoveToRight,
-        ),
-        (
-            IconId::ArrowDown,
-            "移动到底部",
-            StripeMenuAction::MoveToBottom,
-        ),
-        (IconId::Close, "隐藏面板", StripeMenuAction::HidePanel),
+        (IconId::ArrowLeft, move_left.as_str(), StripeMenuAction::MoveToLeft),
+        (IconId::ArrowRight, move_right.as_str(), StripeMenuAction::MoveToRight),
+        (IconId::ArrowDown, move_bottom.as_str(), StripeMenuAction::MoveToBottom),
+        (IconId::Close, hide_panel.as_str(), StripeMenuAction::HidePanel),
     ];
     for (idx, (icon, label, action)) in rows.into_iter().enumerate() {
         if idx == 3 {
@@ -381,10 +377,15 @@ fn emit_restore_section(
     writer.begin_container(menu.child(20), styles.separator);
     writer.end();
     writer.container(menu.child(21), styles.section_label, |writer| {
-        writer.text_static(menu.child(22), context.styles.text.dim, "恢复已隐藏面板");
+        let heading = crate::workbench_app::i18n::tr("common-stripe-restore-heading");
+        writer.text_styled(menu.child(22), context.styles.text.dim, &heading);
     });
     for (idx, &panel) in hidden.iter().enumerate() {
-        let label = format!("恢复 {}", panel.label());
+        let panel_label = panel.label();
+        let label = crate::workbench_app::i18n::tr_args(
+            "common-stripe-restore-panel",
+            &[("panel", kode_core::i18n::ArgValue::Str(&panel_label))],
+        );
         let node = menu.child(30 + idx as u64);
         writer.begin_container(node, styles.item);
         writer.on_click(route.bind(StripeMenuAction::RestorePanel(panel).raw()));

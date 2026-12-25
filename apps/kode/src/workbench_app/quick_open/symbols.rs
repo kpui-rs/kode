@@ -32,20 +32,20 @@ pub(crate) enum SymbolKind {
 impl SymbolKind {
     /// Returns a compact badge label displayed beside each symbol row.
     #[must_use]
-    pub(crate) const fn badge(self) -> &'static str {
+    pub(crate) fn badge(self) -> String {
         match self {
-            Self::Function => "fn",
-            Self::Struct => "struct",
-            Self::Enum => "enum",
-            Self::Trait => "trait",
-            Self::Impl => "impl",
-            Self::Module => "mod",
-            Self::Const => "const",
-            Self::Type => "type",
-            Self::Class => "class",
-            Self::Interface => "iface",
-            Self::Method => "method",
-            Self::Heading => "标题",
+            Self::Function => "fn".to_owned(),
+            Self::Struct => "struct".to_owned(),
+            Self::Enum => "enum".to_owned(),
+            Self::Trait => "trait".to_owned(),
+            Self::Impl => "impl".to_owned(),
+            Self::Module => "mod".to_owned(),
+            Self::Const => "const".to_owned(),
+            Self::Type => "type".to_owned(),
+            Self::Class => "class".to_owned(),
+            Self::Interface => "iface".to_owned(),
+            Self::Method => "method".to_owned(),
+            Self::Heading => crate::workbench_app::i18n::tr("cmd-qo-symbol-heading"),
         }
     }
 

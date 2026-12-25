@@ -49,26 +49,38 @@ impl QuickOpenMode {
         }
     }
 
-    /// Returns the localized Chinese mode pill label.
+    /// Returns the Fluent localization key for this mode pill label.
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) const fn label_key(self) -> &'static str {
         match self {
-            Self::Files => "文件",
-            Self::GoToLine => "行号",
-            Self::Commands => "命令",
-            Self::Symbols => "符号",
+            Self::Files => "cmd-qo-mode-files",
+            Self::GoToLine => "cmd-qo-mode-line",
+            Self::Commands => "cmd-qo-mode-commands",
+            Self::Symbols => "cmd-qo-mode-symbols",
+        }
+    }
+
+    /// Returns the localized mode pill label.
+    #[must_use]
+    pub(crate) fn label(self) -> String {
+        crate::workbench_app::i18n::tr(self.label_key())
+    }
+
+    /// Returns the Fluent localization key for this mode's search input placeholder.
+    #[must_use]
+    pub(crate) const fn placeholder_key(self) -> &'static str {
+        match self {
+            Self::Files => "cmd-qo-ph-files",
+            Self::GoToLine => "cmd-qo-ph-line",
+            Self::Commands => "cmd-qo-ph-commands",
+            Self::Symbols => "cmd-qo-ph-symbols",
         }
     }
 
     /// Returns the localized search input placeholder hint for this mode.
     #[must_use]
-    pub(crate) const fn placeholder(self) -> &'static str {
-        match self {
-            Self::Files => "输入文件名搜索…",
-            Self::GoToLine => "输入 行号[:列号] 跳转…",
-            Self::Commands => "输入命令名称搜索…",
-            Self::Symbols => "输入符号名称筛选…",
-        }
+    pub(crate) fn placeholder(self) -> String {
+        crate::workbench_app::i18n::tr(self.placeholder_key())
     }
 }
 
@@ -93,13 +105,19 @@ pub(crate) enum GoToLineError {
 }
 
 impl GoToLineError {
+    /// Returns the Fluent localization key for this validation error.
+    #[must_use]
+    pub(crate) const fn message_key(self) -> &'static str {
+        match self {
+            Self::Empty => "cmd-qo-goto-empty",
+            Self::InvalidSyntax => "cmd-qo-goto-invalid",
+        }
+    }
+
     /// Returns a concise localized error message for non-empty invalid input.
     #[must_use]
-    pub(crate) const fn message(self) -> &'static str {
-        match self {
-            Self::Empty => "输入行号，例如 42 或 42:5",
-            Self::InvalidSyntax => "格式无效，请输入 行号 或 行号:列号（仅支持正整数）",
-        }
+    pub(crate) fn message(self) -> String {
+        crate::workbench_app::i18n::tr(self.message_key())
     }
 }
 
@@ -159,11 +177,18 @@ pub(crate) fn parse_go_to_line(
         raw_col
     };
 
-    let message = if clamped {
-        format!("跳转到第 {line} 行，第 {col} 列（已限制至文档边界）")
+    let message_key = if clamped {
+        "cmd-qo-goto-clamped"
     } else {
-        format!("跳转到第 {line} 行，第 {col} 列")
+        "cmd-qo-goto-preview"
     };
+    let message = crate::workbench_app::i18n::tr_args(
+        message_key,
+        &[
+            ("line", kode_core::i18n::ArgValue::Int(line as i64)),
+            ("col", kode_core::i18n::ArgValue::Int(col as i64)),
+        ],
+    );
     Ok(GoToLinePreview {
         line,
         col,

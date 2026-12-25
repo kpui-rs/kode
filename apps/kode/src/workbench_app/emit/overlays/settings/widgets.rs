@@ -223,21 +223,14 @@ pub(super) fn trust_badge(
     node: NodeKey,
     locked: bool,
 ) {
-    let (style, fg, label) = if locked {
-        (
-            context.styles.shell.settings.trust_badge_locked,
-            context.styles.text.warn,
-            "需信任",
-        )
+    let (style, fg, key) = if locked {
+        (context.styles.shell.settings.trust_badge_locked, context.styles.text.warn, "common-settings-trust-needed")
     } else {
-        (
-            context.styles.shell.settings.trust_badge_ok,
-            context.styles.text.git_a,
-            "已信任",
-        )
+        (context.styles.shell.settings.trust_badge_ok, context.styles.text.git_a, "common-settings-trusted")
     };
+    let label = crate::workbench_app::i18n::tr(key);
     writer.container(node, style, |writer| {
-        writer.text_static(node.child(1), fg, label);
+        writer.text_styled(node.child(1), fg, &label);
     });
 }
 
@@ -363,11 +356,12 @@ fn font_presets_row(
             } else {
                 context.styles.text.body
             };
+            let custom_lbl = crate::workbench_app::i18n::tr("common-settings-custom");
             text_button(
                 writer,
                 node.child(19),
                 style,
-                "Custom",
+                &custom_lbl,
                 fg,
                 h3_action(context, SettingsH3Action::SetFontFamilyPreset(6)),
             );
@@ -416,35 +410,17 @@ pub(super) fn density_selector(
     let density = context.shell.settings.v5.ui_density;
     let s = &context.styles.shell.settings;
     let choices = [
-        ("Compact", kode_core::workbench::UiDensity::Compact, 0_u8),
-        ("Default", kode_core::workbench::UiDensity::Default, 1_u8),
-        (
-            "Comfortable",
-            kode_core::workbench::UiDensity::Comfortable,
-            2_u8,
-        ),
+        ("common-settings-density-compact", kode_core::workbench::UiDensity::Compact, 0_u8),
+        ("common-settings-density-default", kode_core::workbench::UiDensity::Default, 1_u8),
+        ("common-settings-density-comfortable", kode_core::workbench::UiDensity::Comfortable, 2_u8),
     ];
     writer.container(node, s.grid_row, |writer| {
-        for (idx, (label, variant, code)) in choices.into_iter().enumerate() {
+        for (idx, (key, variant, code)) in choices.into_iter().enumerate() {
+            let label = crate::workbench_app::i18n::tr(key);
             let active = density == variant;
-            let style = if active {
-                s.compact_btn_active
-            } else {
-                s.compact_btn
-            };
-            let fg = if active {
-                context.styles.text.white
-            } else {
-                context.styles.text.body
-            };
-            text_button(
-                writer,
-                node.child(1 + idx as u64),
-                style,
-                label,
-                fg,
-                h3_action(context, SettingsH3Action::SetUiDensity(code)),
-            );
+            let style = if active { s.compact_btn_active } else { s.compact_btn };
+            let fg = if active { context.styles.text.white } else { context.styles.text.body };
+            text_button(writer, node.child(1 + idx as u64), style, &label, fg, h3_action(context, SettingsH3Action::SetUiDensity(code)));
         }
     });
 }
@@ -464,15 +440,16 @@ pub(super) fn modified_bar(
     }
     let summary = match settings.v5.disk_conflict {
         Some(kode_core::workbench::DiskConflictStatus::ExternalModified) => {
-            "外部文件已修改：保存前请 Reload / Overwrite / Diff"
+            crate::workbench_app::i18n::tr("common-settings-mod-external")
         }
         Some(kode_core::workbench::DiskConflictStatus::CorruptJsonc) => {
-            "配置文件存在 JSONC 语法错误：已暂停覆盖写入"
+            crate::workbench_app::i18n::tr("common-settings-mod-corrupt")
         }
         _ => settings
             .last_updated_key
-            .as_deref()
-            .unwrap_or("已修改默认设置"),
+            .clone()
+            .unwrap_or_else(|| crate::workbench_app::i18n::tr("common-settings-mod-default")),
     };
-    info_row(writer, context, node, "修改状态", summary);
+    let status_lbl = crate::workbench_app::i18n::tr("common-settings-mod-status");
+    info_row(writer, context, node, &status_lbl, &summary);
 }

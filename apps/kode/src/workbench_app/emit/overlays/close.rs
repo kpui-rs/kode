@@ -5,7 +5,9 @@
 use kpui::prelude::SlotWriter;
 
 use super::super::common::{RenderContext, command_action, key, text_button};
+use crate::workbench_app::i18n::{self, tr};
 use crate::workbench_app::messages::Command;
+use kode_core::i18n::ArgValue;
 
 /// Emits the retained close report without destroying buffers or terminal sessions.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -18,19 +20,24 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let dialog = key("kode/close/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);
     writer.on_click(command_action(context, Command::Noop));
-    writer.text_static(dialog.child(1), context.styles.text.title, "关闭 Kode?");
-    writer.text_static(
-        dialog.child(2),
-        context.styles.text.muted,
-        "以下阻止项需要确认：",
-    );
+    let title = tr("common-close-confirm-title");
+    let body = tr("common-close-confirm-body");
+    writer.text_styled(dialog.child(1), context.styles.text.title, &title);
+    writer.text_styled(dialog.child(2), context.styles.text.muted, &body);
     for (index, category) in close.categories.iter().enumerate() {
         let node = dialog.child(10 + index as u64);
         writer.container(node, context.styles.shell.dock.body, |writer| {
-            let heading = format!("{} · {} 项", category.label, category.count);
+            let heading = i18n::tr_args(
+                "common-close-category-count",
+                &[
+                    ("label", ArgValue::Str(&category.label)),
+                    ("count", ArgValue::Int(category.count as i64)),
+                ],
+            );
             writer.text_styled(node.child(1), context.styles.text.body, &heading);
             if category.details.is_empty() {
-                writer.text_static(node.child(2), context.styles.text.dim, "无");
+                let none = tr("common-none");
+                writer.text_styled(node.child(2), context.styles.text.dim, &none);
             }
             for (detail_index, detail) in category.details.iter().enumerate() {
                 writer.text_styled(
@@ -53,15 +60,15 @@ fn emit_actions(
     close: &crate::workbench_app::model::CloseView,
     dialog: kpui::prelude::NodeKey,
 ) {
-    let (primary_label, primary_command) = if close.has_dirty_documents && close.has_unsavable_dirty
-    {
-        ("放弃更改并关闭", Command::DiscardAndApproveClose)
+    let (primary_key, primary_command) = if close.has_dirty_documents && close.has_unsavable_dirty {
+        ("common-close-discard", Command::DiscardAndApproveClose)
     } else if close.has_dirty_documents {
-        ("保存并关闭", Command::SaveAndApproveClose)
+        ("common-close-save", Command::SaveAndApproveClose)
     } else {
-        ("确认关闭", Command::SaveAndApproveClose)
+        ("common-close-confirm", Command::SaveAndApproveClose)
     };
-    let cancel_label = "取消";
+    let primary_label = tr(primary_key);
+    let cancel_label = tr("common-cancel");
     writer.container(
         dialog.child(30),
         context.styles.shell.frame.fit_row,
@@ -73,8 +80,8 @@ fn emit_actions(
                     .styles
                     .shell
                     .controls
-                    .button_for(primary_label, true),
-                primary_label,
+                    .button_for(&primary_label, true),
+                &primary_label,
                 context.styles.text.white,
                 command_action(context, primary_command),
             );
@@ -85,8 +92,8 @@ fn emit_actions(
                     .styles
                     .shell
                     .controls
-                    .button_for(cancel_label, false),
-                cancel_label,
+                    .button_for(&cancel_label, false),
+                &cancel_label,
                 context.styles.text.body,
                 command_action(context, Command::CloseVetoCancel),
             );

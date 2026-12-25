@@ -101,7 +101,9 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::ExportSettings => export_settings_snapshot(state),
         SettingsH3Action::ImportSettings => import_settings_or_theme(state),
         SettingsH3Action::TrustLockedNotice => {
-            state.shell.notice = Some("工作区未受信任，已锁定此受限设置。".to_owned());
+            state.shell.notice = Some(crate::workbench_app::i18n::tr(
+                "common-settings-locked-notice",
+            ));
             Ok(())
         }
         SettingsH3Action::AbsorbCardClick => Ok(()),
@@ -110,10 +112,11 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
 }
 
 fn apply_render_backend(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let auto_label = crate::workbench_app::i18n::tr("common-settings-backend-auto");
     let (key, label) = match idx {
         1 => ("gpu", "GPU (D3D11)"),
         2 => ("cpu", "CPU"),
-        _ => ("auto", "自动"),
+        _ => ("auto", auto_label.as_str()),
     };
     let lit = format!("\"{key}\"");
     state
@@ -121,7 +124,10 @@ fn apply_render_backend(state: &mut WorkbenchState, idx: u8) -> Result<(), Strin
         .settings
         .apply_jsonc_update("render.backend", &lit)?;
     state.shell.settings.v5.render_backend = key.to_owned();
-    state.shell.notice = Some(format!("已切换渲染后端：{label}"));
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-settings-backend-switched",
+        &[("label", kode_core::i18n::ArgValue::Str(label))],
+    ));
     Ok(())
 }
 
@@ -150,7 +156,10 @@ fn apply_theme_preset(state: &mut WorkbenchState, idx: u8) -> Result<(), String>
     state.shell.settings.v5.follow_system_theme = false;
     state.shell.theme = polarity;
     state.shell.settings.theme = polarity;
-    state.shell.notice = Some(format!("已切换主题：{}", preset.display_name()));
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-settings-theme-switched",
+        &[("name", kode_core::i18n::ArgValue::Str(preset.display_name()))],
+    ));
     Ok(())
 }
 
@@ -162,11 +171,11 @@ fn toggle_follow_system(state: &mut WorkbenchState) -> Result<(), String> {
         .settings
         .apply_jsonc_update("workbench.followSystemTheme", lit)?;
     state.shell.settings.v5.follow_system_theme = next;
-    state.shell.notice = Some(if next {
-        "已开启跟随系统主题".to_owned()
+    state.shell.notice = Some(crate::workbench_app::i18n::tr(if next {
+        "common-settings-follow-sys-on"
     } else {
-        "已关闭跟随系统主题".to_owned()
-    });
+        "common-settings-follow-sys-off"
+    }));
     Ok(())
 }
 
@@ -181,7 +190,10 @@ fn apply_font_family(state: &mut WorkbenchState, idx: u8) -> Result<(), String> 
         .settings
         .apply_jsonc_update("editor.fontFamily", &lit)?;
     state.shell.settings.v5.font_config.family = family.to_owned();
-    state.shell.notice = Some(format!("已切换字体：{family}"));
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-settings-font-switched",
+        &[("family", kode_core::i18n::ArgValue::Str(family))],
+    ));
     Ok(())
 }
 
@@ -214,10 +226,14 @@ fn toggle_ligatures(state: &mut WorkbenchState) -> Result<(), String> {
 }
 
 fn apply_density(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
-    let (density, slug, label) = match idx {
-        0 => (UiDensity::Compact, "compact", "Compact"),
-        2 => (UiDensity::Comfortable, "comfortable", "Comfortable"),
-        _ => (UiDensity::Default, "default", "Default"),
+    let (density, slug, label_key) = match idx {
+        0 => (UiDensity::Compact, "compact", "common-settings-density-compact"),
+        2 => (
+            UiDensity::Comfortable,
+            "comfortable",
+            "common-settings-density-comfortable",
+        ),
+        _ => (UiDensity::Default, "default", "common-settings-density-default"),
     };
     let lit = format!("\"{slug}\"");
     state
@@ -225,7 +241,11 @@ fn apply_density(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
         .settings
         .apply_jsonc_update("workbench.density", &lit)?;
     state.shell.settings.v5.ui_density = density;
-    state.shell.notice = Some(format!("已切换界面密度：{label}"));
+    let label = crate::workbench_app::i18n::tr(label_key);
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-settings-density-switched",
+        &[("label", kode_core::i18n::ArgValue::Str(&label))],
+    ));
     Ok(())
 }
 
@@ -274,8 +294,11 @@ fn open_settings_json(state: &mut WorkbenchState, close_modal: bool) -> Result<(
         state.shell.settings_open = false;
     }
     let Some(path) = state.shell.settings.file_path.clone() else {
-        let len = state.shell.settings.jsonc_source.len();
-        state.shell.notice = Some(format!("当前使用内存 JSONC 配置（{len} B）"));
+        let len = state.shell.settings.jsonc_source.len() as i64;
+        state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+            "common-settings-mem-jsonc",
+            &[("bytes", kode_core::i18n::ArgValue::Int(len))],
+        ));
         return Ok(());
     };
     if !path.exists() {
@@ -289,7 +312,10 @@ fn open_settings_json(state: &mut WorkbenchState, close_modal: bool) -> Result<(
             Ok(())
         }
         Err(err) => {
-            state.shell.notice = Some(format!("无法打开设置文件：{err}"));
+            state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+                "common-settings-open-failed",
+                &[("err", kode_core::i18n::ArgValue::Str(&err))],
+            ));
             Ok(())
         }
     }
@@ -301,16 +327,23 @@ fn export_settings_snapshot(state: &mut WorkbenchState) -> Result<(), String> {
         let export_path = path.with_file_name("settings.export.jsonc");
         std::fs::write(&export_path, bytes)
             .map_err(|err| format!("settings export failed: {err}"))?;
-        state.shell.notice = Some(format!("已导出配置：{}", export_path.display()));
+        let path_s = export_path.display().to_string();
+        state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+            "common-settings-exported-path",
+            &[("path", kode_core::i18n::ArgValue::Str(&path_s))],
+        ));
     } else {
-        state.shell.notice = Some(format!("已生成导出快照（{} B）", bytes.len()));
+        state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+            "common-settings-exported-mem",
+            &[("bytes", kode_core::i18n::ArgValue::Int(bytes.len() as i64))],
+        ));
     }
     Ok(())
 }
 
 fn import_settings_or_theme(state: &mut WorkbenchState) -> Result<(), String> {
     let Some(path) = state.shell.settings.file_path.clone() else {
-        state.shell.notice = Some("未绑定配置目录：请先打开或保存 settings.jsonc".to_owned());
+        state.shell.notice = Some(crate::workbench_app::i18n::tr("common-settings-no-dir"));
         return Ok(());
     };
     let theme_path = path.with_file_name("theme.jsonc");
@@ -318,16 +351,22 @@ fn import_settings_or_theme(state: &mut WorkbenchState) -> Result<(), String> {
         let raw = std::fs::read_to_string(&theme_path)
             .map_err(|err| format!("theme import read failed: {err}"))?;
         let parsed = crate::workbench_app::theme::json_import::import_custom_theme_jsonc(&raw)?;
-        state.shell.notice = Some(format!(
-            "已导入自定义主题：{}（{} 条提示）",
-            parsed.name,
-            parsed.warnings.len()
+        state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+            "common-settings-theme-imported",
+            &[
+                ("name", kode_core::i18n::ArgValue::Str(&parsed.name)),
+                (
+                    "warnings",
+                    kode_core::i18n::ArgValue::Int(parsed.warnings.len() as i64),
+                ),
+            ],
         ));
         return Ok(());
     }
-    state.shell.notice = Some(format!(
-        "请将自定义主题放入 {} 后重试",
-        theme_path.display()
+    let path_s = theme_path.display().to_string();
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-settings-theme-place-hint",
+        &[("path", kode_core::i18n::ArgValue::Str(&path_s))],
     ));
     Ok(())
 }
