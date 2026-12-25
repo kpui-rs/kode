@@ -1,15 +1,20 @@
 // @author kongweiguang
 
-//! Real Explorer tree rows with file-type tints, Git status coloring, and viewport virtualization.
+//! Real Explorer tree rows with compact dirs, 1px indent guides, file-type tints, and Git status.
 
 use kode_core::workspace::GitFileStatus;
-use kpui::prelude::{IconId, SlotWriter, StyleId};
+use kpui::prelude::{BoundAction, IconId, Route, SlotWriter, StyleId};
+use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use super::super::common::{RenderContext, git_style, key};
+use crate::explorer::{compact_tree_rows, is_dirty_status};
 use crate::workbench_app::shell_state::{ListViewport, side_dock_visible_rows};
 
 const EXPLORER_HEADER_OVERHEAD_PX: f32 = 40.0;
 const ROW_HEIGHT_PX: f32 = 24.0;
+const INDENT_RAIL_WIDTH_PX: f32 = 1.0;
+const INDENT_SPACER_WIDTH_PX: f32 = 2.0;
+const MAX_INDENT_DEPTH: u16 = 12;
 
 /// Semantic icon tint group derived from a file name or extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,14 +23,27 @@ enum FileTint {
     Config,
     Markdown,
     Script,
+    JvmOrXml,
     DotGit,
     Default,
 }
 
 /// Emits the viewport-bounded Explorer slice without touching the filesystem during emission.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    emit_with_context_menu(writer, context, None);
+}
+
+/// Emits the Explorer tree with an optional secondary-click route for context menus.
+///
+/// Integration Owner can pass `Some(context.routes.explorer_context_menu)` once the route is
+/// registered in `messages.rs`.
+pub(crate) fn emit_with_context_menu(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    secondary_route: Option<Route<u64>>,
+) {
     let node = key("kode/project/tree");
-    let rows = &context.view.explorer_rows;
+    let rows = compact_tree_rows(&context.view.explorer_rows);
     let visible_rows = side_dock_visible_rows(
         context.viewport.height.0,
         context.drawer,
@@ -47,50 +65,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         if rows.is_empty() {
             writer.text_static(node.child(1), context.styles.text.dim, "暂无文件");
         }
-        for row in rows {
-            let directory = row.has_children;
-            let path_id = context.intern(&row.path);
-            let action = if directory {
-                context.routes.toggle_dir.bind(path_id)
-            } else {
-                context.routes.open_file.bind(path_id)
-            };
-            let style = if row.selected {
-                context.styles.shell.dock.tree_row_selected
-            } else {
-                context.styles.shell.dock.tree_row
-            };
-            let icon_style = if directory {
-                context.styles.text.muted
-            } else {
-                file_icon_style(context, &row.label)
-            };
-            let label_style = file_label_style(context, row.status);
-            writer.row(row.key, style, |writer| {
-                writer.on_click(action);
-                let indentation = "  ".repeat(usize::from(row.depth));
-                writer.text_styled(node.child(1), context.styles.text.dim, &indentation);
-                if directory {
-                    let chevron = if row.expanded {
-                        IconId::ChevronDown
-                    } else {
-                        IconId::ChevronRight
-                    };
-                    writer.icon(node.child(2), chevron, context.styles.text.dim);
-                }
-                let file_icon = if !directory {
-                    IconId::File
-                } else if row.expanded {
-                    IconId::FolderOpen
-                } else {
-                    IconId::Folder
-                };
-                writer.icon(node.child(3), file_icon, icon_style);
-                writer.text_styled(node.child(4), label_style, &row.label);
-                if let Some(badge) = row.badge {
-                    writer.text_static(node.child(5), git_style(context, row.status), badge);
-                }
-            });
+        for row in &rows {
+            emit_row(writer, context, row, secondary_route);
         }
         if has_scroll {
             writer.begin_container(node.child(999), context.styles.shell.dock.scrollbar_track);
@@ -99,6 +75,120 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             writer.end();
         }
     });
+}
+
+/// Emits one compacted Explorer tree row with indent guides, icon tint, and Git indicator.
+fn emit_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: &crate::explorer::ExplorerRow,
+    secondary_route: Option<Route<u64>>,
+) {
+    let row_node = kpui::prelude::NodeKey::from_row(row.key);
+    let directory = row.has_children;
+    let path_id = context.intern(&row.path);
+    let action = if directory {
+        context.routes.toggle_dir.bind(path_id)
+    } else {
+        context.routes.open_file.bind(path_id)
+    };
+    let secondary = secondary_route.map(|route| route.bind(path_id));
+    let style = if row.selected {
+        context.styles.shell.dock.tree_row_selected
+    } else {
+        context.styles.shell.dock.tree_row
+    };
+    let icon_style = if directory {
+        context.styles.text.muted
+    } else {
+        file_icon_style(context, &row.label)
+    };
+    let label_style = file_label_style(context, &row.label, row.status);
+    writer.row(row.key, style, |writer| {
+        writer.on_click(action);
+        bind_row_secondary_click(writer, secondary);
+        emit_indent_guides(writer, context, row_node, row.depth);
+        if directory {
+            let chevron = if row.expanded {
+                IconId::ChevronDown
+            } else {
+                IconId::ChevronRight
+            };
+            writer.icon(row_node.child(2), chevron, context.styles.text.dim);
+        }
+        let file_icon = if !directory {
+            IconId::File
+        } else if row.expanded {
+            IconId::FolderOpen
+        } else {
+            IconId::Folder
+        };
+        writer.icon(row_node.child(3), file_icon, icon_style);
+        writer.text_styled(row_node.child(4), label_style, &row.label);
+        emit_row_git_indicator(writer, context, row_node, row);
+    });
+}
+
+/// Attaches a secondary-click context-menu binding when a route action is supplied.
+pub(crate) fn bind_row_secondary_click(
+    writer: &mut SlotWriter,
+    secondary_action: Option<BoundAction>,
+) {
+    if let Some(action) = secondary_action {
+        writer.on_secondary_click(action);
+    }
+}
+
+/// Emits crisp 1px-wide vertical indent guide rails for each tree depth level.
+fn emit_indent_guides(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: kpui::prelude::NodeKey,
+    depth: u16,
+) {
+    let clamped = depth.min(MAX_INDENT_DEPTH);
+    if clamped == 0 {
+        return;
+    }
+    let flags = LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H;
+    let rail_override =
+        LayoutOverride::new_checked(INDENT_RAIL_WIDTH_PX, ROW_HEIGHT_PX, 0.0, 0.0, flags).ok();
+    let spacer_override =
+        LayoutOverride::new_checked(INDENT_SPACER_WIDTH_PX, ROW_HEIGHT_PX, 0.0, 0.0, flags).ok();
+
+    for level in 0..clamped {
+        writer.begin_container(
+            parent.child(100 + u64::from(level)),
+            context.styles.shell.dock.scrollbar_thumb,
+        );
+        if let Some(ov) = rail_override {
+            writer.set_layout_override(ov);
+        }
+        writer.end();
+
+        writer.begin_container(
+            parent.child(200 + u64::from(level)),
+            context.styles.shell.dock.scrollbar_track,
+        );
+        if let Some(ov) = spacer_override {
+            writer.set_layout_override(ov);
+        }
+        writer.end();
+    }
+}
+
+/// Emits a file badge or upward-propagated parent directory dirty blue dot `•`.
+fn emit_row_git_indicator(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: kpui::prelude::NodeKey,
+    row: &crate::explorer::ExplorerRow,
+) {
+    if let Some(text) = row.badge {
+        writer.text_static(parent.child(5), git_style(context, row.status), text);
+    } else if row.has_children && (row.dirty_descendant || is_dirty_status(row.status)) {
+        writer.text_static(parent.child(5), context.styles.text.accent, "•");
+    }
 }
 
 /// Classifies a filename into a crisp visual icon tint category.
@@ -112,26 +202,36 @@ fn classify_file_tint(label: &str) -> FileTint {
         Some("toml" | "json" | "jsonc" | "yml" | "yaml") => FileTint::Config,
         Some("md" | "mdx") => FileTint::Markdown,
         Some("ts" | "js" | "tsx" | "jsx" | "mjs" | "cjs") => FileTint::Script,
+        Some("java" | "kt" | "kts" | "xml") => FileTint::JvmOrXml,
         _ => FileTint::Default,
     }
+}
+
+/// Returns whether a filename should render dimmed regardless of Git status.
+fn is_dimmed_filename(label: &str) -> bool {
+    label.eq_ignore_ascii_case(".gitignore")
 }
 
 /// Maps a filename to a pre-registered theme style for crisp file-type differentiation.
 fn file_icon_style(context: &RenderContext<'_>, label: &str) -> StyleId {
     match classify_file_tint(label) {
         FileTint::Rust => context.styles.syntax.keyword,
-        FileTint::Config | FileTint::Script => context.styles.text.warn,
+        FileTint::Config => context.styles.text.warn,
         FileTint::Markdown => context.styles.text.accent,
+        FileTint::Script => context.styles.syntax.type_,
+        FileTint::JvmOrXml => context.styles.syntax.attribute,
         FileTint::DotGit => context.styles.text.dim,
         FileTint::Default => context.styles.text.muted,
     }
 }
 
-/// Applies a subtle Git status tint on modified, added, deleted, conflicted, or ignored filenames.
-const fn file_label_style(context: &RenderContext<'_>, status: GitFileStatus) -> StyleId {
+/// Applies dimmed styling for `.gitignore` / ignored files and Git status tints for changes.
+fn file_label_style(context: &RenderContext<'_>, label: &str, status: GitFileStatus) -> StyleId {
+    if is_dimmed_filename(label) || status == GitFileStatus::Ignored {
+        return context.styles.text.dim;
+    }
     match status {
         GitFileStatus::Clean => context.styles.text.body,
-        GitFileStatus::Ignored => context.styles.text.dim,
         _ => git_style(context, status),
     }
 }
@@ -149,7 +249,27 @@ mod tests {
         assert_eq!(classify_file_tint("README.md"), FileTint::Markdown);
         assert_eq!(classify_file_tint("app.tsx"), FileTint::Script);
         assert_eq!(classify_file_tint("index.js"), FileTint::Script);
+        assert_eq!(classify_file_tint("App.java"), FileTint::JvmOrXml);
+        assert_eq!(classify_file_tint("Main.kt"), FileTint::JvmOrXml);
+        assert_eq!(classify_file_tint("pom.xml"), FileTint::JvmOrXml);
         assert_eq!(classify_file_tint(".gitignore"), FileTint::DotGit);
         assert_eq!(classify_file_tint("LICENSE"), FileTint::Default);
+    }
+
+    #[test]
+    fn marks_gitignore_as_dimmed_filename() {
+        assert!(is_dimmed_filename(".gitignore"));
+        assert!(is_dimmed_filename(".GITIGNORE"));
+        assert!(!is_dimmed_filename("main.rs"));
+    }
+
+    #[test]
+    fn indent_guide_override_dimensions_are_valid() {
+        let flags = LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H;
+        let rail =
+            LayoutOverride::new_checked(INDENT_RAIL_WIDTH_PX, ROW_HEIGHT_PX, 0.0, 0.0, flags)
+                .unwrap_or_else(|e| panic!("rail override invalid: {e}"));
+        assert!((rail.width_px() - 1.0).abs() < f32::EPSILON);
+        assert!((rail.height_px() - ROW_HEIGHT_PX).abs() < f32::EPSILON);
     }
 }

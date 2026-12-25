@@ -7,18 +7,42 @@
 
 //! Asynchronous explorer controller and immutable row snapshots for the Kode workbench.
 
+mod compact;
+mod error;
+#[allow(
+    dead_code,
+    reason = "Integration Owner wires Explorer keyboard nav into input.rs."
+)]
+mod navigation;
+#[allow(
+    dead_code,
+    reason = "Integration Owner wires Explorer right-click ops into controller.rs."
+)]
+pub(crate) mod ops;
+#[allow(
+    dead_code,
+    reason = "Integration Owner wires RecentProjectsService into project_switcher.rs."
+)]
+pub(crate) mod recent;
 mod refresh;
 
+pub use self::compact::{compact_tree_rows, is_dirty_status, propagate_dirty_status};
+pub use self::error::ExplorerError;
+#[allow(
+    unused_imports,
+    reason = "Integration Owner wires Explorer keyboard nav into input.rs."
+)]
+pub use self::navigation::{ExplorerKey, ExplorerKeyOutcome, handle_explorer_key};
+
 use std::collections::{BTreeSet, VecDeque};
-use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
 use kode_core::workspace::{
-    FsChangeEvent, GitFileStatus, IgnoreTraversal, QuickOpenError, QuickOpenIndex, QuickOpenMatch,
-    WorkspaceError, WorkspaceTree,
+    FsChangeEvent, GitFileStatus, IgnoreTraversal, QuickOpenIndex, QuickOpenMatch, WorkspaceError,
+    WorkspaceTree,
 };
 use kpui::types::RowKey;
 
@@ -49,6 +73,8 @@ pub struct ExplorerRow {
     pub badge: Option<&'static str>,
     /// Whether this path is the current Explorer selection.
     pub selected: bool,
+    /// Whether any descendant entry carries an active dirty Git status.
+    pub dirty_descendant: bool,
 }
 
 /// Read-only explorer projection produced without filesystem access.
@@ -56,47 +82,6 @@ pub struct ExplorerRow {
 pub struct ExplorerSnapshot {
     /// Visible preorder rows in the current tree projection.
     pub rows: Vec<ExplorerRow>,
-}
-
-/// Explorer lifecycle or asynchronous expansion failure.
-#[derive(Debug)]
-pub enum ExplorerError {
-    /// An operation was requested after unmount.
-    Unmounted,
-    /// The directory worker could not be started.
-    ThreadSpawn(io::Error),
-    /// Workspace preparation or projection update failed.
-    Workspace(WorkspaceError),
-    /// Quick-open index rebuild exceeded its compact offset domain.
-    QuickOpen(QuickOpenError),
-    /// A directory worker panicked before returning its prepared result.
-    WorkerPanicked,
-}
-
-impl std::fmt::Display for ExplorerError {
-    /// Formats an explorer controller failure.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unmounted => f.write_str("explorer controller is unmounted"),
-            Self::ThreadSpawn(error) => write!(f, "directory worker could not start: {error}"),
-            Self::Workspace(error) => write!(f, "workspace projection failed: {error}"),
-            Self::QuickOpen(error) => write!(f, "quick-open index rebuild failed: {error}"),
-            Self::WorkerPanicked => f.write_str("directory worker panicked"),
-        }
-    }
-}
-
-impl std::error::Error for ExplorerError {}
-
-impl From<WorkspaceError> for ExplorerError {
-    fn from(error: WorkspaceError) -> Self {
-        Self::Workspace(error)
-    }
-}
-impl From<QuickOpenError> for ExplorerError {
-    fn from(error: QuickOpenError) -> Self {
-        Self::QuickOpen(error)
-    }
 }
 
 /// Bridges lazy workspace projection and quick-open ranking to a UI-friendly view model.
@@ -239,7 +224,7 @@ impl ExplorerController {
     /// Builds a stable visible row snapshot without touching the filesystem.
     #[must_use]
     pub fn snapshot(&self) -> ExplorerSnapshot {
-        let rows = self
+        let mut rows: Vec<ExplorerRow> = self
             .workspace
             .virtual_tree()
             .visible()
@@ -262,9 +247,11 @@ impl ExplorerController {
                     status: entry.status(),
                     badge: entry.badge_text(),
                     selected: self.selected.as_deref() == Some(path),
+                    dirty_descendant: false,
                 })
             })
             .collect();
+        propagate_dirty_status(&mut rows);
         ExplorerSnapshot { rows }
     }
 
@@ -315,6 +302,15 @@ impl ExplorerController {
     #[must_use]
     pub fn selected_path(&self) -> Option<&str> {
         self.selected.as_deref()
+    }
+
+    /// Sets or clears the current Explorer selection without touching the filesystem.
+    #[allow(
+        dead_code,
+        reason = "Integration Owner wires Explorer keyboard nav into input.rs."
+    )]
+    pub fn select_path(&mut self, path: Option<String>) {
+        self.selected = path;
     }
 
     /// Updates ignore traversal policy and refreshes directories strictly root-first.
