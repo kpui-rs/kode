@@ -89,7 +89,10 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
         state.shell.notice = Some(last);
     }
     let revealed = reconcile_explorer_reveal(state);
-    changed || revealed
+    crate::workbench_app::emit::editor::gutter_diff::ensure_head_blob_requested(state, None);
+    let gutter_changed =
+        crate::workbench_app::emit::editor::gutter_diff::poll_gutter_async(state);
+    changed || revealed || gutter_changed
 }
 
 /// Scrolls the Explorer viewport to keep a newly located file visible after sync or async expand.

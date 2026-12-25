@@ -1,0 +1,335 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Non-blocking HEAD blob diff -> `GitGutterSnapshot`, async blame cache, and hunk popover wiring.
+//!
+//! Zero UI-thread `Command::new("git")` or `recv_timeout`: all subprocesses run through
+//! `exec_worker::spawn_git_async` and wake the event loop via `AsyncWakeHandle::notify()`.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kode_buffer::{ByteOffset, MAX_BOUNDED_WINDOW_BYTES};
+use kode_git::{BlameLineInfo, parse_blame_porcelain};
+use kpui::prelude::{NodeKey, SlotWriter};
+
+use super::gutter_bars::{GitGutterSnapshot, GitHunkInfo, GitLineStatus};
+use super::gutter_diff_popup::{GutterPopupActions, emit as emit_gutter_popup};
+use crate::fixture::host::AsyncWakeHandle;
+use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::git::exec_worker::spawn_git_async;
+use crate::workbench_app::messages::{Command, WorkbenchState};
+
+/// Maximum line count compared with the exact LCS matrix before falling back to linear diffing.
+const MAX_LCS_LINES: usize = 512;
+
+enum GutterJobResult {
+    HeadBlob { rel_path: String, text: Option<String> },
+    Blame { rel_path: String, lines: Vec<(u64, BlameLineInfo, i64)> },
+}
+
+#[derive(Debug)]
+struct GutterChannel {
+    tx: Sender<GutterJobResult>,
+    rx: Receiver<GutterJobResult>,
+    in_flight_head: Option<String>,
+    in_flight_blame: Option<String>,
+    base_blob: Option<(String, String)>,
+}
+
+impl Default for GutterChannel {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            tx,
+            rx,
+            in_flight_head: None,
+            in_flight_blame: None,
+            base_blob: None,
+        }
+    }
+}
+
+/// Cloneable async state handle stored inside `Wave6ShellState`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GutterAsyncState {
+    inner: Arc<Mutex<GutterChannel>>,
+}
+
+/// Computes a real line-level `GitGutterSnapshot` with status bars and hunk previews.
+#[must_use]
+pub(crate) fn compute_gutter_snapshot(
+    doc_rev: u64,
+    repo_gen: u64,
+    base_text: &str,
+    current_text: &str,
+) -> GitGutterSnapshot {
+    let base_lines: Vec<&str> = base_text.lines().collect();
+    let cur_lines: Vec<&str> = current_text.lines().collect();
+    let (statuses, hunks) = if base_lines.len() <= MAX_LCS_LINES && cur_lines.len() <= MAX_LCS_LINES {
+        diff_lines_lcs(&base_lines, &cur_lines)
+    } else {
+        diff_lines_linear(&base_lines, &cur_lines)
+    };
+    GitGutterSnapshot::new(doc_rev, repo_gen, statuses).with_hunks(hunks)
+}
+
+/// Schedules a non-blocking `git show HEAD:<rel_path>` fetch when the base blob is missing or stale.
+pub(crate) fn ensure_head_blob_requested(state: &mut WorkbenchState, wake: Option<AsyncWakeHandle>) {
+    let Some((root, rel_path)) = active_repo_rel_path(state) else {
+        return;
+    };
+    let tx = {
+        let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() else {
+            return;
+        };
+        if guard.base_blob.as_ref().is_some_and(|(p, _)| p == &rel_path)
+            || guard.in_flight_head.as_deref() == Some(rel_path.as_str())
+        {
+            return;
+        }
+        guard.in_flight_head = Some(rel_path.clone());
+        guard.tx.clone()
+    };
+    let path_for_worker = rel_path.clone();
+    let args = vec!["show".to_owned(), format!("HEAD:{rel_path}")];
+    let _ = spawn_git_async(root, args, false, move |res| {
+        let text = res.ok().filter(|r| r.success).and_then(|r| String::from_utf8(r.stdout).ok());
+        let _ = tx.send(GutterJobResult::HeadBlob { rel_path: path_for_worker, text });
+        if let Some(handle) = wake {
+            handle.notify();
+        }
+    });
+}
+
+/// Schedules a non-blocking `git blame --line-porcelain <rel_path>` fetch for the active file.
+pub(crate) fn request_blame_async(state: &mut WorkbenchState, wake: Option<AsyncWakeHandle>) {
+    let Some((root, rel_path)) = active_repo_rel_path(state) else {
+        return;
+    };
+    let tx = {
+        let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() else {
+            return;
+        };
+        if guard.in_flight_blame.as_deref() == Some(rel_path.as_str()) {
+            return;
+        }
+        guard.in_flight_blame = Some(rel_path.clone());
+        guard.tx.clone()
+    };
+    let path_for_worker = rel_path.clone();
+    let args = vec!["blame".to_owned(), "--line-porcelain".to_owned(), "--".to_owned(), rel_path];
+    let _ = spawn_git_async(root, args, true, move |res| {
+        let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let parsed = res
+            .ok()
+            .filter(|r| r.success)
+            .and_then(|r| String::from_utf8(r.stdout).ok())
+            .map(|text| parse_blame_porcelain(&text))
+            .unwrap_or_default();
+        let lines = parsed
+            .into_iter()
+            .enumerate()
+            .map(|(idx, info)| ((idx + 1) as u64, info, now_secs))
+            .collect();
+        let _ = tx.send(GutterJobResult::Blame { rel_path: path_for_worker, lines });
+        if let Some(handle) = wake {
+            handle.notify();
+        }
+    });
+}
+
+/// Drains completed async HEAD/blame payloads non-blockingly and refreshes `state.shell.w6.git_gutter`.
+pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
+    let mut changed = false;
+    let drained: Vec<GutterJobResult> = {
+        let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() else {
+            return false;
+        };
+        let mut items = Vec::new();
+        while let Ok(item) = guard.rx.try_recv() {
+            match &item {
+                GutterJobResult::HeadBlob { .. } => guard.in_flight_head = None,
+                GutterJobResult::Blame { .. } => guard.in_flight_blame = None,
+            }
+            items.push(item);
+        }
+        items
+    };
+    for item in drained {
+        match item {
+            GutterJobResult::HeadBlob { rel_path, text } => {
+                if let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() {
+                    guard.base_blob = text.map(|blob| (rel_path, blob));
+                }
+                changed |= recompute_active_gutter(state);
+            }
+            GutterJobResult::Blame { rel_path, lines } => {
+                if active_repo_rel_path(state).is_some_and(|(_, cur)| cur == rel_path) {
+                    state.shell.w6.blame_lines = lines;
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// Recomputes `state.shell.w6.git_gutter` from cached HEAD blob and current live buffer text.
+pub(crate) fn recompute_active_gutter(state: &mut WorkbenchState) -> bool {
+    let Some((_, rel_path)) = active_repo_rel_path(state) else {
+        return false;
+    };
+    let base_blob = state
+        .shell
+        .w6
+        .git_gutter_sync
+        .inner
+        .lock()
+        .ok()
+        .and_then(|g| g.base_blob.as_ref().filter(|(p, _)| p == &rel_path).map(|(_, b)| b.clone()));
+    let Some(base_text) = base_blob else {
+        return false;
+    };
+    let current = state.controller.try_borrow().ok().and_then(|c| {
+        let tab = c.active_tab()?;
+        let text = tab
+            .buffer()
+            .read_bounded_text_window(ByteOffset::ZERO, MAX_BOUNDED_WINDOW_BYTES)
+            .ok()?;
+        Some(text)
+    });
+    let Some(cur_text) = current else {
+        return false;
+    };
+    let snap = compute_gutter_snapshot(0, 0, &base_text, &cur_text);
+    let changed = state.shell.w6.git_gutter.as_ref() != Some(&snap);
+    state.shell.w6.git_gutter = Some(snap);
+    changed
+}
+
+/// Emits the Gutter Word-Diff popover with live Prev/Next/Close/Show Full Diff routes.
+pub(crate) fn emit_gutter_diff_popup_if_open(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    snap: Option<&GitGutterSnapshot>,
+) {
+    let (Some(hunk_idx), Some(snap)) = (context.shell.w6.gutter_popup_hunk, snap) else {
+        return;
+    };
+    let Some(hunk) = snap.hunks().get(hunk_idx) else {
+        return;
+    };
+    let actions = GutterPopupActions {
+        prev_hunk: Some(context.routes.w10.gutter_popup_op.bind(0)),
+        next_hunk: Some(context.routes.w10.gutter_popup_op.bind(1)),
+        revert_hunk: Some(context.routes.w10.gutter_popup_op.bind(2)),
+        show_full_diff: Some(context.routes.command.bind(Command::OpenGitLog.raw())),
+    };
+    emit_gutter_popup(writer, context, node, hunk, hunk_idx, snap.hunks().len(), actions);
+}
+
+fn active_repo_rel_path(state: &WorkbenchState) -> Option<(PathBuf, String)> {
+    let c = state.controller.try_borrow().ok()?;
+    let rel = c.active_display_path()?;
+    if rel.is_empty() || rel.starts_with("untitled") {
+        return None;
+    }
+    let root = PathBuf::from(c.workspace_root_str());
+    Some((root, rel.replace('\\', "/")))
+}
+
+fn diff_lines_lcs(base: &[&str], cur: &[&str]) -> (BTreeMap<u64, GitLineStatus>, Vec<GitHunkInfo>) {
+    let m = base.len();
+    let n = cur.len();
+    let cols = n + 1;
+    let mut dp = vec![0_u32; (m + 1) * cols];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i * cols + j] = if base[i] == cur[j] {
+                dp[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+            };
+        }
+    }
+    let (mut i, mut j) = (0_usize, 0_usize);
+    let mut statuses = BTreeMap::new();
+    let mut hunks = Vec::new();
+    while i < m || j < n {
+        if i < m && j < n && base[i] == cur[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let (bi0, cj0) = (i, j);
+        while (i < m || j < n) && !(i < m && j < n && base[i] == cur[j]) {
+            if i < m && (j == n || dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        push_hunk(&base[bi0..i], &cur[cj0..j], cj0, &mut statuses, &mut hunks);
+    }
+    (statuses, hunks)
+}
+
+fn diff_lines_linear(base: &[&str], cur: &[&str]) -> (BTreeMap<u64, GitLineStatus>, Vec<GitHunkInfo>) {
+    let mut statuses = BTreeMap::new();
+    let mut hunks = Vec::new();
+    let common = base.len().min(cur.len());
+    for idx in 0..common {
+        if base[idx] != cur[idx] {
+            let line = (idx + 1) as u64;
+            statuses.insert(line, GitLineStatus::Modified);
+            hunks.push(GitHunkInfo {
+                start_line: line,
+                end_line: line,
+                status: GitLineStatus::Modified,
+                removed_lines: vec![base[idx].to_owned()],
+                added_lines: vec![cur[idx].to_owned()],
+            });
+        }
+    }
+    if cur.len() > base.len() {
+        push_hunk(&[], &cur[common..], common, &mut statuses, &mut hunks);
+    } else if base.len() > cur.len() {
+        push_hunk(&base[common..], &[], common, &mut statuses, &mut hunks);
+    }
+    (statuses, hunks)
+}
+
+fn push_hunk(
+    removed: &[&str],
+    added: &[&str],
+    cur_start_0: usize,
+    statuses: &mut BTreeMap<u64, GitLineStatus>,
+    hunks: &mut Vec<GitHunkInfo>,
+) {
+    let status = match (removed.is_empty(), added.is_empty()) {
+        (true, false) => GitLineStatus::Added,
+        (false, true) => GitLineStatus::Deleted,
+        _ => GitLineStatus::Modified,
+    };
+    let start_line = (cur_start_0 + 1) as u64;
+    let end_line = if added.is_empty() {
+        start_line
+    } else {
+        (cur_start_0 + added.len()) as u64
+    };
+    for line in start_line..=end_line {
+        statuses.insert(line, status);
+    }
+    hunks.push(GitHunkInfo {
+        start_line,
+        end_line,
+        status,
+        removed_lines: removed.iter().map(|s| (*s).to_owned()).collect(),
+        added_lines: added.iter().map(|s| (*s).to_owned()).collect(),
+    });
+}

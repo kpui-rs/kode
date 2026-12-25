@@ -7,6 +7,7 @@ mod find_bar;
 pub(crate) mod find_card;
 pub(crate) mod folding_minimap;
 mod gutter_bars;
+pub(crate) mod gutter_diff;
 pub(crate) mod gutter_diff_popup;
 mod helpers;
 mod highlight_styles;
@@ -260,20 +261,7 @@ fn emit_editor_overlays_after_strips(
     node: kpui::prelude::NodeKey,
     overlay: &EditorOverlayInput<'_>,
 ) {
-    if let Some(hunk_idx) = context.shell.w6.gutter_popup_hunk
-        && let Some(snap) = overlay.git_gutter
-        && let Some(hunk) = snap.hunks().get(hunk_idx)
-    {
-        gutter_diff_popup::emit(
-            writer,
-            context,
-            node.child(90),
-            hunk,
-            hunk_idx,
-            snap.hunks().len(),
-            gutter_diff_popup::GutterPopupActions::default(),
-        );
-    }
+    gutter_diff::emit_gutter_diff_popup_if_open(writer, context, node.child(90), overlay.git_gutter);
     if let Some(find_props) = overlay.find_bar {
         find_card::emit_find_card_live(writer, context, find_props, overlay.split_width_px);
     } else if context.shell.w6.find_open {

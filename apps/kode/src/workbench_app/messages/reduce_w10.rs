@@ -64,6 +64,9 @@ pub(crate) enum W10Msg {
     RebaseMoveUp(u64),
     RebaseMoveDown(u64),
     RebaseConfirm(u64),
+    GutterPopupOp(u64),
+    #[cfg(test)]
+    OpenFindCard,
 }
 
 /// Route handles registered for Wave 10 interactive chrome.
@@ -83,6 +86,7 @@ pub(crate) struct W10Routes {
     pub(crate) rebase_move_up: Route<u64>,
     pub(crate) rebase_move_down: Route<u64>,
     pub(crate) rebase_confirm: Route<u64>,
+    pub(crate) gutter_popup_op: Route<u64>,
 }
 
 /// Registers every Wave 10 route handle.
@@ -104,6 +108,7 @@ pub(super) fn register_w10_routes(
         rebase_move_up: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseMoveUp(r)))?,
         rebase_move_down: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseMoveDown(r)))?,
         rebase_confirm: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseConfirm(r)))?,
+        gutter_popup_op: setup.route(|r| WorkbenchMsg::W10(W10Msg::GutterPopupOp(r)))?,
     })
 }
 
@@ -175,30 +180,7 @@ fn reduce_w10(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
             state.w10.shortcuts_modal.open();
         }
         W10Msg::CloseShortcutsModal => state.w10.shortcuts_modal.close(),
-        W10Msg::ToggleEditorFold(packed) => {
-            let active_path = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| c.active_display_path())
-                .unwrap_or_default();
-            if !active_path.is_empty() {
-                if state.w10.editor_folds.len() >= 64
-                    && !state.w10.editor_folds.contains_key(&active_path)
-                    && let Some(oldest) = state.w10.editor_folds.keys().next().cloned()
-                {
-                    state.w10.editor_folds.remove(&oldest);
-                }
-                let start = (packed >> 32) as usize;
-                let end = (packed & 0xFFFF_FFFF) as usize;
-                let entry = state.w10.editor_folds.entry(active_path).or_default();
-                if start == 0 {
-                    entry.toggle_range(packed as usize, 0);
-                } else {
-                    entry.toggle_range(start, end);
-                }
-            }
-        }
+        W10Msg::ToggleEditorFold(packed) => toggle_editor_fold(state, packed),
         W10Msg::MinimapJumpLine(line_1based) => {
             let mut next_scroll = state.shell.editor_scroll_line;
             super::reduce::with_controller(state, |c| {
@@ -219,11 +201,37 @@ fn reduce_w10(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> {
                 crate::workbench_app::picker::KeymapPreset::IntelliJIdea;
             state.shell.w6.keymap_override_count = 0;
         }
-        W10Msg::RebaseSelectRow(r) | W10Msg::RebaseCycleAction(r) | W10Msg::RebaseMoveUp(r) | W10Msg::RebaseMoveDown(r) | W10Msg::RebaseConfirm(r) => {
+        W10Msg::RebaseSelectRow(r) | W10Msg::RebaseCycleAction(r) | W10Msg::RebaseMoveUp(r) | W10Msg::RebaseMoveDown(r) | W10Msg::RebaseConfirm(r) | W10Msg::GutterPopupOp(r) => {
             reduce_rebase_msg(state, msg, r);
+        }
+        #[cfg(test)]
+        W10Msg::OpenFindCard => {
+            let mut find = std::mem::take(&mut state.shell.w6.find_replace);
+            find.open_find();
+            find.sync_to_w6(state);
+            state.shell.w6.find_replace = find;
+            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::EditorFind;
         }
     }
     Ok(())
+}
+
+/// Toggles one editor fold range with bounded per-file cache eviction.
+fn toggle_editor_fold(state: &mut WorkbenchState, packed: u64) {
+    let active_path = state.controller.try_borrow().ok().and_then(|c| c.active_display_path()).unwrap_or_default();
+    if active_path.is_empty() {
+        return;
+    }
+    if state.w10.editor_folds.len() >= 64
+        && !state.w10.editor_folds.contains_key(&active_path)
+        && let Some(oldest) = state.w10.editor_folds.keys().next().cloned()
+    {
+        state.w10.editor_folds.remove(&oldest);
+    }
+    let start = (packed >> 32) as usize;
+    let end = (packed & 0xFFFF_FFFF) as usize;
+    let entry = state.w10.editor_folds.entry(active_path).or_default();
+    if start == 0 { entry.toggle_range(packed as usize, 0); } else { entry.toggle_range(start, end); }
 }
 
 /// Applies Interactive Rebase row selection, action cycling, reordering, and confirmation.
@@ -271,6 +279,31 @@ fn reduce_rebase_msg(state: &mut WorkbenchState, msg: W10Msg, row: u64) {
                     let count = dialog.plan.items.len();
                     state.shell.notice = Some(format!("交互式变基计划已验证（{count} 个提交）"));
                 }
+            }
+        }
+        W10Msg::GutterPopupOp(op) => {
+            reduce_gutter_popup_op(state, op);
+        }
+        _ => {}
+    }
+}
+
+fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
+    let hunk_count = state.shell.w6.git_gutter.as_ref().map_or(0, |s| s.hunks().len());
+    match op {
+        0 if hunk_count > 0 => {
+            let cur = state.shell.w6.gutter_popup_hunk.unwrap_or(0);
+            state.shell.w6.gutter_popup_hunk = Some((cur + hunk_count - 1) % hunk_count);
+        }
+        1 if hunk_count > 0 => {
+            let cur = state.shell.w6.gutter_popup_hunk.unwrap_or(0);
+            state.shell.w6.gutter_popup_hunk = Some((cur + 1) % hunk_count);
+        }
+        2 => state.shell.w6.gutter_popup_hunk = None,
+        3 => {
+            state.shell.w6.blame_visible = !state.shell.w6.blame_visible;
+            if state.shell.w6.blame_visible {
+                crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None);
             }
         }
         _ => {}

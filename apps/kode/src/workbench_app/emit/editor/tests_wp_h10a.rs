@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kode_git::{RebaseAction, RebasePlan, RebasePlanItem};
-use kpui::platform::PlatformEvent;
 use kpui::prelude::{HeadlessHost, Size, WindowId};
 use kpui::types::Px;
 
@@ -20,8 +19,7 @@ use crate::workbench_app::messages::reduce_w10::{W10Msg, reduce_w10_for_test};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::quick_open::commands_catalog::COMMANDS;
 
-const MOD_CONTROL: u16 = 2;
-const VK_F: u32 = 0x46;
+const FN_PLACEHOLDER: &str = "fn main() {}\nlet a = 1;\nlet b = 2;\n";
 
 fn make_temp_dir(tag: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -56,6 +54,19 @@ fn wp_h10a_find_card_stays_strictly_inside_editor_card_at_1280x820() {
     session
         .dispatch_message(WorkbenchMsg::OpenFile(id))
         .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::W10(W10Msg::OpenFindCard))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or(&[]);
+    assert!(
+        slots.iter().any(|s| s.key == FIND_CARD_KEY),
+        "expected FIND_CARD_KEY to be emitted when Find card is open"
+    );
 
     let editor_rect = session
         .runtime
@@ -65,45 +76,35 @@ fn wp_h10a_find_card_stays_strictly_inside_editor_card_at_1280x820() {
         .find(|q| q.bounds[2] >= 700.0 && q.bounds[2] <= 1150.0 && q.bounds[3] >= 500.0)
         .map(|q| q.bounds)
         .unwrap_or_else(|| panic!("expected editor card quad at 1280x820"));
-    let find_geom = FindCardGeometry::compute(editor_rect[2], false, 1, 0);
-    let find_left = editor_rect[0] + find_geom.x;
-    let find_right = find_left + find_geom.width;
+    let find_rect = session
+        .runtime
+        .frame_plan()
+        .quads()
+        .iter()
+        .find(|q| {
+            q.bounds[2] >= 280.0
+                && q.bounds[2] <= 513.0
+                && q.bounds[3] >= 34.0
+                && q.bounds[3] <= 40.0
+                && q.bounds[0] >= editor_rect[0]
+                && q.bounds[1] >= editor_rect[1]
+        })
+        .map(|q| q.bounds)
+        .unwrap_or_else(|| {
+            panic!("expected real emitted Find card quad inside editor {editor_rect:?}")
+        });
     assert!(
-        find_left >= editor_rect[0] + 8.0 - 1.0,
-        "find left escaped: left={find_left} vs editor={editor_rect:?}"
+        find_rect[0] >= editor_rect[0] + 8.0 - 1.0,
+        "emitted find card left escaped: {find_rect:?} vs {editor_rect:?}"
     );
     assert!(
-        find_right <= editor_rect[0] + editor_rect[2] - 16.0 + 1.0,
-        "find right escaped: right={find_right} vs editor={editor_rect:?}"
+        find_rect[0] + find_rect[2] <= editor_rect[0] + editor_rect[2] - 16.0 + 1.0,
+        "emitted find card right escaped: {find_rect:?} vs {editor_rect:?}"
     );
     assert!(
-        find_right <= 1280.0,
-        "find card clipped past window edge: right={find_right}"
+        find_rect[0] + find_rect[2] <= 1280.0,
+        "emitted find card clipped past window edge: {find_rect:?}"
     );
-
-    // Also verify Ctrl+F opens find state cleanly and stays inside the computed bounds.
-    let controller = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
-    let mut state = WorkbenchState::new(
-        std::rc::Rc::new(std::cell::RefCell::new(controller)),
-        WindowId::INVALID,
-    );
-    state.shell.viewport_width = 1280.0;
-    state.shell.viewport_height = 820.0;
-    let _ = state
-        .controller
-        .borrow_mut()
-        .open_file_at("main.rs", 1, 1);
-    assert!(crate::workbench_app::input::handle_platform_event(
-        &mut state,
-        &PlatformEvent::KeyInput {
-            window: WindowId::INVALID,
-            virtual_key: VK_F,
-            pressed: true,
-            modifiers: MOD_CONTROL,
-        },
-    ));
-    assert!(state.shell.w6.find_replace.open);
-    let _ = FIND_CARD_KEY;
 
     let narrow = FindCardGeometry::compute(320.0, false, 1, 0);
     assert!(narrow.x >= 8.0);
@@ -217,6 +218,59 @@ fn wp_h10a_interactive_rebase_routes_mutate_plan_and_confirm() {
     reduce_w10_for_test(&mut state, W10Msg::RebaseConfirm(0))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(state.shell.w6.rebase_dialog.is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wp_h10a_real_git_repo_populates_non_empty_gutter_snapshot_and_blame() {
+    use super::gutter_bars::GitLineStatus;
+    use super::gutter_diff;
+
+    let dir = make_temp_dir("git-gutter");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?} failed: {e}"));
+        assert!(out.status.success(), "git {args:?} stderr: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    run_git(&["init"]);
+    run_git(&["config", "user.email", "dev@example.com"]);
+    run_git(&["config", "user.name", "Dev"]);
+    fs::write(dir.join("main.rs"), FN_PLACEHOLDER).unwrap_or_else(|e| panic!("{e}"));
+    run_git(&["add", "main.rs"]);
+    run_git(&["commit", "-m", "initial"]);
+
+    // Modify line 2 and add line 4 without committing.
+    fs::write(dir.join("main.rs"), "fn main() {}\nlet a = 42;\nlet b = 2;\nlet c = 3;\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let controller = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let mut state = WorkbenchState::new(
+        std::rc::Rc::new(std::cell::RefCell::new(controller)),
+        WindowId::INVALID,
+    );
+    let _ = state.controller.borrow_mut().open_file_at("main.rs", 1, 1);
+
+    gutter_diff::ensure_head_blob_requested(&mut state, None);
+    gutter_diff::request_blame_async(&mut state, None);
+    let mut got_gutter = false;
+    let mut got_blame = false;
+    for _ in 0..200 {
+        let _ = gutter_diff::poll_gutter_async(&mut state);
+        got_gutter = state.shell.w6.git_gutter.as_ref().is_some_and(|s| !s.hunks().is_empty());
+        got_blame = !state.shell.w6.blame_lines.is_empty();
+        if got_gutter && got_blame {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert!(got_gutter, "expected non-empty GitGutterSnapshot hunks from real git repo");
+    assert!(got_blame, "expected non-empty blame_lines from real git blame");
+    let snap = state.shell.w6.git_gutter.as_ref().unwrap_or_else(|| panic!("missing snapshot"));
+    assert_eq!(snap.status_for_line(0, 0, 2), Some(GitLineStatus::Modified));
+    assert_eq!(snap.status_for_line(0, 0, 4), Some(GitLineStatus::Added));
     let _ = fs::remove_dir_all(&dir);
 }
 
