@@ -47,10 +47,12 @@ pub(crate) fn emit_with_context_menu(
 ) {
     let node = key("kode/project/tree");
     let rows = compact_tree_rows(&context.view.explorer_rows);
-    let visible_rows = context.view.pane_heights.explorer_visible_rows(
+    let visible_rows = context.view.pane_heights.side_panel_visible_rows(
+        context.view.pane_heights.explorer_tree_px,
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,
+        0.0,
         ROW_HEIGHT_PX,
     );
     let track_height_px = (visible_rows as f32 * ROW_HEIGHT_PX).max(0.0);
@@ -69,7 +71,15 @@ pub(crate) fn emit_with_context_menu(
             emit_row(writer, context, row, secondary_route);
         }
         if let Some(thumb) = overlay_thumb {
-            let track_x = (LEFT_DOCK
+            let live_left_w = context.w10.map_or(LEFT_DOCK, |w10| {
+                let vis = crate::workbench_app::shell_state::SideDockVisibility {
+                    left: context.left_visible,
+                    right: context.right_visible,
+                };
+                w10.layout_prefs
+                    .effective_left_width(context.viewport.width.0, vis)
+            });
+            let track_x = (live_left_w
                 - crate::workbench_app::emit::scrollbar::SCROLLBAR_TRACK_WIDTH_PX)
                 .max(0.0);
             crate::workbench_app::emit::scrollbar::emit_overlay_scrollbar(

@@ -277,17 +277,19 @@ impl WorkbenchState {
         } else {
             kode_core::services::WorkspaceTrust::Untrusted
         };
+        let shell = ShellState::default();
+        let w10 = reduce_w10::W10State::from_settings(&shell.settings);
         Self {
             controller,
             paths: Rc::new(RefCell::new(PathInterner::default())),
-            shell: ShellState::default(),
+            shell,
             window_id,
             pending_commands: Vec::new(),
             lsp_bridge: super::lsp_bridge::LspBridge::new(trust),
             amend_draft: super::controller::git_commit::quick_ops::AmendDraftState::default(),
             ime_composing: false,
             ime_composition: None,
-            w10: reduce_w10::W10State::default(),
+            w10,
         }
     }
 }

@@ -47,6 +47,17 @@ impl Default for W10State {
     }
 }
 
+impl W10State {
+    /// Initializes Wave 10 state with persisted layout preferences hydrated from user settings.
+    pub(crate) fn from_settings(settings: &crate::workbench_app::shell_state::SettingsState) -> Self {
+        Self {
+            layout_prefs: PersistedLayoutPrefs::from_settings_state(settings),
+            layout_hydrated: true,
+            ..Self::default()
+        }
+    }
+}
+
 /// Typed Wave 10 messages multiplexed through `WorkbenchMsg::W10`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum W10Msg {

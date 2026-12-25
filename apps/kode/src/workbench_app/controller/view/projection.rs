@@ -200,9 +200,14 @@ impl KodeWorkbench {
             rows
         });
         let total = rows.len();
-        let visible_rows =
-            self.pane_heights
-                .explorer_visible_rows(viewport_height, drawer, diff_toolbar, 26.0);
+        let visible_rows = self.pane_heights.side_panel_visible_rows(
+            self.pane_heights.explorer_tree_px,
+            viewport_height,
+            drawer,
+            diff_toolbar,
+            0.0,
+            26.0,
+        );
         let vp = crate::workbench_app::shell_state::ListViewport::new(
             scroll_offset,
             visible_rows,

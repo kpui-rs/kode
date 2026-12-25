@@ -1,17 +1,18 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Single source of truth for Kode v5 compact three-bar rounded-panel layout geometry.
+//! Canonical Kode v5 layout metrics and topbar `WM_NCHITTEST` control mapping.
 //!
-//! All emission, `WM_NCHITTEST` control mapping, splitter hit testing, scroll routing, and
-//! tooltip targeting consume `LayoutGeometry::compute` so visual bounds and interactive hit
-//! regions can never drift apart.
+//! Splitter drags, wheel routing, row counts, and tooltips now consume KPUI's real committed
+//! `EventCtx` node bounds and node-level events (never `LayoutGeometry::compute` guesses).
 
 use kpui::prelude::{DevicePx, Point, Px, Rect, ScaleFactor, Size};
 use kpui::types::WindowControlArea;
 
 use crate::theme::metrics;
+#[cfg(test)]
 use crate::workbench_app::input::splitters::SplitterId;
+#[cfg(test)]
 use crate::workbench_app::layout_prefs::PersistedLayoutPrefs;
 
 /// Default initial window size in logical pixels.
@@ -22,13 +23,13 @@ pub(crate) const DEFAULT_WINDOW: (f32, f32) = (metrics::DEFAULT_WINDOW_W, metric
 pub(crate) const MIN_WINDOW: (f32, f32) = (metrics::MIN_WINDOW_W, metrics::MIN_WINDOW_H);
 /// Re-exported canonical v5 shell metrics from `crate::theme::metrics`.
 pub(crate) use crate::theme::metrics::{
-    BUTTON_GAP, EDITOR_MIN_H, EDITOR_MIN_W, GIT_LOG_DEFAULT, GIT_LOG_MIN, LEFT_DOCK, LEFT_DOCK_MAX,
+    BUTTON_GAP, EDITOR_MIN_H, EDITOR_MIN_W, GIT_LOG_DEFAULT, LEFT_DOCK, LEFT_DOCK_MAX,
     LEFT_DOCK_MIN, PANEL_GAP, RADIUS_PANEL, RADIUS_ROW, RIGHT_DOCK, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN,
     STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TAB_HEIGHT, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR,
     TREE_ROW, WIN_BTN, WIN_RIGHT_INSET,
 };
 #[cfg(test)]
-pub(crate) use crate::theme::metrics::WIN_CONTROLS_W;
+pub(crate) use crate::theme::metrics::{GIT_LOG_MIN, WIN_CONTROLS_W};
 /// Single-tool dock header height in logical pixels.
 pub(crate) const PANEL_HEADER_H: f32 = 30.0;
 /// Gap between topbar action icons (search/settings) and the window control cluster.
@@ -41,6 +42,7 @@ pub(crate) const LEFT_CONTROLS_COMPACT_MAX: f32 = 216.0;
 pub(crate) const COMPACT_BRANCH_THRESHOLD: f32 = 640.0;
 
 /// Inputs affecting responsive panel geometry without mutating persisted preferences.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GeometryInput {
     pub(crate) maximized: bool,
@@ -51,6 +53,7 @@ pub(crate) struct GeometryInput {
     pub(crate) collapse_progress: f32,
 }
 
+#[cfg(test)]
 impl Default for GeometryInput {
     fn default() -> Self {
         Self {
@@ -64,7 +67,42 @@ impl Default for GeometryInput {
     }
 }
 
+/// Computes Z-ordered topbar `WindowControlArea` regions directly from window-control metrics.
+#[must_use]
+pub(crate) fn topbar_control_hit_regions(
+    viewport: Size<Px>,
+    scale_factor: ScaleFactor,
+    maximized: bool,
+) -> Vec<(Rect<DevicePx>, WindowControlArea)> {
+    let vw = viewport.width.0.max(0.0);
+    let top_h = TOP_BAR.min(viewport.height.0.max(0.0));
+    let (window_controls, search_button, settings_button) =
+        compute_topbar_right(vw, top_h, maximized);
+    let scale = scale_factor.value();
+    if !scale.is_finite() || scale <= 0.0 || vw <= 0.0 {
+        return Vec::new();
+    }
+    let main_w = STRIPE_W.min(vw);
+    let left_w = (if vw >= COMPACT_BRANCH_THRESHOLD {
+        LEFT_CONTROLS_WIDE_MAX
+    } else {
+        LEFT_CONTROLS_COMPACT_MAX
+    })
+    .min(search_button.origin.x.0)
+    .max(main_w);
+    vec![
+        (to_device(rect(0.0, 0.0, vw, top_h), scale), WindowControlArea::Drag),
+        (to_device(rect(0.0, 0.0, left_w, top_h), scale), WindowControlArea::None),
+        (to_device(search_button, scale), WindowControlArea::None),
+        (to_device(settings_button, scale), WindowControlArea::None),
+        (to_device(window_controls[0], scale), WindowControlArea::Minimize),
+        (to_device(window_controls[1], scale), WindowControlArea::Maximize),
+        (to_device(window_controls[2], scale), WindowControlArea::Close),
+    ]
+}
+
 /// Complete logical-pixel layout snapshot derived once per state or viewport change.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LayoutGeometry {
     pub(crate) viewport: Size<Px>,
@@ -84,6 +122,7 @@ pub(crate) struct LayoutGeometry {
     pub(crate) splitters: [Option<(SplitterId, Rect<Px>)>; 3],
 }
 
+#[cfg(test)]
 impl LayoutGeometry {
     /// Computes all frame bars, rounded panel bounds, window controls, and 4px splitter seams.
     #[must_use]
@@ -254,12 +293,14 @@ fn compute_topbar_right(
     )
 }
 
+#[cfg(test)]
 struct BottomSplit {
     upper_h: f32,
     dock: Option<Rect<Px>>,
     splitter: Option<(SplitterId, Rect<Px>)>,
 }
 
+#[cfg(test)]
 struct UpperSplit {
     left_dock: Option<Rect<Px>>,
     right_dock: Option<Rect<Px>>,
@@ -268,6 +309,7 @@ struct UpperSplit {
     right_splitter: Option<(SplitterId, Rect<Px>)>,
 }
 
+#[cfg(test)]
 fn compute_bottom_split(
     x: f32,
     y: f32,
@@ -315,6 +357,7 @@ fn compute_bottom_split(
     }
 }
 
+#[cfg(test)]
 fn compute_upper_split(
     x: f32,
     y: f32,
@@ -381,6 +424,7 @@ fn compute_upper_split(
     }
 }
 
+#[cfg(test)]
 fn finite_non_neg(value: f32) -> f32 {
     if value.is_finite() { value.max(0.0) } else { 0.0 }
 }

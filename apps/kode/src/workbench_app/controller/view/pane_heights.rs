@@ -99,26 +99,7 @@ impl CommittedPaneHeights {
         win.range().len() as u64
     }
 
-    /// Computes visible Explorer rows strictly from committed `kode/project/tree` height.
-    #[must_use]
-    pub(crate) fn explorer_visible_rows(
-        self,
-        viewport_height: f32,
-        drawer: DrawerMode,
-        diff_toolbar: bool,
-        row_height_px: f32,
-    ) -> usize {
-        if drawer == DrawerMode::FullBody || !viewport_height.is_finite() || row_height_px <= 0.0 {
-            return 0;
-        }
-        let inner_px = self
-            .explorer_tree_px
-            .filter(|h| h.is_finite() && *h > 0.0)
-            .unwrap_or_else(|| fallback_side_body_px(viewport_height, drawer, diff_toolbar, 40.0));
-        uniform_visible_count(inner_px, row_height_px)
-    }
-
-    /// Computes visible rows for Outline, Commit, or Search using committed container height.
+    /// Computes visible rows for Explorer, Outline, Commit, or Search using committed container height.
     #[must_use]
     pub(crate) fn side_panel_visible_rows(
         self,
@@ -136,7 +117,8 @@ impl CommittedPaneHeights {
             .filter(|h| h.is_finite() && *h > 0.0)
             .map(|h| (h - header_overhead_px).max(row_height_px))
             .unwrap_or_else(|| {
-                fallback_side_body_px(viewport_height, drawer, diff_toolbar, header_overhead_px)
+                let fallback_overhead = header_overhead_px.max(40.0);
+                fallback_side_body_px(viewport_height, drawer, diff_toolbar, fallback_overhead)
             });
         uniform_visible_count(inner_px, row_height_px)
     }
@@ -149,15 +131,18 @@ impl CommittedPaneHeights {
         drawer: DrawerMode,
         diff_toolbar: bool,
     ) -> usize {
-        let bottom_h = self
-            .git_log_px
-            .filter(|h| h.is_finite() && *h > 0.0)
-            .unwrap_or_else(|| match drawer {
-                DrawerMode::Hidden => 332.0,
-                DrawerMode::Split => split_bottom_height(viewport_height, diff_toolbar),
-                DrawerMode::FullBody => (viewport_height - 66.0).max(240.0),
-            });
-        super::super::GitLogController::visible_graph_rows_for(bottom_h).max(10)
+        if let Some(h) = self.git_log_px.filter(|h| h.is_finite() && *h > 0.0) {
+            // `kode/git_log/root` includes filter bar (~32px) + pagination footer (~28px) + padding.
+            // Use the actual ~28px rendered commit row pitch so the final Bezier dot never touches the pagination footer.
+            let usable = (h - 72.0).max(28.0);
+            return (usable / 28.0).floor().max(1.0) as usize;
+        }
+        let bottom_h = match drawer {
+            DrawerMode::Hidden => 332.0,
+            DrawerMode::Split => split_bottom_height(viewport_height, diff_toolbar),
+            DrawerMode::FullBody => (viewport_height - 66.0).max(240.0),
+        };
+        super::super::GitLogController::visible_graph_rows_for(bottom_h).max(1)
     }
 
     /// Computes visible 22px terminal rows from real committed `kode/terminal/root` height.
@@ -296,7 +281,7 @@ mod tests {
             ..CommittedPaneHeights::default()
         };
         assert_eq!(
-            heights.explorer_visible_rows(820.0, DrawerMode::Hidden, false, 26.0),
+            heights.side_panel_visible_rows(heights.explorer_tree_px, 820.0, DrawerMode::Hidden, false, 0.0, 26.0),
             20
         );
         assert_eq!(
