@@ -8,7 +8,7 @@ use kpui::kernel::RegisterError;
 use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, Edges, PaintStyle, Px, Sizing, StyleEntry, StyleId, ValueState,
 };
-use kpui::style::{AlignItems, JustifyContent};
+use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::Color;
 
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
@@ -87,81 +87,64 @@ fn register_surfaces(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<SurfaceStyles, RegisterError> {
-    Ok((
-        container(
-            setup,
-            row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch)
-                .with_gap(Px(PANEL_GAP)),
-            colors.frame,
-            colors.text_body,
-            Px(13.0),
-        )?,
-        card(
-            setup,
-            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
-            colors.card,
-            colors.text_body,
-            Px(13.0),
-            colors.divider,
-            Px(RADIUS_PANEL),
-        )?,
-        text_surface(
-            setup,
-            row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
-            colors.card,
-            colors.text_body,
-        )?,
-        container(
-            setup,
-            column(
-                grow_min_zero(),
-                grow_min_zero(),
-                Edges::new(Px(8.0), Px(0.0), Px(8.0), Px(0.0)),
-                AlignItems::Stretch,
-            ),
-            colors.card,
-            colors.text_body,
-            Px(14.0),
-        )?,
-        container(
-            setup,
-            row(grow(), fixed(22.0), no_padding(), AlignItems::Center),
-            Color::TRANSPARENT,
-            colors.text_body,
-            Px(14.0),
-        )?,
-        container(
-            setup,
-            row(grow(), fixed(22.0), no_padding(), AlignItems::Center),
-            colors.active_line,
-            colors.text_body,
-            Px(14.0),
-        )?,
-        container(
-            setup,
-            row(
-                fixed(62.0),
-                fixed(22.0),
-                Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)),
-                AlignItems::Center,
-            )
-            .with_justify_content(JustifyContent::End),
-            Color::TRANSPARENT,
-            colors.gutter_dim,
-            Px(14.0),
-        )?,
-        text_surface(
-            setup,
-            row(
-                grow(),
-                fixed(22.0),
-                Edges::new(Px(0.0), Px(16.0), Px(0.0), Px(6.0)),
-                AlignItems::Center,
-            ),
-            Color::TRANSPARENT,
-            colors.text_body,
-        )?,
-    ))
+    let clip = OverflowAxes::all(Overflow::Clip);
+    let area = container(
+        setup,
+        row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_gap(Px(PANEL_GAP)),
+        colors.frame,
+        colors.text_body,
+        Px(13.0),
+    )?;
+    let card_style = card(
+        setup,
+        column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip),
+        colors.card,
+        colors.text_body,
+        Px(13.0),
+        colors.divider,
+        Px(RADIUS_PANEL),
+    )?;
+    let surface = text_surface(
+        setup,
+        row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip),
+        colors.card,
+        colors.text_body,
+    )?;
+    let lines_col = container(
+        setup,
+        column(grow_min_zero(), grow_min_zero(), Edges::new(Px(8.0), Px(0.0), Px(8.0), Px(0.0)), AlignItems::Stretch).with_overflow(clip),
+        colors.card,
+        colors.text_body,
+        Px(14.0),
+    )?;
+    let row_style = container(
+        setup,
+        row(grow_min_zero(), fixed(22.0), no_padding(), AlignItems::Center).with_overflow(clip),
+        Color::TRANSPARENT,
+        colors.text_body,
+        Px(14.0),
+    )?;
+    let row_active = container(
+        setup,
+        row(grow_min_zero(), fixed(22.0), no_padding(), AlignItems::Center).with_overflow(clip),
+        colors.active_line,
+        colors.text_body,
+        Px(14.0),
+    )?;
+    let gutter = container(
+        setup,
+        row(fixed(62.0), fixed(22.0), Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(0.0)), AlignItems::Center).with_justify_content(JustifyContent::End),
+        Color::TRANSPARENT,
+        colors.gutter_dim,
+        Px(14.0),
+    )?;
+    let code_layer = text_surface(
+        setup,
+        row(grow_min_zero(), fixed(22.0), Edges::new(Px(0.0), Px(16.0), Px(0.0), Px(6.0)), AlignItems::Center).with_overflow(clip),
+        Color::TRANSPARENT,
+        colors.text_body,
+    )?;
+    Ok((area, card_style, surface, lines_col, row_style, row_active, gutter, code_layer))
 }
 
 /// Registers an editor surface style with the declarative text I-beam cursor.

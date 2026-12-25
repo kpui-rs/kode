@@ -127,7 +127,10 @@ fn go_to_line_parses_clamps_and_rejects_invalid_inputs() {
 #[test]
 fn command_palette_filters_chinese_titles_and_maps_actions() {
     assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+Shift+F"));
-    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+H"));
+    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+R"));
+    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+Shift+N"));
+    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+F12"));
+    assert!(COMMANDS.iter().any(|c| c.shortcut == "Ctrl+Alt+S"));
     assert!(COMMANDS.iter().any(|c| c.shortcut == "F12"));
 
     let save_matches = filter_commands("保存", 10);

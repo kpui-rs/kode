@@ -45,16 +45,12 @@ pub(crate) fn emit(
     writer.begin_container(card, context.styles.shell.controls.dialog);
     let width = crate::workbench_app::picker::picker_width_for(context.viewport.width.0);
     let offset_x = ((context.viewport.width.0 - width) * 0.5).max(8.0);
-    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
-        width,
-        0.0,
+    let _ = kpui::kit::Anchored::apply_fixed_width(
+        writer,
         offset_x,
         crate::workbench_app::picker::PICKER_TOP_OFFSET_PX,
-        kpui::prelude::LayoutOverrideFlags::FIXED_W
-            | kpui::prelude::LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+        width,
+    );
     writer.on_click(command_action(context, Command::Noop));
 
     emit_mode_pills(writer, context, card.child(1), state.mode(), &actions);

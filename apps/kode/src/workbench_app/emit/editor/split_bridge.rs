@@ -51,7 +51,7 @@ pub(crate) fn emit_from_context(
             find_matches: context.editor_find_matches,
             active_find: context.editor_active_find,
             bracket_pair: context.editor_bracket_pair,
-            git_gutter: None,
+            git_gutter: context.shell.w6.git_gutter.as_ref(),
             active_doc_rev: 0,
             active_repo_gen: 0,
             focus_action: Some(
@@ -78,7 +78,7 @@ pub(crate) fn emit_from_context(
             find_matches: &[],
             active_find: None,
             bracket_pair: None,
-            git_gutter: None,
+            git_gutter: context.shell.w6.git_gutter.as_ref(),
             active_doc_rev: 0,
             active_repo_gen: 0,
             focus_action: Some(

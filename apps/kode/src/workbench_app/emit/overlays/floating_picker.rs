@@ -43,15 +43,7 @@ pub(crate) fn emit_floating_picker(
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
     writer.on_click(dismiss);
     writer.begin_container(card, context.styles.shell.controls.dialog);
-    if let Ok(ov) = LayoutOverride::new_checked(
-        width,
-        0.0,
-        x,
-        PICKER_TOP_OFFSET_PX,
-        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    let _ = kpui::kit::Anchored::apply_fixed_width(writer, x, PICKER_TOP_OFFSET_PX, width);
     writer.on_click(command_action(context, Command::Noop));
 
     emit_input_bar(writer, context, card.child(1), state);

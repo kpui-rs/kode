@@ -437,33 +437,22 @@ fn emit_chip(
     text_button(writer, node, style, label, fg, action);
 }
 
-/// Emits the live floating Find & Replace card anchored at `(top: 8px, right: 20px)` using
-/// pre-registered chrome styles so no separate style-table allocation is required.
+/// Emits the live floating Find & Replace card anchored strictly inside the editor pane
+/// (`[editor_left + 8, editor_right - 16]`) using pre-registered chrome styles.
 pub(crate) fn emit_find_card_live(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     props: &super::find_bar::FindBarProps<'_>,
+    editor_width_override: Option<f32>,
 ) {
+    let editor_w = editor_width_override
+        .unwrap_or_else(|| super::helpers::compute_editor_surface_width(context))
+        .max(FIND_CARD_MIN_W + FIND_CARD_RIGHT_CLEARANCE_PX);
     let q_lines = props.query.split('\n').count();
     let r_lines = props.replacement.split('\n').count();
-    let geom = FindCardGeometry::compute(
-        context.viewport.width.0,
-        props.replace_open,
-        q_lines,
-        r_lines,
-    );
+    let geom = FindCardGeometry::compute(editor_w, props.replace_open, q_lines, r_lines);
     writer.begin_container(FIND_CARD_KEY, context.styles.shell.controls.dialog);
-    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
-        geom.width,
-        geom.height,
-        geom.x,
-        geom.y,
-        kpui::prelude::LayoutOverrideFlags::FIXED_W
-            | kpui::prelude::LayoutOverrideFlags::FIXED_H
-            | kpui::prelude::LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    let _ = kpui::kit::Anchored::apply_box(writer, geom.x, geom.y, geom.width, geom.height);
     super::find_bar::emit_find_replace_bar(writer, context, FIND_CARD_KEY.child(1), props);
     writer.end();
 }

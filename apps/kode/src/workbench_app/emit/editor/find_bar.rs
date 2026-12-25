@@ -63,7 +63,7 @@ pub(crate) fn emit_find_replace_bar(
     writer.container(find_node, context.styles.shell.editor.find_bar, |writer| {
         let clipped: String = props.query.chars().take(120).collect();
         let query_text = if props.query.is_empty() {
-            "查找… (Enter 下一个 · Shift+Enter 上一个 · Esc 关闭)"
+            "查找…"
         } else {
             clipped.as_str()
         };
@@ -112,7 +112,7 @@ fn emit_find_bar_controls(
         writer,
         context,
         find_node.child(10),
-        "大小写",
+        "Aa",
         props.case_sensitive,
         props.actions.toggle_case,
     );
@@ -120,7 +120,7 @@ fn emit_find_bar_controls(
         writer,
         context,
         find_node.child(11),
-        "全字",
+        "ab",
         props.whole_word,
         props.actions.toggle_whole_word,
     );
@@ -128,7 +128,7 @@ fn emit_find_bar_controls(
         writer,
         context,
         find_node.child(12),
-        "正则",
+        ".*",
         props.regex,
         props.actions.toggle_regex,
     );
@@ -136,14 +136,14 @@ fn emit_find_bar_controls(
         writer,
         context,
         find_node.child(13),
-        "上一个",
+        "↑",
         props.actions.prev_match,
     );
     emit_optional_button(
         writer,
         context,
         find_node.child(14),
-        "下一个",
+        "↓",
         props.actions.next_match,
     );
     if props.replace_open {
@@ -158,7 +158,7 @@ fn emit_find_bar_controls(
             writer,
             context,
             find_node.child(16),
-            "全部替换",
+            "全部",
             props.actions.replace_all,
         );
     }
@@ -166,7 +166,7 @@ fn emit_find_bar_controls(
         writer,
         context,
         find_node.child(17),
-        "关闭",
+        "×",
         props.actions.close,
     );
 }

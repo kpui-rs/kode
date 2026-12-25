@@ -7,6 +7,7 @@ mod find_bar;
 pub(crate) mod find_card;
 pub(crate) mod folding_minimap;
 mod gutter_bars;
+pub(crate) mod gutter_diff;
 pub(crate) mod gutter_diff_popup;
 mod helpers;
 mod highlight_styles;
@@ -16,6 +17,8 @@ pub(crate) mod split;
 mod split_bridge;
 pub(crate) mod tab_menu;
 pub(crate) mod tabs;
+#[cfg(test)]
+mod tests_wp_h10a;
 
 #[allow(unused_imports, reason = "Find/Replace overlay hooks")]
 pub(crate) use self::find_bar::{FindBarActions, FindBarProps, emit_find_replace_bar};
@@ -99,11 +102,14 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                                 .flatten()
                         });
                     if let Some(snapshot) = md_split {
+                        let split_half_w =
+                            ((helpers::compute_editor_surface_width(context) - 4.0) * 0.5)
+                                .max(160.0);
                         writer.container(
                             key("kode/editor/md-split"),
                             context.styles.shell.editor.surface,
                             |writer| {
-                                emit_code(writer, context);
+                                emit_code_with_width(writer, context, Some(split_half_w));
                                 writer.begin_container(
                                     key("kode/editor/md-split-gap"),
                                     context.styles.shell.git_diff.diff_divider_v,
@@ -113,7 +119,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                             },
                         );
                     } else {
-                        emit_code(writer, context);
+                        emit_code_with_width(writer, context, None);
                     }
                 }
             }
@@ -133,10 +139,15 @@ pub(crate) struct EditorOverlayInput<'a> {
     pub(crate) active_repo_gen: u64,
     pub(crate) highlight_styles: Option<&'a EditorHighlightStyles>,
     pub(crate) find_bar: Option<&'a FindBarProps<'a>>,
+    pub(crate) split_width_px: Option<f32>,
 }
 
-/// Emits visible lines, empty states, optional minimap strip, and slim vertical scrollbar.
-fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+/// Emits code surface constrained to `split_width_px` when rendered inside Markdown Split.
+fn emit_code_with_width(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    split_width_px: Option<f32>,
+) {
     let find_state = &context.shell.w6.find_replace;
     let find_props = find_state.open.then(|| FindBarProps {
         query: find_state.query.as_str(),
@@ -159,15 +170,15 @@ fn emit_code(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             close: Some(command_action(context, Command::FindClose)),
         },
     });
-    let empty_gutter = GitGutterSnapshot::new(0, 0, std::collections::BTreeMap::new());
     let overlay = EditorOverlayInput {
         selection: context.editor_selection,
         find_matches: context.editor_find_matches,
         active_find: context.editor_active_find,
         bracket_pair: context.editor_bracket_pair,
-        git_gutter: Some(&empty_gutter),
+        git_gutter: context.shell.w6.git_gutter.as_ref(),
         highlight_styles: Some(&context.styles.editor_highlights),
         find_bar: find_props.as_ref(),
+        split_width_px,
         ..EditorOverlayInput::default()
     };
     emit_code_with_overlays(writer, context, &overlay);
@@ -239,13 +250,24 @@ pub(crate) fn emit_code_with_overlays(
         },
     );
     emit_editor_chrome_strips(writer, context, node);
+    emit_editor_overlays_after_strips(writer, context, node, overlay);
+    writer.end();
+}
+
+/// Emits active gutter diff popover and floating Find card strictly after chrome strips.
+fn emit_editor_overlays_after_strips(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: kpui::prelude::NodeKey,
+    overlay: &EditorOverlayInput<'_>,
+) {
+    gutter_diff::emit_gutter_diff_popup_if_open(writer, context, node.child(90), overlay.git_gutter);
     if let Some(find_props) = overlay.find_bar {
-        find_card::emit_find_card_live(writer, context, find_props);
+        find_card::emit_find_card_live(writer, context, find_props, overlay.split_width_px);
     } else if context.shell.w6.find_open {
         let find_props = FindBarProps::from_wave6_shell(context);
-        find_card::emit_find_card_live(writer, context, &find_props);
+        find_card::emit_find_card_live(writer, context, &find_props, overlay.split_width_px);
     }
-    writer.end();
 }
 
 /// Emits one physical line (or bounded wrapped segments) with active-line caret bar.
@@ -262,10 +284,8 @@ fn emit_line(
     fold_chevron: Option<(bool, usize)>,
 ) -> usize {
     let active = line.number == context.view.cursor_line;
-    let max_cols = visible_editor_columns(context);
-    let git_status = overlay.git_gutter.and_then(|snap| {
-        snap.status_for_line(overlay.active_doc_rev, overlay.active_repo_gen, line.number)
-    });
+    let max_cols = overlay.split_width_px.map_or_else(|| visible_editor_columns(context), helpers::visible_editor_columns_for_surface_width);
+    let git_status = overlay.git_gutter.and_then(|snap| snap.status_for_line(overlay.active_doc_rev, overlay.active_repo_gen, line.number));
     let line_overlays = LineOverlayRanges {
         selection: overlay.selection,
         find_matches: overlay.find_matches,
@@ -376,8 +396,9 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         row.node.child(1),
         context.styles.shell.editor.gutter,
         |writer| {
-            if let Some(status) = row.git_status {
-                gutter_bars::emit_gutter_bar(writer, row.node.child(7), status, row.hl_styles);
+            if let Some(status) = row.git_status { gutter_bars::emit_gutter_bar(writer, row.node.child(7), status, row.hl_styles); }
+            if context.shell.w6.blame_visible && let Some((_, info, now_secs)) = context.shell.w6.blame_lines.iter().find(|(ln, _, _)| *ln == row.line_number) {
+                blame_ui::emit_gutter_blame_cell(writer, context, row.node.child(9), info, *now_secs);
             }
             if row.show_number && context.shell.settings.line_numbers {
                 let number = row.line_number.to_string();
