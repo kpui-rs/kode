@@ -6,7 +6,58 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::codec::canonicalize_file_uri;
-use crate::protocol::LspRange;
+use crate::protocol::{DiagnosticsParams, LspRange};
+
+/// Typed diagnostic input for building [`DiagnosticsParams`] without exposing `serde_json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiagnosticInput {
+    /// LSP encoded range.
+    pub range: LspRange,
+    /// Optional severity (`1` Error, `2` Warning, `3` Info, `4` Hint).
+    pub severity: Option<u32>,
+    /// Optional diagnostic code string.
+    pub code: Option<String>,
+    /// Optional source provider name.
+    pub source: Option<String>,
+    /// Human-readable message text.
+    pub message: String,
+}
+
+impl DiagnosticsParams {
+    /// Builds [`DiagnosticsParams`] from typed [`DiagnosticInput`] items without exposing `serde_json`.
+    #[must_use]
+    pub fn from_typed(uri: String, version: Option<u64>, items: Vec<DiagnosticInput>) -> Self {
+        let diagnostics = items
+            .into_iter()
+            .map(|item| {
+                let mut obj = serde_json::Map::new();
+                obj.insert(
+                    "range".to_owned(),
+                    serde_json::json!({
+                        "start": { "line": item.range.start.line, "character": item.range.start.character },
+                        "end": { "line": item.range.end.line, "character": item.range.end.character }
+                    }),
+                );
+                if let Some(severity) = item.severity {
+                    obj.insert("severity".to_owned(), serde_json::json!(severity));
+                }
+                if let Some(code) = item.code {
+                    obj.insert("code".to_owned(), serde_json::json!(code));
+                }
+                if let Some(source) = item.source {
+                    obj.insert("source".to_owned(), serde_json::json!(source));
+                }
+                obj.insert("message".to_owned(), serde_json::json!(item.message));
+                serde_json::Value::Object(obj)
+            })
+            .collect();
+        Self {
+            uri,
+            version,
+            diagnostics,
+        }
+    }
+}
 
 /// Lightweight diagnostic entry merged across push and pull LSP channels.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
