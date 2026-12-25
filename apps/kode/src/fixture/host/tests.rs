@@ -344,3 +344,75 @@ fn statusbar_and_stripes_emit_real_layout_and_active_white_icon_at_1280x820() {
         kpui::prelude::ColorVal::literal(kpui::types::Color::WHITE)
     );
 }
+
+#[derive(Debug, Default)]
+struct SpriteRecordingHost {
+    uploads: Vec<(kpui::types::ScopeId, u16, u32, usize)>,
+    evictions: Vec<Vec<u16>>,
+    releases: Vec<kpui::types::ScopeId>,
+}
+
+impl RuntimeHost for SpriteRecordingHost {
+    fn viewport(&self) -> Size<Px> {
+        Size::new(Px(800.0), Px(600.0))
+    }
+    fn scale_factor(&self) -> ScaleFactor {
+        ScaleFactor::STANDARD_1X
+    }
+    fn handle_resize(&mut self, _: Size<Px>, _: ScaleFactor) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn handle_scale_factor_changed(&mut self, _: ScaleFactor) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn present(&mut self, _: &FramePlan) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn upload_sprite_pages(
+        &mut self,
+        scope: kpui::types::ScopeId,
+        pages: &[AtlasPageUpload<'_>],
+    ) -> Result<(), HostError> {
+        for page in pages {
+            self.uploads
+                .push((scope, page.page, page.generation, page.pixels.len()));
+        }
+        Ok(())
+    }
+    fn evict_sprite_pages(&mut self, pages: &[u16]) {
+        self.evictions.push(pages.to_vec());
+    }
+    fn release_sprite_pages(&mut self, scope: kpui::types::ScopeId) -> usize {
+        self.releases.push(scope);
+        1
+    }
+    fn capabilities(&self) -> HostCapabilities {
+        HostCapabilities::default()
+    }
+    fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
+        Ok(None)
+    }
+}
+
+impl HitTestHostExt for SpriteRecordingHost {}
+
+#[test]
+fn workbench_host_forwards_sprite_page_lifecycle_to_inner() {
+    let mut host = WorkbenchHost::new(SpriteRecordingHost::default(), WindowId::INVALID);
+    let scope = kpui::types::ScopeId::from_raw(7);
+    let pixels = [20u8, 100, 220, 255];
+    let upload = AtlasPageUpload {
+        page: 2,
+        generation: 3,
+        width: 1,
+        height: 1,
+        pixels: &pixels,
+    };
+    host.upload_sprite_pages(scope, &[upload])
+        .unwrap_or_else(|e| panic!("upload failed: {e}"));
+    host.evict_sprite_pages(&[2]);
+    assert_eq!(host.release_sprite_pages(scope), 1);
+    assert_eq!(host.inner.uploads, vec![(scope, 2, 3, 4)]);
+    assert_eq!(host.inner.evictions, vec![vec![2]]);
+    assert_eq!(host.inner.releases, vec![scope]);
+}

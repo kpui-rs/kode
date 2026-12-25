@@ -69,9 +69,14 @@ fn emit_block(
     copy_active: bool,
 ) {
     match block {
-        RichMarkdownBlock::Heading { text, .. } => {
+        RichMarkdownBlock::Heading { level, text, .. } => {
             let clean = strip_inline_md(text);
-            writer.text_styled(node, context.styles.text.title, &clean);
+            let style = if *level <= 2 {
+                context.styles.text.white
+            } else {
+                context.styles.text.accent
+            };
+            writer.text_styled(node, style, &clean);
         }
         RichMarkdownBlock::Paragraph { text, .. } => {
             let clean = strip_inline_md(text);
@@ -82,16 +87,7 @@ fn emit_block(
             text,
             task,
             ..
-        } => {
-            let marker = match task {
-                Some(true) => "☑",
-                Some(false) => "☐",
-                None if *ordered => "1.",
-                None => "•",
-            };
-            let label = format!("  {marker} {}", strip_inline_md(text));
-            writer.text_styled(node, context.styles.text.body, &label);
-        }
+        } => emit_list_item(writer, context, node, *ordered, text, *task),
         RichMarkdownBlock::Blockquote { text, .. } => {
             let label = format!("│ {}", strip_inline_md(text));
             writer.text_styled(node, context.styles.text.muted, &label);
@@ -152,6 +148,29 @@ fn emit_block(
     }
 }
 
+/// Emits a list or GFM task item without duplicating checkbox or bullet markers.
+fn emit_list_item(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    ordered: bool,
+    text: &str,
+    task: Option<bool>,
+) {
+    let clean = clean_list_item_text(text, task.is_some());
+    if clean.is_empty() && task.is_none() {
+        return;
+    }
+    let marker = match task {
+        Some(true) => "☑",
+        Some(false) => "☐",
+        None if ordered => "1.",
+        None => "•",
+    };
+    let label = format!("  {marker} {clean}");
+    writer.text_styled(node, context.styles.text.body, &label);
+}
+
 /// Strips raw inline Markdown emphasis/code markers (`**`, `__`, `` ` ``) for clean display.
 fn strip_inline_md(input: &str) -> String {
     input
@@ -161,6 +180,40 @@ fn strip_inline_md(input: &str) -> String {
         .trim_start_matches('#')
         .trim()
         .to_owned()
+}
+
+/// Strips redundant Markdown list markers and task checkboxes so icons never double up.
+fn clean_list_item_text(raw: &str, is_task: bool) -> String {
+    let trimmed = raw.trim_start();
+    let without_bullet = if let Some(rest) = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))
+    {
+        rest
+    } else if matches!(trimmed, "-" | "*" | "+") {
+        ""
+    } else {
+        let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0
+            && matches!(trimmed.as_bytes().get(digits), Some(b'.' | b')'))
+            && let Some(rest) = trimmed.get(digits + 1..)
+        {
+            rest.trim_start()
+        } else {
+            trimmed
+        }
+    };
+    let without_task = if is_task {
+        without_bullet
+            .strip_prefix("[x]")
+            .or_else(|| without_bullet.strip_prefix("[X]"))
+            .or_else(|| without_bullet.strip_prefix("[ ]"))
+            .map_or(without_bullet, str::trim_start)
+    } else {
+        without_bullet
+    };
+    strip_inline_md(without_task)
 }
 
 fn emit_toc_rail(
@@ -192,5 +245,21 @@ fn block_y_offset(block: &RichMarkdownBlock) -> f32 {
         | RichMarkdownBlock::CodeBlock { y, .. }
         | RichMarkdownBlock::Table { y, .. }
         | RichMarkdownBlock::Image { y, .. } => *y,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_list_item_text;
+
+    #[test]
+    fn cleans_redundant_list_and_task_markers() {
+        assert_eq!(clean_list_item_text("- [x] done item", true), "done item");
+        assert_eq!(clean_list_item_text("- [ ] todo item", true), "todo item");
+        assert_eq!(clean_list_item_text("* [X] upper check", true), "upper check");
+        assert_eq!(clean_list_item_text("[ ] bare task", true), "bare task");
+        assert_eq!(clean_list_item_text("- **bold** bullet", false), "bold bullet");
+        assert_eq!(clean_list_item_text("1. ordered item", false), "ordered item");
+        assert_eq!(clean_list_item_text("-", false), "");
     }
 }

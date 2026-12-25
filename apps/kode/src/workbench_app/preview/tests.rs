@@ -265,5 +265,19 @@ fn wp_h4_open_file_routed_opens_bmp_without_utf8_error() {
     assert_eq!(plan.retained_sprites().len(), 1);
     assert_eq!(plan.sprite_instances().len(), 1);
     assert_eq!(plan.sprite_instances()[0].atlas_uv, [0.0, 0.0, 1.0, 1.0]);
+    let bounds = plan.sprite_instances()[0].bounds;
+    assert_eq!((bounds[2], bounds[3]), (8.0, 8.0));
+    let preview_tab = kpui::prelude::NodeKey::from_str("kode/editor/tabbar")
+        .child(1)
+        .child(997_000);
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or_else(|| panic!("missing scope slots"));
+    assert!(
+        slots.iter().any(|slot| slot.key == preview_tab),
+        "expected synthetic preview tab for sample.bmp in tab bar"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
