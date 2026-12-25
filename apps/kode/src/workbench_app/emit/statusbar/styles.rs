@@ -99,9 +99,9 @@ impl StatusbarStyles {
             text_dim: intern_text(setup, colors.text_dim, false)?,
             picker_card: intern_picker_card(setup, colors)?,
             picker_row: intern_pill(setup, colors, Sizing::Percent(1.0), 8.0, JustifyContent::Start)?,
-            vim_pill_normal: intern_vim_pill(setup, colors.accent, Color::from_rgba8_unpremultiplied(0x4c, 0x9e, 0xff, 0x26), colors.accent)?,
-            vim_pill_insert: intern_vim_pill(setup, colors.git_a, Color::from_rgba8_unpremultiplied(0x73, 0xbd, 0x79, 0x26), colors.git_a)?,
-            vim_pill_visual: intern_vim_pill(setup, colors.warn, Color::from_rgba8_unpremultiplied(0xe0, 0xc2, 0x4c, 0x26), colors.warn)?,
+            vim_pill_normal: intern_vim_pill(setup, colors.accent, kpui::kit::with_alpha(colors.accent, 0x26 as f32 / 255.0), colors.accent)?,
+            vim_pill_insert: intern_vim_pill(setup, colors.git_a, kpui::kit::with_alpha(colors.git_a, 0x26 as f32 / 255.0), colors.git_a)?,
+            vim_pill_visual: intern_vim_pill(setup, colors.warn, kpui::kit::with_alpha(colors.warn, 0x26 as f32 / 255.0), colors.warn)?,
             vim_pill_command: intern_vim_pill(setup, colors.popup_border, colors.card_elevated, colors.text_body)?,
             vim_text_insert: intern_text(setup, colors.git_a, true)?,
             vim_text_command: intern_text(setup, colors.text_body, true)?,
@@ -143,6 +143,10 @@ fn intern_bar(
     )
 }
 
+const STEP_2: Px = Px(2.0); // TOKEN-ALLOW: compact statusbar picker row gap
+const STEP_3: Px = Px(3.0); // TOKEN-ALLOW: compact statusbar pill inline gap
+const FONT_MICRO: Px = Px(10.0); // TOKEN-ALLOW: breadcrumb chevron glyph size
+
 /// Registers the centered `22px` breadcrumb chevron separator slot.
 fn intern_breadcrumb_sep(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
@@ -161,7 +165,7 @@ fn intern_breadcrumb_sep(
             .with_paint(
                 PaintStyle::new()
                     .with_foreground(ColorVal::literal(colors.text_dim))
-                    .with_font_size(Px(10.0)),
+                    .with_font_size(FONT_MICRO),
             ),
     )
 }
@@ -196,7 +200,7 @@ fn intern_pill(
         .with_width(width)
         .with_height(fixed(STATUS_PILL_HEIGHT_PX))
         .with_padding(Edges::new(Px(0.0), Px(pad_x), Px(0.0), Px(pad_x)))
-        .with_gap(Px(3.0))
+        .with_gap(STEP_3)
         .with_align_items(AlignItems::Center)
         .with_justify_content(justify);
     let variants = VariantSet::new()
@@ -256,6 +260,8 @@ fn intern_picker_card(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let sp = kpui::style::tokens::SpacingScale::default();
+    let rad = kpui::style::tokens::RadiusScale::default();
     intern(
         setup,
         StyleEntry::new()
@@ -263,8 +269,8 @@ fn intern_picker_card(
                 LayoutStyle::new()
                     .with_display(kpui::prelude::DisplayMode::FlexCol)
                     .with_width(fixed(200.0))
-                    .with_padding(Edges::all(Px(6.0)))
-                    .with_gap(Px(2.0)),
+                    .with_padding(Edges::all(sp.s6()))
+                    .with_gap(STEP_2),
             )
             .with_paint(
                 PaintStyle::new()
@@ -272,7 +278,7 @@ fn intern_picker_card(
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(colors.popup_border))
                     .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(8.0)))
+                    .with_corner_radii(Corners::all(rad.lg()))
                     .with_font_size(Px(META_FONT_PX))
                     .with_font_features(FontFeatures::TNUM),
             ),
@@ -286,6 +292,8 @@ fn intern_vim_pill(
     bg: Color,
     fg: Color,
 ) -> Result<StyleId, RegisterError> {
+    let sp = kpui::style::tokens::SpacingScale::default();
+    let fs = kpui::style::tokens::FontScale::default();
     intern(
         setup,
         StyleEntry::new()
@@ -293,7 +301,7 @@ fn intern_vim_pill(
                 LayoutStyle::new()
                     .with_width(Sizing::FitContent)
                     .with_height(fixed(18.0))
-                    .with_padding(Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)))
+                    .with_padding(Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()))
                     .with_align_items(AlignItems::Center)
                     .with_justify_content(JustifyContent::Center),
             )
@@ -304,7 +312,7 @@ fn intern_vim_pill(
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(Px(STATUS_PILL_RADIUS_PX)))
-                    .with_font_size(Px(11.0))
+                    .with_font_size(fs.xs())
                     .with_font_features(FontFeatures::TNUM),
             ),
     )
@@ -315,6 +323,7 @@ fn intern_vim_ex_bar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let sp = kpui::style::tokens::SpacingScale::default();
     intern(
         setup,
         StyleEntry::new()
@@ -322,7 +331,7 @@ fn intern_vim_ex_bar(
                 LayoutStyle::new()
                     .with_width(Sizing::FitContent)
                     .with_height(fixed(18.0))
-                    .with_padding(Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)))
+                    .with_padding(Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()))
                     .with_align_items(AlignItems::Center),
             )
             .with_paint(

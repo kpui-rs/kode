@@ -25,32 +25,39 @@ pub(crate) const EDGE_STROKE_HOVER_PX: f32 = 2.2;
 #[cfg_attr(not(test), allow(dead_code, reason = "Retained CanvasPath hover-style constants"))]
 pub(crate) const UNRELATED_EDGE_ALPHA: f32 = 0.35;
 
+/// Base stroke width for lane pass-through lines and Bezier branch curves.
+const EDGE_STROKE_PX: Px = Px(1.5); // TOKEN-ALLOW: 1.5px vector graph stroke weight
+/// Inner cutout offset subtracted from `MERGE_NODE_RADIUS_PX` for merge rings.
+const MERGE_RING_GAP_PX: f32 = 1.5;
+/// Center dot radius inside double-ring merge commit nodes.
+const MERGE_DOT_RADIUS_PX: Px = Px(2.0); // TOKEN-ALLOW: merge commit inner dot radius
+
 /// SSOT 10-lane palette for `Kode Dark` (from `docs/blueprint/02-VISUAL-SYSTEM-AND-DESIGN-TOKENS.md` section 4.2.1).
 pub(crate) const KODE_DARK_LANE_HEX: [u32; MAX_VISIBLE_LANES] = [
-    0x4C9EFF, // Lane 0 (5.21:1 vs #292A30)
-    0x75C2B3, // Lane 1 (6.90:1)
-    0xE0C24C, // Lane 2 (8.17:1)
-    0xF97BB0, // Lane 3 (5.78:1)
-    0xDBB8FF, // Lane 4 (8.39:1)
-    0x82E6FF, // Lane 5 (10.02:1)
-    0x73BD79, // Lane 6 (6.32:1)
-    0xFFA245, // Lane 7 (7.16:1)
-    0xFF806C, // Lane 8 (5.83:1)
-    0xCF84CF, // Lane 9 (5.35:1)
+    0x4C9EFF, // TOKEN-ALLOW: Lane 0 canonical graph palette (5.21:1 vs #292A30)
+    0x75C2B3, // TOKEN-ALLOW: Lane 1 canonical graph palette (6.90:1)
+    0xE0C24C, // TOKEN-ALLOW: Lane 2 canonical graph palette (8.17:1)
+    0xF97BB0, // TOKEN-ALLOW: Lane 3 canonical graph palette (5.78:1)
+    0xDBB8FF, // TOKEN-ALLOW: Lane 4 canonical graph palette (8.39:1)
+    0x82E6FF, // TOKEN-ALLOW: Lane 5 canonical graph palette (10.02:1)
+    0x73BD79, // TOKEN-ALLOW: Lane 6 canonical graph palette (6.32:1)
+    0xFFA245, // TOKEN-ALLOW: Lane 7 canonical graph palette (7.16:1)
+    0xFF806C, // TOKEN-ALLOW: Lane 8 canonical graph palette (5.83:1)
+    0xCF84CF, // TOKEN-ALLOW: Lane 9 canonical graph palette (5.35:1)
 ];
 
 /// SSOT 10-lane palette for `Kode Light` (from `docs/blueprint/02-VISUAL-SYSTEM-AND-DESIGN-TOKENS.md` section 4.2.1).
 pub(crate) const KODE_LIGHT_LANE_HEX: [u32; MAX_VISIBLE_LANES] = [
-    0x0066D6, // Lane 0 (5.42:1 vs #FFFFFF)
-    0x1F7A38, // Lane 1 (5.39:1)
-    0x8A6200, // Lane 2 (5.49:1)
-    0x9B2393, // Lane 3 (6.87:1)
-    0x5B21B6, // Lane 4 (8.98:1)
-    0x0E6B7A, // Lane 5 (6.17:1)
-    0x166534, // Lane 6 (7.13:1)
-    0xB45309, // Lane 7 (5.02:1)
-    0xC41A16, // Lane 8 (5.99:1)
-    0x7E22CE, // Lane 9 (6.98:1)
+    0x0066D6, // TOKEN-ALLOW: Lane 0 canonical light graph palette (5.42:1 vs #FFFFFF)
+    0x1F7A38, // TOKEN-ALLOW: Lane 1 canonical light graph palette (5.39:1)
+    0x8A6200, // TOKEN-ALLOW: Lane 2 canonical light graph palette (5.49:1)
+    0x9B2393, // TOKEN-ALLOW: Lane 3 canonical light graph palette (6.87:1)
+    0x5B21B6, // TOKEN-ALLOW: Lane 4 canonical light graph palette (8.98:1)
+    0x0E6B7A, // TOKEN-ALLOW: Lane 5 canonical light graph palette (6.17:1)
+    0x166534, // TOKEN-ALLOW: Lane 6 canonical light graph palette (7.13:1)
+    0xB45309, // TOKEN-ALLOW: Lane 7 canonical light graph palette (5.02:1)
+    0xC41A16, // TOKEN-ALLOW: Lane 8 canonical light graph palette (5.99:1)
+    0x7E22CE, // TOKEN-ALLOW: Lane 9 canonical light graph palette (6.98:1)
 ];
 
 /// Returns the WCAG-verified SSOT color for `lane_index` on dark or light card backgrounds.
@@ -66,7 +73,7 @@ pub(crate) fn lane_color(lane_index: u8, is_dark: bool, alpha: f32) -> Color {
     let g = ((hex >> 8) & 0xFF) as u8;
     let b = (hex & 0xFF) as u8;
     let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color::from_rgba8_unpremultiplied(r, g, b, a)
+    Color::from_rgba8_unpremultiplied(r, g, b, a) // TOKEN-ALLOW: unpacks SSOT 10-lane hex table
 }
 
 /// Visual stroke parameters resolved for one edge after applying hover highlight state.
@@ -221,14 +228,14 @@ pub(crate) fn build_row_vector_commands(
             cmds.push(VectorCommand::Line {
                 from: Point::new(Px(x), Px(0.0)),
                 to: Point::new(Px(x), Px(ROW_HEIGHT_PX)),
-                stroke_width: Px(1.5),
+                stroke_width: EDGE_STROKE_PX,
                 color,
             });
         } else {
             cmds.push(VectorCommand::Line {
                 from: Point::new(Px(x), Px(0.0)),
                 to: Point::new(Px(x), Px(ROW_HEIGHT_PX * 0.5)),
-                stroke_width: Px(1.5),
+                stroke_width: EDGE_STROKE_PX,
                 color,
             });
         }
@@ -244,7 +251,7 @@ pub(crate) fn build_row_vector_commands(
             cmds.push(VectorCommand::Line {
                 from: Point::new(Px(x1), Px(y1)),
                 to: Point::new(Px(x2), Px(y2)),
-                stroke_width: Px(1.5),
+                stroke_width: EDGE_STROKE_PX,
                 color,
             });
         } else {
@@ -252,7 +259,7 @@ pub(crate) fn build_row_vector_commands(
             let pts = sample_cubic_bezier((x1, y1), (x1, mid_y), (x2, mid_y), (x2, y2), 8);
             cmds.push(VectorCommand::StrokePolyline {
                 points: pts,
-                stroke_width: Px(1.5),
+                stroke_width: EDGE_STROKE_PX,
                 color,
             });
         }
@@ -269,12 +276,12 @@ pub(crate) fn build_row_vector_commands(
         });
         cmds.push(VectorCommand::FillCircle {
             center: Point::new(Px(cx), Px(cy)),
-            radius: Px(MERGE_NODE_RADIUS_PX - 1.5),
+            radius: Px(MERGE_NODE_RADIUS_PX - MERGE_RING_GAP_PX),
             color: card_bg,
         });
         cmds.push(VectorCommand::FillCircle {
             center: Point::new(Px(cx), Px(cy)),
-            radius: Px(2.0),
+            radius: MERGE_DOT_RADIUS_PX,
             color,
         });
     } else {

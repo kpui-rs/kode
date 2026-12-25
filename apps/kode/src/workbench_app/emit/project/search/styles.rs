@@ -13,7 +13,7 @@ use kpui::types::{Color, Corners, StateMask};
 
 use crate::workbench_app::chrome::ChromeStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 /// Exact compact chip width and height for `Aa`, `\b`, and `.*` toggles.
 pub(crate) const SEARCH_CHIP_WIDTH_PX: f32 = 24.0;
@@ -46,7 +46,9 @@ impl SearchPanelStyles {
         let match_highlight_bg = intern(
             setup,
             StyleEntry::new().with_paint(
-                PaintStyle::new().with_background(ColorVal::literal(rgba(0xe5, 0x9b, 0x42, 118))),
+                PaintStyle::new().with_background(ColorVal::literal(
+                    kpui::kit::with_alpha(colors.warn, 118.0 / 255.0),
+                )),
             ),
         )?;
         let line_number_col = register_line_number_col(setup, colors)?;
@@ -106,22 +108,24 @@ fn register_chip_style(
         .with_padding(Edges::all(Px(0.0)))
         .with_align_items(AlignItems::Center)
         .with_justify_content(JustifyContent::Center);
+    let rad = kpui::style::tokens::RadiusScale::default();
+    let fs = kpui::style::tokens::FontScale::default();
     let paint = if active {
         PaintStyle::new()
             .with_background(ColorVal::literal(colors.accent_fill))
             .with_foreground(ColorVal::literal(Color::WHITE))
             .with_border_color(ColorVal::literal(colors.accent_fill))
             .with_border_widths(Edges::all(Px(1.0)))
-            .with_corner_radii(Corners::all(Px(4.0)))
-            .with_font_size(Px(11.0))
+            .with_corner_radii(Corners::all(rad.sm()))
+            .with_font_size(fs.xs())
     } else {
         PaintStyle::new()
             .with_background(ColorVal::literal(Color::TRANSPARENT))
             .with_foreground(ColorVal::literal(colors.text_muted))
             .with_border_color(ColorVal::literal(colors.input_border))
             .with_border_widths(Edges::all(Px(1.0)))
-            .with_corner_radii(Corners::all(Px(4.0)))
-            .with_font_size(Px(11.0))
+            .with_corner_radii(Corners::all(rad.sm()))
+            .with_font_size(fs.xs())
     };
     let entry = StyleEntry::new()
         .with_layout(layout)
@@ -165,19 +169,25 @@ fn register_chip_style(
     intern(setup, entry)
 }
 
+const BADGE_PAD_X: Px = Px(5.0); // TOKEN-ALLOW: intermediate badge horizontal inset
+const BADGE_FONT: Px = Px(10.5); // TOKEN-ALLOW: sub-xs badge typography
+const LINE_NUM_COL_W: Px = Px(32.0); // TOKEN-ALLOW: fixed search hit line number column
+
 /// Registers the rounded pill badge displaying a file group's hit count.
 fn register_count_badge(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let sp = kpui::style::tokens::SpacingScale::default();
+    let rad = kpui::style::tokens::RadiusScale::default();
     intern(
         setup,
         StyleEntry::new()
             .with_layout(
                 LayoutStyle::new()
                     .with_width(Sizing::FitContent)
-                    .with_height(Sizing::Fixed(Px(16.0)))
-                    .with_padding(Edges::new(Px(0.0), Px(5.0), Px(0.0), Px(5.0)))
+                    .with_height(Sizing::Fixed(sp.s16()))
+                    .with_padding(Edges::new(Px(0.0), BADGE_PAD_X, Px(0.0), BADGE_PAD_X))
                     .with_align_items(AlignItems::Center)
                     .with_justify_content(JustifyContent::Center),
             )
@@ -185,8 +195,8 @@ fn register_count_badge(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(colors.active_row))
                     .with_foreground(ColorVal::literal(colors.text_muted))
-                    .with_corner_radii(Corners::all(Px(8.0)))
-                    .with_font_size(Px(10.5)),
+                    .with_corner_radii(Corners::all(rad.lg()))
+                    .with_font_size(BADGE_FONT),
             ),
     )
 }
@@ -196,12 +206,13 @@ fn register_line_number_col(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
+    let fs = kpui::style::tokens::FontScale::default();
     intern(
         setup,
         StyleEntry::new()
             .with_layout(
                 LayoutStyle::new()
-                    .with_width(Sizing::Fixed(Px(32.0)))
+                    .with_width(Sizing::Fixed(LINE_NUM_COL_W))
                     .with_height(Sizing::FitContent)
                     .with_align_items(AlignItems::End)
                     .with_justify_content(JustifyContent::End),
@@ -209,7 +220,7 @@ fn register_line_number_col(
             .with_paint(
                 PaintStyle::new()
                     .with_foreground(ColorVal::literal(colors.text_dim))
-                    .with_font_size(Px(11.0)),
+                    .with_font_size(fs.xs()),
             ),
     )
 }

@@ -347,10 +347,14 @@ fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         );
     }
     if lsp_bridge.completion().is_open() {
+        let popup_size = kpui::prelude::Size::new(
+            kpui::prelude::Px(340.0), // TOKEN-ALLOW: completion popup width bound
+            kpui::prelude::Px(220.0), // TOKEN-ALLOW: completion popup height bound
+        );
         let origin = lsp_popups::extra::compute_caret_popup_origin(
             caret,
             line_h,
-            kpui::prelude::Size::new(kpui::prelude::Px(340.0), kpui::prelude::Px(220.0)),
+            popup_size,
             context.viewport,
         );
         lsp_popups::emit_completion_popup(

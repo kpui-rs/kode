@@ -11,7 +11,7 @@ use kpui::types::Color;
 
 use crate::workbench_app::chrome::ChromeStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 /// Pre-registered `StyleId` set driving layered editor highlights and Git gutter indicators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,12 +37,10 @@ impl EditorHighlightStyles {
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
-        let [ar, ag, ab, _] = colors.accent.to_rgba8_premul();
-        let [sr, sg, sb, _] = colors.selection_bg.to_rgba8_premul();
-        let find_all = rgba(0xe5, 0xbe, 0x6a, 62);
-        let find_active = rgba(0xe5, 0x9b, 0x42, 118);
-        let bracket_match = rgba(ar, ag, ab, 68);
-        let selection = rgba(sr, sg, sb, 190);
+        let find_all = kpui::kit::with_alpha(colors.warn, 62.0 / 255.0);
+        let find_active = kpui::kit::with_alpha(colors.warn, 118.0 / 255.0);
+        let bracket_match = kpui::kit::with_alpha(colors.accent, 68.0 / 255.0);
+        let selection = kpui::kit::with_alpha(colors.selection_bg, 190.0 / 255.0);
         Ok(Self {
             find_all_bg: intern_bg(setup, find_all)?,
             find_active_bg: intern_bg(setup, find_active)?,
@@ -101,18 +99,21 @@ fn intern_fg(
         .map_err(|_| RegisterError::RegistryFull)
 }
 
+const GUTTER_BAR_W: Px = Px(2.0); // TOKEN-ALLOW: 2px vertical git gutter marker width
+
 /// Registers a crisp 2px full-row-height Git gutter bar indicator style.
 fn intern_gutter_bar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     color: Color,
 ) -> Result<StyleId, RegisterError> {
+    let sp = kpui::style::tokens::SpacingScale::default();
     setup
         .intern_style(
             StyleEntry::new()
                 .with_layout(
                     LayoutStyle::new()
-                        .with_width(Sizing::Fixed(Px(2.0)))
-                        .with_height(Sizing::Fixed(Px(16.0))),
+                        .with_width(Sizing::Fixed(GUTTER_BAR_W))
+                        .with_height(Sizing::Fixed(sp.s16())),
                 )
                 .with_paint(
                     PaintStyle::new()

@@ -110,12 +110,14 @@ pub(super) fn emit_filter_dropdown_popup(
             Px((context.viewport.height.0 - 260.0).max(80.0)),
         )
     });
+    let trigger_h = Px(18.0); // TOKEN-ALLOW: filter dropdown trigger height
+    let popup_w = Px(220.0); // TOKEN-ALLOW: git log popup width bound
     let clamped = solve_anchor_point(
         Rect {
             origin,
-            size: Size::new(Px(1.0), Px(18.0)),
+            size: Size::new(Px(1.0), trigger_h),
         },
-        Size::new(Px(220.0), Px(260.0)),
+        Size::new(popup_w, Px(260.0)), // TOKEN-ALLOW: git log popup height bound
         context.viewport,
         context.shell.scale_factor,
     );
@@ -252,12 +254,13 @@ pub(super) fn emit_commit_context_menu(
             Px((context.viewport.height.0 - 240.0).max(80.0)),
         )
     });
+    let popup_w = Px(220.0); // TOKEN-ALLOW: git log menu width bound
     let clamped = solve_anchor_point(
         Rect {
             origin,
             size: Size::new(Px(1.0), Px(1.0)),
         },
-        Size::new(Px(220.0), Px(260.0)),
+        Size::new(popup_w, Px(260.0)), // TOKEN-ALLOW: git log menu height bound
         context.viewport,
         context.shell.scale_factor,
     );

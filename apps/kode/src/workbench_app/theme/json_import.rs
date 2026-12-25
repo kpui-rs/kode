@@ -65,9 +65,9 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
     let editor_bg = read_color(colors_obj, "editor.background").unwrap_or_else(|| {
         warnings.push("missing editor.background; derived default".to_owned());
         if type_str.eq_ignore_ascii_case("light") {
-            rgb(0xFF, 0xFF, 0xFF)
+            rgb(0xFF, 0xFF, 0xFF) // TOKEN-ALLOW: theme importer fallback
         } else {
-            rgb(0x1E, 0x1F, 0x23)
+            rgb(0x1E, 0x1F, 0x23) // TOKEN-ALLOW: theme importer fallback
         }
     });
     let is_dark = if parsed.get("type").is_some() {
@@ -79,18 +79,18 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
     let sidebar_bg = read_color(colors_obj, "sideBar.background").unwrap_or_else(|| {
         warnings.push("missing sideBar.background; derived from editor.background".to_owned());
         let target = if is_dark {
-            rgb(0x0E, 0x0F, 0x12)
+            rgb(0x0E, 0x0F, 0x12) // TOKEN-ALLOW: theme importer fallback
         } else {
-            rgb(0xE8, 0xE9, 0xEC)
+            rgb(0xE8, 0xE9, 0xEC) // TOKEN-ALLOW: theme importer fallback
         };
         mix(editor_bg, target, 0.25)
     });
     let raw_fg = read_color(colors_obj, "editor.foreground").unwrap_or_else(|| {
         warnings.push("missing editor.foreground; derived default".to_owned());
         if is_dark {
-            rgb(0xDF, 0xDF, 0xE0)
+            rgb(0xDF, 0xDF, 0xE0) // TOKEN-ALLOW: theme importer fallback
         } else {
-            rgb(0x1F, 0x23, 0x29)
+            rgb(0x1F, 0x23, 0x29) // TOKEN-ALLOW: theme importer fallback
         }
     });
     let text = ensure_contrast(raw_fg, editor_bg, 4.5);
@@ -101,9 +101,9 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
         .unwrap_or_else(|| mix(text, editor_bg, 0.35));
     let accent = read_color(colors_obj, "focusBorder").unwrap_or_else(|| {
         if is_dark {
-            rgb(0x4C, 0x9E, 0xFF)
+            rgb(0x4C, 0x9E, 0xFF) // TOKEN-ALLOW: theme importer fallback
         } else {
-            rgb(0x00, 0x5B, 0xBF)
+            rgb(0x00, 0x5B, 0xBF) // TOKEN-ALLOW: theme importer fallback
         }
     });
     let popup = read_color(colors_obj, "menu.background")
@@ -137,13 +137,13 @@ fn parse_hex_rgb(raw: &str) -> Option<Color> {
             let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
             let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
             let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
-            Some(rgb(r, g, b))
+            Some(rgb(r, g, b)) // TOKEN-ALLOW: parsed hex theme color
         }
         6 | 8 => {
             let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
             let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
             let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            Some(rgb(r, g, b))
+            Some(rgb(r, g, b)) // TOKEN-ALLOW: parsed hex theme color
         }
         _ => None,
     }

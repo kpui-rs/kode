@@ -16,7 +16,7 @@ use kode_editor::minimap::{MINIMAP_WIDTH_PX, MinimapSnapshot};
 use super::MinimapBand;
 use crate::workbench_app::chrome::{column, grow};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::theme::{ThemeColors, rgba};
+use crate::workbench_app::theme::ThemeColors;
 
 /// Pre-registered Wave 8.5 style bundle for clickable density minimap bands.
 #[derive(Clone, Copy, Debug)]
@@ -32,8 +32,7 @@ impl MinimapBandStyles {
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
-        let [tr, tg, tb, _] = colors.text_muted.to_rgba8_premul();
-        let [ar, ag, ab, _] = colors.accent.to_rgba8_premul();
+        let sp = kpui::style::tokens::SpacingScale::default();
         let rail = setup
             .intern_style(
                 StyleEntry::new()
@@ -41,7 +40,7 @@ impl MinimapBandStyles {
                         column(
                             Sizing::Fixed(Px(MINIMAP_WIDTH_PX)),
                             grow(),
-                            Edges::new(Px(4.0), Px(4.0), Px(4.0), Px(4.0)),
+                            Edges::new(sp.s4(), sp.s4(), sp.s4(), sp.s4()),
                             AlignItems::Stretch,
                         )
                         .with_gap(Px(1.0)),
@@ -52,13 +51,14 @@ impl MinimapBandStyles {
             .map_err(|_| RegisterError::RegistryFull)?;
         let alphas = [0_u8, 42, 82, 130, 185];
         let mut bands = [rail; 5];
+        let hover_bg = kpui::kit::with_alpha(colors.accent, 96.0 / 255.0);
         for (idx, alpha) in alphas.into_iter().enumerate() {
             let bg = if alpha == 0 {
                 Color::TRANSPARENT
             } else {
-                rgba(tr, tg, tb, alpha)
+                kpui::kit::with_alpha(colors.text_muted, f32::from(alpha) / 255.0)
             };
-            bands[idx] = intern_band(setup, bg, rgba(ar, ag, ab, 96))?;
+            bands[idx] = intern_band(setup, bg, hover_bg)?;
         }
         let changed = intern_band(setup, colors.git_m, colors.accent)?;
         Ok(Self {
@@ -111,6 +111,8 @@ pub(crate) fn emit_minimap_bands(
     writer.end();
 }
 
+const MINIMAP_BAR_HEIGHT: Px = Px(3.0); // TOKEN-ALLOW: 3px density minimap bar height
+
 /// Registers one clickable 3px minimap bar with subtle hover highlight.
 fn intern_band(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
@@ -126,7 +128,7 @@ fn intern_band(
             StyleEntry::new()
                 .with_layout(column(
                     grow(),
-                    Sizing::Fixed(Px(3.0)),
+                    Sizing::Fixed(MINIMAP_BAR_HEIGHT),
                     Edges::all(Px(0.0)),
                     AlignItems::Stretch,
                 ))
