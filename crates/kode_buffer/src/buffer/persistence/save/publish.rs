@@ -107,19 +107,7 @@ impl SaveSession {
         }
         // Recheck identity inside the stream critical section, immediately before replacement.
         if let Err(error) = validate_target(&self) {
-            return completion(
-                &self,
-                &CompletionMetadata {
-                    intent: Some(intent),
-                    preserve_old: true,
-                    ..CompletionMetadata::default()
-                },
-                SaveOutcome::Aborted {
-                    phase: SavePhase::Conflict,
-                    error,
-                },
-                SavePhase::Conflict,
-            );
+            return aborted_with_intent(&self, intent, SavePhase::Conflict, error);
         }
         match publish_target(&self, temporary, encoded) {
             PublicationState::Committed(owned_publication) => committed_completion(
@@ -130,32 +118,15 @@ impl SaveSession {
                 intent,
                 owned_publication,
             ),
-            PublicationState::Conflict => completion(
-                &self,
-                &CompletionMetadata {
-                    intent: Some(intent),
-                    preserve_old: true,
-                    ..CompletionMetadata::default()
-                },
-                SaveOutcome::Aborted {
-                    phase: SavePhase::Conflict,
-                    error: BufferError::ExternalConflict,
-                },
-                SavePhase::Conflict,
-            ),
-            PublicationState::Aborted => completion(
-                &self,
-                &CompletionMetadata {
-                    intent: Some(intent),
-                    preserve_old: true,
-                    ..CompletionMetadata::default()
-                },
-                SaveOutcome::Aborted {
-                    phase: SavePhase::Aborted,
-                    error: BufferError::IoFailure,
-                },
-                SavePhase::Aborted,
-            ),
+            PublicationState::Conflict => {
+                aborted_with_intent(&self, intent, SavePhase::Conflict, BufferError::ExternalConflict)
+            }
+            PublicationState::PermissionDenied => {
+                aborted_with_intent(&self, intent, SavePhase::Aborted, BufferError::PermissionDenied)
+            }
+            PublicationState::Aborted => {
+                aborted_with_intent(&self, intent, SavePhase::Aborted, BufferError::IoFailure)
+            }
             PublicationState::Indeterminate => completion(
                 &self,
                 &CompletionMetadata {
@@ -208,6 +179,12 @@ fn publish_target(
         Err(error) if is_target_mismatch(&error) => return PublicationState::Conflict,
         Err(error) if is_recovery_required(&error) => {
             return PublicationState::Indeterminate;
+        }
+        Err(error)
+            if super::classify_save_io_error(&error)
+                == super::SaveFailureKind::ReadOnlyOrPermissionDenied =>
+        {
+            return PublicationState::PermissionDenied;
         }
         Err(_) => {}
     }
@@ -425,6 +402,24 @@ fn recovery_completion(
     )
 }
 
+fn aborted_with_intent(
+    session: &SaveSession,
+    intent: SaveIntent,
+    phase: SavePhase,
+    error: BufferError,
+) -> SaveCompletion {
+    completion(
+        session,
+        &CompletionMetadata {
+            intent: Some(intent),
+            preserve_old: true,
+            ..CompletionMetadata::default()
+        },
+        SaveOutcome::Aborted { phase, error },
+        phase,
+    )
+}
+
 fn outcome_for_phase(revision: DocumentRevision, target: &Path, phase: SavePhase) -> SaveOutcome {
     if phase == SavePhase::RemapPending {
         SaveOutcome::CommittedRemapPending {
@@ -488,6 +483,7 @@ fn reconcile_failed_publication(session: &SaveSession, expected: EncodedFile) ->
 enum PublicationState {
     Committed(Option<OwnedPublication>),
     Conflict,
+    PermissionDenied,
     Aborted,
     Indeterminate,
 }

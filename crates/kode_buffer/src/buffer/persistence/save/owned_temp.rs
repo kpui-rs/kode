@@ -115,37 +115,49 @@ impl OwnedTempFile {
         self.armed = false;
     }
 
-    /// Publishes through the platform primitive with identity and digest verification.
+    /// Publishes through the platform primitive with identity, digest verification, and backoff.
     pub(crate) fn publish(
         self,
         target: &Path,
         mode: PublishMode,
         expected_target_identity: Option<FileFingerprint>,
     ) -> io::Result<OwnedPublication> {
-        self.publish_with(
-            target,
-            expected_target_identity,
-            |target, source, expected| match mode {
-                PublishMode::CreateNew => {
-                    crate::buffer::mmap_win32::move_new_file(target, source, expected)
-                        .map(|()| None)
-                }
-                PublishMode::Replace => {
-                    crate::buffer::mmap_win32::replace_file(target, source, expected)
-                }
-            },
-        )
+        self.publish_with_retry(target, expected_target_identity, |t, src, exp| match mode {
+            PublishMode::CreateNew => {
+                crate::buffer::mmap_win32::move_new_file(t, src, exp).map(|()| None)
+            }
+            PublishMode::Replace => crate::buffer::mmap_win32::replace_file(t, src, exp),
+        })
     }
 
-    /// Publishes through a deterministic seam without weakening ownership checks.
+    /// Publishes through a deterministic single-shot seam without weakening ownership checks.
     pub(crate) fn publish_with<F>(
-        mut self,
+        self,
         target: &Path,
         expected_target_identity: Option<FileFingerprint>,
         publish: F,
     ) -> io::Result<OwnedPublication>
     where
         F: FnOnce(&Path, &Path, Option<FileFingerprint>) -> io::Result<Option<PathBuf>>,
+    {
+        let mut publish_opt = Some(publish);
+        self.publish_with_retry(target, expected_target_identity, |t, src, exp| {
+            let Some(f) = publish_opt.take() else {
+                return Err(io::Error::other("single-shot publish seam exhausted"));
+            };
+            f(t, src, exp)
+        })
+    }
+
+    /// Publishes with `[50, 150, 400]ms` retry on transient sharing/lock violations.
+    fn publish_with_retry<F>(
+        mut self,
+        target: &Path,
+        expected_target_identity: Option<FileFingerprint>,
+        mut publish: F,
+    ) -> io::Result<OwnedPublication>
+    where
+        F: FnMut(&Path, &Path, Option<FileFingerprint>) -> io::Result<Option<PathBuf>>,
     {
         self.file()?.sync_all()?;
         self.verify_handle()?;
@@ -162,8 +174,15 @@ impl OwnedTempFile {
             drop(self.file.take());
             self.armed = false;
         }
-        let backup = publish(target, &source, expected_target_identity).map_err(|error| {
-            if is_target_mismatch(&error) || is_recovery_required(&error) {
+        let backup = super::retry_transient_with_thread_sleep(|| {
+            publish(target, &source, expected_target_identity)
+        })
+        .map_err(|error| {
+            if is_target_mismatch(&error)
+                || is_recovery_required(&error)
+                || super::classify_save_io_error(&error)
+                    == super::SaveFailureKind::ReadOnlyOrPermissionDenied
+            {
                 error
             } else {
                 io::Error::new(

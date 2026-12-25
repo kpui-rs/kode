@@ -10,6 +10,7 @@ mod summary;
 
 pub mod buffer;
 pub mod cursor;
+pub mod editorconfig;
 pub mod search;
 pub mod undo;
 
@@ -22,13 +23,21 @@ pub use buffer::persistence::{
     CheckpointPhase, ContentDigest, DiscardIntent, FillRandom, ParseRecoveryIdError,
     RECOVERY_QUEUE_BUDGET_BYTES, RecoveryCandidate, RecoveryError, RecoveryId, RecoveryManifest,
     RecoveryPaths, RecoveryReport, RecoveryResult, RecoveryStatus, RecoveryStream, RecoveryWorker,
-    RecoveryWorkerStatus, SaveCompletion, SaveFaultPoint, SaveFaults, SaveHooks, SaveIntent,
-    SaveOperationId, SaveSession, StreamLock, WalGeneration,
+    RecoveryWorkerStatus, SAVE_RETRY_BACKOFF_MS, SaveCompletion, SaveFailureKind, SaveFaultPoint,
+    SaveFaults, SaveHooks, SaveIntent, SaveOperationId, SaveSession, StreamLock, WAL_DEBOUNCE_MS,
+    WalDebounceGate, WalGeneration, WalRecoverySummary, classify_save_io_error,
+    discard_recovery_dir, inspect_recovery_dir, retry_transient_save,
 };
 pub use buffer::piece_table::PieceTreeSnapshot;
 pub use buffer::{
-    BufferIoResult, DocumentMetadata, ExternalChange, HistoryStateId, LineEnding, ReadCancellation,
-    ReadClass, SaveOutcome, SavePhase, SourceConsistencyPolicy, TextBuffer, TextEncoding,
+    BINARY_PROBE_BYTES, BufferIoResult, DocumentMetadata, ExternalChange, HistoryStateId,
+    LineEnding, MAX_BOUNDED_WINDOW_BYTES, ReadCancellation, ReadClass, SaveOutcome, SavePhase,
+    SourceConsistencyPolicy, TextBuffer, TextEncoding, has_binary_nul_in_header,
+    normalize_line_endings,
+};
+pub use editorconfig::{
+    EditorConfigCharset, EditorConfigSettings, IndentStyle, apply_editorconfig_str,
+    parse_editorconfig_for_path, resolve_editorconfig,
 };
 pub use cursor::SelectionSet;
 pub use search::{CancelToken, SearchDirection, SearchMatch, SearchQuery};
@@ -229,6 +238,8 @@ pub enum BufferError {
     OffsetOverflow,
     /// File or recovery storage operation failed.
     IoFailure,
+    /// Target file is read-only or access was denied (escalate to Save As or elevation).
+    PermissionDenied,
     /// Source bytes cannot be represented as valid UTF-8 text.
     InvalidText,
     /// The selected legacy encoding cannot represent one or more characters.
@@ -291,6 +302,9 @@ impl fmt::Display for BufferError {
             ),
             Self::OffsetOverflow => f.write_str("64-bit document byte offset arithmetic overflow"),
             Self::IoFailure => f.write_str("document storage operation failed"),
+            Self::PermissionDenied => {
+                f.write_str("permission denied or target file is read-only")
+            }
             Self::InvalidText => f.write_str("document contains invalid UTF-8 text"),
             Self::UnmappableCharacter => f.write_str(
                 "document contains characters that cannot be represented in its encoding",
