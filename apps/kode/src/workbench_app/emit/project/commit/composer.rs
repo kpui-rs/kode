@@ -66,12 +66,21 @@ impl AiCommitTaskHandle {
     }
 }
 
+/// Repository HEAD/parent metadata backing the conditional Undo Last Commit strip.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UndoRepoSnapshot {
+    pub(crate) is_unborn: bool,
+    pub(crate) has_parent: bool,
+    pub(crate) head_short_oid: Option<String>,
+    pub(crate) head_subject: Option<String>,
+}
+
 /// Complete composer state wrapping a real `kpui_kit::MultilineTextInput`.
 #[derive(Clone, Debug)]
-#[allow(dead_code, reason = "Full Wave E composer state shared by history, Amend, and AI hooks.")]
 pub(crate) struct CommitComposerState {
     pub(crate) mode: CommitPanelMode,
     pub(crate) amend: bool,
+    #[allow(dead_code, reason = "Bound by Commit pre-commit reformat checkbox option.")]
     pub(crate) reformat_changed: bool,
     pub(crate) input: MultilineTextInput,
     pub(crate) stashed_new_draft: Option<String>,
@@ -79,6 +88,7 @@ pub(crate) struct CommitComposerState {
     pub(crate) history_cursor: Option<usize>,
     pub(crate) ai_task: Option<AiCommitTaskHandle>,
     pub(crate) undo_root_confirm_open: bool,
+    pub(crate) undo_snapshot: Option<UndoRepoSnapshot>,
 }
 
 impl Default for CommitComposerState {
@@ -102,6 +112,7 @@ impl CommitComposerState {
             history_cursor: None,
             ai_task: None,
             undo_root_confirm_open: false,
+            undo_snapshot: None,
         }
     }
 
@@ -139,7 +150,6 @@ impl CommitComposerState {
     }
 
     /// Replaces the entire message buffer cleanly (used by template / history / amend).
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called by template, history, and amend handlers."))]
     pub(crate) fn replace_all(&mut self, text: &str, now_ms: u64) {
         self.cancel_ai_on_edit();
         self.input.session_mut().select_all();
@@ -147,7 +157,6 @@ impl CommitComposerState {
     }
 
     /// Toggles `Amend (Alt+M)` while losslessly preserving any unsent new draft.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called by Alt+M Amend reducer path."))]
     pub(crate) fn toggle_amend(&mut self, head_message: Option<&str>, now_ms: u64) {
         self.cancel_ai_on_edit();
         if !self.amend {
@@ -164,7 +173,6 @@ impl CommitComposerState {
     }
 
     /// Records a committed message into the bounded 20-entry history ring.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called after successful commit."))]
     pub(crate) fn record_history(&mut self, message: &str) {
         let trimmed = message.trim();
         if trimmed.is_empty() {
@@ -178,6 +186,14 @@ impl CommitComposerState {
         }
         self.message_history.push_back(trimmed.to_owned());
         self.history_cursor = None;
+    }
+
+    /// Records a successful commit message and resets Amend/draft state cleanly.
+    pub(crate) fn clear_after_commit(&mut self, committed_message: &str) {
+        self.record_history(committed_message);
+        self.amend = false;
+        self.stashed_new_draft = None;
+        self.replace_all("", 0);
     }
 
     /// Truncates diff context fed into optional AI commit generation strictly to `64 KiB`.
@@ -209,8 +225,8 @@ pub(crate) fn emit_composer(
         writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
             writer.begin_container(node.child(2), context.styles.shell.frame.fit_row);
             writer.on_click(command_action(context, Command::ToggleAmend));
-            let glyph = if context.shell.commit_amend { "☑" } else { "☐" };
-            let style = if context.shell.commit_amend {
+            let glyph = if composer.amend { "☑" } else { "☐" };
+            let style = if composer.amend {
                 context.styles.text.accent
             } else {
                 context.styles.text.muted
@@ -275,6 +291,9 @@ fn emit_undo_last_commit_bar(
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
+    if !context.view.repo_op_state.is_normal() {
+        return;
+    }
     let current = context
         .view
         .branches
@@ -283,18 +302,47 @@ fn emit_undo_last_commit_bar(
         .find(|b| b.is_current());
     let ahead = current.map_or(0, |b| b.ahead().min(u64::from(u32::MAX)) as u32);
     let has_upstream = current.is_some_and(|b| b.upstream().is_some());
+    let has_partial_staging = context
+        .view
+        .commit_entries
+        .iter()
+        .any(|entry| entry.stage_state() == kode_git::StageCheckState::PartiallyStaged);
+    let (is_unborn, has_parent) = context
+        .shell
+        .commit_composer
+        .undo_snapshot
+        .as_ref()
+        .map_or_else(
+            || {
+                let unborn = current.is_none() && context.view.branches.local().is_empty();
+                let parent = !unborn && context.view.git_log.commits.len() >= 2;
+                (unborn, parent)
+            },
+            |snap| (snap.is_unborn, snap.has_parent),
+        );
     let plan = plan_undo_last_commit(kode_git::UndoCommitInputs {
-        is_unborn: false,
-        has_parent: true,
+        is_unborn,
+        has_parent,
         ahead_of_upstream: ahead,
         has_upstream,
-        has_partial_staging: false,
+        has_partial_staging,
     });
+    let label = context
+        .shell
+        .commit_composer
+        .undo_snapshot
+        .as_ref()
+        .and_then(|snap| match (&snap.head_short_oid, &snap.head_subject) {
+            (Some(short), Some(subject)) => Some(format!("上次: {short} {subject}")),
+            (Some(short), None) => Some(format!("上次: {short}")),
+            _ => None,
+        })
+        .unwrap_or_else(|| "上次提交".to_owned());
     match plan {
         UndoLastCommitPlan::Hidden => {}
         UndoLastCommitPlan::SoftResetHeadParent { .. } => {
             writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-                writer.text_static(node.child(1), context.styles.text.dim, "上次提交");
+                writer.text_styled(node.child(1), context.styles.text.dim, &label);
                 text_button(
                     writer,
                     node.child(2),

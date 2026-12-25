@@ -33,6 +33,7 @@ pub(crate) struct AmendDraftState {
 }
 
 /// Structured outcome returned when toggling the Commit panel's Amend checkbox.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AmendToggleResult {
     /// Amend enabled and HEAD's message was loaded into an empty/unmodified draft.
@@ -53,6 +54,7 @@ impl AmendDraftState {
     }
 
     /// Toggles Amend without ever silently clobbering a user-edited commit message draft.
+    #[cfg(test)]
     pub(crate) fn toggle(
         &mut self,
         current_draft: &str,
@@ -243,21 +245,144 @@ impl KodeWorkbench {
     pub(crate) fn head_commit_message(&self) -> Option<String> {
         self.git.repo().and_then(read_head_commit_message)
     }
+
+    /// Returns the active repository multi-step operation state (Normal/Rebase/Merge/...).
+    pub(crate) const fn commit_repo_op_state(&self) -> kode_git::RepoOpState {
+        self.git.repo_op_state()
+    }
+
+    /// Returns the active Git worktree root directory, if a repository is open.
+    pub(crate) fn commit_git_worktree_dir(&self) -> Option<PathBuf> {
+        self.git.repo().map(|repo| repo.worktree_dir().to_path_buf())
+    }
+
+    /// Runs a redacted Git subcommand bound to the active repository worktree.
+    pub(crate) fn run_commit_git_op(&self, args: &[&str]) -> Result<(bool, String), String> {
+        let repo = self
+            .git
+            .repo()
+            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo.worktree_dir())
+            .args(args)
+            .output()
+            .map_err(|error| format!("git {args:?} failed to start: {error}"))?;
+        let stderr = kode_git::redact_sensitive_text(String::from_utf8_lossy(&output.stderr).trim());
+        Ok((output.status.success(), stderr))
+    }
+
+    /// Resolves the default push `(remote, branch)` pair for the current repository.
+    pub(crate) fn resolve_commit_push_target(&self) -> Result<(String, String), String> {
+        let repo = self
+            .git
+            .repo()
+            .ok_or_else(|| "Git repository is unavailable".to_owned())?;
+        kode_git::resolve_default_push_target(repo)
+            .map_err(|error| format!("无法解析推送目标: {error}"))
+    }
+
+    /// Inspects live repository state to compute exact Undo Last Commit guards and header labels.
+    pub(crate) fn inspect_undo_last_commit(
+        &self,
+    ) -> Option<(
+        kode_git::UndoCommitInputs,
+        crate::workbench_app::emit::project::commit::composer::UndoRepoSnapshot,
+    )> {
+        let repo = self.git.repo()?;
+        let status = repo.status().ok();
+        let is_unborn = status.as_ref().is_some_and(|s| s.branch().is_unborn())
+            || self
+                .run_commit_git_op(&["rev-parse", "--verify", "HEAD"])
+                .is_ok_and(|(ok, _)| !ok);
+        let has_parent = !is_unborn
+            && self
+                .run_commit_git_op(&["rev-parse", "--verify", "HEAD~1"])
+                .is_ok_and(|(ok, _)| ok);
+        let has_upstream = status
+            .as_ref()
+            .is_some_and(|s| s.branch().upstream().is_some());
+        let ahead_of_upstream = status
+            .as_ref()
+            .and_then(|s| s.branch().ahead())
+            .unwrap_or(0)
+            .min(u64::from(u32::MAX)) as u32;
+        let has_partial_staging = self
+            .git
+            .commit_entries()
+            .iter()
+            .any(|entry| entry.stage_state() == StageCheckState::PartiallyStaged);
+        let (head_short_oid, head_subject) = if is_unborn {
+            (None, None)
+        } else {
+            read_head_summary(repo)
+        };
+        Some((
+            kode_git::UndoCommitInputs {
+                is_unborn,
+                has_parent,
+                ahead_of_upstream,
+                has_upstream,
+                has_partial_staging,
+            },
+            crate::workbench_app::emit::project::commit::composer::UndoRepoSnapshot {
+                is_unborn,
+                has_parent,
+                head_short_oid,
+                head_subject,
+            },
+        ))
+    }
 }
 
-/// Toggles Amend without overwriting a user-authored commit message draft.
+fn read_head_summary(repo: &GitCliRepo) -> (Option<String>, Option<String>) {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(repo.worktree_dir())
+        .args(["log", "-1", "--format=%h%x00%s", "HEAD"])
+        .output()
+    else {
+        return (None, None);
+    };
+    if !out.status.success() {
+        return (None, None);
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let trimmed = text.trim_end_matches(['\r', '\n']);
+    if let Some((short, subject)) = trimmed.split_once('\0') {
+        (
+            (!short.is_empty()).then(|| short.to_owned()),
+            (!subject.is_empty()).then(|| subject.to_owned()),
+        )
+    } else {
+        (None, None)
+    }
+}
+
+/// Toggles Amend through `CommitComposerState` while preserving any unsent draft text.
 pub(super) fn toggle_amend(state: &mut crate::workbench_app::messages::WorkbenchState) {
     let head = state
         .controller
         .try_borrow()
         .ok()
         .and_then(|c| c.head_commit_message());
-    let (draft, outcome) = state
-        .amend_draft
-        .toggle(&state.shell.commit_message, head.as_deref());
-    state.shell.commit_message = draft;
-    state.shell.commit_amend = state.amend_draft.amend_enabled;
-    if matches!(outcome, AmendToggleResult::EnabledKeptUserDraft { .. }) {
-        state.shell.notice = Some("已启用 Amend，并保留你编辑的提交信息".to_owned());
+    let composer = &mut state.shell.commit_composer;
+    if composer.text().is_empty() && !state.shell.commit_message.is_empty() {
+        composer.replace_all(&state.shell.commit_message, 0);
+    }
+    let was_amend = composer.amend;
+    let had_draft = !composer.text().trim().is_empty();
+    composer.toggle_amend(head.as_deref(), 0);
+    state.shell.commit_amend = composer.amend;
+    state.shell.commit_message = composer.text().to_owned();
+    state.amend_draft.amend_enabled = composer.amend;
+    state.amend_draft.last_loaded_head_message = if composer.amend {
+        head.clone()
+    } else {
+        None
+    };
+    state.amend_draft.draft_edited_by_user = !composer.amend && !composer.text().trim().is_empty();
+    if !was_amend && composer.amend && had_draft {
+        state.shell.notice = Some("已启用 Amend，原草稿已暂存并将在取消时恢复".to_owned());
     }
 }

@@ -1,12 +1,17 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Multiplexed Wave E Commit panel messages, route registration, and reducer handlers.
+//! Multiplexed Wave E Commit panel messages, route registration, and reducer dispatch.
 
 use kode_git::CommitPanelMode;
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, Route, ValueState};
 
+pub(crate) use super::actions_ops::refresh_undo_snapshot;
+use super::actions_ops::{
+    append_to_gitignore, commit_staged_only, confirm_push_preview, confirm_undo_root_commit,
+    open_commit_file_diff, run_diverged_git_action, run_force_with_lease_push, undo_last_commit,
+};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 
 /// Typed actions for WP-E2 Commit Diff-first clicks, Diverged resolution, Undo, and Push Preview.
@@ -82,7 +87,7 @@ pub(crate) fn register_commit_e2_route(
     setup.route(|raw| WorkbenchMsg::CommitE2(CommitE2Msg::decode(raw)))
 }
 
-/// Executes one WP-E2 Commit action against controller and shell state.
+/// Dispatches one WP-E2 Commit action to real repository and controller executors.
 pub(crate) fn reduce_commit_e2(
     state: &mut WorkbenchState,
     msg: CommitE2Msg,
@@ -97,45 +102,32 @@ pub(crate) fn reduce_commit_e2(
             state.shell.commit_composer.mode = next;
             Ok(())
         }
-        CommitE2Msg::DivergedRebase => {
-            state.shell.update_prompt = None;
-            state.shell.notice = Some("已发起变基更新 (git pull --rebase)".to_owned());
-            Ok(())
-        }
-        CommitE2Msg::DivergedMerge => {
-            state.shell.update_prompt = None;
-            state.shell.notice = Some("已发起合并更新 (git merge)".to_owned());
-            Ok(())
-        }
-        CommitE2Msg::DivergedForceConfirm => {
-            state.shell.update_prompt = None;
-            state.shell.notice = Some("待确认 --force-with-lease 强推".to_owned());
-            Ok(())
-        }
+        CommitE2Msg::DivergedRebase => run_diverged_git_action(
+            state,
+            &["pull", "--rebase"],
+            "变基更新",
+            "已变基更新 (git pull --rebase)",
+        ),
+        CommitE2Msg::DivergedMerge => run_diverged_git_action(
+            state,
+            &["pull", "--no-rebase"],
+            "合并更新",
+            "已合并更新 (git pull --no-rebase)",
+        ),
+        CommitE2Msg::DivergedForceConfirm => run_force_with_lease_push(state),
         CommitE2Msg::DivergedCancel => {
             state.shell.update_prompt = None;
             Ok(())
         }
-        CommitE2Msg::CommitStagedOnly => {
-            state.shell.commit_prompt = None;
-            state.shell.notice = Some("仅提交已暂存更改".to_owned());
-            Ok(())
-        }
+        CommitE2Msg::CommitStagedOnly => commit_staged_only(state),
         CommitE2Msg::SwitchToStagingAndCommit => {
             state.shell.commit_composer.mode = CommitPanelMode::Staging;
             state.shell.commit_prompt = None;
-            state.shell.notice = Some("已切换至 Staging 模式以提交已暂存行".to_owned());
+            state.shell.notice = Some("已切换至 Staging 模式，请确认已暂存内容后提交".to_owned());
             Ok(())
         }
-        CommitE2Msg::UndoLastCommit => {
-            state.shell.notice = Some("软撤销最近提交 (git reset --soft HEAD~1)".to_owned());
-            Ok(())
-        }
-        CommitE2Msg::ConfirmUndoRootCommit => {
-            state.shell.commit_composer.undo_root_confirm_open = false;
-            state.shell.notice = Some("已回退根提交至 unborn 分支".to_owned());
-            Ok(())
-        }
+        CommitE2Msg::UndoLastCommit => undo_last_commit(state),
+        CommitE2Msg::ConfirmUndoRootCommit => confirm_undo_root_commit(state),
         CommitE2Msg::OpenPushPreview => {
             state.shell.push_preview_open = true;
             Ok(())
@@ -144,45 +136,8 @@ pub(crate) fn reduce_commit_e2(
             state.shell.push_preview_open = false;
             Ok(())
         }
-        CommitE2Msg::ConfirmPushPreview => {
-            state.shell.push_preview_open = false;
-            state.shell.notice = Some("已确认推送出站提交".to_owned());
-            Ok(())
-        }
+        CommitE2Msg::ConfirmPushPreview => confirm_push_preview(state),
         CommitE2Msg::AddToGitignore(path_id) => append_to_gitignore(state, path_id),
         CommitE2Msg::Noop => Ok(()),
     }
-}
-
-fn open_commit_file_diff(state: &mut WorkbenchState, path_id: u64) -> Result<(), String> {
-    let path = state
-        .paths
-        .try_borrow()
-        .ok()
-        .and_then(|p| p.get(path_id).map(str::to_owned));
-    let Some(rel_path) = path else {
-        return Ok(());
-    };
-    let mut controller = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-    controller
-        .git_log_mut()
-        .open_diff_path(&rel_path, kode_git::DiffCompareMode::IndexVsWorktree)?;
-    controller.sync_diff_active();
-    Ok(())
-}
-
-fn append_to_gitignore(state: &mut WorkbenchState, path_id: u64) -> Result<(), String> {
-    let path = state
-        .paths
-        .try_borrow()
-        .ok()
-        .and_then(|p| p.get(path_id).map(str::to_owned));
-    let Some(rel_path) = path else {
-        return Ok(());
-    };
-    state.shell.notice = Some(format!("已加入 .gitignore: {rel_path}"));
-    Ok(())
 }

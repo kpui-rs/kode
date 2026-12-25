@@ -3,12 +3,15 @@
 //! Live Git Commit panel with icon-only grouping bar, tri-state tree, prompts, and push retry.
 
 pub(crate) mod actions;
+pub(crate) mod actions_ops;
 pub(crate) mod composer;
 pub(crate) mod drawers;
 pub(crate) mod tree;
 
 #[cfg(test)]
 mod tests_wp_e2;
+#[cfg(test)]
+mod tests_wp_e2_ops;
 
 use self::actions::CommitE2Msg;
 
