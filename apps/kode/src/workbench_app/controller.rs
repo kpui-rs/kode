@@ -138,9 +138,9 @@ impl KodeWorkbench {
             .ok()
             .map(|dirs| Arc::new(kode_git::SharedGitService::new(kode_git::RepoId::new(1), dirs)));
         let mut workbench = Self {
-            git: GitPanel::new(root.clone()),
+            git: GitPanel::new_with_service(root.clone(), git_service.clone()),
+            git_log: GitLogController::new_with_service(root.clone(), git_service.clone()),
             git_service,
-            git_log: GitLogController::new(root.clone()),
             w8: w8_state::Wave8ControllerState::new(
                 root.clone(),
                 w8_state::Wave8ControllerState::recent_store_path(),

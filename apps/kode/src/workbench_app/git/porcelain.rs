@@ -5,12 +5,26 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use kode_core::workspace::GitFileStatus;
+use kode_git::SharedGitService;
 
 use super::GitChangedFile;
+
+/// Parsed result of a single NUL-delimited `git status --porcelain=v2 -z -b` pass.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ParsedPorcelainSnapshot {
+    pub(crate) branch: String,
+    pub(crate) upstream: Option<String>,
+    pub(crate) ahead: u64,
+    pub(crate) behind: u64,
+    pub(crate) is_unborn: bool,
+    pub(crate) changed_files: Vec<GitChangedFile>,
+}
 
 /// Monotonic ticket tagging one asynchronous Git status refresh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,55 +69,63 @@ pub(crate) fn parse_changed_files_v1(status: &str) -> Vec<GitChangedFile> {
         .collect()
 }
 
-/// Parses `git status --porcelain=v2 -z` NUL-delimited bytes immune to spaces and quoting.
-pub(crate) fn parse_changed_files_porcelain_z(bytes: &[u8]) -> Vec<GitChangedFile> {
-    let mut files = Vec::new();
+/// Parses `git status --porcelain=v2 -z -b` bytes into branch headers and changed entries.
+pub(crate) fn parse_porcelain_v2_z_snapshot(bytes: &[u8]) -> ParsedPorcelainSnapshot {
+    let mut snapshot = ParsedPorcelainSnapshot {
+        branch: String::from("detached"),
+        ..ParsedPorcelainSnapshot::default()
+    };
     let mut records = bytes.split(|&b| b == 0).filter(|r| !r.is_empty());
     while let Some(record) = records.next() {
         let Ok(text) = std::str::from_utf8(record) else {
             continue;
         };
+        if let Some(header) = text.strip_prefix("# ") {
+            parse_branch_header_v2(header, &mut snapshot);
+            continue;
+        }
         let mut chars = text.chars();
         match chars.next() {
             Some('1') => {
-                // `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`
                 if let Some((xy, path)) = parse_v2_fields(text, 8) {
-                    files.push(GitChangedFile {
+                    snapshot.changed_files.push(GitChangedFile {
                         path: path.to_string(),
                         status: status_from_xy(xy),
                     });
                 }
             }
             Some('2') => {
-                // `2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\0<origPath>\0`
                 let _orig = records.next();
                 if let Some((xy, path)) = parse_v2_fields(text, 9) {
-                    files.push(GitChangedFile {
+                    snapshot.changed_files.push(GitChangedFile {
                         path: path.to_string(),
                         status: status_from_xy(xy),
                     });
                 }
             }
             Some('u') => {
-                // `u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>`
                 if let Some((_, path)) = parse_v2_fields(text, 10) {
-                    files.push(GitChangedFile {
+                    snapshot.changed_files.push(GitChangedFile {
                         path: path.to_string(),
                         status: GitFileStatus::Conflict,
                     });
                 }
             }
             Some('?') => {
-                if let Some(path) = text.get(2..) {
-                    files.push(GitChangedFile {
+                if let Some(path) = text.get(2..)
+                    && !path.is_empty()
+                {
+                    snapshot.changed_files.push(GitChangedFile {
                         path: path.to_string(),
                         status: GitFileStatus::Untracked,
                     });
                 }
             }
             Some('!') => {
-                if let Some(path) = text.get(2..) {
-                    files.push(GitChangedFile {
+                if let Some(path) = text.get(2..)
+                    && !path.is_empty()
+                {
+                    snapshot.changed_files.push(GitChangedFile {
                         path: path.to_string(),
                         status: GitFileStatus::Ignored,
                     });
@@ -112,7 +134,35 @@ pub(crate) fn parse_changed_files_porcelain_z(bytes: &[u8]) -> Vec<GitChangedFil
             _ => {}
         }
     }
-    files
+    snapshot
+}
+
+fn parse_branch_header_v2(header: &str, snapshot: &mut ParsedPorcelainSnapshot) {
+    if let Some(oid) = header.strip_prefix("branch.oid ") {
+        snapshot.is_unborn = oid == "(initial)";
+    } else if let Some(head) = header.strip_prefix("branch.head ") {
+        snapshot.branch = if head == "(detached)" || head.is_empty() {
+            String::from("detached")
+        } else {
+            head.to_owned()
+        };
+    } else if let Some(upstream) = header.strip_prefix("branch.upstream ") {
+        snapshot.upstream = (!upstream.is_empty()).then(|| upstream.to_owned());
+    } else if let Some(ab) = header.strip_prefix("branch.ab ") {
+        for part in ab.split_whitespace() {
+            if let Some(a) = part.strip_prefix('+') {
+                snapshot.ahead = a.parse().unwrap_or(0);
+            } else if let Some(b) = part.strip_prefix('-') {
+                snapshot.behind = b.parse().unwrap_or(0);
+            }
+        }
+    }
+}
+
+/// Parses `git status --porcelain=v2 -z` entries without headers (convenience helper for tests).
+#[cfg(test)]
+pub(crate) fn parse_changed_files_porcelain_z(bytes: &[u8]) -> Vec<GitChangedFile> {
+    parse_porcelain_v2_z_snapshot(bytes).changed_files
 }
 
 fn parse_v2_fields(record: &str, path_field_index: usize) -> Option<(&str, &str)> {
@@ -141,6 +191,7 @@ fn status_from_xy(xy: &str) -> GitFileStatus {
 /// Spawns a single non-blocking background Git status worker tagged with `ticket`.
 pub(crate) fn spawn_async_status(
     root: PathBuf,
+    service: Option<Arc<SharedGitService>>,
     ticket: GitRefreshTicket,
     on_done: impl Fn() + Send + 'static,
 ) -> Option<Receiver<Result<AsyncGitSnapshot, (GitRefreshTicket, String)>>> {
@@ -148,7 +199,7 @@ pub(crate) fn spawn_async_status(
     thread::Builder::new()
         .name("kode-git-status".to_owned())
         .spawn(move || {
-            let result = fetch_status_v2(&root, ticket).map_err(|err| (ticket, err));
+            let result = fetch_status_v2(&root, service.as_deref(), ticket).map_err(|err| (ticket, err));
             let _ = tx.send(result);
             on_done();
         })
@@ -156,38 +207,58 @@ pub(crate) fn spawn_async_status(
     Some(rx)
 }
 
-fn fetch_status_v2(root: &PathBuf, ticket: GitRefreshTicket) -> Result<AsyncGitSnapshot, String> {
-    let branch_out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["branch", "--show-current"])
-        .output()
-        .map_err(|e| format!("git branch spawn failed: {e}"))?;
-    let branch = if branch_out.status.success() {
-        let raw = String::from_utf8_lossy(&branch_out.stdout);
-        let trimmed = raw.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            String::from("detached")
-        } else {
-            trimmed.to_string()
-        }
-    } else {
-        return Err(String::from("Git branch refresh failed"));
-    };
-
+/// Executes a single `porcelain=v2 -z -b` status command and records it to `service`.
+pub(crate) fn fetch_and_record_status_v2(
+    root: &std::path::Path,
+    service: Option<&SharedGitService>,
+) -> Result<(ParsedPorcelainSnapshot, u64), String> {
+    let started = Instant::now();
     let status_out = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["status", "--porcelain=v2", "-z", "--untracked-files=all"])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "-b",
+            "--untracked-files=all",
+        ])
         .output()
         .map_err(|e| format!("git status spawn failed: {e}"))?;
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let timestamp_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    if let Some(svc) = service {
+        let stderr = String::from_utf8_lossy(&status_out.stderr);
+        svc.record_console(
+            timestamp_ms,
+            "git -c core.quotepath=false status --porcelain=v2 -z -b --untracked-files=all",
+            duration_ms,
+            status_out.status.code(),
+            &stderr,
+        );
+    }
     if !status_out.status.success() {
         return Err(String::from("Git status refresh failed"));
     }
+    Ok((parse_porcelain_v2_z_snapshot(&status_out.stdout), duration_ms))
+}
+
+fn fetch_status_v2(
+    root: &std::path::Path,
+    service: Option<&SharedGitService>,
+    ticket: GitRefreshTicket,
+) -> Result<AsyncGitSnapshot, String> {
+    let (parsed, _) = fetch_and_record_status_v2(root, service)?;
     Ok(AsyncGitSnapshot {
         ticket,
-        branch,
-        changed_files: parse_changed_files_porcelain_z(&status_out.stdout),
+        branch: parsed.branch,
+        changed_files: parsed.changed_files,
     })
 }
 
@@ -208,17 +279,37 @@ mod tests {
     }
 
     #[test]
-    fn porcelain_v2_z_parses_modified_untracked_and_rename() {
-        let raw = b"1 .M N... 100644 100644 100644 aaa bbb src/hello world.rs\0\
-2 R. N... 100644 100644 100644 aaa bbb R100 src/new.rs\0src/old.rs\0\
-? untracked.txt\0";
-        let files = parse_changed_files_porcelain_z(raw);
-        assert_eq!(files.len(), 3);
-        assert_eq!(files[0].path, "src/hello world.rs");
-        assert_eq!(files[0].status, GitFileStatus::Modified);
-        assert_eq!(files[1].path, "src/new.rs");
-        assert_eq!(files[1].status, GitFileStatus::Modified);
-        assert_eq!(files[2].path, "untracked.txt");
-        assert_eq!(files[2].status, GitFileStatus::Untracked);
+    fn porcelain_v2_z_edge_paths() {
+        let raw = b"# branch.oid 0123456789abcdef0123456789abcdef01234567\0\
+# branch.head main\0\
+# branch.upstream origin/main\0\
+# branch.ab +3 -2\0\
+1 .M N... 100644 100644 100644 aaa bbb  leading space.rs\0\
+2 R. N... 100644 100644 100644 aaa bbb R100 src/new name.rs\0src/old name.rs\0\
+u UU N... 100644 100644 100644 100644 a1 b2 c3 src/conflict.rs\0\
+? src/\xe4\xb8\xad\xe6\x96\x87 \"quoted\"/file (1).rs\0\
+! target/debug.log\0";
+        let snap = parse_porcelain_v2_z_snapshot(raw);
+        assert_eq!(snap.branch, "main");
+        assert_eq!(snap.upstream.as_deref(), Some("origin/main"));
+        assert_eq!(snap.ahead, 3);
+        assert_eq!(snap.behind, 2);
+        assert!(!snap.is_unborn);
+        assert_eq!(snap.changed_files.len(), 5);
+        assert_eq!(snap.changed_files[0].path, " leading space.rs");
+        assert_eq!(snap.changed_files[0].status, GitFileStatus::Modified);
+        assert_eq!(snap.changed_files[1].path, "src/new name.rs");
+        assert_eq!(snap.changed_files[2].path, "src/conflict.rs");
+        assert_eq!(snap.changed_files[2].status, GitFileStatus::Conflict);
+        assert_eq!(snap.changed_files[3].path, "src/中文 \"quoted\"/file (1).rs");
+        assert_eq!(snap.changed_files[3].status, GitFileStatus::Untracked);
+        assert_eq!(snap.changed_files[4].path, "target/debug.log");
+        assert_eq!(snap.changed_files[4].status, GitFileStatus::Ignored);
+
+        let detached = b"# branch.oid (initial)\0# branch.head (detached)\0";
+        let ds = parse_porcelain_v2_z_snapshot(detached);
+        assert!(ds.is_unborn);
+        assert_eq!(ds.branch, "detached");
+        assert!(parse_changed_files_porcelain_z(raw).len() == 5);
     }
 }

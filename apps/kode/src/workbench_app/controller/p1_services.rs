@@ -167,15 +167,29 @@ impl KodeWorkbench {
         let explorer_applied = self.poll_explorer();
         let search_changed = self.poll_search_changed();
         let terminal_changed = self.terminal.poll_deltas();
-        let watcher_changed = self.git_service.as_ref().is_some_and(|svc| {
-            let actions = svc.poll_watcher(std::time::Instant::now());
-            actions.refresh_status || actions.reload_log
-        });
+        let now = std::time::Instant::now();
+        if explorer_applied > 0
+            && let Some(svc) = &self.git_service
+        {
+            svc.notify_fs_change(now, false);
+        }
+        let mut git_watcher_changed = self.git.poll_async_refresh();
+        if let Some(svc) = self.git_service.clone() {
+            let actions = svc.poll_watcher(now);
+            if actions.refresh_status {
+                let _ = self.git.request_async_refresh(|| {});
+                git_watcher_changed = true;
+            }
+            if actions.reload_log {
+                self.git_refresh_dirty = true;
+                git_watcher_changed = true;
+            }
+        }
         let has_error = self.oldest_service_error().is_some();
         diagnostics_applied > 0
             || explorer_applied > 0
             || search_changed
-            || watcher_changed
+            || git_watcher_changed
             || terminal_changed
             || (!had_error && has_error)
     }
@@ -418,6 +432,57 @@ mod tests {
             "zero-hit search completion must trigger poll_async_services() -> true"
         );
         assert!(!session.controller.borrow_mut().poll_async_services());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn single_repo_instance_and_shared_console() {
+        let dir = std::env::temp_dir().join(format!("kode-wpe1-single-repo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let init = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["init", "-b", "main"])
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(init.status.success());
+
+        let mut wb = super::KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let panel_svc = wb
+            .git
+            .service()
+            .cloned()
+            .unwrap_or_else(|| panic!("missing panel svc"));
+        let log_svc = wb
+            .git_log
+            .service()
+            .cloned()
+            .unwrap_or_else(|| panic!("missing log svc"));
+        assert!(std::sync::Arc::ptr_eq(&panel_svc, &log_svc));
+        assert_eq!(panel_svc.repo_id(), kode_git::RepoId::new(1));
+
+        // Both GitPanel (status) and GitLogController (log refresh) write into the single 2,000-entry ring buffer.
+        let snap = panel_svc.console_snapshot();
+        assert_eq!(wb.git_log.console_count(), snap.len());
+        assert!(snap.len() >= 2);
+        assert!(
+            snap.entries()
+                .iter()
+                .any(|e| e.command_label.contains("porcelain=v2 -z -b"))
+        );
+        let initial_console = wb.git_log.console_count();
+
+        // Single refresh_git_state pass records exactly 1 status subprocess (no double/branch spawn).
+        wb.refresh_git_state();
+        assert_eq!(wb.git_log.console_count(), initial_console + 1);
+
+        // Disabling git_auto_refresh genuinely gates the watcher coalescer.
+        wb.set_git_auto_refresh(false);
+        assert!(!panel_svc.is_auto_refresh_enabled());
+        wb.set_git_auto_refresh(true);
+        assert!(panel_svc.is_auto_refresh_enabled());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }
