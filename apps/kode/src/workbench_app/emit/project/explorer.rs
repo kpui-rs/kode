@@ -12,8 +12,7 @@ use crate::workbench_app::shell_state::side_dock_visible_rows;
 
 const EXPLORER_HEADER_OVERHEAD_PX: f32 = 40.0;
 const ROW_HEIGHT_PX: f32 = 26.0;
-/// Approved v5 default left dock width (`theme::metrics::LEFT_DOCK` wired on Wave C integration).
-const LEFT_DOCK_WIDTH_PX: f32 = 268.0;
+use crate::theme::metrics::LEFT_DOCK;
 const INDENT_RAIL_WIDTH_PX: f32 = 1.0;
 const INDENT_SPACER_WIDTH_PX: f32 = 2.0;
 const MAX_INDENT_DEPTH: u16 = 12;
@@ -73,7 +72,7 @@ pub(crate) fn emit_with_context_menu(
             emit_row(writer, context, row, secondary_route);
         }
         if let Some(thumb) = overlay_thumb {
-            let track_x = (LEFT_DOCK_WIDTH_PX
+            let track_x = (LEFT_DOCK
                 - crate::workbench_app::emit::scrollbar::SCROLLBAR_TRACK_WIDTH_PX)
                 .max(0.0);
             crate::workbench_app::emit::scrollbar::emit_overlay_scrollbar(
@@ -290,8 +289,8 @@ mod tests {
         let thumb_w = crate::workbench_app::emit::scrollbar::SCROLLBAR_THUMB_WIDTH_PX;
         assert!((track_w - 12.0).abs() < f32::EPSILON);
         assert!((thumb_w - 6.0).abs() < f32::EPSILON);
-        let track_x = LEFT_DOCK_WIDTH_PX - track_w;
-        assert!((track_x + track_w - LEFT_DOCK_WIDTH_PX).abs() < f32::EPSILON);
+        let track_x = LEFT_DOCK - track_w;
+        assert!((track_x + track_w - LEFT_DOCK).abs() < f32::EPSILON);
         let thumb = crate::workbench_app::emit::scrollbar::compute_thumb(0, 20, 200, 520.0)
             .unwrap_or_else(|| panic!("expected overflow thumb"));
         assert!(thumb.height_px >= 24.0);

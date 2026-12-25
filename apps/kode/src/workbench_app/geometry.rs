@@ -10,60 +10,29 @@
 use kpui::prelude::{DevicePx, Point, Px, Rect, ScaleFactor, Size};
 use kpui::types::WindowControlArea;
 
+use crate::theme::metrics;
 use crate::workbench_app::input::splitters::SplitterId;
 use crate::workbench_app::layout_prefs::PersistedLayoutPrefs;
 
 /// Default initial window size in logical pixels.
 #[allow(dead_code, reason = "Canonical v5 constant shared with Wave C consumers")]
-pub(crate) const DEFAULT_WINDOW: (f32, f32) = (1280.0, 820.0);
+pub(crate) const DEFAULT_WINDOW: (f32, f32) = (metrics::DEFAULT_WINDOW_W, metrics::DEFAULT_WINDOW_H);
 /// Minimum allowed window size in logical pixels.
 #[allow(dead_code, reason = "Canonical v5 constant shared with Wave C consumers")]
-pub(crate) const MIN_WINDOW: (f32, f32) = (420.0, 300.0);
-/// Compact frameless top bar height in logical pixels.
-pub(crate) const TOP_BAR: f32 = 34.0;
-/// Left and right tool-window stripe width in logical pixels.
-pub(crate) const STRIPE_W: f32 = 32.0;
-/// Square tool-stripe icon button size in logical pixels.
-pub(crate) const STRIPE_BTN: f32 = 24.0;
-/// Compact bottom status bar height in logical pixels.
-pub(crate) const STATUS_HEIGHT: f32 = 26.0;
-/// Editor tab bar height in logical pixels.
-pub(crate) const TAB_HEIGHT: f32 = 32.0;
-/// Gap between adjacent rounded panels (doubles as splitter hit seam).
-pub(crate) const PANEL_GAP: f32 = 4.0;
+pub(crate) const MIN_WINDOW: (f32, f32) = (metrics::MIN_WINDOW_W, metrics::MIN_WINDOW_H);
+/// Re-exported canonical v5 shell metrics from `crate::theme::metrics`.
+pub(crate) use crate::theme::metrics::{
+    BUTTON_GAP, EDITOR_MIN_H, EDITOR_MIN_W, GIT_LOG_DEFAULT, GIT_LOG_MIN, LEFT_DOCK, LEFT_DOCK_MAX,
+    LEFT_DOCK_MIN, PANEL_GAP, RADIUS_PANEL, RADIUS_ROW, RIGHT_DOCK, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN,
+    STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TAB_HEIGHT, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR,
+    TREE_ROW, WIN_BTN, WIN_CONTROLS_W, WIN_RIGHT_INSET,
+};
 /// Single-tool dock header height in logical pixels.
 pub(crate) const PANEL_HEADER_H: f32 = 30.0;
-/// Rounded corner radius scale in logical pixels.
-pub(crate) const RADIUS_ROW: f32 = 6.0;
-pub(crate) const RADIUS_PANEL: f32 = 8.0;
-/// Explorer and tree row metrics aligned with 13px UI font.
-pub(crate) const TREE_ROW: f32 = 26.0;
-/// Window control button metrics (minimize, maximize/restore, close).
-pub(crate) const WIN_BTN: f32 = 28.0;
-pub(crate) const BUTTON_GAP: f32 = 2.0;
-#[allow(dead_code, reason = "Canonical v5 constant shared with Wave C consumers")]
-pub(crate) const WIN_CONTROLS_W: f32 = WIN_BTN * 3.0 + BUTTON_GAP * 2.0;
-pub(crate) const WIN_RIGHT_INSET: f32 = 4.0;
 /// Gap between topbar action icons (search/settings) and the window control cluster.
 pub(crate) const TOPBAR_CONTROLS_GAP: f32 = 8.0;
 /// Square topbar action button size (search, settings).
 pub(crate) const TOPBAR_ICON_BTN: f32 = 26.0;
-/// Left dock defaults and clamp range.
-pub(crate) const LEFT_DOCK: f32 = 268.0;
-pub(crate) const LEFT_DOCK_MIN: f32 = 180.0;
-pub(crate) const LEFT_DOCK_MAX: f32 = 480.0;
-/// Right dock defaults and clamp range.
-pub(crate) const RIGHT_DOCK: f32 = 288.0;
-pub(crate) const RIGHT_DOCK_MIN: f32 = 200.0;
-pub(crate) const RIGHT_DOCK_MAX: f32 = 520.0;
-/// Bottom dock defaults and minimum heights.
-pub(crate) const TERMINAL_DEFAULT: f32 = 240.0;
-pub(crate) const TERMINAL_MIN: f32 = 96.0;
-pub(crate) const GIT_LOG_DEFAULT: f32 = 332.0;
-pub(crate) const GIT_LOG_MIN: f32 = 200.0;
-/// Minimum protected center editor bounds; editor is never auto-hidden.
-pub(crate) const EDITOR_MIN_W: f32 = 320.0;
-pub(crate) const EDITOR_MIN_H: f32 = 96.0;
 /// Maximum left-side interactive cluster width reserved in `WM_NCHITTEST`.
 pub(crate) const LEFT_CONTROLS_WIDE_MAX: f32 = 340.0;
 pub(crate) const LEFT_CONTROLS_COMPACT_MAX: f32 = 216.0;
