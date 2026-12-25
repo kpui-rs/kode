@@ -6,15 +6,15 @@ mod porcelain;
 pub(crate) use self::porcelain::GitRefreshTicket;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use kode_buffer::{ByteOffset, TextBuffer};
 use kode_core::workspace::GitFileStatus;
 use kode_git::{
     BranchList, ChangeTreeEntry, CommitPreflightSnapshot, FolderStateSummary, GitCliRepo,
-    GitCommitOutcome, GitDiffSnapshot, HunkId, RepoOpState, SideBySideView,
+    GitCommitOutcome, GitDiffSnapshot, HunkId, RepoOpState, SharedGitService, SideBySideView,
     aggregate_folder_states, build_change_entries, detect_repo_op_state, list_branches,
 };
 use kpui::types::DocPx;
@@ -36,6 +36,7 @@ pub(crate) struct GitChangedFile {
 pub(crate) struct GitPanel {
     root: PathBuf,
     repo: Option<GitCliRepo>,
+    service: Option<Arc<SharedGitService>>,
     branch: String,
     changed_files: Vec<GitChangedFile>,
     commit_entries: Vec<ChangeTreeEntry>,
@@ -52,13 +53,17 @@ pub(crate) struct GitPanel {
 }
 
 impl GitPanel {
-    /// Opens the real worktree adapter before the controller's non-fatal refresh boundary.
-    pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
+    /// Opens the real worktree adapter sharing `service` with `GitLogController`.
+    pub(crate) fn new_with_service(
+        root: impl Into<PathBuf>,
+        service: Option<Arc<SharedGitService>>,
+    ) -> Self {
         let root = root.into();
         let repo = GitCliRepo::open(&root).ok();
         let mut panel = Self {
             root,
             repo,
+            service,
             branch: String::from("No repository"),
             changed_files: Vec::new(),
             commit_entries: Vec::new(),
@@ -79,29 +84,48 @@ impl GitPanel {
         panel
     }
 
-    /// Refreshes Git atomically while preserving the last good projection on failure.
+    /// Returns the shared repository service handle when attached.
+    #[cfg(test)]
+    pub(crate) const fn service(&self) -> Option<&Arc<SharedGitService>> {
+        self.service.as_ref()
+    }
+
+    /// Refreshes branch and changed files in ONE `porcelain=v2 -z -b` pass (no second branch spawn).
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
-        let branch = git_output(&self.root, &["branch", "--show-current"])
-            .ok_or_else(|| String::from("Git branch refresh failed"))?;
-        let status = git_output(&self.root, &["status", "--porcelain"])
-            .ok_or_else(|| String::from("Git status refresh failed"))?;
-        self.branch = if branch.is_empty() {
-            String::from("detached")
-        } else {
-            branch
-        };
-        self.changed_files = parse_changed_files(&status);
+        let (parsed, _) = porcelain::fetch_and_record_status_v2(&self.root, self.service.as_deref())?;
+        self.branch = parsed.branch;
+        self.changed_files = parsed.changed_files;
         self.git_gen = self.git_gen.saturating_add(1);
         self.refresh_commit_metadata();
         Ok(())
     }
 
-    /// Submits a non-blocking background Git status refresh tagged with a monotonic ticket.
-    pub(crate) fn request_async_refresh(&mut self, on_done: impl Fn() + Send + 'static) -> GitRefreshTicket {
+    /// Submits a single-flight non-blocking background Git status refresh tagged with `ticket`.
+    pub(crate) fn request_async_refresh(
+        &mut self,
+        on_done: impl Fn() + Send + 'static,
+    ) -> GitRefreshTicket {
+        if let Some(svc) = self.service.as_deref()
+            && svc.begin_status_read().is_none()
+        {
+            return GitRefreshTicket(self.latest_ticket);
+        }
         self.latest_ticket = self.latest_ticket.saturating_add(1);
         let ticket = GitRefreshTicket(self.latest_ticket);
         if self.repo.is_some() {
-            self.pending_status = porcelain::spawn_async_status(self.root.clone(), ticket, on_done);
+            self.pending_status = porcelain::spawn_async_status(
+                self.root.clone(),
+                self.service.clone(),
+                ticket,
+                on_done,
+            );
+            if self.pending_status.is_none()
+                && let Some(svc) = self.service.as_deref()
+            {
+                let _ = svc.finish_status_read();
+            }
+        } else if let Some(svc) = self.service.as_deref() {
+            let _ = svc.finish_status_read();
         }
         ticket
     }
@@ -115,7 +139,11 @@ impl GitPanel {
             return false;
         };
         self.pending_status = None;
-        match result {
+        let rerun = self
+            .service
+            .as_deref()
+            .is_some_and(SharedGitService::finish_status_read);
+        let updated = match result {
             Ok(snapshot) if snapshot.ticket.0 == self.latest_ticket => {
                 self.branch = snapshot.branch;
                 self.changed_files = snapshot.changed_files;
@@ -127,7 +155,11 @@ impl GitPanel {
                 false
             }
             _ => false,
+        };
+        if rerun {
+            let _ = self.request_async_refresh(|| {});
         }
+        updated
     }
 
     /// Returns the monotonic Git projection generation for cache invalidation.
@@ -405,11 +437,6 @@ fn find_oversized_line_len(
     Ok(None)
 }
 
-/// Parses portable short-status rows while preserving leading spaces on the first row.
-fn parse_changed_files(status: &str) -> Vec<GitChangedFile> {
-    porcelain::parse_changed_files_v1(status)
-}
-
 /// Extracts a display branch label from the validated preflight snapshot's symbolic `HEAD`.
 fn branch_label_from_preflight(preflight: &CommitPreflightSnapshot) -> Option<String> {
     if let Some(sym) = preflight.symbolic_ref() {
@@ -426,21 +453,4 @@ fn branch_label_from_head(head: Option<&kode_git::GitHeadState>) -> Option<Strin
         kode_git::GitHeadState::Detached => Some(String::from("detached")),
         _ => None,
     }
-}
-
-/// Runs one bounded Git command and rejects failed or non-UTF-8 status output.
-fn git_output(root: &Path, arguments: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(arguments)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8(output.stdout)
-        .ok()
-        // Never use `.trim()` here: porcelain v1 encodes unstaged status with a leading space.
-        .map(|text| text.trim_end_matches(['\r', '\n']).to_owned())
 }

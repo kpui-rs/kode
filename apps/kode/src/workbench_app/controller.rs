@@ -95,6 +95,7 @@ pub(crate) struct KodeWorkbench {
     editor: EditorComposition,
     terminal: TerminalSlot,
     git: GitPanel,
+    git_service: Option<Arc<kode_git::SharedGitService>>,
     explorer_cache: std::cell::RefCell<view::ExplorerProjectionCache>,
     git_log: GitLogController,
     preview: PreviewRouter,
@@ -130,19 +131,16 @@ impl KodeWorkbench {
         let mut editor = EditorComposition::new()?;
         let mut lsp = LspIntegration::new(runtime.trust().current())?;
         refresh_initial_document(&registry, &mut editor, &mut lsp)?;
-        let _service_views = (
-            runtime.themes(),
-            runtime.keymaps(),
-            runtime.tasks(),
-            runtime.dock_presets(),
-            runtime.sessions(),
-            runtime.recovery(),
-        );
+        let _service_views = (runtime.themes(), runtime.keymaps(), runtime.tasks(), runtime.dock_presets(), runtime.sessions(), runtime.recovery());
         let initial_directory = first_expandable_directory(&explorer);
         let file_ops = FileOpLifecycle::new(root.clone());
+        let git_service = kode_git::resolve_git_dirs(&root)
+            .ok()
+            .map(|dirs| Arc::new(kode_git::SharedGitService::new(kode_git::RepoId::new(1), dirs)));
         let mut workbench = Self {
-            git: GitPanel::new(root.clone()),
-            git_log: GitLogController::new(root.clone()),
+            git: GitPanel::new_with_service(root.clone(), git_service.clone()),
+            git_log: GitLogController::new_with_service(root.clone(), git_service.clone()),
+            git_service,
             w8: w8_state::Wave8ControllerState::new(
                 root.clone(),
                 w8_state::Wave8ControllerState::recent_store_path(),

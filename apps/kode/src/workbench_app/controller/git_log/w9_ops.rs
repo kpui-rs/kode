@@ -380,12 +380,22 @@ impl GitLogController {
         self.details_scroll_offset = self.details_scroll_offset.min(max_offset);
     }
 
-    /// Clears all retained entries from the bounded console ring buffer.
+    /// Clears all retained entries from the shared or local bounded console ring buffer.
     pub(crate) fn clear_console(&mut self) {
-        self.console.clear();
+        if let Some(svc) = self.service.as_deref() {
+            svc.clear_console();
+        } else {
+            self.console.clear();
+        }
     }
 
-    /// Records a bounded, redacted execution entry in the console ring buffer.
+    /// Returns the shared repository service handle when attached.
+    #[cfg(test)]
+    pub(crate) const fn service(&self) -> Option<&std::sync::Arc<kode_git::SharedGitService>> {
+        self.service.as_ref()
+    }
+
+    /// Records a bounded, redacted execution entry in the shared or local console ring buffer.
     pub(super) fn record_console(
         &mut self,
         label: &str,
@@ -398,13 +408,17 @@ impl GitLogController {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         let duration_ms = started.elapsed().as_millis() as u64;
-        let _ = self.console.record(
-            timestamp_ms,
-            self.repo_name.clone(),
-            label,
-            duration_ms,
-            exit_code,
-            stderr,
-        );
+        if let Some(svc) = self.service.as_deref() {
+            let _ = svc.record_console(timestamp_ms, label, duration_ms, exit_code, stderr);
+        } else {
+            let _ = self.console.record(
+                timestamp_ms,
+                self.repo_name.clone(),
+                label,
+                duration_ms,
+                exit_code,
+                stderr,
+            );
+        }
     }
 }

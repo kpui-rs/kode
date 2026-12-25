@@ -48,6 +48,7 @@ pub(crate) struct GitLogController {
     collapsed_dirs: BTreeSet<String>,
     tree_mode: bool,
     console: GitConsoleLog,
+    service: Option<std::sync::Arc<kode_git::SharedGitService>>,
     diff_doc: Option<DiffDocument>,
     diff_layout: DiffViewLayout,
     diff_active_hunk: usize,
@@ -95,8 +96,17 @@ impl GitLogController {
         }
     }
 
-    /// Initializes the controller lazily without blocking startup on full history scans.
+    /// Convenience constructor for isolated unit tests without a shared service.
+    #[cfg(test)]
     pub(crate) fn new(root: PathBuf) -> Self {
+        Self::new_with_service(root, None)
+    }
+
+    /// Initializes the controller lazily sharing `service` with `GitPanel`.
+    pub(crate) fn new_with_service(
+        root: PathBuf,
+        service: Option<std::sync::Arc<kode_git::SharedGitService>>,
+    ) -> Self {
         let repo_name = root
             .file_name()
             .and_then(std::ffi::OsStr::to_str)
@@ -116,6 +126,7 @@ impl GitLogController {
             collapsed_dirs: BTreeSet::new(),
             tree_mode: true,
             console: GitConsoleLog::default(),
+            service,
             diff_doc: None,
             diff_layout: DiffViewLayout::SideBySide,
             diff_active_hunk: 0,
@@ -432,7 +443,10 @@ impl GitLogController {
             selected_details: self.selected_details.clone(),
             tree_mode: self.tree_mode,
             file_nodes,
-            console_entries: self.console.entries().iter().cloned().collect(),
+            console_entries: match self.service.as_deref() {
+                Some(svc) => svc.console_snapshot().entries().iter().cloned().collect(),
+                None => self.console.entries().iter().cloned().collect(),
+            },
             repo_gen: self.w9.repo_gen,
             virtual_uncommitted: self.w9.virtual_uncommitted.clone(),
             virtual_row_selected: self.w9.virtual_row_selected,
@@ -448,7 +462,10 @@ impl GitLogController {
 
     /// Returns recorded console entry count for wheel clamping.
     pub(crate) fn console_count(&self) -> usize {
-        self.console.entries().len()
+        match self.service.as_deref() {
+            Some(svc) => svc.console_snapshot().len(),
+            None => self.console.entries().len(),
+        }
     }
 
     fn current_file_nodes(&self) -> Vec<CommitFileTreeNode> {
