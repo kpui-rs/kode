@@ -9,9 +9,9 @@
 
 use kode_core::services::{DocumentId, ViewId};
 
-pub(crate) const DEFAULT_SPLIT_RATIO: f32 = 0.5;
-pub(crate) const MIN_SPLIT_RATIO: f32 = 0.2;
-pub(crate) const MAX_SPLIT_RATIO: f32 = 0.8;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+};
 
 /// Stable identity of one pane in the 2-pane split editor layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

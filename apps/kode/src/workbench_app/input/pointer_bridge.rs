@@ -19,7 +19,7 @@ const VK_SHIFT: u32 = 0x10;
 const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
-const TERMINAL_CELL_WIDTH_FALLBACK_PX: f32 = 8.4;
+use crate::workbench_app::chrome::tokens::TERMINAL_CELL_WIDTH_FALLBACK_PX;
 
 /// Tracks transient pointer gesture state owned by `WorkbenchApp`.
 #[derive(Clone, Debug, Default)]

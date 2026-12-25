@@ -3,20 +3,14 @@
 //! Non-destructive bottom-drawer height clamping and responsive dock visibility rules.
 
 use super::DockState;
-use crate::workbench_app::geometry::{
-    EDITOR_MIN_H, PANEL_GAP, STATUS_HEIGHT, TAB_HEIGHT, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR,
-};
+use crate::workbench_app::geometry::{EDITOR_MIN_H, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR};
 
-pub(crate) const STATUSBAR_HEIGHT_PX: f32 = STATUS_HEIGHT;
-pub(crate) const TABBAR_HEIGHT_PX: f32 = TAB_HEIGHT;
-pub(crate) const EDITOR_SURFACE_PAD_TOP_PX: f32 = 8.0;
-pub(crate) const EDITOR_SURFACE_PAD_BOTTOM_PX: f32 = 8.0;
-pub(crate) const EDITOR_LINE_HEIGHT_PX: f32 = 25.0;
-pub(crate) const MAX_BOTTOM_HEIGHT_PX: f32 = 600.0;
-pub(crate) const DIFF_TOOLBAR_HEIGHT_PX: f32 = 34.0;
-pub(crate) const VERTICAL_CHROME_GAPS_PX: f32 = PANEL_GAP * 2.0;
-pub(crate) const NARROW_COLLAPSE_WIDTH_PX: f32 = 540.0;
-pub(crate) const SINGLE_DOCK_WIDTH_PX: f32 = 860.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    CODE_LINE_HEIGHT as EDITOR_LINE_HEIGHT_PX, DIFF_TOOLBAR_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
+    EDITOR_SURFACE_PAD_TOP_PX, MAX_BOTTOM_HEIGHT_PX, NARROW_COLLAPSE_WIDTH_PX, PANEL_GAP,
+    SINGLE_DOCK_WIDTH_PX, STATUS_HEIGHT, STATUS_HEIGHT as STATUSBAR_HEIGHT_PX,
+    TAB_HEIGHT as TABBAR_HEIGHT_PX, VERTICAL_CHROME_GAPS_PX,
+};
 
 /// Bottom drawer layout mode.
 ///

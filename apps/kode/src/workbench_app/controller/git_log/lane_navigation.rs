@@ -9,10 +9,10 @@ use kode_git::{
 
 use super::GitLogController;
 
-/// Row height used by the virtualized commit graph table (`TREE_ROW` alignment).
-pub(crate) const GRAPH_ROW_HEIGHT_PX: f32 = 24.0;
-/// Chrome height deducted from the bottom Git panel height (header + filter + table header).
-pub(crate) const GRAPH_CHROME_HEIGHT_PX: f32 = 32.0 + 28.0 + 24.0;
+/// Graph row and chrome heights derived from `chrome::tokens`.
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    GRAPH_CHROME_HEIGHT_PX, GRAPH_ROW_HEIGHT_PX,
+};
 /// Default page step used by `PgUp`/`PgDn` when viewport height is unavailable.
 pub(crate) const DEFAULT_GRAPH_PAGE_ROWS: usize = 20;
 

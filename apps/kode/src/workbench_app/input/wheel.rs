@@ -19,7 +19,7 @@ const GIT_LOG_ROOT_KEY: NodeKey = NodeKey::from_str("kode/git_log/root");
 const GIT_CONSOLE_ROOT_KEY: NodeKey = NodeKey::from_str("kode/git_console/root");
 const DIFF_ROOT_KEY: NodeKey = NodeKey::from_str("kode/diff/root");
 const FALLBACK_PANEL_ROWS: usize = 12;
-const LIST_ROW_HEIGHT_PX: f32 = 24.0;
+use crate::workbench_app::chrome::tokens::LIST_ROW_HEIGHT_PX;
 
 /// Tracks pointer hover position and clears stale hover/drag state on leave or blur.
 pub(super) fn handle_pointer_lifecycle(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{AppSetup, Point, Px, Route, ValueState};
+use kpui::prelude::{AppSetup, Point, Route, ValueState};
 
 use super::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::emit::editor::folding_minimap::FoldState;
@@ -181,7 +181,12 @@ fn chrome_layout(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> 
                     .shell
                     .w6
                     .last_pointer_pos
-                    .unwrap_or_else(|| Point::new(Px(44.0), Px(80.0)));
+                    .unwrap_or_else(|| {
+                        Point::new(
+                            crate::workbench_app::chrome::tokens::STRIPE_MENU_FALLBACK_X,
+                            crate::workbench_app::chrome::tokens::STRIPE_MENU_FALLBACK_Y,
+                        )
+                    });
                 state.shell.close_popup();
                 state.w10.tooltip.dismiss();
                 state.w10.stripe_menu.open_at(panel, anchor);
@@ -257,7 +262,7 @@ fn toggle_editor_fold(state: &mut WorkbenchState, packed: u64) {
         state.w10.editor_folds.remove(&oldest);
     }
     let start = (packed >> 32) as usize;
-    let end = (packed & 0xFFFF_FFFF) as usize;
+    let end = (packed & 0xFFFF_FFFF) as usize; // TOKEN-ALLOW: 32-bit packed range mask
     let entry = state.w10.editor_folds.entry(active_path).or_default();
     if start == 0 { entry.toggle_range(packed as usize, 0); } else { entry.toggle_range(start, end); }
 }

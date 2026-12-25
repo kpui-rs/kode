@@ -4,7 +4,7 @@
 
 //! Shared Kode product composition for native windows and headless acceptance.
 
-mod chrome;
+pub(crate) mod chrome;
 mod clipboard;
 mod commands;
 mod controller;
@@ -87,7 +87,10 @@ impl WorkbenchApp {
             font_size: Px(settings.font_size_px()),
             tab_spaces: settings.tab_spaces(),
             styles: None,
-            viewport: Rc::new(Cell::new(Size::new(Px(1280.0), Px(820.0)))),
+            viewport: Rc::new(Cell::new(Size::new(
+                Px(crate::theme::metrics::DEFAULT_WINDOW_W),
+                Px(crate::theme::metrics::DEFAULT_WINDOW_H),
+            ))),
             window_id: WindowId::INVALID,
             last_viewport_key: None,
             last_window_title: None,

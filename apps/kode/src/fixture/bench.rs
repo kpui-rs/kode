@@ -20,8 +20,7 @@ use super::create_workbench_runtime;
 use super::host::HitTestHostExt;
 use kode_core::WorkbenchSettings;
 
-const BENCH_LOGICAL_W: f32 = 2560.0;
-const BENCH_LOGICAL_H: f32 = 1440.0;
+use crate::workbench_app::chrome::tokens::{BENCH_LOGICAL_H, BENCH_LOGICAL_W};
 const BENCH_SCALE: f64 = 1.5;
 
 #[derive(Clone, Debug)]

@@ -24,14 +24,9 @@ use crate::workbench_app::shell_state::{
     SideDockVisibility,
 };
 
-/// Minimum visible editor lines reserved when dragging the bottom drawer upward.
-const MIN_EDITOR_LINES: f32 = 12.0;
-/// Total hit-target thickness in logical pixels for every splitter handle.
-pub(crate) const SPLITTER_HIT_PX: f32 = 4.0;
-/// Extra perpendicular grab slop added on each side of a committed splitter handle.
-pub(crate) const SPLITTER_GRAB_SLOP_PX: f32 = 8.0;
-/// Crisp visible center divider thickness drawn inside the 4px hit handle.
-pub(crate) const SPLITTER_LINE_PX: f32 = 1.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    MIN_EDITOR_LINES, SPLITTER_GRAB_SLOP_PX, SPLITTER_HIT_PX, SPLITTER_LINE_PX,
+};
 
 /// Resizable pane boundary owned by the workbench splitter controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
