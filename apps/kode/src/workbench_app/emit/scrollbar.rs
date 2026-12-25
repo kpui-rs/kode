@@ -4,10 +4,11 @@
 //! Overlay proportional scrollbars with hover widen/brighten styles and pure drag geometry.
 
 use kpui::kernel::RegisterError;
+use kpui::kit::Anchored;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutOverride, LayoutOverrideFlags,
-    LayoutStyle, NodeKey, PaintOverride, PaintStyle, Px, Sizing, SlotWriter, StyleEntry, StyleId,
-    TransitionSpec, ValueState, VariantSet,
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, NodeKey, PaintOverride,
+    PaintStyle, Px, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState,
+    VariantSet,
 };
 use kpui::types::{Color, Corners, StateMask};
 
@@ -283,11 +284,7 @@ pub(crate) fn drag_thumb_to_offset(
         .clamp(0.0, max_offset as f32) as usize
 }
 
-/// Emits an out-of-flow overlay track and proportional thumb positioned via `LayoutOverride`.
-///
-/// The track consumes zero flex flow width because it uses `OVERLAY_OFFSET` relative to
-/// the parent pane's content origin. The thumb sets both `FIXED_H` and `OVERLAY_OFFSET`
-/// so its height and vertical position track live scroll offsets without style churn.
+/// Emits an out-of-flow overlay track and proportional thumb via `kpui::kit::Anchored`.
 pub(crate) fn emit_overlay_scrollbar(
     writer: &mut SlotWriter,
     styles: &ScrollbarStyles,
@@ -296,35 +293,19 @@ pub(crate) fn emit_overlay_scrollbar(
     track_offset_x_px: f32,
     track_height_px: f32,
 ) {
-    let track_flags = LayoutOverrideFlags::FIXED_W
-        | LayoutOverrideFlags::FIXED_H
-        | LayoutOverrideFlags::OVERLAY_OFFSET;
-    let Some(track_override) = LayoutOverride::new_checked(
-        SCROLLBAR_TRACK_WIDTH_PX,
-        track_height_px,
+    writer.begin_container(track_key, styles.track);
+    if !Anchored::apply_box(
+        writer,
         track_offset_x_px,
         0.0,
-        track_flags,
-    )
-    .ok() else {
+        SCROLLBAR_TRACK_WIDTH_PX,
+        track_height_px,
+    ) {
+        writer.end();
         return;
-    };
-    let thumb_flags = LayoutOverrideFlags::FIXED_H | LayoutOverrideFlags::OVERLAY_OFFSET;
-    let Some(thumb_override) = LayoutOverride::new_checked(
-        0.0,
-        thumb.height_px,
-        SCROLLBAR_THUMB_INSET_PX,
-        thumb.top_px,
-        thumb_flags,
-    )
-    .ok() else {
-        return;
-    };
-
-    writer.begin_container(track_key, styles.track);
-    writer.set_layout_override(track_override);
+    }
     writer.begin_container(track_key.child(1), styles.thumb);
-    writer.set_layout_override(thumb_override);
+    Anchored::apply_fixed_height(writer, SCROLLBAR_THUMB_INSET_PX, thumb.top_px, thumb.height_px);
     writer.end();
     writer.end();
 }
