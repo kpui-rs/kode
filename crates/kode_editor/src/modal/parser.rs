@@ -8,10 +8,13 @@ use kode_core::services::{InputDisposition, InputEvent};
 use super::input::{
     MAX_COMMAND_LINE_BYTES, NormalizedStroke, command_text, is_ime_event, normalize_event,
 };
+use super::parser_ext::{
+    command_for_action, handle_g_prefix, handle_sub_state, insert_position, motion_for_stroke,
+    operator_char, operator_for_stroke, try_extended_normal_key,
+};
 use super::types::{
-    MAX_VIM_COUNT, VIM_MODIFIER_ALT, VIM_MODIFIER_CONTROL, VIM_MODIFIER_META, VimAction,
-    VimCommandLineKind, VimInsertPosition, VimMode, VimMotion, VimOperator, VimSearchDirection,
-    VimState,
+    MAX_VIM_COUNT, VimAction, VimCommandLineKind, VimMode, VimMotion, VimOperator,
+    VimSearchDirection, VimState,
 };
 
 /// Interprets one normalized input event without claiming IME composition keys.
@@ -24,11 +27,23 @@ pub(super) fn intercept(state: &mut VimState, event: &InputEvent) -> InputDispos
         state.pending.clear_incomplete();
         return InputDisposition::Continue;
     };
-    if stroke.key == "escape" {
+    let is_escape = stroke.key == "escape" || stroke.spelling == "ctrl+[";
+    if is_escape {
         state.mode = VimMode::Normal;
         state.pending = Default::default();
         state.command_line_kind = None;
         return InputDisposition::Consumed;
+    }
+    if !state.handle_keys.should_vim_handle(state.mode, event) {
+        return InputDisposition::Continue;
+    }
+    // Capture macro events while recording (excluding the stopping `q` stroke).
+    if let Some(reg) = state.recording_macro
+        && !(state.mode == VimMode::Normal
+            && state.pending.sub.is_none()
+            && stroke.spelling == "q")
+    {
+        state.macros.entry(reg).or_default().push(event.clone());
     }
     match resolve_mapping(state, &stroke.spelling) {
         MappingResult::Action(action) => return finish_action(state, action),
@@ -38,19 +53,32 @@ pub(super) fn intercept(state: &mut VimState, event: &InputEvent) -> InputDispos
     match state.mode {
         VimMode::Insert => InputDisposition::Continue,
         VimMode::Command => handle_command_line(state, event, &stroke),
-        VimMode::Normal | VimMode::Visual | VimMode::VisualLine => handle_modal_key(state, &stroke),
+        VimMode::Normal | VimMode::Visual | VimMode::VisualLine | VimMode::VisualBlock => {
+            handle_modal_key_entry(state, &stroke, event)
+        }
     }
 }
 
+/// Entry shim allowing `parser_ext` to retry unhandled keys after clearing `g`.
+pub(super) fn handle_modal_key_entry(
+    state: &mut VimState,
+    stroke: &NormalizedStroke,
+    event: &InputEvent,
+) -> InputDisposition {
+    handle_modal_key(state, stroke, event)
+}
+
 /// Applies one key in a modal mode, resetting failed prefixes before retrying that key.
-fn handle_modal_key(state: &mut VimState, stroke: &NormalizedStroke) -> InputDisposition {
+fn handle_modal_key(
+    state: &mut VimState,
+    stroke: &NormalizedStroke,
+    event: &InputEvent,
+) -> InputDisposition {
+    if let Some(sub) = state.pending.sub {
+        return handle_sub_state(state, sub, event, stroke);
+    }
     if state.pending.awaiting_g {
-        if stroke.key == "g" && stroke.modifiers == 0 {
-            state.pending.awaiting_g = false;
-            return apply_motion(state, VimMotion::DocumentStart);
-        }
-        state.pending.clear_incomplete();
-        return handle_modal_key(state, stroke);
+        return handle_g_prefix(state, stroke, event);
     }
     if stroke.modifiers == 0 && is_count_digit(&stroke.key) {
         let digit = stroke.key.as_bytes()[0] - b'0';
@@ -62,16 +90,21 @@ fn handle_modal_key(state: &mut VimState, stroke: &NormalizedStroke) -> InputDis
                     .saturating_add(u32::from(digit))
                     .min(MAX_VIM_COUNT),
             );
+            state.pending.display_seq.push(char::from(b'0' + digit));
             return InputDisposition::Pending;
         }
     }
-    if stroke.modifiers == 0
-        && let Some(operator) = operator_for_key(&stroke.key)
+    if let Some(result) = try_extended_normal_key(state, stroke) {
+        return result;
+    }
+    if has_no_non_shift_modifiers(stroke)
+        && let Some(operator) = operator_for_stroke(stroke)
     {
         return apply_operator_key(state, operator);
     }
     if stroke.modifiers == 0 && stroke.key == "g" {
         state.pending.awaiting_g = true;
+        state.pending.display_seq.push('g');
         return InputDisposition::Pending;
     }
     if let Some(motion) = motion_for_stroke(stroke) {
@@ -84,6 +117,9 @@ fn handle_modal_key(state: &mut VimState, stroke: &NormalizedStroke) -> InputDis
             "?" => return enter_command_line(state, VimCommandLineKind::SearchBackward),
             _ => {}
         }
+    }
+    if stroke.spelling == "ctrl+v" {
+        return toggle_visual_block(state);
     }
     if state.mode == VimMode::Normal {
         if let Some(position) = insert_position(&stroke.spelling) {
@@ -108,13 +144,13 @@ fn handle_modal_key(state: &mut VimState, stroke: &NormalizedStroke) -> InputDis
     }
     if state.pending.has_pending_input() {
         state.pending.clear_incomplete();
-        return handle_modal_key(state, stroke);
+        return handle_modal_key(state, stroke, event);
     }
     InputDisposition::Continue
 }
 
 /// Captures an operator or resolves repeated operators as linewise actions.
-fn apply_operator_key(state: &mut VimState, operator: VimOperator) -> InputDisposition {
+pub(super) fn apply_operator_key(state: &mut VimState, operator: VimOperator) -> InputDisposition {
     if state.mode != VimMode::Normal {
         let linewise = state.mode == VimMode::VisualLine;
         let count = state.pending.count.take().unwrap_or(1);
@@ -146,11 +182,12 @@ fn apply_operator_key(state: &mut VimState, operator: VimOperator) -> InputDispo
     }
     state.pending.operator = Some(operator);
     state.pending.operator_count = state.pending.count.take();
+    state.pending.display_seq.push(operator_char(operator));
     InputDisposition::Pending
 }
 
 /// Applies a motion directly or completes an operator-motion pair.
-fn apply_motion(state: &mut VimState, motion: VimMotion) -> InputDisposition {
+pub(super) fn apply_motion(state: &mut VimState, motion: VimMotion) -> InputDisposition {
     if let Some(operator) = state.pending.operator {
         let count = combined_count(state.pending.operator_count, state.pending.count);
         return finish_action(
@@ -168,14 +205,13 @@ fn apply_motion(state: &mut VimState, motion: VimMotion) -> InputDisposition {
 }
 
 /// Multiplies pre-operator and motion counts while keeping the result within the command limit.
-fn combined_count(operator_count: Option<u32>, motion_count: Option<u32>) -> u32 {
+pub(super) fn combined_count(operator_count: Option<u32>, motion_count: Option<u32>) -> u32 {
     operator_count
         .unwrap_or(1)
         .saturating_mul(motion_count.unwrap_or(1))
         .min(MAX_VIM_COUNT)
 }
 
-/// Enters or switches visual mode and publishes its semantic transition.
 fn toggle_visual(state: &mut VimState, linewise: bool) -> InputDisposition {
     let requested = if linewise {
         VimMode::VisualLine
@@ -200,7 +236,23 @@ fn toggle_visual(state: &mut VimState, linewise: bool) -> InputDisposition {
     InputDisposition::Dispatch(command_for_action(&action))
 }
 
-/// Starts a colon or search command line while retaining its purpose separately from text.
+fn toggle_visual_block(state: &mut VimState) -> InputDisposition {
+    let mode = if state.mode == VimMode::VisualBlock {
+        VimMode::Normal
+    } else {
+        VimMode::VisualBlock
+    };
+    state.mode = mode;
+    state.pending.clear_incomplete();
+    let action = if mode == VimMode::Normal {
+        VimAction::ExitVisual
+    } else {
+        VimAction::EnterVisualBlock
+    };
+    state.last_action = Some(action.clone());
+    InputDisposition::Dispatch(command_for_action(&action))
+}
+
 fn enter_command_line(state: &mut VimState, kind: VimCommandLineKind) -> InputDisposition {
     state.pending.clear_incomplete();
     state.pending.command_line.clear();
@@ -209,7 +261,6 @@ fn enter_command_line(state: &mut VimState, kind: VimCommandLineKind) -> InputDi
     InputDisposition::Consumed
 }
 
-/// Handles bounded command text and dispatches only after Enter completes the buffer.
 fn handle_command_line(
     state: &mut VimState,
     event: &InputEvent,
@@ -253,7 +304,6 @@ fn handle_command_line(
     }
 }
 
-/// Resolves a custom mapping before built-ins, retaining at most eight pending strokes.
 fn resolve_mapping(state: &mut VimState, stroke: &str) -> MappingResult {
     let mode = state.mode;
     let mut sequence = state.pending.mapping_sequence.clone();
@@ -285,8 +335,7 @@ fn resolve_mapping(state: &mut VimState, stroke: &str) -> MappingResult {
     MappingResult::NoMatch
 }
 
-/// Publishes a completed action as a typed host command and changes modal state when needed.
-fn finish_action(state: &mut VimState, action: VimAction) -> InputDisposition {
+pub(super) fn finish_action(state: &mut VimState, action: VimAction) -> InputDisposition {
     state.pending.clear_incomplete();
     match &action {
         VimAction::EnterInsert(_) => {
@@ -301,8 +350,13 @@ fn finish_action(state: &mut VimState, action: VimAction) -> InputDisposition {
                 VimMode::Visual
             };
         }
+        VimAction::EnterVisualBlock => state.mode = VimMode::VisualBlock,
         VimAction::ExitVisual => state.mode = VimMode::Normal,
         VimAction::Operator {
+            operator: VimOperator::Change,
+            ..
+        }
+        | VimAction::TextObjectOperator {
             operator: VimOperator::Change,
             ..
         } => {
@@ -310,10 +364,11 @@ fn finish_action(state: &mut VimState, action: VimAction) -> InputDisposition {
             state.command_line_kind = None;
             state.pending.command_line.clear();
         }
-        VimAction::Operator {
-            operator: VimOperator::Delete | VimOperator::Yank,
-            ..
-        } if state.mode != VimMode::Normal => state.mode = VimMode::Normal,
+        VimAction::Operator { .. } | VimAction::TextObjectOperator { .. }
+            if state.mode != VimMode::Normal =>
+        {
+            state.mode = VimMode::Normal;
+        }
         VimAction::Search { .. } | VimAction::ExCommand(_) => {
             state.mode = VimMode::Normal;
             state.command_line_kind = None;
@@ -325,107 +380,20 @@ fn finish_action(state: &mut VimState, action: VimAction) -> InputDisposition {
     InputDisposition::Dispatch(command)
 }
 
-/// Maps semantic actions to stable host command identifiers.
-fn command_for_action(action: &VimAction) -> kode_core::services::CommandId {
-    use kode_core::services::CommandId;
-
-    match action {
-        VimAction::Motion { .. } => CommandId::new("editor.vim.motion"),
-        VimAction::Operator {
-            operator: VimOperator::Delete,
-            ..
-        } => CommandId::new("editor.vim.delete"),
-        VimAction::Operator {
-            operator: VimOperator::Yank,
-            ..
-        } => CommandId::new("editor.vim.yank"),
-        VimAction::Operator {
-            operator: VimOperator::Change,
-            ..
-        } => CommandId::new("editor.vim.change"),
-        VimAction::EnterInsert(_) => CommandId::new("editor.vim.insert"),
-        VimAction::EnterVisual { .. } | VimAction::ExitVisual => {
-            CommandId::new("editor.vim.visual")
-        }
-        VimAction::Undo => CommandId::new("editor.vim.undo"),
-        VimAction::Redo => CommandId::new("editor.vim.redo"),
-        VimAction::Repeat => CommandId::new("editor.vim.repeat"),
-        VimAction::RepeatSearch { .. } | VimAction::Search { .. } => {
-            CommandId::new("editor.vim.search")
-        }
-        VimAction::ExCommand(_) => CommandId::new("editor.vim.command"),
-        VimAction::Command(command) => command.clone(),
-    }
-}
-
-/// Identifies one operator key outside text input.
-fn operator_for_key(key: &str) -> Option<VimOperator> {
-    match key {
-        "d" => Some(VimOperator::Delete),
-        "y" => Some(VimOperator::Yank),
-        "c" => Some(VimOperator::Change),
-        _ => None,
-    }
-}
-
-/// Maps a normalized key stroke to one supported Vim motion.
-fn motion_for_stroke(stroke: &NormalizedStroke) -> Option<VimMotion> {
-    if has_no_non_shift_modifiers(stroke) {
-        match stroke.key.as_str() {
-            "$" => return Some(VimMotion::LineEnd),
-            "^" => return Some(VimMotion::FirstNonBlank),
-            _ => {}
-        }
-    }
-    if stroke.modifiers == 0 {
-        return match stroke.key.as_str() {
-            "h" => Some(VimMotion::Left),
-            "j" => Some(VimMotion::Down),
-            "k" => Some(VimMotion::Up),
-            "l" => Some(VimMotion::Right),
-            "w" => Some(VimMotion::WordForward),
-            "b" => Some(VimMotion::WordBackward),
-            "e" => Some(VimMotion::WordEnd),
-            "0" => Some(VimMotion::LineStart),
-            _ => None,
-        };
-    }
-    if stroke.spelling == "shift+g" {
-        Some(VimMotion::DocumentEnd)
-    } else {
-        None
-    }
-}
-
-/// Checks whether Control, Alt, and Meta are absent while allowing shifted symbols.
 fn has_no_non_shift_modifiers(stroke: &NormalizedStroke) -> bool {
-    stroke.modifiers & (VIM_MODIFIER_CONTROL | VIM_MODIFIER_ALT | VIM_MODIFIER_META) == 0
+    stroke.modifiers
+        & (super::types::VIM_MODIFIER_CONTROL
+            | super::types::VIM_MODIFIER_ALT
+            | super::types::VIM_MODIFIER_META)
+        == 0
 }
 
-/// Returns an Insert placement for the six canonical normal-mode entry keys.
-fn insert_position(stroke: &str) -> Option<VimInsertPosition> {
-    match stroke {
-        "i" => Some(VimInsertPosition::BeforeCursor),
-        "a" => Some(VimInsertPosition::AfterCursor),
-        "shift+i" => Some(VimInsertPosition::LineStart),
-        "shift+a" => Some(VimInsertPosition::LineEnd),
-        "o" => Some(VimInsertPosition::OpenBelow),
-        "shift+o" => Some(VimInsertPosition::OpenAbove),
-        _ => None,
-    }
-}
-
-/// Checks whether a key is one ASCII decimal digit.
 fn is_count_digit(key: &str) -> bool {
     key.len() == 1 && key.as_bytes()[0].is_ascii_digit()
 }
 
-/// Distinguishes a mapping miss from a consumed prefix and a completed action.
 enum MappingResult {
-    /// No custom mapping matched this stroke.
     NoMatch,
-    /// A custom mapping prefix is waiting for another stroke.
     Pending,
-    /// A complete mapping overrides the built-in behavior.
     Action(VimAction),
 }

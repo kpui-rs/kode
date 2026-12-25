@@ -52,6 +52,13 @@ pub(crate) struct StatusbarStyles {
     pub(crate) text_dim: StyleId,
     pub(crate) picker_card: StyleId,
     pub(crate) picker_row: StyleId,
+    pub(crate) vim_pill_normal: StyleId,
+    pub(crate) vim_pill_insert: StyleId,
+    pub(crate) vim_pill_visual: StyleId,
+    pub(crate) vim_pill_command: StyleId,
+    pub(crate) vim_text_insert: StyleId,
+    pub(crate) vim_text_command: StyleId,
+    pub(crate) vim_ex_bar: StyleId,
 }
 
 impl StatusbarStyles {
@@ -92,6 +99,13 @@ impl StatusbarStyles {
             text_dim: intern_text(setup, colors.text_dim, false)?,
             picker_card: intern_picker_card(setup, colors)?,
             picker_row: intern_pill(setup, colors, Sizing::Percent(100.0), 8.0, JustifyContent::Start)?,
+            vim_pill_normal: intern_vim_pill(setup, colors.accent, Color::from_rgba8_unpremultiplied(0x4c, 0x9e, 0xff, 0x26), colors.accent)?,
+            vim_pill_insert: intern_vim_pill(setup, colors.git_a, Color::from_rgba8_unpremultiplied(0x73, 0xbd, 0x79, 0x26), colors.git_a)?,
+            vim_pill_visual: intern_vim_pill(setup, colors.warn, Color::from_rgba8_unpremultiplied(0xe0, 0xc2, 0x4c, 0x26), colors.warn)?,
+            vim_pill_command: intern_vim_pill(setup, colors.popup_border, colors.card_elevated, colors.text_body)?,
+            vim_text_insert: intern_text(setup, colors.git_a, true)?,
+            vim_text_command: intern_text(setup, colors.text_body, true)?,
+            vim_ex_bar: intern_vim_ex_bar(setup, colors)?,
         })
     }
 }
@@ -257,6 +271,65 @@ fn intern_picker_card(
                     .with_border_color(ColorVal::literal(colors.popup_border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(Px(8.0)))
+                    .with_font_size(Px(META_FONT_PX))
+                    .with_font_features(FontFeatures::TNUM),
+            ),
+    )
+}
+
+/// Registers an `18px` tall, `RADIUS_ROW = 6.0` Vim mode pill matching `kode/15` §4.1.
+fn intern_vim_pill(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    border: Color,
+    bg: Color,
+    fg: Color,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(Sizing::FitContent)
+                    .with_height(fixed(18.0))
+                    .with_padding(Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)))
+                    .with_align_items(AlignItems::Center)
+                    .with_justify_content(JustifyContent::Center),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(bg))
+                    .with_foreground(ColorVal::literal(fg))
+                    .with_border_color(ColorVal::literal(border))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(Px(STATUS_PILL_RADIUS_PX)))
+                    .with_font_size(Px(11.0))
+                    .with_font_features(FontFeatures::TNUM),
+            ),
+    )
+}
+
+/// Registers the compact inline Ex command input slot placed immediately beside the Vim pill.
+fn intern_vim_ex_bar(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(Sizing::FitContent)
+                    .with_height(fixed(18.0))
+                    .with_padding(Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)))
+                    .with_align_items(AlignItems::Center),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.card_elevated))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_border_color(ColorVal::literal(colors.popup_border))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(Px(STATUS_PILL_RADIUS_PX)))
                     .with_font_size(Px(META_FONT_PX))
                     .with_font_features(FontFeatures::TNUM),
             ),

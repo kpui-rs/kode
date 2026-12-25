@@ -12,6 +12,7 @@ mod quick_open;
 pub(crate) mod splitters;
 mod tabs;
 mod terminal;
+mod vim;
 mod w10_bridge;
 mod w8_bridge;
 mod w9_bridge;
@@ -213,6 +214,9 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
 
     if branch::handle_git_shortcut(state, virtual_key, exact_mods, MOD_CONTROL, MOD_SHIFT) {
         return true;
+    }
+    if let Some(handled) = vim::try_handle_vim_key(state, virtual_key, exact_mods) {
+        return handled;
     }
     if exact_mods == MOD_CONTROL {
         if handle_ctrl_shortcut(state, virtual_key) {
@@ -466,6 +470,9 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
             let filtered = normalize_multiline_text(text);
             if filtered.is_empty() {
                 return false;
+            }
+            if let Some(handled) = vim::try_handle_vim_text(state, &filtered) {
+                return handled;
             }
             with_notice(state, |c| c.insert_text_at_cursor(&filtered))
         }

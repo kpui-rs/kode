@@ -5,7 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use kode_core::services::{DocumentEntry, InputDisposition, InputEvent, InputInterceptor};
-use kode_editor::modal::VimInputInterceptor;
+use kode_editor::modal::{CursorShape, VimAction, VimInputInterceptor, VimStatus};
 use kode_editor::{
     EditorDocument, EditorDriver, EditorMsg, EditorProps, EditorState, FoldingMap, GrammarRegistry,
     GutterColumns, GutterLayoutConfig, Language, LocalSymbolIndex, WrapMode,
@@ -240,11 +240,51 @@ impl EditorComposition {
         self.vim_enabled
     }
 
+    /// Returns a read-only snapshot of the live Vim mode, cursor shape, and pending keys.
+    pub(crate) fn vim_status(&self) -> VimStatus {
+        self.vim.status()
+    }
+
+    /// Returns the uppercase statusbar mode pill label when Vim mode is enabled.
+    pub(crate) fn vim_badge_label(&self) -> Option<&'static str> {
+        self.vim_enabled.then(|| self.vim.status().pill_label())
+    }
+
+    /// Returns the active pending keyseq indicator (for example `d2w` or `ci`) when Vim is on.
+    pub(crate) fn vim_pending_seq(&self) -> String {
+        if self.vim_enabled {
+            self.vim.status().pending().display_seq().to_owned()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Returns the inline Ex/search command buffer prefixed with `:`, `/`, or `?` when active.
+    pub(crate) fn vim_ex_line(&self) -> Option<String> {
+        if !self.vim_enabled {
+            return None;
+        }
+        let status = self.vim.status();
+        let prefix = status.command_prefix()?;
+        Some(format!("{prefix}{}", status.pending().command_line()))
+    }
+
+    /// Returns the active caret shape requested by the live Vim state.
+    #[allow(dead_code, reason = "Consumed by editor caret renderer for Block/Bar/Underline shape.")]
+    pub(crate) fn vim_cursor_shape(&self) -> CursorShape {
+        if self.vim_enabled {
+            self.vim.status().cursor_shape()
+        } else {
+            CursorShape::Bar
+        }
+    }
+
+    /// Drains the last completed semantic `VimAction` emitted by `intercept`.
+    pub(crate) fn vim_take_action(&self) -> Option<VimAction> {
+        self.vim.take_action()
+    }
+
     /// Sends normalized input through the user-enabled modal provider before normal keymaps.
-    #[allow(
-        dead_code,
-        reason = "The native input host invokes this adapter for editor key events."
-    )]
     pub(crate) fn intercept(&self, event: &InputEvent) -> InputDisposition {
         if self.vim_enabled {
             self.vim.intercept(event)

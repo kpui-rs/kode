@@ -200,6 +200,8 @@ pub(crate) struct WorkbenchView {
     pub(crate) eol: &'static str,
     pub(crate) language: &'static str,
     pub(crate) vim_badge: Option<&'static str>,
+    pub(crate) vim_pending: String,
+    pub(crate) vim_ex_line: Option<String>,
     pub(crate) preview_label: &'static str,
     pub(crate) preview_snapshot: Option<crate::workbench_app::preview::PreviewSnapshot>,
     pub(crate) terminal: crate::workbench_app::terminal::TerminalScreenView,

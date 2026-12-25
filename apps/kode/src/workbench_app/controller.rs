@@ -313,13 +313,10 @@ impl KodeWorkbench {
     }
 
     /// Routes one normalized input event through the host's modal and keymap chain.
-    #[allow(
-        dead_code,
-        reason = "The native input host forwards editor key events through this entry point."
-    )]
-    pub(crate) fn route_input(&self, event: &InputEvent) -> InputDisposition {
-        self.editor.intercept(event)
-    }
+    pub(crate) fn route_input(&self, event: &InputEvent) -> InputDisposition { self.editor.intercept(event) }
+    /// Exposes editor composition state for Vim status and IME preedit clearing.
+    pub(crate) const fn editor_composition(&self) -> &EditorComposition { &self.editor }
+    pub(crate) fn editor_composition_mut(&mut self) -> &mut EditorComposition { &mut self.editor }
 
     /// Toggles a token-aware fold from the editor's interactive command path.
     #[allow(
