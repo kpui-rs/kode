@@ -5,8 +5,10 @@
 mod console;
 mod details;
 mod filter;
+mod merged_refs;
 mod parse;
 mod refs;
+mod stream;
 
 #[cfg(test)]
 mod tests;
@@ -25,8 +27,17 @@ pub use self::details::{
     compute_diffstat_bars, flatten_commit_files, load_commit_details,
 };
 pub use self::filter::GitLogFilter;
+pub use self::merged_refs::{
+    MAX_INLINE_REF_BADGES, MergedRefBadge, MergedRefSummary, RefBadgeKind, merge_commit_refs,
+};
 pub use self::parse::RawCommitRecord;
 pub use self::refs::{GitRefEntry, GitRefKind, load_refs};
+pub use self::stream::{
+    FilterDebouncer, INITIAL_LOG_BATCH, LOG_FILTER_DEBOUNCE_MS, LOG_LOAD_OLDER_STEP,
+    LOG_PREFETCH_ROWS, MAX_LOG_WINDOW, STREAM_LOG_FORMAT, build_stream_log_args,
+    load_file_history, load_selection_history, load_stream_page, next_doubling_batch,
+    parse_stream_log_nul, should_prefetch_more,
+};
 
 /// Canonical full-length Git commit object ID (supports both SHA-1 and SHA-256).
 pub type GitOid = GitObjectId;

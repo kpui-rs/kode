@@ -20,6 +20,7 @@ pub mod graph;
 pub mod graph_lanes;
 pub mod intraline_diff;
 pub mod log_graph;
+pub mod rebase;
 
 pub use commit_flow::{
     BranchEntry, BranchList, ChangeTreeEntry, CommitPreflightSnapshot, CommitResult,
@@ -47,14 +48,26 @@ pub use git::{
     StageHunkTransaction, UnstageHunkTransaction,
 };
 pub use graph::{CommitEdge, CommitGraph, CommitNode, PositionedCommit, build_commit_graph};
-pub use graph_lanes::{GraphRowLayout, MAX_VISIBLE_LANES, compute_commit_graph_lanes};
+pub use graph_lanes::{
+    GraphEdgeKey, GraphRowLayout, LaneAllocatorState, LogicalLaneState, MAX_VISIBLE_LANES,
+    compute_commit_graph_lanes,
+};
 pub use intraline_diff::{IntralineSpan, MAX_INTRALINE_BYTES, compute_intraline_diff};
 pub use log_graph::{
     CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, CommitHandleMap,
-    DEFAULT_CONSOLE_CAPACITY, DiffstatBlock, GitConsoleEntry, GitConsoleLog, GitLogCommit,
-    GitLogFilter, GitOid, GitRefEntry, GitRefKind, GraphPaginator, LaneEdge, RawCommitRecord,
-    build_commit_file_tree, compute_diffstat_bars, flatten_commit_files, load_commit_details,
-    load_refs, redact_sensitive_text,
+    DEFAULT_CONSOLE_CAPACITY, DiffstatBlock, FilterDebouncer, GitConsoleEntry, GitConsoleLog,
+    GitLogCommit, GitLogFilter, GitOid, GitRefEntry, GitRefKind, GraphPaginator, INITIAL_LOG_BATCH,
+    LOG_FILTER_DEBOUNCE_MS, LOG_LOAD_OLDER_STEP, LOG_PREFETCH_ROWS, LaneEdge,
+    MAX_INLINE_REF_BADGES, MAX_LOG_WINDOW, MergedRefBadge, MergedRefSummary, RawCommitRecord,
+    RefBadgeKind, STREAM_LOG_FORMAT, build_commit_file_tree, build_stream_log_args,
+    compute_diffstat_bars, flatten_commit_files, load_commit_details, load_file_history, load_refs,
+    load_selection_history, load_stream_page, merge_commit_refs, next_doubling_batch,
+    parse_stream_log_nul, redact_sensitive_text, should_prefetch_more,
+};
+pub use rebase::{
+    RebaseAction, RebaseError, RebaseOutcome, RebasePlan, RebasePlanItem,
+    apply_sequence_editor_file, create_reset_backup_ref, detect_pushed_oids, detect_rebase_paused,
+    execute_interactive_rebase, format_editor_command,
 };
 
 pub use kode_buffer::DocumentRevision;

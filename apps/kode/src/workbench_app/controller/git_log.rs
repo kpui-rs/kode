@@ -11,6 +11,7 @@ mod tests;
 mod types;
 mod virtual_row;
 mod w9_ops;
+mod wp_e4;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -19,7 +20,8 @@ use std::time::Instant;
 use kode_git::{
     CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument,
     DiffViewLayout, GitCliRepo, GitConsoleLog, GitLogFilter, GitRefEntry, GraphPaginator, HunkId,
-    build_commit_file_tree, flatten_commit_files, load_commit_details, load_refs,
+    INITIAL_LOG_BATCH, build_commit_file_tree, flatten_commit_files, load_commit_details,
+    load_refs,
 };
 
 pub(crate) use self::context_menu::CommitMenuExecution;
@@ -30,8 +32,11 @@ use self::virtual_row::{
     VIRTUAL_UNCOMMITTED_HANDLE, build_virtual_file_tree, compute_graph_layouts,
 };
 use self::w9_ops::Wave9GitLogState;
+use self::wp_e4::WpE4State;
+#[allow(unused_imports, reason = "Re-exported for UI placement toggle and debounce tests")]
+pub(crate) use self::wp_e4::LogPlacement;
 
-const DEFAULT_PAGE_SIZE: usize = 30;
+const DEFAULT_PAGE_SIZE: usize = INITIAL_LOG_BATCH;
 
 /// Owns live Git log pagination, ref tree, selected commit details, console ring, and diff doc.
 #[derive(Debug)]
@@ -61,6 +66,7 @@ pub(crate) struct GitLogController {
     ignore_whitespace: bool,
     last_error: Option<String>,
     w9: Wave9GitLogState,
+    e4: WpE4State,
 }
 
 impl GitLogController {
@@ -68,8 +74,6 @@ impl GitLogController {
     pub(crate) const DIFF_ROW_HEIGHT_PX: f64 = diff::DIFF_ROW_HEIGHT_PX;
     /// Single source of truth for the Side-by-Side revision header bar height.
     pub(crate) const DIFF_HEADER_HEIGHT_PX: f64 = diff::DIFF_HEADER_HEIGHT_PX;
-    /// Maximum commit graph rows emitted inside one virtual viewport window.
-    pub(crate) const MAX_VISIBLE_GRAPH_COMMITS: usize = 8;
     /// Maximum changed-file detail rows emitted inside one virtual viewport window.
     pub(crate) const MAX_VISIBLE_DETAIL_ROWS: usize = 48;
 
@@ -129,6 +133,7 @@ impl GitLogController {
             ignore_whitespace: false,
             last_error: None,
             w9: Wave9GitLogState::default(),
+            e4: WpE4State::default(),
         };
         if controller.repo.is_some() {
             let _ = controller.refresh();
@@ -222,9 +227,10 @@ impl GitLogController {
         match self.paginator.load_next_page(repo) {
             Ok(_) => {
                 let new_len = self.paginator.commits().len();
-                if new_len > prev_len && prev_len >= Self::MAX_VISIBLE_GRAPH_COMMITS {
-                    self.graph_scroll_offset =
-                        prev_len.min(new_len.saturating_sub(Self::MAX_VISIBLE_GRAPH_COMMITS));
+                if new_len > prev_len {
+                    self.graph_scroll_offset = prev_len;
+                    self.e4.next_batch_size =
+                        kode_git::next_doubling_batch(self.e4.next_batch_size);
                 }
                 self.record_console("git log (next page)", started, Some(0), "");
                 Ok(())
@@ -242,6 +248,9 @@ impl GitLogController {
         let max_offset = self.paginator.commits().len().saturating_sub(1);
         let next = self.graph_scroll_offset.saturating_add_signed(delta);
         self.graph_scroll_offset = next.min(max_offset);
+        if delta > 0 {
+            let _ = self.maybe_prefetch_more(Self::default_page_rows());
+        }
     }
 
     /// Scrolls the commit changed-files details viewport offset by `delta` rows.
@@ -269,7 +278,7 @@ impl GitLogController {
                 .iter()
                 .position(|commit| commit.handle == handle)
             {
-                let window = Self::MAX_VISIBLE_GRAPH_COMMITS;
+                let window = Self::default_page_rows();
                 if index < self.graph_scroll_offset || index >= self.graph_scroll_offset + window {
                     self.graph_scroll_offset = index;
                 }
@@ -418,6 +427,7 @@ impl GitLogController {
         let active_filter_count = self.active_filter_count();
         let filter_candidates = self.build_filter_candidates();
         let repo_op_banner = self.repo_op_banner();
+        let head_branch = self.head_branch_name();
         GitLogViewData {
             available: self.repo.is_some(),
             refs: self.refs.clone(),
@@ -443,6 +453,10 @@ impl GitLogController {
             repo_op_banner,
             commit_menu: self.w9.commit_menu.clone(),
             destructive_guard: self.w9.destructive_guard.clone(),
+            placement: self.e4.placement,
+            hovered_edge: self.e4.hovered_edge.clone(),
+            overflow_ref_popover: self.e4.overflow_ref_popover.clone(),
+            head_branch,
         }
     }
 

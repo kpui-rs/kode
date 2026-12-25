@@ -288,9 +288,16 @@ pub(super) fn handle_aux_text_input(state: &mut WorkbenchState, text: &str) -> O
             }
             state.shell.w6.git_log_query.push_str(&filtered);
             let query = state.shell.w6.git_log_query.clone();
-            Some(with_notice(state, |c| {
-                c.git_log_mut().set_text_filter(&query)
-            }))
+            // Debounce keystrokes for 300ms instead of running synchronous `git log` per char.
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let _ = with_notice(state, |c| {
+                let _ = c.git_log_mut().queue_text_filter(&query, now_ms);
+                Ok(())
+            });
+            Some(true)
         }
         _ => None,
     }
@@ -307,13 +314,20 @@ fn handle_git_log_filter_key(state: &mut WorkbenchState, virtual_key: u32) -> bo
             let popped = state.shell.w6.git_log_query.pop().is_some();
             if popped {
                 let query = state.shell.w6.git_log_query.clone();
-                return with_notice(state, |c| c.git_log_mut().set_text_filter(&query));
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                return with_notice(state, |c| {
+                    let _ = c.git_log_mut().queue_text_filter(&query, now_ms);
+                    Ok(())
+                });
             }
             false
         }
         VK_RETURN => {
             let query = state.shell.w6.git_log_query.clone();
-            with_notice(state, |c| c.git_log_mut().set_text_filter(&query))
+            with_notice(state, |c| c.git_log_mut().flush_text_filter(&query))
         }
         _ => false,
     }
