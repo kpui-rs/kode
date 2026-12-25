@@ -5,10 +5,18 @@
 
 mod keymap;
 mod mirror;
+mod palette;
+mod selection;
+mod shell_selector;
+mod slot_ops;
+mod style_runs;
 #[cfg(test)]
 mod tests;
+mod view_types;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kode_terminal::driver::TerminalTransport;
@@ -17,10 +25,19 @@ use kode_terminal::{
     TerminalSessionLifecycle, TerminalSessionManager, TerminalSessionSummary,
 };
 
-pub(crate) use self::keymap::encode_terminal_key;
+pub(crate) use self::keymap::{TerminalShortcut, classify_terminal_shortcut, encode_terminal_key};
 #[cfg(test)]
 pub(crate) use self::mirror::MAX_SCROLLBACK_LINES;
 pub(crate) use self::mirror::{TermScreenMirror, TerminalScreenView, TerminalTabView};
+pub(crate) use self::palette::{AnsiPalette, BG_DEFAULT};
+#[cfg(test)]
+pub(crate) use self::selection::TermPos;
+pub(crate) use self::selection::{TerminalSelection, cluster_cell_width};
+use self::shell_selector::{
+    ShellProfile, available_shell_profiles, concise_shell_label, lifecycle_detail, lifecycle_tag,
+    native_transport_for_command, resolve_spawn_cwd,
+};
+pub(crate) use self::style_runs::AnsiStyleRun;
 use crate::fixture::host::AsyncWakeHandle;
 
 /// Maximum input bytes sent directly via `feed_bytes` before switching to chunked paste thread.
@@ -32,13 +49,19 @@ type SummaryFingerprint = Vec<(TerminalSessionId, u8, Option<String>)>;
 /// Owns independent terminal sessions decoupled from dock visibility and panel reassignment.
 #[derive(Debug)]
 pub(crate) struct TerminalSlot {
-    manager: TerminalSessionManager,
+    pub(self) manager: TerminalSessionManager,
     wake: SharedWakeSlot,
-    mirrors: BTreeMap<TerminalSessionId, TermScreenMirror>,
+    pub(self) mirrors: BTreeMap<TerminalSessionId, TermScreenMirror>,
     last_summary_fingerprint: SummaryFingerprint,
     confirm_close: TerminalConfirmClose,
     desired_size: (u16, u16),
     last_synced_resize: Option<(TerminalSessionId, u16, u16)>,
+    workspace_root: Option<PathBuf>,
+    workspace_gen: u64,
+    active_shell_command: Option<String>,
+    pub(self) selection: TerminalSelection,
+    pub(self) selection_session: Option<TerminalSessionId>,
+    pub(self) snap_pending_session: AtomicU64,
 }
 
 impl TerminalSlot {
@@ -60,7 +83,34 @@ impl TerminalSlot {
             confirm_close: TerminalConfirmClose::Running,
             desired_size: (80, 24),
             last_synced_resize: None,
+            workspace_root: None,
+            workspace_gen: 0,
+            active_shell_command: None,
+            selection: TerminalSelection::new(),
+            selection_session: None,
+            snap_pending_session: AtomicU64::new(0),
         }
+    }
+
+    /// Updates the live workspace root and generation fence used for new terminal spawns.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "wired by Integration Owner in workspace.rs")
+    )]
+    pub(crate) fn set_workspace_root(&mut self, root: Option<PathBuf>, workspace_gen: u64) {
+        if workspace_gen >= self.workspace_gen {
+            self.workspace_root = root;
+            self.workspace_gen = workspace_gen;
+        }
+    }
+
+    /// Returns the current workspace generation fence.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "wired by Integration Owner in workspace.rs")
+    )]
+    pub(crate) const fn workspace_gen(&self) -> u64 {
+        self.workspace_gen
     }
 
     /// Updates the close-confirmation policy applied during window close negotiation.
@@ -74,33 +124,61 @@ impl TerminalSlot {
     }
 
     /// Installs or replaces the host wake handle so PTY output interrupts idle event waits.
-    ///
-    /// Because the manager holds a shared slot, this works both before and after sessions open.
     pub(crate) fn set_wake_handle(&mut self, wake: AsyncWakeHandle) {
         let mut guard = self.wake.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = Some(wake);
     }
 
-    /// Starts one managed session over the requested transport without closing existing ones.
+    /// Lists available interactive shells discovered on the current host.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "wired by Wave 7B Integration Owner in shell switcher menu"
+        )
+    )]
+    pub(crate) fn available_shells(&self) -> Vec<ShellProfile> {
+        available_shell_profiles()
+    }
+
+    /// Starts one managed session using the currently configured workspace root, if any.
     pub(crate) fn open(
         &mut self,
         transport: TerminalTransport,
     ) -> Result<TerminalSessionId, String> {
+        let root = self.workspace_root.clone();
+        let workspace_gen = self.workspace_gen;
+        self.open_in(transport, root.as_deref(), workspace_gen)
+    }
+
+    /// Starts one managed session in `workspace_root`, fenced by `workspace_gen`.
+    ///
+    /// Invalid or deleted workspace directories safely fall back to `None` (OS default). Stale
+    /// `workspace_gen` requests are rejected without spawning a process.
+    pub(crate) fn open_in(
+        &mut self,
+        transport: TerminalTransport,
+        workspace_root: Option<&Path>,
+        workspace_gen: u64,
+    ) -> Result<TerminalSessionId, String> {
+        let Some(resolved) = resolve_spawn_cwd(workspace_root, workspace_gen, self.workspace_gen)
+        else {
+            return Err("stale workspace generation for terminal spawn".to_string());
+        };
+        let working_dir = resolved.working_dir;
         let (cols, rows) = self.desired_size;
         let id = match transport {
             TerminalTransport::Helper { command } => {
-                let id = self.manager.spawn_helper_session_async(command, cols, rows);
-                if !id.is_defined() {
-                    return Err("terminal manager is not accepting new sessions".to_string());
-                }
-                id
+                let id =
+                    self.manager
+                        .spawn_helper_session_in_async(command, cols, rows, working_dir);
+                ensure_defined_id(id)?
             }
             TerminalTransport::ConPty { command } => {
-                let id = self.manager.spawn_conpty_session_async(command, cols, rows);
-                if !id.is_defined() {
-                    return Err("terminal manager is not accepting new sessions".to_string());
-                }
-                id
+                let id =
+                    self.manager
+                        .spawn_conpty_session_in_async(command, cols, rows, working_dir);
+                ensure_defined_id(id)?
             }
             TerminalTransport::LoopbackForTests => {
                 let session = TerminalSession::loopback_for_tests(cols, rows, Arc::new(|| {}));
@@ -116,27 +194,56 @@ impl TerminalSlot {
 
     /// Opens a default native shell session only when no sessions are currently open.
     pub(crate) fn ensure_default_session(&mut self, command: &str) -> Result<(), String> {
+        let root = self.workspace_root.clone();
+        let workspace_gen = self.workspace_gen;
+        self.ensure_default_session_in(command, root.as_deref(), workspace_gen)
+    }
+
+    /// Opens a default native shell session in `workspace_root` when no sessions are open.
+    pub(crate) fn ensure_default_session_in(
+        &mut self,
+        command: &str,
+        workspace_root: Option<&Path>,
+        workspace_gen: u64,
+    ) -> Result<(), String> {
         if self.open_count() > 0 {
             return Ok(());
         }
-        #[cfg(windows)]
-        let transport = TerminalTransport::ConPty {
-            command: command.to_string(),
-        };
-        #[cfg(not(windows))]
-        let transport = TerminalTransport::Helper {
-            command: command.to_string(),
-        };
-        self.open(transport).map(|_| ())
+        self.active_shell_command = Some(command.to_string());
+        self.open_in(
+            native_transport_for_command(command),
+            workspace_root,
+            workspace_gen,
+        )
+        .map(|_| ())
+    }
+
+    /// Opens a new session running the requested shell command in the current workspace root.
+    #[allow(
+        dead_code,
+        reason = "wired by Wave 7B Integration Owner in shell switcher menu"
+    )]
+    pub(crate) fn open_shell(&mut self, command: &str) -> Result<TerminalSessionId, String> {
+        self.active_shell_command = Some(command.to_string());
+        self.open(native_transport_for_command(command))
+    }
+
+    /// Switches the preferred shell profile and opens a fresh session using it.
+    #[allow(
+        dead_code,
+        reason = "wired by Wave 7B Integration Owner in shell switcher menu"
+    )]
+    pub(crate) fn switch_shell_profile(
+        &mut self,
+        command: &str,
+    ) -> Result<TerminalSessionId, String> {
+        self.open_shell(command)
     }
 
     /// Drains pending `GridDelta` updates for all open sessions into local screen mirrors.
-    ///
-    /// Returns `true` when any mirrored screen or session lifecycle summary changed. When a delta
-    /// skips revisions without requesting a full repaint, requests `request_full_sync()` so the
-    /// worker publishes a clean replacement frame on the next tick.
     pub(crate) fn poll_deltas(&mut self) -> bool {
         self.manager.begin_drain();
+        let mut changed = self.flush_pending_snap();
         let summaries = self.manager.summaries();
         let open_ids: BTreeSet<TerminalSessionId> = summaries
             .iter()
@@ -144,8 +251,15 @@ impl TerminalSlot {
             .map(TerminalSessionSummary::id)
             .collect();
         self.mirrors.retain(|id, _| open_ids.contains(id));
+        if self
+            .selection_session
+            .is_some_and(|id| !open_ids.contains(&id))
+        {
+            self.selection.clear();
+            self.selection_session = None;
+        }
 
-        let mut changed = false;
+        let active_id = self.manager.active_session_id();
         for summary in &summaries {
             let id = summary.id();
             let Some(delta) = self.manager.take_delta(id) else {
@@ -155,8 +269,15 @@ impl TerminalSlot {
                 .mirrors
                 .entry(id)
                 .or_insert_with(|| TermScreenMirror::new(delta.meta().cols(), delta.meta().rows()));
-            if mirror.apply_delta(&delta) {
+            let outcome = mirror.apply_delta_with_invalidation(&delta);
+            if outcome.applied {
                 changed = true;
+                if outcome.invalidate_selection
+                    && (self.selection_session == Some(id) || active_id == Some(id))
+                {
+                    self.selection.clear();
+                    self.selection_session = None;
+                }
             } else if let Some(session) = self.manager.session(id) {
                 let _ = session.request_full_sync();
             }
@@ -188,7 +309,6 @@ impl TerminalSlot {
             changed = true;
         }
 
-        // Do not re-arm immediately; producer frames and full-sync replies wake on rising edges.
         self.manager.finish_drain(false);
         changed
     }
@@ -202,6 +322,10 @@ impl TerminalSlot {
         if closed {
             self.mirrors.remove(&active);
             self.last_synced_resize = None;
+            if self.selection_session == Some(active) {
+                self.selection.clear();
+                self.selection_session = None;
+            }
             if let Some(next_id) = self.manager.active_session_id()
                 && let Some(session) = self.manager.session(next_id)
                 && session
@@ -239,7 +363,7 @@ impl TerminalSlot {
 
     /// Returns the raw active session identity, if any session is currently selected.
     pub(crate) fn active_session_raw(&self) -> Option<u64> {
-        self.manager.active_session_id().map(|id| id.raw())
+        self.manager.active_session_id().map(TerminalSessionId::raw)
     }
 
     /// Selects the active terminal session and syncs it to the current drawer dimensions.
@@ -268,7 +392,7 @@ impl TerminalSlot {
         }
     }
 
-    /// Writes bounded raw terminal bytes to the active session without blocking the UI thread.
+    /// Writes raw terminal bytes and marks the active session to snap scrollback to live bottom.
     pub(crate) fn write_active_bytes(&self, bytes: &[u8]) -> Result<(), String> {
         let Some(active) = self.manager.active_session_id() else {
             return Err("no active terminal session".to_string());
@@ -278,13 +402,13 @@ impl TerminalSlot {
         };
         session
             .feed_bytes(bytes)
-            .map_err(|error| format!("terminal write failed: {error}"))
+            .map_err(|error| format!("terminal write failed: {error}"))?;
+        self.snap_pending_session
+            .store(active.raw(), Ordering::Release);
+        Ok(())
     }
 
-    /// Sends pasted text without blocking the UI thread or dropping data on `WouldBlock`.
-    ///
-    /// Uses `feed_bytes` for payloads up to `64 KiB` and falls back to a named background thread
-    /// running `write_paste_chunked` for larger payloads or temporary queue backpressure.
+    /// Sends pasted text asynchronously and marks the active session to snap to live bottom.
     pub(crate) fn paste_active_async(&self, text: String) {
         if text.is_empty() {
             return;
@@ -295,6 +419,8 @@ impl TerminalSlot {
         let Some(session) = self.manager.session(active) else {
             return;
         };
+        self.snap_pending_session
+            .store(active.raw(), Ordering::Release);
         if text.len() <= INLINE_PASTE_LIMIT_BYTES {
             match session.feed_bytes(text.as_bytes()) {
                 Ok(()) => return,
@@ -310,64 +436,6 @@ impl TerminalSlot {
             });
     }
 
-    /// Returns the client-side screen mirror for the currently active session, if any.
-    pub(crate) fn active_mirror(&self) -> Option<&TermScreenMirror> {
-        let active = self.manager.active_session_id()?;
-        self.mirrors.get(&active)
-    }
-
-    /// Scrolls the active session's independent history mirror without leaking across tabs.
-    pub(crate) fn scroll_active(&mut self, delta: i64, visible: usize) -> bool {
-        let Some(active) = self.manager.active_session_id() else {
-            return false;
-        };
-        self.mirrors
-            .get_mut(&active)
-            .is_some_and(|mirror| mirror.scroll_by(delta, visible))
-    }
-
-    /// Builds a bounded screen projection ready for `emit/bottom/terminal.rs`.
-    pub(crate) fn screen_view(&self, max_rows: usize) -> TerminalScreenView {
-        let summaries = self.manager.summaries();
-        let active_id = self.manager.active_session_id();
-        let sessions = self
-            .sessions_summary()
-            .into_iter()
-            .map(|(id, label, active)| TerminalTabView { id, label, active })
-            .collect();
-        let active_summary = active_id
-            .and_then(|id| summaries.iter().find(|summary| summary.id() == id))
-            .or_else(|| summaries.first());
-        let (is_starting, is_exited, has_live_session, failure_reason) =
-            active_summary.map_or((false, false, false, None), |summary| {
-                match summary.state() {
-                    TerminalSessionLifecycle::Starting => (true, false, true, None),
-                    TerminalSessionLifecycle::Running | TerminalSessionLifecycle::Uncertain => {
-                        (false, false, true, None)
-                    }
-                    TerminalSessionLifecycle::Exited { .. } => (false, true, false, None),
-                    TerminalSessionLifecycle::Failed(reason) => {
-                        (false, false, false, Some(reason.clone()))
-                    }
-                    _ => (false, false, true, None),
-                }
-            });
-        let (lines, cursor) = self.active_mirror().map_or((Vec::new(), None), |mirror| {
-            let (slice, cursor) = mirror.visible_lines(mirror.scroll_offset(), max_rows);
-            (slice.to_vec(), cursor)
-        });
-        TerminalScreenView {
-            status_label: self.status_label(),
-            sessions,
-            lines,
-            cursor,
-            is_starting,
-            is_exited,
-            has_live_session,
-            failure_reason,
-        }
-    }
-
     /// Returns the number of open managed sessions, including starting ones.
     pub(crate) fn open_count(&self) -> usize {
         self.manager.open_session_count()
@@ -379,12 +447,6 @@ impl TerminalSlot {
         policy: TerminalConfirmClose,
     ) -> Vec<TerminalSessionSummary> {
         self.manager.sessions_requiring_close_confirmation(policy)
-    }
-
-    /// Returns only sessions whose lifecycle requires B04 close confirmation.
-    #[cfg(test)]
-    pub(crate) fn running_close_blockers(&self) -> Vec<TerminalSessionSummary> {
-        self.confirm_close_blockers(TerminalConfirmClose::Running)
     }
 
     /// Reports the latest failed-session reason, if any open session failed to start or run.
@@ -404,6 +466,12 @@ impl TerminalSlot {
         self.open_count() > 0
     }
 
+    /// Returns only sessions whose lifecycle requires B04 close confirmation.
+    #[cfg(test)]
+    pub(crate) fn running_close_blockers(&self) -> Vec<TerminalSessionSummary> {
+        self.confirm_close_blockers(TerminalConfirmClose::Running)
+    }
+
     /// Reports whether any managed session is still starting asynchronously.
     #[cfg(test)]
     pub(crate) fn has_starting(&self) -> bool {
@@ -418,83 +486,13 @@ impl TerminalSlot {
     pub(crate) const fn manager(&self) -> &TerminalSessionManager {
         &self.manager
     }
-
-    /// Returns a concise, lifecycle-accurate terminal label for UI chrome.
-    pub(crate) fn status_label(&self) -> String {
-        let summaries = self.manager.summaries();
-        if summaries.is_empty() {
-            return "Terminal session ready".to_string();
-        }
-        let mut active = 0_usize;
-        let mut exited = 0_usize;
-        let mut last_failed: Option<String> = None;
-        for summary in &summaries {
-            match summary.state() {
-                TerminalSessionLifecycle::Starting
-                | TerminalSessionLifecycle::Running
-                | TerminalSessionLifecycle::Uncertain => active = active.saturating_add(1),
-                TerminalSessionLifecycle::Exited { .. } => exited = exited.saturating_add(1),
-                TerminalSessionLifecycle::Failed(reason) => {
-                    last_failed = Some(reason.clone());
-                }
-                _ => active = active.saturating_add(1),
-            }
-        }
-        if active > 0 {
-            return match active {
-                1 => "Terminal · 1 session active".to_string(),
-                many => format!("Terminal · {many} sessions active"),
-            };
-        }
-        if let Some(reason) = last_failed {
-            return format!("Terminal failed · {reason}");
-        }
-        if exited > 0 {
-            return match exited {
-                1 => "Terminal · 1 session exited".to_string(),
-                many => format!("Terminal · {many} sessions exited"),
-            };
-        }
-        "Terminal session ready".to_string()
-    }
 }
 
-/// Extracts a concise tab label stem from a raw shell command or session title.
-fn concise_shell_label(raw_title: &str) -> &str {
-    let trimmed = raw_title.trim();
-    if trimmed.is_empty() {
-        return "shell";
-    }
-    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
-    let without_ext = if base.len() > 4 && base[base.len() - 4..].eq_ignore_ascii_case(".exe") {
-        &base[..base.len() - 4]
+/// Converts an undefined manager spawn result into a clear error string.
+fn ensure_defined_id(id: TerminalSessionId) -> Result<TerminalSessionId, String> {
+    if id.is_defined() {
+        Ok(id)
     } else {
-        base
-    };
-    if without_ext.eq_ignore_ascii_case("terminal") || without_ext.is_empty() {
-        "shell"
-    } else {
-        without_ext
-    }
-}
-
-/// Maps session lifecycle to a compact tag for idle poll change detection.
-const fn lifecycle_tag(state: &TerminalSessionLifecycle) -> u8 {
-    match state {
-        TerminalSessionLifecycle::Starting => 1,
-        TerminalSessionLifecycle::Running => 2,
-        TerminalSessionLifecycle::Exited { .. } => 3,
-        TerminalSessionLifecycle::Failed(_) => 4,
-        TerminalSessionLifecycle::Uncertain => 5,
-        _ => 6,
-    }
-}
-
-/// Captures optional failure details for lifecycle summary change detection.
-fn lifecycle_detail(state: &TerminalSessionLifecycle) -> Option<String> {
-    match state {
-        TerminalSessionLifecycle::Failed(reason) => Some(reason.clone()),
-        TerminalSessionLifecycle::Exited { code } => code.map(|value| value.to_string()),
-        _ => None,
+        Err("terminal manager is not accepting new sessions".to_string())
     }
 }

@@ -4,6 +4,7 @@
 //! Unit tests for `TermScreenMirror`, key encoding, and loopback `TerminalSlot` end-to-end flow.
 
 mod scrollback;
+mod wave7;
 
 use std::time::{Duration, Instant};
 

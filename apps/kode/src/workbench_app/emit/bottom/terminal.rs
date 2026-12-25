@@ -1,23 +1,32 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Interactive terminal dock body with session tab chips, bounded grid rows, and block cursor.
+//! Interactive terminal dock body with session tab chips, ANSI runs, selection, and block cursor.
+
+mod projection;
 
 use kpui::prelude::{
-    BoundAction, NodeKey, Route, SlotWriter, TextPaintSpan, validate_text_paint_spans,
+    BoundAction, NodeKey, Route, SlotWriter, StyleId, TextHighlight, TextPaintSpan,
 };
-use kpui::types::text_span::compute_grapheme_boundaries;
 
+use self::projection::{format_line_with_cursor, project_row_decorations};
 use super::super::common::{RenderContext, key, text_button};
-use crate::workbench_app::terminal::{TerminalScreenView, TerminalTabView};
+use crate::workbench_app::terminal::{
+    AnsiPalette, AnsiStyleRun, TerminalScreenView, TerminalSelection, TerminalTabView,
+};
 
 /// Hard ceiling on terminal grid rows emitted per frame to bound shaping and layout cost.
 pub(crate) const MAX_TERMINAL_VISIBLE_ROWS: usize = 48;
 
-/// Full-block glyph rendered when the active cursor sits at or beyond the end of a trimmed row.
-const BLOCK_CURSOR_GLYPH: char = '\u{2588}';
+/// Optional ANSI palette, selection overlay, and secondary-click context-menu bindings.
+#[derive(Debug, Default)]
+pub(crate) struct TerminalEmitExtras<'a> {
+    pub(crate) palette: Option<&'a AnsiPalette>,
+    pub(crate) selection: Option<&'a TerminalSelection>,
+    pub(crate) context_menu_action: Option<BoundAction>,
+}
 
-/// Emits the interactive terminal pane: session tabs, monospace grid rows, cursor, and status copy.
+/// Existing entry point preserving compatibility for callers without a wired `AnsiPalette`.
 pub(crate) fn emit(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -26,9 +35,34 @@ pub(crate) fn emit(
     focus_action: BoundAction,
     switch_session_route: Option<Route<u64>>,
 ) {
+    emit_with_extras(
+        writer,
+        context,
+        screen,
+        focused,
+        focus_action,
+        switch_session_route,
+        TerminalEmitExtras::default(),
+    );
+}
+
+/// Emits the interactive terminal pane with optional fixed 49-style ANSI palette, drag selection,
+/// and secondary-click context menu action.
+pub(crate) fn emit_with_extras(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    screen: &TerminalScreenView,
+    focused: bool,
+    focus_action: BoundAction,
+    switch_session_route: Option<Route<u64>>,
+    extras: TerminalEmitExtras<'_>,
+) {
     let node = key("kode/terminal/root");
     writer.begin_container(node, context.styles.shell.dock.body);
     writer.on_click(focus_action);
+    if let Some(menu_action) = extras.context_menu_action {
+        writer.on_secondary_click(menu_action);
+    }
 
     if !screen.sessions.is_empty() {
         emit_session_tabs(
@@ -40,7 +74,7 @@ pub(crate) fn emit(
         );
     }
 
-    emit_grid_body(writer, context, screen, focused, node.child(2));
+    emit_grid_body(writer, context, screen, focused, &extras, node.child(2));
     emit_status_bar(writer, context, screen, focused, node.child(3));
     writer.end();
 }
@@ -148,7 +182,7 @@ fn estimate_chip_width_px(label: &str) -> f32 {
     pill + 6.0
 }
 
-/// Fits actual session-pill widths around the active tab after reserving both `‹` and `›`.
+/// Fits actual session-pill widths around the active tab after reserving both prev and next buttons.
 fn visible_terminal_tabs_for_width(
     sessions: &[TerminalTabView],
     rail_width_px: f32,
@@ -193,16 +227,17 @@ fn visible_terminal_tabs_for_width(
     (&sessions[start..end], start)
 }
 
-/// Emits either lifecycle empty guidance or bounded monospace rows with a visible block cursor.
+/// Emits either lifecycle empty guidance or bounded monospace rows with ANSI runs and cursor.
 fn emit_grid_body(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     screen: &TerminalScreenView,
     focused: bool,
+    extras: &TerminalEmitExtras<'_>,
     node: NodeKey,
 ) {
     writer.container(node, context.styles.shell.editor.lines_col, |writer| {
-        let all_blank = screen.lines.iter().all(|line| line.is_empty());
+        let all_blank = screen.lines.iter().all(String::is_empty);
         if screen.is_starting && all_blank {
             writer.text_static(node.child(1), context.styles.text.muted, "正在启动终端…");
             return;
@@ -241,62 +276,118 @@ fn emit_grid_body(
             return;
         }
 
+        let cursor_style = if focused {
+            context.styles.text.accent
+        } else {
+            context.styles.text.dim
+        };
         let visible = screen.lines.len().min(MAX_TERMINAL_VISIBLE_ROWS);
         for (row_idx, line) in screen.lines.iter().take(visible).enumerate() {
             let row_node = node.child(100 + row_idx as u64);
+            let runs = screen
+                .style_runs
+                .get(row_idx)
+                .map_or(&[][..], Vec::as_slice);
             let cursor_col = screen
                 .cursor
                 .and_then(|(c_row, c_col)| (c_row == row_idx).then_some(c_col));
-            emit_terminal_row(writer, context, line, cursor_col, focused, row_node);
+            let row_spec = RowSpec {
+                line,
+                runs,
+                abs_row: screen.first_abs_row.saturating_add(row_idx),
+                cursor_col,
+                cursor_style,
+            };
+            emit_terminal_row(writer, context, row_spec, extras, row_node);
         }
     });
 }
 
-/// Emits one fixed-height 22px monospace terminal row, highlighting the cursor cell when present.
+/// Per-row emission inputs packed to keep internal helper signatures concise.
+struct RowSpec<'a> {
+    line: &'a str,
+    runs: &'a [AnsiStyleRun],
+    abs_row: usize,
+    cursor_col: Option<usize>,
+    cursor_style: StyleId,
+}
+
+/// Emits one fixed-height monospace terminal row with ANSI fg spans, bg highlights, and cursor.
 fn emit_terminal_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    line: &str,
-    cursor_col: Option<usize>,
-    focused: bool,
+    row: RowSpec<'_>,
+    extras: &TerminalEmitExtras<'_>,
     node: NodeKey,
 ) {
+    let base_style = extras
+        .palette
+        .map_or(context.styles.syntax.body, |p| p.fg[0]);
     writer.container(node, context.styles.shell.editor.row, |writer| {
         writer.container(
             node.child(1),
             context.styles.shell.editor.code_layer,
             |writer| {
-                if let Some(col) = cursor_col {
-                    let (rendered, (start, end)) = format_line_with_cursor(line, col);
-                    let cursor_style = if focused {
-                        context.styles.text.accent
-                    } else {
-                        context.styles.text.dim
-                    };
-                    let start_u32 = u32::try_from(start).unwrap_or(0);
-                    let end_u32 = u32::try_from(end).unwrap_or(0);
-                    let spans = [TextPaintSpan::new(start_u32, end_u32, cursor_style)];
-                    let boundaries = compute_grapheme_boundaries(&rendered);
-                    if start < end
-                        && validate_text_paint_spans(&rendered, &spans, &boundaries).is_ok()
-                    {
-                        writer.text_spans(
-                            node.child(2),
-                            &rendered,
-                            &spans,
-                            context.styles.syntax.body,
-                        );
-                    } else {
-                        writer.text_styled(node.child(2), context.styles.syntax.body, &rendered);
-                    }
-                } else if line.is_empty() {
-                    writer.text_static(node.child(2), context.styles.syntax.body, "");
+                if let Some(col) = row.cursor_col {
+                    let (rendered, cursor_range) = format_line_with_cursor(row.line, col);
+                    let (spans, highlights) = project_row_decorations(
+                        &rendered,
+                        row.runs,
+                        row.abs_row,
+                        Some((cursor_range, row.cursor_style)),
+                        extras.palette,
+                        extras.selection,
+                    );
+                    emit_styled_text(
+                        writer,
+                        node.child(2),
+                        &rendered,
+                        base_style,
+                        &spans,
+                        &highlights,
+                    );
+                } else if row.line.is_empty() {
+                    writer.text_static(node.child(2), base_style, "");
                 } else {
-                    writer.text_styled(node.child(2), context.styles.syntax.body, line);
+                    let (spans, highlights) = project_row_decorations(
+                        row.line,
+                        row.runs,
+                        row.abs_row,
+                        None,
+                        extras.palette,
+                        extras.selection,
+                    );
+                    emit_styled_text(
+                        writer,
+                        node.child(2),
+                        row.line,
+                        base_style,
+                        &spans,
+                        &highlights,
+                    );
                 }
             },
         );
     });
+}
+
+/// Emits text with validated foreground spans and optional background highlights.
+fn emit_styled_text(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    text: &str,
+    base_style: StyleId,
+    spans: &[TextPaintSpan],
+    highlights: &[TextHighlight],
+) {
+    if !spans.is_empty() {
+        writer.text_spans(node, text, spans, base_style);
+    } else {
+        writer.text_styled(node, base_style, text);
+    }
+    if !highlights.is_empty() {
+        writer.text_highlights(highlights);
+    }
 }
 
 /// Emits a compact bottom hint row showing focus guidance or live session status.
@@ -324,115 +415,4 @@ fn emit_status_bar(
         writer.end();
         writer.text_styled(node.child(3), context.styles.text.dim, &screen.status_label);
     });
-}
-
-/// Formats one row with a visible cursor span at terminal cell column `cursor_col`.
-///
-/// Highlights existing grapheme clusters in place (preserving CJK and combining-mark alignment)
-/// and appends space padding plus a full-block cursor glyph (U+2588) when `cursor_col` sits at
-/// or past the trimmed line end.
-fn format_line_with_cursor(line: &str, cursor_col: usize) -> (String, (usize, usize)) {
-    let boundaries = compute_grapheme_boundaries(line);
-    let mut out = String::with_capacity(line.len().saturating_add(4));
-    let mut col = 0_usize;
-    let mut cursor_range = None;
-
-    for pair in boundaries.windows(2) {
-        let cluster = &line[pair[0]..pair[1]];
-        let width = cluster_cell_width(cluster);
-        let start = out.len();
-        out.push_str(cluster);
-        let end = out.len();
-        if cursor_range.is_none() && col <= cursor_col && cursor_col < col.saturating_add(width) {
-            cursor_range = Some((start, end));
-        }
-        col = col.saturating_add(width);
-    }
-
-    if cursor_range.is_none() {
-        while col < cursor_col {
-            out.push(' ');
-            col = col.saturating_add(1);
-        }
-        let start = out.len();
-        out.push(BLOCK_CURSOR_GLYPH);
-        let end = out.len();
-        cursor_range = Some((start, end));
-    }
-
-    (out, cursor_range.unwrap_or((0, 0)))
-}
-
-/// Computes the cell display width of one Unicode grapheme cluster.
-fn cluster_cell_width(cluster: &str) -> usize {
-    cluster.chars().map(char_cell_width).max().unwrap_or(0)
-}
-
-/// Computes the terminal cell display width matching `kode_terminal::grid::cells`.
-fn char_cell_width(value: char) -> usize {
-    let code = value as u32;
-    if matches!(
-        code,
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x20D0..=0x20FF
-            | 0xFE20..=0xFE2F
-            | 0xFE00..=0xFE0F
-            | 0xE0100..=0xE01EF
-            | 0x1F3FB..=0x1F3FF
-            | 0xE0020..=0xE007F
-    ) || value == '\u{200d}'
-    {
-        return 0;
-    }
-    if code <= 0x7F {
-        return 1;
-    }
-    if matches!(
-        code,
-        0x1100..=0x115F
-            | 0x2329..=0x232A
-            | 0x2E80..=0xA4CF
-            | 0xAC00..=0xD7A3
-            | 0xF900..=0xFAFF
-            | 0xFE10..=0xFE19
-            | 0xFE30..=0xFE6F
-            | 0xFF00..=0xFF60
-            | 0xFFE0..=0xFFE6
-            | 0x1F300..=0x1FAFF
-            | 0x20000..=0x3FFFD
-    ) {
-        2
-    } else {
-        1
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cursor_formats_eol_midline_and_cjk_wide_columns() {
-        let (eol, range) = format_line_with_cursor("pwsh>", 5);
-        assert_eq!(&eol[range.0..range.1], "\u{2588}");
-        assert_eq!(eol, "pwsh>\u{2588}");
-
-        let (mid, mid_range) = format_line_with_cursor("echo hi", 5);
-        assert_eq!(mid, "echo hi");
-        assert_eq!(&mid[mid_range.0..mid_range.1], "h");
-
-        let (cjk, cjk_range) = format_line_with_cursor("\u{4F60}\u{597D}a", 2);
-        assert_eq!(cjk, "\u{4F60}\u{597D}a");
-        assert_eq!(&cjk[cjk_range.0..cjk_range.1], "\u{597D}");
-
-        let (padded, pad_range) = format_line_with_cursor("hi", 5);
-        assert_eq!(padded, "hi   \u{2588}");
-        assert_eq!(&padded[pad_range.0..pad_range.1], "\u{2588}");
-
-        let (combining, comb_range) = format_line_with_cursor("e\u{0301}x", 0);
-        assert_eq!(combining, "e\u{0301}x");
-        assert_eq!(&combining[comb_range.0..comb_range.1], "e\u{0301}");
-    }
 }
