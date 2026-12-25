@@ -15,6 +15,9 @@ kode_buffer.workspace = true
 regex-automata.workspace = true
 memchr.workspace = true
 
+[build-dependencies]
+cc.workspace = true
+
 [dev-dependencies]
 kpui_test.workspace = true
 

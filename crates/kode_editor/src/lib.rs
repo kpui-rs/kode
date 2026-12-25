@@ -89,10 +89,14 @@ pub use selection_gesture::{
 };
 pub use symbols::LocalSymbolIndex;
 pub use syntax::{
-    FastLexer, HighlightCache, Language, LanguageResolution, MAX_LEX_LINES_PER_STEP,
-    MAX_LINE_SLICE_BYTES, SyntaxEdit, SyntaxError, SyntaxMetrics, SyntaxProgress, SyntaxSource,
-    TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG,
-    TOKEN_TYPE,
+    FIRST_BATCH_LANGUAGES, FastLexer, GrammarLoadError, GrammarRegistry as TsGrammarRegistry,
+    GrammarStatus, HighlightCache, HighlightQueryTable, Language, LanguageResolution,
+    LoadedGrammar, MAX_LEX_LINES_PER_STEP, MAX_LINE_SLICE_BYTES, MAX_QUERY_RANGE_BYTES,
+    PlainFallbackEngine, PluggableSyntaxEngine, SyntaxEdit, SyntaxError, SyntaxMetrics,
+    SyntaxProgress, SyntaxSource, TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER,
+    TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE, TREE_SITTER_LANGUAGE_VERSION,
+    TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION, TreeSitterEngine, TsDocument, TsInputEdit,
+    TsPoint, capture_to_token_kind, confine_grammar_dll_path, load_query_table_or_default,
 };
 pub use view::{
     AnchorAffinity, AnchorEdit, CommittedImeEdit, EditorCheckpoint, EditorDocument, EditorDriver,
