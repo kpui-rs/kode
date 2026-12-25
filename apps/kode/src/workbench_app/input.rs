@@ -23,6 +23,8 @@ mod dialog_events;
 mod diff_lsp_events;
 mod wheel;
 
+#[cfg(test)]
+pub(crate) use self::dialog_events::dismiss_overlays;
 pub(crate) use self::editor::{
     FindReplaceState, replace_all_with_state, replace_current_with_state, run_find_with_state,
 };

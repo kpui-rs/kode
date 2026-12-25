@@ -113,7 +113,9 @@ fn emit_row(
         context.routes.open_file.bind(path_id)
     };
     let secondary = secondary_route.map(|route| route.bind(path_id));
-    let style = if row.selected {
+    let is_drop_hover = directory
+        && context.shell.w6.explorer_drag_hover.as_deref() == Some(row.path.as_str());
+    let style = if row.selected || is_drop_hover {
         context.styles.shell.dock.tree_row_selected
     } else {
         context.styles.shell.dock.tree_row
@@ -133,6 +135,7 @@ fn emit_row(
     };
     writer.row(row.key, style, |writer| {
         writer.on_click(action);
+        bind_row_drag_events(writer, context, path_id, directory);
         bind_row_secondary_click(writer, secondary);
         writer.a11y(SemanticRole::TreeItem, &row.label);
         writer.a11y_expand_state(expand_state);
@@ -157,6 +160,25 @@ fn emit_row(
         super::super::common::spacer(writer, context, row_node.child(6));
         emit_row_git_indicator(writer, context, row_node, row);
     });
+}
+
+/// Attaches pointer capture drag-begin, release, and directory hover hooks on one row.
+fn bind_row_drag_events(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    path_id: u64,
+    directory: bool,
+) {
+    use crate::workbench_app::messages::explorer_drag::{
+        encode_drag_begin, encode_drag_hover, encode_drag_hover_clear, encode_drag_release,
+    };
+    let route = context.routes.explorer_drag;
+    writer.on_pointer_down(route.bind(encode_drag_begin(path_id)));
+    writer.on_pointer_up(route.bind(encode_drag_release()));
+    if directory {
+        writer.on_pointer_enter(route.bind(encode_drag_hover(path_id)));
+        writer.on_pointer_leave(route.bind(encode_drag_hover_clear(path_id)));
+    }
 }
 
 /// Attaches a secondary-click context-menu binding when a route action is supplied.

@@ -43,3 +43,4 @@ explorer-tree-empty = No files
 explorer-dir-read-failed = Failed to read directory { $path }: { $err }
 
 explorer-outline-empty = No symbols in current file
+explorer-drag-rejected = Cannot move item here ({ $reason })

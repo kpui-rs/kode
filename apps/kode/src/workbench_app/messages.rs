@@ -11,6 +11,7 @@ mod reduce_p1;
 mod reduce_tools;
 pub(crate) mod chrome_layout;
 pub(crate) mod search_quick_open;
+pub(crate) mod explorer_drag;
 pub(crate) mod explorer_tabs_ops;
 pub(crate) mod git_log_lsp;
 pub(crate) mod settings_h3;
@@ -222,6 +223,7 @@ pub(crate) enum WorkbenchMsg {
     SearchToggleReplace,
     SearchToggleFileCollapse(u64),
     OpenExplorerMenu(u64),
+    ExplorerDrag(u64),
     ExplorerMenuAction(u64),
     OpenTabMenu(ViewId),
     QuickOpenAcceptRow(usize),
@@ -331,6 +333,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) search_dismiss_file: Route<u64>,
     pub(crate) explorer_context_menu: Route<u64>,
     pub(crate) explorer_menu_action: Route<u64>,
+    pub(crate) explorer_drag: Route<u64>,
     pub(crate) open_tab_menu: Route<u64>,
     pub(crate) quick_open_accept: Route<u64>,
     pub(crate) focus_split_group: Route<u64>,
@@ -385,6 +388,7 @@ impl WorkbenchRoutes {
             search_dismiss_file: setup.route(WorkbenchMsg::SearchDismissFile)?,
             explorer_context_menu: setup.route(WorkbenchMsg::OpenExplorerMenu)?,
             explorer_menu_action: setup.route(WorkbenchMsg::ExplorerMenuAction)?,
+            explorer_drag: setup.route(WorkbenchMsg::ExplorerDrag)?,
             open_tab_menu: setup.route(|raw| WorkbenchMsg::OpenTabMenu(ViewId::new(raw)))?,
             quick_open_accept: setup.route(|raw| WorkbenchMsg::QuickOpenAcceptRow(raw as usize))?,
             focus_split_group: setup.route(WorkbenchMsg::FocusSplitGroup)?,

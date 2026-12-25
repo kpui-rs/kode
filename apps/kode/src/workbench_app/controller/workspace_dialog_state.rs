@@ -261,6 +261,8 @@ impl KodeWorkbench {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let _ = recent.record_open(canonical.to_string_lossy().as_ref(), now_secs);
+        let wake = self.wake.clone();
+        self.stop_workspace_watcher();
         *self = next;
         self.w8.workspace_gen = next_gen;
         self.w8
@@ -270,6 +272,9 @@ impl KodeWorkbench {
         self.w8.quick_open_index.start_scan(canonical, next_gen);
         self.terminal
             .set_workspace_root(Some(self.root.clone()), next_gen);
+        if let Some(handle) = wake {
+            self.set_wake_handle(handle);
+        }
         Ok(())
     }
 

@@ -71,10 +71,6 @@ impl KodeWorkbench {
     }
 
     /// Applies watcher batches forwarded from the native filesystem notification loop.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Forwarded from native host WorkspaceWatcher loop")
-    )]
     pub(crate) fn apply_workspace_changes(
         &mut self,
         events: &[kode_core::workspace::FsChangeEvent],
@@ -82,6 +78,70 @@ impl KodeWorkbench {
         self.explorer
             .apply_changes(events)
             .map_err(|error| format!("workspace changes could not be applied: {error}"))
+    }
+
+    /// Starts the symlink-safe background `WorkspaceWatcher` bound to the active workspace root.
+    pub(crate) fn start_workspace_watcher(&mut self) {
+        self.stop_workspace_watcher();
+        let backend = kode_core::workspace::PollingFsWatchBackend::new(self.root.clone());
+        let wake = self.wake.clone();
+        match kode_core::workspace::WorkspaceWatcher::spawn(backend, move || {
+            if let Some(handle) = wake.as_ref() {
+                handle.notify();
+            }
+        }) {
+            Ok(watcher) => self.workspace_watcher = Some(watcher),
+            Err(error) => {
+                if self.service_errors.len() >= 16 {
+                    self.service_errors.pop_front();
+                }
+                self.service_errors.push_back(error);
+            }
+        }
+    }
+
+    /// Stops any active background filesystem watcher before switching roots or dropping.
+    pub(crate) fn stop_workspace_watcher(&mut self) {
+        if let Some(mut watcher) = self.workspace_watcher.take() {
+            watcher.stop();
+        }
+    }
+
+    /// Drains ready coalesced filesystem watch batches into the live Explorer tree.
+    pub(crate) fn poll_workspace_watcher(&mut self) -> usize {
+        let Some(watcher) = self.workspace_watcher.as_ref() else {
+            return 0;
+        };
+        let batches = watcher.drain_all();
+        let mut applied = 0_usize;
+        for outcome in batches {
+            match outcome {
+                kode_core::workspace::WatchBatchOutcome::Incremental(events) => {
+                    if let Err(error) = self.apply_workspace_changes(&events) {
+                        self.push_service_error(error);
+                    } else {
+                        applied = applied.saturating_add(1);
+                    }
+                }
+                kode_core::workspace::WatchBatchOutcome::OverflowRescan { .. } => {
+                    if let Err(error) = self.explorer.refresh_loaded() {
+                        self.push_service_error(error.to_string());
+                    } else {
+                        applied = applied.saturating_add(1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        applied
+    }
+
+    /// Appends one background service failure to the bounded UI error queue.
+    fn push_service_error(&mut self, error: String) {
+        if self.service_errors.len() >= 16 {
+            self.service_errors.pop_front();
+        }
+        self.service_errors.push_back(error);
     }
 
     /// Applies completed explorer work and retains typed failures for visible UI notices.
@@ -188,5 +248,95 @@ impl KodeWorkbench {
             self.lsp.diagnostic_counts()
         };
         errors.saturating_add(warnings)
+    }
+}
+
+#[cfg(test)]
+mod watcher_wire_tests {
+    use super::*;
+    use std::fs;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir().join(format!(
+                "kode-feat4-wire-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            let _ = fs::create_dir_all(&dir);
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn live_watcher_detects_external_create_and_updates_explorer_rows() {
+        let tmp = Scratch::new("live-fs");
+        let _ = fs::write(tmp.0.join("initial.rs"), "fn init() {}\n");
+        let mut wb = KodeWorkbench::new(&tmp.0).unwrap_or_else(|e| panic!("{e}"));
+        let backend = kode_core::workspace::PollingFsWatchBackend::new(tmp.0.clone())
+            .with_poll_interval(Duration::from_millis(30));
+        let watcher = kode_core::workspace::WorkspaceWatcher::spawn(backend, || {})
+            .unwrap_or_else(|e| panic!("{e}"));
+        wb.workspace_watcher = Some(watcher);
+
+        // Allow initial baseline snapshot before creating a new external file.
+        std::thread::sleep(Duration::from_millis(90));
+        let _ = fs::write(tmp.0.join("external.rs"), "pub fn ext() {}\n");
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut found = false;
+        while Instant::now() < deadline {
+            if wb.poll_workspace_watcher() > 0 {
+                let snap = wb.explorer.snapshot();
+                if snap.rows.iter().any(|r| r.path == "external.rs") {
+                    found = true;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(found, "external.rs must appear in Explorer rows via live WorkspaceWatcher");
+        wb.stop_workspace_watcher();
+    }
+
+    #[test]
+    fn explorer_drag_drop_moves_entry_and_updates_open_document_paths() {
+        let tmp = Scratch::new("drag-wire");
+        let _ = fs::create_dir_all(tmp.0.join("src"));
+        let _ = fs::create_dir_all(tmp.0.join("dst"));
+        let _ = fs::write(tmp.0.join("src/moved.rs"), "pub fn moved() {}\n");
+        let mut wb = KodeWorkbench::new(&tmp.0).unwrap_or_else(|e| panic!("{e}"));
+        let _ = wb.open_file("src/moved.rs").unwrap_or_else(|e| panic!("{e}"));
+        let ws_gen = wb.workspace_gen();
+
+        let outcome = {
+            let ops = kode_core::workspace::FileOpLifecycle::new(tmp.0.clone());
+            wb.explorer_ops_mut()
+                .begin_drag(vec!["src/moved.rs".to_owned()], ws_gen)
+                .unwrap_or_else(|e| panic!("{e}"));
+            wb.explorer_ops_mut().hover_drop_target(Some("dst".to_owned()));
+            assert_eq!(wb.explorer_ops().drag_hover_dir(), Some("dst"));
+            wb.explorer_ops_mut()
+                .commit_drop(&ops, "dst", ws_gen)
+                .unwrap_or_else(|e| panic!("{e:?}"))
+        };
+        assert_eq!(outcome.rewrites.len(), 1);
+        assert!(tmp.0.join("dst/moved.rs").exists());
+        assert!(!tmp.0.join("src/moved.rs").exists());
+        wb.apply_path_rewrites(&outcome.rewrites);
+        assert_eq!(wb.active_tab().map(|t| t.display_path()), Some("dst/moved.rs"));
     }
 }
