@@ -295,7 +295,7 @@ impl PreviewRouter {
 
     /// Clears the active preview tab and drops resident bitmaps / LRU pages immediately.
     pub(crate) fn clear(&mut self) {
-        self.active = None;
+        self.active = None; self.source_path = None;
     }
 
     /// Releases decoded RGBA bitmaps when an image tab is offscreen longer than `max_idle_frames`.

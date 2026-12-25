@@ -313,6 +313,22 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         self.inner.present_with_atlas(plan, glyph_pages)
     }
 
+    fn upload_sprite_pages(
+        &mut self,
+        scope: kpui::types::ScopeId,
+        pages: &[AtlasPageUpload<'_>],
+    ) -> Result<(), HostError> {
+        self.inner.upload_sprite_pages(scope, pages)
+    }
+
+    fn evict_sprite_pages(&mut self, pages: &[u16]) {
+        self.inner.evict_sprite_pages(pages);
+    }
+
+    fn release_sprite_pages(&mut self, scope: kpui::types::ScopeId) -> usize {
+        self.inner.release_sprite_pages(scope)
+    }
+
     /// Consumes only a validated close effect; all other effects retain their original owner.
     fn handle_effect(&mut self, effect: Effect) -> Result<(), HostError> {
         if effect.tag() == WINDOW_CLOSE_EFFECT {

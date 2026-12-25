@@ -145,6 +145,12 @@ impl KodeWorkbench {
             vim_pending: self.editor.vim_pending_seq(),
             vim_ex_line: self.editor.vim_ex_line(),
             preview_label: self.preview.active_label(),
+            preview_tab_label: self
+                .preview
+                .source_path()
+                .and_then(|path| path.file_name())
+                .and_then(|name| name.to_str())
+                .map(str::to_owned),
             preview_snapshot: self.preview_snapshot(),
             terminal: self.terminal.screen_view(term_rows),
             search: self.search_projection(viewport.height.0, drawer, diff_toolbar, panes.search),

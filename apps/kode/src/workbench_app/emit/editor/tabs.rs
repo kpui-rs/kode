@@ -140,6 +140,12 @@ fn emit_tab_rail(
                     Some(context.routes.open_tab_menu.bind(tab.view_id.raw())),
                 );
             }
+            if context.shell.preview_active
+                && context.view.diff.is_none()
+                && let Some(label) = context.view.preview_tab_label.as_deref()
+            {
+                emit_preview_tab(writer, context, label, rail_node.child(997_000));
+            }
             if let Some(diff) = &context.view.diff {
                 emit_diff_tab(writer, context, diff, rail_node.child(998_000));
             }
@@ -271,7 +277,9 @@ pub(super) fn emit_tab_in_pane(
 ) {
     let node = parent.child(tab.view_id.raw());
     let tab_ui = &context.shell.w6.tabs_ui;
-    let is_active = tab.active && context.view.diff.is_none();
+    let preview_tab_active =
+        context.shell.preview_active && context.view.preview_tab_label.is_some();
+    let is_active = tab.active && context.view.diff.is_none() && !preview_tab_active;
     let is_pinned = tab_ui.is_pinned(tab.view_id.raw());
     let is_preview = tab_ui.is_preview(tab.view_id.raw());
     let is_hovered = tab_ui.hovered_tab == Some(tab.view_id.raw());
@@ -406,6 +414,36 @@ pub(super) fn emit_diff_tab(
                     context,
                     crate::workbench_app::messages::G3Command::DiffClose,
                 ),
+            );
+        },
+    );
+    writer.begin_container(node.child(TAB_UNDERLINE_CHILD), context.styles.shell.editor.tab_accent);
+    writer.end();
+    writer.end();
+}
+
+/// Emits an active tab for non-buffer previews (image, SVG, CSV, binary) with close button.
+pub(super) fn emit_preview_tab(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    raw_name: &str,
+    node: NodeKey,
+) {
+    let label = truncate_tab_label(raw_name, 28);
+    writer.begin_container(node, context.styles.shell.editor.tab_active);
+    writer.container(
+        node.child(2),
+        context.styles.shell.editor.tab_content,
+        |writer| {
+            writer.icon(node.child(3), IconId::Preview, context.styles.text.accent);
+            writer.text_styled(node.child(4), context.styles.shell.editor.tab_label, &label);
+            icon_button(
+                writer,
+                node.child(5),
+                context.styles.shell.editor.tab_close,
+                IconId::Close,
+                context.styles.text.inherit_sm,
+                command_action(context, Command::ClosePreview),
             );
         },
     );
