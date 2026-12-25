@@ -3,11 +3,16 @@
 //! Side/bottom dock surfaces and content-row style registration.
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{AppSetup, Edges, Px, Sizing, StyleId, ValueState};
+use kpui::prelude::{
+    AppSetup, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
+    StyleId, TransitionSpec, ValueState, VariantSet,
+};
 use kpui::style::{AlignItems, JustifyContent};
-use kpui::types::Color;
+use kpui::types::{Color, Corners, StateMask};
 
-use super::super::{card, column, container, fixed, grow, grow_min_zero, no_padding, padding, row};
+use super::super::{
+    card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
+};
 use super::DockStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::SPLIT_HEIGHT_TIERS;
@@ -137,20 +142,42 @@ fn register_content(
     colors: ThemeColors,
 ) -> Result<StyleTuple5, RegisterError> {
     Ok((
-        card(
+        intern(
             setup,
-            row(
-                grow(),
-                fixed(26.0),
-                Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
-                AlignItems::Center,
-            )
-            .with_gap(Px(4.0)),
-            colors.input_bg,
-            colors.text_body,
-            Px(12.0),
-            colors.input_border,
-            Px(6.0),
+            StyleEntry::new()
+                .with_layout(
+                    row(
+                        grow(),
+                        fixed(26.0),
+                        Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
+                        AlignItems::Center,
+                    )
+                    .with_gap(Px(4.0)),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(colors.input_bg))
+                        .with_foreground(ColorVal::literal(colors.text_body))
+                        .with_border_color(ColorVal::literal(colors.input_border))
+                        .with_border_widths(Edges::all(Px(1.0)))
+                        .with_corner_radii(Corners::all(Px(6.0)))
+                        .with_font_size(Px(12.0)),
+                )
+                .with_variants(
+                    VariantSet::new()
+                        .with_rule(
+                            StateMask::HOVER,
+                            PaintOverride::new()
+                                .with_border_color(ColorVal::literal(colors.border_hover)),
+                        )
+                        .with_rule(
+                            StateMask::FOCUS_VISIBLE,
+                            PaintOverride::new()
+                                .with_border_color(ColorVal::literal(colors.accent)),
+                        ),
+                )
+                .with_cursor(CursorIcon::Text)
+                .with_transition(TransitionSpec::fast()),
         )?,
         container(
             setup,
@@ -178,31 +205,72 @@ fn register_content(
             colors.text_body,
             Px(12.0),
         )?,
-        tree_row(setup, colors, Color::TRANSPARENT)?,
-        tree_row(setup, colors, colors.active_row)?,
+        tree_row(setup, colors, false)?,
+        tree_row(setup, colors, true)?,
     ))
 }
 
-/// Builds one 24px tree row with a shared radius and optional selected fill.
+/// Builds one 24px tree row with smooth hover/press transitions and pointer cursor.
 fn tree_row(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-    background: Color,
+    selected: bool,
 ) -> Result<StyleId, RegisterError> {
-    card(
+    let base_bg = if selected {
+        colors.active_row
+    } else {
+        Color::TRANSPARENT
+    };
+    let hover_bg = if selected {
+        colors.active_row
+    } else {
+        colors.hover_row
+    };
+    let active_bg = if selected {
+        colors.accent_soft
+    } else {
+        colors.active_row
+    };
+    intern(
         setup,
-        row(
-            grow(),
-            fixed(24.0),
-            Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
-            AlignItems::Center,
-        )
-        .with_gap(Px(5.0)),
-        background,
-        colors.text_body,
-        Px(12.5),
-        Color::TRANSPARENT,
-        Px(6.0),
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    grow(),
+                    fixed(24.0),
+                    Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(Px(5.0)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(base_bg))
+                    .with_foreground(ColorVal::literal(if selected {
+                        colors.text_body
+                    } else {
+                        colors.text_muted
+                    }))
+                    .with_corner_radii(Corners::all(Px(6.0)))
+                    .with_font_size(Px(12.5)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(hover_bg))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(active_bg))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::micro()),
     )
 }
 
@@ -213,6 +281,8 @@ fn register_scrollbar(
 ) -> Result<(StyleId, StyleId), RegisterError> {
     let [r, g, b, _] = colors.text_dim.to_rgba8_premul();
     let thumb_color = crate::workbench_app::theme::rgba(r, g, b, 110);
+    let thumb_hover = crate::workbench_app::theme::rgba(r, g, b, 175);
+    let thumb_active = crate::workbench_app::theme::rgba(r, g, b, 220);
     let track = container(
         setup,
         column(
@@ -225,14 +295,33 @@ fn register_scrollbar(
         Color::TRANSPARENT,
         Px(10.0),
     )?;
-    let thumb = card(
+    let thumb = intern(
         setup,
-        column(fixed(4.0), fixed(24.0), no_padding(), AlignItems::Stretch),
-        thumb_color,
-        thumb_color,
-        Px(10.0),
-        Color::TRANSPARENT,
-        Px(2.0),
+        StyleEntry::new()
+            .with_layout(column(
+                fixed(4.0),
+                fixed(24.0),
+                no_padding(),
+                AlignItems::Stretch,
+            ))
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(thumb_color))
+                    .with_corner_radii(Corners::all(Px(2.0))),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new().with_background(ColorVal::literal(thumb_hover)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new().with_background(ColorVal::literal(thumb_active)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
     )?;
     Ok((track, thumb))
 }

@@ -4,15 +4,16 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId, ValueState,
+    AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing,
+    StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent, PaintStyle};
-use kpui::types::{Color, Corners};
+use kpui::style::{AlignItems, JustifyContent};
+use kpui::types::{Color, Corners, StateMask};
 
 use super::super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row,
 };
-use super::{pad_row, row_style, tint};
+use super::{pad_row, tint};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -81,8 +82,8 @@ pub(super) fn register_log_styles(
             colors.divider,
             Px(4.0),
         )?,
-        row: row_style(setup, Color::TRANSPARENT, colors.text_body, 22.0)?,
-        row_selected: row_style(setup, colors.active_row, colors.text_body, 22.0)?,
+        row: interactive_log_row(setup, colors, false)?,
+        row_selected: interactive_log_row(setup, colors, true)?,
         meta_box: container(
             setup,
             meta,
@@ -95,8 +96,8 @@ pub(super) fn register_log_styles(
         stat_del: stat_block(setup, colors.git_d)?,
         stat_empty: stat_block(setup, tint(colors.text_dim, 60))?,
         lane_colors,
-        chip: chip_style(setup, Color::TRANSPARENT, colors.text_muted, colors.divider)?,
-        chip_active: chip_style(setup, colors.accent_soft, colors.accent, colors.accent)?,
+        chip: chip_style(setup, colors, false)?,
+        chip_active: chip_style(setup, colors, true)?,
         status_badge: container(
             setup,
             badge_l,
@@ -130,25 +131,109 @@ fn pad_col(width: Sizing, height: Sizing, v: f32, h: f32, gap: f32, center: bool
     column(width, height, Edges::new(Px(v), Px(h), Px(v), Px(h)), align).with_gap(Px(gap))
 }
 
+fn interactive_log_row(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    selected: bool,
+) -> Result<StyleId, RegisterError> {
+    let base_bg = if selected {
+        colors.active_row
+    } else {
+        Color::TRANSPARENT
+    };
+    let hover_bg = if selected {
+        colors.active_row
+    } else {
+        colors.hover_row
+    };
+    let active_bg = if selected {
+        colors.accent_soft
+    } else {
+        colors.active_row
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(pad_row(grow(), 22.0, 4.0, 4.0, 4.0))
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(base_bg))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_font_size(Px(12.0)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new().with_background(ColorVal::literal(hover_bg)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new().with_background(ColorVal::literal(active_bg)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::micro()),
+    )
+}
+
 fn chip_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    background: Color,
-    foreground: Color,
-    border: Color,
+    colors: ThemeColors,
+    active: bool,
 ) -> Result<StyleId, RegisterError> {
-    card(
+    let (bg, fg, border) = if active {
+        (colors.accent_soft, colors.accent, colors.accent)
+    } else {
+        (Color::TRANSPARENT, colors.text_muted, colors.divider)
+    };
+    intern(
         setup,
-        row(
-            Sizing::FitContent,
-            fixed(20.0),
-            Edges::new(Px(0.0), Px(5.0), Px(0.0), Px(5.0)),
-            AlignItems::Center,
-        ),
-        background,
-        foreground,
-        Px(11.0),
-        border,
-        Px(4.0),
+        StyleEntry::new()
+            .with_layout(row(
+                Sizing::FitContent,
+                fixed(20.0),
+                Edges::new(Px(0.0), Px(5.0), Px(0.0), Px(5.0)),
+                AlignItems::Center,
+            ))
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(bg))
+                    .with_foreground(ColorVal::literal(fg))
+                    .with_border_color(ColorVal::literal(border))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(Px(4.0)))
+                    .with_font_size(Px(11.0)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(if active {
+                                colors.accent_soft
+                            } else {
+                                colors.hover_row
+                            }))
+                            .with_foreground(ColorVal::literal(if active {
+                                colors.accent
+                            } else {
+                                colors.text_body
+                            }))
+                            .with_border_color(ColorVal::literal(if active {
+                                colors.accent
+                            } else {
+                                colors.border_hover
+                            })),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
     )
 }
 

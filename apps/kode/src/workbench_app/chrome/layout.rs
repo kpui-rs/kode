@@ -36,6 +36,7 @@ pub(crate) struct FrameStyles {
     pub(crate) workbench: StyleId,
     pub(crate) topbar: StyleId,
     pub(crate) topbar_group: StyleId,
+    pub(crate) topbar_pill: StyleId,
     pub(crate) fit_row: StyleId,
     pub(crate) body: StyleId,
     pub(crate) stripe: StyleId,

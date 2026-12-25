@@ -20,11 +20,11 @@ const TOPBAR_HEIGHT_PX: f32 = 40.0;
 #[cfg(any(target_os = "windows", test))]
 const RIGHT_CONTROLS_WIDTH_PX: f32 = 212.0;
 #[cfg(any(target_os = "windows", test))]
-const LEFT_CONTROLS_WIDE_PX: f32 = 260.0;
+pub(crate) const LEFT_CONTROLS_WIDE_PX: f32 = 340.0;
 #[cfg(any(target_os = "windows", test))]
-const LEFT_CONTROLS_COMPACT_PX: f32 = 160.0;
+pub(crate) const LEFT_CONTROLS_COMPACT_PX: f32 = 216.0;
 #[cfg(any(target_os = "windows", test))]
-const COMPACT_BRANCH_THRESHOLD_PX: f32 = 560.0;
+pub(crate) const COMPACT_BRANCH_THRESHOLD_PX: f32 = 640.0;
 const MAX_PHYSICAL_EXTENT: f64 = 16_384.0;
 const ASYNC_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -299,14 +299,23 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
     }
 
     fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
+        self.next_event_with_timeout(None)
+    }
+
+    fn next_event_with_timeout(
+        &mut self,
+        timeout_ms: Option<u64>,
+    ) -> Result<Option<PlatformEvent>, HostError> {
         if self.wake.take() {
             self.last_async_poll = Instant::now();
             return Ok(Some(PlatformEvent::WakeRequested));
         }
+        let poll_ms = ASYNC_POLL_INTERVAL.as_millis() as u64;
+        let wait_ms = timeout_ms.map_or(poll_ms, |ms| ms.min(poll_ms));
         let event = if let Some(platform) = self.inner.platform_host() {
             // Compute the fallback deadline from the platform host's own monotonic clock origin
             // so late initialization never produces an expired 0ms idle busy loop.
-            let deadline = platform.deadline_after(ASYNC_POLL_INTERVAL.as_millis() as u64);
+            let deadline = platform.deadline_after(wait_ms);
             let next = platform
                 .next_event(Some(deadline))
                 .map_err(HostError::Platform)?;
@@ -330,7 +339,7 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
             }
             Some(next)
         } else {
-            self.inner.next_event()?
+            self.inner.next_event_with_timeout(Some(wait_ms))?
         };
         if let Some(ref other) = event
             && *other != PlatformEvent::IdleTimeout
@@ -350,150 +359,4 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn topbar_exclusions_scale_and_keep_drag_gap_at_normal_width() {
-        let scale = ScaleFactor::new(1.5)
-            .unwrap_or_else(|error| panic!("valid 1.5x scale rejected: {error}"));
-        let rects = topbar_hit_test_exclusions(Size::new(Px(960.0), Px(600.0)), scale);
-        assert_eq!(rects.len(), 2);
-        assert_eq!(rects[0].size.height.0, 60);
-        assert!(rects[0].origin.x.0 + rects[0].size.width.0 < rects[1].origin.x.0);
-        assert_eq!(rects[1].origin.x.0 + rects[1].size.width.0, 1440);
-    }
-
-    #[test]
-    fn topbar_exclusions_merge_cleanly_at_narrow_width() {
-        let rects =
-            topbar_hit_test_exclusions(Size::new(Px(320.0), Px(480.0)), ScaleFactor::STANDARD_1X);
-        assert_eq!(rects.len(), 1);
-        assert_eq!(rects[0].size.width.0, 320);
-        assert_eq!(rects[0].size.height.0, 40);
-    }
-
-    #[test]
-    fn oversized_resize_retains_last_valid_viewport_and_recovers() {
-        let inner = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
-        let mut host = WorkbenchHost::new(inner, WindowId::INVALID);
-        let scale = ScaleFactor::new(2.0)
-            .unwrap_or_else(|error| panic!("valid 2x scale rejected: {error}"));
-        let oversized = Size::new(Px(10_000.0), Px(600.0));
-        assert!(host.handle_resize(oversized, scale).is_ok());
-        assert_eq!(host.viewport(), Size::new(Px(1280.0), Px(720.0)));
-        let recovered = Size::new(Px(960.0), Px(540.0));
-        assert!(host.handle_resize(recovered, scale).is_ok());
-        assert_eq!(host.viewport(), recovered);
-    }
-
-    #[test]
-    fn wake_handle_signals_immediately_from_background_thread() {
-        let inner = HeadlessHost::new(Size::new(Px(800.0), Px(600.0)));
-        let mut host = WorkbenchHost::new(inner, WindowId::INVALID);
-        let wake = host.wake_handle();
-        let handle = std::thread::Builder::new()
-            .name("test-wake-producer".to_string())
-            .spawn(move || wake.notify())
-            .unwrap_or_else(|error| panic!("thread spawn failed: {error}"));
-        handle
-            .join()
-            .unwrap_or_else(|_| panic!("wake thread panicked"));
-        assert_eq!(
-            host.next_event()
-                .unwrap_or_else(|error| panic!("next_event failed: {error}")),
-            Some(PlatformEvent::WakeRequested)
-        );
-    }
-
-    #[test]
-    fn next_event_uses_platform_deadline_after_clock_origin() {
-        use kpui::platform::{Deadline, PlatformCommand, PlatformError, WindowConfig};
-
-        #[derive(Debug)]
-        struct OriginClockPlatform {
-            origin_ms: u64,
-            seen_deadline: Option<Deadline>,
-        }
-
-        impl PlatformHost for OriginClockPlatform {
-            fn create_window(&mut self, _config: WindowConfig) -> Result<WindowId, PlatformError> {
-                Ok(WindowId::INVALID)
-            }
-
-            fn deadline_after(&self, delay_ms: u64) -> Deadline {
-                Deadline::from_millis(self.origin_ms.saturating_add(delay_ms))
-            }
-
-            fn next_event(
-                &mut self,
-                deadline: Option<Deadline>,
-            ) -> Result<PlatformEvent, PlatformError> {
-                self.seen_deadline = deadline;
-                Ok(PlatformEvent::IdleTimeout)
-            }
-
-            fn request_wakeup(&self) -> Result<(), PlatformError> {
-                Ok(())
-            }
-
-            fn apply(&mut self, _command: PlatformCommand) -> Result<(), PlatformError> {
-                Ok(())
-            }
-
-            fn close_window(&mut self, _window: WindowId) -> Result<(), PlatformError> {
-                Ok(())
-            }
-        }
-
-        #[derive(Debug)]
-        struct ClockHost(OriginClockPlatform);
-
-        impl RuntimeHost for ClockHost {
-            fn window_id(&self) -> Option<WindowId> {
-                None
-            }
-            fn viewport(&self) -> Size<Px> {
-                Size::new(Px(800.0), Px(600.0))
-            }
-            fn scale_factor(&self) -> ScaleFactor {
-                ScaleFactor::STANDARD_1X
-            }
-            fn platform_host(&mut self) -> Option<&mut dyn PlatformHost> {
-                Some(&mut self.0)
-            }
-            fn handle_resize(&mut self, _: Size<Px>, _: ScaleFactor) -> Result<(), HostError> {
-                Ok(())
-            }
-            fn handle_scale_factor_changed(&mut self, _: ScaleFactor) -> Result<(), HostError> {
-                Ok(())
-            }
-            fn present(&mut self, _: &FramePlan) -> Result<(), HostError> {
-                Ok(())
-            }
-            fn capabilities(&self) -> HostCapabilities {
-                HostCapabilities::default()
-            }
-            fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
-                Ok(None)
-            }
-        }
-
-        impl HitTestHostExt for ClockHost {}
-
-        let mut host = WorkbenchHost::new(
-            ClockHost(OriginClockPlatform {
-                origin_ms: 90_000,
-                seen_deadline: None,
-            }),
-            WindowId::INVALID,
-        );
-        let _ = host
-            .next_event()
-            .unwrap_or_else(|error| panic!("next_event failed: {error}"));
-        assert_eq!(
-            host.inner.0.seen_deadline,
-            Some(Deadline::from_millis(90_050))
-        );
-    }
-}
+mod tests;

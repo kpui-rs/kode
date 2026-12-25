@@ -21,7 +21,7 @@ use crate::workbench_app::shell_state::{ListViewport, side_dock_visible_rows};
 const FILE_HEADER_KEY_BASE: u64 = 0x1000_0000;
 const HIT_ROW_KEY_BASE: u64 = 0x2000_0000;
 const SEARCH_ROW_HEIGHT_PX: f32 = 24.0;
-const DEFAULT_SNIPPET_MAX_CHARS: usize = 64;
+const DEFAULT_SNIPPET_MAX_CHARS: usize = 24;
 
 /// Optional trimmed single-line code snippet and exact matched token byte offsets for one hit.
 #[derive(Clone, Debug, PartialEq, Eq)]

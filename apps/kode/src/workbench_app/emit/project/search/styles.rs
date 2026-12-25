@@ -5,8 +5,8 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
-    StyleId, ValueState, VariantSet,
+    AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing,
+    StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
@@ -107,11 +107,44 @@ fn register_chip_style(
             .with_corner_radii(Corners::all(Px(4.0)))
             .with_font_size(Px(11.0))
     };
-    let entry = StyleEntry::new().with_layout(layout).with_paint(paint);
+    let entry = StyleEntry::new()
+        .with_layout(layout)
+        .with_paint(paint)
+        .with_cursor(CursorIcon::Pointer)
+        .with_transition(TransitionSpec::fast());
     let entry = if active {
-        entry
+        entry.with_variants(
+            VariantSet::new()
+                .with_rule(
+                    StateMask::HOVER,
+                    PaintOverride::new()
+                        .with_background(ColorVal::literal(colors.accent_hover))
+                        .with_border_color(ColorVal::literal(colors.accent_hover)),
+                )
+                .with_rule(
+                    StateMask::ACTIVE,
+                    PaintOverride::new()
+                        .with_background(ColorVal::literal(colors.accent_active))
+                        .with_border_color(ColorVal::literal(colors.accent_active)),
+                ),
+        )
     } else {
-        entry.with_variants(hover_variant(colors.active_row))
+        entry.with_variants(
+            VariantSet::new()
+                .with_rule(
+                    StateMask::HOVER,
+                    PaintOverride::new()
+                        .with_background(ColorVal::literal(colors.active_row))
+                        .with_foreground(ColorVal::literal(colors.text_body))
+                        .with_border_color(ColorVal::literal(colors.border_hover)),
+                )
+                .with_rule(
+                    StateMask::ACTIVE,
+                    PaintOverride::new()
+                        .with_background(ColorVal::literal(colors.active_surface))
+                        .with_foreground(ColorVal::literal(colors.text_body)),
+                ),
+        )
     };
     intern(setup, entry)
 }
@@ -162,14 +195,6 @@ fn register_line_number_col(
                     .with_foreground(ColorVal::literal(colors.text_dim))
                     .with_font_size(Px(11.0)),
             ),
-    )
-}
-
-/// Builds a hover background variant for compact chip controls.
-fn hover_variant(color: Color) -> VariantSet {
-    VariantSet::new().with_rule(
-        StateMask::HOVER,
-        PaintOverride::new().with_background(ColorVal::literal(color)),
     )
 }
 

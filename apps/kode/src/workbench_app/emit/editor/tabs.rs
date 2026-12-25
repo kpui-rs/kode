@@ -82,14 +82,10 @@ pub(super) fn emit_tab_in_pane(
         node.child(2),
         context.styles.shell.editor.tab_content,
         |writer| {
-            writer.icon(node.child(3), IconId::File, context.styles.text.muted);
+            writer.icon(node.child(3), IconId::File, context.styles.text.inherit_sm);
             writer.text_styled(
                 node.child(4),
-                if is_active {
-                    context.styles.text.body
-                } else {
-                    context.styles.text.muted
-                },
+                context.styles.text.inherit_sm,
                 &display_label,
             );
             if tab.dirty {
@@ -104,7 +100,7 @@ pub(super) fn emit_tab_in_pane(
                 node.child(5),
                 context.styles.shell.editor.tab_close,
                 IconId::Close,
-                context.styles.text.dim,
+                context.styles.text.inherit_sm,
                 context.routes.close_tab.bind(tab.view_id.raw()),
             );
         },
@@ -139,7 +135,7 @@ pub(super) fn emit_diff_tab(
                 node.child(5),
                 context.styles.shell.editor.tab_close,
                 IconId::Close,
-                context.styles.text.dim,
+                context.styles.text.inherit_sm,
                 super::super::common::g3_action(
                     context,
                     crate::workbench_app::messages::G3Command::DiffClose,

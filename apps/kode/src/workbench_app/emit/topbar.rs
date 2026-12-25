@@ -21,11 +21,11 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     key("kode/topbar/menu"),
                     styles.controls.icon_button,
                     IconId::Menu,
-                    context.styles.text.muted,
+                    context.styles.text.inherit,
                     command_action(context, Command::ToggleMenuPopup),
                 );
                 emit_project_pill(writer, context);
-                if context.viewport.width.0 >= 560.0 {
+                if context.viewport.width.0 >= 640.0 {
                     emit_branch_pill(writer, context);
                 }
             },
@@ -40,7 +40,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     key("kode/topbar/search"),
                     styles.controls.icon_button,
                     IconId::Search,
-                    context.styles.text.muted,
+                    context.styles.text.inherit,
                     panel_action(context, PanelId::Search),
                 );
                 icon_button(
@@ -48,7 +48,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     key("kode/topbar/settings"),
                     styles.controls.icon_button,
                     IconId::Settings,
-                    context.styles.text.muted,
+                    context.styles.text.inherit,
                     command_action(context, Command::ToggleSettings),
                 );
                 for (index, (icon, action)) in [
@@ -69,7 +69,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                         key("kode/topbar/window").child(index as u64),
                         button_style,
                         icon,
-                        context.styles.text.muted,
+                        context.styles.text.inherit,
                         context.routes.window_action.bind(action.raw()),
                     );
                 }
@@ -82,34 +82,43 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
 fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     let node = key("kode/topbar/project");
-    writer.begin_container(node, styles.frame.topbar_group);
+    writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleProjectPopup));
     writer.begin_container(node.child(1), styles.controls.badge);
     writer.text_static(node.child(2), context.styles.text.white, "K");
     writer.end();
     if context.viewport.width.0 >= 440.0 {
-        let title = if context.viewport.width.0 < 560.0 {
-            truncate_chars(&context.view.title, 10)
-        } else {
-            context.view.title.clone()
-        };
-        writer.text_styled(node.child(3), context.styles.text.title, &title);
+        let title = truncate_display_units(&context.view.title, 8.0);
+        writer.text_styled(node.child(3), context.styles.text.inherit, &title);
     }
     writer.icon(
         node.child(4),
         IconId::ChevronDown,
-        context.styles.text.muted,
+        context.styles.text.inherit_sm,
     );
     writer.end();
 }
 
-/// Truncates a label cleanly at Unicode scalar boundaries.
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+/// Truncates a label by approximate em-width units so CJK and ASCII fit identically in caption bounds.
+pub(crate) fn truncate_display_units(text: &str, max_units: f32) -> String {
+    let total: f32 = text
+        .chars()
+        .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
+        .sum();
+    if total <= max_units {
         return text.to_string();
     }
-    let keep = max_chars.saturating_sub(1);
-    let mut out: String = text.chars().take(keep).collect();
+    let budget = (max_units - 1.0).max(0.5);
+    let mut used = 0.0_f32;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let unit = if ch.is_ascii() { 0.56 } else { 1.0 };
+        if used + unit > budget {
+            break;
+        }
+        used += unit;
+        out.push(ch);
+    }
     out.push('…');
     out
 }
@@ -118,18 +127,41 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     let node = key("kode/topbar/branch");
-    writer.begin_container(node, styles.frame.topbar_group);
+    writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleBranchPopup));
-    writer.icon(node.child(1), IconId::GitBranch, context.styles.text.muted);
-    writer.text_styled(
-        node.child(2),
-        context.styles.text.muted,
-        &context.view.branch,
+    writer.icon(
+        node.child(1),
+        IconId::GitBranch,
+        context.styles.text.inherit_sm,
     );
+    let branch = truncate_display_units(&context.view.branch, 8.0);
+    writer.text_styled(node.child(2), context.styles.text.inherit_sm, &branch);
     writer.icon(
         node.child(3),
         IconId::ChevronDown,
-        context.styles.text.muted,
+        context.styles.text.inherit_sm,
     );
     writer.end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topbar_pills_stay_within_caption_exclusions_for_long_ascii_and_cjk() {
+        let wide_title = truncate_display_units("personal-projects-very-long", 8.0);
+        let wide_branch = truncate_display_units("feature/wave-8.5b-polish", 8.0);
+        let width_units = |s: &str| -> f32 {
+            s.chars()
+                .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
+                .sum()
+        };
+        let wide_px = 136.0 + width_units(&wide_title) * 13.0 + width_units(&wide_branch) * 12.0;
+        assert!(wide_px <= crate::fixture::host::LEFT_CONTROLS_WIDE_PX);
+
+        let cjk_title = truncate_display_units("个人工作台超长项目名称测试", 8.0);
+        let compact_px = 87.0 + width_units(&cjk_title) * 13.0;
+        assert!(compact_px <= crate::fixture::host::LEFT_CONTROLS_COMPACT_PX);
+    }
 }

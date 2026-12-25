@@ -1,36 +1,23 @@
 // @author kongweiguang
 
-//! Modal, Settings, menu, and button style registration.
+//! Modal, Settings, popup-anchor, and button style registration.
+
+mod buttons;
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{
-    AppSetup, ColorVal, DisplayMode, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId,
-    ValueState,
-};
-use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
-use kpui::types::{Color, Corners, StateMask};
+use kpui::prelude::{AppSetup, DisplayMode, Edges, LayoutStyle, Px, Sizing, StyleId, ValueState};
+use kpui::style::{AlignItems, JustifyContent};
+use kpui::types::Color;
 
 use super::super::{
-    card, centered, column, container, fixed, grow, grow_max, grow_min_zero, intern, no_padding,
-    padding, row,
+    card, centered, column, container, grow, grow_max, grow_min_zero, padding, row,
 };
-use super::{BUTTON_WIDTH_TIERS, ControlStyles};
+use super::ControlStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::{ThemeColors, rgba};
 
 type StyleTuple2 = (StyleId, StyleId);
 type StyleTuple3 = (StyleId, StyleId, StyleId);
-type StyleTuple4 = (StyleId, StyleId, StyleId, StyleId);
-type StyleTuple7 = (
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-);
-
 type StyleTuple8 = (
     StyleId,
     StyleId,
@@ -67,8 +54,8 @@ pub(crate) fn register(
         window_close_button,
         menu_item,
         badge,
-    ) = register_buttons(setup, colors)?;
-    let (button_tiers, button_primary_tiers) = register_button_tiers(setup, colors)?;
+    ) = buttons::register_buttons(setup, colors)?;
+    let (button_tiers, button_primary_tiers) = buttons::register_button_tiers(setup, colors)?;
     Ok(ControlStyles {
         scrim,
         popup_scrim,
@@ -106,7 +93,7 @@ fn register_settings(
             column(
                 grow_max(900.0),
                 grow_max(600.0),
-                no_padding(),
+                Edges::all(Px(0.0)),
                 AlignItems::Stretch,
             ),
             colors.popup,
@@ -117,7 +104,12 @@ fn register_settings(
         )?,
         container(
             setup,
-            row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            row(
+                grow(),
+                grow_min_zero(),
+                Edges::all(Px(0.0)),
+                AlignItems::Stretch,
+            ),
             colors.popup,
             colors.text_body,
             Px(13.0),
@@ -188,7 +180,7 @@ fn register_popup_anchors(
             .with_display(DisplayMode::Stack)
             .with_width(grow())
             .with_height(grow())
-            .with_padding(no_padding())
+            .with_padding(Edges::all(Px(0.0)))
             .with_align_items(AlignItems::Start)
             .with_justify_content(JustifyContent::Start),
         Color::TRANSPARENT,
@@ -254,212 +246,5 @@ fn right_anchor_wrapper(
         Color::TRANSPARENT,
         colors.text_body,
         Px(13.0),
-    )
-}
-
-/// Registers secondary, icon, window (with red close hover), menu, and badge controls.
-fn register_buttons(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<StyleTuple7, RegisterError> {
-    let (button, icon_button, header_icon_button) = register_action_buttons(setup, colors)?;
-    let (window_button, window_close_button, menu_item, badge) =
-        register_chrome_buttons(setup, colors)?;
-    Ok((
-        button,
-        icon_button,
-        header_icon_button,
-        window_button,
-        window_close_button,
-        menu_item,
-        badge,
-    ))
-}
-
-/// Registers standard text buttons and compact icon buttons with hover highlight.
-fn register_action_buttons(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<StyleTuple3, RegisterError> {
-    Ok((
-        card(
-            setup,
-            row(
-                Sizing::FitContent,
-                fixed(27.0),
-                Edges::new(Px(0.0), Px(16.0), Px(0.0), Px(12.0)),
-                AlignItems::Center,
-            ),
-            Color::TRANSPARENT,
-            colors.text_body,
-            Px(12.0),
-            colors.input_border,
-            Px(6.0),
-        )?,
-        hover_icon_style(setup, 26.0, 6.0, 13.0, colors)?,
-        hover_icon_style(setup, 22.0, 5.0, 12.0, colors)?,
-    ))
-}
-
-/// Registers fixed-width pill tiers so CJK button labels never clip on DirectWrite advances.
-fn register_button_tiers(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<([StyleId; 6], [StyleId; 6]), RegisterError> {
-    let mut secondary = [StyleId::DEFAULT; 6];
-    let mut primary = [StyleId::DEFAULT; 6];
-    for (index, width) in BUTTON_WIDTH_TIERS.iter().enumerate() {
-        let layout = row(
-            fixed(*width),
-            fixed(27.0),
-            Edges::new(Px(0.0), Px(12.0), Px(0.0), Px(12.0)),
-            AlignItems::Center,
-        );
-        secondary[index] = card(
-            setup,
-            layout,
-            Color::TRANSPARENT,
-            colors.text_body,
-            Px(12.0),
-            colors.input_border,
-            Px(6.0),
-        )?;
-        primary[index] = card(
-            setup,
-            layout,
-            colors.accent_fill,
-            Color::WHITE,
-            Px(12.0),
-            colors.accent_fill,
-            Px(6.0),
-        )?;
-    }
-    Ok((secondary, primary))
-}
-
-/// Registers window caption controls (with red close hover), popup rows, and project badge.
-fn register_chrome_buttons(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<StyleTuple4, RegisterError> {
-    let close_hover = rgba(0xC4, 0x2B, 0x1C, 255);
-    let close_variants = VariantSet::new().with_rule(
-        StateMask::HOVER,
-        PaintOverride::new()
-            .with_background(ColorVal::literal(close_hover))
-            .with_foreground(ColorVal::literal(Color::WHITE)),
-    );
-    Ok((
-        hover_box_style(setup, 46.0, 40.0, colors.active_row, colors.text_muted)?,
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(
-                    row(fixed(46.0), fixed(40.0), no_padding(), AlignItems::Center)
-                        .with_justify_content(JustifyContent::Center),
-                )
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(Color::TRANSPARENT))
-                        .with_foreground(ColorVal::literal(colors.text_muted))
-                        .with_font_size(Px(13.0)),
-                )
-                .with_variants(close_variants),
-        )?,
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(
-                    row(
-                        grow(),
-                        fixed(28.0),
-                        Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
-                        AlignItems::Center,
-                    )
-                    .with_gap(Px(8.0)),
-                )
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(Color::TRANSPARENT))
-                        .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_corner_radii(Corners::all(Px(6.0)))
-                        .with_font_size(Px(12.0)),
-                )
-                .with_variants(hover_bg_variant(colors.active_row)),
-        )?,
-        card(
-            setup,
-            row(fixed(18.0), fixed(18.0), no_padding(), AlignItems::Center)
-                .with_justify_content(JustifyContent::Center),
-            colors.accent_fill,
-            Color::WHITE,
-            Px(10.5),
-            colors.accent_fill,
-            Px(5.0),
-        )?,
-    ))
-}
-
-/// Builds a square icon button style with a subtle hover fill.
-fn hover_icon_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    side: f32,
-    radius: f32,
-    font_size: f32,
-    colors: ThemeColors,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                row(fixed(side), fixed(side), no_padding(), AlignItems::Center)
-                    .with_justify_content(JustifyContent::Center),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(Color::TRANSPARENT))
-                    .with_foreground(ColorVal::literal(colors.text_muted))
-                    .with_corner_radii(Corners::all(Px(radius)))
-                    .with_font_size(Px(font_size)),
-            )
-            .with_variants(hover_bg_variant(colors.active_row)),
-    )
-}
-
-/// Builds a flat rectangular control style with a subtle hover background fill.
-fn hover_box_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    width: f32,
-    height: f32,
-    hover_bg: Color,
-    foreground: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                row(
-                    fixed(width),
-                    fixed(height),
-                    no_padding(),
-                    AlignItems::Center,
-                )
-                .with_justify_content(JustifyContent::Center),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(Color::TRANSPARENT))
-                    .with_foreground(ColorVal::literal(foreground))
-                    .with_font_size(Px(13.0)),
-            )
-            .with_variants(hover_bg_variant(hover_bg)),
-    )
-}
-
-/// Builds a single hover-background override set.
-fn hover_bg_variant(color: Color) -> VariantSet {
-    VariantSet::new().with_rule(
-        StateMask::HOVER,
-        PaintOverride::new().with_background(ColorVal::literal(color)),
     )
 }

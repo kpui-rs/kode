@@ -66,11 +66,7 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 } else {
                     context.styles.shell.frame.stripe_button
                 };
-                let icon_style = if active {
-                    context.styles.text.white
-                } else {
-                    context.styles.text.muted
-                };
+                let icon_style = context.styles.text.inherit;
                 icon_button(
                     writer,
                     super::common::panel_key(panel),
@@ -86,7 +82,7 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                     zone_key(zone).child(100),
                     context.styles.shell.controls.icon_button,
                     IconId::MoreHorizontal,
-                    context.styles.text.dim,
+                    context.styles.text.inherit,
                     context.routes.toggle_overflow.bind(zone_raw(zone)),
                 );
             }

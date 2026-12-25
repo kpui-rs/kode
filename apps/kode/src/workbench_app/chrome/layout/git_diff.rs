@@ -6,11 +6,11 @@ mod log_styles;
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, DisplayMode, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId,
-    ValueState,
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, PaintOverride, PaintStyle, Px,
+    Sizing, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent, PaintStyle, ScrollGutterPolicy};
-use kpui::types::{Color, Corners};
+use kpui::style::{AlignItems, JustifyContent, ScrollGutterPolicy};
+use kpui::types::{Color, Corners, StateMask};
 
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::controller::GitLogController;
@@ -228,8 +228,8 @@ fn register_diff_styles(
     let div = colors.divider;
     Ok(DiffStyleGroup {
         toolbar: container(setup, tb_l, colors.dock, fg, Px(12.0))?,
-        icon_btn: compact_icon(setup, Color::TRANSPARENT, muted)?,
-        icon_btn_active: compact_icon(setup, colors.accent_soft, colors.accent)?,
+        icon_btn: compact_icon(setup, Color::TRANSPARENT, muted, colors, false)?,
+        icon_btn_active: compact_icon(setup, colors.accent_soft, colors.accent, colors, true)?,
         badge: card(setup, bd_l, elev, muted, Px(11.0), div, Px(4.0))?,
         scroll: container(setup, scroll_l, colors.card, fg, Px(12.5))?,
         body_row: container(setup, body_row_l, colors.card, fg, Px(12.5))?,
@@ -243,7 +243,34 @@ fn register_diff_styles(
         half_pane_del: half_pane_style(setup, del_bg, fg)?,
         half_pane_mod: half_pane_style(setup, mod_bg, fg)?,
         half_pane_gap: half_pane_style(setup, gap_bg, colors.text_dim)?,
-        fold_bar: container(setup, fold_bar_layout(), elev, muted, Px(11.5))?,
+        fold_bar: intern(
+            setup,
+            StyleEntry::new()
+                .with_layout(fold_bar_layout())
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(elev))
+                        .with_foreground(ColorVal::literal(muted))
+                        .with_font_size(Px(11.5)),
+                )
+                .with_variants(
+                    VariantSet::new()
+                        .with_rule(
+                            StateMask::HOVER,
+                            PaintOverride::new()
+                                .with_background(ColorVal::literal(colors.active_row))
+                                .with_foreground(ColorVal::literal(fg)),
+                        )
+                        .with_rule(
+                            StateMask::ACTIVE,
+                            PaintOverride::new()
+                                .with_background(ColorVal::literal(colors.active_surface))
+                                .with_foreground(ColorVal::literal(fg)),
+                        ),
+                )
+                .with_cursor(CursorIcon::Pointer)
+                .with_transition(TransitionSpec::fast()),
+        )?,
         pane: container(setup, pane_l, Color::TRANSPARENT, fg, Px(12.5))?,
         gutter: container(
             setup,
@@ -346,7 +373,19 @@ fn compact_icon(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     background: Color,
     foreground: Color,
+    colors: ThemeColors,
+    active: bool,
 ) -> Result<StyleId, RegisterError> {
+    let hover_bg = if active {
+        colors.accent_soft
+    } else {
+        colors.active_row
+    };
+    let hover_fg = if active {
+        colors.accent
+    } else {
+        colors.text_body
+    };
     intern(
         setup,
         StyleEntry::new()
@@ -360,7 +399,24 @@ fn compact_icon(
                     .with_foreground(ColorVal::literal(foreground))
                     .with_corner_radii(Corners::all(Px(4.0)))
                     .with_font_size(Px(12.0)),
-            ),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(hover_bg))
+                            .with_foreground(ColorVal::literal(hover_fg)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface))
+                            .with_foreground(ColorVal::literal(hover_fg)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
     )
 }
 

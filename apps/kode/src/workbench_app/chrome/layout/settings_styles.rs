@@ -3,9 +3,12 @@
 
 //! Rounded card, pill toggle switch, segmented selector, and badge styles for Settings.
 
+mod switches;
+
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId, ValueState,
+    AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId,
+    TransitionSpec, ValueState,
 };
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
 use kpui::types::{Color, Corners, StateMask};
@@ -180,23 +183,41 @@ fn register_search_boxes(
     )
     .with_gap(Px(6.0));
     Ok((
-        card(
+        intern(
             setup,
-            search_layout,
-            colors.input_bg,
-            colors.text_body,
-            Px(12.0),
-            colors.input_border,
-            Px(8.0),
+            StyleEntry::new()
+                .with_layout(search_layout)
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(colors.input_bg))
+                        .with_foreground(ColorVal::literal(colors.text_body))
+                        .with_border_color(ColorVal::literal(colors.input_border))
+                        .with_border_widths(Edges::all(Px(1.0)))
+                        .with_corner_radii(Corners::all(Px(8.0)))
+                        .with_font_size(Px(12.0)),
+                )
+                .with_variants(VariantSet::new().with_rule(
+                    StateMask::HOVER,
+                    PaintOverride::new().with_border_color(ColorVal::literal(colors.border_hover)),
+                ))
+                .with_cursor(CursorIcon::Text)
+                .with_transition(TransitionSpec::fast()),
         )?,
-        card(
+        intern(
             setup,
-            search_layout,
-            colors.input_bg,
-            colors.text_body,
-            Px(12.0),
-            colors.accent,
-            Px(8.0),
+            StyleEntry::new()
+                .with_layout(search_layout)
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(colors.input_bg))
+                        .with_foreground(ColorVal::literal(colors.text_body))
+                        .with_border_color(ColorVal::literal(colors.accent))
+                        .with_border_widths(Edges::all(Px(1.0)))
+                        .with_corner_radii(Corners::all(Px(8.0)))
+                        .with_font_size(Px(12.0)),
+                )
+                .with_cursor(CursorIcon::Text)
+                .with_transition(TransitionSpec::fast()),
         )?,
     ))
 }
@@ -206,10 +227,19 @@ fn register_nav_items(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId), RegisterError> {
-    let hover = VariantSet::new().with_rule(
-        StateMask::HOVER,
-        PaintOverride::new().with_background(ColorVal::literal(colors.active_row)),
-    );
+    let hover = VariantSet::new()
+        .with_rule(
+            StateMask::HOVER,
+            PaintOverride::new()
+                .with_background(ColorVal::literal(colors.active_row))
+                .with_foreground(ColorVal::literal(colors.text_body)),
+        )
+        .with_rule(
+            StateMask::ACTIVE,
+            PaintOverride::new()
+                .with_background(ColorVal::literal(colors.active_surface))
+                .with_foreground(ColorVal::literal(colors.text_body)),
+        );
     let nav_layout = row(
         grow(),
         fixed(30.0),
@@ -229,16 +259,33 @@ fn register_nav_items(
                         .with_corner_radii(Corners::all(Px(6.0)))
                         .with_font_size(Px(12.5)),
                 )
-                .with_variants(hover),
+                .with_variants(hover)
+                .with_cursor(CursorIcon::Pointer)
+                .with_transition(TransitionSpec::fast()),
         )?,
-        card(
+        intern(
             setup,
-            nav_layout,
-            colors.accent_fill,
-            Color::WHITE,
-            Px(12.5),
-            colors.accent_fill,
-            Px(6.0),
+            StyleEntry::new()
+                .with_layout(nav_layout)
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(colors.accent_fill))
+                        .with_foreground(ColorVal::literal(Color::WHITE))
+                        .with_border_color(ColorVal::literal(colors.accent_fill))
+                        .with_border_widths(Edges::all(Px(1.0)))
+                        .with_corner_radii(Corners::all(Px(6.0)))
+                        .with_font_size(Px(12.5)),
+                )
+                .with_variants(
+                    VariantSet::new().with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.accent_hover))
+                            .with_border_color(ColorVal::literal(colors.accent_hover)),
+                    ),
+                )
+                .with_cursor(CursorIcon::Pointer)
+                .with_transition(TransitionSpec::fast()),
         )?,
     ))
 }
@@ -321,7 +368,8 @@ fn register_controls(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let (switch_track_off, switch_track_on, switch_knob) = register_switches(setup, colors)?;
+    let (switch_track_off, switch_track_on, switch_knob) =
+        switches::register_switches(setup, colors)?;
     let segmented_group = card(
         setup,
         row(
@@ -374,53 +422,5 @@ fn register_controls(
         segmented_group,
         trust_badge_locked,
         trust_badge_ok,
-    ))
-}
-
-/// Registers pill toggle tracks and circular knob style.
-fn register_switches(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId), RegisterError> {
-    Ok((
-        card(
-            setup,
-            row(
-                fixed(36.0),
-                fixed(20.0),
-                Edges::all(Px(2.0)),
-                AlignItems::Center,
-            )
-            .with_justify_content(JustifyContent::Start),
-            colors.switch_off,
-            Color::WHITE,
-            Px(10.0),
-            colors.input_border,
-            Px(10.0),
-        )?,
-        card(
-            setup,
-            row(
-                fixed(36.0),
-                fixed(20.0),
-                Edges::all(Px(2.0)),
-                AlignItems::Center,
-            )
-            .with_justify_content(JustifyContent::End),
-            colors.switch_on,
-            Color::WHITE,
-            Px(10.0),
-            colors.switch_on,
-            Px(10.0),
-        )?,
-        card(
-            setup,
-            row(fixed(16.0), fixed(16.0), no_padding(), AlignItems::Center),
-            Color::WHITE,
-            Color::WHITE,
-            Px(10.0),
-            Color::WHITE,
-            Px(8.0),
-        )?,
     ))
 }

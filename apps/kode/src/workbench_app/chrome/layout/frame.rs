@@ -4,13 +4,14 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, DisplayMode, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId, ValueState,
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, PaintOverride, PaintStyle, Px,
+    Sizing, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
 use kpui::style::{AlignItems, JustifyContent};
-use kpui::types::Color;
+use kpui::types::{Color, Corners, StateMask};
 
 use super::super::{
-    card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
+    column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
 use super::FrameStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -36,12 +37,14 @@ pub(crate) fn register(
         register_core(setup, colors)?;
     let (stripe, stripe_zone, stripe_button, stripe_button_active, statusbar, spacer) =
         register_stripes(setup, colors)?;
+    let topbar_pill = register_topbar_pill(setup, colors)?;
     Ok(FrameStyles {
         root_stack,
         root,
         workbench,
         topbar,
         topbar_group,
+        topbar_pill,
         fit_row,
         body,
         stripe,
@@ -51,6 +54,49 @@ pub(crate) fn register(
         statusbar,
         spacer,
     })
+}
+
+/// Registers the interactive topbar project/branch pill with smooth hover and press feedback.
+fn register_topbar_pill(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    let variants = VariantSet::new()
+        .with_rule(
+            StateMask::HOVER,
+            PaintOverride::new()
+                .with_background(ColorVal::literal(colors.hover_row))
+                .with_foreground(ColorVal::literal(colors.text_body)),
+        )
+        .with_rule(
+            StateMask::ACTIVE,
+            PaintOverride::new()
+                .with_background(ColorVal::literal(colors.active_surface))
+                .with_foreground(ColorVal::literal(colors.text_body)),
+        );
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    Sizing::FitContent,
+                    fixed(26.0),
+                    Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(5.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(Px(5.0)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_corner_radii(Corners::all(Px(6.0)))
+                    .with_font_size(Px(12.5)),
+            )
+            .with_variants(variants)
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
 }
 
 /// Registers the outer stack, flex shell, workbench column, topbar, and body.
@@ -157,26 +203,8 @@ fn register_stripes(
             colors.text_muted,
             Px(13.0),
         )?,
-        card(
-            setup,
-            row(fixed(28.0), fixed(28.0), no_padding(), AlignItems::Center)
-                .with_justify_content(JustifyContent::Center),
-            Color::TRANSPARENT,
-            colors.text_muted,
-            Px(13.0),
-            Color::TRANSPARENT,
-            Px(7.0),
-        )?,
-        card(
-            setup,
-            row(fixed(28.0), fixed(28.0), no_padding(), AlignItems::Center)
-                .with_justify_content(JustifyContent::Center),
-            colors.accent_fill,
-            Color::WHITE,
-            Px(13.0),
-            colors.accent_fill,
-            Px(7.0),
-        )?,
+        stripe_button_style(setup, colors, false)?,
+        stripe_button_style(setup, colors, true)?,
         container(
             setup,
             row(
@@ -195,4 +223,68 @@ fn register_stripes(
             StyleEntry::new().with_layout(LayoutStyle::new().with_width(grow_min_zero())),
         )?,
     ))
+}
+
+/// Registers an idle or active 28px stripe icon button with smooth hover and press transitions.
+fn stripe_button_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    active: bool,
+) -> Result<StyleId, RegisterError> {
+    let paint = if active {
+        PaintStyle::new()
+            .with_background(ColorVal::literal(colors.accent_fill))
+            .with_foreground(ColorVal::literal(Color::WHITE))
+            .with_border_color(ColorVal::literal(colors.accent_fill))
+            .with_border_widths(Edges::all(Px(1.0)))
+            .with_corner_radii(Corners::all(Px(7.0)))
+            .with_font_size(Px(13.0))
+    } else {
+        PaintStyle::new()
+            .with_background(ColorVal::literal(Color::TRANSPARENT))
+            .with_foreground(ColorVal::literal(colors.text_muted))
+            .with_corner_radii(Corners::all(Px(7.0)))
+            .with_font_size(Px(13.0))
+    };
+    let variants = if active {
+        VariantSet::new()
+            .with_rule(
+                StateMask::HOVER,
+                PaintOverride::new()
+                    .with_background(ColorVal::literal(colors.accent_hover))
+                    .with_border_color(ColorVal::literal(colors.accent_hover)),
+            )
+            .with_rule(
+                StateMask::ACTIVE,
+                PaintOverride::new()
+                    .with_background(ColorVal::literal(colors.accent_active))
+                    .with_border_color(ColorVal::literal(colors.accent_active)),
+            )
+    } else {
+        VariantSet::new()
+            .with_rule(
+                StateMask::HOVER,
+                PaintOverride::new()
+                    .with_background(ColorVal::literal(colors.hover_row))
+                    .with_foreground(ColorVal::literal(colors.text_body)),
+            )
+            .with_rule(
+                StateMask::ACTIVE,
+                PaintOverride::new()
+                    .with_background(ColorVal::literal(colors.active_surface))
+                    .with_foreground(ColorVal::literal(colors.text_body)),
+            )
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(fixed(28.0), fixed(28.0), no_padding(), AlignItems::Center)
+                    .with_justify_content(JustifyContent::Center),
+            )
+            .with_paint(paint)
+            .with_variants(variants)
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
 }

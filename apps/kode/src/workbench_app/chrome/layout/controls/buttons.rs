@@ -1,0 +1,350 @@
+// @author kongweiguang
+
+//! Interactive button, icon-button, window-control, and menu-item styles with smooth transitions.
+
+use kpui::kernel::RegisterError;
+use kpui::prelude::{
+    AppSetup, ColorVal, CursorIcon, Edges, Px, Sizing, StyleEntry, StyleId, TransitionSpec,
+    ValueState,
+};
+use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
+use kpui::types::{Color, Corners, StateMask};
+
+use super::super::super::{card, fixed, grow, intern, no_padding, row};
+use super::super::BUTTON_WIDTH_TIERS;
+use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::theme::{ThemeColors, rgba};
+
+type StyleTuple3 = (StyleId, StyleId, StyleId);
+type StyleTuple4 = (StyleId, StyleId, StyleId, StyleId);
+type StyleTuple7 = (
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+    StyleId,
+);
+
+/// Registers secondary, icon, window (with red close hover), menu, and badge controls.
+pub(super) fn register_buttons(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleTuple7, RegisterError> {
+    let (button, icon_button, header_icon_button) = register_action_buttons(setup, colors)?;
+    let (window_button, window_close_button, menu_item, badge) =
+        register_chrome_buttons(setup, colors)?;
+    Ok((
+        button,
+        icon_button,
+        header_icon_button,
+        window_button,
+        window_close_button,
+        menu_item,
+        badge,
+    ))
+}
+
+/// Registers standard text buttons and compact icon buttons with hover and press feedback.
+fn register_action_buttons(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleTuple3, RegisterError> {
+    Ok((
+        secondary_pill(
+            setup,
+            row(
+                Sizing::FitContent,
+                fixed(27.0),
+                Edges::new(Px(0.0), Px(16.0), Px(0.0), Px(12.0)),
+                AlignItems::Center,
+            ),
+            colors,
+        )?,
+        hover_icon_style(setup, 26.0, 6.0, 13.0, colors)?,
+        hover_icon_style(setup, 22.0, 5.0, 12.0, colors)?,
+    ))
+}
+
+/// Registers fixed-width pill tiers so CJK button labels never clip on DirectWrite advances.
+pub(super) fn register_button_tiers(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<([StyleId; 6], [StyleId; 6]), RegisterError> {
+    let mut secondary = [StyleId::DEFAULT; 6];
+    let mut primary = [StyleId::DEFAULT; 6];
+    for (index, width) in BUTTON_WIDTH_TIERS.iter().enumerate() {
+        let layout = row(
+            fixed(*width),
+            fixed(27.0),
+            Edges::new(Px(0.0), Px(12.0), Px(0.0), Px(12.0)),
+            AlignItems::Center,
+        );
+        secondary[index] = secondary_pill(setup, layout, colors)?;
+        primary[index] = primary_pill(setup, layout, colors)?;
+    }
+    Ok((secondary, primary))
+}
+
+/// Builds a secondary bordered pill button with smooth hover fill and press feedback.
+fn secondary_pill(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: kpui::prelude::LayoutStyle,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(layout)
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_border_color(ColorVal::literal(colors.input_border))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(Px(6.0)))
+                    .with_font_size(Px(12.0)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.hover_row))
+                            .with_border_color(ColorVal::literal(colors.border_hover)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface))
+                            .with_border_color(ColorVal::literal(colors.border_hover)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
+}
+
+/// Builds a primary accent pill button with lifted hover and deeper press feedback.
+fn primary_pill(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: kpui::prelude::LayoutStyle,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(layout)
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.accent_fill))
+                    .with_foreground(ColorVal::literal(Color::WHITE))
+                    .with_border_color(ColorVal::literal(colors.accent_fill))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(Px(6.0)))
+                    .with_font_size(Px(12.0)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.accent_hover))
+                            .with_border_color(ColorVal::literal(colors.accent_hover)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.accent_active))
+                            .with_border_color(ColorVal::literal(colors.accent_active)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
+}
+
+/// Registers window caption controls (with red close hover), popup rows, and project badge.
+fn register_chrome_buttons(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleTuple4, RegisterError> {
+    let close_hover = rgba(0xC4, 0x2B, 0x1C, 255);
+    let close_active = rgba(0xA3, 0x22, 0x16, 255);
+    let close_variants = VariantSet::new()
+        .with_rule(
+            StateMask::HOVER,
+            PaintOverride::new()
+                .with_background(ColorVal::literal(close_hover))
+                .with_foreground(ColorVal::literal(Color::WHITE)),
+        )
+        .with_rule(
+            StateMask::ACTIVE,
+            PaintOverride::new()
+                .with_background(ColorVal::literal(close_active))
+                .with_foreground(ColorVal::literal(Color::WHITE)),
+        );
+    Ok((
+        hover_box_style(setup, 46.0, 40.0, colors)?,
+        intern(
+            setup,
+            StyleEntry::new()
+                .with_layout(
+                    row(fixed(46.0), fixed(40.0), no_padding(), AlignItems::Center)
+                        .with_justify_content(JustifyContent::Center),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(Color::TRANSPARENT))
+                        .with_foreground(ColorVal::literal(colors.text_muted))
+                        .with_font_size(Px(13.0)),
+                )
+                .with_variants(close_variants)
+                .with_cursor(CursorIcon::Pointer)
+                .with_transition(TransitionSpec::micro()),
+        )?,
+        menu_item_style(setup, colors)?,
+        card(
+            setup,
+            row(fixed(18.0), fixed(18.0), no_padding(), AlignItems::Center)
+                .with_justify_content(JustifyContent::Center),
+            colors.accent_fill,
+            Color::WHITE,
+            Px(10.5),
+            colors.accent_fill,
+            Px(5.0),
+        )?,
+    ))
+}
+
+/// Builds a popup menu row with crisp hover and press tint feedback.
+fn menu_item_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    grow(),
+                    fixed(28.0),
+                    Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(Px(8.0)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_corner_radii(Corners::all(Px(6.0)))
+                    .with_font_size(Px(12.0)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_row))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.accent_soft))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::micro()),
+    )
+}
+
+/// Builds a square icon button style with smooth hover fill, press tint, and brightened ink.
+fn hover_icon_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    side: f32,
+    radius: f32,
+    font_size: f32,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(fixed(side), fixed(side), no_padding(), AlignItems::Center)
+                    .with_justify_content(JustifyContent::Center),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_corner_radii(Corners::all(Px(radius)))
+                    .with_font_size(Px(font_size)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_row))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
+}
+
+/// Builds a flat rectangular window control style with hover and press feedback.
+fn hover_box_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    width: f32,
+    height: f32,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    fixed(width),
+                    fixed(height),
+                    no_padding(),
+                    AlignItems::Center,
+                )
+                .with_justify_content(JustifyContent::Center),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_font_size(Px(13.0)),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_row))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::micro()),
+    )
+}

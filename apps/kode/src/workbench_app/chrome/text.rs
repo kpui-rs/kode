@@ -3,10 +3,10 @@
 //! Foreground, status, Git, and syntax paint styles for both v7 appearances.
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{AppSetup, Px, StyleId, ValueState};
+use kpui::prelude::{AppSetup, ColorVal, PaintStyle, Px, StyleEntry, StyleId, ValueState};
 use kpui::types::Color;
 
-use super::text;
+use super::{intern, text};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::model::SyntaxKind;
 use crate::workbench_app::theme::ThemeColors;
@@ -27,6 +27,8 @@ pub(crate) struct TextStyles {
     pub(crate) git_a: StyleId,
     pub(crate) git_m: StyleId,
     pub(crate) git_d: StyleId,
+    pub(crate) inherit: StyleId,
+    pub(crate) inherit_sm: StyleId,
 }
 
 /// Semantic editor token styles mapped one-to-one to the v7 `--syn-*` tokens.
@@ -82,7 +84,24 @@ pub(crate) fn register(
         git_a: text(setup, colors.git_a, Px(11.0))?,
         git_m: text(setup, colors.git_m, Px(11.0))?,
         git_d: text(setup, colors.git_d, Px(11.0))?,
+        inherit: inherit_text(setup, Px(13.0))?,
+        inherit_sm: inherit_text(setup, Px(12.0))?,
     })
+}
+
+/// Registers a foreground-inheriting text/icon style so controls animate child ink in lockstep.
+fn inherit_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    font_size: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new().with_paint(
+            PaintStyle::new()
+                .with_foreground(ColorVal::INHERIT)
+                .with_font_size(font_size),
+        ),
+    )
 }
 
 /// Registers every syntax role independently so Dark and Light never share literal colors.
