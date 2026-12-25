@@ -29,6 +29,7 @@ pub(crate) struct SearchPanelStyles {
     pub(crate) count_badge: StyleId,
     pub(crate) match_highlight_bg: StyleId,
     pub(crate) line_number_col: StyleId,
+    pub(crate) dimmed_results: StyleId,
 }
 
 impl SearchPanelStyles {
@@ -49,6 +50,19 @@ impl SearchPanelStyles {
             ),
         )?;
         let line_number_col = register_line_number_col(setup, colors)?;
+        let dimmed_results = intern(
+            setup,
+            StyleEntry::new()
+                .with_layout(
+                    LayoutStyle::new()
+                        .with_width(Sizing::Percent(1.0))
+                        .with_height(Sizing::FitContent),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_opacity(crate::search_panel::view_state::SEARCH_DIM_OPACITY),
+                ),
+        )?;
         Ok(Self {
             chip_idle,
             chip_active,
@@ -57,6 +71,7 @@ impl SearchPanelStyles {
             count_badge,
             match_highlight_bg,
             line_number_col,
+            dimmed_results,
         })
     }
 
@@ -73,6 +88,7 @@ impl SearchPanelStyles {
             count_badge: styles.shell.controls.badge,
             match_highlight_bg: styles.editor_highlights.find_active_bg,
             line_number_col: styles.text.dim,
+            dimmed_results: styles.shell.dock.body,
         }
     }
 }

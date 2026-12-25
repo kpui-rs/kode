@@ -9,9 +9,13 @@
 
 use std::collections::BTreeSet;
 
+use kode_core::search::{ReplaceReloadAction, SearchScopeConfig, SearchViewMode};
 use kode_core::search_groups::GlobFilter;
 
 use super::replace::GlobalReplaceReport;
+
+/// Opacity applied to stale search results while a newer search generation is running.
+pub(crate) const SEARCH_DIM_OPACITY: f32 = 0.45;
 
 /// Normalizes path separators to `/` and strips leading `./` prefixes.
 pub(crate) fn normalize_search_path(path: &str) -> String {
@@ -221,12 +225,100 @@ impl SearchReplaceUiState {
     }
 }
 
-/// Complete presentation state bundle for Wave 8 grouped global search and replace.
+/// Complete presentation state bundle for Wave 8 / Wave D grouped global search and replace.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SearchPanelViewState {
     pub(crate) tree: SearchTreeState,
     pub(crate) filters: SearchFilterState,
     pub(crate) replace: SearchReplaceUiState,
+    pub(crate) view_mode: SearchViewMode,
+    pub(crate) scope: SearchScopeConfig,
+    pub(crate) dismissed_hits: BTreeSet<(String, u64, u64)>,
+    pub(crate) dismissed_files: BTreeSet<String>,
+    pub(crate) refreshing: bool,
+    pub(crate) debounce_deadline_ms: Option<u64>,
+    pub(crate) browse_deadline_ms: Option<u64>,
+    pub(crate) conflict_queue: Vec<ReplaceReloadAction>,
+}
+
+impl SearchPanelViewState {
+    /// Returns the active opacity for the result list (`0.45` while scanning a newer generation).
+    #[must_use]
+    pub(crate) const fn effective_results_opacity(&self) -> f32 {
+        if self.refreshing {
+            SEARCH_DIM_OPACITY
+        } else {
+            1.0
+        }
+    }
+
+    /// Toggles between hierarchical `Tree` and compact `Flat` search result rendering.
+    pub(crate) fn toggle_view_mode(&mut self) -> SearchViewMode {
+        self.view_mode = match self.view_mode {
+            SearchViewMode::Tree => SearchViewMode::Flat,
+            SearchViewMode::Flat => SearchViewMode::Tree,
+        };
+        self.scope.view_mode = self.view_mode;
+        self.view_mode
+    }
+
+    /// Marks one normalized hit `(path, line, col)` as dismissed from visible results.
+    pub(crate) fn dismiss_hit(&mut self, path: &str, line: u64, column: u64) {
+        self.dismissed_hits
+            .insert((normalize_search_path(path), line, column));
+    }
+
+    /// Marks one normalized file path as dismissed from visible results.
+    pub(crate) fn dismiss_file(&mut self, path: &str) {
+        self.dismissed_files.insert(normalize_search_path(path));
+    }
+
+    /// Returns whether an individual hit or its enclosing file has been dismissed.
+    #[must_use]
+    pub(crate) fn is_hit_dismissed(&self, path: &str, line: u64, column: u64) -> bool {
+        let normalized = normalize_search_path(path);
+        self.dismissed_files.contains(&normalized)
+            || self.dismissed_hits.contains(&(normalized, line, column))
+    }
+
+    /// Returns whether an entire file group has been dismissed.
+    #[must_use]
+    pub(crate) fn is_file_dismissed(&self, path: &str) -> bool {
+        self.dismissed_files.contains(&normalize_search_path(path))
+    }
+
+    /// Clears all per-hit and per-file dismissals when starting a fresh query.
+    pub(crate) fn clear_dismissed(&mut self) {
+        self.dismissed_hits.clear();
+        self.dismissed_files.clear();
+    }
+
+    /// Enters refreshing mode so old results remain visible at `0.45` opacity without flashing.
+    pub(crate) fn begin_refresh(&mut self) {
+        self.refreshing = true;
+        self.replace.cancel_confirm();
+        self.clear_dismissed();
+    }
+
+    /// Leaves refreshing mode once the active generation completes.
+    pub(crate) fn finish_refresh(&mut self) {
+        self.refreshing = false;
+        self.debounce_deadline_ms = None;
+    }
+
+    /// Records structured reload/conflict/CAS outcomes from Global Replace All.
+    pub(crate) fn record_reload_actions(&mut self, actions: Vec<ReplaceReloadAction>) {
+        self.conflict_queue = actions;
+    }
+
+    /// Counts unresolved dirty-buffer conflicts produced by the most recent replace pass.
+    #[must_use]
+    pub(crate) fn dirty_conflict_count(&self) -> usize {
+        self.conflict_queue
+            .iter()
+            .filter(|a| matches!(a, ReplaceReloadAction::ConflictDirtyBuffer { .. }))
+            .count()
+    }
 }
 
 #[cfg(test)]

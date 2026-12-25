@@ -273,7 +273,7 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                 context.view.preview_label,
             );
         }
-        PanelId::Search => super::project::search::emit(writer, context),
+        PanelId::Search => super::project::emit_search_panel(writer, context),
         PanelId::Commit => super::project::commit::emit(writer, context),
         _ => {}
     });

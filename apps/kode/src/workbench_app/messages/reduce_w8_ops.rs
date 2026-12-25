@@ -45,6 +45,16 @@ pub(super) fn try_reduce_w8_ops(
             });
             Ok(None)
         }
+        other => try_reduce_search_ops(state, other),
+    }
+}
+
+/// Handles grouped search filtering, tree/flat view toggle, per-hit dismiss, and replace commands.
+fn try_reduce_search_ops(
+    state: &mut WorkbenchState,
+    message: WorkbenchMsg,
+) -> Result<Option<WorkbenchMsg>, String> {
+    match message {
         WorkbenchMsg::SearchFocusInclude => {
             state.shell.w6.search_view.filters.open = true;
             state.shell.active_input = ActiveInput::SearchInclude;
@@ -61,22 +71,27 @@ pub(super) fn try_reduce_w8_ops(
             Ok(None)
         }
         WorkbenchMsg::SearchCollapseAll => {
-            let paths: Vec<String> = state
-                .controller
-                .try_borrow()
-                .ok()
-                .map(|c| c.view_search_hit_paths())
-                .unwrap_or_default();
-            state
-                .shell
-                .w6
-                .search_view
-                .tree
-                .collapse_all(paths.iter().map(String::as_str));
+            collapse_all_search_groups(state);
             Ok(None)
         }
         WorkbenchMsg::SearchExpandAll => {
             state.shell.w6.search_view.tree.expand_all();
+            Ok(None)
+        }
+        WorkbenchMsg::SearchToggleViewMode => {
+            state.shell.w6.search_view.toggle_view_mode();
+            Ok(None)
+        }
+        WorkbenchMsg::SearchDismissHit(loc_id) => {
+            dismiss_search_hit(state, loc_id);
+            Ok(None)
+        }
+        WorkbenchMsg::SearchDismissFile(path_id) => {
+            dismiss_search_file(state, path_id);
+            Ok(None)
+        }
+        WorkbenchMsg::SearchReplaceCurrent(loc_id) => {
+            replace_single_search_hit(state, loc_id)?;
             Ok(None)
         }
         WorkbenchMsg::SearchReplaceAll => {
@@ -268,6 +283,97 @@ fn prepare_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
     Ok(())
 }
 
+/// Clears stale replace snapshots and dims prior results when a new search generation begins.
+pub(super) fn reset_search_replace_state(state: &mut WorkbenchState) {
+    state.shell.w6.pending_replace_snapshots.clear();
+    state.shell.w6.search_view.begin_refresh();
+}
+
+/// Collapses every file group currently present in the active global search hits.
+fn collapse_all_search_groups(state: &mut WorkbenchState) {
+    let paths: Vec<String> = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map(|c| c.view_search_hit_paths())
+        .unwrap_or_default();
+    state
+        .shell
+        .w6
+        .search_view
+        .tree
+        .collapse_all(paths.iter().map(String::as_str));
+}
+
+/// Dismisses one individual search hit from visible results.
+fn dismiss_search_hit(state: &mut WorkbenchState, loc_id: u64) {
+    if let Some(target) = state
+        .paths
+        .try_borrow()
+        .ok()
+        .and_then(|p| p.get_location(loc_id).cloned())
+    {
+        state
+            .shell
+            .w6
+            .search_view
+            .dismiss_hit(&target.path, target.line, target.col);
+    }
+}
+
+/// Dismisses one file group from visible search results.
+fn dismiss_search_file(state: &mut WorkbenchState, path_id: u64) {
+    if let Some(path) = state
+        .paths
+        .try_borrow()
+        .ok()
+        .and_then(|p| p.get(path_id).map(str::to_owned))
+    {
+        state.shell.w6.search_view.dismiss_file(&path);
+    }
+}
+
+/// Replaces one individual search hit with CAS validation or undo-safe open-buffer mutation.
+fn replace_single_search_hit(state: &mut WorkbenchState, loc_id: u64) -> Result<(), String> {
+    let Some(target) = state
+        .paths
+        .try_borrow()
+        .ok()
+        .and_then(|p| p.get_location(loc_id).cloned())
+    else {
+        return Ok(());
+    };
+    let replacement = state.shell.w6.search_view.replace.replacement.clone();
+    let action = {
+        let mut c = super::reduce::controller_mut(state)?;
+        let action = c.replace_single_hit(&target.path, target.line, target.col, &replacement)?;
+        let _ = c.refresh_workspace();
+        c.invalidate_quick_open_index();
+        action
+    };
+    match &action {
+        kode_core::search::ReplaceReloadAction::ReloadedClean(path) => {
+            state
+                .shell
+                .w6
+                .search_view
+                .dismiss_hit(path, target.line, target.col);
+            state.shell.notice = Some(format!("已替换 1 处匹配：{path}"));
+        }
+        kode_core::search::ReplaceReloadAction::ConflictDirtyBuffer { path, .. } => {
+            state.shell.notice = Some(format!("文件存在未保存修改，已加入冲突队列：{path}"));
+        }
+        kode_core::search::ReplaceReloadAction::SkippedExternalModified(path) => {
+            state.shell.notice = Some(format!("文件已被外部修改，已跳过替换：{path}"));
+        }
+        kode_core::search::ReplaceReloadAction::Failed { path, reason } => {
+            state.shell.notice = Some(format!("替换失败 {path}：{reason}"));
+        }
+    }
+    state.shell.w6.search_view.record_reload_actions(vec![action]);
+    Ok(())
+}
+
 /// Runs verified global replace after explicit confirmation and reports partial failures honestly.
 fn execute_confirmed_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
     let snapshots = std::mem::take(&mut state.shell.w6.pending_replace_snapshots);
@@ -276,21 +382,47 @@ fn execute_confirmed_global_replace(state: &mut WorkbenchState) -> Result<(), St
         return Ok(());
     }
     let replacement = state.shell.w6.search_view.replace.replacement.clone();
-    let (report, reload_paths) = {
+    let is_open_only = matches!(
+        state.shell.w6.search_view.scope.kind,
+        kode_core::search::SearchScopeKind::OpenOnly
+    );
+    let query_text = state.shell.search_query.clone();
+    let case_sensitive = state.shell.search_case_sensitive;
+    let (report, actions, untitled_stats) = {
         let mut c = super::reduce::controller_mut(state)?;
-        let (report, reload) = c.execute_confirmed_global_replace(&snapshots, &replacement);
+        let untitled = if is_open_only {
+            c.replace_open_untitled_buffers(&query_text, &replacement, case_sensitive)
+        } else {
+            (0, 0)
+        };
+        let (report, actions) = c.execute_confirmed_global_replace_actions(&snapshots, &replacement);
         let _ = c.refresh_workspace();
         c.invalidate_quick_open_index();
-        (report, reload)
+        (report, actions, untitled)
     };
+    let reloaded = actions
+        .iter()
+        .filter(|a| matches!(a, kode_core::search::ReplaceReloadAction::ReloadedClean(_)))
+        .count();
+    let conflicts = actions
+        .iter()
+        .filter(|a| {
+            matches!(
+                a,
+                kode_core::search::ReplaceReloadAction::ConflictDirtyBuffer { .. }
+            )
+        })
+        .count();
     let summary = format!(
-        "已替换 {} 个文件 / {} 处匹配（跳过 {}，失败 {}，待重载 {}）",
-        report.replaced_files,
-        report.replaced_matches,
+        "已替换 {} 个文件 / {} 处匹配（重载 {}，冲突 {}，跳过 {}，失败 {}）",
+        report.replaced_files.saturating_add(untitled_stats.0),
+        report.replaced_matches.saturating_add(untitled_stats.1),
+        reloaded,
+        conflicts,
         report.skipped.len(),
         report.failed.len(),
-        reload_paths.len(),
     );
+    state.shell.w6.search_view.record_reload_actions(actions);
     state.shell.w6.search_view.replace.record_report(report);
     state.shell.notice = Some(summary);
     Ok(())

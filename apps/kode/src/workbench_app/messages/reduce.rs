@@ -376,12 +376,12 @@ pub(super) fn with_controller(
     action(&mut controller)
 }
 
-fn run_search(state: &WorkbenchState) -> Result<(), String> {
-    let shell = &state.shell;
-    let query = SearchQuery::new(shell.search_query.clone())
-        .with_case_sensitive(shell.search_case_sensitive)
-        .with_whole_word(shell.search_whole_word)
-        .with_regex(shell.search_regex);
+fn run_search(state: &mut WorkbenchState) -> Result<(), String> {
+    super::reduce_w8_ops::reset_search_replace_state(state);
+    let query = SearchQuery::new(state.shell.search_query.clone())
+        .with_case_sensitive(state.shell.search_case_sensitive)
+        .with_whole_word(state.shell.search_whole_word)
+        .with_regex(state.shell.search_regex);
     with_controller(state, |controller| controller.search_with_options(query))
 }
 

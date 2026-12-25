@@ -1,0 +1,249 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Guarded global replace action helpers, single-hit CAS replacement, and untitled in-memory replace.
+
+use kode_core::search::ReplaceReloadAction;
+
+use super::KodeWorkbench;
+
+impl KodeWorkbench {
+    /// Executes verified global replace keeping dirty buffers protected in a conflict queue
+    /// and reloading clean open buffers atomically from disk.
+    pub(crate) fn execute_confirmed_global_replace_actions(
+        &mut self,
+        snapshots: &[crate::search_panel::replace::ReplaceSnapshot],
+        replacement: &str,
+    ) -> (
+        crate::search_panel::replace::GlobalReplaceReport,
+        Vec<ReplaceReloadAction>,
+    ) {
+        let mut actions = Vec::new();
+        let mut safe_snapshots = Vec::with_capacity(snapshots.len());
+        for snap in snapshots {
+            let live_dirty = self
+                .registry
+                .document_for_key(&kode_core::services::ResourceKey::File(
+                    snap.canonical_path.clone(),
+                ))
+                .is_some_and(|doc| doc.buffer().is_dirty());
+            if snap.open_dirty || live_dirty {
+                actions.push(ReplaceReloadAction::ConflictDirtyBuffer {
+                    path: snap.relative_path.clone(),
+                    disk_updated: false,
+                });
+            } else {
+                safe_snapshots.push(snap.clone());
+            }
+        }
+        let (report, reloaded_paths) =
+            self.execute_confirmed_global_replace(&safe_snapshots, replacement);
+        for rel in &report.reload_required_paths {
+            let was_reloaded = reloaded_paths.iter().any(|p| {
+                std::fs::canonicalize(self.root.join(rel)).ok().as_ref() == Some(p)
+            });
+            if was_reloaded {
+                actions.push(ReplaceReloadAction::ReloadedClean(rel.clone()));
+            } else {
+                actions.push(ReplaceReloadAction::ConflictDirtyBuffer {
+                    path: rel.clone(),
+                    disk_updated: true,
+                });
+            }
+        }
+        for skipped in &report.skipped {
+            actions.push(ReplaceReloadAction::SkippedExternalModified(
+                skipped.relative_path.clone(),
+            ));
+        }
+        for failed in &report.failed {
+            actions.push(ReplaceReloadAction::Failed {
+                path: failed.relative_path.clone(),
+                reason: failed.message.clone(),
+            });
+        }
+        (report, actions)
+    }
+
+    /// Replaces one individual search hit with undo-safe open-buffer edits or disk CAS checks.
+    pub(crate) fn replace_single_hit(
+        &mut self,
+        rel_path: &str,
+        line: u64,
+        column: u64,
+        replacement: &str,
+    ) -> Result<ReplaceReloadAction, String> {
+        let Some(hit) = self
+            .search
+            .hits()
+            .iter()
+            .find(|h| h.path == rel_path && h.line == line && h.column == column)
+            .cloned()
+        else {
+            return Ok(ReplaceReloadAction::SkippedExternalModified(
+                rel_path.to_owned(),
+            ));
+        };
+        let full = self.root.join(&hit.path);
+        let text = std::fs::canonicalize(&full)
+            .ok()
+            .and_then(|canon| {
+                let key = kode_core::services::ResourceKey::File(canon);
+                self.registry
+                    .document_for_key(&key)
+                    .filter(|doc| doc.buffer().is_dirty())
+                    .and_then(|doc| doc.buffer().read_text().ok())
+            })
+            .or_else(|| std::fs::read_to_string(&full).ok())
+            .ok_or_else(|| format!("unable to read target file: {}", hit.path))?;
+        let line_idx = hit.line.saturating_sub(1) as usize;
+        let Some(line_start) = text
+            .split_inclusive('\n')
+            .take(line_idx)
+            .map(str::len)
+            .reduce(usize::saturating_add)
+            .or_else(|| (line_idx == 0).then_some(0))
+        else {
+            return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path));
+        };
+        let col_start = line_start.saturating_add(hit.column.saturating_sub(1) as usize);
+        let end = col_start.saturating_add(hit.matched_text.len());
+        if end > text.len()
+            || !text.is_char_boundary(col_start)
+            || !text.is_char_boundary(end)
+            || &text[col_start..end] != hit.matched_text.as_str()
+        {
+            return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path));
+        }
+        let span = crate::search_panel::replace::ReplaceMatchSpan {
+            start_byte: col_start,
+            end_byte: end,
+            expected_text: hit.matched_text,
+        };
+        let (snapshots, issues) = self.capture_global_replace_snapshots(
+            self.w8.workspace_gen,
+            vec![(hit.path.clone(), vec![span])],
+        );
+        if let Some(issue) = issues.into_iter().next() {
+            return Ok(ReplaceReloadAction::SkippedExternalModified(
+                issue.relative_path,
+            ));
+        }
+        let (report, _) = self.execute_confirmed_global_replace(&snapshots, replacement);
+        if report.replaced_matches > 0 {
+            Ok(ReplaceReloadAction::ReloadedClean(hit.path))
+        } else if let Some(failed) = report.failed.into_iter().next() {
+            Ok(ReplaceReloadAction::Failed {
+                path: failed.relative_path,
+                reason: failed.message,
+            })
+        } else {
+            Ok(ReplaceReloadAction::SkippedExternalModified(hit.path))
+        }
+    }
+
+    /// Replaces literal matches across open `Untitled` buffers strictly in memory as one undo step.
+    ///
+    /// Used by `OpenOnly` global replace where untitled tabs have no disk path and must bypass CAS.
+    pub(crate) fn replace_open_untitled_buffers(
+        &mut self,
+        needle: &str,
+        replacement: &str,
+        case_sensitive: bool,
+    ) -> (usize, usize) {
+        if needle.is_empty() {
+            return (0, 0);
+        }
+        let untitled_ids: Vec<kode_core::services::DocumentId> = self
+            .registry
+            .documents()
+            .filter(|doc| matches!(doc.resource_key(), kode_core::services::ResourceKey::Untitled(_)))
+            .map(|doc| doc.document_id())
+            .collect();
+        let mut docs_touched = 0_usize;
+        let mut total_matches = 0_usize;
+        for doc_id in untitled_ids {
+            let Some(doc) = self.registry.document(doc_id) else {
+                continue;
+            };
+            let Ok(text) = doc.buffer().read_text() else {
+                continue;
+            };
+            let spans = find_literal_match_spans(&text, needle, case_sensitive);
+            if spans.is_empty() {
+                continue;
+            }
+            let edits: Vec<kode_buffer::Edit> = spans
+                .iter()
+                .rev()
+                .map(|(s, e)| {
+                    kode_buffer::Edit::new(
+                        kode_buffer::ByteOffset(*s as u64),
+                        kode_buffer::ByteOffset(*e as u64),
+                        replacement,
+                    )
+                })
+                .collect();
+            let rev = doc.buffer().revision();
+            let tx = kode_buffer::EditTransaction::new(rev, edits, None, None);
+            if let Some(doc_mut) = self.registry.document_mut(doc_id)
+                && self
+                    .undo_history
+                    .entry(doc_id)
+                    .or_default()
+                    .apply_external_transaction(doc_mut.buffer_mut(), tx)
+                    .is_ok()
+            {
+                let _ = self.editor.refresh(doc_mut);
+                let _ = self
+                    .lsp
+                    .refresh_stamp(doc_mut.buffer(), self.editor.grammar_generation());
+                docs_touched = docs_touched.saturating_add(1);
+                total_matches = total_matches.saturating_add(spans.len());
+                self.clamp_doc_views_utf8(doc_id);
+            }
+        }
+        (docs_touched, total_matches)
+    }
+
+    /// Returns the live UTF-8 text of an open document matching `key`, when mounted.
+    #[cfg(test)]
+    pub(crate) fn active_doc_text_for_key(
+        &self,
+        key: &kode_core::services::ResourceKey,
+    ) -> Option<String> {
+        self.registry
+            .document_for_key(key)
+            .and_then(|doc| doc.buffer().read_text().ok())
+    }
+}
+
+/// Finds non-overlapping literal match byte spans in `text` for untitled in-memory replace.
+fn find_literal_match_spans(text: &str, needle: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
+    if case_sensitive {
+        let mut cursor = 0_usize;
+        while let Some(rel) = text[cursor..].find(needle) {
+            let start = cursor + rel;
+            let end = start + needle.len();
+            spans.push((start, end));
+            cursor = end;
+        }
+    } else {
+        let lower_text = text.to_lowercase();
+        let lower_needle = needle.to_lowercase();
+        let mut cursor = 0_usize;
+        while let Some(rel) = lower_text[cursor..].find(&lower_needle) {
+            let start = cursor + rel;
+            let end = start + lower_needle.len();
+            if text.is_char_boundary(start) && text.is_char_boundary(end) {
+                spans.push((start, end));
+            }
+            cursor = end;
+        }
+    }
+    spans
+}

@@ -243,6 +243,8 @@ impl KodeWorkbench {
                     line: hit.line,
                     column: hit.column,
                     matched_text: hit.matched_text.clone(),
+                    snippet: std::sync::Arc::clone(&hit.snippet),
+                    snippet_match_bytes: hit.snippet_match_bytes.clone(),
                 })
                 .collect(),
             files_scanned: metadata.files_scanned,

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use kode_core::search::SearchHit;
+use kode_core::search::{SearchHit, SearchViewMode};
 use kode_core::search_groups::{
     GlobFilter, SearchGroupSummary, filter_hits_by_glob, group_search_hits, summarize_search_groups,
 };
@@ -261,8 +261,16 @@ pub(super) fn emit_grouped_rows(
     rows: &[GroupedSearchRow<'_>],
     snippets: &BTreeMap<(String, u64, u64), SearchHitSnippet>,
     actions: &SearchPanelActions,
+    view_mode: SearchViewMode,
     header_overhead_px: f32,
 ) {
+    let display_rows: Vec<&GroupedSearchRow<'_>> = match view_mode {
+        SearchViewMode::Tree => rows.iter().collect(),
+        SearchViewMode::Flat => rows
+            .iter()
+            .filter(|row| matches!(row, GroupedSearchRow::Hit { .. }))
+            .collect(),
+    };
     let visible_rows = side_dock_visible_rows(
         context.viewport.height.0,
         context.drawer,
@@ -270,13 +278,18 @@ pub(super) fn emit_grouped_rows(
         header_overhead_px,
         SEARCH_ROW_HEIGHT_PX,
     );
-    let vp = ListViewport::new(context.shell.w6.scroll.search, visible_rows, 2, rows.len());
+    let vp = ListViewport::new(
+        context.shell.w6.scroll.search,
+        visible_rows,
+        2,
+        display_rows.len(),
+    );
     let range = vp.visible_range();
     let has_scroll = vp
         .scrollbar_thumb(visible_rows as f32 * SEARCH_ROW_HEIGHT_PX)
         .is_some();
 
-    for row in &rows[range] {
+    for row in &display_rows[range] {
         match row {
             GroupedSearchRow::FileHeader {
                 path,
@@ -304,6 +317,8 @@ pub(super) fn emit_grouped_rows(
                 panel_styles,
                 hit,
                 snippets,
+                actions,
+                view_mode == SearchViewMode::Flat,
             ),
         }
     }
@@ -315,7 +330,7 @@ pub(super) fn emit_grouped_rows(
     }
 }
 
-/// Emits a collapsible file header with chevron, file icon, basename, dimmed parent, and count badge.
+/// Emits a collapsible file header with chevron, file icon, basename, dimmed parent, count badge, and dismiss control.
 #[allow(
     clippy::too_many_arguments,
     reason = "Passes borrowed path parts and badge style directly during emission"
@@ -357,10 +372,23 @@ fn emit_file_header(
     writer.begin_container(row_node.child(6), panel_styles.count_badge);
     writer.text_styled(row_node.child(7), context.styles.text.white, &badge);
     writer.end();
+    if let Some(dismiss_file) = actions.dismiss_file_route {
+        writer.begin_container(
+            row_node.child(8),
+            context.styles.shell.controls.header_icon_button,
+        );
+        writer.on_click(dismiss_file.bind(context.intern(path)));
+        writer.icon(row_node.child(9), IconId::Close, context.styles.text.dim);
+        writer.end();
+    }
     writer.end();
 }
 
-/// Emits one indented hit row with right-aligned dimmed line number and highlighted code snippet.
+/// Emits one hit row with line number (or `path:line` in flat mode), highlighted snippet, and real actions.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Passes pre-interned hit coordinates and action routes directly without allocation"
+)]
 fn emit_hit_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -368,6 +396,8 @@ fn emit_hit_row(
     panel_styles: &SearchPanelStyles,
     hit: &SearchHit,
     snippets: &BTreeMap<(String, u64, u64), SearchHitSnippet>,
+    actions: &SearchPanelActions,
+    flat: bool,
 ) {
     let lookup_key = (normalize_search_path(&hit.path), hit.line, hit.column);
     let (snippet, highlight_range) = match snippets.get(&lookup_key) {
@@ -384,17 +414,17 @@ fn emit_hit_row(
             DEFAULT_SNIPPET_MAX_CHARS,
         ),
     };
-
+    let loc_id = context.intern_location(&hit.path, hit.line, hit.column);
     writer.begin_container(row_node, context.styles.shell.dock.tree_row);
-    writer.on_click(
-        context
-            .routes
-            .open_location
-            .bind(context.intern_location(&hit.path, hit.line, hit.column)),
-    );
-    writer.text_static(row_node.child(1), context.styles.text.dim, "  ");
-    let line_label = format_line_number(hit.line);
-    writer.text_styled(row_node.child(2), panel_styles.line_number_col, &line_label);
+    writer.on_click(context.routes.open_location.bind(loc_id));
+    if flat {
+        let prefix = format!("{}:{} ", truncate_left_chars(&hit.path, 16), hit.line);
+        writer.text_styled(row_node.child(1), context.styles.text.dim, &prefix);
+    } else {
+        writer.text_static(row_node.child(1), context.styles.text.dim, "  ");
+        let line_label = format_line_number(hit.line);
+        writer.text_styled(row_node.child(2), panel_styles.line_number_col, &line_label);
+    }
     writer.text_styled(row_node.child(3), context.styles.text.muted, &snippet);
     if let Some((start, end)) = highlight_range
         && let Ok(hl) = TextHighlight::new_checked(
@@ -405,6 +435,25 @@ fn emit_hit_row(
         )
     {
         writer.text_highlights(&[hl]);
+    }
+    spacer(writer, context, row_node.child(4));
+    if let Some(replace_route) = actions.replace_current_route {
+        writer.begin_container(
+            row_node.child(5),
+            context.styles.shell.controls.header_icon_button,
+        );
+        writer.on_click(replace_route.bind(loc_id));
+        writer.text_static(row_node.child(6), context.styles.text.accent, "↺");
+        writer.end();
+    }
+    if let Some(dismiss_route) = actions.dismiss_hit_route {
+        writer.begin_container(
+            row_node.child(7),
+            context.styles.shell.controls.header_icon_button,
+        );
+        writer.on_click(dismiss_route.bind(loc_id));
+        writer.icon(row_node.child(8), IconId::Close, context.styles.text.dim);
+        writer.end();
     }
     writer.end();
 }
