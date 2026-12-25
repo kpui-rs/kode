@@ -9,8 +9,25 @@ use std::process::ExitCode;
 
 mod explorer;
 mod fixture;
+#[allow(
+    dead_code,
+    reason = "WP-C1 single-source icon catalog consumed by Wave C migrations"
+)]
+pub(crate) mod icons;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "WP-C1 single-source IDEA Windows keymap consumed by Wave C migrations"
+)]
+pub(crate) mod keymap;
 pub mod plugin_host;
 mod search_panel;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "WP-C1 single-source metrics and 8-theme palette consumed by Wave C migrations"
+)]
+pub(crate) mod theme;
 mod workbench_app;
 
 use fixture::{DEFAULT_VIEWPORT, WINDOW_TITLE, fixture_smoke_summary, run_native_workbench};
