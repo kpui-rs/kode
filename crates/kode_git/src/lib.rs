@@ -12,15 +12,30 @@
 
 use core::fmt;
 
+pub mod changelist;
 pub mod commit_flow;
 pub mod diff;
 pub mod diff_engine;
+pub mod discard_backup;
 pub mod git;
 pub mod graph;
 pub mod graph_lanes;
 pub mod intraline_diff;
 pub mod log_graph;
+pub mod push_preview;
 
+pub use changelist::{
+    CHANGELISTS_FILE_NAME, Changelist, ChangelistStore, CommitPanelMode, DEFAULT_CHANGELIST_ID,
+};
+pub use discard_backup::{
+    BACKUP_MANIFEST_FILE, DISCARD_BACKUPS_DIR_NAME, DiscardBackupEntry, DiscardBackupManifest,
+    DiscardBackupStore, MAX_DISCARD_BACKUPS,
+};
+pub use push_preview::{
+    OutgoingCommitItem, OutgoingRepoPreview, PushExecutionPlan, PushPreviewSummary,
+    UndoCommitInputs, UndoLastCommitPlan, plan_push_execution, plan_undo_last_commit,
+    summarize_push_previews,
+};
 pub use commit_flow::{
     BranchEntry, BranchList, ChangeTreeEntry, CommitPreflightSnapshot, CommitResult,
     FolderStateSummary, PushOutcome, RepoOpState, StageCheckState, UpdateOutcome,

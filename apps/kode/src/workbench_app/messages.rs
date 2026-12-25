@@ -237,6 +237,7 @@ pub(crate) enum WorkbenchMsg {
     W9(reduce_w9::W9Msg),
     W10(reduce_w10::W10Msg),
     Statusbar(super::emit::statusbar::actions::StatusbarMsg),
+    CommitE2(super::emit::project::commit::actions::CommitE2Msg),
     Noop,
 }
 /// Application-owned state sharing the existing domain controller and additive path interner.
@@ -325,6 +326,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) extra_w9: reduce_w9::ExtraW9Routes,
     pub(crate) w10: reduce_w10::W10Routes,
     pub(crate) statusbar: Route<u64>,
+    pub(crate) commit_e2: Route<u64>,
 }
 
 impl WorkbenchRoutes {
@@ -375,6 +377,7 @@ impl WorkbenchRoutes {
             extra_w9: reduce_w9::register_extra_w9_routes(setup)?,
             w10: reduce_w10::register_w10_routes(setup)?,
             statusbar: super::emit::statusbar::actions::register_statusbar_route(setup)?,
+            commit_e2: super::emit::project::commit::actions::register_commit_e2_route(setup)?,
         })
     }
 }
