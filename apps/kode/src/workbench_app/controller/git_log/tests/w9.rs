@@ -1,0 +1,319 @@
+// @author kongweiguang
+
+//! Wave 9 unit tests: Virtual Row 0 fencing, 8-lane graph, 4 filter dropdowns, rail, and commit menu.
+
+use kode_git::{DiffCompareMode, RepoOpState, StageCheckState};
+use kpui::prelude::IconId;
+
+use super::super::context_menu::{CommitMenuExecution, validate_reset_guard};
+use super::TempRepo;
+use crate::workbench_app::controller::GitLogController;
+use crate::workbench_app::emit::bottom::git_log::w9_types::{
+    CommitMenuAction, DatePreset, DestructiveResetGuard, GitLogFilterDropdown, RepoOpBannerModel,
+    VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedFile, VirtualUncommittedRow,
+};
+use crate::workbench_app::emit::bottom::git_log::{RailActionTarget, rail_icon_specs};
+use crate::workbench_app::messages::{Command, G3Command};
+
+#[test]
+fn eight_icon_rail_has_zero_noop_and_wires_trash_to_clear_filters() {
+    let specs = rail_icon_specs();
+    assert_eq!(specs.len(), 8);
+    for (idx, spec) in specs.iter().enumerate() {
+        assert_ne!(
+            spec.target,
+            RailActionTarget::Shared(Command::Noop),
+            "rail slot {idx} must not bind Command::Noop"
+        );
+        assert!(!spec.tooltip.is_empty(), "rail slot {idx} needs a tooltip");
+    }
+    assert_eq!(specs[3].icon, IconId::Trash);
+    assert_eq!(
+        specs[3].target,
+        RailActionTarget::G3(G3Command::GitLogClearFilters)
+    );
+}
+
+#[test]
+fn virtual_row_zero_fences_repo_gen_and_yields_diff_requests() {
+    let temp = TempRepo::new("w9-virtual-row");
+    temp.write("alpha.txt", "v1\n");
+    temp.write("beta.txt", "v1\n");
+    temp.commit("initial");
+
+    let mut controller = GitLogController::new(temp.dir.clone());
+    assert!(controller.virtual_uncommitted().is_none());
+    assert!(controller.select_virtual_uncommitted().is_err());
+
+    let gen_before = controller.repo_gen();
+    temp.write("alpha.txt", "v2\n");
+    temp.write("gamma.txt", "new untracked\n");
+    temp.git(&["add", "beta.txt"]);
+    temp.write("beta.txt", "v1\n");
+    controller
+        .refresh()
+        .unwrap_or_else(|e| panic!("refresh failed: {e}"));
+    let gen_after = controller.repo_gen();
+    assert!(gen_after > gen_before);
+
+    let row = controller
+        .virtual_uncommitted()
+        .unwrap_or_else(|| panic!("expected Virtual Row 0"));
+    assert_eq!(row.summary_label(), "未提交的更改");
+    assert_eq!(row.total_files, 2);
+    assert_eq!(row.unstaged_count, 1);
+    assert_eq!(row.untracked_count, 1);
+    assert_eq!(row.count_badge(), "2");
+
+    // Clicking Virtual Row 0 via sentinel handle routes cleanly.
+    controller
+        .select_commit(VIRTUAL_UNCOMMITTED_HANDLE)
+        .unwrap_or_else(|e| panic!("select virtual row failed: {e}"));
+    assert!(controller.is_virtual_row_selected());
+
+    // Valid repo_gen yields working-tree diff request; stale gen is rejected.
+    let req = controller
+        .virtual_row_diff_request(0, gen_after)
+        .unwrap_or_else(|e| panic!("diff request failed: {e}"));
+    assert_eq!(req.repo_gen, gen_after);
+    assert_eq!(req.compare_mode, DiffCompareMode::IndexVsWorktree);
+    assert!(controller.virtual_row_diff_request(0, gen_before).is_err());
+
+    // Verify staged-only files request `HeadVsIndex` and conflicts show `!` badge.
+    let staged_row = VirtualUncommittedRow::from_files(
+        42,
+        vec![
+            VirtualUncommittedFile {
+                path: "staged.rs".to_owned(),
+                badge: "M",
+                stage_state: StageCheckState::FullyStaged,
+                is_untracked: false,
+                is_deleted: false,
+                is_conflict: false,
+            },
+            VirtualUncommittedFile {
+                path: "conf.rs".to_owned(),
+                badge: "!",
+                stage_state: StageCheckState::Conflict,
+                is_untracked: false,
+                is_deleted: false,
+                is_conflict: true,
+            },
+        ],
+    )
+    .unwrap_or_else(|| panic!("expected non-empty virtual row"));
+    assert_eq!(staged_row.count_badge(), "2 (1!)");
+    assert_eq!(
+        staged_row.diff_request_for(0).map(|r| r.compare_mode),
+        Some(DiffCompareMode::HeadVsIndex)
+    );
+    assert_eq!(staged_row.conflict_paths(), vec!["conf.rs".to_owned()]);
+}
+
+#[test]
+fn eight_lane_graph_caps_overflow_and_projects_lane_cells() {
+    let mut commits = Vec::new();
+    for idx in 0..12_usize {
+        commits.push((format!("c_{idx}"), vec![format!("p_{idx}")]));
+    }
+    let layouts = kode_git::compute_commit_graph_lanes(&commits);
+    assert_eq!(layouts.len(), 12);
+    for (idx, layout) in layouts.iter().enumerate() {
+        assert!((layout.active_lanes as usize) <= kode_git::MAX_VISIBLE_LANES);
+        let cells = crate::workbench_app::emit::bottom::git_log::lane_cells_for_row(
+            layout,
+            layout.active_lanes as usize,
+        );
+        assert_eq!(cells.len(), layout.active_lanes as usize);
+        if idx >= kode_git::MAX_VISIBLE_LANES {
+            assert!(layout.overflowed);
+            assert_eq!(layout.node_lane, 7);
+            assert_eq!(
+                cells[7],
+                crate::workbench_app::emit::bottom::git_log::LaneCellKind::Dot {
+                    color_index: layout.color_index,
+                    overflow_marker: true,
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn four_filter_dropdowns_toggle_select_and_clear_filters_reset_all() {
+    let temp = TempRepo::new("w9-filters");
+    temp.write("src/a.rs", "fn a() {}\n");
+    temp.commit("commit alpha");
+    temp.git(&["checkout", "-b", "feature/ui"]);
+    temp.write("src/b.rs", "fn b() {}\n");
+    temp.commit("commit beta");
+
+    let mut controller = GitLogController::new(temp.dir.clone());
+    assert_eq!(
+        controller.active_filter_dropdown(),
+        GitLogFilterDropdown::None
+    );
+
+    // Toggle open, switch, toggle closed.
+    controller.toggle_filter_dropdown(GitLogFilterDropdown::Branch);
+    assert_eq!(
+        controller.active_filter_dropdown(),
+        GitLogFilterDropdown::Branch
+    );
+    controller.toggle_filter_dropdown(GitLogFilterDropdown::Author);
+    assert_eq!(
+        controller.active_filter_dropdown(),
+        GitLogFilterDropdown::Author
+    );
+    controller.toggle_filter_dropdown(GitLogFilterDropdown::Author);
+    assert_eq!(
+        controller.active_filter_dropdown(),
+        GitLogFilterDropdown::None
+    );
+
+    // Candidate builder surfaces branch, author, date presets, and path candidates.
+    let view = controller.git_log_projection();
+    assert!(view.filter_candidates.branches.contains(&"main".to_owned()));
+    assert!(
+        view.filter_candidates
+            .authors
+            .contains(&"Kode Fix G3".to_owned())
+    );
+    assert_eq!(view.filter_candidates.date_presets.len(), 5);
+    assert_eq!(
+        DatePreset::ALL.map(DatePreset::label),
+        ["全部", "今天", "近 7 天", "近 30 天", "近 1 年",]
+    );
+
+    // Apply all 4 filter dimensions + query, then verify `clear_filters()` resets everything.
+    controller
+        .select_branch_dropdown(Some("feature/ui".to_owned()))
+        .unwrap_or_else(|e| panic!("branch filter failed: {e}"));
+    controller
+        .select_author_filter(Some("Kode Fix G3".to_owned()))
+        .unwrap_or_else(|e| panic!("author filter failed: {e}"));
+    controller
+        .select_date_preset(DatePreset::Last30Days)
+        .unwrap_or_else(|e| panic!("date filter failed: {e}"));
+    controller
+        .select_path_filter(Some("src/b.rs".to_owned()))
+        .unwrap_or_else(|e| panic!("path filter failed: {e}"));
+    controller
+        .set_text_filter("beta")
+        .unwrap_or_else(|e| panic!("text filter failed: {e}"));
+    assert_eq!(controller.active_filter_count(), 5);
+
+    controller.toggle_filter_dropdown(GitLogFilterDropdown::Path);
+    controller
+        .clear_filters()
+        .unwrap_or_else(|e| panic!("clear_filters failed: {e}"));
+    assert_eq!(controller.active_filter_count(), 0);
+    assert_eq!(
+        controller.active_filter_dropdown(),
+        GitLogFilterDropdown::None
+    );
+    assert!(!controller.is_virtual_row_selected());
+}
+
+#[test]
+fn commit_context_menu_guards_destructive_reset_with_backup() {
+    let temp = TempRepo::new("w9-menu");
+    temp.write("shared.txt", "base\n");
+    temp.commit("base commit");
+    let base_oid = temp.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    temp.write("shared.txt", "main change\n");
+    temp.commit("main commit");
+
+    let mut controller = GitLogController::new(temp.dir.clone());
+    let first_handle = controller.git_log_projection().commits[0].handle;
+
+    controller
+        .open_commit_menu(first_handle)
+        .unwrap_or_else(|e| panic!("open menu failed: {e}"));
+    let copied = controller
+        .execute_commit_menu_action(CommitMenuAction::CopyHash)
+        .unwrap_or_else(|e| panic!("copy hash failed: {e}"));
+    assert!(matches!(
+        copied,
+        CommitMenuExecution::CopiedToClipboard {
+            label: "哈希", ..
+        }
+    ));
+
+    controller
+        .open_commit_menu(first_handle)
+        .unwrap_or_else(|e| panic!("open menu failed: {e}"));
+    let copied_msg = controller
+        .execute_commit_menu_action(CommitMenuAction::CopyMessage)
+        .unwrap_or_else(|e| panic!("copy message failed: {e}"));
+    assert!(matches!(
+        copied_msg,
+        CommitMenuExecution::CopiedToClipboard {
+            label: "提交信息",
+            ..
+        }
+    ));
+
+    temp.write("shared.txt", "dirty local edit\n");
+    temp.write("scratch.txt", "keep untracked\n");
+    controller
+        .refresh()
+        .unwrap_or_else(|e| panic!("refresh failed: {e}"));
+    let base_handle = controller
+        .git_log_projection()
+        .commits
+        .iter()
+        .find(|c| c.oid.as_str() == base_oid)
+        .map(|c| c.handle)
+        .unwrap_or_else(|| panic!("base commit not found"));
+    controller
+        .open_commit_menu(base_handle)
+        .unwrap_or_else(|e| panic!("open menu failed: {e}"));
+    let needs_confirm = controller
+        .execute_commit_menu_action(CommitMenuAction::ResetHard)
+        .unwrap_or_else(|e| panic!("reset hard preflight failed: {e}"));
+    match needs_confirm {
+        CommitMenuExecution::NeedsDestructiveConfirm(g) => {
+            assert_eq!(g.affected_paths, vec!["shared.txt".to_owned()]);
+            assert_eq!(g.untracked_paths, vec!["scratch.txt".to_owned()]);
+            assert!(g.backup_note.contains("refs/kode-backups/pre-reset-"));
+        }
+        other => panic!("expected NeedsDestructiveConfirm, got {other:?}"),
+    }
+    let completed = controller
+        .confirm_destructive_reset()
+        .unwrap_or_else(|e| panic!("confirm reset failed: {e}"));
+    assert!(matches!(completed, CommitMenuExecution::Completed { .. }));
+    let refs_out = temp.git(&["for-each-ref", "refs/kode-backups"]);
+    assert!(refs_out.contains("refs/kode-backups/pre-reset-"));
+    assert_eq!(temp.git(&["rev-parse", "HEAD"]).trim(), base_oid);
+}
+
+#[test]
+fn reset_guard_and_repo_op_banner_state_machine() {
+    let guard = DestructiveResetGuard {
+        target_oid: "0123456789abcdef".to_owned(),
+        short_oid: "0123456".to_owned(),
+        repo_gen: 1,
+        affected_paths: vec!["shared.txt".to_owned()],
+        untracked_paths: vec!["scratch.txt".to_owned()],
+        backup_note: "backup".to_owned(),
+        confirmed: false,
+    };
+    assert!(validate_reset_guard(&guard, 1).is_err());
+    let mut confirmed_guard = guard;
+    confirmed_guard.confirmed = true;
+    assert!(validate_reset_guard(&confirmed_guard, 2).is_err());
+    assert!(validate_reset_guard(&confirmed_guard, 1).is_ok());
+
+    assert!(RepoOpBannerModel::from_repo_state(RepoOpState::Normal, Vec::new()).is_none());
+    let conflict_banner =
+        RepoOpBannerModel::from_repo_state(RepoOpState::CherryPick, vec!["a.rs".to_owned()])
+            .unwrap_or_else(|| panic!("expected conflict banner"));
+    assert!(!conflict_banner.can_continue);
+    assert!(conflict_banner.can_abort);
+    let resolved_banner = RepoOpBannerModel::from_repo_state(RepoOpState::CherryPick, Vec::new())
+        .unwrap_or_else(|| panic!("expected resolved banner"));
+    assert!(resolved_banner.can_continue);
+    assert!(resolved_banner.can_abort);
+}

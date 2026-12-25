@@ -3,20 +3,101 @@
 //! Independent 3-pane bottom Git Log (28px 8-icon rail + refs tree + graph + details) and Console.
 
 mod details_pane;
+mod graph_lanes_ui;
 mod graph_pane;
+mod popups;
+pub(crate) mod w9_types;
+
+#[cfg(test)]
+pub(crate) use self::graph_lanes_ui::{LaneCellKind, lane_cells_for_row};
 
 use kode_git::{GitRefEntry, GitRefKind};
 use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
 
+use self::popups::{
+    GitLogW9Routes, emit_commit_context_menu, emit_destructive_reset_dialog,
+    emit_filter_dropdown_popup,
+};
 use super::super::common::{RenderContext, command_action, g3_action, icon_button, key, spacer};
 use crate::workbench_app::messages::{Command, G3Command};
 use crate::workbench_app::shell_state::{DrawerMode, ListViewport, split_bottom_height};
 
 const REF_ROW_HEIGHT_PX: f32 = 22.0;
 
+/// Typed action descriptor for each slot of the 8-icon vertical utility rail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RailActionTarget {
+    G3(G3Command),
+    Shared(Command),
+}
+
+/// Complete specification of one vertical rail icon button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RailIconSpec {
+    pub(crate) icon: IconId,
+    pub(crate) target: RailActionTarget,
+    pub(crate) tooltip: &'static str,
+}
+
+/// Canonical 8-icon rail table verified to contain zero `Command::Noop` slots.
+pub(crate) const fn rail_icon_specs() -> [RailIconSpec; 8] {
+    [
+        RailIconSpec {
+            icon: IconId::CollapseAll,
+            target: RailActionTarget::G3(G3Command::GitLogToggleTreeCollapse),
+            tooltip: "折叠/展开分支树",
+        },
+        RailIconSpec {
+            icon: IconId::Plus,
+            target: RailActionTarget::Shared(Command::ToggleBranchPopup),
+            tooltip: "新建/切换分支",
+        },
+        RailIconSpec {
+            icon: IconId::GitPull,
+            target: RailActionTarget::G3(G3Command::GitLogFetch),
+            tooltip: "拉取远程引用 (Fetch)",
+        },
+        RailIconSpec {
+            icon: IconId::Trash,
+            target: RailActionTarget::G3(G3Command::GitLogClearFilters),
+            tooltip: "清除全部筛选条件",
+        },
+        RailIconSpec {
+            icon: IconId::Locate,
+            target: RailActionTarget::G3(G3Command::GitLogLocateHead),
+            tooltip: "定位当前 HEAD 提交",
+        },
+        RailIconSpec {
+            icon: IconId::Settings,
+            target: RailActionTarget::G3(G3Command::GitLogToggleOptions),
+            tooltip: "分支视图选项",
+        },
+        RailIconSpec {
+            icon: IconId::ExpandAll,
+            target: RailActionTarget::G3(G3Command::GitLogExpandAll),
+            tooltip: "展开所有变更目录",
+        },
+        RailIconSpec {
+            icon: IconId::CollapseAll,
+            target: RailActionTarget::G3(G3Command::GitLogCollapseAll),
+            tooltip: "折叠所有变更目录",
+        },
+    ]
+}
+
 /// Emits the complete 3-pane Git Log workbench inside the bottom `Git` tool body.
 pub(super) fn emit_log(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    emit_log_with_routes(writer, context, GitLogW9Routes::default());
+}
+
+/// Emits the 3-pane Git Log workbench with optional Wave 9 popup/menu route bindings.
+pub(crate) fn emit_log_with_routes(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    w9_routes: GitLogW9Routes,
+) {
     let styles = &context.styles.shell.git_diff;
+    let data = &context.view.git_log;
     let root = key("kode/git_log/root");
     writer.container(root, styles.log_root, |writer| {
         emit_vertical_rail(writer, context, root.child(1));
@@ -27,10 +108,25 @@ pub(super) fn emit_log(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             writer.begin_container(root.child(4), styles.diff_divider_v);
             writer.end();
         }
-        graph_pane::emit(writer, context, root.child(5));
+        graph_pane::emit(writer, context, root.child(5), w9_routes);
         writer.begin_container(root.child(6), styles.diff_divider_v);
         writer.end();
         details_pane::emit(writer, context, root.child(7));
+        if data.active_dropdown.is_open() {
+            emit_filter_dropdown_popup(
+                writer,
+                context,
+                root.child(8),
+                data.active_dropdown,
+                w9_routes,
+            );
+        }
+        if let Some(menu_state) = data.commit_menu.as_ref() {
+            emit_commit_context_menu(writer, context, root.child(9), menu_state, w9_routes);
+        }
+        if let Some(guard) = data.destructive_guard.as_ref() {
+            emit_destructive_reset_dialog(writer, context, root.child(10), guard, w9_routes);
+        }
     });
 }
 
@@ -90,49 +186,28 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
     });
 }
 
-/// Emits the far-left 28px vertical 8-icon utility rail matching the v7 specification.
+/// Emits the far-left 28px vertical 8-icon utility rail with zero `Noop` bindings.
 fn emit_vertical_rail(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
-    let icons: [(IconId, bool, BoundAction); 8] = [
-        (
-            IconId::CollapseAll,
-            context.shell.git_tree_collapsed,
-            g3_action(context, G3Command::GitLogToggleTreeCollapse),
-        ),
-        (
-            IconId::Plus,
-            false,
-            command_action(context, Command::ToggleBranchPopup),
-        ),
-        (
-            IconId::GitPull,
-            false,
-            g3_action(context, G3Command::GitLogFetch),
-        ),
-        (IconId::Trash, false, command_action(context, Command::Noop)),
-        (
-            IconId::Locate,
-            false,
-            g3_action(context, G3Command::GitLogLocateHead),
-        ),
-        (
-            IconId::Settings,
-            context.shell.git_options_open,
-            g3_action(context, G3Command::GitLogToggleOptions),
-        ),
-        (
-            IconId::ExpandAll,
-            false,
-            g3_action(context, G3Command::GitLogExpandAll),
-        ),
-        (
-            IconId::CollapseAll,
-            false,
-            g3_action(context, G3Command::GitLogCollapseAll),
-        ),
-    ];
+    let specs = rail_icon_specs();
     writer.container(node, styles.log_rail, |writer| {
-        for (idx, (icon, active, action)) in icons.into_iter().enumerate() {
+        for (idx, spec) in specs.into_iter().enumerate() {
+            let active = matches!(
+                spec.target,
+                RailActionTarget::G3(G3Command::GitLogToggleTreeCollapse)
+            ) && context.shell.git_tree_collapsed
+                || matches!(
+                    spec.target,
+                    RailActionTarget::G3(G3Command::GitLogToggleOptions)
+                ) && context.shell.git_options_open
+                || matches!(
+                    spec.target,
+                    RailActionTarget::G3(G3Command::GitLogClearFilters)
+                ) && context.view.git_log.active_filter_count > 0;
+            let action: BoundAction = match spec.target {
+                RailActionTarget::G3(cmd) => g3_action(context, cmd),
+                RailActionTarget::Shared(cmd) => command_action(context, cmd),
+            };
             let btn_style = if active {
                 styles.diff_icon_btn_active
             } else {
@@ -147,7 +222,7 @@ fn emit_vertical_rail(writer: &mut SlotWriter, context: &RenderContext<'_>, node
                 writer,
                 node.child(idx as u64 + 1),
                 btn_style,
-                icon,
+                spec.icon,
                 fg,
                 action,
             );
@@ -263,7 +338,7 @@ fn emit_ref_entry(
     };
     let has_diverge = entry.ahead > 0 || entry.behind > 0;
     let max_cols = if has_diverge { 10 } else { 15 };
-    let label = graph_pane::truncate_width(&entry.name, max_cols);
+    let label = graph_lanes_ui::truncate_width(&entry.name, max_cols);
     writer.begin_container(row_node, style);
     writer.on_click(context.routes.git_log_select_branch.bind(index as u64));
     let icon = match entry.kind {

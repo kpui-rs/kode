@@ -2,15 +2,19 @@
 
 //! Stateful controller owning the 3-mode Diff viewer and 3-pane bottom Git Log panel.
 
+mod context_menu;
 mod diff;
+mod filters;
 mod hunk_ops;
 #[cfg(test)]
 mod tests;
 mod types;
+mod virtual_row;
+mod w9_ops;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use kode_git::{
     CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument,
@@ -20,6 +24,10 @@ use kode_git::{
 
 use self::diff::DEFAULT_DIFF_VISIBLE_ROWS;
 pub(crate) use self::types::{DiffViewData, GitLogViewData};
+use self::virtual_row::{
+    VIRTUAL_UNCOMMITTED_HANDLE, build_virtual_file_tree, compute_graph_layouts,
+};
+use self::w9_ops::Wave9GitLogState;
 
 const DEFAULT_PAGE_SIZE: usize = 30;
 
@@ -49,6 +57,7 @@ pub(crate) struct GitLogController {
     diff_snapshot_seq: u64,
     ignore_whitespace: bool,
     last_error: Option<String>,
+    w9: Wave9GitLogState,
 }
 
 impl GitLogController {
@@ -115,6 +124,7 @@ impl GitLogController {
             diff_snapshot_seq: 1,
             ignore_whitespace: false,
             last_error: None,
+            w9: Wave9GitLogState::default(),
         };
         if controller.repo.is_some() {
             let _ = controller.refresh();
@@ -149,6 +159,7 @@ impl GitLogController {
             Ok(_) => {
                 self.record_console("git log --topo-order", started, Some(0), "");
                 self.last_error = None;
+                self.sync_w9_snapshot();
                 if let Some(first) = self.paginator.commits().first() {
                     let handle = first.handle;
                     let _ = self.select_commit(handle);
@@ -279,6 +290,9 @@ impl GitLogController {
         handle: CommitHandle,
         parent_index: usize,
     ) -> Result<(), String> {
+        if handle == VIRTUAL_UNCOMMITTED_HANDLE {
+            return self.select_virtual_uncommitted();
+        }
         let started = Instant::now();
         let Some(repo) = self.repo.as_ref() else {
             return Err("Git repository is unavailable".to_owned());
@@ -288,6 +302,7 @@ impl GitLogController {
         };
         match load_commit_details(repo, &oid, parent_index) {
             Ok(details) => {
+                self.w9.virtual_row_selected = false;
                 self.selected_handle = Some(handle);
                 self.selected_details = Some(details);
                 self.collapsed_dirs.clear();
@@ -341,8 +356,7 @@ impl GitLogController {
 
     /// Clears all active Git log filters and reloads the full history slice.
     pub(crate) fn clear_filters(&mut self) -> Result<(), String> {
-        self.paginator.reset_with_filter(GitLogFilter::default());
-        self.refresh_page_only()
+        self.clear_all_filters_inner()
     }
 
     /// Updates the Git log message/hash text filter and reloads the first page.
@@ -380,52 +394,6 @@ impl GitLogController {
         }
     }
 
-    /// Toggles between collapsible folder tree and flat changed-file list.
-    pub(crate) fn toggle_tree_flat(&mut self) {
-        self.tree_mode = !self.tree_mode;
-        self.details_scroll_offset = 0;
-    }
-
-    /// Toggles collapse state for one directory path inside the commit changed-files tree.
-    pub(crate) fn toggle_dir(&mut self, path: &str) {
-        if !self.collapsed_dirs.remove(path) {
-            self.collapsed_dirs.insert(path.to_owned());
-        }
-        let max_offset = self.current_file_nodes().len().saturating_sub(1);
-        self.details_scroll_offset = self.details_scroll_offset.min(max_offset);
-    }
-
-    /// Expands all directory nodes inside the commit changed-files tree.
-    pub(crate) fn expand_all_dirs(&mut self) {
-        self.collapsed_dirs.clear();
-    }
-
-    /// Collapses every directory node inside the commit changed-files tree.
-    pub(crate) fn collapse_all_dirs(&mut self) {
-        if let Some(details) = &self.selected_details {
-            for file in &details.files {
-                let mut prefix = String::new();
-                let parts: Vec<&str> = file.path.split('/').collect();
-                for seg in parts.iter().take(parts.len().saturating_sub(1)) {
-                    if prefix.is_empty() {
-                        prefix.push_str(seg);
-                    } else {
-                        prefix.push('/');
-                        prefix.push_str(seg);
-                    }
-                    self.collapsed_dirs.insert(prefix.clone());
-                }
-            }
-        }
-        let max_offset = self.current_file_nodes().len().saturating_sub(1);
-        self.details_scroll_offset = self.details_scroll_offset.min(max_offset);
-    }
-
-    /// Clears all retained entries from the bounded console ring buffer.
-    pub(crate) fn clear_console(&mut self) {
-        self.console.clear();
-    }
-
     /// Projects the 3-pane bottom Git Log and Console view for emission.
     pub(crate) fn git_log_projection(&self) -> GitLogViewData {
         let file_nodes = self.current_file_nodes();
@@ -435,11 +403,17 @@ impl GitLogController {
         let details_scroll_offset = self
             .details_scroll_offset
             .min(file_nodes.len().saturating_sub(1));
+        let commits = self.paginator.commits().to_vec();
+        let graph_rows = compute_graph_layouts(&commits);
+        let active_filter_count = self.active_filter_count();
+        let filter_candidates = self.build_filter_candidates();
+        let repo_op_banner = self.repo_op_banner();
         GitLogViewData {
             available: self.repo.is_some(),
             refs: self.refs.clone(),
             filter: self.paginator.filter().clone(),
-            commits: self.paginator.commits().to_vec(),
+            commits,
+            graph_rows,
             has_more: self.paginator.has_more(),
             max_lanes: self.paginator.max_lane_count(),
             graph_scroll_offset,
@@ -449,6 +423,16 @@ impl GitLogController {
             tree_mode: self.tree_mode,
             file_nodes,
             console_entries: self.console.entries().iter().cloned().collect(),
+            repo_gen: self.w9.repo_gen,
+            virtual_uncommitted: self.w9.virtual_uncommitted.clone(),
+            virtual_row_selected: self.w9.virtual_row_selected,
+            active_dropdown: self.w9.active_dropdown,
+            active_filter_count,
+            filter_candidates,
+            repo_op_state: self.w9.repo_op_state,
+            repo_op_banner,
+            commit_menu: self.w9.commit_menu.clone(),
+            destructive_guard: self.w9.destructive_guard.clone(),
         }
     }
 
@@ -458,6 +442,11 @@ impl GitLogController {
     }
 
     fn current_file_nodes(&self) -> Vec<CommitFileTreeNode> {
+        if self.w9.virtual_row_selected
+            && let Some(row) = self.w9.virtual_uncommitted.as_ref()
+        {
+            return build_virtual_file_tree(row, self.tree_mode, &self.collapsed_dirs);
+        }
         let files: &[CommitChangedFile] = self
             .selected_details
             .as_ref()
@@ -467,27 +456,5 @@ impl GitLogController {
         } else {
             flatten_commit_files(files)
         }
-    }
-
-    fn record_console(
-        &mut self,
-        label: &str,
-        started: Instant,
-        exit_code: Option<i32>,
-        stderr: &str,
-    ) {
-        let timestamp_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let duration_ms = started.elapsed().as_millis() as u64;
-        let _ = self.console.record(
-            timestamp_ms,
-            self.repo_name.clone(),
-            label,
-            duration_ms,
-            exit_code,
-            stderr,
-        );
     }
 }
