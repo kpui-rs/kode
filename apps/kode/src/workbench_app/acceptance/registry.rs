@@ -24,12 +24,13 @@ fn welcome_never_shadows_the_real_main_rs() {
     assert_ne!(welcome.resource_key(), file.resource_key());
     assert_eq!(welcome.buffer().id().raw(), welcome.document_id().raw());
     assert_eq!(file.buffer().id().raw(), file.document_id().raw());
+    let welcome_text = welcome
+        .buffer()
+        .read_text()
+        .unwrap_or_else(|error| panic!("welcome read failed: {error}"));
     assert!(
-        welcome
-            .buffer()
-            .read_text()
-            .unwrap_or_else(|error| panic!("welcome read failed: {error}"))
-            .contains("let project")
+        welcome_text.is_empty() && !welcome_text.contains("let project"),
+        "welcome tab must stay empty instead of exposing a fake Rust snippet"
     );
     assert!(
         file.buffer()

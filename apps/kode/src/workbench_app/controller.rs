@@ -63,8 +63,8 @@ use super::terminal::TerminalSlot;
 use crate::explorer::ExplorerController;
 use crate::search_panel::SearchPanelController;
 
-const DEFAULT_DOCUMENT: &str =
-    "fn main() {\n    let project = \"kode\";\n    println!(\"{project}\");\n}\n";
+/// Empty backing buffer for the non-text Welcome page tab (never holds fake source code).
+const WELCOME_EMPTY_TEXT: &str = "";
 
 /// Shared, stateful controller used by native runtime composition and headless acceptance.
 #[derive(Debug)]
@@ -129,7 +129,7 @@ impl KodeWorkbench {
         let (explorer, search) = mount_workspace_projections(&root, eager_sync)?;
         let CommandRuntime { runtime, registry: commands, leases: command_leases, pending_actions, dispatch: _command_dispatch } = create_command_runtime()?;
         let mut registry = DocumentRegistry::new();
-        registry.open_welcome(DEFAULT_DOCUMENT).map_err(|error| format!("welcome document could not be created: {error}"))?;
+        registry.open_welcome(WELCOME_EMPTY_TEXT).map_err(|error| format!("welcome document could not be created: {error}"))?;
         let mut editor = EditorComposition::new()?;
         let mut lsp = LspIntegration::new(runtime.trust().current())?;
         refresh_initial_document(&registry, &mut editor, &mut lsp)?;

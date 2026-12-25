@@ -17,6 +17,7 @@ pub(crate) mod split;
 mod split_bridge;
 pub(crate) mod tab_menu;
 pub(crate) mod tabs;
+pub(crate) mod welcome_page;
 #[cfg(test)]
 mod tests_wp_h10a;
 
@@ -81,6 +82,9 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                         super::preview::emit(writer, context, snapshot);
                     }
                 }
+                ActiveCenterSurface::Editor if welcome_page::is_active(context) => {
+                    welcome_page::emit(writer, context);
+                }
                 ActiveCenterSurface::Editor => {
                     let md_split = context
                         .view
@@ -100,22 +104,13 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                                 .flatten()
                         });
                     if let Some(snapshot) = md_split {
-                        let split_half_w =
-                            ((helpers::compute_editor_surface_width(context) - 4.0) * 0.5)
-                                .max(160.0);
-                        writer.container(
-                            key("kode/editor/md-split"),
-                            context.styles.shell.editor.surface,
-                            |writer| {
-                                emit_code_with_width(writer, context, Some(split_half_w));
-                                writer.begin_container(
-                                    key("kode/editor/md-split-gap"),
-                                    context.styles.shell.git_diff.diff_divider_v,
-                                );
-                                writer.end();
-                                super::preview::emit(writer, context, snapshot);
-                            },
-                        );
+                        let split_half_w = ((helpers::compute_editor_surface_width(context) - 4.0) * 0.5).max(160.0);
+                        writer.container(key("kode/editor/md-split"), context.styles.shell.editor.surface, |writer| {
+                            emit_code_with_width(writer, context, Some(split_half_w));
+                            writer.begin_container(key("kode/editor/md-split-gap"), context.styles.shell.git_diff.diff_divider_v);
+                            writer.end();
+                            super::preview::emit(writer, context, snapshot);
+                        });
                     } else {
                         emit_code_with_width(writer, context, None);
                     }
