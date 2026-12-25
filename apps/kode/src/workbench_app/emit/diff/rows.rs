@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use kode_git::{DiffRow, DiffViewLayout, DiffViewRow};
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::common::RenderContext;
 use super::highlight;
@@ -101,7 +101,11 @@ fn emit_body_with_scrollbar(
             ),
         });
         if let Some(track_style) = highlight::scrollbar_track_style(styles, vp, track_px) {
+            let ruler_marks = super::ribbons::collect_diff_ruler_marks(&diff.rows);
+            let ruler_rects =
+                super::ribbons::layout_diff_ruler_marks(&ruler_marks, diff.rows.len(), track_px);
             writer.container(parent.child(22), track_style, |writer| {
+                super::ribbons::emit_ruler_ticks(writer, context, parent.child(22), &ruler_rects);
                 writer.begin_container(
                     parent.child(22).child(1),
                     context.styles.shell.dock.scrollbar_thumb,
@@ -464,7 +468,7 @@ fn emit_single_content_row(
     count
 }
 
-/// Emits one clickable unchanged-fold bar styled with smooth hover feedback and pointer cursor.
+/// Emits one clickable v5 `24px` unchanged-fold bar with centered `↕` handle.
 pub(super) fn emit_fold_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -473,20 +477,12 @@ pub(super) fn emit_fold_bar(
     line_count: u64,
     expanded: bool,
 ) {
-    let styles = &context.styles.shell.git_diff;
-    writer.begin_container(node, styles.diff_fold_bar);
-    writer.on_click(context.routes.diff_toggle_fold.bind(fold_id));
-    let icon = if expanded {
-        IconId::ChevronDown
-    } else {
-        IconId::ChevronRight
-    };
-    writer.icon(node.child(1), icon, context.styles.text.inherit_sm);
-    let label = if expanded {
-        format!("收起 {line_count} 行未更改")
-    } else {
-        format!("… {line_count} 行未更改 …")
-    };
-    writer.text_styled(node.child(2), context.styles.text.inherit_sm, &label);
-    writer.end();
+    super::ribbons::emit_fold_bar_v5(
+        writer,
+        context,
+        node,
+        line_count,
+        expanded,
+        context.routes.diff_toggle_fold.bind(fold_id),
+    );
 }
