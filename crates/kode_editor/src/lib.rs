@@ -431,3 +431,6 @@ mod view_acceptance;
 #[cfg(test)]
 #[path = "tests/wp_d1b_multicursor.rs"]
 mod wp_d1b_tests;
+#[cfg(test)]
+#[path = "tests/wp_d2.rs"]
+mod wp_d2_tests;

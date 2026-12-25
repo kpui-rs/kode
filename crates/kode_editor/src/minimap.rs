@@ -2,6 +2,17 @@
 
 //! Bounded color-block minimap snapshots and precise pointer-to-document mapping.
 
+pub mod tile_cache;
+
+pub use tile_cache::{
+    MAX_MINIMAP_TILES, MINIMAP_AUTO_HIDE_BELOW_W_PX, MINIMAP_LINE_HEIGHT_PX,
+    MINIMAP_LINES_PER_TILE, MINIMAP_THROTTLE_MS, MINIMAP_TILE_POOL_MAX_BYTES, MINIMAP_WIDTH_PX,
+    MinimapTile, MinimapTileCache, MinimapTileRow, OverviewRulerKind, OverviewRulerMark,
+    OverviewRulerMarks, OverviewRulerMode, OverviewRulerRect, RULER_DIFF_LEFT_W, RULER_DIFF_LEFT_X,
+    RULER_DIFF_RIGHT_W, RULER_DIFF_RIGHT_X, RULER_GIT_LANE_W, RULER_GIT_LANE_X, RULER_MARK_LANE_W,
+    RULER_MARK_LANE_X, SCROLLBAR_HIT_PX, TileKey, should_show_minimap,
+};
+
 /// Maximum number of syntax samples retained by one minimap snapshot.
 pub const DEFAULT_MINIMAP_BLOCK_LIMIT: usize = 512;
 

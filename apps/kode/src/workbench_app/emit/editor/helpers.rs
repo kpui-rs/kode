@@ -163,47 +163,9 @@ pub(crate) fn emit_styled_text_with_highlights(
     }
 }
 
-/// Emits clickable density minimap bands jumping directly to each band's line.
-pub(crate) fn emit_minimap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let lines = &context.view.editor_lines;
-    if lines.is_empty() {
-        return;
-    }
-    let text_refs: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
-    let bands = super::folding_minimap::build_minimap_bands(&text_refs, MAX_MINIMAP_ROWS);
-    let base_line = lines.first().map_or(1, |l| l.number);
-    let shifted: Vec<super::folding_minimap::MinimapBand> = bands
-        .into_iter()
-        .map(|mut b| {
-            b.start_line = (base_line as usize).saturating_add(b.start_line);
-            b.end_line = (base_line as usize).saturating_add(b.end_line);
-            b
-        })
-        .collect();
-    super::folding_minimap::emit_minimap_bands(
-        writer,
-        node,
-        &context.styles.minimap_bands,
-        &shifted,
-        context.routes.w10.minimap_jump_line,
-    );
-}
-
-/// Emits a proportional overlay scrollbar using `emit::scrollbar` when content overflows.
-pub(crate) fn emit_scrollbar(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    first_line: usize,
-    visible_lines: usize,
-    total_lines: usize,
-) {
-    let track_h = (visible_lines.max(1) as f32 * 22.0).max(24.0);
-    let Some(thumb) =
-        super::super::scrollbar::compute_thumb(first_line, visible_lines, total_lines, track_h)
-    else {
-        return;
-    };
+/// Computes the live editor surface width from viewport and active docks (using v5 metrics).
+fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
+    use crate::theme::metrics::{LEFT_DOCK, PANEL_GAP, RIGHT_DOCK, STRIPE_W};
     let vw = context.viewport.width.0;
     let docks = crate::workbench_app::shell_state::effective_side_docks(
         vw,
@@ -226,20 +188,75 @@ pub(crate) fn emit_scrollbar(
             },
         ),
         None => (
-            if docks.left { 270.0 } else { 0.0 },
-            if docks.right { 286.0 } else { 0.0 },
+            if docks.left { LEFT_DOCK } else { 0.0 },
+            if docks.right { RIGHT_DOCK } else { 0.0 },
         ),
     };
-    // Exact editor surface width: stripes (76) + upper-row padding (12) + per-dock (16 = 6+4+6) + borders (2).
-    let mut surface_w = vw - 76.0 - 12.0 - 2.0;
+    let mut surface_w = vw - (STRIPE_W * 2.0) - (PANEL_GAP * 2.0) - 2.0;
     if docks.left {
-        surface_w -= left_w + 16.0;
+        surface_w -= left_w + PANEL_GAP;
     }
     if docks.right {
-        surface_w -= right_w + 16.0;
+        surface_w -= right_w + PANEL_GAP;
     }
-    if context.shell.settings.minimap {
-        surface_w -= 52.0;
+    surface_w.max(0.0)
+}
+
+/// Emits clickable document-wide minimap bands (`84px` wide; auto-hidden below `480px` editor width).
+pub(crate) fn emit_minimap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let surface_w = compute_editor_surface_width(context);
+    if !kode_editor::minimap::should_show_minimap(surface_w) {
+        return;
+    }
+    let total_lines = context.view.editor_total_lines;
+    let lines = &context.view.editor_lines;
+    if total_lines == 0 && lines.is_empty() {
+        return;
+    }
+    let effective_total = total_lines.max(lines.last().map_or(0, |l| l.number));
+    let first_visible = lines.first().map_or(1, |l| l.number);
+    let last_visible = lines.last().map_or(first_visible, |l| l.number);
+    let snapshot = kode_editor::MinimapSnapshot::build(effective_total, MAX_MINIMAP_ROWS, |idx| {
+        let line_no = idx.saturating_add(1);
+        if line_no >= first_visible && line_no <= last_visible {
+            let offset = line_no.saturating_sub(first_visible) as usize;
+            if let Some(line) = lines.get(offset) {
+                let non_ws = line.text.chars().filter(|c| !c.is_whitespace()).count().min(80);
+                let density = ((non_ws * 255) / 80).min(255) as u8;
+                return (kode_editor::MiniColor::Code, density);
+            }
+        }
+        // Keep stable low-cost baseline density across off-viewport document regions.
+        (kode_editor::MiniColor::Plain, 64)
+    });
+    let bands = super::folding_minimap::snapshot_to_bands(&snapshot);
+    super::folding_minimap::emit_minimap_bands(
+        writer,
+        node,
+        &context.styles.minimap_bands,
+        &bands,
+        context.routes.w10.minimap_jump_line,
+    );
+}
+
+/// Emits a proportional overlay scrollbar using `emit::scrollbar` when content overflows.
+pub(crate) fn emit_scrollbar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    first_line: usize,
+    visible_lines: usize,
+    total_lines: usize,
+) {
+    let track_h = (visible_lines.max(1) as f32 * 22.0).max(24.0);
+    let Some(thumb) =
+        super::super::scrollbar::compute_thumb(first_line, visible_lines, total_lines, track_h)
+    else {
+        return;
+    };
+    let mut surface_w = compute_editor_surface_width(context);
+    if context.shell.settings.minimap && kode_editor::minimap::should_show_minimap(surface_w) {
+        surface_w -= kode_editor::minimap::MINIMAP_WIDTH_PX;
     }
     let track_x = (surface_w - super::super::scrollbar::SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(0.0);
     super::super::scrollbar::emit_overlay_scrollbar(
@@ -321,9 +338,17 @@ pub(crate) fn editor_columns_for(
     viewport_width: f32,
     docks: crate::workbench_app::shell_state::SideDockVisibility,
 ) -> usize {
-    let left_dock = if docks.left { 270.0 } else { 0.0 };
-    let right_dock = if docks.right { 286.0 } else { 0.0 };
-    let stripes = 76.0;
+    let left_dock = if docks.left {
+        crate::theme::metrics::LEFT_DOCK
+    } else {
+        0.0
+    };
+    let right_dock = if docks.right {
+        crate::theme::metrics::RIGHT_DOCK
+    } else {
+        0.0
+    };
+    let stripes = crate::theme::metrics::STRIPE_W * 2.0;
     let gutter_and_padding = 62.0 + 22.0 + 18.0;
     let available =
         (viewport_width - stripes - left_dock - right_dock - gutter_and_padding).max(120.0);
@@ -375,111 +400,4 @@ pub(crate) fn clip_line_window<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workbench_app::model::SyntaxKind;
-    use kpui::prelude::StyleId;
-
-    fn dummy_styles() -> SyntaxStyles {
-        let s = StyleId(1);
-        SyntaxStyles {
-            body: s,
-            comment: StyleId(2),
-            keyword: StyleId(3),
-            type_: StyleId(4),
-            function: StyleId(5),
-            string: StyleId(6),
-            number: StyleId(7),
-            attribute: StyleId(8),
-            tag: StyleId(9),
-            markdown_code: StyleId(10),
-        }
-    }
-
-    #[test]
-    fn caret_split_preserves_syntax_spans_across_straddling_token() {
-        let text = "let 中文 = \"hi\";";
-        let kw_end = "let".len() as u32;
-        let str_start = text.find("\"hi\"").unwrap_or(0) as u32;
-        let str_end = str_start + "\"hi\"".len() as u32;
-        let spans = vec![
-            SyntaxSpanView {
-                start_byte: 0,
-                end_byte: kw_end,
-                kind: SyntaxKind::Keyword,
-            },
-            SyntaxSpanView {
-                start_byte: str_start,
-                end_byte: str_end,
-                kind: SyntaxKind::String,
-            },
-        ];
-        // Split right inside the keyword "let" after "l".
-        let split = caret_split_window(text, &spans, 1);
-        assert_eq!(split.prefix, "l");
-        assert_eq!(split.suffix, "et 中文 = \"hi\";");
-        assert_eq!(
-            split.prefix_spans,
-            vec![SyntaxSpanView {
-                start_byte: 0,
-                end_byte: 1,
-                kind: SyntaxKind::Keyword
-            }]
-        );
-        assert_eq!(split.suffix_spans.len(), 2);
-        assert_eq!(split.suffix_spans[0].start_byte, 0);
-        assert_eq!(split.suffix_spans[0].end_byte, 2);
-        assert_eq!(split.suffix_spans[0].kind, SyntaxKind::Keyword);
-        assert_eq!(split.suffix_spans[1].kind, SyntaxKind::String);
-
-        let styles = dummy_styles();
-        assert!(paint_spans(split.prefix, &split.prefix_spans, &styles).is_some());
-        assert!(paint_spans(split.suffix, &split.suffix_spans, &styles).is_some());
-    }
-
-    #[test]
-    fn caret_split_snaps_mid_cjk_and_emoji_to_grapheme_boundary() {
-        let text = "a👨‍👩‍👧‍👦中b";
-        let mid_emoji = 3; // inside multi-scalar ZWJ emoji
-        let split = caret_split_window(text, &[], mid_emoji);
-        assert_eq!(split.prefix, "a");
-        assert_eq!(split.suffix, "👨‍👩‍👧‍👦中b");
-
-        let end = caret_split_window(text, &[], text.len() + 10);
-        assert_eq!(end.prefix, text);
-        assert_eq!(end.suffix, "");
-
-        let empty = caret_split_window("", &[], 0);
-        assert_eq!(empty.prefix, "");
-        assert_eq!(empty.suffix, "");
-    }
-
-    #[test]
-    fn wrap_line_window_wraps_long_unicode_lines_and_remaps_spans() {
-        let text = "fn 你好世界() {}";
-        let fn_end = "fn".len() as u32;
-        let spans = vec![SyntaxSpanView {
-            start_byte: 0,
-            end_byte: fn_end,
-            kind: SyntaxKind::Keyword,
-        }];
-        let wrapped = wrap_line_window(text, &spans, 4);
-        assert!(wrapped.len() >= 3);
-        let joined: String = wrapped.iter().map(|(s, _)| *s).collect();
-        assert_eq!(joined, text);
-        assert_eq!(wrapped[0].0, "fn 你");
-        assert_eq!(
-            wrapped[0].1,
-            vec![SyntaxSpanView {
-                start_byte: 0,
-                end_byte: 2,
-                kind: SyntaxKind::Keyword
-            }]
-        );
-        let styles = dummy_styles();
-        for (seg, seg_spans) in &wrapped {
-            assert!(paint_spans(seg, seg_spans, &styles).is_some());
-        }
-        assert_eq!(wrap_line_window("", &[], 8), vec![("", Vec::new())]);
-    }
-}
+mod tests;

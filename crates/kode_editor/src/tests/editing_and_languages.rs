@@ -29,13 +29,15 @@ fn new_languages_resolve_expected_paths_and_ids() {
         ("index.html", Language::Html, "html"),
         ("page.htm", Language::Html, "html"),
         ("doc.xhtml", Language::Html, "html"),
+        ("Program.cs", Language::CSharp, "csharp"),
+        ("build.ps1", Language::PowerShell, "powershell"),
     ];
     for (path, expected, expected_id) in cases {
         let resolved = Language::from_path(path);
         assert_eq!(resolved, Some(expected), "{path}");
         assert_eq!(resolved.map(Language::id), Some(expected_id), "{path}");
     }
-    assert_eq!(Language::ALL.len(), 24);
+    assert_eq!(Language::ALL.len(), 26);
 }
 
 /// Checks distinct token roles produced by `FastLexer` for each of the five new languages.

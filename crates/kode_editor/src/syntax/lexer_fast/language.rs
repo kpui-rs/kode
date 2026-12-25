@@ -12,6 +12,8 @@ pub enum Language {
     C,
     /// C and C++ header or source files.
     Cpp,
+    /// C# source files.
+    CSharp,
     /// `JavaScript` source files.
     JavaScript,
     /// `TypeScript` source files.
@@ -38,6 +40,8 @@ pub enum Language {
     Markdown,
     /// POSIX and common interactive shell scripts.
     Shell,
+    /// `PowerShell` scripts and module manifests.
+    PowerShell,
     /// SQL source files.
     Sql,
     /// CSS and compatible stylesheet files.
@@ -58,10 +62,11 @@ pub enum Language {
 
 impl Language {
     /// Stable built-in language inventory used to seed a grammar registry.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Rust,
         Self::C,
         Self::Cpp,
+        Self::CSharp,
         Self::JavaScript,
         Self::TypeScript,
         Self::Jsx,
@@ -75,6 +80,7 @@ impl Language {
         Self::Yaml,
         Self::Markdown,
         Self::Shell,
+        Self::PowerShell,
         Self::Sql,
         Self::Css,
         Self::Html,
@@ -108,6 +114,7 @@ impl Language {
             "rs" => Some(Self::Rust),
             "c" | "h" => Some(Self::C),
             "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => Some(Self::Cpp),
+            "cs" => Some(Self::CSharp),
             "js" | "mjs" | "cjs" => Some(Self::JavaScript),
             "jsx" => Some(Self::Jsx),
             "ts" | "mts" | "cts" => Some(Self::TypeScript),
@@ -121,12 +128,77 @@ impl Language {
             "yml" | "yaml" => Some(Self::Yaml),
             "md" | "markdown" | "mdx" => Some(Self::Markdown),
             "sh" | "bash" | "zsh" | "fish" => Some(Self::Shell),
+            "ps1" | "psm1" | "psd1" => Some(Self::PowerShell),
             "sql" => Some(Self::Sql),
             "css" | "scss" | "less" => Some(Self::Css),
             "html" | "htm" | "xhtml" => Some(Self::Html),
             "xml" | "xsd" | "xsl" | "svg" | "pom" => Some(Self::Xml),
             "cmake" => Some(Self::CMake),
             _ => None,
+        }
+    }
+
+    /// Resolves a language from a path, falling back to a leading `#!` shebang line.
+    #[must_use]
+    pub fn from_path_or_shebang(path: &str, first_line: Option<&str>) -> Option<Self> {
+        Self::from_path(path).or_else(|| first_line.and_then(Self::from_shebang))
+    }
+
+    /// Detects common scripting languages from a Unix `#!` shebang line.
+    #[must_use]
+    pub fn from_shebang(first_line: &str) -> Option<Self> {
+        let rest = first_line.trim_start().strip_prefix("#!")?.trim();
+        let lower = rest.to_ascii_lowercase();
+        let mut parts = lower.split_ascii_whitespace();
+        let first = parts.next()?;
+        let exe = first.rsplit('/').next().unwrap_or(first);
+        let target = if exe == "env" {
+            let next = parts.find(|tok| !tok.starts_with('-'))?;
+            next.rsplit('/').next().unwrap_or(next)
+        } else {
+            exe
+        };
+        match target {
+            "python" | "python3" | "python2" => Some(Self::Python),
+            "sh" | "bash" | "zsh" | "dash" | "fish" | "ash" => Some(Self::Shell),
+            "pwsh" | "powershell" => Some(Self::PowerShell),
+            "node" | "nodejs" | "deno" | "bun" => Some(Self::JavaScript),
+            "ts-node" => Some(Self::TypeScript),
+            "rust-script" => Some(Self::Rust),
+            _ => None,
+        }
+    }
+
+    /// Returns the human-readable language display name for the status bar.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Rust => "Rust",
+            Self::C => "C",
+            Self::Cpp => "C++",
+            Self::CSharp => "C#",
+            Self::JavaScript => "JavaScript",
+            Self::TypeScript => "TypeScript",
+            Self::Jsx => "JSX",
+            Self::Tsx => "TSX",
+            Self::Python => "Python",
+            Self::Go => "Go",
+            Self::Java => "Java",
+            Self::Kotlin => "Kotlin",
+            Self::Json => "JSON",
+            Self::Toml => "TOML",
+            Self::Yaml => "YAML",
+            Self::Markdown => "Markdown",
+            Self::Shell => "Shell",
+            Self::PowerShell => "PowerShell",
+            Self::Sql => "SQL",
+            Self::Css => "CSS",
+            Self::Html => "HTML",
+            Self::Xml => "XML",
+            Self::GitIgnore => "GitIgnore",
+            Self::Dockerfile => "Dockerfile",
+            Self::Makefile => "Makefile",
+            Self::CMake => "CMake",
         }
     }
 
@@ -137,6 +209,7 @@ impl Language {
             Self::Rust => "rust",
             Self::C => "c",
             Self::Cpp => "cpp",
+            Self::CSharp => "csharp",
             Self::JavaScript => "javascript",
             Self::TypeScript => "typescript",
             Self::Jsx => "jsx",
@@ -150,6 +223,7 @@ impl Language {
             Self::Yaml => "yaml",
             Self::Markdown => "markdown",
             Self::Shell => "shell",
+            Self::PowerShell => "powershell",
             Self::Sql => "sql",
             Self::Css => "css",
             Self::Html => "html",
@@ -173,6 +247,7 @@ impl Language {
             Self::Rust
                 | Self::C
                 | Self::Cpp
+                | Self::CSharp
                 | Self::Java
                 | Self::Kotlin
                 | Self::JavaScript
@@ -193,6 +268,7 @@ impl Language {
                 | Self::Yaml
                 | Self::GitIgnore
                 | Self::Shell
+                | Self::PowerShell
                 | Self::Dockerfile
                 | Self::Makefile
                 | Self::CMake
@@ -247,6 +323,9 @@ pub(super) fn is_keyword(language: Language, word: &str) -> bool {
         Language::Cpp => {
             "alignas auto bool break case catch char class const constexpr continue decltype delete do double else enum explicit export extern false float for friend if inline int long namespace new noexcept nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union using virtual void volatile while"
         }
+        Language::CSharp => {
+            "abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using var virtual void volatile while"
+        }
         Language::JavaScript | Language::Jsx => {
             "async await break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while with yield"
         }
@@ -276,6 +355,9 @@ pub(super) fn is_keyword(language: Language, word: &str) -> bool {
         Language::Shell => {
             "case do done elif else esac fi for function if in select then time until while"
         }
+        Language::PowerShell => {
+            "begin break catch class continue data do dynamicparam else elseif end enum exit filter finally for foreach from function if in param process return switch throw trap try until using var while"
+        }
         Language::Dockerfile => {
             "add arg cmd copy entrypoint env expose from healthcheck label maintainer onbuild run shell stop_signal user volume workdir"
         }
@@ -300,7 +382,9 @@ pub(super) fn is_type(language: Language, word: &str) -> bool {
         Language::Rust => {
             "bool char str String Option Result Vec u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64"
         }
-        Language::C | Language::Cpp => "bool char double float int long short size_t void wchar_t",
+        Language::C | Language::Cpp | Language::CSharp => {
+            "bool char double float int long short size_t void wchar_t string object"
+        }
         Language::JavaScript | Language::TypeScript | Language::Jsx | Language::Tsx => {
             "Array BigInt Boolean Date Map Number Object Promise Set String Symbol unknown never"
         }

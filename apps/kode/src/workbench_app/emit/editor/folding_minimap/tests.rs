@@ -140,3 +140,52 @@ fn minimap_bands_and_click_mapping_are_bounded_and_monotonic() {
     assert_eq!(minimap_click_to_line(10.0, 0.0, 50), 0);
     assert_eq!(minimap_click_to_line(10.0, 200.0, 0), 0);
 }
+
+#[test]
+fn detects_brace_ranges_ignores_rust_raw_strings() {
+    let lines = [
+        "fn demo() {",
+        "    let s = r#\"{\"#;",
+        "    let t = br#\"}\"\"#;",
+        "    run();",
+        "}",
+    ];
+    let ranges = detect_fold_ranges(&lines);
+    assert_eq!(
+        ranges,
+        vec![FoldRange {
+            start_line: 0,
+            end_line: 4,
+        }]
+    );
+}
+
+#[test]
+fn active_indent_guides_span_blank_lines_and_highlight_cursor_scope() {
+    let lines = [
+        "fn demo() {",
+        "    if true {",
+        "        work();",
+        "",
+        "        more();",
+        "    }",
+        "}",
+    ];
+    let guides = super::compute_indent_guides(&lines, 4, 4);
+    assert_eq!(guides[0].len(), 0);
+    assert_eq!(guides[2].len(), 2);
+    assert!(!guides[2][0].active);
+    assert!(guides[2][1].active);
+    // Interior blank line preserves both enclosing guides.
+    assert_eq!(guides[3].len(), 2);
+    assert!(guides[3][1].active);
+}
+
+#[test]
+fn document_wide_minimap_snapshot_stays_stable_across_5000_lines() {
+    let snap = kode_editor::MinimapSnapshot::build(5_000, 64, |_| (kode_editor::MiniColor::Plain, 64));
+    let bands = super::snapshot_to_bands(&snap);
+    assert_eq!(bands.len(), 64);
+    assert_eq!(bands[0].start_line, 1);
+    assert_eq!(bands[63].end_line, 5_000);
+}

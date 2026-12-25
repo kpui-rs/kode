@@ -51,6 +51,7 @@ fn add_comments(definition: &mut LanguageDefinition, language: Language) {
         Language::Rust
             | Language::C
             | Language::Cpp
+            | Language::CSharp
             | Language::Java
             | Language::Kotlin
             | Language::JavaScript
@@ -136,6 +137,9 @@ fn add_keywords(definition: &mut LanguageDefinition, language: Language) {
         Language::Cpp => {
             "alignas auto bool break case catch char class const constexpr continue decltype delete do double else enum explicit export extern false float for friend if inline int long namespace new noexcept nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union using virtual void volatile while"
         }
+        Language::CSharp => {
+            "abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using var virtual void volatile while"
+        }
         Language::JavaScript => {
             "async await break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while with yield"
         }
@@ -170,6 +174,9 @@ fn add_keywords(definition: &mut LanguageDefinition, language: Language) {
         | Language::GitIgnore => "",
         Language::Shell => {
             "case do done elif else esac fi for function if in select then time until while"
+        }
+        Language::PowerShell => {
+            "begin break catch class continue data do dynamicparam else elseif end enum exit filter finally for foreach from function if in param process return switch throw trap try until using var while"
         }
         Language::Dockerfile => {
             "add arg cmd copy entrypoint env expose from healthcheck label maintainer onbuild run shell stop_signal user volume workdir"

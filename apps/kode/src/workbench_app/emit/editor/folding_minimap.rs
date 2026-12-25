@@ -3,18 +3,22 @@
 
 //! Bounded code-folding detection, indent guides, and density minimap projection.
 
+mod indent_guides;
 mod minimap_ui;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use self::minimap_ui::{MinimapBandStyles, emit_minimap_bands};
+#[allow(unused_imports, reason = "Active indent guide API exported for editor emission")]
+pub(crate) use self::indent_guides::{IndentGuide, compute_indent_guides, indent_guide_columns};
+pub(crate) use self::minimap_ui::{MinimapBandStyles, emit_minimap_bands, snapshot_to_bands};
 
 /// Hard cap on detected foldable regions to keep rendering and toggling strictly bounded.
 pub(crate) const MAX_FOLD_RANGES: usize = 512;
 /// Hard cap on lines scanned when detecting fold ranges from a buffer slice.
 pub(crate) const MAX_FOLD_SCAN_LINES: usize = 10_000;
 /// Safety ceiling on minimap bands accepted from callers.
+#[cfg_attr(not(test), allow(dead_code, reason = "Used by legacy local band helper tests"))]
 const MAX_MINIMAP_BANDS_CAP: usize = 256;
 
 /// Zero-based inclusive line range representing one foldable block (`end_line > start_line`).
@@ -35,11 +39,12 @@ pub(crate) fn detect_fold_ranges(lines: &[&str]) -> Vec<FoldRange> {
     normalize_ranges(ranges)
 }
 
-/// Scans `{` / `}` nesting while ignoring braces inside string literals and line/block comments.
+/// Scans `{` / `}` nesting while ignoring braces inside strings, raw strings (`r#"..."#`), and comments.
 fn detect_brace_ranges(lines: &[&str]) -> Vec<FoldRange> {
     let mut stack: Vec<usize> = Vec::new();
     let mut out = Vec::new();
     let mut in_block_comment = false;
+    let mut raw_hashes: Option<usize> = None;
     for (line_idx, line) in lines.iter().enumerate() {
         let bytes = line.as_bytes();
         let mut idx = 0_usize;
@@ -50,6 +55,17 @@ fn detect_brace_ranges(lines: &[&str]) -> Vec<FoldRange> {
                 if b == b'*' && bytes.get(idx + 1) == Some(&b'/') {
                     in_block_comment = false;
                     idx += 2;
+                    continue;
+                }
+                idx += 1;
+                continue;
+            }
+            if let Some(hashes) = raw_hashes {
+                if b == b'"'
+                    && (0..hashes).all(|off| bytes.get(idx + 1 + off) == Some(&b'#'))
+                {
+                    raw_hashes = None;
+                    idx += 1 + hashes;
                     continue;
                 }
                 idx += 1;
@@ -74,6 +90,13 @@ fn detect_brace_ranges(lines: &[&str]) -> Vec<FoldRange> {
                 idx += 2;
                 continue;
             }
+            if (b == b'r' || b == b'b')
+                && let Some((end_idx, hashes)) = parse_raw_string_opener(bytes, idx)
+            {
+                raw_hashes = Some(hashes);
+                idx = end_idx;
+                continue;
+            }
             if b == b'"' || b == b'\'' {
                 string_quote = Some(b);
                 idx += 1;
@@ -94,6 +117,29 @@ fn detect_brace_ranges(lines: &[&str]) -> Vec<FoldRange> {
         }
     }
     out
+}
+
+/// Detects Rust raw string openers (`r"..."`, `r#"..."#`, `br#"..."#`, `rb#"..."#`).
+fn parse_raw_string_opener(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    let mut cursor = start;
+    if bytes.get(cursor..cursor + 2) == Some(b"br")
+        || bytes.get(cursor..cursor + 2) == Some(b"rb")
+    {
+        cursor += 2;
+    } else if bytes.get(cursor) == Some(&b'r') {
+        cursor += 1;
+    } else {
+        return None;
+    }
+    let hash_start = cursor;
+    while bytes.get(cursor) == Some(&b'#') {
+        cursor += 1;
+    }
+    if bytes.get(cursor) == Some(&b'"') {
+        Some((cursor + 1, cursor - hash_start))
+    } else {
+        None
+    }
 }
 
 /// Detects multi-line indentation blocks for brace-free languages such as Python or YAML.
@@ -300,25 +346,8 @@ impl FoldState {
     }
 }
 
-/// Computes zero-based visual column positions for subtle vertical indent guides.
-///
-/// For a non-blank line indented by `N` visual columns with tab width `tab_spaces`,
-/// guides are placed at `0, tab_spaces, 2 * tab_spaces, ...` strictly less than `N`.
-#[cfg(test)]
-#[must_use]
-pub(crate) fn indent_guide_columns(line: &str, tab_spaces: usize) -> Vec<usize> {
-    if tab_spaces == 0 {
-        return Vec::new();
-    }
-    let Some(visual_indent) = non_blank_indent(line, tab_spaces) else {
-        return Vec::new();
-    };
-    let levels = visual_indent / tab_spaces;
-    (0..levels).map(|level| level * tab_spaces).collect()
-}
-
 /// Returns leading whitespace width in columns, or `None` for blank/whitespace-only lines.
-fn non_blank_indent(line: &str, tab_spaces: usize) -> Option<usize> {
+pub(super) fn non_blank_indent(line: &str, tab_spaces: usize) -> Option<usize> {
     let step = tab_spaces.max(1);
     let mut col = 0_usize;
     for ch in line.chars() {
@@ -341,12 +370,14 @@ pub(crate) struct MinimapBand {
 }
 
 /// Projects `lines` into at most `max_bands` density bands (0 = blank, 4 = dense code).
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained helper superseded by document-wide MinimapSnapshot"))]
 #[must_use]
 pub(crate) fn build_minimap_bands(lines: &[&str], max_bands: usize) -> Vec<MinimapBand> {
     build_minimap_bands_with_changes(lines, &BTreeSet::new(), max_bands)
 }
 
 /// Projects `lines` into density bands while marking bands intersecting `changed_lines`.
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained helper superseded by document-wide MinimapSnapshot"))]
 #[must_use]
 pub(crate) fn build_minimap_bands_with_changes(
     lines: &[&str],
@@ -376,7 +407,7 @@ pub(crate) fn build_minimap_bands_with_changes(
 }
 
 /// Maps a vertical click coordinate inside the minimap to a zero-based target line index.
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code, reason = "Wired once interactive minimap pointer scrubbing is hooked"))]
 #[must_use]
 pub(crate) fn minimap_click_to_line(
     click_y_px: f32,
@@ -396,6 +427,7 @@ pub(crate) fn minimap_click_to_line(
 }
 
 /// Computes a quantized 0..=4 visual density bucket for one slice of source lines.
+#[cfg_attr(not(test), allow(dead_code, reason = "Used by retained band helper"))]
 fn band_density(slice: &[&str]) -> u8 {
     let mut total_non_ws = 0_usize;
     for line in slice {
