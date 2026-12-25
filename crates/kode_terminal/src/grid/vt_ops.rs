@@ -237,6 +237,7 @@ impl VtSink for TermGrid {
             (1049, true) => self.switch_alternate(AlternateTransition::EnterAndSave),
             (1049, false) => self.switch_alternate(AlternateTransition::LeaveAndRestore),
             (25, enabled) => self.cursor_visible = enabled,
+            (2004, enabled) => self.bracketed_paste = enabled,
             _ => {}
         }
     }
@@ -260,6 +261,8 @@ impl VtSink for TermGrid {
         self.fg = super::DEFAULT_FG;
         self.bg = 0;
         self.attrs = 0;
+        self.active_link = None;
+        self.bracketed_paste = false;
         self.set_hyperlink(None);
         self.clear_scrollback();
         self.request_full_repaint();
