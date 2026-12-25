@@ -1,0 +1,390 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Overlay proportional scrollbars with hover widen/brighten styles and pure drag geometry.
+
+use kpui::kernel::RegisterError;
+use kpui::prelude::{
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutOverride, LayoutOverrideFlags,
+    LayoutStyle, NodeKey, PaintOverride, PaintStyle, Px, Sizing, SlotWriter, StyleEntry, StyleId,
+    TransitionSpec, ValueState, VariantSet,
+};
+use kpui::types::{Color, Corners, StateMask};
+
+use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::theme::{ThemeColors, rgba};
+
+/// Overlay scrollbar track hit width in logical pixels.
+pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
+/// Resting scrollbar thumb width in logical pixels (expands visually on hover via border).
+pub(crate) const SCROLLBAR_THUMB_WIDTH_PX: f32 = 4.0;
+/// Horizontal inset centering the 4px resting thumb inside the 8px overlay track.
+pub(crate) const SCROLLBAR_THUMB_INSET_PX: f32 =
+    (SCROLLBAR_TRACK_WIDTH_PX - SCROLLBAR_THUMB_WIDTH_PX) * 0.5;
+/// Minimum track height required before emitting a scrollbar.
+const MIN_TRACK_HEIGHT_PX: f32 = 16.0;
+/// Minimum proportional thumb height keeping short thumbs grabbable.
+const MIN_THUMB_HEIGHT_PX: f32 = 20.0;
+
+/// Scrollable workbench panes that host an overlay proportional scrollbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScrollPaneId {
+    Editor,
+    Explorer,
+    Search,
+    Commit,
+    Outline,
+    Diff,
+    GitGraph,
+    GitDetails,
+    Terminal,
+}
+
+impl ScrollPaneId {
+    /// All scrollable panes supported by the workbench overlay scrollbar system.
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Editor,
+        Self::Explorer,
+        Self::Search,
+        Self::Commit,
+        Self::Outline,
+        Self::Diff,
+        Self::GitGraph,
+        Self::GitDetails,
+        Self::Terminal,
+    ];
+
+    /// Returns a stable compact numeric identifier for route payloads.
+    #[must_use]
+    pub(crate) const fn raw(self) -> u64 {
+        match self {
+            Self::Editor => 0,
+            Self::Explorer => 1,
+            Self::Search => 2,
+            Self::Commit => 3,
+            Self::Outline => 4,
+            Self::Diff => 5,
+            Self::GitGraph => 6,
+            Self::GitDetails => 7,
+            Self::Terminal => 8,
+        }
+    }
+
+    /// Decodes a numeric pane identifier without panicking on unknown values.
+    #[must_use]
+    pub(crate) const fn from_raw(raw: u64) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Editor),
+            1 => Some(Self::Explorer),
+            2 => Some(Self::Search),
+            3 => Some(Self::Commit),
+            4 => Some(Self::Outline),
+            5 => Some(Self::Diff),
+            6 => Some(Self::GitGraph),
+            7 => Some(Self::GitDetails),
+            8 => Some(Self::Terminal),
+            _ => None,
+        }
+    }
+
+    /// Returns the stable semantic node key for this pane's overlay track container.
+    #[must_use]
+    pub(crate) const fn track_key(self) -> NodeKey {
+        NodeKey::from_str("kode/scrollbar/track").child(self.raw())
+    }
+
+    /// Returns the stable semantic node key for this pane's proportional thumb pill.
+    #[must_use]
+    pub(crate) const fn thumb_key(self) -> NodeKey {
+        NodeKey::from_str("kode/scrollbar/thumb").child(self.raw())
+    }
+}
+
+/// Wave 8.5 overlay scrollbar track and thumb style IDs for one appearance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScrollbarStyles {
+    pub(crate) track: StyleId,
+    pub(crate) thumb: StyleId,
+}
+
+impl ScrollbarStyles {
+    /// Registers an overlay track and hover-widening/brightening proportional thumb style.
+    pub(crate) fn register(
+        setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+        colors: ThemeColors,
+    ) -> Result<Self, RegisterError> {
+        let [r, g, b, _] = colors.text_dim.to_rgba8_premul();
+        let thumb_rest = rgba(r, g, b, 108);
+        let thumb_hover = rgba(r, g, b, 185);
+        let thumb_active = rgba(r, g, b, 232);
+        let track_hover = rgba(r, g, b, 26);
+
+        let track = intern(
+            setup,
+            StyleEntry::new()
+                .with_layout(
+                    LayoutStyle::new()
+                        .with_display(DisplayMode::Overlay)
+                        .with_width(Sizing::Fixed(Px(SCROLLBAR_TRACK_WIDTH_PX)))
+                        .with_height(Sizing::Grow {
+                            weight: 1.0,
+                            min: Some(Px(0.0)),
+                            max: None,
+                        }),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(Color::TRANSPARENT))
+                        .with_foreground(ColorVal::literal(thumb_rest))
+                        .with_corner_radii(Corners::all(Px(4.0))),
+                )
+                .with_variants(
+                    VariantSet::new().with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(track_hover))
+                            .with_foreground(ColorVal::literal(thumb_hover)),
+                    ),
+                )
+                .with_cursor(CursorIcon::Pointer)
+                .with_transition(TransitionSpec::fast()),
+        )?;
+
+        // Adding a 1px matching border on hover visually widens the 4px thumb to 6px
+        // without displacing sibling flow inside the 8px overlay track.
+        let thumb = intern(
+            setup,
+            StyleEntry::new()
+                .with_layout(
+                    LayoutStyle::new()
+                        .with_display(DisplayMode::FlexCol)
+                        .with_width(Sizing::Fixed(Px(SCROLLBAR_THUMB_WIDTH_PX)))
+                        .with_height(Sizing::Fixed(Px(MIN_THUMB_HEIGHT_PX))),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(thumb_rest))
+                        .with_foreground(ColorVal::INHERIT)
+                        .with_border_color(ColorVal::literal(thumb_rest))
+                        .with_border_widths(Edges::all(Px(0.0)))
+                        .with_corner_radii(Corners::all(Px(3.0))),
+                )
+                .with_variants(
+                    VariantSet::new()
+                        .with_rule(
+                            StateMask::HOVER,
+                            PaintOverride::new()
+                                .with_background(ColorVal::literal(thumb_hover))
+                                .with_border_color(ColorVal::literal(thumb_hover))
+                                .with_border_widths(Edges::all(Px(1.0))),
+                        )
+                        .with_rule(
+                            StateMask::ACTIVE,
+                            PaintOverride::new()
+                                .with_background(ColorVal::literal(thumb_active))
+                                .with_border_color(ColorVal::literal(thumb_active))
+                                .with_border_widths(Edges::all(Px(1.0))),
+                        ),
+                )
+                .with_cursor(CursorIcon::Pointer)
+                .with_transition(TransitionSpec::fast()),
+        )?;
+
+        Ok(Self { track, thumb })
+    }
+}
+
+/// Pure proportional thumb metrics shared by emission, track clicks, and drag gestures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollbarThumb {
+    pub(crate) top_px: f32,
+    pub(crate) height_px: f32,
+    pub(crate) max_offset: usize,
+    pub(crate) max_travel_px: f32,
+}
+
+/// Computes the proportional thumb geometry, returning `None` when content fits in view.
+#[must_use]
+pub(crate) fn compute_thumb(
+    offset: usize,
+    visible_rows: usize,
+    total_rows: usize,
+    track_height_px: f32,
+) -> Option<ScrollbarThumb> {
+    let visible = visible_rows.max(1);
+    if total_rows <= visible
+        || !track_height_px.is_finite()
+        || track_height_px <= MIN_TRACK_HEIGHT_PX
+    {
+        return None;
+    }
+    let max_offset = total_rows.saturating_sub(visible);
+    let ratio = (visible as f32 / total_rows as f32).clamp(0.0, 1.0);
+    let min_thumb = MIN_THUMB_HEIGHT_PX.min(track_height_px);
+    let height_px = (track_height_px * ratio).clamp(min_thumb, track_height_px);
+    let max_travel_px = (track_height_px - height_px).max(0.0);
+    let progress = (offset.min(max_offset) as f32 / max_offset.max(1) as f32).clamp(0.0, 1.0);
+    let top_px = max_travel_px * progress;
+    Some(ScrollbarThumb {
+        top_px,
+        height_px,
+        max_offset,
+        max_travel_px,
+    })
+}
+
+/// Computes the page-step target row offset when clicking above or below the thumb.
+#[must_use]
+pub(crate) fn track_click_target_offset(
+    click_y_px: f32,
+    thumb: ScrollbarThumb,
+    visible_rows: usize,
+    current_offset: usize,
+) -> usize {
+    let clamped_current = current_offset.min(thumb.max_offset);
+    if !click_y_px.is_finite() || thumb.max_offset == 0 {
+        return clamped_current;
+    }
+    let page = visible_rows.max(1);
+    if click_y_px < thumb.top_px {
+        clamped_current.saturating_sub(page)
+    } else if click_y_px > thumb.top_px + thumb.height_px {
+        clamped_current.saturating_add(page).min(thumb.max_offset)
+    } else {
+        clamped_current
+    }
+}
+
+/// Maps a thumb drag pointer position and grab offset inside the thumb to a clamped row offset.
+#[must_use]
+pub(crate) fn drag_thumb_to_offset(
+    grab_y_px: f32,
+    pointer_y_px: f32,
+    thumb: ScrollbarThumb,
+    total_rows: usize,
+    visible_rows: usize,
+) -> usize {
+    let max_offset = total_rows.saturating_sub(visible_rows.max(1));
+    if !grab_y_px.is_finite()
+        || !pointer_y_px.is_finite()
+        || max_offset == 0
+        || thumb.max_travel_px <= f32::EPSILON
+    {
+        return 0;
+    }
+    let desired_top = (pointer_y_px - grab_y_px).clamp(0.0, thumb.max_travel_px);
+    let progress = (desired_top / thumb.max_travel_px).clamp(0.0, 1.0);
+    (progress * max_offset as f32)
+        .round()
+        .clamp(0.0, max_offset as f32) as usize
+}
+
+/// Emits an out-of-flow overlay track and proportional thumb positioned via `LayoutOverride`.
+///
+/// The track consumes zero flex flow width because it uses `OVERLAY_OFFSET` relative to
+/// the parent pane's content origin. The thumb sets both `FIXED_H` and `OVERLAY_OFFSET`
+/// so its height and vertical position track live scroll offsets without style churn.
+pub(crate) fn emit_overlay_scrollbar(
+    writer: &mut SlotWriter,
+    styles: &ScrollbarStyles,
+    pane: ScrollPaneId,
+    thumb: ScrollbarThumb,
+    track_offset_x_px: f32,
+    track_height_px: f32,
+) {
+    let track_flags = LayoutOverrideFlags::FIXED_W
+        | LayoutOverrideFlags::FIXED_H
+        | LayoutOverrideFlags::OVERLAY_OFFSET;
+    let Some(track_override) = LayoutOverride::new_checked(
+        SCROLLBAR_TRACK_WIDTH_PX,
+        track_height_px,
+        track_offset_x_px,
+        0.0,
+        track_flags,
+    )
+    .ok() else {
+        return;
+    };
+    let thumb_flags = LayoutOverrideFlags::FIXED_H | LayoutOverrideFlags::OVERLAY_OFFSET;
+    let Some(thumb_override) = LayoutOverride::new_checked(
+        0.0,
+        thumb.height_px,
+        SCROLLBAR_THUMB_INSET_PX,
+        thumb.top_px,
+        thumb_flags,
+    )
+    .ok() else {
+        return;
+    };
+
+    writer.begin_container(pane.track_key(), styles.track);
+    writer.set_layout_override(track_override);
+    writer.begin_container(pane.thumb_key(), styles.thumb);
+    writer.set_layout_override(thumb_override);
+    writer.end();
+    writer.end();
+}
+
+fn intern(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    entry: StyleEntry,
+) -> Result<StyleId, RegisterError> {
+    setup
+        .intern_style(entry)
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_pane_id_round_trips_and_keys_are_unique() {
+        let mut keys = std::collections::HashSet::new();
+        for pane in ScrollPaneId::ALL {
+            assert_eq!(ScrollPaneId::from_raw(pane.raw()), Some(pane));
+            assert!(keys.insert(pane.track_key()));
+            assert!(keys.insert(pane.thumb_key()));
+        }
+        assert_eq!(ScrollPaneId::from_raw(99), None);
+    }
+
+    #[test]
+    fn compute_thumb_handles_fit_overflow_and_invalid_inputs() {
+        assert!(compute_thumb(0, 20, 20, 200.0).is_none());
+        assert!(compute_thumb(0, 20, 10, 200.0).is_none());
+        assert!(compute_thumb(0, 10, 100, f32::NAN).is_none());
+        assert!(compute_thumb(0, 10, 100, 12.0).is_none());
+
+        let mid = compute_thumb(40, 20, 100, 200.0)
+            .unwrap_or_else(|| panic!("expected thumb for overflow"));
+        assert!((mid.height_px - 40.0).abs() < 0.01);
+        assert_eq!(mid.max_offset, 80);
+        assert!((mid.max_travel_px - 160.0).abs() < 0.01);
+        assert!((mid.top_px - 80.0).abs() < 0.01);
+
+        // Huge document enforces minimum 20px thumb height.
+        let tiny = compute_thumb(99_999, 10, 10_000, 200.0)
+            .unwrap_or_else(|| panic!("expected min-height thumb"));
+        assert!((tiny.height_px - MIN_THUMB_HEIGHT_PX).abs() < 0.01);
+        assert!((tiny.top_px - 180.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn track_click_and_thumb_drag_map_offsets_accurately() {
+        let thumb = compute_thumb(40, 20, 100, 200.0)
+            .unwrap_or_else(|| panic!("expected thumb for interaction tests"));
+        // Click above thumb pages up by visible_rows (20).
+        assert_eq!(track_click_target_offset(10.0, thumb, 20, 40), 20);
+        // Click inside thumb leaves offset unchanged.
+        assert_eq!(track_click_target_offset(95.0, thumb, 20, 40), 40);
+        // Click below thumb pages down and clamps at max_offset (80).
+        assert_eq!(track_click_target_offset(190.0, thumb, 20, 70), 80);
+
+        // Dragging thumb to top, midpoint, and beyond bottom maps to 0, 40, and 80.
+        assert_eq!(drag_thumb_to_offset(10.0, 0.0, thumb, 100, 20), 0);
+        assert_eq!(drag_thumb_to_offset(10.0, 90.0, thumb, 100, 20), 40);
+        assert_eq!(drag_thumb_to_offset(10.0, 400.0, thumb, 100, 20), 80);
+        assert_eq!(drag_thumb_to_offset(f32::NAN, 50.0, thumb, 100, 20), 0);
+    }
+}
