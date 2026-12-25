@@ -180,13 +180,16 @@ pub(super) fn raw_string_open(
     None
 }
 
-/// Finds Python or TOML triple-quoted string openers, including Python string prefixes.
+/// Finds Python, TOML, or Kotlin triple-quoted string openers, including Python string prefixes.
 pub(super) fn triple_string_open(
     language: Language,
     bytes: &[u8],
     cursor: usize,
 ) -> Option<(usize, u8)> {
-    if !matches!(language, Language::Python | Language::Toml) {
+    if !matches!(
+        language,
+        Language::Python | Language::Toml | Language::Kotlin
+    ) {
         return None;
     }
     let mut quote = cursor;
@@ -196,7 +199,12 @@ pub(super) fn triple_string_open(
         }
     }
     let delimiter = *bytes.get(quote)?;
-    (matches!(delimiter, b'\'' | b'"')
+    let valid_quote = if language == Language::Kotlin {
+        delimiter == b'"'
+    } else {
+        matches!(delimiter, b'\'' | b'"')
+    };
+    (valid_quote
         && bytes.get(quote + 1) == Some(&delimiter)
         && bytes.get(quote + 2) == Some(&delimiter))
     .then_some((quote, delimiter))
@@ -253,7 +261,7 @@ pub(super) fn scan_fence_close(bytes: &[u8], marker: u32) -> (usize, bool) {
     (bytes.len(), cursor - start >= minimum)
 }
 
-/// Scans an HTML tag and separates quoted attribute values into string spans.
+/// Scans an HTML or XML tag and separates quoted attribute values into string spans.
 pub(super) fn scan_html_tag(bytes: &[u8], start: usize, out: &mut Vec<HighlightSpan>) -> usize {
     let end = scan_tag(bytes, start);
     let mut cursor = start;
@@ -278,6 +286,43 @@ pub(super) fn scan_html_tag(bytes: &[u8], start: usize, out: &mut Vec<HighlightS
         }
     }
     end
+}
+
+/// Detects an unquoted YAML mapping key starting at `cursor` (after indentation or `- `).
+pub(super) fn scan_yaml_key(bytes: &[u8], cursor: usize) -> Option<usize> {
+    let mut prefix = 0_usize;
+    while prefix < cursor && is_space(bytes[prefix]) {
+        prefix += 1;
+    }
+    let after_dash = if bytes.get(prefix) == Some(&b'-')
+        && bytes.get(prefix + 1).is_some_and(|byte| is_space(*byte))
+    {
+        let mut idx = prefix + 1;
+        while idx < cursor && is_space(bytes[idx]) {
+            idx += 1;
+        }
+        idx
+    } else {
+        prefix
+    };
+    if cursor != prefix && cursor != after_dash {
+        return None;
+    }
+    let first = *bytes.get(cursor)?;
+    if !(first.is_ascii_alphanumeric() || first == b'_' || first == b'.') {
+        return None;
+    }
+    let mut end = cursor + 1;
+    while end < bytes.len()
+        && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'.' | b'-'))
+    {
+        end += 1;
+    }
+    (bytes.get(end) == Some(&b':')
+        && bytes
+            .get(end + 1)
+            .is_none_or(|next| next.is_ascii_whitespace()))
+    .then_some(end)
 }
 
 /// Scans an HTML tag through its next `>` delimiter.

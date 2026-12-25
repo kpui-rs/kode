@@ -1,0 +1,271 @@
+// @author kongweiguang
+
+//! Focused unit tests for the expanded built-in languages and pure editing ergonomics helpers.
+
+use crate::{
+    FastLexer, Language, LexerState, SyntaxBackend, TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_NUMBER,
+    TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE, auto_indent_after_newline, closing_pair_for,
+    comment_prefix_for, find_matching_bracket, toggle_line_comments, word_bounds_at,
+};
+
+/// Verifies every new language resolves via `from_path` and keeps XML/SVG separate from HTML.
+#[test]
+fn new_languages_resolve_expected_paths_and_ids() {
+    let cases = [
+        ("Main.java", Language::Java, "java"),
+        ("App.kt", Language::Kotlin, "kotlin"),
+        ("build.gradle.kts", Language::Kotlin, "kotlin"),
+        ("config.xml", Language::Xml, "xml"),
+        ("schema.xsd", Language::Xml, "xml"),
+        ("transform.xsl", Language::Xml, "xml"),
+        ("icon.svg", Language::Xml, "xml"),
+        ("project.pom", Language::Xml, "xml"),
+        ("pom.xml", Language::Xml, "xml"),
+        ("ci.yml", Language::Yaml, "yaml"),
+        ("docker-compose.yaml", Language::Yaml, "yaml"),
+        (".gitignore", Language::GitIgnore, "gitignore"),
+        (".dockerignore", Language::GitIgnore, "gitignore"),
+        (".editorconfig", Language::GitIgnore, "gitignore"),
+        ("index.html", Language::Html, "html"),
+        ("page.htm", Language::Html, "html"),
+        ("doc.xhtml", Language::Html, "html"),
+    ];
+    for (path, expected, expected_id) in cases {
+        let resolved = Language::from_path(path);
+        assert_eq!(resolved, Some(expected), "{path}");
+        assert_eq!(resolved.map(Language::id), Some(expected_id), "{path}");
+    }
+    assert_eq!(Language::ALL.len(), 24);
+}
+
+/// Checks distinct token roles produced by `FastLexer` for each of the five new languages.
+#[test]
+fn fast_lexer_emits_distinct_roles_for_new_languages() {
+    let java_spans = lex_all(
+        Language::Java,
+        "// line\n/* block */\npublic class Demo {\n  String s = \"hi\";\n  int n = 42;\n}",
+    );
+    assert!(has_kind(&java_spans, TOKEN_COMMENT));
+    assert!(has_kind(&java_spans, TOKEN_KEYWORD));
+    assert!(has_kind(&java_spans, TOKEN_TYPE));
+    assert!(has_kind(&java_spans, TOKEN_STRING));
+    assert!(has_kind(&java_spans, TOKEN_NUMBER));
+
+    let kotlin_spans = lex_all(
+        Language::Kotlin,
+        "// note\n/* outer /* nested */ still */\nfun greet(name: String) = \"\"\"hi\"\"\" + 7",
+    );
+    assert!(has_kind(&kotlin_spans, TOKEN_COMMENT));
+    assert!(has_kind(&kotlin_spans, TOKEN_KEYWORD));
+    assert!(has_kind(&kotlin_spans, TOKEN_TYPE));
+    assert!(has_kind(&kotlin_spans, TOKEN_STRING));
+    assert!(has_kind(&kotlin_spans, TOKEN_NUMBER));
+
+    let xml_spans = lex_all(
+        Language::Xml,
+        "<!-- note\nstill comment -->\n<item id=\"42\">body</item>",
+    );
+    assert!(has_kind(&xml_spans, TOKEN_COMMENT));
+    assert!(has_kind(&xml_spans, TOKEN_TAG));
+    assert!(has_kind(&xml_spans, TOKEN_STRING));
+
+    let yaml_spans = lex_all(
+        Language::Yaml,
+        "# header\nname: \"kode\"\nretries: 3\nenabled: true\n- key: false",
+    );
+    assert!(has_kind(&yaml_spans, TOKEN_COMMENT));
+    assert!(has_kind(&yaml_spans, TOKEN_TAG));
+    assert!(has_kind(&yaml_spans, TOKEN_STRING));
+    assert!(has_kind(&yaml_spans, TOKEN_NUMBER));
+    assert!(has_kind(&yaml_spans, TOKEN_KEYWORD));
+
+    let ignore_spans = lex_all(Language::GitIgnore, "# build output\ntarget/\n!keep.log");
+    assert!(has_kind(&ignore_spans, TOKEN_COMMENT));
+    assert!(has_kind(&ignore_spans, TOKEN_TAG));
+    assert!(has_kind(&ignore_spans, TOKEN_KEYWORD));
+}
+
+/// Validates ASCII, CJK, whitespace, punctuation, mid-char clamping, and EOF word bounds.
+#[test]
+fn word_bounds_handles_ascii_cjk_punctuation_and_eof() {
+    assert_eq!(word_bounds_at("", 0), (0, 0));
+
+    let ascii = "let foo_bar = 42;";
+    assert_eq!(slice_bounds(ascii, 4), "foo_bar");
+    assert_eq!(slice_bounds(ascii, 7), "foo_bar");
+    assert_eq!(slice_bounds(ascii, 11), " ");
+    assert_eq!(slice_bounds(ascii, 16), ";");
+    assert_eq!(slice_bounds(ascii, ascii.len()), ";");
+    assert_eq!(slice_bounds("hello_world", 99), "hello_world");
+
+    let cjk = "你好，世界abc";
+    let world_start = "你好，".len();
+    assert_eq!(slice_bounds(cjk, 1), "你好");
+    assert_eq!(slice_bounds(cjk, "你好".len()), "，");
+    assert_eq!(slice_bounds(cjk, world_start + 1), "世界");
+    assert_eq!(slice_bounds(cjk, cjk.len()), "abc");
+
+    let punct = "a===b";
+    assert_eq!(slice_bounds(punct, 1), "===");
+}
+
+/// Checks bracket matching for adjacent carets, nesting, strings, comments, and mismatches.
+#[test]
+fn find_matching_bracket_handles_nesting_trivia_and_bounds() {
+    let nested = "fn f(a: [i32; 2]) { let s = \"}\"; /* ) */ }";
+    let open_brace = nested.find('{').unwrap();
+    let close_brace = nested.rfind('}').unwrap();
+    assert_eq!(
+        find_matching_bracket(nested, open_brace),
+        Some((open_brace, close_brace))
+    );
+    assert_eq!(
+        find_matching_bracket(nested, open_brace + 1),
+        Some((open_brace, close_brace))
+    );
+    assert_eq!(
+        find_matching_bracket(nested, close_brace + 1),
+        Some((open_brace, close_brace))
+    );
+
+    let open_paren = nested.find('(').unwrap();
+    let close_paren = nested.find(')').unwrap();
+    let open_sq = nested.find('[').unwrap();
+    let close_sq = nested.find(']').unwrap();
+    assert_eq!(
+        find_matching_bracket(nested, open_paren),
+        Some((open_paren, close_paren))
+    );
+    // Caret immediately before `)` follows `]` so char-before-caret wins.
+    assert_eq!(
+        find_matching_bracket(nested, close_paren),
+        Some((open_sq, close_sq))
+    );
+    assert_eq!(
+        find_matching_bracket(nested, close_paren + 1),
+        Some((open_paren, close_paren))
+    );
+    assert_eq!(
+        find_matching_bracket(nested, open_sq),
+        Some((open_sq, close_sq))
+    );
+
+    let in_string = "let s = \"(hi)\";";
+    let str_open = in_string.find('(').unwrap();
+    let str_close = in_string.find(')').unwrap();
+    assert_eq!(
+        find_matching_bracket(in_string, str_open),
+        Some((str_open, str_close))
+    );
+    assert_eq!(
+        find_matching_bracket(in_string, str_close + 1),
+        Some((str_open, str_close))
+    );
+
+    let lifetime = "fn g<'a>(x: &'a str) { }";
+    assert_eq!(
+        find_matching_bracket(lifetime, lifetime.find('(').unwrap()),
+        Some((lifetime.find('(').unwrap(), lifetime.find(')').unwrap()))
+    );
+
+    assert_eq!(find_matching_bracket("([)]", 0), None);
+    assert_eq!(find_matching_bracket("plain text", 3), None);
+    assert_eq!(find_matching_bracket("(", 0), None);
+}
+
+/// Checks indentation preservation and block-opener indents for spaces and tabs.
+#[test]
+fn auto_indent_after_newline_preserves_and_indents_blocks() {
+    assert_eq!(auto_indent_after_newline("", 4), "");
+    assert_eq!(auto_indent_after_newline("    let x = 1;", 4), "    ");
+    assert_eq!(auto_indent_after_newline("    fn f() {   ", 4), "        ");
+    assert_eq!(auto_indent_after_newline("  items = [", 2), "    ");
+    assert_eq!(auto_indent_after_newline("  call(", 2), "    ");
+    assert_eq!(auto_indent_after_newline("    if ready:", 4), "        ");
+    assert_eq!(auto_indent_after_newline("\tservice:", 4), "\t\t");
+}
+
+/// Verifies comment delimiters, uniform comment/uncomment rules, and blank-line handling.
+#[test]
+fn comment_prefix_and_toggle_line_comments_round_trip() {
+    assert_eq!(comment_prefix_for(None), None);
+    assert_eq!(comment_prefix_for(Some(Language::Rust)), Some(("// ", "")));
+    assert_eq!(comment_prefix_for(Some(Language::Java)), Some(("// ", "")));
+    assert_eq!(
+        comment_prefix_for(Some(Language::Kotlin)),
+        Some(("// ", ""))
+    );
+    assert_eq!(comment_prefix_for(Some(Language::Yaml)), Some(("# ", "")));
+    assert_eq!(
+        comment_prefix_for(Some(Language::GitIgnore)),
+        Some(("# ", ""))
+    );
+    assert_eq!(comment_prefix_for(Some(Language::Sql)), Some(("-- ", "")));
+    assert_eq!(
+        comment_prefix_for(Some(Language::Xml)),
+        Some(("<!-- ", " -->"))
+    );
+    assert_eq!(comment_prefix_for(Some(Language::Markdown)), None);
+
+    let mixed = ["    let a = 1;", "", "        // already"];
+    let commented = toggle_line_comments(&mixed, "// ", "");
+    assert_eq!(
+        commented,
+        vec!["    // let a = 1;", "", "    //     // already"]
+    );
+    let refs: Vec<&str> = commented.iter().map(String::as_str).collect();
+    assert_eq!(
+        toggle_line_comments(&refs, "// ", ""),
+        vec!["    let a = 1;", "", "        // already"]
+    );
+
+    let xml = ["  <a>", "    <b/>", "  </a>"];
+    let xml_commented = toggle_line_comments(&xml, "<!-- ", " -->");
+    assert_eq!(
+        xml_commented,
+        vec!["  <!-- <a> -->", "  <!--   <b/> -->", "  <!-- </a> -->"]
+    );
+    let xml_refs: Vec<&str> = xml_commented.iter().map(String::as_str).collect();
+    assert_eq!(
+        toggle_line_comments(&xml_refs, "<!-- ", " -->"),
+        vec!["  <a>", "    <b/>", "  </a>"]
+    );
+
+    assert_eq!(
+        toggle_line_comments(&["", "   "], "// ", ""),
+        vec!["", "   "]
+    );
+}
+
+/// Confirms auto-closing pairs for brackets and quotes only.
+#[test]
+fn closing_pair_maps_supported_delimiters() {
+    assert_eq!(closing_pair_for('('), Some(')'));
+    assert_eq!(closing_pair_for('['), Some(']'));
+    assert_eq!(closing_pair_for('{'), Some('}'));
+    assert_eq!(closing_pair_for('"'), Some('"'));
+    assert_eq!(closing_pair_for('\''), Some('\''));
+    assert_eq!(closing_pair_for('a'), None);
+    assert_eq!(closing_pair_for(')'), None);
+}
+
+fn slice_bounds(line: &str, offset: usize) -> &str {
+    let (start, end) = word_bounds_at(line, offset);
+    &line[start..end]
+}
+
+fn lex_all(language: Language, text: &str) -> Vec<u16> {
+    let lexer = FastLexer::new(language);
+    let mut state = LexerState::INITIAL;
+    let mut kinds = Vec::new();
+    for line in text.lines() {
+        let mut spans = Vec::new();
+        state = lexer.tokenize_line(line, state, &mut spans);
+        kinds.extend(spans.into_iter().map(|span| span.token_kind));
+    }
+    kinds
+}
+
+fn has_kind(kinds: &[u16], expected: u16) -> bool {
+    kinds.contains(&expected)
+}

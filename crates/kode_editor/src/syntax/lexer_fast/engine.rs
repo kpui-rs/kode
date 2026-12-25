@@ -5,13 +5,13 @@
 use super::language::{Language, is_keyword, is_type};
 use crate::{
     HighlightSpan, LexerState, TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER,
-    TOKEN_STRING, TOKEN_TYPE,
+    TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
 };
 use helpers::{
     QuotePosition, char_width, continue_string, fragment_boundary, has_char_close,
     is_ident_continue, is_ident_start, is_space, push_span, raw_string_open, scan_block_comment,
     scan_fence_close, scan_fence_open, scan_html_tag, scan_quoted, scan_raw, scan_triple,
-    scan_until, starts_line_comment, starts_with, triple_string_open,
+    scan_until, scan_yaml_key, starts_line_comment, starts_with, triple_string_open,
 };
 
 mod helpers;
@@ -38,21 +38,7 @@ pub(super) fn tokenize_fragment(
     let mut cursor = 0_usize;
     let state = state_in.0;
     if language == Language::Markdown {
-        if state & MODE_MASK == MODE_MARKDOWN_FENCE {
-            let (end, closes) = scan_fence_close(bytes, state >> AUX_SHIFT);
-            if end > 0 {
-                push_span(out, 0, end, TOKEN_MARKDOWN_CODE);
-            }
-            return if closes {
-                LexerState::INITIAL
-            } else {
-                state_in
-            };
-        }
-        if let Some((end, marker)) = scan_fence_open(bytes) {
-            push_span(out, 0, end, TOKEN_MARKDOWN_CODE);
-            return LexerState(MODE_MARKDOWN_FENCE | (marker << AUX_SHIFT));
-        }
+        return tokenize_markdown_line(bytes, state_in, out);
     }
     if state & MODE_MASK == MODE_BLOCK {
         let depth = (state >> AUX_SHIFT).max(1);
@@ -84,14 +70,8 @@ pub(super) fn tokenize_fragment(
             cursor += 1;
             continue;
         }
-        if language == Language::Markdown {
-            let end = bytes.len();
-            if bytes.get(cursor) == Some(&b'#') || starts_with(bytes, cursor, b"[") {
-                push_span(out, cursor, end, TOKEN_KEYWORD);
-            }
-            break;
-        }
-        if language == Language::Html && starts_with(bytes, cursor, b"<!--") {
+        if matches!(language, Language::Html | Language::Xml) && starts_with(bytes, cursor, b"<!--")
+        {
             let (end, closed) = scan_until(bytes, cursor, b"-->");
             push_span(out, cursor, end, TOKEN_COMMENT);
             if !closed {
@@ -102,6 +82,15 @@ pub(super) fn tokenize_fragment(
         }
         if starts_line_comment(language, bytes, cursor) {
             push_span(out, cursor, bytes.len(), TOKEN_COMMENT);
+            break;
+        }
+        if language == Language::GitIgnore {
+            let kind = if cursor == 0 && bytes[cursor] == b'!' {
+                TOKEN_KEYWORD
+            } else {
+                TOKEN_TAG
+            };
+            push_span(out, cursor, bytes.len(), kind);
             break;
         }
         if starts_with(bytes, cursor, b"/*") {
@@ -172,8 +161,15 @@ pub(super) fn tokenize_fragment(
             cursor = end;
             continue;
         }
-        if language == Language::Html && bytes[cursor] == b'<' {
+        if matches!(language, Language::Html | Language::Xml) && bytes[cursor] == b'<' {
             cursor = scan_html_tag(bytes, cursor, out);
+            continue;
+        }
+        if language == Language::Yaml
+            && let Some(key_end) = scan_yaml_key(bytes, cursor)
+        {
+            push_span(out, cursor, key_end, TOKEN_TAG);
+            cursor = key_end;
             continue;
         }
         if bytes[cursor].is_ascii_digit() {
@@ -206,6 +202,36 @@ pub(super) fn tokenize_fragment(
             continue;
         }
         cursor += char_width(bytes, cursor);
+    }
+    LexerState::INITIAL
+}
+
+/// Scans one Markdown fragment, tracking fenced code blocks across line boundaries.
+fn tokenize_markdown_line(
+    bytes: &[u8],
+    state_in: LexerState,
+    out: &mut Vec<HighlightSpan>,
+) -> LexerState {
+    let state = state_in.0;
+    if state & MODE_MASK == MODE_MARKDOWN_FENCE {
+        let (end, closes) = scan_fence_close(bytes, state >> AUX_SHIFT);
+        if end > 0 {
+            push_span(out, 0, end, TOKEN_MARKDOWN_CODE);
+        }
+        return if closes {
+            LexerState::INITIAL
+        } else {
+            state_in
+        };
+    }
+    if let Some((end, marker)) = scan_fence_open(bytes) {
+        push_span(out, 0, end, TOKEN_MARKDOWN_CODE);
+        return LexerState(MODE_MARKDOWN_FENCE | (marker << AUX_SHIFT));
+    }
+    if let Some(cursor) = bytes.iter().position(|byte| !is_space(*byte))
+        && (bytes[cursor] == b'#' || starts_with(bytes, cursor, b"["))
+    {
+        push_span(out, cursor, bytes.len(), TOKEN_KEYWORD);
     }
     LexerState::INITIAL
 }

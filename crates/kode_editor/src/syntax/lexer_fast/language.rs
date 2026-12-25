@@ -24,10 +24,16 @@ pub enum Language {
     Python,
     /// Go source files.
     Go,
+    /// Java source files.
+    Java,
+    /// Kotlin source and script files.
+    Kotlin,
     /// JSON and JSON-with-comments files.
     Json,
     /// TOML configuration files.
     Toml,
+    /// YAML configuration files.
+    Yaml,
     /// Markdown documents.
     Markdown,
     /// POSIX and common interactive shell scripts.
@@ -36,8 +42,12 @@ pub enum Language {
     Sql,
     /// CSS and compatible stylesheet files.
     Css,
-    /// HTML and XML documents.
+    /// HTML documents.
     Html,
+    /// XML documents and schema/stylesheet/vector variants.
+    Xml,
+    /// Ignore and editor configuration files using hash comments.
+    GitIgnore,
     /// Docker build instructions.
     Dockerfile,
     /// Make and GNU Make build descriptions.
@@ -48,7 +58,7 @@ pub enum Language {
 
 impl Language {
     /// Stable built-in language inventory used to seed a grammar registry.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 24] = [
         Self::Rust,
         Self::C,
         Self::Cpp,
@@ -58,13 +68,18 @@ impl Language {
         Self::Tsx,
         Self::Python,
         Self::Go,
+        Self::Java,
+        Self::Kotlin,
         Self::Json,
         Self::Toml,
+        Self::Yaml,
         Self::Markdown,
         Self::Shell,
         Self::Sql,
         Self::Css,
         Self::Html,
+        Self::Xml,
+        Self::GitIgnore,
         Self::Dockerfile,
         Self::Makefile,
         Self::CMake,
@@ -83,7 +98,9 @@ impl Language {
             _ if lower.starts_with("dockerfile.") => return Some(Self::Dockerfile),
             "makefile" | "gnumakefile" | "bsdmakefile" => return Some(Self::Makefile),
             "cmakelists.txt" => return Some(Self::CMake),
+            "pom.xml" => return Some(Self::Xml),
             ".bashrc" | ".zshrc" => return Some(Self::Shell),
+            ".gitignore" | ".dockerignore" | ".editorconfig" => return Some(Self::GitIgnore),
             _ => {}
         }
         let extension = lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
@@ -97,13 +114,17 @@ impl Language {
             "tsx" => Some(Self::Tsx),
             "py" | "pyi" => Some(Self::Python),
             "go" => Some(Self::Go),
+            "java" => Some(Self::Java),
+            "kt" | "kts" => Some(Self::Kotlin),
             "json" | "jsonc" => Some(Self::Json),
             "toml" => Some(Self::Toml),
+            "yml" | "yaml" => Some(Self::Yaml),
             "md" | "markdown" | "mdx" => Some(Self::Markdown),
             "sh" | "bash" | "zsh" | "fish" => Some(Self::Shell),
             "sql" => Some(Self::Sql),
             "css" | "scss" | "less" => Some(Self::Css),
-            "html" | "htm" | "xml" | "xhtml" | "svg" => Some(Self::Html),
+            "html" | "htm" | "xhtml" => Some(Self::Html),
+            "xml" | "xsd" | "xsl" | "svg" | "pom" => Some(Self::Xml),
             "cmake" => Some(Self::CMake),
             _ => None,
         }
@@ -122,13 +143,18 @@ impl Language {
             Self::Tsx => "tsx",
             Self::Python => "python",
             Self::Go => "go",
+            Self::Java => "java",
+            Self::Kotlin => "kotlin",
             Self::Json => "json",
             Self::Toml => "toml",
+            Self::Yaml => "yaml",
             Self::Markdown => "markdown",
             Self::Shell => "shell",
             Self::Sql => "sql",
             Self::Css => "css",
             Self::Html => "html",
+            Self::Xml => "xml",
+            Self::GitIgnore => "gitignore",
             Self::Dockerfile => "dockerfile",
             Self::Makefile => "makefile",
             Self::CMake => "cmake",
@@ -137,7 +163,7 @@ impl Language {
 
     /// Reports whether this language nests block comments.
     pub(super) const fn nests_block_comments(self) -> bool {
-        matches!(self, Self::Rust)
+        matches!(self, Self::Rust | Self::Kotlin)
     }
 
     /// Reports whether this language has C-style line comments.
@@ -147,6 +173,8 @@ impl Language {
             Self::Rust
                 | Self::C
                 | Self::Cpp
+                | Self::Java
+                | Self::Kotlin
                 | Self::JavaScript
                 | Self::TypeScript
                 | Self::Jsx
@@ -162,6 +190,8 @@ impl Language {
             self,
             Self::Python
                 | Self::Toml
+                | Self::Yaml
+                | Self::GitIgnore
                 | Self::Shell
                 | Self::Dockerfile
                 | Self::Makefile
@@ -229,9 +259,20 @@ pub(super) fn is_keyword(language: Language, word: &str) -> bool {
         Language::Go => {
             "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false"
         }
+        Language::Java => {
+            "abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for goto if implements import instanceof int interface long native new null package permits private protected public record return sealed short static strictfp super switch synchronized this throw throws transient true try var void volatile while"
+        }
+        Language::Kotlin => {
+            "abstract actual annotation as break by catch class companion const constructor continue crossinline data delegate do dynamic else enum expect external false final finally for fun get if import in infix init inline inner interface internal is lateinit noinline null object open operator out override package private protected public reified return sealed set super suspend tailrec this throw true try typealias typeof val var vararg when where while"
+        }
         Language::Json => "true false null",
         Language::Toml => "true false",
-        Language::Markdown => "",
+        Language::Yaml => "true false null yes no on off",
+        Language::Markdown
+        | Language::Css
+        | Language::Html
+        | Language::Xml
+        | Language::GitIgnore => "",
         Language::Shell => {
             "case do done elif else esac fi for function if in select then time until while"
         }
@@ -247,7 +288,6 @@ pub(super) fn is_keyword(language: Language, word: &str) -> bool {
         Language::Sql => {
             "all alter and as asc begin between by case cast check column commit constraint create cross current_date current_time database default delete desc distinct drop else end except exists false fetch for foreign from full grant group having in index inner insert intersect into is join left like limit not null offset on or order outer primary references right rollback select set table then true union unique update using values view when where with"
         }
-        Language::Css | Language::Html => "",
     };
     words.split_ascii_whitespace().any(|candidate| {
         candidate == word || (language == Language::Sql && candidate.eq_ignore_ascii_case(word))
@@ -256,78 +296,27 @@ pub(super) fn is_keyword(language: Language, word: &str) -> bool {
 
 /// Returns whether an identifier is a built-in type name in the selected language.
 pub(super) fn is_type(language: Language, word: &str) -> bool {
-    match language {
-        Language::Rust => matches!(
-            word,
-            "bool"
-                | "char"
-                | "str"
-                | "String"
-                | "Option"
-                | "Result"
-                | "Vec"
-                | "u8"
-                | "u16"
-                | "u32"
-                | "u64"
-                | "usize"
-                | "i8"
-                | "i16"
-                | "i32"
-                | "i64"
-                | "isize"
-                | "f32"
-                | "f64"
-        ),
-        Language::C | Language::Cpp => matches!(
-            word,
-            "bool"
-                | "char"
-                | "double"
-                | "float"
-                | "int"
-                | "long"
-                | "short"
-                | "size_t"
-                | "void"
-                | "wchar_t"
-        ),
-        Language::JavaScript | Language::TypeScript | Language::Jsx | Language::Tsx => matches!(
-            word,
-            "Array"
-                | "BigInt"
-                | "Boolean"
-                | "Date"
-                | "Map"
-                | "Number"
-                | "Object"
-                | "Promise"
-                | "Set"
-                | "String"
-                | "Symbol"
-                | "unknown"
-                | "never"
-        ),
-        Language::Python => matches!(
-            word,
-            "bool" | "dict" | "float" | "int" | "list" | "object" | "set" | "str" | "tuple"
-        ),
-        Language::Go => matches!(
-            word,
-            "bool"
-                | "byte"
-                | "complex128"
-                | "error"
-                | "float32"
-                | "float64"
-                | "int"
-                | "int64"
-                | "rune"
-                | "string"
-                | "uint"
-        ),
-        _ => false,
-    }
+    let types = match language {
+        Language::Rust => {
+            "bool char str String Option Result Vec u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64"
+        }
+        Language::C | Language::Cpp => "bool char double float int long short size_t void wchar_t",
+        Language::JavaScript | Language::TypeScript | Language::Jsx | Language::Tsx => {
+            "Array BigInt Boolean Date Map Number Object Promise Set String Symbol unknown never"
+        }
+        Language::Python => "bool dict float int list object set str tuple",
+        Language::Go => "bool byte complex128 error float32 float64 int int64 rune string uint",
+        Language::Java => {
+            "boolean byte char double float int long short void Boolean Double Integer List Long Map Object Optional Set String"
+        }
+        Language::Kotlin => {
+            "Any Boolean Byte Char Double Float Int List Long Map MutableList MutableMap MutableSet Nothing Set Short String Unit"
+        }
+        _ => return false,
+    };
+    types
+        .split_ascii_whitespace()
+        .any(|candidate| candidate == word)
 }
 
 #[cfg(test)]
@@ -341,7 +330,6 @@ mod tests {
         assert_eq!(Language::from_path("Makefile.custom"), None);
         assert_eq!(Language::from_path("README"), None);
         assert_eq!(Language::from_path("no_extension"), None);
-        assert_eq!(Language::from_path(".gitignore"), None);
 
         assert_eq!(
             LanguageResolution::from_path("file.xyz"),

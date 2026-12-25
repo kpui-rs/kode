@@ -13,7 +13,7 @@ impl LanguageDefinition {
         let mut definition = Self::new(language.id());
         add_comments(&mut definition, language);
         add_strings(&mut definition, language);
-        add_numbers(&mut definition);
+        add_numbers(&mut definition, language);
         add_language_rules(&mut definition, language);
         add_keywords(&mut definition, language);
         definition
@@ -51,6 +51,8 @@ fn add_comments(definition: &mut LanguageDefinition, language: Language) {
         Language::Rust
             | Language::C
             | Language::Cpp
+            | Language::Java
+            | Language::Kotlin
             | Language::JavaScript
             | Language::TypeScript
             | Language::Jsx
@@ -66,7 +68,7 @@ fn add_comments(definition: &mut LanguageDefinition, language: Language) {
             SemanticRole::Comment,
         );
     }
-    if language == Language::Html {
+    if matches!(language, Language::Html | Language::Xml) {
         add(
             definition,
             "html-comment",
@@ -78,7 +80,10 @@ fn add_comments(definition: &mut LanguageDefinition, language: Language) {
 
 /// Adds escaped string patterns without assigning theme-specific style identifiers.
 fn add_strings(definition: &mut LanguageDefinition, language: Language) {
-    if matches!(language, Language::Markdown | Language::Html) {
+    if matches!(
+        language,
+        Language::Markdown | Language::Html | Language::Xml | Language::GitIgnore
+    ) {
         return;
     }
     add(
@@ -107,7 +112,10 @@ fn add_strings(definition: &mut LanguageDefinition, language: Language) {
 }
 
 /// Adds a numeric-literal matcher shared by source and configuration grammars.
-fn add_numbers(definition: &mut LanguageDefinition) {
+fn add_numbers(definition: &mut LanguageDefinition, language: Language) {
+    if language == Language::GitIgnore {
+        return;
+    }
     add(
         definition,
         "number",
@@ -146,9 +154,20 @@ fn add_keywords(definition: &mut LanguageDefinition, language: Language) {
         Language::Go => {
             "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false"
         }
+        Language::Java => {
+            "abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for goto if implements import instanceof int interface long native new null package permits private protected public record return sealed short static strictfp super switch synchronized this throw throws transient true try var void volatile while"
+        }
+        Language::Kotlin => {
+            "abstract actual annotation as break by catch class companion const constructor continue crossinline data delegate do dynamic else enum expect external false final finally for fun get if import in infix init inline inner interface internal is lateinit noinline null object open operator out override package private protected public reified return sealed set super suspend tailrec this throw true try typealias typeof val var vararg when where while"
+        }
         Language::Json => "true false null",
         Language::Toml => "true false",
-        Language::Markdown => "",
+        Language::Yaml => "true false null yes no on off",
+        Language::Markdown
+        | Language::Css
+        | Language::Html
+        | Language::Xml
+        | Language::GitIgnore => "",
         Language::Shell => {
             "case do done elif else esac fi for function if in select then time until while"
         }
@@ -164,7 +183,6 @@ fn add_keywords(definition: &mut LanguageDefinition, language: Language) {
         Language::Sql => {
             "all alter and as asc begin between by case cast check column commit constraint create cross current_date current_time database default delete desc distinct drop else end except exists false fetch for foreign from full grant group having in index inner insert intersect into is join left like limit not null offset on or order outer primary references right rollback select set table then true union unique update using values view when where with"
         }
-        Language::Css | Language::Html => "",
     };
     if words.is_empty() {
         return;
@@ -179,8 +197,70 @@ fn add_keywords(definition: &mut LanguageDefinition, language: Language) {
     add(definition, "keyword", pattern, SemanticRole::Keyword);
 }
 
-/// Adds the language-specific markup and build-file rules that prevent generic-language fallback.
+/// Adds the language-specific markup, JVM, and build-file rules that prevent generic fallback.
 fn add_language_rules(definition: &mut LanguageDefinition, language: Language) {
+    if add_markup_and_config_rules(definition, language) {
+        return;
+    }
+    match language {
+        Language::Java => {
+            add(
+                definition,
+                "java-annotation",
+                r"@[A-Za-z_][A-Za-z0-9_.]*",
+                SemanticRole::Attribute,
+            );
+            add(
+                definition,
+                "java-type",
+                r"\b(?:Boolean|Double|Integer|List|Long|Map|Object|Optional|Set|String)\b",
+                SemanticRole::Type,
+            );
+        }
+        Language::Kotlin => {
+            add(
+                definition,
+                "kotlin-annotation",
+                r"@[A-Za-z_][A-Za-z0-9_.]*",
+                SemanticRole::Attribute,
+            );
+            add(
+                definition,
+                "kotlin-type",
+                r"\b(?:Any|Boolean|Byte|Char|Double|Float|Int|List|Long|Map|MutableList|MutableMap|MutableSet|Nothing|Set|Short|String|Unit)\b",
+                SemanticRole::Type,
+            );
+        }
+        Language::Dockerfile => add(
+            definition,
+            "docker-instruction",
+            r"(?im)^\s*(?:ADD|ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|FROM|HEALTHCHECK|LABEL|ONBUILD|RUN|SHELL|STOPSIGNAL|USER|VOLUME|WORKDIR)\b",
+            SemanticRole::Keyword,
+        ),
+        Language::Makefile => add(
+            definition,
+            "make-target",
+            r"(?m)^[^\s#:=]+\s*:",
+            SemanticRole::Label,
+        ),
+        Language::CMake => add(
+            definition,
+            "cmake-command",
+            r"(?i)\b(?:add_custom_command|add_custom_target|add_dependencies|add_executable|add_library|add_subdirectory|cmake_minimum_required|configure_file|find_package|include|install|message|project|set|target_link_libraries)\s*\(",
+            SemanticRole::Function,
+        ),
+        Language::Markdown => add(
+            definition,
+            "markdown-fence",
+            r"(?m)^\s*(?:```|~~~)[^\n]*",
+            SemanticRole::MarkdownCode,
+        ),
+        _ => {}
+    }
+}
+
+/// Adds rules for markup and configuration formats, returning `true` when matched.
+fn add_markup_and_config_rules(definition: &mut LanguageDefinition, language: Language) -> bool {
     match language {
         Language::Jsx => add(
             definition,
@@ -216,32 +296,49 @@ fn add_language_rules(definition: &mut LanguageDefinition, language: Language) {
                 SemanticRole::Attribute,
             );
         }
-        Language::Dockerfile => add(
+        Language::Xml => {
+            add(
+                definition,
+                "xml-tag",
+                r"</?[?!]?[A-Za-z][A-Za-z0-9_.:-]*",
+                SemanticRole::Tag,
+            );
+            add(
+                definition,
+                "xml-string",
+                r#""(?:\\.|[^"\\])*"?"#,
+                SemanticRole::String,
+            );
+            add(
+                definition,
+                "xml-attribute",
+                r"\b[A-Za-z_:][A-Za-z0-9_.:-]*\b",
+                SemanticRole::Attribute,
+            );
+        }
+        Language::Yaml => add(
             definition,
-            "docker-instruction",
-            r"(?im)^\s*(?:ADD|ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|FROM|HEALTHCHECK|LABEL|ONBUILD|RUN|SHELL|STOPSIGNAL|USER|VOLUME|WORKDIR)\b",
-            SemanticRole::Keyword,
+            "yaml-key",
+            r"(?m)^[ \t]*(?:-[ \t]+)?[A-Za-z0-9_.-]+:",
+            SemanticRole::Property,
         ),
-        Language::Makefile => add(
-            definition,
-            "make-target",
-            r"(?m)^[^\s#:=]+\s*:",
-            SemanticRole::Label,
-        ),
-        Language::CMake => add(
-            definition,
-            "cmake-command",
-            r"(?i)\b(?:add_custom_command|add_custom_target|add_dependencies|add_executable|add_library|add_subdirectory|cmake_minimum_required|configure_file|find_package|include|install|message|project|set|target_link_libraries)\s*\(",
-            SemanticRole::Function,
-        ),
-        Language::Markdown => add(
-            definition,
-            "markdown-fence",
-            r"(?m)^\s*(?:```|~~~)[^\n]*",
-            SemanticRole::MarkdownCode,
-        ),
-        _ => {}
+        Language::GitIgnore => {
+            add(
+                definition,
+                "gitignore-negation",
+                r"(?m)^![^\n]+",
+                SemanticRole::Keyword,
+            );
+            add(
+                definition,
+                "gitignore-pattern",
+                r"(?m)^[^\s#!\n][^\n]*",
+                SemanticRole::Tag,
+            );
+        }
+        _ => return false,
     }
+    true
 }
 
 /// Appends one named matcher in the default mode.
