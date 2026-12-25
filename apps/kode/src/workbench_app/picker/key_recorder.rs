@@ -212,8 +212,12 @@ impl KeyChordRecorderState {
         self.strokes.push(stroke);
         let candidate = self.chord_string();
         self.conflict_warning =
-            detect_binding_conflict(&candidate, when, &self.action_id, existing)
-                .map(|other| format!("Conflicts with {other}"));
+            detect_binding_conflict(&candidate, when, &self.action_id, existing).map(|other| {
+                crate::workbench_app::i18n::tr_args(
+                    "settings-key-conflict",
+                    &[("other", kode_core::i18n::ArgValue::Str(other))],
+                )
+            });
     }
 
     /// Formats the recorded 1- or 2-step chord string.

@@ -13,7 +13,7 @@ const MIN_TOOLBAR_PATH_CHARS: usize = 8;
 /// Maximum path character budget kept compact inside the single-row 34px toolbar.
 const MAX_TOOLBAR_PATH_CHARS: usize = 26;
 /// Estimated monospace character width used for toolbar path budgeting.
-const TOOLBAR_CHAR_WIDTH_PX: f32 = 7.4;
+use crate::workbench_app::chrome::tokens::TOOLBAR_CHAR_WIDTH_PX;
 
 /// Grapheme-aligned subslice of a single diff line with its original UTF-8 byte bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

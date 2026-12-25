@@ -8,7 +8,7 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use crate::workbench_app::emit::common::RenderContext;
 
 /// Height of each sticky file header inside the Combined Diff scroll stream.
-pub(crate) const COMBINED_STICKY_HEADER_PX: f32 = 28.0;
+pub(crate) use crate::workbench_app::chrome::tokens::COMBINED_STICKY_HEADER_PX;
 
 /// Metadata for one file section inside the Combined Diff tab.
 #[derive(Clone, Debug, PartialEq, Eq)]

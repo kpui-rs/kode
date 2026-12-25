@@ -24,7 +24,10 @@ use crate::workbench_app::{KodeWorkbench, WorkbenchApp};
 
 pub(crate) const WINDOW_TITLE: &str = "Kode";
 pub(crate) const DEFAULT_VIEWPORT: kpui::types::Size<kpui::prelude::Px> =
-    kpui::types::Size::new(kpui::prelude::Px(1280.0), kpui::prelude::Px(820.0));
+    kpui::types::Size::new(
+        kpui::prelude::Px(crate::workbench_app::chrome::tokens::DEFAULT_WINDOW_W),
+        kpui::prelude::Px(crate::workbench_app::chrome::tokens::DEFAULT_WINDOW_H),
+    );
 
 /// Holds the concrete runtime and controller handle so tests and automation inspect the same state.
 pub(crate) struct WorkbenchSession<H: HitTestHostExt> {
@@ -259,13 +262,13 @@ pub(crate) fn run_native_workbench_with_backend(
     };
     #[cfg(target_os = "windows")]
     let host = kpui::host::windows::WindowsRuntimeHost::new_with_backend(descriptor, startup_pref)
-        .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
+        .map_err(|error| format!("native KPUI window creation failed: {error}"))?; // I18N-ALLOW: startup host diagnostic
     #[cfg(target_os = "macos")]
     let host = kpui::host::macos::MacosRuntimeHost::new(descriptor)
-        .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
+        .map_err(|error| format!("native KPUI window creation failed: {error}"))?; // I18N-ALLOW: startup host diagnostic
     #[cfg(target_os = "linux")]
     let host = kpui::host::linux::LinuxRuntimeHost::new(descriptor)
-        .map_err(|error| format!("native KPUI window creation failed: {error}"))?;
+        .map_err(|error| format!("native KPUI window creation failed: {error}"))?; // I18N-ALLOW: startup host diagnostic
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = (settings, descriptor, root, cli_backend);

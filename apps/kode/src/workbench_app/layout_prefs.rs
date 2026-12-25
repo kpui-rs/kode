@@ -13,8 +13,7 @@ use kode_core::workbench::{JsonValue, JsoncParser};
 
 use crate::theme::metrics::{STRIPE_W, TOP_BAR};
 use crate::workbench_app::geometry::{
-    EDITOR_MIN_H, EDITOR_MIN_W, GIT_LOG_DEFAULT, LEFT_DOCK, LEFT_DOCK_MAX, LEFT_DOCK_MIN,
-    PANEL_GAP, RIGHT_DOCK, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN, TERMINAL_DEFAULT, TERMINAL_MIN,
+    EDITOR_MIN_H, GIT_LOG_DEFAULT, PANEL_GAP, TERMINAL_DEFAULT,
 };
 use crate::workbench_app::shell_state::{
     DIFF_TOOLBAR_HEIGHT_PX, STATUSBAR_HEIGHT_PX, SettingsState, SideDockVisibility,
@@ -28,52 +27,18 @@ pub(crate) struct GitPaneVisibility {
     pub(crate) details_visible: bool,
 }
 
-/// Mirrors `shell_state::drawer::SINGLE_DOCK_WIDTH_PX`.
-const SINGLE_DOCK_WIDTH_PX: f32 = 860.0;
-
-/// Default left side dock width in logical pixels.
-pub(crate) const DEFAULT_LEFT_DOCK_WIDTH_PX: f32 = LEFT_DOCK;
-/// Minimum left side dock width when visible in logical pixels.
-pub(crate) const MIN_LEFT_DOCK_WIDTH_PX: f32 = LEFT_DOCK_MIN;
-/// Maximum persisted left side dock width in logical pixels.
-pub(crate) const MAX_LEFT_DOCK_WIDTH_PX: f32 = LEFT_DOCK_MAX;
-
-/// Default right side dock width in logical pixels.
-pub(crate) const DEFAULT_RIGHT_DOCK_WIDTH_PX: f32 = RIGHT_DOCK;
-/// Minimum right side dock width when visible in logical pixels.
-pub(crate) const MIN_RIGHT_DOCK_WIDTH_PX: f32 = RIGHT_DOCK_MIN;
-/// Maximum persisted right side dock width in logical pixels.
-pub(crate) const MAX_RIGHT_DOCK_WIDTH_PX: f32 = RIGHT_DOCK_MAX;
-
-/// Default split-mode bottom drawer height in logical pixels.
-pub(crate) const DEFAULT_BOTTOM_DRAWER_HEIGHT_PX: f32 = TERMINAL_DEFAULT;
-/// Minimum split-mode bottom drawer height in logical pixels.
-pub(crate) const MIN_BOTTOM_DRAWER_HEIGHT_PX: f32 = TERMINAL_MIN;
-/// Maximum persisted bottom drawer height in logical pixels.
-pub(crate) const MAX_BOTTOM_DRAWER_HEIGHT_PX: f32 = 600.0;
-
-/// Default Git log refs sidebar width in logical pixels.
-pub(crate) const DEFAULT_GIT_REFS_WIDTH_PX: f32 = 164.0;
-/// Minimum Git log refs sidebar width when visible in logical pixels.
-pub(crate) const MIN_GIT_REFS_WIDTH_PX: f32 = 110.0;
-/// Maximum persisted Git log refs sidebar width in logical pixels.
-pub(crate) const MAX_GIT_REFS_WIDTH_PX: f32 = 360.0;
-
-/// Default Git log commit details pane width in logical pixels.
-pub(crate) const DEFAULT_GIT_DETAILS_WIDTH_PX: f32 = 300.0;
-/// Minimum Git log commit details pane width when visible in logical pixels.
-pub(crate) const MIN_GIT_DETAILS_WIDTH_PX: f32 = 180.0;
-/// Maximum persisted Git log commit details pane width in logical pixels.
-pub(crate) const MAX_GIT_DETAILS_WIDTH_PX: f32 = 560.0;
-
-/// Minimum center editor width guaranteed by responsive clamping and splitter drags.
-pub(crate) const MIN_CENTER_EDITOR_WIDTH_PX: f32 = EDITOR_MIN_W;
-/// Gap reserved for each dock or Git log splitter seam between adjacent panes.
-pub(crate) const DOCK_SPLITTER_GAP_PX: f32 = PANEL_GAP;
-/// Left icon rail width inside the Git log bottom view.
-pub(crate) const GIT_LOG_RAIL_PX: f32 = 28.0;
-/// Minimum Git graph column width protected when resizing refs or details panes.
-pub(crate) const MIN_GIT_GRAPH_WIDTH_PX: f32 = 220.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    DEFAULT_GIT_DETAILS_WIDTH_PX, DEFAULT_GIT_REFS_WIDTH_PX,
+    EDITOR_MIN_W as MIN_CENTER_EDITOR_WIDTH_PX, GIT_LOG_RAIL_PX,
+    LEFT_DOCK as DEFAULT_LEFT_DOCK_WIDTH_PX, LEFT_DOCK_MAX as MAX_LEFT_DOCK_WIDTH_PX,
+    LEFT_DOCK_MIN as MIN_LEFT_DOCK_WIDTH_PX, MAX_BOTTOM_HEIGHT_PX as MAX_BOTTOM_DRAWER_HEIGHT_PX,
+    MAX_GIT_DETAILS_WIDTH_PX, MAX_GIT_REFS_WIDTH_PX, MIN_GIT_DETAILS_WIDTH_PX,
+    MIN_GIT_GRAPH_WIDTH_PX, MIN_GIT_REFS_WIDTH_PX, PANEL_GAP as DOCK_SPLITTER_GAP_PX,
+    RIGHT_DOCK as DEFAULT_RIGHT_DOCK_WIDTH_PX, RIGHT_DOCK_MAX as MAX_RIGHT_DOCK_WIDTH_PX,
+    RIGHT_DOCK_MIN as MIN_RIGHT_DOCK_WIDTH_PX, SINGLE_DOCK_WIDTH_PX,
+    TERMINAL_DEFAULT as DEFAULT_BOTTOM_DRAWER_HEIGHT_PX,
+    TERMINAL_MIN as MIN_BOTTOM_DRAWER_HEIGHT_PX,
+};
 
 /// JSONC key for the left dock width preference.
 pub(crate) const KEY_LEFT_DOCK_WIDTH: &str = "workbench.layout.leftDockWidth";

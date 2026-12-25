@@ -74,3 +74,7 @@ editor-preview-svg-title = SVG · { $nodes } 节点 · { $paths } 路径 · { $c
 editor-preview-svg-meta = 背景：{ $backdrop } · 安全离线矢量模式
 editor-preview-fit = 适应
 editor-preview-image-alt = [图片: { $alt }] ({ $src })
+
+editor-md-mode-source = 仅源码
+editor-md-mode-split = 分屏预览
+editor-md-mode-preview = 仅预览

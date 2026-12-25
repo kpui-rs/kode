@@ -5,7 +5,7 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, LayoutStyle, PaintStyle, Px, Sizing, StyleEntry, StyleId, ValueState,
+    AppSetup, ColorVal, LayoutStyle, PaintStyle, Sizing, StyleEntry, StyleId, ValueState,
 };
 use kpui::types::Color;
 
@@ -99,7 +99,7 @@ fn intern_fg(
         .map_err(|_| RegisterError::RegistryFull)
 }
 
-const GUTTER_BAR_W: Px = Px(2.0); // TOKEN-ALLOW: 2px vertical git gutter marker width
+use crate::workbench_app::chrome::tokens::TIGHT_GAP as GUTTER_BAR_W;
 
 /// Registers a crisp 2px full-row-height Git gutter bar indicator style.
 fn intern_gutter_bar(

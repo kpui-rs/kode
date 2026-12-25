@@ -39,3 +39,5 @@ search-status-filtered = { $hits } 条匹配（{ $files } 个文件已筛选） 
 search-status-complete = { $hits } 条匹配 · { $count } 个文件{ $reason }
 search-err-replace-all-cancelled = 文档已变更，已取消全部替换
 search-err-regex-invalid = 正则表达式无效或文档超出限制: { $err }
+
+search-editor-header = # 搜索：{ $query }（{ $count } 处匹配）

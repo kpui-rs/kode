@@ -99,7 +99,7 @@ impl KodeWorkbench {
             }
         }
         if let Some(reason) = self.terminal.latest_failure() {
-            let formatted = format!("Terminal error: {reason}");
+            let formatted = format!("Terminal error: {reason}"); // I18N-ALLOW: internal service error diagnostic
             if !self
                 .service_errors
                 .iter()

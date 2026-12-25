@@ -15,9 +15,9 @@ use crate::workbench_app::chrome::ChromeStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-/// Exact compact chip width and height for `Aa`, `\b`, and `.*` toggles.
-pub(crate) const SEARCH_CHIP_WIDTH_PX: f32 = 24.0;
-pub(crate) const SEARCH_CHIP_HEIGHT_PX: f32 = 22.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    SEARCH_CHIP_HEIGHT_PX, SEARCH_CHIP_WIDTH_PX,
+};
 
 /// Style bundle driving compact search controls, group badges, and exact match overlays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,9 +169,9 @@ fn register_chip_style(
     intern(setup, entry)
 }
 
-const BADGE_PAD_X: Px = Px(5.0); // TOKEN-ALLOW: intermediate badge horizontal inset
-const BADGE_FONT: Px = Px(10.5); // TOKEN-ALLOW: sub-xs badge typography
-const LINE_NUM_COL_W: Px = Px(32.0); // TOKEN-ALLOW: fixed search hit line number column
+use crate::workbench_app::chrome::tokens::{
+    CONTROL_GAP as BADGE_PAD_X, FONT_SUB_XS as BADGE_FONT, HEADER_TITLE_MIN_W as LINE_NUM_COL_W,
+};
 
 /// Registers the rounded pill badge displaying a file group's hit count.
 fn register_count_badge(

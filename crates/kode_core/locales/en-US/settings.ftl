@@ -46,3 +46,5 @@ settings-lsp-failed = Failed: { $reason }
 settings-lsp-blocked = Blocked (trust required)
 settings-lsp-disabled = Disabled
 settings-lsp-idle = Not started (built-in session)
+
+settings-key-conflict = Conflicts with { $other }

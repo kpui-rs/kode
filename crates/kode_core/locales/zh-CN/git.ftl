@@ -381,3 +381,5 @@ git-err-staged-no-hunk = Git 已暂存差异没有块
 git-err-unstage-tx = Git 取消暂存事务失败: { $err }
 git-err-unstage-pub = Git 取消暂存发布失败: { $err }
 git-err-line-len-check = Git 差异行长检查失败: { $err }
+
+git-rebase-plan-validated = 交互式变基计划已验证（{ $count } 个提交）

@@ -32,21 +32,14 @@ use kpui::types::ScopeId;
 
 pub(crate) const MAX_CLOSED_TABS: usize = 20;
 pub(crate) const MAX_NAV_HISTORY: usize = 100;
-pub(crate) const TAB_HEIGHT: f32 = 32.0;
-pub(crate) const TAB_UNDERLINE_PX: f32 = 2.0;
-pub(crate) const TAB_MIN_WIDTH_PX: f32 = 80.0;
-pub(crate) const TAB_MAX_WIDTH_PX: f32 = 180.0;
-pub(crate) const TAB_EDGE_FADE_PX: f32 = 24.0;
-pub(crate) const TAB_DIVIDER_HEIGHT_PX: f32 = 16.0;
-pub(crate) const TAB_ICON_SLOT_PX: f32 = 16.0;
-pub(crate) const TAB_DIRTY_DOT_PX: f32 = 6.0;
-pub(crate) const TAB_DRAG_REORDER_THRESHOLD_PX: f32 = 4.0;
-pub(crate) const TAB_DRAG_DETACH_VERTICAL_PX: f32 = 18.0;
-pub(crate) const TAB_DETACH_OUTSIDE_WINDOW_PX: f32 = 12.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    MIN_SPLIT_PREVIEW_EDITOR_W, TAB_DETACH_OUTSIDE_WINDOW_PX, TAB_DIRTY_DOT_PX,
+    TAB_DIVIDER_HEIGHT_PX, TAB_DRAG_DETACH_VERTICAL_PX, TAB_DRAG_REORDER_THRESHOLD_PX,
+    TAB_FADE as TAB_EDGE_FADE_PX, TAB_HEIGHT, TAB_ICON_SLOT_PX, TAB_MAX_WIDTH_PX,
+    TAB_MIN_W as TAB_MIN_WIDTH_PX, TAB_UNDERLINE as TAB_UNDERLINE_PX,
+};
 pub(crate) const TAB_REORDER_SLIDE_MS: u64 = 150;
 pub(crate) const TAB_SCROLL_FOLLOW_MS: u64 = 125;
-/// Minimum editor width (`2 * 240.0 + 4.0` `PANEL_GAP`) allowing side-by-side preview split.
-pub(crate) const MIN_SPLIT_PREVIEW_EDITOR_W: f32 = 484.0;
 
 /// Three-state view mode for Markdown and other previewable files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -92,11 +85,11 @@ impl PreviewMode {
     }
 
     /// Tooltip label shown on hover for this pure-icon toggle segment.
-    pub(crate) const fn tooltip(self) -> &'static str {
+    pub(crate) fn tooltip(self) -> String {
         match self {
-            Self::Source => "仅源码",
-            Self::Split => "分屏预览",
-            Self::Preview => "仅预览",
+            Self::Source => crate::workbench_app::i18n::tr("editor-md-mode-source"),
+            Self::Split => crate::workbench_app::i18n::tr("editor-md-mode-split"),
+            Self::Preview => crate::workbench_app::i18n::tr("editor-md-mode-preview"),
         }
     }
 

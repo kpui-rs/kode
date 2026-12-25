@@ -22,7 +22,7 @@ use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
 /// Meta font size used by Kode v5 statusbar pills and breadcrumbs.
-const META_FONT_PX: f32 = 12.0;
+use crate::workbench_app::chrome::tokens::META_FONT as META_FONT_PX;
 
 /// Style bundle registered once per appearance for the compact 26px statusbar.
 #[derive(Clone, Copy, Debug)]
@@ -143,9 +143,7 @@ fn intern_bar(
     )
 }
 
-const TIGHT_GAP: Px = Px(2.0); // TOKEN-ALLOW: compact statusbar picker row gap
-const MICRO_GAP: Px = Px(3.0); // TOKEN-ALLOW: compact statusbar pill inline gap
-const FONT_MICRO: Px = Px(10.0); // TOKEN-ALLOW: breadcrumb chevron glyph size
+use crate::workbench_app::chrome::tokens::{FONT_MICRO, MICRO_GAP, TIGHT_GAP};
 
 /// Registers the centered `22px` breadcrumb chevron separator slot.
 fn intern_breadcrumb_sep(

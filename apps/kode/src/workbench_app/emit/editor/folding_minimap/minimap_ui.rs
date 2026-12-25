@@ -111,7 +111,7 @@ pub(crate) fn emit_minimap_bands(
     writer.end();
 }
 
-const MINIMAP_BAR_HEIGHT: Px = Px(3.0); // TOKEN-ALLOW: 3px density minimap bar height
+use crate::workbench_app::chrome::tokens::MICRO_GAP as MINIMAP_BAR_HEIGHT;
 
 /// Registers one clickable 3px minimap bar with subtle hover highlight.
 fn intern_band(

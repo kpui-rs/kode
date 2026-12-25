@@ -129,7 +129,7 @@ impl NativeProcessSupervisor {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
+            command.creation_flags(0x0800_0000); // TOKEN-ALLOW: Win32 CREATE_NO_WINDOW process flag
         }
         command.args(&spec.arguments).stdin(Stdio::piped());
         match self.output_kind {

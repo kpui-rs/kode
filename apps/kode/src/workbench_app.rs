@@ -329,7 +329,7 @@ impl Application for WorkbenchApp {
                 let next_title = if project.is_empty() {
                     "Kode".to_string()
                 } else {
-                    format!("{project} — Kode")
+                    format!("{project} — Kode") // I18N-ALLOW: product brand window title format
                 };
                 if self.last_window_title.as_deref() != Some(next_title.as_str()) {
                     self.last_window_title = Some(next_title.clone());

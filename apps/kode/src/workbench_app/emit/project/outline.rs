@@ -21,8 +21,7 @@ use crate::theme::metrics::{TREE_INDENT, TREE_ROW};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::ListViewport;
 
-const OUTLINE_HEADER_OVERHEAD_PX: f32 = 40.0;
-const OUTLINE_CHAR_WIDTH_PX: f32 = 7.4;
+use crate::workbench_app::chrome::tokens::{OUTLINE_CHAR_WIDTH_PX, OUTLINE_HEADER_OVERHEAD_PX};
 
 /// Dynamically formats `(kind_with_gap, truncated_name, line_suffix)` from live dock width.
 #[must_use]

@@ -9,10 +9,8 @@ use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 use super::super::common::{RenderContext, git_style, key};
 use crate::explorer::{compact_tree_rows, is_dirty_status};
 
-const ROW_HEIGHT_PX: f32 = 26.0;
-use crate::theme::metrics::LEFT_DOCK;
-const INDENT_RAIL_WIDTH_PX: f32 = 1.0;
-const INDENT_SPACER_WIDTH_PX: f32 = 2.0;
+use crate::theme::metrics::{LEFT_DOCK, TREE_ROW as ROW_HEIGHT_PX};
+use crate::workbench_app::chrome::tokens::{INDENT_RAIL_WIDTH_PX, INDENT_SPACER_WIDTH_PX};
 const MAX_INDENT_DEPTH: u16 = 12;
 
 /// Semantic icon tint group derived from a file name or extension.

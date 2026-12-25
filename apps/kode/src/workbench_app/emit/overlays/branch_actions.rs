@@ -15,14 +15,7 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::{tr, tr_args};
 
-/// Remotes CRUD dialog width (px).
-pub(crate) const REMOTES_DIALOG_WIDTH_PX: f32 = 460.0;
-/// Stash Manager standalone modal width (px).
-pub(crate) const STASH_DIALOG_WIDTH_PX: f32 = 500.0;
-/// Topbar Worktree / Branch pill height (px).
-pub(crate) const TOPBAR_PILL_HEIGHT_PX: f32 = 18.0;
-/// Rounded radius for topbar pills (`RADIUS_ROW`).
-pub(crate) const TOPBAR_PILL_RADIUS_PX: f32 = 6.0;
+
 
 /// Confirmation state when deleting an unmerged branch or blocking a worktree-occupied branch.
 #[derive(Clone, Debug, PartialEq, Eq)]

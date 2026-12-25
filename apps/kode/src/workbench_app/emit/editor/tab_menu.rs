@@ -19,11 +19,8 @@ use super::super::overlays::context_menu::solve_anchor_point;
 use crate::workbench_app::controller::split_groups::EditorGroupId;
 use crate::workbench_app::messages::Command;
 
-/// Logical width reserved when clamping the tab context menu inside the viewport.
-pub(crate) const TAB_MENU_WIDTH_PX: f32 = 236.0;
-
-/// Logical height reserved when clamping all tab context menu items inside the viewport.
-pub(crate) const TAB_MENU_HEIGHT_PX: f32 = 412.0;
+/// Logical dimensions reserved when clamping the tab context menu inside the viewport.
+pub(crate) use crate::workbench_app::chrome::tokens::{TAB_MENU_HEIGHT_PX, TAB_MENU_WIDTH_PX};
 
 /// Stable semantic node keys for click-outside dismissal and the floating context menu card.
 pub(crate) const TAB_MENU_SCRIM_KEY: NodeKey = NodeKey::from_str("kode/editor/tab-menu/scrim");

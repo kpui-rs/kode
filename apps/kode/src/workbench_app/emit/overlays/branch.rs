@@ -13,19 +13,13 @@ use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 use kode_core::i18n::ArgValue;
 
-/// Minimum width of the unified topbar Branch Picker Popover (px).
-#[allow(dead_code, reason = "Canonical popover layout metric shared with popup frame styling")]
-pub(crate) const BRANCH_PICKER_MIN_WIDTH_PX: f32 = 260.0;
-/// Maximum width of the unified topbar Branch Picker Popover (px).
-#[allow(dead_code, reason = "Canonical popover layout metric shared with popup frame styling")]
-pub(crate) const BRANCH_PICKER_MAX_WIDTH_PX: f32 = 420.0;
-/// Maximum height of the unified topbar Branch Picker Popover (px).
-pub(crate) const BRANCH_PICKER_MAX_HEIGHT_PX: f32 = 520.0;
-/// Rounded radius matching `RADIUS_ISLAND` (px).
-#[allow(dead_code, reason = "Canonical popover layout metric shared with popup frame styling")]
-pub(crate) const BRANCH_PICKER_RADIUS_PX: f32 = 10.0;
-/// Single branch row height (px).
-pub(crate) const BRANCH_ROW_HEIGHT_PX: f32 = 24.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    BRANCH_PICKER_MAX_HEIGHT_PX, BRANCH_ROW_HEIGHT_PX,
+};
+#[cfg(test)]
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    BRANCH_PICKER_MAX_WIDTH_PX, BRANCH_PICKER_MIN_WIDTH_PX, BRANCH_PICKER_RADIUS_PX,
+};
 
 /// Returns the label of the primary pull action (`Pull --rebase` while `Alt` is held).
 #[cfg(test)]

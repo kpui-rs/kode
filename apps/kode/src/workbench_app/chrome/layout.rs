@@ -141,7 +141,7 @@ pub(crate) struct ControlStyles {
 }
 
 /// Fixed-width tiers matching pill label measurements under DirectWrite CJK rendering.
-pub(crate) const BUTTON_WIDTH_TIERS: [f32; 6] = [40.0, 52.0, 64.0, 76.0, 92.0, 118.0];
+pub(crate) use crate::workbench_app::chrome::tokens::BUTTON_WIDTH_TIERS;
 
 impl ControlStyles {
     /// Picks a pill button style wide enough to prevent right-edge clipping of CJK labels.

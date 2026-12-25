@@ -190,19 +190,19 @@ pub(crate) fn bench_cpu_4k_summary(
         .with_glyph_pages(&glyph_views)
         .with_sprite_pages(&sprite_views);
     let mut renderer = CpuTileRenderer::new(phys_w, phys_h, plan.clear_color())
-        .map_err(|error| format!("cpu renderer init failed: {error}"))?;
+        .map_err(|error| format!("cpu renderer init failed: {error}"))?; // I18N-ALLOW: CLI benchmark stderr error
 
     let full_start = Instant::now();
     renderer
         .render_frame(&plan, &resources)
-        .map_err(|error| format!("cpu full 4K render failed: {error}"))?;
+        .map_err(|error| format!("cpu full 4K render failed: {error}"))?; // I18N-ALLOW: CLI benchmark stderr error
     let full_ms = full_start.elapsed().as_secs_f64() * 1000.0;
     let full_dirty_tiles = renderer.last_dirty_tile_count();
 
     let scroll_start = Instant::now();
     renderer
         .render_with_scroll_delta(&plan, &resources, 0, -24)
-        .map_err(|error| format!("cpu incremental 4K render failed: {error}"))?;
+        .map_err(|error| format!("cpu incremental 4K render failed: {error}"))?; // I18N-ALLOW: CLI benchmark stderr error
     let scroll_ms = scroll_start.elapsed().as_secs_f64() * 1000.0;
     let scroll_dirty_tiles = renderer.last_dirty_tile_count();
 

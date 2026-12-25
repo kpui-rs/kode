@@ -54,15 +54,12 @@ pub(crate) struct TabBarStyles {
     pub(crate) mru_row_selected: StyleId,
 }
 
-/// Scales the premultiplied RGBA channels of `color` by `factor` (`0.0..=1.0`) for dimming.
+/// Scales the alpha channel of `color` by `factor` (`0.0..=1.0`) using `kpui::kit::with_alpha`.
 pub(super) fn with_alpha_factor(color: Color, factor: f32) -> Color {
-    let [pr, pg, pb, a] = color.to_rgba8_premul();
     let f = factor.clamp(0.0, 1.0);
-    let na = ((f32::from(a) * f).round() as u32).min(255) as u8;
-    let nr = ((f32::from(pr) * f).round() as u32).min(u32::from(na)) as u8;
-    let ng = ((f32::from(pg) * f).round() as u32).min(u32::from(na)) as u8;
-    let nb = ((f32::from(pb) * f).round() as u32).min(u32::from(na)) as u8;
-    Color::from_rgba8_premul(nr, ng, nb, na)
+    let [_, _, _, a] = color.to_rgba8_premul();
+    let scaled_alpha = (f32::from(a) / 255.0) * f;
+    kpui::kit::with_alpha(color, scaled_alpha)
 }
 
 /// Registers the `32px` underline tab bar, `80..180px` tabs, `24px` edge fades, and MRU overlay.

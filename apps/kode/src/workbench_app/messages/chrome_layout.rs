@@ -310,7 +310,10 @@ fn reduce_rebase_msg(state: &mut WorkbenchState, msg: W10Msg, row: u64) {
                     state.shell.w6.rebase_dialog = Some(restored);
                 } else {
                     let count = dialog.plan.items.len();
-                    state.shell.notice = Some(format!("交互式变基计划已验证（{count} 个提交）"));
+                    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+                        "git-rebase-plan-validated",
+                        &[("count", kode_core::i18n::ArgValue::Int(count as i64))],
+                    ));
                 }
             }
         }

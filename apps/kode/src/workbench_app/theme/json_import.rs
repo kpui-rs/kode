@@ -8,7 +8,10 @@ use kode_core::workbench::{JsonValue, JsoncParser};
 use kpui::kit::{ensure_contrast, mix};
 use kpui::prelude::Color;
 
-use crate::theme::kode_themes::rgb;
+use crate::theme::compat_colors::{
+    import_fallback_accent, import_fallback_editor_bg, import_fallback_foreground,
+    import_fallback_sidebar_target, parse_hex_rgb,
+};
 
 /// Imported semantic palette derived from a custom Theme JSON/JSONC file.
 #[derive(Clone, Debug, PartialEq)]
@@ -64,11 +67,7 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
 
     let editor_bg = read_color(colors_obj, "editor.background").unwrap_or_else(|| {
         warnings.push("missing editor.background; derived default".to_owned());
-        if type_str.eq_ignore_ascii_case("light") {
-            rgb(0xFF, 0xFF, 0xFF) // TOKEN-ALLOW: theme importer fallback
-        } else {
-            rgb(0x1E, 0x1F, 0x23) // TOKEN-ALLOW: theme importer fallback
-        }
+        import_fallback_editor_bg(type_str.eq_ignore_ascii_case("light"))
     });
     let is_dark = if parsed.get("type").is_some() {
         !type_str.eq_ignore_ascii_case("light")
@@ -78,20 +77,12 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
 
     let sidebar_bg = read_color(colors_obj, "sideBar.background").unwrap_or_else(|| {
         warnings.push("missing sideBar.background; derived from editor.background".to_owned());
-        let target = if is_dark {
-            rgb(0x0E, 0x0F, 0x12) // TOKEN-ALLOW: theme importer fallback
-        } else {
-            rgb(0xE8, 0xE9, 0xEC) // TOKEN-ALLOW: theme importer fallback
-        };
+        let target = import_fallback_sidebar_target(is_dark);
         mix(editor_bg, target, 0.25)
     });
     let raw_fg = read_color(colors_obj, "editor.foreground").unwrap_or_else(|| {
         warnings.push("missing editor.foreground; derived default".to_owned());
-        if is_dark {
-            rgb(0xDF, 0xDF, 0xE0) // TOKEN-ALLOW: theme importer fallback
-        } else {
-            rgb(0x1F, 0x23, 0x29) // TOKEN-ALLOW: theme importer fallback
-        }
+        import_fallback_foreground(is_dark)
     });
     let text = ensure_contrast(raw_fg, editor_bg, 4.5);
     if text != raw_fg {
@@ -99,13 +90,8 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
     }
     let muted = read_color(colors_obj, "descriptionForeground")
         .unwrap_or_else(|| mix(text, editor_bg, 0.35));
-    let accent = read_color(colors_obj, "focusBorder").unwrap_or_else(|| {
-        if is_dark {
-            rgb(0x4C, 0x9E, 0xFF) // TOKEN-ALLOW: theme importer fallback
-        } else {
-            rgb(0x00, 0x5B, 0xBF) // TOKEN-ALLOW: theme importer fallback
-        }
-    });
+    let accent =
+        read_color(colors_obj, "focusBorder").unwrap_or_else(|| import_fallback_accent(is_dark));
     let popup = read_color(colors_obj, "menu.background")
         .unwrap_or_else(|| mix(editor_bg, if is_dark { Color::WHITE } else { Color::BLACK }, 0.04));
 
@@ -128,25 +114,6 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
 fn read_color(colors: Option<&JsonValue>, key: &str) -> Option<Color> {
     let hex = colors?.get(key)?.as_str()?;
     parse_hex_rgb(hex)
-}
-
-fn parse_hex_rgb(raw: &str) -> Option<Color> {
-    let hex = raw.trim().strip_prefix('#')?;
-    match hex.len() {
-        3 => {
-            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
-            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
-            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
-            Some(rgb(r, g, b)) // TOKEN-ALLOW: parsed hex theme color
-        }
-        6 | 8 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            Some(rgb(r, g, b)) // TOKEN-ALLOW: parsed hex theme color
-        }
-        _ => None,
-    }
 }
 
 fn relative_luminance(c: Color) -> f32 {

@@ -13,12 +13,9 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use super::gutter_bars::GitHunkInfo;
 use crate::workbench_app::emit::common::RenderContext;
 
-/// Minimum Word-Diff popover width (px).
-pub(crate) const GUTTER_POPUP_MIN_WIDTH_PX: f32 = 360.0;
-/// Maximum Word-Diff popover width (px).
-pub(crate) const GUTTER_POPUP_MAX_WIDTH_PX: f32 = 540.0;
-/// Corner radius matching `RADIUS_ISLAND` (px).
-pub(crate) const GUTTER_POPUP_RADIUS_PX: f32 = 10.0;
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    GUTTER_POPUP_MAX_WIDTH_PX, GUTTER_POPUP_MIN_WIDTH_PX,
+};
 
 /// Toolbar actions bound inside the Gutter Word-Diff popover header.
 #[derive(Clone, Copy, Debug, Default)]

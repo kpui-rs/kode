@@ -13,7 +13,7 @@ use kode_core::workbench::{ConfigSource, ConfigTier};
 use kode_core::workspace::FsChangeEvent;
 use kode_editor::{EditorDriver, EditorProps};
 use kpui::kernel::{ComponentId, ReadCtx, SlotWriter};
-use kpui::prelude::{Px, Size};
+use kpui::prelude::Size;
 use kpui::types::{NodeKey, Revision};
 use kpui_test::{
     RuntimeView, TestApplication, TestConfig, TestContext, TestError, TestEvent, TestHost,
@@ -99,7 +99,7 @@ fn initialize_git(root: &Path) -> Result<(), String> {
             .current_dir(root)
             .args(arguments)
             .output()
-            .map_err(|error| format!("test Git command failed to start: {error}"))?;
+            .map_err(|error| format!("test Git command failed to start: {error}"))?; // I18N-ALLOW: acceptance test harness
         if !output.status.success() {
             return Err("test Git repository setup failed".to_owned());
         }
@@ -382,7 +382,13 @@ fn headless_component_driver_emits_editor_text_from_shared_props() {
         driver: None,
         props,
     };
-    let mut host = TestHost::new(TestConfig::new(Size::new(Px(900.0), Px(600.0))), app) // TOKEN-ALLOW: headless test viewport
+    let mut host = TestHost::new(
+        TestConfig::new(Size::new(
+            crate::workbench_app::chrome::tokens::HEADLESS_VIEWPORT_W,
+            crate::workbench_app::chrome::tokens::HEADLESS_VIEWPORT_H,
+        )),
+        app,
+    )
         .unwrap_or_else(|error| panic!("headless editor host failed: {error:?}"));
     assert!(host.assert_lints().is_ok());
 
@@ -418,7 +424,7 @@ fn inspection_is_redacted_and_statusbar_stays_quiet() {
     let (workspace, mut workbench) = prepared_workbench();
     let view = workbench.view();
     let status = format!(
-        "{} Changes {} Ln {}, Col {} {}",
+        "{} Changes {} Ln {}, Col {} {}", // I18N-ALLOW: acceptance test format assertion
         view.branch, view.changes, view.cursor_line, view.cursor_column, view.encoding
     );
     let lower = status.to_ascii_lowercase();

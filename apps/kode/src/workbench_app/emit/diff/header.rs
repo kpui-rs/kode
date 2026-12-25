@@ -11,11 +11,10 @@ use kpui::prelude::{BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, No
 use crate::workbench_app::emit::common::{RenderContext, icon_button};
 use crate::workbench_app::i18n::{tr, tr_args};
 
-/// Top context row height of the v5 2-Row Diff Header (logical px).
+/// Top and lower row heights of the v5 2-Row Diff Header (logical px).
 #[allow(dead_code, reason = "Used by standalone emit_two_row_header wrapper")]
-pub(crate) const HEADER_ROW1_HEIGHT_PX: f32 = 30.0;
-/// Lower revision/actions row height of the v5 2-Row Diff Header (logical px).
-pub(crate) const HEADER_ROW2_HEIGHT_PX: f32 = 28.0;
+pub(crate) use crate::workbench_app::chrome::tokens::HEADER_ROW1_HEIGHT_PX;
+pub(crate) use crate::workbench_app::chrome::tokens::HEADER_ROW2_HEIGHT_PX;
 /// Double-press timeout guarding cross-file hunk navigation (`F7` / `Shift+F7`).
 #[cfg_attr(not(test), allow(dead_code, reason = "Consumed by Diff F7/Shift+F7 keymap handler"))]
 pub(crate) const DIFF_CROSS_TIMEOUT: Duration = Duration::from_millis(1800);

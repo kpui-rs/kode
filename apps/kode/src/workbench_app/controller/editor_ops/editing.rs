@@ -175,7 +175,7 @@ impl KodeWorkbench {
                 .read_range(ByteOffset(range_start), ByteOffset(range_end))
                 .map_err(|error| format!("comment range read failed: {error}"))?;
             let original =
-                String::from_utf8(bytes).map_err(|error| format!("invalid UTF-8: {error}"))?;
+                String::from_utf8(bytes).map_err(|error| format!("invalid UTF-8: {error}"))?; // I18N-ALLOW: internal buffer UTF-8 error
             let lines: Vec<&str> = original.split('\n').collect();
             let had_cr: Vec<bool> = lines.iter().map(|l| l.ends_with('\r')).collect();
             let stripped: Vec<&str> = lines

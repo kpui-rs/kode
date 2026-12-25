@@ -23,23 +23,19 @@ pub(crate) const DEFAULT_WINDOW: (f32, f32) = (metrics::DEFAULT_WINDOW_W, metric
 pub(crate) const MIN_WINDOW: (f32, f32) = (metrics::MIN_WINDOW_W, metrics::MIN_WINDOW_H);
 /// Re-exported canonical v5 shell metrics from `crate::theme::metrics`.
 pub(crate) use crate::theme::metrics::{
-    BUTTON_GAP, EDITOR_MIN_H, EDITOR_MIN_W, GIT_LOG_DEFAULT, LEFT_DOCK, LEFT_DOCK_MAX,
-    LEFT_DOCK_MIN, PANEL_GAP, RADIUS_PANEL, RADIUS_ROW, RIGHT_DOCK, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN,
-    STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR,
+    BUTTON_GAP, EDITOR_MIN_H, GIT_LOG_DEFAULT, LEFT_DOCK, PANEL_GAP, RADIUS_PANEL, RADIUS_ROW,
+    RIGHT_DOCK, STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR,
     TREE_ROW, WIN_BTN, WIN_RIGHT_INSET,
 };
 #[cfg(test)]
-pub(crate) use crate::theme::metrics::{GIT_LOG_MIN, WIN_CONTROLS_W};
-/// Single-tool dock header height in logical pixels.
-pub(crate) const PANEL_HEADER_H: f32 = 30.0;
-/// Gap between topbar action icons (search/settings) and the window control cluster.
-pub(crate) const TOPBAR_CONTROLS_GAP: f32 = 8.0;
-/// Square topbar action button size (search, settings).
-pub(crate) const TOPBAR_ICON_BTN: f32 = 26.0;
-/// Maximum left-side interactive cluster width reserved in `WM_NCHITTEST`.
-pub(crate) const LEFT_CONTROLS_WIDE_MAX: f32 = 340.0;
-pub(crate) const LEFT_CONTROLS_COMPACT_MAX: f32 = 216.0;
-pub(crate) const COMPACT_BRANCH_THRESHOLD: f32 = 640.0;
+pub(crate) use crate::theme::metrics::{
+    EDITOR_MIN_W, GIT_LOG_MIN, LEFT_DOCK_MAX, LEFT_DOCK_MIN, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN,
+    WIN_CONTROLS_W,
+};
+pub(crate) use crate::workbench_app::chrome::tokens::{
+    COMPACT_BRANCH_THRESHOLD, LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX, PANEL_HEADER_H,
+    TOPBAR_CONTROLS_GAP, TOPBAR_ICON_BTN,
+};
 
 /// Inputs affecting responsive panel geometry without mutating persisted preferences.
 #[cfg(test)]

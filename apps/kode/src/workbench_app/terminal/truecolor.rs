@@ -53,7 +53,7 @@ pub(crate) fn enforce_min_contrast(fg_rgba: u32, bg_rgba: u32, min_ratio: f32) -
     if wcag_contrast_ratio(best, bg_rgba) >= min_ratio {
         best
     } else if lighten {
-        0xFFFF_FF00 | alpha // TOKEN-ALLOW: packed RGBA white contrast fallback
+        crate::theme::terminal_palette::WHITE_RGB_MASK | alpha
     } else {
         alpha
     }
