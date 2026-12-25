@@ -3,6 +3,7 @@
 
 //! Statusbar messages, lossless route encoding, and reducer handlers.
 
+use kode_buffer::{LineEnding, TextEncoding};
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, Route, ValueState};
 
@@ -131,15 +132,9 @@ pub(crate) fn reduce_statusbar(
             );
         }
         StatusbarMsg::SetTabSize(size) => return apply_tab_size(state, size),
-        StatusbarMsg::SetEol(idx) => {
-            apply_choice_notice(state, "已切换行尾序列", &super::pickers::EOL_OPTIONS, idx, "LF");
-        }
-        StatusbarMsg::SetEncoding(idx) => {
-            apply_choice_notice(state, "已切换文件编码", &super::pickers::ENCODING_OPTIONS, idx, "UTF-8");
-        }
-        StatusbarMsg::SetLanguage(idx) => {
-            apply_choice_notice(state, "已切换语言模式", &super::pickers::LANGUAGE_OPTIONS, idx, "Plain Text");
-        }
+        StatusbarMsg::SetEol(idx) => apply_eol_choice(state, idx),
+        StatusbarMsg::SetEncoding(idx) => apply_encoding_choice(state, idx),
+        StatusbarMsg::SetLanguage(idx) => apply_language_notice(state, idx),
         StatusbarMsg::TogglePicker(kind) => {
             state.shell.breadcrumb_dropdown.close();
             state.shell.statusbar_picker.toggle(kind);
@@ -170,17 +165,84 @@ pub(crate) fn reduce_statusbar(
     Ok(())
 }
 
-/// Closes the active picker and emits a concise Chinese status notice for the selected option.
-fn apply_choice_notice(
-    state: &mut WorkbenchState,
-    prefix: &str,
-    options: &[&str],
-    idx: u8,
-    fallback: &str,
-) {
-    let label = options.get(idx as usize).copied().unwrap_or(fallback);
+/// Applies a line-ending metadata update to the active buffer and reports the outcome.
+fn apply_eol_choice(state: &mut WorkbenchState, idx: u8) {
     state.shell.statusbar_picker.close();
-    state.shell.notice = Some(format!("{prefix}：{label}"));
+    let Some(target) = line_ending_from_index(idx) else {
+        let label = super::pickers::EOL_OPTIONS
+            .get(idx as usize)
+            .copied()
+            .unwrap_or("unknown");
+        state.shell.notice = Some(format!("暂不支持切换行尾序列：{label}"));
+        return;
+    };
+    let label = super::pickers::EOL_OPTIONS[idx as usize];
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_string())
+        .and_then(|mut c| c.set_active_line_ending(target));
+    state.shell.notice = Some(match result {
+        Ok(()) => format!("已切换行尾序列：{label}"),
+        Err(err) => format!("无法切换行尾序列：{err}"),
+    });
+}
+
+/// Applies an encoding metadata update to the active buffer, or emits an honest notice when unsupported.
+fn apply_encoding_choice(state: &mut WorkbenchState, idx: u8) {
+    state.shell.statusbar_picker.close();
+    let Some(target) = text_encoding_from_index(idx) else {
+        let label = super::pickers::ENCODING_OPTIONS
+            .get(idx as usize)
+            .copied()
+            .unwrap_or("unknown");
+        state.shell.notice = Some(format!("暂不支持切换文件编码：{label}"));
+        return;
+    };
+    let label = super::pickers::ENCODING_OPTIONS[idx as usize];
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_string())
+        .and_then(|mut c| c.set_active_encoding(target));
+    state.shell.notice = Some(match result {
+        Ok(()) => format!("已切换文件编码：{label}"),
+        Err(err) => format!("无法切换文件编码：{err}"),
+    });
+}
+
+/// Reports honestly that manual language-mode override is not yet backed by the syntax pipeline.
+fn apply_language_notice(state: &mut WorkbenchState, idx: u8) {
+    let label = super::pickers::LANGUAGE_OPTIONS
+        .get(idx as usize)
+        .copied()
+        .unwrap_or("Plain Text");
+    state.shell.statusbar_picker.close();
+    state.shell.notice = Some(format!(
+        "语言模式覆盖暂未启用（当前按文件类型识别）：{label}"
+    ));
+}
+
+/// Maps an `EOL_OPTIONS` index to its `LineEnding` variant.
+const fn line_ending_from_index(idx: u8) -> Option<LineEnding> {
+    match idx {
+        0 => Some(LineEnding::Lf),
+        1 => Some(LineEnding::CrLf),
+        _ => None,
+    }
+}
+
+/// Maps an `ENCODING_OPTIONS` index to its `TextEncoding` variant.
+const fn text_encoding_from_index(idx: u8) -> Option<TextEncoding> {
+    match idx {
+        0 => Some(TextEncoding::Utf8),
+        1 => Some(TextEncoding::Utf16Le),
+        2 => Some(TextEncoding::Utf16Be),
+        3 => Some(TextEncoding::Gbk),
+        4 => Some(TextEncoding::Gb18030),
+        5 => Some(TextEncoding::ShiftJis),
+        _ => None,
+    }
 }
 
 /// Applies and persists the editor indentation width (`2`, `4`, or `8` spaces).
