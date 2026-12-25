@@ -95,7 +95,8 @@ fn dark_and_light_buttons_swap_styles_and_runtime_palette() {
         .child(2)
         .child(2)
         .child(12)
-        .child(2);
+        .child(2)
+        .child(1);
     assert!(
         activate_key(&mut session, light_button)
             .unwrap_or_else(|error| panic!("Light click failed: {error}"))
