@@ -15,7 +15,7 @@ use kode_core::workspace::{FsEntry, IgnoreTraversal, WorkspaceFs, WorkspaceTree}
 use super::super::super::TempWorkspace;
 use super::super::super::v7::support::{activate_key, key, new_session, subtree, texts};
 use crate::explorer::ExplorerController;
-use crate::workbench_app::controller::{editor_line_budget, explorer_visible_rows};
+use crate::workbench_app::controller::CommittedPaneHeights;
 use crate::workbench_app::emit::fit_tab_label_chars;
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::shell_state::{DrawerMode, PanelId, PopupKind};
@@ -134,13 +134,16 @@ fn r4_p1_05b_zwj_cluster_261_bytes_deletes_atomically() {
 /// P1-07 / P1-12: split drawer budgets preserve usable visible editor rows under 16px/25px typography.
 #[test]
 fn r4_p1_07_12_split_drawer_preserves_twelve_editor_rows() {
-    assert!(editor_line_budget(512.0, DrawerMode::Split, false) >= 5);
-    assert!(editor_line_budget(546.0, DrawerMode::Split, true) >= 5);
-    assert!(editor_line_budget(820.0, DrawerMode::Split, false) >= 12);
-    // With v5 TERMINAL_DEFAULT=240px, 536px yields 8 rows and 632px yields 12 rows.
-    assert!(explorer_visible_rows(536.0, DrawerMode::Split, false) >= 8);
-    assert!(explorer_visible_rows(632.0, DrawerMode::Split, false) >= 12);
-    assert!(editor_line_budget(512.0, DrawerMode::Hidden, false) >= 15);
+    let heights = CommittedPaneHeights::default();
+    assert!(heights.editor_visible_lines(512.0, DrawerMode::Split, false) >= 5);
+    assert!(heights.editor_visible_lines(546.0, DrawerMode::Split, true) >= 5);
+    assert!(heights.editor_visible_lines(820.0, DrawerMode::Split, false) >= 12);
+    // With v5 TERMINAL_DEFAULT=240px and real 26px rows, 536px yields >= 7 and 632px yields >= 11.
+    assert!(heights.explorer_visible_rows(536.0, DrawerMode::Split, false, 26.0) >= 7);
+    assert!(heights.explorer_visible_rows(632.0, DrawerMode::Split, false, 26.0) >= 11);
+    assert!(heights.editor_visible_lines(512.0, DrawerMode::Hidden, false) >= 15);
+    // 820px hidden drawer fills all 32 full 22px lines (no 28-line truncation!).
+    assert_eq!(heights.editor_visible_lines(820.0, DrawerMode::Hidden, false), 32);
 }
 
 /// P1-08: `+N` overflow badge opens a clickable popup to activate hidden untitled tabs and clamps active width.

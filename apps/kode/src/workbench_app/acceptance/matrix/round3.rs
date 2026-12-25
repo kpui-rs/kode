@@ -13,7 +13,7 @@ use kpui::prelude::{CloseDecision, Px, Size, WindowId};
 
 use super::super::TempWorkspace;
 use super::super::v7::support::new_session;
-use crate::workbench_app::controller::editor_line_budget;
+use crate::workbench_app::controller::CommittedPaneHeights;
 use crate::workbench_app::emit::{clip_line_window, editor_columns_for, visible_tab_window};
 use crate::workbench_app::input::handle_platform_event;
 use crate::workbench_app::messages::WorkbenchMsg;
@@ -419,7 +419,10 @@ fn r3_p1_06_split_view_cursor_transform() {
 /// P1-07 & P1-08 & P1-09: shared line budget, real Diff flag, bounded tab rail, and huge Git defer.
 #[test]
 fn r3_p1_07_08_09_budget_tabs_and_huge_git_defer() {
-    assert_eq!(editor_line_budget(600.0, DrawerMode::Split, false), 9);
+    assert_eq!(
+        CommittedPaneHeights::default().editor_visible_lines(600.0, DrawerMode::Split, false),
+        12
+    );
 
     let tabs: Vec<TabView> = (0..6)
         .map(|i| TabView {

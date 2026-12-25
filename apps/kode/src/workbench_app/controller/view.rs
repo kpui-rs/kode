@@ -3,14 +3,22 @@
 //! Semantic summaries and bounded visible projections for the shared workbench controller.
 
 mod explorer_cache;
+mod pane_heights;
 mod projection;
 mod tabs;
 
 pub(crate) use self::explorer_cache::{ExplorerProjectionCache, ExplorerProjectionKey};
+pub(crate) use self::pane_heights::CommittedPaneHeights;
 
-#[cfg(test)]
-pub(crate) use self::projection::explorer_visible_rows;
-pub(crate) use self::projection::{editor_line_budget, terminal_visible_rows_for_area};
+/// Transitional shim for `input/wheel.rs` until `WP-CORE-3b` migrates wheel handling to node events.
+pub(crate) fn terminal_visible_rows_for_area(
+    viewport_height: f32,
+    drawer: crate::workbench_app::shell_state::DrawerMode,
+    diff_toolbar: bool,
+    area: crate::workbench_app::shell_state::DockArea,
+) -> usize {
+    CommittedPaneHeights::default().terminal_visible_rows(viewport_height, drawer, diff_toolbar, area)
+}
 
 use super::super::editor::DocumentTab;
 use super::super::model::InspectSummary;
@@ -58,6 +66,16 @@ impl KodeWorkbench {
     /// Returns the active document through the registry's active view ownership edge.
     pub(crate) fn active_tab(&self) -> Option<&DocumentTab> {
         self.registry.active_document()
+    }
+
+    /// Returns the last committed pane heights synced from `EventCtx`.
+    pub(crate) const fn pane_heights(&self) -> CommittedPaneHeights {
+        self.pane_heights
+    }
+
+    /// Updates cached pane heights from `EventCtx`, returning `true` if any pane changed.
+    pub(crate) fn sync_pane_heights_from_ctx(&mut self, ctx: &kpui::prelude::EventCtx<'_>) -> bool {
+        self.pane_heights.sync_from_ctx(ctx)
     }
 
     /// Scrolls the active multimodal preview pane (Markdown, CSV, Hex, or Image/SVG).

@@ -9,7 +9,7 @@ use kode_git::{ChangeTreeEntry, FolderStateSummary, StageCheckState};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, git_style};
-use crate::workbench_app::shell_state::{CommitGroup, ListViewport, side_dock_visible_rows};
+use crate::workbench_app::shell_state::{CommitGroup, ListViewport};
 
 /// Disjoint `LocalNodeKey` namespaces preventing collisions across headers, folders, and files.
 const STATUS_HEADER_KEY_BASE: u64 = 0x0100_0000;
@@ -75,7 +75,8 @@ pub(super) fn emit_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, no
             build_dir_tree_rows(entries, &context.shell.commit_collapsed_folders)
         }
     };
-    let visible_rows = side_dock_visible_rows(
+    let visible_rows = context.view.pane_heights.side_panel_visible_rows(
+        context.view.pane_heights.commit_px,
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,

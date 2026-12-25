@@ -13,7 +13,6 @@ use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::folding_minimap::{FoldRange, FoldState, detect_fold_ranges};
 use super::helpers::{emit_minimap, emit_scrollbar};
-use crate::workbench_app::controller::editor_line_budget;
 use crate::workbench_app::emit::common::RenderContext;
 
 /// Builds document-line-indexed fold ranges from a full-document `FoldingMap` while retaining collapse anchors.
@@ -128,7 +127,7 @@ pub(super) fn emit_editor_chrome_strips(
     if context.shell.settings.minimap {
         emit_minimap(writer, context, node.child(20));
     }
-    let visible_lines = editor_line_budget(
+    let visible_lines = context.view.pane_heights.editor_visible_lines(
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,

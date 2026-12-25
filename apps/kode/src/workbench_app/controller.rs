@@ -46,9 +46,7 @@ pub(crate) use self::git_log::{
     CommitMenuExecution, DIFF_HORIZONTAL_SCROLL_COLS, DiffViewData, GitLogController,
     GitLogViewData,
 };
-#[cfg(test)]
-pub(crate) use self::view::explorer_visible_rows;
-pub(crate) use self::view::{editor_line_budget, terminal_visible_rows_for_area};
+pub(crate) use self::view::{CommittedPaneHeights, terminal_visible_rows_for_area};
 pub(crate) use self::w8_split_view::SecondaryPaneView;
 use super::clipboard::FileClipboard;
 #[cfg(test)]
@@ -109,6 +107,7 @@ pub(crate) struct KodeWorkbench {
     visible_lines: u64,
     visible_cols: usize,
     last_terminal_rows: usize,
+    pane_heights: CommittedPaneHeights,
     w8: w8_state::Wave8ControllerState,
 }
 
@@ -182,6 +181,7 @@ impl KodeWorkbench {
             visible_lines: 24,
             visible_cols: 60,
             last_terminal_rows: 24,
+            pane_heights: CommittedPaneHeights::default(),
         };
         Self::finish_init(&mut workbench, initial_directory)?;
         Ok(workbench)

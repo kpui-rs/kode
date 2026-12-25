@@ -20,7 +20,6 @@ use super::helpers::{
 use super::highlight_styles::EditorHighlightStyles;
 use super::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
 use super::tabs::{emit_tab_in_pane, fit_tab_label_chars, max_tab_label_chars, visible_tab_window};
-use crate::workbench_app::controller::editor_line_budget;
 use crate::workbench_app::controller::split_groups::{
     DEFAULT_SPLIT_RATIO, EditorGroupId, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
 };
@@ -324,7 +323,7 @@ fn emit_pane_lines(
     hl_styles: &EditorHighlightStyles,
     hl_budget: &mut HighlightBudget,
 ) {
-    let row_budget = editor_line_budget(
+    let row_budget = context.view.pane_heights.editor_visible_lines(
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,

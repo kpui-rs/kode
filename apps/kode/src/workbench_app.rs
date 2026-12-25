@@ -225,42 +225,18 @@ impl Application for WorkbenchApp {
         state.0.shell.scale_factor = scale_factor.value();
         state.0.shell.viewport_width = viewport.width.0;
         state.0.shell.viewport_height = viewport.height.0;
-        let docks = effective_side_docks(
-            viewport.width.0,
-            SideDockVisibility {
-                left: state.0.shell.left.open,
-                right: state.0.shell.right.open,
-            },
-        );
-        let diff_toolbar = state
-            .0
-            .controller
-            .try_borrow()
-            .is_ok_and(|controller| controller.is_diff_toolbar_active());
-        let drawer = state
-            .0
-            .shell
-            .drawer_mode_with_diff(viewport.height.0, diff_toolbar);
+        let docks = effective_side_docks(viewport.width.0, SideDockVisibility { left: state.0.shell.left.open, right: state.0.shell.right.open });
+        let diff_toolbar = state.0.controller.try_borrow().is_ok_and(|c| c.is_diff_toolbar_active());
+        let drawer = state.0.shell.drawer_mode_with_diff(viewport.height.0, diff_toolbar);
         state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
         if let Ok(mut controller) = state.0.controller.try_borrow_mut() {
             let cols = emit::editor_columns_for(viewport.width.0, docks);
-            let lines =
-                controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
+            let lines = controller.pane_heights().editor_visible_lines(viewport.height.0, drawer, diff_toolbar).max(1);
             controller.set_viewport_metrics(lines, cols);
             let diff_layout = controller.git_log().diff_layout();
-            let diff_rows = controller::GitLogController::visible_diff_rows(
-                viewport.height.0,
-                drawer,
-                diff_layout,
-            );
+            let diff_rows = controller::GitLogController::visible_diff_rows(viewport.height.0, drawer, diff_layout);
             controller.git_log_mut().set_diff_viewport_rows(diff_rows);
-            let _ = sync_terminal_geometry(
-                &mut controller,
-                &state.0.shell,
-                viewport,
-                drawer,
-                diff_toolbar,
-            );
+            let _ = sync_terminal_geometry(&mut controller, &state.0.shell, viewport, drawer, diff_toolbar);
         }
         let compact = viewport.width.0 < 680.0;
         let scale_bits = (scale_factor.value() * 100.0).round().max(0.0) as u32;
@@ -300,8 +276,9 @@ impl Application for WorkbenchApp {
             ctx,
             now_ms,
         );
+        let heights_changed = state.0.controller.try_borrow_mut().is_ok_and(|mut c| c.sync_pane_heights_from_ctx(ctx));
         self.pending_capture = capture;
-        rebuild
+        rebuild || heights_changed
     }
 
     /// Publishes explicit pointer capture requests computed by `on_platform_event_with_ctx`.
@@ -383,8 +360,7 @@ fn sync_terminal_geometry(
         .placement(shell_state::PanelId::Terminal)
         .zone
         .dock_area();
-    let term_rows =
-        controller::terminal_visible_rows_for_area(viewport.height.0, drawer, diff_toolbar, area);
+    let term_rows = controller.pane_heights().terminal_visible_rows(viewport.height.0, drawer, diff_toolbar, area);
     if term_rows > 0 {
         let rail_w = if area != shell_state::DockArea::Bottom {
             270.0_f32
@@ -427,7 +403,7 @@ fn collect_emit_frame(
     let diff_toolbar = controller.is_diff_toolbar_active();
     let drawer = shell.drawer_mode_with_diff(viewport.height.0, diff_toolbar);
     let cols = emit::editor_columns_for(viewport.width.0, docks);
-    let lines = controller::editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
+    let lines = controller.pane_heights().editor_visible_lines(viewport.height.0, drawer, diff_toolbar).max(1);
     controller.set_viewport_metrics(lines, cols);
     let diff_layout = controller.git_log().diff_layout();
     let diff_rows =

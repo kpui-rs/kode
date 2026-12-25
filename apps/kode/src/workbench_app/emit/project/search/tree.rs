@@ -16,7 +16,7 @@ use super::super::super::common::{RenderContext, spacer};
 use super::SearchPanelActions;
 use super::styles::SearchPanelStyles;
 use crate::search_panel::view_state::{SearchTreeState, normalize_search_path};
-use crate::workbench_app::shell_state::{ListViewport, side_dock_visible_rows};
+use crate::workbench_app::shell_state::ListViewport;
 
 const FILE_HEADER_KEY_BASE: u64 = 0x1000_0000;
 const HIT_ROW_KEY_BASE: u64 = 0x2000_0000;
@@ -271,7 +271,8 @@ pub(super) fn emit_grouped_rows(
             .filter(|row| matches!(row, GroupedSearchRow::Hit { .. }))
             .collect(),
     };
-    let visible_rows = side_dock_visible_rows(
+    let visible_rows = context.view.pane_heights.side_panel_visible_rows(
+        context.view.pane_heights.search_px,
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,

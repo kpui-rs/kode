@@ -10,7 +10,6 @@ use kpui::prelude::{Px, Size};
 
 use super::KodeWorkbench;
 use super::split_groups::EditorGroupId;
-use super::view::editor_line_budget;
 use crate::workbench_app::model::{EditorLineView, TabView};
 use crate::workbench_app::shell_state::DrawerMode;
 use crate::workbench_app::syntax::{LineWindow, visible_editor_lines_window};
@@ -74,7 +73,10 @@ impl KodeWorkbench {
                 let vstate = self.view_states.get(&vid).copied().unwrap_or_default();
                 let max_scroll = doc.buffer().line_count().saturating_sub(1);
                 let start_line = vstate.scroll_line.min(max_scroll);
-                let max_lines = editor_line_budget(viewport.height.0, drawer, diff_toolbar).max(1);
+                let max_lines = self
+                    .pane_heights
+                    .editor_visible_lines(viewport.height.0, drawer, diff_toolbar)
+                    .max(1);
                 let win = LineWindow {
                     start_line,
                     max_lines,

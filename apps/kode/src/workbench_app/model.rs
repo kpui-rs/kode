@@ -220,6 +220,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) close: Option<CloseView>,
     pub(crate) diff: Option<crate::workbench_app::controller::DiffViewData>,
     pub(crate) git_log: crate::workbench_app::controller::GitLogViewData,
+    pub(crate) pane_heights: crate::workbench_app::controller::CommittedPaneHeights,
 }
 
 /// Uses stable encoding labels in product chrome rather than implementation debug strings.

@@ -8,9 +8,7 @@ use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use super::super::common::{RenderContext, git_style, key};
 use crate::explorer::{compact_tree_rows, is_dirty_status};
-use crate::workbench_app::shell_state::side_dock_visible_rows;
 
-const EXPLORER_HEADER_OVERHEAD_PX: f32 = 40.0;
 const ROW_HEIGHT_PX: f32 = 26.0;
 use crate::theme::metrics::LEFT_DOCK;
 const INDENT_RAIL_WIDTH_PX: f32 = 1.0;
@@ -49,11 +47,10 @@ pub(crate) fn emit_with_context_menu(
 ) {
     let node = key("kode/project/tree");
     let rows = compact_tree_rows(&context.view.explorer_rows);
-    let visible_rows = side_dock_visible_rows(
+    let visible_rows = context.view.pane_heights.explorer_visible_rows(
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,
-        EXPLORER_HEADER_OVERHEAD_PX,
         ROW_HEIGHT_PX,
     );
     let track_height_px = (visible_rows as f32 * ROW_HEIGHT_PX).max(0.0);

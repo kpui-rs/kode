@@ -18,7 +18,7 @@ use kpui::prelude::{IconId, NodeKey, SlotWriter};
 use super::super::common::{RenderContext, key, spacer};
 use crate::icons::KodeIcon;
 use crate::theme::metrics::{TREE_INDENT, TREE_ROW};
-use crate::workbench_app::shell_state::{ListViewport, side_dock_visible_rows};
+use crate::workbench_app::shell_state::ListViewport;
 
 const OUTLINE_HEADER_OVERHEAD_PX: f32 = 40.0;
 const OUTLINE_CHAR_WIDTH_PX: f32 = 7.4;
@@ -76,7 +76,8 @@ pub(crate) fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>)
     let mut state = OutlineState::default();
     state.apply_local_symbols(1, nodes);
     let rows = state.flatten_visible(Some(context.view.cursor_line));
-    let visible_rows = side_dock_visible_rows(
+    let visible_rows = context.view.pane_heights.side_panel_visible_rows(
+        context.view.pane_heights.outline_px,
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,
