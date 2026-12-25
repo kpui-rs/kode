@@ -3,11 +3,18 @@
 
 //! Pure 1:1 IDEA Diff viewer with a single-row 34px non-overlapping toolbar and NO left file list.
 
+pub(crate) mod combined;
+pub(crate) mod header;
 mod highlight;
+pub(crate) mod image_view;
+pub(crate) mod merge_3pane;
 mod panes;
+pub(crate) mod ribbons;
 mod rows;
 pub(crate) mod unified;
 mod viewport;
+#[cfg(test)]
+mod wp_e3_tests;
 
 use kode_git::DiffViewLayout;
 use kpui::prelude::{IconId, NodeKey, SlotWriter};

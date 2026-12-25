@@ -18,8 +18,12 @@ pub mod diff_engine;
 pub mod git;
 pub mod graph;
 pub mod graph_lanes;
+pub mod image_diff;
 pub mod intraline_diff;
 pub mod log_graph;
+pub mod merge;
+#[cfg(test)]
+mod wp_e3_tests;
 
 pub use commit_flow::{
     BranchEntry, BranchList, ChangeTreeEntry, CommitPreflightSnapshot, CommitResult,
@@ -31,8 +35,17 @@ pub use commit_flow::{
 };
 
 pub use diff::{
-    DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary, DiffSummaryReason,
-    IntralineChange, SideBySideRowSource, SideBySideView, revert_hunk, stage_hunk,
+    BuiltLinePatch, DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary,
+    DiffSummaryReason, IntralineChange, PatchDirection, PatchEol, PatchLineKind,
+    SelectableDiffLine, SideBySideRowSource, SideBySideView, build_line_patch,
+    collect_selectable_lines, detect_eol, revert_hunk, stage_hunk,
+};
+pub use image_diff::{
+    ImageDiffMode, ImageDiffSnapshot, ImageFormat, ImageMetadata, is_image_path,
+};
+pub use merge::{
+    ConflictChunkState, ConflictResolution, InlineConflictSpan, MergeChunk, MergeConflictAction,
+    MergetoolArgs, ThreeWayMergeState, find_inline_conflicts,
 };
 pub use diff_engine::{
     ConnectorKind, DiffAnchorPoint, DiffCompareMode, DiffConnectorBand, DiffDocument,
