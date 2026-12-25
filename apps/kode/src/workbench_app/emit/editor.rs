@@ -2,10 +2,12 @@
 
 //! Center editor card with registry tabs, dirty dot, active caret, minimap, and scrollbar.
 
+pub(crate) mod blame_ui;
 mod find_bar;
 pub(crate) mod find_card;
 pub(crate) mod folding_minimap;
 mod gutter_bars;
+pub(crate) mod gutter_diff_popup;
 mod helpers;
 mod highlight_styles;
 mod highlights;

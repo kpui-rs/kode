@@ -3,6 +3,7 @@
 //! Native overflow, Settings, and close-negotiation overlay composition.
 
 mod branch;
+pub(crate) mod branch_actions;
 mod close;
 pub(crate) mod context_menu;
 mod explorer_menu;

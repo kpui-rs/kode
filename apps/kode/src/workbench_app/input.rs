@@ -92,12 +92,21 @@ pub(super) fn handle_platform_event_without_w9(
             pressed: true,
             modifiers,
             ..
-        } => handle_key_down(state, *virtual_key, *modifiers),
+        } => {
+            let alt_changed =
+                branch::sync_branch_alt_state(state, *virtual_key, true, *modifiers, MOD_ALT);
+            handle_key_down(state, *virtual_key, *modifiers) || alt_changed
+        }
         PlatformEvent::KeyInput {
             virtual_key,
             pressed: false,
+            modifiers,
             ..
-        } => tabs::handle_tab_key_up(state, *virtual_key).unwrap_or(false),
+        } => {
+            let alt_changed =
+                branch::sync_branch_alt_state(state, *virtual_key, false, *modifiers, MOD_ALT);
+            tabs::handle_tab_key_up(state, *virtual_key).unwrap_or(false) || alt_changed
+        }
         PlatformEvent::TextInput { text, .. } => handle_text_input(state, text),
         PlatformEvent::ClipboardText { window, text } => {
             editor::handle_clipboard_text(state, window.raw(), text)
@@ -106,6 +115,7 @@ pub(super) fn handle_platform_event_without_w9(
             editor::handle_clipboard_write_result(state, window.raw(), *succeeded)
         }
         PlatformEvent::Focused { focused: false, .. } => {
+            state.shell.w6.branch_alt_held = false;
             ime::clear_ime_state(state, None);
             let (w10_cancel, _) = w10_bridge::cancel_w10_on_blur(state);
             editor::handle_focus_lost_auto_save(state);

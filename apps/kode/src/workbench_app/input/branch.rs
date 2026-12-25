@@ -9,8 +9,31 @@ use crate::workbench_app::shell_state::{ActiveInput, PopupKind};
 const VK_BACK: u32 = 0x08;
 const VK_RETURN: u32 = 0x0D;
 const VK_ESCAPE: u32 = 0x1B;
+const VK_PRIOR: u32 = 0x21;
+const VK_NEXT: u32 = 0x22;
+const VK_UP: u32 = 0x26;
+const VK_DOWN: u32 = 0x28;
+const VK_MENU: u32 = 0x12;
 
-/// Handles Escape, Backspace, and Enter while `PopupKind::Branch` is active.
+/// Keeps `branch_alt_held` synchronized with live `Alt` key state while the Branch popup is open.
+pub(super) fn sync_branch_alt_state(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    pressed: bool,
+    modifiers: u16,
+    mod_alt: u16,
+) -> bool {
+    let next = if virtual_key == VK_MENU {
+        pressed
+    } else {
+        modifiers & mod_alt != 0
+    };
+    let changed = state.shell.w6.branch_alt_held != next;
+    state.shell.w6.branch_alt_held = next;
+    changed && state.shell.open_popup == Some(PopupKind::Branch)
+}
+
+/// Handles Escape, Backspace, Enter, and scroll keys while `PopupKind::Branch` is active.
 pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     if state.shell.open_popup != Some(PopupKind::Branch) {
         return false;
@@ -22,6 +45,8 @@ pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u
                 state.shell.new_branch_error = None;
                 state.shell.active_input = ActiveInput::BranchFilter;
             } else {
+                state.shell.w6.branch_alt_held = false;
+                state.shell.w6.branch_scroll_offset = 0;
                 state.shell.close_popup();
             }
             true
@@ -31,8 +56,31 @@ pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u
                 state.shell.new_branch_error = None;
                 state.shell.new_branch_name.pop().is_some()
             }
-            _ => state.shell.branch_filter.pop().is_some(),
+            _ => {
+                state.shell.w6.branch_scroll_offset = 0;
+                state.shell.branch_filter.pop().is_some()
+            }
         },
+        VK_UP => {
+            state.shell.w6.branch_scroll_offset =
+                state.shell.w6.branch_scroll_offset.saturating_sub(1);
+            true
+        }
+        VK_DOWN => {
+            state.shell.w6.branch_scroll_offset =
+                state.shell.w6.branch_scroll_offset.saturating_add(1);
+            true
+        }
+        VK_PRIOR => {
+            state.shell.w6.branch_scroll_offset =
+                state.shell.w6.branch_scroll_offset.saturating_sub(10);
+            true
+        }
+        VK_NEXT => {
+            state.shell.w6.branch_scroll_offset =
+                state.shell.w6.branch_scroll_offset.saturating_add(10);
+            true
+        }
         VK_RETURN if state.shell.new_branch_open => {
             let _ = reduce_git_commit_message(state, WorkbenchMsg::ConfirmNewBranch);
             true
@@ -57,6 +105,7 @@ pub(super) fn handle_branch_popup_text(state: &mut WorkbenchState, text: &str) -
         }
         _ => {
             state.shell.active_input = ActiveInput::BranchFilter;
+            state.shell.w6.branch_scroll_offset = 0;
             state.shell.branch_filter.push_str(&filtered);
         }
     }
