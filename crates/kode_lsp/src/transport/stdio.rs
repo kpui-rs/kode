@@ -44,6 +44,11 @@ impl StdioTransport {
 
     /// Spawns a caller-configured child while forcing all three standard streams to pipes.
     pub fn spawn_command(command: &mut Command) -> Result<Self, LspError> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

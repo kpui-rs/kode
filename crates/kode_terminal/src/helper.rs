@@ -110,6 +110,11 @@ impl PtyHelperClient {
         working_dir: Option<&Path>,
     ) -> Result<Self, HelperError> {
         let mut process = Command::new(env::current_exe()?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            process.creation_flags(0x0800_0000);
+        }
         process
             .arg(HELPER_SWITCH)
             .arg("--command")
@@ -152,6 +157,11 @@ impl PtyHelperClient {
     }
 
     fn from_command(mut command: Command) -> Result<Self, HelperError> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
         let mut child = command.spawn()?;
         let Some(input) = child.stdin.take() else {
             let _ = child.kill();

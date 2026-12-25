@@ -378,7 +378,7 @@ pub fn execute_interactive_rebase(
         })
     })?;
 
-    let output = std::process::Command::new("git")
+    let output = crate::git::command::new_git_command()
         .current_dir(repo.worktree_dir())
         .args(["rebase", "-i", &plan.base_oid])
         .env("GIT_SEQUENCE_EDITOR", sequence_editor_cmd)

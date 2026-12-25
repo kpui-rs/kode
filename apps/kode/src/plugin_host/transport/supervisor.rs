@@ -126,6 +126,11 @@ impl NativeProcessSupervisor {
     /// Spawns one process with only the protocol streams piped and no shell intermediary.
     fn spawn_record(&self, spec: &ProcessSpec) -> Result<ProcessRecord, ProcessError> {
         let mut command = Command::new(&spec.executable);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
         command.args(&spec.arguments).stdin(Stdio::piped());
         match self.output_kind {
             ProcessOutputKind::Stdout => {

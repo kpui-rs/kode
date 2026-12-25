@@ -4,7 +4,6 @@
 //! Stash Manager lifecycle with dirty-worktree preflight and conflict-safe `Pop` semantics.
 
 use std::collections::BTreeSet;
-use std::process::Command;
 
 use crate::{GitCliRepo, GitError, redact_sensitive_text};
 
@@ -161,7 +160,7 @@ pub fn drop_stash(repo: &GitCliRepo, selector: &str) -> Result<(), GitError> {
 }
 
 fn apply_stash_inner(repo: &GitCliRepo, selector: &str) -> Result<StashPopOutcome, GitError> {
-    let output = Command::new("git")
+    let output = crate::git::command::new_git_command()
         .arg("-C")
         .arg(repo.worktree_dir())
         .args(["stash", "apply", selector])
@@ -188,7 +187,7 @@ fn apply_stash_inner(repo: &GitCliRepo, selector: &str) -> Result<StashPopOutcom
 }
 
 fn current_dirty_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
-    let output = Command::new("git")
+    let output = crate::git::command::new_git_command()
         .arg("-C")
         .arg(repo.worktree_dir())
         .args(["-c", "core.quotepath=false", "status", "--porcelain=v1", "-z"])
@@ -221,7 +220,7 @@ fn current_dirty_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
 }
 
 fn current_conflict_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
-    let output = Command::new("git")
+    let output = crate::git::command::new_git_command()
         .arg("-C")
         .arg(repo.worktree_dir())
         .args(["diff", "--name-only", "--diff-filter=U"])
@@ -252,7 +251,7 @@ fn parse_stash_subject(subject: &str) -> (String, String) {
 }
 
 fn git_cmd(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let output = Command::new("git")
+    let output = crate::git::command::new_git_command()
         .arg("-C")
         .arg(repo.worktree_dir())
         .args(args)

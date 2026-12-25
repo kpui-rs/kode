@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use crate::{GitCliRepo, GitError, GitObjectId, ObjectFormat, redact_sensitive_text};
@@ -138,7 +138,7 @@ pub fn compute_blame_with_contents(
             stderr: "file exceeds automatic blame limits (4 MiB / 20,000 lines)".to_owned(),
         });
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::git::command::new_git_command();
     cmd.arg("-C")
         .arg(repo.worktree_dir())
         .args(["blame", "--porcelain"]);
