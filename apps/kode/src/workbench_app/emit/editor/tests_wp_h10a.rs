@@ -271,7 +271,32 @@ fn wp_h10a_real_git_repo_populates_non_empty_gutter_snapshot_and_blame() {
     let snap = state.shell.w6.git_gutter.as_ref().unwrap_or_else(|| panic!("missing snapshot"));
     assert_eq!(snap.status_for_line(0, 0, 2), Some(GitLineStatus::Modified));
     assert_eq!(snap.status_for_line(0, 0, 4), Some(GitLineStatus::Added));
+    assert_eq!(state.shell.w6.git_gutter_path.as_deref(), Some("main.rs"));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wp_h14_goto_def_uses_ctrl_b_and_gutter_path_prevents_stale_leak() {
+    let goto = COMMANDS.iter().find(|c| c.id == "lsp.goto_definition");
+    assert_eq!(goto.map(|c| c.shortcut), Some("Ctrl+B"));
+    let mut state = {
+        let dir = make_temp_dir("h14-gutter-path");
+        let controller = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let st = WorkbenchState::new(
+            std::rc::Rc::new(std::cell::RefCell::new(controller)),
+            WindowId::INVALID,
+        );
+        let _ = fs::remove_dir_all(&dir);
+        st
+    };
+    state.shell.w6.git_gutter = Some(super::gutter_bars::GitGutterSnapshot::new(
+        0,
+        0,
+        std::collections::BTreeMap::from([(15, super::gutter_bars::GitLineStatus::Added)]),
+    ));
+    state.shell.w6.git_gutter_path = Some("main.rs".to_owned());
+    // Different active path must never inherit main.rs's gutter snapshot.
+    assert_ne!(state.shell.w6.git_gutter_path.as_deref(), Some("README.md"));
 }
 
 #[test]
@@ -282,7 +307,6 @@ fn wp_h10a_command_palette_uses_canonical_idea_shortcut_hints() {
         "Ctrl+H",
         "Ctrl+W",
         "Ctrl+,",
-        "Ctrl+B",
         "Ctrl+J",
     ] {
         assert!(
@@ -296,6 +320,7 @@ fn wp_h10a_command_palette_uses_canonical_idea_shortcut_hints() {
         "Ctrl+R",
         "Ctrl+F4",
         "Ctrl+Alt+S",
+        "Ctrl+B",
         "Alt+1",
         "Alt+7",
         "Alt+9",

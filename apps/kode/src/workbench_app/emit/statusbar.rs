@@ -44,7 +44,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             if layout.show_diagnostics {
                 emit_diagnostics_pill(writer, context, root.child(2), &snapshot);
             }
-            if layout.show_breadcrumbs {
+            if layout.show_breadcrumbs && context.viewport.width.0 >= 560.0 {
                 emit_breadcrumbs(
                     writer,
                     context,

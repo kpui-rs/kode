@@ -21,7 +21,7 @@ pub(crate) mod tabs;
 mod tests_wp_h10a;
 
 #[allow(unused_imports, reason = "Find/Replace overlay hooks")]
-pub(crate) use self::find_bar::{FindBarActions, FindBarProps, emit_find_replace_bar};
+pub(crate) use self::find_bar::{FindBarActions, FindBarProps};
 #[allow(unused_imports, reason = "Git gutter overlay hooks")]
 pub(crate) use self::gutter_bars::{
     GitGutterSnapshot, GitLineStatus, GutterBarDescriptor, visible_gutter_bars,
@@ -175,7 +175,7 @@ fn emit_code_with_width(
         find_matches: context.editor_find_matches,
         active_find: context.editor_active_find,
         bracket_pair: context.editor_bracket_pair,
-        git_gutter: context.shell.w6.git_gutter.as_ref(),
+        git_gutter: gutter_diff::active_git_gutter(context),
         highlight_styles: Some(&context.styles.editor_highlights),
         find_bar: find_props.as_ref(),
         split_width_px,

@@ -53,52 +53,67 @@ impl<'a> FindBarProps<'a> {
     }
 }
 
-/// Emits the compact inline Find bar (and optional Replace row) above visible editor lines.
-pub(crate) fn emit_find_replace_bar(
+/// Emits the compact rounded Find bar anchored directly at `(x, y, width, height)` with zero
+/// outer dialog padding.
+pub(crate) fn emit_find_replace_bar_anchored(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     find_node: NodeKey,
     props: &FindBarProps<'_>,
+    box_rect: (f32, f32, f32, f32),
 ) {
-    writer.container(find_node, context.styles.shell.editor.find_bar, |writer| {
-        let clipped: String = props.query.chars().take(120).collect();
-        let query_text = if props.query.is_empty() {
-            "查找…"
+    emit_find_replace_bar_inner(writer, context, find_node, props, Some(box_rect));
+}
+
+fn emit_find_replace_bar_inner(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    find_node: NodeKey,
+    props: &FindBarProps<'_>,
+    box_rect: Option<(f32, f32, f32, f32)>,
+) {
+    writer.begin_container(find_node, context.styles.shell.editor.find_bar);
+    if let Some((x, y, w, h)) = box_rect {
+        let _ = kpui::kit::Anchored::apply_box(writer, x, y, w, h);
+    }
+    let clipped: String = props.query.chars().take(120).collect();
+    let query_text = if props.query.is_empty() {
+        "查找…"
+    } else {
+        clipped.as_str()
+    };
+    let query_fg = if props.query.is_empty() {
+        context.styles.text.dim
+    } else if !props.focus_replace {
+        context.styles.text.body
+    } else {
+        context.styles.text.muted
+    };
+    writer.text_styled(find_node.child(1), query_fg, query_text);
+    if props.replace_open {
+        let repl_clipped: String = props.replacement.chars().take(80).collect();
+        let repl_text = if props.replacement.is_empty() {
+            "替换为…"
         } else {
-            clipped.as_str()
+            repl_clipped.as_str()
         };
-        let query_fg = if props.query.is_empty() {
+        let repl_fg = if props.replacement.is_empty() {
             context.styles.text.dim
-        } else if !props.focus_replace {
+        } else if props.focus_replace {
             context.styles.text.body
         } else {
             context.styles.text.muted
         };
-        writer.text_styled(find_node.child(1), query_fg, query_text);
-        if props.replace_open {
-            let repl_clipped: String = props.replacement.chars().take(80).collect();
-            let repl_text = if props.replacement.is_empty() {
-                "替换为…"
-            } else {
-                repl_clipped.as_str()
-            };
-            let repl_fg = if props.replacement.is_empty() {
-                context.styles.text.dim
-            } else if props.focus_replace {
-                context.styles.text.body
-            } else {
-                context.styles.text.muted
-            };
-            writer.text_styled(find_node.child(2), repl_fg, repl_text);
-        }
-        spacer(writer, context, find_node.child(3));
-        if let Some(error) = props.error {
-            writer.text_styled(find_node.child(4), context.styles.text.error, error);
-        } else if let Some(status) = props.match_status {
-            writer.text_styled(find_node.child(4), context.styles.text.muted, status);
-        }
-        emit_find_bar_controls(writer, context, find_node, props);
-    });
+        writer.text_styled(find_node.child(2), repl_fg, repl_text);
+    }
+    spacer(writer, context, find_node.child(3));
+    if let Some(error) = props.error {
+        writer.text_styled(find_node.child(4), context.styles.text.error, error);
+    } else if let Some(status) = props.match_status {
+        writer.text_styled(find_node.child(4), context.styles.text.muted, status);
+    }
+    emit_find_bar_controls(writer, context, find_node, props);
+    writer.end();
 }
 
 /// Emits option toggle chips and navigation/replace/close action buttons.
