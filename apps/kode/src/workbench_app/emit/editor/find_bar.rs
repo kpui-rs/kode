@@ -103,7 +103,17 @@ fn emit_find_replace_bar_inner(
     if let Some(bound) = props.actions.focus_query {
         writer.on_click(bound);
     }
-    writer.text_styled(find_node.child(1).child(1), query_fg, query_text);
+    let find_owns_ime =
+        context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::EditorFind;
+    emit_find_input_text(
+        writer,
+        context,
+        find_node.child(1).child(1),
+        clipped.as_str(),
+        query_text,
+        query_fg,
+        find_owns_ime && !props.focus_replace,
+    );
     writer.end();
     if props.replace_open {
         let repl_clipped: String = props.replacement.chars().take(80).collect();
@@ -120,7 +130,15 @@ fn emit_find_replace_bar_inner(
         } else {
             context.styles.text.muted
         };
-        writer.text_styled(find_node.child(2), repl_fg, repl_text);
+        emit_find_input_text(
+            writer,
+            context,
+            find_node.child(2),
+            repl_clipped.as_str(),
+            repl_text,
+            repl_fg,
+            find_owns_ime && props.focus_replace,
+        );
     }
     spacer(writer, context, find_node.child(3));
     if props.error.is_none()
@@ -134,6 +152,30 @@ fn emit_find_replace_bar_inner(
         && let Some((x, y, w, h)) = box_rect
     {
         emit_find_error_row(writer, context, find_error_row_key(find_node), error, (x, y + h, w));
+    }
+}
+
+/// Emits a Find/Replace text field with inline IME preedit when that field owns composition.
+fn emit_find_input_text(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    raw_value: &str,
+    display_text: &str,
+    fg: kpui::prelude::StyleId,
+    owns_ime: bool,
+) {
+    if owns_ime && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty()) {
+        crate::workbench_app::emit::editor::ime_preedit::emit_field_with_preedit(
+            writer,
+            context,
+            node,
+            raw_value,
+            context.styles.text.body,
+            ime,
+        );
+    } else {
+        writer.text_styled(node, fg, display_text);
     }
 }
 

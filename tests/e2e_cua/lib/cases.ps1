@@ -321,33 +321,48 @@ function Invoke-CaseE2E11SettingsLocale {
         $gitBtn = Find-TokenByRegex -Snapshot $s1 -Pattern 'Button "Git"'
         if ($null -ne $gitBtn) {
             $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $gitBtn }
-            Start-Sleep -Milliseconds 400
+            Start-Sleep -Milliseconds 600
         }
         $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; include_accessibility_tree = $true }
         $setBtn = Find-TokenByRegex -Snapshot $s2 -Pattern 'Button "Settings"'
         if ($null -ne $setBtn) {
             $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $setBtn }
-            Start-Sleep -Milliseconds 400
+            Start-Sleep -Milliseconds 600
         }
         $shotEn = Join-Path $ShotDir "E2E-11-$Backend-en-US.png"
         $s3 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shotEn; include_accessibility_tree = $true }
+        $closeBtn = Find-TokenByRegex -Snapshot $s3 -Pattern 'Button "Close Settings"'
+        if ($null -eq $closeBtn) {
+            # Software CPU rendering can settle one frame late; retry opening Settings once.
+            $setRetry = Find-TokenByRegex -Snapshot $s3 -Pattern 'Button "Settings"'
+            if ($null -ne $setRetry) {
+                $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $setRetry }
+                Start-Sleep -Milliseconds 800
+                $s3 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shotEn; include_accessibility_tree = $true }
+                $closeBtn = Find-TokenByRegex -Snapshot $s3 -Pattern 'Button "Close Settings"'
+            }
+        }
         $leaks = @()
         if ($null -ne $s3.PSObject.Properties['tree_markdown']) {
             $leaks = @($s3.tree_markdown -split "`n" | Where-Object { $_ -match '[\u4e00-\u9fff]' -and $_ -notmatch '简体中文' })
         }
-        $closeBtn = Find-TokenByRegex -Snapshot $s3 -Pattern 'Button "Close Settings"'
         if ($null -ne $closeBtn) {
             $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $closeBtn }
-            Start-Sleep -Milliseconds 250
+            Start-Sleep -Milliseconds 400
         }
         $s4 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; include_accessibility_tree = $true }
         $welcomeTab = Find-TokenByRegex -Snapshot $s4 -Pattern 'TabItem "Welcome"'
-        if ($null -ne $welcomeTab) {
-            $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $welcomeTab }
-            Start-Sleep -Milliseconds 300
+        $zhBtn = $null
+        for ($attempt = 0; $attempt -lt 3 -and $null -eq $zhBtn; $attempt++) {
+            $tabTok = Find-TokenByRegex -Snapshot $s4 -Pattern 'TabItem "Welcome"'
+            if ($null -ne $tabTok) {
+                $welcomeTab = $tabTok
+                $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $tabTok }
+                Start-Sleep -Milliseconds (500 + ($attempt * 300))
+            }
             $s4 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; include_accessibility_tree = $true }
+            $zhBtn = Find-TokenByRegex -Snapshot $s4 -Pattern 'Button "简体中文"'
         }
-        $zhBtn = Find-TokenByRegex -Snapshot $s4 -Pattern 'Button "简体中文"'
         $zhSwitched = $false
         $shotZh = Join-Path $ShotDir "E2E-11-$Backend-zh-CN.png"
         if ($null -ne $zhBtn) {
