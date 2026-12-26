@@ -260,7 +260,7 @@ impl LspFeatureClient {
     }
 
     /// Validates cancellation and stamp before enqueuing one typed session request.
-    fn start<T, F>(
+    pub(super) fn start<T, F>(
         &self,
         method: &str,
         document: &LspDocumentSnapshot,
@@ -294,7 +294,7 @@ impl LspFeatureClient {
 }
 
 /// Builds document and encoded-position fields for LSP position requests.
-fn position_params(
+pub(super) fn position_params(
     uri: &str,
     position: &Utf8Position,
     text: &str,
@@ -309,7 +309,7 @@ fn position_params(
 }
 
 /// Creates the shared `textDocument` and URI parameter object.
-fn document_position_object(uri: &str) -> Map<String, Value> {
+pub(super) fn document_position_object(uri: &str) -> Map<String, Value> {
     let mut document = Map::new();
     document.insert("uri".into(), Value::String(uri.to_owned()));
     let mut params = Map::new();
@@ -328,6 +328,6 @@ fn formatting_params(uri: &str, tab_size: u32, insert_spaces: bool) -> Value {
 }
 
 /// Binds a codec to the position encoding captured by the request stamp.
-fn codec_for(stamp: AnalysisStamp) -> PositionCodec {
+pub(super) fn codec_for(stamp: AnalysisStamp) -> PositionCodec {
     PositionCodec::new(stamp.position_encoding)
 }

@@ -61,7 +61,7 @@ pub use features::{
     CodeAction, CompletionItem, CompletionTextEdit, DocumentEdits, ExternalFormatterDescriptor,
     FormatterPipeline, HoverContent, HoverMarkupKind, HoverResult, LocationLink, LspCommand,
     LspFeatureClient, LspFeatureRequest, SemanticToken, SemanticTokensOverlay,
-    StampedFeatureResult, TextEdit, Utf8Position, Utf8Range, WorkspaceEdit,
+    SignatureHelpResult, StampedFeatureResult, TextEdit, Utf8Position, Utf8Range, WorkspaceEdit,
 };
 pub use fence::{FencedValue, RequestFence, RequestFenceTracker, RequestSlot, StaleField};
 pub use framing::{MAX_BODY_BYTES, MAX_HEADER_BYTES, read_frame, write_frame};

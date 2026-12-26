@@ -227,7 +227,8 @@ impl KodeWorkbench {
         program: &str,
         args: &[String],
     ) -> Result<(), String> {
-        self.lsp.start_external_server(program, args)
+        self.lsp
+            .start_external_server_in_dir(program, args, Some(&self.root))
     }
 
     /// Clears the active preview tab and returns control to the source buffer.

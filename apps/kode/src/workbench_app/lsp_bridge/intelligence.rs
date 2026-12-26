@@ -22,9 +22,25 @@ pub(crate) struct LspIntelligenceCache {
     pub(crate) symbols_doc_rev: u64,
     pub(crate) outline_filter: String,
     pub(crate) outline_collapsed: BTreeSet<String>,
+    pub(crate) pending_rename: Option<crate::workbench_app::lsp::real_ops::PendingRenamePlan>,
 }
 
 impl LspIntelligenceCache {
+    /// Stores an in-memory rename plan awaiting explicit user confirmation.
+    pub(crate) fn set_pending_rename(
+        &mut self,
+        plan: crate::workbench_app::lsp::real_ops::PendingRenamePlan,
+    ) {
+        self.pending_rename = Some(plan);
+    }
+
+    /// Consumes the pending rename plan on confirm or discard.
+    pub(crate) fn take_pending_rename(
+        &mut self,
+    ) -> Option<crate::workbench_app::lsp::real_ops::PendingRenamePlan> {
+        self.pending_rename.take()
+    }
+
     /// Replaces cached inlay hints with a newer decoded batch.
     #[cfg_attr(not(test), allow(dead_code, reason = "Populated by async textDocument/inlayHint responses"))]
     pub(crate) fn set_inlay_hints(&mut self, doc_rev: u64, hints: Vec<InlayHintItem>) {
@@ -56,6 +72,35 @@ impl LspIntelligenceCache {
         self.inlay_doc_rev = 0;
         self.document_symbols.clear();
         self.symbols_doc_rev = 0;
+        self.pending_rename = None;
+    }
+
+    /// Opens the inline Peek popup with decoded definition or reference locations.
+    pub(crate) fn open_peek(
+        peek: &mut super::PeekPopupState,
+        title: String,
+        locations: Vec<kode_lsp::NavLocation>,
+    ) {
+        peek.open = !locations.is_empty();
+        peek.title = title;
+        peek.locations = locations;
+        peek.selected = 0;
+    }
+
+    /// Opens the Rename preview modal strictly without mutating any file on disk.
+    pub(crate) fn open_rename_preview(
+        &mut self,
+        preview: &mut super::RenamePreviewState,
+        symbol: String,
+        new_name: String,
+        plan: crate::workbench_app::lsp::real_ops::PendingRenamePlan,
+    ) {
+        let rows = plan.summary_rows();
+        self.set_pending_rename(plan);
+        preview.open = !rows.is_empty();
+        preview.symbol = symbol;
+        preview.new_name = new_name;
+        preview.files = rows;
     }
 }
 

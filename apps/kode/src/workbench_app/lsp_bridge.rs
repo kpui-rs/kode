@@ -409,6 +409,22 @@ impl LspBridge {
         &self.peek
     }
 
+    /// Opens Peek Definition / References popup with resolved locations.
+    pub(crate) fn open_peek(&mut self, title: String, locations: Vec<NavLocation>) {
+        intelligence::LspIntelligenceCache::open_peek(&mut self.peek, title, locations);
+    }
+
+    /// Opens Rename preview modal with an in-memory plan (no disk writes until confirmed).
+    pub(crate) fn open_rename_preview(
+        &mut self,
+        symbol: String,
+        new_name: String,
+        plan: crate::workbench_app::lsp::real_ops::PendingRenamePlan,
+    ) {
+        self.intel
+            .open_rename_preview(&mut self.rename_preview, symbol, new_name, plan);
+    }
+
     /// Exposes multi-file Rename preview state for `DiffPreviewDialog` emission.
     pub(crate) const fn rename_preview(&self) -> &RenamePreviewState {
         &self.rename_preview
@@ -454,6 +470,7 @@ impl LspBridge {
         self.signature_help.close();
         self.peek.open = false;
         self.rename_preview.open = false;
+        let _ = self.intel.take_pending_rename();
     }
 
     /// Builds the clickable statusbar pill summary for the current LSP runtime state.

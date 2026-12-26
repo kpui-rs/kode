@@ -37,8 +37,20 @@ impl std::fmt::Debug for StdioTransport {
 impl StdioTransport {
     /// Spawns an LSP server with piped stdio and a drained stderr stream.
     pub fn spawn(program: impl AsRef<std::ffi::OsStr>, args: &[String]) -> Result<Self, LspError> {
+        Self::spawn_in_dir(program, args, None)
+    }
+
+    /// Spawns an LSP server rooted at `current_dir` so workspace indexers resolve manifests.
+    pub fn spawn_in_dir(
+        program: impl AsRef<std::ffi::OsStr>,
+        args: &[String],
+        current_dir: Option<&std::path::Path>,
+    ) -> Result<Self, LspError> {
         let mut command = Command::new(program);
         command.args(args);
+        if let Some(dir) = current_dir {
+            command.current_dir(dir);
+        }
         Self::spawn_command(&mut command)
     }
 

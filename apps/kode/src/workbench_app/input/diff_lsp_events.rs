@@ -17,10 +17,14 @@ const VK_ESCAPE: u32 = 0x1B;
 const VK_SPACE: u32 = 0x20;
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;
+const VK_B: u32 = 0x42;
+const VK_F: u32 = 0x46;
 const VK_P: u32 = 0x50;
 const VK_Q: u32 = 0x51;
+const VK_F2: u32 = 0x71;
 const VK_F4: u32 = 0x73;
 const VK_F7: u32 = 0x76;
+const VK_F12: u32 = 0x7B;
 const MOD_SHIFT: u16 = 1;
 const MOD_CONTROL: u16 = 2;
 const MOD_ALT: u16 = 4;
@@ -107,59 +111,99 @@ fn handle_w9_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
         }
     }
     if state.shell.active_input == ActiveInput::Editor && super::filter::editor_owns_input(state) {
-        if virtual_key == VK_SPACE && exact_mods == MOD_CONTROL {
-            state.shell.suppress_ctrl_char = Some(' ');
-            if !state.shell.settings.workspace_trusted {
-                let root = state
-                    .controller
-                    .try_borrow()
-                    .ok()
-                    .map(|c| std::path::PathBuf::from(c.workspace_root_str()));
-                if let Some(root) = root {
-                    state.lsp_bridge.refresh_discovery(&[]);
-                    if let Some(name) = state.lsp_bridge.first_discovered_name() {
-                        let _ = state.lsp_bridge.request_server_launch(&name, &root);
-                    }
-                }
-            } else {
-                // Trusted workspace: extract real local symbols/identifiers when no external LSP cache exists.
-                let items = state
-                    .controller
-                    .try_borrow()
-                    .ok()
-                    .map(|c| super::lsp_local::build_local_completions(&c))
-                    .unwrap_or_default();
-                state.lsp_bridge.request_completion(items);
+        return handle_editor_lsp_key(state, virtual_key, exact_mods);
+    }
+    None
+}
+
+fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
+    state.shell.suppress_ctrl_char = Some(' ');
+    if !state.shell.settings.workspace_trusted {
+        let root = state
+            .controller
+            .try_borrow()
+            .ok()
+            .map(|c| std::path::PathBuf::from(c.workspace_root_str()));
+        if let Some(root) = root {
+            state.lsp_bridge.refresh_discovery(&[]);
+            if let Some(name) = state.lsp_bridge.first_discovered_name() {
+                let _ = state.lsp_bridge.request_server_launch(&name, &root);
             }
-            return Some(true);
         }
-        if virtual_key == VK_Q && exact_mods == MOD_CONTROL {
-            state.shell.suppress_ctrl_char = Some('q');
-            let (doc, line, col) = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| super::lsp_local::build_local_hover_doc(&c))
-                .unwrap_or_else(|| ("No active document".to_owned(), 1, 1));
-            state
-                .lsp_bridge
-                .trigger_quick_doc(doc, col as i32, line as i32);
-            return Some(true);
+        return true;
+    }
+    let items = state
+        .controller
+        .try_borrow_mut()
+        .ok()
+        .map(|mut c| {
+            c.lsp_live_completion()
+                .unwrap_or_else(|| super::lsp_local::build_local_completions(&c))
+        })
+        .unwrap_or_default();
+    state.lsp_bridge.request_completion(items);
+    true
+}
+
+fn handle_editor_lsp_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    exact_mods: u16,
+) -> Option<bool> {
+    if virtual_key == VK_SPACE && exact_mods == MOD_CONTROL {
+        return Some(handle_ctrl_space(state));
+    }
+    if virtual_key == VK_Q && exact_mods == MOD_CONTROL {
+        state.shell.suppress_ctrl_char = Some('q');
+        let (doc, line, col) = state
+            .controller
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut c| {
+                c.lsp_live_hover()
+                    .or_else(|| super::lsp_local::build_local_hover_doc(&c))
+            })
+            .unwrap_or_else(|| ("No active document".to_owned(), 1, 1));
+        state
+            .lsp_bridge
+            .trigger_quick_doc(doc, col as i32, line as i32);
+        return Some(true);
+    }
+    if virtual_key == VK_P && exact_mods == MOD_CONTROL {
+        state.shell.suppress_ctrl_char = Some('p');
+        let (sigs, active_param) = state
+            .controller
+            .try_borrow_mut()
+            .ok()
+            .map(|mut c| {
+                c.lsp_live_signature_help().map_or_else(
+                    || super::lsp_local::build_local_signature_help(&c),
+                    |res| (res.signatures, res.active_parameter),
+                )
+            })
+            .unwrap_or_default();
+        state.lsp_bridge.open_signature_help(sigs, active_param);
+        return Some(true);
+    }
+    if (virtual_key == VK_F12 && exact_mods == 0)
+        || (virtual_key == VK_B && exact_mods == MOD_CONTROL)
+    {
+        if virtual_key == VK_B {
+            state.shell.suppress_ctrl_char = Some('b');
         }
-        if virtual_key == VK_P && exact_mods == MOD_CONTROL {
-            state.shell.suppress_ctrl_char = Some('p');
-            let (sigs, active_param) = state
-                .controller
-                .try_borrow()
-                .ok()
-                .map(|c| super::lsp_local::build_local_signature_help(&c))
-                .unwrap_or_default();
-            state.lsp_bridge.open_signature_help(sigs, active_param);
-            return Some(true);
-        }
-        if exact_mods == MOD_ALT && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT) {
-            return Some(navigate_lsp_history(state, virtual_key == VK_LEFT));
-        }
+        return Some(handle_go_to_definition(state));
+    }
+    if virtual_key == VK_F12 && exact_mods == MOD_SHIFT {
+        return Some(handle_find_references(state));
+    }
+    if virtual_key == VK_F2 && exact_mods == 0 {
+        return Some(handle_rename_preview(state));
+    }
+    if virtual_key == VK_F && exact_mods == (MOD_SHIFT | MOD_ALT) {
+        return Some(handle_format_document(state));
+    }
+    if exact_mods == MOD_ALT && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT) {
+        return Some(navigate_lsp_history(state, virtual_key == VK_LEFT));
     }
     None
 }
@@ -208,6 +252,149 @@ fn handle_diff_horizontal_wheel(
     let before = c.git_log().current_diff_viewport_state().scroll_col;
     let after = c.git_log_mut().scroll_horizontal(delta_cols);
     Some(after != before)
+}
+
+fn handle_go_to_definition(state: &mut WorkbenchState) -> bool {
+    let origin = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_nav_location())
+        .map(|(path, line, col)| kode_lsp::NavLocation { path, line, col });
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())
+        .and_then(|mut c| {
+            if !c.lsp_is_running() {
+                return Err("no external LSP server running".to_owned());
+            }
+            c.lsp_live_definition()
+        });
+    match result {
+        Ok(locs) if locs.len() == 1 => {
+            let target = locs[0].clone();
+            if let Some(from) = origin {
+                let _ = state.lsp_bridge.record_navigation_jump(from, target.clone());
+            }
+            if let Ok(mut c) = state.controller.try_borrow_mut()
+                && let Err(err) = c.open_file_at(&target.path, target.line, target.col)
+            {
+                state.shell.notice = Some(err);
+            }
+            true
+        }
+        Ok(locs) if !locs.is_empty() => {
+            state.lsp_bridge.open_peek("Definitions".to_owned(), locs);
+            true
+        }
+        Ok(_) => {
+            state.shell.notice = Some(crate::workbench_app::i18n::tr("dialog-lsp-no-definition"));
+            true
+        }
+        Err(err) => {
+            state.shell.notice = Some(err);
+            true
+        }
+    }
+}
+
+fn handle_find_references(state: &mut WorkbenchState) -> bool {
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())
+        .and_then(|mut c| {
+            if !c.lsp_is_running() {
+                return Err("no external LSP server running".to_owned());
+            }
+            c.lsp_live_references()
+        });
+    match result {
+        Ok(locs) if !locs.is_empty() => {
+            state.lsp_bridge.open_peek("References".to_owned(), locs);
+            true
+        }
+        Ok(_) => {
+            state.shell.notice = Some(crate::workbench_app::i18n::tr("dialog-lsp-no-references"));
+            true
+        }
+        Err(err) => {
+            state.shell.notice = Some(err);
+            true
+        }
+    }
+}
+
+fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())
+        .and_then(|mut c| {
+            if !c.lsp_is_running() {
+                return Err("no external LSP server running".to_owned());
+            }
+            let (symbol, plan) = c.lsp_live_rename_preview("renamed_symbol")?;
+            let new_name = format!("{symbol}_renamed");
+            let plan = if plan.files.is_empty() {
+                plan
+            } else {
+                c.lsp_live_rename_preview(&new_name).map_or(plan, |(_, p)| p)
+            };
+            Ok((symbol, new_name, plan))
+        });
+    match result {
+        Ok((symbol, new_name, plan)) if !plan.files.is_empty() => {
+            state.lsp_bridge.open_rename_preview(symbol, new_name, plan);
+            true
+        }
+        Ok(_) => {
+            state.shell.notice = Some(crate::workbench_app::i18n::tr("dialog-lsp-no-rename"));
+            true
+        }
+        Err(err) => {
+            state.shell.notice = Some(err);
+            true
+        }
+    }
+}
+
+fn handle_format_document(state: &mut WorkbenchState) -> bool {
+    let tab_size = u32::from(state.shell.settings.tab_size.max(1));
+    let insert_spaces = true;
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())
+        .and_then(|mut c| {
+            if !c.lsp_is_running() {
+                return Err("no external LSP server running".to_owned());
+            }
+            let (rev, edits) = c.lsp_live_formatting(tab_size, insert_spaces)?;
+            let count = edits.len();
+            if !edits.is_empty() {
+                c.apply_lsp_text_edits(rev, &edits)?;
+            }
+            Ok(count)
+        });
+    match result {
+        Ok(0) => {
+            state.shell.notice = Some(crate::workbench_app::i18n::tr("dialog-lsp-format-noop"));
+            true
+        }
+        Ok(count) => {
+            state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+                "dialog-lsp-format-done",
+                &[("count", kode_core::i18n::ArgValue::Int(count as i64))],
+            ));
+            true
+        }
+        Err(err) => {
+            state.shell.notice = Some(err);
+            true
+        }
+    }
 }
 
 fn navigate_lsp_history(state: &mut WorkbenchState, go_back: bool) -> bool {

@@ -461,6 +461,7 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
             context.styles.shell.editor.selection_bg, context.styles.text.dim, context.routes.w10.toggle_editor_fold,
         );
     }
+    row_chrome::emit_inline_inlay_hints(writer, context, row.node.child(6), row.line_number);
 }
 
 /// Returns the active document title for UIA `Document` naming without concatenating code text.

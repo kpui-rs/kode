@@ -414,9 +414,17 @@ fn parse_command(value: &Value) -> Result<LspCommand, LspError> {
 
 /// Looks up one source snapshot needed to convert a server range.
 fn source_for<'a>(sources: &'a HashMap<String, Arc<str>>, uri: &str) -> Result<&'a str, LspError> {
+    if let Some(found) = sources.get(uri) {
+        return Ok(found.as_ref());
+    }
+    let canonical = crate::codec::canonicalize_file_uri(uri);
+    if let Some(found) = sources.get(&canonical) {
+        return Ok(found.as_ref());
+    }
     sources
-        .get(uri)
-        .map(AsRef::as_ref)
+        .iter()
+        .find(|(k, _)| crate::codec::canonicalize_file_uri(k) == canonical)
+        .map(|(_, v)| v.as_ref())
         .ok_or_else(|| LspError::MissingDocumentText(uri.to_owned()))
 }
 

@@ -5,13 +5,13 @@
 
 #[cfg_attr(not(test), allow(dead_code, reason = "Coalescer and guarded format helpers wired on save/edit hooks"))]
 pub(crate) mod sync;
+pub(crate) mod real_ops;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use kode_buffer::TextBuffer;
 use kode_core::i18n::ArgValue;
 use kode_core::services::WorkspaceTrust;
-use kode_core::workbench::authorize_capability;
 use crate::workbench_app::i18n::tr_args;
 #[cfg(test)]
 use kode_lsp::StampedDiagnostics;
@@ -136,46 +136,6 @@ impl LspIntegration {
         if let Some(wake) = self.wake.as_ref() {
             wake.notify();
         }
-    }
-
-    /// Launches a real external LSP server with JSON-RPC `initialize -> initialized` handshake.
-    pub(crate) fn start_external_server(
-        &mut self,
-        program: &str,
-        args: &[String],
-    ) -> Result<(), String> {
-        if !self.enabled {
-            self.status = LspServerStatus::Disabled;
-            return Err("LSP is disabled in settings".to_string());
-        }
-        if authorize_capability("lsp.server", self.trust).is_err() {
-            self.status = LspServerStatus::BlockedUntrusted;
-            return Err(
-                "workspace trust is required before launching an external LSP server".to_string(),
-            );
-        }
-        let trimmed = program.trim();
-        if trimmed.is_empty() {
-            return Err("LSP server executable cannot be empty".to_string());
-        }
-        self.stop_external_server();
-        let transport = match StdioTransport::spawn(trimmed, args) {
-            Ok(transport) => Arc::new(transport),
-            Err(error) => {
-                let detail = format!("{error:?}");
-                let message = tr_args("settings-lsp-launch-failed", &[("detail", ArgValue::Str(&detail))]);
-                self.status = LspServerStatus::Failed(message.clone());
-                return Err(message);
-            }
-        };
-        let dyn_transport: Arc<dyn LspTransport> = transport.clone();
-        if let Err(error) = self.attach_and_initialize(trimmed, dyn_transport, None) {
-            transport.shutdown_bounded(Duration::from_millis(200));
-            return Err(error);
-        }
-        self._peer = None;
-        self.stdio = Some(transport);
-        Ok(())
     }
 
     /// Attaches a transport (stdio or mock `ChannelTransport`) and executes `initialize -> initialized`.

@@ -3,6 +3,8 @@
 
 //! Wave 9 controller accessors supporting LSP atomic completion edits and nav history.
 
+mod lsp_live;
+
 use kode_buffer::ByteOffset;
 
 use super::KodeWorkbench;
@@ -54,13 +56,16 @@ impl KodeWorkbench {
         Some((path, line, col))
     }
 
-    /// Starts an explicitly consented external LSP server via the trust-gated `LspIntegration`.
+    /// Starts an explicitly consented external LSP server rooted at the active workspace.
     pub(crate) fn start_consented_lsp_server(
         &mut self,
         program: &str,
         args: &[String],
     ) -> Result<(), String> {
-        self.lsp.start_external_server(program, args)
+        self.lsp
+            .start_external_server_in_dir(program, args, Some(&self.root))?;
+        self.sync_active_doc_to_lsp();
+        Ok(())
     }
 
     /// Applies validated LSP text edits atomically in reverse offset order against `expected_rev`.
