@@ -47,6 +47,7 @@ pub(super) struct WpE4State {
     pub(super) next_batch_size: usize,
     pub(super) hovered_edge: Option<GraphEdgeKey>,
     pub(super) overflow_ref_popover: Option<(CommitHandle, Vec<String>)>,
+    pub(super) standalone_diff_sides: Option<(String, String)>,
 }
 
 impl Default for WpE4State {
@@ -57,6 +58,7 @@ impl Default for WpE4State {
             next_batch_size: INITIAL_LOG_BATCH,
             hovered_edge: None,
             overflow_ref_popover: None,
+            standalone_diff_sides: None,
         }
     }
 }

@@ -16,7 +16,7 @@ use kode_git::{
 pub(crate) use self::view_ext::DIFF_HORIZONTAL_SCROLL_COLS;
 pub(super) use self::view_ext::DiffViewViewportState;
 use self::view_ext::{
-    DIFF_HUNK_SCROLL_CONTEXT_ROWS, hunk_scroll_row_with_context, localized_diff_sides,
+    DIFF_HUNK_SCROLL_CONTEXT_ROWS, hunk_scroll_row_with_context, localized_diff_sides_for,
 };
 
 use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
@@ -80,8 +80,8 @@ impl GitLogController {
     pub(crate) const fn is_diff_active(&self) -> bool { self.diff_doc.is_some() }
 
     /// Installs a standalone file-vs-file `DiffDocument` opened from CLI `kode --diff <a> <b>`.
-    pub(crate) fn set_standalone_diff_doc(&mut self, doc: kode_git::DiffDocument) {
-        self.diff_scroll_row = 0; self.reset_diff_horizontal_scroll(); self.diff_doc = Some(doc); self.reconcile_active_hunk(None, 0);
+    pub(crate) fn set_standalone_diff_doc_with_sides(&mut self, doc: kode_git::DiffDocument, left: String, right: String) {
+        self.e4.standalone_diff_sides = Some((left, right)); self.diff_scroll_row = 0; self.reset_diff_horizontal_scroll(); self.diff_doc = Some(doc); self.reconcile_active_hunk(None, 0);
     }
 
     /// Returns the currently selected visual layout for the Diff viewer.
@@ -164,7 +164,7 @@ impl GitLogController {
                 self.reset_diff_horizontal_scroll();
                 let is_conflict = matches!(doc.mode().side_badges(), ("CONFLICT", _) | (_, "CONFLICT"));
                 let doc_path = doc.path().to_owned();
-                self.diff_doc = Some(doc);
+                self.e4.standalone_diff_sides = None; self.diff_doc = Some(doc);
                 self.request_diff_extras_async(&doc_path, is_conflict);
                 self.reconcile_active_hunk(None, 0);
                 Ok(())
@@ -188,7 +188,7 @@ impl GitLogController {
 
     /// Closes the 1:1 Diff viewer and restores the normal editor surface.
     pub(crate) fn close_diff(&mut self) {
-        self.diff_doc = None;
+        self.diff_doc = None; self.e4.standalone_diff_sides = None;
         self.diff_active_hunk = 0;
         self.diff_active_hunk_id = None;
         self.diff_scroll_row = 0;
@@ -443,7 +443,7 @@ impl GitLogController {
     pub(crate) fn diff_projection(&self) -> Option<DiffViewData> {
         let doc = self.diff_doc.as_ref()?;
         let vp_state = self.current_diff_viewport_state();
-        let (left_badge, right_badge, left_header, right_header) = localized_diff_sides(doc.mode());
+        let (left_badge, right_badge, left_header, right_header) = localized_diff_sides_for(doc.mode(), self.e4.standalone_diff_sides.as_ref());
         let summary_notice = doc.summary().map(|summary| {
             let reason = format!("{:?}", summary.reason);
             let args = [

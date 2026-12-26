@@ -12,6 +12,8 @@ fn dummy_styles() -> SyntaxStyles {
         body: s,
         comment: StyleId(2),
         comment_normal: StyleId(11),
+        comment_selected: StyleId(12),
+        comment_selected_normal: StyleId(13),
         keyword: StyleId(3),
         type_: StyleId(4),
         function: StyleId(5),
@@ -107,4 +109,41 @@ fn wrap_line_window_wraps_long_unicode_lines_and_remaps_spans() {
         assert!(paint_spans(seg, seg_spans, &styles).is_some());
     }
     assert_eq!(wrap_line_window("", &[], 8), vec![("", Vec::new())]);
+}
+
+#[test]
+fn selected_comment_spans_switch_to_high_contrast_style_and_wcag_ratio() {
+    use kpui::types::Color;
+
+    let text = "// hello world comment";
+    let spans = vec![SyntaxSpanView {
+        start_byte: 0,
+        end_byte: text.len() as u32,
+        kind: SyntaxKind::Comment,
+    }];
+    let styles = dummy_styles();
+    let sel = [(3_usize, 8_usize)];
+    let painted = paint_spans_with_selection(text, &spans, &styles, &sel)
+        .unwrap_or_else(|| panic!("expected valid split spans"));
+    assert_eq!(painted.len(), 3);
+    assert_eq!((painted[0].start_byte(), painted[0].end_byte(), painted[0].style()), (0, 3, styles.comment));
+    assert_eq!((painted[1].start_byte(), painted[1].end_byte(), painted[1].style()), (3, 8, styles.comment_selected));
+    assert_eq!((painted[2].start_byte(), painted[2].end_byte(), painted[2].style()), (8, text.len() as u32, styles.comment));
+
+    // Verify dark-theme selected comment ink achieves >= 4.0:1 contrast over #4F7FBB selection.
+    let sel_fg = crate::workbench_app::chrome::text::selected_comment_color(
+        Color::from_rgba8_unpremultiplied(220, 223, 228, 255),
+    );
+    let rel_luma = |c: Color| -> f64 {
+        let [r, g, b, _] = c.to_rgba8_premul();
+        let lin = |u: u8| {
+            let v = f64::from(u) / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    };
+    let fg_l = rel_luma(sel_fg);
+    let bg_l = rel_luma(Color::from_rgba8_unpremultiplied(0x4F, 0x7F, 0xBB, 255));
+    let ratio = (fg_l.max(bg_l) + 0.05) / (fg_l.min(bg_l) + 0.05);
+    assert!(ratio >= 4.0, "expected >= 4.0 contrast ratio over #4F7FBB, got {ratio:.2}");
 }

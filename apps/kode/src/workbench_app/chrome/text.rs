@@ -38,6 +38,8 @@ pub(crate) struct SyntaxStyles {
     pub(crate) body: StyleId,
     pub(crate) comment: StyleId,
     pub(crate) comment_normal: StyleId,
+    pub(crate) comment_selected: StyleId,
+    pub(crate) comment_selected_normal: StyleId,
     pub(crate) keyword: StyleId,
     pub(crate) type_: StyleId,
     pub(crate) function: StyleId,
@@ -53,6 +55,7 @@ impl SyntaxStyles {
     pub(crate) const fn with_italic_comments(mut self, italic: bool) -> Self {
         if !italic {
             self.comment = self.comment_normal;
+            self.comment_selected = self.comment_selected_normal;
         }
         self
     }
@@ -115,16 +118,32 @@ fn inherit_text(
     )
 }
 
+/// Computes high-contrast comment ink for selected code ranges over active selection fills.
+pub(crate) fn selected_comment_color(text_body: Color) -> Color {
+    let [r8, g8, b8, _] = text_body.to_rgba8_premul();
+    let luma =
+        0.2126 * (f32::from(r8) / 255.0) + 0.7152 * (f32::from(g8) / 255.0) + 0.0722 * (f32::from(b8) / 255.0);
+    if luma > 0.5 {
+        // Dark themes render light comment text over `#4F7FBB` selection (`>= 4.1:1` WCAG).
+        Color::WHITE
+    } else {
+        text_body
+    }
+}
+
 /// Registers every syntax role in monospace (`FontFamily::Mono`) with italic comments.
 pub(crate) fn register_syntax(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     font_size: Px,
 ) -> Result<SyntaxStyles, RegisterError> {
+    let comment_sel = selected_comment_color(colors.text_body);
     Ok(SyntaxStyles {
         body: mono_text(setup, colors.text_body, font_size)?,
         comment: mono_italic_text(setup, colors.syn_comment, font_size)?,
         comment_normal: mono_text(setup, colors.syn_comment, font_size)?,
+        comment_selected: mono_italic_text(setup, comment_sel, font_size)?,
+        comment_selected_normal: mono_text(setup, comment_sel, font_size)?,
         keyword: mono_text(setup, colors.syn_keyword, font_size)?,
         type_: mono_text(setup, colors.syn_type, font_size)?,
         function: mono_text(setup, colors.syn_fn, font_size)?,

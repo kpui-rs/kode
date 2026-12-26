@@ -61,6 +61,17 @@ impl DiffViewViewportState {
     }
 }
 
+/// Returns standalone file labels when comparing arbitrary CLI files, else localized Git labels.
+pub(super) fn localized_diff_sides_for(
+    mode: &DiffCompareMode,
+    standalone: Option<&(String, String)>,
+) -> (String, String, String, String) {
+    if let Some((left, right)) = standalone {
+        return (left.clone(), right.clone(), left.clone(), right.clone());
+    }
+    localized_diff_sides(mode)
+}
+
 /// Produces localized toolbar badges and revision header labels for the active comparison mode.
 pub(super) fn localized_diff_sides(
     mode: &DiffCompareMode,
