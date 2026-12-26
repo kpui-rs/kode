@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kode_buffer::DocumentRevision;
+use kode_core::RecentWorkspaces;
 use kode_core::workspace::MultiRootWorkspace;
 use kode_git::{DiffCompareMode, DiffDocument, RepositoryRevision};
 
@@ -21,9 +22,24 @@ pub(crate) struct LaunchIntent {
     pub(crate) wait: bool,
 }
 
-/// Resolves the workspace root directory and optional multi-root `.code-workspace` manifest.
+/// Resolves the workspace root directory without consulting a profile's recent history.
+#[cfg(test)]
 pub(crate) fn resolve_launch_root(
     intent: &LaunchIntent,
+    fallback: &Path,
+) -> (PathBuf, Option<MultiRootWorkspace>) {
+    resolve_launch_root_with_profile(intent, None, fallback)
+}
+
+/// Resolves the workspace root directory and optional `.code-workspace` manifest.
+///
+/// When launched with no explicit file, folder, or `--diff` argument, prefers the most
+/// recently opened existing workspace inside `profile_dir/recent-workspaces.json` before
+/// falling back to `fallback` so restarts restore the user's previous session even from
+/// another working directory.
+pub(crate) fn resolve_launch_root_with_profile(
+    intent: &LaunchIntent,
+    profile_dir: Option<&Path>,
     fallback: &Path,
 ) -> (PathBuf, Option<MultiRootWorkspace>) {
     if let Some(diff) = &intent.diff {
@@ -35,6 +51,16 @@ pub(crate) fn resolve_launch_root(
         return (root, None);
     }
     let Some(first) = intent.targets.first() else {
+        if let Some(dir) = profile_dir
+            && let Ok(recent) = RecentWorkspaces::load_from_path(&dir.join("recent-workspaces.json"))
+            && let Some(found) = recent
+                .entries()
+                .iter()
+                .map(|entry| PathBuf::from(&entry.path))
+                .find(|path| path.is_dir())
+        {
+            return (found, None);
+        }
         return (fallback.to_path_buf(), None);
     };
     let p = &first.path;
@@ -68,10 +94,16 @@ pub(crate) fn resolve_launch_root(
 
 impl KodeWorkbench {
     /// Applies CLI file targets (`path[:line[:col]]`) and standalone `--diff <a> <b>`.
-    pub(crate) fn apply_launch_intent(&mut self, intent: &LaunchIntent) -> Result<(), String> {
+    ///
+    /// Returns `Ok(true)` when at least one file tab was opened so callers can persist
+    /// the updated session snapshot immediately rather than waiting for `WM_CLOSE`.
+    pub(crate) fn apply_launch_intent(&mut self, intent: &LaunchIntent) -> Result<bool, String> {
         if let Some(diff) = &intent.diff {
-            return self.open_standalone_diff(&diff.left, &diff.right);
+            self.mark_entry_file_opened();
+            self.open_standalone_diff(&diff.left, &diff.right)?;
+            return Ok(false);
         }
+        let mut opened_any = false;
         for target in &intent.targets {
             if !target.path.is_file() || MultiRootWorkspace::is_manifest_path(&target.path) {
                 continue;
@@ -84,8 +116,13 @@ impl KodeWorkbench {
             } else {
                 let _ = self.open_file(&rel)?;
             }
+            opened_any = true;
         }
-        Ok(())
+        if opened_any {
+            // Suppress fallback startup entry-file hydration so CLI targets remain active.
+            self.mark_entry_file_opened();
+        }
+        Ok(opened_any)
     }
 
     /// Computes and displays a read-only side-by-side `DiffDocument` for two arbitrary files.
@@ -165,8 +202,10 @@ mod tests {
         };
         let (root, _) = resolve_launch_root(&file_intent, &dir);
         let mut wb = KodeWorkbench::new_skeleton(&root).unwrap_or_else(|e| panic!("{e}"));
-        wb.apply_launch_intent(&file_intent)
+        let opened = wb
+            .apply_launch_intent(&file_intent)
             .unwrap_or_else(|e| panic!("file intent failed: {e}"));
+        assert!(opened);
         assert_eq!(wb.active_tab().map(|t| t.display_path()), Some("main.rs"));
 
         let diff_intent = LaunchIntent {
@@ -174,9 +213,82 @@ mod tests {
             diff: Some(DiffLaunchSpec { left, right }),
             wait: false,
         };
-        wb.apply_launch_intent(&diff_intent)
+        let diff_opened = wb
+            .apply_launch_intent(&diff_intent)
             .unwrap_or_else(|e| panic!("diff intent failed: {e}"));
+        assert!(!diff_opened);
         assert!(wb.git_log.is_diff_active());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_arg_relaunch_restores_recent_workspace_and_saved_session_without_hydration_override() {
+        use crate::workbench_app::messages::chrome_layout::W10State;
+        use crate::workbench_app::shell_state::ShellState;
+
+        let base = std::env::temp_dir().join(format!("kode-p72c-sess-{}", std::process::id()));
+        let ws = base.join("project");
+        let other_cwd = base.join("unrelated-cwd");
+        let profile = base.join("profile");
+        let sessions = profile.join("sessions");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&ws).unwrap_or_else(|e| panic!("mkdir ws: {e}"));
+        fs::create_dir_all(&other_cwd).unwrap_or_else(|e| panic!("mkdir cwd: {e}"));
+        fs::create_dir_all(&profile).unwrap_or_else(|e| panic!("mkdir profile: {e}"));
+        let sample = ws.join("sample.rs");
+        fs::write(&sample, "pub fn answer() -> u32 { 42 }\n")
+            .unwrap_or_else(|e| panic!("write sample: {e}"));
+        fs::write(ws.join("main.rs"), "fn main() {}\n")
+            .unwrap_or_else(|e| panic!("write main: {e}"));
+
+        let launch1 = LaunchIntent {
+            targets: vec![PathTarget {
+                path: sample,
+                line: None,
+                col: None,
+            }],
+            diff: None,
+            wait: false,
+        };
+        let (root1, _) = resolve_launch_root_with_profile(&launch1, Some(&profile), &other_cwd);
+        let mut wb1 = KodeWorkbench::new_skeleton(&root1).unwrap_or_else(|e| panic!("{e}"));
+        let opened = wb1
+            .apply_launch_intent(&launch1)
+            .unwrap_or_else(|e| panic!("launch1 intent: {e}"));
+        assert!(opened);
+        let mut recent = RecentWorkspaces::new();
+        recent.record_open(root1.to_string_lossy().into_owned(), 100);
+        recent
+            .save_to_path(&profile.join("recent-workspaces.json"))
+            .unwrap_or_else(|e| panic!("save recent: {e}"));
+        wb1.save_session_to_dir(&sessions, &ShellState::default(), &W10State::default())
+            .unwrap_or_else(|e| panic!("save session: {e}"));
+
+        // Simulate forced exit followed by a no-arg relaunch from a different working directory.
+        let launch2 = LaunchIntent::default();
+        let (root2, _) = resolve_launch_root_with_profile(&launch2, Some(&profile), &other_cwd);
+        assert_eq!(root2, root1);
+
+        let mut wb2 = KodeWorkbench::new_skeleton(&root2).unwrap_or_else(|e| panic!("{e}"));
+        let mut shell2 = ShellState::default();
+        let mut w10_2 = W10State::default();
+        assert!(wb2.restore_session_from_dir(&sessions, &mut shell2, &mut w10_2));
+        assert_eq!(wb2.active_tab().map(|t| t.display_path()), Some("sample.rs"));
+
+        wb2.start_background_hydration();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            let _ = wb2.poll_async_services();
+            if !wb2.is_startup_hydrating() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            wb2.active_tab().map(|t| t.display_path()),
+            Some("sample.rs"),
+            "background hydration must not replace restored sample.rs tab"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

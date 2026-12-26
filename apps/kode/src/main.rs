@@ -205,8 +205,13 @@ fn launch_gui(
         wait: params.wait,
     };
     let fallback = current_workspace_root()?;
+    let profile_dir = kode_core::workbench::resolve_user_data_dir();
     let (root, _multi_root) =
-        workbench_app::controller::cli_launch::resolve_launch_root(&intent, &fallback);
+        workbench_app::controller::cli_launch::resolve_launch_root_with_profile(
+            &intent,
+            profile_dir.as_deref(),
+            &fallback,
+        );
     fixture::run_native_workbench_with_launch(settings, descriptor, root, params.renderer, &intent)?;
     Ok("Kode closed cleanly.".to_owned())
 }

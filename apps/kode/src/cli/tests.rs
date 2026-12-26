@@ -120,6 +120,8 @@ fn loopback_ipc_forwards_only_within_matching_profile_and_mode() {
     let _ = fs::remove_dir_all(&dir);
     let (listener, lock) =
         bind_instance_listener(&dir, InstanceMode::E2e).unwrap_or_else(|e| panic!("{e}"));
+    let _guard =
+        server::acquire_instance_guard(&dir).unwrap_or_else(|e| panic!("guard failed: {e}"));
     let expected_token = lock.token;
 
     let server = thread::Builder::new()

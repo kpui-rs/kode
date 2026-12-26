@@ -5,7 +5,7 @@
 //! strictly profile-isolated loopback single-instance forwarding (zero `unsafe`).
 
 mod server;
-pub(crate) use server::{SingleInstanceServer, csprng_instance_token};
+pub(crate) use server::{SingleInstanceServer, csprng_instance_token, is_instance_guard_held};
 
 use std::fmt::{self, Write as _};
 use std::fs::{self, File};
@@ -258,9 +258,14 @@ pub(crate) fn single_instance_key(user_data_dir: &Path, mode: InstanceMode) -> S
     format!("{}-{hash:016x}", mode.as_str())
 }
 
-/// Returns the lockfile path inside `user_data_dir` (never shared across profiles).
+/// Returns the metadata lockfile path inside `user_data_dir` (never shared across profiles).
 pub(crate) fn instance_lock_path(user_data_dir: &Path) -> PathBuf {
     user_data_dir.join("instance.json")
+}
+
+/// Returns the kernel-backed exclusive guard file path preventing PID-reuse false positives.
+pub(crate) fn instance_guard_path(user_data_dir: &Path) -> PathBuf {
+    user_data_dir.join("instance.lock")
 }
 
 /// Encodes a single-line JSON forwarding payload without `serde_json`.
@@ -398,6 +403,15 @@ pub(crate) fn try_forward_to_existing_instance(
     wait: bool,
 ) -> std::io::Result<bool> {
     let lock_path = instance_lock_path(user_data_dir);
+    if !lock_path.exists() {
+        return Ok(false);
+    }
+    // Probe the kernel-owned guard before touching loopback TCP so stale lockfiles after
+    // forced termination or PID reuse return immediately without burning connect timeout.
+    if !is_instance_guard_held(user_data_dir) {
+        let _ = fs::remove_file(&lock_path);
+        return Ok(false);
+    }
     let Ok(raw) = fs::read_to_string(&lock_path) else {
         return Ok(false);
     };
@@ -428,7 +442,7 @@ pub(crate) fn try_forward_to_existing_instance(
         return Ok(false);
     };
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(30)) else {
         return Ok(false);
     };
     let req = ForwardRequest {

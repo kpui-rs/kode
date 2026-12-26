@@ -5,7 +5,7 @@
 //! and `--wait` (`GIT_EDITOR`) EOF-release semantics.
 
 use std::collections::VecDeque;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -16,8 +16,63 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{
     ForwardRequest, InstanceLock, InstanceMode, decode_forward_request, escape_json,
-    instance_lock_path, single_instance_key,
+    instance_guard_path, instance_lock_path, single_instance_key,
 };
+
+/// Acquires an exclusive OS-kernel lock file that releases immediately on process exit
+/// (including forced termination), eliminating PID-reuse false positives with zero `unsafe`.
+pub(super) fn acquire_instance_guard(user_data_dir: &Path) -> std::io::Result<File> {
+    let guard_path = instance_guard_path(user_data_dir);
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // `share_mode(0)` blocks any concurrent open until the OS closes this handle on exit.
+        opts.share_mode(0);
+    }
+    let file = opts.open(&guard_path)?;
+    #[cfg(not(windows))]
+    {
+        file.try_lock().map_err(|err| match err {
+            std::fs::TryLockError::WouldBlock => {
+                std::io::Error::new(std::io::ErrorKind::WouldBlock, "instance guard held")
+            }
+            std::fs::TryLockError::Error(io_err) => io_err,
+        })?;
+    }
+    Ok(file)
+}
+
+/// Reports whether a live process currently owns `<user_data_dir>/instance.lock`.
+///
+/// Missing guard files or successful exclusive probes prove no live owner exists, allowing
+/// callers to drop stale `instance.json` without waiting for TCP loopback timeouts.
+pub(crate) fn is_instance_guard_held(user_data_dir: &Path) -> bool {
+    let guard_path = instance_guard_path(user_data_dir);
+    if !guard_path.exists() {
+        return false;
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        opts.share_mode(0);
+        match opts.open(&guard_path) {
+            Ok(_file) => false,
+            // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33) prove an active owner.
+            Err(err) => matches!(err.raw_os_error(), Some(32 | 33)),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let Ok(file) = opts.open(&guard_path) else {
+            return false;
+        };
+        matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    }
+}
 
 /// Generates a 128-bit lowercase-hex OS CSPRNG token for local IPC authentication.
 pub(crate) fn csprng_instance_token() -> String {
@@ -51,6 +106,7 @@ pub(crate) struct PendingIpcRequest {
 /// Live background single-instance server strictly scoped to one `user_data_dir` and mode.
 pub(crate) struct SingleInstanceServer {
     lock_path: PathBuf,
+    _guard_file: File,
     port: u16,
     stop: Arc<AtomicBool>,
     queue: Arc<Mutex<VecDeque<PendingIpcRequest>>>,
@@ -61,6 +117,9 @@ impl SingleInstanceServer {
     /// Binds `127.0.0.1:0`, writes `<user_data_dir>/instance.json`, and spawns the accept thread.
     pub(crate) fn start(user_data_dir: &Path, mode: InstanceMode) -> std::io::Result<Self> {
         fs::create_dir_all(user_data_dir)?;
+        // Hold the kernel guard before publishing `instance.json` so peers never observe
+        // a newly started instance without an active exclusive lock.
+        let guard_file = acquire_instance_guard(user_data_dir)?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         let lock = InstanceLock {
@@ -124,11 +183,22 @@ impl SingleInstanceServer {
 
         Ok(Self {
             lock_path,
+            _guard_file: guard_file,
             port,
             stop,
             queue,
             accept_thread: Some(accept_thread),
         })
+    }
+
+    /// Starts a single-instance server scoped to the resolved profile and `KODE_E2E` mode.
+    pub(crate) fn start_for_current_env() -> Option<Self> {
+        let is_e2e = std::env::var("KODE_E2E").is_ok_and(|v| {
+            let t = v.trim();
+            !t.is_empty() && t != "0" && !t.eq_ignore_ascii_case("false")
+        });
+        let mode = if is_e2e { InstanceMode::E2e } else { InstanceMode::User };
+        kode_core::workbench::resolve_user_data_dir().and_then(|dir| Self::start(&dir, mode).ok())
     }
 
     /// Drains all authenticated IPC requests received since the previous poll.
@@ -221,6 +291,44 @@ mod tests {
 
         drop(server);
         assert!(!lock_file.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_instance_json_with_unlocked_guard_skips_tcp_and_cleans_up_under_5ms() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("kode-p72c-stale-{}-{nanos}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        let key = single_instance_key(&dir, InstanceMode::E2e);
+        let lock_file = instance_lock_path(&dir);
+        let guard_file = instance_guard_path(&dir);
+        fs::write(&guard_file, b"").unwrap_or_else(|e| panic!("guard write failed: {e}"));
+        // Write a stale descriptor pointing at an unbound loopback port with no live guard owner.
+        let payload = format!(
+            "{{\"port\":65432,\"token\":\"deadbeef\",\"mode\":\"e2e\",\"key\":\"{key}\",\"pid\":999999}}\n"
+        );
+        fs::write(&lock_file, payload).unwrap_or_else(|e| panic!("lock write failed: {e}"));
+
+        let started = std::time::Instant::now();
+        let forwarded = try_forward_to_existing_instance(
+            &dir,
+            InstanceMode::E2e,
+            &[],
+            None,
+            false,
+        )
+        .unwrap_or_else(|e| panic!("forward probe failed: {e}"));
+        let elapsed = started.elapsed();
+        assert!(!forwarded);
+        assert!(
+            elapsed < Duration::from_millis(5),
+            "expected stale lockfile short-circuit < 5ms, got {elapsed:?}"
+        );
+        assert!(!lock_file.exists(), "stale instance.json must be removed");
         let _ = fs::remove_dir_all(&dir);
     }
 }
