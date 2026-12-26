@@ -73,6 +73,9 @@ pub(crate) struct Wave6ShellState {
     pub(crate) search_view: crate::search_panel::view_state::SearchPanelViewState,
     pub(crate) explorer_menu_target: Option<String>,
     pub(crate) explorer_drag_hover: Option<String>,
+    pub(crate) explorer_filter_open: bool,
+    pub(crate) explorer_filter_focused: bool,
+    pub(crate) explorer_filter_query: String,
     pub(crate) explorer_rename_prompt: Option<(String, String)>,
     pub(crate) explorer_trash_confirm: Option<(String, bool)>,
     pub(crate) explorer_clipboard_count: usize,
@@ -116,5 +119,12 @@ impl Wave6ShellState {
         }
         self.find_open = false;
         self.find_match_status = None;
+    }
+
+    /// Closes the inline Explorer filter bar and clears its transient query.
+    pub(crate) fn close_explorer_filter(&mut self) {
+        self.explorer_filter_open = false;
+        self.explorer_filter_focused = false;
+        self.explorer_filter_query.clear();
     }
 }

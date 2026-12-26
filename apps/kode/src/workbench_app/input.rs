@@ -24,6 +24,7 @@ mod vim;
 mod chrome_shortcuts;
 mod dialog_events;
 pub(crate) mod diff_lsp_events;
+mod explorer_filter;
 mod wheel;
 
 #[cfg(test)]
@@ -79,6 +80,7 @@ pub(super) fn handle_platform_event_without_w9(state: &mut WorkbenchState, event
     if let Some((rebuild, _)) = chrome_shortcuts::try_handle_w10_event(state, None, event) { return rebuild; }
     if let Some(handled) = ime::try_handle_ime_event(state, None, event) { return handled; }
     if let Some(handled) = dialog_events::try_handle_w8_event(state, event) { return handled; }
+    if let Some(handled) = explorer_filter::try_handle_explorer_filter_event(state, event) { return handled; }
     match event {
         PlatformEvent::KeyInput { virtual_key, pressed: true, modifiers, .. }
             if ime::ime_should_consume_key(state, *virtual_key, *modifiers) =>

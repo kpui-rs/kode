@@ -44,3 +44,12 @@ explorer-dir-read-failed = 无法读取目录 { $path }: { $err }
 
 explorer-outline-empty = 当前文件无符号
 explorer-drag-rejected = 无法移动到此处（{ $reason }）
+explorer-header-filter = 筛选文件
+explorer-filter-placeholder = 筛选文件…
+explorer-filter-clear = 清除筛选
+explorer-filter-empty = 无匹配文件
+explorer-drag-cycle = 无法将文件夹移动到其自身或子文件夹内
+explorer-drag-collision = 目标位置「{ $dest }」已存在同名项
+explorer-drag-stale = 拖拽期间工作区已变更，请重试
+explorer-drag-root-protected = 工作区根目录不可移动
+explorer-drag-invalid-dest = 目标文件夹无效

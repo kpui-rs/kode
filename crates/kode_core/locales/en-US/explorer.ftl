@@ -44,3 +44,12 @@ explorer-dir-read-failed = Failed to read directory { $path }: { $err }
 
 explorer-outline-empty = No symbols in current file
 explorer-drag-rejected = Cannot move item here ({ $reason })
+explorer-header-filter = Filter Files
+explorer-filter-placeholder = Filter files...
+explorer-filter-clear = Clear Filter
+explorer-filter-empty = No matching files
+explorer-drag-cycle = Cannot move a folder into itself or a subfolder
+explorer-drag-collision = An item already exists at "{ $dest }"
+explorer-drag-stale = Workspace changed during drag; please retry
+explorer-drag-root-protected = The workspace root folder cannot be moved
+explorer-drag-invalid-dest = Invalid destination folder

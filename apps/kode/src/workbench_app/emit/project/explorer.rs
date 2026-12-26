@@ -32,7 +32,15 @@ pub(crate) fn emit_with_context_menu(
     secondary_route: Option<Route<u64>>,
 ) {
     let node = key("kode/project/tree");
-    let rows = compact_tree_rows(&context.view.explorer_rows);
+    let raw_rows = compact_tree_rows(&context.view.explorer_rows);
+    let filter_open = context.shell.w6.explorer_filter_open;
+    let filter_query = context.shell.w6.explorer_filter_query.as_str();
+    let rows = if filter_open && !filter_query.trim().is_empty() {
+        let exclude = kode_core::workspace::FilesExcludeMatcher::new();
+        crate::explorer::filter::filter_explorer_rows(&raw_rows, &exclude, filter_query)
+    } else {
+        raw_rows
+    };
     let visible_rows = context.view.pane_heights.side_panel_visible_rows(
         context.view.pane_heights.explorer_tree_px,
         context.viewport.height.0,
@@ -53,8 +61,16 @@ pub(crate) fn emit_with_context_menu(
     let tree_a11y = crate::workbench_app::i18n::tr("explorer-tree-a11y");
     writer.a11y(SemanticRole::Tree, &tree_a11y);
     {
+        if filter_open {
+            emit_inline_filter_bar(writer, context, node.child(20), filter_query, rows.len());
+        }
         if rows.is_empty() {
-            let empty = crate::workbench_app::i18n::tr("explorer-tree-empty");
+            let empty_key = if filter_open && !filter_query.trim().is_empty() {
+                "explorer-filter-empty"
+            } else {
+                "explorer-tree-empty"
+            };
+            let empty = crate::workbench_app::i18n::tr(empty_key);
             writer.text_styled(node.child(1), context.styles.text.dim, &empty);
         }
         for row in &rows {
@@ -83,6 +99,43 @@ pub(crate) fn emit_with_context_menu(
         }
     }
     writer.end();
+}
+
+/// Emits the inline Explorer file filter bar (`FT-09`) with focus, match count, and clear button.
+fn emit_inline_filter_bar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    bar_node: kpui::prelude::NodeKey,
+    query: &str,
+    match_count: usize,
+) {
+    use crate::workbench_app::messages::explorer_drag::{encode_filter_clear, encode_filter_focus};
+    let placeholder = crate::workbench_app::i18n::tr("explorer-filter-placeholder");
+    let clear_label = crate::workbench_app::i18n::tr("explorer-filter-clear");
+    writer.container(bar_node, context.styles.shell.editor.rename_input, |writer| {
+        writer.on_click(context.routes.explorer_drag.bind(encode_filter_focus()));
+        writer.a11y(SemanticRole::TextBox, &placeholder);
+        writer.a11y_value(query);
+        if query.is_empty() {
+            writer.text_styled(bar_node.child(1), context.styles.text.dim, &placeholder);
+        } else {
+            writer.text_styled(bar_node.child(1), context.styles.text.body, query);
+        }
+        super::super::common::spacer(writer, context, bar_node.child(2));
+        if !query.trim().is_empty() {
+            let count_text = match_count.to_string();
+            writer.text_styled(bar_node.child(3), context.styles.text.dim, &count_text);
+        }
+        super::super::common::icon_button_a11y(
+            writer,
+            bar_node.child(4),
+            context.styles.shell.controls.header_icon_button,
+            IconId::Close,
+            context.styles.text.muted,
+            context.routes.explorer_drag.bind(encode_filter_clear()),
+            (SemanticRole::Button, &clear_label),
+        );
+    });
 }
 
 /// Emits one compacted Explorer tree row with indent guides, icon tint, and Git indicator.
