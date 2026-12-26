@@ -342,8 +342,16 @@ pub(crate) fn decode_forward_request(
     })
 }
 
-/// Generates a per-process loopback token for authenticating local forwarding requests.
+/// Generates a 128-bit CSPRNG loopback token for authenticating local forwarding requests.
 pub(crate) fn generate_instance_token() -> String {
+    let mut bytes = [0_u8; 16];
+    if kpui::os::fill_os_random_bytes(&mut bytes).is_ok() {
+        let mut hex = String::with_capacity(32);
+        for b in bytes {
+            let _ = fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
+        }
+        return hex;
+    }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0_u128, |d| d.as_nanos());

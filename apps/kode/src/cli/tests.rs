@@ -161,3 +161,13 @@ fn loopback_ipc_forwards_only_within_matching_profile_and_mode() {
     assert_eq!(received.targets, targets);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn csprng_instance_token_is_32_hex_and_unique() {
+    let t1 = generate_instance_token();
+    let t2 = generate_instance_token();
+    assert_eq!(t1.len(), 32);
+    assert_eq!(t2.len(), 32);
+    assert!(t1.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(t1, t2);
+}

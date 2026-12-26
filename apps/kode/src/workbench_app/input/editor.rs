@@ -397,14 +397,19 @@ pub(crate) fn handle_editor_text_char(
         return super::ime_area::handle_multi_cursor_commit(state, text);
     }
     let mut chars = text.chars();
-    if let (Some(ch), None) = (chars.next(), chars.next())
+    let changed = if let (Some(ch), None) = (chars.next(), chars.next())
         && !ch.is_control()
     {
-        return with_notice(state, |c| {
+        with_notice(state, |c| {
             c.insert_char_with_pairs(ch, ime_composing).map(|_| ())
-        });
+        })
+    } else {
+        with_notice(state, |c| c.replace_selection_or_insert(text))
+    };
+    if changed {
+        crate::workbench_app::messages::search_quick_open::record_current_edit_location(state);
     }
-    with_notice(state, |c| c.replace_selection_or_insert(text))
+    changed
 }
 
 /// Forwards encoded VT key sequences to the active terminal PTY session.
