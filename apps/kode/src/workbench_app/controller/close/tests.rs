@@ -204,3 +204,43 @@ fn discard_rollback_keeps_both_participants_crash_recoverable() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn evaluate_close_reports_filename_instead_of_numeric_document_id() {
+    let dir = temp_workspace("display-name");
+    let nested = dir.join("src").join("editor");
+    fs::create_dir_all(&nested).unwrap_or_else(|e| panic!("mkdir nested: {e}"));
+    fs::write(nested.join("cursor.rs"), "pub fn move_left() {}\n")
+        .unwrap_or_else(|e| panic!("write cursor.rs: {e}"));
+
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb init: {e}"));
+    wb.open_file("src/editor/cursor.rs")
+        .unwrap_or_else(|e| panic!("open cursor.rs: {e}"));
+    wb.edit_active(ByteOffset(0), ByteOffset(0), "// dirty\n")
+        .unwrap_or_else(|e| panic!("edit cursor.rs: {e}"));
+
+    let report = wb.evaluate_close();
+    assert_eq!(report.dirty_documents().len(), 1);
+    let detail = report.dirty_documents()[0].detail();
+    assert!(
+        detail.contains("cursor.rs"),
+        "expected filename cursor.rs in close blocker detail, got: {detail}"
+    );
+    assert!(
+        !detail.contains("Dirty document"),
+        "close blocker detail should not expose raw internal wording: {detail}"
+    );
+
+    assert_eq!(wb.resolve_close(false), CloseDecision::Veto);
+    assert_eq!(
+        wb.discard_and_approve_close(),
+        Ok(CloseDecision::Allow)
+    );
+    assert_eq!(
+        fs::read_to_string(nested.join("cursor.rs")).unwrap_or_default(),
+        "pub fn move_left() {}\n"
+    );
+
+    drop(wb);
+    let _ = fs::remove_dir_all(&dir);
+}
