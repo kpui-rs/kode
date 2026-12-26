@@ -8,6 +8,7 @@ use kpui::prelude::validate_text_paint_spans;
 
 fn dummy_styles() -> EditorHighlightStyles {
     EditorHighlightStyles {
+        word_occurrence_bg: StyleId(9),
         find_all_bg: StyleId(10),
         find_active_bg: StyleId(11),
         bracket_match_bg: StyleId(12),

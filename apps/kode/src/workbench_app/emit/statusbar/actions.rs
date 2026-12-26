@@ -281,8 +281,24 @@ fn apply_tab_size(state: &mut WorkbenchState, size: u8) -> Result<(), String> {
 fn open_breadcrumb_dropdown(state: &mut WorkbenchState, idx: usize) {
     state.shell.statusbar_picker.close();
     if let Ok(c) = state.controller.try_borrow() {
-        let dir = std::path::PathBuf::from(c.active_entry_base_dir());
-        let _ = state.shell.breadcrumb_dropdown.begin_load(idx, dir);
+        let segments = super::breadcrumbs::parse_breadcrumb_segments(&c.active_relative_path(), &[]);
+        let target_dir = segments
+            .get(idx)
+            .map(|seg| match &seg.kind {
+                super::types::SegmentKind::Dir(rel) => c.workspace_root_path().join(rel),
+                super::types::SegmentKind::File(rel) => {
+                    let full = c.workspace_root_path().join(rel);
+                    full.parent().map_or_else(
+                        || c.workspace_root_path().to_path_buf(),
+                        std::path::Path::to_path_buf,
+                    )
+                }
+                super::types::SegmentKind::Symbol { .. } => {
+                    std::path::PathBuf::from(c.active_entry_base_dir())
+                }
+            })
+            .unwrap_or_else(|| std::path::PathBuf::from(c.active_entry_base_dir()));
+        let _ = state.shell.breadcrumb_dropdown.begin_load(idx, target_dir);
     }
 }
 

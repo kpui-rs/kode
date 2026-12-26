@@ -11,24 +11,27 @@ use super::highlight_styles::EditorHighlightStyles;
 use crate::workbench_app::lsp::ProblemItemView;
 use crate::workbench_app::model::EditorLineView;
 
-/// Priority-ordered editor highlight layers (`FindAll < FindActive < BracketMatch < Selection < Diagnostics`).
+/// Priority-ordered editor highlight layers (`WordOccurrence < FindAll < FindActive < BracketMatch < Selection < Diagnostics`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum HighlightLayer {
-    FindAll = 0,
-    FindActive = 1,
-    BracketMatch = 2,
-    Selection = 3,
-    DiagnosticWarning = 4,
-    DiagnosticError = 5,
+    WordOccurrence = 0,
+    FindAll = 1,
+    FindActive = 2,
+    BracketMatch = 3,
+    Selection = 4,
+    DiagnosticWarning = 5,
+    DiagnosticError = 6,
 }
 
 impl HighlightLayer {
     /// Returns the KPUI decoration kind for this layer.
     pub(crate) const fn kind(self) -> TextHighlightKind {
         match self {
-            Self::FindAll | Self::FindActive | Self::BracketMatch | Self::Selection => {
-                TextHighlightKind::Background
-            }
+            Self::WordOccurrence
+            | Self::FindAll
+            | Self::FindActive
+            | Self::BracketMatch
+            | Self::Selection => TextHighlightKind::Background,
             Self::DiagnosticWarning => TextHighlightKind::Underline,
             Self::DiagnosticError => TextHighlightKind::Squiggle,
         }
@@ -38,13 +41,18 @@ impl HighlightLayer {
     const fn is_background(self) -> bool {
         matches!(
             self,
-            Self::FindAll | Self::FindActive | Self::BracketMatch | Self::Selection
+            Self::WordOccurrence
+                | Self::FindAll
+                | Self::FindActive
+                | Self::BracketMatch
+                | Self::Selection
         )
     }
 
     /// Maps this layer to its registered `StyleId`.
     pub(crate) const fn style(self, styles: &EditorHighlightStyles) -> StyleId {
         match self {
+            Self::WordOccurrence => styles.word_occurrence_bg,
             Self::FindAll => styles.find_all_bg,
             Self::FindActive => styles.find_active_bg,
             Self::BracketMatch => styles.bracket_match_bg,
@@ -92,6 +100,7 @@ impl HighlightBudget {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LineOverlayRanges<'a> {
     pub(crate) selection: Option<(u64, u64)>,
+    pub(crate) word_occurrence: Option<&'a str>,
     pub(crate) find_matches: &'a [(u64, u64)],
     pub(crate) active_find: Option<(u64, u64)>,
     pub(crate) bracket_pair: Option<(u64, u64)>,
@@ -183,6 +192,19 @@ pub(crate) fn compute_slice_highlights(
     let doc_slice_end = doc_slice_start.saturating_add(slice_text.len() as u64);
     let mut raw = Vec::new();
 
+    if let Some(word) = overlays.word_occurrence {
+        for (start, end) in super::word_highlight::find_visible_word_occurrences(
+            slice_text,
+            word,
+            super::word_highlight::MAX_MATCHES_PER_LINE,
+        ) {
+            raw.push(RawHighlightRange {
+                start_byte: start,
+                end_byte: end,
+                layer: HighlightLayer::WordOccurrence,
+            });
+        }
+    }
     for &(start, end) in overlays.find_matches {
         push_doc_range(
             &mut raw,

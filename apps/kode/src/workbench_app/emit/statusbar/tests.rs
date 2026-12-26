@@ -476,3 +476,21 @@ fn wp_p6_set_eol_and_encoding_update_active_buffer_and_statusbar_readout() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cursor_selection_count_formats_bilingually_and_preserves_full_breadcrumb() {
+    use kode_core::i18n::{ArgValue, EvalContext, LocaleId, format_message, load_embedded_locale};
+    let en = load_embedded_locale(LocaleId::EnUs).unwrap_or_else(|e| panic!("en-US: {e:?}"));
+    let zh = load_embedded_locale(LocaleId::ZhCn).unwrap_or_else(|e| panic!("zh-CN: {e:?}"));
+    let args = [("line", ArgValue::Int(4)), ("col", ArgValue::Int(12)), ("count", ArgValue::Int(7))];
+    let ctx_en = EvalContext { locale: LocaleId::EnUs, args: &args, platform: "windows", primary: &en, fallback: &en, debug_missing: false };
+    let ctx_zh = EvalContext { locale: LocaleId::ZhCn, args: &args, platform: "windows", primary: &zh, fallback: &en, debug_missing: false };
+    assert_eq!(format_message(&ctx_en, "statusbar-cursor-pos-selected"), "Ln 4, Col 12 (7 selected)");
+    assert_eq!(format_message(&ctx_zh, "statusbar-cursor-pos-selected"), "行 4, 列 12 (已选 7 个字符)");
+
+    let full = "crates/very_long_pkg_name/src/sub_a/sub_b/sub_c/extremely_nested_file.rs";
+    let segs = parse_breadcrumb_segments(full, &[]);
+    assert_eq!(segs.len(), 7);
+    assert_eq!(segs[0].label, "crates");
+    assert_eq!(segs[6].label, "extremely_nested_file.rs");
+}

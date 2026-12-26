@@ -15,9 +15,11 @@ mod highlights;
 mod row_chrome;
 pub(crate) mod split;
 mod split_bridge;
+pub(crate) mod sticky_scroll;
 pub(crate) mod tab_menu;
 pub(crate) mod tabs;
 pub(crate) mod welcome_page;
+pub(crate) mod word_highlight;
 #[cfg(test)]
 mod tests_wp_h10a;
 
@@ -198,6 +200,7 @@ pub(crate) fn emit_code_with_overlays(
         }
     }
     let lines_node = node.child(10);
+    sticky_scroll::emit_sticky_headers(writer, context, node, &context.view.sticky_headers);
     writer.container(
         lines_node,
         context.styles.shell.editor.lines_col,
@@ -272,21 +275,18 @@ fn emit_editor_overlays_after_strips(
 /// Emits one physical line (or bounded wrapped segments) with active-line caret bar.
 #[allow(clippy::too_many_arguments, reason = "Zero-alloc row emission params")]
 fn emit_line(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    line: &EditorLineView,
-    parent: kpui::prelude::NodeKey,
-    max_rows: usize,
-    overlay: &EditorOverlayInput<'_>,
-    hl_styles: &EditorHighlightStyles,
-    hl_budget: &mut HighlightBudget,
+    writer: &mut SlotWriter, context: &RenderContext<'_>, line: &EditorLineView,
+    parent: kpui::prelude::NodeKey, max_rows: usize, overlay: &EditorOverlayInput<'_>,
+    hl_styles: &EditorHighlightStyles, hl_budget: &mut HighlightBudget,
     fold_chevron: Option<(bool, usize)>,
 ) -> usize {
     let active = line.number == context.view.cursor_line;
     let max_cols = overlay.split_width_px.map_or_else(|| visible_editor_columns(context), helpers::visible_editor_columns_for_surface_width);
     let git_status = overlay.git_gutter.and_then(|snap| snap.status_for_line(overlay.active_doc_rev, overlay.active_repo_gen, line.number));
+    let word_occurrence = word_highlight::resolve_caret_word_for_emission(context, overlay.selection);
     let line_overlays = LineOverlayRanges {
         selection: overlay.selection,
+        word_occurrence: word_occurrence.as_deref(),
         find_matches: overlay.find_matches,
         active_find: overlay.active_find,
         bracket_pair: overlay.bracket_pair,
@@ -298,69 +298,29 @@ fn emit_line(
         let count = segments.len().min(max_rows.max(1));
         for (seg_idx, segment) in segments.into_iter().take(count).enumerate() {
             let local_cursor = active_caret_offset(line, segment.byte_start, segment.byte_end);
-            let seg_highlights = compute_slice_highlights(
-                line,
-                segment.text,
-                segment.byte_start,
-                line_overlays,
-                hl_styles,
-                hl_budget.remaining(),
-            );
+            let seg_highlights = compute_slice_highlights(line, segment.text, segment.byte_start, line_overlays, hl_styles, hl_budget.remaining());
             hl_budget.consume(seg_highlights.len());
-            let row_node =
-                kode_editor::visual_row_node_key(parent, line.number, seg_idx.min(u16::MAX as usize) as u16);
-            emit_visual_row(
-                writer,
-                context,
-                RowEmission {
-                    node: row_node,
-                    line_number: line.number,
-                    active,
-                    show_number: seg_idx == 0,
-                    text: segment.text,
-                    slice_start_doc: line.slice_start_byte.saturating_add(segment.byte_start as u64),
-                    spans: &segment.spans,
-                    highlights: &seg_highlights,
-                    local_cursor,
-                    git_status: (seg_idx == 0).then_some(git_status).flatten(),
-                    hl_styles,
-                    fold_chevron: (seg_idx == 0).then_some(fold_chevron).flatten(),
-                },
-            );
+            let row_node = kode_editor::visual_row_node_key(parent, line.number, seg_idx.min(u16::MAX as usize) as u16);
+            emit_visual_row(writer, context, RowEmission {
+                node: row_node, line_number: line.number, active, show_number: seg_idx == 0,
+                text: segment.text, slice_start_doc: line.slice_start_byte.saturating_add(segment.byte_start as u64),
+                spans: &segment.spans, highlights: &seg_highlights, local_cursor,
+                git_status: (seg_idx == 0).then_some(git_status).flatten(), hl_styles,
+                fold_chevron: (seg_idx == 0).then_some(fold_chevron).flatten(),
+            });
         }
         return count;
     }
     let scroll_col = resolve_line_scroll_col(line, context.view.editor_scroll_col, max_cols);
-    let (visible_text, visible_spans, byte_start, byte_end) =
-        clip_line_window_with_bounds(&line.text, &line.spans, scroll_col, max_cols);
+    let (visible_text, visible_spans, byte_start, byte_end) = clip_line_window_with_bounds(&line.text, &line.spans, scroll_col, max_cols);
     let local_cursor = active_caret_offset(line, byte_start, byte_end);
-    let row_highlights = compute_slice_highlights(
-        line,
-        visible_text,
-        byte_start,
-        line_overlays,
-        hl_styles,
-        hl_budget.remaining(),
-    );
+    let row_highlights = compute_slice_highlights(line, visible_text, byte_start, line_overlays, hl_styles, hl_budget.remaining());
     hl_budget.consume(row_highlights.len());
-    emit_visual_row(
-        writer,
-        context,
-        RowEmission {
-            node: kode_editor::visual_row_node_key(parent, line.number, 0),
-            line_number: line.number,
-            active,
-            show_number: true,
-            text: visible_text,
-            slice_start_doc: line.slice_start_byte.saturating_add(byte_start as u64),
-            spans: &visible_spans,
-            highlights: &row_highlights,
-            local_cursor,
-            git_status,
-            hl_styles,
-            fold_chevron,
-        },
-    );
+    emit_visual_row(writer, context, RowEmission {
+        node: kode_editor::visual_row_node_key(parent, line.number, 0), line_number: line.number, active,
+        show_number: true, text: visible_text, slice_start_doc: line.slice_start_byte.saturating_add(byte_start as u64),
+        spans: &visible_spans, highlights: &row_highlights, local_cursor, git_status, hl_styles, fold_chevron,
+    });
     1
 }
 

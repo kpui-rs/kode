@@ -23,6 +23,26 @@ impl KodeWorkbench {
         self.view_for_viewport(Size::new(Px(1440.0), Px(900.0)), DrawerMode::Hidden)
     }
 
+    /// Returns the canonical workspace root directory path.
+    pub(crate) fn workspace_root_path(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    /// Returns the active document's workspace-relative display path, or empty when none is open.
+    pub(crate) fn active_relative_path(&self) -> String {
+        self.active_tab()
+            .map(|tab| tab.display_path().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Returns live tab `ViewId` raw values in registry order for tab-rail reorder/scroll.
+    pub(crate) fn live_tab_view_ids(&self) -> Vec<u64> {
+        build_tabs(&self.registry)
+            .into_iter()
+            .map(|tab| tab.view_id.raw())
+            .collect()
+    }
+
     /// Returns the unwindowed Explorer snapshot row count for wheel scroll clamping.
     pub(crate) fn explorer_total_rows(&self) -> usize {
         if !self.explorer.is_mounted() {
@@ -98,16 +118,9 @@ impl KodeWorkbench {
             self.explorer_projection(viewport.height.0, drawer, diff_toolbar, panes.explorer);
         let (outline, outline_total) =
             self.outline_projection(viewport.height.0, drawer, diff_toolbar, panes.outline);
-        let (editor_lines, editor_error) = editor_projection(
-            active,
-            &active_path,
-            LineWindow {
-                start_line: clamped_scroll_line,
-                max_lines: self.pane_heights.editor_visible_lines(viewport.height.0, drawer, diff_toolbar),
-                start_col: view_state.scroll_col,
-                max_cols: approx_visible_cols(viewport.width.0),
-                cursor_offset: active.map(|_| view_state.offset),
-            },
+        let visible_lines = self.pane_heights.editor_visible_lines(viewport.height.0, drawer, diff_toolbar);
+        let (editor_lines, editor_error, sticky_headers, selected_chars) = self.project_editor_slice(
+            active, &active_path, clamped_scroll_line, visible_lines, &view_state, viewport.width.0,
         );
         let (errors, warnings) = self.lsp.diagnostic_counts();
         let (proj_errors, proj_warnings) = self.lsp.project_diagnostic_counts();
@@ -117,13 +130,14 @@ impl KodeWorkbench {
             explorer_rows,
             explorer_total_rows,
             editor_lines,
+            sticky_headers,
             editor_total_lines: active.map_or(0, |tab| tab.buffer().line_count()),
             editor_error,
             #[cfg(test)]
             editor_scroll_line: clamped_scroll_line,
             editor_scroll_col: view_state.scroll_col,
             tabs: build_tabs(&self.registry),
-            breadcrumb: short_breadcrumb(&active_path),
+            breadcrumb: active_path.clone(),
             language: language_label(&active_path),
             active_path,
             has_active_document: active.is_some(),
@@ -132,6 +146,7 @@ impl KodeWorkbench {
             changes: self.git.change_count(),
             cursor_line: self.cursor_line,
             cursor_column: self.cursor_column,
+            selected_chars,
             encoding: active_encoding(active),
             eol: active_eol(active),
             vim_badge: self.editor.vim_badge_label(),
@@ -165,6 +180,39 @@ impl KodeWorkbench {
             git_log: self.git_log_view_data(),
             pane_heights: self.pane_heights,
         }
+    }
+
+    /// Projects visible editor lines, sticky headers, and selection char count together.
+    fn project_editor_slice(
+        &self,
+        active: Option<&DocumentTab>,
+        active_path: &str,
+        start_line: u64,
+        max_lines: u64,
+        view_state: &crate::workbench_app::controller::cursor::ViewCursorState,
+        viewport_width: f32,
+    ) -> (Vec<EditorLineView>, Option<String>, Vec<crate::workbench_app::model::StickyHeaderView>, usize) {
+        let (lines, error) = editor_projection(
+            active,
+            active_path,
+            LineWindow {
+                start_line,
+                max_lines,
+                start_col: view_state.scroll_col,
+                max_cols: approx_visible_cols(viewport_width),
+                cursor_offset: active.map(|_| view_state.offset),
+            },
+        );
+        let sticky = active.map_or_else(Vec::new, |tab| {
+            crate::workbench_app::emit::editor::sticky_scroll::compute_sticky_headers(
+                tab.buffer(),
+                active_path,
+                start_line.saturating_add(1),
+                max_lines as usize,
+            )
+        });
+        let selected = compute_selected_chars(active, view_state.selection_range());
+        (lines, error, sticky, selected)
     }
 
     /// Projects Git Log view data while reporting loading during startup hydration.
@@ -335,14 +383,23 @@ fn approx_visible_cols(viewport_width: f32) -> usize {
     ((viewport_width / 7.0).ceil().max(40.0) as usize).min(512)
 }
 
-/// Keeps the statusbar breadcrumb short at a valid Unicode scalar boundary.
-fn short_breadcrumb(path: &str) -> String {
-    let count = path.chars().count();
-    if count <= 48 {
-        return path.to_string();
+/// Counts selected UTF-8 scalar chars safely (exact up to 256 KiB, byte delta beyond).
+fn compute_selected_chars(active: Option<&DocumentTab>, selection: Option<(u64, u64)>) -> usize {
+    const MAX_EXACT_BYTES: u64 = 256 * 1024;
+    let Some(tab) = active else { return 0 };
+    let Some((start, end)) = selection else { return 0 };
+    if end <= start {
+        return 0;
     }
-    let tail: String = path.chars().skip(count - 47).collect();
-    format!("…{tail}")
+    let span = end.saturating_sub(start);
+    if span > MAX_EXACT_BYTES {
+        return span as usize;
+    }
+    tab.buffer()
+        .read_range(kode_buffer::ByteOffset(start), kode_buffer::ByteOffset(end))
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map_or(span as usize, |text| text.chars().count())
 }
 
 /// Maps local declaration categories to compact Outline labels.

@@ -187,6 +187,14 @@ impl CloseView {
     }
 }
 
+/// Pinned structural/heading header shown at the top of the scrolling editor viewport.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StickyHeaderView {
+    pub(crate) line: u64,
+    pub(crate) text: String,
+    pub(crate) depth: usize,
+}
+
 /// Workbench values needed by chrome emission; contents are limited to visible viewports.
 #[derive(Clone, Debug)]
 pub(crate) struct WorkbenchView {
@@ -194,6 +202,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) explorer_rows: Vec<ExplorerRow>,
     pub(crate) explorer_total_rows: usize,
     pub(crate) editor_lines: Vec<EditorLineView>,
+    pub(crate) sticky_headers: Vec<StickyHeaderView>,
     pub(crate) editor_total_lines: u64,
     pub(crate) editor_error: Option<String>,
     #[cfg(test)]
@@ -208,6 +217,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) changes: usize,
     pub(crate) cursor_line: u64,
     pub(crate) cursor_column: u64,
+    pub(crate) selected_chars: usize,
     pub(crate) encoding: &'static str,
     pub(crate) eol: &'static str,
     pub(crate) language: &'static str,

@@ -109,11 +109,17 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
     };
     let _ = context.notice;
     let notice: Option<NoticeBadge> = None;
+    let selection_summary = (context.view.selected_chars > 0).then(|| {
+        tr_args(
+            "statusbar-selection-chars",
+            &[("count", ArgValue::Int(context.view.selected_chars as i64))],
+        )
+    });
     StatusSnapshot {
         errors: context.view.diagnostics.errors,
         warnings: context.view.diagnostics.warnings,
         breadcrumbs,
-        selection_summary: None,
+        selection_summary,
         cursor_line: context.view.cursor_line,
         cursor_col: context.view.cursor_column,
         indent_label: tr_args(
@@ -258,11 +264,8 @@ fn emit_right_pill(
             }
         }
         StatusItemId::Selection => {
-            if let Some(summary) = &snapshot.selection_summary {
-                writer.begin_container(node, styles.selection_pill);
-                writer.text_styled(node.child(1), styles.text_tnum, summary);
-                writer.end();
-            }
+            // Selection character count is integrated directly into the CursorPos pill
+            // using the localized `statusbar-cursor-pos-selected` format.
         }
         StatusItemId::LspStatus => emit_lsp_badge(writer, context, node, snapshot.lsp_state),
         StatusItemId::CodeFontSize => {
@@ -282,13 +285,24 @@ fn emit_right_pill(
         StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, &tr_args("statusbar-a11y-eol", &[("label", ArgValue::Str(snapshot.eol))]), sb, StatusbarPickerKind::Eol),
         StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, &tr_args("statusbar-a11y-indent", &[("label", ArgValue::Str(&snapshot.indent_label))]), sb, StatusbarPickerKind::Indent),
         StatusItemId::CursorPos => {
-            let label = tr_args(
-                "statusbar-cursor-pos",
-                &[
-                    ("line", ArgValue::Int(snapshot.cursor_line as i64)),
-                    ("col", ArgValue::Int(snapshot.cursor_col as i64)),
-                ],
-            );
+            let label = if context.view.selected_chars > 0 {
+                tr_args(
+                    "statusbar-cursor-pos-selected",
+                    &[
+                        ("line", ArgValue::Int(snapshot.cursor_line as i64)),
+                        ("col", ArgValue::Int(snapshot.cursor_col as i64)),
+                        ("count", ArgValue::Int(context.view.selected_chars as i64)),
+                    ],
+                )
+            } else {
+                tr_args(
+                    "statusbar-cursor-pos",
+                    &[
+                        ("line", ArgValue::Int(snapshot.cursor_line as i64)),
+                        ("col", ArgValue::Int(snapshot.cursor_col as i64)),
+                    ],
+                )
+            };
             emit_clickable_pill(
                 writer,
                 node,
