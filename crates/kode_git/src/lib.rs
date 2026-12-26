@@ -60,7 +60,7 @@ pub use branch_prefs::{
 pub use commit_ops::{
     FileHistoryEntry, HistoryMutationOutcome, abort_cherry_pick, abort_revert,
     cherry_pick_commit, compare_commits_diff, file_history, revert_commit,
-    safe_repo_status_isolated,
+    safe_repo_status_isolated, stage_single_hunk,
 };
 pub use remotes_tags::{
     RemoteEntry, TagEntry, add_remote, checkout_tag, create_tag, delete_local_tag,

@@ -205,4 +205,42 @@ mod tests {
         assert_eq!(CommitE2Msg::decode(CommitE2Msg::ToggleBlame.encode()), CommitE2Msg::ToggleBlame);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn stage_hunk_op_stages_only_selected_hunk_leaving_sibling_unstaged() {
+        let (dir, mut state) = make_repo_state("single-hunk");
+        let base = "l1\nl2_old\nl3\nl4\nl5\nl6\nl7\nl8_old\nl9\n";
+        let edited = "l1\nl2_new\nl3\nl4\nl5\nl6\nl7\nl8_new\nl9\n";
+        fs::write(dir.join("main.rs"), base).unwrap_or_else(|e| panic!("write base: {e}"));
+        git(&dir, &["add", "main.rs"]);
+        git(&dir, &["commit", "-m", "base lines"]);
+        fs::write(dir.join("main.rs"), edited).unwrap_or_else(|e| panic!("write edited: {e}"));
+
+        let snap = crate::workbench_app::emit::editor::gutter_diff::compute_gutter_snapshot(1, 1, base, edited);
+        assert_eq!(snap.hunks().len(), 2, "expected two distinct hunks");
+        state.shell.w6.git_gutter = Some(snap);
+        state.shell.w6.gutter_popup_hunk = Some(0);
+
+        crate::workbench_app::messages::chrome_layout::reduce_gutter_popup_op(&mut state, 4);
+
+        let staged_out = Command::new("git")
+            .current_dir(&dir)
+            .args(["diff", "--cached"])
+            .output()
+            .unwrap_or_else(|e| panic!("git diff --cached: {e}"));
+        let staged = String::from_utf8_lossy(&staged_out.stdout);
+        assert!(staged.contains("+l2_new"), "hunk 0 must be staged: {staged}");
+        assert!(!staged.contains("+l8_new"), "hunk 1 must NOT be staged: {staged}");
+
+        let unstaged_out = Command::new("git")
+            .current_dir(&dir)
+            .args(["diff"])
+            .output()
+            .unwrap_or_else(|e| panic!("git diff: {e}"));
+        let unstaged = String::from_utf8_lossy(&unstaged_out.stdout);
+        assert!(!unstaged.contains("+l2_new"), "hunk 0 must no longer be unstaged: {unstaged}");
+        assert!(unstaged.contains("+l8_new"), "hunk 1 must stay unstaged: {unstaged}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -324,7 +324,7 @@ fn reduce_rebase_msg(state: &mut WorkbenchState, msg: W10Msg, row: u64) {
     }
 }
 
-fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
+pub(crate) fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
     let hunk_count = state.shell.w6.git_gutter.as_ref().map_or(0, |s| s.hunks().len());
     match op {
         0 if hunk_count > 0 => {
@@ -370,28 +370,7 @@ fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
                 crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None);
             }
         }
-        4 => {
-            state.shell.w6.gutter_popup_hunk = None;
-            let rel_path = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| c.active_display_path());
-            if let Some(rel) = rel_path {
-                let staged = state
-                    .controller
-                    .try_borrow_mut()
-                    .ok()
-                    .and_then(|mut c| c.stage_file_disk(&rel).ok())
-                    .is_some();
-                if staged {
-                    if let Ok(mut c) = state.controller.try_borrow_mut() {
-                        c.refresh_git_state();
-                    }
-                    let _ = crate::workbench_app::emit::editor::gutter_diff::recompute_active_gutter(state);
-                }
-            }
-        }
+        4 => stage_active_gutter_hunk(state),
         open_idx if open_idx >= 1000 && hunk_count > 0 => {
             let target_idx = ((open_idx - 1000) as usize).min(hunk_count - 1);
             state.shell.w6.gutter_popup_hunk = if state.shell.w6.gutter_popup_hunk == Some(target_idx) {
@@ -401,5 +380,38 @@ fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
             };
         }
         _ => {}
+    }
+}
+
+/// Stages only the currently selected gutter hunk into the Git index without touching sibling hunks.
+fn stage_active_gutter_hunk(state: &mut WorkbenchState) {
+    let target = state.shell.w6.gutter_popup_hunk.and_then(|idx| {
+        state
+            .shell
+            .w6
+            .git_gutter
+            .as_ref()
+            .and_then(|snap| snap.hunks().get(idx).map(|h| (idx, h.clone())))
+    });
+    state.shell.w6.gutter_popup_hunk = None;
+    let info = state.controller.try_borrow().ok().and_then(|c| {
+        let rel = c.active_display_path()?;
+        Some((std::path::PathBuf::from(c.workspace_root_str()), rel))
+    });
+    if let (Some((hunk_idx, hunk)), Some((root, rel))) = (target, info)
+        && let Ok(repo) = kode_git::GitCliRepo::open(&root)
+        && kode_git::stage_single_hunk(
+            &repo,
+            &rel,
+            hunk_idx,
+            &hunk.removed_lines,
+            &hunk.added_lines,
+        )
+        .is_ok()
+    {
+        if let Ok(mut c) = state.controller.try_borrow_mut() {
+            c.refresh_git_state();
+        }
+        let _ = crate::workbench_app::emit::editor::gutter_diff::recompute_active_gutter(state);
     }
 }
