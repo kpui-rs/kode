@@ -174,6 +174,20 @@ pub(super) fn highlight_line(lang: Language, line: &str) -> Option<Vec<Highlight
     Some(state.registry.query_spans_with_injections(ts_id, &doc, line, 0, line.len()))
 }
 
+/// Returns whether an ABI-validated external grammar DLL is active for `lang`.
+pub(super) fn is_ready_for(lang: Language) -> bool {
+    let Some(ts_id) = treesitter_lang_id(lang) else {
+        return false;
+    };
+    let Ok(mut state) = shared_state().try_lock() else {
+        return false;
+    };
+    matches!(
+        state.registry.ensure_loaded(ts_id),
+        GrammarStatus::Ready { .. }
+    )
+}
+
 /// Returns the canonical `grammars/<id>.dll` stem for the 10 first-batch languages.
 pub(super) const fn treesitter_lang_id(lang: Language) -> Option<&'static str> {
     match lang {

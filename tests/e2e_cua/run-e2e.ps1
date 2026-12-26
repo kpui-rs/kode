@@ -31,10 +31,14 @@ New-Item -ItemType Directory -Force -Path $runRoot, $reportDir, $shotDir | Out-N
 
 $realConfigDir = Get-RealKodeConfigDir
 $configBefore = Get-ConfigSnapshot -ConfigDir $realConfigDir
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$kpuiRoot = (Resolve-Path (Join-Path $repoRoot '../kpui') -ErrorAction SilentlyContinue)
+$kpuiGitBefore = if ($null -ne $kpuiRoot) { (git -C $kpuiRoot.Path status --porcelain 2>$null | Out-String).Trim() } else { '' }
+$kodeGitBefore = (git -C $repoRoot status --porcelain 2>$null | Out-String).Trim()
 $trackedPids = New-Object System.Collections.Generic.List[int]
 
 $backends = if ($Backend -eq 'both') { @('gpu', 'cpu') } else { @($Backend) }
-$defaultCases = @('E2E-00', 'E2E-01', 'E2E-02', 'E2E-04', 'E2E-05', 'E2E-07', 'E2E-08', 'E2E-09', 'E2E-10', 'E2E-11', 'E2E-12', 'E2E-13')
+$defaultCases = @('E2E-00', 'E2E-01', 'E2E-02', 'E2E-04', 'E2E-05', 'E2E-07', 'E2E-08', 'E2E-09', 'E2E-10', 'E2E-11', 'E2E-12', 'E2E-13', 'E2E-14')
 $selected = if ($Cases.Count -gt 0) {
     @($Cases | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim().ToUpperInvariant() } | Where-Object { $_ -ne '' })
 } else {
@@ -53,7 +57,7 @@ try {
     foreach ($be in $backends) {
         foreach ($cid in $selected) {
             # Spec runs full matrix on gpu; cpu runs dual-backend core subset.
-            if ($be -eq 'cpu' -and $cid -notin @('E2E-00', 'E2E-01', 'E2E-02', 'E2E-05', 'E2E-11', 'E2E-13')) {
+            if ($be -eq 'cpu' -and $cid -notin @('E2E-00', 'E2E-01', 'E2E-02', 'E2E-05', 'E2E-11', 'E2E-13', 'E2E-14')) {
                 continue
             }
             $res = switch ($cid) {
@@ -69,6 +73,7 @@ try {
                 'E2E-11' { Invoke-CaseE2E11SettingsLocale -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
                 'E2E-12' { Invoke-CaseE2E12SyntaxGrammar -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
                 'E2E-13' { Invoke-CaseE2E13IdleCpuAndKeyboard -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
+                'E2E-14' { Invoke-CaseE2E14SelectionPixels -Exe $resolvedExe -Backend $be -RunRoot $runRoot -ShotDir $shotDir -TrackedPids ([ref]$trackedPids) }
                 default  { New-CaseResult -Id $cid -Status 'SKIP' -DurationMs 0 -Reason 'not_implemented' -Detail "case $cid is not registered" }
             }
             $res | Add-Member -NotePropertyName backend -NotePropertyValue $be -Force
@@ -94,12 +99,15 @@ try {
 
 $configAfter = Get-ConfigSnapshot -ConfigDir $realConfigDir
 $realConfigUnchanged = Test-ConfigUnchanged -Before $configBefore -After $configAfter
+$kpuiGitAfter = if ($null -ne $kpuiRoot) { (git -C $kpuiRoot.Path status --porcelain 2>$null | Out-String).Trim() } else { '' }
+$kodeGitAfter = (git -C $repoRoot status --porcelain 2>$null | Out-String).Trim()
+$kpuiGitUnchanged = ($kpuiGitBefore -eq $kpuiGitAfter)
+$kodeGitUnchanged = ($kodeGitBefore -eq $kodeGitAfter)
 
 $passedCount = @($results | Where-Object { $_.status -eq 'PASS' }).Count
 $failedCount = @($results | Where-Object { $_.status -eq 'FAIL' }).Count
 $skippedCount = @($results | Where-Object { $_.status -eq 'SKIP' }).Count
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $kodeRev = (git -C $repoRoot rev-parse HEAD 2>$null | Out-String).Trim()
 $kpuiRev = ''
 $compatPath = Join-Path $repoRoot 'KPUI_COMPAT_REF'
@@ -135,6 +143,8 @@ $report = [ordered]@{
     renderer                    = $Backend
     user_data_dir               = $runRoot
     real_config_mtime_unchanged = $realConfigUnchanged
+    kpui_git_unchanged          = $kpuiGitUnchanged
+    kode_git_unchanged          = $kodeGitUnchanged
     startup_cold_ms             = @($startupCold)
     startup_warm_ms             = @($startupWarm)
     uia_cold_ms                 = $uiaColdMs
@@ -158,14 +168,14 @@ $report = [ordered]@{
 $reportPath = Join-Path $reportDir 'report.json'
 $reportJson = $report | ConvertTo-Json -Depth 10
 [System.IO.File]::WriteAllText($reportPath, $reportJson, [System.Text.UTF8Encoding]::new($false))
-Write-Host "REPORT=$reportPath | passed=$passedCount failed=$failedCount skipped=$skippedCount real_config_mtime_unchanged=$realConfigUnchanged own_pids_alive_after=$($aliveAfter.Count)"
+Write-Host "REPORT=$reportPath | passed=$passedCount failed=$failedCount skipped=$skippedCount real_config_mtime_unchanged=$realConfigUnchanged kpui_git_unchanged=$kpuiGitUnchanged kode_git_unchanged=$kodeGitUnchanged own_pids_alive_after=$($aliveAfter.Count)"
 
-if (-not $KeepTemp -and ($failedCount -eq 0) -and $realConfigUnchanged -and ($aliveAfter.Count -eq 0)) {
+if (-not $KeepTemp -and ($failedCount -eq 0) -and $realConfigUnchanged -and $kpuiGitUnchanged -and $kodeGitUnchanged -and ($aliveAfter.Count -eq 0)) {
     Get-ChildItem -LiteralPath $runRoot -Directory | Where-Object { $_.FullName -ne $reportDir } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $fgSkipFailed = $RequireForeground -and (@($results | Where-Object { $_.id -eq 'E2E-07' -and $_.status -eq 'SKIP' }).Count -gt 0)
-if ($failedCount -gt 0 -or -not $realConfigUnchanged -or $aliveAfter.Count -gt 0 -or $fgSkipFailed) {
+if ($failedCount -gt 0 -or -not $realConfigUnchanged -or -not $kpuiGitUnchanged -or -not $kodeGitUnchanged -or $aliveAfter.Count -gt 0 -or $fgSkipFailed) {
     exit 1
 }
 exit 0

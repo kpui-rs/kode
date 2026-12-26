@@ -332,6 +332,11 @@ pub(crate) struct HighlightSession {
     pub(crate) semantic_overlay: kode_editor::syntax::SemanticTokenOverlay,
 }
 
+/// Returns the active syntax engine label exposed to UIA on the statusbar language pill.
+pub(crate) fn syntax_engine_status(path: &str) -> &'static str {
+    if Language::from_path(path).is_some_and(treesitter::is_ready_for) { "Tree-sitter" } else { "Built-in fallback" }
+}
+
 /// Returns true only for the two Markdown extensions that expose the v7 preview eye.
 pub(crate) fn is_markdown_path(path: &str) -> bool {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
