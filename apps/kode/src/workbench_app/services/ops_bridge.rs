@@ -93,6 +93,8 @@ mod tests {
 
     #[test]
     fn corrupt_settings_recovery_and_safe_mode_flow_to_output_and_toasts() {
+        let _guard = crate::ops_recovery::test_global_ops_guard();
+        let _ = take_logs();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());

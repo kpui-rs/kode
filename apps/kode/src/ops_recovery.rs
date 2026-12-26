@@ -20,6 +20,16 @@ fn global_log_ring() -> &'static Mutex<LogRingBuffer> {
     STARTUP_LOG.get_or_init(|| Mutex::new(LogRingBuffer::default()))
 }
 
+/// Serializes unit tests that mutate the global `SAFE_MODE` flag or startup log ring.
+#[cfg(test)]
+pub(crate) fn test_global_ops_guard() -> std::sync::MutexGuard<'static, ()> {
+    static TEST_GUARD: OnceLock<Mutex<()>> = OnceLock::new();
+    TEST_GUARD
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Enables or disables process-wide `--safe-mode` (skips custom user themes and plugins).
 pub(crate) fn set_safe_mode(enabled: bool) {
     SAFE_MODE.store(enabled, Ordering::Release);
@@ -201,6 +211,8 @@ mod tests {
 
     #[test]
     fn safe_mode_and_global_log_ring_drain_cleanly() {
+        let _guard = test_global_ops_guard();
+        let _ = take_logs();
         set_safe_mode(true);
         assert!(is_safe_mode());
         record_log(LogLevel::Info, "safe-mode", "enabled");
