@@ -188,6 +188,22 @@ pub(crate) struct TearOffTabRequest {
     pub(crate) height_px: u32,
 }
 
+#[allow(dead_code, reason = "Multi-window tear-off host contract for secondary window spawn")]
+impl TearOffTabRequest {
+    /// Builds a validated borderless `WindowConfig` for spawning this detached tab window.
+    pub(crate) fn to_window_config(
+        &self,
+    ) -> Result<kpui::prelude::WindowConfig, kpui::platform::PlatformError> {
+        let w = self.width_px.max(420) as f32;
+        let h = self.height_px.max(300) as f32;
+        kpui::prelude::WindowConfig::try_new(
+            self.window_title.as_str(),
+            kpui::types::Size::new(kpui::prelude::Px(w), kpui::prelude::Px(h)),
+        )
+        .map(|cfg| cfg.with_decorations(false))
+    }
+}
+
 /// Tracks active secondary windows created by tearing off editor tabs.
 #[derive(Clone, Debug, Default)]
 #[allow(
@@ -235,6 +251,11 @@ impl MultiWindowRegistry {
     /// Returns the number of currently active detached secondary windows.
     pub(crate) fn open_count(&self) -> usize {
         self.detached.len()
+    }
+
+    /// Drains all detached tabs on shutdown so zero secondary window descriptors leak.
+    pub(crate) fn drain_all(&mut self) -> Vec<(u64, TearOffTabRequest)> {
+        std::mem::take(&mut self.detached).into_iter().collect()
     }
 }
 
@@ -335,7 +356,14 @@ mod tests {
         let returned = reg.reattach_window(win_id).unwrap_or_else(|| panic!("missing window"));
         assert!(returned.is_dirty);
         assert_eq!(returned.source_view_id, 42);
+        let cfg = returned.to_window_config().unwrap_or_else(|e| panic!("{e}"));
+        assert!(!cfg.decorations());
+        assert_eq!(cfg.title(), "lib.rs — Kode");
         assert_eq!(reg.open_count(), 0);
+        let w2 = reg.detach_tab(returned).unwrap_or_else(|| panic!("re-detach"));
+        assert_eq!(reg.drain_all().len(), 1);
+        assert_eq!(reg.open_count(), 0);
+        assert!(reg.reattach_window(w2).is_none());
     }
 
     #[test]

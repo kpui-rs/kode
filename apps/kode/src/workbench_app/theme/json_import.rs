@@ -23,6 +23,7 @@ pub(crate) struct ImportedThemePalette {
     pub(crate) text: Color,
     pub(crate) muted: Color,
     pub(crate) accent: Color,
+    pub(crate) selection: Color,
 }
 
 /// Complete result of parsing and validating one custom theme JSON/JSONC file.
@@ -50,8 +51,9 @@ pub(crate) fn import_custom_theme_file(
 /// Reuses `kode_core::workbench::JsoncParser` (zero `serde_json` dependency in `apps/kode`),
 /// derives missing chrome/sidebar slots cleanly, and enforces readable `text`/`card` contrast.
 pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportResult, String> {
+    let decoded = kode_core::decode_text_input(raw);
     let parsed = JsoncParser
-        .parse(raw)
+        .parse(decoded)
         .map_err(|err| format!("theme JSONC parse failed: {err}"))?; // I18N-ALLOW: internal theme JSONC parse diagnostic
     let name = parsed
         .get("name")
@@ -92,6 +94,8 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
         .unwrap_or_else(|| mix(text, editor_bg, 0.35));
     let accent =
         read_color(colors_obj, "focusBorder").unwrap_or_else(|| import_fallback_accent(is_dark));
+    let selection = read_color(colors_obj, "editor.selectionBackground")
+        .unwrap_or_else(|| mix(accent, editor_bg, if is_dark { 0.35 } else { 0.25 }));
     let popup = read_color(colors_obj, "menu.background")
         .unwrap_or_else(|| mix(editor_bg, if is_dark { Color::WHITE } else { Color::BLACK }, 0.04));
 
@@ -106,6 +110,7 @@ pub(crate) fn import_custom_theme_jsonc(raw: &str) -> Result<CustomThemeImportRe
             text,
             muted,
             accent,
+            selection,
         },
         warnings,
     })
@@ -162,5 +167,52 @@ mod tests {
             res.warnings
         );
         assert!(import_custom_theme_jsonc("{ broken").is_err());
+    }
+
+    #[test]
+    fn imports_three_vscode_theme_fixtures_with_bom_comments_and_selection() {
+        let dark_tok = r##"{
+            // Real-world dark VS Code theme with tokenColors
+            "name": "Nightfall Dark",
+            "type": "dark",
+            "colors": {
+                "editor.background": "#1E1E2E",
+                "editor.foreground": "#CDD6F4",
+                "sideBar.background": "#181825",
+                "editor.selectionBackground": "#45475A",
+                "focusBorder": "#89B4FA",
+                "menu.background": "#24273A",
+            },
+            "tokenColors": [
+                { "scope": "comment", "settings": { "foreground": "#6C7086" } }
+            ]
+        }"##;
+        let d = import_custom_theme_jsonc(dark_tok).unwrap_or_else(|e| panic!("{e}"));
+        assert!(d.is_dark);
+        assert!(d.warnings.is_empty());
+        assert_eq!(d.palette.selection, Color::from_rgba8_unpremultiplied(0x45, 0x47, 0x5A, 255));
+
+        let light_jsonc = r##"{
+            /* Light theme with trailing commas */
+            "name": "Daybreak Light",
+            "type": "light",
+            "colors": {
+                "editor.background": "#FFFFFF",
+                "editor.foreground": "#24292F",
+                "sideBar.background": "#F6F8FA",
+                "editor.selectionBackground": "#BBDFFF",
+                "focusBorder": "#0969DA",
+            },
+        }"##;
+        let l = import_custom_theme_jsonc(light_jsonc).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!l.is_dark);
+        assert_eq!(l.name, "Daybreak Light");
+        assert!(l.warnings.is_empty());
+
+        let bom_hc = "\u{FEFF}{\"name\":\"HC Neon\",\"type\":\"hcDark\",\"colors\":{\"editor.background\":\"#000000\",\"editor.foreground\":\"#FFFFFF\",\"sideBar.background\":\"#0A0A0A\",\"focusBorder\":\"#00E5FF\"}}";
+        let hc = import_custom_theme_jsonc(bom_hc).unwrap_or_else(|e| panic!("BOM rejected: {e}"));
+        assert!(hc.is_dark);
+        assert_eq!(hc.name, "HC Neon");
+        assert_eq!(hc.palette.text, Color::WHITE);
     }
 }

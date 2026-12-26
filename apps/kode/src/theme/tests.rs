@@ -69,6 +69,20 @@ fn all_eight_kode_themes_meet_wcag_contrast_gates() {
             let ratio = contrast_ratio(lane, raw.card);
             assert!(ratio >= 3.0, "{name} lane[{idx}] {ratio:.2} < 3.0");
         }
+        // Audit chrome/statusbar, popup, frame, input, selection, and dim text surfaces (`TH-05`).
+        assert!(contrast_ratio(raw.text, raw.chrome) >= 7.0, "{name} text/chrome < 7.0");
+        assert!(contrast_ratio(raw.muted, raw.chrome) >= 4.5, "{name} muted/chrome < 4.5");
+        assert!(contrast_ratio(raw.text, raw.popup) >= 7.0, "{name} text/popup < 7.0");
+        assert!(contrast_ratio(raw.muted, raw.popup) >= 4.5, "{name} muted/popup < 4.5");
+        assert!(contrast_ratio(raw.text, raw.frame) >= 7.0, "{name} text/frame < 7.0");
+        assert!(contrast_ratio(raw.text, raw.input_bg) >= 7.0, "{name} text/input_bg < 7.0");
+        assert!(contrast_ratio(raw.text, raw.selected) >= 4.5, "{name} text/selected < 4.5");
+        assert!(contrast_ratio(raw.ident, raw.selected) >= 5.0, "{name} ident/selected < 5.0");
+        assert!(contrast_ratio(raw.dim, raw.card) >= 4.5, "{name} dim/card < 4.5");
+        if matches!(id, KodeThemeId::ContrastDark | KodeThemeId::ContrastLight) {
+            assert!(text_ratio >= 15.0, "{name} HC text/card {text_ratio:.2} < 15.0");
+            assert!(muted_ratio >= 10.0, "{name} HC muted/card {muted_ratio:.2} < 10.0");
+        }
         assert_eq!(raw.ansi.len(), 16);
         assert_eq!(KodeThemeId::from_id(id.id()), Some(id));
     }
