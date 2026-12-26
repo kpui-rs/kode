@@ -30,6 +30,8 @@ pub(crate) struct TabShellState {
     pub(crate) mru_overlay_open: bool,
     pub(crate) mru_ctrl_held: bool,
     pub(crate) tab_order_override: Vec<u64>,
+    pub(crate) scroll_offset: usize,
+    pub(crate) dragging_view: Option<u64>,
 }
 
 impl TabShellState {
@@ -114,5 +116,43 @@ impl TabShellState {
         self.mru_overlay_open = false;
         self.mru_ctrl_held = false;
         self.mru.cancel_cycle();
+    }
+
+    /// Synchronizes `tab_order_override` with live view IDs (preserving custom order).
+    pub(crate) fn sync_tab_order(&mut self, live: &[u64]) {
+        self.tab_order_override.retain(|id| live.contains(id));
+        for &id in live {
+            if !self.tab_order_override.contains(&id) {
+                self.tab_order_override.push(id);
+            }
+        }
+    }
+
+    /// Reorders `from_view` into `to_view`'s slot without unmounting either view.
+    pub(crate) fn reorder_tab(&mut self, from_view: u64, to_view: u64, live: &[u64]) -> bool {
+        if from_view == to_view {
+            return false;
+        }
+        self.sync_tab_order(live);
+        let Some(from_idx) = self.tab_order_override.iter().position(|&id| id == from_view) else {
+            return false;
+        };
+        let Some(to_idx) = self.tab_order_override.iter().position(|&id| id == to_view) else {
+            return false;
+        };
+        let moved = self.tab_order_override.remove(from_idx);
+        self.tab_order_override.insert(to_idx, moved);
+        true
+    }
+
+    /// Shifts horizontal tab-rail scroll offset clamped safely to `0..total.saturating_sub(1)`.
+    pub(crate) fn scroll_tabs_by(&mut self, delta: isize, total: usize) {
+        let max_offset = total.saturating_sub(1);
+        self.scroll_offset = if delta < 0 {
+            self.scroll_offset.saturating_sub(delta.unsigned_abs())
+        } else {
+            self.scroll_offset.saturating_add(delta as usize)
+        }
+        .min(max_offset);
     }
 }

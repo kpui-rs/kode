@@ -33,6 +33,7 @@ pub(super) fn handle_pointer_lifecycle(state: &mut WorkbenchState, event: &Platf
             state.shell.w6.last_pointer_pos = None;
             state.shell.w6.last_scroll_region = None;
             state.shell.w6.editor_dragging = false;
+            state.shell.w6.tabs_ui.dragging_view = None;
         }
         _ => {}
     }

@@ -16,6 +16,7 @@ use crate::workbench_app::theme::ThemeColors;
 /// Pre-registered `StyleId` set driving layered editor highlights and Git gutter indicators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EditorHighlightStyles {
+    pub(crate) word_occurrence_bg: StyleId,
     pub(crate) find_all_bg: StyleId,
     pub(crate) find_active_bg: StyleId,
     pub(crate) bracket_match_bg: StyleId,
@@ -37,11 +38,13 @@ impl EditorHighlightStyles {
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
+        let word_occurrence = kpui::kit::with_alpha(colors.text_muted, 42.0 / 255.0);
         let find_all = kpui::kit::with_alpha(colors.warn, 62.0 / 255.0);
         let find_active = kpui::kit::with_alpha(colors.warn, 118.0 / 255.0);
         let bracket_match = kpui::kit::with_alpha(colors.accent, 68.0 / 255.0);
         let selection = kpui::kit::with_alpha(colors.selection_bg, 190.0 / 255.0);
         Ok(Self {
+            word_occurrence_bg: intern_bg(setup, word_occurrence)?,
             find_all_bg: intern_bg(setup, find_all)?,
             find_active_bg: intern_bg(setup, find_active)?,
             bracket_match_bg: intern_bg(setup, bracket_match)?,
@@ -60,6 +63,7 @@ impl EditorHighlightStyles {
     /// registers dedicated translucent highlight entries.
     pub(crate) const fn fallback_from_chrome(styles: &ChromeStyles) -> Self {
         Self {
+            word_occurrence_bg: styles.shell.editor.row_active,
             find_all_bg: styles.shell.editor.selection_bg,
             find_active_bg: styles.shell.editor.tab_accent,
             bracket_match_bg: styles.shell.editor.selection_bg,

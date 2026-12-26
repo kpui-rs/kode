@@ -5,8 +5,12 @@
 
 mod window;
 
-pub(crate) use self::window::{fit_tab_label_chars, hidden_tabs, visible_tab_window};
-pub(super) use self::window::max_tab_label_chars;
+pub(crate) use self::window::{
+    TAB_RAIL_DRAG_BEGIN_TAG, TAB_RAIL_DRAG_END, TAB_RAIL_DRAG_OVER_TAG, TAB_RAIL_SCROLL_LEFT,
+    TAB_RAIL_SCROLL_RIGHT, fit_tab_label_chars, hidden_tabs, max_tab_label_chars,
+    pack_tab_rail_action, visible_tab_window, visible_tab_window_with_offset,
+};
+use self::window::ordered_tabs;
 use self::window::{tab_rail_budget_px, truncate_tab_label};
 
 use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
@@ -88,21 +92,26 @@ fn emit_tab_rail(
         rail_node,
         context.styles.shell.editor.tabs_scroll,
         |writer| {
-            let tab_count = context.view.tabs.len().max(1);
+            let tab_ui = &context.shell.w6.tabs_ui;
+            let ordered_owned = ordered_tabs(&context.view.tabs, &tab_ui.tab_order_override);
+            let tab_count = ordered_owned.len().max(1);
             let label_cap = max_tab_label_chars(context.viewport.width.0, tab_count);
             let available = tab_rail_budget_px(context);
-            let (range, hidden) = visible_tab_window(&context.view.tabs, available, label_cap);
+            let manual_offset = (tab_ui.scroll_offset > 0).then_some(tab_ui.scroll_offset);
+            let (range, hidden) =
+                visible_tab_window_with_offset(&ordered_owned, available, label_cap, manual_offset);
             let left_fade = range.start > 0;
-            let right_fade = range.end < context.view.tabs.len();
+            let right_fade = range.end < ordered_owned.len();
             if left_fade {
                 writer.begin_container(
                     rail_node.child(TAB_FADE_LEFT_KEY),
                     context.styles.shell.editor.tab_fade_left,
                 );
+                writer.on_click(context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_LEFT));
                 writer.end();
             }
-            let hovered = context.shell.w6.tabs_ui.hovered_tab;
-            let slice = &context.view.tabs[range];
+            let hovered = tab_ui.hovered_tab;
+            let slice = &ordered_owned[range];
             for (idx, tab) in slice.iter().enumerate() {
                 if idx > 0 {
                     let prev = &slice[idx - 1];
@@ -147,6 +156,7 @@ fn emit_tab_rail(
                     rail_node.child(TAB_FADE_RIGHT_KEY),
                     context.styles.shell.editor.tab_fade_right,
                 );
+                writer.on_click(context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_RIGHT));
                 writer.end();
             }
         },
@@ -280,6 +290,19 @@ pub(super) fn emit_tab_in_pane(
     writer.begin_container(node, style);
     window::apply_locked_tab_width(writer, tab_ui.scroll.locked_tab_width_px);
     writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
+    writer.on_pointer_down(
+        context
+            .routes
+            .tab_rail_action
+            .bind(pack_tab_rail_action(TAB_RAIL_DRAG_BEGIN_TAG, tab.view_id.raw())),
+    );
+    writer.on_pointer_enter(
+        context
+            .routes
+            .tab_rail_action
+            .bind(pack_tab_rail_action(TAB_RAIL_DRAG_OVER_TAG, tab.view_id.raw())),
+    );
+    writer.on_pointer_up(context.routes.tab_rail_action.bind(TAB_RAIL_DRAG_END));
     writer.a11y(SemanticRole::TabItem, &localized_label);
     if let Some(action) = secondary_action {
         writer.on_secondary_click(action);

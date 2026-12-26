@@ -38,15 +38,28 @@ pub(super) fn tab_rail_budget_px(context: &RenderContext<'_>) -> f32 {
 }
 
 /// Computes a bounded visible tab range anchored on the active tab.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Preserved wrapper for existing tab-window callers")
+)]
 pub(crate) fn visible_tab_window(
     tabs: &[TabView],
     available_width: f32,
     label_cap: usize,
 ) -> (std::ops::Range<usize>, usize) {
+    visible_tab_window_with_offset(tabs, available_width, label_cap, None)
+}
+
+/// Computes a bounded visible tab range honoring an optional manual horizontal scroll offset.
+pub(crate) fn visible_tab_window_with_offset(
+    tabs: &[TabView],
+    available_width: f32,
+    label_cap: usize,
+    scroll_offset: Option<usize>,
+) -> (std::ops::Range<usize>, usize) {
     if tabs.is_empty() {
         return (0..0, 0);
     }
-    let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
     let widths: Vec<f32> = tabs
         .iter()
         .map(|tab| estimate_tab_width(&truncate_tab_label(&tab.label, label_cap), tab.dirty))
@@ -56,6 +69,21 @@ pub(crate) fn visible_tab_window(
         return (0..tabs.len(), 0);
     }
     let budget = (available_width - 24.0).max(TAB_MIN_WIDTH_PX);
+    if let Some(offset) = scroll_offset {
+        let mut start = offset.min(tabs.len() - 1);
+        let mut end = start;
+        let mut used = 0.0_f32;
+        while end < tabs.len() && (end == start || used + widths[end] <= budget) {
+            used += widths[end];
+            end += 1;
+        }
+        while start > 0 && used + widths[start - 1] <= budget {
+            start -= 1;
+            used += widths[start];
+        }
+        return (start..end, tabs.len().saturating_sub(end - start));
+    }
+    let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
     let mut start = active;
     let mut end = active + 1;
     let mut used = widths[active];
@@ -142,6 +170,37 @@ pub(super) fn apply_locked_tab_width(
     }
 }
 
+/// Compact payload encoder for tab-rail horizontal scroll and drag-to-reorder events.
+pub(crate) const TAB_RAIL_SCROLL_LEFT: u64 = 1;
+pub(crate) const TAB_RAIL_SCROLL_RIGHT: u64 = 2;
+pub(crate) const TAB_RAIL_DRAG_BEGIN_TAG: u64 = 3;
+pub(crate) const TAB_RAIL_DRAG_OVER_TAG: u64 = 4;
+pub(crate) const TAB_RAIL_DRAG_END: u64 = 5;
+
+/// Packs a tab-rail action tag and `view_raw` ID into a single `u64` route payload.
+pub(crate) const fn pack_tab_rail_action(tag: u64, view_raw: u64) -> u64 {
+    (tag & 0xff) | (view_raw << 8)
+}
+
+/// Applies `order` override so dragged tabs stay in the user's chosen sequence.
+pub(super) fn ordered_tabs(tabs: &[TabView], order: &[u64]) -> Vec<TabView> {
+    if order.is_empty() {
+        return tabs.to_vec();
+    }
+    let mut out = Vec::with_capacity(tabs.len());
+    for &id in order {
+        if let Some(tab) = tabs.iter().find(|t| t.view_id.raw() == id) {
+            out.push(tab.clone());
+        }
+    }
+    for tab in tabs {
+        if !order.contains(&tab.view_id.raw()) {
+            out.push(tab.clone());
+        }
+    }
+    out
+}
+
 /// Truncates a tab label at a valid Unicode scalar boundary when constrained by viewport width.
 pub(super) fn truncate_tab_label(label: &str, max_chars: usize) -> String {
     if label.chars().count() <= max_chars {
@@ -184,5 +243,29 @@ mod tests {
         assert!(hidden > 0);
         assert!(range.contains(&7));
         assert!(range.start > 0 && range.end < tabs.len());
+    }
+
+    #[test]
+    fn manual_scroll_offset_and_drag_reorder_preserve_all_views() {
+        let tabs: Vec<TabView> = (1..=10)
+            .map(|i| tab(i, &format!("component_{i}.rs"), i == 1))
+            .collect();
+        let (shifted, hidden) = visible_tab_window_with_offset(&tabs, 560.0, 24, Some(5));
+        assert!(hidden > 0);
+        assert!(shifted.start >= 4 && shifted.contains(&5));
+
+        let mut shell = crate::workbench_app::tabs_state::TabShellState::default();
+        let live: Vec<u64> = (1..=5).collect();
+        assert!(shell.reorder_tab(4, 2, &live));
+        let reordered = ordered_tabs(&tabs[..5], &shell.tab_order_override);
+        let ids: Vec<u64> = reordered.iter().map(|t| t.view_id.raw()).collect();
+        assert_eq!(ids, vec![1, 4, 2, 3, 5]);
+
+        shell.scroll_tabs_by(2, 5);
+        assert_eq!(shell.scroll_offset, 2);
+        shell.scroll_tabs_by(-10, 5);
+        assert_eq!(shell.scroll_offset, 0);
+        shell.scroll_tabs_by(99, 5);
+        assert_eq!(shell.scroll_offset, 4);
     }
 }

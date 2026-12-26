@@ -85,6 +85,35 @@ pub(super) fn reduce_tool_message(
     }
 }
 
+/// Handles tab-rail horizontal overflow scrolling and live pointer drag-to-reorder.
+pub(super) fn handle_tab_rail_action(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
+    use crate::workbench_app::emit::editor::tabs::{
+        TAB_RAIL_DRAG_BEGIN_TAG, TAB_RAIL_DRAG_END, TAB_RAIL_DRAG_OVER_TAG, TAB_RAIL_SCROLL_LEFT,
+        TAB_RAIL_SCROLL_RIGHT,
+    };
+    let tag = raw & 0xff;
+    let view_raw = raw >> 8;
+    let live: Vec<u64> = state
+        .controller
+        .try_borrow()
+        .map(|c| c.live_tab_view_ids())
+        .unwrap_or_default();
+    let tab_ui = &mut state.shell.w6.tabs_ui;
+    match tag {
+        TAB_RAIL_SCROLL_LEFT => tab_ui.scroll_tabs_by(-1, live.len()),
+        TAB_RAIL_SCROLL_RIGHT => tab_ui.scroll_tabs_by(1, live.len()),
+        TAB_RAIL_DRAG_BEGIN_TAG => tab_ui.dragging_view = Some(view_raw),
+        TAB_RAIL_DRAG_OVER_TAG => {
+            if let Some(from) = tab_ui.dragging_view {
+                tab_ui.reorder_tab(from, view_raw, &live);
+            }
+        }
+        TAB_RAIL_DRAG_END => tab_ui.dragging_view = None,
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Opens the Git Log filter bar and triggers deferred initial history loading.
 fn focus_git_log_filter(state: &mut WorkbenchState) {
     state.shell.git_console = false;

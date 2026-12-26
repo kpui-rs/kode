@@ -238,6 +238,7 @@ mod tests {
 
     fn dummy_styles() -> EditorHighlightStyles {
         EditorHighlightStyles {
+            word_occurrence_bg: StyleId(0),
             find_all_bg: StyleId(1),
             find_active_bg: StyleId(2),
             bracket_match_bg: StyleId(3),

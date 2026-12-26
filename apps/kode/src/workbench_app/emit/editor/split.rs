@@ -326,8 +326,10 @@ fn emit_pane_lines(
         context.drawer,
         context.diff_toolbar,
     ) as usize;
+    let word_occurrence = super::word_highlight::active_word_under_caret(pane.lines, pane.cursor_line);
     let overlays = LineOverlayRanges {
         selection: pane.selection,
+        word_occurrence: word_occurrence.as_deref(),
         find_matches: pane.find_matches,
         active_find: pane.active_find,
         bracket_pair: pane.bracket_pair,

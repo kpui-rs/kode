@@ -48,6 +48,8 @@ pub(crate) fn reduce_workbench(
             Ok(())
         }),
         WorkbenchMsg::CloseVetoApprove => approve_close(&state.0, transaction),
+        WorkbenchMsg::JumpToLine(line) => with_controller(&state.0, |c| { c.jump_to_line_col(line.saturating_sub(1), 0); Ok(()) }),
+        WorkbenchMsg::TabRailAction(raw) => super::reduce_tools::handle_tab_rail_action(&mut state.0, raw),
         WorkbenchMsg::SaveAndApproveClose => save_and_approve_close(&state.0, transaction),
         WorkbenchMsg::DiscardAndApproveClose => discard_and_approve_close(&state.0, transaction),
         WorkbenchMsg::WindowAction(action) => window_action(&mut state.0, action, transaction),
