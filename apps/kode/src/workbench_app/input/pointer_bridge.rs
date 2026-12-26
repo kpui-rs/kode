@@ -107,7 +107,13 @@ pub(crate) fn handle_event_with_ctx(
                 }
             }
         }
-        PlatformEvent::TextInput { text, .. } => handle_text_with_ime(state, text, bridge.editor.is_ime_composing()),
+        PlatformEvent::TextInput { text, .. } => {
+            let changed = handle_text_with_ime(state, text, bridge.editor.is_ime_composing());
+            if changed && !bridge.editor.secondary_carets.is_empty() {
+                bridge.editor.secondary_carets = state.shell.w6.editor_extra_carets.clone();
+            }
+            changed
+        }
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
             handle_wheel(state, bridge, ctx, delta.x.0, delta.y.0, now_ms)
         }

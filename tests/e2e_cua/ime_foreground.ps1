@@ -98,7 +98,7 @@ function Test-DesktopLocked {
 function Write-ImeReport {
     param(
         [Parameter(Mandatory)][string]$ReportDir,
-        [Parameter(Mandatory)][hashtable]$Payload
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Payload
     )
     New-Item -ItemType Directory -Force -Path $ReportDir | Out-Null
     $path = Join-Path $ReportDir 'ime-report.json'
@@ -314,10 +314,11 @@ try {
 
 $traceExcerpt = ''
 if (Test-Path -LiteralPath $tracePath) {
-    $allBytes = [System.IO.File]::ReadAllBytes($tracePath)
-    if ($allBytes.Length -gt $traceStartLen) {
-        $sliceLen = [int]($allBytes.Length - $traceStartLen)
-        $traceExcerpt = [System.Text.Encoding]::UTF8.GetString($allBytes, [int]$traceStartLen, $sliceLen)
+    [byte[]]$allBytes = [System.IO.File]::ReadAllBytes($tracePath)
+    if ([long]$allBytes.LongLength -gt $traceStartLen) {
+        [int]$sliceOffset = [int]$traceStartLen
+        [int]$sliceLen = [int]([long]$allBytes.LongLength - $traceStartLen)
+        $traceExcerpt = [System.Text.Encoding]::UTF8.GetString($allBytes, $sliceOffset, $sliceLen)
         $traceExcerpt | Out-File -LiteralPath (Join-Path $reportDir 'ime-trace-excerpt.log') -Encoding utf8
     }
 }
