@@ -8,7 +8,7 @@ pub(crate) mod feedback;
 mod g3;
 mod reduce;
 mod reduce_p1;
-mod reduce_tools;
+pub(crate) mod reduce_tools;
 pub(crate) mod chrome_layout;
 pub(crate) mod search_quick_open;
 pub(crate) mod explorer_drag;
@@ -215,6 +215,7 @@ pub(crate) enum WorkbenchMsg {
     FindToggleWholeWord,
     FindToggleRegex,
     FindToggleInSelection,
+    FindFocusQuery,
     FindPrev,
     FindNext,
     FindReplaceOne,

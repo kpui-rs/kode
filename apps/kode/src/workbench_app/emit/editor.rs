@@ -156,6 +156,7 @@ fn emit_code_with_width(
         regex: find_state.regex, in_selection: find_state.in_selection,
         match_status: find_state.match_status.as_deref(), error: find_state.error.as_deref(),
         actions: FindBarActions {
+            focus_query: Some(command_action(context, Command::FindFocusQuery)),
             toggle_case: Some(command_action(context, Command::FindToggleCase)),
             toggle_whole_word: Some(command_action(context, Command::FindToggleWholeWord)),
             toggle_regex: Some(command_action(context, Command::FindToggleRegex)),
@@ -267,6 +268,11 @@ fn emit_editor_overlays_after_strips(
     overlay: &EditorOverlayInput<'_>,
 ) {
     gutter_diff::emit_gutter_diff_popup_if_open(writer, context, node.child(90), overlay.git_gutter);
+    // Hide the floating Find card while a top-level modal owns focus so its chips never
+    // compete visually or interactively with Quick Open / Settings (`#1012`).
+    if context.shell.w6.quick_open.open || context.shell.settings_open {
+        return;
+    }
     if let Some(find_props) = overlay.find_bar {
         find_card::emit_find_card_live(writer, context, find_props, overlay.split_width_px);
     } else if context.shell.w6.find_open {

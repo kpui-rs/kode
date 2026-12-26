@@ -46,7 +46,9 @@ pub(crate) fn emit(
     let _ = kpui::kit::Anchored::apply_box(writer, 0.0, 0.0, context.viewport.width.0.max(1.0), context.viewport.height.0.max(1.0));
     writer.on_click(dismiss);
     writer.begin_container(card, context.styles.shell.controls.dialog);
-    let width = crate::workbench_app::picker::picker_width_for(context.viewport.width.0);
+    let base_w = crate::workbench_app::picker::picker_width_for(context.viewport.width.0);
+    // Reserve extra room for the 5 localized mode pills + `Keep Open` inside `padding(18.0)`.
+    let width = (base_w + 64.0).min((context.viewport.width.0 - 32.0).max(320.0));
     let offset_x = ((context.viewport.width.0 - width) * 0.5).max(8.0);
     let _ = kpui::kit::Anchored::apply_fixed_width(
         writer,

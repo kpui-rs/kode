@@ -112,7 +112,28 @@ pub(crate) fn resolve_caret_word_for_emission(
     if context.shell.w6.find_replace.open && context.shell.w6.find_replace.query == word {
         return None;
     }
+    // Suppress lone single-occurrence highlights (e.g. a unique identifier or CJK word) so
+    // automatic occurrence boxes never mimic active selection (`#1019`).
+    if !has_multiple_visible_occurrences(&context.view.editor_lines, &word) {
+        return None;
+    }
     Some(word)
+}
+
+/// Returns `true` as soon as `target` appears at least twice across visible editor lines.
+#[must_use]
+pub(crate) fn has_multiple_visible_occurrences(
+    lines: &[EditorLineView],
+    target: &str,
+) -> bool {
+    let mut total = 0_usize;
+    for line in lines {
+        total += find_visible_word_occurrences(&line.text, target, 2 - total).len();
+        if total >= 2 {
+            return true;
+        }
+    }
+    false
 }
 
 /// Finds whole-word byte ranges equal to `target` inside one visible line slice.
@@ -183,5 +204,25 @@ mod tests {
         let long_line = "foo ".repeat(1200);
         assert!(find_visible_word_occurrences(&long_line, "foo", 64).is_empty());
         assert_eq!(find_visible_word_occurrences("foo foo foo foo", "foo", 2).len(), 2);
+    }
+
+    #[test]
+    fn single_occurrence_word_is_suppressed_while_repeated_word_highlights() {
+        let mk = |number, text: &str| EditorLineView {
+            number,
+            text: text.to_owned(),
+            spans: Vec::new(),
+            cursor_in_slice: None,
+            slice_start_byte: 0,
+            slice_start_col: 0,
+            slice_applied: false,
+        };
+        let unique = vec![mk(1, "let line3 = 1;"), mk(2, "let 你好 = 2;")];
+        assert!(!has_multiple_visible_occurrences(&unique, "line3"));
+        assert!(!has_multiple_visible_occurrences(&unique, "你好"));
+
+        let repeated = vec![mk(1, "let alpha = 1;"), mk(2, "let beta = alpha + 2;")];
+        assert!(has_multiple_visible_occurrences(&repeated, "alpha"));
+        assert!(!has_multiple_visible_occurrences(&repeated, "beta"));
     }
 }

@@ -113,6 +113,7 @@ pub(crate) enum Command {
     FindToggleWholeWord,
     FindToggleRegex,
     FindToggleInSelection,
+    FindFocusQuery,
     FindPrev,
     FindNext,
     FindReplaceOne,
@@ -266,26 +267,26 @@ impl Command {
         })
     }
 
-    /// Encodes inline Find & Replace bar commands strictly reserved in `220..=228`.
+    /// Encodes inline Find & Replace bar commands strictly reserved in `220..=229`.
     const fn raw_find(self) -> Option<u64> {
         Some(match self {
             Self::FindToggleCase => 220, Self::FindToggleWholeWord => 221,
             Self::FindToggleRegex => 222, Self::FindPrev => 223,
             Self::FindNext => 224, Self::FindReplaceOne => 225,
             Self::FindReplaceAll => 226, Self::FindClose => 227,
-            Self::FindToggleInSelection => 228,
+            Self::FindToggleInSelection => 228, Self::FindFocusQuery => 229,
             _ => return None,
         })
     }
 
-    /// Decodes inline Find & Replace bar commands strictly reserved in `220..=228`.
+    /// Decodes inline Find & Replace bar commands strictly reserved in `220..=229`.
     const fn decode_find(raw: u64) -> WorkbenchMsg {
         match raw {
             220 => WorkbenchMsg::FindToggleCase, 221 => WorkbenchMsg::FindToggleWholeWord,
             222 => WorkbenchMsg::FindToggleRegex, 223 => WorkbenchMsg::FindPrev,
             224 => WorkbenchMsg::FindNext, 225 => WorkbenchMsg::FindReplaceOne,
             226 => WorkbenchMsg::FindReplaceAll, 227 => WorkbenchMsg::FindClose,
-            228 => WorkbenchMsg::FindToggleInSelection,
+            228 => WorkbenchMsg::FindToggleInSelection, 229 => WorkbenchMsg::FindFocusQuery,
             _ => WorkbenchMsg::Noop,
         }
     }
@@ -354,7 +355,7 @@ impl Command {
                 None => WorkbenchMsg::Noop,
             },
             180..=219 => Self::decode_p1(raw),
-            220..=228 => Self::decode_find(raw),
+            220..=229 => Self::decode_find(raw),
             230..=259 => Self::decode_w8(raw),
             value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
             other => Self::decode_base(other),

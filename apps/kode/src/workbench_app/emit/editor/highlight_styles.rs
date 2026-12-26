@@ -39,13 +39,13 @@ pub(crate) fn selection_palette_for(colors: ThemeColors, is_dark: bool) -> (Colo
         (
             kpui::kit::mix(colors.accent, colors.card, 0.65),
             kpui::kit::mix(colors.accent, colors.card, 0.34),
-            kpui::kit::with_alpha(colors.accent, 0.28),
+            kpui::kit::with_alpha(colors.accent, 0.14),
         )
     } else {
         (
             kpui::kit::mix(colors.accent, colors.card, 0.38),
             kpui::kit::mix(colors.accent, colors.card, 0.22),
-            kpui::kit::with_alpha(colors.accent, 0.16),
+            kpui::kit::with_alpha(colors.accent, 0.10),
         )
     }
 }

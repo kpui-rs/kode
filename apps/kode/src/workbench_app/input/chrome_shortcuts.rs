@@ -341,12 +341,11 @@ fn hit_test_tooltip_target_ctx(
     ctx: &EventCtx<'_>,
     pos: Point<Px>,
 ) -> Option<(TooltipTargetId, Rect<Px>)> {
-    const TOPBAR_TARGETS: [(NodeKey, TooltipTargetId); 6] = [
+    const TOPBAR_TARGETS: [(NodeKey, TooltipTargetId); 5] = [
         (NodeKey::from_str("kode/topbar/menu"), TooltipTargetId::TopbarMenu),
         (NodeKey::from_str("kode/topbar/search"), TooltipTargetId::TopbarSearch),
         (NodeKey::from_str("kode/topbar/settings"), TooltipTargetId::TopbarSettings),
         (NodeKey::from_str("kode/topbar/window").child(0), TooltipTargetId::WindowMinimize),
-        (NodeKey::from_str("kode/topbar/window").child(1), TooltipTargetId::WindowMaximize),
         (NodeKey::from_str("kode/topbar/window").child(2), TooltipTargetId::WindowClose),
     ];
     if let Some(hit) = find_hit_in_table(ctx, pos, &TOPBAR_TARGETS) {
