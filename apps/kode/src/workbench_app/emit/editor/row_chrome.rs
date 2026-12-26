@@ -127,10 +127,11 @@ pub(super) fn emit_editor_chrome_strips(
     if context.shell.settings.minimap {
         emit_minimap(writer, context, node.child(20));
     }
-    let visible_lines = context.view.pane_heights.editor_visible_lines(
+    let visible_lines = context.view.pane_heights.editor_visible_lines_with_row_height(
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,
+        context.editor_font_tier.row_height_px,
     ) as usize;
     let first_line = context
         .view

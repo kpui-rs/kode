@@ -13,6 +13,7 @@ fn dummy_styles() -> EditorHighlightStyles {
         find_active_bg: StyleId(11),
         bracket_match_bg: StyleId(12),
         selection_bg: StyleId(13),
+        selection_inactive_bg: StyleId(19),
         diagnostic_error: StyleId(14),
         diagnostic_warning: StyleId(15),
         git_added_bar: StyleId(16),
@@ -198,4 +199,87 @@ fn split_highlights_at_partitions_straddling_ranges() {
     assert_eq!(suffix[0].end_byte(), 4);
     assert_eq!(suffix[1].start_byte(), 0);
     assert_eq!(suffix[1].end_byte(), 6);
+}
+
+#[test]
+fn selection_focus_switches_between_active_and_inactive_styles() {
+    let styles = dummy_styles();
+    let line = EditorLineView {
+        number: 1,
+        text: "let application = application;".to_string(),
+        spans: Vec::new(),
+        slice_start_byte: 0,
+        slice_start_col: 0,
+        cursor_in_slice: Some(4),
+        slice_applied: false,
+    };
+    let focused = compute_slice_highlights(
+        &line,
+        &line.text,
+        0,
+        LineOverlayRanges {
+            selection: Some((4, 15)),
+            selection_focused: true,
+            word_occurrence: Some("application"),
+            ..LineOverlayRanges::default()
+        },
+        &styles,
+        64,
+    );
+    assert!(focused.iter().any(|h| h.start_byte() == 4 && h.end_byte() == 15 && h.style() == styles.selection_bg));
+    assert!(focused.iter().any(|h| h.start_byte() == 18 && h.end_byte() == 29 && h.style() == styles.word_occurrence_bg));
+
+    let unfocused = compute_slice_highlights(
+        &line,
+        &line.text,
+        0,
+        LineOverlayRanges {
+            selection: Some((4, 15)),
+            selection_focused: false,
+            word_occurrence: Some("application"),
+            ..LineOverlayRanges::default()
+        },
+        &styles,
+        64,
+    );
+    assert!(unfocused.iter().any(|h| h.start_byte() == 4 && h.end_byte() == 15 && h.style() == styles.selection_inactive_bg));
+    assert!(!unfocused.iter().any(|h| h.style() == styles.selection_bg));
+}
+
+#[test]
+fn all_eight_themes_provide_visible_selection_inactive_and_occurrence_colors() {
+    let rgb_dist = |a: kpui::types::Color, b: kpui::types::Color| -> f32 {
+        let [ar, ag, ab, _] = a.to_rgba8_premul();
+        let [br, bg, bb, _] = b.to_rgba8_premul();
+        let dr = f32::from(ar) - f32::from(br);
+        let dg = f32::from(ag) - f32::from(bg);
+        let db = f32::from(ab) - f32::from(bb);
+        (dr * dr + dg * dg + db * db).sqrt()
+    };
+    for preset in crate::theme::KodeThemeId::ALL {
+        let colors = crate::workbench_app::theme::theme_colors_for_preset(preset);
+        let (sel, sel_i, occ) =
+            super::super::highlight_styles::selection_palette_for(colors, preset.is_dark());
+        let occ_comp = kpui::kit::composite_over(occ, colors.card);
+        assert!(
+            rgb_dist(sel, colors.card) >= 95.0,
+            "{preset:?}: focused selection too close to card"
+        );
+        assert!(
+            rgb_dist(sel_i, colors.card) >= 55.0,
+            "{preset:?}: inactive selection too close to card"
+        );
+        assert!(
+            rgb_dist(occ_comp, colors.card) >= 38.0,
+            "{preset:?}: word occurrence too close to card"
+        );
+        assert!(
+            rgb_dist(sel, sel_i) >= 30.0,
+            "{preset:?}: focused and inactive selection indistinguishable"
+        );
+        assert!(
+            kpui::kit::contrast_ratio(colors.text_body, sel) >= 4.0,
+            "{preset:?}: text readability over focused selection below 4.0:1"
+        );
+    }
 }

@@ -251,7 +251,9 @@ impl Application for WorkbenchApp {
         state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
         if let Ok(mut controller) = state.0.controller.try_borrow_mut() {
             let cols = emit::editor_columns_for(viewport.width.0, docks);
-            let lines = controller.pane_heights().editor_visible_lines(viewport.height.0, drawer, diff_toolbar).max(1);
+            let row_h = f32::from(shell_state::code_font_line_height_px(state.0.shell.settings.font_size));
+            controller.set_editor_row_height_px(row_h);
+            let lines = controller.pane_heights().editor_visible_lines_with_row_height(viewport.height.0, drawer, diff_toolbar, row_h).max(1);
             controller.set_viewport_metrics(lines, cols);
             let diff_layout = controller.git_log().diff_layout();
             let diff_rows = controller::GitLogController::visible_diff_rows(viewport.height.0, drawer, diff_layout);
@@ -426,7 +428,9 @@ fn collect_emit_frame(
     let diff_toolbar = controller.is_diff_toolbar_active();
     let drawer = shell.drawer_mode_with_diff(viewport.height.0, diff_toolbar);
     let cols = emit::editor_columns_for(viewport.width.0, docks);
-    let lines = controller.pane_heights().editor_visible_lines(viewport.height.0, drawer, diff_toolbar).max(1);
+    let row_h = f32::from(shell_state::code_font_line_height_px(shell.settings.font_size));
+    controller.set_editor_row_height_px(row_h);
+    let lines = controller.pane_heights().editor_visible_lines_with_row_height(viewport.height.0, drawer, diff_toolbar, row_h).max(1);
     controller.set_viewport_metrics(lines, cols);
     let diff_layout = controller.git_log().diff_layout();
     let diff_rows =
@@ -465,17 +469,9 @@ fn collect_emit_frame(
 }
 
 /// Computes bounded visible Find match byte ranges for highlight projection.
-fn visible_find_matches(
-    controller: &KodeWorkbench,
-    view: &model::WorkbenchView,
-    find_state: &input::FindReplaceState,
-) -> Vec<(u64, u64)> {
-    if !find_state.open || find_state.query.is_empty() {
-        return Vec::new();
-    }
-    let (Some(first), Some(last)) = (view.editor_lines.first(), view.editor_lines.last()) else {
-        return Vec::new();
-    };
+fn visible_find_matches(controller: &KodeWorkbench, view: &model::WorkbenchView, find_state: &input::FindReplaceState) -> Vec<(u64, u64)> {
+    if !find_state.open || find_state.query.is_empty() { return Vec::new(); }
+    let (Some(first), Some(last)) = (view.editor_lines.first(), view.editor_lines.last()) else { return Vec::new(); };
     let start = controller
         .line_byte_range_for_view(first.number)
         .map_or(0, |(s, _)| s);

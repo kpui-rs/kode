@@ -176,14 +176,14 @@ pub(crate) fn emit_sticky_headers(
         return;
     }
     let root = parent.child(9);
-    writer.container(root, context.styles.shell.editor.lines_col, |writer| {
+    writer.container(root, context.editor_font_tier.sticky_root, |writer| {
         for (idx, header) in headers.iter().enumerate() {
             let row_node = root.child(idx as u64 + 1);
-            writer.begin_container(row_node, context.styles.shell.editor.row_active);
+            writer.begin_container(row_node, context.editor_font_tier.row_active);
             writer.on_click(context.routes.jump_to_line.bind(header.line));
             writer.container(
                 row_node.child(1),
-                context.styles.shell.editor.gutter,
+                context.editor_font_tier.gutter,
                 |writer| {
                     let num = header.line.to_string();
                     writer.text_styled(
@@ -191,13 +191,13 @@ pub(crate) fn emit_sticky_headers(
                         context.editor_font_tier.gutter_dim,
                         &num,
                     );
-                    writer.begin_container(row_node.child(8), context.styles.shell.editor.fold_slot);
+                    writer.begin_container(row_node.child(8), context.editor_font_tier.fold_slot);
                     writer.end();
                 },
             );
             writer.container(
                 row_node.child(3),
-                context.styles.shell.editor.code_layer,
+                context.editor_font_tier.code_layer,
                 |writer| {
                     writer.text_styled(
                         row_node.child(4),
