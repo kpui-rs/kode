@@ -83,7 +83,7 @@ fn en_us_and_zh_cn_have_full_key_param_and_ref_parity() {
     }
 }
 
-fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 78] {
+fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 79] {
     [
         ("count", ArgValue::Int(0)),
         ("limit", ArgValue::Int(65_536)),
@@ -163,6 +163,7 @@ fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 78] {
         ("zoom", ArgValue::Int(100)),
         ("total", ArgValue::Int(37)),
         ("other", ArgValue::Str("Ctrl+S")),
+        ("dest", ArgValue::Str("src/lib.rs")),
     ]
 }
 
