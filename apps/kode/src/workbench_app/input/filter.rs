@@ -88,13 +88,15 @@ pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_
 
 /// Polls background Explorer, Search, Terminal, Git, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
-    let (changed, notices) = {
+    let (changed, notices, lsp_intel) = {
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
         };
         let dirty = controller.poll_async_services();
-        (dirty, controller.git_log_mut().take_async_notices())
+        let intel = controller.poll_lsp_intel();
+        (dirty, controller.git_log_mut().take_async_notices(), intel)
     };
+    let intel_changed = super::diff_lsp_events::apply_lsp_intel(state, lsp_intel);
     if let Some(last) = notices.into_iter().last() {
         state.shell.notice = Some(last);
     }
@@ -102,7 +104,7 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     crate::workbench_app::emit::editor::gutter_diff::ensure_head_blob_requested(state, None);
     let gutter_changed =
         crate::workbench_app::emit::editor::gutter_diff::poll_gutter_async(state);
-    changed || revealed || gutter_changed
+    changed || intel_changed || revealed || gutter_changed
 }
 
 /// Scrolls the Explorer viewport to keep a newly located file visible after sync or async expand.

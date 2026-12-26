@@ -166,6 +166,14 @@ fn real_ops_trust_gate_uri_roundtrip_and_non_mutating_rename_preview() {
 
     let decoded = uri_to_display_path("file:///c%3A/work%20dir/main.rs");
     assert!(decoded.ends_with("work dir/main.rs"), "unexpected path: {decoded}");
+    assert_eq!(
+        super::sync::canonical_file_uri(r"\\?\c:\work\src\lib.rs"),
+        "file:///C:/work/src/lib.rs"
+    );
+    assert_eq!(
+        super::sync::canonical_file_uri("//?/c:/work/src/lib.rs"),
+        "file:///C:/work/src/lib.rs"
+    );
 
     let range = Utf8Range::new(Utf8Position::new(0, 0), Utf8Position::new(0, 3))
         .unwrap_or_else(|e| panic!("range failed: {e:?}"));
@@ -181,4 +189,49 @@ fn real_ops_trust_gate_uri_roundtrip_and_non_mutating_rename_preview() {
     bridge.close_popups();
     assert!(!bridge.rename_preview().open);
     assert!(bridge.intel_mut().take_pending_rename().is_none());
+}
+
+#[test]
+fn hover_markdown_blocks_and_nonblocking_intel_poll() {
+    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    bridge.trigger_quick_doc(
+        "```rust\npub fn add(left: i32, right: i32) -> i32\n```\n\nAdds two integers.".to_owned(),
+        10,
+        2,
+    );
+    let hover = bridge
+        .active_hover()
+        .unwrap_or_else(|| panic!("expected active hover popup"));
+    assert_eq!(hover.card.blocks.len(), 2);
+    assert!(matches!(
+        &hover.card.blocks[0],
+        kode_lsp::HoverBlock::CodeBlock { language: Some(l), code }
+            if l == "rust" && code.contains("pub fn add")
+    ));
+    assert!(matches!(
+        &hover.card.blocks[1],
+        kode_lsp::HoverBlock::TextLine(t) if t == "Adds two integers."
+    ));
+
+    let mut lsp = LspIntegration::new(WorkspaceTrust::Trusted).unwrap_or_else(|e| panic!("{e}"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = tx.send(super::intel_worker::IntelBatch {
+        rev: 3,
+        hints: vec![InlayHintItem {
+            line: 2,
+            col: 15,
+            label: ": i32".to_owned(),
+            kind: InlayHintKind::Type,
+            padding_left: false,
+            padding_right: false,
+        }],
+        symbols: Vec::new(),
+    });
+    lsp.pending_intel = Some(rx);
+    let batch = lsp
+        .poll_intel_batch()
+        .unwrap_or_else(|| panic!("expected queued intel batch"));
+    assert_eq!(batch.rev, 3);
+    assert_eq!(batch.hints.len(), 1);
+    assert!(lsp.poll_intel_batch().is_none());
 }

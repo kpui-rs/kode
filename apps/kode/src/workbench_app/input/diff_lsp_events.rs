@@ -116,6 +116,26 @@ fn handle_w9_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
     None
 }
 
+/// Applies a non-blocking background LSP inlay-hint / document-symbol batch if non-empty.
+pub(super) fn apply_lsp_intel(
+    state: &mut WorkbenchState,
+    batch: Option<(u64, Vec<kode_lsp::InlayHintItem>, Vec<kode_lsp::LspDocumentSymbol>)>,
+) -> bool {
+    let Some((rev, hints, syms)) = batch else {
+        return false;
+    };
+    let mut changed = false;
+    if !hints.is_empty() {
+        state.lsp_bridge.intel_mut().set_inlay_hints(rev, hints);
+        changed = true;
+    }
+    if !syms.is_empty() {
+        state.lsp_bridge.intel_mut().set_document_symbols(rev, syms);
+        changed = true;
+    }
+    changed
+}
+
 fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some(' ');
     if !state.shell.settings.workspace_trusted {
@@ -335,14 +355,7 @@ fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
             if !c.lsp_is_running() {
                 return Err("no external LSP server running".to_owned());
             }
-            let (symbol, plan) = c.lsp_live_rename_preview("renamed_symbol")?;
-            let new_name = format!("{symbol}_renamed");
-            let plan = if plan.files.is_empty() {
-                plan
-            } else {
-                c.lsp_live_rename_preview(&new_name).map_or(plan, |(_, p)| p)
-            };
-            Ok((symbol, new_name, plan))
+            c.lsp_live_rename_preview()
         });
     match result {
         Ok((symbol, new_name, plan)) if !plan.files.is_empty() => {

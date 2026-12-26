@@ -289,13 +289,6 @@ fn reduce_lsp_trust_approve(state: &mut WorkbenchState) -> Result<(), String> {
     match start_res {
         Ok(()) => {
             state.lsp_bridge.set_runtime_status(LspRuntimeStatus::Running);
-            let intel = super::reduce::controller_mut(state)
-                .ok()
-                .and_then(|mut c| c.lsp_live_intelligence());
-            if let Some((rev, hints, syms)) = intel {
-                state.lsp_bridge.intel_mut().set_inlay_hints(rev, hints);
-                state.lsp_bridge.intel_mut().set_document_symbols(rev, syms);
-            }
             state.shell.notice = Some(tr_args("dialog-lsp-trusted-started", &[("name", ArgValue::Str(&server.server_name))]));
         }
         Err(err) => {

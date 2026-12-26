@@ -201,14 +201,16 @@ pub(crate) fn emit_trust_consent_dialog(
 ) {
     let scrim = key("kode/lsp/trust/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    writer.a11y(kpui::prelude::SemanticRole::Pane, "");
     writer.on_click(deny);
     let dialog = key("kode/lsp/trust/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);
-    writer.on_click(command_action(context, Command::Noop));
     let heading = tr_args(
         "editor-lsp-trust-heading",
         &[("name", ArgValue::Str(&prompt.server_name))],
     );
+    writer.a11y(kpui::prelude::SemanticRole::Dialog, &heading);
+    writer.on_click(command_action(context, Command::Noop));
     writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
     let trust_prompt = tr("editor-lsp-trust-prompt");
     writer.text_styled(dialog.child(2), context.styles.text.muted, &trust_prompt);
@@ -289,6 +291,7 @@ pub(crate) fn emit_lsp_status_pill(
     };
     let node = key("kode/statusbar/lsp-pill");
     writer.begin_container(node, pill_style);
+    writer.a11y(kpui::prelude::SemanticRole::Button, &label);
     writer.on_click(on_click);
     writer.icon(node.child(1), icon, styles.status_pill_ink);
     writer.text_styled(node.child(2), styles.status_pill_ink, &label);

@@ -9,17 +9,17 @@ use std::time::Duration;
 
 use kode_core::workbench::authorize_capability;
 use kode_lsp::{
-    CancellationToken, CompletionEditItem, CompletionItem, InlayHintItem, LocationLink,
-    LspDocumentSnapshot, LspDocumentSymbol, LspTransport, NavLocation, SignatureHelpResult,
-    StdioTransport, TextEdit, Utf8Position, Utf8Range, path_to_canonical_uri,
+    CancellationToken, CompletionEditItem, CompletionItem, LocationLink, LspDocumentSnapshot,
+    LspTransport, NavLocation, SignatureHelpResult, StdioTransport, TextEdit, Utf8Position,
+    path_to_canonical_uri,
 };
 
+use super::intel_worker::resolve_lsp_workspace_root;
 use super::{LspIntegration, LspServerStatus};
 use crate::workbench_app::i18n::tr_args;
 use kode_core::i18n::ArgValue;
 
-const LIVE_QUERY_TIMEOUT: Duration = Duration::from_millis(2_500);
-const LIVE_INDEX_QUERY_TIMEOUT: Duration = Duration::from_millis(1_500);
+const LIVE_QUERY_TIMEOUT: Duration = Duration::from_millis(6_000);
 
 /// Decoded rename plan kept strictly in memory until the user confirms the preview dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -61,7 +61,9 @@ impl LspIntegration {
             return Err("LSP server executable cannot be empty".to_string());
         }
         self.stop_external_server();
-        let transport = match StdioTransport::spawn_in_dir(trimmed, args, workspace_root) {
+        let effective_root = resolve_lsp_workspace_root(workspace_root, self.active_doc_path());
+        let root_ref = effective_root.as_deref().or(workspace_root);
+        let transport = match StdioTransport::spawn_in_dir(trimmed, args, root_ref) {
             Ok(transport) => Arc::new(transport),
             Err(error) => {
                 let detail = format!("{error:?}");
@@ -73,7 +75,7 @@ impl LspIntegration {
                 return Err(message);
             }
         };
-        let root_uri = workspace_root.map(path_to_canonical_uri);
+        let root_uri = root_ref.map(path_to_canonical_uri);
         let dyn_transport: Arc<dyn LspTransport> = transport.clone();
         if let Err(error) = self.attach_and_initialize(trimmed, dyn_transport, root_uri.as_deref()) {
             transport.shutdown_bounded(Duration::from_millis(200));
@@ -91,7 +93,7 @@ impl LspIntegration {
     }
 
     /// Builds a fresh snapshot for the active tracked document and sibling tracked files.
-    fn active_doc_snapshot(&self) -> Option<LspDocumentSnapshot> {
+    pub(super) fn active_doc_snapshot(&self) -> Option<LspDocumentSnapshot> {
         let stamp = self.active_stamp?;
         let active = self.tracked.get(&stamp.document_id)?;
         if !active.opened_on_server || active.stamp != stamp {
@@ -301,37 +303,17 @@ impl LspIntegration {
         res.into_value_for(doc.stamp()).map_err(|e| format!("{e:?}"))
     }
 
-    /// Fetches live inlay hints and hierarchical document symbols for the active document.
-    pub(crate) fn query_intelligence_live(
-        &self,
-    ) -> Result<(u64, Vec<InlayHintItem>, Vec<LspDocumentSymbol>), String> {
-        if !self.is_external_running() {
-            return Err("no external LSP server running".to_owned());
-        }
-        let doc = self
-            .active_doc_snapshot()
-            .ok_or_else(|| "active document is not open on LSP server".to_owned())?;
-        let range = full_document_range(doc.text())?;
-        let hints = self
-            .client
-            .inlay_hints(&doc, range, CancellationToken::default())
-            .and_then(|mut r| r.recv_timeout(LIVE_INDEX_QUERY_TIMEOUT))
-            .and_then(|r| r.into_value_for(doc.stamp()))
-            .unwrap_or_default();
-        let symbols = self
-            .client
-            .document_symbols(&doc, CancellationToken::default())
-            .and_then(|mut r| r.recv_timeout(LIVE_INDEX_QUERY_TIMEOUT))
-            .and_then(|r| r.into_value_for(doc.stamp()))
-            .unwrap_or_default();
-        Ok((doc.stamp().revision, hints, symbols))
-    }
-
     /// Ensures the active document is synchronized on a freshly launched server.
     pub(crate) fn has_opened_active_doc(&self) -> bool {
         self.active_stamp
             .and_then(|s| self.tracked.get(&s.document_id))
             .is_some_and(|d| d.opened_on_server)
+    }
+
+    fn active_doc_path(&self) -> Option<&Path> {
+        self.active_stamp
+            .and_then(|s| self.tracked.get(&s.document_id))
+            .map(|d| Path::new(d.path.as_str()))
     }
 }
 
@@ -346,14 +328,6 @@ pub(super) fn utf8_pos_from_1based(text: &str, line_1based: u64, col_1based: u64
         .nth(target_char)
         .map_or(line_str.len(), |(idx, _)| idx);
     Utf8Position::new(target_line, byte_col)
-}
-
-fn full_document_range(text: &str) -> Result<Utf8Range, String> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let last_line = lines.len().saturating_sub(1);
-    let last_col = lines.last().map_or(0, |l| l.strip_suffix('\r').unwrap_or(l).len());
-    Utf8Range::new(Utf8Position::new(0, 0), Utf8Position::new(last_line, last_col))
-        .map_err(|e| format!("{e:?}"))
 }
 
 fn adapt_completion_item(item: CompletionItem) -> CompletionEditItem {
