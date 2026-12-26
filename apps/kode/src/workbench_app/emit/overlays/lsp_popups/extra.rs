@@ -25,22 +25,15 @@ pub(crate) fn compute_caret_popup_origin(
     popup_size: Size<Px>,
     viewport: Size<Px>,
 ) -> Point<Px> {
-    let below_space = (viewport.height.0 - (caret.y.0 + caret_line_h) - POPUP_WINDOW_MARGIN_PX).max(0.0);
-    let y = if below_space < COMPLETION_FLIP_THRESHOLD_PX {
-        (caret.y.0 - popup_size.height.0 - 2.0).max(POPUP_WINDOW_MARGIN_PX)
-    } else {
-        (caret.y.0 + caret_line_h + 2.0)
-            .min((viewport.height.0 - popup_size.height.0 - POPUP_WINDOW_MARGIN_PX).max(POPUP_WINDOW_MARGIN_PX))
-    };
-    let x = caret
-        .x
-        .0
-        .clamp(
-            POPUP_WINDOW_MARGIN_PX,
-            (viewport.width.0 - popup_size.width.0 - POPUP_WINDOW_MARGIN_PX)
-                .max(POPUP_WINDOW_MARGIN_PX),
-        );
-    Point::new(Px(x), Px(y))
+    kpui::kit::solve_caret_popover_origin(
+        caret,
+        Px(caret_line_h),
+        popup_size,
+        viewport,
+        Px(COMPLETION_FLIP_THRESHOLD_PX),
+        Px(POPUP_WINDOW_MARGIN_PX),
+    )
+    .origin
 }
 
 /// Emits Signature Help anchored **above** the caret so it never covers completion below.

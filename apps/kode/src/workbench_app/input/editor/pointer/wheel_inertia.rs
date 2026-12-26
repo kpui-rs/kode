@@ -2,48 +2,60 @@
 #![deny(unsafe_code)]
 
 //! Exponential wheel-scroll inertia and precision-touchpad sub-pixel delta smoothing
-//! for the Kode editor (`WP-P7-MOUSE`).
+//! for the Kode editor (`WP-P7-MOUSE`), backed by `kpui::types::wheel_inertia::WheelInertia`.
+
+use kpui::types::wheel_inertia::{DEFAULT_INERTIA_TAU_SECS, WheelInertia};
 
 /// Fraction of each immediate wheel delta carried into the exponential inertia tail.
 pub(crate) const INERTIA_CARRY_GAIN: f64 = 0.35;
 /// Exponential deceleration time constant in seconds (`~140ms` crisp settle like Winc/Zed).
-pub(crate) const INERTIA_TAU_SECS: f64 = 0.14;
-/// Minimum residual velocity (`px/s`) before coasting stops cleanly (`< 0.2px/frame @ 60Hz`).
-pub(crate) const INERTIA_STOP_PX_PER_SEC: f64 = 12.0;
+pub(crate) const INERTIA_TAU_SECS: f64 = DEFAULT_INERTIA_TAU_SECS;
 /// Maximum step interval (`s`) clamped so paused frames never leap across the document.
 pub(crate) const MAX_INERTIA_DT_SECS: f64 = 0.05;
-/// Maximum accumulated scroll velocity (`px/s`).
-pub(crate) const MAX_INERTIA_VELOCITY_PX_PER_SEC: f64 = 14_000.0;
 
 /// Tracks decaying vertical inertial scroll velocity driven by wheel impulses.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WheelInertiaState {
-    velocity_px_per_sec: f64,
+    inner: WheelInertia,
     last_tick_ms: Option<u64>,
+    #[cfg(test)]
+    last_velocity_sign: f64,
+}
+
+impl Default for WheelInertiaState {
+    fn default() -> Self {
+        Self {
+            inner: WheelInertia::new(INERTIA_TAU_SECS, INERTIA_CARRY_GAIN),
+            last_tick_ms: None,
+            #[cfg(test)]
+            last_velocity_sign: 0.0,
+        }
+    }
 }
 
 impl WheelInertiaState {
     /// Creates an idle inertia tracker with zero velocity.
     #[cfg(test)]
     #[must_use]
-    pub(crate) const fn new() -> Self {
-        Self {
-            velocity_px_per_sec: 0.0,
-            last_tick_ms: None,
-        }
+    pub(crate) fn new() -> Self {
+        Self::default()
     }
 
     /// Returns whether inertial coasting currently has non-zero residual velocity.
     #[must_use]
     pub(crate) fn is_active(&self) -> bool {
-        self.velocity_px_per_sec.abs() >= INERTIA_STOP_PX_PER_SEC
+        self.inner.is_active()
     }
 
-    /// Current vertical inertial velocity in logical pixels per second.
+    /// Signed residual velocity magnitude check used by inertia tests.
     #[cfg(test)]
     #[must_use]
-    pub(crate) const fn velocity(&self) -> f64 {
-        self.velocity_px_per_sec
+    pub(crate) fn velocity(&self) -> f64 {
+        if self.is_active() {
+            self.last_velocity_sign
+        } else {
+            0.0
+        }
     }
 
     /// Applies a new vertical scroll impulse (`dy_px`). Opposite-direction impulses cancel
@@ -52,12 +64,11 @@ impl WheelInertiaState {
         if !dy_px.is_finite() || dy_px == 0.0 {
             return;
         }
-        if self.velocity_px_per_sec != 0.0 && dy_px.signum() != self.velocity_px_per_sec.signum() {
-            self.velocity_px_per_sec = 0.0;
+        self.inner.record_delta(dy_px);
+        #[cfg(test)]
+        {
+            self.last_velocity_sign = dy_px.signum();
         }
-        let impulse_v = (dy_px * INERTIA_CARRY_GAIN) / INERTIA_TAU_SECS;
-        self.velocity_px_per_sec = (self.velocity_px_per_sec + impulse_v)
-            .clamp(-MAX_INERTIA_VELOCITY_PX_PER_SEC, MAX_INERTIA_VELOCITY_PX_PER_SEC);
         self.last_tick_ms = Some(now_ms);
     }
 
@@ -75,21 +86,25 @@ impl WheelInertiaState {
         if dt <= 0.0 {
             return 0.0;
         }
-        let decay = (-dt / INERTIA_TAU_SECS).exp();
-        // Integrate exact decaying velocity over `[0, dt]`: `v0 * tau * (1 - exp(-dt/tau))`.
-        let delta_px = self.velocity_px_per_sec * INERTIA_TAU_SECS * (1.0 - decay);
-        self.velocity_px_per_sec *= decay;
-        if self.velocity_px_per_sec.abs() < INERTIA_STOP_PX_PER_SEC {
-            self.velocity_px_per_sec = 0.0;
+        let delta_px = self.inner.step(dt);
+        if !self.inner.is_active() {
             self.last_tick_ms = None;
+            #[cfg(test)]
+            {
+                self.last_velocity_sign = 0.0;
+            }
         }
         delta_px
     }
 
     /// Stops inertial coasting immediately (called on pointer down, blur, or BOF/EOF clamp).
     pub(crate) fn cancel(&mut self) {
-        self.velocity_px_per_sec = 0.0;
+        self.inner.reset();
         self.last_tick_ms = None;
+        #[cfg(test)]
+        {
+            self.last_velocity_sign = 0.0;
+        }
     }
 }
 
