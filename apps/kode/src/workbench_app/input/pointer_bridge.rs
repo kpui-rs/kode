@@ -19,8 +19,14 @@ use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 use super::pointer_terminal::{handle_terminal_chord, try_open_terminal_link};
 
 const VK_SHIFT: u32 = 0x10;
+const VK_LSHIFT: u32 = 0xA0;
+const VK_RSHIFT: u32 = 0xA1;
 const VK_CONTROL: u32 = 0x11;
+const VK_LCONTROL: u32 = 0xA2;
+const VK_RCONTROL: u32 = 0xA3;
 const VK_MENU: u32 = 0x12;
+const VK_LMENU: u32 = 0xA4;
+const VK_RMENU: u32 = 0xA5;
 const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
@@ -57,7 +63,8 @@ pub(crate) fn handle_event_with_ctx(
     }
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout)
         && (super::chrome_shortcuts::poll_w10_idle(state)
-            || session::poll_wheel_inertia(state, &mut bridge.editor, now_ms));
+            || session::poll_wheel_inertia(state, &mut bridge.editor, now_ms)
+            || session::poll_edge_scroll(state, &mut bridge.editor, ctx, now_ms));
     if let Some(handled) =
         super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
     {
@@ -68,9 +75,9 @@ pub(crate) fn handle_event_with_ctx(
     }
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
-        PlatformEvent::KeyInput { virtual_key: VK_SHIFT, pressed, .. } => { bridge.shift_held = *pressed; false }
-        PlatformEvent::KeyInput { virtual_key: VK_CONTROL, pressed, .. } => { bridge.ctrl_held = *pressed; false }
-        PlatformEvent::KeyInput { virtual_key: VK_MENU, pressed, .. } => { bridge.alt_held = *pressed; false }
+        PlatformEvent::KeyInput { virtual_key: VK_SHIFT | VK_LSHIFT | VK_RSHIFT, pressed, .. } => { bridge.shift_held = *pressed; false }
+        PlatformEvent::KeyInput { virtual_key: VK_CONTROL | VK_LCONTROL | VK_RCONTROL, pressed, .. } => { bridge.ctrl_held = *pressed; false }
+        PlatformEvent::KeyInput { virtual_key: VK_MENU | VK_LMENU | VK_RMENU, pressed, .. } => { bridge.alt_held = *pressed; false }
         PlatformEvent::ImeComposition { composition, .. } => { ime::apply_ime_text(state, Some(&mut bridge.editor), composition); true }
         PlatformEvent::ImeCompositionUpdate { state: comp, .. } => { ime::apply_ime_update(state, Some(&mut bridge.editor), comp); true }
         PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {

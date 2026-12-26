@@ -306,6 +306,7 @@ fn emit_line(
     let word_occurrence = word_highlight::resolve_caret_word_for_emission(context, overlay.selection);
     let line_overlays = LineOverlayRanges {
         selection: overlay.selection,
+        extra_selections: &context.shell.w6.editor_extra_selections,
         selection_focused: context.shell.window_focused,
         word_occurrence: word_occurrence.as_deref(),
         find_matches: overlay.find_matches,

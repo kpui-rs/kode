@@ -333,6 +333,7 @@ fn emit_pane_lines(
     let word_occurrence = super::word_highlight::active_word_under_caret(pane.lines, pane.cursor_line);
     let overlays = LineOverlayRanges {
         selection: pane.selection,
+        extra_selections: &[],
         selection_focused: context.shell.window_focused && pane.focused,
         word_occurrence: word_occurrence.as_deref(),
         find_matches: pane.find_matches,
