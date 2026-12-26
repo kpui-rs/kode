@@ -78,17 +78,32 @@ fn editor_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rect<
 
 /// Resolves the live Terminal cursor cell rectangle from active row bounds and column offset.
 fn terminal_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rect<Px>> {
-    let cursor = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.terminal_slot().screen_view(24).cursor);
-    if let Some((row, col)) = cursor {
+    let cursor_info = state.controller.try_borrow().ok().and_then(|c| {
+        let max_rows = c
+            .terminal_visible_rows()
+            .clamp(1, crate::workbench_app::emit::bottom::MAX_TERMINAL_VISIBLE_ROWS);
+        let screen = c.terminal_slot().screen_view(max_rows);
+        let (row, col) = screen.cursor?;
+        let line = screen.lines.get(row).cloned().unwrap_or_default();
+        Some((row, col, line))
+    });
+    if let Some((row, col, line)) = cursor_info {
         let row_node = TERMINAL_GRID_KEY
             .child(TERMINAL_ROW_KEY_BASE.saturating_add(row as u64))
-            .child(1)
             .child(2);
-        if let Some(row_rect) = ctx.node_bounds(LocalNodeKey::semantic(row_node)) {
+        let row_key = LocalNodeKey::semantic(row_node);
+        let preedit_len = state
+            .ime_composition
+            .as_ref()
+            .filter(|_| state.ime_composing)
+            .map_or(0, |comp| comp.caret_range_utf8.end.min(comp.text.len()));
+        let caret_byte = terminal_col_to_byte(&line, col).saturating_add(preedit_len);
+        if let Some(rect) = ctx.text_caret_rect(row_key, caret_byte)
+            && rect.size.height.0 > 0.0
+        {
+            return Some(rect);
+        }
+        if let Some(row_rect) = ctx.node_bounds(row_key) {
             let cell_w = mono_cell_width_px(CODE_FONT);
             let x = row_rect.origin.x.0 + (col as f32) * cell_w;
             return Some(Rect::from_xywh(
@@ -100,6 +115,21 @@ fn terminal_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rec
         }
     }
     ctx.node_bounds(LocalNodeKey::semantic(TERMINAL_GRID_KEY))
+}
+
+/// Maps a terminal cell column inside `line` to its UTF-8 byte offset for shaped caret queries.
+fn terminal_col_to_byte(line: &str, target_col: usize) -> usize {
+    let mut col = 0_usize;
+    for (byte_idx, ch) in line.char_indices() {
+        if col >= target_col {
+            return byte_idx;
+        }
+        let mut buf = [0_u8; 4];
+        col = col.saturating_add(crate::workbench_app::terminal::cluster_cell_width(
+            ch.encode_utf8(&mut buf),
+        ));
+    }
+    line.len()
 }
 
 /// Inserts a committed phrase at primary and all unique extra carets as ONE atomic `EditTransaction`.
@@ -215,6 +245,151 @@ mod tests {
             .and_then(|t| t.buffer().read_text().ok())
             .unwrap_or_default();
         assert_eq!(reverted, "a\nb\nc\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn three_cursor_ime_preedit_preserves_carets_and_commits_atomically() {
+        use crate::workbench_app::input::editor::pointer::PointerSelectionState;
+        use crate::workbench_app::input::ime;
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-p7-ime-3c-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::write(dir.join("three.txt"), "1\n2\n3\n");
+
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let _ = wb.open_file("three.txt").unwrap_or_else(|e| panic!("{e}"));
+        wb.place_cursor_at_byte(1, false);
+        let win_gen = std::num::NonZeroU32::new(1).unwrap_or_else(|| panic!("nonzero"));
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::new(1, win_gen));
+        let mut ptr = PointerSelectionState::new();
+        ptr.secondary_carets = vec![3, 5];
+        state.shell.w6.editor_extra_carets = vec![3, 5];
+        state.shell.w6.multi_cursor_count = 3;
+
+        // Start and update IME composition must NOT drop extra carets.
+        ime::apply_ime_text(&mut state, Some(&mut ptr), "ni");
+        ime::apply_ime_text(&mut state, Some(&mut ptr), "ni'hao");
+        assert_eq!(ptr.secondary_carets, vec![3, 5]);
+        assert_eq!(state.shell.w6.editor_extra_carets, vec![3, 5]);
+        assert!(state.ime_composing);
+
+        // Commit through the real TextInput handler syncing BOTH shell & pointer carets.
+        assert!(crate::workbench_app::input::editor::handle_editor_text_char(
+            &mut state,
+            "你好",
+            ptr.is_ime_composing(),
+        ));
+        ptr.secondary_carets = state.shell.w6.editor_extra_carets.clone();
+        ime::clear_ime_state(&mut state, Some(&mut ptr));
+
+        let after = state
+            .controller
+            .borrow()
+            .active_tab()
+            .and_then(|t| t.buffer().read_text().ok())
+            .unwrap_or_default();
+        assert_eq!(after, "1你好\n2你好\n3你好\n");
+        assert_eq!(state.controller.borrow().active_view_state().offset, 7);
+        assert_eq!(state.shell.w6.editor_extra_carets, vec![15, 23]);
+        assert_eq!(ptr.secondary_carets, vec![15, 23]);
+
+        // Single Ctrl+Z reverts all 3 carets atomically.
+        assert_eq!(state.controller.borrow_mut().undo_active(), Ok(true));
+        let reverted = state
+            .controller
+            .borrow()
+            .active_tab()
+            .and_then(|t| t.buffer().read_text().ok())
+            .unwrap_or_default();
+        assert_eq!(reverted, "1\n2\n3\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn terminal_caret_area_uses_emitted_row_child_2_not_grid_fallback() {
+        use kode_terminal::driver::TerminalTransport;
+        use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+        assert_eq!(terminal_col_to_byte("PS> 你好x", 0), 0);
+        assert_eq!(terminal_col_to_byte("PS> 你好x", 4), 4);
+        assert_eq!(terminal_col_to_byte("PS> 你好x", 6), 7);
+        assert_eq!(terminal_col_to_byte("PS> 你好x", 8), 10);
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-p7-ime-term-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
+        let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+        let mut session = crate::fixture::create_workbench_runtime(
+            &settings,
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("init failed: {e}"));
+
+        let row_idx = {
+            let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+            let mut wb = st.0.controller.borrow_mut();
+            let _ = wb
+                .terminal_slot_mut()
+                .open(TerminalTransport::LoopbackForTests)
+                .unwrap_or_else(|e| panic!("open term: {e}"));
+            wb.terminal_slot_mut().resize_active(40, 6);
+            wb.terminal_slot()
+                .write_active_bytes(b"PS> hi")
+                .unwrap_or_else(|e| panic!("write term: {e}"));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                let _ = wb.terminal_slot_mut().poll_deltas();
+                let view = wb.terminal_slot().screen_view(6);
+                if view.lines.iter().any(|l| l.contains("PS> hi")) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let view = wb.terminal_slot().screen_view(6);
+            view.cursor.map(|(r, _)| r).unwrap_or(0)
+        };
+        let _ = session.dispatch_message(
+            crate::workbench_app::messages::WorkbenchMsg::ToggleBottomPanel(
+                crate::workbench_app::shell_state::PanelId::Terminal,
+            ),
+        );
+        let _ = session.runtime.rebuild_frame();
+
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scope)
+            .unwrap_or_else(|| panic!("missing committed slots"));
+        let expected_key = TERMINAL_GRID_KEY
+            .child(TERMINAL_ROW_KEY_BASE.saturating_add(row_idx as u64))
+            .child(2);
+        let stale_key = TERMINAL_GRID_KEY
+            .child(TERMINAL_ROW_KEY_BASE.saturating_add(row_idx as u64))
+            .child(1)
+            .child(2);
+        assert!(
+            slots.iter().any(|s| s.key == expected_key),
+            "terminal text row must exist at row_node.child(2)"
+        );
+        assert!(
+            slots.iter().all(|s| s.key != stale_key),
+            "stale row_node.child(1).child(2) must not exist"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
