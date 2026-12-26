@@ -31,7 +31,7 @@ type SurfaceStyles = (
     StyleId,
 );
 
-type ExtraStyles = (StyleId, StyleId, StyleId, StyleId, StyleId, StyleId, StyleId);
+type ExtraStyles = (StyleId, StyleId, StyleId, StyleId, StyleId, StyleId, StyleId, StyleId, StyleId);
 
 /// Registers editor surfaces, tabs, caret, minimap, scrollbar, and find bar styles.
 pub(crate) fn register(
@@ -41,7 +41,7 @@ pub(crate) fn register(
     let (area, card, surface, lines_col, row, row_active, _gutter, code_layer) =
         register_surfaces(setup, colors)?;
     let t = tabs::register_tabs(setup, colors)?;
-    let (caret, selection_bg, find_bar, _fold_slot, indent_guide, indent_guide_active, column_ruler) =
+    let (caret, caret_block, caret_underline, selection_bg, find_bar, _fold_slot, indent_guide, indent_guide_active, column_ruler) =
         register_extras(setup, colors)?;
     Ok(EditorStyles {
         area,
@@ -79,6 +79,8 @@ pub(crate) fn register(
         row_active,
         code_layer,
         caret,
+        caret_block,
+        caret_underline,
         selection_bg,
         find_bar,
         indent_guide,
@@ -279,6 +281,26 @@ fn register_extras(
     colors: ThemeColors,
 ) -> Result<ExtraStyles, RegisterError> {
     let (caret, selection_bg) = register_caret_and_selection(setup, colors)?;
+    // Translucent bordered block caret keeps the glyph underneath readable (`#1066`).
+    let caret_block = intern(
+        setup,
+        StyleEntry::new().with_paint(
+            PaintStyle::new()
+                .with_background(ColorVal::literal(with_alpha(colors.accent, 0.36)))
+                .with_border_color(ColorVal::literal(with_alpha(colors.accent, 0.85)))
+                .with_border_widths(Edges::all(Px(1.0))),
+        ),
+    )?;
+    // Crisp 2px bottom-bordered highlight guarantees a visible underline caret on both GPU & CPU.
+    let caret_underline = intern(
+        setup,
+        StyleEntry::new().with_paint(
+            PaintStyle::new()
+                .with_background(ColorVal::literal(with_alpha(colors.accent, 0.08)))
+                .with_border_color(ColorVal::literal(colors.accent))
+                .with_border_widths(Edges::new(Px(0.0), Px(0.0), tokens::TIGHT_GAP, Px(0.0))),
+        ),
+    )?;
     let find_bar = register_find_bar(setup, colors)?;
     let fold_slot = container(
         setup,
@@ -304,7 +326,7 @@ fn register_extras(
     let indent_guide = hairline(setup, with_alpha(colors.text_muted, 0.14))?;
     let indent_guide_active = hairline(setup, with_alpha(colors.text_muted, 0.34))?;
     let column_ruler = hairline(setup, with_alpha(colors.text_muted, 0.16))?;
-    Ok((caret, selection_bg, find_bar, fold_slot, indent_guide, indent_guide_active, column_ruler))
+    Ok((caret, caret_block, caret_underline, selection_bg, find_bar, fold_slot, indent_guide, indent_guide_active, column_ruler))
 }
 
 /// Registers the 2px accent caret bar and translucent selection fill.

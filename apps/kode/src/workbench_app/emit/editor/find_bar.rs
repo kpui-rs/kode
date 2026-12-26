@@ -77,9 +77,20 @@ fn emit_find_replace_bar_inner(
     props: &FindBarProps<'_>,
     box_rect: Option<(f32, f32, f32, f32)>,
 ) {
+    let (row_x, row_y, row_w, row_h) = match box_rect {
+        Some((x, y, w, total_h)) => {
+            let single_h = if props.replace_open {
+                (total_h * 0.5).max(crate::workbench_app::chrome::tokens::FIND_INPUT_BASE_H)
+            } else {
+                total_h
+            };
+            (x, y, w, single_h)
+        }
+        None => (0.0, 0.0, 0.0, 0.0),
+    };
     writer.begin_container(find_node, context.styles.shell.editor.find_bar);
-    if let Some((x, y, w, h)) = box_rect {
-        let _ = kpui::kit::Anchored::apply_box(writer, x, y, w, h);
+    if box_rect.is_some() {
+        let _ = kpui::kit::Anchored::apply_box(writer, row_x, row_y, row_w, row_h);
     }
     if let Some(bound) = props.actions.focus_query {
         writer.on_click(bound);
@@ -115,31 +126,6 @@ fn emit_find_replace_bar_inner(
         find_owns_ime && !props.focus_replace,
     );
     writer.end();
-    if props.replace_open {
-        let repl_clipped: String = props.replacement.chars().take(80).collect();
-        let repl_placeholder = tr("search-replace-placeholder");
-        let repl_text = if props.replacement.is_empty() {
-            repl_placeholder.as_str()
-        } else {
-            repl_clipped.as_str()
-        };
-        let repl_fg = if props.replacement.is_empty() {
-            context.styles.text.dim
-        } else if props.focus_replace {
-            context.styles.text.body
-        } else {
-            context.styles.text.muted
-        };
-        emit_find_input_text(
-            writer,
-            context,
-            find_node.child(2),
-            repl_clipped.as_str(),
-            repl_text,
-            repl_fg,
-            find_owns_ime && props.focus_replace,
-        );
-    }
     spacer(writer, context, find_node.child(3));
     if props.error.is_none()
         && let Some(status) = props.match_status
@@ -148,11 +134,87 @@ fn emit_find_replace_bar_inner(
     }
     emit_find_bar_controls(writer, context, find_node, props);
     writer.end();
-    if let Some(error) = props.error
-        && let Some((x, y, w, h)) = box_rect
-    {
-        emit_find_error_row(writer, context, find_error_row_key(find_node), error, (x, y + h, w));
+    if props.replace_open {
+        let repl_y = row_y + row_h;
+        emit_find_replace_row(
+            writer,
+            context,
+            find_replace_row_key(find_node),
+            props,
+            find_owns_ime && props.focus_replace,
+            box_rect.is_some().then_some((row_x, repl_y, row_w, row_h)),
+        );
     }
+    if let Some(error) = props.error
+        && box_rect.is_some()
+    {
+        let err_y = if props.replace_open {
+            row_y + row_h * 2.0
+        } else {
+            row_y + row_h
+        };
+        emit_find_error_row(writer, context, find_error_row_key(find_node), error, (row_x, err_y, row_w));
+    }
+}
+
+/// Returns the dedicated sibling `NodeKey` for the second-row Replace bar (`BUG-P78-FIND-REPLACE-OVERFLOW`).
+#[must_use]
+pub(crate) const fn find_replace_row_key(find_node: NodeKey) -> NodeKey {
+    find_node.child(31)
+}
+
+/// Emits the second-row Replace input and `Replace` / `All` buttons so Row 1 never overflows.
+fn emit_find_replace_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    repl_node: NodeKey,
+    props: &FindBarProps<'_>,
+    owns_ime: bool,
+    rect: Option<(f32, f32, f32, f32)>,
+) {
+    writer.begin_container(repl_node, context.styles.shell.editor.find_bar);
+    if let Some((x, y, w, h)) = rect {
+        let _ = kpui::kit::Anchored::apply_box(writer, x, y, w, h);
+    }
+    let repl_clipped: String = props.replacement.chars().take(80).collect();
+    let repl_placeholder = tr("search-replace-placeholder");
+    let repl_text = if props.replacement.is_empty() {
+        repl_placeholder.as_str()
+    } else {
+        repl_clipped.as_str()
+    };
+    let repl_fg = if props.replacement.is_empty() {
+        context.styles.text.dim
+    } else if props.focus_replace {
+        context.styles.text.body
+    } else {
+        context.styles.text.muted
+    };
+    emit_find_input_text(
+        writer,
+        context,
+        repl_node.child(1),
+        repl_clipped.as_str(),
+        repl_text,
+        repl_fg,
+        owns_ime,
+    );
+    spacer(writer, context, repl_node.child(2));
+    emit_optional_button(
+        writer,
+        context,
+        repl_node.child(3),
+        &tr("search-replace-one"),
+        props.actions.replace_one,
+    );
+    emit_optional_button(
+        writer,
+        context,
+        repl_node.child(4),
+        &tr("search-replace-all-short"),
+        props.actions.replace_all,
+    );
+    writer.end();
 }
 
 /// Emits a Find/Replace text field with inline IME preedit when that field owns composition.
@@ -267,22 +329,6 @@ fn emit_find_bar_controls(
         "↓",
         props.actions.next_match,
     );
-    if props.replace_open {
-        emit_optional_button(
-            writer,
-            context,
-            find_node.child(15),
-            &tr("search-replace-one"),
-            props.actions.replace_one,
-        );
-        emit_optional_button(
-            writer,
-            context,
-            find_node.child(16),
-            &tr("search-replace-all-short"),
-            props.actions.replace_all,
-        );
-    }
     emit_optional_button(
         writer,
         context,
@@ -349,6 +395,8 @@ mod tests {
         let base = NodeKey::from_str("kode/editor/find-card");
         assert_ne!(find_error_row_key(base), base);
         assert_ne!(find_error_row_key(base), base.child(4));
+        assert_ne!(find_replace_row_key(base), base);
+        assert_ne!(find_replace_row_key(base), find_error_row_key(base));
 
         let long_err = "Invalid regex or document exceeds limit: search pattern is malformed with trailing bracket";
         let clipped = truncate_find_error(long_err, 64);

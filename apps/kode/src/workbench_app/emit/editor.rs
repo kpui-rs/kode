@@ -418,7 +418,7 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
     decorations::emit_row_indent_guides(writer, context, row.node.child(3), row.indent_guides, row.scroll_col, row.cell_w);
     if !ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) {
         let sel_ranges: Vec<(usize, usize)> = row.highlights.iter().filter(|h| h.style() == row.hl_styles.selection_bg || h.style() == row.hl_styles.selection_inactive_bg).map(|h| (h.start_byte() as usize, h.end_byte() as usize)).collect();
-        let carets = row_chrome::collect_row_caret_highlights_styled(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.editor_font_tier.caret, context.shell.settings.v5.cursor_style.as_str());
+        let carets = row_chrome::collect_row_caret_highlights_styled(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, row_chrome::CaretStyleSet { line: context.editor_font_tier.caret, block: context.styles.shell.editor.caret_block, underline: context.styles.shell.editor.caret_underline }, context.shell.settings.v5.cursor_style.as_str());
         let ws_mode = context.shell.settings.v5.render_whitespace.as_str();
         let all_ws = [(0_usize, row.text.len())];
         let ws_ranges: &[(usize, usize)] = match ws_mode {
