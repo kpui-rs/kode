@@ -102,10 +102,8 @@ fn reduce_panel_message(state: &mut WorkbenchState, message: WorkbenchMsg) -> Re
         WorkbenchMsg::ToggleBottomPanel(panel) => toggle_in_area(state, panel, DockArea::Bottom),
         WorkbenchMsg::HidePanel(panel) => {
             if panel == PanelId::Terminal {
-                let _ = with_controller(state, |controller| {
-                    controller.detach_terminal_view();
-                    Ok(())
-                });
+                let _ = with_controller(state, |c| { c.detach_terminal_view(); Ok(()) });
+                if state.shell.active_input == ActiveInput::Terminal { state.shell.active_input = ActiveInput::Editor; }
             }
             state.shell.hide_panel(panel);
             Ok(())
@@ -286,10 +284,12 @@ fn reduce_terminal_session_message(
             crate::workbench_app::sync_terminal_geometry_for_state(state);
             with_controller(state, |controller| controller.open_terminal(command))
         }
-        WorkbenchMsg::CloseTerminal => with_controller(state, |controller| {
-            controller.close_terminal();
-            Ok(())
-        }),
+        WorkbenchMsg::CloseTerminal => {
+            let mut empty = false;
+            let res = with_controller(state, |c| { c.close_terminal(); empty = c.terminal_slot().open_count() == 0; Ok(()) });
+            if empty && state.shell.active_input == ActiveInput::Terminal { state.shell.active_input = ActiveInput::Editor; }
+            res
+        }
         WorkbenchMsg::SwitchTerminalSession(raw_id) => {
             state.shell.active_input = ActiveInput::Terminal;
             with_controller(state, |controller| {
@@ -348,6 +348,8 @@ fn toggle_in_area(
             crate::workbench_app::sync_terminal_geometry_for_state(state);
             let _ = with_controller(state, |c| c.ensure_default_terminal(command));
             state.shell.active_input = ActiveInput::Terminal;
+        } else if was_active_terminal || (state.shell.active_input == ActiveInput::Terminal && !state.shell.is_active(PanelId::Terminal)) {
+            state.shell.active_input = ActiveInput::Editor;
         }
     }
     Ok(())
