@@ -140,6 +140,9 @@ fn handle_key_event(
     modifiers: u16,
 ) -> bool {
     bridge.editor.reset_click_streak();
+    if let Some(handled) = super::explorer_filter::try_handle_explorer_filter_event(state, event) {
+        return handled;
+    }
     if state.shell.active_input == ActiveInput::Terminal
         && !super::has_blocking_overlay(state)
         && let Some(handled) = handle_terminal_chord(state, virtual_key, modifiers)
@@ -383,6 +386,15 @@ fn rect_contains(rect: Rect<Px>, pt: Point<Px>) -> bool {
 
 /// Dispatches text input with live IME state so bracket auto-close/skip-over never fires in IME.
 fn handle_text_with_ime(state: &mut WorkbenchState, text: &str, ime_composing: bool) -> bool {
+    if let Some(handled) = super::explorer_filter::try_handle_explorer_filter_event(
+        state,
+        &PlatformEvent::TextInput {
+            window: state.window_id,
+            text: text.to_string(),
+        },
+    ) {
+        return handled;
+    }
     if state.shell.active_input == ActiveInput::Editor
         && !super::has_blocking_overlay(state)
         && state.shell.new_entry_prompt.is_none()
@@ -409,6 +421,26 @@ fn handle_text_with_ime(state: &mut WorkbenchState, text: &str, ime_composing: b
             text: text.to_string(),
         },
     )
+}
+
+#[cfg(test)]
+pub(super) fn handle_text_with_ime_for_test(
+    state: &mut WorkbenchState,
+    text: &str,
+    ime_composing: bool,
+) -> bool {
+    handle_text_with_ime(state, text, ime_composing)
+}
+
+#[cfg(test)]
+pub(super) fn handle_key_event_for_test(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+    event: &PlatformEvent,
+    virtual_key: u32,
+    modifiers: u16,
+) -> bool {
+    handle_key_event(state, bridge, event, virtual_key, modifiers)
 }
 
 /// Collects the currently visible 1-based physical line numbers for pointer hit resolution.
