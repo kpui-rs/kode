@@ -9,10 +9,6 @@ use super::ExplorerRow;
 
 /// Filters already-projected Explorer rows by `files.exclude` rules and inline search query,
 /// preserving ancestor directories whenever any descendant file matches.
-#[allow(
-    dead_code,
-    reason = "Live Explorer inline filter adapter ready for toolbar input binding"
-)]
 pub(crate) fn filter_explorer_rows(
     rows: &[ExplorerRow],
     exclude: &FilesExcludeMatcher,

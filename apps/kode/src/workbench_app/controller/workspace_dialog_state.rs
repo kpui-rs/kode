@@ -231,6 +231,19 @@ impl KodeWorkbench {
         Ok(())
     }
 
+    /// Reconciles `split_layout` against the live `DocumentRegistry` view list so single-pane
+    /// bulk tab-close actions (`CloseOthers`, `CloseToRight`, `CloseSaved`, `CloseAll`) never
+    /// operate on a stale empty group list.
+    pub(crate) fn sync_split_layout(&mut self) {
+        let live: Vec<kode_core::services::ViewId> = self
+            .live_tab_view_ids()
+            .into_iter()
+            .map(kode_core::services::ViewId::new)
+            .collect();
+        let active = self.registry.active_view();
+        self.w8.split.sync_with_registry(&live, active);
+    }
+
     /// Closes one view inside `group` while keeping shared `Document`s alive across split panes.
     pub(crate) fn close_view_in_split_group(
         &mut self,

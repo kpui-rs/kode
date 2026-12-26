@@ -345,6 +345,7 @@ fn reduce_tab_context_action(
         return Ok(());
     };
     let group = menu.target_group;
+    let _ = super::reduce::with_controller(state, |c| { c.sync_split_layout(); Ok(()) });
     match action {
         TabContextMenuAction::Close => super::reduce::with_controller(state, |c| {
             c.close_view_in_split_group(group, target_view)

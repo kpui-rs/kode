@@ -11,7 +11,7 @@ use kode_core::workspace::FileOpLifecycle;
 use super::WorkbenchState;
 use crate::explorer::ops::DropRejectReason;
 use crate::workbench_app::controller::KodeWorkbench;
-use crate::workbench_app::i18n::tr_args;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Encodes starting a drag-and-drop move for `path_id`.
 pub(crate) const fn encode_drag_begin(path_id: u64) -> u64 {
@@ -39,9 +39,34 @@ pub(crate) const fn encode_drag_hover_clear(path_id: u64) -> u64 {
     5 | (path_id << 8)
 }
 
-/// Dispatches Explorer pointer drag begin, hover, leave, release, drop, or cancel payloads.
+/// Encodes toggling the inline Explorer file filter bar.
+pub(crate) const fn encode_filter_toggle() -> u64 {
+    10
+}
+
+/// Encodes focusing the inline Explorer file filter input box.
+pub(crate) const fn encode_filter_focus() -> u64 {
+    11
+}
+
+/// Encodes clearing the inline Explorer file filter query (or closing when already empty).
+pub(crate) const fn encode_filter_clear() -> u64 {
+    12
+}
+
+/// Encodes dismissing the inline Explorer file filter bar.
+#[cfg(test)]
+pub(crate) const fn encode_filter_close() -> u64 {
+    13
+}
+
+/// Dispatches Explorer pointer drag begin, hover, leave, release, drop, cancel, and filter payloads.
 pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     let (tag, path_id) = (raw & 0xFF, raw >> 8);
+    if matches!(tag, 10..=13) {
+        reduce_explorer_filter_action(state, tag);
+        return Ok(());
+    }
     if tag == 0 {
         state.shell.w6.explorer_drag_hover = None;
         return super::reduce::with_controller(state, |c| {
@@ -140,7 +165,50 @@ fn commit_or_cancel_self(
         Err(DropRejectReason::SameParentNoOp { .. } | DropRejectReason::NoActiveDrag) => {
             Ok((None, None))
         }
-        Err(reason) => Ok((None, Some(format!("{reason:?}")))),
+        Err(reason) => Ok((None, Some(format_drop_reject_reason(&reason)))),
+    }
+}
+
+/// Handles inline Explorer filter toggle/focus/clear/close actions without extra route slots.
+fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) {
+    let w6 = &mut state.shell.w6;
+    match tag {
+        10 => {
+            if w6.explorer_filter_open {
+                w6.close_explorer_filter();
+            } else {
+                w6.explorer_filter_open = true;
+                w6.explorer_filter_focused = true;
+            }
+        }
+        11 => {
+            w6.explorer_filter_open = true;
+            w6.explorer_filter_focused = true;
+        }
+        12 => {
+            if w6.explorer_filter_query.is_empty() {
+                w6.close_explorer_filter();
+            } else {
+                w6.explorer_filter_query.clear();
+                w6.explorer_filter_focused = true;
+            }
+        }
+        13 => w6.close_explorer_filter(),
+        _ => {}
+    }
+}
+
+/// Formats drag-and-drop rejection errors into localized user-facing copy (never raw `Debug`).
+fn format_drop_reject_reason(reason: &DropRejectReason) -> String {
+    match reason {
+        DropRejectReason::CycleIntoSelfOrDescendant { .. } => tr("explorer-drag-cycle"),
+        DropRejectReason::Collision { destination } => {
+            tr_args("explorer-drag-collision", &[("dest", ArgValue::Str(destination))])
+        }
+        DropRejectReason::StaleWorkspaceGeneration { .. } => tr("explorer-drag-stale"),
+        DropRejectReason::RootProtected => tr("explorer-drag-root-protected"),
+        DropRejectReason::InvalidDestination(_) => tr("explorer-drag-invalid-dest"),
+        DropRejectReason::SameParentNoOp { .. } | DropRejectReason::NoActiveDrag => String::new(),
     }
 }
 
