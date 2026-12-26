@@ -261,6 +261,18 @@ pub(crate) fn emit_composer(
             context.styles.text.body,
             FocusSpec::tab_stop(0),
         );
+        if context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Commit
+            && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
+        {
+            crate::workbench_app::emit::editor::ime_preedit::emit_field_with_preedit(
+                writer,
+                context,
+                node.child(12),
+                "",
+                context.styles.text.body,
+                ime,
+            );
+        }
         writer.end();
 
         // Action row: Commit (N) + Commit & Push...

@@ -21,10 +21,6 @@ const VK_Z: u32 = 0x5A;
 const MOD_CONTROL: u16 = 2;
 
 /// Visual styling bucket for one slice of inline IME preedit text.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Consumed by editor inline preedit rendering after WP-C3 merge.")
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImeClauseKind {
     /// Unconverted pinyin/kana input rendered with muted 1.0px underline.
@@ -38,10 +34,6 @@ pub(crate) enum ImeClauseKind {
 }
 
 /// One UTF-8 preedit slice paired with its visual clause styling bucket.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Consumed by editor inline preedit rendering after WP-C3 merge.")
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ImePreeditSpan {
     pub(crate) text: String,
@@ -157,10 +149,6 @@ pub(crate) fn ime_should_consume_key(
 }
 
 /// Splits an `ImeComposition` into styled UTF-8 clause spans for inline preedit rendering.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Consumed by editor inline preedit rendering after WP-C3 merge.")
-)]
 pub(crate) fn ime_preedit_spans(composition: &ImeComposition) -> Vec<ImePreeditSpan> {
     if composition.text.is_empty() {
         return Vec::new();
@@ -208,10 +196,6 @@ pub(crate) fn ime_preedit_spans(composition: &ImeComposition) -> Vec<ImePreeditS
 }
 
 /// Pushes a non-empty valid UTF-8 subslice into `out`.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Helper for ime_preedit_spans.")
-)]
 fn push_slice(
     out: &mut Vec<ImePreeditSpan>,
     text: &str,
@@ -230,10 +214,6 @@ fn push_slice(
 }
 
 /// Clamps both range bounds down to valid UTF-8 character boundaries in order.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Helper for ime_preedit_spans.")
-)]
 fn clamp_range(text: &str, start: usize, end: usize) -> (usize, usize) {
     let mut s = start.min(text.len());
     while s > 0 && !text.is_char_boundary(s) {

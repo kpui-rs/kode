@@ -12,6 +12,7 @@ pub(crate) mod gutter_diff_popup;
 mod helpers;
 mod highlight_styles;
 mod highlights;
+pub(crate) mod ime_preedit;
 mod row_chrome;
 pub(crate) mod split;
 mod split_bridge;
@@ -437,8 +438,9 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
     writer.end();
 }
 
-/// Emits code text, primary + secondary carets, and optional collapsed fold summary pill.
+/// Emits code text, primary + secondary carets, inline IME preedit, and optional collapsed fold pill.
 fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>) {
+    if ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) { return; }
     let carets = collect_row_caret_highlights(
         row.text,
         row.local_cursor,

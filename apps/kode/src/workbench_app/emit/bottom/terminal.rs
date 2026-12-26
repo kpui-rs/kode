@@ -332,22 +332,37 @@ fn emit_terminal_row(
             |writer| {
                 if let Some(col) = row.cursor_col {
                     let (rendered, cursor_range) = format_line_with_cursor(row.line, col);
-                    let (spans, highlights) = project_row_decorations(
-                        &rendered,
-                        row.runs,
-                        row.abs_row,
-                        Some((cursor_range, row.cursor_style)),
-                        extras.palette,
-                        extras.selection,
-                    );
-                    emit_styled_text(
-                        writer,
-                        node.child(2),
-                        &rendered,
-                        base_style,
-                        &spans,
-                        &highlights,
-                    );
+                    if context.shell.active_input
+                        == crate::workbench_app::shell_state::ActiveInput::Terminal
+                        && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
+                    {
+                        let base = rendered.trim_end_matches('\u{2588}');
+                        crate::workbench_app::emit::editor::ime_preedit::emit_field_with_preedit(
+                            writer,
+                            context,
+                            node.child(2),
+                            base,
+                            base_style,
+                            ime,
+                        );
+                    } else {
+                        let (spans, highlights) = project_row_decorations(
+                            &rendered,
+                            row.runs,
+                            row.abs_row,
+                            Some((cursor_range, row.cursor_style)),
+                            extras.palette,
+                            extras.selection,
+                        );
+                        emit_styled_text(
+                            writer,
+                            node.child(2),
+                            &rendered,
+                            base_style,
+                            &spans,
+                            &highlights,
+                        );
+                    }
                 } else if row.line.is_empty() {
                     writer.text_static(node.child(2), base_style, "");
                 } else {

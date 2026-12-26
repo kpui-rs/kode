@@ -210,6 +210,7 @@ impl Application for WorkbenchApp {
             split_secondary: frame.split_secondary.as_ref(),
             lsp_bridge: Some(&state.0.lsp_bridge),
             w10: Some(&state.0.w10),
+            ime_composition: state.0.ime_composition.as_ref(),
         };
         emit::emit_workbench(writer, context);
     }

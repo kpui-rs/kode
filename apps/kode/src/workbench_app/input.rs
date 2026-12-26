@@ -10,6 +10,7 @@ pub(crate) use self::filter::build_live_search_query;
 mod filter;
 mod idea_shortcuts;
 pub(crate) mod ime;
+mod ime_area;
 mod lsp_local;
 mod pointer_bridge;
 mod quick_open;
