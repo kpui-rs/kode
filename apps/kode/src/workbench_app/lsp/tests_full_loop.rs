@@ -235,3 +235,31 @@ fn hover_markdown_blocks_and_nonblocking_intel_poll() {
     assert_eq!(batch.hints.len(), 1);
     assert!(lsp.poll_intel_batch().is_none());
 }
+
+#[test]
+fn friendly_lsp_error_formatting_and_palette_commands() {
+    use super::real_ops::format_lsp_error;
+    let msg = format_lsp_error(&kode_lsp::LspError::ServerResponse {
+        code: -32602,
+        message: "invalid parameters".to_owned(),
+        data: None,
+    });
+    assert_eq!(msg, "invalid parameters");
+    assert!(!msg.contains("ServerResponse"));
+
+    let timeout = format_lsp_error(&kode_lsp::LspError::Timeout);
+    assert!(!timeout.contains("Timeout") || timeout.contains("timed out"));
+
+    let cmds = crate::workbench_app::quick_open::commands_catalog::resolved_commands();
+    for id in [
+        "lsp.goto_definition",
+        "lsp.completion",
+        "lsp.hover",
+        "lsp.references",
+        "lsp.rename_preview",
+        "lsp.format_document",
+        "editor.find",
+    ] {
+        assert!(cmds.iter().any(|c| c.id == id), "missing palette command: {id}");
+    }
+}

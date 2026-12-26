@@ -23,6 +23,50 @@ fn dummy_styles() -> EditorHighlightStyles {
 }
 
 #[test]
+fn diagnostic_basename_matches_subdir_path_and_emits_error_squiggle() {
+    assert!(paths_match("lib.rs", "src/lib.rs"));
+    assert!(paths_match("lib.rs", r"C:\demo\src\lib.rs"));
+    assert!(!paths_match("tests/lib.rs", "src/lib.rs"));
+    assert!(!paths_match("main.rs", "src/lib.rs"));
+
+    let line = EditorLineView {
+        number: 9,
+        text: "    let bad: i32 = \"type_err\";".to_owned(),
+        slice_start_byte: 0,
+        slice_start_col: 0,
+        slice_applied: false,
+        spans: Vec::new(),
+        cursor_in_slice: None,
+    };
+    let diags = [ProblemItemView {
+        path: "lib.rs".to_owned(),
+        line: 9,
+        column: 20,
+        is_error: true,
+        message: "mismatched types".to_owned(),
+    }];
+    let styles = dummy_styles();
+    let out = compute_slice_highlights(
+        &line,
+        &line.text,
+        0,
+        LineOverlayRanges {
+            diagnostics: &diags,
+            active_path: "src/lib.rs",
+            ..LineOverlayRanges::default()
+        },
+        &styles,
+        64,
+    );
+    assert!(
+        out.iter().any(|h| h.kind() == TextHighlightKind::Squiggle
+            && h.style() == styles.diagnostic_error
+            && (h.end_byte() - h.start_byte()) as usize == "\"type_err\"".len()),
+        "expected full red error squiggle under \"type_err\", got {out:?}"
+    );
+}
+
+#[test]
 fn priority_order_splits_overlaps_deterministically() {
     let text = "abcdefghij";
     let styles = dummy_styles();

@@ -31,6 +31,16 @@ pub(crate) enum QuickOpenAction {
     OpenReplaceInFile,
     /// Triggers LSP Go to Definition at the active cursor.
     GoToDefinition,
+    /// Triggers LSP Completion popup at the active cursor.
+    LspCompletion,
+    /// Triggers LSP Hover documentation card at the active cursor.
+    LspHover,
+    /// Triggers LSP Find References Peek popup at the active cursor.
+    LspReferences,
+    /// Triggers non-mutating LSP Rename preview modal at the active cursor.
+    LspRenamePreview,
+    /// Formats the active document via the attached LSP server.
+    LspFormatDocument,
     /// Switches the workbench theme to dark appearance.
     SetThemeDark,
     /// Switches the workbench theme to light appearance.
@@ -137,6 +147,11 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("editor.find", "cmd-editor-find", "cmd-cat-edit", "find file local", QuickOpenAction::OpenFindInFile),
     def("editor.replace", "cmd-editor-replace", "cmd-cat-edit", "replace find substitute", QuickOpenAction::OpenReplaceInFile),
     def("lsp.goto_definition", "cmd-lsp-goto-definition", "cmd-cat-lang", "lsp definition goto", QuickOpenAction::GoToDefinition),
+    def("lsp.completion", "cmd-lsp-completion", "cmd-cat-lang", "lsp completion suggest intellisense", QuickOpenAction::LspCompletion),
+    def("lsp.hover", "cmd-lsp-hover", "cmd-cat-lang", "lsp hover doc documentation", QuickOpenAction::LspHover),
+    def("lsp.references", "cmd-lsp-references", "cmd-cat-lang", "lsp references usages find", QuickOpenAction::LspReferences),
+    def("lsp.rename_preview", "cmd-lsp-rename-preview", "cmd-cat-lang", "lsp rename refactor preview", QuickOpenAction::LspRenamePreview),
+    def("lsp.format_document", "cmd-lsp-format-document", "cmd-cat-lang", "lsp format document prettify", QuickOpenAction::LspFormatDocument),
     def("file.save", "cmd-file-save-active", "cmd-cat-file", "save write file", QuickOpenAction::Command(Command::SaveActive)),
     def("file.new", "cmd-file-new", "cmd-cat-file", "new file create", QuickOpenAction::Command(Command::NewFile)),
     def("file.new_folder", "cmd-file-new-folder", "cmd-cat-file", "new folder dir directory", QuickOpenAction::Command(Command::NewFolder)),

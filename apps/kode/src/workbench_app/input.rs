@@ -23,7 +23,7 @@ mod tests_wp_h5;
 mod vim;
 mod chrome_shortcuts;
 mod dialog_events;
-mod diff_lsp_events;
+pub(crate) mod diff_lsp_events;
 mod wheel;
 
 #[cfg(test)]

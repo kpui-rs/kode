@@ -312,7 +312,7 @@ pub(crate) fn apply_quick_open_accept(
                 Ok(())
             }
             QuickOpenAction::GoToDefinition => {
-                state.shell.notice = Some(tr("dialog-goto-def-pending"));
+                let _ = crate::workbench_app::input::diff_lsp_events::handle_go_to_definition(state);
                 Ok(())
             }
             QuickOpenAction::Command(cmd) => {
