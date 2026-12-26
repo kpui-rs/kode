@@ -206,6 +206,16 @@ fn settings_per_key_reset_preserves_comments_and_validates_jsonc_schema() {
         assert!(!overridden);
     }
 
+    // Untouched default Settings must have zero schema validation errors and no Modified badge.
+    let defaults = crate::workbench_app::shell_state::SettingsState::default();
+    let (_, default_errors) = validate_settings_jsonc(&defaults.jsonc_source);
+    assert!(
+        default_errors.is_empty(),
+        "default JSONC must have 0 validation errors, got: {default_errors:?}"
+    );
+    assert!(!defaults.v5.has_modified_values());
+    assert!(defaults.last_updated_key.is_none());
+
     // Confirm invalid JSONC schema values are caught for the inline banner (`EX-H01`).
     let invalid = "{\n  \"editor.fontSize\": 999,\n  \"files.autoSave\": \"nope\"\n}\n";
     let (_, errors) = validate_settings_jsonc(invalid);

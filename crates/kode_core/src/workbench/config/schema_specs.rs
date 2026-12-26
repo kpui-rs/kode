@@ -13,7 +13,7 @@ const LOCALE_OPTIONS: &[&str] = &["en-US", "zh-CN"];
 const DENSITY_OPTIONS: &[&str] = &["compact", "default", "comfortable"];
 const TAB_SIZE_OPTIONS: &[&str] = &["2", "4", "8"];
 const SHELL_OPTIONS: &[&str] = &["pwsh", "powershell", "cmd", "sh"];
-const CONFIRM_CLOSE_OPTIONS: &[&str] = &["never", "busy", "always"];
+const CONFIRM_CLOSE_OPTIONS: &[&str] = &["running", "never", "busy", "always"];
 const KEYMAP_OPTIONS: &[&str] = &["intellij-idea", "vscode", "eclipse"];
 const RENDER_BACKEND_OPTIONS: &[&str] = &["auto", "gpu", "cpu"];
 
