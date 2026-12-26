@@ -35,7 +35,8 @@ pub(crate) fn flush_ops_logs(shell: &mut ShellState, now_ms: u64) {
                 now_ms,
             );
         } else if entry.subsystem == "settings-recovery" {
-            let bak_path = entry.message.split(" (").next().unwrap_or(&entry.message);
+            let bak_raw = entry.message.split(" (").next().unwrap_or(&entry.message);
+            let bak_short = format_toast_backup_path(bak_raw);
             let _ = shell.notifications.push(
                 NotificationRequest {
                     progress_key: Some("ops-corrupt-bak".to_owned()),
@@ -43,7 +44,7 @@ pub(crate) fn flush_ops_logs(shell: &mut ShellState, now_ms: u64) {
                     title: tr("ops-corrupt-backup-title"),
                     body: tr_args(
                         "ops-corrupt-backup-body",
-                        &[("path", kode_core::i18n::ArgValue::Str(bak_path))],
+                        &[("path", kode_core::i18n::ArgValue::Str(&bak_short))],
                     ),
                     progress: None,
                     actions: Vec::new(),
@@ -53,6 +54,31 @@ pub(crate) fn flush_ops_logs(shell: &mut ShellState, now_ms: u64) {
             );
         }
     }
+}
+
+/// Elides long backup paths down to a concise basename or `<= 36`-char tail so toasts never clip.
+#[must_use]
+pub(crate) fn format_toast_backup_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= 36 {
+        return trimmed.to_owned();
+    }
+    if let Some(name) = std::path::Path::new(trimmed)
+        .file_name()
+        .and_then(|n| n.to_str())
+        && !name.is_empty()
+    {
+        return name.to_owned();
+    }
+    let tail: String = trimmed
+        .chars()
+        .rev()
+        .take(35)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("…{tail}")
 }
 
 #[cfg(test)]
@@ -99,6 +125,11 @@ mod tests {
         assert!(lines.iter().any(|l| l.message.contains("safe-mode")));
         assert!(lines.iter().any(|l| l.message.contains("settings-recovery")));
         assert!(shell.notifications.filtered_history().len() >= 2);
+        let bak_short = format_toast_backup_path(
+            r"C:\Users\24052\.gemini\antigravity\brain\long-dir\settings.jsonc.corrupt.bak",
+        );
+        assert_eq!(bak_short, "settings.jsonc.corrupt.bak");
+        assert!(bak_short.chars().count() <= 36);
         let _ = fs::remove_dir_all(&dir);
     }
 }

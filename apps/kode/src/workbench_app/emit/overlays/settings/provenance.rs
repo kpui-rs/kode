@@ -172,7 +172,10 @@ pub(super) fn setting_row_with_meta(
                             let a11y_lbl =
                                 tr_args("settings-reset-key-a11y", &[("key", ArgValue::Str(jsonc_key))]);
                             let btn = node.child(7);
-                            writer.begin_container(btn, context.styles.shell.settings.compact_btn);
+                            writer.begin_container(
+                                btn,
+                                context.styles.shell.controls.button_for(&reset_lbl, false),
+                            );
                             writer.on_click(h3_action(context, SettingsH3Action::ResetSettingKey(code)));
                             writer.a11y(SemanticRole::Button, &a11y_lbl);
                             writer.text_styled(btn.child(1), context.styles.text.muted, &reset_lbl);

@@ -113,13 +113,53 @@ fn emit_find_replace_bar_inner(
         writer.text_styled(find_node.child(2), repl_fg, repl_text);
     }
     spacer(writer, context, find_node.child(3));
-    if let Some(error) = props.error {
-        writer.text_styled(find_node.child(4), context.styles.text.error, error);
-    } else if let Some(status) = props.match_status {
+    if props.error.is_none()
+        && let Some(status) = props.match_status
+    {
         writer.text_styled(find_node.child(4), context.styles.text.muted, status);
     }
     emit_find_bar_controls(writer, context, find_node, props);
     writer.end();
+    if let Some(error) = props.error
+        && let Some((x, y, w, h)) = box_rect
+    {
+        emit_find_error_row(writer, context, find_error_row_key(find_node), error, (x, y + h, w));
+    }
+}
+
+/// Returns the dedicated sibling `NodeKey` for the second-row Find error banner.
+#[must_use]
+pub(crate) const fn find_error_row_key(find_node: NodeKey) -> NodeKey {
+    find_node.child(30)
+}
+
+/// Emits long regex/search errors on a dedicated row below the Find bar so buttons never clip.
+fn emit_find_error_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    err_node: NodeKey,
+    error: &str,
+    pos_and_width: (f32, f32, f32),
+) {
+    let (x, y, w) = pos_and_width;
+    let err_h = crate::workbench_app::chrome::tokens::FIND_INPUT_BASE_H;
+    let clipped = truncate_find_error(error, 64);
+    writer.begin_container(err_node, context.styles.shell.editor.find_bar);
+    let _ = kpui::kit::Anchored::apply_box(writer, x, y, w, err_h);
+    writer.text_styled(err_node.child(1), context.styles.text.error, &clipped);
+    writer.end();
+}
+
+/// Truncates a Find error message safely on Unicode scalar boundaries with an ellipsis.
+#[must_use]
+pub(crate) fn truncate_find_error(error: &str, max_chars: usize) -> String {
+    if error.chars().count() <= max_chars {
+        return error.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = error.chars().take(keep).collect();
+    out.push('…');
+    out
 }
 
 /// Emits option toggle chips and navigation/replace/close action buttons.
@@ -245,5 +285,27 @@ fn emit_optional_button(
             context.styles.text.muted,
             bound,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_error_row_uses_separate_key_and_truncates_safely() {
+        let base = NodeKey::from_str("kode/editor/find-card");
+        assert_ne!(find_error_row_key(base), base);
+        assert_ne!(find_error_row_key(base), base.child(4));
+
+        let long_err = "Invalid regex or document exceeds limit: search pattern is malformed with trailing bracket";
+        let clipped = truncate_find_error(long_err, 64);
+        assert!(clipped.ends_with('…'));
+        assert_eq!(clipped.chars().count(), 64);
+
+        let cjk_err = "正则表达式无效：请检查方括号与转义字符是否完整闭合再重试";
+        let clipped_cjk = truncate_find_error(cjk_err, 10);
+        assert!(clipped_cjk.ends_with('…'));
+        assert_eq!(clipped_cjk.chars().count(), 10);
     }
 }

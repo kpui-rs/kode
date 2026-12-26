@@ -438,7 +438,7 @@ pub(super) fn emit_shortcuts(
         context,
         parent.child(20),
         &keymap_conflicts,
-        Some(context.routes.w10.reset_keymap_overrides.bind(0)),
+        None,
     );
     section_card(
         writer,

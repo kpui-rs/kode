@@ -68,6 +68,26 @@ pub(super) fn emit_git(writer: &mut SlotWriter, context: &RenderContext<'_>, par
         setting_row(
             writer,
             context,
+            parent.child(15),
+            &tr("settings-git-blame-title"),
+            &tr("settings-git-blame-desc"),
+            false,
+            |writer| {
+                pill_switch(
+                    writer,
+                    context,
+                    parent.child(16),
+                    SwitchState::for_flag(context.shell.w6.blame_visible, LockState::Unlocked),
+                    super::widgets::h3_action(
+                        context,
+                        crate::workbench_app::messages::settings_h3::SettingsH3Action::ToggleGitInlineBlame,
+                    ),
+                );
+            },
+        );
+        setting_row(
+            writer,
+            context,
             parent.child(13),
             &tr("common-settings-git-hooks-title"),
             &tr("common-settings-git-hooks-desc"),

@@ -141,7 +141,10 @@ pub(crate) fn emit_recordable_shortcut_row(
                     "settings-keymap-record-a11y",
                     &[("id", kode_core::i18n::ArgValue::Str(cmd_id))],
                 );
-                w.begin_container(btn, context.styles.shell.settings.compact_btn);
+                w.begin_container(
+                    btn,
+                    context.styles.shell.controls.button_for(&btn_lbl, false),
+                );
                 w.on_click(on_record);
                 w.a11y(kpui::prelude::SemanticRole::Button, &a11y_lbl);
                 w.text_styled(btn.child(1), context.styles.text.accent, &btn_lbl);
