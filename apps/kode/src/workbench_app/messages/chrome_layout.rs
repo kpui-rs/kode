@@ -334,19 +334,14 @@ pub(crate) fn confirm_key_recorder(state: &mut WorkbenchState) {
 /// Toggles one editor fold range with bounded per-file cache eviction.
 fn toggle_editor_fold(state: &mut WorkbenchState, packed: u64) {
     let active_path = state.controller.try_borrow().ok().and_then(|c| c.active_display_path()).unwrap_or_default();
-    if active_path.is_empty() {
-        return;
-    }
-    if state.w10.editor_folds.len() >= 64
-        && !state.w10.editor_folds.contains_key(&active_path)
-        && let Some(oldest) = state.w10.editor_folds.keys().next().cloned()
-    {
-        state.w10.editor_folds.remove(&oldest);
-    }
-    let start = (packed >> 32) as usize;
-    let end = (packed & 0xFFFF_FFFF) as usize; // TOKEN-ALLOW: 32-bit packed range mask
+    if active_path.is_empty() { return; }
+    if state.w10.editor_folds.len() >= 64 && !state.w10.editor_folds.contains_key(&active_path)
+        && let Some(oldest) = state.w10.editor_folds.keys().next().cloned() { state.w10.editor_folds.remove(&oldest); }
+    let (start, end) = ((packed >> 32) as usize, (packed & 0xFFFF_FFFF) as usize); // TOKEN-ALLOW: 32-bit packed range mask
     let entry = state.w10.editor_folds.entry(active_path).or_default();
-    if start == 0 { entry.toggle_range(packed as usize, 0); } else { entry.toggle_range(start, end); }
+    let collapsed = if start == 0 { entry.toggle_range(packed as usize, 0) } else { entry.toggle_range(start, end) };
+    let anchor = if start == 0 { packed } else { start.saturating_sub(1) as u64 };
+    if let Ok(mut c) = state.controller.try_borrow_mut() { c.set_fold_anchor_collapsed(anchor, collapsed); }
 }
 
 /// Applies Interactive Rebase row selection, action cycling, reordering, and confirmation.

@@ -174,7 +174,12 @@ fn emit_outline_row(
         symbol.depth,
         dock_width,
     );
-    writer.begin_container(row, context.styles.shell.dock.tree_row);
+    let row_style = if symbol.active_cursor {
+        context.styles.shell.dock.tree_row_selected
+    } else {
+        context.styles.shell.dock.tree_row
+    };
+    writer.begin_container(row, row_style);
     if !context.view.active_path.is_empty() {
         writer.on_click(context.routes.open_location.bind(context.intern_location(
             &context.view.active_path,

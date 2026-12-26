@@ -299,6 +299,27 @@ impl FoldState {
         self.collapsed.clear();
     }
 
+    /// Replaces cached ranges and collapsed anchors directly from a `FoldingMap` sync (`FD-03`).
+    pub(crate) fn sync_from_ranges_and_anchors(
+        &mut self,
+        ranges: &[FoldRange],
+        collapsed_anchors: &BTreeSet<usize>,
+    ) {
+        self.ranges_by_start.clear();
+        for range in ranges.iter().take(MAX_FOLD_RANGES) {
+            if range.end_line > range.start_line {
+                self.ranges_by_start
+                    .insert(range.start_line, range.end_line);
+            }
+        }
+        self.collapsed.clear();
+        for &anchor in collapsed_anchors {
+            if self.ranges_by_start.contains_key(&anchor) {
+                self.collapsed.insert(anchor);
+            }
+        }
+    }
+
     /// Returns whether `start_line` is currently collapsed.
     #[cfg(test)]
     #[must_use]

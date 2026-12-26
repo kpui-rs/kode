@@ -43,7 +43,7 @@ use self::helpers::{
 pub(crate) use self::helpers::{editor_columns_for, resolve_line_scroll_col};
 pub(crate) use self::highlight_styles::EditorHighlightStyles;
 use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
-use self::row_chrome::{build_doc_folds, collect_row_caret_highlights, emit_editor_chrome_strips};
+use self::row_chrome::{build_doc_folds, emit_editor_chrome_strips};
 #[cfg(test)]
 pub(crate) use self::tabs::{fit_tab_label_chars, visible_tab_window};
 pub(crate) use self::tabs::hidden_tabs;
@@ -412,11 +412,19 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
     decorations::emit_row_indent_guides(writer, context, row.node.child(3), row.indent_guides, row.scroll_col, row.cell_w);
     if !ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) {
         let sel_ranges: Vec<(usize, usize)> = row.highlights.iter().filter(|h| h.style() == row.hl_styles.selection_bg || h.style() == row.hl_styles.selection_inactive_bg).map(|h| (h.start_byte() as usize, h.end_byte() as usize)).collect();
-        let carets = collect_row_caret_highlights(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.editor_font_tier.caret);
+        let carets = row_chrome::collect_row_caret_highlights_styled(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.editor_font_tier.caret, context.shell.settings.v5.cursor_style.as_str());
+        let ws_mode = context.shell.settings.v5.render_whitespace.as_str();
+        let all_ws = [(0_usize, row.text.len())];
+        let ws_ranges: &[(usize, usize)] = match ws_mode {
+            "all" if !row.text.is_empty() => &all_ws,
+            "none" => &[],
+            _ => &sel_ranges,
+        };
+        let has_ws = !ws_ranges.is_empty() && (row.text.contains(' ') || row.text.contains('\t'));
         let (disp_owned, spans_owned, hl_owned, sel_owned);
-        let (disp_text, disp_spans, base_hl, disp_sel): (&str, &[_], &[_], &[(usize, usize)]) = if !sel_ranges.is_empty() && (row.text.contains(' ') || row.text.contains('\t')) {
-            disp_owned = decorations::format_selection_whitespace_dots(row.text, &sel_ranges);
-            let rm = |b: u32| decorations::remap_byte_for_whitespace_dots(row.text, b as usize, &sel_ranges) as u32;
+        let (disp_text, disp_spans, base_hl, disp_sel): (&str, &[_], &[_], &[(usize, usize)]) = if has_ws {
+            disp_owned = decorations::format_selection_whitespace_dots(row.text, ws_ranges);
+            let rm = |b: u32| decorations::remap_byte_for_whitespace_dots(row.text, b as usize, ws_ranges) as u32;
             spans_owned = row.spans.iter().map(|s| crate::workbench_app::model::SyntaxSpanView { start_byte: rm(s.start_byte), end_byte: rm(s.end_byte), kind: s.kind }).collect::<Vec<_>>();
             hl_owned = row.highlights.iter().filter_map(|h| TextHighlight::new_checked(rm(h.start_byte()), rm(h.end_byte()), h.style(), h.kind()).ok()).collect::<Vec<_>>();
             sel_owned = sel_ranges.iter().map(|&(s, e)| (rm(s as u32) as usize, rm(e as u32) as usize)).collect::<Vec<_>>();
@@ -432,10 +440,10 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
         } else if !carets.is_empty() {
             let mut combined = Vec::with_capacity(base_hl.len() + carets.len());
             combined.extend_from_slice(base_hl);
-            if !sel_ranges.is_empty() && (row.text.contains(' ') || row.text.contains('\t')) {
+            if has_ws {
                 for c in &carets {
-                    let s = decorations::remap_byte_for_whitespace_dots(row.text, c.start_byte() as usize, &sel_ranges) as u32;
-                    let e = decorations::remap_byte_for_whitespace_dots(row.text, c.end_byte() as usize, &sel_ranges) as u32;
+                    let s = decorations::remap_byte_for_whitespace_dots(row.text, c.start_byte() as usize, ws_ranges) as u32;
+                    let e = decorations::remap_byte_for_whitespace_dots(row.text, c.end_byte() as usize, ws_ranges) as u32;
                     if let Ok(hl) = TextHighlight::new_checked(s, e, c.style(), c.kind()) {
                         combined.push(hl);
                     }

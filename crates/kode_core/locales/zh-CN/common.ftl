@@ -413,4 +413,4 @@ common-term-error = 终端错误：{ $reason }
 ops-safe-mode-title = 安全模式已启用
 ops-safe-mode-body = 本次会话已跳过自定义主题与插件自动激活。
 ops-corrupt-backup-title = 设置已自动恢复
-ops-corrupt-backup-body = 损坏的配置文件已备份至 { $path }，已恢复默认设置。
+ops-corrupt-backup-body = 已备份至 { $path }，使用默认设置。
