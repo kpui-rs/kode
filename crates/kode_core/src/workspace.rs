@@ -3,11 +3,13 @@
 //! Workspace filesystem projection, Gitignore matching, and quick-open indexing.
 
 mod debounce;
+mod exclude_filter;
 mod file_ops;
 mod generations;
 mod gitignore;
 mod identity;
 mod io;
+mod multi_root;
 mod paging;
 mod pool;
 mod quick_open;
@@ -17,6 +19,9 @@ mod watcher;
 
 pub use debounce::{
     DEFAULT_MAX_LATENCY, DEFAULT_QUIET_PERIOD, FsBatch, FsChangeDebouncer, MAX_PENDING_EVENTS,
+};
+pub use exclude_filter::{
+    FilesExcludeMatcher, filter_tree_paths_preserving_parents, matches_tree_filter,
 };
 pub use file_ops::{
     CopyOutcome, CreateKind, DeleteMode, DeleteOutcome, DeleteTarget, DirtyDocumentDelete,
@@ -31,6 +36,7 @@ pub(crate) use gitignore::glob_matches;
 pub use gitignore::{GitignoreMatcher, IgnoreTraversal};
 pub use identity::{FileIdentity, FileKind, PhysicalFileId, TargetIdentitySnapshot};
 pub use io::{DirectoryExpansionRequest, PreparedDirectory, WorkspaceIoContext};
+pub use multi_root::{MAX_WORKSPACE_ROOTS, MultiRootError, MultiRootWorkspace, WorkspaceRootFolder};
 pub use paging::{
     DEFAULT_DIRECTORY_PAGE_SIZE, DirectoryCursor, DirectoryPage, MAX_DIRECTORY_PAGE_SIZE,
     NativeFsEntry, enumerate_page,

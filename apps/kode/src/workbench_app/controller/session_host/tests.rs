@@ -156,3 +156,36 @@ fn restore_ignores_mismatched_root_and_missing_files() {
     assert!(wb_a2.restore_session_from_dir(&store.0, &mut shell_a2, &mut w10_a2));
     assert_eq!(wb_a2.active_tab().map(|t| t.display_path()), Some("keep.rs"));
 }
+
+#[test]
+fn session_restores_bottom_active_panel_and_folded_lines_codec() {
+    use kode_core::session::{SessionTabSnapshot, WorkspaceSessionSnapshot, decode_snapshot, encode_snapshot};
+    use crate::workbench_app::shell_state::PanelId;
+
+    let ws = Scratch::new("bottom-ws");
+    let store = Scratch::new("bottom-store");
+    let _ = fs::write(ws.0.join("a.rs"), "fn a() {}\n");
+
+    let mut shell = ShellState::default();
+    shell.bottom.open = true;
+    shell.bottom.active = PanelId::Terminal;
+    let w10 = W10State::default();
+    let mut wb = KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file("a.rs").unwrap_or_else(|e| panic!("{e}"));
+    wb.save_session_to_dir(&store.0, &shell, &w10)
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let mut wb2 = KodeWorkbench::new_skeleton(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let mut shell2 = ShellState::default();
+    let mut w10_2 = W10State::default();
+    assert!(wb2.restore_session_from_dir(&store.0, &mut shell2, &mut w10_2));
+    assert_eq!(shell2.bottom.active, PanelId::Terminal);
+
+    let mut snap = WorkspaceSessionSnapshot::new("/repo");
+    let mut tab = SessionTabSnapshot::file("src/lib.rs");
+    tab.folded_lines = vec![12, 48];
+    snap.tabs.push(tab);
+    let encoded = encode_snapshot(&snap);
+    let decoded = decode_snapshot(&encoded).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(decoded.tabs[0].folded_lines, vec![12, 48]);
+}

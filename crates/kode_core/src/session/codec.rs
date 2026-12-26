@@ -80,6 +80,9 @@ pub fn encode_snapshot(snapshot: &WorkspaceSessionSnapshot) -> String {
         sanitize_pos(snapshot.docks.bottom_height_px, 220.0),
     );
     let _ = writeln!(out, "  }},");
+    if let Some(panel) = snapshot.bottom_active_panel.as_deref() {
+        let _ = writeln!(out, "  \"bottomActivePanel\": \"{}\",", escape_json(panel));
+    }
     if let Some(split) = snapshot.split {
         let sec = split
             .secondary_tab_index
@@ -99,9 +102,20 @@ pub fn encode_snapshot(snapshot: &WorkspaceSessionSnapshot) -> String {
             ""
         };
         let pinned = if tab.pinned { ", \"pinned\": true" } else { "" };
+        let folded = if tab.folded_lines.is_empty() {
+            String::new()
+        } else {
+            let list = tab
+                .folded_lines
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(", \"foldedLines\": [{list}]")
+        };
         let _ = writeln!(
             out,
-            "    {{ \"path\": \"{}\", \"untitled\": {}, \"title\": \"{}\", \"line\": {}, \"col\": {}, \"scrollTop\": {}, \"scrollLeft\": {}{pinned} }}{comma}",
+            "    {{ \"path\": \"{}\", \"untitled\": {}, \"title\": \"{}\", \"line\": {}, \"col\": {}, \"scrollTop\": {}, \"scrollLeft\": {}{pinned}{folded} }}{comma}",
             escape_json(&tab.path),
             tab.is_untitled,
             escape_json(&tab.title),
@@ -132,6 +146,11 @@ pub fn decode_snapshot(raw: &str) -> Result<WorkspaceSessionSnapshot, SessionCod
         .map(normalize_workspace_path)
         .ok_or(SessionCodecError::Invalid("missing root"))?;
     let docks = decode_docks(root.get("docks"));
+    let bottom_active_panel = root
+        .get("bottomActivePanel")
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
     let split = decode_split(root.get("split"))?;
     let tabs = decode_tabs(root.get("tabs"))?;
     let active_tab = match root.get("activeTab") {
@@ -159,6 +178,7 @@ pub fn decode_snapshot(raw: &str) -> Result<WorkspaceSessionSnapshot, SessionCod
         tabs,
         split,
         docks,
+        bottom_active_panel,
         hot_exit_drafts: Vec::new(),
     })
 }
@@ -326,6 +346,16 @@ fn decode_tabs(value: Option<&JsonValue>) -> Result<Vec<SessionTabSnapshot>, Ses
         let scroll_top_px = item.get("scrollTop").and_then(JsonValue::as_f64).map_or(0.0, sanitize_non_neg);
         let scroll_left_px = item.get("scrollLeft").and_then(JsonValue::as_f64).map_or(0.0, sanitize_non_neg);
         let pinned = item.get("pinned").and_then(JsonValue::as_bool).unwrap_or(false);
+        let folded_lines = item
+            .get("foldedLines")
+            .and_then(JsonValue::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(JsonValue::as_u64)
+                    .filter(|&line| line > 0)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         tabs.push(SessionTabSnapshot {
             path,
             is_untitled,
@@ -335,6 +365,7 @@ fn decode_tabs(value: Option<&JsonValue>) -> Result<Vec<SessionTabSnapshot>, Ses
             scroll_top_px,
             scroll_left_px,
             pinned,
+            folded_lines,
         });
     }
     Ok(tabs)
