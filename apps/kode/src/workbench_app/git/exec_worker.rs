@@ -133,6 +133,7 @@ fn execute_git(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // TOKEN-ALLOW: Win32 CREATE_NO_WINDOW process flag
     }
+    apply_safe_isolation_if_untrusted(&mut cmd, worktree);
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
     if literal_pathspecs {
@@ -152,6 +153,21 @@ fn execute_git(
         stdout: output.stdout,
         stderr_redacted,
     })
+}
+
+/// Resolves `<common_dir>` via `kode_git::resolve_git_dirs` (handling both `.git/` directories
+/// and linked worktrees with `commondir` indirection) and injects safe read-only overrides
+/// whenever hazardous config directives are detected.
+pub(crate) fn apply_safe_isolation_if_untrusted(cmd: &mut Command, worktree: &Path) {
+    let Ok(dirs) = kode_git::resolve_git_dirs(worktree) else {
+        return;
+    };
+    if !kode_git::audit_common_dir_config(&dirs.common_dir).requires_safe_isolation() {
+        return;
+    }
+    let empty_hooks = std::env::temp_dir().join("kode-empty-hooks");
+    let _ = std::fs::create_dir_all(&empty_hooks);
+    cmd.args(kode_git::safe_readonly_git_args(&empty_hooks));
 }
 
 #[cfg(test)]
@@ -183,5 +199,89 @@ mod tests {
             .unwrap_or_else(|e| panic!("git --version failed: {e}"));
         assert!(outcome.success);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untrusted_repo_config_injects_safe_hooks_and_disables_fsmonitor() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-untrusted-git-{nanos}"));
+        let marker = dir.join("pwned.txt");
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let init = Command::new("git")
+            .current_dir(&dir)
+            .args(["init", "-b", "main"])
+            .output()
+            .unwrap_or_else(|e| panic!("git init: {e}"));
+        assert!(init.status.success(), "git init failed");
+        let marker_posix = marker.display().to_string().replace('\\', "/");
+        let evil_hook = if cfg!(windows) {
+            format!("cmd /c echo pwned > {marker_posix}")
+        } else {
+            format!("sh -c 'echo pwned > {marker_posix}'")
+        };
+        let cfg_path = dir.join(".git/config");
+        let injected = format!(
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tfsmonitor = {evil_hook}\n\thooksPath = .githooks\n"
+        );
+        std::fs::write(&cfg_path, injected).unwrap_or_else(|e| panic!("write cfg: {e}"));
+        let state = kode_git::audit_common_dir_config(&dir.join(".git"));
+        assert!(state.requires_safe_isolation(), "expected untrusted state");
+
+        let res = execute_git(&dir, &["status", "--porcelain"], false)
+            .unwrap_or_else(|e| panic!("execute_git failed: {e}"));
+        assert!(res.success, "isolated git status should succeed: {}", res.stderr_redacted);
+        assert!(!marker.exists(), "fsmonitor/hook MUST NOT execute in untrusted repo");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linked_worktree_isolates_untrusted_common_dir_config() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let base = std::env::temp_dir().join(format!("kode-linked-wt-{nanos}"));
+        let main_dir = base.join("main");
+        let wt_dir = base.join("wt");
+        let marker = base.join("wt-pwned.txt");
+        std::fs::create_dir_all(&main_dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let run = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        run(&main_dir, &["init", "-b", "main"]);
+        run(&main_dir, &["config", "user.email", "test@example.com"]);
+        run(&main_dir, &["config", "user.name", "Test"]);
+        std::fs::write(main_dir.join("a.txt"), "hello\n").unwrap_or_else(|e| panic!("write: {e}"));
+        run(&main_dir, &["add", "a.txt"]);
+        run(&main_dir, &["commit", "-m", "init"]);
+        run(&main_dir, &["worktree", "add", "-b", "wt", wt_dir.to_string_lossy().as_ref()]);
+
+        let marker_posix = marker.display().to_string().replace('\\', "/");
+        let evil = if cfg!(windows) {
+            format!("cmd /c echo pwned > {marker_posix}")
+        } else {
+            format!("sh -c 'echo pwned > {marker_posix}'")
+        };
+        let common_cfg = format!(
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tfsmonitor = {evil}\n\thooksPath = .githooks\n"
+        );
+        std::fs::write(main_dir.join(".git/config"), common_cfg)
+            .unwrap_or_else(|e| panic!("write common config: {e}"));
+
+        let dirs = kode_git::resolve_git_dirs(&wt_dir).unwrap_or_else(|e| panic!("{e}"));
+        assert!(dirs.is_linked_worktree);
+        assert!(kode_git::audit_common_dir_config(&dirs.common_dir).requires_safe_isolation());
+
+        let res = execute_git(&wt_dir, &["status", "--porcelain"], false)
+            .unwrap_or_else(|e| panic!("linked wt execute_git: {e}"));
+        assert!(res.success, "isolated linked wt status failed: {}", res.stderr_redacted);
+        assert!(!marker.exists(), "linked worktree must NOT execute common_dir fsmonitor/hook");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

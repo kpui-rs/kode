@@ -219,6 +219,7 @@ pub(crate) fn fetch_and_record_status_v2(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // TOKEN-ALLOW: Win32 CREATE_NO_WINDOW process flag
     }
+    super::exec_worker::apply_safe_isolation_if_untrusted(&mut cmd, root);
     let status_out = cmd
         .arg("-C")
         .arg(root)

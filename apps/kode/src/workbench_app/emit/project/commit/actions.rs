@@ -39,6 +39,9 @@ pub(crate) enum CommitE2Msg {
     StashPop,
     FileHistory,
     ToggleBlame,
+    CherryPickLatest,
+    RevertLatest,
+    CompareBranches,
     Noop,
 }
 
@@ -67,6 +70,9 @@ impl CommitE2Msg {
             Self::StashPop => 19,
             Self::FileHistory => 20,
             Self::ToggleBlame => 21,
+            Self::CherryPickLatest => 22,
+            Self::RevertLatest => 23,
+            Self::CompareBranches => 24,
             Self::Noop => 0,
         }
     }
@@ -97,6 +103,9 @@ impl CommitE2Msg {
             19 => Self::StashPop,
             20 => Self::FileHistory,
             21 => Self::ToggleBlame,
+            22 => Self::CherryPickLatest,
+            23 => Self::RevertLatest,
+            24 => Self::CompareBranches,
             _ => Self::Noop,
         }
     }
@@ -162,20 +171,13 @@ pub(crate) fn reduce_commit_e2(
         CommitE2Msg::AddToGitignore(path_id) => append_to_gitignore(state, path_id),
         CommitE2Msg::ToggleStashesDrawer => {
             state.shell.commit_drawers.stashes_open = !state.shell.commit_drawers.stashes_open;
-            if state.shell.commit_drawers.stashes_open {
-                super::stash_history::refresh_stash_entries(state);
-            }
+            if state.shell.commit_drawers.stashes_open { super::stash_history::refresh_stash_entries(state); }
             Ok(())
         }
-        CommitE2Msg::ToggleWorktreesDrawer => {
-            state.shell.commit_drawers.worktrees_open = !state.shell.commit_drawers.worktrees_open;
-            Ok(())
-        }
+        CommitE2Msg::ToggleWorktreesDrawer => { state.shell.commit_drawers.worktrees_open = !state.shell.commit_drawers.worktrees_open; Ok(()) }
         CommitE2Msg::ToggleRecentDrawer => {
             state.shell.commit_drawers.recent_open = !state.shell.commit_drawers.recent_open;
-            if state.shell.commit_drawers.recent_open
-                && state.shell.commit_drawers.file_history_entries.is_empty()
-            {
+            if state.shell.commit_drawers.recent_open && state.shell.commit_drawers.file_history_entries.is_empty() {
                 let _ = super::stash_history::load_active_file_history(state);
             }
             Ok(())
@@ -190,6 +192,9 @@ pub(crate) fn reduce_commit_e2(
             }
             Ok(())
         }
+        CommitE2Msg::CherryPickLatest => super::stash_history::cherry_pick_latest_history(state),
+        CommitE2Msg::RevertLatest => super::stash_history::revert_latest_history(state),
+        CommitE2Msg::CompareBranches => super::stash_history::compare_head_with_default(state),
         CommitE2Msg::Noop => Ok(()),
     }
 }

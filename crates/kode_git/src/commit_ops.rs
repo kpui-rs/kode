@@ -88,6 +88,37 @@ pub fn compare_commits_diff(
     run_git(repo, &args, "git diff compare")
 }
 
+/// Produces a plain unified diff comparing two branch/ref names without external diff drivers.
+pub fn diff_branches(
+    repo: &GitCliRepo,
+    base_branch: &str,
+    target_branch: &str,
+) -> Result<String, GitError> {
+    let base = validate_oid_arg(base_branch, "git diff branches")?;
+    let target = validate_oid_arg(target_branch, "git diff branches")?;
+    let range = format!("{base}...{target}");
+    run_git(repo, &["diff", "--no-ext-diff", "--no-color", &range], "git diff branches")
+}
+
+/// Resolves the repository's default comparison branch (`origin/HEAD`, `main`, `master`, or `HEAD`).
+pub fn resolve_default_base_branch(repo: &GitCliRepo) -> String {
+    if let Ok(sym) = run_git(repo, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], "git symbolic-ref") {
+        let trimmed = sym.trim();
+        if let Some(short) = trimmed.strip_prefix("refs/remotes/origin/")
+            && !short.is_empty()
+        {
+            return short.to_owned();
+        }
+    }
+    for candidate in ["main", "master"] {
+        let ref_name = format!("refs/heads/{candidate}");
+        if run_git(repo, &["rev-parse", "--verify", "--quiet", &ref_name], "git rev-parse").is_ok() {
+            return candidate.to_owned();
+        }
+    }
+    "HEAD".to_owned()
+}
+
 /// Returns bounded per-file commit history following renames (`git log --follow`).
 pub fn file_history(
     repo: &GitCliRepo,
@@ -166,11 +197,32 @@ fn validate_oid_arg<'a>(raw: &'a str, command: &'static str) -> Result<&'a str, 
     Ok(trimmed)
 }
 
+fn repo_requires_safe_isolation(repo: &GitCliRepo) -> bool {
+    crate::resolve_git_dirs(repo.worktree_dir()).is_ok_and(|dirs| {
+        crate::audit_common_dir_config(&dirs.common_dir).requires_safe_isolation()
+    })
+}
+
+fn inject_safe_isolation(cmd: &mut Command, repo: &GitCliRepo) {
+    if repo_requires_safe_isolation(repo) {
+        let empty_hooks = std::env::temp_dir().join("kode-empty-hooks");
+        let _ = std::fs::create_dir_all(&empty_hooks);
+        cmd.args(safe_readonly_git_args(&empty_hooks));
+    }
+}
+
 fn run_mutation(
     repo: &GitCliRepo,
     args: &[&str],
     label: &'static str,
 ) -> Result<HistoryMutationOutcome, GitError> {
+    if repo_requires_safe_isolation(repo) {
+        return Err(GitError::CommandFailed {
+            command: label,
+            status: None,
+            stderr: "mutation blocked on untrusted repository config".to_owned(),
+        });
+    }
     let mut cmd = Command::new("git");
     hide_console_window(&mut cmd);
     let output = cmd
@@ -214,6 +266,7 @@ fn unmerged_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
 fn run_git(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
     let mut cmd = Command::new("git");
     hide_console_window(&mut cmd);
+    inject_safe_isolation(&mut cmd, repo);
     let output = cmd
         .current_dir(repo.worktree_dir())
         .env("GIT_TERMINAL_PROMPT", "0")

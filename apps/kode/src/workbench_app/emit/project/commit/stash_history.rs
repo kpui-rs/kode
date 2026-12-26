@@ -7,8 +7,8 @@ use std::path::Path;
 
 use kode_core::i18n::ArgValue;
 use kode_git::{
-    GitCliRepo, StashPopOutcome, StashSaveOptions, file_history, list_stashes, pop_stash,
-    save_stash,
+    GitCliRepo, HistoryMutationOutcome, StashPopOutcome, StashSaveOptions, cherry_pick_commit,
+    diff_branches, file_history, list_stashes, pop_stash, revert_commit, save_stash,
 };
 
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -111,6 +111,7 @@ pub(super) fn load_active_file_history(state: &mut WorkbenchState) -> Result<(),
         .unwrap_or_default();
     if rel_path.is_empty() {
         state.shell.commit_drawers.file_history_entries.clear();
+        state.shell.commit_drawers.file_history_oids.clear();
         state.shell.notice = Some(tr("git-file-history-empty"));
         return Ok(());
     }
@@ -118,6 +119,8 @@ pub(super) fn load_active_file_history(state: &mut WorkbenchState) -> Result<(),
     let entries = file_history(&repo, &rel_path, 20)
         .map_err(|err| err.to_string())?;
     let count = entries.len();
+    state.shell.commit_drawers.file_history_oids =
+        entries.iter().map(|entry| entry.oid.clone()).collect();
     state.shell.commit_drawers.file_history_entries = entries
         .into_iter()
         .map(|entry| format!("{} · {} · {}", entry.short_oid, entry.author, entry.subject))
@@ -131,6 +134,84 @@ pub(super) fn load_active_file_history(state: &mut WorkbenchState) -> Result<(),
             &[("count", ArgValue::Int(count as i64))],
         ))
     };
+    Ok(())
+}
+
+/// Cherry-picks the top commit loaded in `Recent History` onto `HEAD` (with conflict reporting).
+pub(super) fn cherry_pick_latest_history(state: &mut WorkbenchState) -> Result<(), String> {
+    let Some(oid) = state.shell.commit_drawers.file_history_oids.first().cloned() else {
+        state.shell.notice = Some(tr("git-history-no-target"));
+        return Ok(());
+    };
+    let repo = open_workspace_repo(state)?;
+    let outcome = cherry_pick_commit(&repo, &oid).map_err(|e| e.to_string())?;
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.refresh_git_state();
+    }
+    let short = oid.get(..7).unwrap_or(oid.as_str());
+    state.shell.notice = Some(match outcome {
+        HistoryMutationOutcome::Applied { .. } => {
+            tr_args("git-cherry-pick-applied", &[("short", ArgValue::Str(short))])
+        }
+        HistoryMutationOutcome::Conflict { conflict_paths } => {
+            let paths = conflict_paths.join(", ");
+            tr_args("git-cherry-pick-conflict", &[("paths", ArgValue::Str(&paths))])
+        }
+    });
+    Ok(())
+}
+
+/// Reverts the top commit loaded in `Recent History` via `git revert --no-edit`.
+pub(super) fn revert_latest_history(state: &mut WorkbenchState) -> Result<(), String> {
+    let Some(oid) = state.shell.commit_drawers.file_history_oids.first().cloned() else {
+        state.shell.notice = Some(tr("git-history-no-target"));
+        return Ok(());
+    };
+    let repo = open_workspace_repo(state)?;
+    let outcome = revert_commit(&repo, &oid).map_err(|e| e.to_string())?;
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.refresh_git_state();
+    }
+    let short = oid.get(..7).unwrap_or(oid.as_str());
+    state.shell.notice = Some(match outcome {
+        HistoryMutationOutcome::Applied { .. } => {
+            tr_args("git-revert-applied", &[("short", ArgValue::Str(short))])
+        }
+        HistoryMutationOutcome::Conflict { conflict_paths } => {
+            let paths = conflict_paths.join(", ");
+            tr_args("git-revert-conflict", &[("paths", ArgValue::Str(&paths))])
+        }
+    });
+    Ok(())
+}
+
+/// Compares the resolved default branch against `HEAD` via `kode_git::diff_branches`.
+pub(super) fn compare_head_with_default(state: &mut WorkbenchState) -> Result<(), String> {
+    let repo = open_workspace_repo(state)?;
+    let base = kode_git::resolve_default_base_branch(&repo);
+    let diff = diff_branches(&repo, &base, "HEAD").map_err(|e| e.to_string())?;
+    let line_count = diff
+        .lines()
+        .filter(|l| {
+            (l.starts_with('+') && !l.starts_with("+++"))
+                || (l.starts_with('-') && !l.starts_with("---"))
+        })
+        .count();
+    state.shell.notice = Some(if line_count == 0 {
+        tr_args(
+            "git-compare-same",
+            &[("base", ArgValue::Str(&base)), ("target", ArgValue::Str("HEAD"))],
+        )
+    } else {
+        tr_args(
+            "git-compare-result",
+            &[
+                ("base", ArgValue::Str(&base)),
+                ("target", ArgValue::Str("HEAD")),
+                ("lines", ArgValue::Int(line_count as i64)),
+            ],
+        )
+    });
     Ok(())
 }
 
@@ -203,6 +284,55 @@ mod tests {
         assert_eq!(CommitE2Msg::decode(CommitE2Msg::StashPop.encode()), CommitE2Msg::StashPop);
         assert_eq!(CommitE2Msg::decode(CommitE2Msg::FileHistory.encode()), CommitE2Msg::FileHistory);
         assert_eq!(CommitE2Msg::decode(CommitE2Msg::ToggleBlame.encode()), CommitE2Msg::ToggleBlame);
+        assert_eq!(CommitE2Msg::decode(CommitE2Msg::CherryPickLatest.encode()), CommitE2Msg::CherryPickLatest);
+        assert_eq!(CommitE2Msg::decode(CommitE2Msg::RevertLatest.encode()), CommitE2Msg::RevertLatest);
+        assert_eq!(CommitE2Msg::decode(CommitE2Msg::CompareBranches.encode()), CommitE2Msg::CompareBranches);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compare_branches_and_revert_latest_history_work_on_real_repo() {
+        let (dir, mut state) = make_repo_state("branch-ops");
+        git(&dir, &["checkout", "-b", "feature"]);
+        fs::write(dir.join("main.rs"), "fn main() { let x = 42; }\n")
+            .unwrap_or_else(|e| panic!("write feature: {e}"));
+        git(&dir, &["add", "main.rs"]);
+        git(&dir, &["commit", "-m", "feature change"]);
+
+        let repo = GitCliRepo::open(&dir).unwrap_or_else(|e| panic!("open repo: {e}"));
+        let diff = diff_branches(&repo, "main", "feature").unwrap_or_else(|e| panic!("{e}"));
+        assert!(diff.contains("+fn main() { let x = 42; }"), "got {diff}");
+        compare_head_with_default(&mut state).unwrap_or_else(|e| panic!("{e}"));
+        let notice = state.shell.notice.as_deref().unwrap_or("");
+        assert!(notice.contains("main") && notice.contains('2'), "expected 2 diff lines excluding headers, got: {notice}");
+
+        // Verify untrusted common_dir config blocks mutations and isolates read-only diff.
+        let marker = dir.join("commit-ops-pwned.txt");
+        let marker_posix = marker.display().to_string().replace('\\', "/");
+        let evil = if cfg!(windows) {
+            format!("cmd /c echo pwned > {marker_posix}")
+        } else {
+            format!("sh -c 'echo pwned > {marker_posix}'")
+        };
+        let cfg_path = dir.join(".git/config");
+        let injected = format!(
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tfsmonitor = {evil}\n\thooksPath = .githooks\n"
+        );
+        fs::write(&cfg_path, injected).unwrap_or_else(|e| panic!("write evil cfg: {e}"));
+        load_active_file_history(&mut state).unwrap_or_else(|e| panic!("isolated file history: {e}"));
+        assert!(revert_latest_history(&mut state).is_err(), "untrusted revert MUST be blocked");
+        assert!(cherry_pick_latest_history(&mut state).is_err(), "untrusted cherry-pick MUST be blocked");
+        assert!(!marker.exists(), "fsmonitor/hook MUST NOT run via commit_ops");
+
+        // Restore clean config and verify revert succeeds when trusted.
+        fs::write(&cfg_path, "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tautocrlf = false\n")
+            .unwrap_or_else(|e| panic!("restore cfg: {e}"));
+        assert_eq!(state.shell.commit_drawers.file_history_oids.len(), 2);
+        revert_latest_history(&mut state).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            fs::read_to_string(dir.join("main.rs")).unwrap_or_default(),
+            "fn main() {}\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

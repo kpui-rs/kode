@@ -29,6 +29,7 @@ pub(crate) struct CommitDrawersState {
     pub(crate) hover_card_visible: bool,
     pub(crate) stash_entries: Vec<String>,
     pub(crate) file_history_entries: Vec<String>,
+    pub(crate) file_history_oids: Vec<String>,
 }
 
 impl CommitDrawersState {
@@ -130,16 +131,48 @@ fn emit_stash_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>, 
 }
 
 fn emit_history_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let e2 = &context.routes.commit_e2;
     let hist_lbl = tr("git-file-history-btn");
+    let cp_lbl = tr("git-cherry-pick-btn");
+    let rev_lbl = tr("git-revert-commit-btn");
+    let cmp_lbl = tr("git-compare-branches-btn");
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        text_button(
-            writer,
-            node.child(1),
-            context.styles.shell.controls.button_for(&hist_lbl, false),
-            &hist_lbl,
-            context.styles.text.body,
-            context.routes.commit_e2.bind(CommitE2Msg::FileHistory.encode()),
-        );
+        writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
+            text_button(
+                writer,
+                node.child(2),
+                context.styles.shell.controls.button_for(&hist_lbl, false),
+                &hist_lbl,
+                context.styles.text.body,
+                e2.bind(CommitE2Msg::FileHistory.encode()),
+            );
+            text_button(
+                writer,
+                node.child(3),
+                context.styles.shell.controls.button_for(&cmp_lbl, false),
+                &cmp_lbl,
+                context.styles.text.body,
+                e2.bind(CommitE2Msg::CompareBranches.encode()),
+            );
+        });
+        writer.container(node.child(6), context.styles.shell.frame.fit_row, |writer| {
+            text_button(
+                writer,
+                node.child(4),
+                context.styles.shell.controls.button_for(&cp_lbl, false),
+                &cp_lbl,
+                context.styles.text.body,
+                e2.bind(CommitE2Msg::CherryPickLatest.encode()),
+            );
+            text_button(
+                writer,
+                node.child(5),
+                context.styles.shell.controls.button_for(&rev_lbl, false),
+                &rev_lbl,
+                context.styles.text.body,
+                e2.bind(CommitE2Msg::RevertLatest.encode()),
+            );
+        });
         for (idx, line) in context.shell.commit_drawers.file_history_entries.iter().take(6).enumerate() {
             writer.text_styled(node.child(10 + idx as u64), context.styles.text.dim, line);
         }
