@@ -6,6 +6,8 @@
 
 mod audit;
 mod error;
+#[cfg_attr(not(test), allow(dead_code, reason = "Declarative plugin manifest sandbox API for extension loading"))]
+pub mod manifest_sandbox;
 mod panel;
 mod reference_plugin;
 mod rpc;
