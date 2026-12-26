@@ -243,8 +243,10 @@ fn close_veto_emits_four_categories_and_cancel_preserves_domains() {
         assert!(dialog.iter().any(|text| text.contains(&category)));
     }
     let save_label = crate::workbench_app::i18n::tr("common-close-save");
+    let dont_save_label = crate::workbench_app::i18n::tr("common-close-dont-save");
     let cancel_label = crate::workbench_app::i18n::tr("common-cancel");
     assert!(dialog.iter().any(|text| text == &save_label));
+    assert!(dialog.iter().any(|text| text == &dont_save_label));
     assert!(dialog.iter().any(|text| text == &cancel_label));
     assert!(session.controller.borrow().domain_summary().2);
 

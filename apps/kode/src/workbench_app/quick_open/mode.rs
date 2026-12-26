@@ -39,14 +39,25 @@ impl QuickOpenMode {
         }
     }
 
-    /// Strips the leading ASCII or full-width mode prefix and returns the inner filter text.
+    /// Returns whether `ch` is an ASCII or full-width prefix token matching `mode`.
+    const fn matches_mode_prefix(mode: Self, ch: char) -> bool {
+        match mode {
+            Self::Files => false,
+            Self::GoToLine => matches!(ch, ':' | '\u{ff1a}'),
+            Self::Commands => matches!(ch, '>' | '\u{ff1e}'),
+            Self::Symbols => matches!(ch, '@' | '\u{ff20}'),
+        }
+    }
+
+    /// Strips leading ASCII or full-width mode prefixes matching the active mode so
+    /// redundant typed prefixes (for example `>>Fold` in Commands mode) still match cleanly.
     #[must_use]
     pub(crate) fn strip_prefix(query: &str) -> &str {
-        let mut chars = query.chars();
-        match chars.next() {
-            Some(':' | '\u{ff1a}' | '>' | '\u{ff1e}' | '@' | '\u{ff20}') => chars.as_str(),
-            _ => query,
+        let mode = Self::from_query(query);
+        if mode == Self::Files {
+            return query;
         }
+        query.trim_start_matches(|ch| Self::matches_mode_prefix(mode, ch))
     }
 
     /// Returns the Fluent localization key for this mode pill label.
@@ -280,7 +291,52 @@ fn parse_positive_u64(text: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PathWithPosition, parse_path_with_position};
+    use super::{PathWithPosition, QuickOpenMode, parse_path_with_position};
+    use crate::workbench_app::quick_open::{QuickOpenItemKind, QuickOpenState};
+
+    #[test]
+    fn strip_prefix_collapses_redundant_matching_mode_prefixes() {
+        assert_eq!(QuickOpenMode::strip_prefix(">>Fold"), "Fold");
+        assert_eq!(QuickOpenMode::strip_prefix(">>\u{ff1e}Fold"), "Fold");
+        assert_eq!(QuickOpenMode::strip_prefix("@@render"), "render");
+        assert_eq!(QuickOpenMode::strip_prefix("@\u{ff20}render"), "render");
+        assert_eq!(QuickOpenMode::strip_prefix("::12:3"), "12:3");
+        assert_eq!(QuickOpenMode::strip_prefix(":\u{ff1a}7"), "7");
+        assert_eq!(QuickOpenMode::strip_prefix(":42:5"), "42:5");
+        assert_eq!(QuickOpenMode::strip_prefix(">:weird"), ":weird");
+        assert_eq!(QuickOpenMode::strip_prefix("src/a.rs"), "src/a.rs");
+    }
+
+    #[test]
+    fn redundant_prefix_in_active_mode_still_matches_items() {
+        let mut state = QuickOpenState::new();
+        state.open_with_mode(QuickOpenMode::Commands);
+        assert!(state.push_text(">Fold"));
+        assert_eq!(state.mode(), QuickOpenMode::Commands);
+        assert!(
+            state.items.iter().any(|item| matches!(
+                item.kind,
+                QuickOpenItemKind::Command { id: "editor.fold_all", .. }
+            )),
+            "expected >>Fold in Commands mode to match editor.fold_all, got {:?}",
+            state.items
+        );
+
+        state.open_with_mode(QuickOpenMode::Symbols);
+        state.set_active_document_context("src/lib.rs", "pub fn render_view() {}\n", 1);
+        assert!(state.push_text("@render"));
+        assert_eq!(state.mode(), QuickOpenMode::Symbols);
+        assert!(
+            state.items.iter().any(|item| item.title == "render_view"),
+            "expected @@render in Symbols mode to match render_view"
+        );
+
+        state.open_with_mode(QuickOpenMode::GoToLine);
+        state.set_active_document_context("src/lib.rs", "a\nb\nc\nd\n", 4);
+        assert!(state.push_text(":3"));
+        assert_eq!(state.mode(), QuickOpenMode::GoToLine);
+        assert_eq!(state.go_to_line.as_ref().map(|p| p.line), Ok(3));
+    }
 
     #[test]
     fn parses_path_line_col_with_drive_and_fullwidth_safety() {

@@ -30,6 +30,7 @@ impl KodeWorkbench {
             let resource_id = entry.resource_id();
             let buffer = entry.buffer();
             if buffer.is_dirty() {
+                let name = dirty_document_display_name(entry);
                 dirty_documents.push(CloseBlocker::new(
                     CloseBlockerCategory::DirtyDocument,
                     Some(document_id),
@@ -37,7 +38,7 @@ impl KodeWorkbench {
                     crate::workbench_app::i18n::tr_args(
                         "common-close-dirty-views",
                         &[
-                            ("name", kode_core::i18n::ArgValue::Str(&document_id.raw().to_string())),
+                            ("name", kode_core::i18n::ArgValue::Str(&name)),
                             ("count", kode_core::i18n::ArgValue::Int(entry.view_count() as i64)),
                         ],
                     ),
@@ -375,6 +376,19 @@ fn collect_discard_document_ids(
         }
     }
     affected.into_iter().collect()
+}
+
+/// Extracts a concise filename or fallback label for user-facing close confirmation rows.
+fn dirty_document_display_name(entry: &kode_core::services::DocumentEntry) -> String {
+    let raw = entry.display_path().trim();
+    if raw.is_empty() {
+        return format!("#{}", entry.document_id().raw());
+    }
+    raw.rsplit(['/', '\\'])
+        .next()
+        .filter(|part| !part.is_empty())
+        .unwrap_or(raw)
+        .to_owned()
 }
 
 /// Returns whether a buffer save phase still requires publication reconciliation.

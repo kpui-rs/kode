@@ -53,13 +53,14 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.end();
 }
 
-/// Emits the primary close action (discard, save, or confirm) and the cancel pill.
+/// Emits the close actions (Save & Close, Don't Save when savable, or Discard/Confirm) and Cancel.
 fn emit_actions(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     close: &crate::workbench_app::model::CloseView,
     dialog: kpui::prelude::NodeKey,
 ) {
+    let show_dont_save = close.has_dirty_documents && !close.has_unsavable_dirty;
     let (primary_key, primary_command) = if close.has_dirty_documents && close.has_unsavable_dirty {
         ("common-close-discard", Command::DiscardAndApproveClose)
     } else if close.has_dirty_documents {
@@ -68,6 +69,7 @@ fn emit_actions(
         ("common-close-confirm", Command::SaveAndApproveClose)
     };
     let primary_label = tr(primary_key);
+    let dont_save_label = tr("common-close-dont-save");
     let cancel_label = tr("common-cancel");
     writer.container(
         dialog.child(30),
@@ -85,6 +87,20 @@ fn emit_actions(
                 context.styles.text.white,
                 command_action(context, primary_command),
             );
+            if show_dont_save {
+                text_button(
+                    writer,
+                    dialog.child(33),
+                    context
+                        .styles
+                        .shell
+                        .controls
+                        .button_for(&dont_save_label, false),
+                    &dont_save_label,
+                    context.styles.text.body,
+                    command_action(context, Command::DiscardAndApproveClose),
+                );
+            }
             text_button(
                 writer,
                 dialog.child(32),
