@@ -247,7 +247,7 @@ pub(super) fn emit_replace_rows(
             },
         );
         if let Some((files, hits)) = replace.confirm_pending {
-            emit_replace_confirm(writer, context, node, actions, files, hits);
+            emit_replace_confirm(writer, context, node, replace, actions, files, hits);
         }
     }
     if let Some(status) = &replace.status_message {
@@ -267,11 +267,12 @@ pub(super) fn emit_replace_rows(
     }
 }
 
-/// Emits the inline confirmation prompt guarding global Replace All mutations.
+/// Emits the inline confirmation prompt and non-mutating before/after preview for Replace All.
 fn emit_replace_confirm(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    replace: &SearchReplaceUiState,
     actions: &SearchPanelActions,
     files: usize,
     hits: usize,
@@ -285,6 +286,24 @@ fn emit_replace_confirm(
     );
     writer.container(node.child(50), context.styles.shell.dock.commit_footer, |writer| {
         writer.text_styled(node.child(51), context.styles.text.warn, &prompt);
+        if let Some(preview) = &replace.preview {
+            let mut row_slot = 500_u64;
+            for file in preview.files.iter().take(4) {
+                writer.text_styled(
+                    node.child(row_slot),
+                    context.styles.text.dim,
+                    &file.relative_path,
+                );
+                row_slot += 1;
+                for diff in file.diffs.iter().take(2) {
+                    let before = format!("{}: - {}", diff.line, diff.before);
+                    let after = format!("{}: + {}", diff.line, diff.after);
+                    writer.text_styled(node.child(row_slot), context.styles.text.error, &before);
+                    writer.text_styled(node.child(row_slot + 1), context.styles.text.accent, &after);
+                    row_slot += 2;
+                }
+            }
+        }
         writer.container(node.child(52), context.styles.shell.frame.fit_row, |writer| {
             emit_optional_text_button(writer, context, node.child(53), &tr("search-replace-confirm"), true, actions.confirm_replace_all);
             emit_optional_text_button(writer, context, node.child(54), &tr("search-replace-cancel"), false, actions.cancel_replace_all);

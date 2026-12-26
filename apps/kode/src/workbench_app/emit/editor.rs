@@ -10,6 +10,7 @@ pub(crate) mod folding_minimap;
 mod gutter_bars;
 pub(crate) mod gutter_diff;
 pub(crate) mod gutter_diff_popup;
+pub(crate) mod guides;
 mod helpers;
 mod highlight_styles;
 mod highlights;

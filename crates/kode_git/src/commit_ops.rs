@@ -6,8 +6,25 @@
 
 use std::path::Path;
 use std::process::Command;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 use crate::{GitCliRepo, GitError, redact_sensitive_text, trust::safe_readonly_git_args};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Suppresses console-window flashing when GUI apps spawn `git.exe` on Windows.
+fn hide_console_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
 
 /// Structured outcome of a `cherry-pick` or `revert` operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +135,7 @@ pub fn safe_repo_status_isolated(
     empty_hooks_dir: &Path,
 ) -> Result<String, GitError> {
     let mut cmd = Command::new("git");
+    hide_console_window(&mut cmd);
     cmd.current_dir(repo.worktree_dir());
     cmd.args(safe_readonly_git_args(empty_hooks_dir));
     cmd.args(["status", "--porcelain=v1"]);
@@ -153,7 +171,9 @@ fn run_mutation(
     args: &[&str],
     label: &'static str,
 ) -> Result<HistoryMutationOutcome, GitError> {
-    let output = Command::new("git")
+    let mut cmd = Command::new("git");
+    hide_console_window(&mut cmd);
+    let output = cmd
         .current_dir(repo.worktree_dir())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
@@ -192,7 +212,9 @@ fn unmerged_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
 }
 
 fn run_git(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let output = Command::new("git")
+    let mut cmd = Command::new("git");
+    hide_console_window(&mut cmd);
+    let output = cmd
         .current_dir(repo.worktree_dir())
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(args)

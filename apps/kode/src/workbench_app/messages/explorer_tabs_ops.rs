@@ -285,6 +285,10 @@ fn prepare_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
         });
         return Ok(());
     }
+    let replacement = state.shell.w6.search_view.replace.replacement.clone();
+    let preview =
+        crate::search_panel::replace::preview::build_replace_preview(&snapshots, &replacement);
+    state.shell.w6.search_view.replace.preview = Some(preview);
     state.shell.w6.pending_replace_snapshots = snapshots;
     if state
         .shell
@@ -301,6 +305,7 @@ fn prepare_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
 /// Clears stale replace snapshots and dims prior results when a new search generation begins.
 pub(super) fn reset_search_replace_state(state: &mut WorkbenchState) {
     state.shell.w6.pending_replace_snapshots.clear();
+    state.shell.w6.search_view.replace.preview = None;
     state.shell.w6.search_view.begin_refresh();
 }
 

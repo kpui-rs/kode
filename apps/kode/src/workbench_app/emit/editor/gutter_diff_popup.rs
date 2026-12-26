@@ -1,9 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![allow(
-    dead_code,
-    reason = "WP-E5 Gutter Word-Diff popover emitter ready for editor F7/Shift+F7 and bar-click wiring"
-)]
 
 //! Word-Diff preview popover (`360..540px`, `RADIUS_ISLAND = 10px`) triggered by clicking
 //! a `3.0px` / `7.0px` Git gutter change bar or pressing `F7` / `Shift+F7`.
@@ -13,6 +9,7 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use super::gutter_bars::GitHunkInfo;
 use crate::workbench_app::emit::common::RenderContext;
 
+#[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::{
     GUTTER_POPUP_MAX_WIDTH_PX, GUTTER_POPUP_MIN_WIDTH_PX,
 };
@@ -27,6 +24,7 @@ pub(crate) struct GutterPopupActions {
 }
 
 /// Computes the clamped popover width strictly within `[360, 540]` px.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn compute_popup_width_px(editor_width_px: f32) -> f32 {
     (editor_width_px - 48.0).clamp(GUTTER_POPUP_MIN_WIDTH_PX, GUTTER_POPUP_MAX_WIDTH_PX)
