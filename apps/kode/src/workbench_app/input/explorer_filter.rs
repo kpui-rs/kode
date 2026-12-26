@@ -234,4 +234,52 @@ mod tests {
         assert_eq!(state.0.controller.borrow().live_tab_view_ids(), vec![ids[1]]);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn live_pointer_bridge_routes_text_and_keys_to_explorer_filter_not_editor() {
+        let dir = scratch_ws("bridge-filter");
+        let wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let mut state = ValueState(WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID));
+        let mut bridge = super::super::PointerBridgeState::default();
+        state.0.shell.activate_panel(PanelId::Project);
+        state.0.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+
+        // Opening Filter Files must capture subsequent live TextInput through pointer_bridge
+        // instead of leaking keystrokes into the Welcome/Editor document.
+        dispatch(&mut state, WorkbenchMsg::ExplorerDrag(encode_filter_toggle()));
+        let text_ev = PlatformEvent::TextInput {
+            window: WindowId::INVALID,
+            text: "alpha".to_owned(),
+        };
+        let handled = super::super::pointer_bridge::handle_text_with_ime_for_test(
+            &mut state.0,
+            "alpha",
+            false,
+        );
+        assert!(handled);
+        assert_eq!(state.0.shell.w6.explorer_filter_query, "alpha");
+        assert!(
+            state.0.controller.borrow().active_buffer().is_some_and(|b| !b.is_dirty()),
+            "Welcome/Editor buffer must remain clean while typing in Explorer filter"
+        );
+        let _ = (text_ev, &mut bridge);
+
+        // Escape through the live key router dismisses and clears the filter cleanly.
+        let esc_ev = PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: VK_ESCAPE,
+            pressed: true,
+            modifiers: 0,
+        };
+        assert!(super::super::pointer_bridge::handle_key_event_for_test(
+            &mut state.0,
+            &mut bridge,
+            &esc_ev,
+            VK_ESCAPE,
+            0,
+        ));
+        assert!(!state.0.shell.w6.explorer_filter_open);
+        assert!(state.0.shell.w6.explorer_filter_query.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

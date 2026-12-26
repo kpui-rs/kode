@@ -117,19 +117,9 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
     );
     writer.a11y(SemanticRole::Toolbar, &toolbar_a11y);
     {
-        if panel == PanelId::Project && !context.view.title.is_empty() {
-            let ws_name = super::topbar::truncate_display_units(&context.view.title, 10.0);
-            writer.container(
-                node.child(3),
-                context.styles.shell.frame.topbar_group,
-                |writer| {
-                    writer.text_styled(node.child(1), context.styles.text.title, title);
-                    writer.text_styled(node.child(4), context.styles.text.dim, &ws_name);
-                },
-            );
-        } else {
-            writer.text_styled(node.child(1), context.styles.text.title, title);
-        }
+        // Keep the Project header compact so all 7 action icons fit inside the default 268px
+        // sidebar without clipping; the workspace name already appears in the topbar and tree root.
+        writer.text_styled(node.child(1), context.styles.text.title, title);
         writer.container(
             node.child(2),
             context.styles.shell.frame.topbar_group,
