@@ -49,10 +49,14 @@ pub(crate) fn take_logs() -> Vec<LogEntry> {
     )
 }
 
-/// Backs up a corrupt config file to `<path>.corrupt.bak` and records the recovery log entry.
+/// Copies a corrupt config file to `<path>.corrupt.bak` while leaving the original untouched.
 pub(crate) fn recover_corrupt_settings_file(path: &Path, error: &str) -> Option<PathBuf> {
-    match backup_corrupt_jsonc(path) {
-        Ok(Some(bak)) => {
+    if !path.is_file() {
+        return None;
+    }
+    let bak = PathBuf::from(format!("{}.corrupt.bak", path.display()));
+    match fs::copy(path, &bak) {
+        Ok(_) => {
             record_log(
                 LogLevel::Warn,
                 "settings-recovery",
@@ -60,7 +64,6 @@ pub(crate) fn recover_corrupt_settings_file(path: &Path, error: &str) -> Option<
             );
             Some(bak)
         }
-        Ok(None) => None,
         Err(io_err) => {
             record_log(
                 LogLevel::Error,
