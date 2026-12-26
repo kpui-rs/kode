@@ -185,6 +185,8 @@ fn launch_gui(
         None
     };
     ensure_isolated_user_data_dir(isolation, guard_reason)?;
+    // Set explicit Windows AppUserModelID before creating any HWND for clean taskbar grouping.
+    let _ = kpui::host::set_app_user_model_id("Kode.Editor");
     if let Some(dir) = params.user_data_dir {
         let _ = kode_core::workbench::set_user_data_dir_override(dir);
     }
