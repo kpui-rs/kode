@@ -241,7 +241,7 @@ fn wp_h3_all_settings_controls_mutate_real_state() {
         st.0.shell.settings.v5.font_config.family,
         MONO_FONT_PRESETS[3]
     );
-    assert_eq!(st.0.shell.settings.font_size, 18);
+    assert_eq!(st.0.shell.settings.font_size, FONT_SIZE_PRESETS[4]);
     assert!(!st.0.shell.settings.v5.font_config.ligatures);
     assert_eq!(st.0.shell.settings.v5.ui_density, UiDensity::Compact);
     assert!(!st.0.shell.settings.v5.modules.git);

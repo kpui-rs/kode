@@ -65,7 +65,8 @@ fn settings_card_clamps_gracefully_at_480_by_360() {
     );
     let card = subtree(&session, key("kode/settings/card"));
     assert!(!card.is_empty());
-    assert!(texts(&session, &card).iter().any(|text| text == "外观"));
+    let appearance = crate::workbench_app::i18n::tr("settings-cat-appearance");
+    assert!(texts(&session, &card).iter().any(|text| text == &appearance));
     assert!(session.runtime.frame_plan().viewport().width.0 > 0);
     assert!(session.runtime.frame_plan().viewport().height.0 > 0);
 }

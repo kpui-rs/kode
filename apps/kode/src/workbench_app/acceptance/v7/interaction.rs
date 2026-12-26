@@ -127,21 +127,23 @@ fn settings_overlay_lists_all_nine_categories() {
     );
     let card = subtree(&session, key("kode/settings/card"));
     let labels = texts(&session, &card);
-    for category in [
-        "外观",
-        "编辑器",
-        "终端",
-        "快捷键",
-        "搜索",
-        "Git",
-        "LSP",
-        "插件",
-        "关于",
+    for key_name in [
+        "settings-cat-appearance",
+        "settings-cat-editor",
+        "settings-cat-terminal",
+        "settings-cat-keys",
+        "settings-cat-files",
+        "settings-cat-plugins",
+        "settings-cat-about",
     ] {
+        let category = crate::workbench_app::i18n::tr(key_name);
         assert!(
-            labels.iter().any(|text| text == category),
+            labels.iter().any(|text| text == &category),
             "missing {category}"
         );
+    }
+    for literal in ["Git", "LSP"] {
+        assert!(labels.iter().any(|text| text == literal), "missing {literal}");
     }
 }
 
@@ -155,8 +157,10 @@ fn bottom_headers_never_share_cross_tool_tabs() {
         .unwrap_or_else(|error| panic!("Git open failed: {error}"));
     let git = texts(&session, &subtree(&session, key("kode/bottom").child(2)));
     assert!(git.iter().any(|text| text == "Git"));
-    assert!(git.iter().any(|text| text == "日志"));
-    assert!(git.iter().any(|text| text == "控制台"));
+    let log_lbl = crate::workbench_app::i18n::tr("terminal-bottom-log");
+    let console_lbl = crate::workbench_app::i18n::tr("terminal-bottom-console");
+    assert!(git.iter().any(|text| text == &log_lbl));
+    assert!(git.iter().any(|text| text == &console_lbl));
     for forbidden in ["Terminal", "Problems", "Output", "终端", "问题", "输出"] {
         assert!(
             !git.iter().any(|text| text == forbidden),
@@ -168,26 +172,31 @@ fn bottom_headers_never_share_cross_tool_tabs() {
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
         .unwrap_or_else(|error| panic!("Terminal open failed: {error}"));
     let terminal = texts(&session, &subtree(&session, key("kode/bottom").child(2)));
-    assert!(terminal.iter().any(|text| text == "终端"));
+    let terminal_lbl = crate::workbench_app::i18n::tr("common-panel-terminal");
+    assert!(terminal.iter().any(|text| text == &terminal_lbl));
     assert!(
         !terminal
             .iter()
-            .any(|text| text == "日志" || text == "控制台")
+            .any(|text| text == &log_lbl || text == &console_lbl)
     );
 
     session
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Problems))
         .unwrap_or_else(|error| panic!("Problems open failed: {error}"));
     let problems = texts(&session, &subtree(&session, key("kode/bottom").child(2)));
-    assert!(problems.iter().any(|text| text == "问题"));
-    assert!(problems.iter().any(|text| text == "当前文件"));
-    assert!(problems.iter().any(|text| text == "项目"));
+    let problems_lbl = crate::workbench_app::i18n::tr("common-panel-problems");
+    let current_file_lbl = crate::workbench_app::i18n::tr("terminal-bottom-current-file");
+    let project_lbl = crate::workbench_app::i18n::tr("terminal-bottom-project");
+    assert!(problems.iter().any(|text| text == &problems_lbl));
+    assert!(problems.iter().any(|text| text == &current_file_lbl));
+    assert!(problems.iter().any(|text| text == &project_lbl));
 
     session
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Output))
         .unwrap_or_else(|error| panic!("Output open failed: {error}"));
     let output = texts(&session, &subtree(&session, key("kode/bottom").child(2)));
-    assert!(output.iter().any(|text| text == "输出"));
+    let output_lbl = crate::workbench_app::i18n::tr("common-panel-output");
+    assert!(output.iter().any(|text| text == &output_lbl));
 }
 
 #[test]

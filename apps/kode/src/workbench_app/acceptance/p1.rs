@@ -33,20 +33,25 @@ fn p1_settings_nine_categories_and_jsonc_preservation() {
         &session,
         &subtree(&session, key("kode/settings/card").child(2).child(1)),
     );
-    for expected in [
-        "外观",
-        "编辑器",
-        "终端",
-        "快捷键",
-        "搜索",
-        "Git",
-        "LSP",
-        "插件",
-        "关于",
+    for key_name in [
+        "settings-cat-appearance",
+        "settings-cat-editor",
+        "settings-cat-terminal",
+        "settings-cat-keys",
+        "settings-cat-files",
+        "settings-cat-plugins",
+        "settings-cat-about",
     ] {
+        let expected = crate::workbench_app::i18n::tr(key_name);
         assert!(
-            sidebar.iter().any(|item| item == expected),
+            sidebar.iter().any(|item| item == &expected),
             "missing category {expected} in {sidebar:?}"
+        );
+    }
+    for literal in ["Git", "LSP"] {
+        assert!(
+            sidebar.iter().any(|item| item == literal),
+            "missing category {literal} in {sidebar:?}"
         );
     }
 
@@ -58,8 +63,11 @@ fn p1_settings_nine_categories_and_jsonc_preservation() {
         .unwrap_or_else(|e| panic!("{e}"));
     let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
     assert!(state.0.shell.settings.word_wrap);
-    // Kode v5 default code font size is 16px, so incrementing once yields 17px.
-    assert_eq!(state.0.shell.settings.font_size, 17);
+    // Increment once from the configured default code font size (currently 13px).
+    assert_eq!(
+        state.0.shell.settings.font_size,
+        crate::workbench_app::shell_state::statusbar_prefs::DEFAULT_CODE_FONT_SIZE_PX + 1
+    );
     assert!(
         state
             .0

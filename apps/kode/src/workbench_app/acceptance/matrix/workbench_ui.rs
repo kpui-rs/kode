@@ -448,11 +448,7 @@ fn a22_keyboard_and_click_workbench_routing() {
             .open_popup,
         Some(PopupKind::Menu)
     );
-    assert!(
-        texts(&session, &subtree(&session, key("kode/popup/menu")))
-            .iter()
-            .any(|text| text == "新建文件")
-    );
+    assert!(texts(&session, &subtree(&session, key("kode/popup/menu"))).iter().any(|text| text == &crate::workbench_app::i18n::tr("cmd-file-new")));
     session
         .dispatch_message(WorkbenchMsg::CloseOverlays)
         .unwrap_or_else(|error| panic!("{error}"));

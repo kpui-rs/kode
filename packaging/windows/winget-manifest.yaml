@@ -1,0 +1,19 @@
+# @author kongweiguang
+PackageIdentifier: kongweiguang.Kode
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: kongweiguang
+PackageName: Kode
+License: GPL-3.0-or-later
+ShortDescription: Lightweight native Windows code editor built on KPUI
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: kode.exe
+        PortableCommandAlias: kode
+    InstallerUrl: https://github.com/kongweiguang/kode/releases/download/v0.1.0/kode-x64-portable.zip
+    InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+ManifestType: singleton
+ManifestVersion: 1.6.0

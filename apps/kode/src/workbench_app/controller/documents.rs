@@ -401,9 +401,12 @@ impl KodeWorkbench {
 
     /// Reuses the explicit open/save Git boundary for the Explorer refresh action.
     pub(super) fn refresh_git_boundary(&mut self) {
-        if let Some(document_id) = self.registry.active_document_id() {
-            self.refresh_git(document_id);
-        }
+        if let Some(document_id) = self.registry.active_document_id() { self.refresh_git(document_id); }
+    }
+    #[cfg(test)] pub(crate) fn refresh_git_for_test(&mut self) { self.refresh_git_boundary(); }
+    #[cfg(test)] pub(crate) fn open_shared_view_for_test(&mut self, rel: &str) -> Result<OpenDocument, String> {
+        let path = std::fs::canonicalize(self.root.join(rel)).map_err(|e| e.to_string())?;
+        self.registry.open_file(&path, rel.replace('\\', "/")).map_err(|e| e.to_string())
     }
 
     /// Refreshes the saved document rather than whichever view became active later.

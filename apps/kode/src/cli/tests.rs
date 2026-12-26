@@ -68,6 +68,7 @@ fn parses_wait_diff_help_and_renderer_flags() {
             diff: None,
             wait: true,
             new_window: false,
+            safe_mode: false,
             renderer: Some(RenderBackendPreference::Cpu),
             user_data_dir: Some(PathBuf::from("scratch/udd")),
         })
@@ -77,6 +78,7 @@ fn parses_wait_diff_help_and_renderer_flags() {
             "--diff".to_owned(),
             "left.rs".to_owned(),
             "right.rs".to_owned(),
+            "--safe-mode".to_owned(),
         ]),
         Ok(CliMode::Launch {
             targets: Vec::new(),
@@ -86,6 +88,7 @@ fn parses_wait_diff_help_and_renderer_flags() {
             }),
             wait: false,
             new_window: false,
+            safe_mode: true,
             renderer: None,
             user_data_dir: None,
         })

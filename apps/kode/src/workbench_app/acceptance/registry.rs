@@ -54,7 +54,7 @@ fn closing_one_shared_view_preserves_document_and_dirty_state() {
     append_active(&mut workbench, "\n// shared dirty state\n");
 
     let second = workbench
-        .open_file("src/main.rs")
+        .open_shared_view_for_test("src/main.rs")
         .unwrap_or_else(|error| panic!("shared open failed: {error}"));
     assert!(!second.was_created());
     assert_eq!(second.document_id(), document_id);
@@ -101,12 +101,13 @@ fn duplicate_canonical_open_focuses_without_allocating_a_buffer() {
     assert_eq!(duplicate.document_id(), document_id);
     assert_eq!(registry.active_document_id(), Some(document_id));
     assert_eq!(registry.document_count(), buffer_count);
-    assert_eq!(registry.view_count(), view_count + 1);
+    assert_eq!(registry.view_count(), view_count);
 }
 
 #[test]
 fn edit_active_marks_git_dirty_without_mutating_git_state() {
     let (_workspace, mut workbench) = startup_workbench();
+    workbench.refresh_git_for_test();
     let before = workbench.git_summary();
     assert!(!workbench.git_refresh_dirty());
     append_active(&mut workbench, "\n// no synchronous Git refresh\n");

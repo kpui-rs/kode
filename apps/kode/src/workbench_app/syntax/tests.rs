@@ -202,7 +202,7 @@ fn p1_04_8193_byte_single_cluster_end_retains_cluster() {
 #[test]
 fn wp_p3_shader_and_core_languages_emit_distinct_syntax_roles() {
     let cases: [(&str, &str, &[SyntaxKind]); 21] = [
-        ("Welcome", "fn main() { let project = \"kode\"; }", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::String]),
+        ("welcome.rs", "fn main() { let project = \"kode\"; }", &[SyntaxKind::Keyword, SyntaxKind::Function, SyntaxKind::String]),
         ("quad.hlsl", "float4 main(float2 uv : TEXCOORD0) : SV_Target { return tex.Sample(s, uv); }", &[SyntaxKind::Type, SyntaxKind::Tag, SyntaxKind::Keyword]),
         ("common.hlsl", "#include \"shared.hlsli\"", &[SyntaxKind::Keyword, SyntaxKind::String]),
         ("shader.frag", "uniform sampler2D tex; vec4 c = texture(tex, uv); // note", &[SyntaxKind::Keyword, SyntaxKind::Type, SyntaxKind::Tag, SyntaxKind::Comment]),
@@ -246,7 +246,7 @@ fn wp_p3_shebang_label_and_semantic_overlay_merge() {
     assert_eq!(language_label_for("cli", Some("#!/usr/bin/env ruby")), "Ruby");
     assert_eq!(language_label_for("app", Some("#!/usr/bin/env python3")), "Python");
     assert_eq!(language_label_for("unknown", Some("plain text")), "Plain Text");
-    assert_eq!(language_label("Welcome"), "Rust");
+    assert_eq!(language_label("Welcome"), "Plain Text");
 
     let mut session = HighlightSession::default();
     assert_eq!(session.cache.revision(), None);

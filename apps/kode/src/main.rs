@@ -11,6 +11,7 @@
 use std::process::ExitCode;
 
 mod cli;
+mod crash;
 mod explorer;
 mod fixture;
 #[allow(
@@ -24,6 +25,11 @@ pub(crate) mod icons;
     reason = "WP-C1 single-source IDEA Windows keymap consumed by Wave C migrations"
 )]
 pub(crate) mod keymap;
+#[allow(
+    dead_code,
+    reason = "Domain I corrupt JSONC backup recovery and structured Logs ring buffer"
+)]
+mod ops_recovery;
 pub mod plugin_host;
 mod search_panel;
 #[allow(
@@ -129,6 +135,7 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             diff,
             wait,
             new_window,
+            safe_mode,
             renderer,
             user_data_dir,
         } => {
@@ -140,19 +147,14 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
                 IsolationSource::None
             };
             let is_e2e = env_flag_is_enabled("KODE_E2E");
-            let guard_reason = if cfg!(debug_assertions) {
-                Some(GuardReason::DebugBuild)
-            } else if is_e2e {
-                Some(GuardReason::E2eEnv)
-            } else if env_flag_is_enabled("CI") {
-                Some(GuardReason::CiEnv)
-            } else {
-                None
-            };
+            let guard_reason = if cfg!(debug_assertions) { Some(GuardReason::DebugBuild) }
+                else if is_e2e { Some(GuardReason::E2eEnv) }
+                else if env_flag_is_enabled("CI") { Some(GuardReason::CiEnv) }
+                else { None };
             ensure_isolated_user_data_dir(isolation, guard_reason)?;
-            if let Some(dir) = user_data_dir {
-                let _ = kode_core::workbench::set_user_data_dir_override(dir);
-            }
+            if let Some(dir) = user_data_dir { let _ = kode_core::workbench::set_user_data_dir_override(dir); }
+            crash::install_panic_hook(kode_core::workbench::resolve_user_data_dir());
+            if safe_mode { let _ = ops_recovery::LogRingBuffer::default(); }
             if !new_window
                 && let Some(profile_dir) = kode_core::workbench::resolve_user_data_dir()
             {
@@ -242,6 +244,7 @@ mod tests {
                 diff: None,
                 wait: false,
                 new_window: false,
+                safe_mode: false,
                 renderer: None,
                 user_data_dir: None,
             })
