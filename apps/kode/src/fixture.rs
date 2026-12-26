@@ -315,23 +315,8 @@ pub(crate) fn run_native_workbench_with_launch(
                 eprintln!("[kode-perf] startup first frame exceeded 300ms budget: {first_frame_ms:.2}ms");
             }
         }
-        // Defer workspace scanning, entry-file probing, and Git discovery until frame 0 is live.
-        // Restored session tabs already mark `entry_file_opened` inside `initial_state()`.
-        if let Ok(mut controller) = session.controller.try_borrow_mut() {
-            let _ = controller.apply_launch_intent(intent);
-            controller.start_background_hydration();
-        }
-        let ipc_mode = if std::env::var("KODE_E2E")
-            .is_ok_and(|v| {
-                let t = v.trim();
-                !t.is_empty() && t != "0" && !t.eq_ignore_ascii_case("false")
-            }) {
-            crate::cli::InstanceMode::E2e
-        } else {
-            crate::cli::InstanceMode::User
-        };
-        let _ipc_server = kode_core::workbench::resolve_user_data_dir()
-            .and_then(|dir| crate::cli::SingleInstanceServer::start(&dir, ipc_mode).ok());
+        apply_launch_and_hydrate(&session, intent);
+        let _ipc_server = crate::cli::SingleInstanceServer::start_for_current_env();
         let loop_res = session
             .runtime
             .run_until_close()
@@ -340,6 +325,25 @@ pub(crate) fn run_native_workbench_with_launch(
             controller.save_default_session(&st.0.shell, &st.0.w10);
         }
         loop_res
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn apply_launch_and_hydrate<H: HitTestHostExt>(
+    session: &WorkbenchSession<H>,
+    intent: &crate::workbench_app::controller::cli_launch::LaunchIntent,
+) {
+    let opened = session
+        .controller
+        .try_borrow_mut()
+        .map(|mut c| {
+            let opened = c.apply_launch_intent(intent).unwrap_or(false);
+            c.start_background_hydration();
+            opened
+        })
+        .unwrap_or(false);
+    if opened && let (Ok(c), Ok(st)) = (session.controller.try_borrow(), session.runtime.state()) {
+        c.save_default_session(&st.0.shell, &st.0.w10);
     }
 }
 

@@ -16,6 +16,7 @@ mod git_log;
 mod p1_services;
 mod search_replace;
 mod session_host;
+pub(crate) use session_host::{msg_affects_session, persist_default_session};
 pub(crate) mod split_groups;
 mod startup;
 mod view;

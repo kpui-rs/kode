@@ -20,6 +20,7 @@ pub(crate) fn reduce_workbench(
     transaction: &mut Tx,
 ) -> Result<(), ReduceError> {
     hydrate_startup_settings(&mut state.0);
+    let persist = crate::workbench_app::controller::msg_affects_session(&message);
     let result = match message {
         message @ (WorkbenchMsg::ToggleLeftPanel(_)
         | WorkbenchMsg::ToggleRightPanel(_)
@@ -92,7 +93,7 @@ pub(crate) fn reduce_workbench(
             },
         },
     };
-    if let Err(error) = result { state.0.shell.notice = Some(error); }
+    if let Err(error) = result { state.0.shell.notice = Some(error); } else if persist { crate::workbench_app::controller::persist_default_session(&state.0); }
     state.0.shell.notifications.bridge_legacy_notice(state.0.shell.notice.as_deref(), super::feedback::current_epoch_ms());
     let diff_toolbar = state.0.controller.try_borrow().is_ok_and(|c| c.is_diff_toolbar_active());
     state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
