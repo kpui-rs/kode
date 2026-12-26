@@ -290,19 +290,7 @@ pub(super) fn emit_tab_in_pane(
     writer.begin_container(node, style);
     window::apply_locked_tab_width(writer, tab_ui.scroll.locked_tab_width_px);
     writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
-    writer.on_pointer_down(
-        context
-            .routes
-            .tab_rail_action
-            .bind(pack_tab_rail_action(TAB_RAIL_DRAG_BEGIN_TAG, tab.view_id.raw())),
-    );
-    writer.on_pointer_enter(
-        context
-            .routes
-            .tab_rail_action
-            .bind(pack_tab_rail_action(TAB_RAIL_DRAG_OVER_TAG, tab.view_id.raw())),
-    );
-    writer.on_pointer_up(context.routes.tab_rail_action.bind(TAB_RAIL_DRAG_END));
+    attach_tab_drag_routes(writer, context, tab.view_id.raw());
     writer.a11y(SemanticRole::TabItem, &localized_label);
     if let Some(action) = secondary_action {
         writer.on_secondary_click(action);
@@ -350,6 +338,23 @@ pub(super) fn emit_tab_in_pane(
     writer.begin_container(node.child(TAB_UNDERLINE_CHILD), underline);
     writer.end();
     writer.end();
+}
+
+/// Binds pointer-down/enter/up drag-reorder routes onto one tab header.
+fn attach_tab_drag_routes(writer: &mut SlotWriter, context: &RenderContext<'_>, view_raw: u64) {
+    writer.on_pointer_down(
+        context
+            .routes
+            .tab_rail_action
+            .bind(pack_tab_rail_action(TAB_RAIL_DRAG_BEGIN_TAG, view_raw)),
+    );
+    writer.on_pointer_enter(
+        context
+            .routes
+            .tab_rail_action
+            .bind(pack_tab_rail_action(TAB_RAIL_DRAG_OVER_TAG, view_raw)),
+    );
+    writer.on_pointer_up(context.routes.tab_rail_action.bind(TAB_RAIL_DRAG_END));
 }
 
 /// Emits the reusable `16x16` right slot obeying the pinned+dirty dot rule.
