@@ -33,6 +33,7 @@ pub(crate) mod telemetry;
 mod terminal;
 pub(crate) mod theme;
 mod util;
+pub(crate) mod window_domain;
 
 #[cfg(test)]
 mod acceptance;
