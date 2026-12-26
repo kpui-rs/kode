@@ -1,0 +1,76 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Domain B intelligence cache attached to [`super::LspBridge`].
+//!
+//! Stores decoded LSP inlay hints, hierarchical document symbols, and persistent Outline fold/filter
+//! state so `emit/project/outline.rs` upgrades seamlessly from local AST symbols to live LSP trees.
+
+use std::collections::BTreeSet;
+
+use kode_lsp::{
+    CompletionEditItem, CompletionPopupState, CompletionSuppressed, InlayHintItem,
+    LspDocumentSymbol, hints_for_line, rank_completion_items,
+};
+
+/// Cached LSP intelligence projections retained across frames for the active document.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LspIntelligenceCache {
+    pub(crate) inlay_hints: Vec<InlayHintItem>,
+    pub(crate) inlay_doc_rev: u64,
+    pub(crate) document_symbols: Vec<LspDocumentSymbol>,
+    pub(crate) symbols_doc_rev: u64,
+    pub(crate) outline_filter: String,
+    pub(crate) outline_collapsed: BTreeSet<String>,
+}
+
+impl LspIntelligenceCache {
+    /// Replaces cached inlay hints with a newer decoded batch.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Populated by async textDocument/inlayHint responses"))]
+    pub(crate) fn set_inlay_hints(&mut self, doc_rev: u64, hints: Vec<InlayHintItem>) {
+        if doc_rev >= self.inlay_doc_rev {
+            self.inlay_doc_rev = doc_rev;
+            self.inlay_hints = hints;
+        }
+    }
+
+    /// Returns inlay hints anchored on 1-based `line` without shifting caret offsets.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Consumed by editor inline ghost-hint emitter"))]
+    #[must_use]
+    pub(crate) fn inlay_hints_for_line(&self, line_1based: u64) -> Vec<&InlayHintItem> {
+        hints_for_line(&self.inlay_hints, line_1based)
+    }
+
+    /// Replaces cached LSP `DocumentSymbol` nodes while preserving Outline fold state.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Populated by async textDocument/documentSymbol responses"))]
+    pub(crate) fn set_document_symbols(&mut self, doc_rev: u64, symbols: Vec<LspDocumentSymbol>) {
+        if doc_rev >= self.symbols_doc_rev {
+            self.symbols_doc_rev = doc_rev;
+            self.document_symbols = symbols;
+        }
+    }
+
+    /// Clears per-document caches when switching workspaces or closing the active document.
+    pub(crate) fn clear_document(&mut self) {
+        self.inlay_hints.clear();
+        self.inlay_doc_rev = 0;
+        self.document_symbols.clear();
+        self.symbols_doc_rev = 0;
+    }
+}
+
+/// Fuzzy-ranks completion candidates and enforces strict IME composition isolation before opening.
+pub(crate) fn open_ranked_completion(
+    popup: &mut CompletionPopupState,
+    version: u64,
+    mut items: Vec<CompletionEditItem>,
+    prefix: &str,
+    ime_composing: bool,
+) -> Result<(), CompletionSuppressed> {
+    if ime_composing {
+        popup.close();
+        return Err(CompletionSuppressed::ImeComposing);
+    }
+    rank_completion_items(&mut items, prefix);
+    popup.open(version, items, false)
+}

@@ -3,6 +3,8 @@
 
 //! Thin workbench coordinator bridging Wave 9 `kode_lsp` intelligence into `kode`.
 
+pub(crate) mod intelligence;
+
 use std::path::Path;
 use std::time::Instant;
 
@@ -144,6 +146,7 @@ pub(crate) struct LspBridge {
     indexing: bool,
     last_fault: Option<String>,
     completion_requests_sent: u64,
+    intel: intelligence::LspIntelligenceCache,
 }
 
 impl LspBridge {
@@ -166,6 +169,7 @@ impl LspBridge {
             indexing: false,
             last_fault: None,
             completion_requests_sent: 0,
+            intel: intelligence::LspIntelligenceCache::default(),
         }
     }
 
@@ -281,6 +285,7 @@ impl LspBridge {
         self.server_running = false;
         self.indexing = false;
         self.last_fault = None;
+        self.intel.clear_document();
         self.close_popups();
     }
 
@@ -337,6 +342,39 @@ impl LspBridge {
         self.completion_requests_sent = self.completion_requests_sent.saturating_add(1);
         let ver = self.fences.active_version();
         let _ = self.completion.open(ver, items, false);
+    }
+
+    /// Fuzzy-ranks and opens completions while strictly suppressing UI during IME composition.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Used by fuzzy LSP completion trigger path"))]
+    pub(crate) fn request_ranked_completion(
+        &mut self,
+        items: Vec<kode_lsp::CompletionEditItem>,
+        prefix: &str,
+        ime_composing: bool,
+    ) -> Result<(), CompletionSuppressed> {
+        let ver = self.fences.active_version();
+        let res = intelligence::open_ranked_completion(
+            &mut self.completion,
+            ver,
+            items,
+            prefix,
+            ime_composing,
+        );
+        if res.is_ok() {
+            self.completion_requests_sent = self.completion_requests_sent.saturating_add(1);
+        }
+        res
+    }
+
+    /// Returns the cached Domain B LSP intelligence store (inlay hints, document symbols, outline).
+    pub(crate) const fn intel(&self) -> &intelligence::LspIntelligenceCache {
+        &self.intel
+    }
+
+    /// Mutably accesses the cached Domain B LSP intelligence store.
+    #[cfg_attr(not(test), allow(dead_code, reason = "Populated by async LSP response polling"))]
+    pub(crate) const fn intel_mut(&mut self) -> &mut intelligence::LspIntelligenceCache {
+        &mut self.intel
     }
 
     /// Returns how many completion requests have been dispatched since creation.
