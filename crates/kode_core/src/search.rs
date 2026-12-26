@@ -15,6 +15,8 @@ mod walk;
 mod worker;
 
 #[cfg(test)]
+mod parallel_tests;
+#[cfg(test)]
 mod tests;
 
 pub use engine::{GlobalSearchEngine, SearchError, SearchSource, SearchSubscription};

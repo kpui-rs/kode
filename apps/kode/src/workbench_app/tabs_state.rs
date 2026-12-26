@@ -232,6 +232,7 @@ impl ClosedTabStack {
 pub(crate) struct NavigationHistory {
     back: Vec<(PathBuf, u32, u32)>,
     forward: Vec<(PathBuf, u32, u32)>,
+    last_edit: Option<(PathBuf, u32, u32)>,
 }
 
 impl NavigationHistory {
@@ -240,7 +241,18 @@ impl NavigationHistory {
         Self {
             back: Vec::new(),
             forward: Vec::new(),
+            last_edit: None,
         }
+    }
+
+    /// Records the most recent edit coordinate for quick jump-back navigation.
+    pub(crate) fn record_edit(&mut self, path: PathBuf, cursor: (u32, u32)) {
+        self.last_edit = Some((path, cursor.0, cursor.1));
+    }
+
+    /// Returns the most recently recorded edit location, if any.
+    pub(crate) fn last_edit_location(&self) -> Option<&(PathBuf, u32, u32)> {
+        self.last_edit.as_ref()
     }
 
     /// Records a location jump and clears the forward stack (bounded to `MAX_NAV_HISTORY`).

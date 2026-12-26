@@ -200,6 +200,19 @@ pub(crate) fn sync_quick_open_after_workspace_switch(
     ));
 }
 
+/// Captures the current active file and scroll/caret location onto `nav_history` before a jump.
+pub(crate) fn record_current_nav_origin(state: &mut WorkbenchState) {
+    let origin = state.controller.try_borrow().ok().and_then(|c| {
+        let vid = c.active_view_id()?;
+        let path = c.display_path_for_view(vid)?;
+        let vs = c.active_view_state();
+        Some((std::path::PathBuf::from(path), vs.scroll_line as u32, vs.scroll_col as u32))
+    });
+    if let Some((path, line, col)) = origin {
+        state.shell.w6.tabs_ui.nav_history.record(path, (line, col));
+    }
+}
+
 /// Applies one accepted Quick Open entry across Files, Go-to-Line, Commands, and Symbols.
 #[allow(
     clippy::too_many_lines,
@@ -209,8 +222,18 @@ pub(crate) fn apply_quick_open_accept(
     state: &mut WorkbenchState,
     accepted: QuickOpenAccept,
 ) -> Result<(), String> {
+    if matches!(
+        accepted,
+        QuickOpenAccept::OpenFile { .. }
+            | QuickOpenAccept::OpenFileAt { .. }
+            | QuickOpenAccept::GoToLine { .. }
+            | QuickOpenAccept::GoToSymbol { .. }
+    ) {
+        record_current_nav_origin(state);
+    }
     match accepted {
         QuickOpenAccept::OpenFile { path } => {
+            state.shell.w6.quick_open.mru.record_file(&path);
             state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
             super::reduce::with_controller(state, |c| {
@@ -219,6 +242,7 @@ pub(crate) fn apply_quick_open_accept(
             })
         }
         QuickOpenAccept::OpenFileAt { path, line, col } => {
+            state.shell.w6.quick_open.mru.record_file(&path);
             state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
             let mut next_scroll = state.shell.editor_scroll_line;
@@ -231,7 +255,7 @@ pub(crate) fn apply_quick_open_accept(
             state.shell.editor_scroll_line = next_scroll;
             Ok(())
         }
-        QuickOpenAccept::GoToLine { line, col } => {
+        QuickOpenAccept::GoToLine { line, col } | QuickOpenAccept::GoToSymbol { line, col, .. } => {
             state.shell.active_input = ActiveInput::Editor;
             let mut next_scroll = state.shell.editor_scroll_line;
             super::reduce::with_controller(state, |c| {
@@ -242,59 +266,28 @@ pub(crate) fn apply_quick_open_accept(
             state.shell.editor_scroll_line = next_scroll;
             Ok(())
         }
-        QuickOpenAccept::GoToSymbol { line, col, .. } => {
-            state.shell.active_input = ActiveInput::Editor;
-            let mut next_scroll = state.shell.editor_scroll_line;
-            super::reduce::with_controller(state, |c| {
-                c.jump_to_line_col(line.saturating_sub(1), col.saturating_sub(1));
-                next_scroll = c.active_view_state().scroll_line;
-                Ok(())
-            })?;
-            state.shell.editor_scroll_line = next_scroll;
-            Ok(())
-        }
-        QuickOpenAccept::RunCommand { action, .. } => match action {
-            QuickOpenAction::SwitchMode(next_mode) => {
-                open_quick_open(state, next_mode);
-                Ok(())
-            }
+        QuickOpenAccept::RunCommand { id, action } => {
+            state.shell.w6.quick_open.mru.record_command(id);
+            match action {
+            QuickOpenAction::SwitchMode(next_mode) => { open_quick_open(state, next_mode); Ok(()) }
             QuickOpenAction::OpenFindInFile => {
                 let mut find = state.shell.w6.find_replace.clone();
-                find.open_find();
-                find.sync_to_w6(state);
-                state.shell.w6.find_replace = find;
-                state.shell.active_input = ActiveInput::EditorFind;
+                find.open_find(); find.sync_to_w6(state);
+                state.shell.w6.find_replace = find; state.shell.active_input = ActiveInput::EditorFind;
                 Ok(())
             }
             QuickOpenAction::OpenReplaceInFile => {
                 let mut find = state.shell.w6.find_replace.clone();
-                find.open_replace();
-                find.sync_to_w6(state);
-                state.shell.w6.find_replace = find;
-                state.shell.active_input = ActiveInput::EditorFind;
+                find.open_replace(); find.sync_to_w6(state);
+                state.shell.w6.find_replace = find; state.shell.active_input = ActiveInput::EditorFind;
                 Ok(())
             }
-            QuickOpenAction::SetThemeDark => {
-                state.shell.theme = crate::workbench_app::theme::UiTheme::Dark;
-                Ok(())
-            }
-            QuickOpenAction::SetThemeLight => {
-                state.shell.theme = crate::workbench_app::theme::UiTheme::Light;
-                Ok(())
-            }
-            QuickOpenAction::Undo => super::reduce::with_controller(state, |c| {
-                let _ = c.undo_active()?;
-                Ok(())
-            }),
-            QuickOpenAction::Redo => super::reduce::with_controller(state, |c| {
-                let _ = c.redo_active()?;
-                Ok(())
-            }),
+            QuickOpenAction::SetThemeDark => { state.shell.theme = crate::workbench_app::theme::UiTheme::Dark; Ok(()) }
+            QuickOpenAction::SetThemeLight => { state.shell.theme = crate::workbench_app::theme::UiTheme::Light; Ok(()) }
+            QuickOpenAction::Undo => super::reduce::with_controller(state, |c| { let _ = c.undo_active()?; Ok(()) }),
+            QuickOpenAction::Redo => super::reduce::with_controller(state, |c| { let _ = c.redo_active()?; Ok(()) }),
             QuickOpenAction::CloseActiveTab => super::reduce::with_controller(state, |c| {
-                if let Some(vid) = c.active_view_id() {
-                    c.close_view(vid)?;
-                }
-                Ok(())
+                if let Some(vid) = c.active_view_id() { c.close_view(vid)?; } Ok(())
             }),
             QuickOpenAction::ToggleRightDock => {
                 state.shell.right.open = !state.shell.right.open;
@@ -318,7 +311,8 @@ pub(crate) fn apply_quick_open_accept(
                 }
                 Ok(())
             }
-        },
+            }
+        }
     }
 }
 

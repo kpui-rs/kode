@@ -85,6 +85,11 @@ pub(crate) fn build_grouped_rows<'a>(
     let owned_filtered: Vec<SearchHit> = filtered_refs.into_iter().cloned().collect();
     let summaries = summarize_search_groups(&owned_filtered);
     let groups = group_search_hits(&owned_filtered);
+    // Index original hits once in O(N log N) so grouped row reconstruction stays linear.
+    let mut hit_lookup: BTreeMap<(String, u64, u64, &str), &SearchHit> = BTreeMap::new();
+    for hit in hits {
+        hit_lookup.entry((normalize_search_path(&hit.path), hit.line, hit.column, hit.matched_text.as_str())).or_insert(hit);
+    }
 
     let mut rows = Vec::with_capacity(groups.len().saturating_add(owned_filtered.len()));
     let mut visible_matches = 0_usize;
@@ -108,13 +113,7 @@ pub(crate) fn build_grouped_rows<'a>(
             continue;
         }
         for hit_ref in &group.hits {
-            // Match back to the caller slice pointer by coordinates so rows remain zero-copy.
-            if let Some(original) = hits.iter().find(|candidate| {
-                candidate.line == hit_ref.line
-                    && candidate.column == hit_ref.column
-                    && candidate.matched_text == hit_ref.matched_text
-                    && normalize_search_path(&candidate.path) == path_str
-            }) {
+            if let Some(&original) = hit_lookup.get(&(path_str.to_owned(), hit_ref.line, hit_ref.column, hit_ref.matched_text.as_str())) {
                 rows.push(GroupedSearchRow::Hit {
                     hit: original,
                     key: HIT_ROW_KEY_BASE.saturating_add(next_hit_idx),

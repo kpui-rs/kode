@@ -70,16 +70,21 @@ pub(super) fn handle_tab_key_down(
         return Some(close_active_tab(state));
     }
 
-    // Alt+Left / Alt+Right: switch previous / next tab in the active pane.
-    if exact_mods == MOD_ALT && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT) {
-        let forward = virtual_key == VK_RIGHT;
-        return Some(cycle_adjacent_tab(state, forward));
-    }
-
-    // Ctrl+Alt+Left / Ctrl+Alt+Right: global NavigationHistory back / forward.
-    if exact_mods == (MOD_CONTROL | MOD_ALT) && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)
+    // Alt+Left / Alt+Right and Ctrl+Alt+Left / Ctrl+Alt+Right: cross-file NavigationHistory back / forward.
+    if (exact_mods == MOD_ALT || exact_mods == (MOD_CONTROL | MOD_ALT))
+        && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)
     {
         return Some(navigate_history(state, virtual_key == VK_RIGHT));
+    }
+
+    // Ctrl+PageUp / Ctrl+PageDown: switch previous / next tab in the active pane.
+    if exact_mods == MOD_CONTROL && (virtual_key == 0x21 || virtual_key == 0x22) {
+        return Some(cycle_adjacent_tab(state, virtual_key == 0x22));
+    }
+
+    // Ctrl+Shift+Backspace: jump to the last recorded edit location.
+    if exact_mods == (MOD_CONTROL | MOD_SHIFT) && virtual_key == 0x08 {
+        return Some(jump_to_last_edit(state));
     }
 
     // Ctrl+E: recent files Quick Open.
@@ -215,6 +220,25 @@ fn cycle_adjacent_tab(state: &mut WorkbenchState, forward: bool) -> bool {
         .mru
         .commit_active(kpui::types::ScopeId::from_raw(views[next_idx].raw() + 1));
     true
+}
+
+fn jump_to_last_edit(state: &mut WorkbenchState) -> bool {
+    let Some((path, line, col)) = state
+        .shell
+        .w6
+        .tabs_ui
+        .nav_history
+        .last_edit_location()
+        .cloned()
+    else {
+        return false;
+    };
+    crate::workbench_app::messages::search_quick_open::record_current_nav_origin(state);
+    if let Ok(mut c) = state.controller.try_borrow_mut() {
+        let _ = c.open_file_at(&path.to_string_lossy(), u64::from(line) + 1, u64::from(col) + 1);
+        return true;
+    }
+    false
 }
 
 fn navigate_history(state: &mut WorkbenchState, forward: bool) -> bool {

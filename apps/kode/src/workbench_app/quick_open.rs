@@ -7,6 +7,7 @@ pub(crate) mod commands_catalog;
 pub(crate) mod fuzzy_text;
 pub(crate) mod index_worker;
 pub(crate) mod mode;
+pub(crate) mod mru;
 mod symbol_parsers;
 pub(crate) mod symbols;
 
@@ -111,6 +112,7 @@ pub(crate) struct QuickOpenState {
     pub(crate) active_symbols: Vec<OutlineSymbol>,
     pub(crate) items: Vec<QuickOpenItem>,
     pub(crate) go_to_line: Result<GoToLinePreview, GoToLineError>,
+    pub(crate) mru: mru::QuickOpenMru,
 }
 
 impl Default for QuickOpenState {
@@ -138,6 +140,7 @@ impl QuickOpenState {
             active_symbols: Vec::new(),
             items: Vec::new(),
             go_to_line: Err(GoToLineError::Empty),
+            mru: mru::QuickOpenMru::default(),
         }
     }
 
@@ -397,6 +400,7 @@ impl QuickOpenState {
                         },
                     })
                     .collect();
+                self.mru.sort_command_items(&mut self.items);
             }
             QuickOpenMode::Symbols => {
                 self.items = filter_symbols(&self.active_symbols, &inner, MAX_QUERY_RESULTS)
@@ -467,6 +471,7 @@ impl QuickOpenState {
                 }
             })
             .collect();
+        self.mru.sort_file_items(&mut self.items);
     }
 
     /// Adjusts `scroll_offset` so `selected` always remains inside the visible row window.
