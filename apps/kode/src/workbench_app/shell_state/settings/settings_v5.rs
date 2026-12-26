@@ -16,6 +16,7 @@ pub(crate) struct SettingsV5State {
     pub(crate) window_backdrop: String,
     pub(crate) follow_system_theme: bool,
     pub(crate) render_backend: String,
+    pub(crate) cli_render_backend: bool,
     pub(crate) font_config: EditorFontConfig,
     pub(crate) italic_comments: bool,
     pub(crate) ui_density: UiDensity,
@@ -34,6 +35,7 @@ impl Default for SettingsV5State {
             window_backdrop: "none".to_owned(),
             follow_system_theme: false,
             render_backend: "auto".to_owned(),
+            cli_render_backend: false,
             font_config: EditorFontConfig::default(),
             italic_comments: true,
             ui_density: UiDensity::Default,
@@ -58,7 +60,7 @@ impl SettingsV5State {
             || self.icon_theme != "seti"
             || self.window_backdrop != "none"
             || self.follow_system_theme
-            || self.render_backend != "auto"
+            || (!self.cli_render_backend && self.render_backend != "auto")
             || self.font_config != EditorFontConfig::default()
             || !self.italic_comments
             || self.ui_density != UiDensity::Default

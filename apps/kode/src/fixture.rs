@@ -277,6 +277,7 @@ pub(crate) fn run_native_workbench_with_launch(
             _ => "auto",
         }
         .to_owned();
+        loaded_settings.v5.cli_render_backend = true;
         pref
     } else {
         loaded_settings.v5.render_backend_preference()

@@ -216,6 +216,7 @@ fn apply_render_backend(state: &mut WorkbenchState, idx: u8) -> Result<(), Strin
         .settings
         .apply_jsonc_update("render.backend", &lit)?;
     state.shell.settings.v5.render_backend = key.to_owned();
+    state.shell.settings.v5.cli_render_backend = false;
     state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
         "common-settings-backend-switched",
         &[("label", kode_core::i18n::ArgValue::Str(label))],

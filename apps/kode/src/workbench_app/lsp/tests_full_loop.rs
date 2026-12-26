@@ -347,3 +347,66 @@ fn wp_p7_3b_signature_param_highlight_format_on_save_and_popup_lifecycles() {
     assert!(peek_origin.x.0 >= 300.0, "peek x anchored too far left: {}", peek_origin.x.0);
     assert!(peek_origin.y.0 >= 100.0, "peek y anchored too far top: {}", peek_origin.y.0);
 }
+
+struct AllLspPopupsApp(crate::workbench_app::WorkbenchApp);
+
+impl kpui::prelude::Application for AllLspPopupsApp {
+    type State = kpui::prelude::ValueState<crate::workbench_app::WorkbenchState>;
+    type Message = crate::workbench_app::WorkbenchMsg;
+    type Routes = crate::workbench_app::WorkbenchRoutes;
+
+    fn initial_state(&self) -> Self::State {
+        use super::real_ops::{CodeActionEntry, PendingRenamePlan, WorkspaceSymbolEntry};
+        let mut state = self.0.initial_state();
+        state.0.shell.settings.v5.render_backend = "gpu".to_owned();
+        state.0.shell.settings.v5.cli_render_backend = true;
+        assert!(!state.0.shell.settings.v5.has_modified_values());
+        state.0.shell.settings.v5.cli_render_backend = false;
+        assert!(state.0.shell.settings.v5.has_modified_values());
+        state.0.shell.settings.v5.render_backend = "auto".to_owned();
+        state.0.lsp_bridge.open_peek("References".to_owned(), vec![kode_lsp::NavLocation { path: "src/lib.rs".to_owned(), line: 1, col: 8 }]);
+        state.0.lsp_bridge.open_signature_help(vec!["fn add(left: i32, right: i32) -> i32".to_owned()], 1);
+        state.0.lsp_bridge.intel_mut().open_code_actions(vec![CodeActionEntry { title: "Fix".to_owned(), kind: Some("quickfix".to_owned()), plan: None }]);
+        state.0.lsp_bridge.intel_mut().open_workspace_symbols("add".to_owned(), vec![WorkspaceSymbolEntry { name: "add".to_owned(), kind_label: "fn", path: "src/lib.rs".to_owned(), line: 1, col: 1 }]);
+        state.0.lsp_bridge.open_rename_preview("total".to_owned(), "sum".to_owned(), PendingRenamePlan::default());
+        state
+    }
+
+    fn register(&mut self, setup: &mut kpui::prelude::AppSetup<'_, Self::State, Self::Message>) -> Result<Self::Routes, kpui::kernel::RegisterError> {
+        self.0.register(setup)
+    }
+
+    fn emit(&self, state: &Self::State, routes: &Self::Routes, scope: kpui::prelude::ScopeId, writer: &mut kpui::prelude::SlotWriter) {
+        self.0.emit(state, routes, scope, writer);
+    }
+
+    fn reducer() -> fn(&mut Self::State, Self::Message, &mut kpui::prelude::Tx) -> Result<(), kpui::prelude::ReduceError> {
+        crate::workbench_app::WorkbenchApp::reducer()
+    }
+}
+
+#[test]
+fn all_lsp_popups_emit_without_duplicate_layout_override_and_cli_backend_stays_clean() {
+    use kpui::prelude::{AppRuntime, HeadlessHost, Px, Size, WindowId};
+
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(
+        crate::workbench_app::controller::KodeWorkbench::new(env!("CARGO_MANIFEST_DIR"))
+            .unwrap_or_else(|e| panic!("controller init failed: {e}")),
+    ));
+    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(13.0);
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let app = AllLspPopupsApp(
+        crate::workbench_app::WorkbenchApp::new(controller, &settings).with_host_context(
+            viewport,
+            crate::workbench_app::ViewportShare::new(std::cell::Cell::new(viewport)),
+            WindowId::INVALID,
+        ),
+    );
+    let mut runtime = AppRuntime::new(app, HeadlessHost::new(viewport))
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let rebuilt = runtime.rebuild_frame();
+    assert!(
+        rebuilt.is_ok(),
+        "rendering all LSP popups must succeed without DuplicateLayoutOverride: {rebuilt:?}"
+    );
+}
