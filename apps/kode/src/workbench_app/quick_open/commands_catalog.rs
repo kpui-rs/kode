@@ -76,6 +76,12 @@ pub(crate) enum QuickOpenAction {
     SurroundQuotes,
     /// Wraps the active selection in backticks `` `...` ``.
     SurroundBackticks,
+    /// Joins selected lines (or current + next line) into one line.
+    JoinLines,
+    /// Toggles line comments for the active line or selection.
+    ToggleLineComment,
+    /// Toggles block comments around the active selection.
+    ToggleBlockComment,
     /// Folds all foldable regions in the active editor.
     FoldAll,
     /// Unfolds all collapsed regions in the active editor.
@@ -207,6 +213,9 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("editor.surround_parens", "cmd-edit-surround-parens", "cmd-cat-edit", "surround wrap parentheses", QuickOpenAction::SurroundParens),
     def("editor.surround_quotes", "cmd-edit-surround-quotes", "cmd-cat-edit", "surround wrap double quotes", QuickOpenAction::SurroundQuotes),
     def("editor.surround_backticks", "cmd-edit-surround-backticks", "cmd-cat-edit", "surround wrap backticks code", QuickOpenAction::SurroundBackticks),
+    def("editor.join_lines", "cmd-edit-join-lines", "cmd-cat-edit", "join merge lines", QuickOpenAction::JoinLines),
+    def("editor.toggle_line_comment", "cmd-edit-line-comment", "cmd-cat-edit", "comment line toggle", QuickOpenAction::ToggleLineComment),
+    def("editor.toggle_block_comment", "cmd-edit-block-comment", "cmd-cat-edit", "comment block toggle", QuickOpenAction::ToggleBlockComment),
     def("editor.fold_all", "cmd-edit-fold-all", "cmd-cat-edit", "fold collapse all regions", QuickOpenAction::FoldAll),
     def("editor.unfold_all", "cmd-edit-unfold-all", "cmd-cat-edit", "unfold expand all regions", QuickOpenAction::UnfoldAll),
     def("editor.fold_level_2", "cmd-edit-fold-level-2", "cmd-cat-edit", "fold level 2 depth", QuickOpenAction::FoldLevel2),
@@ -245,6 +254,8 @@ const fn preset_action_for_command(command_id: &str) -> Option<&'static str> {
         b"file.close_tab" => Some("view.closeTab"),
         b"editor.undo" => Some("editor.undo"),
         b"editor.redo" => Some("editor.redo"),
+        b"editor.toggle_line_comment" => Some("editor.lineComment"),
+        b"editor.toggle_block_comment" => Some("editor.blockComment"),
         b"view.settings" => Some("settings.open"),
         b"view.toggle_left_dock" => Some("view.toggleProject"),
         b"view.toggle_bottom_dock" => Some("view.toggleTerminal"),
