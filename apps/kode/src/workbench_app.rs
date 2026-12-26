@@ -56,7 +56,7 @@ pub(crate) use self::controller::KodeWorkbench;
 use self::emit::RenderContext;
 use self::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState, reduce_workbench};
 use self::shell_state::{DrawerMode, SideDockVisibility, effective_side_docks};
-pub(crate) use self::util::current_workspace_root;
+pub(crate) use self::util::{current_workspace_root, inspect_summary_json};
 
 /// Host-owned logical viewport shared with resize-aware emission.
 pub(crate) type ViewportShare = Rc<Cell<Size<Px>>>;
@@ -143,7 +143,6 @@ impl Application for WorkbenchApp {
         state.shell.viewport_height = viewport.height.0;
         state.shell.settings.tab_size = self.tab_spaces;
         if let Ok(mut controller) = self.controller.try_borrow_mut() {
-            state.shell.settings.workspace_trusted = controller.is_workspace_trusted();
             state.shell.settings.lsp_status_label = controller.lsp_status_label();
             let _ = controller.restore_default_session(&mut state.shell, &mut state.w10);
         }
@@ -171,6 +170,9 @@ impl Application for WorkbenchApp {
             return;
         };
         let viewport = self.viewport.get();
+        if let Some(bridge) = &self.backend_bridge {
+            bridge.recovery().capture_popup(state.0.shell.open_popup);
+        }
         let docks = effective_side_docks(
             viewport.width.0,
             SideDockVisibility {
@@ -292,6 +294,9 @@ impl Application for WorkbenchApp {
         event: &PlatformEvent,
         ctx: &EventCtx<'_>,
     ) -> bool {
+        let recovered = self.backend_bridge.as_ref().is_some_and(|bridge| bridge.recovery().apply(&mut state.0));
+        let notice = self.backend_bridge.as_ref().and_then(|bridge| bridge.take_pending_notice());
+        if let Some(text) = notice.as_deref() { state.0.shell.notifications.bridge_legacy_notice(Some(text), messages::feedback::current_epoch_ms()); }
         let now_ms = self
             .clock_origin
             .elapsed()
@@ -307,7 +312,7 @@ impl Application for WorkbenchApp {
         );
         let heights_changed = state.0.controller.try_borrow_mut().is_ok_and(|mut c| c.sync_pane_heights_from_ctx(ctx));
         self.pending_capture = capture;
-        rebuild || heights_changed
+        rebuild || heights_changed || recovered || notice.is_some()
     }
 
     /// Publishes explicit pointer capture requests computed by `on_platform_event_with_ctx`.
@@ -491,9 +496,4 @@ fn visible_find_matches(controller: &KodeWorkbench, view: &model::WorkbenchView,
             512,
         )
         .unwrap_or_default()
-}
-
-/// Builds one redacted semantic summary without creating a native window.
-pub(crate) fn inspect_summary_json(root: impl AsRef<std::path::Path>) -> Result<String, String> {
-    Ok(KodeWorkbench::new(root)?.inspect_summary().to_json())
 }

@@ -11,7 +11,6 @@ use kpui::host::{
 use kpui::platform::{CoalescedWaker, PlatformError, PlatformEvent, PlatformEventPump, PlatformHost};
 use kpui::prelude::{Effect, FramePlan, HeadlessHost, Px, ScaleFactor, Size, WindowId};
 use kpui::text::TextBackend;
-#[cfg(any(target_os = "windows", test))]
 use kpui::types::{DevicePx, Rect, WindowControlArea};
 
 use crate::workbench_app::ViewportShare;
@@ -58,20 +57,8 @@ impl AsyncWakeHandle {
     }
 }
 
-/// Host extension that publishes declarative `WindowControlArea` hit-test maps and wake hooks.
+/// Host extension for connecting native wake hooks.
 pub(crate) trait HitTestHostExt: RuntimeHost {
-    /// Publishes Z-ordered topbar `WindowControlArea` regions from `LayoutGeometry`.
-    ///
-    /// On Windows, `kpui_platform_windows::CommittedHitTestMap::hit_test` additionally reads live
-    /// OS `IsZoomed(hwnd)` when executing `WM_NCHITTEST` so maximized Fitts extension stays exact.
-    fn apply_topbar_hit_test(
-        &mut self,
-        _viewport: Size<Px>,
-        _scale_factor: ScaleFactor,
-        _maximized: bool,
-    ) {
-    }
-
     /// Connects a platform kernel wakeup callback to `wake` when supported by the host.
     fn connect_wake_handle(&self, _wake: &AsyncWakeHandle) {}
 }
@@ -80,16 +67,6 @@ impl HitTestHostExt for HeadlessHost {}
 
 #[cfg(target_os = "windows")]
 impl HitTestHostExt for kpui::host::windows::WindowsRuntimeHost {
-    fn apply_topbar_hit_test(
-        &mut self,
-        viewport: Size<Px>,
-        scale_factor: ScaleFactor,
-        maximized: bool,
-    ) {
-        let regions = topbar_hit_test_regions(viewport, scale_factor, maximized);
-        let _ = <Self as RuntimeHost>::publish_hit_test_map(self, &regions);
-    }
-
     fn connect_wake_handle(&self, wake: &AsyncWakeHandle) {
         if let Ok(handle) = self.wake_handle() {
             wake.attach_native_wake(move || {
@@ -106,7 +83,7 @@ impl HitTestHostExt for kpui::host::macos::MacosRuntimeHost {}
 impl HitTestHostExt for kpui::host::linux::LinuxRuntimeHost {}
 
 /// Computes Z-ordered client-relative `WindowControlArea` regions directly from topbar metrics.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 pub(crate) fn topbar_hit_test_regions(
     viewport: Size<Px>,
     scale_factor: ScaleFactor,
@@ -144,8 +121,6 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
     inner: H,
     viewport: ViewportShare,
     last_valid_size: Size<Px>,
-    last_valid_scale: ScaleFactor,
-    maximized: bool,
     window_id: WindowId,
     wake: AsyncWakeHandle,
     backend: BackendBridge,
@@ -153,19 +128,15 @@ pub(crate) struct WorkbenchHost<H: HitTestHostExt> {
 }
 
 impl<H: HitTestHostExt> WorkbenchHost<H> {
-    /// Wraps one concrete host, captures its initial viewport, and seeds declarative hit testing.
-    pub(crate) fn new(mut inner: H, window_id: WindowId) -> Self {
+    /// Wraps a host and shares its viewport without publishing uncommitted chrome geometry.
+    pub(crate) fn new(inner: H, window_id: WindowId) -> Self {
         let initial = inner.viewport();
-        let scale = inner.scale_factor();
-        inner.apply_topbar_hit_test(initial, scale, false);
         let wake = AsyncWakeHandle::default();
         inner.connect_wake_handle(&wake);
         Self {
             inner,
             viewport: ViewportShare::new(std::cell::Cell::new(initial)),
             last_valid_size: initial,
-            last_valid_scale: scale,
-            maximized: false,
             window_id,
             wake,
             backend: BackendBridge::default(),
@@ -183,19 +154,6 @@ impl<H: HitTestHostExt> WorkbenchHost<H> {
     /// Returns a cloneable bridge sharing backend switch requests and fallback notices.
     pub(crate) fn backend_bridge(&self) -> BackendBridge {
         self.backend.clone()
-    }
-
-    /// Updates tracked maximized state and republishes topbar hit-test regions immediately.
-    #[allow(
-        dead_code,
-        reason = "Called by window state observers and tests when zoom state changes"
-    )]
-    pub(crate) fn set_maximized(&mut self, maximized: bool) {
-        if self.maximized != maximized {
-            self.maximized = maximized;
-            self.inner
-                .apply_topbar_hit_test(self.last_valid_size, self.last_valid_scale, maximized);
-        }
     }
 
     /// Returns a cloneable coalesced wakeup handle for background workers.
@@ -244,31 +202,11 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
 
     fn refresh_after_event(&mut self, event: &PlatformEvent) -> Result<(), HostError> {
         match event {
-            PlatformEvent::Moved { .. } => {
-                self.inner.apply_topbar_hit_test(
-                    self.last_valid_size,
-                    self.last_valid_scale,
-                    self.maximized,
-                );
-            }
             PlatformEvent::Resized {
                 size, scale_factor, ..
             } if validate_extent(*size, *scale_factor).is_ok() => {
                 self.last_valid_size = *size;
-                self.last_valid_scale = *scale_factor;
                 self.viewport.set(*size);
-                self.inner
-                    .apply_topbar_hit_test(*size, *scale_factor, self.maximized);
-            }
-            PlatformEvent::ScaleFactorChanged { scale_factor, .. }
-                if validate_extent(self.last_valid_size, *scale_factor).is_ok() =>
-            {
-                self.last_valid_scale = *scale_factor;
-                self.inner.apply_topbar_hit_test(
-                    self.last_valid_size,
-                    *scale_factor,
-                    self.maximized,
-                );
             }
             _ => {}
         }
@@ -284,10 +222,7 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         validate_extent(size, scale_factor)?;
         self.inner.handle_resize(size, scale_factor)?;
         self.last_valid_size = size;
-        self.last_valid_scale = scale_factor;
         self.viewport.set(size);
-        self.inner
-            .apply_topbar_hit_test(size, scale_factor, self.maximized);
         Ok(())
     }
 
@@ -296,9 +231,6 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         let viewport = self.last_valid_size;
         validate_extent(viewport, scale_factor)?;
         self.inner.handle_scale_factor_changed(scale_factor)?;
-        self.last_valid_scale = scale_factor;
-        self.inner
-            .apply_topbar_hit_test(viewport, scale_factor, self.maximized);
         Ok(())
     }
 
@@ -307,6 +239,24 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         regions: &[(Rect<DevicePx>, WindowControlArea)],
     ) -> Result<(), HostError> {
         self.inner.publish_hit_test_map(regions)
+    }
+
+    /// Restores the host's previous committed map, including its initial default policy.
+    fn restore_hit_test_map(
+        &mut self,
+        regions: Option<&[(Rect<DevicePx>, WindowControlArea)]>,
+    ) -> Result<(), HostError> {
+        self.inner.restore_hit_test_map(regions)
+    }
+
+    /// Forwards runtime diagnostics without routing them through the effect queue.
+    fn on_runtime_error(&mut self, record: &kpui::runtime::RuntimeErrorRecord) {
+        self.inner.on_runtime_error(record);
+    }
+
+    /// Preserves the inner host's deferred effect eviction handling.
+    fn on_effect_dropped(&mut self, dropped: kpui::kernel::EffectDropped) {
+        self.inner.on_effect_dropped(dropped);
     }
 
     /// Forwards committed interactive controls to the inner native UIA bridge.
@@ -338,17 +288,13 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
                     if let Some(new_win) = self.inner.window_id() {
                         self.window_id = new_win;
                     }
-                    self.inner.apply_topbar_hit_test(
-                        self.last_valid_size,
-                        self.last_valid_scale,
-                        self.maximized,
-                    );
                     let label = match active {
                         ActiveRenderBackend::Gpu => "GPU",
                         ActiveRenderBackend::Cpu => "CPU",
                         _ => "Unknown",
                     };
                     let ms_str = format!("{ms:.1}");
+                    self.wake.notify();
                     self.backend.set_notice(kode_core::i18n::t_args(
                         "common-backend-switched",
                         &[
@@ -360,6 +306,7 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
                 Err(error) => {
                     self.last_backend_pref = Some(desired);
                     let err_str = error.to_string();
+                    self.wake.notify();
                     self.backend.set_notice(kode_core::i18n::t_args(
                         "common-backend-switch-failed",
                         &[("err", kode_core::i18n::ArgValue::Str(&err_str))],
@@ -369,6 +316,7 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         }
         let result = self.inner.present_with_atlas(plan, glyph_pages);
         if let Some(reason) = self.inner.take_backend_fallback_notice() {
+            self.wake.notify();
             self.backend.set_notice(kode_core::i18n::t_args(
                 "common-backend-fallback-cpu",
                 &[("reason", kode_core::i18n::ArgValue::Str(reason))],

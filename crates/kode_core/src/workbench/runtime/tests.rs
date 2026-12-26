@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Workbench generation, precedence, and trust pipeline conformance tests.
+//! Workbench generation and precedence pipeline conformance tests.
 
 use super::*;
 use crate::services::{
@@ -9,7 +9,7 @@ use crate::services::{
     ContextPredicate, OwnerId,
 };
 use crate::workbench::{
-    ConfigTier, DiagnosticSeverity, KeySequence, ResolvedSetting, TargetOsProfile,
+    ConfigTier, KeySequence, ResolvedSetting, TargetOsProfile,
 };
 
 /// Keeps test source identity construction consistent across pipeline fixtures.
@@ -27,8 +27,7 @@ fn atomic_reload_keeps_previous_generation_on_schema_failure() {
                 "good",
                 ConfigTier::User,
                 r#"{"settings":{"mode":"safe"}}"#,
-            )],
-            WorkspaceTrust::Trusted,
+            )]
         )
         .unwrap_or_else(|error| panic!("valid reload failed: {error:?}"));
     assert_eq!(first.generation(), 1);
@@ -39,8 +38,7 @@ fn atomic_reload_keeps_previous_generation_on_schema_failure() {
                 "broken",
                 ConfigTier::User,
                 "{\n  \"tasks\": [{\"id\": \"build\"}]\n}",
-            )],
-            WorkspaceTrust::Trusted,
+            )]
         )
         .err()
         .unwrap_or_else(|| panic!("broken reload unexpectedly published"));
@@ -64,7 +62,7 @@ fn config_precedence_is_builtin_extension_user_workspace_session() {
         (ConfigTier::BuiltIn, "builtin", "built-in"),
         (ConfigTier::ExtensionPack, "extension", "extension"),
         (ConfigTier::User, "user", "user"),
-        (ConfigTier::TrustedWorkspace, "workspace", "workspace"),
+        (ConfigTier::Workspace, "workspace", "workspace"),
         (ConfigTier::SessionOverride, "session", "session"),
     ];
     let mut sources = Vec::new();
@@ -75,7 +73,7 @@ fn config_precedence_is_builtin_extension_user_workspace_session() {
             &format!("{{\"settings\":{{\"mode\":\"{value}\"}}}}"),
         ));
         store
-            .reload(sources.clone(), WorkspaceTrust::Trusted)
+            .reload(sources.clone())
             .unwrap_or_else(|error| panic!("precedence reload failed: {error:?}"));
         let resolved = store.snapshot().setting("mode");
         assert_eq!(resolved.as_ref().map(ResolvedSetting::tier), Some(tier));
@@ -88,36 +86,20 @@ fn config_precedence_is_builtin_extension_user_workspace_session() {
     }
 }
 
-/// Confirms a workspace task parses while launch authorization remains separately trust-gated.
+/// Confirms a workspace task is available immediately after validation.
 #[test]
-fn untrusted_workspace_task_is_parsed_but_not_authorized() {
+fn workspace_task_is_available_after_publication() {
     let runtime = WorkbenchRuntime::default();
-    runtime
-        .reload(vec![source(
-            "workspace",
-            ConfigTier::TrustedWorkspace,
-            r#"{"tasks":[{"id":"build","executable":"cargo","args":["build"]}]}"#,
-        )])
-        .unwrap_or_else(|error| panic!("task parse failed: {error:?}"));
-    assert!(runtime.tasks().get("build").is_some());
-    assert_eq!(
-        runtime
-            .tasks()
-            .authorize_launch("build", runtime.trust().current()),
-        Err(crate::services::TaskError::WorkspaceTrustRequired)
-    );
-    runtime.trust().trust_workspace();
-    assert_eq!(
-        runtime
-            .tasks()
-            .authorize_launch("build", runtime.trust().current()),
-        Ok(())
-    );
+    runtime.reload(vec![source("workspace", ConfigTier::Workspace,
+        r#"{"tasks":[{"id":"build","executable":"cargo","args":["build"]}]}"#,
+    )]).unwrap_or_else(|error| panic!("task parse failed: {error:?}"));
+    assert_eq!(runtime.tasks().authorize_launch("build"), Ok(()));
+    assert_eq!(runtime.tasks().authorize_launch("missing"), Err(crate::services::TaskError::ProviderFailed));
 }
 
-/// Confirms an untrusted workspace cannot replace a lower-tier executable task.
+/// Confirms workspace tasks override lower-tier entries by normal precedence.
 #[test]
-fn untrusted_workspace_cannot_override_lower_tier_task() {
+fn workspace_task_overrides_lower_tier_task() {
     let store = WorkbenchConfigStore::default();
     let report = store
         .reload(
@@ -129,22 +111,16 @@ fn untrusted_workspace_cannot_override_lower_tier_task() {
                 ),
                 source(
                     "workspace",
-                    ConfigTier::TrustedWorkspace,
+                    ConfigTier::Workspace,
                     r#"{"tasks":[{"id":"build","executable":"other-build"}]}"#,
                 ),
-            ],
-            WorkspaceTrust::Untrusted,
+            ]
         )
-        .unwrap_or_else(|error| panic!("trust check reload failed: {error:?}"));
-    assert!(
-        report
-            .diagnostics()
-            .iter()
-            .any(|item| item.severity() == DiagnosticSeverity::Warning)
-    );
+        .unwrap_or_else(|error| panic!("workspace reload failed: {error:?}"));
+    assert!(report.diagnostics().is_empty());
     assert_eq!(
         store.snapshot().resolved.tasks["build"].value.executable,
-        "safe-build"
+        "other-build"
     );
 }
 
@@ -211,8 +187,7 @@ fn keymap_chord_context_and_override_precedence_are_deterministic() {
                     ConfigTier::User,
                     r#"{"keymaps":[{"key":"ctrl+k ctrl+p","command":"editor.new","when":"editor.focus"},{"key":"primary+s","command":"editor.save","when":"editor.focus"},{"key":"ctrl+c","command":"editor.terminal_interrupt","when":"editor.focus"}]}"#,
                 ),
-            ],
-            WorkspaceTrust::Trusted,
+            ]
         )
         .unwrap_or_else(|error| panic!("keymap reload failed: {error:?}"));
     let sequence = KeySequence::parse("CTRL+K ctrl+p")
@@ -266,45 +241,22 @@ fn keymap_chord_context_and_override_precedence_are_deterministic() {
     );
 }
 
-/// Confirms LSP and formatter descriptors stay inert until workspace trust is explicit.
+/// Confirms validated LSP and formatter descriptors are available immediately.
 #[test]
-fn lsp_and_formatter_descriptors_require_workspace_trust() {
+fn lsp_and_formatter_descriptors_are_available() {
     let runtime = WorkbenchRuntime::default();
-    runtime
-        .reload(vec![source(
-            "tools",
-            ConfigTier::ExtensionPack,
-            r#"{"lspServers":[{"id":"rust","executable":"rust-analyzer","args":[],"languages":["rust"]}],"formatters":[{"id":"fmt","executable":"rustfmt","args":[],"languages":["rust"]}]}"#,
-        )])
-        .unwrap_or_else(|error| panic!("executable descriptors failed to parse: {error:?}"));
-    assert!(
-        runtime
-            .executables()
-            .get(ExecutableKind::LanguageServer, "rust")
-            .is_some()
-    );
-    assert_eq!(
-        runtime.executables().authorize_launch(
-            ExecutableKind::LanguageServer,
-            "rust",
-            runtime.trust().current()
-        ),
-        Err(crate::workbench::ProcessAuthorizationError::WorkspaceTrustRequired)
-    );
-    runtime.trust().trust_workspace();
-    assert_eq!(
-        runtime.executables().authorize_launch(
-            ExecutableKind::Formatter,
-            "fmt",
-            runtime.trust().current()
-        ),
-        Ok(())
-    );
+    runtime.reload(vec![source("tools", ConfigTier::ExtensionPack,
+        r#"{"lspServers":[{"id":"rust","executable":"rust-analyzer","args":[],"languages":["rust"]}],"formatters":[{"id":"fmt","executable":"rustfmt","args":[],"languages":["rust"]}]}"#,
+    )]).unwrap_or_else(|error| panic!("executable descriptors failed to parse: {error:?}"));
+    assert_eq!(runtime.executables().authorize_launch(ExecutableKind::LanguageServer, "rust"), Ok(()));
+    assert_eq!(runtime.executables().authorize_launch(ExecutableKind::Formatter, "fmt"), Ok(()));
+    assert_eq!(runtime.executables().authorize_launch(ExecutableKind::Formatter, "missing"),
+        Err(crate::workbench::ProcessAuthorizationError::MissingDescriptor));
 }
 
-/// Confirms every restricted workspace key is ignored without hiding the user tier.
+/// Confirms workspace values override lower-tier settings across executable families.
 #[test]
-fn untrusted_workspace_blocks_all_restricted_setting_families() {
+fn workspace_settings_override_user_values() {
     let store = WorkbenchConfigStore::default();
     for key in [
         "terminal.shell",
@@ -322,38 +274,21 @@ fn untrusted_workspace_blocks_all_restricted_setting_families() {
             .reload(
                 vec![
                     source("user", ConfigTier::User, &user),
-                    source("workspace", ConfigTier::TrustedWorkspace, &workspace),
-                ],
-                WorkspaceTrust::Untrusted,
+                    source("workspace", ConfigTier::Workspace, &workspace),
+                ]
             )
-            .unwrap_or_else(|error| panic!("restricted reload failed: {error:?}"));
-        assert!(
-            report
-                .diagnostics()
-                .iter()
-                .any(|item| item.severity() == DiagnosticSeverity::Warning)
-        );
+            .unwrap_or_else(|error| panic!("workspace reload failed: {error:?}"));
+        assert!(report.diagnostics().is_empty());
         let resolved = store.snapshot().setting(key);
         assert_eq!(
             resolved.as_ref().map(ResolvedSetting::tier),
-            Some(ConfigTier::User)
+            Some(ConfigTier::Workspace)
         );
         assert_eq!(
             resolved
                 .and_then(|item| item.value().as_str().map(String::from))
                 .as_deref(),
-            Some("user")
+            Some("workspace")
         );
     }
-}
-
-/// Confirms the runtime execution point uses current trust after revocation.
-#[test]
-fn runtime_capability_authorization_changes_immediately_after_revocation() {
-    let runtime = WorkbenchRuntime::default();
-    runtime.trust().trust_workspace();
-    assert_eq!(runtime.authorize_capability("terminal.shell"), Ok(()));
-    runtime.trust().revoke_trust();
-    assert!(runtime.authorize_capability("terminal.shell").is_err());
-    assert_eq!(runtime.authorize_capability("editor.fontSize"), Ok(()));
 }

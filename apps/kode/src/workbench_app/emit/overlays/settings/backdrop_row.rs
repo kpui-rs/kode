@@ -26,7 +26,6 @@ pub(super) fn emit_window_backdrop_row(
             title: &tr("common-settings-backdrop-title"),
             description: &tr("common-settings-backdrop-desc"),
             jsonc_key: "window.backdrop",
-            locked_by_trust: false,
         },
         |writer| {
             let active = WindowBackdropMode::from_config(

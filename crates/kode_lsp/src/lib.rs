@@ -50,8 +50,8 @@ pub use diagnostics_proj::{
     project_document_diagnostic_spans, project_line_diagnostic_spans,
 };
 pub use discovery::{
-    DiscoveredServer, DiscoverySource, LspLaunchDecision, LspServerConfig, LspTrustGate,
-    LspTrustPrompt, discover_lsp_servers, discover_lsp_servers_in_path,
+    DiscoveredServer, DiscoverySource, LspServerConfig, discover_lsp_servers,
+    discover_lsp_servers_in_path, resolve_lsp_executable,
 };
 pub use document_symbols::{
     LspDocumentSymbol, MAX_DOCUMENT_SYMBOLS, decode_document_symbols, symbol_kind_label,
@@ -72,7 +72,7 @@ pub use hover_nav::{
 };
 pub use hub::{
     CRASH_BACKOFF_MS, CrashDecision, DID_CHANGE_DEBOUNCE_MS, DID_CHANGE_FULL_FALLBACK_EDITS,
-    DidChangeCoalescer, HubAcquireOutcome, HubEntry, IDLE_SHUTDOWN_SECS, LspHub, LspHubKey,
+    DidChangeCoalescer, HubEntry, IDLE_SHUTDOWN_SECS, LspHub, LspHubKey,
     LspLifecycleState, MAX_CRASH_RETRIES, SHUTDOWN_TIMEOUT_MS, ServerCapabilitiesSummary,
     SyncFlushMode, TextDocumentSyncKind, parse_capabilities_summary,
 };

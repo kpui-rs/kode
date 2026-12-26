@@ -26,7 +26,6 @@ pub(crate) enum SettingsH3Action {
     OpenInTab,
     ExportSettings,
     ImportSettings,
-    TrustLockedNotice,
     AbsorbCardClick,
     SetRenderBackend(u8),
     SetLocale(u8),
@@ -54,7 +53,6 @@ impl SettingsH3Action {
             Self::OpenInTab => 0x0900,
             Self::ExportSettings => 0x0A00,
             Self::ImportSettings => 0x0B00,
-            Self::TrustLockedNotice => 0x0C00,
             Self::AbsorbCardClick => 0x0D00,
             Self::SetRenderBackend(idx) => 0x0E00 | (idx as u64),
             Self::SetLocale(idx) => 0x0F00 | (idx as u64),
@@ -84,7 +82,6 @@ impl SettingsH3Action {
             0x0900 => Some(Self::OpenInTab),
             0x0A00 => Some(Self::ExportSettings),
             0x0B00 => Some(Self::ImportSettings),
-            0x0C00 => Some(Self::TrustLockedNotice),
             0x0D00 => Some(Self::AbsorbCardClick),
             0x0E00 if val < 3 => Some(Self::SetRenderBackend(val)),
             0x0F00 if val < 2 => Some(Self::SetLocale(val)),
@@ -124,10 +121,6 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::OpenInTab => open_settings_json(state, true),
         SettingsH3Action::ExportSettings => super::settings_h3_editor::export_settings_snapshot(state),
         SettingsH3Action::ImportSettings => import_settings_or_theme(state),
-        SettingsH3Action::TrustLockedNotice => {
-            state.shell.notice = Some(crate::workbench_app::i18n::tr("common-settings-locked-notice"));
-            Ok(())
-        }
         SettingsH3Action::AbsorbCardClick => Ok(()),
         SettingsH3Action::SetRenderBackend(idx) => apply_render_backend(state, idx),
         SettingsH3Action::SetIconTheme(idx) => apply_icon_theme(state, idx),
@@ -152,10 +145,8 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         }
         SettingsH3Action::ResetToDefaults => {
             let file_path = state.shell.settings.file_path.clone();
-            let workspace_trusted = state.shell.settings.workspace_trusted;
             let reset = crate::workbench_app::shell_state::SettingsState {
                 file_path: file_path.clone(),
-                workspace_trusted,
                 ..Default::default()
             };
             if let Some(path) = file_path.as_deref()

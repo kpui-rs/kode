@@ -3,13 +3,13 @@
 
 //! Unified Contribution Points for Panels, Statusbar items, and Languages
 //! built directly on top of `ContributionRegistry<T>` so built-ins and plugins
-//! share one versioned, validated, trust-gated registry.
+//! share one versioned and validated registry.
 
 use std::sync::Arc;
 
 use crate::services::{
     Contribution, ContributionError, ContributionKind, ContributionRegistry, ContributionSnapshot,
-    ContributionTrust, OwnerId,
+    OwnerId,
 };
 
 /// Default stripe/dock slot where a contributed panel appears.
@@ -149,8 +149,7 @@ impl WorkbenchContributions {
             })
     }
 
-    /// Atomically publishes a validated language generation, rejecting executable
-    /// untrusted LSP descriptors when no trust gate allows them.
+    /// Atomically publishes a language generation after structural validation.
     pub fn publish_languages(
         &self,
         expected_generation: u64,
@@ -162,12 +161,6 @@ impl WorkbenchContributions {
                     let lang = item.payload();
                     if lang.id.trim().is_empty() || !(1..=16).contains(&lang.tab_size) {
                         return Err(format!("language `{}` has invalid id or tab_size", item.key()));
-                    }
-                    if item.is_executable() && !item.workspace_is_trusted() {
-                        return Err(format!(
-                            "language `{}` executable LSP server requires workspace trust",
-                            item.key()
-                        ));
                     }
                 }
                 Ok(())
@@ -259,7 +252,6 @@ fn builtin_panel_contributions(owner: OwnerId) -> Vec<Contribution<PanelContribu
             owner,
             ContributionKind::DockPreset,
             false,
-            ContributionTrust::Trusted,
             PanelContribution {
                 id: id.to_owned(),
                 title_key: title_key.to_owned(),
@@ -291,7 +283,6 @@ fn builtin_statusbar_contributions(owner: OwnerId) -> Vec<Contribution<Statusbar
             owner,
             ContributionKind::DockPreset,
             false,
-            ContributionTrust::Trusted,
             StatusbarContribution {
                 id: id.to_owned(),
                 text_key: text_key.to_owned(),
@@ -325,7 +316,6 @@ fn builtin_language_contributions(owner: OwnerId) -> Vec<Contribution<LanguageCo
             owner,
             ContributionKind::LanguageDefinition,
             false,
-            ContributionTrust::Trusted,
             LanguageContribution {
                 id: id.to_owned(),
                 display_name: name.to_owned(),
@@ -381,15 +371,14 @@ mod tests {
     }
 
     #[test]
-    fn untrusted_executable_language_contribution_is_rejected_atomically() {
+    fn executable_language_contributions_are_validated_without_workspace_approval() {
         let hub = WorkbenchContributions::with_builtins();
         let before = hub.language_snapshot().generation();
-        let bad = Contribution::new(
+        let valid = Contribution::new(
             "lang.custom",
             OwnerId::new(2),
             ContributionKind::LanguageDefinition,
             true,
-            ContributionTrust::Untrusted,
             LanguageContribution {
                 id: "custom".to_owned(),
                 display_name: "Custom".to_owned(),
@@ -405,10 +394,17 @@ mod tests {
                 syntax_query_path: None,
             },
         );
+        let mut invalid_language = valid.payload().clone();
+        invalid_language.tab_size = 0;
+        let invalid = Contribution::new(
+            "lang.invalid", OwnerId::new(2), ContributionKind::LanguageDefinition,
+            true, invalid_language,
+        );
+        assert_eq!(hub.publish_languages(before, vec![valid]), Ok(before + 1));
         assert!(matches!(
-            hub.publish_languages(before, vec![bad]),
+            hub.publish_languages(before + 1, vec![invalid]),
             Err(ContributionError::InvalidCandidate(_))
         ));
-        assert_eq!(hub.language_snapshot().generation(), before);
+        assert_eq!(hub.language_snapshot().generation(), before + 1);
     }
 }

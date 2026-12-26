@@ -47,7 +47,7 @@ pub use sync_validation::{
 };
 pub use tiers::{
     ConfigTier5, DiskConflictStatus, EffectiveTieredConfig, TieredConfigMerger, TieredSettingValue,
-    detect_disk_conflict, fnv1a_64_bytes, is_restricted_v5_setting,
+    detect_disk_conflict, fnv1a_64_bytes,
 };
 
 /// Stable settings and contribution precedence from lowest to highest authority.
@@ -61,7 +61,7 @@ pub enum ConfigTier {
     /// User-level preferences.
     User,
     /// Workspace-scoped settings and contributions.
-    TrustedWorkspace,
+    Workspace,
     /// Temporary current-session choices.
     SessionOverride,
 }
@@ -112,7 +112,7 @@ impl ConfigSource {
     }
 }
 
-/// Warning or error emitted by discovery, parsing, validation, or trust checks.
+/// Warning or error emitted by discovery, parsing, or validation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ConfigDiagnostic {
@@ -224,8 +224,8 @@ pub enum ReloadStage {
     SchemaValidate,
     /// Command, theme, and panel reference resolution.
     ResolveReferences,
-    /// Contribution count and workspace trust policy checks.
-    BudgetAndTrustCheck,
+    /// Contribution and source budget checks.
+    BudgetCheck,
     /// Candidate registry snapshot construction.
     CompileCandidate,
     /// Generation compare-and-publish.
@@ -411,7 +411,6 @@ pub(super) struct WorkbenchPack {
 pub(super) struct Stamped<T> {
     pub(super) tier: ConfigTier,
     pub(super) order: String,
-    pub(super) workspace_trusted: bool,
     pub(super) value: T,
 }
 

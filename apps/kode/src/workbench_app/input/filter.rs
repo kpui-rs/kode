@@ -88,14 +88,17 @@ pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_
 
 /// Polls background Explorer, Search, Terminal, Git, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
-    let (changed, notices, lsp_intel) = {
+    let (changed, notices, lsp_intel, lsp_status, lsp_label) = {
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
         };
         let dirty = controller.poll_async_services();
         let intel = controller.poll_lsp_intel();
-        (dirty, controller.git_log_mut().take_async_notices(), intel)
+        let status = controller.lsp_server_status();
+        let label = controller.lsp_status_label();
+        (dirty, controller.git_log_mut().take_async_notices(), intel, status, label)
     };
+    super::diff_lsp_events::sync_lsp_status(state, lsp_status, lsp_label);
     let intel_changed = super::diff_lsp_events::apply_lsp_intel(state, lsp_intel);
     if let Some(last) = notices.into_iter().last() {
         state.shell.notice = Some(last);
@@ -299,9 +302,6 @@ mod tests {
             WindowId::INVALID,
         )
         .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-        session
-            .dispatch_message(WorkbenchMsg::SettingsToggleWorkspaceTrust)
-            .unwrap_or_else(|e| panic!("trust failed: {e}"));
         session
             .dispatch_message(WorkbenchMsg::SettingsTabSize(2))
             .unwrap_or_else(|e| panic!("tab size failed: {e}"));

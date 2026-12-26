@@ -28,7 +28,7 @@ use crate::workbench_app::lsp_bridge::{
 
 #[test]
 fn diagnostics_publish_rejects_stale_stamp_and_accepts_current() {
-    let mut lsp = LspIntegration::new(WorkspaceTrust::Untrusted)
+    let mut lsp = LspIntegration::new()
         .unwrap_or_else(|e| panic!("lsp init failed: {e}"));
     let buffer = TextBuffer::new("fn main() {}\n").unwrap_or_else(|e| panic!("{e}"));
     let current = lsp
@@ -109,7 +109,7 @@ fn real_channel_transport_handshake_and_document_lifecycle() {
         })
         .unwrap_or_else(|e| panic!("mock server spawn failed: {e}"));
 
-    let mut lsp = LspIntegration::new(WorkspaceTrust::Trusted)
+    let mut lsp = LspIntegration::new()
         .unwrap_or_else(|e| panic!("lsp init failed: {e}"));
     lsp.attach_and_initialize("mock-lsp", Arc::new(transport), Some("file:///repo"))
         .unwrap_or_else(|e| panic!("handshake failed: {e}"));
@@ -155,7 +155,7 @@ fn real_channel_transport_handshake_and_document_lifecycle() {
 
 #[test]
 fn six_way_diagnostics_fanout_consistency() {
-    let mut lsp = LspIntegration::new(WorkspaceTrust::Trusted)
+    let mut lsp = LspIntegration::new()
         .unwrap_or_else(|e| panic!("lsp init failed: {e}"));
     let buffer = TextBuffer::create("C:/repo/src/main.rs", "fn main() {\n    let x = 1;\n}\n")
         .unwrap_or_else(|e| panic!("{e}"));
@@ -261,7 +261,7 @@ fn did_change_coalescer_100ms_and_500_edit_full_fallback() {
 
 #[test]
 fn hover_dwell_and_completion_dispatch_and_nav_history() {
-    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    let mut bridge = LspBridge::new();
     assert_eq!(bridge.completion_requests_sent(), 0);
     bridge.request_completion(Vec::new());
     assert_eq!(bridge.completion_requests_sent(), 1);

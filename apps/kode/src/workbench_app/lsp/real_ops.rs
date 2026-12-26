@@ -11,11 +11,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kode_core::workbench::authorize_capability;
 use kode_lsp::{
     CancellationToken, CompletionEditItem, CompletionItem, LocationLink, LspDocumentSnapshot,
     LspTransport, NavLocation, SignatureHelpResult, StdioTransport, TextEdit, Utf8Position,
-    path_to_canonical_uri,
+    path_to_canonical_uri, resolve_lsp_executable,
 };
 
 use super::intel_worker::resolve_lsp_workspace_root;
@@ -54,20 +53,19 @@ impl LspIntegration {
             self.status = LspServerStatus::Disabled;
             return Err("LSP is disabled in settings".to_string());
         }
-        if authorize_capability("lsp.server", self.trust).is_err() {
-            self.status = LspServerStatus::BlockedUntrusted;
-            return Err(
-                "workspace trust is required before launching an external LSP server".to_string(),
-            );
-        }
         let trimmed = program.trim();
         if trimmed.is_empty() {
             return Err("LSP server executable cannot be empty".to_string());
         }
+        let resolved = resolve_lsp_executable(trimmed)
+            .ok_or_else(|| format!("LSP executable is not a valid file: {trimmed}"))?;
+        if args.iter().any(|argument| argument.contains('\0')) {
+            return Err("LSP arguments cannot contain NUL bytes".to_owned());
+        }
         self.stop_external_server();
         let effective_root = resolve_lsp_workspace_root(workspace_root, self.active_doc_path());
         let root_ref = effective_root.as_deref().or(workspace_root);
-        let transport = match StdioTransport::spawn_in_dir(trimmed, args, root_ref) {
+        let transport = match StdioTransport::spawn_in_dir(&resolved, args, root_ref) {
             Ok(transport) => Arc::new(transport),
             Err(error) => {
                 let detail = format!("{error:?}");

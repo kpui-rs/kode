@@ -92,7 +92,6 @@ const LSP_ACTIONS: &[ActionSpec] = &[
     spec("lsp.restartServer", L, "Restart Language Server", &["reload"], Some("workspaceOpen"), "refresh"),
     spec("lsp.stopServer", L, "Stop Language Server", &["shutdown"], Some("lspReady"), "close"),
     spec("lsp.showServerStatus", L, "Show Language Server Status", &["health"], None, "info"),
-    spec("lsp.trustWorkspace", L, "Grant Workspace Trust for LSP", &["security"], Some("workspaceOpen"), "sliders"),
     spec("lsp.workspaceSymbol", L, "Go to Workspace Symbol", &["search"], Some("workspaceOpen"), "outline"),
     spec("lsp.documentSymbol", L, "Go to Document Symbol", &["outline"], Some("editorTextFocus"), "outline"),
     spec("lsp.callHierarchy", L, "Show Call Hierarchy", &["callers"], Some("lspReady"), "outline"),

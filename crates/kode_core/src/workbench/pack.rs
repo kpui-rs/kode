@@ -367,7 +367,7 @@ fn parse_predicate(
     Err(failure(value, path, "unsupported context predicate shape"))
 }
 
-/// Builds a shell-free task descriptor while keeping trust authorization separate.
+/// Builds a task descriptor with its executable and arguments kept separate.
 fn parse_task(value: &JsonValue, path: &str) -> Result<TaskDescriptor, SchemaError> {
     let object = strict_object(value, path, &["id", "executable", "args"])?;
     let id = string_field(object, value, "id", path)?;

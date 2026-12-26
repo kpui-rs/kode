@@ -5,6 +5,9 @@
 pub(crate) mod backend_bridge;
 pub(crate) mod bench;
 pub(crate) mod host;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod launch;
+pub(crate) mod runtime_recovery;
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -120,16 +123,17 @@ fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
         let mut wb = controller
             .try_borrow_mut()
             .map_err(|_| "workbench controller is already borrowed".to_string())?;
-        wb.set_wake_handle(host.wake_handle());
         wb.set_startup_settings(loaded_settings);
+        wb.set_wake_handle(host.wake_handle());
     }
     let viewport = host.viewport();
     let shared = host.viewport_share();
     let app = WorkbenchApp::new(Rc::clone(&controller), &effective_settings)
         .with_host_context(viewport, shared, window_id)
-        .with_backend_bridge(backend_bridge);
+        .with_backend_bridge(backend_bridge.clone());
     let mut runtime = AppRuntime::new(app, host)
         .map_err(|error| format!("workbench app registration failed: {error}"))?;
+    runtime_recovery::attach(&mut runtime, backend_bridge);
     runtime.register_asset_source(std::sync::Arc::new(crate::icons::KodeAssetSource));
     // Hydrate persisted SettingsState into ShellState before reading palette or building frame 0.
     runtime
@@ -145,6 +149,7 @@ fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
     let scope = runtime
         .create_scope()
         .map_err(|error| format!("workbench root scope failed: {error}"))?;
+    runtime_recovery::register_overlays(&mut runtime, scope);
     let mut session = WorkbenchSession {
         runtime,
         scope,
@@ -316,7 +321,7 @@ pub(crate) fn run_native_workbench_with_launch(
                 eprintln!("[kode-perf] startup first frame exceeded 300ms budget: {first_frame_ms:.2}ms");
             }
         }
-        apply_launch_and_hydrate(&session, intent);
+        launch::apply_launch_and_hydrate(&session, intent);
         if let Ok(mut c) = session.controller.try_borrow_mut()
             && let Some(srv) = crate::cli::SingleInstanceServer::start_for_current_env_with_wake(c.wake_handle())
         {
@@ -330,25 +335,6 @@ pub(crate) fn run_native_workbench_with_launch(
             controller.save_default_session(&st.0.shell, &st.0.w10);
         }
         loop_res
-    }
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-fn apply_launch_and_hydrate<H: HitTestHostExt>(
-    session: &WorkbenchSession<H>,
-    intent: &crate::workbench_app::controller::cli_launch::LaunchIntent,
-) {
-    let opened = session
-        .controller
-        .try_borrow_mut()
-        .map(|mut c| {
-            let opened = c.apply_launch_intent(intent).unwrap_or(false);
-            c.start_background_hydration();
-            opened
-        })
-        .unwrap_or(false);
-    if opened && let (Ok(c), Ok(st)) = (session.controller.try_borrow(), session.runtime.state()) {
-        c.save_default_session(&st.0.shell, &st.0.w10);
     }
 }
 
@@ -410,7 +396,7 @@ mod tests {
             WindowId::INVALID,
         )
         .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-        let _ = session.dispatch_message(WorkbenchMsg::SetTheme(UiTheme::Light));
+        assert!(session.dispatch_message(WorkbenchMsg::SetTheme(UiTheme::Light)).is_ok());
         let shell = session
             .runtime
             .state()

@@ -31,15 +31,13 @@ pub enum SettingKind {
     Secret,
 }
 
-/// Layering and Workspace Trust rule for one setting key.
+/// Layering rule for one setting key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingTierPolicy {
     /// Allowed only in user/global layers; rejected in workspace configs.
     UserOnly,
-    /// Safe to override in workspace configs even before explicit trust.
+    /// May be overridden in workspace configs.
     WorkspaceAllowed,
-    /// Requires explicit Workspace Trust when declared in a workspace config.
-    TrustRestricted,
 }
 
 /// Built-in default value referenced by `SettingSpec`.
@@ -143,10 +141,7 @@ pub struct LayeredConfigResult {
 /// Unknown keys are retained for forward compatibility; invalid values emit line/column
 /// `ConfigProblem` entries and are skipped so valid siblings still load.
 #[must_use]
-pub fn load_layered_config(
-    sources: &[(ConfigTier5, &str, &str)],
-    workspace_trusted: bool,
-) -> LayeredConfigResult {
+pub fn load_layered_config(sources: &[(ConfigTier5, &str, &str)]) -> LayeredConfigResult {
     let mut problems = Vec::new();
     let mut observed_hashes = BTreeMap::new();
     let mut layers: Vec<(ConfigTier5, BTreeMap<String, JsonValue>)> =
@@ -181,12 +176,12 @@ pub fn load_layered_config(
         };
         let mut flat = BTreeMap::new();
         flatten_object("", root, &mut flat);
-        let validated = validate_layer(tier, path, flat, workspace_trusted, &mut problems);
+        let validated = validate_layer(tier, path, flat, &mut problems);
         layers.push((tier, validated));
     }
 
     LayeredConfigResult {
-        effective: TieredConfigMerger::merge(&layers, workspace_trusted),
+        effective: TieredConfigMerger::merge(&layers),
         problems,
         observed_hashes,
     }
@@ -225,7 +220,6 @@ fn validate_layer(
     tier: ConfigTier5,
     path: &str,
     flat: BTreeMap<String, JsonValue>,
-    workspace_trusted: bool,
     problems: &mut Vec<ConfigProblem>,
 ) -> BTreeMap<String, JsonValue> {
     let mut kept = BTreeMap::new();
@@ -241,27 +235,15 @@ fn validate_layer(
                 ));
                 continue;
             }
-            if tier == ConfigTier5::Workspace {
-                if spec.tier_policy == SettingTierPolicy::UserOnly {
-                    problems.push(problem_at(
-                        path,
-                        &value,
-                        &key,
-                        ConfigProblemSeverity::Warning,
-                        "user-only setting ignored in workspace config",
-                    ));
-                    continue;
-                }
-                if spec.tier_policy == SettingTierPolicy::TrustRestricted && !workspace_trusted {
-                    problems.push(problem_at(
-                        path,
-                        &value,
-                        &key,
-                        ConfigProblemSeverity::Warning,
-                        "restricted setting blocked until workspace is trusted",
-                    ));
-                    continue;
-                }
+            if tier == ConfigTier5::Workspace && spec.tier_policy == SettingTierPolicy::UserOnly {
+                problems.push(problem_at(
+                    path,
+                    &value,
+                    &key,
+                    ConfigProblemSeverity::Warning,
+                    "user-only setting ignored in workspace config",
+                ));
+                continue;
             }
             if let Err(reason) = validate_value(spec.kind, &value) {
                 problems.push(problem_at(

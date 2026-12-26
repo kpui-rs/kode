@@ -294,9 +294,9 @@ fn workspace_editor_vim_and_save_workflow_is_revision_consistent() {
     assert_eq!(saved.save_phase(), SavePhase::Idle);
 }
 
-/// Routes all preview types and verifies LSP stamp and Workspace Trust boundaries.
+/// Routes all preview types and verifies immediate formatter availability.
 #[test]
-fn preview_formats_and_lsp_trust_freshness_are_gated() {
+fn preview_formats_and_formatter_are_available() {
     let (workspace, mut workbench) = prepared_workbench();
     workbench
         .preview_markdown("# Preview\n\n```rust\nfn render() {}\n```")
@@ -321,17 +321,7 @@ fn preview_formats_and_lsp_trust_freshness_are_gated() {
         .unwrap_or_else(|error| panic!("PNG preview failed: {error}"));
     assert_eq!(workbench.inspect_summary().preview_tab, "Image Preview");
 
-    assert_eq!(
-        workbench.workspace_trust(),
-        kode_core::services::WorkspaceTrust::Untrusted
-    );
-    assert!(workbench.formatter_authorized().is_err());
-    workbench.set_workspace_trust(true);
-    assert_eq!(
-        workbench.workspace_trust(),
-        kode_core::services::WorkspaceTrust::Trusted
-    );
-    assert_eq!(workbench.formatter_authorized(), Ok(true));
+    assert!(workbench.formatter_available());
     assert_eq!(workbench.inspect_summary().diagnostics_count, 0);
 }
 

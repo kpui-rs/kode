@@ -8,7 +8,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 use super::super::super::common::{RenderContext, command_action};
 use super::provenance::{SettingRowMeta, setting_row_with_meta};
 use super::widgets::{
-    LockState, SwitchState, numeric_stepper, pill_switch, section_card,
+    SwitchState, numeric_stepper, pill_switch, section_card,
     segmented_selector, setting_row,
 };
 use crate::workbench_app::i18n::tr;
@@ -39,17 +39,13 @@ pub(super) fn emit_appearance(
                     title: &tr("common-settings-follow-sys-title"),
                     description: &tr("common-settings-follow-sys-desc"),
                     jsonc_key: "workbench.followSystemTheme",
-                    locked_by_trust: false,
                 },
                 |writer| {
                     pill_switch(
                         writer,
                         context,
                         parent.child(14),
-                        SwitchState::for_flag(
-                            context.shell.settings.v5.follow_system_theme,
-                            LockState::Unlocked,
-                        ),
+                        SwitchState::for_flag(context.shell.settings.v5.follow_system_theme),
                         super::widgets::h3_action(
                             context,
                             SettingsH3Action::ToggleFollowSystemTheme,
@@ -65,14 +61,13 @@ pub(super) fn emit_appearance(
                     title: &tr("common-settings-minimap-title"),
                     description: &tr("common-settings-minimap-desc"),
                     jsonc_key: "editor.minimap",
-                    locked_by_trust: false,
                 },
                 |writer| {
                     pill_switch(
                         writer,
                         context,
                         parent.child(16),
-                        SwitchState::for_flag(context.shell.settings.minimap, LockState::Unlocked),
+                        SwitchState::for_flag(context.shell.settings.minimap),
                         command_action(context, Command::SettingsToggleMinimap),
                     );
                 },
@@ -98,7 +93,6 @@ fn emit_icon_theme_row(writer: &mut SlotWriter, context: &RenderContext<'_>, par
             title: &tr("common-settings-icon-theme-title"),
             description: &tr("common-settings-icon-theme-desc"),
             jsonc_key: "workbench.iconTheme",
-            locked_by_trust: false,
         },
         |writer| {
             let active = crate::icons::theme::IconThemeId::from_config(
@@ -140,7 +134,6 @@ fn emit_render_backend_row(writer: &mut SlotWriter, context: &RenderContext<'_>,
             title: &tr("common-settings-backend-title"),
             description: &tr("common-settings-backend-desc"),
             jsonc_key: "render.backend",
-            locked_by_trust: false,
         },
         |writer| {
             let active = context.shell.settings.v5.render_backend.as_str();
@@ -194,14 +187,13 @@ pub(super) fn emit_editor(writer: &mut SlotWriter, context: &RenderContext<'_>, 
                     title: &tr("common-settings-autosave-title"),
                     description: &tr("common-settings-autosave-desc"),
                     jsonc_key: "files.autoSave",
-                    locked_by_trust: false,
                 },
                 |writer| {
                     pill_switch(
                         writer,
                         context,
                         parent.child(22),
-                        SwitchState::for_flag(context.shell.settings.auto_save, LockState::Unlocked),
+                        SwitchState::for_flag(context.shell.settings.auto_save),
                         command_action(context, Command::SettingsToggleAutoSave),
                     );
                 },
@@ -222,7 +214,6 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
             title: &tr("common-settings-fontsize-title"),
             description: &tr("common-settings-fontsize-desc"),
             jsonc_key: "editor.fontSize",
-            locked_by_trust: false,
         },
         |writer| {
             numeric_stepper(
@@ -243,14 +234,13 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
             title: &tr("common-settings-ligatures-title"),
             description: &tr("common-settings-ligatures-desc"),
             jsonc_key: "editor.fontLigatures",
-            locked_by_trust: false,
         },
         |writer| {
             pill_switch(
                 writer,
                 context,
                 parent.child(23),
-                SwitchState::for_flag(settings.v5.font_config.ligatures, LockState::Unlocked),
+                SwitchState::for_flag(settings.v5.font_config.ligatures),
                 super::widgets::h3_action(
                     context,
                     crate::workbench_app::messages::settings_h3::SettingsH3Action::ToggleFontLigatures,
@@ -267,7 +257,6 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
             title: &tr("common-settings-tabsize-title"),
             description: &tr("common-settings-tabsize-desc"),
             jsonc_key: "editor.tabSize",
-            locked_by_trust: false,
         },
         |writer| {
             let options = [
@@ -303,14 +292,13 @@ fn emit_editor_toggles(writer: &mut SlotWriter, context: &RenderContext<'_>, par
             title: &tr("common-settings-wrap-title"),
             description: &tr("common-settings-wrap-desc"),
             jsonc_key: "editor.wordWrap",
-            locked_by_trust: false,
         },
         |writer| {
             pill_switch(
                 writer,
                 context,
                 parent.child(16),
-                SwitchState::for_flag(settings.word_wrap, LockState::Unlocked),
+                SwitchState::for_flag(settings.word_wrap),
                 command_action(context, Command::SettingsToggleWordWrap),
             );
         },
@@ -323,21 +311,20 @@ fn emit_editor_toggles(writer: &mut SlotWriter, context: &RenderContext<'_>, par
             title: &tr("common-settings-linenum-title"),
             description: &tr("common-settings-linenum-desc"),
             jsonc_key: "editor.lineNumbers",
-            locked_by_trust: false,
         },
         |writer| {
             pill_switch(
                 writer,
                 context,
                 parent.child(18),
-                SwitchState::for_flag(settings.line_numbers, LockState::Unlocked),
+                SwitchState::for_flag(settings.line_numbers),
                 command_action(context, Command::SettingsToggleLineNumbers),
             );
         },
     );
 }
 
-/// Emits the Terminal page with trust-locked shell selector and confirm-close policy.
+/// Emits the Terminal page with shell selector and confirm-close policy.
 pub(super) fn emit_terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     section_card(
         writer,
@@ -353,7 +340,6 @@ pub(super) fn emit_terminal(writer: &mut SlotWriter, context: &RenderContext<'_>
 
 fn emit_terminal_shell_row(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
-    let shell_locked = settings.is_locked("terminal.shell");
     setting_row_with_meta(
         writer,
         context,
@@ -362,20 +348,9 @@ fn emit_terminal_shell_row(writer: &mut SlotWriter, context: &RenderContext<'_>,
             title: &tr("common-settings-term-shell-title"),
             description: &tr("common-settings-term-shell-desc"),
             jsonc_key: "terminal.shell",
-            locked_by_trust: shell_locked,
         },
         |writer| {
-            let locked_notice = super::widgets::h3_action(
-                context,
-                crate::workbench_app::messages::settings_h3::SettingsH3Action::TrustLockedNotice,
-            );
-            let action_for = |cmd| {
-                if shell_locked {
-                    locked_notice
-                } else {
-                    command_action(context, cmd)
-                }
-            };
+            let action_for = |cmd| command_action(context, cmd);
             let options = [
                 (TerminalShellChoice::Pwsh.label(), settings.terminal_shell == TerminalShellChoice::Pwsh, action_for(Command::SettingsShellPwsh)),
                 (TerminalShellChoice::Cmd.label(), settings.terminal_shell == TerminalShellChoice::Cmd, action_for(Command::SettingsShellCmd)),
@@ -396,7 +371,6 @@ fn emit_terminal_close_row(writer: &mut SlotWriter, context: &RenderContext<'_>,
             title: &tr("common-settings-term-close-title"),
             description: &tr("common-settings-term-close-desc"),
             jsonc_key: "terminal.confirmClose",
-            locked_by_trust: false,
         },
         |writer| {
             let running_lbl = ConfirmCloseChoice::Running.label();
@@ -455,7 +429,6 @@ pub(super) fn emit_shortcuts(
                 parent.child(16),
                 &tr("common-settings-sc-sheet-title"),
                 &tr("common-settings-sc-sheet-desc"),
-                false,
                 |writer| {
                     let view_all = tr("common-settings-sc-view-all");
                     super::super::super::common::text_button(

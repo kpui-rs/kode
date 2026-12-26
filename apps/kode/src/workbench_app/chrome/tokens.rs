@@ -60,7 +60,7 @@ pub(crate) const PANEL_INSET: Px = Px(10.0);
 pub(crate) const FONT_BADGE: Px = Px(9.5);
 /// Micro utility typography (`10px`) for icons, hairlines, and switch tracks.
 pub(crate) const FONT_MICRO: Px = Px(10.0);
-/// Sub-xs caption typography (`10.5px`) for Settings group labels and trust badges.
+/// Sub-xs caption typography (`10.5px`) for Settings group labels.
 pub(crate) const FONT_SUB_XS: Px = Px(10.5);
 /// Compact statusbar and secondary header typography (`11.5px`).
 pub(crate) const FONT_STATUS: Px = Px(11.5);
@@ -70,8 +70,6 @@ pub(crate) const FONT_TITLE: Px = Px(12.5);
 // --- Component width & height bounds ---
 pub(crate) const HEADER_TITLE_MIN_W: Px = Px(32.0);
 pub(crate) const HEADER_TITLE_MAX_W: Px = Px(58.0);
-pub(crate) const TRUST_BADGE_MIN_W: Px = Px(60.0);
-pub(crate) const TRUST_BADGE_MAX_W: Px = Px(124.0);
 pub(crate) const SETTINGS_SIDEBAR_MIN_W: Px = Px(148.0);
 pub(crate) const SETTINGS_SIDEBAR_MAX_W: Px = Px(200.0);
 pub(crate) const MENU_MIN_W: Px = Px(180.0);
@@ -404,9 +402,13 @@ pub(crate) const BREADCRUMB_ELLIPSIS_W_PX: f32 = 22.0;
 pub(crate) const STATUS_PICKER_CARD_W_PX: f32 = 200.0;
 pub(crate) const STATUS_PICKER_ROW_H_PX: f32 = 22.0;
 pub(crate) const PANEL_HEADER_H: f32 = 30.0;
+#[cfg(test)]
 pub(crate) const TOPBAR_CONTROLS_GAP: f32 = 8.0;
+#[cfg(test)]
 pub(crate) const TOPBAR_ICON_BTN: f32 = 26.0;
+#[cfg(test)]
 pub(crate) const LEFT_CONTROLS_WIDE_MAX: f32 = 340.0;
+#[cfg(test)]
 pub(crate) const LEFT_CONTROLS_COMPACT_MAX: f32 = 216.0;
 pub(crate) const COMPACT_BRANCH_THRESHOLD: f32 = 640.0;
 pub(crate) const DEFAULT_GIT_REFS_WIDTH_PX: f32 = 164.0;

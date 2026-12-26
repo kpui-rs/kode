@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kode_core::workbench::{JsoncParser, is_restricted_setting, update_jsonc_setting};
+use kode_core::workbench::{JsoncParser, update_jsonc_setting};
 
 use crate::workbench_app::theme::UiTheme;
 
@@ -19,7 +19,7 @@ const DEFAULT_JSONC: &str = "{\n  // Kode user preferences (comments are preserv
 
 static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Terminal shell options surfaced in Settings -> Terminal (restricted key).
+/// Terminal shell options surfaced in Settings -> Terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalShellChoice {
     Pwsh,
@@ -95,7 +95,6 @@ pub(crate) struct SettingsState {
     pub(crate) git_auto_refresh: bool,
     pub(crate) lsp_enabled: bool,
     pub(crate) plugins_auto_activate: bool,
-    pub(crate) workspace_trusted: bool,
     pub(crate) lsp_status_label: String,
     pub(crate) jsonc_source: String,
     pub(crate) file_path: Option<PathBuf>,
@@ -107,7 +106,7 @@ pub(crate) struct SettingsState {
 }
 
 impl Default for SettingsState {
-    /// Seeds practical defaults synchronized with the workbench's initial untrusted posture.
+    /// Seeds practical defaults for an immediately usable workspace.
     fn default() -> Self {
         Self {
             search_query: String::new(),
@@ -130,7 +129,6 @@ impl Default for SettingsState {
             git_auto_refresh: true,
             lsp_enabled: true,
             plugins_auto_activate: false,
-            workspace_trusted: false,
             lsp_status_label: crate::workbench_app::i18n::tr("common-lsp-status-idle"),
             jsonc_source: DEFAULT_JSONC.to_string(),
             file_path: None,
@@ -218,22 +216,12 @@ impl SettingsState {
             .map_or_else(Self::default, |p| Self::load_from_startup_path(&p))
     }
 
-    /// Returns whether `key` is locked because it is restricted and the workspace is untrusted.
-    pub(crate) fn is_locked(&self, key: &str) -> bool {
-        !self.workspace_trusted && is_restricted_setting(key)
-    }
-
-    /// Updates one JSONC key in-place while preserving comments, external edits, and trust rules.
+    /// Updates one JSONC key in-place while preserving comments and external edits.
     pub(crate) fn apply_jsonc_update(
         &mut self,
         key: &str,
         json_literal: &str,
     ) -> Result<(), String> {
-        if self.is_locked(key) {
-            let msg = crate::workbench_app::i18n::tr_args("common-settings-locked-err", &[("key", kode_core::i18n::ArgValue::Str(key))]);
-            self.last_error = Some(msg.clone());
-            return Err(msg);
-        }
         if self.load_failed {
             let detail = self.last_error.as_deref().unwrap_or("settings parse failed");
             let msg = crate::workbench_app::i18n::tr_args("common-settings-parse-err", &[("detail", kode_core::i18n::ArgValue::Str(detail))]);
@@ -420,8 +408,8 @@ pub(crate) const CATEGORY_KEYWORDS: [&str; 9] = [
     "快捷键 键位 keymap shortcut ctrl",
     "搜索 忽略 gitignore 规则 search ignore",
     "git 刷新 分支 提交 自动刷新",
-    "lsp 语言服务器 诊断 信任 language server diagnostics trust",
-    "插件 可信扩展 trusted extensions 配额 quota 自动激活 autoactivate",
+    "lsp 语言服务器 诊断 language server diagnostics",
+    "插件 扩展 plugins extensions 配额 quota 自动激活 autoactivate",
     "关于 版本 许可 apache gpl about version",
 ];
 

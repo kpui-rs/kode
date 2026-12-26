@@ -412,20 +412,14 @@ fn a20_headless_palette_switch_preserves_state() {
     assert_eq!(session.controller.borrow().terminal_session_count(), 1);
 }
 
-/// A21: untrusted workspace blocks formatter/LSP authorization until explicitly trusted.
+/// A21: local workspaces expose formatter configuration immediately.
 #[test]
-fn a21_untrusted_workspace_blocks_restricted_actions() {
+fn a21_workspace_exposes_formatter() {
     let workspace =
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
-    let mut controller = crate::workbench_app::KodeWorkbench::new(workspace.root())
+    let controller = crate::workbench_app::KodeWorkbench::new(workspace.root())
         .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        controller.workspace_trust(),
-        kode_core::services::WorkspaceTrust::Untrusted
-    );
-    assert!(controller.formatter_authorized().is_err());
-    controller.set_workspace_trust(true);
-    assert_eq!(controller.formatter_authorized(), Ok(true));
+    assert!(controller.formatter_available());
 }
 
 /// A22: real topbar popup clicks, keyboard shortcuts, Escape dismissal, and title commands route cleanly.

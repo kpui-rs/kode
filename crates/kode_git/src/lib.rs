@@ -176,7 +176,7 @@ pub use service::{
     reason = "Wave 1B-App still imports this transition compatibility surface"
 )]
 pub use trust::{
-    RepoTrustState, TrustFinding, audit_common_dir_config, audit_config_str, safe_readonly_git_args,
+    TrustFinding, audit_common_dir_config, audit_config_str, safe_readonly_git_args,
 };
 pub use watcher::{
     LOG_RELOAD_COALESCE_MS, STATUS_RECHECK_MS, SUMMARY_BATCH, WATCH_COALESCE_MS, WatchActions,

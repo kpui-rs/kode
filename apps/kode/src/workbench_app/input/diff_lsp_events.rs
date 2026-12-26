@@ -64,10 +64,6 @@ pub(super) fn try_handle_w9_event(
 ///
 /// Priority order matches visual stacking from topmost modal down to passive hover card.
 pub(crate) fn dismiss_top_w9_overlay(state: &mut WorkbenchState) -> bool {
-    if state.lsp_bridge.pending_trust_prompt().is_some() {
-        state.lsp_bridge.dismiss_trust_prompt();
-        return true;
-    }
     if let Ok(mut c) = state.controller.try_borrow_mut() {
         let log = c.git_log_mut();
         if log.destructive_guard().is_some() {
@@ -133,6 +129,18 @@ fn handle_w9_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
     None
 }
 
+/// Synchronizes the language server status and its localized Settings label after background work.
+pub(super) fn sync_lsp_status(state: &mut WorkbenchState, status: crate::workbench_app::lsp::LspServerStatus, label: String) {
+    use crate::workbench_app::lsp::LspServerStatus;
+    use crate::workbench_app::lsp_bridge::LspRuntimeStatus;
+    state.shell.settings.lsp_status_label = label;
+    state.lsp_bridge.set_runtime_status(match status {
+        LspServerStatus::Running(name) => LspRuntimeStatus::Running(name),
+        LspServerStatus::Failed(error) => LspRuntimeStatus::Failed(error),
+        LspServerStatus::Idle | LspServerStatus::Disabled => LspRuntimeStatus::Idle,
+    });
+}
+
 /// Applies a non-blocking background LSP inlay-hint / document-symbol batch if non-empty.
 pub(super) fn apply_lsp_intel(
     state: &mut WorkbenchState,
@@ -155,20 +163,6 @@ pub(super) fn apply_lsp_intel(
 
 pub(crate) fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some(' ');
-    if !state.shell.settings.workspace_trusted {
-        let root = state
-            .controller
-            .try_borrow()
-            .ok()
-            .map(|c| std::path::PathBuf::from(c.workspace_root_str()));
-        if let Some(root) = root {
-            state.lsp_bridge.refresh_discovery(&[]);
-            if let Some(name) = state.lsp_bridge.first_discovered_name() {
-                let _ = state.lsp_bridge.request_server_launch(&name, &root);
-            }
-        }
-        return true;
-    }
     let items = state
         .controller
         .try_borrow_mut()

@@ -86,9 +86,9 @@ fn p1_settings_nine_categories_and_jsonc_preservation() {
     );
 }
 
-/// Verifies restricted keys fail closed when untrusted and Plugins labels Trusted Extensions.
+/// Verifies shell settings are immediately editable and the Extensions page retains quotas.
 #[test]
-fn p1_settings_trust_lock_and_trusted_extensions_page() {
+fn p1_settings_shell_and_extensions_page() {
     let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
     let mut session = new_session(&workspace, 1440.0, 900.0);
     session
@@ -99,15 +99,9 @@ fn p1_settings_trust_lock_and_trusted_extensions_page() {
             crate::workbench_app::shell_state::TerminalShellChoice::Cmd,
         ))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        session
-            .runtime
-            .state()
-            .unwrap_or_else(|e| panic!("{e}"))
-            .0
-            .shell
-            .notice
-            .is_some()
+    assert_eq!(
+        session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.settings.terminal_shell,
+        crate::workbench_app::shell_state::TerminalShellChoice::Cmd
     );
     session
         .dispatch_message(WorkbenchMsg::SetSettingsCategory(7))
@@ -121,10 +115,36 @@ fn p1_settings_trust_lock_and_trusted_extensions_page() {
         plugins_text
             .iter()
             .any(|t| t.contains(&expected_plugins)),
-        "missing honest Trusted Extensions label: {plugins_text:?}"
+        "missing Extensions label: {plugins_text:?}"
     );
     assert!(plugins_text.iter().any(|t| t.contains("1 MiB")));
     assert!(plugins_text.iter().any(|t| t.contains("128 MiB")));
+}
+
+/// A recoverable settings failure keeps the current UI state and reports a non-modal notice.
+#[test]
+fn p1_business_error_keeps_state_and_dispatch_succeeds() {
+    let workspace = TempWorkspace::new().unwrap_or_else(|error| panic!("{error}"));
+    let settings = crate::workbench_app::shell_state::SettingsState {
+        load_failed: true,
+        last_error: Some("broken settings fixture".to_owned()),
+        ..Default::default()
+    };
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &kode_core::WorkbenchSettings::new(), settings,
+        HeadlessHost::new(Size::new(Px(1440.0), Px(900.0))), workspace.root(), valid_window(),
+    ).unwrap_or_else(|error| panic!("runtime: {error}"));
+    session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|error| panic!("open: {error}"));
+    let before = session.runtime.state().unwrap_or_else(|error| panic!("state: {error}"))
+        .0.shell.settings.terminal_shell;
+    session.dispatch_message(WorkbenchMsg::SettingsSetShell(
+        crate::workbench_app::shell_state::TerminalShellChoice::Cmd,
+    )).unwrap_or_else(|error| panic!("business error escaped dispatch: {error}"));
+    let state = session.runtime.state().unwrap_or_else(|error| panic!("state: {error}"));
+    assert!(state.0.shell.settings_open);
+    assert_eq!(state.0.shell.settings.terminal_shell, before);
+    assert!(state.0.shell.notice.as_deref().is_some_and(|notice| notice.contains("broken settings fixture")));
+    assert!(!state.0.shell.notifications.visible_toasts().0.is_empty());
 }
 
 /// J18: dirty file-backed + untitled discard completes cleanly and resurrects zero edits on reopen.
@@ -203,21 +223,17 @@ fn p1_async_wake_emits_wakeup_and_preserves_service_error_until_dismiss() {
     assert_ne!(second, Some(PlatformEvent::WakeRequested));
 }
 
-/// Verifies external LSP launch is blocked when untrusted and Markdown preview renders real blocks.
+/// Verifies invalid language-server paths are rejected and Markdown preview renders real blocks.
 #[test]
-fn p1_lsp_trust_gate_and_rich_preview_toggle() {
+fn p1_lsp_invalid_executable_and_rich_preview_toggle() {
     let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
     let mut session = new_session(&workspace, 1440.0, 900.0);
     {
         let mut controller = session.controller.borrow_mut();
         let err = controller
-            .start_lsp_server("rust-analyzer", &[])
-            .expect_err("untrusted workspace must block external LSP server");
-        assert!(err.contains("trust"), "unexpected error: {err}");
-        assert_eq!(
-            controller.lsp_status_label(),
-            crate::workbench_app::i18n::tr("settings-lsp-blocked")
-        );
+            .start_lsp_server("nonexistent-kode-lsp-test", &[])
+            .expect_err("invalid executable must be rejected");
+        assert!(err.contains("valid file"), "unexpected error: {err}");
         controller
             .open_file("README.md")
             .unwrap_or_else(|e| panic!("{e}"));
@@ -253,9 +269,9 @@ fn p1_lsp_trust_gate_and_rich_preview_toggle() {
     );
 }
 
-/// Verifies the default Trusted Extensions quotas match documented hard bounds.
+/// Verifies the default extension quotas match documented hard bounds.
 #[test]
-fn p1_trusted_extension_quotas_match_contract() {
+fn p1_extension_quotas_match_contract() {
     let quotas = ExtensionQuotas::default();
     assert_eq!(quotas.rpc_bytes, 1024 * 1024);
     assert_eq!(quotas.in_flight, 64);

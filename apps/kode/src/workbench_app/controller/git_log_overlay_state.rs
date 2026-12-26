@@ -56,18 +56,6 @@ impl KodeWorkbench {
         Some((path, line, col))
     }
 
-    /// Starts an explicitly consented external LSP server rooted at the active workspace.
-    pub(crate) fn start_consented_lsp_server(
-        &mut self,
-        program: &str,
-        args: &[String],
-    ) -> Result<(), String> {
-        self.lsp
-            .start_external_server_in_dir(program, args, Some(&self.root))?;
-        self.sync_active_doc_to_lsp();
-        Ok(())
-    }
-
     /// Applies validated LSP text edits atomically in reverse offset order against `expected_rev`.
     pub(crate) fn apply_lsp_text_edits(
         &mut self,

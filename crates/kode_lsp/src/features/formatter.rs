@@ -1,11 +1,11 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! LSP and optional external formatter pipeline with trust and stale-result gates.
+//! LSP and optional external formatter pipeline with stale-result checks.
 
 use std::fmt;
 
-use kode_core::services::{CancellationToken, WorkspaceTrust};
+use kode_core::services::CancellationToken;
 
 use crate::error::LspError;
 use crate::stamp::AnalysisStamp;
@@ -22,10 +22,9 @@ pub struct ExternalFormatterDescriptor {
     arguments: Vec<String>,
 }
 
-/// Formatting request facade that checks trust before external process use.
+/// Formatting request facade that keeps results tied to the active document revision.
 pub struct FormatterPipeline {
     client: LspFeatureClient,
-    trust: WorkspaceTrust,
     external: Option<ExternalFormatterDescriptor>,
 }
 
@@ -53,14 +52,10 @@ impl ExternalFormatterDescriptor {
 }
 
 impl FormatterPipeline {
-    /// Creates the pipeline with the current workspace trust decision.
+    /// Creates a pipeline independent of workspace approval state.
     #[must_use]
-    pub fn new(client: LspFeatureClient, trust: WorkspaceTrust) -> Self {
-        Self {
-            client,
-            trust,
-            external: None,
-        }
+    pub fn new(client: LspFeatureClient) -> Self {
+        Self { client, external: None }
     }
 
     /// Attaches an optional external formatter descriptor for host process supervision.
@@ -70,14 +65,10 @@ impl FormatterPipeline {
         self
     }
 
-    /// Returns the configured external formatter only when workspace trust permits execution.
-    pub fn authorize_external_formatter(
-        &self,
-    ) -> Result<Option<&ExternalFormatterDescriptor>, LspError> {
-        if self.external.is_some() && self.trust == WorkspaceTrust::Untrusted {
-            return Err(LspError::WorkspaceTrustRequired);
-        }
-        Ok(self.external.as_ref())
+    /// Returns the configured descriptor; the process host remains responsible for validation.
+    #[must_use]
+    pub fn external_formatter(&self) -> Option<&ExternalFormatterDescriptor> {
+        self.external.as_ref()
     }
 
     /// Starts the language server's whole-document formatting request.
@@ -132,12 +123,11 @@ impl fmt::Debug for ExternalFormatterDescriptor {
 }
 
 impl fmt::Debug for FormatterPipeline {
-    /// Reports trust, descriptor presence, and client facade.
+    /// Reports descriptor presence and client facade without exposing arguments.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("FormatterPipeline")
             .field("client", &self.client)
-            .field("trust", &self.trust)
             .field("has_external_formatter", &self.external.is_some())
             .finish()
     }

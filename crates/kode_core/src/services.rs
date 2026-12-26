@@ -35,7 +35,6 @@ pub use context::{
 };
 pub use contribution::{
     Contribution, ContributionError, ContributionKind, ContributionRegistry, ContributionSnapshot,
-    ContributionTrust,
 };
 pub use decoration::{DecorationBatch, DecorationError, DecorationProvider, DecorationSpan};
 pub use diagnostic::{
@@ -70,5 +69,5 @@ pub use spec_chunk::{
     SpecChunkHeader, SpecNodeRecordV1, SpecValidationPolicy, ValidatedSpecChunk,
     validate_spec_chunk,
 };
-pub use task::{TaskDescriptor, TaskError, TaskProvider, WorkspaceTrust};
+pub use task::{TaskDescriptor, TaskError, TaskProvider};
 pub use workspace_uri::{WorkspaceUri, WorkspaceUriError};

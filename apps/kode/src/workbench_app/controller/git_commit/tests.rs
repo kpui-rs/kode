@@ -195,7 +195,7 @@ fn commit_rejects_external_git_add_after_refresh_and_refreshes_model() {
 }
 
 #[test]
-fn commit_and_push_pauses_when_post_commit_hook_drifts_symbolic_head() {
+fn commit_and_push_does_not_run_symbolic_head_hook_by_default() {
     let remote = TempGitDir::empty("remote");
     remote.init_bare_remote();
     let repo = TempGitDir::new_repo();
@@ -222,16 +222,15 @@ fn commit_and_push_pauses_when_post_commit_hook_drifts_symbolic_head() {
     let outcome = wb
         .commit_and_optionally_push("feat: push check", false, CommitPushMode::CommitAndPush)
         .unwrap_or_else(|error| panic!("commit returned unexpected error: {error}"));
-    assert!(matches!(outcome, CommitExecution::HookModified { .. }));
+    assert!(matches!(outcome, CommitExecution::Committed { pushed: true, .. }));
+    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), format!("refs/heads/{branch}"));
 
     let remote_after = git_checked(
         &remote.root,
         &["rev-parse", &format!("refs/heads/{branch}")],
     );
-    assert_eq!(
-        remote_after, remote_before,
-        "auto-push must be paused on HEAD drift"
-    );
+    assert_ne!(remote_after, remote_before);
+    assert_eq!(remote_after, repo.git(&["rev-parse", "HEAD"]));
 }
 
 #[test]
@@ -291,7 +290,7 @@ fn prompt_view_hunk_opens_index_vs_worktree_diff_viewer() {
 }
 
 #[test]
-fn commit_and_push_pauses_when_post_commit_hook_amends_same_tree() {
+fn commit_and_push_does_not_run_amend_hook_by_default() {
     let remote = TempGitDir::empty("remote-amend");
     remote.init_bare_remote();
     let repo = TempGitDir::new_repo();
@@ -317,19 +316,15 @@ fn commit_and_push_pauses_when_post_commit_hook_amends_same_tree() {
     let outcome = wb
         .commit_and_optionally_push("feat: original", false, CommitPushMode::CommitAndPush)
         .unwrap_or_else(|error| panic!("commit returned unexpected error: {error}"));
-    assert!(
-        matches!(outcome, CommitExecution::HookModified { .. }),
-        "same-tree post-commit amend must pause auto-push"
-    );
+    assert!(matches!(outcome, CommitExecution::Committed { pushed: true, .. }));
+    assert!(!repo.root.join(".git/hook_ran").exists());
 
     let remote_after = git_checked(
         &remote.root,
         &["rev-parse", &format!("refs/heads/{branch}")],
     );
-    assert_eq!(
-        remote_after, remote_before,
-        "auto-push must not push a same-tree rewritten amend"
-    );
+    assert_ne!(remote_after, remote_before);
+    assert_eq!(remote_after, repo.git(&["rev-parse", "HEAD"]));
 }
 
 #[test]

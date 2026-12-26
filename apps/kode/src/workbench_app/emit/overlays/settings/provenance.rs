@@ -13,7 +13,7 @@ use kode_core::workbench::config::tiers::ConfigTier5;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::common::RenderContext;
-use super::widgets::{h3_action, trust_badge};
+use super::widgets::h3_action;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 
@@ -67,7 +67,6 @@ pub(crate) fn tier_label(tier: ConfigTier5) -> String {
 #[must_use]
 pub(crate) fn resolve_key_provenance(
     jsonc_source: &str,
-    workspace_trusted: bool,
     jsonc_key: &str,
 ) -> (ConfigTier5, bool) {
     let (global_map, _) = validate_settings_jsonc(jsonc_source);
@@ -81,7 +80,6 @@ pub(crate) fn resolve_key_provenance(
             (ConfigTier5::Default, default_map),
             (ConfigTier5::Global, global_map),
         ],
-        workspace_trusted,
         jsonc_key,
     );
     match resolved {
@@ -125,7 +123,6 @@ pub(super) struct SettingRowMeta<'a> {
     pub(super) title: &'a str,
     pub(super) description: &'a str,
     pub(super) jsonc_key: &'a str,
-    pub(super) locked_by_trust: bool,
 }
 
 /// Emits a setting row enhanced with its 5-tier provenance badge and per-key Reset button.
@@ -140,11 +137,9 @@ pub(super) fn setting_row_with_meta(
         title,
         description,
         jsonc_key,
-        locked_by_trust,
     } = meta;
     let (tier, overridden) = resolve_key_provenance(
         &context.shell.settings.jsonc_source,
-        context.shell.settings.workspace_trusted,
         jsonc_key,
     );
     writer.container(node, context.styles.shell.settings.setting_row, |writer| {
@@ -165,7 +160,6 @@ pub(super) fn setting_row_with_meta(
                         };
                         writer.text_styled(node.child(6), badge_style, &badge_label);
                         if overridden
-                            && !locked_by_trust
                             && let Some(code) = resettable_key_code(jsonc_key)
                         {
                             let reset_lbl = tr("settings-reset-key");
@@ -180,9 +174,6 @@ pub(super) fn setting_row_with_meta(
                             writer.a11y(SemanticRole::Button, &a11y_lbl);
                             writer.text_styled(btn.child(1), context.styles.text.muted, &reset_lbl);
                             writer.end();
-                        }
-                        if locked_by_trust {
-                            trust_badge(writer, context, node.child(4), true);
                         }
                     },
                 );
@@ -200,11 +191,11 @@ mod tests {
     #[test]
     fn provenance_tracks_default_vs_global_and_validation_flags_bad_schema() {
         let valid = "{\n  \"editor.fontSize\": 18\n}\n";
-        let (tier_font, overridden_font) = resolve_key_provenance(valid, true, "editor.fontSize");
+        let (tier_font, overridden_font) = resolve_key_provenance(valid, "editor.fontSize");
         assert_eq!(tier_font, ConfigTier5::Global);
         assert!(overridden_font);
 
-        let (tier_wrap, overridden_wrap) = resolve_key_provenance(valid, true, "editor.wordWrap");
+        let (tier_wrap, overridden_wrap) = resolve_key_provenance(valid, "editor.wordWrap");
         assert_eq!(tier_wrap, ConfigTier5::Default);
         assert!(!overridden_wrap);
 

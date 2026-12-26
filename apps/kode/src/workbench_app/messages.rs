@@ -194,7 +194,6 @@ pub(crate) enum WorkbenchMsg {
     SettingsToggleIgnoreRules,
     SettingsToggleGitAutoRefresh,
     SettingsToggleLspEnabled,
-    SettingsToggleWorkspaceTrust,
     SettingsTogglePluginsAutoActivate,
     SettingsToggleMinimap,
     SettingsToggleAutoSave,
@@ -279,14 +278,6 @@ pub(crate) struct WorkbenchState {
 impl WorkbenchState {
     /// Creates inert framework state around the already assembled product domains.
     pub(crate) fn new(controller: Rc<RefCell<KodeWorkbench>>, window_id: WindowId) -> Self {
-        let trust = if controller
-            .try_borrow()
-            .is_ok_and(|c| c.is_workspace_trusted())
-        {
-            kode_core::services::WorkspaceTrust::Trusted
-        } else {
-            kode_core::services::WorkspaceTrust::Untrusted
-        };
         let mut shell = ShellState::default();
         super::services::ops_bridge::flush_ops_logs(&mut shell, feedback::current_epoch_ms());
         let w10 = chrome_layout::W10State::from_settings(&shell.settings);
@@ -296,7 +287,7 @@ impl WorkbenchState {
             shell,
             window_id,
             pending_commands: Vec::new(),
-            lsp_bridge: super::lsp_bridge::LspBridge::new(trust),
+            lsp_bridge: super::lsp_bridge::LspBridge::new(),
             amend_draft: super::controller::git_commit::quick_ops::AmendDraftState::default(),
             ime_composing: false,
             ime_composition: None,

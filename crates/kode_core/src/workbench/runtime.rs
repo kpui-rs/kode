@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::services::{CommandRegistry, ContributionRegistry, WorkspaceTrust};
+use crate::services::{CommandRegistry, ContributionRegistry};
 
 use super::config::{
     ConfigDiagnostic, ConfigSource, DiagnosticSeverity, ExecutableKind, ReloadError, ReloadStage,
@@ -15,7 +15,7 @@ use super::jsonc::JsoncParser;
 use super::pack::parse_pack;
 use super::palette::{CommandPalette, CommandPaletteView};
 use super::pipeline::{
-    append_trust_warnings, check_budgets, compile_candidate, discover, has_errors, lock,
+    check_budgets, compile_candidate, discover, has_errors, lock,
     ordered_sources, push_diagnostic, registry_failure, reload_error, resolve_references,
     schema_diagnostic,
 };
@@ -23,7 +23,6 @@ use super::registry::{
     DockPresetRegistry, ExecutableRegistry, KeymapRegistry, TaskRegistry, ThemeRegistry,
 };
 use super::session::{RecoveryManager, SessionStore};
-use super::trust::{CapabilityAuthorizationError, WorkspaceTrustManager};
 
 /// Maximum source files accepted in one complete discovery pass.
 pub const MAX_CONFIG_PACKS: usize = 64;
@@ -34,7 +33,7 @@ pub const MAX_RELOAD_DIAGNOSTICS: usize = 128;
 /// Maximum contribution records across all packs in a generation.
 pub const MAX_RELOAD_CONTRIBUTIONS: usize = 4096;
 
-/// One successful publish result, including non-blocking trust warnings.
+/// One successful publish result, including non-blocking diagnostics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ReloadReport {
@@ -49,7 +48,7 @@ impl ReloadReport {
         self.generation
     }
 
-    /// Returns bounded warnings produced while checking workspace trust precedence.
+    /// Returns bounded diagnostics produced while checking the candidate.
     #[must_use]
     pub fn diagnostics(&self) -> &[ConfigDiagnostic] {
         &self.diagnostics
@@ -96,11 +95,7 @@ impl WorkbenchConfigStore {
     }
 
     /// Runs discovery through atomic publication; blocking failures keep the old generation.
-    pub fn reload(
-        &self,
-        sources: Vec<ConfigSource>,
-        trust: WorkspaceTrust,
-    ) -> Result<ReloadReport, ReloadError> {
+    pub fn reload(&self, sources: Vec<ConfigSource>) -> Result<ReloadReport, ReloadError> {
         let _gate = lock(&self.reload_gate);
         let previous = self.registry.snapshot();
         let mut diagnostics = discover(&sources);
@@ -114,10 +109,9 @@ impl WorkbenchConfigStore {
         }
         if let Err(error) = check_budgets(&packs) {
             push_diagnostic(&mut diagnostics, error);
-            return Err(reload_error(ReloadStage::BudgetAndTrustCheck, diagnostics));
+            return Err(reload_error(ReloadStage::BudgetCheck, diagnostics));
         }
-        append_trust_warnings(&packs, trust, &mut diagnostics);
-        self.publish(packs, trust, previous.generation(), diagnostics)
+        self.publish(packs, previous.generation(), diagnostics)
     }
 
     /// Separates parsing and schema validation so the pipeline reports the correct failed stage.
@@ -175,7 +169,6 @@ impl WorkbenchConfigStore {
     fn publish(
         &self,
         packs: Vec<WorkbenchPack>,
-        trust: WorkspaceTrust,
         current_generation: u64,
         diagnostics: Vec<ConfigDiagnostic>,
     ) -> Result<ReloadReport, ReloadError> {
@@ -189,7 +182,7 @@ impl WorkbenchConfigStore {
                 )],
             ));
         }
-        let candidate = compile_candidate(packs, trust);
+        let candidate = compile_candidate(packs);
         match self
             .registry
             .publish_candidate(current_generation, candidate, |_| Ok(()))
@@ -210,14 +203,13 @@ impl WorkbenchConfigStore {
 #[derive(Clone, Debug)]
 pub struct WorkbenchRuntime {
     config: WorkbenchConfigStore,
-    trust: WorkspaceTrustManager,
     commands: CommandRegistry,
     sessions: SessionStore,
     recovery: RecoveryManager,
 }
 
 impl Default for WorkbenchRuntime {
-    /// Creates a runtime with no contributed commands and an untrusted workspace.
+    /// Creates a runtime with no contributed commands.
     fn default() -> Self {
         Self::new(CommandRegistry::default())
     }
@@ -229,7 +221,6 @@ impl WorkbenchRuntime {
     pub fn new(commands: CommandRegistry) -> Self {
         Self {
             config: WorkbenchConfigStore::new(commands.clone()),
-            trust: WorkspaceTrustManager::default(),
             commands,
             sessions: SessionStore::default(),
             recovery: RecoveryManager,
@@ -242,9 +233,9 @@ impl WorkbenchRuntime {
         self.config.clone()
     }
 
-    /// Reloads all discovered packs using the current explicit workspace trust state.
+    /// Reloads all discovered packs into one validated generation.
     pub fn reload(&self, sources: Vec<ConfigSource>) -> Result<ReloadReport, ReloadError> {
-        self.config.reload(sources, self.trust.current())
+        self.config.reload(sources)
     }
 
     /// Returns the shared theme registry view.
@@ -281,20 +272,6 @@ impl WorkbenchRuntime {
     #[must_use]
     pub fn command_palette(&self, query: &str, limit: usize) -> CommandPaletteView {
         CommandPalette.query(&self.commands, query, limit)
-    }
-
-    /// Returns the shared trust manager for explicit user approval actions.
-    #[must_use]
-    pub fn trust(&self) -> WorkspaceTrustManager {
-        self.trust.clone()
-    }
-
-    /// Authorizes a capability at the execution boundary using current workspace trust.
-    pub fn authorize_capability(
-        &self,
-        capability: &str,
-    ) -> Result<(), CapabilityAuthorizationError> {
-        self.trust.authorize_capability(capability)
     }
 
     /// Returns the shared persistent session store.

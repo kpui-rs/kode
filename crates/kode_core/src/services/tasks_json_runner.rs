@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Workspace `tasks.json` discovery, palette descriptors, and trust-gated streaming runner.
+//! Workspace `tasks.json` discovery, palette descriptors, and streaming runner.
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -10,7 +10,6 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 
-use super::task::{TaskError, WorkspaceTrust};
 use super::tasks_json::{DeclaredTask, ProblemMatch, collect_problem_matches, parse_tasks_jsonc};
 
 #[cfg(windows)]
@@ -33,10 +32,9 @@ pub struct TaskRunReport {
     pub problems: Vec<ProblemMatch>,
 }
 
-/// Failure modes returned by the trust-gated streaming task runner.
+/// Failure modes returned by the streaming task runner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskRunError {
-    TrustRequired,
     InvalidCwd(String),
     SpawnFailed(String),
 }
@@ -127,17 +125,13 @@ pub fn resolve_task_cwd(
     Ok(resolved)
 }
 
-/// Executes a trust-checked task shell-free, streaming every stdout/stderr line via `on_line`.
+/// Executes a task without shell interpolation after validating the workspace-bound working directory.
 pub fn run_declared_task_streaming(
     task: &DeclaredTask,
     workspace_root: &Path,
-    trust: WorkspaceTrust,
     mut on_line: impl FnMut(&str),
 ) -> Result<TaskRunReport, TaskRunError> {
-    let descriptor = task.authorize_launch(trust).map_err(|err| match err {
-        TaskError::WorkspaceTrustRequired => TaskRunError::TrustRequired,
-        TaskError::ProviderFailed => TaskRunError::SpawnFailed("task provider failed".to_owned()),
-    })?;
+    let descriptor = task.to_descriptor();
     let cwd = resolve_task_cwd(workspace_root, task.cwd.as_deref())?;
     let mut cmd = Command::new(&descriptor.executable);
     cmd.args(&descriptor.arguments)
@@ -245,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn blocks_untrusted_launch_and_cwd_traversal() {
+    fn rejects_cwd_traversal_before_starting_a_task() {
         let root = make_temp_ws("guard");
         let task = DeclaredTask {
             label: "escape".to_owned(),
@@ -254,12 +248,8 @@ mod tests {
             cwd: Some("../outside".to_owned()),
             group: None,
         };
-        assert_eq!(
-            run_declared_task_streaming(&task, &root, WorkspaceTrust::Untrusted, |_| {}),
-            Err(TaskRunError::TrustRequired)
-        );
         assert!(matches!(
-            run_declared_task_streaming(&task, &root, WorkspaceTrust::Trusted, |_| {}),
+            run_declared_task_streaming(&task, &root, |_| {}),
             Err(TaskRunError::InvalidCwd(_))
         ));
         let abs_task = DeclaredTask {
@@ -267,7 +257,7 @@ mod tests {
             ..task
         };
         assert!(matches!(
-            run_declared_task_streaming(&abs_task, &root, WorkspaceTrust::Trusted, |_| {}),
+            run_declared_task_streaming(&abs_task, &root, |_| {}),
             Err(TaskRunError::InvalidCwd(_))
         ));
         let _ = fs::remove_dir_all(&root);
@@ -292,7 +282,7 @@ mod tests {
             group: Some("build".to_owned()),
         };
         let mut streamed = Vec::new();
-        let report = run_declared_task_streaming(&task, &root, WorkspaceTrust::Trusted, |line| {
+        let report = run_declared_task_streaming(&task, &root, |line| {
             streamed.push(line.to_owned());
         })
         .unwrap_or_else(|e| panic!("task failed to spawn: {e:?}"));

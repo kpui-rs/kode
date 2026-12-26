@@ -1,9 +1,9 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! JSONC `tasks.json` declaration parser, trust-gated runner descriptors, and problem matcher.
+//! JSONC `tasks.json` declaration parser, runner descriptors, and problem matcher.
 
-use super::task::{TaskDescriptor, TaskError, WorkspaceTrust};
+use super::task::TaskDescriptor;
 use crate::workbench::jsonc::{JsonValue, JsoncParser};
 
 /// Severity classified from one terminal task output line.
@@ -45,12 +45,6 @@ impl DeclaredTask {
         }
     }
 
-    /// Authorizes launch only after explicit Workspace Trust is granted.
-    pub fn authorize_launch(&self, trust: WorkspaceTrust) -> Result<TaskDescriptor, TaskError> {
-        let desc = self.to_descriptor();
-        desc.authorize_launch(trust)?;
-        Ok(desc)
-    }
 }
 
 /// Parses a JSONC `tasks.json` document into validated [`DeclaredTask`] entries.
@@ -225,7 +219,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_tasks_jsonc_and_enforces_workspace_trust() {
+    fn parses_tasks_jsonc_into_a_shell_free_descriptor() {
         let raw = r#"{
             // workspace build tasks
             "tasks": [
@@ -236,11 +230,9 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].label, "test");
         assert_eq!(tasks[0].args, vec!["test", "--quiet"]);
-        assert_eq!(
-            tasks[0].authorize_launch(WorkspaceTrust::Untrusted),
-            Err(TaskError::WorkspaceTrustRequired)
-        );
-        assert!(tasks[0].authorize_launch(WorkspaceTrust::Trusted).is_ok());
+        let descriptor = tasks[0].to_descriptor();
+        assert_eq!(descriptor.executable, "cargo");
+        assert_eq!(descriptor.arguments, ["test", "--quiet"]);
     }
 
     #[test]

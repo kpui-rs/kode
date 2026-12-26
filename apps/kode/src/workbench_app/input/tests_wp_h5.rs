@@ -57,7 +57,6 @@ fn new_state_with_rust_doc(contents: &str) -> WorkbenchState {
         .unwrap_or_else(|e| panic!("insert_text failed: {e}"));
     let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
     state.shell.active_input = ActiveInput::Editor;
-    state.shell.settings.workspace_trusted = true;
     state.shell.viewport_width = 1280.0;
     state.shell.viewport_height = 820.0;
     state
@@ -204,7 +203,7 @@ fn lsp_shortcuts_populate_real_local_completion_hover_and_signature_help() {
     assert!(sig_state.signatures[0].contains("compute_sum"));
     assert_eq!(sig_state.active_parameter, 1);
 
-    // Trigger Ctrl+Space completion in trusted workspace.
+    // Trigger Ctrl+Space completion in the active workspace.
     if let Ok(mut c) = state.controller.try_borrow_mut() {
         c.jump_to_line_col(2, 18);
     }

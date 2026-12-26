@@ -1,20 +1,20 @@
 // @author kongweiguang
 #![cfg(test)]
 
-//! Unit tests for Wave 9 trust-gated discovery, 5-tuple fencing, diagnostics, and status pill.
+//! Unit tests for discovery, 5-tuple fencing, diagnostics, and the status pill.
 
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kode_core::services::{DocumentId, WorkspaceTrust};
+use kode_core::services::DocumentId;
 use serde_json::json;
 
 use crate::{
     AnalysisStamp, Diagnostic, DiagnosticUnderlineKind, DiagnosticsParams, DiagnosticsStore,
-    DiscoverySource, FencedValue, LspLaunchDecision, LspPillInput, LspPillKind, LspServerConfig,
-    LspStatusPill, LspTrustGate, PositionEncodingKind, RequestFence, RequestFenceTracker,
+    DiscoverySource, FencedValue, LspPillInput, LspPillKind, LspServerConfig,
+    LspStatusPill, PositionEncodingKind, RequestFence, RequestFenceTracker,
     RequestSlot, StaleField, StampedDiagnostics, diagnostics_at_position,
     discover_lsp_servers_in_path, project_document_diagnostic_spans, project_line_diagnostic_spans,
 };
@@ -62,7 +62,7 @@ pub(super) fn sample_diagnostics(
 }
 
 #[test]
-fn trust_gated_discovery_blocks_untrusted_and_path_swaps() {
+fn discovery_resolves_existing_files_and_preserves_arguments() {
     let dir = unique_temp_dir("discovery");
     let exe_name = if cfg!(windows) {
         "rust-analyzer.exe"
@@ -79,7 +79,7 @@ fn trust_gated_discovery_blocks_untrusted_and_path_swaps() {
     assert_eq!(discovered.len(), 1);
     assert_eq!(discovered[0].server_name, "rust-analyzer");
     assert_eq!(discovered[0].source, DiscoverySource::PathLookup);
-    assert_eq!(discovered[0].resolved_path, fake_ra);
+    assert_eq!(discovered[0].resolved_path, fake_ra.canonicalize().unwrap_or_else(|error| panic!("fixture: {error}")));
 
     let custom_cfg = vec![
         LspServerConfig::new("rust-analyzer", custom_ra.to_string_lossy().as_ref())
@@ -89,49 +89,22 @@ fn trust_gated_discovery_blocks_untrusted_and_path_swaps() {
     let overridden = discover_lsp_servers_in_path(Some(&path_var), &custom_cfg);
     assert_eq!(overridden.len(), 1);
     assert_eq!(overridden[0].source, DiscoverySource::ConfigOverride);
-    assert_eq!(overridden[0].resolved_path, custom_ra);
+    assert_eq!(overridden[0].resolved_path, custom_ra.canonicalize().unwrap_or_else(|error| panic!("fixture: {error}")));
 
-    let workspace = PathBuf::from("/workspace/demo");
-    let mut gate = LspTrustGate::new(WorkspaceTrust::Untrusted);
-    let untrusted = gate.authorize_spawn(&discovered[0], &workspace);
-    assert!(matches!(
-        untrusted,
-        LspLaunchDecision::WorkspaceUntrusted(ref prompt)
-            if prompt.server_name == "rust-analyzer"
-                && prompt.resolved_path == fake_ra
-                && prompt.workspace_root == workspace
-    ));
-
-    gate.set_trust(WorkspaceTrust::Trusted);
-    let prompt = match gate.authorize_spawn(&discovered[0], &workspace) {
-        LspLaunchDecision::NeedsConsent(p) => p,
-        other => panic!("expected NeedsConsent, got {other:?}"),
-    };
-    assert_eq!(prompt.resolved_path, fake_ra);
-
-    gate.grant_consent(&prompt);
-    assert!(matches!(
-        gate.authorize_spawn(&discovered[0], &workspace),
-        LspLaunchDecision::Allowed(_)
-    ));
-
-    // Swapping the binary path invalidates consent immediately.
-    assert!(matches!(
-        gate.authorize_spawn(&overridden[0], &workspace),
-        LspLaunchDecision::NeedsConsent(p) if p.resolved_path == custom_ra
-    ));
-
-    // Revoking trust clears saved approvals immediately.
-    gate.set_trust(WorkspaceTrust::Untrusted);
-    assert!(matches!(
-        gate.authorize_spawn(&discovered[0], &workspace),
-        LspLaunchDecision::WorkspaceUntrusted(_)
-    ));
-    gate.set_trust(WorkspaceTrust::Trusted);
-    assert!(matches!(
-        gate.authorize_spawn(&discovered[0], &workspace),
-        LspLaunchDecision::NeedsConsent(_)
-    ));
+    assert_eq!(overridden[0].args, ["--stdio"]);
+    let invalid = vec![
+        LspServerConfig::new("missing", dir.join("missing").to_string_lossy()),
+        LspServerConfig::new("directory", dir.to_string_lossy()),
+    ];
+    let found = discover_lsp_servers_in_path(Some(&path_var), &invalid);
+    assert!(found.iter().all(|server| server.server_name != "missing" && server.server_name != "directory"));
+    #[cfg(windows)]
+    {
+        let batch = dir.join("server.cmd");
+        fs::write(&batch, b"stub").unwrap_or_else(|error| panic!("fixture: {error}"));
+        let found = discover_lsp_servers_in_path(None, &[LspServerConfig::new("batch", batch.to_string_lossy())]);
+        assert!(found.is_empty());
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -252,16 +225,14 @@ fn diagnostic_spans_and_position_lookup_respect_priority_and_utf8() {
 #[test]
 fn status_pill_formats_all_lifecycle_states() {
     let cases = [
-        (false, false, false, None, 0, 0, LspPillKind::Untrusted, "statusbar-untrusted", "statusbar-lsp-untrusted-tip"),
-        (true, false, false, None, 0, 0, LspPillKind::Idle, "statusbar-lsp-idle", "statusbar-lsp-idle-tip"),
-        (true, true, true, None, 0, 0, LspPillKind::Indexing, "statusbar-lsp-indexing", "statusbar-lsp-indexing-tip"),
-        (true, true, false, None, 0, 0, LspPillKind::Ready, "statusbar-lsp-ready", "statusbar-lsp-ready-tip"),
-        (true, true, false, None, 2, 5, LspPillKind::Issues, "statusbar-lsp-issues", "statusbar-lsp-issues-tip"),
-        (true, false, false, Some("exited with code 1"), 0, 0, LspPillKind::Fault, "statusbar-lsp-fault", "statusbar-lsp-fault-tip"),
+        (false, false, None, 0, 0, LspPillKind::Idle, "statusbar-lsp-idle", "statusbar-lsp-idle-tip"),
+        (true, true, None, 0, 0, LspPillKind::Indexing, "statusbar-lsp-indexing", "statusbar-lsp-indexing-tip"),
+        (true, false, None, 0, 0, LspPillKind::Ready, "statusbar-lsp-ready", "statusbar-lsp-ready-tip"),
+        (true, false, None, 2, 5, LspPillKind::Issues, "statusbar-lsp-issues", "statusbar-lsp-issues-tip"),
+        (false, false, Some("exited with code 1"), 0, 0, LspPillKind::Fault, "statusbar-lsp-fault", "statusbar-lsp-fault-tip"),
     ];
-    for (trusted, running, indexing, fault, errors, warnings, kind, label_key, tip_key) in cases {
+    for (running, indexing, fault, errors, warnings, kind, label_key, tip_key) in cases {
         let pill = LspStatusPill::from_input(LspPillInput {
-            trusted,
             running,
             indexing,
             fault,

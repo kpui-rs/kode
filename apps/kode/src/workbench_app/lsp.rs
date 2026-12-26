@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Trust-gated LSP lifecycle with real JSON-RPC handshake, document sync, and 6-way diagnostics.
+//! LSP lifecycle with real JSON-RPC handshake, document sync, and 6-way diagnostics.
 
 #[cfg_attr(not(test), allow(dead_code, reason = "Coalescer and guarded format helpers wired on save/edit hooks"))]
 pub(crate) mod sync;
@@ -12,7 +12,6 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use kode_buffer::TextBuffer;
 use kode_core::i18n::ArgValue;
-use kode_core::services::WorkspaceTrust;
 use crate::workbench_app::i18n::tr_args;
 #[cfg(test)]
 use kode_lsp::StampedDiagnostics;
@@ -32,7 +31,6 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(3_000);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LspServerStatus {
     Idle,
-    BlockedUntrusted,
     Disabled,
     Running(String),
     Failed(String),
@@ -43,7 +41,6 @@ impl LspServerStatus {
     pub(crate) fn label(&self) -> String {
         match self {
             Self::Idle => crate::workbench_app::i18n::tr("settings-lsp-idle"),
-            Self::BlockedUntrusted => crate::workbench_app::i18n::tr("settings-lsp-blocked"),
             Self::Disabled => crate::workbench_app::i18n::tr("settings-lsp-disabled"),
             Self::Running(name) => tr_args(
                 "settings-lsp-running",
@@ -88,10 +85,9 @@ pub(crate) struct LspIntegration {
     formatter: FormatterPipeline,
     active_stamp: Option<AnalysisStamp>,
     tracked: BTreeMap<LspDocId, TrackedDocument>,
-    trust: WorkspaceTrust,
     enabled: bool,
     initialized: bool,
-    status: LspServerStatus,
+    pub(super) status: LspServerStatus,
     wake: Option<crate::fixture::host::AsyncWakeHandle>,
     pending_intel: Option<std::sync::mpsc::Receiver<intel_worker::IntelBatch>>,
     intel_requested_for: Option<(u64, u64)>,
@@ -99,7 +95,7 @@ pub(crate) struct LspIntegration {
 
 impl LspIntegration {
     /// Starts a bounded in-process transport so the feature client is usable before a server starts.
-    pub(crate) fn new(trust: WorkspaceTrust) -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let (transport, peer) = ChannelTransport::pair();
         let session = Arc::new(
             LspSession::new(Arc::new(transport)).map_err(|error| {
@@ -110,7 +106,6 @@ impl LspIntegration {
         let client = LspFeatureClient::new(Arc::clone(&session), Duration::from_secs(2));
         let formatter = FormatterPipeline::new(
             LspFeatureClient::new(Arc::clone(&session), Duration::from_secs(2)),
-            trust,
         )
         .with_external_formatter(ExternalFormatterDescriptor::new("rustfmt", Vec::new()));
         Ok(Self {
@@ -122,7 +117,6 @@ impl LspIntegration {
             formatter,
             active_stamp: None,
             tracked: BTreeMap::new(),
-            trust,
             enabled: true,
             initialized: false,
             status: LspServerStatus::Idle,
@@ -182,7 +176,6 @@ impl LspIntegration {
         self.client = LspFeatureClient::new(Arc::clone(&self.session), Duration::from_secs(2));
         self.formatter = FormatterPipeline::new(
             LspFeatureClient::new(Arc::clone(&self.session), Duration::from_secs(2)),
-            self.trust,
         )
         .with_external_formatter(ExternalFormatterDescriptor::new("rustfmt", Vec::new()));
         self.initialized = true;
@@ -342,20 +335,6 @@ impl LspIntegration {
         }
     }
 
-    /// Rebuilds formatter authorization and stops external servers when trust is revoked.
-    pub(crate) fn update_trust(&mut self, trust: WorkspaceTrust) {
-        self.trust = trust;
-        if trust == WorkspaceTrust::Untrusted && self.stdio.is_some() {
-            self.stop_external_server();
-            self.status = LspServerStatus::BlockedUntrusted;
-        }
-        self.formatter = FormatterPipeline::new(
-            LspFeatureClient::new(Arc::clone(&self.session), Duration::from_secs(2)),
-            trust,
-        )
-        .with_external_formatter(ExternalFormatterDescriptor::new("rustfmt", Vec::new()));
-    }
-
     /// Polls bounded freshness-gated diagnostics notifications from the live session.
     pub(crate) fn poll_diagnostics(&mut self) -> usize {
         let mut accepted = 0_usize;
@@ -445,11 +424,8 @@ impl LspIntegration {
     }
 
     #[cfg(test)]
-    pub(crate) fn formatter_authorized(&self) -> Result<bool, String> {
-        self.formatter
-            .authorize_external_formatter()
-            .map(|descriptor| descriptor.is_some())
-            .map_err(|error| format!("formatter trust gate rejected the request: {error:?}"))
+    pub(crate) fn formatter_available(&self) -> bool {
+        self.formatter.external_formatter().is_some()
     }
 }
 

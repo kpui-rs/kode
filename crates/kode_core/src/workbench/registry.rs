@@ -3,14 +3,13 @@
 
 //! Read-only views over one atomically published workbench generation.
 
-use crate::services::{CommandId, ContextKeyService, TaskDescriptor, TaskError, WorkspaceTrust};
+use crate::services::{CommandId, ContextKeyService, TaskDescriptor, TaskError};
 
 use super::config::{ExecutableDescriptor, ExecutableKind};
 use super::dock::DockPreset;
 use super::keymap::{KeySequence, KeymapBinding, TargetOsProfile};
 use super::runtime::WorkbenchConfigStore;
 use super::theme::Theme;
-use super::trust::{CapabilityAuthorizationError, authorize_capability as check_capability};
 
 /// Theme lookup and palette snapshots from the current config generation.
 #[derive(Clone, Debug)]
@@ -156,31 +155,9 @@ impl TaskRegistry {
             .collect()
     }
 
-    /// Reports the trust state captured when this task entered the current generation.
-    #[must_use]
-    pub fn was_trusted_at_publication(&self, id: &str) -> Option<bool> {
-        self.store
-            .snapshot()
-            .resolved
-            .tasks
-            .get(id)
-            .map(|item| item.workspace_trusted)
-    }
-
-    /// Checks the frozen KH-01 trust contract; no process is started here.
-    pub fn authorize_launch(&self, id: &str, trust: WorkspaceTrust) -> Result<(), TaskError> {
-        let descriptor = self.get(id).ok_or(TaskError::ProviderFailed)?;
-        check_capability("tasks.*", trust).map_err(|_| TaskError::WorkspaceTrustRequired)?;
-        descriptor.authorize_launch(trust)
-    }
-
-    /// Checks an arbitrary task capability at the execution boundary.
-    pub fn authorize_capability(
-        &self,
-        capability: &str,
-        trust: WorkspaceTrust,
-    ) -> Result<(), CapabilityAuthorizationError> {
-        check_capability(capability, trust)
+    /// Confirms that the task descriptor exists in the current generation.
+    pub fn authorize_launch(&self, id: &str) -> Result<(), TaskError> {
+        self.get(id).map(|_| ()).ok_or(TaskError::ProviderFailed)
     }
 }
 
@@ -245,31 +222,13 @@ impl ExecutableRegistry {
             .map(|item| item.value.clone())
     }
 
-    /// Authorizes a future launch only after an explicit trusted workspace decision.
+    /// Confirms that a structurally validated descriptor is published for this process.
     pub fn authorize_launch(
         &self,
         kind: ExecutableKind,
         id: &str,
-        trust: WorkspaceTrust,
     ) -> Result<(), ProcessAuthorizationError> {
-        if self.get(kind, id).is_none() {
-            return Err(ProcessAuthorizationError::MissingDescriptor);
-        }
-        let capability = match kind {
-            ExecutableKind::LanguageServer => "lsp.*",
-            ExecutableKind::Formatter => "formatter.*",
-        };
-        check_capability(capability, trust)
-            .map_err(|_| ProcessAuthorizationError::WorkspaceTrustRequired)
-    }
-
-    /// Checks an arbitrary process capability at the execution boundary.
-    pub fn authorize_capability(
-        &self,
-        capability: &str,
-        trust: WorkspaceTrust,
-    ) -> Result<(), CapabilityAuthorizationError> {
-        check_capability(capability, trust)
+        self.get(kind, id).map(|_| ()).ok_or(ProcessAuthorizationError::MissingDescriptor)
     }
 }
 
@@ -279,6 +238,4 @@ impl ExecutableRegistry {
 pub enum ProcessAuthorizationError {
     /// No descriptor with this kind and id is published.
     MissingDescriptor,
-    /// The workspace has not received explicit trust.
-    WorkspaceTrustRequired,
 }

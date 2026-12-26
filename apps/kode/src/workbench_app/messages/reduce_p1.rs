@@ -36,7 +36,6 @@ pub(super) fn try_reduce_p1(
         | WorkbenchMsg::SettingsToggleIgnoreRules
         | WorkbenchMsg::SettingsToggleGitAutoRefresh
         | WorkbenchMsg::SettingsToggleLspEnabled
-        | WorkbenchMsg::SettingsToggleWorkspaceTrust
         | WorkbenchMsg::SettingsTogglePluginsAutoActivate
         | WorkbenchMsg::SettingsClearSearch
         | WorkbenchMsg::SettingsFocusSearch) => reduce_service_settings(state, msg).map(|()| None),
@@ -106,7 +105,7 @@ fn reduce_editor_settings(state: &mut WorkbenchState, message: WorkbenchMsg) -> 
     }
 }
 
-/// Applies terminal, ignore rules, Git, LSP, trust, plugins, and sidebar search preferences.
+/// Applies terminal, ignore rules, Git, LSP, plugins, and sidebar search preferences.
 fn reduce_service_settings(
     state: &mut WorkbenchState,
     message: WorkbenchMsg,
@@ -168,7 +167,6 @@ fn reduce_service_settings(
             }
             Ok(())
         }
-        WorkbenchMsg::SettingsToggleWorkspaceTrust => toggle_workspace_trust(state),
         WorkbenchMsg::SettingsTogglePluginsAutoActivate => {
             toggle_jsonc(state, "plugins.autoActivate", |s| {
                 &mut s.plugins_auto_activate
@@ -185,25 +183,6 @@ fn reduce_service_settings(
         }
         _ => Ok(()),
     }
-}
-
-/// Toggles workspace trust across settings, controller, and the Wave 9 LSP bridge.
-fn toggle_workspace_trust(state: &mut WorkbenchState) -> Result<(), String> {
-    let next = !state.shell.settings.workspace_trusted;
-    let status = {
-        let mut controller = controller_mut(state)?;
-        controller.set_workspace_trust(next);
-        controller.lsp_status_label()
-    };
-    state.shell.settings.workspace_trusted = next;
-    state.shell.settings.last_error = None;
-    state.shell.settings.lsp_status_label = status;
-    state.lsp_bridge.set_trust(if next {
-        kode_core::services::WorkspaceTrust::Trusted
-    } else {
-        kode_core::services::WorkspaceTrust::Untrusted
-    });
-    Ok(())
 }
 
 /// Applies preview tab routing and Explorer file clipboard transfers.
@@ -336,7 +315,7 @@ fn set_preview_mode(
     Ok(())
 }
 
-/// Toggles one boolean setting atomically after its JSONC edit passes trust and parse checks.
+/// Toggles one boolean setting atomically after its JSONC edit succeeds.
 fn toggle_jsonc(
     state: &mut WorkbenchState,
     key: &str,

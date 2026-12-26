@@ -66,7 +66,7 @@ pub use services::{
     CommandDefinition, CommandExecutionError, CommandId, CommandMetadata, CommandOwnerLease,
     CommandRegistry, CommandRegistryError, ContextKey, ContextKeyService, ContextPredicate,
     ContextValue, ContextValueType, Contribution, ContributionError, ContributionKind,
-    ContributionRegistry, ContributionSnapshot, ContributionTrust, DecorationBatch,
+    ContributionRegistry, ContributionSnapshot, DecorationBatch,
     DecorationError, DecorationProvider, DecorationSpan, Diagnostic, DiagnosticError,
     DiagnosticPublisher, DiagnosticSet, DiagnosticStamp, DocumentEntry, DocumentId,
     DocumentRegistry, DocumentRegistryError, DocumentSnapshot, EditError, EditOutcome,
@@ -81,7 +81,7 @@ pub use services::{
     SPEC_NODE_RECORD_BYTES, SaveAbortReason, SaveStatus, SaveStatusRecord, SpecActionRecordV1,
     SpecChunkError, SpecChunkHeader, SpecNodeRecordV1, SpecValidationPolicy, TaskDescriptor,
     TaskError, TaskProvider, TextEdit, Utf8Slice, Utf8SliceError, ValidatedSpecChunk, ViewEntry,
-    ViewId, WorkspaceTrust, WorkspaceUri, WorkspaceUriError, generate_recovery_entropy, trash_path,
+    ViewId, WorkspaceUri, WorkspaceUriError, generate_recovery_entropy, trash_path,
     validate_spec_chunk,
 };
 pub use workspace::{

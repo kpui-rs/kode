@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![cfg(test)]
 
-use kode_core::services::{DocumentId, WorkspaceTrust};
+use kode_core::services::DocumentId;
 use serde_json::json;
 
 use crate::{
@@ -32,7 +32,7 @@ fn late_formatting_response_is_dropped_after_revision_advance() {
     let original = "fn main() {}\n";
     open_document(&fake, document_id, 1, URI, original);
     let client = LspFeatureClient::new(fake.session.clone(), REQUEST_TIMEOUT);
-    let pipeline = FormatterPipeline::new(client, WorkspaceTrust::Trusted);
+    let pipeline = FormatterPipeline::new(client);
     let old_document = fake
         .workspace
         .snapshot(document_id)
@@ -75,7 +75,6 @@ fn apply_if_current_rejects_a_result_after_a_newer_edit() {
     let first_stamp = open_document(&fake, document_id, 1, URI, original);
     let pipeline = FormatterPipeline::new(
         LspFeatureClient::new(fake.session.clone(), REQUEST_TIMEOUT),
-        WorkspaceTrust::Trusted,
     );
     let document = fake
         .workspace
@@ -103,21 +102,19 @@ fn apply_if_current_rejects_a_result_after_a_newer_edit() {
     ));
 }
 
-/// Blocks external formatter authorization until the workspace is explicitly trusted.
+/// Exposes the exact executable and argument vector without starting a process.
 #[test]
-fn untrusted_workspace_cannot_authorize_an_external_formatter() {
+fn external_formatter_descriptor_is_available_immediately() {
     let fake = start(PositionEncodingKind::Utf16);
     let pipeline = FormatterPipeline::new(
         LspFeatureClient::new(fake.session, REQUEST_TIMEOUT),
-        WorkspaceTrust::Untrusted,
     )
     .with_external_formatter(ExternalFormatterDescriptor::new(
         "rustfmt",
         vec!["--edition".into(), "2024".into()],
     ));
-    assert!(matches!(
-        pipeline.authorize_external_formatter(),
-        Err(LspError::WorkspaceTrustRequired)
-    ));
+    let formatter = pipeline.external_formatter().unwrap_or_else(|| panic!("missing formatter"));
+    assert_eq!(formatter.executable(), "rustfmt");
+    assert_eq!(formatter.arguments(), ["--edition", "2024"]);
     assert_quiet(&fake.peer);
 }

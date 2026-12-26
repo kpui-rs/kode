@@ -319,7 +319,8 @@ impl KodeWorkbench {
     pub(crate) fn switch_workspace_root(&mut self, new_root: &Path) -> Result<(), String> {
         let canonical = std::fs::canonicalize(new_root)
             .map_err(|e| format!("workspace root could not be opened: {e}"))?;
-        let next = Self::new(&canonical)?;
+        let mut next = Self::new(&canonical)?;
+        next.inherit_lsp_auto_preferences(self);
         let next_gen = self.w8.workspace_gen.saturating_add(1);
         let mut recent = self.w8.explorer_ops.recent().clone();
         let mut workspaces = self.w8.workspaces.clone();

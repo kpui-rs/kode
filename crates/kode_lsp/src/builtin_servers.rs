@@ -3,15 +3,14 @@
 
 //! Read-only built-in LSP server discovery specifications (§4.5).
 //!
-//! Entries describe candidate executables and external formatters only; no binary is ever
-//! spawned without explicit authorization from [`crate::LspTrustGate`].
+//! Entries describe candidate executables and external formatters without spawning processes.
 
 use crate::discovery::LspServerConfig;
 
 /// Built-in metadata entry pairing an LSP server with an optional external formatter fallback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltinServerSpec {
-    /// Logical server name shown in UI prompts and status pills.
+    /// Logical server name shown in status pills.
     pub server_name: &'static str,
     /// Candidate executable names checked on `PATH`.
     pub executables: &'static [&'static str],

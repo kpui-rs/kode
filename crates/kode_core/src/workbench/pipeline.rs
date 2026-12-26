@@ -7,18 +7,17 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::services::{
-    CommandRegistry, Contribution, ContributionError, ContributionTrust, OwnerId, WorkspaceTrust,
+    CommandRegistry, Contribution, ContributionError, OwnerId,
 };
 
 use super::config::{
-    ConfigDiagnostic, ConfigSource, ConfigTier, DiagnosticSeverity, ReloadError, ReloadStage,
+    ConfigDiagnostic, ConfigSource, DiagnosticSeverity, ReloadError, ReloadStage,
     WorkbenchPack,
 };
 use super::pack::{MAX_CONTRIBUTIONS_PER_PACK, SchemaError};
 use super::runtime::{
     MAX_CONFIG_PACKS, MAX_RELOAD_BYTES, MAX_RELOAD_CONTRIBUTIONS, MAX_RELOAD_DIAGNOSTICS,
 };
-use super::trust::is_restricted_setting;
 
 /// Checks source count, total bytes, and stable pack-file identity before parsing.
 pub(super) fn discover(sources: &[ConfigSource]) -> Vec<ConfigDiagnostic> {
@@ -169,132 +168,16 @@ pub(super) fn check_budgets(packs: &[WorkbenchPack]) -> Result<(), ConfigDiagnos
     Ok(())
 }
 
-/// Reports executable collisions while allowing descriptors to remain inert and inspectable.
-pub(super) fn append_trust_warnings(
-    packs: &[WorkbenchPack],
-    trust: WorkspaceTrust,
-    diagnostics: &mut Vec<ConfigDiagnostic>,
-) {
-    if trust == WorkspaceTrust::Trusted {
-        return;
-    }
-    let mut task_ids = BTreeSet::new();
-    let mut executable_ids = BTreeSet::new();
-    for pack in packs {
-        append_restricted_warnings(pack, diagnostics);
-        for item in &pack.tasks {
-            if pack.source.tier == ConfigTier::TrustedWorkspace && task_ids.contains(&item.value.id)
-            {
-                push_diagnostic(
-                    diagnostics,
-                    trust_warning(
-                        pack,
-                        &format!("{}.id", item.field_path),
-                        item.line,
-                        item.column,
-                        "untrusted workspace cannot override an executable task",
-                    ),
-                );
-            }
-            task_ids.insert(item.value.id.clone());
-        }
-        for item in &pack.executables {
-            let identity = (item.value.kind(), item.value.id().to_owned());
-            if pack.source.tier == ConfigTier::TrustedWorkspace
-                && executable_ids.contains(&identity)
-            {
-                push_diagnostic(
-                    diagnostics,
-                    trust_warning(
-                        pack,
-                        &format!("{}.id", item.field_path),
-                        item.line,
-                        item.column,
-                        "untrusted workspace cannot override an executable descriptor",
-                    ),
-                );
-            }
-            executable_ids.insert(identity);
-        }
-    }
+/// Wraps complete pack payloads in the registry's atomic candidate format.
+pub(super) fn compile_candidate(packs: Vec<WorkbenchPack>) -> Vec<Contribution<WorkbenchPack>> {
+    packs.into_iter().enumerate().map(|(index, pack)| {
+        let key = format!("{}::{}", pack.source.pack_id, pack.source.file_path);
+        let executable = !pack.tasks.is_empty() || !pack.executables.is_empty();
+        Contribution::new(key, OwnerId::new(index as u64 + 1), pack.primary_kind(), executable, pack)
+    }).collect()
 }
 
-/// Emits non-blocking diagnostics for each restricted untrusted workspace contribution.
-fn append_restricted_warnings(pack: &WorkbenchPack, diagnostics: &mut Vec<ConfigDiagnostic>) {
-    if pack.source.tier != ConfigTier::TrustedWorkspace {
-        return;
-    }
-    for item in &pack.settings {
-        if is_restricted_setting(&item.value.0) {
-            push_diagnostic(
-                diagnostics,
-                trust_warning(
-                    pack,
-                    &item.field_path,
-                    item.line,
-                    item.column,
-                    "untrusted workspace setting is restricted",
-                ),
-            );
-        }
-    }
-    for item in &pack.tasks {
-        push_diagnostic(
-            diagnostics,
-            trust_warning(
-                pack,
-                &item.field_path,
-                item.line,
-                item.column,
-                "untrusted workspace task requires explicit trust",
-            ),
-        );
-    }
-    for item in &pack.executables {
-        push_diagnostic(
-            diagnostics,
-            trust_warning(
-                pack,
-                &item.field_path,
-                item.line,
-                item.column,
-                "untrusted workspace executable requires explicit trust",
-            ),
-        );
-    }
-}
-
-/// Wraps complete pack payloads in the frozen registry's atomic candidate format.
-pub(super) fn compile_candidate(
-    packs: Vec<WorkbenchPack>,
-    trust: WorkspaceTrust,
-) -> Vec<Contribution<WorkbenchPack>> {
-    packs
-        .into_iter()
-        .enumerate()
-        .map(|(index, pack)| {
-            let key = format!("{}::{}", pack.source.pack_id, pack.source.file_path);
-            let executable = !pack.tasks.is_empty() || !pack.executables.is_empty();
-            let captured_trust = if pack.source.tier == ConfigTier::TrustedWorkspace
-                && trust == WorkspaceTrust::Untrusted
-            {
-                ContributionTrust::Untrusted
-            } else {
-                ContributionTrust::Trusted
-            };
-            Contribution::new(
-                key,
-                OwnerId::new(index as u64 + 1),
-                pack.primary_kind(),
-                executable,
-                captured_trust,
-                pack,
-            )
-        })
-        .collect()
-}
-
-/// Distinguishes blocking diagnostics from trust warnings before publication.
+/// Distinguishes blocking diagnostics from warnings before publication.
 pub(super) fn has_errors(diagnostics: &[ConfigDiagnostic]) -> bool {
     diagnostics
         .iter()
@@ -376,24 +259,6 @@ fn pack_diagnostic(
         column,
         message,
         DiagnosticSeverity::Error,
-    )
-}
-
-/// Creates a non-blocking trust diagnostic for a safely suppressed override.
-fn trust_warning(
-    pack: &WorkbenchPack,
-    field_path: &str,
-    line: usize,
-    column: usize,
-    message: &str,
-) -> ConfigDiagnostic {
-    diagnostic(
-        &pack.source,
-        field_path,
-        line,
-        column,
-        message,
-        DiagnosticSeverity::Warning,
     )
 }
 

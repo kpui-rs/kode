@@ -2,18 +2,18 @@
 #![deny(unsafe_code)]
 
 //! Wave F / WP-F1 tests: strict-order LSP 3.17 lifecycle, UTF-16 codec, URI canonicalization,
-//! dual-channel diagnostics merge, request tickets, trust gate, crash backoff, and idle eviction.
+//! dual-channel diagnostics merge, request tickets, crash backoff, and idle eviction.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kode_core::services::{DocumentId, WorkspaceTrust};
+use kode_core::services::DocumentId;
 use serde_json::json;
 
 use crate::{
     AnalysisStamp, BUILTIN_SERVERS, CRASH_BACKOFF_MS, ChannelTransport, CrashDecision,
     DID_CHANGE_DEBOUNCE_MS, DID_CHANGE_FULL_FALLBACK_EDITS, DidChangeCoalescer, DiscoveredServer,
-    DiscoverySource, HubAcquireOutcome, IDLE_SHUTDOWN_SECS, JsonRpcMessage, JsonRpcNotification,
+    DiscoverySource, IDLE_SHUTDOWN_SECS, JsonRpcMessage, JsonRpcNotification,
     JsonRpcRequest, JsonRpcResponse, LspCodec, LspHub, LspLifecycleState, LspPosition, LspRange,
     LspTransport, MergedDiagnostic, PushPullDiagnosticsStore, RequestTicket, RpcId, SyncFlushMode,
     TextDocumentSyncKind, builtin_server_configs, canonicalize_file_uri,
@@ -238,7 +238,7 @@ fn windows_drive_uri_canonicalization_and_push_pull_diagnostics_merge() {
 }
 
 #[test]
-fn stale_ticket_rejected_and_hub_trust_crash_idle_and_coalescer() {
+fn stale_ticket_rejected_and_hub_crash_idle_and_coalescer() {
     let doc = DocumentId::new(7);
     let s1 = AnalysisStamp::new(doc, 1, 1, 1, 1, 1, crate::PositionEncodingKind::Utf16);
     let s2 = AnalysisStamp::new(doc, 2, 1, 1, 1, 1, crate::PositionEncodingKind::Utf16);
@@ -256,21 +256,7 @@ fn stale_ticket_rejected_and_hub_trust_crash_idle_and_coalescer() {
         languages: vec!["rust".to_owned()],
         source: DiscoverySource::PathLookup,
     };
-    assert!(matches!(
-        hub.acquire_with_trust(&server, &root, WorkspaceTrust::Untrusted, "{}", ""),
-        HubAcquireOutcome::BlockedUntrusted(_)
-    ));
-    assert_eq!(hub.instance_count(), 0);
-    assert!(matches!(
-        hub.acquire_with_trust(&server, &root, WorkspaceTrust::Trusted, "{}", ""),
-        HubAcquireOutcome::NeedsConsent(_)
-    ));
-    let prompt = crate::LspTrustPrompt::new(&server, &root);
-    hub.trust_gate_mut().grant_consent(&prompt);
-    let key = match hub.acquire_with_trust(&server, &root, WorkspaceTrust::Trusted, "{}", "") {
-        HubAcquireOutcome::Acquired(k) => k,
-        other => panic!("expected acquired, got {other:?}"),
-    };
+    let key = hub.acquire(&server, &root, "{}", "");
     assert_eq!(hub.instance_count(), 1);
 
     for (idx, expected_ms) in CRASH_BACKOFF_MS.iter().enumerate() {

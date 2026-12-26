@@ -120,12 +120,12 @@ impl SettingsCategory16 {
             Self::Files => "files exclude gitignore search outline follow cursor",
             Self::Markdown => "markdown preview split sync scroll typewriter toc",
             Self::Format => "format prettier rustfmt command on save",
-            Self::LanguageServices => "lsp language server diagnostics trust",
+            Self::LanguageServices => "lsp language server diagnostics",
             Self::Git => "git autoRefresh branch commit blame hooks",
             Self::Terminal => "terminal shell pwsh cmd sh confirm close contrast",
             Self::Debug => "debug adapter breakpoints launch",
             Self::Remote => "remote ssh config host",
-            Self::Plugins => "plugins extensions trusted quota autoActivate",
+            Self::Plugins => "plugins extensions quota autoActivate",
             Self::Ai => "ai endpoint provider model completion",
             Self::Modules => "modules worker threads disable git terminal lsp plugins",
             Self::Keys => "keys keymap shortcuts intellij-idea vscode eclipse",
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_5tier_merge_and_trust_filter() {
+    fn settings_5tier_merge_applies_workspace_values() {
         use crate::workbench::jsonc::JsoncParser;
 
         let parse_map = |src: &str| -> BTreeMap<String, JsonValue> {
@@ -350,12 +350,10 @@ mod tests {
 
         let merged = TieredConfigMerger::merge(
             &[(ConfigTier5::Default, defaults), (ConfigTier5::Workspace, ws)],
-            false,
         );
         assert_eq!(merged.get_u64("editor.tabSize"), Some(2));
-        assert_eq!(merged.get_str("terminal.shell"), Some("pwsh"));
-        assert!(merged.blocked_keys().iter().any(|k| k == "terminal.shell"));
-        assert!(merged.blocked_keys().iter().any(|k| k == "format.rust.command"));
+        assert_eq!(merged.get_str("terminal.shell"), Some("evil.exe"));
+        assert_eq!(merged.get_str("format.rust.command"), Some("bad.cmd"));
     }
 
     #[test]

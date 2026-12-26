@@ -1,13 +1,13 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Settings pages for Search, Git, LSP, Trusted Extensions, and About.
+//! Settings pages for Search, Git, LSP, Extensions, and About.
 
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action};
 use super::widgets::{
-    LockState, SwitchState, info_row, pill_switch, section_card, setting_row, trust_badge,
+    SwitchState, info_row, pill_switch, section_card, setting_row,
 };
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
@@ -26,16 +26,12 @@ pub(super) fn emit_search(writer: &mut SlotWriter, context: &RenderContext<'_>, 
                 parent.child(11),
                 &tr("common-settings-search-ignore-title"),
                 &tr("common-settings-search-ignore-desc"),
-                false,
                 |writer| {
                     pill_switch(
                         writer,
                         context,
                         parent.child(12),
-                        SwitchState::for_flag(
-                            context.shell.settings.respect_ignore_rules,
-                            LockState::Unlocked,
-                        ),
+                        SwitchState::for_flag(context.shell.settings.respect_ignore_rules),
                         command_action(context, Command::SettingsToggleIgnoreRules),
                     );
                 },
@@ -44,7 +40,7 @@ pub(super) fn emit_search(writer: &mut SlotWriter, context: &RenderContext<'_>, 
     );
 }
 
-/// Emits the Git page with auto-refresh and explicit trust-gated hook status.
+/// Emits the Git page with auto-refresh and inline blame controls.
 pub(super) fn emit_git(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
     section_card(writer, context, parent.child(10), &tr("common-settings-git-card"), |writer| {
@@ -54,13 +50,12 @@ pub(super) fn emit_git(writer: &mut SlotWriter, context: &RenderContext<'_>, par
             parent.child(11),
             &tr("common-settings-git-refresh-title"),
             &tr("common-settings-git-refresh-desc"),
-            false,
             |writer| {
                 pill_switch(
                     writer,
                     context,
                     parent.child(12),
-                    SwitchState::for_flag(settings.git_auto_refresh, LockState::Unlocked),
+                    SwitchState::for_flag(settings.git_auto_refresh),
                     command_action(context, Command::SettingsToggleGitAutoRefresh),
                 );
             },
@@ -71,13 +66,12 @@ pub(super) fn emit_git(writer: &mut SlotWriter, context: &RenderContext<'_>, par
             parent.child(15),
             &tr("settings-git-blame-title"),
             &tr("settings-git-blame-desc"),
-            false,
             |writer| {
                 pill_switch(
                     writer,
                     context,
                     parent.child(16),
-                    SwitchState::for_flag(context.shell.w6.blame_visible, LockState::Unlocked),
+                    SwitchState::for_flag(context.shell.w6.blame_visible),
                     super::widgets::h3_action(
                         context,
                         crate::workbench_app::messages::settings_h3::SettingsH3Action::ToggleGitInlineBlame,
@@ -85,29 +79,12 @@ pub(super) fn emit_git(writer: &mut SlotWriter, context: &RenderContext<'_>, par
                 );
             },
         );
-        setting_row(
-            writer,
-            context,
-            parent.child(13),
-            &tr("common-settings-git-hooks-title"),
-            &tr("common-settings-git-hooks-desc"),
-            settings.is_locked("git.hooks"),
-            |writer| {
-                trust_badge(
-                    writer,
-                    context,
-                    parent.child(14),
-                    settings.is_locked("git.hooks"),
-                );
-            },
-        );
     });
 }
 
-/// Emits the LSP page with trust-gated server controls and live lifecycle status.
+/// Emits language server controls and live lifecycle status.
 pub(super) fn emit_lsp(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
-    let locked = settings.is_locked("lsp.enabled");
     section_card(
         writer,
         context,
@@ -120,31 +97,13 @@ pub(super) fn emit_lsp(writer: &mut SlotWriter, context: &RenderContext<'_>, par
                 parent.child(11),
                 &tr("common-settings-lsp-enable-title"),
                 &tr("common-settings-lsp-enable-desc"),
-                locked,
                 |writer| {
                     pill_switch(
                         writer,
                         context,
                         parent.child(12),
-                        SwitchState::for_flag(settings.lsp_enabled, LockState::from_flag(locked)),
+                        SwitchState::for_flag(settings.lsp_enabled),
                         command_action(context, Command::SettingsToggleLspEnabled),
-                    );
-                },
-            );
-            setting_row(
-                writer,
-                context,
-                parent.child(13),
-                &tr("common-settings-lsp-trust-title"),
-                &tr("common-settings-lsp-trust-desc"),
-                !settings.workspace_trusted,
-                |writer| {
-                    pill_switch(
-                        writer,
-                        context,
-                        parent.child(14),
-                        SwitchState::for_flag(settings.workspace_trusted, LockState::Unlocked),
-                        command_action(context, Command::SettingsToggleWorkspaceTrust),
                     );
                 },
             );
@@ -159,10 +118,9 @@ pub(super) fn emit_lsp(writer: &mut SlotWriter, context: &RenderContext<'_>, par
     );
 }
 
-/// Emits the Plugins page labeled honestly as Trusted Extensions with enforced quota specs.
+/// Emits the Extensions page with activation controls and quota specifications.
 pub(super) fn emit_plugins(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
-    let locked = settings.is_locked("plugins.autoActivate");
     section_card(
         writer,
         context,
@@ -175,16 +133,12 @@ pub(super) fn emit_plugins(writer: &mut SlotWriter, context: &RenderContext<'_>,
                 parent.child(11),
                 &tr("common-settings-plugins-auto-title"),
                 &tr("common-settings-plugins-auto-desc"),
-                locked,
                 |writer| {
                     pill_switch(
                         writer,
                         context,
                         parent.child(12),
-                        SwitchState::for_flag(
-                            settings.plugins_auto_activate,
-                            LockState::from_flag(locked),
-                        ),
+                        SwitchState::for_flag(settings.plugins_auto_activate),
                         command_action(context, Command::SettingsTogglePluginsAutoActivate),
                     );
                 },

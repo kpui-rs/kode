@@ -112,16 +112,10 @@ impl KodeWorkbench {
         )
     }
 
-    /// Returns workspace trust state for formatter and language-service gate assertions.
+    /// Checks formatter descriptor availability without starting an external process.
     #[cfg(test)]
-    pub(crate) fn workspace_trust(&self) -> kode_core::services::WorkspaceTrust {
-        self.runtime.trust().current()
-    }
-
-    /// Queries formatter authorization without starting an external process.
-    #[cfg(test)]
-    pub(crate) fn formatter_authorized(&self) -> Result<bool, String> {
-        self.lsp.formatter_authorized()
+    pub(crate) fn formatter_available(&self) -> bool {
+        self.lsp.formatter_available()
     }
 
     /// Returns the currently active full analysis stamp for stale-result assertions.

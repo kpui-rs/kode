@@ -1,13 +1,11 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Five-tier configuration merger (`Default < Global < Profile < Workspace < Session`),
-//! workspace trust restriction filter, and external disk-hash conflict detection.
+//! Five-tier configuration merger and external disk-hash conflict detection.
 
 use std::collections::BTreeMap;
 
 use crate::workbench::jsonc::{JsonValue, JsoncParser};
-use crate::workbench::trust::is_restricted_setting;
 
 /// Complete 5-tier precedence ladder for effective workbench configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -33,13 +31,12 @@ impl ConfigTier5 {
     }
 }
 
-/// One resolved setting value tagged with its winning tier and trust lock state.
+/// One resolved setting value tagged with its winning tier.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TieredSettingValue {
     pub value: JsonValue,
     pub origin: ConfigTier5,
     pub is_modified: bool,
-    pub locked_by_trust: bool,
 }
 
 /// Outcome of comparing observed settings bytes against live disk bytes before saving.
@@ -57,7 +54,6 @@ pub enum DiskConflictStatus {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectiveTieredConfig {
     values: BTreeMap<String, TieredSettingValue>,
-    blocked_keys: Vec<String>,
 }
 
 impl EffectiveTieredConfig {
@@ -85,12 +81,6 @@ impl EffectiveTieredConfig {
         self.values.get(key).and_then(|v| v.value.as_u64())
     }
 
-    /// Returns all keys blocked by Workspace Trust policy during merge.
-    #[must_use]
-    pub fn blocked_keys(&self) -> &[String] {
-        &self.blocked_keys
-    }
-
     /// Returns total resolved keys.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -104,47 +94,25 @@ impl EffectiveTieredConfig {
     }
 }
 
-/// Checks whether `key` requires explicit Workspace Trust (includes dynamic wildcard prefixes).
-#[must_use]
-pub fn is_restricted_v5_setting(key: &str) -> bool {
-    if is_restricted_setting(key) {
-        return true;
-    }
-    key == "terminal.shell"
-        || key == "ai.endpoint"
-        || (key.starts_with("format.") && key.ends_with(".command"))
-        || (key.starts_with("lsp.") && key.ends_with(".serverPath"))
-        || (key.starts_with("debug.") && key.ends_with(".adapter"))
-}
-
 /// Stateless merger applying `Default < Global < Profile < Workspace < Session`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TieredConfigMerger;
 
 impl TieredConfigMerger {
-    /// Merges ordered `(tier, key_values)` layers while filtering restricted keys in untrusted workspaces.
+    /// Merges layers in stable precedence order without suppressing workspace values.
     #[must_use]
-    pub fn merge(
-        layers: &[(ConfigTier5, BTreeMap<String, JsonValue>)],
-        workspace_trusted: bool,
-    ) -> EffectiveTieredConfig {
+    pub fn merge(layers: &[(ConfigTier5, BTreeMap<String, JsonValue>)]) -> EffectiveTieredConfig {
         let mut sorted: Vec<&(ConfigTier5, BTreeMap<String, JsonValue>)> = layers.iter().collect();
         sorted.sort_by_key(|(tier, _)| *tier);
         let mut out = EffectiveTieredConfig::default();
         for (tier, map) in sorted {
             for (key, value) in map {
-                let restricted = is_restricted_v5_setting(key);
-                if *tier == ConfigTier5::Workspace && restricted && !workspace_trusted {
-                    out.blocked_keys.push(key.clone());
-                    continue;
-                }
                 out.values.insert(
                     key.clone(),
                     TieredSettingValue {
                         value: value.clone(),
                         origin: *tier,
                         is_modified: *tier != ConfigTier5::Default,
-                        locked_by_trust: restricted && !workspace_trusted,
                     },
                 );
             }

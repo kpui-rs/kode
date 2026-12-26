@@ -26,7 +26,6 @@ pub(super) fn emit_editor_visual_rows(
             title: &tr("settings-whitespace-title"),
             description: &tr("settings-whitespace-desc"),
             jsonc_key: "editor.renderWhitespace",
-            locked_by_trust: false,
         },
         |writer| {
             let none_lbl = tr("settings-whitespace-none");
@@ -49,7 +48,6 @@ pub(super) fn emit_editor_visual_rows(
             title: &tr("settings-cursor-style-title"),
             description: &tr("settings-cursor-style-desc"),
             jsonc_key: "editor.cursorStyle",
-            locked_by_trust: false,
         },
         |writer| {
             let line_lbl = tr("settings-cursor-style-line");

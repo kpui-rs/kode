@@ -31,35 +31,24 @@ pub enum ContributionKind {
     DockPreset,
 }
 
-/// Trust state attached to executable contributions at publication time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ContributionTrust {
-    /// The workspace was explicitly trusted by the user.
-    Trusted,
-    /// Executable behavior remains blocked until the workspace is trusted.
-    Untrusted,
-}
-
-/// One contribution payload and the trust state captured at publication time.
+/// One contribution payload and its execution characteristics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Contribution<T> {
     key: String,
     owner: OwnerId,
     kind: ContributionKind,
     executable: bool,
-    trust: ContributionTrust,
     payload: T,
 }
 
 impl<T> Contribution<T> {
-    /// Creates a contribution with explicit executable and workspace-trust facts.
+    /// Creates a contribution with an explicit execution characteristic.
     #[must_use]
     pub fn new(
         key: impl Into<String>,
         owner: OwnerId,
         kind: ContributionKind,
         executable: bool,
-        trust: ContributionTrust,
         payload: T,
     ) -> Self {
         Self {
@@ -67,7 +56,6 @@ impl<T> Contribution<T> {
             owner,
             kind,
             executable,
-            trust,
             payload,
         }
     }
@@ -94,12 +82,6 @@ impl<T> Contribution<T> {
     #[must_use]
     pub const fn is_executable(&self) -> bool {
         self.executable
-    }
-
-    /// Returns the workspace trust snapshot associated with this candidate.
-    #[must_use]
-    pub const fn workspace_is_trusted(&self) -> bool {
-        matches!(self.trust, ContributionTrust::Trusted)
     }
 
     /// Returns the contribution payload.
@@ -216,7 +198,6 @@ mod tests {
             OwnerId::new(1),
             ContributionKind::Theme,
             false,
-            ContributionTrust::Trusted,
             "dark",
         );
         assert_eq!(
@@ -229,11 +210,9 @@ mod tests {
             OwnerId::new(2),
             ContributionKind::Task,
             true,
-            ContributionTrust::Untrusted,
             "cargo build",
         );
         assert!(invalid.is_executable());
-        assert!(!invalid.workspace_is_trusted());
         assert_eq!(
             registry.publish_candidate(1, vec![invalid], |_| Err("schema rejected".to_owned())),
             Err(ContributionError::InvalidCandidate(

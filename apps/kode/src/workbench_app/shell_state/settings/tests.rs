@@ -9,32 +9,19 @@ use std::thread;
 use super::*;
 
 #[test]
-fn jsonc_update_preserves_comments_and_blocks_restricted_keys_when_untrusted() {
+fn jsonc_update_preserves_comments_and_persists_workspace_tools() {
     let mut settings = SettingsState::default();
-    assert!(settings.is_locked("terminal.shell"));
-    assert!(settings.is_locked("plugins.autoActivate"));
-    assert!(!settings.is_locked("editor.fontSize"));
 
-    // Restricted key must fail closed while untrusted.
-    assert!(
-        settings
-            .apply_jsonc_update("terminal.shell", "\"pwsh\"")
-            .is_err()
-    );
-
-    // Unrestricted key edits in place and preserves comments.
+    // Edits preserve comments while allowing workspace tool settings immediately.
     settings
         .apply_jsonc_update("editor.fontSize", "16")
         .unwrap_or_else(|e| panic!("fontSize update failed: {e}"));
     assert!(settings.jsonc_source.contains("// Kode user preferences"));
     assert!(settings.jsonc_source.contains("\"editor.fontSize\": 16"));
 
-    // Granting workspace trust unlocks restricted keys and persists atomically to disk.
-    settings.workspace_trusted = true;
-    assert!(!settings.is_locked("terminal.shell"));
     settings
         .apply_jsonc_update("terminal.shell", "\"pwsh\"")
-        .unwrap_or_else(|e| panic!("shell update failed after trust: {e}"));
+        .unwrap_or_else(|e| panic!("shell update failed: {e}"));
     assert!(
         settings
             .jsonc_source
@@ -57,8 +44,8 @@ fn category_search_filters_live() {
     assert!(category_matches_query(0, "外观", ""));
     assert!(category_matches_query(0, "外观", "dark"));
     assert!(!category_matches_query(0, "外观", "lsp"));
-    assert!(category_matches_query(6, "LSP", "信任"));
-    assert!(category_matches_query(7, "插件", "trusted"));
+    assert!(category_matches_query(6, "LSP", "lsp"));
+    assert!(category_matches_query(7, "插件", "plugins"));
 }
 
 #[test]

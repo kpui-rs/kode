@@ -7,7 +7,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action};
 use super::widgets::{
-    LockState, SwitchState, info_row, pill_switch, section_card, setting_row, trust_badge,
+    SwitchState, info_row, pill_switch, section_card, setting_row,
 };
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
@@ -25,13 +25,12 @@ pub(super) fn emit_general(writer: &mut SlotWriter, context: &RenderContext<'_>,
             parent.child(12),
             &tr("common-settings-autosave-title"),
             &tr("common-settings-autosave-desc"),
-            false,
             |writer| {
                 pill_switch(
                     writer,
                     context,
                     parent.child(13),
-                    SwitchState::for_flag(settings.auto_save, LockState::Unlocked),
+                    SwitchState::for_flag(settings.auto_save),
                     command_action(context, Command::SettingsToggleAutoSave),
                 );
             },
@@ -67,11 +66,10 @@ pub(super) fn emit_markdown(writer: &mut SlotWriter, context: &RenderContext<'_>
     });
 }
 
-/// Emits the Format category page (trust-gated external formatter commands).
+/// Emits the Format category page with formatter information.
 #[cold]
 #[inline(never)]
 pub(super) fn emit_format(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
-    let locked = context.shell.settings.is_locked("format.rust.command");
     section_card(writer, context, parent.child(10), &tr("common-settings-fmt-card"), |writer| {
         setting_row(
             writer,
@@ -79,18 +77,16 @@ pub(super) fn emit_format(writer: &mut SlotWriter, context: &RenderContext<'_>, 
             parent.child(11),
             &tr("common-settings-fmt-cmd"),
             &tr("common-settings-fmt-desc"),
-            locked,
-            |writer| trust_badge(writer, context, parent.child(12), locked),
+            |_| {},
         );
         info_row(writer, context, parent.child(13), &tr("common-settings-fmt-on-save"), &tr("common-settings-fmt-on-save-val"));
     });
 }
 
-/// Emits the Debug category page (trust-gated debug adapters).
+/// Emits the Debug category page with adapter information.
 #[cold]
 #[inline(never)]
 pub(super) fn emit_debug(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
-    let locked = context.shell.settings.is_locked("debug.rust.adapter");
     section_card(writer, context, parent.child(10), &tr("common-settings-dbg-card"), |writer| {
         setting_row(
             writer,
@@ -98,8 +94,7 @@ pub(super) fn emit_debug(writer: &mut SlotWriter, context: &RenderContext<'_>, p
             parent.child(11),
             &tr("common-settings-dbg-cmd"),
             &tr("common-settings-dbg-desc"),
-            locked,
-            |writer| trust_badge(writer, context, parent.child(12), locked),
+            |_| {},
         );
         info_row(writer, context, parent.child(13), &tr("common-settings-status-label"), &tr("common-settings-dbg-status-val"));
     });
@@ -115,11 +110,10 @@ pub(super) fn emit_remote(writer: &mut SlotWriter, context: &RenderContext<'_>, 
     });
 }
 
-/// Emits the AI category page (trust-gated endpoint policy).
+/// Emits the AI category page with endpoint information.
 #[cold]
 #[inline(never)]
 pub(super) fn emit_ai(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
-    let locked = context.shell.settings.is_locked("ai.endpoint");
     section_card(writer, context, parent.child(10), &tr("common-settings-ai-card"), |writer| {
         setting_row(
             writer,
@@ -127,8 +121,7 @@ pub(super) fn emit_ai(writer: &mut SlotWriter, context: &RenderContext<'_>, pare
             parent.child(11),
             &tr("common-settings-ai-endpoint"),
             &tr("common-settings-ai-desc"),
-            locked,
-            |writer| trust_badge(writer, context, parent.child(12), locked),
+            |_| {},
         );
         info_row(writer, context, parent.child(13), &tr("common-settings-ai-default"), &tr("common-settings-ai-default-val"));
     });
@@ -166,13 +159,12 @@ pub(super) fn emit_modules(writer: &mut SlotWriter, context: &RenderContext<'_>,
                 parent.child(base),
                 name,
                 &desc,
-                false,
                 |writer| {
                     pill_switch(
                         writer,
                         context,
                         parent.child(base + 1),
-                        SwitchState::for_flag(enabled, LockState::Unlocked),
+                        SwitchState::for_flag(enabled),
                         super::widgets::h3_action(
                             context,
                             crate::workbench_app::messages::settings_h3::SettingsH3Action::ToggleModule(

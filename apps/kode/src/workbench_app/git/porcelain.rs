@@ -4,7 +4,6 @@
 //! Zero-trim Git porcelain v1/v2 parsers and non-blocking generation-fenced refresh tickets.
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -213,44 +212,26 @@ pub(crate) fn fetch_and_record_status_v2(
     service: Option<&SharedGitService>,
 ) -> Result<(ParsedPorcelainSnapshot, u64), String> {
     let started = Instant::now();
-    let mut cmd = Command::new("git");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // TOKEN-ALLOW: Win32 CREATE_NO_WINDOW process flag
-    }
-    super::exec_worker::apply_safe_isolation_if_untrusted(&mut cmd, root);
-    let status_out = cmd
-        .arg("-C")
-        .arg(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args([
-            "-c",
-            "core.quotepath=false",
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "-b",
-            "--untracked-files=all",
-        ])
-        .output()
-        .map_err(|e| format!("git status spawn failed: {e}"))?;
+    let status_out = super::exec_worker::execute_git(
+        root,
+        &["status", "--porcelain=v2", "-z", "-b", "--untracked-files=all"],
+        false,
+    )
+    .map_err(|e| format!("git status spawn failed: {e}"))?;
     let duration_ms = started.elapsed().as_millis() as u64;
     let timestamp_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
     if let Some(svc) = service {
-        let stderr = String::from_utf8_lossy(&status_out.stderr);
         svc.record_console(
             timestamp_ms,
-            "git -c core.quotepath=false status --porcelain=v2 -z -b --untracked-files=all",
+            "git status --porcelain=v2 -z -b --untracked-files=all",
             duration_ms,
-            status_out.status.code(),
-            &stderr,
+            status_out.exit_code,
+            &status_out.stderr_redacted,
         );
     }
-    if !status_out.status.success() {
+    if !status_out.success {
         return Err(String::from("Git status refresh failed"));
     }
     Ok((parse_porcelain_v2_z_snapshot(&status_out.stdout), duration_ms))

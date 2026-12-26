@@ -189,6 +189,13 @@ impl RuntimeHost for RecordingHitTestHost {
         self.scale = scale;
         Ok(())
     }
+    fn publish_hit_test_map(
+        &mut self,
+        regions: &[(Rect<DevicePx>, WindowControlArea)],
+    ) -> Result<(), HostError> {
+        self.published = regions.to_vec();
+        Ok(())
+    }
     fn present(&mut self, _: &FramePlan) -> Result<(), HostError> {
         Ok(())
     }
@@ -200,88 +207,47 @@ impl RuntimeHost for RecordingHitTestHost {
     }
 }
 
-impl HitTestHostExt for RecordingHitTestHost {
-    fn apply_topbar_hit_test(
-        &mut self,
-        viewport: Size<Px>,
-        scale: ScaleFactor,
-        maximized: bool,
-    ) {
-        self.published = topbar_hit_test_regions(viewport, scale, maximized);
-    }
-}
+impl HitTestHostExt for RecordingHitTestHost {}
 
 #[test]
-fn set_maximized_republishes_topbar_hit_test_with_live_flag() {
-    let inner = RecordingHitTestHost {
-        viewport: Size::new(Px(1280.0), Px(820.0)),
-        scale: ScaleFactor::STANDARD_1X,
-        published: Vec::new(),
-    };
-    let mut host = WorkbenchHost::new(inner, WindowId::INVALID);
-    let restored_close = host
-        .inner
-        .published
-        .iter()
-        .find(|(_, area)| *area == WindowControlArea::Close)
-        .map(|(rect, _)| *rect)
-        .unwrap_or_else(|| panic!("expected restored Close region"));
-    let restored_right = restored_close.origin.x.0 + restored_close.size.width.0;
-
-    host.set_maximized(true);
-    let max_close = host
-        .inner
-        .published
-        .iter()
-        .find(|(_, area)| *area == WindowControlArea::Close)
-        .map(|(rect, _)| *rect)
-        .unwrap_or_else(|| panic!("expected maximized Close region"));
-    assert_eq!(max_close.origin.x.0 + max_close.size.width.0, 1280);
-    assert_eq!(max_close.origin.y.0, 0);
-    assert!(max_close.origin.x.0 + max_close.size.width.0 >= restored_right);
-}
-
-#[test]
-fn shrink_to_420x300_then_expand_to_1280x820_keeps_close_in_bounds_and_syncs_viewport() {
-    let scale = ScaleFactor::STANDARD_1X;
-    let small = Size::new(Px(420.0), Px(300.0));
+fn declarative_chrome_survives_resize_and_dpi_until_the_next_frame() {
     let wide = Size::new(Px(1280.0), Px(820.0));
     let inner = RecordingHitTestHost {
         viewport: wide,
-        scale,
+        scale: ScaleFactor::STANDARD_1X,
         published: Vec::new(),
     };
-    let mut host = WorkbenchHost::new(inner, WindowId::INVALID);
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        inner,
+        env!("CARGO_MANIFEST_DIR"),
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
+    let published = session.runtime.host().inner.published.clone();
+    for expected in [
+        WindowControlArea::Drag,
+        WindowControlArea::Minimize,
+        WindowControlArea::Maximize,
+        WindowControlArea::Close,
+    ] {
+        assert!(published.iter().any(|(_, area)| *area == expected), "missing {expected:?}");
+    }
+    let drag = published.iter().find(|(_, area)| *area == WindowControlArea::Drag)
+        .map(|(rect, _)| rect).unwrap_or_else(|| panic!("missing drag geometry"));
+    assert!(drag.size.width.0 > 0 && drag.size.height.0 > 0);
+    let small = Size::new(Px(800.0), Px(600.0));
+    let scale = ScaleFactor::new(1.5).unwrap_or_else(|error| panic!("invalid scale: {error}"));
+    let host = session.runtime.host_mut();
     host.handle_resize(small, scale)
-        .unwrap_or_else(|error| panic!("shrink resize failed: {error}"));
-    assert_eq!(host.viewport(), small);
-    let close_small = host
-        .inner
-        .published
-        .iter()
-        .find(|(_, area)| *area == WindowControlArea::Close)
-        .map(|(rect, _)| *rect)
-        .unwrap_or_else(|| panic!("expected Close region at 420x300"));
-    assert!(close_small.origin.x.0 >= 0);
-    assert!(close_small.origin.x.0 + close_small.size.width.0 <= 420);
-
-    // Expanding back to 1280x820 via refresh_after_event must immediately sync viewport.
-    host.refresh_after_event(&PlatformEvent::Resized {
-        window: WindowId::INVALID,
-        size: wide,
-        scale_factor: scale,
-    })
-    .unwrap_or_else(|error| panic!("expand refresh failed: {error}"));
-    assert_eq!(host.viewport(), wide);
-    let close_wide = host
-        .inner
-        .published
-        .iter()
-        .find(|(_, area)| *area == WindowControlArea::Close)
-        .map(|(rect, _)| *rect)
-        .unwrap_or_else(|| panic!("expected Close region at 1280x820"));
-    assert!(close_wide.origin.x.0 + close_wide.size.width.0 <= 1280);
-    assert!(close_wide.origin.x.0 > 1200);
+        .unwrap_or_else(|error| panic!("resize failed: {error}"));
+    host.handle_scale_factor_changed(scale)
+        .unwrap_or_else(|error| panic!("scale change failed: {error}"));
+    assert_eq!(host.inner.published, published);
+    session.runtime.rebuild_frame().unwrap_or_else(|error| panic!("frame failed: {error}"));
+    let updated = &session.runtime.host().inner.published;
+    assert!(updated.iter().any(|(_, area)| *area == WindowControlArea::Drag));
+    assert_ne!(*updated, published);
 }
 
 #[test]

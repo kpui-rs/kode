@@ -7,8 +7,6 @@ settings-open-tab = Open in Tab
 settings-export = Export
 settings-import = Import
 settings-no-match = No matching categories
-settings-trust-badge = Untrusted
-settings-trust-toggle = Trust Workspace
 settings-group-basic = Basic
 settings-group-lang = Languages & Formatting
 settings-group-tools = Tools
@@ -43,7 +41,6 @@ settings-close = Close Settings
 settings-search-a11y = Search settings
 settings-lsp-running = Running: { $name }
 settings-lsp-failed = Failed: { $reason }
-settings-lsp-blocked = Blocked (trust required)
 settings-lsp-disabled = Disabled
 settings-lsp-idle = Not started (built-in session)
 

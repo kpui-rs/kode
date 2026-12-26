@@ -12,6 +12,11 @@ pub(crate) fn current_workspace_root() -> Result<PathBuf, String> {
         .map_err(|error| format!("current workspace directory unavailable: {error}"))
 }
 
+/// Builds a redacted semantic summary without creating a native window.
+pub(crate) fn inspect_summary_json(root: impl AsRef<Path>) -> Result<String, String> {
+    Ok(super::KodeWorkbench::new(root)?.inspect_summary().to_json())
+}
+
 /// Picks the first small UTF-8 entry file so new workspaces open real project source.
 pub(super) fn startup_entry_file(root: &Path) -> Option<&'static str> {
     [

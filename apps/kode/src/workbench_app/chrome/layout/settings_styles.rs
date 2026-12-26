@@ -21,7 +21,6 @@ use kpui::types::{Color, Corners, StateMask};
 use super::super::tokens::{
     self, FONT_STATUS, FONT_SUB_XS, FONT_TITLE, HEADER_TITLE_MAX_W, HEADER_TITLE_MIN_W,
     SETTINGS_SIDEBAR_MAX_W, SETTINGS_SIDEBAR_MIN_W, TIGHT_GAP, MICRO_GAP, CONTROL_GAP, PANEL_INSET,
-    TRUST_BADGE_MAX_W, TRUST_BADGE_MIN_W,
 };
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -55,8 +54,6 @@ pub(crate) struct SettingsStyles {
     pub(crate) switch_track_on: StyleId,
     pub(crate) switch_knob: StyleId,
     pub(crate) segmented_group: StyleId,
-    pub(crate) trust_badge_locked: StyleId,
-    pub(crate) trust_badge_ok: StyleId,
     pub(crate) quota_row: StyleId,
 }
 
@@ -80,14 +77,8 @@ pub(crate) fn register(
 ) -> Result<SettingsStyles, RegisterError> {
     let nav = register_sidebar(setup, colors)?;
     let body = content::register_content(setup, colors)?;
-    let (
-        switch_track_off,
-        switch_track_on,
-        switch_knob,
-        segmented_group,
-        trust_badge_locked,
-        trust_badge_ok,
-    ) = register_controls(setup, colors)?;
+    let (switch_track_off, switch_track_on, switch_knob, segmented_group) =
+        register_controls(setup, colors)?;
     Ok(SettingsStyles {
         header: nav.header,
         header_group: nav.header_group,
@@ -114,8 +105,6 @@ pub(crate) fn register(
         switch_track_on,
         switch_knob,
         segmented_group,
-        trust_badge_locked,
-        trust_badge_ok,
         quota_row: body.quota_row,
     })
 }
@@ -370,11 +359,11 @@ fn register_nav_items(
     ))
 }
 
-/// Registers pill toggle switch tracks/knob, segmented selector container, and trust badges.
+/// Registers pill toggle switch tracks, knob, and segmented selector container.
 fn register_controls(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
+) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let rad = tokens::radii();
     let (switch_track_off, switch_track_on, switch_knob) =
@@ -395,40 +384,10 @@ fn register_controls(
         colors.input_border,
         rad.lg(),
     )?;
-    let badge_layout = row(
-        Sizing::MinMax {
-            min: TRUST_BADGE_MIN_W,
-            max: TRUST_BADGE_MAX_W,
-        },
-        fixed(20.0),
-        Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
-        AlignItems::Center,
-    )
-    .with_justify_content(JustifyContent::Center);
-    let trust_badge_locked = card(
-        setup,
-        badge_layout,
-        kpui::kit::with_alpha(colors.warn, 36.0 / 255.0),
-        colors.warn,
-        FONT_SUB_XS,
-        colors.warn,
-        rad.md(),
-    )?;
-    let trust_badge_ok = card(
-        setup,
-        badge_layout,
-        kpui::kit::with_alpha(colors.git_a, 36.0 / 255.0),
-        colors.git_a,
-        FONT_SUB_XS,
-        colors.git_a,
-        rad.md(),
-    )?;
     Ok((
         switch_track_off,
         switch_track_on,
         switch_knob,
         segmented_group,
-        trust_badge_locked,
-        trust_badge_ok,
     ))
 }

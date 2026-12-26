@@ -40,8 +40,6 @@ pub(crate) enum W9Msg {
     GitLogRepoOpContinue,
     GitLogRepoOpAbort,
     LspPillClick,
-    LspTrustApprove,
-    LspTrustDismiss,
     LspClosePopups,
     LspConfirmRename,
     LspAcceptCompletion(usize),
@@ -74,8 +72,6 @@ pub(crate) struct ExtraW9Routes {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LspW9Routes {
     pub(crate) pill_click: Route<u64>,
-    pub(crate) trust_approve: Route<u64>,
-    pub(crate) trust_dismiss: Route<u64>,
     pub(crate) close_popups: Route<u64>,
     pub(crate) confirm_rename: Route<u64>,
     pub(crate) accept_completion: Route<u64>,
@@ -110,8 +106,6 @@ pub(super) fn register_lsp_w9_routes(
 ) -> Result<LspW9Routes, RegisterError> {
     Ok(LspW9Routes {
         pill_click: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspPillClick))?,
-        trust_approve: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspTrustApprove))?,
-        trust_dismiss: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspTrustDismiss))?,
         close_popups: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspClosePopups))?,
         confirm_rename: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspConfirmRename))?,
         accept_completion: setup
@@ -159,7 +153,6 @@ pub(super) fn try_reduce_w9(
             log.cancel_destructive_reset();
         }
         state.lsp_bridge.close_popups();
-        state.lsp_bridge.dismiss_trust_prompt();
         return Ok(Some(message));
     }
     let WorkbenchMsg::W9(msg) = message else {
@@ -177,8 +170,6 @@ pub(crate) fn dispatch_w9_action(state: &mut WorkbenchState, msg: W9Msg) -> Resu
 fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
     match msg {
         W9Msg::LspPillClick => handle_lsp_pill_click(state),
-        W9Msg::LspTrustApprove => reduce_lsp_trust_approve(state)?,
-        W9Msg::LspTrustDismiss => state.lsp_bridge.dismiss_trust_prompt(),
         W9Msg::LspClosePopups => state.lsp_bridge.close_popups(),
         W9Msg::LspConfirmRename => lsp_actions::reduce_lsp_confirm_rename(state)?,
         W9Msg::LspAcceptCompletion(idx) => apply_lsp_completion(state, idx)?,
@@ -284,47 +275,6 @@ fn reduce_git_log_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), Strin
     Ok(())
 }
 
-fn reduce_lsp_trust_approve(state: &mut WorkbenchState) -> Result<(), String> {
-    use crate::workbench_app::lsp_bridge::LspRuntimeStatus;
-    let Some(server) = state.lsp_bridge.approve_pending_prompt() else {
-        return Ok(());
-    };
-    state.shell.settings.workspace_trusted = true;
-    if !state.shell.settings.lsp_enabled {
-        let status = {
-            let mut c = super::reduce::controller_mut(state)?;
-            c.set_workspace_trust(true);
-            c.lsp_status_label()
-        };
-        state.shell.settings.lsp_status_label = status;
-        state.lsp_bridge.set_runtime_status(LspRuntimeStatus::Idle);
-        state.shell.notice = Some(tr("dialog-lsp-trusted-disabled"));
-        return Ok(());
-    }
-    let program = server.resolved_path.to_string_lossy().into_owned();
-    let (status, start_res) = {
-        let mut c = super::reduce::controller_mut(state)?;
-        c.set_workspace_trust(true);
-        let res = c.start_consented_lsp_server(&program, &server.args);
-        (c.lsp_status_label(), res)
-    };
-    state.shell.settings.lsp_status_label = status;
-    match start_res {
-        Ok(()) => {
-            state.lsp_bridge.set_runtime_status(LspRuntimeStatus::Running);
-            state.shell.notice = Some(tr_args("dialog-lsp-trusted-started", &[("name", ArgValue::Str(&server.server_name))]));
-        }
-        Err(err) => {
-            state.lsp_bridge.set_runtime_status(LspRuntimeStatus::Failed(err.clone()));
-            state.shell.notice = Some(tr_args(
-                "dialog-lsp-trusted-failed",
-                &[("name", ArgValue::Str(&server.server_name)), ("err", ArgValue::Str(&err))],
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn reduce_clear_filter_dim(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     let Some(dim) = GitLogFilterDropdown::from_raw(raw) else {
         return Ok(());
@@ -406,27 +356,8 @@ pub(crate) fn jump_diff_to_source(state: &mut WorkbenchState) -> Result<(), Stri
     Ok(())
 }
 
-/// Opens the trust prompt for untrusted workspaces or toggles Problems for ready/issue states.
+/// Opens the Problems panel from the language service status indicator.
 fn handle_lsp_pill_click(state: &mut WorkbenchState) {
-    let trusted = state.shell.settings.workspace_trusted;
-    if !trusted {
-        let root_opt = state
-            .controller
-            .try_borrow()
-            .ok()
-            .map(|c| std::path::PathBuf::from(c.workspace_root_str()));
-        if let Some(root) = root_opt {
-            state.lsp_bridge.refresh_discovery(&[]);
-            if let Some(server_name) = state.lsp_bridge.first_discovered_name() {
-                let _ = state.lsp_bridge.request_server_launch(&server_name, &root);
-            }
-        }
-        if state.lsp_bridge.pending_trust_prompt().is_none() {
-            state.shell.settings_open = true;
-            state.shell.settings_category = 6;
-        }
-        return;
-    }
     state.shell.activate_panel(PanelId::Problems);
 }
 

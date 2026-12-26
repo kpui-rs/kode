@@ -8,7 +8,7 @@ use kpui::prelude::{
     Sizing, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
-use kpui::types::{Color, Corners, StateMask};
+use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 
 use super::super::tokens::{self, FONT_STATUS, FONT_TITLE, CONTROL_GAP, PANEL_INSET};
 use super::super::{
@@ -42,11 +42,21 @@ pub(crate) fn register(
     let (stripe, stripe_zone, stripe_button, stripe_button_active, statusbar, spacer) =
         register_stripes(setup, colors)?;
     let topbar_pill = register_topbar_pill(setup, colors)?;
+    let topbar_drag_space = intern(
+        setup,
+        StyleEntry::new().with_layout(
+            LayoutStyle::new()
+                .with_width(grow_min_zero())
+                .with_height(fixed(TOP_BAR))
+                .with_window_control_area(WindowControlArea::Drag),
+        ),
+    )?;
     Ok(FrameStyles {
         root_stack,
         root,
         workbench,
         topbar,
+        topbar_drag_space,
         topbar_group,
         topbar_pill,
         fit_row,

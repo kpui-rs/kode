@@ -48,8 +48,6 @@ pub enum LspError {
     MissingDocumentText(String),
     /// A workspace edit contains ranges that overlap in one document.
     OverlappingEdits(String),
-    /// An external formatter cannot run until the workspace is trusted.
-    WorkspaceTrustRequired,
     /// The requested document is not eligible for full-text synchronization.
     SyncIneligible(SyncIneligibilityReason),
     /// The monotonically increasing request identifier space was exhausted.

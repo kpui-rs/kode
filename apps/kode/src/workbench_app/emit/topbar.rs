@@ -7,7 +7,7 @@ use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 
-use super::common::{RenderContext, command_action, icon_button_a11y, key, spacer};
+use super::common::{RenderContext, command_action, icon_button_a11y, key};
 use crate::workbench_app::geometry::COMPACT_BRANCH_THRESHOLD;
 #[cfg(test)]
 use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX};
@@ -40,7 +40,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                 }
             },
         );
-        spacer(writer, context, key("kode/topbar/drag-space"));
+        writer.begin_container(key("kode/topbar/drag-space"), styles.frame.topbar_drag_space);
+        writer.end();
         emit_trailing_controls(writer, context);
     }
     writer.end();
@@ -205,6 +206,32 @@ mod tests {
         let cjk_title = truncate_display_units("个人工作台超长项目名称测试", 8.0);
         let compact_px = 87.0 + width_units(&cjk_title) * 13.0;
         assert!(compact_px <= LEFT_CONTROLS_COMPACT_MAX);
+    }
+
+    #[test]
+    fn drag_space_declares_native_drag_without_marking_interactive_controls() {
+        let session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            kpui::prelude::HeadlessHost::new(kpui::types::Size::new(
+                kpui::types::Px(1280.0),
+                kpui::types::Px(820.0),
+            )),
+            env!("CARGO_MANIFEST_DIR"),
+            kpui::types::WindowId::INVALID,
+        )
+        .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
+        let slots = session.runtime.kernel().committed_scope_slots(session.scope)
+            .unwrap_or_else(|| panic!("missing scope"));
+        for (name, expected) in [
+            ("kode/topbar/drag-space", kpui::types::WindowControlArea::Drag),
+            ("kode/topbar/menu", kpui::types::WindowControlArea::None),
+        ] {
+            let slot = slots.iter().find(|slot| slot.key == kpui::types::NodeKey::from_str(name))
+                .unwrap_or_else(|| panic!("missing {name}"));
+            let style = session.runtime.style_table().get(slot.style)
+                .unwrap_or_else(|error| panic!("missing style: {error}"));
+            assert_eq!(style.layout().window_control_area(), expected);
+        }
     }
 
     #[test]

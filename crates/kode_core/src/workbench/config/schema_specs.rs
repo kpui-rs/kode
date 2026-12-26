@@ -170,7 +170,7 @@ pub const BUILTIN_SETTING_SPECS: &[SettingSpec] = &[
         keywords: "lsp language server diagnostics completion",
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(true),
-        tier_policy: SettingTierPolicy::TrustRestricted,
+        tier_policy: SettingTierPolicy::WorkspaceAllowed,
     },
     SettingSpec {
         key: "git.autoRefresh",
@@ -192,7 +192,7 @@ pub const BUILTIN_SETTING_SPECS: &[SettingSpec] = &[
             options: SHELL_OPTIONS,
         },
         default: SettingDefault::Str("pwsh"),
-        tier_policy: SettingTierPolicy::TrustRestricted,
+        tier_policy: SettingTierPolicy::WorkspaceAllowed,
     },
     SettingSpec {
         key: "terminal.confirmClose",
@@ -236,7 +236,7 @@ pub const BUILTIN_SETTING_SPECS: &[SettingSpec] = &[
         keywords: "ai endpoint url provider",
         kind: SettingKind::String,
         default: SettingDefault::Str(""),
-        tier_policy: SettingTierPolicy::TrustRestricted,
+        tier_policy: SettingTierPolicy::WorkspaceAllowed,
     },
     SettingSpec {
         key: "ai.apiKey",

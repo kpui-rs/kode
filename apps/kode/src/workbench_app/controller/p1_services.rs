@@ -3,7 +3,6 @@
 
 //! WP-P1 controller methods for LSP lifecycle, previews, ignore rules, and file clipboard.
 
-use kode_core::services::WorkspaceTrust;
 use kode_core::workspace::IgnoreTraversal;
 
 use super::KodeWorkbench;
@@ -29,6 +28,7 @@ impl KodeWorkbench {
             }));
         self.wake = Some(wake);
         self.start_workspace_watcher();
+        self.request_lsp_auto_start();
     }
 
     /// Signals the host event loop to wake and poll completed background work.
@@ -43,6 +43,7 @@ impl KodeWorkbench {
         let _ = self.set_ignored_files_visible(!settings.respect_ignore_rules);
         self.git_auto_refresh = settings.git_auto_refresh;
         self.lsp.set_enabled(settings.lsp_enabled);
+        self.configure_lsp_auto_start(settings.lsp_enabled, settings.jsonc_source.clone());
         self.set_terminal_confirm_close(settings.confirm_close);
         self.startup_settings = Some(settings);
     }
@@ -173,6 +174,8 @@ impl KodeWorkbench {
         let poll_started = std::time::Instant::now();
         let had_error = self.oldest_service_error().is_some();
         let startup_changed = self.poll_startup_hydration();
+        let lsp_started = self.poll_lsp_auto_start();
+        self.request_lsp_auto_start();
         let diagnostics_applied = self.lsp.poll_diagnostics();
         let watcher_applied = self.poll_workspace_watcher();
         let explorer_applied = self.poll_explorer().saturating_add(watcher_applied);
@@ -193,7 +196,7 @@ impl KodeWorkbench {
         let has_error = self.oldest_service_error().is_some();
         let ipc_changed = self.drain_ipc_requests();
         super::startup::warn_if_slow("poll_async_services", poll_started);
-        startup_changed || ipc_changed || diagnostics_applied > 0 || explorer_applied > 0 || search_changed || git_watcher_changed || terminal_changed || (!had_error && has_error)
+        startup_changed || lsp_started || ipc_changed || diagnostics_applied > 0 || explorer_applied > 0 || search_changed || git_watcher_changed || terminal_changed || (!had_error && has_error)
     }
 
     /// Sets Explorer ignore traversal policy explicitly (used by Settings -> Search).
@@ -205,15 +208,17 @@ impl KodeWorkbench {
             .map_err(|error| format!("explorer ignore policy update failed: {error}"))
     }
 
-    /// Returns whether the current workspace has explicit user trust.
-    pub(crate) fn is_workspace_trusted(&self) -> bool {
-        self.runtime.trust().current() == WorkspaceTrust::Trusted
-    }
-
     /// Enables or disables external LSP servers cleanly.
     pub(crate) fn set_lsp_enabled(&mut self, enabled: bool) {
         self.lsp.set_enabled(enabled);
+        self.set_lsp_auto_enabled(enabled);
+        self.request_lsp_auto_start();
         self.notify_wake();
+    }
+
+    /// Returns the active lifecycle status for statusbar synchronization.
+    pub(crate) fn lsp_server_status(&self) -> crate::workbench_app::lsp::LspServerStatus {
+        self.lsp.server_status().clone()
     }
 
     /// Returns the concise localized LSP status label for Settings.
@@ -221,7 +226,7 @@ impl KodeWorkbench {
         self.lsp.server_status().label()
     }
 
-    /// Launches a real trust-gated external LSP server process.
+    /// Launches a validated external LSP server process.
     #[cfg(test)]
     pub(crate) fn start_lsp_server(
         &mut self,

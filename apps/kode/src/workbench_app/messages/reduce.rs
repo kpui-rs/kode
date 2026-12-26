@@ -243,7 +243,6 @@ fn reduce_settings_message(
             if state.shell.settings_open
                 && let Ok(controller) = state.controller.try_borrow()
             {
-                state.shell.settings.workspace_trusted = controller.is_workspace_trusted();
                 state.shell.settings.lsp_status_label = controller.lsp_status_label();
             }
         }
@@ -480,12 +479,10 @@ fn hydrate_startup_settings(state: &mut WorkbenchState) {
         .ok()
         .and_then(|mut controller| {
             let settings = controller.take_startup_settings()?;
-            let trusted = controller.is_workspace_trusted();
             let lsp_status = controller.lsp_status_label();
-            Some((settings, trusted, lsp_status))
+            Some((settings, lsp_status))
         });
-    if let Some((mut settings, trusted, lsp_status)) = loaded {
-        settings.workspace_trusted = trusted;
+    if let Some((mut settings, lsp_status)) = loaded {
         settings.lsp_status_label = lsp_status;
         state.shell.theme = settings.theme;
         state.shell.show_ignored_files = !settings.respect_ignore_rules;

@@ -164,7 +164,6 @@ fn settings_per_key_reset_preserves_comments_and_validates_jsonc_schema() {
         assert_eq!(st.0.shell.settings.font_size, 20);
         let (tier, overridden) = resolve_key_provenance(
             &st.0.shell.settings.jsonc_source,
-            true,
             "editor.fontSize",
         );
         assert_eq!(
@@ -196,7 +195,6 @@ fn settings_per_key_reset_preserves_comments_and_validates_jsonc_schema() {
         );
         let (tier, overridden) = resolve_key_provenance(
             &st.0.shell.settings.jsonc_source,
-            true,
             "editor.fontSize",
         );
         assert_eq!(

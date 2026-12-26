@@ -7,8 +7,6 @@ settings-open-tab = 标签打开
 settings-export = 导出
 settings-import = 导入
 settings-no-match = 未找到匹配分类
-settings-trust-badge = 未信任
-settings-trust-toggle = 信任工作区
 settings-group-basic = 基础
 settings-group-lang = 语言与格式
 settings-group-tools = 工具
@@ -43,7 +41,6 @@ settings-close = 关闭设置
 settings-search-a11y = 搜索设置
 settings-lsp-running = 运行中：{ $name }
 settings-lsp-failed = 失败：{ $reason }
-settings-lsp-blocked = 已阻止（需信任工作区）
 settings-lsp-disabled = 已禁用
 settings-lsp-idle = 未启动（内置会话）
 

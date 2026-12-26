@@ -28,7 +28,6 @@ impl KodeWorkbench {
         }
         Ok(opened)
     }
-
     /// Opens a startup file without blocking the UI thread on synchronous Git status/diff calls.
     pub(super) fn open_file_deferred_git(
         &mut self,
@@ -68,6 +67,7 @@ impl KodeWorkbench {
                 opened
             }
         };
+        self.request_lsp_auto_start();
         self.refresh_active_document_with_git(sync_git)?;
         self.sync_cursor_from_active_view();
         Ok(opened)
@@ -182,11 +182,11 @@ impl KodeWorkbench {
         self.registry
             .focus_view(view_id)
             .map_err(|error| format!("view activation failed: {error}"))?;
+        self.request_lsp_auto_start();
         self.refresh_active_document()?;
         self.sync_cursor_from_active_view();
         Ok(())
     }
-
     /// Opens a fresh untitled view through the registry's independent resource namespace.
     pub(crate) fn new_untitled(&mut self) -> Result<(), String> {
         let serial = self.registry.document_count() as u64 + 1;

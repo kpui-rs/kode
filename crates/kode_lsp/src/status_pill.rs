@@ -7,8 +7,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LspPillKind {
-    /// Workspace is untrusted or binary lacks explicit user consent.
-    Untrusted,
     /// Server is configured/discovered but not currently running.
     Idle,
     /// Server is running and actively indexing workspace symbols.
@@ -24,8 +22,6 @@ pub enum LspPillKind {
 /// Snapshot inputs used to compute the statusbar LSP pill model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LspPillInput<'a> {
-    /// Whether workspace trust and binary consent permit running an external server.
-    pub trusted: bool,
     /// Whether an external server process is currently running.
     pub running: bool,
     /// Whether the server is currently indexing workspace crates or symbols.
@@ -66,17 +62,6 @@ impl LspStatusPill {
     #[must_use]
     pub fn from_input(input: LspPillInput<'_>) -> Self {
         let server_name = input.server_name.unwrap_or("LSP").to_owned();
-        if !input.trusted {
-            return Self {
-                kind: LspPillKind::Untrusted,
-                server_name,
-                fault_reason: None,
-                label_key: "statusbar-untrusted",
-                tooltip_key: "statusbar-lsp-untrusted-tip",
-                error_count: 0,
-                warning_count: 0,
-            };
-        }
         if let Some(reason) = input.fault {
             return Self {
                 kind: LspPillKind::Fault,

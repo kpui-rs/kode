@@ -24,7 +24,6 @@ fn layered_config_resolves_precedence_and_reports_exact_line_col_problems() {
             (ConfigTier5::Global, "user/settings.jsonc", user),
             (ConfigTier5::Workspace, "ws/settings.jsonc", workspace),
         ],
-        false,
     );
     // Out-of-range fontSize was skipped, so user value 18 wins.
     assert_eq!(res.effective.get_u64("editor.fontSize"), Some(18));
@@ -34,20 +33,15 @@ fn layered_config_resolves_precedence_and_reports_exact_line_col_problems() {
     );
     // Workspace unknown key is preserved for forward compatibility.
     assert_eq!(res.effective.get_bool("unknown.futureKey"), Some(true));
-    // User-only locale and untrusted terminal.shell are blocked in workspace config.
+    // User-only locale stays restricted; the workspace shell value is applied.
     assert_eq!(res.effective.get_str("workbench.locale"), Some("en-US"));
-    assert_eq!(res.effective.get_str("terminal.shell"), Some("pwsh"));
+    assert_eq!(res.effective.get_str("terminal.shell"), Some("cmd"));
     assert!(res.effective.get("ai.apiKey").is_none());
 
     assert!(res.problems.iter().any(|p| {
         p.field.as_deref() == Some("editor.fontSize")
             && p.line == 2
             && p.severity == ConfigProblemSeverity::Error
-    }));
-    assert!(res.problems.iter().any(|p| {
-        p.field.as_deref() == Some("terminal.shell")
-            && p.line == 3
-            && p.severity == ConfigProblemSeverity::Warning
     }));
     assert!(res.problems.iter().any(|p| {
         p.field.as_deref() == Some("workbench.locale")
@@ -70,7 +64,6 @@ fn syntax_errors_record_location_without_dropping_other_tiers() {
             (ConfigTier5::Global, "user.jsonc", user),
             (ConfigTier5::Workspace, "ws.jsonc", broken_ws),
         ],
-        true,
     );
     assert_eq!(res.effective.get_bool("editor.wordWrap"), Some(true));
     assert!(res.problems.iter().any(|p| {

@@ -7,10 +7,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kode_core::services::WorkspaceTrust;
 use serde_json::Value;
 
-use crate::discovery::{DiscoveredServer, LspLaunchDecision, LspTrustGate, LspTrustPrompt};
+use crate::discovery::DiscoveredServer;
 
 /// Idle duration (seconds) after all document references close before graceful shutdown.
 pub const IDLE_SHUTDOWN_SECS: u64 = 120;
@@ -65,8 +64,6 @@ impl LspHubKey {
 pub enum LspLifecycleState {
     /// Discovered or registered, handshake not started.
     Uninitialized,
-    /// Blocked pending explicit user Workspace Trust authorization.
-    AwaitingTrust,
     /// `initialize` sent, awaiting `ServerCapabilities` and `initialized` ack.
     Initializing,
     /// Handshake complete; ready for document sync and feature requests.
@@ -196,17 +193,6 @@ pub enum CrashDecision {
     Exhausted,
 }
 
-/// Outcome returned when acquiring a pooled server entry through [`LspHub`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HubAcquireOutcome {
-    /// Server slot acquired or reused cleanly.
-    Acquired(LspHubKey),
-    /// Refused because the workspace is untrusted.
-    BlockedUntrusted(LspTrustPrompt),
-    /// Refused pending explicit per-binary user consent.
-    NeedsConsent(LspTrustPrompt),
-}
-
 /// Pooled server entry metadata tracked inside [`LspHub`].
 #[derive(Clone, Debug)]
 pub struct HubEntry {
@@ -222,60 +208,44 @@ pub struct HubEntry {
     pub capabilities: Option<ServerCapabilitiesSummary>,
 }
 
-/// Cross-window shared pool managing server reuse, trust gating, backoff, and idle eviction.
+/// Cross-window shared pool managing server reuse, backoff, and idle eviction.
 #[derive(Debug, Default)]
 pub struct LspHub {
     entries: HashMap<LspHubKey, HubEntry>,
-    trust_gate: LspTrustGate,
 }
 
 impl LspHub {
-    /// Creates an empty hub with a strict default-deny trust gate.
+    /// Creates an empty shared server pool.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Returns a mutable reference to the hub's [`LspTrustGate`].
-    pub fn trust_gate_mut(&mut self) -> &mut LspTrustGate {
-        &mut self.trust_gate
-    }
-
-    /// Authorizes via trust gate and acquires/reuses a pooled server entry for `server`.
-    pub fn acquire_with_trust(
+    /// Acquires or reuses a pooled entry for a resolved server and workspace.
+    pub fn acquire(
         &mut self,
         server: &DiscoveredServer,
         workspace_root: &Path,
-        trust: WorkspaceTrust,
         init_options_json: &str,
         env_pairs: &str,
-    ) -> HubAcquireOutcome {
-        self.trust_gate.set_trust(trust);
-        match self.trust_gate.authorize_spawn(server, workspace_root) {
-            LspLaunchDecision::WorkspaceUntrusted(prompt) => {
-                HubAcquireOutcome::BlockedUntrusted(prompt)
-            }
-            LspLaunchDecision::NeedsConsent(prompt) => HubAcquireOutcome::NeedsConsent(prompt),
-            LspLaunchDecision::Allowed(_) => {
-                let key = LspHubKey::new(
-                    workspace_root.to_path_buf(),
-                    server.resolved_path.to_string_lossy().into_owned(),
-                    server.args.clone(),
-                    init_options_json,
-                    env_pairs,
-                );
-                let entry = self.entries.entry(key.clone()).or_insert(HubEntry {
-                    state: LspLifecycleState::Uninitialized,
-                    ref_count: 0,
-                    idle_since: None,
-                    crash_attempts: 0,
-                    capabilities: None,
-                });
-                entry.ref_count = entry.ref_count.saturating_add(1);
-                entry.idle_since = None;
-                HubAcquireOutcome::Acquired(key)
-            }
-        }
+    ) -> LspHubKey {
+        let key = LspHubKey::new(
+            workspace_root.to_path_buf(),
+            server.resolved_path.to_string_lossy().into_owned(),
+            server.args.clone(),
+            init_options_json,
+            env_pairs,
+        );
+        let entry = self.entries.entry(key.clone()).or_insert(HubEntry {
+            state: LspLifecycleState::Uninitialized,
+            ref_count: 0,
+            idle_since: None,
+            crash_attempts: 0,
+            capabilities: None,
+        });
+        entry.ref_count = entry.ref_count.saturating_add(1);
+        entry.idle_since = None;
+        key
     }
 
     /// Releases one reference; marks the server idle when `ref_count` drops to zero.

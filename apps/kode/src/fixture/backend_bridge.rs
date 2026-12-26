@@ -23,9 +23,16 @@ struct TimedNotice {
 pub(crate) struct BackendBridge {
     desired: Rc<Cell<RenderBackendPreference>>,
     notice: Rc<RefCell<Option<TimedNotice>>>,
+    notice_pending: Rc<Cell<bool>>,
+    recovery: super::runtime_recovery::RecoveryBridge,
 }
 
 impl BackendBridge {
+    /// Shares overlay recovery requests with the application event hook.
+    pub(crate) fn recovery(&self) -> super::runtime_recovery::RecoveryBridge {
+        self.recovery.clone()
+    }
+
     /// Publishes the latest backend preference requested by Settings.
     pub(crate) fn set_desired(&self, pref: RenderBackendPreference) {
         self.desired.set(pref);
@@ -43,6 +50,7 @@ impl BackendBridge {
                 message,
                 expires_at: Instant::now() + NOTICE_TTL,
             });
+            self.notice_pending.set(true);
         }
     }
 
@@ -56,6 +64,11 @@ impl BackendBridge {
             *slot = None;
             None
         }
+    }
+
+    /// Returns each newly published notice once so the app can enqueue a visible toast.
+    pub(crate) fn take_pending_notice(&self) -> Option<String> {
+        self.notice_pending.replace(false).then(|| self.active_notice()).flatten()
     }
 
     /// Consumes the latest pending switch or fallback notice, if any.
@@ -78,6 +91,8 @@ mod tests {
         assert_eq!(bridge.active_notice(), None);
         bridge.set_notice("CPU ready".to_owned());
         assert_eq!(bridge.active_notice().as_deref(), Some("CPU ready"));
+        assert_eq!(bridge.take_pending_notice().as_deref(), Some("CPU ready"));
+        assert_eq!(bridge.take_pending_notice(), None);
         assert_eq!(bridge.take_notice().as_deref(), Some("CPU ready"));
         assert_eq!(bridge.active_notice(), None);
     }

@@ -120,10 +120,9 @@ pub const fn setting_source_badge(tier: ConfigTier5) -> &'static str {
 #[must_use]
 pub fn resolve_setting_with_badge(
     layers: &[(ConfigTier5, BTreeMap<String, JsonValue>)],
-    workspace_trusted: bool,
     key: &str,
 ) -> Option<(TieredSettingValue, &'static str)> {
-    let merged = TieredConfigMerger::merge(layers, workspace_trusted);
+    let merged = TieredConfigMerger::merge(layers);
     let record = merged.get(key)?.clone();
     let badge = setting_source_badge(record.origin);
     Some((record, badge))
@@ -191,7 +190,6 @@ mod tests {
                 (ConfigTier5::Default, defaults.clone()),
                 (ConfigTier5::Global, global.clone()),
             ],
-            true,
             "editor.fontSize",
         )
         .unwrap_or_else(|| panic!("expected resolved fontSize"));
@@ -201,7 +199,6 @@ mod tests {
         assert!(reset_setting_override(&mut global, "editor.fontSize"));
         let (_, reset_badge) = resolve_setting_with_badge(
             &[(ConfigTier5::Default, defaults), (ConfigTier5::Global, global)],
-            true,
             "editor.fontSize",
         )
         .unwrap_or_else(|| panic!("expected default fontSize"));

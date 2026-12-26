@@ -238,7 +238,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.end();
 }
 
-/// Emits the `52px` Settings header with title, trust pill, Open JSON/Tab/Export actions, and Close.
+/// Emits the `52px` Settings header with title, JSON actions, and Close.
 fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let node = parent.child(1);
     writer.container(node, context.styles.shell.settings.header, |writer| {
@@ -253,17 +253,6 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: Nod
                     context.styles.shell.settings.header_title,
                     &title,
                 );
-                if !context.shell.settings.workspace_trusted {
-                    let badge_node = node.child(4);
-                    writer.begin_container(badge_node, context.styles.shell.frame.fit_row);
-                    writer.on_click(command_action(
-                        context,
-                        Command::SettingsToggleWorkspaceTrust,
-                    ));
-                    writer.a11y(SemanticRole::ToggleButton, &tr("settings-trust-toggle"));
-                    widgets::trust_badge(writer, context, badge_node.child(1), true);
-                    writer.end();
-                }
             },
         );
         writer.container(

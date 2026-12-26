@@ -227,14 +227,6 @@ impl SettingsState {
     /// Removes an explicit override key from JSONC while keeping all comments, re-hydrates
     /// factory defaults for that key, and persists atomically when backed by disk storage.
     pub(crate) fn reset_jsonc_key(&mut self, key: &str) -> Result<bool, String> {
-        if self.is_locked(key) {
-            let msg = crate::workbench_app::i18n::tr_args(
-                "common-settings-locked-err",
-                &[("key", kode_core::i18n::ArgValue::Str(key))],
-            );
-            self.last_error = Some(msg.clone());
-            return Err(msg);
-        }
         if self.load_failed {
             let detail = self.last_error.as_deref().unwrap_or("settings parse failed");
             let msg = crate::workbench_app::i18n::tr_args(
@@ -264,7 +256,6 @@ impl SettingsState {
             self.observed_disk_bytes = Some(updated.as_bytes().to_vec());
         }
         let file_path = self.file_path.clone();
-        let workspace_trusted = self.workspace_trusted;
         let search_query = self.search_query.clone();
         let search_focused = self.search_focused;
         let lsp_status_label = self.lsp_status_label.clone();
@@ -272,7 +263,6 @@ impl SettingsState {
         let mut rebuilt = Self {
             jsonc_source: updated,
             file_path,
-            workspace_trusted,
             search_query,
             search_focused,
             lsp_status_label,

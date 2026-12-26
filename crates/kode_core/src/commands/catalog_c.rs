@@ -101,7 +101,6 @@ const TOOLS_ACTIONS: &[ActionSpec] = &[
     spec("settings.resetKeymapOverrides", T, "Reset Custom Keymap Overrides", &["keymap"], None, "refresh"),
     spec("settings.toggleGitAutoRefresh", T, "Toggle Git Auto-Refresh", &["watcher"], None, "settings"),
     spec("settings.toggleLspEnabled", T, "Toggle Language Services", &["lsp"], None, "settings"),
-    spec("settings.toggleWorkspaceTrust", T, "Toggle Workspace Trust", &["security"], None, "settings"),
     spec("settings.showShortcutsModal", T, "Show Keyboard Shortcuts", &["cheatsheet"], None, "keyboard"),
     spec("settings.openPlugins", T, "Manage Plugins", &["extensions"], None, "plugins"),
     spec("vim.toggleEnabled", T, "Toggle Vim Mode", &["modal"], None, "code"),

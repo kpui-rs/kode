@@ -6,10 +6,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kode_core::services::WorkspaceTrust;
 use kode_lsp::{
     CRASH_BACKOFF_MS, CompletionEditItem, CompletionSuppressed, CrashDecision, DiscoveredServer,
-    DiscoverySource, HubAcquireOutcome, InlayHintItem, InlayHintKind, LspDocumentSymbol, LspHub,
+    DiscoverySource, InlayHintItem, InlayHintKind, LspDocumentSymbol, LspHub,
     LspLifecycleState, LspTransport, MockLspServer, TextEdit, Utf8Position, Utf8Range,
     expand_snippet_stops, hints_for_line,
 };
@@ -28,12 +27,12 @@ fn mock_lsp_handshake_ranking_ime_isolation_and_snippets() {
     let (transport, mut server) = MockLspServer::start();
     let dyn_transport: std::sync::Arc<dyn LspTransport> = transport;
 
-    let mut lsp = LspIntegration::new(WorkspaceTrust::Trusted).unwrap_or_else(|e| panic!("{e}"));
+    let mut lsp = LspIntegration::new().unwrap_or_else(|e| panic!("{e}"));
     lsp.attach_and_initialize("mock-lsp", dyn_transport, Some("file:///workspace"))
         .unwrap_or_else(|e| panic!("initialize failed: {e}"));
     assert!(matches!(lsp.status, super::LspServerStatus::Running(ref n) if n == "mock-lsp"));
 
-    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    let mut bridge = LspBridge::new();
     let items = vec![
         make_item("greet_loud", "greet_loud(${1:name})$0"),
         make_item("greet", "greet(${1:name})$0"),
@@ -68,7 +67,7 @@ fn mock_lsp_handshake_ranking_ime_isolation_and_snippets() {
 
 #[test]
 fn inlay_hints_document_symbols_rename_preview_and_hub_crash_backoff() {
-    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    let mut bridge = LspBridge::new();
     let hints = vec![
         InlayHintItem {
             line: 2,
@@ -121,17 +120,7 @@ fn inlay_hints_document_symbols_rename_preview_and_hub_crash_backoff() {
         args: Vec::new(),
         source: DiscoverySource::PathLookup,
     };
-    let key = match hub.acquire_with_trust(&server_desc, &root, WorkspaceTrust::Trusted, "", "") {
-        HubAcquireOutcome::Acquired(k) => k,
-        HubAcquireOutcome::NeedsConsent(prompt) => {
-            hub.trust_gate_mut().grant_consent(&prompt);
-            match hub.acquire_with_trust(&server_desc, &root, WorkspaceTrust::Trusted, "", "") {
-                HubAcquireOutcome::Acquired(k) => k,
-                other => panic!("expected acquired after consent, got {other:?}"),
-            }
-        }
-        other => panic!("expected trusted mock-lsp acquire, got {other:?}"),
-    };
+    let key = hub.acquire(&server_desc, &root, "", "");
     for (idx, expected_ms) in CRASH_BACKOFF_MS.iter().enumerate() {
         assert_eq!(
             hub.record_crash(&key),
@@ -149,16 +138,14 @@ fn inlay_hints_document_symbols_rename_preview_and_hub_crash_backoff() {
 }
 
 #[test]
-fn real_ops_trust_gate_uri_roundtrip_and_non_mutating_rename_preview() {
+fn real_ops_validate_path_uri_roundtrip_and_non_mutating_rename_preview() {
     use super::real_ops::{PendingRenamePlan, uri_to_display_path, utf8_pos_from_1based};
 
-    let mut untrusted = LspIntegration::new(WorkspaceTrust::Untrusted).unwrap_or_else(|e| panic!("{e}"));
-    let err = untrusted
-        .start_external_server_in_dir("rust-analyzer", &[], None)
-        .err()
-        .unwrap_or_default();
-    assert!(err.contains("trust"), "expected trust gate error, got: {err}");
-    assert!(!untrusted.is_external_running());
+    let mut lsp = LspIntegration::new().unwrap_or_else(|e| panic!("{e}"));
+    let err = lsp.start_external_server_in_dir("nonexistent-kode-lsp-test", &[], None)
+        .err().unwrap_or_default();
+    assert!(err.contains("valid file"), "expected executable validation, got: {err}");
+    assert!(!lsp.is_external_running());
 
     let pos = utf8_pos_from_1based("let s = \"你好\";\n", 1, 11);
     assert_eq!(pos.line(), 0);
@@ -180,7 +167,7 @@ fn real_ops_trust_gate_uri_roundtrip_and_non_mutating_rename_preview() {
     let plan = PendingRenamePlan {
         files: vec![("src/main.rs".to_owned(), vec![TextEdit::new(range, "sum")])],
     };
-    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    let mut bridge = LspBridge::new();
     bridge.open_rename_preview("add".to_owned(), "sum".to_owned(), plan);
     assert!(bridge.rename_preview().open);
     assert_eq!(bridge.rename_preview().files, vec![("src/main.rs".to_owned(), 1)]);
@@ -193,7 +180,7 @@ fn real_ops_trust_gate_uri_roundtrip_and_non_mutating_rename_preview() {
 
 #[test]
 fn hover_markdown_blocks_and_nonblocking_intel_poll() {
-    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    let mut bridge = LspBridge::new();
     bridge.trigger_quick_doc(
         "```rust\npub fn add(left: i32, right: i32) -> i32\n```\n\nAdds two integers.".to_owned(),
         10,
@@ -213,7 +200,7 @@ fn hover_markdown_blocks_and_nonblocking_intel_poll() {
         kode_lsp::HoverBlock::TextLine(t) if t == "Adds two integers."
     ));
 
-    let mut lsp = LspIntegration::new(WorkspaceTrust::Trusted).unwrap_or_else(|e| panic!("{e}"));
+    let mut lsp = LspIntegration::new().unwrap_or_else(|e| panic!("{e}"));
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = tx.send(super::intel_worker::IntelBatch {
         rev: 3,
@@ -292,7 +279,7 @@ fn wp_p7_3b_signature_param_highlight_format_on_save_and_popup_lifecycles() {
     assert!(!format_on_save_enabled("{}"));
     assert!(!format_on_save_enabled("not jsonc"));
 
-    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    let mut bridge = LspBridge::new();
     bridge.intel_mut().open_code_actions(vec![CodeActionEntry {
         title: "Import std::fmt".to_owned(),
         kind: Some("quickfix".to_owned()),

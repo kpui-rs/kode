@@ -357,7 +357,7 @@ fn resolve_hover_anchor(
     }
 }
 
-/// Emits active LSP hover card, completion list, signature help, peek, rename preview, and trust dialog.
+/// Emits active LSP hover, completion, signature help, peek, and rename preview overlays.
 #[cold]
 #[inline(never)]
 fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -477,14 +477,4 @@ fn emit_extra_lsp_overlays(
         context.routes.lsp_w9.jump_workspace_symbol,
         context.routes.lsp_w9.close_popups.bind(0),
     );
-    if let Some(prompt) = lsp_bridge.pending_trust_prompt() {
-        lsp_popups::emit_trust_consent_dialog(
-            writer,
-            context,
-            lsp_styles,
-            prompt,
-            context.routes.lsp_w9.trust_approve.bind(0),
-            context.routes.lsp_w9.trust_dismiss.bind(0),
-        );
-    }
 }

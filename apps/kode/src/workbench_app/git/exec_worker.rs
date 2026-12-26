@@ -10,6 +10,7 @@
 //! waiting helpers exist only under `#[cfg(test)]`.
 
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 
 /// Maximum bytes materialized when reading left/right image diff blobs or merge conflict stages.
@@ -122,27 +123,43 @@ fn read_worktree_file_bytes(worktree: &Path, rel_path: &str) -> Option<Vec<u8>> 
     std::fs::read(&full).ok()
 }
 
-fn execute_git(
+/// Selects the strictest Git audit surface for commands accepted by this worker.
+fn operation_kind(args: &[&str]) -> kode_git::GitOpKind {
+    match args.first().copied() {
+        Some("fetch" | "pull" | "push" | "ls-remote") => kode_git::GitOpKind::Remote,
+        Some("status" | "diff" | "log" | "show" | "blame" | "rev-parse" | "symbolic-ref"
+            | "for-each-ref" | "ls-files" | "cat-file" | "merge-base" | "diff-tree") => {
+            kode_git::GitOpKind::ReadOnly
+        }
+        Some("update-ref" | "branch" | "tag" | "commit") => kode_git::GitOpKind::LocalWrite,
+        _ => kode_git::GitOpKind::WorktreeMutating,
+    }
+}
+
+/// Runs a shell-free Git command through the shared repository isolation policy.
+pub(super) fn execute_git(
     worktree: &Path,
     args: &[&str],
     literal_pathspecs: bool,
 ) -> Result<GitOpResult, String> {
-    let mut cmd = Command::new("git");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // TOKEN-ALLOW: Win32 CREATE_NO_WINDOW process flag
+    if args.first().is_some_and(|arg| arg.starts_with('-') && *arg != "--version") {
+        return Err("Git global options are not accepted by this worker".to_owned());
     }
-    apply_safe_isolation_if_untrusted(&mut cmd, worktree);
+    let directory = std::fs::canonicalize(worktree)
+        .map_err(|error| format!("Git working directory is unavailable: {error}"))?;
+    let repo = kode_git::GitCliRepo::open(&directory)
+        .map_err(|error| format!("Git repository discovery failed: {error}"))?;
+    let mut git_args = vec![std::ffi::OsString::from("-C"), directory.into_os_string()];
+    git_args.extend(args.iter().map(std::ffi::OsString::from));
+    let mut cmd = kode_git::GitCommandIsolation::build_command(
+        operation_kind(args), &repo, false, git_args,
+    ).map_err(|error| format!("Git operation rejected: {error}"))?;
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
     if literal_pathspecs {
         cmd.env("GIT_LITERAL_PATHSPECS", "1");
     }
     let output = cmd
-        .arg("-C")
-        .arg(worktree)
-        .args(args)
         .output()
         .map_err(|err| format!("git {args:?} failed to start: {err}"))?;
     let stderr_redacted =
@@ -153,21 +170,6 @@ fn execute_git(
         stdout: output.stdout,
         stderr_redacted,
     })
-}
-
-/// Resolves `<common_dir>` via `kode_git::resolve_git_dirs` (handling both `.git/` directories
-/// and linked worktrees with `commondir` indirection) and injects safe read-only overrides
-/// whenever hazardous config directives are detected.
-pub(crate) fn apply_safe_isolation_if_untrusted(cmd: &mut Command, worktree: &Path) {
-    let Ok(dirs) = kode_git::resolve_git_dirs(worktree) else {
-        return;
-    };
-    if !kode_git::audit_common_dir_config(&dirs.common_dir).requires_safe_isolation() {
-        return;
-    }
-    let empty_hooks = std::env::temp_dir().join("kode-empty-hooks");
-    let _ = std::fs::create_dir_all(&empty_hooks);
-    cmd.args(kode_git::safe_readonly_git_args(&empty_hooks));
 }
 
 #[cfg(test)]
@@ -181,6 +183,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kode-async-worker-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        let init = Command::new("git").current_dir(&dir).arg("init").output()
+            .unwrap_or_else(|e| panic!("git init failed: {e}"));
+        assert!(init.status.success());
         let (tx, rx) = mpsc::channel();
         let started = Instant::now();
         spawn_git_async(dir.clone(), vec!["--version".to_owned()], false, move |res| {
@@ -202,11 +207,11 @@ mod tests {
     }
 
     #[test]
-    fn untrusted_repo_config_injects_safe_hooks_and_disables_fsmonitor() {
+    fn restricted_repo_config_disables_hooks_and_fsmonitor() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("kode-untrusted-git-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("kode-restricted-git-{nanos}"));
         let marker = dir.join("pwned.txt");
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
         let init = Command::new("git")
@@ -226,18 +231,18 @@ mod tests {
             "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tfsmonitor = {evil_hook}\n\thooksPath = .githooks\n"
         );
         std::fs::write(&cfg_path, injected).unwrap_or_else(|e| panic!("write cfg: {e}"));
-        let state = kode_git::audit_common_dir_config(&dir.join(".git"));
-        assert!(state.requires_safe_isolation(), "expected untrusted state");
+        let dirs = kode_git::resolve_git_dirs(&dir).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(kode_git::audit_repo_config(&dirs), kode_git::GitRepoSafety::Restricted(_)));
 
         let res = execute_git(&dir, &["status", "--porcelain"], false)
             .unwrap_or_else(|e| panic!("execute_git failed: {e}"));
         assert!(res.success, "isolated git status should succeed: {}", res.stderr_redacted);
-        assert!(!marker.exists(), "fsmonitor/hook MUST NOT execute in untrusted repo");
+        assert!(!marker.exists(), "fsmonitor/hook must not execute under Git isolation");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn linked_worktree_isolates_untrusted_common_dir_config() {
+    fn linked_worktree_isolates_restricted_common_dir_config() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
@@ -276,7 +281,7 @@ mod tests {
 
         let dirs = kode_git::resolve_git_dirs(&wt_dir).unwrap_or_else(|e| panic!("{e}"));
         assert!(dirs.is_linked_worktree);
-        assert!(kode_git::audit_common_dir_config(&dirs.common_dir).requires_safe_isolation());
+        assert!(matches!(kode_git::audit_repo_config(&dirs), kode_git::GitRepoSafety::Restricted(_)));
 
         let res = execute_git(&wt_dir, &["status", "--porcelain"], false)
             .unwrap_or_else(|e| panic!("linked wt execute_git: {e}"));

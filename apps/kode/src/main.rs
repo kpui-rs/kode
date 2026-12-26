@@ -275,6 +275,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
+            fixture::runtime_recovery::record_fatal(&error);
             eprintln!("{error}");
             ExitCode::FAILURE
         }

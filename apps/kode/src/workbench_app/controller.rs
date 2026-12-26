@@ -13,6 +13,7 @@ pub(crate) mod explorer_ops;
 pub(crate) mod fs_helpers;
 pub(crate) mod git_commit;
 mod git_log;
+mod lsp_auto;
 mod multi_root;
 mod p1_services;
 mod search_replace;
@@ -106,6 +107,7 @@ pub(crate) struct KodeWorkbench {
     git_log: GitLogController,
     preview: PreviewRouter,
     lsp: LspIntegration,
+    lsp_auto: lsp_auto::AutoLspState,
     view_states: BTreeMap<ViewId, ViewCursorState>,
     undo_history: BTreeMap<DocumentId, editor_ops::DocumentUndoState>,
     service_errors: VecDeque<String>,
@@ -138,7 +140,7 @@ impl KodeWorkbench {
         let mut registry = DocumentRegistry::new();
         registry.open_welcome(WELCOME_EMPTY_TEXT).map_err(|error| format!("welcome document could not be created: {error}"))?;
         let mut editor = EditorComposition::new()?;
-        let mut lsp = LspIntegration::new(runtime.trust().current())?;
+        let mut lsp = LspIntegration::new()?;
         refresh_initial_document(&registry, &mut editor, &mut lsp)?;
         let _service_views = (runtime.themes(), runtime.tasks(), runtime.dock_presets(), runtime.sessions(), runtime.recovery());
         let initial_directory = eager_sync.then(|| first_expandable_directory(&explorer)).flatten();
@@ -169,6 +171,7 @@ impl KodeWorkbench {
             explorer_cache: std::cell::RefCell::new(view::ExplorerProjectionCache::default()),
             preview: PreviewRouter::default(),
             lsp,
+            lsp_auto: lsp_auto::AutoLspState::default(),
             view_states: BTreeMap::new(),
             undo_history: BTreeMap::new(),
             service_errors: VecDeque::new(),
@@ -376,21 +379,6 @@ impl KodeWorkbench {
             .reload(sources)
             .map(|report| report.generation())
             .map_err(|error| format!("workbench configuration reload failed: {error}"))
-    }
-
-    /// Changes trust after an explicit user action in the workbench host.
-    #[allow(
-        dead_code,
-        reason = "The interactive trust UI updates process authorization through this handler."
-    )]
-    pub(crate) fn set_workspace_trust(&mut self, trusted: bool) {
-        let trust = self.runtime.trust();
-        if trusted {
-            trust.trust_workspace();
-        } else {
-            trust.revoke_trust();
-        }
-        self.lsp.update_trust(trust.current());
     }
 
     /// Executes a registered command from the native palette or keybinding host.

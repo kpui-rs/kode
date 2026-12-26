@@ -6,7 +6,9 @@
 //! Splitter drags, wheel routing, row counts, and tooltips now consume KPUI's real committed
 //! `EventCtx` node bounds and node-level events (never `LayoutGeometry::compute` guesses).
 
+#[cfg(test)]
 use kpui::prelude::{DevicePx, Point, Px, Rect, ScaleFactor, Size};
+#[cfg(test)]
 use kpui::types::WindowControlArea;
 
 use crate::theme::metrics;
@@ -23,18 +25,19 @@ pub(crate) const DEFAULT_WINDOW: (f32, f32) = (metrics::DEFAULT_WINDOW_W, metric
 pub(crate) const MIN_WINDOW: (f32, f32) = (metrics::MIN_WINDOW_W, metrics::MIN_WINDOW_H);
 /// Re-exported canonical v5 shell metrics from `crate::theme::metrics`.
 pub(crate) use crate::theme::metrics::{
-    BUTTON_GAP, EDITOR_MIN_H, GIT_LOG_DEFAULT, LEFT_DOCK, PANEL_GAP, RADIUS_PANEL, RADIUS_ROW,
+    EDITOR_MIN_H, GIT_LOG_DEFAULT, LEFT_DOCK, PANEL_GAP, RADIUS_PANEL, RADIUS_ROW,
     RIGHT_DOCK, STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TERMINAL_DEFAULT, TERMINAL_MIN, TOP_BAR,
-    TREE_ROW, WIN_BTN, WIN_RIGHT_INSET,
+    TREE_ROW, WIN_BTN,
 };
 #[cfg(test)]
 pub(crate) use crate::theme::metrics::{
-    EDITOR_MIN_W, GIT_LOG_MIN, LEFT_DOCK_MAX, LEFT_DOCK_MIN, RIGHT_DOCK_MAX, RIGHT_DOCK_MIN,
-    WIN_CONTROLS_W,
+    BUTTON_GAP, EDITOR_MIN_W, GIT_LOG_MIN, LEFT_DOCK_MAX, LEFT_DOCK_MIN, RIGHT_DOCK_MAX,
+    RIGHT_DOCK_MIN, WIN_CONTROLS_W, WIN_RIGHT_INSET,
 };
+pub(crate) use crate::workbench_app::chrome::tokens::{COMPACT_BRANCH_THRESHOLD, PANEL_HEADER_H};
+#[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::{
-    COMPACT_BRANCH_THRESHOLD, LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX, PANEL_HEADER_H,
-    TOPBAR_CONTROLS_GAP, TOPBAR_ICON_BTN,
+    LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX, TOPBAR_CONTROLS_GAP, TOPBAR_ICON_BTN,
 };
 
 /// Inputs affecting responsive panel geometry without mutating persisted preferences.
@@ -64,6 +67,7 @@ impl Default for GeometryInput {
 }
 
 /// Computes Z-ordered topbar `WindowControlArea` regions directly from window-control metrics.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn topbar_control_hit_regions(
     viewport: Size<Px>,
@@ -261,6 +265,7 @@ impl LayoutGeometry {
     }
 }
 
+#[cfg(test)]
 fn compute_topbar_right(
     vw: f32,
     top_h: f32,
@@ -425,6 +430,7 @@ fn finite_non_neg(value: f32) -> f32 {
     if value.is_finite() { value.max(0.0) } else { 0.0 }
 }
 
+#[cfg(test)]
 const fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect<Px> {
     Rect::from_xywh(x, y, w, h)
 }
@@ -437,6 +443,7 @@ fn contains(r: Rect<Px>, p: Point<Px>) -> bool {
         && p.y.0 < r.origin.y.0 + r.size.height.0
 }
 
+#[cfg(test)]
 fn to_device(r: Rect<Px>, scale: f64) -> Rect<DevicePx> {
     let x0 = (f64::from(r.origin.x.0) * scale).round() as i32;
     let y0 = (f64::from(r.origin.y.0) * scale).round() as i32;

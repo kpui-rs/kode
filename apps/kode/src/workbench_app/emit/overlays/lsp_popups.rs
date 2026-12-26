@@ -1,12 +1,12 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave 8.5 hover card, completion popup, binary trust consent dialog, and LSP status pill.
+//! Hover card, completion popup, and language service status pill.
 
 pub(crate) mod extra;
 
 use kode_core::i18n::ArgValue;
-use kode_lsp::{CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill, LspTrustPrompt};
+use kode_lsp::{CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill};
 use kpui::kernel::RegisterError;
 use kpui::kit::Anchored;
 use kpui::prelude::{
@@ -17,14 +17,14 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::common::{RenderContext, command_action, key, text_button};
+use super::super::common::{RenderContext, command_action, key};
 use super::context_menu::solve_anchor_point;
 use crate::workbench_app::chrome::{column, grow, row, tokens};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-/// Pre-registered Wave 8.5 style bundle for LSP hover, completion, trust dialog, and status pill.
+/// Pre-registered style bundle for LSP hover, completion, and status pill.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LspPopupStyles {
     pub(crate) card: StyleId,
@@ -190,73 +190,6 @@ pub(crate) fn emit_completion_popup(
     writer.end();
 }
 
-/// Emits the trust-gated binary consent modal displaying the exact resolved executable path.
-pub(crate) fn emit_trust_consent_dialog(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    styles: &LspPopupStyles,
-    prompt: &LspTrustPrompt,
-    approve: BoundAction,
-    deny: BoundAction,
-) {
-    let scrim = key("kode/lsp/trust/scrim");
-    writer.begin_container(scrim, context.styles.shell.controls.scrim);
-    writer.a11y(kpui::prelude::SemanticRole::Pane, "");
-    writer.on_click(deny);
-    let dialog = key("kode/lsp/trust/dialog");
-    writer.begin_container(dialog, context.styles.shell.controls.dialog);
-    let heading = tr_args(
-        "editor-lsp-trust-heading",
-        &[("name", ArgValue::Str(&prompt.server_name))],
-    );
-    writer.a11y(kpui::prelude::SemanticRole::Dialog, &heading);
-    writer.on_click(command_action(context, Command::Noop));
-    writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
-    let trust_prompt = tr("editor-lsp-trust-prompt");
-    writer.text_styled(dialog.child(2), context.styles.text.muted, &trust_prompt);
-    let exe_path = prompt.resolved_path.to_string_lossy();
-    writer.container(dialog.child(3), styles.path_box, |writer| {
-        writer.text_styled(dialog.child(4), context.styles.text.body, &exe_path);
-    });
-    let raw_ws = prompt.workspace_root.to_string_lossy();
-    let display_ws = raw_ws.strip_prefix(r"\\?\").unwrap_or(&raw_ws);
-    let workspace_label = tr_args(
-        "editor-lsp-trust-workspace",
-        &[("path", ArgValue::Str(display_ws))],
-    );
-    writer.text_styled(dialog.child(5), context.styles.text.dim, &workspace_label);
-    writer.container(
-        dialog.child(6),
-        context.styles.shell.frame.fit_row,
-        |writer| {
-            let approve_label = tr("editor-lsp-trust-approve");
-            text_button(
-                writer,
-                dialog.child(7),
-                context
-                    .styles
-                    .shell
-                    .controls
-                    .button_for(&approve_label, true),
-                &approve_label,
-                context.styles.text.white,
-                approve,
-            );
-            let deny_label = tr("common-cancel");
-            text_button(
-                writer,
-                dialog.child(8),
-                context.styles.shell.controls.button_for(&deny_label, false),
-                &deny_label,
-                context.styles.text.body,
-                deny,
-            );
-        },
-    );
-    writer.end();
-    writer.end();
-}
-
 /// Emits the clickable statusbar LSP status pill with Wave 8.5 hover transition and pointer cursor.
 pub(crate) fn emit_lsp_status_pill(
     writer: &mut SlotWriter,
@@ -266,7 +199,6 @@ pub(crate) fn emit_lsp_status_pill(
 ) {
     let (pill_style, icon) = match pill.kind {
         LspPillKind::Fault => (styles.status_pill_error, IconId::ErrorCircle),
-        LspPillKind::Untrusted => (styles.status_pill_warn, IconId::WarningTriangle),
         LspPillKind::Issues => {
             if pill.error_count > 0 {
                 (styles.status_pill_error, IconId::ErrorCircle)

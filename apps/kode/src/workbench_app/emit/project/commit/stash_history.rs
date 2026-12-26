@@ -306,7 +306,7 @@ mod tests {
         let notice = state.shell.notice.as_deref().unwrap_or("");
         assert!(notice.contains("main") && notice.contains('2'), "expected 2 diff lines excluding headers, got: {notice}");
 
-        // Verify untrusted common_dir config blocks mutations and isolates read-only diff.
+        // Repository-specific hooks and fsmonitor remain isolated while normal history actions work.
         let marker = dir.join("commit-ops-pwned.txt");
         let marker_posix = marker.display().to_string().replace('\\', "/");
         let evil = if cfg!(windows) {
@@ -316,23 +316,22 @@ mod tests {
         };
         let cfg_path = dir.join(".git/config");
         let injected = format!(
-            "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tfsmonitor = {evil}\n\thooksPath = .githooks\n"
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tautocrlf = false\n\tfsmonitor = {evil}\n\thooksPath = .githooks\n[user]\n\tname = Kode Test\n\temail = kode-test@example.com\n"
         );
         fs::write(&cfg_path, injected).unwrap_or_else(|e| panic!("write evil cfg: {e}"));
         load_active_file_history(&mut state).unwrap_or_else(|e| panic!("isolated file history: {e}"));
-        assert!(revert_latest_history(&mut state).is_err(), "untrusted revert MUST be blocked");
-        assert!(cherry_pick_latest_history(&mut state).is_err(), "untrusted cherry-pick MUST be blocked");
-        assert!(!marker.exists(), "fsmonitor/hook MUST NOT run via commit_ops");
-
-        // Restore clean config and verify revert succeeds when trusted.
-        fs::write(&cfg_path, "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tautocrlf = false\n")
-            .unwrap_or_else(|e| panic!("restore cfg: {e}"));
         assert_eq!(state.shell.commit_drawers.file_history_oids.len(), 2);
-        revert_latest_history(&mut state).unwrap_or_else(|e| panic!("{e}"));
+        revert_latest_history(&mut state).unwrap_or_else(|e| panic!("isolated revert: {e}"));
         assert_eq!(
             fs::read_to_string(dir.join("main.rs")).unwrap_or_default(),
             "fn main() {}\n"
         );
+        cherry_pick_latest_history(&mut state).unwrap_or_else(|e| panic!("isolated cherry-pick: {e}"));
+        assert_eq!(
+            fs::read_to_string(dir.join("main.rs")).unwrap_or_default(),
+            "fn main() { let x = 42; }\n"
+        );
+        assert!(!marker.exists(), "fsmonitor or repository hooks must not run");
         let _ = fs::remove_dir_all(&dir);
     }
 

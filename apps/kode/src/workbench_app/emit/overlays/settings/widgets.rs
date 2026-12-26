@@ -41,14 +41,13 @@ pub(super) fn section_card(
     });
 }
 
-/// Emits one setting row with title, description, optional trust lock badge, and trailing control.
+/// Emits one setting row with title, description, and trailing control.
 pub(super) fn setting_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     title: &str,
     description: &str,
-    locked_by_trust: bool,
     control: impl FnOnce(&mut SlotWriter),
 ) {
     writer.container(node, context.styles.shell.settings.setting_row, |writer| {
@@ -61,9 +60,6 @@ pub(super) fn setting_row(
                     context.styles.shell.settings.header_group,
                     |writer| {
                         writer.text_styled(node.child(3), context.styles.text.body, title);
-                        if locked_by_trust {
-                            trust_badge(writer, context, node.child(4), true);
-                        }
                     },
                 );
                 writer.text_styled(node.child(5), context.styles.text.dim, description);
@@ -78,45 +74,12 @@ pub(super) fn setting_row(
 pub(super) enum SwitchState {
     Off,
     On,
-    LockedOff,
-    LockedOn,
 }
 
 impl SwitchState {
-    /// Builds an interactive switch state for an unlocked setting.
-    pub(super) const fn unlocked(enabled: bool) -> Self {
+    /// Derives the interactive appearance from the current setting value.
+    pub(super) const fn for_flag(enabled: bool) -> Self {
         if enabled { Self::On } else { Self::Off }
-    }
-
-    /// Builds a read-only switch state for a trust-locked setting.
-    pub(super) const fn locked(enabled: bool) -> Self {
-        if enabled {
-            Self::LockedOn
-        } else {
-            Self::LockedOff
-        }
-    }
-
-    /// Selects locked or unlocked visual state from the trust-gate flag.
-    pub(super) const fn for_flag(enabled: bool, is_locked: LockState) -> Self {
-        match is_locked {
-            LockState::Locked => Self::locked(enabled),
-            LockState::Unlocked => Self::unlocked(enabled),
-        }
-    }
-}
-
-/// Whether a setting control is currently locked by Workspace Trust policy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LockState {
-    Unlocked,
-    Locked,
-}
-
-impl LockState {
-    /// Converts a trust check result into a typed lock state.
-    pub(super) const fn from_flag(locked: bool) -> Self {
-        if locked { Self::Locked } else { Self::Unlocked }
     }
 }
 
@@ -128,24 +91,14 @@ pub(super) fn pill_switch(
     state: SwitchState,
     action: BoundAction,
 ) {
-    let (enabled, locked) = match state {
-        SwitchState::On => (true, false),
-        SwitchState::Off => (false, false),
-        SwitchState::LockedOn => (true, true),
-        SwitchState::LockedOff => (false, true),
-    };
+    let enabled = matches!(state, SwitchState::On);
     let track_style = if enabled {
         context.styles.shell.settings.switch_track_on
     } else {
         context.styles.shell.settings.switch_track_off
     };
-    let click = if locked {
-        h3_action(context, SettingsH3Action::TrustLockedNotice)
-    } else {
-        action
-    };
     writer.begin_container(node, track_style);
-    writer.on_click(click);
+    writer.on_click(action);
     writer.begin_container(node.child(1), context.styles.shell.settings.switch_knob);
     writer.end();
     writer.end();
@@ -214,24 +167,6 @@ pub(super) fn numeric_stepper(
             );
         },
     );
-}
-
-/// Emits either an amber restricted-key lock badge or a green trusted badge.
-pub(super) fn trust_badge(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    locked: bool,
-) {
-    let (style, fg, key) = if locked {
-        (context.styles.shell.settings.trust_badge_locked, context.styles.text.warn, "common-settings-trust-needed")
-    } else {
-        (context.styles.shell.settings.trust_badge_ok, context.styles.text.git_a, "common-settings-trusted")
-    };
-    let label = crate::workbench_app::i18n::tr(key);
-    writer.container(node, style, |writer| {
-        writer.text_styled(node.child(1), fg, &label);
-    });
 }
 
 /// Emits one key/value summary row inside quota and About cards.
