@@ -146,3 +146,16 @@ fn side_by_side_1280px_toolbar_budgets_never_overflow_or_drop_filename() {
         }
     }
 }
+
+#[test]
+fn diff_connector_ribbon_matches_1px_divider_width() {
+    use super::ribbons::{CONNECTOR_WIDTH_PX, connector_ribbon_override};
+    use crate::workbench_app::chrome::tokens::SPLITTER_LINE_PX;
+
+    assert_eq!(CONNECTOR_WIDTH_PX, SPLITTER_LINE_PX);
+    assert_eq!(SPLITTER_LINE_PX, 1.0);
+    let ov = connector_ribbon_override(22.0)
+        .unwrap_or_else(|| panic!("expected valid 1px connector layout override"));
+    assert_eq!(ov.width_px(), 1.0);
+    assert_eq!(ov.height_px(), 22.0);
+}
