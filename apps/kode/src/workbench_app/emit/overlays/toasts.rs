@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Right-top stacked Toast notifications (`340px`, max 4) and `288px` Notifications Center drawer.
+//! Right-top stacked Toast notifications (`420px`, max 4) and `288px` Notifications Center drawer.
 //!
 //! Uses a transparent `FitContent` card (`controls.popup_anchor_stripe_right` / `controls.menu`)
 //! instead of an opaque `dock.body` container so underlying top/left/status chrome is never wiped.
@@ -104,7 +104,7 @@ fn emit_toast_card(
     item: &NotificationItem,
 ) {
     let style = severity_text_style(context, item.severity);
-    writer.container(node, context.styles.shell.controls.menu, |writer| {
+    writer.container(node, context.styles.shell.controls.toast_card, |writer| {
         writer.text_styled(node.child(1), style, &item.title);
         writer.text_styled(node.child(2), context.styles.text.muted, &item.body);
         if let Some(progress) = item.progress {

@@ -171,7 +171,7 @@ pub(crate) fn emit_completion_popup(
     writer.begin_container(list, styles.completion_list);
     writer.on_click(command_action(context, Command::Noop));
     Anchored::apply_offset(writer, clamped.x.0, clamped.y.0);
-    for (idx, item) in visible.iter().take(12).enumerate() {
+    for (idx, item) in visible.iter().take(7).enumerate() {
         let row = list.child(1 + idx as u64);
         let row_style = if idx == selected {
             styles.completion_row_selected
@@ -323,7 +323,8 @@ fn intern_card(
                         Edges::all(tokens::spacing().s8()),
                         AlignItems::Stretch,
                     )
-                    .with_gap(tokens::CONTROL_GAP),
+                    .with_gap(tokens::CONTROL_GAP)
+                    .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
                 )
                 .with_paint(
                     PaintStyle::new()
