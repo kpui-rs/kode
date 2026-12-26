@@ -315,4 +315,25 @@ fn wp_p7_3b_signature_param_highlight_format_on_save_and_popup_lifecycles() {
     bridge.close_popups();
     assert!(!bridge.intel().code_actions.open);
     assert!(!bridge.intel().workspace_symbols.open);
+
+    use crate::workbench_app::emit::overlays::lsp_popups::extra::format_rename_preview_path;
+    assert_eq!(
+        format_rename_preview_path(
+            r"\\?\c:\Users\dev\AppData\Local\Temp\p72e-ra-crate\src\lib.rs",
+            r"C:\Users\dev\AppData\Local\Temp\p72e-ra-crate",
+            38,
+        ),
+        "src/lib.rs"
+    );
+    let elided = format_rename_preview_path(
+        "C:/very/deep/nested/directory/structure/outside/workspace/module/main.rs",
+        "C:/other/root",
+        28,
+    );
+    assert!(elided.starts_with("..."), "expected leading ellipsis: {elided}");
+    assert!(elided.ends_with("module/main.rs"), "expected filename tail: {elided}");
+    assert!(elided.chars().count() <= 28, "expected <= 28 chars: {elided}");
+    // Multi-byte UTF-8 boundary check: must not panic on non-ASCII paths.
+    let utf8_out = format_rename_preview_path("C:/测试/目录/文件名非常长的一段路径/lib.rs", "C:/测试/短", 24);
+    assert!(utf8_out.chars().count() <= 24);
 }

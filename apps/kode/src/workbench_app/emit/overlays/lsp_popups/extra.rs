@@ -155,11 +155,13 @@ pub(crate) fn emit_rename_preview_dialog(
     writer.container(dialog.child(2), styles.path_box, |writer| {
         writer.text_styled(dialog.child(2).child(1), context.styles.text.accent, &name_display);
     });
+    let ws_root = context.workspace_root;
     for (idx, (path, edits)) in state.files.iter().take(16).enumerate() {
+        let short_path = format_rename_preview_path(path, ws_root, 38);
         let label = crate::workbench_app::i18n::tr_args(
             "editor-lsp-rename-file-edits",
             &[
-                ("path", kode_core::i18n::ArgValue::Str(path)),
+                ("path", kode_core::i18n::ArgValue::Str(&short_path)),
                 ("edits", kode_core::i18n::ArgValue::Int(*edits as i64)),
             ],
         );
@@ -189,6 +191,39 @@ pub(crate) fn emit_rename_preview_dialog(
     });
     writer.end();
     writer.end();
+}
+
+/// Shortens a file path to workspace-relative form and middle-elides long paths for modal rows.
+pub(crate) fn format_rename_preview_path(path: &str, workspace_root: &str, max_chars: usize) -> String {
+    let norm = |s: &str| {
+        s.replace('\\', "/")
+            .trim_start_matches("//?/")
+            .trim_start_matches("//./")
+            .trim_end_matches('/')
+            .to_owned()
+    };
+    let norm_path = norm(path);
+    let norm_root = norm(workspace_root);
+    let rel = if !norm_root.is_empty() {
+        let prefix = format!("{norm_root}/");
+        if norm_path.len() >= prefix.len()
+            && norm_path.is_char_boundary(prefix.len())
+            && norm_path[..prefix.len()].eq_ignore_ascii_case(&prefix)
+        {
+            &norm_path[prefix.len()..]
+        } else {
+            &norm_path
+        }
+    } else {
+        &norm_path
+    };
+    let chars: Vec<char> = rel.chars().collect();
+    if chars.len() <= max_chars || max_chars < 10 {
+        return rel.to_owned();
+    }
+    let tail_len = max_chars.saturating_sub(3);
+    let tail: String = chars[chars.len() - tail_len..].iter().collect();
+    format!("...{tail}")
 }
 
 /// Emits the caret-anchored Code Actions / Quick Fix popover (`Ctrl+.`).
