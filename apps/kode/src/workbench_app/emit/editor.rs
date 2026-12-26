@@ -37,7 +37,7 @@ pub(crate) use self::gutter_bars::{
 #[cfg(test)]
 pub(crate) use self::helpers::clip_line_window;
 use self::helpers::{
-    clip_line_window_with_bounds, emit_styled_text_with_highlights, visible_editor_columns,
+    clip_line_window_with_bounds, emit_styled_text_with_selection, visible_editor_columns,
     wrap_line_window_with_bounds,
 };
 pub(crate) use self::helpers::{editor_columns_for, resolve_line_scroll_col};
@@ -425,14 +425,15 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
     if !ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) {
         let sel_ranges: Vec<(usize, usize)> = row.highlights.iter().filter(|h| h.style() == row.hl_styles.selection_bg || h.style() == row.hl_styles.selection_inactive_bg).map(|h| (h.start_byte() as usize, h.end_byte() as usize)).collect();
         let carets = collect_row_caret_highlights(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.editor_font_tier.caret);
-        let (disp_owned, spans_owned, hl_owned);
-        let (disp_text, disp_spans, base_hl): (&str, &[_], &[_]) = if !sel_ranges.is_empty() && (row.text.contains(' ') || row.text.contains('\t')) {
+        let (disp_owned, spans_owned, hl_owned, sel_owned);
+        let (disp_text, disp_spans, base_hl, disp_sel): (&str, &[_], &[_], &[(usize, usize)]) = if !sel_ranges.is_empty() && (row.text.contains(' ') || row.text.contains('\t')) {
             disp_owned = decorations::format_selection_whitespace_dots(row.text, &sel_ranges);
             let rm = |b: u32| decorations::remap_byte_for_whitespace_dots(row.text, b as usize, &sel_ranges) as u32;
             spans_owned = row.spans.iter().map(|s| crate::workbench_app::model::SyntaxSpanView { start_byte: rm(s.start_byte), end_byte: rm(s.end_byte), kind: s.kind }).collect::<Vec<_>>();
             hl_owned = row.highlights.iter().filter_map(|h| TextHighlight::new_checked(rm(h.start_byte()), rm(h.end_byte()), h.style(), h.kind()).ok()).collect::<Vec<_>>();
-            (&disp_owned, &spans_owned, &hl_owned)
-        } else { (row.text, row.spans, row.highlights) };
+            sel_owned = sel_ranges.iter().map(|&(s, e)| (rm(s as u32) as usize, rm(e as u32) as usize)).collect::<Vec<_>>();
+            (&disp_owned, &spans_owned, &hl_owned, &sel_owned)
+        } else { (row.text, row.spans, row.highlights, &sel_ranges) };
         let syntax = context
             .editor_font_tier
             .syntax
@@ -452,9 +453,9 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
                     }
                 }
             } else { combined.extend_from_slice(&carets); }
-            emit_styled_text_with_highlights(writer, row.node.child(4), disp_text, disp_spans, &syntax, &combined);
+            emit_styled_text_with_selection(writer, row.node.child(4), disp_text, disp_spans, &syntax, &combined, disp_sel);
         } else {
-            emit_styled_text_with_highlights(writer, row.node.child(4), disp_text, disp_spans, &syntax, base_hl);
+            emit_styled_text_with_selection(writer, row.node.child(4), disp_text, disp_spans, &syntax, base_hl, disp_sel);
         }
     }
     if let Some((true, end_line)) = row.fold_chevron {

@@ -94,11 +94,15 @@ impl KodeWorkbench {
             .map_err(|e| format!("failed to read left diff file '{}': {e}", left.display()))?;
         let new_text = fs::read_to_string(right)
             .map_err(|e| format!("failed to read right diff file '{}': {e}", right.display()))?;
-        let label = format!(
-            "{} ↔ {}",
-            left.file_name().map_or("left", |n| n.to_str().unwrap_or("left")),
-            right.file_name().map_or("right", |n| n.to_str().unwrap_or("right"))
-        );
+        let left_name = left
+            .file_name()
+            .map_or("left", |n| n.to_str().unwrap_or("left"))
+            .to_owned();
+        let right_name = right
+            .file_name()
+            .map_or("right", |n| n.to_str().unwrap_or("right"))
+            .to_owned();
+        let label = format!("{left_name} ↔ {right_name}");
         let doc = DiffDocument::compute(
             1,
             label,
@@ -109,7 +113,8 @@ impl KodeWorkbench {
             DocumentRevision::new(1),
         )
         .map_err(|e| format!("failed to compute diff: {e}"))?;
-        self.git_log.set_standalone_diff_doc(doc);
+        self.git_log
+            .set_standalone_diff_doc_with_sides(doc, left_name, right_name);
         Ok(())
     }
 }
@@ -177,6 +182,14 @@ mod tests {
         wb.apply_launch_intent(&diff_intent)
             .unwrap_or_else(|e| panic!("diff intent failed: {e}"));
         assert!(wb.git_log.is_diff_active());
+        let proj = wb
+            .git_log
+            .diff_projection()
+            .unwrap_or_else(|| panic!("expected diff projection"));
+        assert_eq!(proj.left_header, "old.txt");
+        assert_eq!(proj.right_header, "new.txt");
+        assert_eq!(proj.left_badge, "old.txt");
+        assert_eq!(proj.right_badge, "new.txt");
         let _ = fs::remove_dir_all(&dir);
     }
 }

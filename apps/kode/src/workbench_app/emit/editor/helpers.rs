@@ -142,6 +142,7 @@ pub(crate) fn emit_styled_text(
 }
 
 /// Emits one text run with syntax foreground spans and optional non-layout `TextHighlight` overlays.
+#[allow(dead_code, reason = "Retained for callers without selection-aware comment contrast")]
 pub(crate) fn emit_styled_text_with_highlights(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -150,10 +151,23 @@ pub(crate) fn emit_styled_text_with_highlights(
     syntax: &SyntaxStyles,
     highlights: &[TextHighlight],
 ) {
+    emit_styled_text_with_selection(writer, node, text, source_spans, syntax, highlights, &[]);
+}
+
+/// Emits syntax spans while lifting comment contrast inside active selection byte ranges.
+pub(crate) fn emit_styled_text_with_selection(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    text: &str,
+    source_spans: &[SyntaxSpanView],
+    syntax: &SyntaxStyles,
+    highlights: &[TextHighlight],
+    selection_ranges: &[(usize, usize)],
+) {
     if text.is_empty() {
         return;
     }
-    if let Some(spans) = paint_spans(text, source_spans, syntax) {
+    if let Some(spans) = paint_spans_with_selection(text, source_spans, syntax, selection_ranges) {
         writer.text_spans(node, text, &spans, syntax.body);
     } else {
         writer.text_styled(node, syntax.body, text);
@@ -319,19 +333,58 @@ fn snap_to_boundary(boundaries: &[usize], byte_offset: usize) -> usize {
 }
 
 /// Converts semantic ranges to the 12B ABI and independently validates every cluster edge.
+#[cfg(test)]
 fn paint_spans(
     text: &str,
     source_spans: &[SyntaxSpanView],
     styles: &SyntaxStyles,
 ) -> Option<Vec<TextPaintSpan>> {
-    let spans: Vec<TextPaintSpan> = source_spans
-        .iter()
-        .map(|span| TextPaintSpan::new(span.start_byte, span.end_byte, styles.get(span.kind)))
-        .collect();
+    paint_spans_with_selection(text, source_spans, styles, &[])
+}
+
+/// Splits comment spans overlapping active selections onto `comment_selected` for crisp contrast.
+fn paint_spans_with_selection(
+    text: &str,
+    source_spans: &[SyntaxSpanView],
+    styles: &SyntaxStyles,
+    selection_ranges: &[(usize, usize)],
+) -> Option<Vec<TextPaintSpan>> {
+    let mut spans: Vec<TextPaintSpan> = Vec::with_capacity(source_spans.len());
+    for span in source_spans {
+        if span.kind == crate::workbench_app::model::SyntaxKind::Comment
+            && !selection_ranges.is_empty()
+        {
+            append_split_comment_spans(span, styles, selection_ranges, &mut spans);
+        } else {
+            spans.push(TextPaintSpan::new(
+                span.start_byte,
+                span.end_byte,
+                styles.get(span.kind),
+            ));
+        }
+    }
     let boundaries = compute_grapheme_boundaries(text);
     validate_text_paint_spans(text, &spans, &boundaries)
         .ok()
         .map(|()| spans)
+}
+
+/// Partitions one comment span across selection edges so only selected slices brighten.
+fn append_split_comment_spans(span: &SyntaxSpanView, styles: &SyntaxStyles, sel: &[(usize, usize)], out: &mut Vec<TextPaintSpan>) {
+    let (s0, e0) = (span.start_byte as usize, span.end_byte as usize);
+    let mut pts = vec![s0, e0];
+    for &(rs, re) in sel {
+        let (cs, ce) = (rs.clamp(s0, e0), re.clamp(s0, e0));
+        if cs < ce { pts.extend([cs, ce]); }
+    }
+    pts.sort_unstable();
+    pts.dedup();
+    for pair in pts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a >= b { continue; }
+        let style = if sel.iter().any(|&(rs, re)| rs <= a && re >= b) { styles.comment_selected } else { styles.comment };
+        if let (Ok(start), Ok(end)) = (u32::try_from(a), u32::try_from(b)) { out.push(TextPaintSpan::new(start, end, style)); }
+    }
 }
 
 /// Estimates visible monospace column capacity from the live logical viewport width.
