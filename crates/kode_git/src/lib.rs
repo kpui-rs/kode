@@ -139,7 +139,10 @@ pub use rebase::{
 };
 
 pub use askpass::{AskpassBridge, AskpassPrompt, AskpassResponse, AskpassSecret};
-pub use multi_repo::{MultiRepoRegistry, ResolvedGitDirs, discover_repos, resolve_git_dirs};
+pub use multi_repo::{
+    MultiRepoRegistry, ResolvedGitDirs, discover_repos, resolve_git_dirs,
+    resolve_git_dirs_in_ancestors,
+};
 pub use redact::{redact_argv, redact_text};
 pub use service::{
     CancelToken, Generation, GitCommandOutcome, GitLane, INDEX_LOCK_BACKOFF_MS, IndexLockCheck,

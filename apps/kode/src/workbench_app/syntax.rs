@@ -33,8 +33,6 @@ pub(crate) struct LineWindow {
     pub(crate) cursor_offset: Option<u64>,
 }
 
-pub(crate) use treesitter::backend_status_for_language;
-
 /// Reads the requested visible line window with bounded per-line reads and multiline state.
 pub(crate) fn visible_editor_lines_window(
     buffer: &TextBuffer,

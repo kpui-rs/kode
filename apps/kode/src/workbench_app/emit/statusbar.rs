@@ -305,8 +305,8 @@ fn emit_right_pill(
 
 /// Emits the Language pill displaying only the clean language name.
 ///
-/// The active engine or fallback reason is exposed via the UIA accessible description so the
-/// visible pill stays consistent (`Rust`, `TOML`, `Markdown`) regardless of backend state.
+/// Both the visible pill and the UIA accessible name expose the clean language label (`Rust`,
+/// `TOML`, `Markdown`) so automated tools and screen readers read a consistent concise name.
 fn emit_language_pill(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -316,31 +316,13 @@ fn emit_language_pill(
 ) {
     let styles = &context.styles.statusbar;
     let lang_label = crate::workbench_app::i18n::display_language_name(language);
-    let active_lang = kode_editor::Language::from_path(&context.view.breadcrumb).or_else(|| {
-        context
-            .view
-            .tabs
-            .iter()
-            .find(|t| t.active)
-            .and_then(|t| kode_editor::Language::from_path(&t.path))
-    });
-    let (backend_key, _is_fallback) =
-        crate::workbench_app::syntax::backend_status_for_language(active_lang);
-    let backend_label = tr(backend_key);
-    let a11y_text = format!(
-        "{} ({backend_label})",
-        tr_args(
-            "statusbar-a11y-language",
-            &[("label", ArgValue::Str(&lang_label))]
-        )
-    );
     emit_picker_pill(
         writer,
         node,
         styles.language_pill,
         styles.text_tnum,
         &lang_label,
-        &a11y_text,
+        &lang_label,
         route,
         StatusbarPickerKind::Language,
     );

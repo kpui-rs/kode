@@ -191,19 +191,6 @@ pub(super) const fn treesitter_lang_id(lang: Language) -> Option<&'static str> {
     }
 }
 
-/// Returns `(fluent_key, is_fallback)` describing the active syntax backend for `lang`.
-pub(crate) fn backend_status_for_language(lang: Option<Language>) -> (&'static str, bool) {
-    let Some(ts_id) = lang.and_then(treesitter_lang_id) else {
-        return ("syntax-backend-builtin", false);
-    };
-    let status = match shared_state().lock() {
-        Ok(mut state) => state.registry.ensure_loaded(ts_id).clone(),
-        Err(_) => return ("syntax-backend-fallback-error", true),
-    };
-    let is_fallback = !matches!(status, GrammarStatus::Ready { .. });
-    (status.statusbar_key(), is_fallback)
-}
-
 fn compute_single_edit(old: &str, new: &str) -> TsInputEdit {
     let old_b = old.as_bytes();
     let new_b = new.as_bytes();

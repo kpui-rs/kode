@@ -107,15 +107,12 @@ impl GitLogController {
     }
 
     /// Initializes the controller lazily sharing `service` with `GitPanel`.
-    pub(crate) fn new_with_service(
-        root: PathBuf,
-        service: Option<std::sync::Arc<kode_git::SharedGitService>>,
-    ) -> Self {
+    pub(crate) fn new_with_service(root: PathBuf, service: Option<std::sync::Arc<kode_git::SharedGitService>>) -> Self {
         let mut controller = Self::new_lazy(root, service);
-        controller.repo = GitCliRepo::open(&controller.root).ok();
-        if controller.repo.is_some() {
-            let _ = controller.refresh();
-        }
+        let dir = controller.service.as_deref().map(|s| s.dirs().worktree_root.clone())
+            .or_else(|| kode_git::resolve_git_dirs_in_ancestors(&controller.root).ok().map(|d| d.worktree_root));
+        controller.repo = dir.and_then(|d| GitCliRepo::open(&d).ok());
+        if controller.repo.is_some() { let _ = controller.refresh(); }
         controller
     }
 
@@ -142,19 +139,23 @@ impl GitLogController {
 
     /// Installs the background-opened repository handle and shared service without loading history.
     pub(crate) fn set_repo_and_service(&mut self, repo: Option<GitCliRepo>, service: Option<std::sync::Arc<kode_git::SharedGitService>>) {
+        if let Some(svc) = service.as_deref() {
+            self.repo_name = svc.repo_name().to_owned();
+        }
         self.repo = repo;
         self.service = service;
-        // Resume a lazy load requested while startup `.git` discovery was still in flight.
         if self.async_git.load_requested && (self.repo.is_some() || self.service.is_some()) {
             self.async_git.load_requested = false;
             self.ensure_loaded();
         }
     }
 
-    /// Lazily opens `GitCliRepo` on demand so deferred cold starts never break diff or log actions.
+    /// Lazily opens `GitCliRepo` from the enclosing repo root so subdirectory opens stay wired.
     pub(crate) fn ensure_repo(&mut self) -> Result<(), String> {
         if self.repo.is_none() {
-            self.repo = GitCliRepo::open(&self.root).ok();
+            let dir = self.service.as_deref().map(|s| s.dirs().worktree_root.clone())
+                .or_else(|| kode_git::resolve_git_dirs_in_ancestors(&self.root).ok().map(|d| d.worktree_root));
+            self.repo = dir.and_then(|d| GitCliRepo::open(&d).ok());
         }
         if self.repo.is_none() {
             let msg = crate::workbench_app::i18n::tr("git-repo-unavailable");

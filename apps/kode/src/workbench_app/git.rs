@@ -52,72 +52,62 @@ pub(crate) struct GitPanel {
     last_warning: Option<String>,
     git_gen: u64,
     latest_ticket: u64,
+    deferred_commit_metadata: bool,
     pending_status: Option<Receiver<Result<porcelain::AsyncGitSnapshot, (GitRefreshTicket, String)>>>,
 }
 
 impl GitPanel {
+    /// Returns the enclosing repository worktree root when a shared service resolved one.
+    fn repo_root_dir(&self) -> &std::path::Path {
+        self.service.as_deref().map_or(self.root.as_path(), |s| s.dirs().worktree_root.as_path())
+    }
+
     /// Opens the real worktree adapter sharing `service` with `GitLogController`.
-    pub(crate) fn new_with_service(
-        root: impl Into<PathBuf>,
-        service: Option<Arc<SharedGitService>>,
-    ) -> Self {
+    pub(crate) fn new_with_service(root: impl Into<PathBuf>, service: Option<Arc<SharedGitService>>) -> Self {
         let mut panel = Self::new_lazy(root, service);
-        panel.repo = GitCliRepo::open(&panel.root).ok();
-        if let Err(error) = panel.refresh() {
-            panel.last_warning = Some(error);
-        }
+        let repo_root = panel.service.as_deref().map(|s| s.dirs().worktree_root.clone())
+            .or_else(|| kode_git::resolve_git_dirs_in_ancestors(&panel.root).ok().map(|d| d.worktree_root));
+        panel.repo = repo_root.and_then(|dir| GitCliRepo::open(&dir).ok());
+        if let Err(error) = panel.refresh() { panel.last_warning = Some(error); }
         panel
     }
 
     /// Creates a pure in-memory panel placeholder with zero Git subprocesses on cold start.
-    pub(crate) fn new_lazy(
-        root: impl Into<PathBuf>,
-        service: Option<Arc<SharedGitService>>,
-    ) -> Self {
+    pub(crate) fn new_lazy(root: impl Into<PathBuf>, service: Option<Arc<SharedGitService>>) -> Self {
         Self {
-            root: root.into(),
-            repo: None,
-            service,
-            branch: String::new(),
-            changed_files: Vec::new(),
-            commit_entries: Vec::new(),
-            folder_summaries: BTreeMap::new(),
-            reviewed_preflight: None,
-            branches: BranchList::default(),
-            repo_op_state: RepoOpState::Normal,
-            diff: None,
-            diff_rows: 0,
-            last_warning: None,
-            git_gen: 1,
-            latest_ticket: 0,
-            pending_status: None,
+            root: root.into(), repo: None, service, branch: String::new(),
+            changed_files: Vec::new(), commit_entries: Vec::new(), folder_summaries: BTreeMap::new(),
+            reviewed_preflight: None, branches: BranchList::default(), repo_op_state: RepoOpState::Normal,
+            diff: None, diff_rows: 0, last_warning: None, git_gen: 1, latest_ticket: 0,
+            deferred_commit_metadata: false, pending_status: None,
         }
     }
 
     /// Installs the background-opened repository handle and shared service without blocking.
-    pub(crate) fn set_repo_and_service(
-        &mut self,
-        repo: Option<GitCliRepo>,
-        service: Option<Arc<SharedGitService>>,
-    ) {
+    pub(crate) fn set_repo_and_service(&mut self, repo: Option<GitCliRepo>, service: Option<Arc<SharedGitService>>) {
         self.service = service;
-        if repo.is_none() && self.branch.is_empty() {
-            self.branch = String::from("No repository");
-        }
+        if repo.is_none() && self.branch.is_empty() { self.branch = String::from("No repository"); }
         self.repo = repo;
+        // Replay a Commit metadata load requested before background `.git` discovery finished.
+        if self.repo.is_some() && std::mem::take(&mut self.deferred_commit_metadata) {
+            self.ensure_commit_metadata_loaded();
+        }
+    }
+
+    /// Returns whether a deferred Commit metadata load is still pending repo attachment.
+    #[cfg(test)]
+    pub(crate) const fn deferred_commit_metadata_for_test(&self) -> bool {
+        self.deferred_commit_metadata
     }
 
     /// Returns whether a live Git repository handle has been attached.
-    pub(crate) const fn has_repo(&self) -> bool {
-        self.repo.is_some()
-    }
+    pub(crate) const fn has_repo(&self) -> bool { self.repo.is_some() }
 
-    /// Lazily captures Commit panel metadata if not yet populated.
+    /// Lazily captures Commit panel metadata, queuing if hydration has not yet attached a repo.
     pub(crate) fn ensure_commit_metadata_loaded(&mut self) {
-        if self.repo.is_some()
-            && self.reviewed_preflight.is_none()
-            && self.branches.local().is_empty()
-        {
+        if self.repo.is_none() {
+            self.deferred_commit_metadata = true;
+        } else if self.reviewed_preflight.is_none() && self.branches.local().is_empty() {
             self.refresh_commit_metadata();
         }
     }
@@ -130,7 +120,8 @@ impl GitPanel {
 
     /// Refreshes branch and changed files in ONE `porcelain=v2 -z -b` pass (no second branch spawn).
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
-        let (parsed, _) = porcelain::fetch_and_record_status_v2(&self.root, self.service.as_deref())?;
+        let root = self.repo_root_dir();
+        let (parsed, _) = porcelain::fetch_and_record_status_v2(root, self.service.as_deref())?;
         self.branch = parsed.branch;
         self.changed_files = parsed.changed_files;
         self.git_gen = self.git_gen.saturating_add(1);
@@ -152,7 +143,7 @@ impl GitPanel {
         let ticket = GitRefreshTicket(self.latest_ticket);
         if self.repo.is_some() {
             self.pending_status = porcelain::spawn_async_status(
-                self.root.clone(),
+                self.repo_root_dir().to_path_buf(),
                 self.service.clone(),
                 ticket,
                 on_done,

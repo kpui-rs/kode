@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
 
-use kode_git::{GitCliRepo, RepoId, SharedGitService, resolve_git_dirs};
+use kode_git::{GitCliRepo, RepoId, SharedGitService, resolve_git_dirs_in_ancestors};
 
 use super::KodeWorkbench;
 
@@ -104,16 +104,14 @@ impl KodeWorkbench {
                     handle.notify();
                 }
 
-                // Resolve `.git` metadata and open `GitCliRepo` once off the UI thread so neither
-                // `GitPanel` nor `GitLogController` duplicates the five `rev-parse` probes.
-                let service = resolve_git_dirs(&root)
+                // Walk upward to resolve `.git` metadata and open `GitCliRepo` at the repo root so
+                // opening a subdirectory inside a repository still powers Git, branch, and diff.
+                let service = resolve_git_dirs_in_ancestors(&root)
                     .ok()
                     .map(|dirs| Arc::new(SharedGitService::new(RepoId::new(1), dirs)));
-                let repo = if service.is_some() {
-                    GitCliRepo::open(&root).ok()
-                } else {
-                    None
-                };
+                let repo = service
+                    .as_deref()
+                    .and_then(|svc| GitCliRepo::open(&svc.dirs().worktree_root).ok());
                 let _ = tx.send(StartupHydrationEvent::GitRepoReady { repo, service });
                 if let Some(handle) = wake.as_ref() {
                     handle.notify();
@@ -219,7 +217,7 @@ impl KodeWorkbench {
     ) {
         let recent = super::workspace_dialog_state::Wave8ControllerState::recent_store_path();
         if eager_sync {
-            let service = resolve_git_dirs(root)
+            let service = resolve_git_dirs_in_ancestors(root)
                 .ok()
                 .map(|dirs| Arc::new(SharedGitService::new(RepoId::new(1), dirs)));
             let git = crate::workbench_app::git::GitPanel::new_with_service(
@@ -294,5 +292,38 @@ mod tests {
             "background hydration must populate Explorer root rows"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn early_commit_metadata_replays_and_subdir_resolves_parent_git_repo() {
+        let root = temp_dir("parent_repo");
+        let subdir = root.join("nested/pkg");
+        std::fs::create_dir_all(&subdir).unwrap_or_else(|e| panic!("{e}"));
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(status.success());
+
+        let mut wb = KodeWorkbench::new_skeleton(&subdir).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!wb.git.has_repo());
+        // Click Commit panel before background `.git` discovery returns.
+        wb.ensure_commit_metadata_loaded();
+        wb.start_background_hydration();
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let _ = wb.poll_async_services();
+            if !wb.is_startup_hydrating() && wb.git.has_repo() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(wb.git.has_repo(), "subdirectory launch must bind enclosing repo");
+        assert!(wb.git_service.is_some());
+        let expected = std::fs::canonicalize(&root).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(wb.git_service.as_ref().map(|s| s.dirs().worktree_root.clone()), Some(expected));
+        assert!(!wb.git.deferred_commit_metadata_for_test(), "deferred commit metadata must replay");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

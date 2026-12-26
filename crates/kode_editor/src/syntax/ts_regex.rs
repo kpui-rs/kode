@@ -100,6 +100,7 @@ fn parse_atoms(pat: &str) -> Vec<QuantAtom> {
                     'd' => Atom::Class { items: vec![ClassItem::Digit], negated: false },
                     'w' => Atom::Class { items: vec![ClassItem::Word], negated: false },
                     's' => Atom::Class { items: vec![ClassItem::Space], negated: false },
+                    't' => Atom::Lit('\t'),
                     other => Atom::Lit(other),
                 }
             }
@@ -150,6 +151,7 @@ fn parse_class(bytes: &[(usize, char)], mut i: usize) -> (Atom, usize) {
                 'd' => items.push(ClassItem::Digit),
                 'w' => items.push(ClassItem::Word),
                 's' => items.push(ClassItem::Space),
+                't' => items.push(ClassItem::Lit('\t')),
                 other => items.push(ClassItem::Lit(other)),
             }
         } else if i + 2 < bytes.len() && bytes[i + 1].1 == '-' && bytes[i + 2].1 != ']' {
