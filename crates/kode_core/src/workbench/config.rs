@@ -18,6 +18,7 @@ mod resolve;
 mod schema_specs;
 pub mod schema;
 pub mod schema_16;
+pub mod sync_validation;
 pub mod tiers;
 pub use paths::{
     native_user_settings_path, native_user_settings_path_for, native_user_settings_path_for_os,
@@ -37,6 +38,11 @@ pub use schema_16::{
     DEFAULT_EDITOR_LINE_HEIGHT_PX, DEFAULT_KEYMAP_PRESET, DEFAULT_THEME_ID, DensityMetrics,
     EditorFontConfig, FONT_SIZE_MAX_PX, FONT_SIZE_MIN_PX, FONT_SIZE_PRESETS, MONO_FONT_PRESETS,
     ModuleFlags, SETTINGS_SEARCH_DEBOUNCE_MS, SettingsCategory16, UiDensity, line_height_for_size,
+};
+pub use sync_validation::{
+    SettingValidationError, default_setting_value, reset_setting_override,
+    resolve_setting_with_badge, setting_source_badge, validate_settings_jsonc,
+    validate_single_setting,
 };
 pub use tiers::{
     ConfigTier5, DiskConflictStatus, EffectiveTieredConfig, TieredConfigMerger, TieredSettingValue,

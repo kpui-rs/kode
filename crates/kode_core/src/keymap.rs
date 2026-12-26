@@ -4,6 +4,7 @@
 //! Context-aware `KeymapEngine` with layered resolution (`Preset -> Plugin -> User`),
 //! 2-step Chord buffer (`1500ms` timeout), static conflict detection, and importers.
 
+mod conflict_report;
 mod fuzzy;
 mod persistence;
 mod presets;
@@ -14,6 +15,8 @@ mod tests;
 use core::fmt;
 
 use crate::commands::{WhenContext, WhenExpr, when_may_overlap};
+
+pub use conflict_report::{detect_keymap_conflicts, switch_keymap_preset};
 
 pub use fuzzy::{
     BONUS_BASENAME_EXACT, BONUS_OPEN_TAB, BONUS_RECENCY_MAX, BONUS_WORD_BOUNDARY, FuzzyCandidate,
