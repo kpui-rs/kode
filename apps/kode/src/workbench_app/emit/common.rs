@@ -38,6 +38,7 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) split_secondary: Option<&'a crate::workbench_app::controller::SecondaryPaneView>,
     pub(crate) lsp_bridge: Option<&'a crate::workbench_app::lsp_bridge::LspBridge>,
     pub(crate) w10: Option<&'a crate::workbench_app::messages::chrome_layout::W10State>,
+    pub(crate) ime_composition: Option<&'a kpui::types::ImeComposition>,
 }
 
 impl RenderContext<'_> {

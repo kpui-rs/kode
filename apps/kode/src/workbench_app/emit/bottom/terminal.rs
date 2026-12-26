@@ -340,14 +340,16 @@ fn emit_terminal_row(
                         extras.palette,
                         extras.selection,
                     );
-                    emit_styled_text(
-                        writer,
-                        node.child(2),
-                        &rendered,
-                        base_style,
-                        &spans,
-                        &highlights,
-                    );
+                    if context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Terminal
+                        && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
+                    {
+                        use crate::workbench_app::emit::editor::ime_preedit::{ImePreeditStyles, splice_terminal_preedit};
+                        let styles = ImePreeditStyles::from_context(context, &context.styles.editor_highlights);
+                        let (display, shifted, merged) = splice_terminal_preedit(&rendered, &spans, &highlights, cursor_range.0, ime, styles);
+                        emit_styled_text(writer, node.child(2), &display, base_style, &shifted, &merged);
+                    } else {
+                        emit_styled_text(writer, node.child(2), &rendered, base_style, &spans, &highlights);
+                    }
                 } else if row.line.is_empty() {
                     writer.text_static(node.child(2), base_style, "");
                 } else {

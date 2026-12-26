@@ -255,12 +255,25 @@ pub(crate) fn emit_composer(
         // Real MultilineTextInput editor surface (auto-grows 2..=8 lines, IME/Undo/selection).
         writer.begin_container(node.child(10), context.styles.shell.dock.input);
         writer.on_click(command_action(context, Command::FocusCommit));
-        composer.input.emit_interactive(
-            writer,
-            node.child(11),
-            context.styles.text.body,
-            FocusSpec::tab_stop(0),
-        );
+        if context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Commit
+            && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
+        {
+            crate::workbench_app::emit::editor::ime_preedit::emit_field_with_preedit(
+                writer,
+                context,
+                node.child(11),
+                composer.text(),
+                context.styles.text.body,
+                ime,
+            );
+        } else {
+            composer.input.emit_interactive(
+                writer,
+                node.child(11),
+                context.styles.text.body,
+                FocusSpec::tab_stop(0),
+            );
+        }
         writer.end();
 
         // Action row: Commit (N) + Commit & Push...

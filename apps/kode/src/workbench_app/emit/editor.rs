@@ -12,6 +12,7 @@ pub(crate) mod gutter_diff_popup;
 mod helpers;
 mod highlight_styles;
 mod highlights;
+pub(crate) mod ime_preedit;
 mod row_chrome;
 pub(crate) mod split;
 mod split_bridge;
@@ -397,27 +398,21 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
     writer.end();
 }
 
-/// Emits code text, primary + secondary carets, and optional collapsed fold summary pill.
+/// Emits code text, primary + secondary carets, inline IME preedit, and optional collapsed fold pill.
 fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>) {
-    let carets = collect_row_caret_highlights(
-        row.text,
-        row.local_cursor,
-        row.slice_start_doc,
-        &context.shell.w6.editor_extra_carets,
-        context.styles.shell.editor.caret,
-    );
-    if row.text.is_empty() {
-        writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
-        if !carets.is_empty() {
-            writer.text_highlights(&carets);
+    if !ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) {
+        let carets = collect_row_caret_highlights(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.styles.shell.editor.caret);
+        if row.text.is_empty() {
+            writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
+            if !carets.is_empty() { writer.text_highlights(&carets); }
+        } else if !carets.is_empty() {
+            let mut combined = Vec::with_capacity(row.highlights.len() + carets.len());
+            combined.extend_from_slice(row.highlights);
+            combined.extend_from_slice(&carets);
+            emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, &combined);
+        } else {
+            emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, row.highlights);
         }
-    } else if !carets.is_empty() {
-        let mut combined = Vec::with_capacity(row.highlights.len() + carets.len());
-        combined.extend_from_slice(row.highlights);
-        combined.extend_from_slice(&carets);
-        emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, &combined);
-    } else {
-        emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, row.highlights);
     }
     if let Some((true, end_line)) = row.fold_chevron {
         row_chrome::emit_collapsed_pill(

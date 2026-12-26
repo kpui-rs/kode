@@ -4,10 +4,10 @@
 //! `EventCtx` bridge for editor/terminal pointer selection, `Shift` gestures, and IME alignment.
 
 use kpui::platform::{PlatformCommand, PlatformEvent, PointerButton};
-use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect, WindowId};
+use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect};
 
 use super::editor::pointer::{
-    PointerSelectionState, compute_ime_cursor_area, handle_pointer_cancel_or_blur,
+    PointerSelectionState, handle_pointer_cancel_or_blur,
     handle_pointer_down_with_mods, handle_pointer_move, handle_pointer_up, resolve_pointer_target,
     scrollbar, session,
 };
@@ -84,11 +84,15 @@ pub(crate) fn handle_event_with_ctx(
             handle_capture_lost_or_blur(state, bridge, event, &mut capture)
         }
         PlatformEvent::KeyInput { pressed: true, virtual_key, modifiers, .. } => {
-            let mods = kode_editor::selection_gesture::PointerGestureModifiers { shift: bridge.shift_held, alt: bridge.alt_held };
-            if let Some((r, c)) = session::intercept_editor_key(state, &mut bridge.editor, *virtual_key, *modifiers, mods) {
-                capture = c; r
+            if ime::ime_should_consume_key(state, *virtual_key, *modifiers) {
+                false
             } else {
-                handle_key_event(state, bridge, event, *virtual_key, *modifiers)
+                let mods = kode_editor::selection_gesture::PointerGestureModifiers { shift: bridge.shift_held, alt: bridge.alt_held };
+                if let Some((r, c)) = session::intercept_editor_key(state, &mut bridge.editor, *virtual_key, *modifiers, mods) {
+                    capture = c; r
+                } else {
+                    handle_key_event(state, bridge, event, *virtual_key, *modifiers)
+                }
             }
         }
         PlatformEvent::TextInput { text, .. } => handle_text_with_ime(state, text, bridge.editor.is_ime_composing()),
@@ -98,7 +102,7 @@ pub(crate) fn handle_event_with_ctx(
         _ => super::handle_platform_event_without_w9(state, event),
     };
     if state.window_id.is_defined() {
-        sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
+        super::ime_area::sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
     }
     (rebuild || w10_idle, capture)
 }
@@ -442,41 +446,6 @@ fn handle_text_with_ime(state: &mut WorkbenchState, text: &str, ime_composing: b
             text: text.to_string(),
         },
     )
-}
-
-/// Computes and queues `SetImeCursorArea` using grapheme-exact slice byte offsets.
-fn sync_ime_cursor_area(
-    state: &mut WorkbenchState,
-    ctx: &EventCtx<'_>,
-    window: WindowId,
-    last_ime_area: &mut Option<Rect<Px>>,
-) {
-    if !editor_owns_input(state) || !window.is_defined() {
-        return;
-    }
-    let Some((line_number, cursor_in_slice)) = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_cursor_line_and_slice_byte())
-    else {
-        return;
-    };
-    let Some(area) = compute_ime_cursor_area(ctx, line_number, cursor_in_slice) else {
-        return;
-    };
-    let changed = last_ime_area.is_none_or(|prev| {
-        (prev.origin.x.0 - area.origin.x.0).abs() > 0.5
-            || (prev.origin.y.0 - area.origin.y.0).abs() > 0.5
-            || (prev.size.width.0 - area.size.width.0).abs() > 0.5
-            || (prev.size.height.0 - area.size.height.0).abs() > 0.5
-    });
-    if changed {
-        *last_ime_area = Some(area);
-        state
-            .pending_commands
-            .push(PlatformCommand::SetImeCursorArea { window, area });
-    }
 }
 
 /// Collects the currently visible 1-based physical line numbers for pointer hit resolution.

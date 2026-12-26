@@ -388,16 +388,17 @@ pub(crate) fn handle_editor_enter(state: &mut WorkbenchState) -> bool {
     with_notice(state, |c| c.insert_newline_auto_indent(tab_width))
 }
 
-/// Inserts committed editor text while applying bracket auto-close/skip-over ONLY outside IME.
-#[allow(
-    dead_code,
-    reason = "Called by input.rs handle_text_input once Integration Owner passes ime_composing"
-)]
+/// Inserts committed editor text atomically across primary and secondary carets.
+///
+/// Bracket auto-close and skip-over are strictly disabled while `ime_composing` is true.
 pub(crate) fn handle_editor_text_char(
     state: &mut WorkbenchState,
     text: &str,
     ime_composing: bool,
 ) -> bool {
+    if !state.shell.w6.editor_extra_carets.is_empty() && !text.is_empty() {
+        return super::ime_area::handle_multi_cursor_commit(state, text);
+    }
     let mut chars = text.chars();
     if let (Some(ch), None) = (chars.next(), chars.next())
         && !ch.is_control()

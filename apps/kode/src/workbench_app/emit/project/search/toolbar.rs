@@ -80,7 +80,18 @@ pub(super) fn emit_query_row(
             writer.begin_container(node.child(2), context.styles.shell.dock.input);
             writer.on_click(command_action(context, Command::FocusSearch));
             writer.icon(node.child(3), IconId::Search, context.styles.text.muted);
-            if context.shell.search_query.is_empty() {
+            if context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Search
+                && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
+            {
+                crate::workbench_app::emit::editor::ime_preedit::emit_field_with_preedit(
+                    writer,
+                    context,
+                    node.child(4),
+                    &context.shell.search_query,
+                    context.styles.text.body,
+                    ime,
+                );
+            } else if context.shell.search_query.is_empty() {
                 let placeholder = tr("search-in-project-placeholder");
                 writer.text_styled(node.child(4), context.styles.text.dim, &placeholder);
             } else {

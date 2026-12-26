@@ -240,7 +240,7 @@ impl KodeWorkbench {
     }
 
     /// Commits a validated non-overlapping edit batch as one lockstep `UndoTree` transition.
-    fn apply_multi_edit_atomic(
+    pub(crate) fn apply_multi_edit_atomic(
         &mut self,
         document_id: kode_core::services::DocumentId,
         edits: Vec<Edit>,
