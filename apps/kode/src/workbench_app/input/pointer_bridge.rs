@@ -16,7 +16,9 @@ use super::filter::editor_owns_input;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 
-use super::pointer_terminal::{handle_terminal_chord, try_open_terminal_link};
+use super::pointer_terminal::{
+    handle_editor_secondary_down, handle_terminal_chord, try_open_terminal_link,
+};
 
 const VK_SHIFT: u32 = 0x10;
 const VK_LSHIFT: u32 = 0xA0;
@@ -83,7 +85,11 @@ pub(crate) fn handle_event_with_ctx(
         PlatformEvent::ImeComposition { composition, .. } => { ime::apply_ime_text(state, Some(&mut bridge.editor), composition); true }
         PlatformEvent::ImeCompositionUpdate { state: comp, .. } => { ime::apply_ime_update(state, Some(&mut bridge.editor), comp); true }
         PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {
+            state.shell.w6.editor_context_menu = None;
             handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture)
+        }
+        PlatformEvent::PointerButton { button: PointerButton::Secondary, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {
+            handle_editor_secondary_down(state, ctx, *position, &visible_editor_line_numbers(state))
         }
         PlatformEvent::PointerMoved { position, .. } => handle_pointer_moved(state, bridge, ctx, now_ms, *position, &mut capture),
         PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: false, position, .. } => {
@@ -187,7 +193,7 @@ fn handle_primary_down(
 ) -> bool {
     if let Some((row_idx, col, visible_rows)) = resolve_terminal_hit(state, ctx, position) {
         state.shell.active_input = ActiveInput::Terminal;
-        if bridge.ctrl_held && try_open_terminal_link(state, ctx, position, row_idx, visible_rows) {
+        if bridge.ctrl_held && try_open_terminal_link(state, ctx, position, row_idx, col, visible_rows) {
             return true;
         }
         bridge.terminal_dragging = true;

@@ -191,6 +191,16 @@ impl TerminalSlot {
     ///
     /// Keeps prompt block row numbers locked to the bounded UI mirror even after scrollback
     /// eviction drops older lines at `MAX_SCROLLBACK_LINES`.
+    #[cfg(test)]
+    pub(crate) fn apply_mirror_delta_for_test(
+        &mut self,
+        id: TerminalSessionId,
+        is_active: bool,
+        delta: &kode_terminal::GridDelta,
+    ) -> bool {
+        self.apply_mirror_delta(id, is_active, delta).applied
+    }
+
     pub(super) fn apply_mirror_delta(
         &mut self,
         id: TerminalSessionId,

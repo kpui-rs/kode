@@ -301,6 +301,70 @@ fn clamp_logical_origin(
     )
 }
 
+/// Compact actions exposed by the editor right-click context menu (`MS-08`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub(crate) enum EditorContextAction {
+    Dismiss = 0,
+    Cut = 1,
+    Copy = 2,
+    Paste = 3,
+    SelectAll = 4,
+    GoToDefinition = 5,
+}
+
+impl EditorContextAction {
+    /// Decodes a `Route<u64>` payload into an editor context action.
+    #[must_use]
+    pub(crate) const fn decode(raw: u64) -> Self {
+        match raw {
+            1 => Self::Cut,
+            2 => Self::Copy,
+            3 => Self::Paste,
+            4 => Self::SelectAll,
+            5 => Self::GoToDefinition,
+            _ => Self::Dismiss,
+        }
+    }
+}
+
+/// Emits the editor right-click context menu (`Cut`, `Copy`, `Paste`, `Select All`, `Go to Definition`).
+pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let Some((x, y)) = context.shell.w6.editor_context_menu else {
+        return;
+    };
+    let anchor = solve_anchor_point(
+        trigger_rect(x, y, 1.0, 1.0),
+        Size::new(tokens::MENU_MAX_W, tokens::POPUP_MENU_ANCHOR_H),
+        context.viewport,
+        context.shell.scale_factor,
+    );
+    let slot = if anchor.x.0 + tokens::MENU_MAX_W.0 > context.viewport.width.0 - 8.0 {
+        AnchorSlot::RightWrapper(context.styles.shell.controls.popup_anchor_tab_overflow)
+    } else {
+        AnchorSlot::LeftCard(context.styles.shell.controls.popup_anchor_explorer)
+    };
+    let scrim = super::super::common::key("kode/editor_menu/scrim");
+    let menu = super::super::common::key("kode/editor_menu/menu");
+    let route = context.routes.editor_context_action;
+    let dismiss = route.bind(EditorContextAction::Dismiss as u64);
+    let cut_lbl = crate::workbench_app::i18n::tr("editor-menu-cut");
+    let copy_lbl = crate::workbench_app::i18n::tr("editor-menu-copy");
+    let paste_lbl = crate::workbench_app::i18n::tr("editor-menu-paste");
+    let select_all_lbl = crate::workbench_app::i18n::tr("editor-menu-select-all");
+    let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
+    let items = [
+        ContextMenuItem::new(IconId::File, &cut_lbl, "Ctrl+X", route.bind(EditorContextAction::Cut as u64)),
+        ContextMenuItem::new(IconId::File, &copy_lbl, "Ctrl+C", route.bind(EditorContextAction::Copy as u64)),
+        ContextMenuItem::new(IconId::File, &paste_lbl, "Ctrl+V", route.bind(EditorContextAction::Paste as u64)),
+        ContextMenuItem::new(IconId::File, &select_all_lbl, "Ctrl+A", route.bind(EditorContextAction::SelectAll as u64)),
+        ContextMenuItem::new(IconId::File, &goto_lbl, "F12", route.bind(EditorContextAction::GoToDefinition as u64)),
+    ];
+    emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
+        emit_menu_items(writer, context, menu, &items);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +413,54 @@ mod tests {
             1.0,
         );
         assert_eq!(zero, Point::new(Px(0.0), Px(0.0)));
+    }
+
+    #[test]
+    fn editor_context_menu_actions_decode_and_restore_editor_focus() {
+        assert_eq!(EditorContextAction::decode(1), EditorContextAction::Cut);
+        assert_eq!(EditorContextAction::decode(2), EditorContextAction::Copy);
+        assert_eq!(EditorContextAction::decode(3), EditorContextAction::Paste);
+        assert_eq!(EditorContextAction::decode(4), EditorContextAction::SelectAll);
+        assert_eq!(EditorContextAction::decode(5), EditorContextAction::GoToDefinition);
+        assert_eq!(EditorContextAction::decode(99), EditorContextAction::Dismiss);
+
+        let dir = std::env::temp_dir().join(format!("kode-p79b-ctx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        std::fs::write(dir.join("main.rs"), "pub fn hello() {}\n")
+            .unwrap_or_else(|e| panic!("write: {e}"));
+        let host = kpui::host::HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
+        let mut session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::default(),
+            host,
+            &dir,
+            kpui::types::WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init: {e}"));
+        session
+            .controller
+            .borrow_mut()
+            .open_file("main.rs")
+            .unwrap_or_else(|e| panic!("open: {e}"));
+        // Right-click opens menu on Editor; executing SelectAll selects all text,
+        // clears suppress_ctrl_char, closes the menu, and restores ActiveInput::Editor.
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::EditorContextAction(
+                EditorContextAction::SelectAll as u64,
+            ))
+            .unwrap_or_else(|e| panic!("select all action failed: {e}"));
+        assert_eq!(
+            session.controller.borrow().active_selected_text().as_deref(),
+            Some("pub fn hello() {}\n")
+        );
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        assert_eq!(st.0.shell.w6.editor_context_menu, None);
+        assert_eq!(st.0.shell.suppress_ctrl_char, None);
+        assert_eq!(
+            st.0.shell.active_input,
+            crate::workbench_app::shell_state::ActiveInput::Editor
+        );
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

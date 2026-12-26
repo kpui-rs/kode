@@ -38,6 +38,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     menu::emit(writer, context);
     terminal_menu::emit(writer, context);
     explorer_menu::emit(writer, context);
+    context_menu::emit_editor_menu(writer, context);
     if context.shell.w6.tab_menu.is_open() {
         let bindings = super::editor::tab_menu::TabContextMenuBindings {
             dismiss: Some(super::common::command_action(
