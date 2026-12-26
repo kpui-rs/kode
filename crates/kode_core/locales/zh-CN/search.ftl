@@ -19,6 +19,7 @@ search-glob-exclude = 排除文件: target/**
 search-replace-placeholder = 替换为…
 search-replace-one = 替换
 search-replace-all-short = 全部
+search-in-selection-short = 选区
 search-find-short = 查找…
 search-replace-confirm-prompt = 确认在 { $files } 个文件中替换 { $hits } 处匹配？
 search-replace-confirm = 确认替换

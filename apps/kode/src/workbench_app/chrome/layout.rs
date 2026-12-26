@@ -109,6 +109,9 @@ pub(crate) struct EditorStyles {
     pub(crate) caret: StyleId,
     pub(crate) selection_bg: StyleId,
     pub(crate) find_bar: StyleId,
+    pub(crate) indent_guide: StyleId,
+    pub(crate) indent_guide_active: StyleId,
+    pub(crate) column_ruler: StyleId,
 }
 
 #[derive(Clone, Copy, Debug)]

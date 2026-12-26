@@ -103,6 +103,7 @@ impl ScrollPaneId {
 pub(crate) struct ScrollbarStyles {
     pub(crate) track: StyleId,
     pub(crate) thumb: StyleId,
+    pub(crate) tick: StyleId,
 }
 
 impl ScrollbarStyles {
@@ -188,8 +189,32 @@ impl ScrollbarStyles {
                 .with_transition(TransitionSpec::fast()),
         )?;
 
-        Ok(Self { track, thumb })
+        let tick = register_tick(setup, colors)?;
+
+        Ok(Self { track, thumb, tick })
     }
+}
+
+/// Registers the `2px` accent-tinted scrollbar Find match tick marker style (`FR-06`).
+fn register_tick(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_display(DisplayMode::Overlay)
+                    .with_width(Sizing::Fixed(Px((SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(2.0))))
+                    .with_height(Sizing::Fixed(crate::workbench_app::chrome::tokens::TIGHT_GAP)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(with_alpha(colors.accent, 0.82)))
+                    .with_corner_radii(Corners::all(Px(1.0))),
+            ),
+    )
 }
 
 /// Pure proportional thumb metrics shared by emission, track clicks, and drag gestures.
@@ -288,6 +313,27 @@ pub(crate) fn emit_overlay_scrollbar(
     track_offset_x_px: f32,
     track_height_px: f32,
 ) {
+    emit_overlay_scrollbar_with_ticks(
+        writer,
+        styles,
+        track_key,
+        thumb,
+        track_offset_x_px,
+        track_height_px,
+        &[],
+    );
+}
+
+/// Emits an overlay scrollbar with optional quantized Find match tick markers (`FR-06`).
+pub(crate) fn emit_overlay_scrollbar_with_ticks(
+    writer: &mut SlotWriter,
+    styles: &ScrollbarStyles,
+    track_key: NodeKey,
+    thumb: ScrollbarThumb,
+    track_offset_x_px: f32,
+    track_height_px: f32,
+    tick_offsets_px: &[f32],
+) {
     writer.begin_container(track_key, styles.track);
     if !Anchored::apply_box(
         writer,
@@ -298,6 +344,12 @@ pub(crate) fn emit_overlay_scrollbar(
     ) {
         writer.end();
         return;
+    }
+    let tick_w = (SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(2.0);
+    for (idx, &tick_y) in tick_offsets_px.iter().take(64).enumerate() {
+        writer.begin_container(track_key.child(100 + idx as u64), styles.tick);
+        let _ = Anchored::apply_box(writer, 1.0, tick_y, tick_w, 2.0);
+        writer.end();
     }
     writer.begin_container(track_key.child(1), styles.thumb);
     Anchored::apply_fixed_height(writer, SCROLLBAR_THUMB_INSET_PX, thumb.top_px, thumb.height_px);

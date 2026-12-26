@@ -213,6 +213,7 @@ pub(crate) enum WorkbenchMsg {
     FindToggleCase,
     FindToggleWholeWord,
     FindToggleRegex,
+    FindToggleInSelection,
     FindPrev,
     FindNext,
     FindReplaceOne,

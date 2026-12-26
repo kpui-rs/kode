@@ -3,11 +3,15 @@
 
 //! Rich GFM Markdown preview emitter (`760px` column, code Copy pill, task checkboxes, `220px` TOC).
 
+use kode_editor::LexerState;
 use kode_preview::{RichMarkdownBlock, TocItem};
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter, TextPaintSpan, validate_text_paint_spans};
+use kpui::types::text_span::compute_grapheme_boundaries;
 
+use crate::workbench_app::chrome::text::SyntaxStyles;
 use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
 use crate::workbench_app::messages::Command;
+use crate::workbench_app::syntax::syntax_line;
 
 /// Input bundle for emitting the rich GFM Markdown preview pane.
 pub(crate) struct MarkdownEmitProps<'a> {
@@ -113,7 +117,13 @@ fn emit_block(
                         command_action(context, Command::Noop),
                     );
                 });
-                writer.text_styled(node.child(2), context.styles.syntax.body, code);
+                emit_highlighted_code_block(
+                    writer,
+                    node.child(2),
+                    language,
+                    code,
+                    &context.styles.syntax,
+                );
             });
         }
         RichMarkdownBlock::Table { headers, rows, .. } => {
@@ -128,6 +138,61 @@ fn emit_block(
                 ],
             );
             writer.text_styled(node, context.styles.text.accent, &label);
+        }
+    }
+}
+
+/// Emits a fenced Markdown code block with stateful `FastLexer` syntax highlighting (`SY-03`).
+fn emit_highlighted_code_block(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    language: &str,
+    code: &str,
+    styles: &SyntaxStyles,
+) {
+    let lower = language.trim().to_ascii_lowercase();
+    let ext = match lower.as_str() {
+        "rust" | "rs" => "rs",
+        "typescript" | "ts" | "tsx" => "ts",
+        "javascript" | "js" | "jsx" => "js",
+        "python" | "py" => "py",
+        "json" | "jsonc" => "json",
+        "toml" => "toml",
+        "markdown" | "md" => "md",
+        "yaml" | "yml" => "yaml",
+        "html" => "html",
+        "css" => "css",
+        "sh" | "bash" | "shell" | "ps1" | "pwsh" => "sh",
+        other if !other.is_empty() && other.bytes().all(|b| b.is_ascii_alphanumeric()) => other,
+        _ => "",
+    };
+    if ext.is_empty() {
+        writer.text_styled(node, styles.body, code);
+        return;
+    }
+    let pseudo_path = format!("fence.{ext}");
+    let mut lexer_state = LexerState::INITIAL;
+    for (idx, line) in code.lines().take(256).enumerate() {
+        let row_node = node.child(idx as u64);
+        if line.is_empty() {
+            writer.text_static(row_node, styles.body, "");
+            continue;
+        }
+        let spans_opt = syntax_line(&pseudo_path, line, &mut lexer_state).ok().and_then(|raw| {
+            if raw.is_empty() {
+                return None;
+            }
+            let mapped: Vec<TextPaintSpan> = raw
+                .iter()
+                .map(|s| TextPaintSpan::new(s.start_byte, s.end_byte, styles.get(s.kind)))
+                .collect();
+            let bounds = compute_grapheme_boundaries(line);
+            validate_text_paint_spans(line, &mapped, &bounds).ok().map(|()| mapped)
+        });
+        if let Some(spans) = spans_opt {
+            writer.text_spans(row_node, line, &spans, styles.body);
+        } else {
+            writer.text_styled(row_node, styles.body, line);
         }
     }
 }
@@ -371,5 +436,20 @@ mod tests {
             super::strip_inline_md("See [Docs](https://example.com/docs) and ![Logo](logo.png)"),
             "See Docs and [Logo]"
         );
+    }
+
+    #[test]
+    fn fenced_code_block_tokenizes_rust_with_multiple_syntax_spans() {
+        let mut state = kode_editor::LexerState::INITIAL;
+        let line = "pub fn demo(x: usize) -> usize { let y = 42; x + y }";
+        let spans = crate::workbench_app::syntax::syntax_line("fence.rs", line, &mut state)
+            .unwrap_or_else(|e| panic!("syntax_line failed: {e}"));
+        assert!(spans.len() >= 4, "expected multiple syntax spans, got {spans:?}");
+        let bounds = kpui::types::text_span::compute_grapheme_boundaries(line);
+        let mapped: Vec<kpui::prelude::TextPaintSpan> = spans
+            .iter()
+            .map(|s| kpui::prelude::TextPaintSpan::new(s.start_byte, s.end_byte, kpui::prelude::StyleId(1)))
+            .collect();
+        assert!(kpui::prelude::validate_text_paint_spans(line, &mapped, &bounds).is_ok());
     }
 }

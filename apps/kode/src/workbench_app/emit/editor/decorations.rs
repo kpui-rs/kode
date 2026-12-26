@@ -7,9 +7,12 @@
 //! - Configurable column ruler offsets in logical pixels
 //! - Cyclic rainbow bracket depth -> theme `StyleId` mapping
 
-use kpui::prelude::StyleId;
+use kpui::kit::Anchored;
+use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 
+use super::folding_minimap::IndentGuide;
 use crate::workbench_app::chrome::text::SyntaxStyles;
+use crate::workbench_app::emit::common::RenderContext;
 
 /// Middle-dot glyph rendered for spaces inside active selections (`·`, U+00B7).
 pub(crate) const SELECTION_SPACE_DOT: char = '\u{00B7}';
@@ -129,7 +132,6 @@ pub(crate) fn unmap_byte_from_whitespace_dots(
 }
 
 /// Computes quantized, deduplicated pixel Y offsets for Find matches on the scrollbar track (`FR-06`).
-#[cfg(test)]
 #[must_use]
 pub(crate) fn find_tick_offsets_px(
     match_lines_1based: &[u64],
@@ -162,10 +164,6 @@ pub(crate) fn find_tick_offsets_px(
 }
 
 /// Computes horizontal pixel offsets for configured vertical column rulers (e.g. `[80, 120]`).
-#[allow(
-    dead_code,
-    reason = "Consumed by editor ruler layer once column rulers are enabled in settings"
-)]
 pub(crate) fn ruler_offsets_px(rulers: &[u16], cell_width_px: f32) -> Vec<f32> {
     if !cell_width_px.is_finite() || cell_width_px <= 0.0 {
         return Vec::new();
@@ -175,6 +173,72 @@ pub(crate) fn ruler_offsets_px(rulers: &[u16], cell_width_px: f32) -> Vec<f32> {
         .filter(|&&col| col > 0)
         .map(|&col| f32::from(col) * cell_width_px)
         .collect()
+}
+
+/// Emits out-of-flow 1px vertical indent guide hairlines aligned to monospace columns (`TX-09`).
+pub(crate) fn emit_row_indent_guides(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent_node: NodeKey,
+    guides: &[IndentGuide],
+    scroll_col: usize,
+    cell_width_px: f32,
+) {
+    if guides.is_empty() || !cell_width_px.is_finite() || cell_width_px <= 0.0 {
+        return;
+    }
+    let row_h = context.editor_font_tier.row_height_px.max(12.0);
+    // Align with `code_layer` left padding (`sp.s6() = 6.0px`).
+    let code_pad_left = 6.0_f32;
+    let mut emitted = 0_usize;
+    for guide in guides {
+        if emitted >= 16 || guide.column < scroll_col {
+            continue;
+        }
+        let x = code_pad_left + (guide.column - scroll_col) as f32 * cell_width_px;
+        let style = if guide.active {
+            context.styles.shell.editor.indent_guide_active
+        } else {
+            context.styles.shell.editor.indent_guide
+        };
+        writer.begin_container(parent_node.child(100 + emitted as u64), style);
+        let _ = Anchored::apply_box(writer, x, 0.0, 1.0, row_h);
+        writer.end();
+        emitted += 1;
+    }
+}
+
+/// Emits the subtle 1px 80-column vertical ruler hairline across the editor surface (`TX-09`).
+pub(crate) fn emit_column_ruler(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    surface_node: NodeKey,
+    surface_height_px: f32,
+    scroll_col: usize,
+    cell_width_px: f32,
+) {
+    if !context.view.has_active_document
+        || context.view.editor_error.is_some()
+        || !surface_height_px.is_finite()
+        || surface_height_px <= 0.0
+    {
+        return;
+    }
+    // `gutter` (54px) + `code_layer` left padding (6px) = 60px column-0 origin.
+    let origin_x = 60.0_f32;
+    let scroll_px = scroll_col as f32 * cell_width_px;
+    for (idx, offset) in ruler_offsets_px(&[80], cell_width_px).into_iter().enumerate() {
+        let x = origin_x + offset - scroll_px;
+        if x <= origin_x {
+            continue;
+        }
+        writer.begin_container(
+            surface_node.child(95 + idx as u64),
+            context.styles.shell.editor.column_ruler,
+        );
+        let _ = Anchored::apply_box(writer, x, 0.0, 1.0, surface_height_px);
+        writer.end();
+    }
 }
 
 /// Maps a cyclic rainbow bracket nesting depth (`0..6`) onto theme-driven syntax `StyleId`s.

@@ -304,10 +304,8 @@ fn reduce_tool_view_message(
         WorkbenchMsg::GitConsole => state.shell.git_console = true,
         WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,
         WorkbenchMsg::ProblemsProject => state.shell.problems_project = true,
-        WorkbenchMsg::FindToggleCase
-        | WorkbenchMsg::FindToggleWholeWord
-        | WorkbenchMsg::FindToggleRegex
-        | WorkbenchMsg::FindPrev
+        WorkbenchMsg::FindToggleCase | WorkbenchMsg::FindToggleWholeWord | WorkbenchMsg::FindToggleRegex
+        | WorkbenchMsg::FindToggleInSelection | WorkbenchMsg::FindPrev
         | WorkbenchMsg::FindNext
         | WorkbenchMsg::FindReplaceOne
         | WorkbenchMsg::FindReplaceAll
@@ -351,6 +349,19 @@ fn reduce_find_replace(state: &mut WorkbenchState, message: WorkbenchMsg) {
         }
         WorkbenchMsg::FindToggleRegex => {
             find.toggle_regex();
+            let _ = crate::workbench_app::input::run_find_with_state(
+                state,
+                &mut find,
+                SearchDirection::Forward,
+            );
+        }
+        WorkbenchMsg::FindToggleInSelection => {
+            let sel = state
+                .controller
+                .try_borrow()
+                .ok()
+                .and_then(|c| c.active_view_state().selection_range());
+            find.toggle_in_selection(sel);
             let _ = crate::workbench_app::input::run_find_with_state(
                 state,
                 &mut find,
