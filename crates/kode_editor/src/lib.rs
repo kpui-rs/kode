@@ -12,6 +12,7 @@
 use kode_buffer::{ByteOffset, DocumentRevision};
 
 pub mod commands;
+pub mod edit_core;
 pub mod editing_helpers;
 pub mod find;
 pub mod folding;
@@ -33,6 +34,14 @@ pub use commands::{
     IndentUnit, LineMoveResult, UndoGroupKind, classify_undo_group, duplicate_lines, indent_lines,
     line_start_offset, move_lines_down, move_lines_up, outdent_lines, smart_home_column,
     toggle_fold, undo_groups_merge,
+};
+pub use edit_core::{
+    ActiveSnippetSession, CaseTransform, DetectedEncoding, LARGE_FILE_READ_ONLY_BYTES,
+    LargeFileGuard, MAX_RAINBOW_SCAN_BYTES, RAINBOW_DEPTH_COUNT, RainbowBracketSpan,
+    ReplacePreviewItem, all_occurrence_ranges, block_comment_delimiters_for, classify_large_file,
+    closing_delimiter_ext, compute_rainbow_brackets, ensure_final_newline,
+    filter_spans_in_selection, next_occurrence_range, preview_replace_plan, reindent_pasted_block,
+    surround_selection_with_delimiter, toggle_block_comment, transform_case,
 };
 pub use editing_helpers::{
     auto_indent_after_newline, closing_pair_for, comment_prefix_for, find_matching_bracket,

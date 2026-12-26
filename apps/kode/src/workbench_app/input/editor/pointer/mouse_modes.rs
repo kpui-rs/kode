@@ -12,8 +12,7 @@ use kpui::prelude::{Point, Px};
 use crate::workbench_app::messages::WorkbenchState;
 
 /// Minimum pointer displacement before `Alt+Drag` or `MoveText` transitions into active drag.
-// TOKEN-ALLOW: gesture drag-slop threshold in logical px, not a visual theme token
-pub(crate) const DRAG_SLOP_PX: f32 = 4.0;
+pub(crate) use crate::workbench_app::chrome::tokens::DOUBLE_CLICK_MAX_DRIFT_PX as DRAG_SLOP_PX;
 /// Maximum elapsed step clamped for edge auto-scroll ticks (`100ms`, matching Winc).
 pub(crate) const MAX_EDGE_SCROLL_ELAPSED_MS: u64 = 100;
 
