@@ -353,7 +353,9 @@ pub(crate) const FIND_INPUT_BASE_H: f32 = 24.0;
 pub(crate) const FIND_CHIP_PX: f32 = 22.0;
 pub(crate) const FIND_INPUT_MIN_W: Px = Px(80.0);
 pub(crate) const FIND_COUNTER_W: Px = Px(56.0);
+#[cfg(test)]
 pub(crate) const GUTTER_POPUP_MIN_WIDTH_PX: f32 = 360.0;
+#[cfg(test)]
 pub(crate) const GUTTER_POPUP_MAX_WIDTH_PX: f32 = 540.0;
 #[allow(dead_code, reason = "Reserved blueprint gutter popup radius token")]
 pub(crate) const GUTTER_POPUP_RADIUS_PX: f32 = 10.0;

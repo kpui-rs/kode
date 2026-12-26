@@ -324,6 +324,7 @@ pub(crate) fn apply_quick_open_accept(
                 }
                 Ok(())
             }
+            edit_action => super::palette_edit_ops::apply_edit_palette_action(state, edit_action),
             }
         }
     }

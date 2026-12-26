@@ -13,6 +13,7 @@ use kode_core::search::{ReplaceReloadAction, SearchScopeConfig, SearchViewMode};
 use kode_core::search_groups::GlobFilter;
 
 use super::replace::GlobalReplaceReport;
+use super::replace::preview::ReplacePreviewSummary;
 
 /// Opacity applied to stale search results while a newer search generation is running.
 pub(crate) use crate::workbench_app::chrome::tokens::SEARCH_DIM_OPACITY;
@@ -166,6 +167,8 @@ pub(crate) struct SearchReplaceUiState {
     pub(crate) replacement: String,
     /// Pending confirmation metadata `(file_count, match_count)` before multi-file Replace All.
     pub(crate) confirm_pending: Option<(usize, usize)>,
+    /// Non-mutating before/after line preview backing the Replace All confirmation UI.
+    pub(crate) preview: Option<ReplacePreviewSummary>,
     /// Last honest execution report surfaced for partial-failure recovery feedback.
     pub(crate) last_report: Option<GlobalReplaceReport>,
     /// Optional inline status or error message displayed below the replace actions.
@@ -178,6 +181,7 @@ impl SearchReplaceUiState {
         self.expanded = !self.expanded;
         if !self.expanded {
             self.confirm_pending = None;
+            self.preview = None;
         }
         self.expanded
     }
@@ -200,16 +204,19 @@ impl SearchReplaceUiState {
     /// Cancels any pending multi-file confirmation prompt.
     pub(crate) fn cancel_confirm(&mut self) {
         self.confirm_pending = None;
+        self.preview = None;
     }
 
     /// Consumes a pending confirmation prompt, returning `true` when one was active.
     pub(crate) fn confirm_replace_all(&mut self) -> bool {
+        self.preview = None;
         self.confirm_pending.take().is_some()
     }
 
     /// Stores the final execution report and derives a concise localized status summary.
     pub(crate) fn record_report(&mut self, report: GlobalReplaceReport) {
         self.confirm_pending = None;
+        self.preview = None;
         self.status_message = Some(report.summary_label());
         self.last_report = Some(report);
     }

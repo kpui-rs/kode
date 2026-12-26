@@ -335,7 +335,35 @@ fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
             let cur = state.shell.w6.gutter_popup_hunk.unwrap_or(0);
             state.shell.w6.gutter_popup_hunk = Some((cur + 1) % hunk_count);
         }
-        2 => state.shell.w6.gutter_popup_hunk = None,
+        2 => {
+            let target = state
+                .shell
+                .w6
+                .gutter_popup_hunk
+                .and_then(|idx| {
+                    state
+                        .shell
+                        .w6
+                        .git_gutter
+                        .as_ref()
+                        .and_then(|snap| snap.hunks().get(idx).cloned())
+                });
+            state.shell.w6.gutter_popup_hunk = None;
+            if let Some(hunk) = target {
+                let reverted = state.controller.try_borrow_mut().ok().is_some_and(|mut c| {
+                    c.revert_line_hunk_active(
+                        hunk.start_line,
+                        hunk.end_line,
+                        &hunk.removed_lines,
+                        hunk.added_lines.len(),
+                    )
+                    .unwrap_or(false)
+                });
+                if reverted {
+                    let _ = crate::workbench_app::emit::editor::gutter_diff::recompute_active_gutter(state);
+                }
+            }
+        }
         3 => {
             state.shell.w6.blame_visible = !state.shell.w6.blame_visible;
             if state.shell.w6.blame_visible {

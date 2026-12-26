@@ -45,6 +45,28 @@ pub(crate) enum QuickOpenAction {
     ToggleRightDock,
     /// Toggles the zero-overhead `320px` Perf HUD overlay.
     TogglePerfHud,
+    /// Sorts selected (or current) lines in ascending order.
+    SortLinesAsc,
+    /// Sorts selected (or current) lines in descending order.
+    SortLinesDesc,
+    /// Trims trailing spaces and tabs across the active document.
+    TrimTrailingWhitespace,
+    /// Ensures the active non-empty document ends with a trailing newline.
+    EnsureFinalNewline,
+    /// Wraps the active selection in parentheses `(...)`.
+    SurroundParens,
+    /// Wraps the active selection in double quotes `"..."`.
+    SurroundQuotes,
+    /// Wraps the active selection in backticks `` `...` ``.
+    SurroundBackticks,
+    /// Folds all foldable regions in the active editor.
+    FoldAll,
+    /// Unfolds all collapsed regions in the active editor.
+    UnfoldAll,
+    /// Folds regions at nesting depth 2 and deeper.
+    FoldLevel2,
+    /// Toggles inline/gutter Git Blame annotations.
+    ToggleGitBlame,
 }
 
 impl QuickOpenAction {
@@ -153,6 +175,17 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("problems.current", "cmd-problems-current", "cmd-cat-lang", "problems diagnostics errors current", QuickOpenAction::Command(Command::ProblemsCurrent)),
     def("problems.project", "cmd-problems-project", "cmd-cat-lang", "problems diagnostics errors workspace project", QuickOpenAction::Command(Command::ProblemsProject)),
     def("editor.focus", "cmd-editor-focus", "cmd-cat-nav", "focus editor", QuickOpenAction::Command(Command::FocusEditor)),
+    def("editor.sort_asc", "cmd-edit-sort-asc", "cmd-cat-edit", "sort lines ascending alphabetical", QuickOpenAction::SortLinesAsc),
+    def("editor.sort_desc", "cmd-edit-sort-desc", "cmd-cat-edit", "sort lines descending reverse", QuickOpenAction::SortLinesDesc),
+    def("editor.trim_whitespace", "cmd-edit-trim-whitespace", "cmd-cat-edit", "trim trailing whitespace spaces", QuickOpenAction::TrimTrailingWhitespace),
+    def("editor.final_newline", "cmd-edit-final-newline", "cmd-cat-edit", "ensure final newline eof", QuickOpenAction::EnsureFinalNewline),
+    def("editor.surround_parens", "cmd-edit-surround-parens", "cmd-cat-edit", "surround wrap parentheses", QuickOpenAction::SurroundParens),
+    def("editor.surround_quotes", "cmd-edit-surround-quotes", "cmd-cat-edit", "surround wrap double quotes", QuickOpenAction::SurroundQuotes),
+    def("editor.surround_backticks", "cmd-edit-surround-backticks", "cmd-cat-edit", "surround wrap backticks code", QuickOpenAction::SurroundBackticks),
+    def("editor.fold_all", "cmd-edit-fold-all", "cmd-cat-edit", "fold collapse all regions", QuickOpenAction::FoldAll),
+    def("editor.unfold_all", "cmd-edit-unfold-all", "cmd-cat-edit", "unfold expand all regions", QuickOpenAction::UnfoldAll),
+    def("editor.fold_level_2", "cmd-edit-fold-level-2", "cmd-cat-edit", "fold level 2 depth", QuickOpenAction::FoldLevel2),
+    def("git.toggle_blame", "cmd-git-toggle-blame", "cmd-cat-git", "git blame inline annotate gutter", QuickOpenAction::ToggleGitBlame),
     def("dev.toggle_perf_hud", "cmd-dev-toggle-perf-hud", "cmd-cat-dev", "perf hud profiler telemetry fps", QuickOpenAction::TogglePerfHud),
 ];
 

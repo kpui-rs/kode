@@ -46,10 +46,6 @@ impl KodeWorkbench {
     }
 
     /// Surrounds the active non-empty selection with a paired delimiter (incl. backticks).
-    #[allow(
-        dead_code,
-        reason = "Command Palette / key-intercept hook wired in Wave P7-2 follow-up"
-    )]
     pub(crate) fn surround_selection_active(&mut self, open_ch: char) -> Result<bool, String> {
         let (doc, start, end, _) = self.read_bounded_doc_and_selection()?;
         let Some((next, (ns, ne))) = surround_selection_with_delimiter(&doc, start, end, open_ch)
@@ -148,10 +144,6 @@ impl KodeWorkbench {
     }
 
     /// Sorts the selected lines according to `options` in one undo step.
-    #[allow(
-        dead_code,
-        reason = "Command Palette action wired once Wave P7-2 palette registry merges"
-    )]
     pub(crate) fn sort_lines_active(&mut self, options: SortLinesOptions) -> Result<(), String> {
         let (doc, s_line, e_line) = self.read_bounded_doc_and_lines()?;
         let next = sort_lines(&doc, s_line, e_line, options);
@@ -159,10 +151,6 @@ impl KodeWorkbench {
     }
 
     /// Trims trailing spaces and tabs across the active document in one undo step.
-    #[allow(
-        dead_code,
-        reason = "Command Palette / format-on-save action wired in Wave P7-2 follow-up"
-    )]
     pub(crate) fn trim_trailing_whitespace_active(&mut self) -> Result<(), String> {
         let (doc, _, _, _) = self.read_bounded_doc_and_selection()?;
         let next = trim_trailing_whitespace(&doc);
@@ -170,10 +158,6 @@ impl KodeWorkbench {
     }
 
     /// Ensures the active non-empty document ends with its dominant line ending.
-    #[allow(
-        dead_code,
-        reason = "Command Palette / save-hook action wired in Wave P7-2 follow-up"
-    )]
     pub(crate) fn ensure_final_newline_active(&mut self) -> Result<(), String> {
         let (doc, _, _, _) = self.read_bounded_doc_and_selection()?;
         let eol = if doc.contains("\r\n") { "\r\n" } else { "\n" };
@@ -200,10 +184,6 @@ impl KodeWorkbench {
     }
 
     /// Folds all regions at nesting depth `>= level` (1-based `1..=7`).
-    #[allow(
-        dead_code,
-        reason = "Command Palette / Fold Level N action wired in Wave P7-2 follow-up"
-    )]
     pub(crate) fn fold_level_active(&mut self, level: u8) -> bool {
         if self.active_tab().is_none() {
             return false;
@@ -213,6 +193,42 @@ impl KodeWorkbench {
         };
         self.editor.folding_mut().fold_level(fold_level);
         true
+    }
+
+    /// Reverts a 1-based Git gutter hunk by replacing `start_line..=end_line` with `removed_lines`.
+    ///
+    /// Preserves the document's dominant line ending and lands as a single undoable transaction.
+    pub(crate) fn revert_line_hunk_active(
+        &mut self,
+        start_line: u64,
+        end_line: u64,
+        removed_lines: &[String],
+        added_line_count: usize,
+    ) -> Result<bool, String> {
+        let (doc, _, _, _) = self.read_bounded_doc_and_selection()?;
+        let eol = if doc.contains("\r\n") { "\r\n" } else { "\n" };
+        let had_trailing_nl = doc.ends_with('\n');
+        let mut lines: Vec<String> = doc.lines().map(str::to_owned).collect();
+        let insert_idx = start_line.saturating_sub(1) as usize;
+        let remove_len = if added_line_count > 0 {
+            added_line_count
+        } else if end_line >= start_line && start_line > 0 {
+            (end_line - start_line + 1) as usize
+        } else {
+            0
+        };
+        let safe_start = insert_idx.min(lines.len());
+        let safe_end = safe_start.saturating_add(remove_len).min(lines.len());
+        lines.splice(safe_start..safe_end, removed_lines.iter().cloned());
+        let mut next = lines.join(eol);
+        if had_trailing_nl && !lines.is_empty() {
+            next.push_str(eol);
+        }
+        if next == doc {
+            return Ok(false);
+        }
+        self.apply_whole_doc_diff(&doc, &next)?;
+        Ok(true)
     }
 
     fn read_bounded_doc_and_selection(
@@ -353,6 +369,20 @@ mod tests {
         assert!(wb.fold_all_active());
         assert!(wb.fold_level_active(2));
         assert!(wb.unfold_all_active());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn revert_line_hunk_restores_removed_lines_and_is_undoable() {
+        let (dir, mut wb) = make_wb("hunk", "line1\nnew_a\nnew_b\nline4\n");
+        let removed = vec!["old_line2".to_owned()];
+        assert!(
+            wb.revert_line_hunk_active(2, 3, &removed, 2)
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "line1\nold_line2\nline4\n");
+        wb.undo_active().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "line1\nnew_a\nnew_b\nline4\n");
         let _ = fs::remove_dir_all(&dir);
     }
 }
