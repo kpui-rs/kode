@@ -31,6 +31,7 @@ pub(crate) enum SettingsH3Action {
     SetRenderBackend(u8),
     SetLocale(u8),
     ResetToDefaults,
+    SetIconTheme(u8),
 }
 
 impl SettingsH3Action {
@@ -53,6 +54,7 @@ impl SettingsH3Action {
             Self::SetRenderBackend(idx) => 0x0E00 | (idx as u64),
             Self::SetLocale(idx) => 0x0F00 | (idx as u64),
             Self::ResetToDefaults => 0x1000,
+            Self::SetIconTheme(idx) => 0x1100 | (idx as u64),
         }
     }
 
@@ -77,6 +79,7 @@ impl SettingsH3Action {
             0x0E00 if val < 3 => Some(Self::SetRenderBackend(val)),
             0x0F00 if val < 2 => Some(Self::SetLocale(val)),
             0x1000 => Some(Self::ResetToDefaults),
+            0x1100 if val < 3 => Some(Self::SetIconTheme(val)),
             _ => None,
         }
     }
@@ -114,6 +117,7 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         }
         SettingsH3Action::AbsorbCardClick => Ok(()),
         SettingsH3Action::SetRenderBackend(idx) => apply_render_backend(state, idx),
+        SettingsH3Action::SetIconTheme(idx) => apply_icon_theme(state, idx),
         SettingsH3Action::SetLocale(idx) => {
             let locale = if idx == 1 {
                 kode_core::i18n::LocaleId::EnUs
@@ -150,6 +154,28 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
             Ok(())
         }
     }
+}
+
+fn apply_icon_theme(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let Some(theme) = crate::icons::theme::IconThemeId::from_index(idx) else {
+        return Ok(());
+    };
+    let lit = format!("\"{}\"", theme.as_str());
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.iconTheme", &lit)?;
+    state.shell.settings.v5.icon_theme = theme.as_str().to_owned();
+    let label = crate::workbench_app::i18n::tr(match theme {
+        crate::icons::theme::IconThemeId::Seti => "common-settings-icon-theme-seti",
+        crate::icons::theme::IconThemeId::Minimal => "common-settings-icon-theme-minimal",
+        crate::icons::theme::IconThemeId::Lucide => "common-settings-icon-theme-lucide",
+    });
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-settings-icon-theme-switched",
+        &[("label", kode_core::i18n::ArgValue::Str(&label))],
+    ));
+    Ok(())
 }
 
 fn apply_render_backend(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {

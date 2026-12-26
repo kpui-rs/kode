@@ -1,11 +1,14 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! First-party `KodeIcon` catalog implementing `kpui::render::AssetSource` on a 24x24 `1.25px` grid.
+//! First-party `KodeIcon` and themed `16x16` file-type icon catalog implementing `kpui::render::AssetSource`.
+
+pub(crate) mod file_icons;
+pub(crate) mod theme;
 
 use kpui::render::{AssetKey, AssetSource, VectorIconData};
 
-use crate::theme::metrics::{ICON_GRID_PX, ICON_STROKE_PX};
+use crate::workbench_app::chrome::tokens::{ICON_GRID_PX, KODE_ICON_ALIGNED_STROKE_PX};
 
 /// Application-owned namespace tag separating Kode icons from framework icons.
 pub(crate) const KODE_ICON_NAMESPACE: u64 = 1;
@@ -244,12 +247,14 @@ pub(crate) struct KodeAssetSource;
 
 impl AssetSource for KodeAssetSource {
     fn resolve_icon(&self, key: AssetKey) -> Option<VectorIconData> {
-        let icon = KodeIcon::from_asset_key(key)?;
-        Some(
-            VectorIconData::monochrome(vec![icon.path_data().to_owned()])
-                .with_viewbox(ICON_GRID_PX, ICON_GRID_PX)
-                .with_stroke_width(ICON_STROKE_PX),
-        )
+        if let Some(icon) = KodeIcon::from_asset_key(key) {
+            return Some(
+                VectorIconData::monochrome(vec![icon.path_data().to_owned()])
+                    .with_viewbox(ICON_GRID_PX, ICON_GRID_PX)
+                    .with_stroke_width(KODE_ICON_ALIGNED_STROKE_PX),
+            );
+        }
+        theme::resolve_themed_file_icon(key)
     }
 }
 
@@ -257,7 +262,7 @@ impl AssetSource for KodeAssetSource {
 mod tests {
     use super::*;
 
-    /// Confirms all 60 `KodeIcon` variants round-trip through `AssetSource` with valid 24x24 data.
+    /// Confirms all 60 `KodeIcon` variants round-trip with stroke weight matching `1.5px / 16px`.
     #[test]
     fn kode_asset_source_resolves_every_icon_on_canonical_grid() {
         let source = KodeAssetSource;
@@ -266,7 +271,8 @@ mod tests {
             assert_eq!(KodeIcon::from_asset_key(key), Some(icon));
             let resolved = source.resolve_icon(key).expect("icon must resolve");
             assert_eq!(resolved.viewbox(), [24.0, 24.0]);
-            assert!((resolved.stroke_width() - 1.25).abs() < 1e-4);
+            let ratio = resolved.stroke_width() / resolved.viewbox()[0];
+            assert!((ratio - (1.5 / 16.0)).abs() < 1e-4);
             assert!(!resolved.paths().is_empty());
             assert!(resolved.paths()[0].starts_with('M'));
         }

@@ -13,18 +13,6 @@ use crate::theme::metrics::{LEFT_DOCK, TREE_ROW as ROW_HEIGHT_PX};
 use crate::workbench_app::chrome::tokens::{INDENT_RAIL_WIDTH_PX, INDENT_SPACER_WIDTH_PX};
 const MAX_INDENT_DEPTH: u16 = 12;
 
-/// Semantic icon tint group derived from a file name or extension.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FileTint {
-    Rust,
-    Config,
-    Markdown,
-    Script,
-    JvmOrXml,
-    DotGit,
-    Default,
-}
-
 /// Emits the viewport-bounded Explorer slice without secondary-click context routing.
 #[allow(
     dead_code,
@@ -120,12 +108,20 @@ fn emit_row(
     } else {
         context.styles.shell.dock.tree_row
     };
-    let icon_style = if directory {
-        context.styles.text.muted
-    } else {
-        file_icon_style(context, &row.label)
-    };
     let label_style = file_label_style(context, &row.label, row.status);
+    let entry_kind = if !directory {
+        crate::icons::file_icons::EntryKind::File
+    } else if row.expanded {
+        crate::icons::file_icons::EntryKind::FolderExpanded
+    } else {
+        crate::icons::file_icons::EntryKind::FolderCollapsed
+    };
+    let (entry_icon_src, entry_icon_style) = crate::icons::theme::resolve_entry_icon(
+        context.shell.settings.v5.icon_theme.as_str(),
+        context.styles,
+        &row.label,
+        entry_kind,
+    );
     let expand_state = if !directory {
         SemanticExpandState::Leaf
     } else if row.expanded {
@@ -148,14 +144,7 @@ fn emit_row(
             };
             writer.icon(row_node.child(2), chevron, context.styles.text.dim);
         }
-        let file_icon = if !directory {
-            IconId::File
-        } else if row.expanded {
-            IconId::FolderOpen
-        } else {
-            IconId::Folder
-        };
-        writer.icon(row_node.child(3), file_icon, icon_style);
+        writer.icon_source(row_node.child(3), entry_icon_src, entry_icon_style);
         writer.text_styled(row_node.child(4), label_style, &row.label);
         super::super::common::spacer(writer, context, row_node.child(6));
         emit_row_git_indicator(writer, context, row_node, row);
@@ -276,38 +265,9 @@ pub(crate) fn dir_has_dirty_git_entry(
     })
 }
 
-/// Classifies a filename into a crisp visual icon tint category.
-fn classify_file_tint(label: &str) -> FileTint {
-    let lower = label.to_ascii_lowercase();
-    if lower.starts_with(".git") {
-        return FileTint::DotGit;
-    }
-    match lower.rsplit_once('.').map(|(_, ext)| ext) {
-        Some("rs") => FileTint::Rust,
-        Some("toml" | "json" | "jsonc" | "yml" | "yaml") => FileTint::Config,
-        Some("md" | "mdx") => FileTint::Markdown,
-        Some("ts" | "js" | "tsx" | "jsx" | "mjs" | "cjs") => FileTint::Script,
-        Some("java" | "kt" | "kts" | "xml") => FileTint::JvmOrXml,
-        _ => FileTint::Default,
-    }
-}
-
 /// Returns whether a filename should render dimmed regardless of Git status.
 fn is_dimmed_filename(label: &str) -> bool {
     label.eq_ignore_ascii_case(".gitignore")
-}
-
-/// Maps a filename to a pre-registered theme style for crisp file-type differentiation.
-pub(crate) fn file_icon_style(context: &RenderContext<'_>, label: &str) -> StyleId {
-    match classify_file_tint(label) {
-        FileTint::Rust => context.styles.syntax.attribute,
-        FileTint::Config => context.styles.syntax.type_,
-        FileTint::Markdown => context.styles.text.accent,
-        FileTint::Script => context.styles.syntax.function,
-        FileTint::JvmOrXml => context.styles.syntax.keyword,
-        FileTint::DotGit => context.styles.text.dim,
-        FileTint::Default => context.styles.text.muted,
-    }
 }
 
 /// Applies dimmed styling for `.gitignore` / ignored files and Git status tints for changes.
@@ -327,18 +287,19 @@ mod tests {
 
     #[test]
     fn classifies_explorer_file_extensions_consistently() {
-        assert_eq!(classify_file_tint("main.rs"), FileTint::Rust);
-        assert_eq!(classify_file_tint("Cargo.toml"), FileTint::Config);
-        assert_eq!(classify_file_tint("settings.json"), FileTint::Config);
-        assert_eq!(classify_file_tint("ci.yaml"), FileTint::Config);
-        assert_eq!(classify_file_tint("README.md"), FileTint::Markdown);
-        assert_eq!(classify_file_tint("app.tsx"), FileTint::Script);
-        assert_eq!(classify_file_tint("index.js"), FileTint::Script);
-        assert_eq!(classify_file_tint("App.java"), FileTint::JvmOrXml);
-        assert_eq!(classify_file_tint("Main.kt"), FileTint::JvmOrXml);
-        assert_eq!(classify_file_tint("pom.xml"), FileTint::JvmOrXml);
-        assert_eq!(classify_file_tint(".gitignore"), FileTint::DotGit);
-        assert_eq!(classify_file_tint("LICENSE"), FileTint::Default);
+        use crate::icons::file_icons::{EntryKind, FileIconKind, classify_entry_icon};
+        assert_eq!(classify_entry_icon("main.rs", EntryKind::File), FileIconKind::Rust);
+        assert_eq!(classify_entry_icon("Cargo.toml", EntryKind::File), FileIconKind::Cargo);
+        assert_eq!(classify_entry_icon("settings.json", EntryKind::File), FileIconKind::Json);
+        assert_eq!(classify_entry_icon("ci.yaml", EntryKind::File), FileIconKind::Yaml);
+        assert_eq!(classify_entry_icon("README.md", EntryKind::File), FileIconKind::Markdown);
+        assert_eq!(classify_entry_icon("app.tsx", EntryKind::File), FileIconKind::TypeScriptReact);
+        assert_eq!(classify_entry_icon("index.js", EntryKind::File), FileIconKind::JavaScript);
+        assert_eq!(classify_entry_icon("App.java", EntryKind::File), FileIconKind::Jvm);
+        assert_eq!(classify_entry_icon("Main.kt", EntryKind::File), FileIconKind::Jvm);
+        assert_eq!(classify_entry_icon("pom.xml", EntryKind::File), FileIconKind::Html);
+        assert_eq!(classify_entry_icon(".gitignore", EntryKind::File), FileIconKind::Git);
+        assert_eq!(classify_entry_icon("LICENSE", EntryKind::File), FileIconKind::License);
     }
 
     #[test]

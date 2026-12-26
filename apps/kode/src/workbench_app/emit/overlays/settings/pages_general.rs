@@ -73,7 +73,47 @@ pub(super) fn emit_appearance(
             let density_lbl = tr("common-settings-density-label");
             writer.text_styled(parent.child(17), context.styles.text.body, &density_lbl);
             super::widgets::density_selector(writer, context, parent.child(18));
+            emit_icon_theme_row(writer, context, parent);
             emit_render_backend_row(writer, context, parent);
+        },
+    );
+}
+
+/// Emits the pluggable file/folder vector icon theme selector (`Seti | Minimal | Lucide`).
+fn emit_icon_theme_row(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
+    use crate::workbench_app::messages::settings_h3::SettingsH3Action;
+    setting_row(
+        writer,
+        context,
+        parent.child(21),
+        &tr("common-settings-icon-theme-title"),
+        &tr("common-settings-icon-theme-desc"),
+        false,
+        |writer| {
+            let active = crate::icons::theme::IconThemeId::from_config(
+                context.shell.settings.v5.icon_theme.as_str(),
+            );
+            let seti_lbl = tr("common-settings-icon-theme-seti");
+            let minimal_lbl = tr("common-settings-icon-theme-minimal");
+            let lucide_lbl = tr("common-settings-icon-theme-lucide");
+            let options = [
+                (
+                    seti_lbl.as_str(),
+                    active == crate::icons::theme::IconThemeId::Seti,
+                    super::widgets::h3_action(context, SettingsH3Action::SetIconTheme(0)),
+                ),
+                (
+                    minimal_lbl.as_str(),
+                    active == crate::icons::theme::IconThemeId::Minimal,
+                    super::widgets::h3_action(context, SettingsH3Action::SetIconTheme(1)),
+                ),
+                (
+                    lucide_lbl.as_str(),
+                    active == crate::icons::theme::IconThemeId::Lucide,
+                    super::widgets::h3_action(context, SettingsH3Action::SetIconTheme(2)),
+                ),
+            ];
+            segmented_selector(writer, context, parent.child(22), &options);
         },
     );
 }
