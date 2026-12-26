@@ -102,6 +102,58 @@ fn terminal_ctrl_f_and_find_bar_route_open_find_cleanly() {
     assert!(state.controller.borrow().terminal_slot().is_find_open());
 }
 
+#[test]
+fn terminal_link_jump_resolves_workspace_src_lib_rs_line_and_col() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use kode_terminal::{GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
+
+    use super::super::links::ResolvedLinkAction;
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("kode_term_jump_{}_{nanos}", std::process::id()));
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    fs::write(src.join("lib.rs"), b"pub fn a() {}\npub fn b() {}\npub fn c() {}\n")
+        .unwrap_or_else(|e| panic!("write failed: {e}"));
+
+    let mut slot = TerminalSlot::new();
+    slot.set_workspace_root(Some(root.clone()), 1);
+    let id = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    let text = "error at src/lib.rs:3:1";
+    let mut cells = vec![TermCell::BLANK; 40];
+    for (idx, ch) in text.chars().enumerate() {
+        cells[idx] = TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0);
+    }
+    let mut delta = GridDelta::new(
+        TerminalRevision::INITIAL,
+        TerminalSnapshotMeta::new(TerminalRevision::new(1), 40, 4),
+    )
+    .with_full_repaint(true);
+    assert!(delta.push_dirty_row(0, &cells));
+    if let Some(mirror) = slot.mirrors.get_mut(&id) {
+        assert!(mirror.apply_delta(&delta));
+    }
+
+    let hit_byte = text.find("src/lib.rs").unwrap_or(0) + 4;
+    let action = slot.resolve_link_at(0, hit_byte, 4);
+    assert_eq!(
+        action,
+        Some(ResolvedLinkAction::OpenFile {
+            relative_path: "src/lib.rs".to_string(),
+            line: 3,
+            col: 1,
+        })
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[cfg(windows)]
 #[test]
 fn real_conpty_split_panes_isolate_output_and_close_without_orphans() {
