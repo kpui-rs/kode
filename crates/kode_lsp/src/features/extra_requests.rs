@@ -26,6 +26,21 @@ pub struct SignatureHelpResult {
     pub active_parameter: usize,
 }
 
+/// Decoded `workspace/symbol` entry free of `serde_json` types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceSymbolItem {
+    /// Symbol name returned by the language server.
+    pub name: String,
+    /// LSP `SymbolKind` integer discriminant.
+    pub kind: u32,
+    /// Target document URI (`file:///...`).
+    pub uri: String,
+    /// One-based line number (`1` when server omitted range).
+    pub line: u64,
+    /// One-based column number (`1` when server omitted range).
+    pub col: u64,
+}
+
 impl LspFeatureClient {
     /// Requests `textDocument/inlayHint` for one UTF-8 source range.
     pub fn inlay_hints(
@@ -82,6 +97,66 @@ impl LspFeatureClient {
             decode_signature_help,
         )
     }
+
+    /// Requests `workspace/symbol` across the indexed workspace.
+    pub fn workspace_symbols(
+        &self,
+        document: &LspDocumentSnapshot,
+        query: &str,
+        cancellation: CancellationToken,
+    ) -> Result<LspFeatureRequest<Vec<WorkspaceSymbolItem>>, LspError> {
+        let mut params = serde_json::Map::new();
+        params.insert("query".into(), Value::String(query.to_owned()));
+        self.start(
+            "workspace/symbol",
+            document,
+            Value::Object(params),
+            cancellation,
+            decode_workspace_symbols,
+        )
+    }
+}
+
+/// Decodes LSP `workspace/symbol` (`SymbolInformation[]` or `WorkspaceSymbol[]`).
+fn decode_workspace_symbols(value: &Value) -> Result<Vec<WorkspaceSymbolItem>, LspError> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(items) = value.as_array() else {
+        return Err(LspError::Protocol(
+            "workspace/symbol response must be an array or null".into(),
+        ));
+    };
+    let mut out = Vec::with_capacity(items.len().min(64));
+    for item in items.iter().take(64) {
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(location) = item.get("location") else {
+            continue;
+        };
+        let Some(uri) = location.get("uri").and_then(Value::as_str) else {
+            continue;
+        };
+        let kind = item.get("kind").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let start = location.get("range").and_then(|r| r.get("start"));
+        let line = start
+            .and_then(|s| s.get("line"))
+            .and_then(Value::as_u64)
+            .map_or(1, |l| l.saturating_add(1));
+        let col = start
+            .and_then(|s| s.get("character"))
+            .and_then(Value::as_u64)
+            .map_or(1, |c| c.saturating_add(1));
+        out.push(WorkspaceSymbolItem {
+            name: name.to_owned(),
+            kind,
+            uri: uri.to_owned(),
+            line,
+            col,
+        });
+    }
+    Ok(out)
 }
 
 /// Decodes LSP `SignatureHelp` responses into plain strings and active parameter index.

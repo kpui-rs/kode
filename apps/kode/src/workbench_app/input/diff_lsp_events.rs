@@ -3,6 +3,11 @@
 
 //! Wave 9 input bridge: Diff `F7`/`Shift+F7`/`F4`/Shift+Wheel and LSP keys/hover dwell.
 
+#[path = "diff_lsp_events/actions.rs"]
+mod actions;
+
+pub(crate) use actions::{handle_code_actions, handle_signature_help, handle_workspace_symbols};
+
 use std::time::Instant;
 
 use kpui::platform::PlatformEvent;
@@ -20,10 +25,12 @@ const VK_RIGHT: u32 = 0x27;
 const VK_F: u32 = 0x46;
 const VK_P: u32 = 0x50;
 const VK_Q: u32 = 0x51;
+const VK_T: u32 = 0x54;
 const VK_F2: u32 = 0x71;
 const VK_F4: u32 = 0x73;
 const VK_F7: u32 = 0x76;
 const VK_F12: u32 = 0x7B;
+const VK_OEM_PERIOD: u32 = 0xBE;
 const MOD_SHIFT: u16 = 1;
 const MOD_CONTROL: u16 = 2;
 const MOD_ALT: u16 = 4;
@@ -42,6 +49,7 @@ pub(super) fn try_handle_w9_event(
             modifiers,
             ..
         } => handle_w9_key(state, *virtual_key, *modifiers),
+        PlatformEvent::TextInput { text, .. } => actions::try_handle_popup_text(state, text),
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
             handle_diff_horizontal_wheel(state, ctx, delta.x.0, delta.y.0, shift_held)
         }
@@ -75,7 +83,13 @@ pub(super) fn dismiss_top_w9_overlay(state: &mut WorkbenchState) -> bool {
             return true;
         }
     }
-    if state.lsp_bridge.completion().is_open() || state.lsp_bridge.active_hover().is_some() {
+    if state.lsp_bridge.completion().is_open()
+        || state.lsp_bridge.active_hover().is_some()
+        || state.lsp_bridge.peek().open
+        || state.lsp_bridge.rename_preview().open
+        || state.lsp_bridge.intel().code_actions.open
+        || state.lsp_bridge.intel().workspace_symbols.open
+    {
         state.lsp_bridge.close_popups();
         return true;
     }
@@ -90,6 +104,9 @@ fn handle_w9_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
     }
     if virtual_key == VK_ESCAPE && dismiss_top_w9_overlay(state) {
         return Some(true);
+    }
+    if let Some(handled) = actions::try_handle_popup_key(state, virtual_key, exact_mods) {
+        return Some(handled);
     }
     if super::diff_toolbar_active(state) {
         if virtual_key == VK_F7 && exact_mods == 0 {
@@ -176,20 +193,13 @@ fn handle_editor_lsp_key(
         return Some(handle_show_hover(state));
     }
     if virtual_key == VK_P && exact_mods == MOD_CONTROL {
-        state.shell.suppress_ctrl_char = Some('p');
-        let (sigs, active_param) = state
-            .controller
-            .try_borrow_mut()
-            .ok()
-            .map(|mut c| {
-                c.lsp_live_signature_help().map_or_else(
-                    || super::lsp_local::build_local_signature_help(&c),
-                    |res| (res.signatures, res.active_parameter),
-                )
-            })
-            .unwrap_or_default();
-        state.lsp_bridge.open_signature_help(sigs, active_param);
-        return Some(true);
+        return Some(handle_signature_help(state));
+    }
+    if virtual_key == VK_OEM_PERIOD && exact_mods == MOD_CONTROL {
+        return Some(handle_code_actions(state));
+    }
+    if virtual_key == VK_T && exact_mods == MOD_CONTROL {
+        return Some(handle_workspace_symbols(state));
     }
     if virtual_key == VK_F12 && exact_mods == 0 {
         return Some(handle_go_to_definition(state));

@@ -4,10 +4,13 @@
 //! Caret-flip geometry, Signature Help, Peek Definition/References (`260px`), and Rename preview dialog.
 
 use kpui::kit::Anchored;
-use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, Point, Px, Size, SlotWriter};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, Point, Px, Route, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, key, text_button};
 use super::LspPopupStyles;
+use crate::workbench_app::lsp_bridge::intelligence::{
+    CodeActionsPopupState, WorkspaceSymbolsState, split_signature_active_param,
+};
 use crate::workbench_app::lsp_bridge::{PeekPopupState, RenamePreviewState, SignatureHelpState};
 use crate::workbench_app::messages::Command;
 
@@ -58,16 +61,28 @@ pub(crate) fn emit_signature_help(
     writer.begin_container(node, styles.card);
     Anchored::apply_offset(writer, origin.x.0, origin.y.0);
     writer.text_styled(node.child(1), context.styles.text.dim, &counter);
-    writer.text_styled(node.child(2), context.styles.text.body, text);
+    let (prefix, active, suffix) = split_signature_active_param(text, state.active_parameter);
+    writer.container(node.child(2), context.styles.shell.frame.fit_row, |writer| {
+        if !prefix.is_empty() {
+            writer.text_styled(node.child(3), context.styles.text.muted, prefix);
+        }
+        if !active.is_empty() {
+            writer.text_styled(node.child(4), context.styles.text.accent, active);
+        }
+        if !suffix.is_empty() {
+            writer.text_styled(node.child(5), context.styles.text.muted, suffix);
+        }
+    });
     writer.end();
 }
 
-/// Emits the inline `260.0px` Peek Definition / References card below the active line.
+/// Emits the inline `260.0px` Peek Definition / References card with clickable jumps.
 pub(crate) fn emit_peek_popup(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     styles: &LspPopupStyles,
     state: &PeekPopupState,
+    jump_route: Route<u64>,
     dismiss: BoundAction,
 ) {
     if !state.open {
@@ -95,13 +110,22 @@ pub(crate) fn emit_peek_popup(
         dismiss,
     );
     for (idx, loc) in state.locations.iter().take(12).enumerate() {
+        let row = node.child(10 + idx as u64);
+        let row_style = if idx == state.selected {
+            styles.completion_row_selected
+        } else {
+            styles.completion_row
+        };
         let label = format!("{}:{}:{}", loc.path, loc.line, loc.col);
-        writer.text_styled(node.child(10 + idx as u64), context.styles.text.muted, &label);
+        writer.begin_container(row, row_style);
+        writer.on_click(jump_route.bind(idx as u64));
+        writer.text_styled(row.child(1), styles.row_ink, &label);
+        writer.end();
     }
     writer.end();
 }
 
-/// Emits the multi-file Rename `DiffPreviewDialog` when two or more files are affected.
+/// Emits the multi-file Rename preview dialog with editable new name and atomic apply/cancel.
 pub(crate) fn emit_rename_preview_dialog(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -127,11 +151,17 @@ pub(crate) fn emit_rename_preview_dialog(
         ],
     );
     writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
+    let name_display = format!("{}|", state.new_name);
+    writer.container(dialog.child(2), styles.path_box, |writer| {
+        writer.text_styled(dialog.child(2).child(1), context.styles.text.accent, &name_display);
+    });
+    let ws_root = context.workspace_root;
     for (idx, (path, edits)) in state.files.iter().take(16).enumerate() {
+        let short_path = format_rename_preview_path(path, ws_root, 38);
         let label = crate::workbench_app::i18n::tr_args(
             "editor-lsp-rename-file-edits",
             &[
-                ("path", kode_core::i18n::ArgValue::Str(path)),
+                ("path", kode_core::i18n::ArgValue::Str(&short_path)),
                 ("edits", kode_core::i18n::ArgValue::Int(*edits as i64)),
             ],
         );
@@ -159,6 +189,129 @@ pub(crate) fn emit_rename_preview_dialog(
             cancel,
         );
     });
+    writer.end();
+    writer.end();
+}
+
+/// Shortens a file path to workspace-relative form and middle-elides long paths for modal rows.
+pub(crate) fn format_rename_preview_path(path: &str, workspace_root: &str, max_chars: usize) -> String {
+    let norm = |s: &str| {
+        s.replace('\\', "/")
+            .trim_start_matches("//?/")
+            .trim_start_matches("//./")
+            .trim_end_matches('/')
+            .to_owned()
+    };
+    let norm_path = norm(path);
+    let norm_root = norm(workspace_root);
+    let rel = if !norm_root.is_empty() {
+        let prefix = format!("{norm_root}/");
+        if norm_path.len() >= prefix.len()
+            && norm_path.is_char_boundary(prefix.len())
+            && norm_path[..prefix.len()].eq_ignore_ascii_case(&prefix)
+        {
+            &norm_path[prefix.len()..]
+        } else {
+            &norm_path
+        }
+    } else {
+        &norm_path
+    };
+    let chars: Vec<char> = rel.chars().collect();
+    if chars.len() <= max_chars || max_chars < 10 {
+        return rel.to_owned();
+    }
+    let tail_len = max_chars.saturating_sub(3);
+    let tail: String = chars[chars.len() - tail_len..].iter().collect();
+    format!("...{tail}")
+}
+
+/// Emits the caret-anchored Code Actions / Quick Fix popover (`Ctrl+.`).
+pub(crate) fn emit_code_actions_popup(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    styles: &LspPopupStyles,
+    state: &CodeActionsPopupState,
+    origin: Point<Px>,
+    apply_route: Route<u64>,
+    dismiss: BoundAction,
+) {
+    if !state.open || state.items.is_empty() {
+        return;
+    }
+    let scrim = key("kode/lsp/actions/scrim");
+    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    writer.on_click(dismiss);
+    let card = key("kode/lsp/actions/card");
+    writer.begin_container(card, styles.completion_list);
+    writer.on_click(command_action(context, Command::Noop));
+    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
+    for (idx, item) in state.items.iter().take(7).enumerate() {
+        let row = card.child(1 + idx as u64);
+        let row_style = if idx == state.selected {
+            styles.completion_row_selected
+        } else {
+            styles.completion_row
+        };
+        writer.begin_container(row, row_style);
+        writer.on_click(apply_route.bind(idx as u64));
+        writer.text_styled(row.child(1), styles.row_ink, &item.title);
+        if let Some(kind) = item.kind.as_deref() {
+            writer.text_styled(row.child(2), context.styles.text.dim, kind);
+        }
+        writer.end();
+    }
+    writer.end();
+    writer.end();
+}
+
+/// Emits the centered Workspace Symbols picker (`Ctrl+T`) with live query and click-to-jump rows.
+pub(crate) fn emit_workspace_symbols_popup(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    styles: &LspPopupStyles,
+    state: &WorkspaceSymbolsState,
+    jump_route: Route<u64>,
+    dismiss: BoundAction,
+) {
+    if !state.open {
+        return;
+    }
+    let scrim = key("kode/lsp/ws_symbols/scrim");
+    writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    writer.on_click(dismiss);
+    let dialog = key("kode/lsp/ws_symbols/dialog");
+    writer.begin_container(dialog, context.styles.shell.controls.dialog);
+    writer.on_click(command_action(context, Command::Noop));
+    let heading = crate::workbench_app::i18n::tr("dialog-lsp-ws-symbols-title");
+    writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
+    let query_display = if state.query.is_empty() {
+        "|".to_owned()
+    } else {
+        format!("{}|", state.query)
+    };
+    writer.container(dialog.child(2), styles.path_box, |writer| {
+        writer.text_styled(dialog.child(2).child(1), context.styles.text.accent, &query_display);
+    });
+    if state.items.is_empty() {
+        let empty = crate::workbench_app::i18n::tr("dialog-lsp-ws-symbols-empty");
+        writer.text_styled(dialog.child(3), context.styles.text.dim, &empty);
+    } else {
+        for (idx, sym) in state.items.iter().take(10).enumerate() {
+            let row = dialog.child(10 + idx as u64);
+            let row_style = if idx == state.selected {
+                styles.completion_row_selected
+            } else {
+                styles.completion_row
+            };
+            let loc = format!("{}  {}:{}", sym.kind_label, sym.path, sym.line);
+            writer.begin_container(row, row_style);
+            writer.on_click(jump_route.bind(idx as u64));
+            writer.text_styled(row.child(1), styles.row_ink, &sym.name);
+            writer.text_styled(row.child(2), context.styles.text.dim, &loc);
+            writer.end();
+        }
+    }
     writer.end();
     writer.end();
 }

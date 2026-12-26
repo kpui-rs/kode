@@ -3,6 +3,10 @@
 
 //! Live stdio `rust-analyzer` launch (with workspace `rootUri`/`cwd`) and typed feature queries.
 
+mod extra;
+
+pub(crate) use extra::{CodeActionEntry, WorkspaceSymbolEntry, format_on_save_enabled};
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;

@@ -397,11 +397,23 @@ fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         lsp_bridge.signature_help(),
         caret,
     );
+    emit_extra_lsp_overlays(writer, context, lsp_bridge, lsp_styles, caret, line_h);
+}
+
+fn emit_extra_lsp_overlays(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    lsp_bridge: &crate::workbench_app::lsp_bridge::LspBridge,
+    lsp_styles: &lsp_popups::LspPopupStyles,
+    caret: kpui::prelude::Point<kpui::prelude::Px>,
+    line_h: f32,
+) {
     lsp_popups::extra::emit_peek_popup(
         writer,
         context,
         lsp_styles,
         lsp_bridge.peek(),
+        context.routes.lsp_w9.jump_peek,
         context.routes.lsp_w9.close_popups.bind(0),
     );
     lsp_popups::extra::emit_rename_preview_dialog(
@@ -410,6 +422,35 @@ fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         lsp_styles,
         lsp_bridge.rename_preview(),
         context.routes.lsp_w9.confirm_rename.bind(0),
+        context.routes.lsp_w9.close_popups.bind(0),
+    );
+    if lsp_bridge.intel().code_actions.open {
+        let popup_size = kpui::prelude::Size::new(
+            crate::workbench_app::chrome::tokens::LSP_COMPLETION_MAX_W,
+            crate::workbench_app::chrome::tokens::LSP_COMPLETION_MAX_H,
+        );
+        let origin = lsp_popups::extra::compute_caret_popup_origin(
+            caret,
+            line_h,
+            popup_size,
+            context.viewport,
+        );
+        lsp_popups::extra::emit_code_actions_popup(
+            writer,
+            context,
+            lsp_styles,
+            &lsp_bridge.intel().code_actions,
+            origin,
+            context.routes.lsp_w9.apply_code_action,
+            context.routes.lsp_w9.close_popups.bind(0),
+        );
+    }
+    lsp_popups::extra::emit_workspace_symbols_popup(
+        writer,
+        context,
+        lsp_styles,
+        &lsp_bridge.intel().workspace_symbols,
+        context.routes.lsp_w9.jump_workspace_symbol,
         context.routes.lsp_w9.close_popups.bind(0),
     );
     if let Some(prompt) = lsp_bridge.pending_trust_prompt() {

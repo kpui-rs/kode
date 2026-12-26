@@ -16,6 +16,12 @@ pub(super) fn reduce_tool_message(
         WorkbenchMsg::NewFolder => open_new_entry_prompt(state, true),
         WorkbenchMsg::SaveActive => {
             state.shell.close_popup();
+            if crate::workbench_app::lsp::real_ops::format_on_save_enabled(
+                &state.shell.settings.jsonc_source,
+            ) && state.controller.try_borrow().is_ok_and(|c| c.lsp_is_running())
+            {
+                let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
+            }
             with_controller(state, |controller| controller.execute_command("kode.save"))
         }
         WorkbenchMsg::TogglePopup(popup) => {

@@ -105,3 +105,6 @@ cmd-lsp-hover = LSP: Show Hover Documentation
 cmd-lsp-references = LSP: Find References
 cmd-lsp-rename-preview = LSP: Rename Symbol (Preview)
 cmd-lsp-format-document = LSP: Format Document
+cmd-lsp-code-actions = LSP: Code Actions / Quick Fix
+cmd-lsp-workspace-symbols = LSP: Workspace Symbols
+cmd-lsp-signature-help = LSP: Signature Help

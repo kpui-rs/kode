@@ -378,12 +378,15 @@ fn intern_path_box(
     setup
         .intern_style(
             StyleEntry::new()
-                .with_layout(row(
-                    grow(),
-                    Sizing::FitContent,
-                    Edges::new(sp.s6(), sp.s8(), sp.s6(), sp.s8()),
-                    AlignItems::Center,
-                ))
+                .with_layout(
+                    row(
+                        grow(),
+                        Sizing::FitContent,
+                        Edges::new(sp.s6(), sp.s8(), sp.s6(), sp.s8()),
+                        AlignItems::Center,
+                    )
+                    .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
+                )
                 .with_paint(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(bg))

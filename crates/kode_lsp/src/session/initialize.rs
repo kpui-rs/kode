@@ -30,7 +30,8 @@ impl LspSession {
             "capabilities": {
                 "workspace": {
                     "configuration": true,
-                    "workspaceFolders": true
+                    "workspaceFolders": true,
+                    "symbol": {}
                 },
                 "window": {
                     "workDoneProgress": true
@@ -54,6 +55,7 @@ impl LspSession {
                     "definition": { "linkSupport": true },
                     "references": {},
                     "rename": { "prepareSupport": false },
+                    "codeAction": {},
                     "formatting": {},
                     "rangeFormatting": {},
                     "documentSymbol": {

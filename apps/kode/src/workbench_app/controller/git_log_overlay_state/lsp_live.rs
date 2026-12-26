@@ -9,7 +9,9 @@ use kode_lsp::{
 };
 
 use super::super::KodeWorkbench;
-use crate::workbench_app::lsp::real_ops::PendingRenamePlan;
+use crate::workbench_app::lsp::real_ops::{
+    CodeActionEntry, PendingRenamePlan, WorkspaceSymbolEntry,
+};
 
 impl KodeWorkbench {
     /// Returns true when an external stdio language server is initialized and running.
@@ -82,6 +84,14 @@ impl KodeWorkbench {
 
     /// Queries live `textDocument/rename` returning an in-memory plan (never writes disk).
     pub(crate) fn lsp_live_rename_preview(&mut self) -> Result<(String, String, PendingRenamePlan), String> {
+        self.lsp_live_rename_preview_for(None)
+    }
+
+    /// Queries live `textDocument/rename` using `custom_name` when provided.
+    pub(crate) fn lsp_live_rename_preview_for(
+        &mut self,
+        custom_name: Option<&str>,
+    ) -> Result<(String, String, PendingRenamePlan), String> {
         if !self.lsp.has_opened_active_doc() {
             self.sync_active_doc_to_lsp();
         }
@@ -91,9 +101,34 @@ impl KodeWorkbench {
         let symbol = self
             .active_word_at_cursor()
             .unwrap_or_else(|| "symbol".to_owned());
-        let new_name = format!("{symbol}_renamed");
+        let new_name = custom_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| format!("{symbol}_renamed"), str::to_owned);
         let plan = self.lsp.query_rename_preview_live(line, col, &new_name)?;
         Ok((symbol, new_name, plan))
+    }
+
+    /// Queries live `textDocument/codeAction` at the active cursor.
+    pub(crate) fn lsp_live_code_actions(&mut self) -> Result<Vec<CodeActionEntry>, String> {
+        if !self.lsp.has_opened_active_doc() {
+            self.sync_active_doc_to_lsp();
+        }
+        let (_, line, col) = self
+            .active_nav_location()
+            .ok_or_else(|| "there is no active document".to_owned())?;
+        self.lsp.query_code_actions_live(line, col)
+    }
+
+    /// Queries live `workspace/symbol` matching `query`.
+    pub(crate) fn lsp_live_workspace_symbols(
+        &mut self,
+        query: &str,
+    ) -> Result<Vec<WorkspaceSymbolEntry>, String> {
+        if !self.lsp.has_opened_active_doc() {
+            self.sync_active_doc_to_lsp();
+        }
+        self.lsp.query_workspace_symbols_live(query)
     }
 
     /// Queries live `textDocument/formatting` returning `(expected_rev, edits)`.
@@ -154,8 +189,7 @@ impl KodeWorkbench {
                 let source = std::fs::read_to_string(path)
                     .map_err(|e| format!("failed to read {path}: {e}"))?;
                 let updated = apply_edits_to_string(&source, edits)?;
-                std::fs::write(path, updated)
-                    .map_err(|e| format!("failed to write {path}: {e}"))?;
+                write_file_atomic(std::path::Path::new(path), &updated)?;
                 applied_files = applied_files.saturating_add(1);
             }
         }
@@ -181,6 +215,21 @@ impl KodeWorkbench {
         let word = line_text[start..end].trim();
         (!word.is_empty()).then(|| word.to_owned())
     }
+}
+
+fn write_file_atomic(path: &std::path::Path, content: &str) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let tmp = parent.join(format!(
+        ".kode-rename-tmp-{}",
+        std::process::id()
+    ));
+    std::fs::write(&tmp, content)
+        .map_err(|e| format!("failed to stage {}: {e}", path.display()))?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("failed to replace {}: {err}", path.display()));
+    }
+    Ok(())
 }
 
 fn apply_edits_to_string(source: &str, edits: &[TextEdit]) -> Result<String, String> {
