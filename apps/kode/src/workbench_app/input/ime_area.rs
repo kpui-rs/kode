@@ -24,7 +24,7 @@ const TERMINAL_ROW_KEY_BASE: u64 = 100;
 const FIND_CARD_KEY: NodeKey = NodeKey::from_str("kode/editor/find-card");
 const FIND_QUERY_BOX_KEY: NodeKey = FIND_CARD_KEY.child(1);
 const FIND_QUERY_TEXT_KEY: NodeKey = FIND_CARD_KEY.child(1).child(1);
-const FIND_REPLACE_KEY: NodeKey = FIND_CARD_KEY.child(2);
+const FIND_REPLACE_KEY: NodeKey = FIND_CARD_KEY.child(31).child(1);
 
 /// Computes and queues `SetImeCursorArea` for the currently focused input surface.
 pub(super) fn sync_ime_cursor_area(
