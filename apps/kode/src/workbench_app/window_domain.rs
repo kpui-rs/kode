@@ -20,10 +20,6 @@ pub(crate) const UI_ZOOM_STEP_PCT: u8 = 10;
 
 /// Global UI zoom command mapped from `Ctrl+=`, `Ctrl+-`, and `Ctrl+0`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "Wired into global keymap dispatch in Wave P7-3 UI integration pass"
-)]
 pub(crate) enum UiZoomAction {
     ZoomIn,
     ZoomOut,
@@ -31,10 +27,6 @@ pub(crate) enum UiZoomAction {
 }
 
 /// Computes the next clamped global UI zoom percentage (`75..=200`).
-#[allow(
-    dead_code,
-    reason = "Wired into global keymap dispatch in Wave P7-3 UI integration pass"
-)]
 pub(crate) fn apply_ui_zoom(current_pct: u8, action: UiZoomAction) -> u8 {
     let clamped = current_pct.clamp(UI_ZOOM_MIN_PCT, UI_ZOOM_MAX_PCT);
     match action {
@@ -49,10 +41,6 @@ pub(crate) fn apply_ui_zoom(current_pct: u8, action: UiZoomAction) -> u8 {
 }
 
 /// Converts a UI zoom percentage into a linear scale multiplier.
-#[allow(
-    dead_code,
-    reason = "Consumed by DPI/scale projection in Wave P7-3 UI integration pass"
-)]
 pub(crate) fn ui_zoom_factor(zoom_pct: u8) -> f32 {
     f32::from(zoom_pct.clamp(UI_ZOOM_MIN_PCT, UI_ZOOM_MAX_PCT)) / 100.0
 }
@@ -165,10 +153,6 @@ impl MultiWindowRegistry {
 
 /// Wizard state for importing a VS Code `.json` / `.jsonc` color theme via `kpui_kit::vscode_theme`.
 #[derive(Clone, Debug, Default)]
-#[allow(
-    dead_code,
-    reason = "VS Code theme import wizard state for Wave P7-3 Settings integration pass"
-)]
 pub(crate) struct ThemeImportWizardState {
     pub(crate) source_path: Option<PathBuf>,
     pub(crate) theme_name: Option<String>,
@@ -179,10 +163,6 @@ pub(crate) struct ThemeImportWizardState {
     pub(crate) ready_to_apply: bool,
 }
 
-#[allow(
-    dead_code,
-    reason = "VS Code theme import wizard state for Wave P7-3 Settings integration pass"
-)]
 impl ThemeImportWizardState {
     /// Parses and validates a VS Code JSON/JSONC theme document without touching disk or active state.
     pub(crate) fn preview_jsonc(
@@ -294,5 +274,97 @@ mod tests {
         assert!(wizard.preview_jsonc(None, "[]").is_err());
         assert!(!wizard.ready_to_apply);
         assert!(wizard.error.is_some());
+    }
+
+    #[test]
+    fn live_ipc_server_drains_forwarded_file_target_into_workbench() {
+        use std::sync::Arc;
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-p74g-ipc-{}-{nanos}",
+            std::process::id()
+        ));
+        let ws = dir.join("ws");
+        let profile = dir.join("profile");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(ws.join("src")).unwrap_or_else(|e| panic!("{e}"));
+        let target_file = ws.join("src/lib.rs");
+        std::fs::write(&target_file, "line1\nline2\npub fn hit() {}\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let srv = Arc::new(
+            crate::cli::SingleInstanceServer::start(&profile, crate::cli::InstanceMode::E2e)
+                .unwrap_or_else(|e| panic!("ipc start: {e}")),
+        );
+        let mut wb = crate::workbench_app::controller::KodeWorkbench::new_skeleton(&ws)
+            .unwrap_or_else(|e| panic!("{e}"));
+        wb.attach_ipc_server(Arc::clone(&srv));
+
+        let spec = format!("{}:3:1", target_file.display());
+        let target = crate::cli::parse_path_location(&spec);
+        let ok = crate::cli::try_forward_to_existing_instance(
+            &profile,
+            crate::cli::InstanceMode::E2e,
+            &[target],
+            None,
+            false,
+        )
+        .unwrap_or_else(|e| panic!("forward: {e}"));
+        assert!(ok);
+
+        let mut drained = false;
+        for _ in 0..20 {
+            if wb.drain_ipc_requests() {
+                drained = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(drained, "drain_ipc_requests must open forwarded file target");
+        assert_eq!(wb.active_tab().map(|t| t.display_path()), Some("src/lib.rs"));
+        drop(wb);
+        drop(srv);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ctrl_plus_minus_zero_zooms_and_resets_without_drift() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use kpui::platform::PlatformEvent;
+        use kpui::types::WindowId;
+
+        let dir = std::env::temp_dir().join(format!("kode-p74g-zoom-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let wb = crate::workbench_app::controller::KodeWorkbench::new_skeleton(&dir)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut state = crate::workbench_app::messages::WorkbenchState::new(
+            Rc::new(RefCell::new(wb)),
+            WindowId::INVALID,
+        );
+        let base = state.shell.settings.font_size;
+        let plus = PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0xBB,
+            pressed: true,
+            modifiers: 2,
+        };
+        let reset = PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x30,
+            pressed: true,
+            modifiers: 2,
+        };
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &plus));
+        assert_eq!(state.shell.w6.ui_zoom_pct, Some(110));
+        assert!(state.shell.settings.font_size > base);
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &reset));
+        assert_eq!(state.shell.w6.ui_zoom_pct, None);
+        assert_eq!(state.shell.settings.font_size, base);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

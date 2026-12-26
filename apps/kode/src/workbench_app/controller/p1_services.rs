@@ -191,8 +191,9 @@ impl KodeWorkbench {
             if actions.reload_log { self.git_refresh_dirty = true; git_watcher_changed = true; }
         }
         let has_error = self.oldest_service_error().is_some();
+        let ipc_changed = self.drain_ipc_requests();
         super::startup::warn_if_slow("poll_async_services", poll_started);
-        startup_changed || diagnostics_applied > 0 || explorer_applied > 0 || search_changed || git_watcher_changed || terminal_changed || (!had_error && has_error)
+        startup_changed || ipc_changed || diagnostics_applied > 0 || explorer_applied > 0 || search_changed || git_watcher_changed || terminal_changed || (!had_error && has_error)
     }
 
     /// Sets Explorer ignore traversal policy explicitly (used by Settings -> Search).

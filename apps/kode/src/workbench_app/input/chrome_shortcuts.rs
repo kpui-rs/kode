@@ -22,6 +22,9 @@ const VK_UP: u32 = 0x26;
 const VK_DOWN: u32 = 0x28;
 const VK_K: u32 = 0x4B;
 const VK_S: u32 = 0x53;
+const VK_0: u32 = 0x30;
+const VK_OEM_PLUS: u32 = 0xBB;
+const VK_OEM_MINUS: u32 = 0xBD;
 const MOD_CONTROL: u16 = 2;
 const MOD_SHIFT: u16 = 1;
 const MOD_ALT: u16 = 4;
@@ -238,7 +241,53 @@ fn handle_w10_key(
     if virtual_key == VK_K && exact == MOD_CONTROL && !super::has_blocking_overlay(state) {
         state.w10.chord_k_armed = true;
     }
+    if exact == MOD_CONTROL && !super::has_blocking_overlay(state) {
+        let action = match virtual_key {
+            VK_OEM_PLUS => Some(crate::workbench_app::window_domain::UiZoomAction::ZoomIn),
+            VK_OEM_MINUS => Some(crate::workbench_app::window_domain::UiZoomAction::ZoomOut),
+            VK_0 => Some(crate::workbench_app::window_domain::UiZoomAction::Reset),
+            _ => None,
+        };
+        if let Some(zoom_action) = action {
+            apply_global_ui_zoom(state, zoom_action);
+            return Some((true, CaptureRequest::Keep));
+        }
+    }
     None
+}
+
+/// Applies `Ctrl+=` / `Ctrl+-` / `Ctrl+0` global UI zoom without cumulative rounding drift.
+fn apply_global_ui_zoom(
+    state: &mut WorkbenchState,
+    action: crate::workbench_app::window_domain::UiZoomAction,
+) {
+    use crate::workbench_app::window_domain::{
+        UI_ZOOM_DEFAULT_PCT, apply_ui_zoom, ui_zoom_factor,
+    };
+    let cur = state.shell.w6.ui_zoom_pct.unwrap_or(UI_ZOOM_DEFAULT_PCT);
+    let base = *state
+        .shell
+        .w6
+        .base_font_size
+        .get_or_insert(state.shell.settings.font_size);
+    let next = apply_ui_zoom(cur, action);
+    state.shell.w6.ui_zoom_pct = (next != UI_ZOOM_DEFAULT_PCT).then_some(next);
+    if next == UI_ZOOM_DEFAULT_PCT {
+        state.shell.w6.base_font_size = None;
+        state.shell.settings.font_size = base;
+    } else {
+        let scaled = (f32::from(base) * ui_zoom_factor(next)).round().clamp(9.0, 28.0);
+        state.shell.settings.font_size = scaled as u8;
+    }
+    state.shell.suppress_ctrl_char = Some(match action {
+        crate::workbench_app::window_domain::UiZoomAction::ZoomIn => '=',
+        crate::workbench_app::window_domain::UiZoomAction::ZoomOut => '-',
+        crate::workbench_app::window_domain::UiZoomAction::Reset => '0',
+    });
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-ui-zoom",
+        &[("pct", kode_core::i18n::ArgValue::Int(i64::from(next)))],
+    ));
 }
 
 fn handle_shortcuts_modal_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {

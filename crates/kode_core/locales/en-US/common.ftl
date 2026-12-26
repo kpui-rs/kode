@@ -228,6 +228,7 @@ common-settings-exported-mem = Generated export snapshot ({ $bytes } B)
 common-settings-no-dir = No config directory bound: open or save settings.jsonc first
 common-settings-theme-imported = Imported custom theme: { $name } ({ $warnings } warning(s))
 common-settings-theme-place-hint = Place custom theme at { $path } and try again
+common-ui-zoom = UI Zoom: { $pct }%
 common-settings-trust-needed = Trust Required
 common-settings-trusted = Trusted
 common-settings-custom = Custom

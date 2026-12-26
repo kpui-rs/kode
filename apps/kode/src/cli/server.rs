@@ -113,9 +113,28 @@ pub(crate) struct SingleInstanceServer {
     accept_thread: Option<JoinHandle<()>>,
 }
 
+impl std::fmt::Debug for SingleInstanceServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SingleInstanceServer")
+            .field("port", &self.port)
+            .field("lock_path", &self.lock_path)
+            .finish_non_exhaustive()
+    }
+}
+
 impl SingleInstanceServer {
     /// Binds `127.0.0.1:0`, writes `<user_data_dir>/instance.json`, and spawns the accept thread.
+    #[cfg(test)]
     pub(crate) fn start(user_data_dir: &Path, mode: InstanceMode) -> std::io::Result<Self> {
+        Self::start_with_wake(user_data_dir, mode, None)
+    }
+
+    /// Same as [`Self::start`] but notifies `wake` whenever an IPC request arrives.
+    pub(crate) fn start_with_wake(
+        user_data_dir: &Path,
+        mode: InstanceMode,
+        wake: Option<crate::fixture::host::AsyncWakeHandle>,
+    ) -> std::io::Result<Self> {
         fs::create_dir_all(user_data_dir)?;
         // Hold the kernel guard before publishing `instance.json` so peers never observe
         // a newly started instance without an active exclusive lock.
@@ -178,6 +197,9 @@ impl SingleInstanceServer {
                     if let Ok(mut guard) = queue_bg.lock() {
                         guard.push_back(PendingIpcRequest { req, wait_stream });
                     }
+                    if let Some(handle) = wake.as_ref() {
+                        handle.notify();
+                    }
                 }
             })?;
 
@@ -191,14 +213,18 @@ impl SingleInstanceServer {
         })
     }
 
-    /// Starts a single-instance server scoped to the resolved profile and `KODE_E2E` mode.
-    pub(crate) fn start_for_current_env() -> Option<Self> {
+    /// Starts a single-instance server scoped to the resolved profile and `KODE_E2E` mode,
+    /// waking the host event loop whenever a forwarded request arrives.
+    pub(crate) fn start_for_current_env_with_wake(
+        wake: Option<crate::fixture::host::AsyncWakeHandle>,
+    ) -> Option<Self> {
         let is_e2e = std::env::var("KODE_E2E").is_ok_and(|v| {
             let t = v.trim();
             !t.is_empty() && t != "0" && !t.eq_ignore_ascii_case("false")
         });
         let mode = if is_e2e { InstanceMode::E2e } else { InstanceMode::User };
-        kode_core::workbench::resolve_user_data_dir().and_then(|dir| Self::start(&dir, mode).ok())
+        kode_core::workbench::resolve_user_data_dir()
+            .and_then(|dir| Self::start_with_wake(&dir, mode, wake).ok())
     }
 
     /// Drains all authenticated IPC requests received since the previous poll.
