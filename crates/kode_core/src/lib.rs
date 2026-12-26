@@ -248,14 +248,8 @@ impl WorkbenchSettings {
     }
 }
 
-/// Strips a single leading UTF-8 BOM (`U+FEFF`) from decoded text configuration inputs.
-///
-/// Only the initial byte-order mark is stripped so interior code points and non-BOM
-/// inputs remain unchanged.
-#[must_use]
-pub fn decode_text_input(raw: &str) -> &str {
-    raw.strip_prefix('\u{feff}').unwrap_or(raw)
-}
+/// Re-exported UTF-8 BOM stripper shared with `kpui::kit` so text configs share one SSOT.
+pub use kpui::kit::decode_text_input;
 
 #[cfg(test)]
 mod bom_audit_tests;

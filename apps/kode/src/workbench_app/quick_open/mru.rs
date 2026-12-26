@@ -3,16 +3,30 @@
 
 //! Bounded MRU tracking for Quick Open recent files (`QO-05`) and Command Palette (`CP-04`).
 
+use kpui::kit::mru_list::MruCycleTracker;
+
 use super::{QuickOpenItem, QuickOpenItemKind};
 
 /// Maximum retained MRU entries for files and commands inside Quick Open.
 pub(crate) const MAX_QUICK_OPEN_MRU: usize = 32;
 
 /// Tracks most-recently-opened file paths and most-recently-executed command IDs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// Delegates bounded MRU promotion, deduplication, and ordering state to
+/// `kpui::kit::mru_list::MruCycleTracker` rather than maintaining a parallel list.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct QuickOpenMru {
-    pub(crate) files: Vec<String>,
-    pub(crate) commands: Vec<&'static str>,
+    files: MruCycleTracker<String>,
+    commands: MruCycleTracker<&'static str>,
+}
+
+impl Default for QuickOpenMru {
+    fn default() -> Self {
+        Self {
+            files: MruCycleTracker::new(MAX_QUICK_OPEN_MRU),
+            commands: MruCycleTracker::new(MAX_QUICK_OPEN_MRU),
+        }
+    }
 }
 
 impl QuickOpenMru {
@@ -22,9 +36,7 @@ impl QuickOpenMru {
         if normalized.is_empty() {
             return;
         }
-        self.files.retain(|entry| entry != &normalized);
-        self.files.insert(0, normalized);
-        self.files.truncate(MAX_QUICK_OPEN_MRU);
+        self.files.touch(normalized);
     }
 
     /// Promotes `id` to the front of recent commands.
@@ -32,9 +44,7 @@ impl QuickOpenMru {
         if id.is_empty() {
             return;
         }
-        self.commands.retain(|&entry| entry != id);
-        self.commands.insert(0, id);
-        self.commands.truncate(MAX_QUICK_OPEN_MRU);
+        self.commands.touch(id);
     }
 
     /// Returns a stable priority rank for a file path (`0` = newest MRU, `usize::MAX` = not recent).
@@ -42,6 +52,7 @@ impl QuickOpenMru {
     pub(crate) fn file_rank(&self, path: &str) -> usize {
         let normalized = path.replace('\\', "/");
         self.files
+            .ordered()
             .iter()
             .position(|entry| entry == &normalized)
             .unwrap_or(usize::MAX)
@@ -51,6 +62,7 @@ impl QuickOpenMru {
     #[must_use]
     pub(crate) fn command_rank(&self, id: &str) -> usize {
         self.commands
+            .ordered()
             .iter()
             .position(|&entry| entry == id)
             .unwrap_or(usize::MAX)
@@ -58,7 +70,7 @@ impl QuickOpenMru {
 
     /// Reorders `items` stably so recent files appear ahead of unvisited files.
     pub(crate) fn sort_file_items(&self, items: &mut [QuickOpenItem]) {
-        if self.files.is_empty() {
+        if self.files.ordered().is_empty() {
             return;
         }
         items.sort_by_key(|item| match &item.kind {
@@ -69,7 +81,7 @@ impl QuickOpenMru {
 
     /// Reorders `items` stably so recently executed commands appear ahead of others.
     pub(crate) fn sort_command_items(&self, items: &mut [QuickOpenItem]) {
-        if self.commands.is_empty() {
+        if self.commands.ordered().is_empty() {
             return;
         }
         items.sort_by_key(|item| match &item.kind {
