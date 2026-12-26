@@ -76,20 +76,26 @@ pub(crate) fn emit_signature_help(
     writer.end();
 }
 
-/// Emits the inline `260.0px` Peek Definition / References card with clickable jumps.
+/// Emits the caret-anchored `260.0px` Peek Definition / References card with clickable jumps.
 pub(crate) fn emit_peek_popup(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     styles: &LspPopupStyles,
     state: &PeekPopupState,
+    origin: Point<Px>,
     jump_route: Route<u64>,
     dismiss: BoundAction,
 ) {
     if !state.open {
         return;
     }
+    let scrim = key("kode/lsp/peek/scrim");
+    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    writer.on_click(dismiss);
     let node = key("kode/lsp/peek");
     writer.begin_container(node, styles.card);
+    writer.on_click(command_action(context, Command::Noop));
+    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
     if let Ok(ov) = LayoutOverride::new_checked(
         0.0,
         PEEK_CARD_HEIGHT_PX,
@@ -99,29 +105,33 @@ pub(crate) fn emit_peek_popup(
     ) {
         writer.set_layout_override(ov);
     }
-    writer.text_styled(node.child(1), context.styles.text.title, &state.title);
-    let close_label = crate::workbench_app::i18n::tr("common-close");
-    text_button(
-        writer,
-        node.child(2),
-        context.styles.shell.controls.button_for(&close_label, false),
-        &close_label,
-        context.styles.text.body,
-        dismiss,
-    );
-    for (idx, loc) in state.locations.iter().take(12).enumerate() {
+    writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
+        writer.text_styled(node.child(1).child(1), context.styles.text.title, &state.title);
+        let close_label = crate::workbench_app::i18n::tr("common-close");
+        text_button(
+            writer,
+            node.child(1).child(2),
+            context.styles.shell.controls.button_for(&close_label, false),
+            &close_label,
+            context.styles.text.body,
+            dismiss,
+        );
+    });
+    for (idx, loc) in state.locations.iter().take(7).enumerate() {
         let row = node.child(10 + idx as u64);
         let row_style = if idx == state.selected {
             styles.completion_row_selected
         } else {
             styles.completion_row
         };
-        let label = format!("{}:{}:{}", loc.path, loc.line, loc.col);
+        let short = format_rename_preview_path(&loc.path, context.workspace_root, 38);
+        let label = format!("{short}:{}:{}", loc.line, loc.col);
         writer.begin_container(row, row_style);
         writer.on_click(jump_route.bind(idx as u64));
         writer.text_styled(row.child(1), styles.row_ink, &label);
         writer.end();
     }
+    writer.end();
     writer.end();
 }
 
@@ -304,7 +314,8 @@ pub(crate) fn emit_workspace_symbols_popup(
             } else {
                 styles.completion_row
             };
-            let loc = format!("{}  {}:{}", sym.kind_label, sym.path, sym.line);
+            let short = format_rename_preview_path(&sym.path, context.workspace_root, 30);
+            let loc = format!("{}  {}:{}", sym.kind_label, short, sym.line);
             writer.begin_container(row, row_style);
             writer.on_click(jump_route.bind(idx as u64));
             writer.text_styled(row.child(1), styles.row_ink, &sym.name);

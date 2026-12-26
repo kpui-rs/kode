@@ -427,7 +427,17 @@ fn intern_completion_row(
     setup
         .intern_style(
             StyleEntry::new()
-                .with_layout(row(grow(), Sizing::Fixed(sp.s24()), Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()), AlignItems::Center).with_gap(sp.s8()).with_justify_content(JustifyContent::SpaceBetween))
+                .with_layout(
+                    row(
+                        grow(),
+                        Sizing::Fixed(sp.s24()),
+                        Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
+                        AlignItems::Center,
+                    )
+                    .with_gap(sp.s8())
+                    .with_justify_content(JustifyContent::SpaceBetween)
+                    .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
+                )
                 .with_paint(PaintStyle::new().with_background(ColorVal::literal(base_bg)).with_foreground(ColorVal::literal(base_fg)).with_corner_radii(Corners::all(rad.sm())).with_font_size(fs.sm()))
                 .with_variants(variants)
                 .with_cursor(CursorIcon::Pointer)
