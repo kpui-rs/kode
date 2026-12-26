@@ -1,0 +1,149 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! End-to-end deterministic Domain B LSP integration tests over [`MockLspServer`] (zero `serde_json`).
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use kode_core::services::WorkspaceTrust;
+use kode_lsp::{
+    CRASH_BACKOFF_MS, CompletionEditItem, CompletionSuppressed, CrashDecision, DiscoveredServer,
+    DiscoverySource, HubAcquireOutcome, InlayHintItem, InlayHintKind, LspDocumentSymbol, LspHub,
+    LspLifecycleState, LspTransport, MockLspServer, TextEdit, Utf8Position, Utf8Range,
+    expand_snippet_stops, hints_for_line,
+};
+
+use super::LspIntegration;
+use crate::workbench_app::lsp_bridge::{LspBridge, RenamePreviewState};
+
+fn make_item(label: &str, new_text: &str) -> CompletionEditItem {
+    let range = Utf8Range::new(Utf8Position::new(0, 0), Utf8Position::new(0, 2))
+        .unwrap_or_else(|e| panic!("range failed: {e:?}"));
+    CompletionEditItem::with_primary_edit(label, TextEdit::new(range, new_text))
+}
+
+#[test]
+fn mock_lsp_handshake_ranking_ime_isolation_and_snippets() {
+    let (transport, mut server) = MockLspServer::start();
+    let dyn_transport: std::sync::Arc<dyn LspTransport> = transport;
+
+    let mut lsp = LspIntegration::new(WorkspaceTrust::Trusted).unwrap_or_else(|e| panic!("{e}"));
+    lsp.attach_and_initialize("mock-lsp", dyn_transport, Some("file:///workspace"))
+        .unwrap_or_else(|e| panic!("initialize failed: {e}"));
+    assert!(matches!(lsp.status, super::LspServerStatus::Running(ref n) if n == "mock-lsp"));
+
+    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    let items = vec![
+        make_item("greet_loud", "greet_loud(${1:name})$0"),
+        make_item("greet", "greet(${1:name})$0"),
+        make_item("unrelated", "unrelated"),
+    ];
+
+    // Strict IME composition isolation suppresses completion opening.
+    assert_eq!(
+        bridge.request_ranked_completion(items.clone(), "greet", true),
+        Err(CompletionSuppressed::ImeComposing)
+    );
+    assert!(!bridge.completion().is_open());
+
+    // Exact match ranks ahead of longer prefix match; non-matching items are filtered.
+    bridge
+        .request_ranked_completion(items, "greet", false)
+        .unwrap_or_else(|e| panic!("completion open failed: {e:?}"));
+    assert!(bridge.completion().is_open());
+    assert_eq!(bridge.completion().visible_items().len(), 2);
+    assert_eq!(bridge.completion().visible_items()[0].label, "greet");
+
+    let (expanded, stops) = expand_snippet_stops("greet(${1:name})$0");
+    assert_eq!(expanded, "greet(name)");
+    assert_eq!(stops.len(), 2);
+    assert_eq!(stops[0].index, 1);
+    assert_eq!(stops[1].index, 0);
+
+    server.simulate_crash();
+    lsp.stop_external_server();
+    server.stop();
+}
+
+#[test]
+fn inlay_hints_document_symbols_rename_preview_and_hub_crash_backoff() {
+    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    let hints = vec![
+        InlayHintItem {
+            line: 2,
+            col: 11,
+            label: ": &str".to_owned(),
+            kind: InlayHintKind::Type,
+            padding_left: false,
+            padding_right: false,
+        },
+        InlayHintItem {
+            line: 5,
+            col: 11,
+            label: "name: ".to_owned(),
+            kind: InlayHintKind::Parameter,
+            padding_left: false,
+            padding_right: true,
+        },
+    ];
+    bridge.intel_mut().set_inlay_hints(1, hints.clone());
+    assert_eq!(hints_for_line(&hints, 2)[0].label, ": &str");
+    assert_eq!(bridge.intel().inlay_hints_for_line(5)[0].label, "name: ");
+
+    bridge.intel_mut().set_document_symbols(
+        2,
+        vec![LspDocumentSymbol {
+            name: "Greeter".to_owned(),
+            kind: "struct".to_owned(),
+            line: 1,
+            col: 8,
+            children: vec![LspDocumentSymbol {
+                name: "greet".to_owned(),
+                kind: "method".to_owned(),
+                line: 3,
+                col: 8,
+                children: Vec::new(),
+            }],
+        }],
+    );
+    assert_eq!(bridge.intel().document_symbols[0].name, "Greeter");
+    assert_eq!(bridge.intel().document_symbols[0].children[0].name, "greet");
+    assert!(RenamePreviewState::should_open_dialog(2));
+    assert!(!RenamePreviewState::should_open_dialog(1));
+
+    let mut hub = LspHub::new();
+    let root = PathBuf::from("/workspace");
+    let server_desc = DiscoveredServer {
+        server_name: "mock-lsp".to_owned(),
+        languages: vec!["rust".to_owned()],
+        resolved_path: PathBuf::from("/bin/mock-lsp"),
+        args: Vec::new(),
+        source: DiscoverySource::PathLookup,
+    };
+    let key = match hub.acquire_with_trust(&server_desc, &root, WorkspaceTrust::Trusted, "", "") {
+        HubAcquireOutcome::Acquired(k) => k,
+        HubAcquireOutcome::NeedsConsent(prompt) => {
+            hub.trust_gate_mut().grant_consent(&prompt);
+            match hub.acquire_with_trust(&server_desc, &root, WorkspaceTrust::Trusted, "", "") {
+                HubAcquireOutcome::Acquired(k) => k,
+                other => panic!("expected acquired after consent, got {other:?}"),
+            }
+        }
+        other => panic!("expected trusted mock-lsp acquire, got {other:?}"),
+    };
+    for (idx, expected_ms) in CRASH_BACKOFF_MS.iter().enumerate() {
+        assert_eq!(
+            hub.record_crash(&key),
+            CrashDecision::RetryAfter {
+                attempt: idx + 1,
+                delay: Duration::from_millis(*expected_ms),
+            }
+        );
+    }
+    assert_eq!(hub.record_crash(&key), CrashDecision::Exhausted);
+    assert!(matches!(
+        hub.entry(&key).map(|e| &e.state),
+        Some(LspLifecycleState::Failed { .. })
+    ));
+}

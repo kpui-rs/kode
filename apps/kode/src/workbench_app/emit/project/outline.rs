@@ -60,10 +60,30 @@ pub(crate) const fn symbol_kind_icon(kind: &str) -> KodeIcon {
     }
 }
 
+/// Converts a decoded hierarchical LSP symbol tree into persistent `OutlineNode` entries.
+fn convert_lsp_symbols(symbols: &[kode_lsp::LspDocumentSymbol], prefix: &str) -> Vec<OutlineNode> {
+    symbols
+        .iter()
+        .enumerate()
+        .map(|(idx, sym)| {
+            let id = format!("{prefix}/{}::{}@{}:{}", sym.kind, sym.name, sym.line, idx);
+            let children = convert_lsp_symbols(&sym.children, &id);
+            OutlineNode {
+                id,
+                name: sym.name.clone(),
+                kind: sym.kind.clone(),
+                line: sym.line,
+                col: sym.col,
+                children,
+            }
+        })
+        .collect()
+}
+
 /// Emits the live Structure/Outline dock using `OutlineState`, dynamic width ellipsis, and `LSP`/`AST` badge.
 pub(crate) fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/outline");
-    let nodes: Vec<OutlineNode> = context
+    let local_nodes: Vec<OutlineNode> = context
         .view
         .outline
         .iter()
@@ -78,7 +98,16 @@ pub(crate) fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>)
         })
         .collect();
     let mut state = OutlineState::default();
-    state.apply_local_symbols(1, nodes);
+    state.apply_local_symbols(1, local_nodes);
+    if let Some(bridge) = context.lsp_bridge {
+        let intel = bridge.intel();
+        state.filter_query.clone_from(&intel.outline_filter);
+        state.collapsed_ids.clone_from(&intel.outline_collapsed);
+        if !intel.document_symbols.is_empty() {
+            let lsp_nodes = convert_lsp_symbols(&intel.document_symbols, "lsp");
+            state.apply_lsp_symbols(intel.symbols_doc_rev.max(1), lsp_nodes);
+        }
+    }
     let rows = state.flatten_visible(Some(context.view.cursor_line));
     let visible_rows = context.view.pane_heights.side_panel_visible_rows(
         context.view.pane_heights.outline_px,

@@ -6,17 +6,21 @@
 mod builtin_servers;
 mod client;
 mod codec;
+mod completion_rank;
 mod completion_tx;
 mod diagnostics;
 mod diagnostics_merge;
 mod diagnostics_proj;
 mod discovery;
+mod document_symbols;
 mod error;
 mod features;
 mod fence;
 mod framing;
 mod hover_nav;
 mod hub;
+mod inlay_hints;
+mod mock_server;
 mod position;
 mod protocol;
 mod session;
@@ -32,6 +36,9 @@ pub use builtin_servers::{
 };
 pub use client::JsonRpcClient;
 pub use codec::{LspCodec, canonicalize_file_uri, path_to_canonical_uri};
+pub use completion_rank::{
+    SnippetTabstop, completion_fuzzy_score, expand_snippet_stops, rank_completion_items,
+};
 pub use completion_tx::{
     CompletionEditItem, CompletionEditMode, CompletionPopupState, CompletionSuppressed,
     CompletionTransaction, decode_completion_edit_items, plan_completion_transaction,
@@ -45,6 +52,9 @@ pub use diagnostics_proj::{
 pub use discovery::{
     DiscoveredServer, DiscoverySource, LspLaunchDecision, LspServerConfig, LspTrustGate,
     LspTrustPrompt, discover_lsp_servers, discover_lsp_servers_in_path,
+};
+pub use document_symbols::{
+    LspDocumentSymbol, MAX_DOCUMENT_SYMBOLS, decode_document_symbols, symbol_kind_label,
 };
 pub use error::{FrameError, LspError};
 pub use features::{
@@ -65,6 +75,8 @@ pub use hub::{
     LspLifecycleState, MAX_CRASH_RETRIES, SHUTDOWN_TIMEOUT_MS, ServerCapabilitiesSummary,
     SyncFlushMode, TextDocumentSyncKind, parse_capabilities_summary,
 };
+pub use inlay_hints::{InlayHintItem, InlayHintKind, MAX_INLAY_HINTS, decode_inlay_hints, hints_for_line};
+pub use mock_server::MockLspServer;
 pub use kode_core::services::{CancellationToken, DocumentId, RequestId};
 pub use position::{PositionCodec, PositionEncodingKind, PositionError};
 pub use protocol::{

@@ -492,3 +492,7 @@ impl Drop for LspIntegration {
 #[cfg(test)]
 #[path = "lsp/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "lsp/tests_full_loop.rs"]
+mod tests_full_loop;
