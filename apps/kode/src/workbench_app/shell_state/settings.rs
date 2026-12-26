@@ -199,9 +199,9 @@ impl SettingsState {
             Self::default().with_file_path(path.to_path_buf())
         } else {
             Self::load_from_file(path).unwrap_or_else(|error| {
-                let bak = crate::ops_recovery::recover_corrupt_settings_file(path, &error);
+                let _ = crate::ops_recovery::recover_corrupt_settings_file(path, &error);
                 let mut fb = Self::default().with_file_path(path.to_path_buf());
-                fb.load_failed = bak.is_none();
+                fb.load_failed = true;
                 fb.last_error = Some(error);
                 fb
             })

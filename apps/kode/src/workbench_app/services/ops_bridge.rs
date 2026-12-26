@@ -83,7 +83,7 @@ mod tests {
         set_safe_mode(true);
         record_log(LogLevel::Info, "safe-mode", "safe mode test");
         let loaded = SettingsState::load_from_startup_path(&cfg);
-        assert!(!loaded.load_failed, "recovered settings must not stay locked");
+        assert!(loaded.load_failed, "corrupt settings stay write-locked to preserve original bytes");
         assert!(!loaded.plugins_auto_activate, "safe mode disables plugin auto-activate");
         assert!(dir.join("settings.jsonc.corrupt.bak").is_file());
 
