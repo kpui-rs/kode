@@ -1,0 +1,246 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Real `kode_git` executors for Commit panel Stash Save/Pop and active-file Commit History.
+
+use std::path::Path;
+
+use kode_core::i18n::ArgValue;
+use kode_git::{
+    GitCliRepo, StashPopOutcome, StashSaveOptions, file_history, list_stashes, pop_stash,
+    save_stash,
+};
+
+use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::messages::WorkbenchState;
+
+/// Opens a `GitCliRepo` handle rooted at the active workbench workspace directory.
+fn open_workspace_repo(state: &WorkbenchState) -> Result<GitCliRepo, String> {
+    let root = state
+        .controller
+        .try_borrow()
+        .map_err(|_| tr("git-repo-unavailable"))?
+        .workspace_root_str();
+    GitCliRepo::open(Path::new(&root)).map_err(|err| err.to_string())
+}
+
+/// Refreshes the cached stash summary list shown inside the Commit panel `Stashes` drawer.
+pub(super) fn refresh_stash_entries(state: &mut WorkbenchState) {
+    let entries = open_workspace_repo(state)
+        .ok()
+        .and_then(|repo| list_stashes(&repo).ok())
+        .unwrap_or_default();
+    state.shell.commit_drawers.stash_entries = entries
+        .into_iter()
+        .take(20)
+        .map(|entry| {
+            let msg = if entry.message.is_empty() {
+                entry.branch
+            } else {
+                entry.message
+            };
+            format!("{} · {msg}", entry.selector)
+        })
+        .collect();
+}
+
+/// Saves dirty and untracked working-tree edits into a new Git stash entry.
+pub(super) fn save_current_stash(state: &mut WorkbenchState) -> Result<(), String> {
+    let repo = open_workspace_repo(state)?;
+    let opts = StashSaveOptions {
+        message: tr("git-stash-default-msg"),
+        include_untracked: true,
+        keep_index: false,
+    };
+    save_stash(&repo, &opts)
+        .map_err(|err| tr_args("git-stash-failed", &[("err", ArgValue::Str(&err.to_string()))]))?;
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.refresh_git_state();
+    }
+    refresh_stash_entries(state);
+    state.shell.commit_drawers.stashes_open = true;
+    state.shell.notice = Some(tr("git-stash-saved"));
+    Ok(())
+}
+
+/// Pops `stash@{0}` with dirty-worktree preflight so conflicting stashes are never dropped.
+pub(super) fn pop_latest_stash(state: &mut WorkbenchState) -> Result<(), String> {
+    let repo = open_workspace_repo(state)?;
+    let existing = list_stashes(&repo)
+        .map_err(|err| tr_args("git-stash-failed", &[("err", ArgValue::Str(&err.to_string()))]))?;
+    let Some(top) = existing.first() else {
+        refresh_stash_entries(state);
+        state.shell.notice = Some(tr("git-stash-empty"));
+        return Ok(());
+    };
+    let outcome = pop_stash(&repo, &top.selector, true)
+        .map_err(|err| tr_args("git-stash-failed", &[("err", ArgValue::Str(&err.to_string()))]))?;
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.refresh_git_state();
+    }
+    refresh_stash_entries(state);
+    match outcome {
+        StashPopOutcome::Applied => {
+            state.shell.notice = Some(tr("git-stash-popped"));
+        }
+        StashPopOutcome::DirtyPreflightBlocked { overlapping_paths } => {
+            let paths = overlapping_paths.join(", ");
+            state.shell.notice = Some(tr_args(
+                "git-stash-blocked",
+                &[("paths", ArgValue::Str(&paths))],
+            ));
+        }
+        StashPopOutcome::ConflictPreservedStash { conflict_paths, .. } => {
+            let paths = conflict_paths.join(", ");
+            state.shell.notice = Some(tr_args(
+                "git-stash-conflict",
+                &[("paths", ArgValue::Str(&paths))],
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Loads bounded `git log --follow` history for the active editor file into `Recent History`.
+pub(super) fn load_active_file_history(state: &mut WorkbenchState) -> Result<(), String> {
+    let rel_path = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_display_path())
+        .unwrap_or_default();
+    if rel_path.is_empty() {
+        state.shell.commit_drawers.file_history_entries.clear();
+        state.shell.notice = Some(tr("git-file-history-empty"));
+        return Ok(());
+    }
+    let repo = open_workspace_repo(state)?;
+    let entries = file_history(&repo, &rel_path, 20)
+        .map_err(|err| err.to_string())?;
+    let count = entries.len();
+    state.shell.commit_drawers.file_history_entries = entries
+        .into_iter()
+        .map(|entry| format!("{} · {} · {}", entry.short_oid, entry.author, entry.subject))
+        .collect();
+    state.shell.commit_drawers.recent_open = true;
+    state.shell.notice = if count == 0 {
+        Some(tr("git-file-history-empty"))
+    } else {
+        Some(tr_args(
+            "git-file-history-loaded",
+            &[("count", ArgValue::Int(count as i64))],
+        ))
+    };
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
+    use crate::workbench_app::messages::WorkbenchState;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .status()
+            .unwrap_or_else(|e| panic!("git {args:?} failed: {e}"));
+        assert!(status.success(), "git {args:?} exited {status}");
+    }
+
+    fn make_repo_state(tag: &str) -> (std::path::PathBuf, WorkbenchState) {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-p7-3a-git-{tag}-{nanos}"));
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        git(&dir, &["init", "-b", "main"]);
+        git(&dir, &["config", "core.autocrlf", "false"]);
+        git(&dir, &["config", "user.email", "kode-test@example.com"]);
+        git(&dir, &["config", "user.name", "Kode Test"]);
+        fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
+        git(&dir, &["add", "main.rs"]);
+        git(&dir, &["commit", "-m", "initial commit"]);
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("main.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        let state = WorkbenchState::new(
+            std::rc::Rc::new(std::cell::RefCell::new(wb)),
+            kpui::prelude::WindowId::new(0, std::num::NonZeroU32::MIN),
+        );
+        (dir, state)
+    }
+
+    #[test]
+    fn stash_save_pop_and_file_history_round_trip_on_real_repo() {
+        let (dir, mut state) = make_repo_state("stash");
+        fs::write(dir.join("main.rs"), "fn main() { println!(\"wip\"); }\n")
+            .unwrap_or_else(|e| panic!("modify: {e}"));
+
+        save_current_stash(&mut state).unwrap_or_else(|e| panic!("save stash: {e}"));
+        assert_eq!(state.shell.commit_drawers.stash_entries.len(), 1);
+        assert!(state.shell.commit_drawers.stashes_open);
+        assert_eq!(fs::read_to_string(dir.join("main.rs")).unwrap_or_default(), "fn main() {}\n");
+
+        pop_latest_stash(&mut state).unwrap_or_else(|e| panic!("pop stash: {e}"));
+        assert!(state.shell.commit_drawers.stash_entries.is_empty());
+        assert!(
+            fs::read_to_string(dir.join("main.rs"))
+                .unwrap_or_default()
+                .contains("wip")
+        );
+
+        load_active_file_history(&mut state).unwrap_or_else(|e| panic!("file history: {e}"));
+        assert_eq!(state.shell.commit_drawers.file_history_entries.len(), 1);
+        assert!(state.shell.commit_drawers.file_history_entries[0].contains("initial commit"));
+
+        assert_eq!(CommitE2Msg::decode(CommitE2Msg::StashSave.encode()), CommitE2Msg::StashSave);
+        assert_eq!(CommitE2Msg::decode(CommitE2Msg::StashPop.encode()), CommitE2Msg::StashPop);
+        assert_eq!(CommitE2Msg::decode(CommitE2Msg::FileHistory.encode()), CommitE2Msg::FileHistory);
+        assert_eq!(CommitE2Msg::decode(CommitE2Msg::ToggleBlame.encode()), CommitE2Msg::ToggleBlame);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_hunk_op_stages_only_selected_hunk_leaving_sibling_unstaged() {
+        let (dir, mut state) = make_repo_state("single-hunk");
+        let base = "l1\nl2_old\nl3\nl4\nl5\nl6\nl7\nl8_old\nl9\n";
+        let edited = "l1\nl2_new\nl3\nl4\nl5\nl6\nl7\nl8_new\nl9\n";
+        fs::write(dir.join("main.rs"), base).unwrap_or_else(|e| panic!("write base: {e}"));
+        git(&dir, &["add", "main.rs"]);
+        git(&dir, &["commit", "-m", "base lines"]);
+        fs::write(dir.join("main.rs"), edited).unwrap_or_else(|e| panic!("write edited: {e}"));
+
+        let snap = crate::workbench_app::emit::editor::gutter_diff::compute_gutter_snapshot(1, 1, base, edited);
+        assert_eq!(snap.hunks().len(), 2, "expected two distinct hunks");
+        state.shell.w6.git_gutter = Some(snap);
+        state.shell.w6.gutter_popup_hunk = Some(0);
+
+        crate::workbench_app::messages::chrome_layout::reduce_gutter_popup_op(&mut state, 4);
+
+        let staged_out = Command::new("git")
+            .current_dir(&dir)
+            .args(["diff", "--cached"])
+            .output()
+            .unwrap_or_else(|e| panic!("git diff --cached: {e}"));
+        let staged = String::from_utf8_lossy(&staged_out.stdout);
+        assert!(staged.contains("+l2_new"), "hunk 0 must be staged: {staged}");
+        assert!(!staged.contains("+l8_new"), "hunk 1 must NOT be staged: {staged}");
+
+        let unstaged_out = Command::new("git")
+            .current_dir(&dir)
+            .args(["diff"])
+            .output()
+            .unwrap_or_else(|e| panic!("git diff: {e}"));
+        let unstaged = String::from_utf8_lossy(&unstaged_out.stdout);
+        assert!(!unstaged.contains("+l2_new"), "hunk 0 must no longer be unstaged: {unstaged}");
+        assert!(unstaged.contains("+l8_new"), "hunk 1 must stay unstaged: {unstaged}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

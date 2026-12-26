@@ -392,3 +392,24 @@ git-rebase-plan-validated = 交互式变基计划已验证（{ $count } 个提�
 # WP-P5-HYGIENE
 git-no-repo = 无仓库
 git-repo-unavailable = Git 仓库不可用
+
+# WP-P7-3A-GIT-UI
+git-hunk-label = Git 变更块
+git-toolbar-blame = 切换行内 Git Blame
+git-drawer-stashes-count = 储藏 ({ $count })
+git-stash-save = 保存储藏
+git-stash-default-msg = Kode 储藏
+git-stash-pop = 弹出储藏
+git-stash-saved = 已将工作区变更保存到储藏
+git-stash-popped = 已应用并移除 stash@{0}
+git-stash-empty = 没有可弹出的储藏记录
+git-stash-blocked = 本地未提交修改与储藏文件重叠，已阻止弹出：{ $paths }
+git-stash-conflict = 弹出储藏时出现冲突，已保留储藏记录：{ $paths }
+git-stash-failed = 储藏操作失败：{ $err }
+git-file-history-btn = 文件历史
+git-file-history-empty = 当前文件暂无提交历史
+git-file-history-loaded = 已加载当前文件的 { $count } 条提交记录
+git-tree-stage-toggle = 切换暂存
+git-tree-open-file = 打开文件
+git-tree-gitignore = 添加到 .gitignore
+git-tree-discard = 放弃修改

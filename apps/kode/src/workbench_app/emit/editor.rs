@@ -381,7 +381,10 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         row.node.child(1),
         context.editor_font_tier.gutter,
         |writer| {
-            if let Some(status) = row.git_status { gutter_bars::emit_gutter_bar(writer, row.node.child(7), status, row.hl_styles); }
+            if let Some(status) = row.git_status {
+                let act = gutter_diff::gutter_bar_click_action(context, row.line_number);
+                gutter_bars::emit_gutter_bar_clickable(writer, row.node.child(7), status, row.hl_styles, act);
+            }
             if context.shell.w6.blame_visible && let Some((_, info, now_secs)) = context.shell.w6.blame_lines.iter().find(|(ln, _, _)| *ln == row.line_number) {
                 blame_ui::emit_gutter_blame_cell(writer, context, row.node.child(9), info, *now_secs);
             }

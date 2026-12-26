@@ -305,9 +305,14 @@ fn emit_file_row(
     let state = entry.stage_state();
     let check_style = checkbox_style(context, state);
     let status = entry_file_status(entry);
+    let stage_lbl = tr("git-tree-stage-toggle");
+    let open_lbl = tr("git-tree-open-file");
+    let gitignore_lbl = tr("git-tree-gitignore");
+    let discard_lbl = tr("git-tree-discard");
     writer.container(row, context.styles.shell.dock.tree_row, |writer| {
         writer.begin_container(row.child(1), context.styles.shell.frame.topbar_group);
         writer.on_click(context.routes.toggle_stage_file.bind(path_id));
+        writer.a11y(kpui::prelude::SemanticRole::Button, &stage_lbl);
         writer.text_static(row.child(2), check_style, state.glyph());
         writer.end();
 
@@ -324,16 +329,17 @@ fn emit_file_row(
         writer.end();
 
         writer.text_static(row.child(6), git_style(context, status), entry.badge());
-        super::super::super::common::icon_button(
+        super::super::super::common::icon_button_a11y(
             writer,
             row.child(8),
             context.styles.shell.git_diff.diff_icon_btn,
             IconId::File,
             context.styles.text.dim,
             context.routes.open_file.bind(path_id),
+            (kpui::prelude::SemanticRole::Button, &open_lbl),
         );
         if entry.is_untracked() {
-            super::super::super::common::icon_button(
+            super::super::super::common::icon_button_a11y(
                 writer,
                 row.child(9),
                 context.styles.shell.git_diff.diff_icon_btn,
@@ -343,16 +349,18 @@ fn emit_file_row(
                     .routes
                     .commit_e2
                     .bind(super::actions::CommitE2Msg::AddToGitignore(path_id).encode()),
+                (kpui::prelude::SemanticRole::Button, &gitignore_lbl),
             );
         }
         if state != StageCheckState::Conflict {
-            super::super::super::common::icon_button(
+            super::super::super::common::icon_button_a11y(
                 writer,
                 row.child(7),
                 context.styles.shell.git_diff.diff_icon_btn,
                 IconId::Trash,
                 context.styles.text.muted,
                 context.routes.extra_w9.commit_discard_file.bind(path_id),
+                (kpui::prelude::SemanticRole::Button, &discard_lbl),
             );
         }
     });

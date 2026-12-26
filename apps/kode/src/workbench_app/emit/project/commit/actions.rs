@@ -32,6 +32,13 @@ pub(crate) enum CommitE2Msg {
     ClosePushPreview,
     ConfirmPushPreview,
     AddToGitignore(u64),
+    ToggleStashesDrawer,
+    ToggleWorktreesDrawer,
+    ToggleRecentDrawer,
+    StashSave,
+    StashPop,
+    FileHistory,
+    ToggleBlame,
     Noop,
 }
 
@@ -53,6 +60,13 @@ impl CommitE2Msg {
             Self::ClosePushPreview => 12,
             Self::ConfirmPushPreview => 13,
             Self::AddToGitignore(id) => 14 | (id << 8),
+            Self::ToggleStashesDrawer => 15,
+            Self::ToggleWorktreesDrawer => 16,
+            Self::ToggleRecentDrawer => 17,
+            Self::StashSave => 18,
+            Self::StashPop => 19,
+            Self::FileHistory => 20,
+            Self::ToggleBlame => 21,
             Self::Noop => 0,
         }
     }
@@ -76,6 +90,13 @@ impl CommitE2Msg {
             12 => Self::ClosePushPreview,
             13 => Self::ConfirmPushPreview,
             14 => Self::AddToGitignore(arg),
+            15 => Self::ToggleStashesDrawer,
+            16 => Self::ToggleWorktreesDrawer,
+            17 => Self::ToggleRecentDrawer,
+            18 => Self::StashSave,
+            19 => Self::StashPop,
+            20 => Self::FileHistory,
+            21 => Self::ToggleBlame,
             _ => Self::Noop,
         }
     }
@@ -139,6 +160,36 @@ pub(crate) fn reduce_commit_e2(
         }
         CommitE2Msg::ConfirmPushPreview => confirm_push_preview(state),
         CommitE2Msg::AddToGitignore(path_id) => append_to_gitignore(state, path_id),
+        CommitE2Msg::ToggleStashesDrawer => {
+            state.shell.commit_drawers.stashes_open = !state.shell.commit_drawers.stashes_open;
+            if state.shell.commit_drawers.stashes_open {
+                super::stash_history::refresh_stash_entries(state);
+            }
+            Ok(())
+        }
+        CommitE2Msg::ToggleWorktreesDrawer => {
+            state.shell.commit_drawers.worktrees_open = !state.shell.commit_drawers.worktrees_open;
+            Ok(())
+        }
+        CommitE2Msg::ToggleRecentDrawer => {
+            state.shell.commit_drawers.recent_open = !state.shell.commit_drawers.recent_open;
+            if state.shell.commit_drawers.recent_open
+                && state.shell.commit_drawers.file_history_entries.is_empty()
+            {
+                let _ = super::stash_history::load_active_file_history(state);
+            }
+            Ok(())
+        }
+        CommitE2Msg::StashSave => super::stash_history::save_current_stash(state),
+        CommitE2Msg::StashPop => super::stash_history::pop_latest_stash(state),
+        CommitE2Msg::FileHistory => super::stash_history::load_active_file_history(state),
+        CommitE2Msg::ToggleBlame => {
+            state.shell.w6.blame_visible = !state.shell.w6.blame_visible;
+            if state.shell.w6.blame_visible {
+                crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None);
+            }
+            Ok(())
+        }
         CommitE2Msg::Noop => Ok(()),
     }
 }

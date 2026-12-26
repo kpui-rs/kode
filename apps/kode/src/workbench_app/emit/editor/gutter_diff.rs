@@ -257,10 +257,24 @@ pub(crate) fn emit_gutter_diff_popup_if_open(
     let actions = GutterPopupActions {
         prev_hunk: Some(context.routes.w10.gutter_popup_op.bind(0)),
         next_hunk: Some(context.routes.w10.gutter_popup_op.bind(1)),
+        stage_hunk: Some(context.routes.w10.gutter_popup_op.bind(4)),
         revert_hunk: Some(context.routes.w10.gutter_popup_op.bind(2)),
         show_full_diff: Some(context.routes.command.bind(Command::OpenGitLog.raw())),
     };
     emit_gutter_popup(writer, context, node, hunk, hunk_idx, snap.hunks().len(), actions);
+}
+
+/// Resolves the click binding opening the Word-Diff popover for the hunk covering `line_number`.
+pub(crate) fn gutter_bar_click_action(
+    context: &RenderContext<'_>,
+    line_number: u64,
+) -> Option<kpui::prelude::BoundAction> {
+    active_git_gutter(context)?
+        .hunks()
+        .iter()
+        .enumerate()
+        .find(|(_, h)| line_number >= h.start_line && line_number <= h.end_line)
+        .map(|(idx, _)| context.routes.w10.gutter_popup_op.bind(1000 + idx as u64))
 }
 
 fn active_repo_rel_path(state: &WorkbenchState) -> Option<(PathBuf, String)> {

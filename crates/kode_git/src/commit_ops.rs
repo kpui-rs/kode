@@ -233,3 +233,129 @@ fn run_git(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<Stri
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
+
+/// Stages exactly one diff hunk into the Git index without touching sibling hunks in the same file.
+///
+/// Generates a zero-context unified diff (`-U0`) so `git apply --cached --unidiff-zero` applies
+/// only the selected hunk, matching first by `(removed_lines, added_lines)` and falling back to
+/// `hunk_index`.
+pub fn stage_single_hunk(
+    repo: &GitCliRepo,
+    rel_path: &str,
+    hunk_index: usize,
+    removed_lines: &[String],
+    added_lines: &[String],
+) -> Result<(), GitError> {
+    let trimmed = rel_path.trim().replace('\\', "/");
+    if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.starts_with('-') {
+        return Err(GitError::CommandFailed {
+            command: "git stage hunk",
+            status: None,
+            stderr: "invalid relative path".to_owned(),
+        });
+    }
+    let full_diff = run_git(
+        repo,
+        &["diff", "-U0", "--no-ext-diff", "--no-color", "--", &trimmed],
+        "git diff -U0",
+    )?;
+    let patch = extract_matching_hunk_patch(&full_diff, hunk_index, removed_lines, added_lines)
+        .ok_or_else(|| GitError::CommandFailed {
+            command: "git stage hunk",
+            status: None,
+            stderr: "requested hunk not found in working tree diff".to_owned(),
+        })?;
+    apply_cached_patch(repo, &patch)
+}
+
+fn extract_matching_hunk_patch(
+    full_diff: &str,
+    hunk_index: usize,
+    removed_lines: &[String],
+    added_lines: &[String],
+) -> Option<String> {
+    let mut header = Vec::new();
+    let mut hunks: Vec<Vec<&str>> = Vec::new();
+    for line in full_diff.lines() {
+        if line.starts_with("@@ ") {
+            hunks.push(vec![line]);
+        } else if let Some(current) = hunks.last_mut() {
+            current.push(line);
+        } else {
+            header.push(line);
+        }
+    }
+    if hunks.is_empty() {
+        return None;
+    }
+    let selected = hunks
+        .iter()
+        .find(|lines| hunk_body_matches(lines, removed_lines, added_lines))
+        .or_else(|| hunks.get(hunk_index))?;
+    let mut out = String::new();
+    for line in header.iter().chain(selected.iter()) {
+        out.push_str(line);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+fn hunk_body_matches(hunk: &[&str], removed_lines: &[String], added_lines: &[String]) -> bool {
+    let mut rem = Vec::new();
+    let mut add = Vec::new();
+    for line in hunk.iter().skip(1) {
+        if let Some(rest) = line.strip_prefix('-') {
+            rem.push(rest);
+        } else if let Some(rest) = line.strip_prefix('+') {
+            add.push(rest);
+        }
+    }
+    let rem_eq = rem.len() == removed_lines.len()
+        && rem.iter().zip(removed_lines).all(|(a, b)| *a == b.as_str());
+    let add_eq = add.len() == added_lines.len()
+        && add.iter().zip(added_lines).all(|(a, b)| *a == b.as_str());
+    rem_eq && add_eq
+}
+
+fn apply_cached_patch(repo: &GitCliRepo, patch: &str) -> Result<(), GitError> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut cmd = Command::new("git");
+    hide_console_window(&mut cmd);
+    let mut child = cmd
+        .current_dir(repo.worktree_dir())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["apply", "--cached", "--unidiff-zero", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| GitError::CommandFailed {
+            command: "git apply --cached",
+            status: None,
+            stderr: redact_sensitive_text(&err.to_string()),
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(patch.as_bytes())
+            .map_err(|err| GitError::CommandFailed {
+                command: "git apply --cached",
+                status: None,
+                stderr: redact_sensitive_text(&err.to_string()),
+            })?;
+    }
+    let output = child.wait_with_output().map_err(|err| GitError::CommandFailed {
+        command: "git apply --cached",
+        status: None,
+        stderr: redact_sensitive_text(&err.to_string()),
+    })?;
+    if !output.status.success() {
+        return Err(GitError::CommandFailed {
+            command: "git apply --cached",
+            status: output.status.code(),
+            stderr: redact_sensitive_text(&String::from_utf8_lossy(&output.stderr)),
+        });
+    }
+    Ok(())
+}

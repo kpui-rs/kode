@@ -154,7 +154,7 @@ impl GitGutterSnapshot {
     }
 
     /// Returns the matching hunk containing `line_number` when `(doc_rev, repo_gen)` matches.
-    #[allow(dead_code, reason = "Queried when clicking a 3px Git gutter bar")]
+    #[cfg(test)]
     pub(crate) fn hunk_for_line(
         &self,
         active_doc_rev: u64,
@@ -221,15 +221,32 @@ pub(crate) const fn style_for_status(
     }
 }
 
+/// Emits one slim gutter indicator bar next to the line number, optionally opening its hunk popover.
+pub(crate) fn emit_gutter_bar_clickable(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    status: GitLineStatus,
+    styles: &EditorHighlightStyles,
+    on_click: Option<kpui::prelude::BoundAction>,
+) {
+    writer.begin_container(node, style_for_status(status, styles));
+    if let Some(action) = on_click {
+        writer.on_click(action);
+        let label = crate::workbench_app::i18n::tr("git-hunk-label");
+        writer.a11y(kpui::prelude::SemanticRole::Button, &label);
+    }
+    writer.end();
+}
+
 /// Emits one slim gutter indicator bar next to the line number.
+#[allow(dead_code, reason = "Retained for read-only gutter previews without click handlers")]
 pub(crate) fn emit_gutter_bar(
     writer: &mut SlotWriter,
     node: NodeKey,
     status: GitLineStatus,
     styles: &EditorHighlightStyles,
 ) {
-    writer.begin_container(node, style_for_status(status, styles));
-    writer.end();
+    emit_gutter_bar_clickable(writer, node, status, styles, None);
 }
 
 #[cfg(test)]

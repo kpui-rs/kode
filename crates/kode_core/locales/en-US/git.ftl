@@ -392,3 +392,24 @@ git-rebase-plan-validated = Interactive rebase plan validated ({ $count } commit
 # WP-P5-HYGIENE
 git-no-repo = No repository
 git-repo-unavailable = Git repository is unavailable
+
+# WP-P7-3A-GIT-UI
+git-hunk-label = Git Hunk
+git-toolbar-blame = Toggle Inline Git Blame
+git-drawer-stashes-count = Stashes ({ $count })
+git-stash-save = Save Stash
+git-stash-default-msg = Kode stash
+git-stash-pop = Pop Stash
+git-stash-saved = Saved working tree changes to stash
+git-stash-popped = Applied and dropped stash@{0}
+git-stash-empty = No stash entries to pop
+git-stash-blocked = Stash pop blocked by overlapping local edits: { $paths }
+git-stash-conflict = Stash pop hit conflicts; entry preserved: { $paths }
+git-stash-failed = Stash operation failed: { $err }
+git-file-history-btn = File History
+git-file-history-empty = No commit history for active file
+git-file-history-loaded = Loaded { $count } commit(s) for active file
+git-tree-stage-toggle = Toggle Stage
+git-tree-open-file = Open File
+git-tree-gitignore = Add to .gitignore
+git-tree-discard = Discard Changes
