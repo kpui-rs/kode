@@ -29,6 +29,8 @@ pub struct RecentWorkspaceEntry {
     pub display_name: String,
     /// Unix epoch timestamp in seconds when the workspace was last opened.
     pub last_opened_epoch_secs: u64,
+    /// Whether this workspace stays pinned at the top of the recent list.
+    pub pinned: bool,
 }
 
 /// Errors produced while parsing, validating, loading, or saving recent-workspace history.
@@ -113,14 +115,19 @@ impl RecentWorkspaces {
         self.entries.is_empty()
     }
 
-    /// Records `path` as the most recently opened workspace, deduplicating canonically
-    /// and enforcing [`MAX_RECENT_WORKSPACES`]. Blank paths are ignored.
+    /// Records `path` as the most recently opened workspace, deduplicating canonically,
+    /// preserving any existing `pinned` flag, and enforcing [`MAX_RECENT_WORKSPACES`].
     pub fn record_open(&mut self, path: impl Into<String>, now_secs: u64) {
         let cleaned = normalize_stored_path(&path.into());
         if cleaned.is_empty() {
             return;
         }
         let target_key = canonical_key(&cleaned);
+        let was_pinned = self
+            .entries
+            .iter()
+            .find(|entry| canonical_key(&entry.path) == target_key)
+            .is_some_and(|entry| entry.pinned);
         self.entries
             .retain(|entry| canonical_key(&entry.path) != target_key);
         let display_name = derive_display_name(&cleaned);
@@ -130,9 +137,30 @@ impl RecentWorkspaces {
                 path: cleaned,
                 display_name,
                 last_opened_epoch_secs: now_secs,
+                pinned: was_pinned,
             },
         );
+        self.entries.sort_by_key(|entry| !entry.pinned);
         self.entries.truncate(MAX_RECENT_WORKSPACES);
+    }
+
+    /// Toggles the pinned state of `path` and stably keeps pinned entries at the top.
+    pub fn toggle_pin(&mut self, path: &str) -> bool {
+        let target_key = canonical_key(&normalize_stored_path(path));
+        if target_key.is_empty() {
+            return false;
+        }
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| canonical_key(&entry.path) == target_key)
+        else {
+            return false;
+        };
+        entry.pinned = !entry.pinned;
+        let now_pinned = entry.pinned;
+        self.entries.sort_by_key(|item| !item.pinned);
+        now_pinned
     }
 
     /// Removes any entry matching `path` canonically and returns whether one was removed.
@@ -181,8 +209,8 @@ impl RecentWorkspaces {
             push_json_string(&mut out, &entry.display_name);
             let _ = write!(
                 out,
-                ",\"lastOpenedEpochSecs\":{}}}",
-                entry.last_opened_epoch_secs
+                ",\"lastOpenedEpochSecs\":{},\"pinned\":{}}}",
+                entry.last_opened_epoch_secs, entry.pinned
             );
         }
         out.push_str("]}");
@@ -264,7 +292,10 @@ fn parse_entry(value: &JsonValue) -> Result<RecentWorkspaceEntry, RecentWorkspac
             "entry must be an object",
         ))?;
     for key in obj.keys() {
-        if !matches!(key.as_str(), "path" | "displayName" | "lastOpenedEpochSecs") {
+        if !matches!(
+            key.as_str(),
+            "path" | "displayName" | "lastOpenedEpochSecs" | "pinned"
+        ) {
             return Err(RecentWorkspacesError::InvalidShape("unknown entry key"));
         }
     }
@@ -289,6 +320,12 @@ fn parse_entry(value: &JsonValue) -> Result<RecentWorkspaceEntry, RecentWorkspac
         .ok_or(RecentWorkspacesError::InvalidShape(
             "entry lastOpenedEpochSecs must be an unsigned integer",
         ))?;
+    let pinned = match obj.get("pinned") {
+        None => false,
+        Some(value) => value.as_bool().ok_or(RecentWorkspacesError::InvalidShape(
+            "entry pinned must be a boolean",
+        ))?,
+    };
     Ok(RecentWorkspaceEntry {
         display_name: if display_name.is_empty() {
             derive_display_name(&path)
@@ -297,6 +334,7 @@ fn parse_entry(value: &JsonValue) -> Result<RecentWorkspaceEntry, RecentWorkspac
         },
         path,
         last_opened_epoch_secs,
+        pinned,
     })
 }
 

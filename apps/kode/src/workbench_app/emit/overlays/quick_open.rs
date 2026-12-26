@@ -20,6 +20,8 @@ pub(crate) struct QuickOpenActions {
     pub(crate) mode_pills: [Option<BoundAction>; 4],
     /// Accepts the visible row at the given `0..items.len()` absolute index.
     pub(crate) accept_row: Option<Route<u64>>,
+    /// Optional toggle binding pinning Quick Open open across multiple accepts (`QO-04`).
+    pub(crate) keep_open_toggle: Option<BoundAction>,
     /// Optional dedicated `StyleId` for matched-character background highlights.
     pub(crate) match_highlight_style: Option<StyleId>,
 }
@@ -53,7 +55,7 @@ pub(crate) fn emit(
     );
     writer.on_click(command_action(context, Command::Noop));
 
-    emit_mode_pills(writer, context, card.child(1), state.mode(), &actions);
+    emit_mode_pills(writer, context, card.child(1), state, &actions);
     emit_search_input(writer, context, card.child(2), state);
     emit_body(writer, context, card.child(3), state, &actions);
     emit_footer(writer, context, card.child(4), state);
@@ -67,24 +69,17 @@ fn emit_mode_pills(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    active_mode: QuickOpenMode,
+    state: &QuickOpenState,
     actions: &QuickOpenActions,
 ) {
+    let active_mode = state.mode();
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
         for (idx, mode) in QuickOpenMode::ALL.into_iter().enumerate() {
             let active = mode == active_mode;
-            let fg = if active {
-                context.styles.text.white
-            } else {
-                context.styles.text.muted
-            };
+            let fg = if active { context.styles.text.white } else { context.styles.text.muted };
             let pill_node = node.child(idx as u64);
             let label = mode.label();
-            let style = context
-                .styles
-                .shell
-                .controls
-                .button_for(&label, active);
+            let style = context.styles.shell.controls.button_for(&label, active);
             if let Some(bound) = actions.mode_pills[idx] {
                 text_button(writer, pill_node, style, &label, fg, bound);
             } else {
@@ -92,6 +87,13 @@ fn emit_mode_pills(
                     writer.text_styled(pill_node.child(1), fg, &label);
                 });
             }
+        }
+        if let Some(keep_open_action) = actions.keep_open_toggle {
+            spacer(writer, context, node.child(9));
+            let keep_lbl = crate::workbench_app::i18n::tr("common-qo-keep-open");
+            let keep_fg = if state.keep_open { context.styles.text.white } else { context.styles.text.muted };
+            let keep_style = context.styles.shell.controls.button_for(&keep_lbl, state.keep_open);
+            text_button(writer, node.child(10), keep_style, &keep_lbl, keep_fg, keep_open_action);
         }
     });
 }

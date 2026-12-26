@@ -27,6 +27,7 @@ mod preview;
 pub(crate) mod quick_open;
 pub(crate) mod services;
 pub(crate) mod shell_state;
+pub(crate) mod startup_view;
 mod syntax;
 pub(crate) mod tabs_state;
 pub(crate) mod telemetry;

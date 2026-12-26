@@ -184,7 +184,7 @@ impl KodeWorkbench {
     }
 
     /// Prevents background startup hydration from overwriting a restored session tab.
-    pub(super) fn mark_entry_file_opened(&mut self) {
+    pub(crate) fn mark_entry_file_opened(&mut self) {
         self.startup.entry_file_opened = true;
     }
 

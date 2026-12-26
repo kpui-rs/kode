@@ -115,14 +115,46 @@ fn emit_recent_section(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
             let row = node.child(10 + idx as u64);
             let path_id = context.intern(&entry.path);
             let action = context.routes.open_recent_project.bind(path_id);
+            let pin_action = context.routes.welcome_action.bind(
+                crate::workbench_app::startup_view::WelcomeRouteAction::TogglePinRecent(path_id).encode(),
+            );
+            let remove_action = context.routes.welcome_action.bind(
+                crate::workbench_app::startup_view::WelcomeRouteAction::RemoveRecent(path_id).encode(),
+            );
             let short_path = format_recent_path(&entry.path);
-            writer.begin_container(row, context.styles.shell.controls.menu_item);
-            writer.on_click(action);
-            writer.a11y(SemanticRole::Button, &entry.display_name);
-            writer.icon_source(row.child(1), KodeIcon::Folder.source(), context.styles.text.muted);
-            writer.text_styled(row.child(2), context.styles.text.body, &entry.display_name);
-            writer.text_styled(row.child(3), context.styles.text.dim, &short_path);
-            writer.end();
+            let pin_label = tr(if entry.pinned { "common-recent-unpin" } else { "common-recent-pin" });
+            let remove_label = tr("common-recent-remove");
+            let pin_fg = if entry.pinned { context.styles.text.accent } else { context.styles.text.dim };
+            writer.container(row, styles.setting_row, |writer| {
+                writer.begin_container(row.child(1), context.styles.shell.controls.menu_item);
+                writer.on_click(action);
+                writer.a11y(SemanticRole::Button, &entry.display_name);
+                writer.icon_source(row.child(2), KodeIcon::Folder.source(), context.styles.text.muted);
+                writer.text_styled(row.child(3), context.styles.text.body, &entry.display_name);
+                writer.text_styled(row.child(4), context.styles.text.dim, &short_path);
+                writer.end();
+                // Fixed-width pin and reserved remove slots prevent horizontal shifting on hover.
+                writer.container(row.child(5), styles.header_group, |writer| {
+                    super::super::common::icon_button_a11y(
+                        writer,
+                        row.child(6),
+                        context.styles.shell.editor.tab_close,
+                        kpui::prelude::IconId::Tag,
+                        pin_fg,
+                        pin_action,
+                        (SemanticRole::ToggleButton, &pin_label),
+                    );
+                    super::super::common::icon_button_a11y(
+                        writer,
+                        row.child(7),
+                        context.styles.shell.editor.tab_close,
+                        kpui::prelude::IconId::Close,
+                        context.styles.text.dim,
+                        remove_action,
+                        (SemanticRole::Button, &remove_label),
+                    );
+                });
+            });
         }
         let more_label = tr("welcome-recent-more");
         emit_action_row(
@@ -181,6 +213,23 @@ fn emit_quick_setup_section(writer: &mut SlotWriter, context: &RenderContext<'_>
                         .settings_h3
                         .bind(SettingsH3Action::SetLocale(idx).encode());
                     emit_pill_button(writer, context, node.child(30 + pos as u64), &label, selected, action);
+                }
+            });
+        });
+        let startup_label = tr("common-startup-label");
+        let active_startup = crate::workbench_app::startup_view::StartupViewMode::from_jsonc_source(
+            &context.shell.settings.jsonc_source,
+        )
+        .unwrap_or_default();
+        writer.container(node.child(40), styles.setting_row, |writer| {
+            writer.text_styled(node.child(41), context.styles.text.body, &startup_label);
+            writer.container(node.child(42), styles.header_group, |writer| {
+                for (pos, mode) in crate::workbench_app::startup_view::StartupViewMode::ALL.into_iter().enumerate() {
+                    let label = tr(mode.label_key());
+                    let action = context.routes.welcome_action.bind(
+                        crate::workbench_app::startup_view::WelcomeRouteAction::SetStartupView(pos as u8).encode(),
+                    );
+                    emit_pill_button(writer, context, node.child(50 + pos as u64), &label, active_startup == mode, action);
                 }
             });
         });

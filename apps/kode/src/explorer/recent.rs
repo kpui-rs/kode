@@ -81,6 +81,13 @@ impl RecentProjectsService {
         Ok(removed)
     }
 
+    /// Toggles pinned status for `path`, keeps pinned items on top, and saves atomically.
+    pub(crate) fn toggle_pin(&mut self, path: &str) -> Result<bool, RecentWorkspacesError> {
+        let pinned = self.history.toggle_pin(path);
+        self.save()?;
+        Ok(pinned)
+    }
+
     /// Prunes entries whose directories no longer exist on disk and saves when modified.
     pub(crate) fn prune_missing(&mut self) -> Result<Vec<String>, RecentWorkspacesError> {
         let removed = self.history.prune_missing();

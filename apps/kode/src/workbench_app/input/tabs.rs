@@ -23,6 +23,32 @@ pub(super) fn handle_tab_key_up(state: &mut WorkbenchState, virtual_key: u32) ->
     None
 }
 
+/// Scrolls the overflowing tab rail horizontally when the pointer wheel moves over the tab bar.
+pub(super) fn try_scroll_tabbar(state: &mut WorkbenchState, delta_x: f32, delta_y: f32) -> bool {
+    let on_tabbar = state
+        .shell
+        .w6
+        .last_pointer_pos
+        .is_some_and(|p| p.y.0 >= 32.0 && p.y.0 <= 68.0);
+    if !on_tabbar {
+        return false;
+    }
+    let tab_count = state
+        .controller
+        .try_borrow()
+        .map_or(0, |c| c.live_tab_view_ids().len());
+    if tab_count <= 1 {
+        return false;
+    }
+    let raw_delta = if delta_x.abs() > 0.01 { delta_x } else { delta_y };
+    if raw_delta.abs() <= 0.01 {
+        return false;
+    }
+    let step = if raw_delta > 0.0 { -1 } else { 1 };
+    state.shell.w6.tabs_ui.scroll_tabs_by(step, tab_count);
+    true
+}
+
 /// Handles IDEA Windows tab shortcuts while leaving `Ctrl+W` free for Extend Selection.
 pub(super) fn handle_tab_key_down(
     state: &mut WorkbenchState,
@@ -173,6 +199,7 @@ fn commit_mru_selection(state: &mut WorkbenchState) -> bool {
     if let Ok(mut c) = state.controller.try_borrow_mut() {
         let _ = c.activate_view(ViewId::new(view_raw));
     }
+    state.shell.w6.tabs_ui.reveal_active_tab(Some(view_raw));
     true
 }
 
@@ -213,6 +240,7 @@ fn cycle_adjacent_tab(state: &mut WorkbenchState, forward: bool) -> bool {
         (current + views.len() - 1) % views.len()
     };
     let _ = c.activate_view(views[next_idx]);
+    state.shell.w6.tabs_ui.reveal_active_tab(Some(views[next_idx].raw()));
     state
         .shell
         .w6
