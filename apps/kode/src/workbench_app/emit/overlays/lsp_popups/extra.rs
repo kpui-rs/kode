@@ -76,6 +76,13 @@ pub(crate) fn emit_signature_help(
     writer.end();
 }
 
+/// Computes compact Peek card height capped at `PEEK_CARD_HEIGHT_PX` (260px).
+#[must_use]
+pub(crate) fn peek_card_height(location_count: usize) -> f32 {
+    let rows = location_count.clamp(1, 7) as f32;
+    (58.0 + rows * 28.0).min(PEEK_CARD_HEIGHT_PX)
+}
+
 /// Emits the caret-anchored `260.0px` Peek Definition / References card with clickable jumps.
 pub(crate) fn emit_peek_popup(
     writer: &mut SlotWriter,
@@ -95,7 +102,8 @@ pub(crate) fn emit_peek_popup(
     let node = key("kode/lsp/peek");
     writer.begin_container(node, styles.card);
     writer.on_click(command_action(context, Command::Noop));
-    Anchored::apply_fixed_height(writer, origin.x.0, origin.y.0, PEEK_CARD_HEIGHT_PX);
+    let card_h = peek_card_height(state.locations.len());
+    Anchored::apply_fixed_height(writer, origin.x.0, origin.y.0, card_h);
     writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
         writer.text_styled(node.child(1).child(1), context.styles.text.title, &state.title);
         let close_label = crate::workbench_app::i18n::tr("common-close");

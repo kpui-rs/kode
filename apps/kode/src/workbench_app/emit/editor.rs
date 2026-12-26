@@ -372,9 +372,6 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
                 let act = gutter_diff::gutter_bar_click_action(context, row.line_number);
                 gutter_bars::emit_gutter_bar_clickable(writer, row.node.child(7), status, row.hl_styles, act);
             }
-            if context.shell.w6.blame_visible && let Some((_, info, now_secs)) = context.shell.w6.blame_lines.iter().find(|(ln, _, _)| *ln == row.line_number) {
-                blame_ui::emit_gutter_blame_cell(writer, context, row.node.child(9), info, *now_secs);
-            }
             if row.show_number && context.shell.settings.line_numbers {
                 let number = row.line_number.to_string();
                 let style = if row.active {
@@ -456,6 +453,7 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
         );
     }
     row_chrome::emit_inline_inlay_hints(writer, context, row.node.child(6), row.line_number);
+    blame_ui::emit_active_line_eol_blame(writer, context, row.node.child(9), row.line_number, row.active);
 }
 
 /// Returns the active document title for UIA `Document` naming without concatenating code text.

@@ -63,7 +63,7 @@ pub(super) fn try_handle_w9_event(
 /// Dismisses ONLY the single highest-priority Wave 9 transient overlay.
 ///
 /// Priority order matches visual stacking from topmost modal down to passive hover card.
-pub(super) fn dismiss_top_w9_overlay(state: &mut WorkbenchState) -> bool {
+pub(crate) fn dismiss_top_w9_overlay(state: &mut WorkbenchState) -> bool {
     if state.lsp_bridge.pending_trust_prompt().is_some() {
         state.lsp_bridge.dismiss_trust_prompt();
         return true;
@@ -85,6 +85,7 @@ pub(super) fn dismiss_top_w9_overlay(state: &mut WorkbenchState) -> bool {
     }
     if state.lsp_bridge.completion().is_open()
         || state.lsp_bridge.active_hover().is_some()
+        || state.lsp_bridge.signature_help().open
         || state.lsp_bridge.peek().open
         || state.lsp_bridge.rename_preview().open
         || state.lsp_bridge.intel().code_actions.open
@@ -341,6 +342,7 @@ pub(crate) fn handle_find_references(state: &mut WorkbenchState) -> bool {
         });
     match result {
         Ok(locs) if !locs.is_empty() => {
+            state.lsp_bridge.close_popups();
             state.lsp_bridge.open_peek("References".to_owned(), locs);
             true
         }
@@ -368,6 +370,7 @@ pub(crate) fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
         });
     match result {
         Ok((symbol, new_name, plan)) if !plan.files.is_empty() => {
+            state.lsp_bridge.close_popups();
             state.lsp_bridge.open_rename_preview(symbol, new_name, plan);
             true
         }
