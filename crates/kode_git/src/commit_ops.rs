@@ -88,6 +88,18 @@ pub fn compare_commits_diff(
     run_git(repo, &args, "git diff compare")
 }
 
+/// Produces a plain unified diff comparing two branch/ref names without external diff drivers.
+pub fn diff_branches(
+    repo: &GitCliRepo,
+    base_branch: &str,
+    target_branch: &str,
+) -> Result<String, GitError> {
+    let base = validate_oid_arg(base_branch, "git diff branches")?;
+    let target = validate_oid_arg(target_branch, "git diff branches")?;
+    let range = format!("{base}...{target}");
+    run_git(repo, &["diff", "--no-ext-diff", "--no-color", &range], "git diff branches")
+}
+
 /// Returns bounded per-file commit history following renames (`git log --follow`).
 pub fn file_history(
     repo: &GitCliRepo,

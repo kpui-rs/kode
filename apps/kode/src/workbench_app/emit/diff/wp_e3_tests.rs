@@ -115,3 +115,34 @@ fn combined_diff_prefix_sum_and_dock_collapse_restore() {
     img.set_onion_skin(-0.5);
     assert_eq!(img.mode, kode_git::ImageDiffMode::OnionSkin(0.0));
 }
+
+#[test]
+fn side_by_side_1280px_toolbar_budgets_never_overflow_or_drop_filename() {
+    use super::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
+
+    for left_visible in [false, true] {
+        for right_visible in [false, true] {
+            let max_chars = toolbar_path_max_chars(ToolbarBudgetInput {
+                viewport_width: 1280.0,
+                left_visible,
+                right_visible,
+                is_commit_diff: false,
+                allows_stage: true,
+                allows_revert: true,
+            });
+            assert!(
+                (8..=26).contains(&max_chars),
+                "unexpected 1280px toolbar budget {max_chars} (L={left_visible}, R={right_visible})"
+            );
+            let truncated = truncate_path_tail(
+                "crates/very_long_module_name/src/nested/handler.rs",
+                max_chars,
+            );
+            assert!(
+                truncated.chars().count() <= max_chars,
+                "truncated path exceeded budget: {truncated}"
+            );
+            assert!(!truncated.is_empty());
+        }
+    }
+}

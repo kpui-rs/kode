@@ -17,7 +17,14 @@ impl TempRepository {
     /// Creates a real isolated Git repository with deterministic local identity and EOL settings.
     pub(crate) fn new() -> Self {
         let id = NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("kode-git-kh09-{}-{id}", std::process::id()));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "kode-git-kh09-{}-{id}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)
             .unwrap_or_else(|error| panic!("create temporary repository: {error}"));
         let repository = Self { root };
