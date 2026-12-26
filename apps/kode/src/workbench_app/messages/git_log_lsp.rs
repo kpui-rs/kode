@@ -41,6 +41,7 @@ pub(crate) enum W9Msg {
     LspTrustApprove,
     LspTrustDismiss,
     LspClosePopups,
+    LspConfirmRename,
     LspAcceptCompletion(usize),
     CommitDiscardFile(u64),
     BranchMerge(u64),
@@ -71,6 +72,7 @@ pub(crate) struct LspW9Routes {
     pub(crate) trust_approve: Route<u64>,
     pub(crate) trust_dismiss: Route<u64>,
     pub(crate) close_popups: Route<u64>,
+    pub(crate) confirm_rename: Route<u64>,
     pub(crate) accept_completion: Route<u64>,
 }
 
@@ -80,25 +82,13 @@ pub(super) fn register_git_log_w9_routes(
 ) -> Result<GitLogW9Routes, RegisterError> {
     Ok(GitLogW9Routes {
         toggle_dropdown: Some(setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogToggleDropdown(r)))?),
-        select_branch_filter: Some(
-            setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogSelectBranchFilter(r)))?,
-        ),
-        select_author_filter: Some(
-            setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogSelectAuthorFilter(r)))?,
-        ),
-        select_date_preset: Some(
-            setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogSelectDatePreset(r)))?,
-        ),
-        select_path_filter: Some(
-            setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogSelectPathFilter(r)))?,
-        ),
-        clear_filter_dimension: Some(
-            setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogClearFilterDim(r)))?,
-        ),
+        select_branch_filter: Some(setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogSelectBranchFilter(r)))?),
+        select_author_filter: Some(setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogSelectAuthorFilter(r)))?),
+        select_date_preset: Some(setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogSelectDatePreset(r)))?),
+        select_path_filter: Some(setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogSelectPathFilter(r)))?),
+        clear_filter_dimension: Some(setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogClearFilterDim(r)))?),
         open_commit_menu: Some(setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogOpenCommitMenu(r)))?),
-        commit_menu_action: Some(
-            setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogCommitMenuAction(r)))?,
-        ),
+        commit_menu_action: Some(setup.route(|r| WorkbenchMsg::W9(W9Msg::GitLogCommitMenuAction(r)))?),
         confirm_reset_hard: Some(setup.route(|_| WorkbenchMsg::W9(W9Msg::GitLogConfirmResetHard))?),
         cancel_reset_hard: Some(setup.route(|_| WorkbenchMsg::W9(W9Msg::GitLogCancelResetHard))?),
         repo_op_continue: Some(setup.route(|_| WorkbenchMsg::W9(W9Msg::GitLogRepoOpContinue))?),
@@ -115,6 +105,7 @@ pub(super) fn register_lsp_w9_routes(
         trust_approve: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspTrustApprove))?,
         trust_dismiss: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspTrustDismiss))?,
         close_popups: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspClosePopups))?,
+        confirm_rename: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspConfirmRename))?,
         accept_completion: setup
             .route(|r| WorkbenchMsg::W9(W9Msg::LspAcceptCompletion(r as usize)))?,
     })
@@ -171,6 +162,7 @@ fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
         W9Msg::LspTrustApprove => reduce_lsp_trust_approve(state)?,
         W9Msg::LspTrustDismiss => state.lsp_bridge.dismiss_trust_prompt(),
         W9Msg::LspClosePopups => state.lsp_bridge.close_popups(),
+        W9Msg::LspConfirmRename => reduce_lsp_confirm_rename(state)?,
         W9Msg::LspAcceptCompletion(idx) => apply_lsp_completion(state, idx)?,
         W9Msg::CommitDiscardFile(path_id) => reduce_commit_discard_file(state, path_id)?,
         W9Msg::BranchMerge(ref_id) => git_branch::reduce_branch_merge(state, ref_id)?,
@@ -297,6 +289,13 @@ fn reduce_lsp_trust_approve(state: &mut WorkbenchState) -> Result<(), String> {
     match start_res {
         Ok(()) => {
             state.lsp_bridge.set_runtime_status(LspRuntimeStatus::Running);
+            let intel = super::reduce::controller_mut(state)
+                .ok()
+                .and_then(|mut c| c.lsp_live_intelligence());
+            if let Some((rev, hints, syms)) = intel {
+                state.lsp_bridge.intel_mut().set_inlay_hints(rev, hints);
+                state.lsp_bridge.intel_mut().set_document_symbols(rev, syms);
+            }
             state.shell.notice = Some(tr_args("dialog-lsp-trusted-started", &[("name", ArgValue::Str(&server.server_name))]));
         }
         Err(err) => {
@@ -413,6 +412,18 @@ fn handle_lsp_pill_click(state: &mut WorkbenchState) {
         return;
     }
     state.shell.activate_panel(PanelId::Problems);
+}
+
+/// Applies the user-confirmed in-memory rename plan and closes the preview modal.
+fn reduce_lsp_confirm_rename(state: &mut WorkbenchState) -> Result<(), String> {
+    let plan = state.lsp_bridge.intel_mut().take_pending_rename();
+    state.lsp_bridge.close_popups();
+    let Some(plan) = plan else {
+        return Ok(());
+    };
+    let count = super::reduce::controller_mut(state)?.lsp_apply_pending_rename(&plan)?;
+    state.shell.notice = Some(tr_args("dialog-lsp-rename-applied", &[("count", ArgValue::Int(count as i64))]));
+    Ok(())
 }
 
 /// Applies the selected LSP completion transaction atomically against the active document.

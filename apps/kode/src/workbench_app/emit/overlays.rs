@@ -392,7 +392,7 @@ fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context,
         lsp_styles,
         lsp_bridge.rename_preview(),
-        context.routes.lsp_w9.close_popups.bind(0),
+        context.routes.lsp_w9.confirm_rename.bind(0),
         context.routes.lsp_w9.close_popups.bind(0),
     );
     if let Some(prompt) = lsp_bridge.pending_trust_prompt() {

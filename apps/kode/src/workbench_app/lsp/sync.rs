@@ -264,10 +264,10 @@ pub(super) fn problem_items(
     items
 }
 
-/// Converts a slash-normalized filesystem path to a `file:///` URI.
+/// Converts a slash-normalized filesystem path to a canonical `file:///` URI.
 pub(super) fn canonical_file_uri(path: &str) -> String {
     let trimmed = path.trim_start_matches('/');
-    format!("file:///{trimmed}")
+    kode_lsp::canonicalize_file_uri(&format!("file:///{trimmed}"))
 }
 
 /// Infers an LSP `languageId` from a document path using `kode_editor`'s shared table.

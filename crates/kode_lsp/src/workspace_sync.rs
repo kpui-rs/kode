@@ -43,6 +43,29 @@ impl std::fmt::Debug for LspDocumentSnapshot {
 }
 
 impl LspDocumentSnapshot {
+    /// Builds a snapshot for one synchronized open document and optional peer URI texts.
+    #[must_use]
+    pub fn from_parts(
+        stamp: AnalysisStamp,
+        uri: impl Into<String>,
+        text: impl Into<Arc<str>>,
+        extra_sources: impl IntoIterator<Item = (String, Arc<str>)>,
+    ) -> Self {
+        let uri = uri.into();
+        let text = text.into();
+        let mut workspace_texts = HashMap::new();
+        workspace_texts.insert(uri.clone(), Arc::clone(&text));
+        for (k, v) in extra_sources {
+            workspace_texts.insert(k, v);
+        }
+        Self {
+            stamp,
+            uri,
+            text,
+            workspace_texts,
+        }
+    }
+
     /// Returns the complete identity captured by the workspace synchronization layer.
     #[must_use]
     pub const fn stamp(&self) -> AnalysisStamp {

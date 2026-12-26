@@ -147,3 +147,38 @@ fn inlay_hints_document_symbols_rename_preview_and_hub_crash_backoff() {
         Some(LspLifecycleState::Failed { .. })
     ));
 }
+
+#[test]
+fn real_ops_trust_gate_uri_roundtrip_and_non_mutating_rename_preview() {
+    use super::real_ops::{PendingRenamePlan, uri_to_display_path, utf8_pos_from_1based};
+
+    let mut untrusted = LspIntegration::new(WorkspaceTrust::Untrusted).unwrap_or_else(|e| panic!("{e}"));
+    let err = untrusted
+        .start_external_server_in_dir("rust-analyzer", &[], None)
+        .err()
+        .unwrap_or_default();
+    assert!(err.contains("trust"), "expected trust gate error, got: {err}");
+    assert!(!untrusted.is_external_running());
+
+    let pos = utf8_pos_from_1based("let s = \"你好\";\n", 1, 11);
+    assert_eq!(pos.line(), 0);
+    assert_eq!(pos.character(), 12);
+
+    let decoded = uri_to_display_path("file:///c%3A/work%20dir/main.rs");
+    assert!(decoded.ends_with("work dir/main.rs"), "unexpected path: {decoded}");
+
+    let range = Utf8Range::new(Utf8Position::new(0, 0), Utf8Position::new(0, 3))
+        .unwrap_or_else(|e| panic!("range failed: {e:?}"));
+    let plan = PendingRenamePlan {
+        files: vec![("src/main.rs".to_owned(), vec![TextEdit::new(range, "sum")])],
+    };
+    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    bridge.open_rename_preview("add".to_owned(), "sum".to_owned(), plan);
+    assert!(bridge.rename_preview().open);
+    assert_eq!(bridge.rename_preview().files, vec![("src/main.rs".to_owned(), 1)]);
+
+    // Cancelling/closing popups discards pending rename edits cleanly.
+    bridge.close_popups();
+    assert!(!bridge.rename_preview().open);
+    assert!(bridge.intel_mut().take_pending_rename().is_none());
+}

@@ -146,7 +146,8 @@ impl DiagnosticsStore {
         source: &str,
     ) -> Result<bool, LspError> {
         if notification.stamp != active_stamp
-            || notification.params.uri != active_uri
+            || crate::codec::canonicalize_file_uri(&notification.params.uri)
+                != crate::codec::canonicalize_file_uri(active_uri)
             || notification.params.version != Some(active_version)
         {
             return Ok(false);

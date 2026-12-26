@@ -6,6 +6,7 @@
 mod client;
 pub(crate) mod decode;
 mod edit;
+mod extra_requests;
 mod formatter;
 pub(crate) mod position;
 mod request;
@@ -13,6 +14,7 @@ mod types;
 
 pub use client::LspFeatureClient;
 pub use edit::{DocumentEdits, WorkspaceEdit};
+pub use extra_requests::SignatureHelpResult;
 pub use formatter::{ExternalFormatterDescriptor, FormatterPipeline};
 pub use request::LspFeatureRequest;
 pub use types::{

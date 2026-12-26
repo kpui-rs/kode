@@ -153,8 +153,16 @@ fn parse_edits(
     sources: &HashMap<String, Arc<str>>,
     codec: PositionCodec,
 ) -> Result<Vec<TextEdit>, LspError> {
+    let canonical = crate::codec::canonicalize_file_uri(uri);
     let source = sources
         .get(uri)
+        .or_else(|| sources.get(&canonical))
+        .or_else(|| {
+            sources
+                .iter()
+                .find(|(k, _)| crate::codec::canonicalize_file_uri(k) == canonical)
+                .map(|(_, v)| v)
+        })
         .ok_or_else(|| LspError::MissingDocumentText(uri.to_owned()))?;
     let values = value
         .as_array()

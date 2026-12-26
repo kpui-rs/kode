@@ -87,6 +87,18 @@ impl JsonRpcClient {
         self.notify(method, params)
     }
 
+    /// Sends a JSON-RPC response to a server-originated request.
+    pub(crate) fn send_response(
+        &self,
+        id: crate::protocol::RpcId,
+        result: Option<Value>,
+        error: Option<crate::protocol::JsonRpcError>,
+    ) -> Result<(), LspError> {
+        self.transport().send(&JsonRpcMessage::Response(
+            crate::protocol::JsonRpcResponse { id, result, error },
+        ))
+    }
+
     /// Exposes the transport for a receiver loop owned by `LspSession`.
     pub(crate) fn transport(&self) -> Arc<dyn LspTransport> {
         Arc::clone(&read_recover(&self.transport))

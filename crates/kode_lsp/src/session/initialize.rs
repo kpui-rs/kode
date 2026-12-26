@@ -26,12 +26,43 @@ impl LspSession {
         let params = serde_json::json!({
             "processId": std::process::id(),
             "rootUri": root_uri,
+            "workspaceFolders": root_uri.map(|uri| serde_json::json!([{ "uri": uri, "name": "workspace" }])),
             "capabilities": {
+                "workspace": {
+                    "configuration": true,
+                    "workspaceFolders": true
+                },
+                "window": {
+                    "workDoneProgress": true
+                },
                 "textDocument": {
-                    "synchronization": { "didSave": true },
-                    "completion": { "completionItem": { "snippetSupport": true } },
-                    "hover": { "contentFormat": ["markdown", "plaintext"] },
-                    "publishDiagnostics": {}
+                    "synchronization": {
+                        "dynamicRegistration": false,
+                        "didSave": true
+                    },
+                    "completion": {
+                        "completionItem": { "snippetSupport": true }
+                    },
+                    "hover": {
+                        "contentFormat": ["markdown", "plaintext"]
+                    },
+                    "signatureHelp": {
+                        "signatureInformation": {
+                            "documentationFormat": ["markdown", "plaintext"]
+                        }
+                    },
+                    "definition": { "linkSupport": true },
+                    "references": {},
+                    "rename": { "prepareSupport": false },
+                    "formatting": {},
+                    "rangeFormatting": {},
+                    "documentSymbol": {
+                        "hierarchicalDocumentSymbolSupport": true
+                    },
+                    "inlayHint": {},
+                    "publishDiagnostics": {
+                        "versionSupport": true
+                    }
                 }
             }
         });

@@ -96,11 +96,51 @@ pub(super) fn dispatch_loop(session: Weak<SessionInner>) {
             Ok(Some(JsonRpcMessage::Notification(notification))) => {
                 dispatch_notification(&inner, &state, notification.method, notification.params);
             }
-            Ok(Some(JsonRpcMessage::Request(_))) | Ok(None) => {}
+            Ok(Some(JsonRpcMessage::Request(request))) => {
+                // Drop lock before replying so transport backpressure cannot deadlock state access.
+                drop(state);
+                handle_server_request(&inner, request);
+            }
+            Ok(None) => {}
             Err(_) => {
                 state.connected = false;
                 fail_pending(&mut state, LspError::Disconnected);
             }
+        }
+    }
+}
+
+/// Replies to server-originated JSON-RPC requests so real language servers never stall.
+fn handle_server_request(inner: &SessionInner, request: crate::protocol::JsonRpcRequest) {
+    match request.method.as_str() {
+        "window/workDoneProgress/create"
+        | "client/registerCapability"
+        | "client/unregisterCapability" => {
+            let _ = inner.client.send_response(request.id, Some(Value::Null), None);
+        }
+        "workspace/configuration" => {
+            let count = request
+                .params
+                .as_ref()
+                .and_then(|p| p.get("items"))
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let result = Value::Array(vec![Value::Null; count]);
+            let _ = inner.client.send_response(request.id, Some(result), None);
+        }
+        "workspace/workspaceFolders" => {
+            let _ = inner.client.send_response(request.id, Some(Value::Null), None);
+        }
+        _ => {
+            let _ = inner.client.send_response(
+                request.id,
+                None,
+                Some(crate::protocol::JsonRpcError {
+                    code: -32601,
+                    message: format!("unsupported client request: {}", request.method),
+                    data: None,
+                }),
+            );
         }
     }
 }
@@ -122,11 +162,12 @@ fn dispatch_notification(
     let Ok(params) = DiagnosticsParams::from_value(&params) else {
         return;
     };
-    let Some(document) = state
-        .documents
-        .values()
-        .find(|document| document.uri.as_deref() == Some(params.uri.as_str()))
-    else {
+    let canonical_uri = crate::codec::canonicalize_file_uri(&params.uri);
+    let Some(document) = state.documents.values().find(|document| {
+        document.uri.as_deref().is_some_and(|u| {
+            u == params.uri || crate::codec::canonicalize_file_uri(u) == canonical_uri
+        })
+    }) else {
         return;
     };
     if document.sync_ineligible.is_some()
