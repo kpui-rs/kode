@@ -57,6 +57,8 @@ pub(crate) struct TerminalScreenView {
     pub(crate) has_live_session: bool,
     pub(crate) failure_reason: Option<String>,
     pub(crate) menu_open: bool,
+    pub(crate) profile_menu_open: bool,
+    pub(crate) available_profiles: Vec<String>,
     pub(crate) find_open: bool,
     pub(crate) find_query: String,
     pub(crate) find_match_label: String,

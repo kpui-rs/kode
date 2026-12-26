@@ -11,7 +11,7 @@ use kpui::prelude::{
     BoundAction, NodeKey, Route, SemanticRole, SlotWriter, StyleId, TextHighlight, TextPaintSpan,
 };
 
-use self::chrome::{emit_command_block_gutter, emit_find_bar};
+use self::chrome::{emit_command_block_gutter, emit_find_bar, emit_profile_picker_bar};
 
 use self::projection::{
     RowOverlays, format_line_with_cursor, project_row_decorations_with_overlays,
@@ -62,6 +62,9 @@ pub(crate) fn emit_with_extras(
             switch_session_route,
             node.child(1),
         );
+    }
+    if screen.profile_menu_open {
+        emit_profile_picker_bar(writer, context, &screen.available_profiles, node.child(5));
     }
     if screen.find_open {
         emit_find_bar(writer, context, screen, node.child(4));

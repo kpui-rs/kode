@@ -276,6 +276,22 @@ pub(crate) fn byte_offset_to_cell_col(line: &str, byte_offset: usize) -> usize {
     col
 }
 
+/// Returns the strict monospace logical-pixel X coordinate for `byte_offset` in `line`,
+/// forcing exact `2.0 * cell_w` advance for wide CJK/fullwidth/emoji grapheme clusters.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "shared strict 2-col terminal coordinate helper")
+)]
+#[must_use]
+pub(crate) fn terminal_col_x_px(line: &str, byte_offset: usize, cell_w: f32) -> f32 {
+    let safe_w = if cell_w.is_finite() && cell_w > 0.0 {
+        cell_w
+    } else {
+        0.0
+    };
+    byte_offset_to_cell_col(line, byte_offset) as f32 * safe_w
+}
+
 /// Computes the total terminal cell column width of `line`.
 #[cfg_attr(
     not(test),

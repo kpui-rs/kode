@@ -16,11 +16,49 @@ use super::view_types::TerminalSplitPaneView;
 impl TerminalSlot {
     /// Splits the active terminal view along `axis` with a newly spawned native pane.
     pub(crate) fn split_active(&mut self, axis: SplitAxis) {
-        let Some(cmd) = self.active_shell_command.clone() else {
+        let Some(cmd) = self
+            .active_shell_command
+            .clone()
+            .or_else(|| self.available_shells().into_iter().next().map(|p| p.command))
+        else {
             return;
         };
         let transport = super::shell_selector::native_transport_for_command(&cmd);
         let _ = self.split_active_with_transport(axis, transport);
+    }
+
+    /// Toggles the inline shell profile picker bar inside the terminal panel.
+    pub(crate) fn toggle_profile_menu(&mut self) {
+        self.extras.profile_menu_open = !self.extras.profile_menu_open;
+    }
+
+    /// Spawns a new native terminal session for the discovered shell profile at `index`.
+    pub(crate) fn open_shell_profile(&mut self, index: usize) -> Result<TerminalSessionId, String> {
+        self.extras.profile_menu_open = false;
+        let profiles = self.available_shells();
+        let profile = profiles
+            .get(index)
+            .ok_or_else(|| "invalid shell profile index".to_string())?;
+        self.open_shell(&profile.command)
+    }
+
+    /// Appends typed search characters to the open terminal find query and re-scans immediately.
+    pub(crate) fn append_find_query(&mut self, text: &str) {
+        let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if filtered.is_empty() {
+            return;
+        }
+        let mut next = self.extras.find.query.clone();
+        next.push_str(&filtered);
+        self.open_find_with_query(next);
+    }
+
+    /// Deletes the last Unicode scalar from the open terminal find query and re-scans immediately.
+    pub(crate) fn pop_find_query(&mut self) {
+        let mut next = self.extras.find.query.clone();
+        if next.pop().is_some() {
+            self.open_find_with_query(next);
+        }
     }
 
     /// Splits the active terminal view along `axis` using an explicit `TerminalTransport`.

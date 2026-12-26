@@ -14,6 +14,20 @@ const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
 const VK_F: u32 = 0x46;
 
+/// Routes text input into the terminal find bar when open, or forwards UTF-8 bytes to the PTY.
+pub(super) fn handle_terminal_text_input(state: &mut WorkbenchState, text: &str) -> bool {
+    if let Ok(mut controller) = state.controller.try_borrow_mut()
+        && controller.terminal_slot().is_find_open()
+    {
+        controller.terminal_slot_mut().append_find_query(text);
+        return true;
+    }
+    let Ok(controller) = state.controller.try_borrow() else {
+        return false;
+    };
+    super::terminal::send_text(controller.terminal_slot(), text).is_ok()
+}
+
 /// Handles `Ctrl+Shift+C/V/K/F`, `Ctrl+Up/Down` OSC-133 jump, and find navigation inside terminal.
 pub(super) fn handle_terminal_chord(
     state: &mut WorkbenchState,
@@ -53,6 +67,10 @@ pub(super) fn handle_terminal_chord(
     {
         if virtual_key == super::VK_ESCAPE && exact == 0 {
             controller.terminal_slot_mut().close_find();
+            return Some(true);
+        }
+        if virtual_key == super::VK_BACK && exact == 0 {
+            controller.terminal_slot_mut().pop_find_query();
             return Some(true);
         }
         if virtual_key == super::VK_RETURN && exact == 0 {
