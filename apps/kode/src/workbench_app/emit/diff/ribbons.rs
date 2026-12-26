@@ -9,6 +9,9 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr_args;
 
+/// Matches `divider_v_layout()` / `connector_v_layout()` (`1px`) so changed rows never shift the right pane.
+pub(crate) use crate::workbench_app::chrome::tokens::SPLITTER_LINE_PX as CONNECTOR_WIDTH_PX;
+
 #[cfg_attr(not(test), allow(unused_imports, reason = "Blueprint geometry tokens retained for tests and diff layout"))]
 pub(crate) use crate::workbench_app::chrome::tokens::{
     DIFF_CENTER_BEZIER_WIDTH_PX as CENTER_BEZIER_WIDTH_PX,
@@ -257,7 +260,19 @@ pub(crate) fn build_ribbon_polygon(
     kpui::types::VectorCommand::FillPolygon { points, color }
 }
 
-/// Emits a live `SlotKind::Canvas` cubic Bezier connector ribbon in the side-by-side Diff gutter.
+/// Builds the fixed `1px` layout override matching `diff_divider_v` for a diff connector ribbon.
+pub(crate) fn connector_ribbon_override(row_height_px: f32) -> Option<kpui::types::LayoutOverride> {
+    kpui::types::LayoutOverride::new_checked(
+        CONNECTOR_WIDTH_PX,
+        row_height_px,
+        0.0,
+        0.0,
+        kpui::types::LayoutOverrideFlags::FIXED_W | kpui::types::LayoutOverrideFlags::FIXED_H,
+    )
+    .ok()
+}
+
+/// Emits a `1px` colored connector ribbon flush with `diff_divider_v` so both panes align evenly.
 pub(crate) fn emit_connector_ribbon(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -265,16 +280,10 @@ pub(crate) fn emit_connector_ribbon(
     color: kpui::types::Color,
     row_height_px: f32,
 ) {
-    let ribbon = BezierRibbon::new(0.0, CENTER_BEZIER_WIDTH_PX, 1.0, row_height_px - 1.0, 1.0, row_height_px - 1.0);
-    let cmd = build_ribbon_polygon(ribbon, color, 6);
+    let ribbon = BezierRibbon::new(0.0, CONNECTOR_WIDTH_PX, 0.0, row_height_px, 0.0, row_height_px);
+    let cmd = build_ribbon_polygon(ribbon, color, 2);
     writer.canvas(node, style, vec![cmd]);
-    if let Ok(ov) = kpui::types::LayoutOverride::new_checked(
-        CENTER_BEZIER_WIDTH_PX,
-        row_height_px,
-        0.0,
-        0.0,
-        kpui::types::LayoutOverrideFlags::FIXED_W | kpui::types::LayoutOverrideFlags::FIXED_H,
-    ) {
+    if let Some(ov) = connector_ribbon_override(row_height_px) {
         writer.set_layout_override(ov);
     }
 }

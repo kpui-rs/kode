@@ -93,11 +93,43 @@ fn emit_vim_indicator(
     }
 }
 
+/// Resolves breadcrumb, language, and active-document state, preferring active Diff metadata.
+fn resolve_document_readout(
+    diff_path: Option<&str>,
+    breadcrumb: &str,
+    language: &'static str,
+    has_active_document: bool,
+    symbols: &[types::BreadcrumbSegment],
+) -> (Vec<types::BreadcrumbSegment>, &'static str, bool) {
+    if let Some(path) = diff_path {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(path);
+        let label = tr_args("editor-diff-tab-label", &[("name", ArgValue::Str(name))]);
+        let lang = crate::workbench_app::syntax::language_label(path);
+        (parse_breadcrumb_segments(&label, &[]), lang, true)
+    } else {
+        (
+            parse_breadcrumb_segments(breadcrumb, symbols),
+            language,
+            has_active_document,
+        )
+    }
+}
+
 /// Builds a `StatusSnapshot` from the live `RenderContext` with graceful Wave C fallbacks.
 fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
     let source = EmptyStatusDataSource;
     let symbols = source.symbol_tail();
-    let breadcrumbs = parse_breadcrumb_segments(&context.view.breadcrumb, &symbols);
+    let (breadcrumbs, language, has_active_document) = resolve_document_readout(
+        context.view.diff.as_ref().map(|diff| diff.path.as_str()),
+        &context.view.breadcrumb,
+        context.view.language,
+        context.view.has_active_document,
+        &symbols,
+    );
     let lsp_state = if context.lsp_bridge.is_some() {
         if context.view.diagnostics.errors > 0 {
             LspBadgeState::Error
@@ -128,11 +160,11 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
         ),
         eol: context.view.eol,
         encoding: context.view.encoding,
-        language: context.view.language,
+        language,
         code_font_size_px: context.shell.settings.font_size,
         lsp_state,
         notice,
-        has_active_document: context.view.has_active_document,
+        has_active_document,
     }
 }
 
@@ -419,4 +451,35 @@ fn emit_clickable_pill(
     writer.a11y(SemanticRole::Button, a11y_label);
     writer.text_styled(node.child(1), text_style, label);
     writer.end();
+}
+
+#[cfg(test)]
+mod diff_readout_tests {
+    use super::resolve_document_readout;
+
+    #[test]
+    fn diff_tab_overrides_welcome_breadcrumb_and_language() {
+        let (crumbs, lang, active) = resolve_document_readout(
+            Some("src/app.rs"),
+            "Welcome",
+            "Plain Text",
+            false,
+            &[],
+        );
+        assert!(active);
+        assert_eq!(lang, "Rust");
+        assert_eq!(crumbs.len(), 1);
+        assert!(
+            crumbs[0].label.ends_with("app.rs"),
+            "expected diff filename in breadcrumb, got {:?}",
+            crumbs[0].label
+        );
+        assert_ne!(crumbs[0].label, "Welcome");
+
+        let (fallback_crumbs, fallback_lang, fallback_active) =
+            resolve_document_readout(None, "Welcome", "Plain Text", false, &[]);
+        assert!(!fallback_active);
+        assert_eq!(fallback_lang, "Plain Text");
+        assert_eq!(fallback_crumbs[0].label, "Welcome");
+    }
 }
