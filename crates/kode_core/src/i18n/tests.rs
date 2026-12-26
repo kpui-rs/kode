@@ -83,8 +83,7 @@ fn en_us_and_zh_cn_have_full_key_param_and_ref_parity() {
     }
 }
 
-fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 81] {
-    [
+const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 81] = [
         ("count", ArgValue::Int(0)),
         ("limit", ArgValue::Int(65_536)),
         ("name", ArgValue::Str("main.rs")),
@@ -166,14 +165,13 @@ fn sample_i18n_args() -> [(&'static str, ArgValue<'static>); 81] {
         ("dest", ArgValue::Str("src/lib.rs")),
         ("chord", ArgValue::Str("Ctrl+K")),
         ("msg", ArgValue::Str("ok")),
-    ]
-}
+    ];
 
 #[test]
 fn all_embedded_messages_format_across_counts_and_platforms() {
     let en = load_embedded_locale(LocaleId::EnUs).unwrap_or_default();
     let zh = load_embedded_locale(LocaleId::ZhCn).unwrap_or_default();
-    let sample_args = sample_i18n_args();
+    let sample_args = SAMPLE_I18N_ARGS;
 
     for (locale, catalog) in [(LocaleId::EnUs, &en), (LocaleId::ZhCn, &zh)] {
         for count in [0_i64, 1, 2, 5] {
