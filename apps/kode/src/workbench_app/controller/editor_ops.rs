@@ -4,6 +4,7 @@
 //! Daily editor operations: selection replacement, delete forward, undo/redo, bounded find,
 //! mouse hit-testing, word selection, line moves, and safe auto-save.
 
+mod edit_actions;
 mod editing;
 mod gesture_scroll;
 mod history;

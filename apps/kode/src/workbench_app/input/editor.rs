@@ -6,6 +6,7 @@
 mod clipboard;
 mod find_replace;
 pub(crate) mod ime_clipboard_wire;
+mod p7_keys;
 pub(super) mod pointer;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};
@@ -80,9 +81,10 @@ pub(super) fn handle_editor_key(
     if exact_mods == MOD_CONTROL {
         return handle_ctrl_key(state, virtual_key);
     }
-    if exact_mods == (MOD_CONTROL | MOD_SHIFT) && virtual_key == VK_Z && editor_owns_input(state) {
-        state.shell.suppress_ctrl_char = Some('z');
-        return Some(with_notice(state, |c| c.redo_active().map(|_| ())));
+    if editor_owns_input(state)
+        && let Some(handled) = p7_keys::handle_advanced_chord(state, virtual_key, exact_mods)
+    {
+        return Some(handled);
     }
     if exact_mods == MOD_ALT && editor_owns_input(state) {
         return match virtual_key {
@@ -142,12 +144,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
             state.shell.active_input = ActiveInput::EditorFind;
             Some(true)
         }
-        VK_D if editor_owns_input(state) => {
-            state.shell.suppress_ctrl_char = Some('d');
-            Some(with_notice(state, |c| {
-                c.duplicate_active_line().map(|_| ())
-            }))
-        }
+        VK_D if editor_owns_input(state) => Some(p7_keys::handle_ctrl_d(state)),
         VK_OEM_2 if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('/');
             Some(with_notice(state, |c| {

@@ -1,0 +1,148 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Pure editor visual decoration helpers (`WP-P7-A-EDIT`):
+//! - Indent guide column offsets aligned to `tab_width`
+//! - Selection-only whitespace dots (`·`, matching Winc `#685`)
+//! - Configurable column ruler offsets in logical pixels
+//! - Cyclic rainbow bracket depth -> theme `StyleId` mapping
+
+use kpui::prelude::StyleId;
+
+use crate::workbench_app::chrome::text::SyntaxStyles;
+
+/// Middle-dot glyph rendered for spaces inside active selections (`·`, U+00B7).
+pub(crate) const SELECTION_SPACE_DOT: char = '\u{00B7}';
+/// Default subtle right-arrow marker for tabs inside active selections (`→`, U+2192).
+pub(crate) const SELECTION_TAB_GLYPH: char = '\u{2192}';
+
+/// Returns zero-based visual columns where vertical indent guides should be drawn for `line`.
+#[allow(
+    dead_code,
+    reason = "Consumed by editor indent-guide overlay layer"
+)]
+pub(crate) fn compute_indent_guide_cols(line: &str, tab_width: usize) -> Vec<usize> {
+    let tw = tab_width.max(1);
+    let mut cols = 0_usize;
+    for ch in line.chars() {
+        match ch {
+            ' ' => cols += 1,
+            '\t' => cols += tw - (cols % tw),
+            _ => break,
+        }
+    }
+    let levels = cols / tw;
+    (1..=levels).map(|lvl| lvl * tw).collect()
+}
+
+/// Converts spaces inside `selected_ranges` (byte offsets relative to `line`) into middle dots `·`
+/// while leaving unselected whitespace untouched (matching Winc's selection-only markers).
+///
+/// Preserves exact UTF-8 byte lengths? Note: `'·'` is 2 bytes vs `' '` 1 byte, so callers that
+/// need byte-aligned syntax/highlight spans should remap using [`remap_byte_for_whitespace_dots`].
+pub(crate) fn format_selection_whitespace_dots(
+    line: &str,
+    selected_ranges: &[(usize, usize)],
+) -> String {
+    if selected_ranges.is_empty() || (!line.contains(' ') && !line.contains('\t')) {
+        return line.to_owned();
+    }
+    let mut out = String::with_capacity(line.len() + 16);
+    for (byte_idx, ch) in line.char_indices() {
+        let inside = selected_ranges
+            .iter()
+            .any(|&(s, e)| byte_idx >= s && byte_idx < e);
+        if inside && ch == ' ' {
+            out.push(SELECTION_SPACE_DOT);
+        } else if inside && ch == '\t' {
+            out.push(SELECTION_TAB_GLYPH);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Maps a source byte offset inside `line` onto the corresponding byte offset in the dot-rendered string.
+#[allow(
+    dead_code,
+    reason = "Used by callers remapping highlight spans onto dot-rendered selected lines"
+)]
+pub(crate) fn remap_byte_for_whitespace_dots(
+    line: &str,
+    src_byte: usize,
+    selected_ranges: &[(usize, usize)],
+) -> usize {
+    let clamped = src_byte.min(line.len());
+    let mut dst = 0_usize;
+    for (byte_idx, ch) in line.char_indices() {
+        if byte_idx >= clamped {
+            break;
+        }
+        let inside = selected_ranges
+            .iter()
+            .any(|&(s, e)| byte_idx >= s && byte_idx < e);
+        if inside && ch == ' ' {
+            dst += SELECTION_SPACE_DOT.len_utf8();
+        } else if inside && ch == '\t' {
+            dst += SELECTION_TAB_GLYPH.len_utf8();
+        } else {
+            dst += ch.len_utf8();
+        }
+    }
+    dst
+}
+
+/// Computes horizontal pixel offsets for configured vertical column rulers (e.g. `[80, 120]`).
+#[allow(
+    dead_code,
+    reason = "Consumed by editor ruler layer once column rulers are enabled in settings"
+)]
+pub(crate) fn ruler_offsets_px(rulers: &[u16], cell_width_px: f32) -> Vec<f32> {
+    if !cell_width_px.is_finite() || cell_width_px <= 0.0 {
+        return Vec::new();
+    }
+    rulers
+        .iter()
+        .filter(|&&col| col > 0)
+        .map(|&col| f32::from(col) * cell_width_px)
+        .collect()
+}
+
+/// Maps a cyclic rainbow bracket nesting depth (`0..6`) onto theme-driven syntax `StyleId`s.
+#[allow(
+    dead_code,
+    reason = "Consumed by syntax/bracket colorizer pass for EX-A04 rainbow brackets"
+)]
+pub(crate) const fn rainbow_bracket_style(syntax: &SyntaxStyles, depth: u8) -> StyleId {
+    match depth % 6 {
+        0 => syntax.type_,
+        1 => syntax.function,
+        2 => syntax.number,
+        3 => syntax.keyword,
+        4 => syntax.string,
+        _ => syntax.attribute,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indent_guide_cols_track_spaces_and_tabs() {
+        assert_eq!(compute_indent_guide_cols("let x = 1;", 4), Vec::<usize>::new());
+        assert_eq!(compute_indent_guide_cols("    let x = 1;", 4), vec![4]);
+        assert_eq!(compute_indent_guide_cols("        let x = 1;", 4), vec![4, 8]);
+        assert_eq!(compute_indent_guide_cols("\t  let x = 1;", 4), vec![4]);
+    }
+
+    #[test]
+    fn selection_whitespace_dots_mark_only_selected_spaces() {
+        let line = "    let a = 1;  ";
+        let rendered = format_selection_whitespace_dots(line, &[(2, 8)]);
+        assert_eq!(rendered, "  \u{00B7}\u{00B7}let\u{00B7}a = 1;  ");
+        assert_eq!(remap_byte_for_whitespace_dots(line, 4, &[(2, 8)]), 6);
+        assert_eq!(ruler_offsets_px(&[0, 80, 120], 7.5), vec![600.0, 900.0]);
+    }
+}

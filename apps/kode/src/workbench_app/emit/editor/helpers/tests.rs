@@ -11,6 +11,7 @@ fn dummy_styles() -> SyntaxStyles {
     SyntaxStyles {
         body: s,
         comment: StyleId(2),
+        comment_normal: StyleId(11),
         keyword: StyleId(3),
         type_: StyleId(4),
         function: StyleId(5),

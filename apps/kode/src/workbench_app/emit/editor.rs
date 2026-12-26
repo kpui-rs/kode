@@ -3,6 +3,7 @@
 //! Center editor card with registry tabs, dirty dot, active caret, minimap, and scrollbar.
 
 pub(crate) mod blame_ui;
+pub(crate) mod decorations;
 mod find_bar;
 pub(crate) mod find_card;
 pub(crate) mod folding_minimap;
@@ -398,20 +399,41 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
     writer.end();
 }
 
-/// Emits code text, primary + secondary carets, inline IME preedit, and optional collapsed fold pill.
+/// Emits code text, selection whitespace dots, primary + secondary carets, IME preedit, and fold pill.
 fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>) {
     if !ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) {
+        let sel_ranges: Vec<(usize, usize)> = row.highlights.iter().filter(|h| h.style() == row.hl_styles.selection_bg).map(|h| (h.start_byte() as usize, h.end_byte() as usize)).collect();
         let carets = collect_row_caret_highlights(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.styles.shell.editor.caret);
-        if row.text.is_empty() {
-            writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
+        let (disp_owned, spans_owned, hl_owned);
+        let (disp_text, disp_spans, base_hl): (&str, &[_], &[_]) = if !sel_ranges.is_empty() && (row.text.contains(' ') || row.text.contains('\t')) {
+            disp_owned = decorations::format_selection_whitespace_dots(row.text, &sel_ranges);
+            let rm = |b: u32| decorations::remap_byte_for_whitespace_dots(row.text, b as usize, &sel_ranges) as u32;
+            spans_owned = row.spans.iter().map(|s| crate::workbench_app::model::SyntaxSpanView { start_byte: rm(s.start_byte), end_byte: rm(s.end_byte), kind: s.kind }).collect::<Vec<_>>();
+            hl_owned = row.highlights.iter().filter_map(|h| TextHighlight::new_checked(rm(h.start_byte()), rm(h.end_byte()), h.style(), h.kind()).ok()).collect::<Vec<_>>();
+            (&disp_owned, &spans_owned, &hl_owned)
+        } else { (row.text, row.spans, row.highlights) };
+        let syntax = context
+            .editor_font_tier
+            .syntax
+            .with_italic_comments(context.shell.settings.v5.italic_comments);
+        if disp_text.is_empty() {
+            writer.text_static(row.node.child(4), syntax.body, "");
             if !carets.is_empty() { writer.text_highlights(&carets); }
         } else if !carets.is_empty() {
-            let mut combined = Vec::with_capacity(row.highlights.len() + carets.len());
-            combined.extend_from_slice(row.highlights);
-            combined.extend_from_slice(&carets);
-            emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, &combined);
+            let mut combined = Vec::with_capacity(base_hl.len() + carets.len());
+            combined.extend_from_slice(base_hl);
+            if !sel_ranges.is_empty() && (row.text.contains(' ') || row.text.contains('\t')) {
+                for c in &carets {
+                    let s = decorations::remap_byte_for_whitespace_dots(row.text, c.start_byte() as usize, &sel_ranges) as u32;
+                    let e = decorations::remap_byte_for_whitespace_dots(row.text, c.end_byte() as usize, &sel_ranges) as u32;
+                    if let Ok(hl) = TextHighlight::new_checked(s, e, c.style(), c.kind()) {
+                        combined.push(hl);
+                    }
+                }
+            } else { combined.extend_from_slice(&carets); }
+            emit_styled_text_with_highlights(writer, row.node.child(4), disp_text, disp_spans, &syntax, &combined);
         } else {
-            emit_styled_text_with_highlights(writer, row.node.child(4), row.text, row.spans, &context.editor_font_tier.syntax, row.highlights);
+            emit_styled_text_with_highlights(writer, row.node.child(4), disp_text, disp_spans, &syntax, base_hl);
         }
     }
     if let Some((true, end_line)) = row.fold_chevron {

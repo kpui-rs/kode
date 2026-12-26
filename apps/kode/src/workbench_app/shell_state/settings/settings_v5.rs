@@ -16,6 +16,7 @@ pub(crate) struct SettingsV5State {
     pub(crate) follow_system_theme: bool,
     pub(crate) render_backend: String,
     pub(crate) font_config: EditorFontConfig,
+    pub(crate) italic_comments: bool,
     pub(crate) ui_density: UiDensity,
     pub(crate) ui_scale_pct: u8,
     pub(crate) modules: ModuleFlags,
@@ -32,6 +33,7 @@ impl Default for SettingsV5State {
             follow_system_theme: false,
             render_backend: "auto".to_owned(),
             font_config: EditorFontConfig::default(),
+            italic_comments: true,
             ui_density: UiDensity::Default,
             ui_scale_pct: 100,
             modules: ModuleFlags::default(),
@@ -55,6 +57,7 @@ impl SettingsV5State {
             || self.follow_system_theme
             || self.render_backend != "auto"
             || self.font_config != EditorFontConfig::default()
+            || !self.italic_comments
             || self.ui_density != UiDensity::Default
             || self.ui_scale_pct != 100
             || self.modules != ModuleFlags::default()
@@ -110,6 +113,9 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
     }
     if let Some(ligatures) = root.get("editor.fontLigatures").and_then(JsonValue::as_bool) {
         v5.font_config.ligatures = ligatures;
+    }
+    if let Some(italic) = root.get("editor.italicComments").and_then(JsonValue::as_bool) {
+        v5.italic_comments = italic;
     }
     if let Some(density) = root.get("workbench.density").and_then(JsonValue::as_str) {
         v5.ui_density = match density.to_ascii_lowercase().as_str() {

@@ -37,6 +37,7 @@ pub(crate) struct TextStyles {
 pub(crate) struct SyntaxStyles {
     pub(crate) body: StyleId,
     pub(crate) comment: StyleId,
+    pub(crate) comment_normal: StyleId,
     pub(crate) keyword: StyleId,
     pub(crate) type_: StyleId,
     pub(crate) function: StyleId,
@@ -48,6 +49,14 @@ pub(crate) struct SyntaxStyles {
 }
 
 impl SyntaxStyles {
+    /// Returns a copy whose comment slot honors the `editor.italicComments` setting.
+    pub(crate) const fn with_italic_comments(mut self, italic: bool) -> Self {
+        if !italic {
+            self.comment = self.comment_normal;
+        }
+        self
+    }
+
     /// Resolves a semantic syntax role without exposing token numbers to emission code.
     pub(crate) const fn get(&self, kind: SyntaxKind) -> StyleId {
         match kind {
@@ -115,6 +124,7 @@ pub(crate) fn register_syntax(
     Ok(SyntaxStyles {
         body: mono_text(setup, colors.text_body, font_size)?,
         comment: mono_italic_text(setup, colors.syn_comment, font_size)?,
+        comment_normal: mono_text(setup, colors.syn_comment, font_size)?,
         keyword: mono_text(setup, colors.syn_keyword, font_size)?,
         type_: mono_text(setup, colors.syn_type, font_size)?,
         function: mono_text(setup, colors.syn_fn, font_size)?,
