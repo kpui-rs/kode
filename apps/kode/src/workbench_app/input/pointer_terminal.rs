@@ -42,7 +42,9 @@ pub(super) fn handle_terminal_chord(
         return None;
     }
     let exact = modifiers & 0x0F;
-    if exact == (super::MOD_CONTROL | super::MOD_SHIFT) && virtual_key == VK_F {
+    if (exact == super::MOD_CONTROL || exact == (super::MOD_CONTROL | super::MOD_SHIFT))
+        && virtual_key == VK_F
+    {
         let mut controller = state.controller.try_borrow_mut().ok()?;
         let query = controller
             .terminal_slot()
