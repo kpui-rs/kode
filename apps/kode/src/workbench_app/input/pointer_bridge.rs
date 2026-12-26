@@ -203,7 +203,7 @@ fn handle_primary_down(
         }
         return true;
     }
-    if editor_owns_input(state) {
+    if editor_owns_input(state) || (state.shell.w6.explorer_tree_focused && state.shell.active_input == ActiveInput::Editor) {
         if let Some(sb_cap) = scrollbar::handle_scrollbar_down(state, &mut bridge.editor, ctx, position) {
             *capture = sb_cap;
             return true;
@@ -211,6 +211,8 @@ fn handle_primary_down(
         let visible = visible_editor_line_numbers(state);
         let target = resolve_pointer_target(ctx, position, &visible);
         if !matches!(target, super::editor::EditorPointerTarget::Outside) {
+            state.shell.w6.explorer_tree_focused = false;
+            state.shell.w6.explorer_click.reset();
             let p7_mods = session::PointerModKeys { shift: bridge.shift_held, ctrl: bridge.ctrl_held, alt: bridge.alt_held };
             if let Some(c) = session::try_p7_primary_down(state, &mut bridge.editor, now_ms, position, p7_mods, target) {
                 *capture = c;

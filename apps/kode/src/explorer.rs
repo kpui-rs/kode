@@ -26,6 +26,8 @@ pub(crate) mod ops;
 )]
 pub(crate) mod recent;
 mod refresh;
+pub(crate) mod scroll_anchor;
+pub(crate) mod viewport;
 
 pub use self::compact::{compact_tree_rows, is_dirty_status, propagate_dirty_status};
 pub use self::error::ExplorerError;
@@ -97,6 +99,7 @@ pub struct ExplorerController {
     wake: Option<AsyncWakeHandle>,
     mounted: bool,
     index_gen: u64,
+    rename_history: VecDeque<(u64, String, String)>,
 }
 
 impl std::fmt::Debug for ExplorerController {
@@ -128,6 +131,7 @@ impl ExplorerController {
             wake: None,
             mounted: true,
             index_gen: 1,
+            rename_history: VecDeque::new(),
         })
     }
 
@@ -439,6 +443,7 @@ impl ExplorerController {
             return Err(ExplorerError::Unmounted);
         }
         self.workspace.apply_change_batch(events)?;
+        self.record_watch_renames(events);
         self.index_gen = self.index_gen.saturating_add(1);
         self.refresh_quick_open()
     }

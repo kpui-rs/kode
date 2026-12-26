@@ -201,6 +201,8 @@ pub(crate) struct WorkbenchView {
     pub(crate) title: String,
     pub(crate) explorer_rows: Vec<ExplorerRow>,
     pub(crate) explorer_total_rows: usize,
+    pub(crate) explorer_scroll_offset: usize,
+    pub(crate) explorer_intra_row_offset_px: f32,
     pub(crate) editor_lines: Vec<EditorLineView>,
     pub(crate) sticky_headers: Vec<StickyHeaderView>,
     pub(crate) editor_total_lines: u64,

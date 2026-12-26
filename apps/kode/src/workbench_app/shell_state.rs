@@ -397,6 +397,9 @@ impl ShellState {
     /// only hidden by a narrow viewport or `FullBody` drawer, its sink stays selected so `input.rs`
     /// suspends typing instead of mutating an unintended document.
     pub(crate) fn reconcile_active_input_with_diff(&mut self, diff_toolbar: bool) {
+        if self.active_input != ActiveInput::Editor || !self.is_active(PanelId::Project) {
+            self.w6.explorer_tree_focused = false;
+        }
         if (diff_toolbar || self.preview_active) && self.w6.find_open {
             self.w6.close_find();
         }

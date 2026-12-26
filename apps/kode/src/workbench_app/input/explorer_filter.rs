@@ -26,7 +26,8 @@ pub(super) fn try_handle_explorer_filter_event(
     {
         return None;
     }
-    match event {
+    let _ = super::explorer_view::reconcile(state);
+    let result = match event {
         PlatformEvent::KeyInput {
             virtual_key,
             pressed: true,
@@ -44,6 +45,7 @@ pub(super) fn try_handle_explorer_filter_event(
                 }
                 VK_RETURN => {
                     state.shell.w6.explorer_filter_focused = false;
+                    state.shell.w6.explorer_tree_focused = true;
                     Some(true)
                 }
                 VK_BACK => {
@@ -62,7 +64,9 @@ pub(super) fn try_handle_explorer_filter_event(
             Some(true)
         }
         _ => None,
-    }
+    };
+    let _ = super::explorer_view::reconcile(state);
+    result
 }
 
 #[cfg(test)]

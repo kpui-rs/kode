@@ -20,7 +20,9 @@ pub(crate) fn reduce_workbench(
     transaction: &mut Tx,
 ) -> Result<(), ReduceError> {
     hydrate_startup_settings(&mut state.0);
+    let _ = crate::workbench_app::input::explorer_view::reconcile(&mut state.0);
     let persist = crate::workbench_app::controller::msg_affects_session(&message);
+    super::explorer_click::blur_for_message(&mut state.0, &message);
     let result = match message {
         message @ (WorkbenchMsg::ToggleLeftPanel(_)
         | WorkbenchMsg::ToggleRightPanel(_)
@@ -91,6 +93,7 @@ pub(crate) fn reduce_workbench(
     state.0.shell.notifications.bridge_legacy_notice(state.0.shell.notice.as_deref(), super::feedback::current_epoch_ms());
     let diff_toolbar = state.0.controller.try_borrow().is_ok_and(|c| c.is_diff_toolbar_active());
     state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
+    let _ = crate::workbench_app::input::explorer_view::reconcile(&mut state.0);
     transaction.changed(TopicId(1));
     Ok(())
 }
@@ -162,7 +165,7 @@ fn reduce_document_message(
             state.shell.active_input = ActiveInput::Editor;
             super::reduce_tools::open_location(state, id)
         }
-        WorkbenchMsg::ToggleDir(id) => super::reduce_tools::toggle_directory(state, id),
+        WorkbenchMsg::ToggleDir(id) => super::explorer_click::toggle_directory(state, id),
         WorkbenchMsg::ActivateTab(view) => {
             state.shell.close_popup(); state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
@@ -192,13 +195,7 @@ fn reduce_document_message(
             state.shell.close_popup();
             with_controller(state, KodeWorkbench::refresh_workspace)
         }
-        WorkbenchMsg::LocateActiveFile => {
-            state.shell.close_popup();
-            with_controller(state, KodeWorkbench::locate_active_file)?;
-            state.shell.w6.pending_explorer_reveal = true;
-            let _ = crate::workbench_app::input::reconcile_explorer_reveal(state);
-            Ok(())
-        }
+        WorkbenchMsg::LocateActiveFile => super::explorer_click::locate_active_file(state),
         WorkbenchMsg::NewTab => {
             state.shell.active_input = ActiveInput::Editor;
             with_controller(state, KodeWorkbench::new_untitled)

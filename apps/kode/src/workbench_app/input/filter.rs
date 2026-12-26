@@ -62,6 +62,7 @@ pub(super) fn normalize_multiline_text(text: &str) -> String {
 /// Returns whether the active center Editor surface owns document editing input.
 pub(super) fn editor_owns_input(state: &super::WorkbenchState) -> bool {
     if super::has_blocking_overlay(state)
+        || state.shell.w6.explorer_tree_focused
         || state.shell.active_input != crate::workbench_app::shell_state::ActiveInput::Editor
     {
         return false;
@@ -88,6 +89,7 @@ pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_
 
 /// Polls background Explorer, Search, Terminal, Git, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
+    let _ = super::explorer_view::reconcile(state);
     let (changed, notices, lsp_intel, lsp_status, lsp_label) = {
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
@@ -103,11 +105,13 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     if let Some(last) = notices.into_iter().last() {
         state.shell.notice = Some(last);
     }
+    let anchored = super::explorer_view::reconcile(state);
     let revealed = reconcile_explorer_reveal(state);
     crate::workbench_app::emit::editor::gutter_diff::ensure_head_blob_requested(state, None);
     let gutter_changed =
         crate::workbench_app::emit::editor::gutter_diff::poll_gutter_async(state);
-    changed || intel_changed || revealed || gutter_changed
+    let _ = super::explorer_view::reconcile(state);
+    changed || intel_changed || revealed || gutter_changed || anchored
 }
 
 /// Scrolls the Explorer viewport to keep a newly located file visible after sync or async expand.
@@ -121,7 +125,7 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
     if controller.explorer_has_pending() {
         return false;
     }
-    let Some(selected) = controller.selected_explorer_row_index() else {
+    let Some(selected) = controller.selected_explorer_row_index(state.shell.w6.active_explorer_filter()) else {
         state.shell.w6.pending_explorer_reveal = false;
         return false;
     };
@@ -129,18 +133,11 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
     let drawer = state
         .shell
         .drawer_mode_with_diff(state.shell.viewport_height, diff);
-    let heights = controller.pane_heights();
-    let visible = heights
-        .side_panel_visible_rows(
-            heights.explorer_tree_px,
-            state.shell.viewport_height,
-            drawer,
-            diff,
-            0.0,
-            26.0,
-        )
-        .max(1);
-    let total = controller.explorer_total_rows();
+    let visible = crate::explorer::viewport::visible_rows(
+        controller.pane_heights(), state.shell.viewport_height, drawer, diff,
+        state.shell.w6.explorer_filter_open,
+    ).max(1);
+    let total = controller.explorer_total_rows(state.shell.w6.active_explorer_filter());
     drop(controller);
     state.shell.w6.pending_explorer_reveal = false;
     let cur = state.shell.w6.scroll.explorer;

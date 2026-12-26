@@ -60,12 +60,20 @@ pub(crate) const fn encode_filter_close() -> u64 {
     13
 }
 
+/// Encodes selecting an Explorer row without reusing a directory toggle action.
+pub(crate) const fn encode_row_click(path_id: u64, directory: bool) -> u64 {
+    (if directory { 14 } else { 15 }) | (path_id << 8)
+}
+
 /// Dispatches Explorer pointer drag begin, hover, leave, release, drop, cancel, and filter payloads.
 pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     let (tag, path_id) = (raw & 0xFF, raw >> 8);
     if matches!(tag, 10..=13) {
         reduce_explorer_filter_action(state, tag);
         return Ok(());
+    }
+    if matches!(tag, 14 | 15) {
+        return super::explorer_click::select_row(state, path_id, tag == 14);
     }
     if tag == 0 {
         state.shell.w6.explorer_drag_hover = None;
@@ -157,6 +165,7 @@ fn commit_or_cancel_self(
     let ops = FileOpLifecycle::new(PathBuf::from(c.workspace_root_str()));
     match c.explorer_ops_mut().commit_drop(&ops, target_dir, ws_gen) {
         Ok(outcome) => {
+            c.note_explorer_renames(&outcome.rewrites);
             c.apply_path_rewrites(&outcome.rewrites);
             c.invalidate_quick_open_index();
             c.refresh_workspace()?;

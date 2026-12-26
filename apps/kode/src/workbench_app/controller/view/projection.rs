@@ -43,24 +43,14 @@ impl KodeWorkbench {
             .collect()
     }
 
-    /// Returns the unwindowed Explorer snapshot row count for wheel scroll clamping.
-    pub(crate) fn explorer_total_rows(&self) -> usize {
-        if !self.explorer.is_mounted() {
-            return 0;
-        }
-        self.explorer.snapshot().rows.len()
+    /// Returns the projected Explorer row count used by wheel and scrollbar calculations.
+    pub(crate) fn explorer_total_rows(&self, filter: &str) -> usize {
+        self.with_explorer_projected_rows(filter, <[_]>::len)
     }
 
-    /// Returns the selected Explorer row index inside the full snapshot, if any.
-    pub(crate) fn selected_explorer_row_index(&self) -> Option<usize> {
-        if !self.explorer.is_mounted() {
-            return None;
-        }
-        self.explorer
-            .snapshot()
-            .rows
-            .iter()
-            .position(|row| row.selected)
+    /// Returns the selected Explorer row index in the same projection used for rendering.
+    pub(crate) fn selected_explorer_row_index(&self, filter: &str) -> Option<usize> {
+        self.with_explorer_projected_rows(filter, |rows| rows.iter().position(|row| row.selected))
     }
 
     /// Returns whether Explorer still has asynchronous directory expansion work pending.
@@ -89,6 +79,8 @@ impl KodeWorkbench {
             viewport,
             drawer,
             panes,
+            None,
+            None,
             self.pane_heights.terminal_visible_rows(
                 viewport.height.0,
                 drawer,
@@ -99,11 +91,14 @@ impl KodeWorkbench {
     }
 
     /// Builds chrome with an explicit terminal row budget derived from the terminal's actual dock.
+    #[allow(clippy::too_many_lines, reason = "The workbench snapshot aggregates many independent pane fields")]
     pub(crate) fn view_for_viewport_with_terminal_rows(
         &self,
         viewport: Size<Px>,
         drawer: DrawerMode,
         panes: &crate::workbench_app::shell_state::PaneScrollOffsets,
+        explorer_filter: Option<&str>,
+        explorer_anchor: Option<&crate::explorer::scroll_anchor::ExplorerScrollAnchor>,
         term_rows: usize,
     ) -> WorkbenchView {
         let active = self.active_tab();
@@ -114,8 +109,8 @@ impl KodeWorkbench {
         let max_scroll = active.map_or(0, |tab| tab.buffer().line_count().saturating_sub(1));
         let clamped_scroll_line = view_state.scroll_line.min(max_scroll);
         let diff_toolbar = self.is_diff_toolbar_active();
-        let (explorer_rows, explorer_total_rows) =
-            self.explorer_projection(viewport.height.0, drawer, diff_toolbar, panes.explorer);
+        let (explorer_rows, explorer_total_rows, explorer_scroll_offset, explorer_intra_row_offset_px) =
+            self.explorer_projection(viewport.height.0, drawer, diff_toolbar, panes.explorer, explorer_filter, explorer_anchor);
         let (outline, outline_total) =
             self.outline_projection(viewport.height.0, drawer, diff_toolbar, panes.outline);
         let visible_lines = self.pane_heights.editor_visible_lines_with_row_height(
@@ -134,6 +129,8 @@ impl KodeWorkbench {
             title: self.workspace_title(),
             explorer_rows,
             explorer_total_rows,
+            explorer_scroll_offset,
+            explorer_intra_row_offset_px,
             editor_lines,
             sticky_headers,
             editor_total_lines: active.map_or(0, |tab| tab.buffer().line_count()),
@@ -236,67 +233,31 @@ impl KodeWorkbench {
         drawer: DrawerMode,
         diff_toolbar: bool,
         scroll_offset: usize,
-    ) -> (Vec<crate::explorer::ExplorerRow>, usize) {
+        filter: Option<&str>,
+        anchor: Option<&crate::explorer::scroll_anchor::ExplorerScrollAnchor>,
+    ) -> (Vec<crate::explorer::ExplorerRow>, usize, usize, f32) {
         if !self.explorer.is_mounted() || drawer == DrawerMode::FullBody {
-            return (Vec::new(), 0);
+            return (Vec::new(), 0, 0, 0.0);
         }
-        let key = super::ExplorerProjectionKey {
-            workspace_gen: self.workspace_gen(),
-            index_gen: self.explorer.index_gen(),
-            git_gen: self.git.git_gen(),
-            diag_gen: self.lsp.diagnostics_count() as u64,
-            dirty_set_rev: 0,
-            filter_rev: 0,
-            compact_folders: true,
-        };
-        let mut cache = self.explorer_cache.borrow_mut();
-        let rows = cache.get_or_rebuild(key, || {
-            let mut rows = self.explorer.snapshot().rows;
-            for row in &mut rows {
-                if let Some(status) = self.git.status_for(&row.path) {
-                    row.status = status;
-                    row.badge = status.badge_text();
-                }
-            }
-            crate::explorer::propagate_dirty_status(&mut rows);
-            for (idx, (display_name, abs_path)) in
-                self.secondary_workspace_roots().into_iter().enumerate()
-            {
-                let raw_key = (1_u64 << 60).saturating_add(idx as u64 + 1);
-                if let Some(key) = kpui::prelude::RowKey::new(raw_key) {
-                    rows.push(crate::explorer::ExplorerRow {
-                        key,
-                        path: abs_path,
-                        label: display_name,
-                        depth: 0,
-                        expanded: false,
-                        has_children: true,
-                        status: kode_core::workspace::GitFileStatus::Clean,
-                        badge: None,
-                        selected: false,
-                        dirty_descendant: false,
-                    });
-                }
-            }
-            rows
-        });
-        let total = rows.len();
-        let visible_rows = self.pane_heights.side_panel_visible_rows(
-            self.pane_heights.explorer_tree_px,
-            viewport_height,
-            drawer,
-            diff_toolbar,
-            0.0,
-            26.0,
+        let visible_rows = crate::explorer::viewport::visible_rows(
+            self.pane_heights, viewport_height, drawer, diff_toolbar, filter.is_some(),
         );
-        let vp = crate::workbench_app::shell_state::ListViewport::new(
-            scroll_offset,
-            visible_rows,
-            2,
-            total,
-        );
-        let range = vp.visible_range();
-        (rows[range].to_vec(), total)
+        self.with_explorer_projected_rows(filter.unwrap_or(""), |rows| {
+            let total = rows.len();
+            let (resolved, intra) = anchor.filter(|anchor| {
+                anchor.anchor_key.is_some() && anchor.fallback_ordinal == scroll_offset
+            }).map_or((scroll_offset, 0.0), |anchor| {
+                self.resolve_explorer_anchor(anchor, rows, visible_rows)
+            });
+            let vp = crate::workbench_app::shell_state::ListViewport::new(
+                resolved,
+                visible_rows,
+                2,
+                total,
+            );
+            let intra = if vp.first_visible == resolved { intra } else { 0.0 };
+            (rows[vp.visible_range()].to_vec(), total, vp.first_visible, intra)
+        })
     }
 
     /// Projects only the viewport-bounded search rows directly from the full retained hit list.

@@ -11,6 +11,7 @@ mod reduce_p1;
 pub(crate) mod reduce_tools;
 pub(crate) mod chrome_layout;
 pub(crate) mod search_quick_open;
+pub(crate) mod explorer_click;
 pub(crate) mod explorer_drag;
 pub(crate) mod explorer_tabs_ops;
 pub(crate) mod git_log_lsp;

@@ -7,7 +7,7 @@ use kpui::prelude::{BoundAction, IconId, Route, SemanticExpandState, SemanticRol
 use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use super::super::common::{RenderContext, git_style, key};
-use crate::explorer::{compact_tree_rows, is_dirty_status};
+use crate::explorer::is_dirty_status;
 
 use crate::theme::metrics::{LEFT_DOCK, TREE_ROW as ROW_HEIGHT_PX};
 use crate::workbench_app::chrome::tokens::{INDENT_RAIL_WIDTH_PX, INDENT_SPACER_WIDTH_PX};
@@ -32,37 +32,33 @@ pub(crate) fn emit_with_context_menu(
     secondary_route: Option<Route<u64>>,
 ) {
     let node = key("kode/project/tree");
-    let raw_rows = compact_tree_rows(&context.view.explorer_rows);
+    let rows = &context.view.explorer_rows;
     let filter_open = context.shell.w6.explorer_filter_open;
     let filter_query = context.shell.w6.explorer_filter_query.as_str();
-    let rows = if filter_open && !filter_query.trim().is_empty() {
-        let exclude = kode_core::workspace::FilesExcludeMatcher::new();
-        crate::explorer::filter::filter_explorer_rows(&raw_rows, &exclude, filter_query)
-    } else {
-        raw_rows
-    };
-    let visible_rows = context.view.pane_heights.side_panel_visible_rows(
-        context.view.pane_heights.explorer_tree_px,
-        context.viewport.height.0,
-        context.drawer,
-        context.diff_toolbar,
-        0.0,
-        ROW_HEIGHT_PX,
+    let visible_rows = crate::explorer::viewport::visible_rows(
+        context.view.pane_heights, context.viewport.height.0, context.drawer,
+        context.diff_toolbar, filter_open,
     );
     let track_height_px = (visible_rows as f32 * ROW_HEIGHT_PX).max(0.0);
-    let overlay_thumb = crate::workbench_app::emit::scrollbar::compute_thumb(
-        context.shell.w6.scroll.explorer,
+    let mut overlay_thumb = crate::workbench_app::emit::scrollbar::compute_thumb(
+        context.view.explorer_scroll_offset,
         visible_rows,
         context.view.explorer_total_rows,
         track_height_px,
     );
+    if let Some(thumb) = overlay_thumb.as_mut() {
+        let fraction = context.view.explorer_intra_row_offset_px / ROW_HEIGHT_PX;
+        thumb.top_px = ((context.view.explorer_scroll_offset as f32 + fraction)
+            / thumb.max_offset.max(1) as f32 * thumb.max_travel_px)
+            .clamp(0.0, thumb.max_travel_px);
+    }
 
     writer.begin_container(node, context.styles.shell.dock.body);
     let tree_a11y = crate::workbench_app::i18n::tr("explorer-tree-a11y");
     writer.a11y(SemanticRole::Tree, &tree_a11y);
     {
         if filter_open {
-            emit_inline_filter_bar(writer, context, node.child(20), filter_query, rows.len());
+            emit_inline_filter_bar(writer, context, node.child(20), filter_query, context.view.explorer_total_rows);
         }
         if rows.is_empty() {
             let empty_key = if filter_open && !filter_query.trim().is_empty() {
@@ -73,8 +69,13 @@ pub(crate) fn emit_with_context_menu(
             let empty = crate::workbench_app::i18n::tr(empty_key);
             writer.text_styled(node.child(1), context.styles.text.dim, &empty);
         }
-        for row in &rows {
-            emit_row(writer, context, row, secondary_route);
+        for (index, row) in rows.iter().enumerate() {
+            let intra = context.view.explorer_intra_row_offset_px;
+            let overlay_y = (intra > 0.0).then(|| {
+                crate::explorer::viewport::filter_height_px(filter_open)
+                    + index as f32 * ROW_HEIGHT_PX - intra
+            });
+            emit_row(writer, context, row, secondary_route, overlay_y);
         }
         if let Some(thumb) = overlay_thumb {
             let live_left_w = context.w10.map_or(LEFT_DOCK, |w10| {
@@ -144,15 +145,14 @@ fn emit_row(
     context: &RenderContext<'_>,
     row: &crate::explorer::ExplorerRow,
     secondary_route: Option<Route<u64>>,
+    overlay_y: Option<f32>,
 ) {
     let row_node = kpui::prelude::NodeKey::from_row(row.key);
     let directory = row.has_children;
     let path_id = context.intern(&row.path);
-    let action = if directory {
-        context.routes.toggle_dir.bind(path_id)
-    } else {
-        context.routes.open_file.bind(path_id)
-    };
+    let action = context.routes.explorer_drag.bind(
+        crate::workbench_app::messages::explorer_drag::encode_row_click(path_id, directory),
+    );
     let secondary = secondary_route.map(|route| route.bind(path_id));
     let is_drop_hover = directory
         && context.shell.w6.explorer_drag_hover.as_deref() == Some(row.path.as_str());
@@ -183,6 +183,13 @@ fn emit_row(
         SemanticExpandState::Collapsed
     };
     writer.row(row.key, style, |writer| {
+        if let Some(y) = overlay_y
+            && let Ok(geometry) = LayoutOverride::new_checked(
+                0.0, 0.0, 0.0, y, LayoutOverrideFlags::OVERLAY_OFFSET,
+            )
+        {
+            writer.set_layout_override(geometry);
+        }
         writer.on_click(action);
         bind_row_drag_events(writer, context, path_id, directory);
         bind_row_secondary_click(writer, secondary);
@@ -195,7 +202,18 @@ fn emit_row(
             } else {
                 IconId::ChevronRight
             };
-            writer.icon(row_node.child(2), chevron, context.styles.text.dim);
+            let node = row_node.child(2);
+            writer.begin_container(node, context.styles.shell.controls.header_icon_button);
+            if let Ok(geometry) = LayoutOverride::new_checked(
+                18.0, ROW_HEIGHT_PX, 0.0, 0.0,
+                LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+            ) {
+                writer.set_layout_override(geometry);
+            }
+            writer.on_click(context.routes.toggle_dir.bind(path_id));
+            writer.a11y(SemanticRole::Button, &row.label);
+            writer.icon(node.child(1), chevron, context.styles.text.dim);
+            writer.end();
         }
         writer.icon_source(row_node.child(3), entry_icon_src, entry_icon_style);
         writer.text_styled(row_node.child(4), label_style, &row.label);

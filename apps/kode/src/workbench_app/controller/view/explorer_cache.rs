@@ -21,6 +21,7 @@ pub(crate) struct ExplorerProjectionKey {
 #[derive(Debug, Default)]
 pub(crate) struct ExplorerProjectionCache {
     key: Option<ExplorerProjectionKey>,
+    filter: String,
     rows: Vec<ExplorerRow>,
     hits: u64,
     rebuilds: u64,
@@ -31,14 +32,17 @@ impl ExplorerProjectionCache {
     pub(crate) fn get_or_rebuild(
         &mut self,
         key: ExplorerProjectionKey,
+        filter: &str,
         build: impl FnOnce() -> Vec<ExplorerRow>,
     ) -> &[ExplorerRow] {
-        if self.key == Some(key) {
+        if self.key == Some(key) && self.filter == filter {
             self.hits = self.hits.saturating_add(1);
             return &self.rows;
         }
         self.rebuilds = self.rebuilds.saturating_add(1);
         self.rows = build();
+        self.filter.clear();
+        self.filter.push_str(filter);
         self.key = Some(key);
         &self.rows
     }
@@ -68,7 +72,7 @@ mod tests {
         };
         let mut build_calls = 0_usize;
         for _ in 0..100 {
-            let _ = cache.get_or_rebuild(key, || {
+            let _ = cache.get_or_rebuild(key, "", || {
                 build_calls += 1;
                 Vec::new()
             });
@@ -76,7 +80,7 @@ mod tests {
         assert_eq!(build_calls, 1);
         assert_eq!(cache.stats(), (99, 1));
         let next = ExplorerProjectionKey { git_gen: 4, ..key };
-        let _ = cache.get_or_rebuild(next, || {
+        let _ = cache.get_or_rebuild(next, "", || {
             build_calls += 1;
             Vec::new()
         });

@@ -17,6 +17,8 @@ pub enum ExplorerKey {
     Right,
     /// Toggles the selected directory or opens the selected file.
     Enter,
+    /// Toggles the selected directory without opening a file.
+    Space,
     /// Initiates inline rename for the selected entry.
     F2,
     /// Requests trash confirmation for the selected entry.
@@ -81,6 +83,13 @@ pub fn handle_explorer_key(
         ExplorerKey::Right => handle_right(controller, rows, current_idx),
         ExplorerKey::Left => handle_left(controller, rows, current_idx),
         ExplorerKey::Enter => handle_enter(controller, rows, current_idx),
+        ExplorerKey::Space => {
+            if current_idx.is_some_and(|idx| rows[idx].has_children) {
+                handle_enter(controller, rows, current_idx)
+            } else {
+                Ok(ExplorerKeyOutcome::Noop)
+            }
+        },
         ExplorerKey::F2 => Ok(match current_idx {
             Some(idx) if !rows[idx].path.is_empty() => {
                 ExplorerKeyOutcome::StartRename(rows[idx].path.clone())

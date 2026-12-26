@@ -452,6 +452,7 @@ fn collect_emit_frame(
         viewport,
         drawer,
         &shell.w6.scroll,
+        shell.w6.explorer_filter_open.then_some(shell.w6.active_explorer_filter()), Some(&shell.w6.explorer_scroll_anchor),
         term_rows,
     );
     let editor_selection = controller.active_view_state().selection_range();

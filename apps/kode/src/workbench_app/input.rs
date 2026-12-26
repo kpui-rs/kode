@@ -25,6 +25,7 @@ mod chrome_shortcuts;
 mod dialog_events;
 pub(crate) mod diff_lsp_events;
 mod explorer_filter;
+pub(crate) mod explorer_view;
 mod wheel;
 
 #[cfg(test)]
@@ -260,6 +261,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     if terminal_owns_input(state) {
         return editor::route_terminal_key(state, virtual_key, exact_mods);
     }
+    if let Some(handled) = explorer_view::handle_key(state, virtual_key, exact_mods) { return handled; }
     if let Some(handled) = editor::handle_editor_key(state, virtual_key, exact_mods) {
         return handled;
     }

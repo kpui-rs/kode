@@ -95,12 +95,13 @@ pub(super) fn handle_wheel_delta_with_ctx(
         .unwrap_or_else(|| center_region(&state.shell, surface_inputs));
     state.shell.w6.last_scroll_region = Some(region);
     let visible_rows = visible_rows_for_region(region, ctx);
+    let _ = super::explorer_view::reconcile(state);
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return false;
     };
     let preview_active =
         state.shell.active_center_surface(surface_inputs) == ActiveCenterSurface::Preview;
-    dispatch_wheel(
+    let changed = dispatch_wheel(
         &mut state.shell,
         &mut controller,
         WheelCtx {
@@ -110,7 +111,10 @@ pub(super) fn handle_wheel_delta_with_ctx(
             preview_active,
             visible_rows,
         },
-    )
+    );
+    drop(controller);
+    let anchored = super::explorer_view::reconcile(state);
+    changed || anchored
 }
 
 /// Fallback wheel entry used when no committed `EventCtx` is available.
@@ -136,12 +140,13 @@ pub(super) fn handle_wheel_scroll(state: &mut WorkbenchState, delta: i64) -> boo
         .w6
         .last_scroll_region
         .unwrap_or_else(|| center_region(&state.shell, surface_inputs));
+    let _ = super::explorer_view::reconcile(state);
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return false;
     };
     let preview_active =
         state.shell.active_center_surface(surface_inputs) == ActiveCenterSurface::Preview;
-    dispatch_wheel(
+    let changed = dispatch_wheel(
         &mut state.shell,
         &mut controller,
         WheelCtx {
@@ -151,7 +156,10 @@ pub(super) fn handle_wheel_scroll(state: &mut WorkbenchState, delta: i64) -> boo
             preview_active,
             visible_rows: FALLBACK_PANEL_ROWS,
         },
-    )
+    );
+    drop(controller);
+    let anchored = super::explorer_view::reconcile(state);
+    changed || anchored
 }
 
 /// Resolves the hovered scrollable pane solely from committed KPUI `EventCtx::node_bounds`.
@@ -309,12 +317,15 @@ fn scroll_panel(
     diff_active: bool,
 ) -> bool {
     match panel {
-        PanelId::Project => PaneScrollOffsets::step(
-            &mut shell.w6.scroll.explorer,
-            delta,
-            controller.explorer_total_rows(),
-            visible_rows,
-        ),
+        PanelId::Project => {
+            let total = controller.explorer_total_rows(shell.w6.active_explorer_filter());
+            let drawer = shell.drawer_mode_with_diff(shell.viewport_height, diff_active);
+            let visible = crate::explorer::viewport::visible_rows(
+                controller.pane_heights(), shell.viewport_height, drawer, diff_active,
+                shell.w6.explorer_filter_open,
+            );
+            PaneScrollOffsets::step(&mut shell.w6.scroll.explorer, delta, total, visible)
+        },
         PanelId::Search => PaneScrollOffsets::step(
             &mut shell.w6.scroll.search,
             delta,

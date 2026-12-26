@@ -187,6 +187,7 @@ fn apply_explorer_dispatch(
         ExplorerMenuDispatch::PasteCompleted(outcome) => {
             let rewrites = outcome.rewrites;
             super::reduce::with_controller(state, |c| {
+                c.note_explorer_renames(&rewrites);
                 c.apply_path_rewrites(&rewrites);
                 c.invalidate_quick_open_index();
                 c.refresh_workspace()
@@ -236,6 +237,7 @@ pub(crate) fn confirm_explorer_rename(state: &mut WorkbenchState) -> Result<(), 
         .confirm_rename(&file_ops, expected_gen)
         .map_err(|e| e.to_string())?;
     if let Some(rw) = rewrite {
+        c.note_explorer_renames(std::slice::from_ref(&rw));
         c.apply_path_rewrites(&[rw]);
     }
     c.invalidate_quick_open_index();

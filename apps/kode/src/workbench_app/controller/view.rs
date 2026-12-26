@@ -3,6 +3,7 @@
 //! Semantic summaries and bounded visible projections for the shared workbench controller.
 
 mod explorer_cache;
+mod explorer_projection;
 mod pane_heights;
 mod projection;
 mod tabs;

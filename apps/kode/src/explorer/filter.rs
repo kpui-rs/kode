@@ -3,7 +3,7 @@
 
 //! Live Explorer inline filter and `files.exclude` adapter backed by `kode_core::workspace`.
 
-use kode_core::workspace::{FilesExcludeMatcher, filter_tree_paths_preserving_parents};
+use kode_core::workspace::{FilesExcludeMatcher, matches_tree_filter};
 
 use super::ExplorerRow;
 
@@ -14,23 +14,44 @@ pub(crate) fn filter_explorer_rows(
     exclude: &FilesExcludeMatcher,
     query: &str,
 ) -> Vec<ExplorerRow> {
-    let after_exclude: Vec<&ExplorerRow> = rows
-        .iter()
-        .filter(|row| !exclude.is_excluded(&row.path))
-        .collect();
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return after_exclude.into_iter().cloned().collect();
+    let mut included = Vec::with_capacity(rows.len());
+    let mut ancestors: Vec<(u16, bool)> = Vec::new();
+    for row in rows {
+        while ancestors.last().is_some_and(|(depth, _)| *depth >= row.depth) {
+            ancestors.pop();
+        }
+        let excluded = exclude.is_excluded(&row.path)
+            || ancestors.last().is_some_and(|(_, parent_excluded)| *parent_excluded);
+        if !excluded {
+            included.push(row);
+        }
+        if row.has_children {
+            ancestors.push((row.depth, excluded));
+        }
     }
-    let tuple_rows: Vec<(String, String, bool)> = after_exclude
-        .iter()
-        .map(|row| (row.path.clone(), row.label.clone(), row.has_children))
-        .collect();
-    let keep = filter_tree_paths_preserving_parents(&tuple_rows, trimmed);
-    after_exclude
+    if query.trim().is_empty() {
+        return included.into_iter().cloned().collect();
+    }
+    let mut keep = vec![false; included.len()];
+    let mut parents: Vec<(u16, usize)> = Vec::new();
+    for (index, row) in included.iter().enumerate() {
+        while parents.last().is_some_and(|(depth, _)| *depth >= row.depth) {
+            parents.pop();
+        }
+        if matches_tree_filter(&row.path, &row.label, query) {
+            keep[index] = true;
+            for &(_, parent) in &parents {
+                keep[parent] = true;
+            }
+        }
+        if row.has_children {
+            parents.push((row.depth, index));
+        }
+    }
+    included
         .into_iter()
         .zip(keep)
-        .filter(|&(_, k)| k)
+        .filter(|&(_, keep)| keep)
         .map(|(row, _)| row.clone())
         .collect()
 }

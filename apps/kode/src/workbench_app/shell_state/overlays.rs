@@ -55,6 +55,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) last_pointer_pos: Option<Point<Px>>,
     pub(crate) last_scroll_region: Option<super::viewport::ScrollRegion>,
     pub(crate) scroll: PaneScrollOffsets,
+    pub(crate) explorer_scroll_anchor: crate::explorer::scroll_anchor::ExplorerScrollAnchor,
     pub(crate) editor_dragging: bool,
     pub(crate) find_open: bool,
     pub(crate) find_session_id: u64,
@@ -74,6 +75,8 @@ pub(crate) struct Wave6ShellState {
     pub(crate) explorer_menu_target: Option<String>,
     pub(crate) editor_context_menu: Option<(f32, f32)>,
     pub(crate) explorer_drag_hover: Option<String>,
+    pub(crate) explorer_tree_focused: bool,
+    pub(crate) explorer_click: crate::workbench_app::messages::explorer_click::ExplorerClickTracker,
     pub(crate) explorer_filter_open: bool,
     pub(crate) explorer_filter_focused: bool,
     pub(crate) explorer_filter_query: String,
@@ -123,6 +126,15 @@ impl Wave6ShellState {
         }
         self.find_open = false;
         self.find_match_status = None;
+    }
+
+    /// Returns the active filter only while its inline field is open.
+    pub(crate) fn active_explorer_filter(&self) -> &str {
+        if self.explorer_filter_open {
+            &self.explorer_filter_query
+        } else {
+            ""
+        }
     }
 
     /// Closes the inline Explorer filter bar and clears its transient query.

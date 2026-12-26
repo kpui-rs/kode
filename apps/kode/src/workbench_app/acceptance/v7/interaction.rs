@@ -88,6 +88,48 @@ fn explorer_click_opens_real_file_and_welcome_never_shadows_main() {
 }
 
 #[test]
+fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
+    use kpui::prelude::{SemanticExpandState, SemanticRole};
+    let workspace = TempWorkspace::new().unwrap_or_else(|error| panic!("{error}"));
+    let mut session = new_session(&workspace, 1440.0, 900.0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let mut controller = session.controller.borrow_mut();
+        controller.poll_explorer();
+        if !controller.explorer_has_pending() || std::time::Instant::now() >= deadline { break; }
+        drop(controller);
+        std::thread::yield_now();
+    }
+    session.sync_palette().unwrap_or_else(|error| panic!("{error}"));
+    let row = session.controller.borrow().explorer_projected_rows("").into_iter()
+        .find(|row| row.path == "src").unwrap_or_else(|| panic!("missing src"));
+    let node = NodeKey::from_row(row.key);
+    let slots = super::support::slots(&session);
+    let index = slots.iter().position(|slot| slot.key == node).unwrap_or_else(|| panic!("missing row slot"));
+    let (role, _, _, expand) = session.runtime.kernel().committed_a11y_meta(session.scope, index as u32)
+        .unwrap_or_else(|| panic!("missing tree item semantics"));
+    assert_eq!(role, SemanticRole::TreeItem);
+    assert_eq!(expand, if row.expanded { SemanticExpandState::Expanded } else { SemanticExpandState::Collapsed });
+    assert!(activate_key(&mut session, node).unwrap_or_else(|error| panic!("{error}")));
+    let selected = session.controller.borrow().explorer_projected_rows("").into_iter()
+        .find(|item| item.path == "src").unwrap_or_else(|| panic!("missing src"));
+    assert!(selected.selected);
+    assert_eq!(selected.expanded, row.expanded);
+    assert!(activate_key(&mut session, node.child(2)).unwrap_or_else(|error| panic!("{error}")));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let mut controller = session.controller.borrow_mut();
+        controller.poll_explorer();
+        if !controller.explorer_has_pending() || std::time::Instant::now() >= deadline { break; }
+        drop(controller);
+        std::thread::yield_now();
+    }
+    let toggled = session.controller.borrow().explorer_projected_rows("").into_iter()
+        .find(|item| item.path == "src").unwrap_or_else(|| panic!("missing src"));
+    assert_ne!(toggled.expanded, row.expanded);
+}
+
+#[test]
 fn tab_close_button_closes_the_real_registry_view() {
     let workspace =
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
