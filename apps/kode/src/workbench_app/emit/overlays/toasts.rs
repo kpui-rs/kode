@@ -29,24 +29,33 @@ pub(crate) fn emit_toasts(
         return;
     }
     let root = key("kode/overlay/toasts");
-    writer.container(root, context.styles.shell.controls.toast_anchor, |writer| {
-        let card_stack = root.child(1);
-        writer.begin_container(card_stack, context.styles.shell.controls.dialog);
-        if let Some(ov) = layout_override_fixed_w(TOAST_WIDTH_PX) {
-            writer.set_layout_override(ov);
-        }
-        for (idx, item) in visible.iter().enumerate() {
-            emit_toast_card(writer, context, root.child(10 + idx as u64), item);
-        }
-        if overflow > 0 {
-            let label = crate::workbench_app::i18n::tr_args(
-                "common-toast-overflow",
-                &[("count", kode_core::i18n::ArgValue::Int(overflow as i64))],
-            );
-            writer.text_styled(root.child(90), context.styles.text.accent, &label);
-        }
-        writer.end();
-    });
+    writer.begin_container(root, context.styles.shell.controls.toast_anchor);
+    // Hoist the toast stack into deferred overlays after editor & modal layers so scrollbar
+    // thumbs and rulers never cut across Notification toast cards (`BUG-P76-OVERLAY-ZORDER-BLEED`).
+    let _ = kpui::kit::Anchored::apply_box(
+        writer,
+        0.0,
+        0.0,
+        context.viewport.width.0.max(1.0),
+        context.viewport.height.0.max(1.0),
+    );
+    let card_stack = root.child(1);
+    writer.begin_container(card_stack, context.styles.shell.controls.dialog);
+    if let Some(ov) = layout_override_fixed_w(TOAST_WIDTH_PX) {
+        writer.set_layout_override(ov);
+    }
+    for (idx, item) in visible.iter().enumerate() {
+        emit_toast_card(writer, context, root.child(10 + idx as u64), item);
+    }
+    if overflow > 0 {
+        let label = crate::workbench_app::i18n::tr_args(
+            "common-toast-overflow",
+            &[("count", kode_core::i18n::ArgValue::Int(overflow as i64))],
+        );
+        writer.text_styled(root.child(90), context.styles.text.accent, &label);
+    }
+    writer.end();
+    writer.end();
 }
 
 /// Emits the `288px` Notifications Center history drawer anchored along the right edge.

@@ -316,6 +316,7 @@ pub(crate) fn emit_key_chord_recorder_modal(
     let cancel = on_cancel.unwrap_or_else(|| command_action(context, Command::CloseOverlays));
 
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    let _ = kpui::kit::Anchored::apply_box(writer, 0.0, 0.0, context.viewport.width.0.max(1.0), context.viewport.height.0.max(1.0));
     writer.on_click(cancel);
     writer.begin_container(modal, context.styles.shell.controls.dialog);
     if let Ok(ov) = LayoutOverride::new_checked(

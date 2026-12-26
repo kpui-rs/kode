@@ -171,7 +171,7 @@ fn estimate_pill_width(label: &str) -> f32 {
         .chars()
         .map(|ch| crate::workbench_app::font_metrics::ui_char_width_px(font_size, ch.is_ascii()))
         .sum();
-    content + 26.0
+    content + 40.0
 }
 
 /// Registers independent style groups to keep each construction path small and auditable.

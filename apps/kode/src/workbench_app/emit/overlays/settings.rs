@@ -209,6 +209,15 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     }
     let scrim = key("kode/settings/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    // Hoist the full-viewport scrim into deferred overlays after editor overlays so the
+    // ruler, indent guides, and scrollbar never bleed over the Settings modal.
+    let _ = kpui::kit::Anchored::apply_box(
+        writer,
+        0.0,
+        0.0,
+        context.viewport.width.0.max(1.0),
+        context.viewport.height.0.max(1.0),
+    );
     writer.on_click(command_action(context, Command::ToggleSettings));
     let card = key("kode/settings/card");
     writer.begin_container(card, context.styles.shell.controls.settings_card);
