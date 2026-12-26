@@ -213,6 +213,19 @@ pub(crate) fn record_current_nav_origin(state: &mut WorkbenchState) {
     }
 }
 
+/// Records the active editor's current file/line/col as the last-edit location (`Ctrl+Shift+Backspace`).
+pub(crate) fn record_current_edit_location(state: &mut WorkbenchState) {
+    let loc = state.controller.try_borrow().ok().and_then(|c| {
+        let vid = c.active_view_id()?;
+        let path = c.display_path_for_view(vid)?;
+        let (line, col) = c.active_cursor_line_and_slice_byte()?;
+        Some((std::path::PathBuf::from(path), line as u32, col as u32))
+    });
+    if let Some((path, line, col)) = loc {
+        state.shell.w6.tabs_ui.nav_history.record_edit(path, (line, col));
+    }
+}
+
 /// Applies one accepted Quick Open entry across Files, Go-to-Line, Commands, and Symbols.
 #[allow(
     clippy::too_many_lines,

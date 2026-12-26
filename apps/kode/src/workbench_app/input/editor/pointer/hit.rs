@@ -153,12 +153,15 @@ pub(super) fn resolve_doc_byte(
             let scroll_base = controller.line_scroll_byte_offset(line_number).unwrap_or(0);
             match byte_in_line {
                 Some(usize::MAX) => Some(end),
-                Some(rel) => Some(
-                    start
-                        .saturating_add(scroll_base as u64)
-                        .saturating_add(rel as u64)
-                        .min(end),
-                ),
+                Some(rel) => {
+                    let src_rel = unmap_selected_dot_offset(&controller, line_number, start, end, scroll_base, rel);
+                    Some(
+                        start
+                            .saturating_add(scroll_base as u64)
+                            .saturating_add(src_rel as u64)
+                            .min(end),
+                    )
+                }
                 None => {
                     if let Some(rel_x) = rel_x_px {
                         let wrap_cols = state.shell.settings.word_wrap.then(|| {
@@ -185,4 +188,37 @@ pub(super) fn resolve_doc_byte(
             }
         }
     }
+}
+
+/// Converts a shaped hit-test byte offset on a line with selection whitespace dots back to source bytes.
+fn unmap_selected_dot_offset(
+    controller: &crate::workbench_app::controller::KodeWorkbench,
+    line_number: u64,
+    start: u64,
+    end: u64,
+    scroll_base: usize,
+    disp_rel: usize,
+) -> usize {
+    let Some((sel_s, sel_e)) = controller.active_view_state().selection_range() else {
+        return disp_rel;
+    };
+    let slice_start = start.saturating_add(scroll_base as u64);
+    if sel_e <= slice_start || sel_s >= end {
+        return disp_rel;
+    }
+    let Some(line_text) = controller.line_text_for_view(line_number) else {
+        return disp_rel;
+    };
+    let rel_start = scroll_base.min(line_text.len());
+    let slice = &line_text[rel_start..];
+    let local_s = sel_s.saturating_sub(slice_start) as usize;
+    let local_e = sel_e.saturating_sub(slice_start).min(slice.len() as u64) as usize;
+    if local_s >= local_e {
+        return disp_rel;
+    }
+    crate::workbench_app::emit::editor::decorations::unmap_byte_from_whitespace_dots(
+        slice,
+        disp_rel,
+        &[(local_s, local_e)],
+    )
 }

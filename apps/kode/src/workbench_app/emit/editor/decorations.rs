@@ -93,6 +93,41 @@ pub(crate) fn remap_byte_for_whitespace_dots(
     dst
 }
 
+/// Maps a byte offset in a dot-rendered selected line back onto the original source byte offset.
+///
+/// Exact inverse of [`remap_byte_for_whitespace_dots`], preventing `+1`/`+2` byte drift when
+/// clicking or dragging inside selected spaces (`·`, 2B) or tabs (`→`, 3B).
+pub(crate) fn unmap_byte_from_whitespace_dots(
+    line: &str,
+    disp_byte: usize,
+    selected_ranges: &[(usize, usize)],
+) -> usize {
+    if selected_ranges.is_empty() || (!line.contains(' ') && !line.contains('\t')) {
+        return disp_byte.min(line.len());
+    }
+    let mut dst = 0_usize;
+    for (byte_idx, ch) in line.char_indices() {
+        if dst >= disp_byte {
+            return byte_idx;
+        }
+        let inside = selected_ranges
+            .iter()
+            .any(|&(s, e)| byte_idx >= s && byte_idx < e);
+        let width = if inside && ch == ' ' {
+            SELECTION_SPACE_DOT.len_utf8()
+        } else if inside && ch == '\t' {
+            SELECTION_TAB_GLYPH.len_utf8()
+        } else {
+            ch.len_utf8()
+        };
+        if disp_byte < dst + width {
+            return byte_idx;
+        }
+        dst += width;
+    }
+    line.len()
+}
+
 /// Computes horizontal pixel offsets for configured vertical column rulers (e.g. `[80, 120]`).
 #[allow(
     dead_code,
@@ -143,6 +178,13 @@ mod tests {
         let rendered = format_selection_whitespace_dots(line, &[(2, 8)]);
         assert_eq!(rendered, "  \u{00B7}\u{00B7}let\u{00B7}a = 1;  ");
         assert_eq!(remap_byte_for_whitespace_dots(line, 4, &[(2, 8)]), 6);
+        // Verify exact inverse mapping across every source char boundary (incl. tab + UTF-8).
+        let mixed = "\t  héllo world";
+        let sel = [(0, 9)];
+        for (src_b, _) in mixed.char_indices() {
+            let disp_b = remap_byte_for_whitespace_dots(mixed, src_b, &sel);
+            assert_eq!(unmap_byte_from_whitespace_dots(mixed, disp_b, &sel), src_b);
+        }
         assert_eq!(ruler_offsets_px(&[0, 80, 120], 7.5), vec![600.0, 900.0]);
     }
 }
