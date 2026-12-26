@@ -10,6 +10,8 @@
 
 #[path = "replace_types.rs"]
 mod types;
+#[path = "replace_preview.rs"]
+pub(crate) mod preview;
 
 pub(crate) use self::types::{
     DirtyApplyError, GlobalReplaceHost, GlobalReplaceReport, OpenBufferState, ReplaceFileIssue,

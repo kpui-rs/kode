@@ -47,6 +47,13 @@ fn nav_history_dedups_within_two_lines_and_caps_at_128() {
     assert!(hist.can_go_forward());
     let fwd = hist.go_forward(back);
     assert_eq!(fwd.map(|e| e.path), Some(PathBuf::from("src/end.rs")));
+
+    assert!(hist.last_edit_location().is_none());
+    hist.record_edit(NavEntry::new("src/edited.rs", 42, 7, NavReason::Edit));
+    assert_eq!(
+        hist.last_edit_location().map(|e| (e.path.as_path(), e.line, e.col)),
+        Some((Path::new("src/edited.rs"), 42, 7))
+    );
 }
 
 #[test]

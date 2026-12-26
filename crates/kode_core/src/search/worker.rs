@@ -4,7 +4,7 @@
 
 use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -138,15 +138,15 @@ struct GenerationStats {
     mode_notices: Vec<SearchModeNotice>,
 }
 
-/// Traverses and scans one file at a time while preserving the global retention budget.
+/// Traverses files on the coordinator thread while scanning concurrently across up to 4 workers.
 pub(super) fn run_generation(run: SearchRun) {
     let Some(_permit) = run.limiter.acquire(&run.cancel) else {
         return;
     };
     let _guard = WorkerGuard::enter(Arc::clone(&run.metrics));
-    let mut context = GenerationContext {
+    let worker_count = thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
+    let state = Mutex::new(GenerationContext {
         source: run.source.as_ref(),
-        query: &run.query,
         generation: run.generation,
         cancel: &run.cancel,
         retention_hits: run.retention_hits,
@@ -155,22 +155,107 @@ pub(super) fn run_generation(run: SearchRun) {
         metrics: &run.metrics,
         stats: GenerationStats::default(),
         stopped: false,
-    };
-    let walk_stats = walk_files(&*run.source, &run.query, &run.cancel, |file| {
-        context.scan_file(file)
     });
-    context.stats.files_unreadable = context
-        .stats
-        .files_unreadable
-        .saturating_add(walk_stats.errors);
-    if !run.cancel.is_cancelled() {
-        context.finish();
+    let (work_tx, work_rx) = mpsc::sync_channel::<SearchFile>(128);
+    let rx_shared = Mutex::new(work_rx);
+    let walk_done = std::sync::atomic::AtomicBool::new(false);
+    let source_ref = run.source.as_ref();
+    let query_ref = &run.query;
+    let cancel_ref = &run.cancel;
+    let done_ref = &walk_done;
+    let walk_errors = thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let (rx_ref, state_ref) = (&rx_shared, &state);
+            scope.spawn(move || {
+                scanner_worker_loop(rx_ref, state_ref, source_ref, query_ref, cancel_ref, done_ref);
+            });
+        }
+        let walk_stats = walk_files(source_ref, query_ref, cancel_ref, |file| {
+            let mut pending = file;
+            loop {
+                let stopped = state.lock().map_or(true, |ctx| ctx.stopped);
+                if stopped || cancel_ref.is_cancelled() {
+                    return false;
+                }
+                match work_tx.try_send(pending) {
+                    Ok(()) => return true,
+                    Err(TrySendError::Full(returned)) => {
+                        pending = returned;
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(TrySendError::Disconnected(_)) => return false,
+                }
+            }
+        });
+        done_ref.store(true, Ordering::Release);
+        drop(work_tx);
+        walk_stats.errors
+    });
+    if let Ok(mut context) = state.lock() {
+        context.stats.files_unreadable = context
+            .stats
+            .files_unreadable
+            .saturating_add(walk_errors);
+        if !run.cancel.is_cancelled() {
+            context.finish();
+        }
+    }
+}
+
+/// Drains bounded file candidates concurrently without holding locks across blocking I/O.
+fn scanner_worker_loop(
+    rx_shared: &Mutex<mpsc::Receiver<SearchFile>>,
+    state: &Mutex<GenerationContext<'_>>,
+    source: &dyn SearchSource,
+    query: &SearchQuery,
+    cancel: &CancelToken,
+    walk_done: &std::sync::atomic::AtomicBool,
+) {
+    loop {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let next = match rx_shared.lock() {
+            Ok(rx) => match rx.try_recv() {
+                Ok(file) => Some(file),
+                Err(mpsc::TryRecvError::Empty) => {
+                    if walk_done.load(Ordering::Acquire) {
+                        break;
+                    }
+                    drop(rx);
+                    thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            },
+            Err(_) => break,
+        };
+        let Some(file) = next else {
+            break;
+        };
+        let (rem_hits, rem_bytes, stopped) = match state.lock() {
+            Ok(ctx) => (
+                ctx.retention_hits.saturating_sub(ctx.stats.hit_count),
+                ctx.retention_bytes.saturating_sub(ctx.stats.retained_bytes),
+                ctx.stopped,
+            ),
+            Err(_) => break,
+        };
+        if stopped || cancel.is_cancelled() {
+            break;
+        }
+        let scan = scan_candidate(source, &file, query, rem_hits, rem_bytes, cancel);
+        let Ok(mut ctx) = state.lock() else {
+            break;
+        };
+        if !ctx.commit_scan_result(&file, scan) {
+            break;
+        }
     }
 }
 
 struct GenerationContext<'a> {
     source: &'a dyn SearchSource,
-    query: &'a SearchQuery,
     generation: SearchGeneration,
     cancel: &'a CancelToken,
     retention_hits: usize,
@@ -182,22 +267,13 @@ struct GenerationContext<'a> {
 }
 
 impl GenerationContext<'_> {
-    /// Scans and publishes one candidate, stopping traversal after a retention limit.
-    fn scan_file(&mut self, file: SearchFile) -> bool {
+    /// Commits one completed parallel file scan result under the generation counter lock.
+    fn commit_scan_result(&mut self, file: &SearchFile, scan: super::scan::FileScan) -> bool {
         if self.cancel.is_cancelled() || self.stopped {
             return false;
         }
         self.stats.files_scanned = self.stats.files_scanned.saturating_add(1);
         self.stats.unreported_files = self.stats.unreported_files.saturating_add(1);
-        let scan = scan_candidate(
-            self.source,
-            &file,
-            self.query,
-            self.retention_hits.saturating_sub(self.stats.hit_count),
-            self.retention_bytes
-                .saturating_sub(self.stats.retained_bytes),
-            self.cancel,
-        );
         if let Some(revision) = scan.dirty_revision
             && !self.source.dirty_revision_is_current(&file.path, revision)
         {

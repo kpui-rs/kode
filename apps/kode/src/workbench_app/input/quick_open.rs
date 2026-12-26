@@ -13,6 +13,7 @@ const VK_A: u32 = 0x41;
 const VK_E: u32 = 0x45;
 const VK_G: u32 = 0x47;
 const VK_N: u32 = 0x4E;
+const VK_O: u32 = 0x4F;
 const VK_F12: u32 = 0x7B;
 
 /// Outcome returned after routing a key or text event through Quick Open.
@@ -42,6 +43,7 @@ pub(crate) const fn match_quick_open_shortcut(
         (MOD_CONTROL, VK_G) => Some(QuickOpenMode::GoToLine),
         (m, VK_A) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Commands),
         (MOD_CONTROL, VK_F12) => Some(QuickOpenMode::Symbols),
+        (m, VK_O) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Symbols),
         _ => None,
     }
 }
@@ -160,6 +162,10 @@ mod tests {
         );
         assert_eq!(
             match_quick_open_shortcut(VK_F12, MOD_CONTROL),
+            Some(QuickOpenMode::Symbols)
+        );
+        assert_eq!(
+            match_quick_open_shortcut(VK_O, MOD_CONTROL | MOD_SHIFT),
             Some(QuickOpenMode::Symbols)
         );
         assert_eq!(match_quick_open_shortcut(VK_N, MOD_ALT), None);

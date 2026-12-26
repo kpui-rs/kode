@@ -69,6 +69,7 @@ pub(crate) struct NavHistory {
     back: Vec<NavEntry>,
     forward: Vec<NavEntry>,
     recent_locations: Vec<NavEntry>,
+    last_edit: Option<NavEntry>,
 }
 
 impl NavHistory {
@@ -79,7 +80,19 @@ impl NavHistory {
             back: Vec::new(),
             forward: Vec::new(),
             recent_locations: Vec::new(),
+            last_edit: None,
         }
+    }
+
+    /// Records the most recent edit location for quick jump-back navigation.
+    pub(crate) fn record_edit(&mut self, entry: NavEntry) {
+        self.last_edit = Some(entry);
+    }
+
+    /// Returns the most recently recorded edit location, if any.
+    #[must_use]
+    pub(crate) fn last_edit_location(&self) -> Option<&NavEntry> {
+        self.last_edit.as_ref()
     }
 
     /// Records a jump origin, coalescing consecutive same-file entries within `+/-2` lines.

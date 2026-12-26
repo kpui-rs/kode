@@ -38,7 +38,10 @@ pub(crate) fn reduce_workbench(
         | WorkbenchMsg::LocateActiveFile
         | WorkbenchMsg::NewTab
         | WorkbenchMsg::SplitEditor
-        | WorkbenchMsg::TogglePreview) => reduce_document_message(&mut state.0, message),
+        | WorkbenchMsg::TogglePreview) => {
+            if matches!(message, WorkbenchMsg::OpenFile(_) | WorkbenchMsg::OpenLocation(_)) { super::search_quick_open::record_current_nav_origin(&mut state.0); }
+            reduce_document_message(&mut state.0, message)
+        }
         message @ (WorkbenchMsg::ToggleSettings
         | WorkbenchMsg::SetSettingsCategory(_)
         | WorkbenchMsg::SetTheme(_)
