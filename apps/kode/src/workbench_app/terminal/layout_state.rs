@@ -137,6 +137,7 @@ pub(crate) struct CommandBlockRowView {
 #[derive(Clone, Debug)]
 pub(crate) struct TerminalExtras {
     pub(crate) menu_open: bool,
+    pub(crate) profile_menu_open: bool,
     pub(crate) dock_placement: TerminalDockPlacement,
     pub(crate) split_tree: Option<TerminalSplitTree>,
     pub(crate) resize_debouncer: super::shell_escape::TerminalResizeDebouncer,
@@ -149,6 +150,7 @@ impl Default for TerminalExtras {
     fn default() -> Self {
         Self {
             menu_open: false,
+            profile_menu_open: false,
             dock_placement: TerminalDockPlacement::Bottom,
             split_tree: None,
             resize_debouncer: super::shell_escape::TerminalResizeDebouncer::default(),

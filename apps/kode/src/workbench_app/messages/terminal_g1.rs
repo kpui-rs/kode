@@ -16,8 +16,24 @@ use crate::workbench_app::terminal::layout_state::{SplitAxis, TerminalDockPlacem
 pub(crate) const RAW_TOGGLE_MENU: u64 = 100;
 /// Raw route tag dismissing the terminal context menu overlay.
 pub(crate) const RAW_CLOSE_MENU: u64 = 101;
+/// Raw route tag splitting the active terminal side-by-side (`Split Right`).
+pub(crate) const RAW_SPLIT_VERTICAL: u64 = 102;
+/// Raw route tag splitting the active terminal top-and-bottom (`Split Down`).
+pub(crate) const RAW_SPLIT_HORIZONTAL: u64 = 103;
+/// Raw route tag opening the interactive terminal find bar.
+pub(crate) const RAW_FIND_OPEN: u64 = 104;
+/// Raw route tag stepping to the previous terminal find match.
+pub(crate) const RAW_FIND_PREV: u64 = 105;
+/// Raw route tag stepping to the next terminal find match.
+pub(crate) const RAW_FIND_NEXT: u64 = 106;
+/// Raw route tag closing the terminal find bar.
+pub(crate) const RAW_FIND_CLOSE: u64 = 107;
+/// Raw route tag toggling the inline shell profile picker bar.
+pub(crate) const RAW_TOGGLE_PROFILE_MENU: u64 = 108;
 /// Base raw tag for `TerminalContextAction::ALL[idx]` menu dispatch.
 pub(crate) const RAW_ACTION_BASE: u64 = 200;
+/// Base raw tag for launching discovered shell profile `idx`.
+pub(crate) const RAW_PROFILE_BASE: u64 = 300;
 
 /// Registers the single multiplexed `Route<u64>` backing terminal context menu actions.
 pub(super) fn register_terminal_g1_route(
@@ -34,8 +50,11 @@ pub(super) fn close_menu(state: &WorkbenchState) {
     });
 }
 
-/// Dispatches one WP-G1 terminal context menu action.
+/// Dispatches one WP-G1 terminal context menu, split, find, or profile picker action.
 pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
+    if reduce_terminal_bar_action(state, raw)? {
+        return Ok(());
+    }
     match raw {
         RAW_TOGGLE_MENU => {
             super::reduce::with_controller(state, |c| {
@@ -49,6 +68,15 @@ pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result
             close_menu(state);
             Ok(())
         }
+        profile_raw if profile_raw >= RAW_PROFILE_BASE => {
+            let idx = (profile_raw - RAW_PROFILE_BASE) as usize;
+            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Terminal;
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().open_shell_profile(idx);
+                Ok(())
+            })?;
+            Ok(())
+        }
         action_raw if action_raw >= RAW_ACTION_BASE => {
             let idx = (action_raw - RAW_ACTION_BASE) as usize;
             close_menu(state);
@@ -58,6 +86,49 @@ pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result
             dispatch_context_action(state, action)
         }
         _ => Ok(()),
+    }
+}
+
+fn reduce_terminal_bar_action(state: &mut WorkbenchState, raw: u64) -> Result<bool, String> {
+    use crate::workbench_app::shell_state::ActiveInput;
+    match raw {
+        RAW_SPLIT_VERTICAL | RAW_SPLIT_HORIZONTAL => {
+            state.shell.active_input = ActiveInput::Terminal;
+            let axis = if raw == RAW_SPLIT_VERTICAL { SplitAxis::Vertical } else { SplitAxis::Horizontal };
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().split_active(axis);
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_FIND_OPEN => {
+            state.shell.active_input = ActiveInput::Terminal;
+            super::reduce::with_controller(state, |c| {
+                let query = c.terminal_slot().selected_text().unwrap_or_default();
+                c.terminal_slot_mut().open_find_with_query(query);
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_FIND_PREV | RAW_FIND_NEXT | RAW_FIND_CLOSE => {
+            super::reduce::with_controller(state, |c| {
+                match raw {
+                    RAW_FIND_PREV => { let _ = c.terminal_slot_mut().find_prev_match(); }
+                    RAW_FIND_NEXT => { let _ = c.terminal_slot_mut().find_next_match(); }
+                    _ => c.terminal_slot_mut().close_find(),
+                }
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_TOGGLE_PROFILE_MENU => {
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().toggle_profile_menu();
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        _ => Ok(false),
     }
 }
 

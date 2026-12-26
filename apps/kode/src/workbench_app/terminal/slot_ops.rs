@@ -259,6 +259,7 @@ impl TerminalSlot {
                 self.extras.find.matches.len()
             )
         };
+        let available_profiles = self.visible_profile_labels();
         TerminalScreenView {
             status_label: self.status_label(),
             sessions,
@@ -271,6 +272,8 @@ impl TerminalSlot {
             has_live_session,
             failure_reason,
             menu_open: self.extras.menu_open,
+            profile_menu_open: self.extras.profile_menu_open,
+            available_profiles,
             find_open: self.extras.find.open,
             find_query: self.extras.find.query.clone(),
             find_match_label,
@@ -381,6 +384,15 @@ impl TerminalSlot {
         self.mirrors
             .get_mut(&target)
             .is_some_and(TermScreenMirror::snap_to_bottom)
+    }
+
+    /// Returns discovered shell labels only while the inline profile picker is expanded.
+    fn visible_profile_labels(&self) -> Vec<String> {
+        if self.extras.profile_menu_open {
+            self.available_shells().into_iter().map(|p| p.label).collect()
+        } else {
+            Vec::new()
+        }
     }
 
     /// Converts a visible viewport row index into an absolute row index on `session_id`.

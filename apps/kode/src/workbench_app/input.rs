@@ -464,10 +464,7 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
     let panel_vis = |p| state.shell.is_panel_effectively_visible(p, diff);
     match state.shell.active_input {
         ActiveInput::Terminal if panel_vis(PanelId::Terminal) => {
-            let Ok(controller) = state.controller.try_borrow() else {
-                return false;
-            };
-            terminal::send_text(controller.terminal_slot(), text).is_ok()
+            pointer_terminal::handle_terminal_text_input(state, text)
         }
         ActiveInput::Search if panel_vis(PanelId::Search) => {
             let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
