@@ -5,7 +5,8 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, LayoutStyle, PaintStyle, Sizing, StyleEntry, StyleId, ValueState,
+    AppSetup, ColorVal, Edges, LayoutStyle, PaintStyle, Px, Sizing, StyleEntry, StyleId,
+    ValueState,
 };
 use kpui::types::Color;
 
@@ -36,7 +37,7 @@ pub(crate) struct EditorHighlightStyles {
 pub(crate) fn selection_palette_for(colors: ThemeColors, is_dark: bool) -> (Color, Color, Color) {
     if is_dark {
         (
-            kpui::kit::mix(colors.accent, colors.card, 0.56),
+            kpui::kit::mix(colors.accent, colors.card, 0.65),
             kpui::kit::mix(colors.accent, colors.card, 0.34),
             kpui::kit::with_alpha(colors.accent, 0.28),
         )
@@ -61,12 +62,18 @@ impl EditorHighlightStyles {
         let find_all = kpui::kit::with_alpha(colors.warn, 0.32);
         let find_active = kpui::kit::with_alpha(colors.warn, 0.54);
         let bracket_match = kpui::kit::with_alpha(colors.accent, 0.30);
+        let selection_style = if is_dark {
+            intern_bg(setup, selection)?
+        } else {
+            // Light themes add a crisp 1px accent outline so selection stays unmistakable.
+            intern_bg_bordered(setup, selection, kpui::kit::with_alpha(colors.accent, 0.72))?
+        };
         Ok(Self {
             word_occurrence_bg: intern_bg(setup, word_occurrence)?,
             find_all_bg: intern_bg(setup, find_all)?,
             find_active_bg: intern_bg(setup, find_active)?,
             bracket_match_bg: intern_bg(setup, bracket_match)?,
-            selection_bg: intern_bg(setup, selection)?,
+            selection_bg: selection_style,
             selection_inactive_bg: intern_bg(setup, selection_inactive)?,
             diagnostic_error: intern_fg(setup, colors.err)?,
             diagnostic_warning: intern_fg(setup, colors.warn)?,
@@ -106,6 +113,24 @@ fn intern_bg(
         .intern_style(
             StyleEntry::new()
                 .with_paint(PaintStyle::new().with_background(ColorVal::literal(background))),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers a background highlight style carrying a crisp 1px outline border.
+fn intern_bg_bordered(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    background: Color,
+    border: Color,
+) -> Result<StyleId, RegisterError> {
+    setup
+        .intern_style(
+            StyleEntry::new().with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(background))
+                    .with_border_color(ColorVal::literal(border))
+                    .with_border_widths(Edges::all(Px(1.0))),
+            ),
         )
         .map_err(|_| RegisterError::RegistryFull)
 }

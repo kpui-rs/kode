@@ -398,6 +398,13 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
         settings.plugins_auto_activate = v;
     }
     settings_v5::hydrate_v5(&mut settings.v5, root);
+    if let Some(preset) = crate::theme::KodeThemeId::from_id(&settings.v5.selected_theme_id) {
+        settings.theme = if preset.is_dark() {
+            UiTheme::Dark
+        } else {
+            UiTheme::Light
+        };
+    }
 }
 
 /// Static search keywords for each of the nine legacy Settings categories.

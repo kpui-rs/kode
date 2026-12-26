@@ -211,3 +211,25 @@ fn contended_lockfile_returns_conflict_without_clobbering() {
     drop(holder);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn hydrates_light_theme_from_both_theme_id_and_color_theme_keys() {
+    for key in ["workbench.themeId", "workbench.colorTheme"] {
+        let dir = std::env::temp_dir().join(format!(
+            "kode-settings-theme-{}-{}-{}",
+            key.replace('.', "-"),
+            std::process::id(),
+            NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        let path = dir.join("settings.jsonc");
+        std::fs::write(&path, format!("{{\n  \"{key}\": \"kode-light\"\n}}\n"))
+            .unwrap_or_else(|e| panic!("write failed: {e}"));
+        let loaded =
+            SettingsState::load_from_file(&path).unwrap_or_else(|e| panic!("load failed: {e}"));
+        assert_eq!(loaded.v5.selected_theme_id, "kode-light");
+        assert_eq!(loaded.theme, UiTheme::Light);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

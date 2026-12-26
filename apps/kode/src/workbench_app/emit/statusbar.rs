@@ -330,16 +330,14 @@ fn emit_language_pill(
 ) {
     let styles = &context.styles.statusbar;
     let lang_label = crate::workbench_app::i18n::display_language_name(language);
-    emit_picker_pill(
-        writer,
-        node,
-        styles.language_pill,
-        styles.text_tnum,
-        &lang_label,
-        &lang_label,
-        route,
-        StatusbarPickerKind::Language,
-    );
+    let engine_status =
+        crate::workbench_app::syntax::syntax_engine_status(&context.view.active_path);
+    writer.begin_container(node, styles.language_pill);
+    writer.on_click(route.bind(StatusbarMsg::TogglePicker(StatusbarPickerKind::Language).encode()));
+    writer.a11y(SemanticRole::Button, &lang_label);
+    writer.a11y_value(engine_status);
+    writer.text_styled(node.child(1), styles.text_tnum, &lang_label);
+    writer.end();
 }
 
 /// Emits a clickable pill that toggles the matching `StatusbarPickerKind` popover.

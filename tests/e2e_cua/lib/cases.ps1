@@ -538,7 +538,7 @@ function Invoke-CaseE2E12SyntaxGrammar {
                     Start-Sleep -Milliseconds 400
                 }
                 $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessR; pid = $launchR.Pid; window_id = $launchR.WindowId; screenshot_out_file = $shotReady; include_accessibility_tree = $true }
-                $readyTextOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Tree-sitter|Change language mode: Rust"')
+                $readyTextOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Tree-sitter')
                 $readyPx = Test-SyntaxHighlightPixels -PngPath $shotReady
                 $readyOk = $readyTextOk -and $readyPx.Ok
             }
@@ -622,6 +622,78 @@ function Invoke-CaseE2E13IdleCpuAndKeyboard {
         $status = if ($alive -and $cpuOk) { 'PASS' } else { 'FAIL' }
         $reason = if (-not $alive) { 'keyboard_nav_unresponsive' } elseif (-not $cpuOk) { "idle_cpu_${cpuPct}pct" } else { '' }
         return New-CaseResult -Id 'E2E-13' -Status $status -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail "idle_cpu_pct=$cpuPct% (<2.0%) kb_nav_alive=$alive" -Screenshots @($shot) -Metrics @{ idle_cpu_pct = $cpuPct }
+    } finally {
+        $null = Stop-OwnPid -ProcessId $launch.Pid -Session $sess
+    }
+}
+
+function Invoke-CaseE2E14SelectionPixels {
+    param([string]$Exe, [string]$Backend, [string]$RunRoot, [string]$ShotDir, [ref]$TrackedPids)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $scratch = New-ScratchCase -RunRoot $RunRoot -CaseId "E2E-14-$Backend"
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText(
+        (Join-Path $scratch.Workspace 'src/sel_probe.rs'),
+        "fn main() {`n    let target_var = 1;`n    let copy_var = target_var;`n    println!(`"{copy_var}`");`n}`n",
+        $utf8NoBom
+    )
+    $sess = New-CuaSessionLabel -Prefix "e2e14-$Backend"
+    $launch = Start-KodeIsolated -Exe $Exe -Backend $Backend -UserDataDir $scratch.UserDataDir -Workspace $scratch.Workspace -Session $sess
+    $TrackedPids.Value.Add($launch.Pid)
+    try {
+        if ($null -eq $launch.WindowId) { return New-CaseResult -Id 'E2E-14' -Status 'FAIL' -DurationMs $sw.ElapsedMilliseconds -Reason 'window_timeout' }
+        Start-Sleep -Milliseconds 400
+        $s1 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; include_accessibility_tree = $true }
+        $srcTok = Find-TokenByRegex -Snapshot $s1 -Pattern 'TreeItem "src"'
+        if ($null -ne $srcTok) {
+            $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $srcTok }
+            Start-Sleep -Milliseconds 250
+            $s1 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; include_accessibility_tree = $true }
+        }
+        $tok = Find-TokenByRegex -Snapshot $s1 -Pattern 'TreeItem "sel_probe\.rs"'
+        if ($null -ne $tok) {
+            $null = Invoke-CuaTool -Tool 'click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; element_token = $tok }
+            Start-Sleep -Milliseconds 350
+        }
+        # Double-click on line 2 (`target_var`) using window-relative coordinates, then sample RGB.
+        $shotBefore = Join-Path $ShotDir "E2E-14-before-$Backend.png"
+        $shotAfter = Join-Path $ShotDir "E2E-14-selected-$Backend.png"
+        $null = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shotBefore; include_accessibility_tree = $false }
+        $null = Invoke-CuaTool -Tool 'double_click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; x = 420; y = 104 }
+        Start-Sleep -Milliseconds 300
+        $sAfter = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shotAfter; include_accessibility_tree = $true }
+        $selectedTextOk = ($null -ne $sAfter.PSObject.Properties['tree_markdown']) -and ($sAfter.tree_markdown -match '10 selected')
+
+        Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+        $bmpA = [System.Drawing.Bitmap]::FromFile($shotBefore)
+        $bmpB = [System.Drawing.Bitmap]::FromFile($shotAfter)
+        $changedPixels = 0
+        $maxDist = 0.0
+        try {
+            $xStart = [math]::Min(360, $bmpB.Width - 1)
+            $xEnd = [math]::Min(520, $bmpB.Width - 1)
+            $yStart = [math]::Min(88, $bmpB.Height - 1)
+            $yEnd = [math]::Min(122, $bmpB.Height - 1)
+            for ($y = $yStart; $y -le $yEnd; $y++) {
+                for ($x = $xStart; $x -le $xEnd; $x++) {
+                    $pa = $bmpA.GetPixel($x, $y)
+                    $pb = $bmpB.GetPixel($x, $y)
+                    $dr = [double]($pa.R - $pb.R)
+                    $dg = [double]($pa.G - $pb.G)
+                    $db = [double]($pa.B - $pb.B)
+                    $dist = [math]::Sqrt($dr * $dr + $dg * $dg + $db * $db)
+                    if ($dist -ge 60.0) { $changedPixels++ }
+                    if ($dist -gt $maxDist) { $maxDist = $dist }
+                }
+            }
+        } finally {
+            $bmpA.Dispose()
+            $bmpB.Dispose()
+        }
+        $pxOk = ($changedPixels -ge 120) -and ($maxDist -ge 60.0)
+        $ok = $selectedTextOk -and $pxOk
+        $reason = if (-not $ok) { "selected_text=$selectedTextOk,changed_px=$changedPixels,max_dist=$([math]::Round($maxDist, 1))" } else { '' }
+        return New-CaseResult -Id 'E2E-14' -Status $(if ($ok) { 'PASS' } else { 'FAIL' }) -DurationMs $sw.ElapsedMilliseconds -Reason $reason -Detail "selected_text=$selectedTextOk changed_px=$changedPixels max_rgb_dist=$([math]::Round($maxDist, 1))" -Screenshots @($shotAfter) -Metrics @{ selection_changed_px = $changedPixels; selection_max_rgb_dist = [math]::Round($maxDist, 1) }
     } finally {
         $null = Stop-OwnPid -ProcessId $launch.Pid -Session $sess
     }

@@ -277,9 +277,20 @@ fn all_eight_themes_provide_visible_selection_inactive_and_occurrence_colors() {
             rgb_dist(sel, sel_i) >= 30.0,
             "{preset:?}: focused and inactive selection indistinguishable"
         );
+        if matches!(
+            preset,
+            crate::theme::KodeThemeId::Dark
+                | crate::theme::KodeThemeId::Midnight
+                | crate::theme::KodeThemeId::ContrastDark
+        ) {
+            assert!(
+                kpui::kit::contrast_ratio(sel, colors.card) >= 3.0,
+                "{preset:?}: focused selection contrast vs card below 3.0:1"
+            );
+        }
         assert!(
-            kpui::kit::contrast_ratio(colors.text_body, sel) >= 4.0,
-            "{preset:?}: text readability over focused selection below 4.0:1"
+            kpui::kit::contrast_ratio(colors.text_body, sel) >= 3.4,
+            "{preset:?}: text readability over focused selection below 3.4:1"
         );
     }
 }

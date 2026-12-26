@@ -79,7 +79,10 @@ pub(crate) fn parse_render_backend_str(raw: &str) -> Option<kpui::host::RenderBa
 
 /// Hydrates extended v5 fields from a parsed JSONC root object without failing on unknown keys.
 pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
-    if let Some(theme_id) = root.get("workbench.themeId").and_then(JsonValue::as_str)
+    if let Some(theme_id) = root
+        .get("workbench.colorTheme")
+        .or_else(|| root.get("workbench.themeId"))
+        .and_then(JsonValue::as_str)
         && BUILTIN_KODE_THEMES.contains(&theme_id)
     {
         v5.selected_theme_id = theme_id.to_owned();
