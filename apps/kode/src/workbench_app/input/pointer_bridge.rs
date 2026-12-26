@@ -88,7 +88,12 @@ pub(crate) fn handle_event_with_ctx(
             handle_primary_up(state, bridge, ctx, *position, &mut capture)
         }
         PlatformEvent::PointerCaptureLost { .. } | PlatformEvent::Focused { focused: false, .. } => {
+            *last_ime_area = None;
             handle_capture_lost_or_blur(state, bridge, event, &mut capture)
+        }
+        PlatformEvent::Focused { focused: true, .. } => {
+            *last_ime_area = None;
+            false
         }
         PlatformEvent::KeyInput { pressed: true, virtual_key, modifiers, .. } => {
             if ime::ime_should_consume_key(state, *virtual_key, *modifiers) {

@@ -15,7 +15,7 @@ use kode_core::workbench::{JsoncParser, is_restricted_setting, update_jsonc_sett
 use crate::workbench_app::theme::UiTheme;
 
 /// Default comment-preserving settings document mutated through `update_jsonc_setting`.
-const DEFAULT_JSONC: &str = "{\n  // Kode user preferences (comments are preserved on save)\n  \"workbench.theme\": \"dark\",\n  \"editor.fontSize\": 16,\n  \"editor.tabSize\": 4,\n  \"editor.wordWrap\": false,\n  \"editor.lineNumbers\": true,\n  \"terminal.confirmClose\": \"running\",\n  \"search.respectIgnoreFiles\": true,\n  \"git.autoRefresh\": true,\n  \"lsp.enabled\": true,\n  \"plugins.autoActivate\": false\n}\n";
+const DEFAULT_JSONC: &str = "{\n  // Kode user preferences (comments are preserved on save)\n  \"workbench.theme\": \"dark\",\n  \"editor.fontSize\": 13,\n  \"editor.tabSize\": 4,\n  \"editor.wordWrap\": false,\n  \"editor.lineNumbers\": true,\n  \"terminal.confirmClose\": \"running\",\n  \"search.respectIgnoreFiles\": true,\n  \"git.autoRefresh\": true,\n  \"lsp.enabled\": true,\n  \"plugins.autoActivate\": false\n}\n";
 
 static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 

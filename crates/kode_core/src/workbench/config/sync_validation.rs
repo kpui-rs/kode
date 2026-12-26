@@ -65,7 +65,12 @@ pub fn validate_single_setting(key: &str, value: &JsonValue) -> Option<SettingVa
                 _ => None,
             })
             .is_some_and(|n| n >= min && n <= max),
-        SettingKind::Choice { options } => value.as_str().is_some_and(|s| options.contains(&s)),
+        SettingKind::Choice { options } => {
+            value.as_str().is_some_and(|s| options.contains(&s))
+                || value
+                    .as_u64()
+                    .is_some_and(|n| options.contains(&n.to_string().as_str()))
+        }
         SettingKind::String | SettingKind::Path | SettingKind::Keymap | SettingKind::Secret => {
             matches!(value.kind(), JsonValueKind::String(_))
         }
@@ -127,6 +132,25 @@ pub fn resolve_setting_with_badge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_tab_size_integer_and_confirm_close_running_validate_cleanly() {
+        let raw = r#"{
+            "workbench.theme": "dark",
+            "editor.fontSize": 13,
+            "editor.tabSize": 4,
+            "editor.wordWrap": false,
+            "editor.lineNumbers": true,
+            "terminal.confirmClose": "running",
+            "search.respectIgnoreFiles": true,
+            "git.autoRefresh": true,
+            "lsp.enabled": true,
+            "plugins.autoActivate": false
+        }"#;
+        let (map, errors) = validate_settings_jsonc(raw);
+        assert_eq!(map.len(), 10);
+        assert!(errors.is_empty(), "unexpected validation errors: {errors:?}");
+    }
 
     #[test]
     fn validates_jsonc_settings_and_reports_schema_errors() {
