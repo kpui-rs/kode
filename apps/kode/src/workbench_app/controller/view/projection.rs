@@ -259,6 +259,25 @@ impl KodeWorkbench {
                 }
             }
             crate::explorer::propagate_dirty_status(&mut rows);
+            for (idx, (display_name, abs_path)) in
+                self.secondary_workspace_roots().into_iter().enumerate()
+            {
+                let raw_key = (1_u64 << 60).saturating_add(idx as u64 + 1);
+                if let Some(key) = kpui::prelude::RowKey::new(raw_key) {
+                    rows.push(crate::explorer::ExplorerRow {
+                        key,
+                        path: abs_path,
+                        label: display_name,
+                        depth: 0,
+                        expanded: false,
+                        has_children: true,
+                        status: kode_core::workspace::GitFileStatus::Clean,
+                        badge: None,
+                        selected: false,
+                        dirty_descendant: false,
+                    });
+                }
+            }
             rows
         });
         let total = rows.len();

@@ -315,6 +315,13 @@ impl SearchPanelController {
         }
     }
 
+    /// Appends additional multi-root search hits discovered across secondary `.code-workspace` folders.
+    pub(crate) fn append_extra_hits(&mut self, mut extra: Vec<SearchHit>) {
+        if !extra.is_empty() {
+            self.hits.append(&mut extra);
+        }
+    }
+
     /// Returns the accepted hit snapshot to the interactive search panel view.
     #[allow(
         dead_code,

@@ -204,3 +204,53 @@ fn nav_history_and_session_restore_roundtrip() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ctrl_click_link_opens_file_location_and_returns_false_on_plain_code() {
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::navigation::links::try_open_ctrl_click_link;
+    use kpui::prelude::WindowId;
+
+    let dir = std::env::temp_dir().join(format!(
+        "kode-p77a-ctrl-link-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(dir.join("src"));
+    let _ = std::fs::write(dir.join("src/target.rs"), "fn a() {}\nfn b() {}\nfn target() {}\n");
+    let _ = std::fs::write(
+        dir.join("src/main.rs"),
+        "// see src/target.rs:3:4\nlet plain = 42;\n",
+    );
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(
+        crate::workbench_app::controller::KodeWorkbench::new(&dir)
+            .unwrap_or_else(|e| panic!("init failed: {e}")),
+    ));
+    controller
+        .borrow_mut()
+        .open_file("src/main.rs")
+        .unwrap_or_else(|e| panic!("open main failed: {e}"));
+    let mut state = WorkbenchState::new(controller, WindowId::INVALID);
+
+    // Clicking plain identifier returns false so Alt/Ctrl+Click multi-cursor stays intact.
+    let plain_offset = state
+        .controller
+        .borrow()
+        .line_byte_range_for_view(2)
+        .map_or(0, |(s, _)| s + 4);
+    assert!(!try_open_ctrl_click_link(&mut state, 2, plain_offset));
+
+    // Clicking `src/target.rs:3:4` returns true and navigates to src/target.rs:3:4.
+    let link_offset = state
+        .controller
+        .borrow()
+        .line_byte_range_for_view(1)
+        .map_or(0, |(s, _)| s + 10);
+    assert!(try_open_ctrl_click_link(&mut state, 1, link_offset));
+    let nav = state.controller.borrow().active_nav_location();
+    assert_eq!(nav, Some(("src/target.rs".to_owned(), 3, 4)));
+    let _ = std::fs::remove_dir_all(&dir);
+}

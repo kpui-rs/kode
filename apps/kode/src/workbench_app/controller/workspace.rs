@@ -212,10 +212,17 @@ impl KodeWorkbench {
                 .map_err(|error| format!("workspace search could not close: {error}"))?;
             return Ok(());
         }
+        let extra = if self.multi_root_folders().len() >= 2 {
+            self.search_multi_root_sync(&query.pattern, query.case_sensitive, 1)
+        } else {
+            Vec::new()
+        };
         self.search
             .update_query(query)
             .map(|_| ())
-            .map_err(|error| format!("workspace search could not start: {error}"))
+            .map_err(|error| format!("workspace search could not start: {error}"))?;
+        self.search.append_extra_hits(extra);
+        Ok(())
     }
 
     /// Polls only ready search batches and returns the newly accepted result count.

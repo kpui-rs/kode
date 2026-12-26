@@ -170,12 +170,23 @@ impl LspFeatureClient {
         range: Utf8Range,
         cancellation: CancellationToken,
     ) -> Result<LspFeatureRequest<Vec<CodeAction>>, LspError> {
+        self.code_actions_with_diagnostics(document, range, Vec::new(), cancellation)
+    }
+
+    /// Starts code-action lookup attaching overlapping diagnostic JSON objects for quick fixes.
+    pub fn code_actions_with_diagnostics(
+        &self,
+        document: &LspDocumentSnapshot,
+        range: Utf8Range,
+        diagnostics: Vec<Value>,
+        cancellation: CancellationToken,
+    ) -> Result<LspFeatureRequest<Vec<CodeAction>>, LspError> {
         let codec = codec_for(document.stamp());
         let encoded = encode_range(&range, document.text(), codec)?;
         let mut params = document_position_object(document.uri());
         params.insert("range".into(), encoded.to_value());
         let mut context = Map::new();
-        context.insert("diagnostics".into(), Value::Array(Vec::new()));
+        context.insert("diagnostics".into(), Value::Array(diagnostics));
         context.insert("triggerKind".into(), Value::Number(Number::from(1_u64)));
         params.insert("context".into(), Value::Object(context));
         let sources = document.workspace_texts();

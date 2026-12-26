@@ -55,7 +55,22 @@ impl LspSession {
                     "definition": { "linkSupport": true },
                     "references": {},
                     "rename": { "prepareSupport": false },
-                    "codeAction": {},
+                    "codeAction": {
+                        "codeActionLiteralSupport": {
+                            "codeActionKind": {
+                                "valueSet": [
+                                    "",
+                                    "quickfix",
+                                    "refactor",
+                                    "refactor.extract",
+                                    "refactor.inline",
+                                    "refactor.rewrite",
+                                    "source",
+                                    "source.organizeImports"
+                                ]
+                            }
+                        }
+                    },
                     "formatting": {},
                     "rangeFormatting": {},
                     "documentSymbol": {

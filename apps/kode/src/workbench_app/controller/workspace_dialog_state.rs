@@ -25,6 +25,7 @@ pub(crate) struct Wave8ControllerState {
     pub(crate) disk_stamps: BTreeMap<DocumentId, DiskStamp>,
     pub(crate) ipc_server: Option<std::sync::Arc<crate::cli::SingleInstanceServer>>,
     pub(crate) ipc_wait_channels: Vec<std::net::TcpStream>,
+    pub(crate) multi_root: Option<kode_core::workspace::MultiRootWorkspace>,
 }
 
 impl Wave8ControllerState {
@@ -52,6 +53,7 @@ impl Wave8ControllerState {
             disk_stamps: BTreeMap::new(),
             ipc_server: None,
             ipc_wait_channels: Vec::new(),
+            multi_root: None,
         }
     }
 

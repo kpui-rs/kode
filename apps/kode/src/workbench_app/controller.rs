@@ -13,6 +13,7 @@ pub(crate) mod explorer_ops;
 pub(crate) mod fs_helpers;
 pub(crate) mod git_commit;
 mod git_log;
+mod multi_root;
 mod p1_services;
 mod search_replace;
 mod session_host;

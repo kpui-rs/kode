@@ -105,7 +105,14 @@ impl KodeWorkbench {
         }
         let mut opened_any = false;
         for target in &intent.targets {
-            if !target.path.is_file() || MultiRootWorkspace::is_manifest_path(&target.path) {
+            if MultiRootWorkspace::is_manifest_path(&target.path)
+                && target.path.is_file()
+                && let Ok(manifest) = MultiRootWorkspace::load(&target.path)
+            {
+                self.attach_multi_root(manifest);
+                continue;
+            }
+            if !target.path.is_file() {
                 continue;
             }
             let rel = relative_or_absolute_label(&self.root, &target.path);
