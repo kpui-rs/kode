@@ -408,14 +408,27 @@ fn emit_extra_lsp_overlays(
     caret: kpui::prelude::Point<kpui::prelude::Px>,
     line_h: f32,
 ) {
-    lsp_popups::extra::emit_peek_popup(
-        writer,
-        context,
-        lsp_styles,
-        lsp_bridge.peek(),
-        context.routes.lsp_w9.jump_peek,
-        context.routes.lsp_w9.close_popups.bind(0),
-    );
+    if lsp_bridge.peek().open {
+        let peek_size = kpui::prelude::Size::new(
+            crate::workbench_app::chrome::tokens::LSP_HOVER_MAX_W,
+            kpui::prelude::Px(lsp_popups::extra::PEEK_CARD_HEIGHT_PX),
+        );
+        let peek_origin = lsp_popups::extra::compute_caret_popup_origin(
+            caret,
+            line_h,
+            peek_size,
+            context.viewport,
+        );
+        lsp_popups::extra::emit_peek_popup(
+            writer,
+            context,
+            lsp_styles,
+            lsp_bridge.peek(),
+            peek_origin,
+            context.routes.lsp_w9.jump_peek,
+            context.routes.lsp_w9.close_popups.bind(0),
+        );
+    }
     lsp_popups::extra::emit_rename_preview_dialog(
         writer,
         context,

@@ -336,4 +336,14 @@ fn wp_p7_3b_signature_param_highlight_format_on_save_and_popup_lifecycles() {
     // Multi-byte UTF-8 boundary check: must not panic on non-ASCII paths.
     let utf8_out = format_rename_preview_path("C:/测试/目录/文件名非常长的一段路径/lib.rs", "C:/测试/短", 24);
     assert!(utf8_out.chars().count() <= 24);
+
+    // Peek popup must anchor near the editor caret, never at top-left (0, 0).
+    let peek_origin = crate::workbench_app::emit::overlays::lsp_popups::extra::compute_caret_popup_origin(
+        kpui::prelude::Point::new(kpui::prelude::Px(360.0), kpui::prelude::Px(220.0)),
+        18.0,
+        kpui::prelude::Size::new(kpui::prelude::Px(420.0), kpui::prelude::Px(260.0)),
+        kpui::prelude::Size::new(kpui::prelude::Px(1280.0), kpui::prelude::Px(820.0)),
+    );
+    assert!(peek_origin.x.0 >= 300.0, "peek x anchored too far left: {}", peek_origin.x.0);
+    assert!(peek_origin.y.0 >= 100.0, "peek y anchored too far top: {}", peek_origin.y.0);
 }
