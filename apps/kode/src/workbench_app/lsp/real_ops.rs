@@ -128,13 +128,13 @@ impl LspIntegration {
         let mut req = self
             .client
             .completion(&doc, pos, CancellationToken::default())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let res = req
             .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let items = res
             .into_value_for(doc.stamp())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         Ok(items.into_iter().take(64).map(adapt_completion_item).collect())
     }
 
@@ -154,13 +154,13 @@ impl LspIntegration {
         let mut req = self
             .client
             .hover(&doc, pos, CancellationToken::default())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let res = req
             .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let hover = res
             .into_value_for(doc.stamp())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let joined = hover
             .contents()
             .iter()
@@ -187,13 +187,13 @@ impl LspIntegration {
         let mut req = self
             .client
             .definition(&doc, pos, CancellationToken::default())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let res = req
             .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let links = res
             .into_value_for(doc.stamp())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         Ok(links.iter().map(location_link_to_nav).collect())
     }
 
@@ -213,13 +213,13 @@ impl LspIntegration {
         let mut req = self
             .client
             .references(&doc, pos, true, CancellationToken::default())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let res = req
             .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let links = res
             .into_value_for(doc.stamp())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         Ok(links.iter().map(location_link_to_nav).collect())
     }
 
@@ -240,13 +240,13 @@ impl LspIntegration {
         let mut req = self
             .client
             .rename(&doc, pos, new_name, CancellationToken::default())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let res = req
             .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let edit = res
             .into_value_for(doc.stamp())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let files = edit
             .documents()
             .iter()
@@ -270,13 +270,13 @@ impl LspIntegration {
         let mut req = self
             .client
             .formatting(&doc, tab_size, insert_spaces, CancellationToken::default())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let res = req
             .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let edits = res
             .into_value_for(doc.stamp())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         Ok((doc.stamp().revision, edits))
     }
 
@@ -296,11 +296,12 @@ impl LspIntegration {
         let mut req = self
             .client
             .signature_help(&doc, pos, CancellationToken::default())
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| format_lsp_error(&e))?;
         let res = req
             .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format!("{e:?}"))?;
-        res.into_value_for(doc.stamp()).map_err(|e| format!("{e:?}"))
+            .map_err(|e| format_lsp_error(&e))?;
+        res.into_value_for(doc.stamp())
+            .map_err(|e| format_lsp_error(&e))
     }
 
     /// Ensures the active document is synchronized on a freshly launched server.
@@ -314,6 +315,32 @@ impl LspIntegration {
         self.active_stamp
             .and_then(|s| self.tracked.get(&s.document_id))
             .map(|d| Path::new(d.path.as_str()))
+    }
+}
+
+/// Converts `LspError` values into concise user-facing text (never raw Rust `Debug`).
+pub(super) fn format_lsp_error(error: &kode_lsp::LspError) -> String {
+    match error {
+        kode_lsp::LspError::ServerResponse { message, .. } => {
+            let trimmed = message.trim();
+            if trimmed.is_empty() {
+                tr_args("dialog-lsp-err-generic", &[("detail", ArgValue::Str("request rejected"))])
+            } else {
+                trimmed.to_owned()
+            }
+        }
+        kode_lsp::LspError::Timeout => crate::workbench_app::i18n::tr("dialog-lsp-err-timeout"),
+        kode_lsp::LspError::Disconnected => {
+            crate::workbench_app::i18n::tr("dialog-lsp-err-disconnected")
+        }
+        kode_lsp::LspError::Cancelled => crate::workbench_app::i18n::tr("dialog-lsp-err-cancelled"),
+        kode_lsp::LspError::StaleResponseDropped => {
+            crate::workbench_app::i18n::tr("dialog-lsp-err-stale")
+        }
+        other => {
+            let detail = format!("{other:?}");
+            tr_args("dialog-lsp-err-generic", &[("detail", ArgValue::Str(&detail))])
+        }
     }
 }
 

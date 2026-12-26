@@ -413,6 +413,13 @@ fn diagnostic_span_in_slice(slice_text: &str, col_1based: u64) -> Option<(usize,
         .nth(target_char)
         .map(|(idx, _)| idx)
         .unwrap_or_else(|| slice_text.len() - slice_text.trim_start().len());
+    // Cover full quoted literals (e.g. `"type_err"`) instead of stopping at the opening quote.
+    if let Some(quote @ ('"' | '\'')) = slice_text.get(anchor..).and_then(|s| s.chars().next()) {
+        let rest = &slice_text[anchor + quote.len_utf8()..];
+        if let Some(rel_end) = rest.find(quote) {
+            return Some((anchor, anchor + quote.len_utf8() + rel_end + quote.len_utf8()));
+        }
+    }
     let (start, end) = kode_editor::editing_helpers::word_bounds_at(slice_text, anchor);
     if start < end {
         Some((start, end))
@@ -424,6 +431,9 @@ fn diagnostic_span_in_slice(slice_text: &str, col_1based: u64) -> Option<(usize,
 }
 
 /// Compares diagnostic and active tab paths after normalizing Windows backslashes.
+///
+/// When `diag_path` carries only a basename (as projected by `lsp::sync::problem_items`),
+/// match against the active tab's basename so files under `src/` still receive squiggles.
 fn paths_match(diag_path: &str, active_path: &str) -> bool {
     if diag_path.is_empty() || active_path.is_empty() {
         return false;
@@ -431,9 +441,16 @@ fn paths_match(diag_path: &str, active_path: &str) -> bool {
     if diag_path == active_path {
         return true;
     }
-    diag_path
-        .replace('\\', "/")
-        .eq(&active_path.replace('\\', "/"))
+    let diag_norm = diag_path.replace('\\', "/");
+    let active_norm = active_path.replace('\\', "/");
+    if diag_norm.eq_ignore_ascii_case(&active_norm) {
+        return true;
+    }
+    if !diag_norm.contains('/') {
+        let active_base = active_norm.rsplit('/').next().unwrap_or(&active_norm);
+        return diag_norm.eq_ignore_ascii_case(active_base);
+    }
+    false
 }
 
 #[cfg(test)]

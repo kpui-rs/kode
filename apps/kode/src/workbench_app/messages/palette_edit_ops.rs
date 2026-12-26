@@ -60,6 +60,26 @@ pub(super) fn apply_edit_palette_action(
             }
             Ok(())
         }
+        QuickOpenAction::LspCompletion => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_ctrl_space(state);
+            Ok(())
+        }
+        QuickOpenAction::LspHover => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_show_hover(state);
+            Ok(())
+        }
+        QuickOpenAction::LspReferences => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_find_references(state);
+            Ok(())
+        }
+        QuickOpenAction::LspRenamePreview => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_rename_preview(state);
+            Ok(())
+        }
+        QuickOpenAction::LspFormatDocument => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
+            Ok(())
+        }
         _ => Ok(()),
     }
 }

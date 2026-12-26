@@ -70,7 +70,7 @@ impl ProblemsPanelState {
     }
 }
 
-/// Emits the Problems panel toolbar, clickable scope pills, empty state, and grouped rows.
+/// Emits grouped Problems rows cleanly inside the parent bottom-dock body (no duplicate header).
 pub(crate) fn emit_problems_panel(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -78,72 +78,41 @@ pub(crate) fn emit_problems_panel(
     items: &[ProblemItemView],
     quick_fix_action: Option<BoundAction>,
 ) {
-    use crate::workbench_app::emit::common::command_action;
-    use crate::workbench_app::messages::Command;
-
     let root = key("kode/bottom/problems");
     let grouped = state.group_items(items);
-    writer.container(root, context.styles.shell.dock.body, |writer| {
-        let bar = root.child(1);
-        writer.container(bar, context.styles.shell.frame.topbar_group, |writer| {
-            let current_active = state.scope == ProblemsScope::CurrentFile;
-            let cur_style = if current_active {
-                context.styles.text.accent
-            } else {
-                context.styles.text.muted
-            };
-            let ws_style = if !current_active {
-                context.styles.text.accent
-            } else {
-                context.styles.text.muted
-            };
-            let current_label = tr("statusbar-problems-current");
-            let workspace_label = tr("statusbar-problems-workspace");
-            writer.begin_container(bar.child(1), context.styles.shell.git_diff.log_chip);
-            writer.on_click(command_action(context, Command::ProblemsCurrent));
-            writer.a11y(SemanticRole::ToggleButton, &current_label);
-            writer.text_styled(bar.child(1).child(1), cur_style, &current_label);
-            writer.end();
-            writer.begin_container(bar.child(2), context.styles.shell.git_diff.log_chip);
-            writer.on_click(command_action(context, Command::ProblemsProject));
-            writer.a11y(SemanticRole::ToggleButton, &workspace_label);
-            writer.text_styled(bar.child(2).child(1), ws_style, &workspace_label);
-            writer.end();
-            let counts = tr_args(
-                "statusbar-problems-counts",
-                &[
-                    ("files", ArgValue::Int(grouped.len() as i64)),
-                    ("items", ArgValue::Int(items.len() as i64)),
-                ],
+    if grouped.is_empty() {
+        let empty_msg = match state.scope {
+            ProblemsScope::CurrentFile => tr("statusbar-problems-empty-file"),
+            ProblemsScope::Workspace => tr("statusbar-problems-empty-workspace"),
+        };
+        writer.text_styled(root.child(2), context.styles.text.dim, &empty_msg);
+        return;
+    }
+    let counts = tr_args(
+        "statusbar-problems-counts",
+        &[
+            ("files", ArgValue::Int(grouped.len() as i64)),
+            ("items", ArgValue::Int(items.len() as i64)),
+        ],
+    );
+    writer.text_styled(root.child(3), context.styles.text.dim, &counts);
+    let mut row_idx = 0_u64;
+    for (file_path, file_items) in grouped {
+        let group_node = root.child(100 + row_idx);
+        row_idx += 1;
+        let header = format!("{file_path} ({})", file_items.len());
+        writer.text_styled(group_node, context.styles.text.body, &header);
+        for item in file_items {
+            emit_problem_row(
+                writer,
+                context,
+                root.child(100 + row_idx),
+                item,
+                quick_fix_action,
             );
-            writer.text_styled(bar.child(3), context.styles.text.dim, &counts);
-        });
-        if grouped.is_empty() {
-            let empty_msg = match state.scope {
-                ProblemsScope::CurrentFile => tr("statusbar-problems-empty-file"),
-                ProblemsScope::Workspace => tr("statusbar-problems-empty-workspace"),
-            };
-            writer.text_styled(root.child(2), context.styles.text.dim, &empty_msg);
-            return;
-        }
-        let mut row_idx = 0_u64;
-        for (file_path, file_items) in grouped {
-            let group_node = root.child(100 + row_idx);
             row_idx += 1;
-            let header = format!("{file_path} ({})", file_items.len());
-            writer.text_styled(group_node, context.styles.text.body, &header);
-            for item in file_items {
-                emit_problem_row(
-                    writer,
-                    context,
-                    root.child(100 + row_idx),
-                    item,
-                    quick_fix_action,
-                );
-                row_idx += 1;
-            }
         }
-    });
+    }
 }
 
 fn emit_problem_row(
@@ -158,7 +127,8 @@ fn emit_problem_row(
     } else {
         context.styles.text.warn
     };
-    let line_text = format!(":{}:{}  {}", item.line, item.column, item.message);
+    let single_line = collapse_diagnostic_message(&item.message);
+    let line_text = format!(":{}:{}  {single_line}", item.line, item.column);
     writer.begin_container(node, context.styles.shell.dock.tree_row);
     writer.on_click(context.routes.open_location.bind(context.intern_location(
         &item.path,
@@ -176,4 +146,32 @@ fn emit_problem_row(
         writer.end();
     }
     writer.end();
+}
+
+/// Flattens multi-line LSP diagnostic messages onto one clean line so rows never overflow.
+fn collapse_diagnostic_message(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(180));
+    for word in raw.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+        if out.len() >= 180 {
+            out.push('…');
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collapse_diagnostic_message;
+
+    #[test]
+    fn collapses_multiline_diagnostic_message_onto_single_line() {
+        let flat = collapse_diagnostic_message("mismatched types\n  expected `i32`, found `&str`");
+        assert_eq!(flat, "mismatched types expected `i32`, found `&str`");
+        assert!(!flat.contains('\n'));
+    }
 }

@@ -136,7 +136,7 @@ pub(super) fn apply_lsp_intel(
     changed
 }
 
-fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
+pub(crate) fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some(' ');
     if !state.shell.settings.workspace_trusted {
         let root = state
@@ -174,20 +174,7 @@ fn handle_editor_lsp_key(
         return Some(handle_ctrl_space(state));
     }
     if virtual_key == VK_Q && exact_mods == MOD_CONTROL {
-        state.shell.suppress_ctrl_char = Some('q');
-        let (doc, line, col) = state
-            .controller
-            .try_borrow_mut()
-            .ok()
-            .and_then(|mut c| {
-                c.lsp_live_hover()
-                    .or_else(|| super::lsp_local::build_local_hover_doc(&c))
-            })
-            .unwrap_or_else(|| ("No active document".to_owned(), 1, 1));
-        state
-            .lsp_bridge
-            .trigger_quick_doc(doc, col as i32, line as i32);
-        return Some(true);
+        return Some(handle_show_hover(state));
     }
     if virtual_key == VK_P && exact_mods == MOD_CONTROL {
         state.shell.suppress_ctrl_char = Some('p');
@@ -274,7 +261,25 @@ fn handle_diff_horizontal_wheel(
     Some(after != before)
 }
 
-fn handle_go_to_definition(state: &mut WorkbenchState) -> bool {
+/// Shows live LSP hover documentation (falling back locally when offline).
+pub(crate) fn handle_show_hover(state: &mut WorkbenchState) -> bool {
+    state.shell.suppress_ctrl_char = Some('q');
+    let (doc, line, col) = state
+        .controller
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut c| {
+            c.lsp_live_hover()
+                .or_else(|| super::lsp_local::build_local_hover_doc(&c))
+        })
+        .unwrap_or_else(|| ("No active document".to_owned(), 1, 1));
+    state
+        .lsp_bridge
+        .trigger_quick_doc(doc, col as i32, line as i32);
+    true
+}
+
+pub(crate) fn handle_go_to_definition(state: &mut WorkbenchState) -> bool {
     let origin = state
         .controller
         .try_borrow()
@@ -319,7 +324,7 @@ fn handle_go_to_definition(state: &mut WorkbenchState) -> bool {
     }
 }
 
-fn handle_find_references(state: &mut WorkbenchState) -> bool {
+pub(crate) fn handle_find_references(state: &mut WorkbenchState) -> bool {
     let result = state
         .controller
         .try_borrow_mut()
@@ -346,7 +351,7 @@ fn handle_find_references(state: &mut WorkbenchState) -> bool {
     }
 }
 
-fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
+pub(crate) fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
     let result = state
         .controller
         .try_borrow_mut()
@@ -373,7 +378,7 @@ fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
     }
 }
 
-fn handle_format_document(state: &mut WorkbenchState) -> bool {
+pub(crate) fn handle_format_document(state: &mut WorkbenchState) -> bool {
     let tab_size = u32::from(state.shell.settings.tab_size.max(1));
     let insert_spaces = true;
     let result = state
