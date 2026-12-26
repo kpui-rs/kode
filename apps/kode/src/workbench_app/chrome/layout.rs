@@ -123,6 +123,7 @@ pub(crate) struct ControlStyles {
     pub(crate) popup_anchor_stripe_left: StyleId,
     pub(crate) popup_anchor_stripe_right: StyleId,
     pub(crate) toast_anchor: StyleId,
+    pub(crate) toast_card: StyleId,
     pub(crate) settings_card: StyleId,
     pub(crate) settings_body: StyleId,
     pub(crate) dialog: StyleId,

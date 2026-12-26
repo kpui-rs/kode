@@ -35,6 +35,7 @@ pub(crate) fn register(
 ) -> Result<ControlStyles, RegisterError> {
     let (settings_card, settings_body) = register_settings(setup, colors)?;
     let (scrim, dialog, menu) = register_overlays(setup, colors)?;
+    let toast_card = register_toast_card(setup, colors)?;
     let (
         popup_scrim,
         popup_anchor_menu,
@@ -68,6 +69,7 @@ pub(crate) fn register(
         popup_anchor_stripe_left,
         popup_anchor_stripe_right,
         toast_anchor,
+        toast_card,
         settings_card,
         settings_body,
         dialog,
@@ -181,6 +183,33 @@ fn register_overlays(
             kpui::style::Elevation::Medium,
         )?,
     ))
+}
+
+/// Registers a full-width toast card with generous horizontal padding and clipping.
+fn register_toast_card(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
+    elevated_card(
+        setup,
+        column(
+            grow(),
+            Sizing::FitContent,
+            Edges::new(sp.s8(), sp.s12(), sp.s8(), sp.s12()),
+            AlignItems::Stretch,
+        )
+        .with_gap(TIGHT_GAP)
+        .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
+        colors.popup,
+        colors.text_body,
+        fs.sm(),
+        colors.popup_border,
+        rad.lg(),
+        kpui::style::Elevation::Medium,
+    )
 }
 
 /// Registers the transparent top-left scrim and quantized anchor styles for menus.

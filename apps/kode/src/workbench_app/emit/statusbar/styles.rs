@@ -12,10 +12,9 @@ use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, FontFeatures, StateMask};
 
 use super::types::{
-    BREADCRUMB_GAP_PX, DIAG_PILL_WIDTH_PX, ENCODING_PILL_WIDTH_PX, EOL_PILL_WIDTH_PX,
-    FONT_SIZE_PILL_WIDTH_PX, INDENT_PILL_WIDTH_PX, LANGUAGE_PILL_MAX_WIDTH_PX, LSP_PILL_WIDTH_PX,
-    NOTICE_PILL_MAX_WIDTH_PX, STATUS_HEIGHT_PX, STATUS_PAD_X_PX, STATUS_PILL_GAP_PX,
-    STATUS_PILL_HEIGHT_PX, STATUS_PILL_RADIUS_PX,
+    BREADCRUMB_GAP_PX, DIAG_PILL_WIDTH_PX, FONT_SIZE_PILL_WIDTH_PX, INDENT_PILL_WIDTH_PX,
+    LANGUAGE_PILL_MAX_WIDTH_PX, LSP_PILL_WIDTH_PX, NOTICE_PILL_MAX_WIDTH_PX, STATUS_HEIGHT_PX,
+    STATUS_PAD_X_PX, STATUS_PILL_GAP_PX, STATUS_PILL_HEIGHT_PX, STATUS_PILL_RADIUS_PX,
 };
 use crate::workbench_app::chrome::{fixed, grow_min_zero, intern};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -82,8 +81,8 @@ impl StatusbarStyles {
             diag_pill: intern_pill(setup, colors, fixed(DIAG_PILL_WIDTH_PX), 6.0, JustifyContent::Start)?,
             cursor_pill: intern_pill(setup, colors, Sizing::FitContent, 6.0, JustifyContent::End)?,
             indent_pill: intern_pill(setup, colors, fixed(INDENT_PILL_WIDTH_PX), 6.0, JustifyContent::Center)?,
-            eol_pill: intern_pill(setup, colors, fixed(EOL_PILL_WIDTH_PX), 6.0, JustifyContent::Center)?,
-            encoding_pill: intern_pill(setup, colors, fixed(ENCODING_PILL_WIDTH_PX), 6.0, JustifyContent::Center)?,
+            eol_pill: intern_pill(setup, colors, Sizing::FitContent, 6.0, JustifyContent::Center)?,
+            encoding_pill: intern_pill(setup, colors, Sizing::FitContent, 6.0, JustifyContent::Center)?,
             language_pill: intern_pill(setup, colors, fixed(LANGUAGE_PILL_MAX_WIDTH_PX), 6.0, JustifyContent::Center)?,
             font_size_pill: intern_pill(setup, colors, fixed(FONT_SIZE_PILL_WIDTH_PX), 6.0, JustifyContent::Center)?,
             lsp_pill: intern_pill(setup, colors, fixed(LSP_PILL_WIDTH_PX), 6.0, JustifyContent::Center)?,
