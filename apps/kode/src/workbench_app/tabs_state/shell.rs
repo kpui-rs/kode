@@ -31,6 +31,7 @@ pub(crate) struct TabShellState {
     pub(crate) mru_ctrl_held: bool,
     pub(crate) tab_order_override: Vec<u64>,
     pub(crate) scroll_offset: usize,
+    pub(crate) last_active_view: Option<u64>,
     pub(crate) dragging_view: Option<u64>,
 }
 
@@ -154,5 +155,13 @@ impl TabShellState {
             self.scroll_offset.saturating_add(delta as usize)
         }
         .min(max_offset);
+    }
+
+    /// Resets manual scroll offset when switching active tabs so the new tab is always revealed.
+    pub(crate) fn reveal_active_tab(&mut self, active_raw: Option<u64>) {
+        if active_raw != self.last_active_view {
+            self.last_active_view = active_raw;
+            self.scroll_offset = 0;
+        }
     }
 }

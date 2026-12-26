@@ -90,6 +90,9 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             )),
         ],
         accept_row: Some(context.routes.quick_open_accept),
+        keep_open_toggle: Some(context.routes.welcome_action.bind(
+            crate::workbench_app::startup_view::WelcomeRouteAction::ToggleQuickOpenKeepOpen.encode(),
+        )),
         match_highlight_style: Some(context.styles.shell.editor.selection_bg),
     };
     quick_open::emit(writer, context, &context.shell.w6.quick_open, qo_actions);

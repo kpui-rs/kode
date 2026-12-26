@@ -101,6 +101,7 @@ pub(crate) enum QuickOpenAccept {
 #[derive(Clone, Debug)]
 pub(crate) struct QuickOpenState {
     pub(crate) open: bool,
+    pub(crate) keep_open: bool,
     pub(crate) query: String,
     pub(crate) selected: usize,
     pub(crate) scroll_offset: usize,
@@ -131,6 +132,7 @@ impl QuickOpenState {
     pub(crate) fn new() -> Self {
         Self {
             open: false,
+            keep_open: false,
             query: String::new(),
             selected: 0,
             scroll_offset: 0,
@@ -290,11 +292,7 @@ impl QuickOpenState {
             self.scroll_offset = 0;
             return;
         }
-        self.selected = if self.selected + 1 >= self.items.len() {
-            0
-        } else {
-            self.selected + 1
-        };
+        self.selected = if self.selected + 1 >= self.items.len() { 0 } else { self.selected + 1 };
         self.ensure_selected_visible();
     }
 
@@ -305,11 +303,7 @@ impl QuickOpenState {
             self.scroll_offset = 0;
             return;
         }
-        self.selected = if self.selected == 0 {
-            self.items.len() - 1
-        } else {
-            self.selected - 1
-        };
+        self.selected = if self.selected == 0 { self.items.len() - 1 } else { self.selected - 1 };
         self.ensure_selected_visible();
     }
 
@@ -346,49 +340,43 @@ impl QuickOpenState {
         (start, &self.items[start..end])
     }
 
-    /// Accepts the currently selected entry (or active `:line[:col]` preview) and closes.
+    /// Accepts the currently selected entry (or active `:line[:col]` preview).
     pub(crate) fn accept_selected(&mut self) -> Option<QuickOpenAccept> {
-        if self.mode() == QuickOpenMode::GoToLine {
-            let preview = self.go_to_line.as_ref().ok()?.clone();
-            self.close();
-            return Some(QuickOpenAccept::GoToLine {
-                line: preview.line,
-                col: preview.col,
-            });
-        }
-        self.accept_index(self.selected)
+        self.accept_selected_with_keep_open(self.keep_open)
     }
 
-    /// Accepts a specific row index (used by mouse clicks) and closes the modal.
-    pub(crate) fn accept_index(&mut self, index: usize) -> Option<QuickOpenAccept> {
+    /// Accepts the currently selected entry, keeping the modal open when `keep_open` is `true`.
+    pub(crate) fn accept_selected_with_keep_open(&mut self, keep_open: bool) -> Option<QuickOpenAccept> {
+        if self.mode() == QuickOpenMode::GoToLine {
+            let preview = self.go_to_line.as_ref().ok()?.clone();
+            if !keep_open { self.close(); }
+            return Some(QuickOpenAccept::GoToLine { line: preview.line, col: preview.col });
+        }
+        self.accept_index_with_keep_open(self.selected, keep_open)
+    }
+
+    /// Accepts a specific row index, keeping the modal open when `keep_open` is `true`.
+    pub(crate) fn accept_index_with_keep_open(
+        &mut self,
+        index: usize,
+        keep_open: bool,
+    ) -> Option<QuickOpenAccept> {
         let item = self.items.get(index)?.clone();
         let accepted = match item.kind {
             QuickOpenItemKind::File { path } => {
                 let target = parse_path_with_position(QuickOpenMode::strip_prefix(&self.query));
                 if let Some(line) = target.line {
-                    QuickOpenAccept::OpenFileAt {
-                        path,
-                        line,
-                        col: target.col.unwrap_or(1),
-                    }
+                    QuickOpenAccept::OpenFileAt { path, line, col: target.col.unwrap_or(1) }
                 } else {
                     QuickOpenAccept::OpenFile { path }
                 }
             }
             QuickOpenItemKind::Command { id, action } => QuickOpenAccept::RunCommand { id, action },
-            QuickOpenItemKind::Symbol {
-                line,
-                col,
-                byte_offset,
-                ..
-            } => QuickOpenAccept::GoToSymbol {
-                name: item.title,
-                line,
-                col,
-                byte_offset,
-            },
+            QuickOpenItemKind::Symbol { line, col, byte_offset, .. } => {
+                QuickOpenAccept::GoToSymbol { name: item.title, line, col, byte_offset }
+            }
         };
-        self.close();
+        if !keep_open { self.close(); }
         Some(accepted)
     }
 
@@ -457,6 +445,7 @@ impl QuickOpenState {
                 None => format!(":{line}"),
             })
             .unwrap_or_default();
+        let inner_empty = inner.is_empty();
         self.items = self
             .index
             .search_fuzzy(needle, MAX_QUERY_RESULTS)
@@ -470,14 +459,15 @@ impl QuickOpenState {
                     .filter_map(|pos| pos.checked_sub(name_offset))
                     .filter(|&rel| name.is_char_boundary(rel))
                     .collect();
-                QuickOpenItem {
-                    title: name.to_owned(),
-                    subtitle: dir.to_owned(),
-                    badge: badge.clone(),
-                    icon: KodeIcon::File.source(),
-                    match_positions,
-                    kind: QuickOpenItemKind::File { path: m.path },
-                }
+                let is_recent = inner_empty && self.mru.file_rank(&m.path) != usize::MAX;
+                let row_badge = if !badge.is_empty() {
+                    badge.clone()
+                } else if is_recent {
+                    crate::workbench_app::i18n::tr("common-qo-recent-badge")
+                } else {
+                    String::new()
+                };
+                QuickOpenItem { title: name.to_owned(), subtitle: dir.to_owned(), badge: row_badge, icon: KodeIcon::File.source(), match_positions, kind: QuickOpenItemKind::File { path: m.path } }
             })
             .collect();
         self.mru.sort_file_items(&mut self.items);

@@ -68,10 +68,13 @@ pub(crate) fn handle_quick_open_key(
             state.close();
             QuickOpenInputOutcome::Dismissed
         }
-        VK_RETURN => match state.accept_selected() {
-            Some(accepted) => QuickOpenInputOutcome::Accepted(accepted),
-            None => QuickOpenInputOutcome::Handled,
-        },
+        VK_RETURN => {
+            let keep = state.keep_open || (exact & (MOD_SHIFT | MOD_ALT)) != 0;
+            match state.accept_selected_with_keep_open(keep) {
+                Some(accepted) => QuickOpenInputOutcome::Accepted(accepted),
+                None => QuickOpenInputOutcome::Handled,
+            }
+        }
         VK_UP => {
             state.select_prev();
             QuickOpenInputOutcome::Handled
@@ -231,5 +234,31 @@ mod tests {
         assert_eq!(state.mode(), QuickOpenMode::GoToLine);
         handle_quick_open_key(&mut state, VK_BACK, 0);
         assert_eq!(state.mode(), QuickOpenMode::Files);
+    }
+
+    #[test]
+    fn shift_enter_and_keep_open_accept_without_closing_modal() {
+        let mut state = QuickOpenState::new();
+        state.set_workspace_gen(1);
+        state.apply_index_snapshot(Arc::new(WorkspaceFileIndex::from_paths(
+            vec!["alpha.rs".to_owned(), "beta.rs".to_owned()],
+            1,
+        )));
+        state.open_with_mode(QuickOpenMode::Files);
+
+        let first = handle_quick_open_key(&mut state, VK_RETURN, MOD_SHIFT);
+        assert!(matches!(first, QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })));
+        assert!(state.open, "Shift+Enter must keep Quick Open open");
+
+        state.keep_open = true;
+        handle_quick_open_key(&mut state, VK_DOWN, 0);
+        let second = handle_quick_open_key(&mut state, VK_RETURN, 0);
+        assert!(matches!(second, QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })));
+        assert!(state.open, "keep_open toggle must keep Quick Open open");
+
+        state.keep_open = false;
+        let third = handle_quick_open_key(&mut state, VK_RETURN, 0);
+        assert!(matches!(third, QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })));
+        assert!(!state.open);
     }
 }

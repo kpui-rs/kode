@@ -103,12 +103,8 @@ fn emit_tab_rail(
             let left_fade = range.start > 0;
             let right_fade = range.end < ordered_owned.len();
             if left_fade {
-                writer.begin_container(
-                    rail_node.child(TAB_FADE_LEFT_KEY),
-                    context.styles.shell.editor.tab_fade_left,
-                );
-                writer.on_click(context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_LEFT));
-                writer.end();
+                let lbl = tr("common-tabs-scroll-left");
+                icon_button_a11y(writer, rail_node.child(TAB_FADE_LEFT_KEY), context.styles.shell.editor.tab_fade_left, IconId::ChevronLeft, context.styles.text.muted, context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_LEFT), (SemanticRole::Button, &lbl));
             }
             let hovered = tab_ui.hovered_tab;
             let slice = &ordered_owned[range];
@@ -152,12 +148,8 @@ fn emit_tab_rail(
                 emit_diff_tab(writer, context, diff, rail_node.child(998_000));
             }
             if right_fade || hidden > 0 {
-                writer.begin_container(
-                    rail_node.child(TAB_FADE_RIGHT_KEY),
-                    context.styles.shell.editor.tab_fade_right,
-                );
-                writer.on_click(context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_RIGHT));
-                writer.end();
+                let lbl = tr("common-tabs-scroll-right");
+                icon_button_a11y(writer, rail_node.child(TAB_FADE_RIGHT_KEY), context.styles.shell.editor.tab_fade_right, IconId::ChevronRight, context.styles.text.muted, context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_RIGHT), (SemanticRole::Button, &lbl));
             }
         },
     );

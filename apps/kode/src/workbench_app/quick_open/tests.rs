@@ -446,3 +446,53 @@ fn stale_workspace_gen_is_discarded_and_scanner_respects_gitignore() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn empty_query_boosts_mru_files_with_recent_badge_and_switches_prefixes_cleanly() {
+    let index = Arc::new(WorkspaceFileIndex::from_paths(
+        vec!["a.rs".to_owned(), "b.rs".to_owned(), "c.rs".to_owned()],
+        1,
+    ));
+    let mut state = QuickOpenState::new();
+    state.set_workspace_gen(1);
+    assert!(state.apply_index_snapshot(index));
+    state.mru.record_file("c.rs");
+    state.mru.record_file("b.rs");
+    state.open_with_mode(QuickOpenMode::Files);
+
+    assert_eq!(state.items[0].title, "b.rs");
+    assert_eq!(state.items[1].title, "c.rs");
+    assert!(!state.items[0].badge.is_empty());
+    assert!(state.items[2].badge.is_empty());
+
+    // Seamless prefix switching across ASCII and full-width Chinese IME prefixes.
+    state.set_query(">".to_owned());
+    assert_eq!(state.mode(), QuickOpenMode::Commands);
+    state.set_query("\u{ff1e}".to_owned());
+    assert_eq!(state.mode(), QuickOpenMode::Commands);
+    state.set_query("@".to_owned());
+    assert_eq!(state.mode(), QuickOpenMode::Symbols);
+    state.set_query("\u{ff20}".to_owned());
+    assert_eq!(state.mode(), QuickOpenMode::Symbols);
+    state.set_query(":42".to_owned());
+    assert_eq!(state.mode(), QuickOpenMode::GoToLine);
+    state.set_query("".to_owned());
+    assert_eq!(state.mode(), QuickOpenMode::Files);
+}
+
+#[test]
+fn tab_shell_reveal_active_tab_resets_manual_scroll_on_switch() {
+    let mut shell = crate::workbench_app::tabs_state::TabShellState {
+        last_active_view: Some(1),
+        ..Default::default()
+    };
+    shell.scroll_tabs_by(8, 20);
+    assert_eq!(shell.scroll_offset, 8);
+    // Same active view keeps manual scroll intact.
+    shell.reveal_active_tab(Some(1));
+    assert_eq!(shell.scroll_offset, 8);
+    // Switching active tab resets manual offset so the new active tab is auto-revealed.
+    shell.reveal_active_tab(Some(15));
+    assert_eq!(shell.scroll_offset, 0);
+    assert_eq!(shell.last_active_view, Some(15));
+}

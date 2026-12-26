@@ -160,3 +160,31 @@ fn save_and_load_atomic_round_trip_replaces_existing_file() {
         .collect();
     assert_eq!(sibling_names, vec!["recent.json".to_owned()]);
 }
+
+#[test]
+fn pin_toggle_sorts_pinned_first_survives_reopen_and_loads_legacy_json() {
+    let mut recent = RecentWorkspaces::new();
+    recent.record_open("C:/work/first", 10);
+    recent.record_open("C:/work/second", 20);
+    recent.record_open("C:/work/third", 30);
+
+    assert!(recent.toggle_pin("C:/work/first"));
+    assert_eq!(recent.entries()[0].display_name, "first");
+    assert!(recent.entries()[0].pinned);
+
+    // Re-opening a pinned entry preserves its pin and keeps it at the top.
+    recent.record_open("C:/work/first", 40);
+    assert!(recent.entries()[0].pinned);
+
+    // Filling past MAX_RECENT_WORKSPACES never evicts the pinned entry.
+    for i in 0..15_u64 {
+        recent.record_open(format!("C:/work/extra_{i}"), 100 + i);
+    }
+    assert_eq!(recent.len(), MAX_RECENT_WORKSPACES);
+    assert!(recent.entries().iter().any(|e| e.display_name == "first" && e.pinned));
+
+    // Legacy payloads without `pinned` decode cleanly with `pinned == false`.
+    let legacy = r#"{"version":1,"entries":[{"path":"C:/work/old","displayName":"old","lastOpenedEpochSecs":7}]}"#;
+    let decoded = RecentWorkspaces::from_json(legacy).unwrap();
+    assert!(!decoded.entries()[0].pinned);
+}

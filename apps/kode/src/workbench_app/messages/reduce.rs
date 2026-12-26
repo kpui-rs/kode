@@ -54,27 +54,20 @@ pub(crate) fn reduce_workbench(
         WorkbenchMsg::CloseVetoApprove => approve_close(&state.0, transaction),
         WorkbenchMsg::JumpToLine(line) => with_controller(&state.0, |c| { c.jump_to_line_col(line.saturating_sub(1), 0); Ok(()) }),
         WorkbenchMsg::TabRailAction(raw) => super::reduce_tools::handle_tab_rail_action(&mut state.0, raw),
+        WorkbenchMsg::WelcomeAction(raw) => crate::workbench_app::startup_view::reduce_welcome_action(&mut state.0, raw),
         WorkbenchMsg::SaveAndApproveClose => save_and_approve_close(&state.0, transaction),
         WorkbenchMsg::DiscardAndApproveClose => discard_and_approve_close(&state.0, transaction),
         WorkbenchMsg::WindowAction(action) => window_action(&mut state.0, action, transaction),
-        message @ (WorkbenchMsg::NewTerminal
-        | WorkbenchMsg::CloseTerminal
-        | WorkbenchMsg::SwitchTerminalSession(_)) => {
+        message @ (WorkbenchMsg::NewTerminal | WorkbenchMsg::CloseTerminal | WorkbenchMsg::SwitchTerminalSession(_)) => {
             reduce_terminal_session_message(&mut state.0, message)
         }
-        message @ (WorkbenchMsg::ToggleSearchCase
-        | WorkbenchMsg::ToggleSearchWholeWord
-        | WorkbenchMsg::ToggleSearchRegex
-        | WorkbenchMsg::RunSearch) => reduce_search_message(&mut state.0, message),
-        message @ (WorkbenchMsg::ConfirmNewEntry | WorkbenchMsg::CancelNewEntry) => {
-            reduce_new_entry(&mut state.0, message)
+        message @ (WorkbenchMsg::ToggleSearchCase | WorkbenchMsg::ToggleSearchWholeWord | WorkbenchMsg::ToggleSearchRegex | WorkbenchMsg::RunSearch) => {
+            reduce_search_message(&mut state.0, message)
         }
+        message @ (WorkbenchMsg::ConfirmNewEntry | WorkbenchMsg::CancelNewEntry) => reduce_new_entry(&mut state.0, message),
         WorkbenchMsg::DismissNotice => {
             if state.0.shell.notice.take().is_none() {
-                let _ = with_controller(&state.0, |controller| {
-                    controller.acknowledge_service_error();
-                    Ok(())
-                });
+                let _ = with_controller(&state.0, |c| { c.acknowledge_service_error(); Ok(()) });
             }
             Ok(())
         }
@@ -172,18 +165,17 @@ fn reduce_document_message(
         }
         WorkbenchMsg::ToggleDir(id) => super::reduce_tools::toggle_directory(state, id),
         WorkbenchMsg::ActivateTab(view) => {
-            state.shell.close_popup();
-            state.shell.preview_active = false;
+            state.shell.close_popup(); state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
-            let res = with_controller(state, |controller| {
-                if controller.is_diff_toolbar_active() {
-                    controller.git_log_mut().close_diff();
-                    controller.sync_diff_active();
-                }
-                controller.activate_view(view)
+            state.shell.w6.tabs_ui.reveal_active_tab(Some(view.raw()));
+            let mut opened_path = None;
+            let res = with_controller(state, |c| {
+                if c.is_diff_toolbar_active() { c.git_log_mut().close_diff(); c.sync_diff_active(); }
+                opened_path = c.display_path_for_view(view);
+                c.activate_view(view)
             });
-            super::git_log_lsp::sync_lsp_active_doc(state);
-            res
+            if let Some(p) = opened_path { state.shell.w6.quick_open.mru.record_file(&p); }
+            super::git_log_lsp::sync_lsp_active_doc(state); res
         }
         WorkbenchMsg::CloseTab(view) => {
             state.shell.tab_overflow_page = 0;
@@ -495,5 +487,7 @@ fn hydrate_startup_settings(state: &mut WorkbenchState) {
         state.shell.theme = settings.theme;
         state.shell.show_ignored_files = !settings.respect_ignore_rules;
         state.shell.settings = settings;
+        if crate::workbench_app::startup_view::apply_startup_view_if_configured(state)
+            && let Ok(mut c) = state.controller.try_borrow_mut() { c.mark_entry_file_opened(); }
     }
 }
