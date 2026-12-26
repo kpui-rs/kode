@@ -8,12 +8,25 @@
            Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Kode is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Kode" />
+    </StandardDirectory>
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="Kode">
           <Component Id="KodeMainExecutable" Guid="B8C1B3F4-5B2F-4F92-8B20-2645D89B2E02">
-            <File Id="KodeExe" Source="kode.exe" KeyPath="yes" />
+            <File Id="KodeExe" Source="kode.exe" KeyPath="yes">
+              <Shortcut Id="StartMenuKodeShortcut"
+                        Directory="ApplicationProgramsFolder"
+                        Name="Kode"
+                        Description="Lightweight native Windows code editor built on KPUI"
+                        WorkingDirectory="INSTALLFOLDER"
+                        Advertise="yes">
+                <ShortcutProperty Key="System.AppUserModel.ID" Value="Kode.Editor" />
+              </Shortcut>
+            </File>
             <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]" Permanent="no" Part="last" Action="set" System="no" />
+            <RemoveFolder Id="CleanUpShortcutFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
           </Component>
           <Component Id="KodeLegalDocs" Guid="1A4A7E29-B57A-4712-A2D8-6B64B980A303">
             <File Id="LicenseFile" Source="LICENSE" />

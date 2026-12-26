@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "author": "kongweiguang",
+  "captured_at": "2026-12-26",
+  "revisions": {
+    "kpui": "73f64287",
+    "kode": "8ec427a6"
+  },
+  "artifacts": {
+    "kode_exe_bytes_report_only": 9241088,
+    "kode_exe_mib_report_only": 8.813,
+    "portable_zip_bytes": 4978692,
+    "portable_zip_entries": 31,
+    "grammar_dll_count": 10,
+    "query_scm_count": 17,
+    "portable_zip_dryrun_sha256": "FDB097BA8CA12C15ED75793319B516B0B1F42F1782230DC512AEDD502840AD1B"
+  },
+  "budgets": {
+    "startup_ms_max": 300.0,
+    "idle_cpu_pct_max": 1.0,
+    "typing_latency_2k_p99_ms_max": 16.0,
+    "soak_rss_growth_pct_max": 15.0,
+    "soak_gdi_delta_max": 10,
+    "soak_user_delta_max": 10
+  },
+  "observed": {
+    "startup_ms_gpu": [163, 144, 173, 141, 156, 158],
+    "startup_ms_cpu": [162, 141, 123, 127, 139, 156],
+    "idle_cpu_pct_gpu": 0.01,
+    "idle_cpu_pct_cpu": 0.09,
+    "typing_latency_2k_release_fast_lexer_p99_ms": 5.602,
+    "typing_latency_2k_release_tree_sitter_p99_ms": 0.326,
+    "soak_15s_rss_growth_pct": 0.03,
+    "soak_15s_handle_delta": 2,
+    "soak_15s_gdi_delta": 0,
+    "soak_15s_user_delta": 0
+  },
+  "cross_platform_zero_win32_crates": [
+    "kpui_text_portable",
+    "kpui_types",
+    "kpui_style",
+    "kpui_layout",
+    "kpui_scene",
+    "kpui_platform"
+  ]
+}

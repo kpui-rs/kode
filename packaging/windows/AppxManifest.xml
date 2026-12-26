@@ -20,7 +20,7 @@
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
   <Applications>
-    <Application Id="Kode" Executable="kode.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="Kode.Editor" Executable="kode.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Kode"
                           Description="Lightweight native Windows code editor built on KPUI"
                           BackgroundColor="#1E1F22"
