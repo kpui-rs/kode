@@ -17,6 +17,7 @@ pub mod blame;
 pub mod branch_prefs;
 pub mod changelist;
 pub mod commit_flow;
+pub mod commit_ops;
 pub mod diff;
 pub mod diff_engine;
 pub mod discard_backup;
@@ -40,6 +41,8 @@ pub mod worktree;
 #[cfg(test)]
 mod e5_tests;
 #[cfg(test)]
+mod p7_git_tests;
+#[cfg(test)]
 mod tests_wp_e1;
 #[cfg(test)]
 mod wp_e3_tests;
@@ -53,6 +56,11 @@ pub use blame::{
 pub use branch_prefs::{
     BRANCH_PREFS_FILENAME, BranchGroup, BranchPrefs, RECENT_BRANCH_CAP, SmartCheckoutPlan,
     group_branch_prefix, score_branch_query,
+};
+pub use commit_ops::{
+    FileHistoryEntry, HistoryMutationOutcome, abort_cherry_pick, abort_revert,
+    cherry_pick_commit, compare_commits_diff, file_history, revert_commit,
+    safe_repo_status_isolated,
 };
 pub use remotes_tags::{
     RemoteEntry, TagEntry, add_remote, checkout_tag, create_tag, delete_local_tag,

@@ -118,3 +118,29 @@ fn truncate_author(text: &str, max_chars: usize) -> String {
     out.push('…');
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_inline_eol_blame_and_age_intensity() {
+        let porcelain = concat!(
+            "1234567890abcdef1234567890abcdef12345678 1 1 1\n",
+            "author Alice\n",
+            "author-time 1000\n",
+            "summary fix: diff viewport clipping\n",
+            "filename src/lib.rs\n",
+            "\tpub fn main() {}\n",
+        );
+        let parsed = kode_git::parse_blame_porcelain(porcelain);
+        let info = parsed
+            .first()
+            .unwrap_or_else(|| panic!("expected parsed blame line"));
+        let ghost = format_inline_eol_blame(info, 1_000 + 2 * 86_400);
+        assert!(ghost.contains("Alice, 2d ago"), "got {ghost}");
+        assert!(ghost.contains("fix: diff viewport clipping"), "got {ghost}");
+        assert!(format_inline_eol_blame(&BlameLineInfo::uncommitted(), 5_000).contains("uncommitted"));
+        assert!(blame_age_intensity(1_000, 1_000) > blame_age_intensity(1_000, 1_000 + 400 * 86_400));
+    }
+}

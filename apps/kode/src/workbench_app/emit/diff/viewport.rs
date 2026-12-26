@@ -479,5 +479,16 @@ mod tests {
         assert!(disp.starts_with("const A:") && disp.ends_with('…'));
         assert_eq!(disp.chars().count(), 54);
         assert_eq!(shortened.text.len() + '…'.len_utf8(), disp.len());
+
+        let narrow = toolbar_path_max_chars(ToolbarBudgetInput {
+            viewport_width: 1280.0,
+            left_visible: true,
+            right_visible: true,
+            is_commit_diff: false,
+            allows_stage: true,
+            allows_revert: true,
+        });
+        assert!((MIN_TOOLBAR_PATH_CHARS..=MAX_TOOLBAR_PATH_CHARS).contains(&narrow));
+        assert!(truncate_path_tail("crates/kode_git/src/commit_ops.rs", narrow).chars().count() <= narrow);
     }
 }
