@@ -16,12 +16,15 @@ pub(crate) enum ClickableLink {
     FileLocation { path: String, line: u64, col: u64 },
 }
 
+/// Maximum links collected from a single line to bound adversarial output cost.
+const MAX_LINKS_PER_LINE: usize = 64;
+
 /// Detects all non-overlapping URLs and `path:line[:col]` references inside `line`.
 #[must_use]
 pub(crate) fn detect_links_in_line(line: &str) -> Vec<(Range<usize>, ClickableLink)> {
     let mut results = Vec::new();
     let mut cursor = 0_usize;
-    while cursor < line.len() {
+    while cursor < line.len() && results.len() < MAX_LINKS_PER_LINE {
         let Some(next_char) = line[cursor..].chars().next() else {
             break;
         };
@@ -66,9 +69,18 @@ fn parse_link_token(token: &str) -> Option<(usize, ClickableLink)> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("data:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("file:")
+    {
+        return None;
+    }
+    if lower.starts_with("https://") || lower.starts_with("http://") {
         let scheme_end = trimmed.find("://")? + 3;
-        if trimmed.len() <= scheme_end {
+        let host = &trimmed[scheme_end..];
+        if host.is_empty() || host.starts_with('/') || host.starts_with(':') {
             return None;
         }
         return Some((trimmed.len(), ClickableLink::Url(trimmed.to_owned())));

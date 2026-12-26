@@ -78,6 +78,36 @@ impl TerminalSplitTree {
         }
     }
 
+    /// Removes `id` from the split tree, promoting its sibling branch when present.
+    ///
+    /// Returns the replacement active leaf, or `None` when `id` was the sole remaining leaf.
+    pub(crate) fn remove_leaf(&mut self, id: TerminalSessionId) -> Option<TerminalSessionId> {
+        let (next_root, removed) = remove_node(std::mem::replace(&mut self.root, SplitNode::Leaf(id)), id);
+        let root = next_root?;
+        self.root = root;
+        if removed && self.active_leaf == id {
+            self.active_leaf = first_leaf(&self.root);
+        }
+        Some(self.active_leaf)
+    }
+
+    /// Returns all live session leaves in left-to-right / top-to-bottom visual order.
+    #[must_use]
+    pub(crate) fn leaves(&self) -> Vec<TerminalSessionId> {
+        let mut out = Vec::new();
+        collect_leaves(&self.root, &mut out);
+        out
+    }
+
+    /// Returns the root split orientation when the tree contains at least two panes.
+    #[must_use]
+    pub(crate) const fn root_axis(&self) -> Option<SplitAxis> {
+        match self.root {
+            SplitNode::Branch { axis, .. } => Some(axis),
+            SplitNode::Leaf(_) => None,
+        }
+    }
+
     /// Clamps split ratios into `0.15..=0.85` recursively.
     pub(crate) fn clamp_ratios(&mut self) {
         clamp_node_ratio(&mut self.root);
@@ -174,6 +204,66 @@ fn clamp_node_ratio(node: &mut SplitNode) {
         };
         clamp_node_ratio(first);
         clamp_node_ratio(second);
+    }
+}
+
+fn remove_node(node: SplitNode, target: TerminalSessionId) -> (Option<SplitNode>, bool) {
+    match node {
+        SplitNode::Leaf(id) if id == target => (None, true),
+        SplitNode::Leaf(id) => (Some(SplitNode::Leaf(id)), false),
+        SplitNode::Branch {
+            axis,
+            ratio,
+            first,
+            second,
+        } => {
+            let (next_first, rem_first) = remove_node(*first, target);
+            if rem_first {
+                return match next_first {
+                    Some(f) => (
+                        Some(SplitNode::Branch {
+                            axis,
+                            ratio,
+                            first: Box::new(f),
+                            second,
+                        }),
+                        true,
+                    ),
+                    None => (Some(*second), true),
+                };
+            }
+            let (next_second, rem_second) = remove_node(*second, target);
+            let removed = rem_second;
+            let rebuilt = match (next_first, next_second) {
+                (Some(f), Some(s)) => Some(SplitNode::Branch {
+                    axis,
+                    ratio,
+                    first: Box::new(f),
+                    second: Box::new(s),
+                }),
+                (Some(f), None) => Some(f),
+                (None, Some(s)) => Some(s),
+                (None, None) => None,
+            };
+            (rebuilt, removed)
+        }
+    }
+}
+
+fn first_leaf(node: &SplitNode) -> TerminalSessionId {
+    match node {
+        SplitNode::Leaf(id) => *id,
+        SplitNode::Branch { first, .. } => first_leaf(first),
+    }
+}
+
+fn collect_leaves(node: &SplitNode, out: &mut Vec<TerminalSessionId>) {
+    match node {
+        SplitNode::Leaf(id) => out.push(*id),
+        SplitNode::Branch { first, second, .. } => {
+            collect_leaves(first, out);
+            collect_leaves(second, out);
+        }
     }
 }
 

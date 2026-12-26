@@ -13,6 +13,7 @@ pub(crate) mod ime;
 mod ime_area;
 mod lsp_local;
 mod pointer_bridge;
+mod pointer_terminal;
 mod quick_open;
 pub(crate) mod splitters;
 mod tabs;

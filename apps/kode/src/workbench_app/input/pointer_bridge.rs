@@ -16,6 +16,8 @@ use super::filter::editor_owns_input;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 
+use super::pointer_terminal::{handle_terminal_chord, try_open_terminal_link};
+
 const VK_SHIFT: u32 = 0x10;
 const VK_CONTROL: u32 = 0x11;
 const VK_MENU: u32 = 0x12;
@@ -152,6 +154,9 @@ fn handle_primary_down(
 ) -> bool {
     if let Some((row_idx, col, visible_rows)) = resolve_terminal_hit(state, ctx, position) {
         state.shell.active_input = ActiveInput::Terminal;
+        if bridge.ctrl_held && try_open_terminal_link(state, ctx, position, row_idx, visible_rows) {
+            return true;
+        }
         bridge.terminal_dragging = true;
         bridge.terminal_visible_rows = visible_rows;
         if let Ok(mut c) = state.controller.try_borrow_mut() {
@@ -234,8 +239,14 @@ fn handle_primary_up(
         bridge.terminal_dragging = false;
         let (row_idx, col, visible_rows) = resolve_terminal_hit(state, ctx, position)
             .unwrap_or((0, 0, bridge.terminal_visible_rows));
+        let mut copied = None;
         if let Ok(mut c) = state.controller.try_borrow_mut() {
             *capture = c.terminal_slot_mut().end_selection_drag(row_idx, col, visible_rows);
+            // Copy-on-select mirrors Winc/xterm ergonomics when drag completes non-empty.
+            copied = c.terminal_slot().selected_text();
+        }
+        if let Some(text) = copied {
+            state.pending_commands.push(PlatformCommand::SetClipboardText { text });
         }
         return true;
     }
@@ -361,47 +372,6 @@ fn rect_contains(rect: Rect<Px>, pt: Point<Px>) -> bool {
         && pt.x.0 < rect.origin.x.0 + rect.size.width.0
         && pt.y.0 >= rect.origin.y.0
         && pt.y.0 < rect.origin.y.0 + rect.size.height.0
-}
-
-/// Handles `Ctrl+Shift+C/V/K` terminal chords while keeping `Ctrl+L` routed to the shell.
-fn handle_terminal_chord(
-    state: &mut WorkbenchState,
-    virtual_key: u32,
-    modifiers: u16,
-) -> Option<bool> {
-    let diff = super::diff_toolbar_active(state);
-    if !state
-        .shell
-        .is_panel_effectively_visible(PanelId::Terminal, diff)
-    {
-        return None;
-    }
-    let outcome = {
-        let mut controller = state.controller.try_borrow_mut().ok()?;
-        super::terminal::handle_terminal_key(controller.terminal_slot_mut(), virtual_key, modifiers)
-    };
-    match outcome {
-        super::terminal::TerminalKeyOutcome::Unhandled => None,
-        super::terminal::TerminalKeyOutcome::SentBytes
-        | super::terminal::TerminalKeyOutcome::ClearedScrollback => Some(true),
-        super::terminal::TerminalKeyOutcome::Copy(Some(text)) => {
-            state
-                .pending_commands
-                .push(PlatformCommand::SetClipboardText { text });
-            Some(true)
-        }
-        super::terminal::TerminalKeyOutcome::Copy(None) => Some(true),
-        super::terminal::TerminalKeyOutcome::PasteRequest => {
-            if state.window_id.is_defined() {
-                state
-                    .pending_commands
-                    .push(PlatformCommand::RequestClipboardText {
-                        window: state.window_id,
-                    });
-            }
-            Some(true)
-        }
-    }
 }
 
 /// Dispatches text input with live IME state so bracket auto-close/skip-over never fires in IME.

@@ -78,6 +78,11 @@ impl TermScreenMirror {
         self.rows
     }
 
+    /// Returns the mirrored visible screen height as `usize` for viewport scroll calculations.
+    pub(crate) const fn screen_rows(&self) -> usize {
+        self.rows as usize
+    }
+
     /// Returns the active cursor column (`0..cols`).
     #[cfg(test)]
     pub(crate) const fn cursor_col(&self) -> u16 {
