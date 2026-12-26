@@ -91,3 +91,15 @@ fn outline_initialism_fuzzy_filter_and_dynamic_ellipsis() {
     assert!((flash.intensity(1225) - 0.5).abs() < 0.01);
     assert_eq!(flash.intensity(1450), 0.0);
 }
+
+#[test]
+fn outline_symbol_kind_icons_map_distinct_categories() {
+    assert_eq!(symbol_kind_icon("fn"), KodeIcon::Code);
+    assert_eq!(symbol_kind_icon("method"), KodeIcon::Code);
+    assert_eq!(symbol_kind_icon("struct"), KodeIcon::Tag);
+    assert_eq!(symbol_kind_icon("enum"), KodeIcon::Outline);
+    assert_eq!(symbol_kind_icon("const"), KodeIcon::Outline);
+    assert_eq!(symbol_kind_icon("impl"), KodeIcon::Sliders);
+    assert_eq!(symbol_kind_icon("mod"), KodeIcon::Folder);
+    assert_eq!(symbol_kind_icon("unknown"), KodeIcon::File);
+}

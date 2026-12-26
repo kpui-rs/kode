@@ -352,7 +352,6 @@ fn decode_tabs(value: Option<&JsonValue>) -> Result<Vec<SessionTabSnapshot>, Ses
             .map(|arr| {
                 arr.iter()
                     .filter_map(JsonValue::as_u64)
-                    .filter(|&line| line > 0)
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
