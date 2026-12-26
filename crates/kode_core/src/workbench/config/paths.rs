@@ -12,6 +12,11 @@ use super::super::keymap::TargetOsProfile;
 
 static USER_DATA_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
 
+/// Canonical comment-preserving settings filename shared across `kode_core` and `apps/kode`.
+pub const SETTINGS_FILE_NAME: &str = "settings.jsonc";
+/// Legacy settings filename retained for backward-compatible read fallback.
+pub const LEGACY_SETTINGS_FILE_NAME: &str = "settings.json";
+
 /// Sets a process-wide user data directory override (used by `--user-data-dir <path>`).
 ///
 /// Uses `OnceLock` instead of mutating process environment variables so startup stays safe
@@ -96,10 +101,10 @@ where
     F: FnMut(&str) -> Option<OsString>,
 {
     if let Some(override_dir) = USER_DATA_DIR_OVERRIDE.get() {
-        return Ok(override_dir.join("settings.json"));
+        return Ok(override_dir.join(SETTINGS_FILE_NAME));
     }
     if let Some(kode_home) = nonempty(environment("KODE_HOME")) {
-        return Ok(PathBuf::from(kode_home).join("settings.json"));
+        return Ok(PathBuf::from(kode_home).join(SETTINGS_FILE_NAME));
     }
     match profile {
         TargetOsProfile::Windows => windows_path(&mut environment),
@@ -107,7 +112,7 @@ where
             .join("Library")
             .join("Application Support")
             .join("Kode")
-            .join("settings.json")),
+            .join(SETTINGS_FILE_NAME)),
         TargetOsProfile::Linux => linux_path(&mut environment),
     }
 }
@@ -137,7 +142,26 @@ where
 /// Returns the workspace-local settings file without accessing the filesystem.
 #[must_use]
 pub fn workspace_settings_path(root: impl AsRef<Path>) -> PathBuf {
-    root.as_ref().join(".kode").join("settings.json")
+    root.as_ref().join(".kode").join(SETTINGS_FILE_NAME)
+}
+
+/// Returns the sibling legacy `settings.json` path when `canonical` targets `settings.jsonc`.
+#[must_use]
+pub fn legacy_settings_fallback_path(canonical: &Path) -> Option<PathBuf> {
+    (canonical.file_name().and_then(|n| n.to_str()) == Some(SETTINGS_FILE_NAME))
+        .then(|| canonical.with_file_name(LEGACY_SETTINGS_FILE_NAME))
+}
+
+/// Resolves the preferred readable settings path, falling back to legacy `settings.json`.
+#[must_use]
+pub fn existing_settings_path(canonical: &Path) -> PathBuf {
+    if !canonical.exists()
+        && let Some(legacy) = legacy_settings_fallback_path(canonical)
+        && legacy.exists()
+    {
+        return legacy;
+    }
+    canonical.to_path_buf()
 }
 
 /// Builds the Windows roaming path, retaining a home-directory fallback for stripped environments.
@@ -146,13 +170,13 @@ where
     F: FnMut(&str) -> Option<OsString>,
 {
     if let Some(app_data) = nonempty(environment("APPDATA")) {
-        return Ok(PathBuf::from(app_data).join("Kode").join("settings.json"));
+        return Ok(PathBuf::from(app_data).join("Kode").join(SETTINGS_FILE_NAME));
     }
     Ok(required_home(environment)?
         .join("AppData")
         .join("Roaming")
         .join("Kode")
-        .join("settings.json"))
+        .join(SETTINGS_FILE_NAME))
 }
 
 /// Builds the XDG path, falling back to the conventional home config directory.
@@ -163,12 +187,12 @@ where
     if let Some(config_home) = nonempty(environment("XDG_CONFIG_HOME")) {
         return Ok(PathBuf::from(config_home)
             .join("kode")
-            .join("settings.json"));
+            .join(SETTINGS_FILE_NAME));
     }
     Ok(required_home(environment)?
         .join(".config")
         .join("kode")
-        .join("settings.json"))
+        .join(SETTINGS_FILE_NAME))
 }
 
 /// Converts an empty environment value into the same missing-value case as an unset variable.
@@ -218,11 +242,11 @@ mod tests {
             path,
             PathBuf::from(r"C:\Users\test\AppData\Roaming")
                 .join("Kode")
-                .join("settings.json")
+                .join("settings.jsonc")
         );
         assert_eq!(
             workspace_settings_path(Path::new("repo")),
-            Path::new("repo").join(".kode").join("settings.json")
+            Path::new("repo").join(".kode").join("settings.jsonc")
         );
     }
 
@@ -239,7 +263,7 @@ mod tests {
                 .join("Library")
                 .join("Application Support")
                 .join("Kode")
-                .join("settings.json")
+                .join("settings.jsonc")
         );
     }
 
@@ -252,7 +276,7 @@ mod tests {
         .unwrap_or_else(|error| panic!("XDG path failed: {error}"));
         assert_eq!(
             xdg,
-            PathBuf::from("/xdg").join("kode").join("settings.json")
+            PathBuf::from("/xdg").join("kode").join("settings.jsonc")
         );
         let fallback = native_user_settings_path_for(
             TargetOsProfile::Linux,
@@ -264,7 +288,7 @@ mod tests {
             PathBuf::from("/home/test")
                 .join(".config")
                 .join("kode")
-                .join("settings.json")
+                .join("settings.jsonc")
         );
     }
 
@@ -295,7 +319,25 @@ mod tests {
         .unwrap_or_else(|error| panic!("KODE_HOME settings path failed: {error}"));
         assert_eq!(
             settings,
-            PathBuf::from(r"C:\scratch\kode-home").join("settings.json")
+            PathBuf::from(r"C:\scratch\kode-home").join("settings.jsonc")
         );
+    }
+
+    #[test]
+    fn existing_settings_path_prefers_jsonc_and_falls_back_to_legacy_json() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-paths-{}-{nanos}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let canonical = dir.join(SETTINGS_FILE_NAME);
+        let legacy = dir.join(LEGACY_SETTINGS_FILE_NAME);
+        assert_eq!(legacy_settings_fallback_path(&canonical), Some(legacy.clone()));
+        assert_eq!(existing_settings_path(&canonical), canonical);
+        let _ = std::fs::write(&legacy, b"{}");
+        assert_eq!(existing_settings_path(&canonical), legacy);
+        let _ = std::fs::write(&canonical, b"// jsonc\n{}");
+        assert_eq!(existing_settings_path(&canonical), canonical);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
