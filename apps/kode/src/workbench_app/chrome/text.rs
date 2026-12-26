@@ -7,7 +7,7 @@ use kpui::prelude::{AppSetup, ColorVal, PaintStyle, Px, StyleEntry, StyleId, Val
 use kpui::types::Color;
 
 use super::tokens::{self, FONT_STATUS, FONT_TITLE};
-use super::{intern, text};
+use super::{intern, mono_italic_text, mono_text, text};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::model::SyntaxKind;
 use crate::workbench_app::theme::ThemeColors;
@@ -80,7 +80,7 @@ pub(crate) fn register(
         white: text(setup, Color::WHITE, fs.base())?,
         title: text(setup, colors.text_body, FONT_TITLE)?,
         status: text(setup, colors.text_muted, FONT_STATUS)?,
-        gutter_dim: text(setup, colors.gutter_dim, font_size)?,
+        gutter_dim: mono_text(setup, colors.gutter_dim, font_size)?,
         error: text(setup, colors.err, fs.sm())?,
         warn: text(setup, colors.warn, fs.sm())?,
         git_a: text(setup, colors.git_a, fs.xs())?,
@@ -106,22 +106,22 @@ fn inherit_text(
     )
 }
 
-/// Registers every syntax role independently so Dark and Light never share literal colors.
+/// Registers every syntax role in monospace (`FontFamily::Mono`) with italic comments.
 pub(crate) fn register_syntax(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     font_size: Px,
 ) -> Result<SyntaxStyles, RegisterError> {
     Ok(SyntaxStyles {
-        body: text(setup, colors.text_body, font_size)?,
-        comment: text(setup, colors.syn_comment, font_size)?,
-        keyword: text(setup, colors.syn_keyword, font_size)?,
-        type_: text(setup, colors.syn_type, font_size)?,
-        function: text(setup, colors.syn_fn, font_size)?,
-        string: text(setup, colors.syn_string, font_size)?,
-        number: text(setup, colors.syn_num, font_size)?,
-        attribute: text(setup, colors.syn_attr, font_size)?,
-        tag: text(setup, colors.syn_attr, font_size)?,
-        markdown_code: text(setup, colors.syn_string, font_size)?,
+        body: mono_text(setup, colors.text_body, font_size)?,
+        comment: mono_italic_text(setup, colors.syn_comment, font_size)?,
+        keyword: mono_text(setup, colors.syn_keyword, font_size)?,
+        type_: mono_text(setup, colors.syn_type, font_size)?,
+        function: mono_text(setup, colors.syn_fn, font_size)?,
+        string: mono_text(setup, colors.syn_string, font_size)?,
+        number: mono_text(setup, colors.syn_num, font_size)?,
+        attribute: mono_text(setup, colors.syn_attr, font_size)?,
+        tag: mono_text(setup, colors.syn_attr, font_size)?,
+        markdown_code: mono_text(setup, colors.syn_string, font_size)?,
     })
 }

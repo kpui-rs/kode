@@ -67,7 +67,9 @@ impl EditorComposition {
                 - crate::theme::metrics::STATUS_HEIGHT
                 - crate::theme::metrics::TAB_HEIGHT,
             line_height_px: crate::theme::metrics::CODE_LINE_HEIGHT,
-            char_advance_px: crate::theme::metrics::CODE_FONT * 0.6,
+            char_advance_px: crate::workbench_app::font_metrics::mono_cell_width_px(
+                crate::theme::metrics::CODE_FONT,
+            ),
             word_wrap: false,
             folding: FoldingMap::default(),
             symbols: None,
@@ -92,7 +94,9 @@ impl EditorComposition {
         self.viewport_width_px = viewport_width_px.max(crate::theme::metrics::EDITOR_MIN_W);
         self.viewport_height_px = viewport_height_px.max(96.0);
         self.line_height_px = f32::from(line_height_px.max(12));
-        self.char_advance_px = (f32::from(font_size_px.max(8)) * 0.6).max(5.0);
+        self.char_advance_px = crate::workbench_app::font_metrics::mono_cell_width_px(
+            f32::from(font_size_px.max(8)),
+        );
         self.word_wrap = word_wrap;
     }
 

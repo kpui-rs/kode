@@ -122,8 +122,8 @@ fn register_font_tiers(
         let px = Px(f32::from(size));
         tiers.push(EditorFontTier {
             syntax: text::register_syntax(setup, colors, px)?,
-            gutter_dim: text(setup, colors.gutter_dim, px)?,
-            gutter_active: text(setup, colors.gutter_active, px)?,
+            gutter_dim: mono_text(setup, colors.gutter_dim, px)?,
+            gutter_active: mono_text(setup, colors.gutter_active, px)?,
         });
     }
     tiers.try_into().map_err(|_| RegisterError::RegistryFull)
@@ -245,6 +245,61 @@ pub(crate) fn text(
             PaintStyle::new()
                 .with_foreground(ColorVal::literal(foreground))
                 .with_font_size(font_size),
+        ),
+    )
+}
+
+/// Builds a foreground-only monospace text style (`FontFamily::Mono`) for code, gutters, and terminals.
+pub(crate) fn mono_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    foreground: Color,
+    font_size: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new().with_paint(
+            PaintStyle::new()
+                .with_foreground(ColorVal::literal(foreground))
+                .with_font_size(font_size)
+                .with_font_family(kpui::style::FontFamily::Mono),
+        ),
+    )
+}
+
+/// Builds a foreground-only italic monospace text style for comments and docstrings.
+pub(crate) fn mono_italic_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    foreground: Color,
+    font_size: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new().with_paint(
+            PaintStyle::new()
+                .with_foreground(ColorVal::literal(foreground))
+                .with_font_size(font_size)
+                .with_font_family(kpui::style::FontFamily::Mono)
+                .with_font_style(kpui::style::FontStyle::Italic),
+        ),
+    )
+}
+
+/// Builds a flat monospace region (`FontFamily::Mono`) with explicit foreground and background tokens.
+pub(crate) fn mono_container(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: LayoutStyle,
+    background: Color,
+    foreground: Color,
+    font_size: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new().with_layout(layout).with_paint(
+            PaintStyle::new()
+                .with_background(ColorVal::literal(background))
+                .with_foreground(ColorVal::literal(foreground))
+                .with_font_size(font_size)
+                .with_font_family(kpui::style::FontFamily::Mono),
         ),
     )
 }

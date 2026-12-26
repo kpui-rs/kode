@@ -5,14 +5,14 @@
 
 use kode_core::workbench::JsonValue;
 
-/// Default editor code font size in logical pixels (`Kode v5` baseline).
-pub(crate) const DEFAULT_CODE_FONT_SIZE_PX: u8 = 16;
+/// Default editor code font size in logical pixels (matching Winc compact density).
+pub(crate) const DEFAULT_CODE_FONT_SIZE_PX: u8 = 13;
 /// Minimum editor code font size exposed by the statusbar picker.
 pub(crate) const MIN_CODE_FONT_SIZE_PX: u8 = 12;
 /// Maximum editor code font size exposed by the statusbar picker.
 pub(crate) const MAX_CODE_FONT_SIZE_PX: u8 = 24;
 /// Presets cycled by clicking the statusbar code font size pill.
-pub(crate) const QUICK_CYCLE_FONT_SIZES: [u8; 5] = [14, 15, 16, 17, 18];
+pub(crate) const QUICK_CYCLE_FONT_SIZES: [u8; 5] = [12, 13, 14, 15, 16];
 
 /// Identifies every configurable statusbar slot.
 ///
@@ -185,19 +185,18 @@ pub(crate) fn next_code_font_quick_cycle(current: u8) -> u8 {
 
 /// Maps an integer editor code font size (`12..=24` px) to its integer snapped line height.
 ///
-/// Matches the exact Kode v5 presets (`14/22`, `15/23`, `16/25`, `17/26`, `18/28`) and scales
-/// proportionally outside the quick-cycle range.
+/// Matches the compact Winc-parity presets (`12/16`, `13/16`, `14/18`, `15/20`, `16/22`) and
+/// scales proportionally outside the quick-cycle range.
 pub(crate) fn code_font_line_height_px(font_size_px: u8) -> u8 {
     match font_size_px {
-        14 => 22,
-        15 => 23,
-        16 => 25,
-        17 => 26,
-        18 => 28,
-        other => {
-            let clamped = other.clamp(MIN_CODE_FONT_SIZE_PX, MAX_CODE_FONT_SIZE_PX);
-            ((f32::from(clamped) * 25.0) / 16.0).round() as u8
-        }
+        12 => 16,
+        13 => 16,
+        14 => 18,
+        15 => 20,
+        16 => 22,
+        other => kode_core::workbench::line_height_for_size(
+            other.clamp(MIN_CODE_FONT_SIZE_PX, MAX_CODE_FONT_SIZE_PX),
+        ),
     }
 }
 

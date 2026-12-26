@@ -113,7 +113,7 @@ pub(crate) const GIT_LOG_MIN: f32 = 200.0;
 pub(crate) const EDITOR_MIN_W: f32 = 320.0;
 pub(crate) const EDITOR_MIN_H: f32 = 96.0;
 
-pub(crate) const TREE_ROW: f32 = 26.0;
+pub(crate) const TREE_ROW: f32 = 22.0;
 pub(crate) const TREE_INDENT: f32 = 16.0;
 
 pub(crate) const TAB_HEIGHT: f32 = 32.0;
@@ -135,14 +135,14 @@ pub(crate) const RADIUS_POPUP: f32 = 8.0;
 pub(crate) const RADIUS_PANEL: f32 = 8.0;
 pub(crate) const RADIUS_CARD: f32 = 12.0;
 
-pub(crate) const CODE_FONT: f32 = 16.0;
-pub(crate) const CODE_LINE_HEIGHT: f32 = 25.0;
+pub(crate) const CODE_FONT: f32 = 13.0;
+pub(crate) const CODE_LINE_HEIGHT: f32 = 16.0;
 pub(crate) const CODE_FONT_MIN: f32 = 12.0;
 pub(crate) const CODE_FONT_MAX: f32 = 24.0;
 pub(crate) const UI_FONT: f32 = 13.0;
 pub(crate) const META_FONT: f32 = 12.0;
 pub(crate) const CODE_FONT_PRESETS: [(u8, u8); 5] =
-    [(14, 22), (15, 23), (16, 25), (17, 26), (18, 28)];
+    [(12, 16), (13, 16), (14, 18), (15, 20), (16, 22)];
 
 pub(crate) const ICON_GRID_PX: f32 = 24.0;
 pub(crate) const ICON_STROKE_PX: f32 = 1.25;
@@ -159,14 +159,14 @@ pub(crate) const BLAME_HOVER_DELAY_MS: u64 = 900;
 pub(crate) const COPIED_PILL_MS: u64 = 1500;
 
 // --- Responsive drawer, editor pane, splitter, and pointer metrics ---
-pub(crate) const EDITOR_SURFACE_PAD_TOP_PX: f32 = 8.0;
-pub(crate) const EDITOR_SURFACE_PAD_BOTTOM_PX: f32 = 8.0;
+pub(crate) const EDITOR_SURFACE_PAD_TOP_PX: f32 = 4.0;
+pub(crate) const EDITOR_SURFACE_PAD_BOTTOM_PX: f32 = 4.0;
 pub(crate) const EDITOR_SURFACE_PADDING_PX: f32 =
     EDITOR_SURFACE_PAD_TOP_PX + EDITOR_SURFACE_PAD_BOTTOM_PX;
 pub(crate) const VERTICAL_CHROME_GAPS_PX: f32 = PANEL_GAP * 2.0;
-pub(crate) const EDITOR_ACTUAL_ROW_HEIGHT_PX: f32 = 22.0;
+pub(crate) const EDITOR_ACTUAL_ROW_HEIGHT_PX: f32 = 16.0;
 pub(crate) const TERMINAL_CHROME_OVERHEAD_PX: f32 = 108.0;
-pub(crate) const TERMINAL_ROW_HEIGHT_PX: f32 = 22.0;
+pub(crate) const TERMINAL_ROW_HEIGHT_PX: f32 = 18.0;
 pub(crate) const HEIGHT_CHANGE_EPS_PX: f32 = 0.5;
 pub(crate) const MAX_BOTTOM_HEIGHT_PX: f32 = 600.0;
 pub(crate) const DIFF_TOOLBAR_HEIGHT_PX: f32 = 34.0;
@@ -185,7 +185,6 @@ pub(crate) const MAX_SPLIT_RATIO: f32 = 0.8;
 pub(crate) const DOUBLE_CLICK_MAX_DRIFT_PX: f32 = 4.0;
 pub(crate) const EDGE_SCROLL_MARGIN_PX: f32 = 24.0;
 pub(crate) const HORIZONTAL_WHEEL_COLS_PER_STEP: f32 = 4.0;
-pub(crate) const TERMINAL_CELL_WIDTH_FALLBACK_PX: f32 = 8.4;
 pub(crate) const LIST_ROW_HEIGHT_PX: f32 = 24.0;
 
 pub(crate) const GRAPH_ROW_HEIGHT_PX: f32 = 24.0;
@@ -335,7 +334,6 @@ pub(crate) const HEADER_ROW2_HEIGHT_PX: f32 = 28.0;
 pub(crate) const MERGE_PANE_MIN_W_PX: f32 = 240.0;
 pub(crate) const MERGE_TRANSFER_RIBBON_W_PX: f32 = 48.0;
 pub(crate) const MERGE_FOOTER_HEIGHT_PX: f32 = 44.0;
-pub(crate) const TOOLBAR_CHAR_WIDTH_PX: f32 = 7.4;
 #[cfg_attr(not(test), allow(dead_code, reason = "Reserved blueprint blame gutter width token"))]
 pub(crate) const GUTTER_BLAME_WIDTH_PX: f32 = 176.0;
 #[allow(dead_code, reason = "Reserved blueprint blame stripe width token")]
@@ -395,7 +393,6 @@ pub(crate) const OUTLINE_PROJECT_BOTTOM_DEFAULT_H_PX: f32 = 240.0;
 pub(crate) const OUTLINE_PROJECT_BOTTOM_MIN_H_PX: f32 = 72.0;
 pub(crate) const OUTLINE_ICON_PX: f32 = 14.0;
 pub(crate) const OUTLINE_HEADER_OVERHEAD_PX: f32 = 40.0;
-pub(crate) const OUTLINE_CHAR_WIDTH_PX: f32 = 7.4;
 pub(crate) const SEARCH_CHIP_WIDTH_PX: f32 = 24.0;
 pub(crate) const SEARCH_CHIP_HEIGHT_PX: f32 = 22.0;
 pub(crate) const SEARCH_ROW_HEIGHT_PX: f32 = LIST_ROW_HEIGHT_PX;
@@ -414,6 +411,12 @@ pub(crate) const DEFAULT_GIT_REFS_WIDTH_PX: f32 = 164.0;
 pub(crate) const MIN_GIT_REFS_WIDTH_PX: f32 = 110.0;
 pub(crate) const MAX_GIT_REFS_WIDTH_PX: f32 = 360.0;
 pub(crate) const DEFAULT_GIT_DETAILS_WIDTH_PX: f32 = 300.0;
+/// Fallback `Cascadia Mono` advance ratio (`1140 / 2048` design units) when DirectWrite is absent.
+pub(crate) const CASCADIA_MONO_ADVANCE_RATIO: f32 = 1140.0 / 2048.0;
+/// Fallback `Segoe UI Variable Text` average ASCII advance ratio when DirectWrite is absent.
+pub(crate) const UI_ASCII_ADVANCE_RATIO: f32 = 0.52;
+/// Strict 2-column CJK fallback advance ratio when DirectWrite is absent.
+pub(crate) const UI_CJK_ADVANCE_RATIO: f32 = 1.0;
 pub(crate) const MIN_GIT_DETAILS_WIDTH_PX: f32 = 180.0;
 pub(crate) const MAX_GIT_DETAILS_WIDTH_PX: f32 = 560.0;
 pub(crate) const GIT_LOG_RAIL_PX: f32 = 28.0;

@@ -125,7 +125,7 @@ pub(crate) fn register_ansi_palette(
 
     let mut fg = [StyleId(0); ANSI_FG_SLOTS];
     for (slot, color) in fg.iter_mut().zip(fg_colors) {
-        *slot = chrome::text(setup, color, font_size)?;
+        *slot = chrome::mono_text(setup, color, font_size)?;
     }
 
     let mut bg = [StyleId(0); ANSI_BG_SLOTS];

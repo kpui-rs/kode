@@ -21,7 +21,6 @@ const VK_MENU: u32 = 0x12;
 const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
-use crate::workbench_app::chrome::tokens::TERMINAL_CELL_WIDTH_FALLBACK_PX;
 
 /// Tracks transient pointer gesture state owned by `WorkbenchApp`.
 #[derive(Clone, Debug, Default)]
@@ -333,9 +332,12 @@ fn resolve_terminal_hit(
             && pt.y.0 < row_bounds.origin.y.0 + row_bounds.size.height.0
         {
             let text_key = LocalNodeKey::semantic(row_key.child(2));
+            let cell_w = crate::workbench_app::font_metrics::mono_cell_width_px(
+                crate::workbench_app::chrome::tokens::CODE_FONT,
+            );
             let (col, max_rows) = state.controller.try_borrow().ok().map_or(
                 (
-                    ((pt.x.0 - row_bounds.origin.x.0).max(0.0) / TERMINAL_CELL_WIDTH_FALLBACK_PX)
+                    ((pt.x.0 - row_bounds.origin.x.0).max(0.0) / cell_w)
                         .floor() as usize,
                     term_rows,
                 ),
@@ -352,7 +354,7 @@ fn resolve_terminal_hit(
                         })
                         .unwrap_or_else(|| {
                             let rel_x = (pt.x.0 - row_bounds.origin.x.0).max(0.0);
-                            (rel_x / TERMINAL_CELL_WIDTH_FALLBACK_PX).floor() as usize
+                            (rel_x / cell_w).floor() as usize
                         });
                     (cell_col, term_rows)
                 },

@@ -14,24 +14,23 @@ use kode_editor::selection_gesture::{RowMetrics, RowXLayout};
 use super::super::KodeWorkbench;
 use super::super::cursor::line_end_offset;
 use super::super::super::util::floor_utf8_boundary;
-use crate::workbench_app::chrome::tokens::{
-    EDITOR_ACTUAL_ROW_HEIGHT_PX, TERMINAL_CELL_WIDTH_FALLBACK_PX,
-};
+use crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
+use crate::workbench_app::font_metrics::mono_cell_width_px;
 
 /// Maximum bytes read from a single logical line when computing `RowXLayout` hit-test geometry.
 const MAX_ROW_X_LINE_BYTES: u64 = 16 * 1024;
-/// Default monospace advance width used when a host does not supply font-measured metrics.
-pub(crate) const DEFAULT_EDITOR_CELL_WIDTH_PX: f64 = TERMINAL_CELL_WIDTH_FALLBACK_PX as f64;
 /// Canonical logical height of one editor visual row.
 pub(crate) const DEFAULT_EDITOR_ROW_HEIGHT_PX: f64 = EDITOR_ACTUAL_ROW_HEIGHT_PX as f64;
 
 impl KodeWorkbench {
-    /// Builds `RowMetrics` aligned with Kode's active editor row geometry and wrap setting.
+    /// Builds `RowMetrics` aligned with Kode's active DirectWrite-measured monospace advance.
     #[must_use]
     pub(crate) fn editor_row_metrics(&self, wrap_columns: Option<usize>) -> RowMetrics {
         RowMetrics {
             line_height_px: DEFAULT_EDITOR_ROW_HEIGHT_PX,
-            cell_width_px: DEFAULT_EDITOR_CELL_WIDTH_PX,
+            cell_width_px: f64::from(mono_cell_width_px(
+                crate::workbench_app::chrome::tokens::CODE_FONT,
+            )),
             tab_width: 4,
             wrap_columns,
         }

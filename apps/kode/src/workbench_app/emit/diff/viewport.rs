@@ -12,8 +12,6 @@ use kpui::types::text_span::compute_grapheme_boundaries;
 const MIN_TOOLBAR_PATH_CHARS: usize = 8;
 /// Maximum path character budget kept compact inside the single-row 34px toolbar.
 const MAX_TOOLBAR_PATH_CHARS: usize = 26;
-/// Estimated monospace character width used for toolbar path budgeting.
-use crate::workbench_app::chrome::tokens::TOOLBAR_CHAR_WIDTH_PX;
 
 /// Grapheme-aligned subslice of a single diff line with its original UTF-8 byte bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +62,11 @@ pub(crate) fn toolbar_path_max_chars(input: ToolbarBudgetInput) -> usize {
     if remaining <= 0.0 {
         return MIN_TOOLBAR_PATH_CHARS;
     }
-    let chars = (remaining / TOOLBAR_CHAR_WIDTH_PX).floor() as usize;
+    let char_w = crate::workbench_app::font_metrics::ui_char_width_px(
+        crate::workbench_app::chrome::tokens::META_FONT,
+        true,
+    );
+    let chars = (remaining / char_w).floor() as usize;
     chars.clamp(MIN_TOOLBAR_PATH_CHARS, MAX_TOOLBAR_PATH_CHARS)
 }
 
