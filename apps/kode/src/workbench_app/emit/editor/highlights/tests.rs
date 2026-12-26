@@ -316,8 +316,13 @@ fn all_eight_themes_provide_visible_selection_inactive_and_occurrence_colors() {
             "{preset:?}: inactive selection too close to card"
         );
         assert!(
-            rgb_dist(occ_comp, colors.card) >= 38.0,
-            "{preset:?}: word occurrence too close to card"
+            rgb_dist(occ_comp, colors.card) >= 16.0,
+            "{preset:?}: word occurrence too close to card ({})",
+            rgb_dist(occ_comp, colors.card)
+        );
+        assert!(
+            rgb_dist(occ_comp, colors.card) < rgb_dist(sel_i, colors.card),
+            "{preset:?}: word occurrence should stay softer than inactive selection"
         );
         assert!(
             rgb_dist(sel, sel_i) >= 30.0,

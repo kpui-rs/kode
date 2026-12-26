@@ -83,7 +83,7 @@ fn en_us_and_zh_cn_have_full_key_param_and_ref_parity() {
     }
 }
 
-const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 82] = [
+const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 84] = [
         ("count", ArgValue::Int(0)),
         ("limit", ArgValue::Int(65_536)),
         ("name", ArgValue::Str("main.rs")),
@@ -166,6 +166,8 @@ const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 82] = [
         ("chord", ArgValue::Str("Ctrl+K")),
         ("msg", ArgValue::Str("ok")),
         ("pct", ArgValue::Int(110)),
+        ("base", ArgValue::Str("main")),
+        ("lines", ArgValue::Int(4)),
     ];
 
 #[test]
