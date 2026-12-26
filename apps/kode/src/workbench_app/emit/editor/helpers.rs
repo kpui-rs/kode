@@ -290,13 +290,11 @@ pub(crate) fn emit_scrollbar(
         surface_w -= kode_editor::minimap::MINIMAP_WIDTH_PX;
     }
     let track_x = (surface_w - super::super::scrollbar::SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(0.0);
-    super::super::scrollbar::emit_overlay_scrollbar(
-        writer,
-        &context.styles.scrollbar,
-        node,
-        thumb,
-        track_x,
-        track_h_f64 as f32,
+    let ticks = if context.shell.w6.find_replace.open {
+        super::decorations::find_tick_offsets_px(&context.shell.w6.find_replace.match_lines, total_lines, track_h_f64 as f32, 64)
+    } else { Vec::new() };
+    super::super::scrollbar::emit_overlay_scrollbar_with_ticks(
+        writer, &context.styles.scrollbar, node, thumb, track_x, track_h_f64 as f32, &ticks,
     );
 }
 

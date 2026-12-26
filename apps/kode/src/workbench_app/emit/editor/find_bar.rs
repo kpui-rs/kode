@@ -14,6 +14,7 @@ pub(crate) struct FindBarActions {
     pub(crate) toggle_case: Option<BoundAction>,
     pub(crate) toggle_whole_word: Option<BoundAction>,
     pub(crate) toggle_regex: Option<BoundAction>,
+    pub(crate) toggle_in_selection: Option<BoundAction>,
     pub(crate) prev_match: Option<BoundAction>,
     pub(crate) next_match: Option<BoundAction>,
     pub(crate) replace_one: Option<BoundAction>,
@@ -31,6 +32,7 @@ pub(crate) struct FindBarProps<'a> {
     pub(crate) case_sensitive: bool,
     pub(crate) whole_word: bool,
     pub(crate) regex: bool,
+    pub(crate) in_selection: bool,
     pub(crate) match_status: Option<&'a str>,
     pub(crate) error: Option<&'a str>,
     pub(crate) actions: FindBarActions,
@@ -47,6 +49,7 @@ impl<'a> FindBarProps<'a> {
             case_sensitive: context.shell.w6.find_case_sensitive,
             whole_word: false,
             regex: false,
+            in_selection: false,
             match_status: context.shell.w6.find_match_status.as_deref(),
             error: None,
             actions: FindBarActions::default(),
@@ -149,6 +152,14 @@ fn emit_find_bar_controls(
         ".*",
         props.regex,
         props.actions.toggle_regex,
+    );
+    emit_toggle_chip(
+        writer,
+        context,
+        find_node.child(18),
+        &tr("search-in-selection-short"),
+        props.in_selection,
+        props.actions.toggle_in_selection,
     );
     emit_optional_button(
         writer,

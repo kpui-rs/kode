@@ -30,6 +30,7 @@ pub(crate) struct FindReplaceState {
     pub(crate) error: Option<String>,
     pub(crate) match_revision: Option<u64>,
     pub(crate) match_view_raw: Option<u64>,
+    pub(crate) match_lines: Vec<u64>,
 }
 
 impl FindReplaceState {
@@ -77,6 +78,7 @@ impl FindReplaceState {
         self.error = None;
         self.match_revision = None;
         self.match_view_raw = None;
+        self.match_lines.clear();
     }
 
     /// Returns packed option flag bits (`1` = case-sensitive, `2` = whole-word, `4` = regex).
@@ -104,6 +106,7 @@ impl FindReplaceState {
         self.error = None;
         self.match_revision = None;
         self.match_view_raw = None;
+        self.match_lines.clear();
     }
 
     /// Toggles whole-word matching and clears stale error status.
@@ -116,6 +119,7 @@ impl FindReplaceState {
         self.error = None;
         self.match_revision = None;
         self.match_view_raw = None;
+        self.match_lines.clear();
     }
 
     /// Prefills single-line selections as `query`, or scopes multi-line selections as Find-in-Selection.
@@ -134,10 +138,10 @@ impl FindReplaceState {
         self.error = None;
         self.match_revision = None;
         self.match_view_raw = None;
+        self.match_lines.clear();
     }
 
     /// Toggles Find-in-Selection scoping to `current_sel`.
-    #[allow(dead_code, reason = "Bound to Find-in-Selection chip click in UI integration")]
     pub(crate) fn toggle_in_selection(&mut self, current_sel: Option<(u64, u64)>) {
         if self.in_selection {
             self.in_selection = false;
@@ -151,6 +155,7 @@ impl FindReplaceState {
         self.error = None;
         self.match_revision = None;
         self.match_view_raw = None;
+        self.match_lines.clear();
     }
 
     /// Toggles regex matching and clears stale error status.
@@ -163,6 +168,7 @@ impl FindReplaceState {
         self.error = None;
         self.match_revision = None;
         self.match_view_raw = None;
+        self.match_lines.clear();
     }
 
     /// Switches keyboard focus between query and replacement inputs when Replace is open.
@@ -278,6 +284,7 @@ pub(crate) fn run_find_with_state(
         find.error = None;
         find.match_revision = None;
         find.match_view_raw = None;
+        find.match_lines.clear();
         find.sync_to_w6(state);
         return true;
     }
@@ -292,6 +299,9 @@ pub(crate) fn run_find_with_state(
             .map(|(view_id, rev)| (view_id.raw(), rev));
         let view_state = controller.active_view_state();
         let scope = find.in_selection.then_some(find.selection_scope).flatten();
+        let match_lines = controller
+            .find_match_lines_with_flags(&query, option_bits, scope, 64)
+            .unwrap_or_default();
         let from = match (direction, scope) {
             (SearchDirection::Forward, Some((lo, hi))) => view_state
                 .selection_range()
@@ -311,35 +321,38 @@ pub(crate) fn run_find_with_state(
                 if let Some((lo, hi)) = scope
                     && (start < lo || end > hi)
                 {
-                    Ok((None, identity))
+                    Ok((None, identity, match_lines))
                 } else {
                     controller.select_byte_range(start, end);
                     state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-                    Ok((Some((idx, total)), identity))
+                    Ok((Some((idx, total)), identity, match_lines))
                 }
             }
-            Ok(None) => Ok((None, identity)),
+            Ok(None) => Ok((None, identity, match_lines)),
             Err(err) => Err(err),
         }
     };
     match result {
-        Ok((Some((idx, total)), identity)) => {
+        Ok((Some((idx, total)), identity, match_lines)) => {
             find.match_status = Some(format!("{}/{total}", idx + 1));
             find.error = None;
             find.match_view_raw = identity.map(|(v, _)| v);
             find.match_revision = identity.map(|(_, r)| r);
+            find.match_lines = match_lines;
         }
-        Ok((None, identity)) => {
+        Ok((None, identity, match_lines)) => {
             find.match_status = Some("0/0".to_string());
             find.error = None;
             find.match_view_raw = identity.map(|(v, _)| v);
             find.match_revision = identity.map(|(_, r)| r);
+            find.match_lines = match_lines;
         }
         Err(err) => {
             find.match_status = None;
             find.error = Some(err);
             find.match_revision = None;
             find.match_view_raw = None;
+            find.match_lines.clear();
         }
     }
     find.sync_to_w6(state);

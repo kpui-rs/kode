@@ -28,7 +28,6 @@ pub(crate) fn indent_guide_columns(line: &str, tab_spaces: usize) -> Vec<usize> 
 }
 
 /// Computes active/inactive 1px indent guides for each row, spanning enclosed blank lines.
-#[allow(dead_code, reason = "Used by editor row chrome once active-guide pass is wired")]
 #[must_use]
 pub(crate) fn compute_indent_guides(
     lines: &[&str],

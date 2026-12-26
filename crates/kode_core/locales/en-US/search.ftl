@@ -19,6 +19,7 @@ search-glob-exclude = Exclude: target/**
 search-replace-placeholder = Replace with…
 search-replace-one = Replace
 search-replace-all-short = All
+search-in-selection-short = Sel
 search-find-short = Find…
 search-replace-confirm-prompt = Replace { $hits } matches across { $files } files?
 search-replace-confirm = Confirm Replace

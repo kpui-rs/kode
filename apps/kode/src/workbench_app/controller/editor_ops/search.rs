@@ -152,6 +152,42 @@ impl KodeWorkbench {
             .collect())
     }
 
+    /// Returns up to `max_lines` sorted, unique 1-based line numbers containing matches (`FR-06`).
+    pub(crate) fn find_match_lines_with_flags(
+        &self,
+        query: &str,
+        option_bits: u8,
+        scope: Option<(u64, u64)>,
+        max_lines: usize,
+    ) -> Result<Vec<u64>, String> {
+        if query.is_empty() || max_lines == 0 {
+            return Ok(Vec::new());
+        }
+        let Some(tab) = self.active_tab() else {
+            return Ok(Vec::new());
+        };
+        let buf = tab.buffer();
+        let all = collect_matches_with_options(buf, query, FindOptions::from_bits(option_bits))?;
+        let mut lines = Vec::with_capacity(all.len().min(max_lines));
+        for (start, end) in all {
+            if let Some((lo, hi)) = scope
+                && (start < lo || end > hi)
+            {
+                continue;
+            }
+            if let Ok(pos) = buf.offset_to_line_col(ByteOffset(start)) {
+                let one_based = pos.line.saturating_add(1);
+                if lines.last().copied() != Some(one_based) {
+                    lines.push(one_based);
+                    if lines.len() >= max_lines {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(lines)
+    }
+
     /// Replaces the currently selected match if it matches `query` at `expected_revision`.
     pub(crate) fn replace_current_match(
         &mut self,

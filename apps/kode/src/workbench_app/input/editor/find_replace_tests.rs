@@ -67,15 +67,34 @@ fn find_prefill_in_selection_and_invalid_regex_behave_safely() {
     state.controller.borrow_mut().place_cursor_at_byte(0, false);
     assert!(run_find_with_state(&mut state, &mut find, SearchDirection::Forward));
     assert_eq!(find.error, None);
+    // Scoped to `(0, 16)`, only line 1's match falls inside the selection.
+    assert_eq!(find.match_lines, vec![1]);
+
+    // Turning Find-in-Selection off widens scrollbar ticks to both match lines.
+    find.toggle_in_selection(None);
+    assert!(run_find_with_state(&mut state, &mut find, SearchDirection::Forward));
+    assert_eq!(find.match_lines, vec![1, 2]);
 
     // Invalid regex reports an error without panicking or leaving stale match revision.
-    find.toggle_in_selection(None);
     find.toggle_regex();
     find.query = "[unclosed".to_string();
     assert!(run_find_with_state(&mut state, &mut find, SearchDirection::Forward));
     assert!(find.error.is_some());
     assert!(find.match_status.is_none());
     assert!(find.match_revision.is_none());
+    assert!(find.match_lines.is_empty());
+
+    find.close();
+    assert!(!find.in_selection);
+    assert!(find.match_lines.is_empty());
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn find_toggle_in_selection_command_round_trips() {
+    use crate::workbench_app::messages::{Command, WorkbenchMsg};
+    let raw = Command::FindToggleInSelection.raw();
+    assert_eq!(raw, 228);
+    assert!(matches!(Command::decode(raw), WorkbenchMsg::FindToggleInSelection));
 }

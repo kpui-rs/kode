@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 #[cfg(test)]
 use kode_editor::FoldingMap;
-use kpui::prelude::{IconId, NodeKey, Route, SlotWriter, StyleId};
+use kpui::prelude::{IconId, NodeKey, Route, SemanticRole, SlotWriter, StyleId};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::folding_minimap::{FoldRange, FoldState, detect_fold_ranges};
@@ -107,6 +107,7 @@ pub(crate) fn emit_collapsed_pill(
     let label = format!("⋯ {hidden} lines");
     let packed = (line_number << 32) | (end_line as u64 & 0xFFFF_FFFF); // TOKEN-ALLOW: 32-bit packed line range mask
     writer.begin_container(node, pill_style);
+    writer.a11y(SemanticRole::Button, &label);
     writer.on_click(toggle_route.bind(packed));
     writer.text_styled(node.child(1), text_style, &label);
     writer.end();

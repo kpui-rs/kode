@@ -150,19 +150,16 @@ fn emit_code_with_width(
 ) {
     let find_state = &context.shell.w6.find_replace;
     let find_props = find_state.open.then(|| FindBarProps {
-        query: find_state.query.as_str(),
-        replacement: find_state.replacement.as_str(),
-        replace_open: find_state.replace_open,
-        focus_replace: find_state.focus_replace,
-        case_sensitive: find_state.case_sensitive,
-        whole_word: find_state.whole_word,
-        regex: find_state.regex,
-        match_status: find_state.match_status.as_deref(),
-        error: find_state.error.as_deref(),
+        query: find_state.query.as_str(), replacement: find_state.replacement.as_str(),
+        replace_open: find_state.replace_open, focus_replace: find_state.focus_replace,
+        case_sensitive: find_state.case_sensitive, whole_word: find_state.whole_word,
+        regex: find_state.regex, in_selection: find_state.in_selection,
+        match_status: find_state.match_status.as_deref(), error: find_state.error.as_deref(),
         actions: FindBarActions {
             toggle_case: Some(command_action(context, Command::FindToggleCase)),
             toggle_whole_word: Some(command_action(context, Command::FindToggleWholeWord)),
             toggle_regex: Some(command_action(context, Command::FindToggleRegex)),
+            toggle_in_selection: Some(command_action(context, Command::FindToggleInSelection)),
             prev_match: Some(command_action(context, Command::FindPrev)),
             next_match: Some(command_action(context, Command::FindNext)),
             replace_one: Some(command_action(context, Command::FindReplaceOne)),
@@ -204,17 +201,13 @@ pub(crate) fn emit_code_with_overlays(
             writer.a11y_value(&preview);
         }
     }
+    let cell_w = crate::workbench_app::font_metrics::mono_cell_width_px(f32::from(context.shell.settings.font_size.max(8)));
     let lines_node = node.child(10);
     writer.container(
         lines_node,
         context.styles.shell.editor.lines_col,
         |writer| {
-            sticky_scroll::emit_sticky_headers(
-                writer,
-                context,
-                lines_node,
-                &context.view.sticky_headers,
-            );
+            sticky_scroll::emit_sticky_headers(writer, context, lines_node, &context.view.sticky_headers);
             if !context.view.has_active_document {
                 let hint = crate::workbench_app::i18n::tr("editor-empty-hint");
                 writer.text_styled(lines_node.child(1), context.styles.text.dim, &hint);
@@ -226,37 +219,26 @@ pub(crate) fn emit_code_with_overlays(
             } else {
                 let row_budget = editor_row_budget(context);
                 let (ranges, folds) = build_doc_folds(context);
-                let mut emitted_rows = 0_usize;
+                let vis_texts: Vec<&str> = context.view.editor_lines.iter().filter(|l| !folds.is_line_hidden(l.number as usize)).map(|l| l.text.as_str()).collect();
+                let cursor_vis_idx = context.view.editor_lines.iter().filter(|l| !folds.is_line_hidden(l.number as usize)).position(|l| l.number == context.view.cursor_line).unwrap_or(0);
+                let guides = folding_minimap::compute_indent_guides(&vis_texts, cursor_vis_idx, usize::from(context.tab_spaces.max(1)));
+                let (mut emitted_rows, mut vis_idx) = (0_usize, 0_usize);
                 for line in &context.view.editor_lines {
                     let doc_line = line.number as usize;
-                    if folds.is_line_hidden(doc_line) {
-                        continue;
-                    }
-                    if row_budget > 0 && emitted_rows >= row_budget {
-                        break;
-                    }
-                    let remaining = if row_budget > 0 {
-                        row_budget.saturating_sub(emitted_rows)
-                    } else {
-                        usize::MAX
-                    };
+                    if folds.is_line_hidden(doc_line) { continue; }
+                    if row_budget > 0 && emitted_rows >= row_budget { break; }
+                    let remaining = if row_budget > 0 { row_budget.saturating_sub(emitted_rows) } else { usize::MAX };
                     let chevron = folds.chevron_range_for(doc_line, &ranges);
-                    let emitted = emit_line(
-                        writer,
-                        context,
-                        line,
-                        lines_node,
-                        remaining,
-                        overlay,
-                        hl_styles,
-                        &mut hl_budget,
-                        chevron,
-                    );
+                    let row_guides = guides.get(vis_idx).map_or(&[][..], Vec::as_slice);
+                    let emitted = emit_line(writer, context, line, lines_node, remaining, overlay, hl_styles, &mut hl_budget, chevron, row_guides, cell_w);
                     emitted_rows = emitted_rows.saturating_add(emitted);
+                    vis_idx += 1;
                 }
             }
         },
     );
+    let surface_h = (context.view.pane_heights.editor_visible_lines_with_row_height(context.viewport.height.0, context.drawer, context.diff_toolbar, context.editor_font_tier.row_height_px) as f32 * context.editor_font_tier.row_height_px.max(12.0)).max(0.0);
+    decorations::emit_column_ruler(writer, context, node, surface_h, context.view.editor_scroll_col, cell_w);
     emit_editor_chrome_strips(writer, context, node);
     emit_editor_overlays_after_strips(writer, context, node, overlay);
     writer.end();
@@ -299,7 +281,7 @@ fn emit_line(
     writer: &mut SlotWriter, context: &RenderContext<'_>, line: &EditorLineView,
     parent: kpui::prelude::NodeKey, max_rows: usize, overlay: &EditorOverlayInput<'_>,
     hl_styles: &EditorHighlightStyles, hl_budget: &mut HighlightBudget,
-    fold_chevron: Option<(bool, usize)>,
+    fold_chevron: Option<(bool, usize)>, indent_guides: &[folding_minimap::IndentGuide], cell_w: f32,
 ) -> usize {
     let active = line.number == context.view.cursor_line;
     let max_cols = overlay.split_width_px.map_or_else(|| visible_editor_columns(context), helpers::visible_editor_columns_for_surface_width);
@@ -330,6 +312,7 @@ fn emit_line(
                 spans: &segment.spans, highlights: &seg_highlights, local_cursor,
                 git_status: (seg_idx == 0).then_some(git_status).flatten(), hl_styles,
                 fold_chevron: (seg_idx == 0).then_some(fold_chevron).flatten(),
+                indent_guides: if seg_idx == 0 { indent_guides } else { &[] }, scroll_col: 0, cell_w,
             });
         }
         return count;
@@ -343,6 +326,7 @@ fn emit_line(
         node: kode_editor::visual_row_node_key(parent, line.number, 0), line_number: line.number, active,
         show_number: true, text: visible_text, slice_start_doc: line.slice_start_byte.saturating_add(byte_start as u64),
         spans: &visible_spans, highlights: &row_highlights, local_cursor, git_status, hl_styles, fold_chevron,
+        indent_guides, scroll_col, cell_w,
     });
     1
 }
@@ -361,6 +345,9 @@ struct RowEmission<'a> {
     git_status: Option<GitLineStatus>,
     hl_styles: &'a EditorHighlightStyles,
     fold_chevron: Option<(bool, usize)>,
+    indent_guides: &'a [folding_minimap::IndentGuide],
+    scroll_col: usize,
+    cell_w: f32,
 }
 
 /// Resolves the caret byte offset relative to `[byte_start, byte_end]` when inside that window.
@@ -425,6 +412,7 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
 
 /// Emits code text, selection whitespace dots, primary + secondary carets, IME preedit, and fold pill.
 fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>) {
+    decorations::emit_row_indent_guides(writer, context, row.node.child(3), row.indent_guides, row.scroll_col, row.cell_w);
     if !ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) {
         let sel_ranges: Vec<(usize, usize)> = row.highlights.iter().filter(|h| h.style() == row.hl_styles.selection_bg || h.style() == row.hl_styles.selection_inactive_bg).map(|h| (h.start_byte() as usize, h.end_byte() as usize)).collect();
         let carets = collect_row_caret_highlights(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.editor_font_tier.caret);

@@ -5,8 +5,10 @@
 mod tabs;
 
 use kpui::kernel::RegisterError;
+use kpui::kit::with_alpha;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, PaintStyle, Px, Sizing, StyleEntry, StyleId, ValueState,
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, PaintStyle, Px, Sizing, StyleEntry,
+    StyleId, ValueState,
 };
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::Color;
@@ -29,7 +31,7 @@ type SurfaceStyles = (
     StyleId,
 );
 
-type ExtraStyles = (StyleId, StyleId, StyleId, StyleId);
+type ExtraStyles = (StyleId, StyleId, StyleId, StyleId, StyleId, StyleId, StyleId);
 
 /// Registers editor surfaces, tabs, caret, minimap, scrollbar, and find bar styles.
 pub(crate) fn register(
@@ -39,7 +41,8 @@ pub(crate) fn register(
     let (area, card, surface, lines_col, row, row_active, _gutter, code_layer) =
         register_surfaces(setup, colors)?;
     let t = tabs::register_tabs(setup, colors)?;
-    let (caret, selection_bg, find_bar, _fold_slot) = register_extras(setup, colors)?;
+    let (caret, selection_bg, find_bar, _fold_slot, indent_guide, indent_guide_active, column_ruler) =
+        register_extras(setup, colors)?;
     Ok(EditorStyles {
         area,
         card,
@@ -78,6 +81,9 @@ pub(crate) fn register(
         caret,
         selection_bg,
         find_bar,
+        indent_guide,
+        indent_guide_active,
+        column_ruler,
     })
 }
 
@@ -282,7 +288,23 @@ fn register_extras(
         colors.gutter_dim,
         tokens::font_scale().sm(),
     )?;
-    Ok((caret, selection_bg, find_bar, fold_slot))
+    let hairline = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, color: Color| {
+        intern(
+            setup,
+            StyleEntry::new()
+                .with_layout(
+                    kpui::prelude::LayoutStyle::new()
+                        .with_display(DisplayMode::Overlay)
+                        .with_width(Sizing::Fixed(Px(1.0)))
+                        .with_height(Sizing::Fixed(Px(tokens::CODE_LINE_HEIGHT))),
+                )
+                .with_paint(PaintStyle::new().with_background(ColorVal::literal(color))),
+        )
+    };
+    let indent_guide = hairline(setup, with_alpha(colors.text_muted, 0.14))?;
+    let indent_guide_active = hairline(setup, with_alpha(colors.text_muted, 0.34))?;
+    let column_ruler = hairline(setup, with_alpha(colors.text_muted, 0.16))?;
+    Ok((caret, selection_bg, find_bar, fold_slot, indent_guide, indent_guide_active, column_ruler))
 }
 
 /// Registers the 2px accent caret bar and translucent selection fill.
