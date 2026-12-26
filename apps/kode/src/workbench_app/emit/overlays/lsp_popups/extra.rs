@@ -264,7 +264,10 @@ pub(crate) fn emit_code_actions_popup(
         };
         writer.begin_container(row, row_style);
         writer.on_click(apply_route.bind(idx as u64));
-        writer.text_styled(row.child(1), styles.row_ink, &item.title);
+        let kind_chars = item.kind.as_deref().map_or(0, |k| k.chars().count() + 2);
+        let max_title_chars = 52_usize.saturating_sub(kind_chars).max(16);
+        let display_title = elide_action_title(&item.title, max_title_chars);
+        writer.text_styled(row.child(1), styles.row_ink, &display_title);
         if let Some(kind) = item.kind.as_deref() {
             writer.text_styled(row.child(2), context.styles.text.dim, kind);
         }
@@ -272,6 +275,17 @@ pub(crate) fn emit_code_actions_popup(
     }
     writer.end();
     writer.end();
+}
+
+/// Elides long Code Action titles on scalar boundaries so the right-side kind badge never clips.
+fn elide_action_title(title: &str, max_chars: usize) -> String {
+    if title.chars().count() <= max_chars {
+        return title.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = title.chars().take(keep).collect();
+    out.push('…');
+    out
 }
 
 /// Emits the centered Workspace Symbols picker (`Ctrl+T`) with live query and click-to-jump rows.

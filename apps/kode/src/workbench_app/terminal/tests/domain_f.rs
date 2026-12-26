@@ -215,6 +215,72 @@ fn osc133_blocks_jump_prev_and_next_commands_and_sgr_cjk_widths_stay_exact() {
 }
 
 #[test]
+fn truecolor_sgr_38_2_orange_and_teal_emit_colored_palette_runs() {
+    use kode_terminal::{TermGrid, VtParser};
+
+    let mut parser = VtParser::new();
+    let mut grid = TermGrid::new(60, 4);
+    parser.feed_ascii(
+        b"\x1b[38;2;255;120;80mTRUECOLOR_ORANGE\x1b[0m \x1b[38;2;80;220;180mTEAL\x1b[0m",
+        &mut grid,
+    );
+    let delta = grid
+        .take_delta(TerminalRevision::INITIAL)
+        .unwrap_or_else(|| panic!("expected delta"));
+    let (text, runs) = decode_row_cells_styled(delta.dirty_row_cells(0).unwrap_or(&[]), &delta);
+    assert_eq!(text, "TRUECOLOR_ORANGE TEAL");
+    assert_eq!(runs.len(), 2, "expected 2 TrueColor runs, got {runs:?}");
+    assert_eq!(runs[0].fg_rgba, 0xFF78_50FF);
+    assert_ne!(runs[0].fg_idx, 0, "orange must not fall back to default fg slot 0");
+    assert_eq!(runs[1].fg_rgba, 0x50DC_B4FF);
+    assert_ne!(runs[1].fg_idx, 0, "teal must not fall back to default fg slot 0");
+    assert_ne!(runs[0].fg_idx, runs[1].fg_idx);
+}
+
+#[test]
+fn terminal_open_toggle_hide_and_close_manage_active_input_focus() {
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &settings,
+        host,
+        env!("CARGO_MANIFEST_DIR"),
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("init failed: {e}"));
+
+    // Opening Terminal via bottom toggle auto-focuses ActiveInput::Terminal.
+    let _ = session.dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal));
+    assert_eq!(
+        session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.active_input,
+        ActiveInput::Terminal
+    );
+    // Hiding Terminal restores ActiveInput::Editor.
+    let _ = session.dispatch_message(WorkbenchMsg::HidePanel(PanelId::Terminal));
+    assert_eq!(
+        session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.active_input,
+        ActiveInput::Editor
+    );
+    // FocusTerminal re-opens and focuses ActiveInput::Terminal.
+    let _ = session.dispatch_message(WorkbenchMsg::FocusTerminal);
+    assert_eq!(
+        session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.active_input,
+        ActiveInput::Terminal
+    );
+    // Switching bottom dock to Problems restores ActiveInput::Editor.
+    let _ = session.dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Problems));
+    assert_eq!(
+        session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.active_input,
+        ActiveInput::Editor
+    );
+    let _ = session.dispatch_message(WorkbenchMsg::CloseTerminal);
+}
+
+#[test]
 fn live_osc133_flows_through_vt_grid_delta_and_scrollback_shift() {
     use kode_terminal::{TermGrid, VtParser};
 
