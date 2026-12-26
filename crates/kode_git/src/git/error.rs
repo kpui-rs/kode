@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use crate::{DocumentRevision, HunkId, RepositoryRevision};
 
+use super::isolation::{GitConfigBlockReason, GitOpKind};
+
 /// Structured failures returned by the real Git adapter and its hunk transactions.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +19,15 @@ pub enum GitError {
         command: &'static str,
         status: Option<i32>,
         stderr: String,
+    },
+    /// A repository configuration policy rejected the requested operation.
+    RepositoryConfigBlocked {
+        /// Operation class that was denied.
+        op_kind: GitOpKind,
+        /// Policy reason suitable for structured UI handling.
+        reason: GitConfigBlockReason,
+        /// Restricted repository directives supporting the decision.
+        findings: Vec<crate::config_audit::GitConfigFinding>,
     },
     /// A Git command returned output that violated its documented machine format.
     InvalidGitOutput { command: &'static str },
@@ -92,6 +103,7 @@ impl std::fmt::Display for GitError {
         match self {
             Self::GitUnavailable { .. }
             | Self::CommandFailed { .. }
+            | Self::RepositoryConfigBlocked { .. }
             | Self::InvalidGitOutput { .. }
             | Self::OutputTooLarge { .. }
             | Self::NotRepository
@@ -131,6 +143,9 @@ fn fmt_git_input_error(
             formatter,
             "Git command {command} failed with status {status:?}: {stderr}"
         ),
+        GitError::RepositoryConfigBlocked { reason, .. } => {
+            write!(formatter, "Git operation blocked: {reason}")
+        }
         GitError::InvalidGitOutput { command } => {
             write!(
                 formatter,

@@ -1,5 +1,9 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
+#![allow(
+    deprecated,
+    reason = "Wave 1B-App still uses the deprecated repository state accessor"
+)]
 
 //! Unified async Git service facade: single-flight `StatusRead`, gen-canceled `HeavyRead`,
 //! `index.lock` retry backoff, and shared 2,000-entry redacted `GitConsoleLog`.
@@ -9,10 +13,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::config_audit::{GitRepoSafety, audit_repo_config};
 use crate::git::RepoId;
 use crate::log_graph::{DEFAULT_CONSOLE_CAPACITY, GitConsoleLog};
 use crate::multi_repo::ResolvedGitDirs;
-use crate::trust::{RepoTrustState, audit_common_dir_config};
+use crate::trust::{RepoTrustState, legacy_to_safety, safety_to_legacy};
 use crate::watcher::{WatchActions, WatchCoalescer, WatcherHealth};
 
 /// Retry backoff schedule (ms) when `<git_dir>/index.lock` is transiently held.
@@ -96,7 +101,7 @@ pub struct SharedGitService {
     repo_id: RepoId,
     repo_name: String,
     dirs: ResolvedGitDirs,
-    trust: Mutex<RepoTrustState>,
+    safety: Mutex<GitRepoSafety>,
     console: Mutex<GitConsoleLog>,
     watcher: Mutex<WatchCoalescer>,
     status_flight: Mutex<StatusFlightState>,
@@ -126,12 +131,12 @@ impl SharedGitService {
             .and_then(|n| n.to_str())
             .unwrap_or("repository")
             .to_owned();
-        let trust = audit_common_dir_config(&dirs.common_dir);
+        let safety = audit_repo_config(&dirs);
         Self {
             repo_id,
             repo_name,
             dirs,
-            trust: Mutex::new(trust),
+            safety: Mutex::new(safety),
             console: Mutex::new(GitConsoleLog::new(DEFAULT_CONSOLE_CAPACITY)),
             watcher: Mutex::new(WatchCoalescer::default()),
             status_flight: Mutex::new(StatusFlightState::default()),
@@ -159,19 +164,32 @@ impl SharedGitService {
         &self.dirs
     }
 
-    /// Returns the current repository trust state.
+    /// Returns the current operation-specific repository safety decision.
     #[must_use]
-    pub fn trust_state(&self) -> RepoTrustState {
-        self.trust
+    pub fn repo_safety(&self) -> GitRepoSafety {
+        self.safety
             .lock()
-            .map_or(RepoTrustState::Trusted, |g| g.clone())
+            .map_or(GitRepoSafety::Unreadable, |guard| guard.clone())
     }
 
-    /// Updates repository trust after explicit user confirmation.
-    pub fn set_trust_state(&self, next: RepoTrustState) {
-        if let Ok(mut guard) = self.trust.lock() {
+    /// Replaces the cached safety decision after a fresh configuration audit.
+    pub fn set_repo_safety(&self, next: GitRepoSafety) {
+        if let Ok(mut guard) = self.safety.lock() {
             *guard = next;
         }
+    }
+
+    /// Returns the deprecated trust-shaped state for the Wave 1B-App transition.
+    #[deprecated(note = "use repo_safety")]
+    #[must_use]
+    pub fn trust_state(&self) -> RepoTrustState {
+        safety_to_legacy(self.repo_safety())
+    }
+
+    /// Updates the safety decision from a legacy trust-shaped state.
+    #[deprecated(note = "use set_repo_safety")]
+    pub fn set_trust_state(&self, next: RepoTrustState) {
+        self.set_repo_safety(legacy_to_safety(next, &self.dirs.common_dir));
     }
 
     /// Enables or pauses `git_auto_refresh` watcher events and degraded fallback polls.
@@ -219,7 +237,9 @@ impl SharedGitService {
         }
         flight.in_flight = true;
         flight.dirty_pending = false;
-        Some(Generation(self.status_gen.fetch_add(1, Ordering::AcqRel) + 1))
+        Some(Generation(
+            self.status_gen.fetch_add(1, Ordering::AcqRel) + 1,
+        ))
     }
 
     /// Releases the single-flight `StatusRead` slot and returns whether a coalesced rerun is due.
@@ -278,9 +298,10 @@ impl SharedGitService {
     /// Clones a snapshot of the shared console ring buffer for `Git -> Console` / `Output -> Git`.
     #[must_use]
     pub fn console_snapshot(&self) -> GitConsoleLog {
-        self.console
-            .lock()
-            .map_or_else(|_| GitConsoleLog::new(DEFAULT_CONSOLE_CAPACITY), |g| g.clone())
+        self.console.lock().map_or_else(
+            |_| GitConsoleLog::new(DEFAULT_CONSOLE_CAPACITY),
+            |g| g.clone(),
+        )
     }
 
     /// Clears the shared console ring buffer.

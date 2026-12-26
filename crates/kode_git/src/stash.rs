@@ -42,7 +42,11 @@ pub enum StashPopOutcome {
 
 /// Lists all stashes with branch tag, message, relative time, and touched file counts.
 pub fn list_stashes(repo: &GitCliRepo) -> Result<Vec<StashEntry>, GitError> {
-    let out = git_cmd(repo, &["stash", "list", "--format=%gd\t%cr\t%gs"], "stash-list")?;
+    let out = git_cmd(
+        repo,
+        &["stash", "list", "--format=%gd\t%cr\t%gs"],
+        "stash-list",
+    )?;
     let mut entries = Vec::new();
     for (idx, line) in out.lines().enumerate() {
         if line.is_empty() {
@@ -84,12 +88,26 @@ pub fn save_stash(repo: &GitCliRepo, opts: &StashSaveOptions) -> Result<String, 
 
 /// Returns the unified diff text for one stash selector (e.g. `stash@{0}`).
 pub fn stash_diff(repo: &GitCliRepo, selector: &str) -> Result<String, GitError> {
-    git_cmd(repo, &["stash", "show", "-p", "--include-untracked", selector], "stash-diff")
+    git_cmd(
+        repo,
+        &["stash", "show", "-p", "--include-untracked", selector],
+        "stash-diff",
+    )
 }
 
 /// Returns normalized paths modified by one stash entry.
 pub fn stash_paths(repo: &GitCliRepo, selector: &str) -> Result<Vec<String>, GitError> {
-    let out = git_cmd(repo, &["stash", "show", "--name-only", "--include-untracked", selector], "stash-paths")?;
+    let out = git_cmd(
+        repo,
+        &[
+            "stash",
+            "show",
+            "--name-only",
+            "--include-untracked",
+            selector,
+        ],
+        "stash-paths",
+    )?;
     Ok(out
         .lines()
         .filter(|line| !line.is_empty())
@@ -149,7 +167,11 @@ pub fn branch_from_stash(
     branch_name: &str,
     selector: &str,
 ) -> Result<(), GitError> {
-    let _ = git_cmd(repo, &["stash", "branch", branch_name, selector], "stash-branch")?;
+    let _ = git_cmd(
+        repo,
+        &["stash", "branch", branch_name, selector],
+        "stash-branch",
+    )?;
     Ok(())
 }
 
@@ -160,14 +182,16 @@ pub fn drop_stash(repo: &GitCliRepo, selector: &str) -> Result<(), GitError> {
 }
 
 fn apply_stash_inner(repo: &GitCliRepo, selector: &str) -> Result<StashPopOutcome, GitError> {
-    let output = crate::git::command::new_git_command()
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["stash", "apply", selector])
-        .output()
-        .map_err(|err| GitError::GitUnavailable {
-            message: err.to_string(),
-        })?;
+    let output = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::WorktreeMutating,
+        repo,
+        false,
+        ["stash", "apply", selector],
+    )?
+    .output()
+    .map_err(|err| GitError::GitUnavailable {
+        message: err.to_string(),
+    })?;
     if output.status.success() {
         return Ok(StashPopOutcome::Applied);
     }
@@ -187,14 +211,22 @@ fn apply_stash_inner(repo: &GitCliRepo, selector: &str) -> Result<StashPopOutcom
 }
 
 fn current_dirty_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
-    let output = crate::git::command::new_git_command()
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["-c", "core.quotepath=false", "status", "--porcelain=v1", "-z"])
-        .output()
-        .map_err(|err| GitError::GitUnavailable {
-            message: err.to_string(),
-        })?;
+    let output = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::ReadOnly,
+        repo,
+        false,
+        [
+            "-c",
+            "core.quotepath=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+        ],
+    )?
+    .output()
+    .map_err(|err| GitError::GitUnavailable {
+        message: err.to_string(),
+    })?;
     if !output.status.success() {
         return Err(GitError::CommandFailed {
             command: "status-dirty",
@@ -220,14 +252,16 @@ fn current_dirty_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
 }
 
 fn current_conflict_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
-    let output = crate::git::command::new_git_command()
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["diff", "--name-only", "--diff-filter=U"])
-        .output()
-        .map_err(|err| GitError::GitUnavailable {
-            message: err.to_string(),
-        })?;
+    let output = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::ReadOnly,
+        repo,
+        false,
+        ["diff", "--name-only", "--diff-filter=U"],
+    )?
+    .output()
+    .map_err(|err| GitError::GitUnavailable {
+        message: err.to_string(),
+    })?;
     if !output.status.success() {
         return Ok(Vec::new());
     }
@@ -251,14 +285,19 @@ fn parse_stash_subject(subject: &str) -> (String, String) {
 }
 
 fn git_cmd(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let output = crate::git::command::new_git_command()
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(args)
-        .output()
-        .map_err(|err| GitError::GitUnavailable {
-            message: err.to_string(),
-        })?;
+    let arguments = args
+        .iter()
+        .copied()
+        .map(std::ffi::OsString::from)
+        .collect::<Vec<_>>();
+    let op_kind = crate::git::isolation::classify_git_operation(&arguments);
+    let output = crate::git::isolation::GitCommandIsolation::build_command(
+        op_kind, repo, false, &arguments,
+    )?
+    .output()
+    .map_err(|err| GitError::GitUnavailable {
+        message: err.to_string(),
+    })?;
     if !output.status.success() {
         return Err(GitError::CommandFailed {
             command: label,

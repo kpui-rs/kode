@@ -1,5 +1,6 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
+#![allow(deprecated, reason = "These tests retain coverage for the Wave 1B-App compatibility API")]
 
 //! Wave E / WP-E1 unit tests covering `git/01` engine, trust gate, redaction, watcher, and worktrees.
 

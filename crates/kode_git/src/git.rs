@@ -6,6 +6,7 @@ pub(crate) mod command;
 mod error;
 mod identity;
 mod index;
+pub mod isolation;
 mod publish;
 mod registry;
 mod repo;

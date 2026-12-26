@@ -1,30 +1,12 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! History mutation & inspection operations (`cherry-pick`, `revert`, `compare`, `file_history`)
-//! plus untrusted-repository isolated read helper using `trust::safe_readonly_git_args`.
+//! History mutation and inspection operations routed through repository-specific command isolation.
 
 use std::path::Path;
-use std::process::Command;
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 
-use crate::{GitCliRepo, GitError, redact_sensitive_text, trust::safe_readonly_git_args};
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// Suppresses console-window flashing when GUI apps spawn `git.exe` on Windows.
-fn hide_console_window(cmd: &mut Command) {
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = cmd;
-    }
-}
+use crate::git::isolation::{GitCommandIsolation, GitOpKind, classify_git_operation};
+use crate::{GitCliRepo, GitError, redact_sensitive_text};
 
 /// Structured outcome of a `cherry-pick` or `revert` operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,9 +28,16 @@ pub struct FileHistoryEntry {
 }
 
 /// Applies `oid` onto `HEAD` via `git cherry-pick` without invoking interactive editors.
-pub fn cherry_pick_commit(repo: &GitCliRepo, oid: &str) -> Result<HistoryMutationOutcome, GitError> {
+pub fn cherry_pick_commit(
+    repo: &GitCliRepo,
+    oid: &str,
+) -> Result<HistoryMutationOutcome, GitError> {
     let target = validate_oid_arg(oid, "git cherry-pick")?;
-    run_mutation(repo, &["cherry-pick", "--no-edit", target], "git cherry-pick")
+    run_mutation(
+        repo,
+        &["cherry-pick", "--no-edit", target],
+        "git cherry-pick",
+    )
 }
 
 /// Aborts an in-progress `cherry-pick`, restoring `HEAD` and the index cleanly.
@@ -97,12 +86,20 @@ pub fn diff_branches(
     let base = validate_oid_arg(base_branch, "git diff branches")?;
     let target = validate_oid_arg(target_branch, "git diff branches")?;
     let range = format!("{base}...{target}");
-    run_git(repo, &["diff", "--no-ext-diff", "--no-color", &range], "git diff branches")
+    run_git(
+        repo,
+        &["diff", "--no-ext-diff", "--no-color", &range],
+        "git diff branches",
+    )
 }
 
 /// Resolves the repository's default comparison branch (`origin/HEAD`, `main`, `master`, or `HEAD`).
 pub fn resolve_default_base_branch(repo: &GitCliRepo) -> String {
-    if let Ok(sym) = run_git(repo, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], "git symbolic-ref") {
+    if let Ok(sym) = run_git(
+        repo,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+        "git symbolic-ref",
+    ) {
         let trimmed = sym.trim();
         if let Some(short) = trimmed.strip_prefix("refs/remotes/origin/")
             && !short.is_empty()
@@ -112,7 +109,13 @@ pub fn resolve_default_base_branch(repo: &GitCliRepo) -> String {
     }
     for candidate in ["main", "master"] {
         let ref_name = format!("refs/heads/{candidate}");
-        if run_git(repo, &["rev-parse", "--verify", "--quiet", &ref_name], "git rev-parse").is_ok() {
+        if run_git(
+            repo,
+            &["rev-parse", "--verify", "--quiet", &ref_name],
+            "git rev-parse",
+        )
+        .is_ok()
+        {
             return candidate.to_owned();
         }
     }
@@ -159,18 +162,20 @@ pub fn file_history(
     Ok(entries)
 }
 
-/// Runs `git status --porcelain=v1` inside an untrusted repo with hooks, fsmonitor, and external
-/// diff drivers neutralized via [`safe_readonly_git_args`].
+/// Runs `git status --porcelain=v1` with the centralized repository safety policy.
+#[deprecated(note = "use GitCommandIsolation::build_command or GitCliRepo::status")]
 pub fn safe_repo_status_isolated(
     repo: &GitCliRepo,
-    empty_hooks_dir: &Path,
+    _legacy_empty_hooks_dir: &Path,
 ) -> Result<String, GitError> {
-    let mut cmd = Command::new("git");
-    hide_console_window(&mut cmd);
-    cmd.current_dir(repo.worktree_dir());
-    cmd.args(safe_readonly_git_args(empty_hooks_dir));
-    cmd.args(["status", "--porcelain=v1"]);
-    let output = cmd.output().map_err(|err| GitError::CommandFailed {
+    let output = GitCommandIsolation::build_command(
+        GitOpKind::ReadOnly,
+        repo,
+        false,
+        ["status", "--porcelain=v1"],
+    )?
+    .output()
+    .map_err(|err| GitError::CommandFailed {
         command: "git status (isolated)",
         status: None,
         stderr: redact_sensitive_text(&err.to_string()),
@@ -197,45 +202,25 @@ fn validate_oid_arg<'a>(raw: &'a str, command: &'static str) -> Result<&'a str, 
     Ok(trimmed)
 }
 
-fn repo_requires_safe_isolation(repo: &GitCliRepo) -> bool {
-    crate::resolve_git_dirs(repo.worktree_dir()).is_ok_and(|dirs| {
-        crate::audit_common_dir_config(&dirs.common_dir).requires_safe_isolation()
-    })
-}
-
-fn inject_safe_isolation(cmd: &mut Command, repo: &GitCliRepo) {
-    if repo_requires_safe_isolation(repo) {
-        let empty_hooks = std::env::temp_dir().join("kode-empty-hooks");
-        let _ = std::fs::create_dir_all(&empty_hooks);
-        cmd.args(safe_readonly_git_args(&empty_hooks));
-    }
-}
-
 fn run_mutation(
     repo: &GitCliRepo,
     args: &[&str],
     label: &'static str,
 ) -> Result<HistoryMutationOutcome, GitError> {
-    if repo_requires_safe_isolation(repo) {
-        return Err(GitError::CommandFailed {
-            command: label,
-            status: None,
-            stderr: "mutation blocked on untrusted repository config".to_owned(),
-        });
-    }
-    let mut cmd = Command::new("git");
-    hide_console_window(&mut cmd);
-    let output = cmd
-        .current_dir(repo.worktree_dir())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_EDITOR", "true")
-        .args(args)
-        .output()
-        .map_err(|err| GitError::CommandFailed {
-            command: label,
-            status: None,
-            stderr: redact_sensitive_text(&err.to_string()),
-        })?;
+    let output = GitCommandIsolation::build_command(
+        GitOpKind::WorktreeMutating,
+        repo,
+        false,
+        args.iter().copied(),
+    )?
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .env("GIT_EDITOR", "true")
+    .output()
+    .map_err(|err| GitError::CommandFailed {
+        command: label,
+        status: None,
+        stderr: redact_sensitive_text(&err.to_string()),
+    })?;
     if output.status.success() {
         return Ok(HistoryMutationOutcome::Applied {
             output: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
@@ -255,7 +240,11 @@ fn run_mutation(
 }
 
 fn unmerged_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
-    let out = run_git(repo, &["diff", "--name-only", "--diff-filter=U"], "git diff -U")?;
+    let out = run_git(
+        repo,
+        &["diff", "--name-only", "--diff-filter=U"],
+        "git diff -U",
+    )?;
     Ok(out
         .lines()
         .filter(|line| !line.is_empty())
@@ -264,13 +253,14 @@ fn unmerged_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
 }
 
 fn run_git(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let mut cmd = Command::new("git");
-    hide_console_window(&mut cmd);
-    inject_safe_isolation(&mut cmd, repo);
-    let output = cmd
-        .current_dir(repo.worktree_dir())
+    let arguments = args
+        .iter()
+        .copied()
+        .map(std::ffi::OsString::from)
+        .collect::<Vec<_>>();
+    let op_kind = classify_git_operation(&arguments);
+    let output = GitCommandIsolation::build_command(op_kind, repo, false, &arguments)?
         .env("GIT_TERMINAL_PROMPT", "0")
-        .args(args)
         .output()
         .map_err(|err| GitError::CommandFailed {
             command: label,
@@ -374,21 +364,22 @@ fn apply_cached_patch(repo: &GitCliRepo, patch: &str) -> Result<(), GitError> {
     use std::io::Write;
     use std::process::Stdio;
 
-    let mut cmd = Command::new("git");
-    hide_console_window(&mut cmd);
-    let mut child = cmd
-        .current_dir(repo.worktree_dir())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["apply", "--cached", "--unidiff-zero", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| GitError::CommandFailed {
-            command: "git apply --cached",
-            status: None,
-            stderr: redact_sensitive_text(&err.to_string()),
-        })?;
+    let mut child = GitCommandIsolation::build_command(
+        GitOpKind::LocalWrite,
+        repo,
+        false,
+        ["apply", "--cached", "--unidiff-zero", "-"],
+    )?
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(|err| GitError::CommandFailed {
+        command: "git apply --cached",
+        status: None,
+        stderr: redact_sensitive_text(&err.to_string()),
+    })?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(patch.as_bytes())
@@ -398,11 +389,13 @@ fn apply_cached_patch(repo: &GitCliRepo, patch: &str) -> Result<(), GitError> {
                 stderr: redact_sensitive_text(&err.to_string()),
             })?;
     }
-    let output = child.wait_with_output().map_err(|err| GitError::CommandFailed {
-        command: "git apply --cached",
-        status: None,
-        stderr: redact_sensitive_text(&err.to_string()),
-    })?;
+    let output = child
+        .wait_with_output()
+        .map_err(|err| GitError::CommandFailed {
+            command: "git apply --cached",
+            status: None,
+            stderr: redact_sensitive_text(&err.to_string()),
+        })?;
     if !output.status.success() {
         return Err(GitError::CommandFailed {
             command: "git apply --cached",

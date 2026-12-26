@@ -1,5 +1,6 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
+#![allow(deprecated, reason = "These tests retain coverage for the Wave 1B-App compatibility API")]
 
 //! End-to-end Phase 5b Git workflow integration tests against real temporary Git repositories.
 

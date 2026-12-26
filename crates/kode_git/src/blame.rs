@@ -32,8 +32,8 @@ impl BlameLineInfo {
     /// Constructs a synthetic uncommitted placeholder for freshly inserted lines.
     #[must_use]
     pub fn uncommitted() -> Self {
-        let oid = GitObjectId::parse(ZERO_OID_HEX.to_owned(), ObjectFormat::Sha1)
-            .unwrap_or_else(|_| {
+        let oid =
+            GitObjectId::parse(ZERO_OID_HEX.to_owned(), ObjectFormat::Sha1).unwrap_or_else(|_| {
                 // Static constant is guaranteed valid 40-hex SHA-1.
                 unreachable!("invalid static zero OID")
             });
@@ -92,7 +92,9 @@ impl LiveBlameCache {
         inserted_lines: usize,
     ) {
         let start_idx = edit_line_1based.saturating_sub(1).min(self.lines.len());
-        let end_idx = start_idx.saturating_add(deleted_lines).min(self.lines.len());
+        let end_idx = start_idx
+            .saturating_add(deleted_lines)
+            .min(self.lines.len());
         let replacements = std::iter::repeat_with(BlameLineInfo::uncommitted).take(inserted_lines);
         self.lines.splice(start_idx..end_idx, replacements);
         self.idle_timer_gen = self.idle_timer_gen.saturating_add(1);
@@ -138,10 +140,12 @@ pub fn compute_blame_with_contents(
             stderr: "file exceeds automatic blame limits (4 MiB / 20,000 lines)".to_owned(),
         });
     }
-    let mut cmd = crate::git::command::new_git_command();
-    cmd.arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["blame", "--porcelain"]);
+    let mut cmd = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::ReadOnly,
+        repo,
+        false,
+        ["blame", "--porcelain"],
+    )?;
     let ignore_file = repo.worktree_dir().join(".git-blame-ignore-revs");
     if use_ignore_revs && ignore_file.is_file() {
         cmd.arg("--ignore-revs-file").arg(&ignore_file);
@@ -165,9 +169,11 @@ pub fn compute_blame_with_contents(
             })
             .ok()
     });
-    let output = child.wait_with_output().map_err(|err| GitError::GitUnavailable {
-        message: err.to_string(),
-    })?;
+    let output = child
+        .wait_with_output()
+        .map_err(|err| GitError::GitUnavailable {
+            message: err.to_string(),
+        })?;
     if let Some(Some(handle)) = writer_handle {
         let _ = handle.join();
     }
@@ -178,7 +184,9 @@ pub fn compute_blame_with_contents(
             stderr: redact_sensitive_text(String::from_utf8_lossy(&output.stderr).trim()),
         });
     }
-    Ok(parse_blame_porcelain(&String::from_utf8_lossy(&output.stdout)))
+    Ok(parse_blame_porcelain(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
 }
 
 /// Parses `git blame --porcelain` stdout into ordered 1-based [`BlameLineInfo`] entries.

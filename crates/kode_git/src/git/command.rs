@@ -65,21 +65,6 @@ pub(crate) fn run(
     )
 }
 
-/// Win32 creation flag preventing GUI processes from flashing visible console windows.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// Constructs a `git` command configured to stay windowless on Windows GUI hosts.
-pub(crate) fn new_git_command() -> Command {
-    let mut command = Command::new("git");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
-}
-
 /// Runs Git with explicit per-stream output bounds while draining pipes concurrently.
 pub(super) fn run_bounded(
     directory: &Path,
@@ -89,13 +74,37 @@ pub(super) fn run_bounded(
     limits: OutputLimits,
     command_name: &'static str,
 ) -> Result<Output, GitError> {
+    run_bounded_with_hooks(
+        directory,
+        arguments,
+        index_file,
+        input,
+        limits,
+        command_name,
+        false,
+    )
+}
+
+/// Runs Git with an explicit repository-hook opt-in while preserving bounded pipe handling.
+fn run_bounded_with_hooks(
+    directory: &Path,
+    arguments: &[OsString],
+    index_file: Option<&Path>,
+    input: Option<&[u8]>,
+    limits: OutputLimits,
+    command_name: &'static str,
+    allow_repository_hooks: bool,
+) -> Result<Output, GitError> {
     let cli_dir = git_compatible_path(directory)?;
-    let mut command = new_git_command();
-    command.current_dir(cli_dir).args(arguments);
-    clear_inherited_git_env(&mut command);
-    command
-        .env("GIT_LITERAL_PATHSPECS", "1")
-        .env("GIT_OPTIONAL_LOCKS", "0");
+    let op_kind = super::isolation::classify_git_operation(arguments);
+    let scope = super::isolation::GitCommandScope::from_directory(directory);
+    let mut command = super::isolation::GitCommandIsolation::build_command(
+        op_kind,
+        &scope,
+        allow_repository_hooks,
+        arguments,
+    )?;
+    command.current_dir(cli_dir);
     if let Some(index_file) = index_file {
         command.env("GIT_INDEX_FILE", git_compatible_path(index_file)?);
     }
@@ -324,6 +333,30 @@ pub(crate) fn checked(
         OutputLimits::default_git(),
         command_name,
     )
+}
+
+/// Runs a Git command with an explicit repository-hook policy and rejects nonzero status.
+pub(crate) fn checked_with_hooks(
+    directory: &Path,
+    arguments: &[OsString],
+    index_file: Option<&Path>,
+    input: Option<&[u8]>,
+    command_name: &'static str,
+    allow_repository_hooks: bool,
+) -> Result<Vec<u8>, GitError> {
+    let output = run_bounded_with_hooks(
+        directory,
+        arguments,
+        index_file,
+        input,
+        OutputLimits::default_git(),
+        command_name,
+        allow_repository_hooks,
+    )?;
+    if !output.status.success() {
+        return Err(command_error(command_name, &output));
+    }
+    Ok(output.stdout)
 }
 
 /// Runs a Git command with explicit output bounds and converts nonzero exit to `CommandFailed`.

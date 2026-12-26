@@ -7,7 +7,7 @@ mod verify;
 
 use std::path::{Path, PathBuf};
 
-use crate::git::command::{args, checked, run, single_line};
+use crate::git::command::{args, checked, checked_with_hooks, run, single_line};
 use crate::git::{GitCliRepo, GitError, GitObjectId, IndexFingerprint};
 
 #[cfg(test)]
@@ -51,6 +51,16 @@ impl RepoOpState {
     pub const fn is_normal(self) -> bool {
         matches!(self, Self::Normal)
     }
+}
+
+/// Commit action selected after validating the captured repository preflight.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitMode {
+    /// Creates a new commit from the reviewed index.
+    Create,
+    /// Replaces the current `HEAD` commit using the reviewed index.
+    Amend,
 }
 
 /// Immutable snapshot captured before presenting or executing a commit.
@@ -280,6 +290,30 @@ pub fn commit_checked(
     message: &str,
     amend: bool,
 ) -> Result<CommitResult, GitError> {
+    commit_checked_with_hooks(
+        repo,
+        preflight,
+        message,
+        if amend {
+            CommitMode::Amend
+        } else {
+            CommitMode::Create
+        },
+        false,
+    )
+}
+
+/// Commits after preflight validation with an explicit repository-hook policy.
+///
+/// Hook execution is opt-in because repository hooks are executable repository-controlled code.
+pub fn commit_checked_with_hooks(
+    repo: &GitCliRepo,
+    preflight: &CommitPreflightSnapshot,
+    message: &str,
+    mode: CommitMode,
+    allow_repository_hooks: bool,
+) -> Result<CommitResult, GitError> {
+    let amend = mode == CommitMode::Amend;
     verify_preflight(repo, preflight, message, amend)?;
     let expected_parents = if amend {
         let Some(old_head) = preflight.head_oid() else {
@@ -299,12 +333,13 @@ pub fn commit_checked(
     if !input.ends_with(b"\n") {
         input.push(b'\n');
     }
-    checked(
+    checked_with_hooks(
         repo.worktree_dir(),
         &command,
         None,
         Some(&input),
         "git commit",
+        allow_repository_hooks,
     )?;
     finalize_commit_result(repo, preflight, message, amend, &expected_parents)
 }

@@ -247,11 +247,12 @@ fn hook_modified_tree_pauses_auto_push() {
     must(stage_whole_files(&repo, &["app.txt"]));
 
     let preflight = must(capture_commit_preflight(&repo));
-    let result = must(commit_checked(
+    let result = must(commit_checked_with_hooks(
         &repo,
         &preflight,
         "feat: trigger hook",
-        false,
+        CommitMode::Create,
+        true,
     ));
     assert!(result.tree_modified_by_hook());
     assert!(!result.auto_push_allowed());

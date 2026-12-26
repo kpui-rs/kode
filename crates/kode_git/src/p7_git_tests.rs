@@ -1,5 +1,6 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
+#![allow(deprecated, reason = "These tests retain coverage for the Wave 1B-App compatibility API")]
 
 //! Phase 7 Domain E real-Git integration tests: bare-remote Push/Fetch/Pull/Tags (`EX-E01`),
 //! Stash lifecycle & conflict preservation (`EX-E02`), Cherry-pick/Revert/Compare/FileHistory

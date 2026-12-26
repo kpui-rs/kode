@@ -378,18 +378,20 @@ pub fn execute_interactive_rebase(
         })
     })?;
 
-    let output = crate::git::command::new_git_command()
-        .current_dir(repo.worktree_dir())
-        .args(["rebase", "-i", &plan.base_oid])
-        .env("GIT_SEQUENCE_EDITOR", sequence_editor_cmd)
-        .env("GIT_EDITOR", message_editor_cmd)
-        .env("GIT_LITERAL_PATHSPECS", "1")
-        .output()
-        .map_err(|e| {
-            RebaseError::Git(GitError::GitUnavailable {
-                message: e.to_string(),
-            })
-        })?;
+    let output = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::WorktreeMutating,
+        repo,
+        false,
+        ["rebase", "-i", &plan.base_oid],
+    )?
+    .env("GIT_SEQUENCE_EDITOR", sequence_editor_cmd)
+    .env("GIT_EDITOR", message_editor_cmd)
+    .output()
+    .map_err(|e| {
+        RebaseError::Git(GitError::GitUnavailable {
+            message: e.to_string(),
+        })
+    })?;
     if output.status.success() {
         return Ok(RebaseOutcome::Completed);
     }

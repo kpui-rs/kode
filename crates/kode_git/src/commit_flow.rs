@@ -17,8 +17,8 @@ use crate::git::{GitCliRepo, GitError, GitStatusEntry};
 
 pub use self::branch::{BranchEntry, BranchList, checkout_branch, create_branch, list_branches};
 pub use self::commit::{
-    CommitPreflightSnapshot, CommitResult, RepoOpState, capture_commit_preflight, commit_checked,
-    detect_repo_op_state,
+    CommitMode, CommitPreflightSnapshot, CommitResult, RepoOpState, capture_commit_preflight,
+    commit_checked, commit_checked_with_hooks, detect_repo_op_state,
 };
 pub use self::remote::{
     PushOutcome, UpdateOutcome, push_commit_oid, resolve_default_push_target, update_project,

@@ -123,14 +123,16 @@ pub fn parse_worktree_list_porcelain(raw: &str) -> Vec<WorktreeEntry> {
 
 /// Lists all main and linked worktrees for `repo`.
 pub fn list_worktrees(repo: &GitCliRepo) -> Result<Vec<WorktreeEntry>, GitError> {
-    let output = crate::git::command::new_git_command()
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["worktree", "list", "--porcelain"])
-        .output()
-        .map_err(|err| GitError::GitUnavailable {
-            message: err.to_string(),
-        })?;
+    let output = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::ReadOnly,
+        repo,
+        false,
+        ["worktree", "list", "--porcelain"],
+    )?
+    .output()
+    .map_err(|err| GitError::GitUnavailable {
+        message: err.to_string(),
+    })?;
     if !output.status.success() {
         return Err(GitError::CommandFailed {
             command: "worktree-list",
@@ -150,8 +152,12 @@ pub fn add_worktree(
     branch_or_ref: &str,
     create_branch: bool,
 ) -> Result<(), GitError> {
-    let mut cmd = crate::git::command::new_git_command();
-    cmd.arg("-C").arg(repo.worktree_dir()).arg("worktree").arg("add");
+    let mut cmd = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::WorktreeMutating,
+        repo,
+        false,
+        ["worktree", "add"],
+    )?;
     if create_branch {
         cmd.arg("-b").arg(branch_or_ref).arg(target_path);
     } else {
@@ -176,8 +182,12 @@ pub fn lock_worktree(
     target_path: &Path,
     reason: Option<&str>,
 ) -> Result<(), GitError> {
-    let mut cmd = crate::git::command::new_git_command();
-    cmd.arg("-C").arg(repo.worktree_dir()).args(["worktree", "lock"]);
+    let mut cmd = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::WorktreeMutating,
+        repo,
+        false,
+        ["worktree", "lock"],
+    )?;
     if let Some(text) = reason {
         cmd.args(["--reason", text]);
     }
@@ -187,22 +197,24 @@ pub fn lock_worktree(
 
 /// Unlocks a previously locked linked worktree.
 pub fn unlock_worktree(repo: &GitCliRepo, target_path: &Path) -> Result<(), GitError> {
-    let mut cmd = crate::git::command::new_git_command();
-    cmd.arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["worktree", "unlock"])
-        .arg(target_path);
+    let mut cmd = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::WorktreeMutating,
+        repo,
+        false,
+        ["worktree", "unlock"],
+    )?;
+    cmd.arg(target_path);
     run_unit_cmd(cmd, "worktree-unlock")
 }
 
 /// Removes a linked worktree (`force == false` refuses removal when dirty modifications exist).
-pub fn remove_worktree(
-    repo: &GitCliRepo,
-    target_path: &Path,
-    force: bool,
-) -> Result<(), GitError> {
-    let mut cmd = crate::git::command::new_git_command();
-    cmd.arg("-C").arg(repo.worktree_dir()).args(["worktree", "remove"]);
+pub fn remove_worktree(repo: &GitCliRepo, target_path: &Path, force: bool) -> Result<(), GitError> {
+    let mut cmd = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::WorktreeMutating,
+        repo,
+        false,
+        ["worktree", "remove"],
+    )?;
     if force {
         cmd.arg("--force");
     }
@@ -212,10 +224,12 @@ pub fn remove_worktree(
 
 /// Prunes stale linked worktree metadata records.
 pub fn prune_worktrees(repo: &GitCliRepo) -> Result<(), GitError> {
-    let mut cmd = crate::git::command::new_git_command();
-    cmd.arg("-C")
-        .arg(repo.worktree_dir())
-        .args(["worktree", "prune"]);
+    let cmd = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::WorktreeMutating,
+        repo,
+        false,
+        ["worktree", "prune"],
+    )?;
     run_unit_cmd(cmd, "worktree-prune")
 }
 

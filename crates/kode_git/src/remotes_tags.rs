@@ -60,7 +60,11 @@ pub fn set_remote_url(
     fetch_url: &str,
     push_url: Option<&str>,
 ) -> Result<(), GitError> {
-    let _ = run_git(repo, &["remote", "set-url", name, fetch_url], "remote-set-url")?;
+    let _ = run_git(
+        repo,
+        &["remote", "set-url", name, fetch_url],
+        "remote-set-url",
+    )?;
     if let Some(push) = push_url {
         let _ = run_git(
             repo,
@@ -73,7 +77,11 @@ pub fn set_remote_url(
 
 /// Renames an existing remote cleanly.
 pub fn rename_remote(repo: &GitCliRepo, old_name: &str, new_name: &str) -> Result<(), GitError> {
-    let _ = run_git(repo, &["remote", "rename", old_name, new_name], "remote-rename")?;
+    let _ = run_git(
+        repo,
+        &["remote", "rename", old_name, new_name],
+        "remote-rename",
+    )?;
     Ok(())
 }
 
@@ -164,19 +172,28 @@ pub fn delete_local_tag(repo: &GitCliRepo, tag_name: &str) -> Result<(), GitErro
 
 /// Deletes a remote tag explicitly via `git push <remote> --delete <tag>`.
 pub fn delete_remote_tag(repo: &GitCliRepo, remote: &str, tag_name: &str) -> Result<(), GitError> {
-    let _ = run_git(repo, &["push", remote, "--delete", tag_name], "tag-delete-remote")?;
+    let _ = run_git(
+        repo,
+        &["push", remote, "--delete", tag_name],
+        "tag-delete-remote",
+    )?;
     Ok(())
 }
 
 fn run_git(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let output = crate::git::command::new_git_command()
-        .arg("-C")
-        .arg(repo.worktree_dir())
-        .args(args)
-        .output()
-        .map_err(|err| GitError::GitUnavailable {
-            message: err.to_string(),
-        })?;
+    let arguments = args
+        .iter()
+        .copied()
+        .map(std::ffi::OsString::from)
+        .collect::<Vec<_>>();
+    let op_kind = crate::git::isolation::classify_git_operation(&arguments);
+    let output = crate::git::isolation::GitCommandIsolation::build_command(
+        op_kind, repo, false, &arguments,
+    )?
+    .output()
+    .map_err(|err| GitError::GitUnavailable {
+        message: err.to_string(),
+    })?;
     if !output.status.success() {
         return Err(GitError::CommandFailed {
             command: label,

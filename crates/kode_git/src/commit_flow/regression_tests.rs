@@ -136,7 +136,13 @@ fn post_commit_symbolic_head_drift_pauses_auto_push() {
     must(stage_whole_files(&repo, &["file.txt"]));
 
     let preflight = must(capture_commit_preflight(&repo));
-    let result = must(commit_checked(&repo, &preflight, "feat: drift ref", false));
+    let result = must(commit_checked_with_hooks(
+        &repo,
+        &preflight,
+        "feat: drift ref",
+        CommitMode::Create,
+        true,
+    ));
     assert!(result.head_ref_drifted());
     assert!(!result.auto_push_allowed());
     assert!(
@@ -164,11 +170,12 @@ fn post_commit_parent_ancestry_drift_pauses_auto_push() {
     must(stage_whole_files(&repo, &["file.txt"]));
 
     let preflight = must(capture_commit_preflight(&repo));
-    let result = must(commit_checked(
+    let result = must(commit_checked_with_hooks(
         &repo,
         &preflight,
         "feat: drift parent",
-        false,
+        CommitMode::Create,
+        true,
     ));
     assert!(result.parent_drifted());
     assert!(!result.auto_push_allowed());
@@ -265,11 +272,12 @@ fn post_commit_same_tree_amend_with_rewritten_message_pauses_auto_push() {
     assert!(preflight.reflog_enabled());
     assert!(preflight.reflog_count().is_some_and(|count| count >= 1));
 
-    let result = must(commit_checked(
+    let result = must(commit_checked_with_hooks(
         &repo,
         &preflight,
         "feat: original message",
-        false,
+        CommitMode::Create,
+        true,
     ));
     // Same tree, same parents, same symbolic branch — only reflog count and message prove drift.
     assert!(!result.tree_modified_by_hook());
@@ -304,7 +312,13 @@ fn post_commit_same_tree_same_message_amend_detected_by_reflog() {
     must(stage_whole_files(&repo, &["file.txt"]));
 
     let preflight = must(capture_commit_preflight(&repo));
-    let result = must(commit_checked(&repo, &preflight, "feat: exact", false));
+    let result = must(commit_checked_with_hooks(
+        &repo,
+        &preflight,
+        "feat: exact",
+        CommitMode::Create,
+        true,
+    ));
     assert!(!result.tree_modified_by_hook());
     assert!(!result.head_ref_drifted());
     assert!(!result.parent_drifted());
@@ -382,11 +396,12 @@ fn reflog_disabled_pauses_auto_push_and_still_detects_message_drift() {
     temp.write("file.txt", b"v3\n");
     must(stage_whole_files(&repo, &["file.txt"]));
     let drift_preflight = must(capture_commit_preflight(&repo));
-    let drift_result = must(commit_checked(
+    let drift_result = must(commit_checked_with_hooks(
         &repo,
         &drift_preflight,
         "feat: original",
-        false,
+        CommitMode::Create,
+        true,
     ));
     assert!(drift_result.reflog_drifted());
     assert!(drift_result.message_drifted());

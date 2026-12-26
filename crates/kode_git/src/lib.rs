@@ -18,36 +18,39 @@ pub mod branch_prefs;
 pub mod changelist;
 pub mod commit_flow;
 pub mod commit_ops;
+pub mod config_audit;
 pub mod diff;
 pub mod diff_engine;
 pub mod discard_backup;
+#[cfg(test)]
+mod e5_tests;
 pub mod git;
 pub mod graph;
 pub mod graph_lanes;
 pub mod image_diff;
 pub mod intraline_diff;
+#[cfg(test)]
+mod isolation_tests;
 pub mod log_graph;
 pub mod merge;
 pub mod multi_repo;
+#[cfg(test)]
+mod p7_git_tests;
 pub mod push_preview;
 pub mod rebase;
 pub mod redact;
 pub mod remotes_tags;
 pub mod service;
 pub mod stash;
-pub mod trust;
-pub mod watcher;
-pub mod worktree;
-#[cfg(test)]
-mod e5_tests;
-#[cfg(test)]
-mod p7_git_tests;
 #[cfg(test)]
 mod tests_wp_e1;
-#[cfg(test)]
-mod wp_e3_tests;
+pub mod trust;
+pub mod watcher;
 #[cfg(test)]
 mod workflow_tests;
+pub mod worktree;
+#[cfg(test)]
+mod wp_e3_tests;
 
 pub use blame::{
     BLAME_IDLE_REFRESH_MS, BlameLineInfo, LiveBlameCache, MAX_BLAME_FILE_BYTES, MAX_BLAME_LINES,
@@ -57,10 +60,15 @@ pub use branch_prefs::{
     BRANCH_PREFS_FILENAME, BranchGroup, BranchPrefs, RECENT_BRANCH_CAP, SmartCheckoutPlan,
     group_branch_prefix, score_branch_query,
 };
+#[allow(
+    deprecated,
+    reason = "Wave 1B-App still imports the legacy isolated status helper"
+)]
+pub use commit_ops::safe_repo_status_isolated;
 pub use commit_ops::{
-    FileHistoryEntry, HistoryMutationOutcome, abort_cherry_pick, abort_revert,
-    cherry_pick_commit, compare_commits_diff, diff_branches, file_history,
-    resolve_default_base_branch, revert_commit, safe_repo_status_isolated, stage_single_hunk,
+    FileHistoryEntry, HistoryMutationOutcome, abort_cherry_pick, abort_revert, cherry_pick_commit,
+    compare_commits_diff, diff_branches, file_history, resolve_default_base_branch, revert_commit,
+    stage_single_hunk,
 };
 pub use remotes_tags::{
     RemoteEntry, TagEntry, add_remote, checkout_tag, create_tag, delete_local_tag,
@@ -79,6 +87,15 @@ pub use worktree::{
 pub use changelist::{
     CHANGELISTS_FILE_NAME, Changelist, ChangelistStore, CommitPanelMode, DEFAULT_CHANGELIST_ID,
 };
+pub use commit_flow::{
+    BranchEntry, BranchList, ChangeTreeEntry, CommitMode, CommitPreflightSnapshot, CommitResult,
+    FolderStateSummary, PushOutcome, RepoOpState, StageCheckState, UpdateOutcome,
+    aggregate_folder_states, aggregate_states, build_change_entries, capture_commit_preflight,
+    checkout_branch, commit_checked, commit_checked_with_hooks, create_branch,
+    detect_repo_op_state, list_branches, push_commit_oid, resolve_default_push_target,
+    stage_folder, stage_whole_files, status_entry_stage_state, unstage_folder, unstage_whole_files,
+    update_project,
+};
 pub use discard_backup::{
     BACKUP_MANIFEST_FILE, DISCARD_BACKUPS_DIR_NAME, DiscardBackupEntry, DiscardBackupManifest,
     DiscardBackupStore, MAX_DISCARD_BACKUPS,
@@ -88,14 +105,6 @@ pub use push_preview::{
     UndoCommitInputs, UndoLastCommitPlan, plan_push_execution, plan_undo_last_commit,
     summarize_push_previews,
 };
-pub use commit_flow::{
-    BranchEntry, BranchList, ChangeTreeEntry, CommitPreflightSnapshot, CommitResult,
-    FolderStateSummary, PushOutcome, RepoOpState, StageCheckState, UpdateOutcome,
-    aggregate_folder_states, aggregate_states, build_change_entries, capture_commit_preflight,
-    checkout_branch, commit_checked, create_branch, detect_repo_op_state, list_branches,
-    push_commit_oid, resolve_default_push_target, stage_folder, stage_whole_files,
-    status_entry_stage_state, unstage_folder, unstage_whole_files, update_project,
-};
 
 pub use diff::{
     BuiltLinePatch, DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary,
@@ -103,31 +112,25 @@ pub use diff::{
     SelectableDiffLine, SideBySideRowSource, SideBySideView, build_line_patch,
     collect_selectable_lines, detect_eol, revert_hunk, stage_hunk,
 };
-pub use image_diff::{
-    ImageDiffMode, ImageDiffSnapshot, ImageFormat, ImageMetadata, is_image_path,
-};
-pub use merge::{
-    ConflictChunkState, ConflictResolution, InlineConflictSpan, MergeChunk, MergeConflictAction,
-    MergetoolArgs, ThreeWayMergeState, find_inline_conflicts,
-};
 pub use diff_engine::{
     ConnectorKind, DiffAnchorPoint, DiffCompareMode, DiffConnectorBand, DiffDocument,
     DiffEngineError, DiffFoldMeta, DiffRowId, DiffScrollMap, DiffViewLayout, DiffViewRow,
     DiffWhitespacePolicy, compute_repo_diff_document, compute_visible_connectors,
 };
 pub use git::{
-    GIT_COMMIT_TIMEOUT, GIT_OPERATION_TIMEOUT, GIT_SHOW_TIMEOUT, GIT_STATUS_TIMEOUT,
-    GitBranchInfo, GitChangeEntry, GitCliRepo, GitCommitOutcome, GitConflictEntry, GitDiffKind,
-    GitDiffSnapshot, GitError, GitFileMode, GitHeadState, GitObjectId, GitSnapshotIdentity,
-    GitStatusCode, GitStatusEntry, GitStatusSnapshot, GitSubmoduleState, IgnoredEntries,
-    IndexFingerprint, ObjectFormat, RepoId, RepoInfo, RepoLocation, RepoRegistry,
-    StageHunkTransaction, UnstageHunkTransaction, timeout_for_command,
+    GIT_COMMIT_TIMEOUT, GIT_OPERATION_TIMEOUT, GIT_SHOW_TIMEOUT, GIT_STATUS_TIMEOUT, GitBranchInfo,
+    GitChangeEntry, GitCliRepo, GitCommitOutcome, GitConflictEntry, GitDiffKind, GitDiffSnapshot,
+    GitError, GitFileMode, GitHeadState, GitObjectId, GitSnapshotIdentity, GitStatusCode,
+    GitStatusEntry, GitStatusSnapshot, GitSubmoduleState, IgnoredEntries, IndexFingerprint,
+    ObjectFormat, RepoId, RepoInfo, RepoLocation, RepoRegistry, StageHunkTransaction,
+    UnstageHunkTransaction, timeout_for_command,
 };
 pub use graph::{CommitEdge, CommitGraph, CommitNode, PositionedCommit, build_commit_graph};
 pub use graph_lanes::{
     GraphEdgeKey, GraphRowLayout, LaneAllocatorState, LogicalLaneState, MAX_VISIBLE_LANES,
     compute_commit_graph_lanes,
 };
+pub use image_diff::{ImageDiffMode, ImageDiffSnapshot, ImageFormat, ImageMetadata, is_image_path};
 pub use intraline_diff::{IntralineSpan, MAX_INTRALINE_BYTES, compute_intraline_diff};
 pub use log_graph::{
     CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, CommitHandleMap,
@@ -140,6 +143,10 @@ pub use log_graph::{
     load_selection_history, load_stream_page, merge_commit_refs, next_doubling_batch,
     parse_stream_log_nul, redact_sensitive_text, should_prefetch_more,
 };
+pub use merge::{
+    ConflictChunkState, ConflictResolution, InlineConflictSpan, MergeChunk, MergeConflictAction,
+    MergetoolArgs, ThreeWayMergeState, find_inline_conflicts,
+};
 pub use rebase::{
     RebaseAction, RebaseError, RebaseOutcome, RebasePlan, RebasePlanItem,
     apply_sequence_editor_file, create_reset_backup_ref, detect_pushed_oids, detect_rebase_paused,
@@ -147,6 +154,13 @@ pub use rebase::{
 };
 
 pub use askpass::{AskpassBridge, AskpassPrompt, AskpassResponse, AskpassSecret};
+pub use config_audit::{
+    ConfigAudit, GitConfigAudit, GitConfigFinding, GitRepoSafety, audit_repo_config,
+};
+pub use git::isolation::{
+    GitCommandIsolation, GitCommandRepository, GitConfigBlockReason, GitOpKind,
+};
+pub use kode_buffer::DocumentRevision;
 pub use multi_repo::{
     MultiRepoRegistry, ResolvedGitDirs, discover_repos, resolve_git_dirs,
     resolve_git_dirs_in_ancestors,
@@ -157,12 +171,17 @@ pub use service::{
     STALE_INDEX_LOCK_SECS, SharedGitService, inspect_index_lock_at, is_index_lock_error,
     retry_on_index_lock,
 };
-pub use trust::{RepoTrustState, TrustFinding, audit_common_dir_config, audit_config_str, safe_readonly_git_args};
+#[allow(
+    deprecated,
+    reason = "Wave 1B-App still imports this transition compatibility surface"
+)]
+pub use trust::{
+    RepoTrustState, TrustFinding, audit_common_dir_config, audit_config_str, safe_readonly_git_args,
+};
 pub use watcher::{
     LOG_RELOAD_COALESCE_MS, STATUS_RECHECK_MS, SUMMARY_BATCH, WATCH_COALESCE_MS, WatchActions,
     WatchCoalescer, WatcherHealth,
 };
-pub use kode_buffer::DocumentRevision;
 
 /// Git diff display layout mode (`#[non_exhaustive]` reserves room for future three-way merge conflict views).
 #[non_exhaustive]
