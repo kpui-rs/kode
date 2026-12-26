@@ -402,3 +402,7 @@ common-close-wal-lag = WAL revision { $old } is not durable through revision { $
 common-close-terminal-active = Terminal session { $id } ({ $detail }) is still active or uncertain.
 common-close-unsavable-tabs = { $count } untitled or Welcome tab(s) cannot be saved automatically; discard or cancel
 common-term-error = Terminal error: { $reason }
+ops-safe-mode-title = Safe Mode Active
+ops-safe-mode-body = Custom user themes and plugin auto-activation are skipped for this session.
+ops-corrupt-backup-title = Settings Recovered
+ops-corrupt-backup-body = Corrupt config preserved at { $path }; defaults restored.

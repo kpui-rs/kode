@@ -74,6 +74,27 @@ pub(crate) fn emit_notifications_drawer(
                 &[("count", kode_core::i18n::ArgValue::Int(unread as i64))],
             );
             writer.text_styled(root.child(2), context.styles.text.title, &header);
+            let fb = &context.routes.feedback;
+            let mark_lbl = crate::workbench_app::i18n::tr("common-notif-mark-read");
+            let clear_lbl = crate::workbench_app::i18n::tr("common-notif-clear");
+            writer.container(root.child(4), context.styles.shell.frame.fit_row, |writer| {
+                crate::workbench_app::emit::common::text_button(
+                    writer,
+                    root.child(5),
+                    context.styles.shell.controls.button_for(&mark_lbl, false),
+                    &mark_lbl,
+                    context.styles.text.muted,
+                    fb.bind(crate::workbench_app::messages::feedback::FeedbackMsg::MarkNotificationsRead.encode()),
+                );
+                crate::workbench_app::emit::common::text_button(
+                    writer,
+                    root.child(6),
+                    context.styles.shell.controls.button_for(&clear_lbl, false),
+                    &clear_lbl,
+                    context.styles.text.muted,
+                    fb.bind(crate::workbench_app::messages::feedback::FeedbackMsg::ClearNotifications.encode()),
+                );
+            });
             let items = store.filtered_history();
             if items.is_empty() {
                 let empty = crate::workbench_app::i18n::tr("common-notif-history-empty");

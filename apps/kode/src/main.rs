@@ -190,7 +190,12 @@ fn launch_gui(
     }
     crash::install_panic_hook(kode_core::workbench::resolve_user_data_dir());
     if params.safe_mode {
-        let _ = ops_recovery::LogRingBuffer::default();
+        ops_recovery::set_safe_mode(true);
+        ops_recovery::record_log(
+            ops_recovery::LogLevel::Info,
+            "safe-mode",
+            "Safe mode enabled: skipping custom themes and plugins",
+        );
     }
     if !params.new_window
         && let Some(profile_dir) = kode_core::workbench::resolve_user_data_dir()

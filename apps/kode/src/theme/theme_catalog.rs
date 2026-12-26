@@ -74,6 +74,19 @@ impl ThemeCatalogSnapshot {
     /// Loads externalized themes from `asset_dir` when present, gracefully falling back to
     /// embedded JSONC (and then compiled presets) so missing or corrupt assets never block startup.
     pub(crate) fn load_with_assets(asset_dir: Option<&Path>, user_dir: Option<&Path>) -> Self {
+        Self::load_with_assets_and_safe_mode(
+            asset_dir,
+            user_dir,
+            crate::ops_recovery::is_safe_mode(),
+        )
+    }
+
+    /// Loads built-in and optional user themes using an explicit `safe_mode` flag.
+    pub(crate) fn load_with_assets_and_safe_mode(
+        asset_dir: Option<&Path>,
+        user_dir: Option<&Path>,
+        safe_mode: bool,
+    ) -> Self {
         let mut snapshot = Self::default();
         for id in KodeThemeId::ALL {
             let disk_palette = asset_dir
@@ -103,7 +116,8 @@ impl ThemeCatalogSnapshot {
                 },
             );
         }
-        if let Some(dir) = user_dir
+        if !safe_mode
+            && let Some(dir) = user_dir
             && dir.is_dir()
         {
             load_user_themes_dir(dir, &mut snapshot);
