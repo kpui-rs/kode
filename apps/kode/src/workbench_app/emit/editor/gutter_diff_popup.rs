@@ -46,20 +46,21 @@ pub(crate) fn emit(
     writer.container(node, context.styles.shell.dock.commit_footer, |w| {
         w.container(node.child(1), context.styles.shell.frame.fit_row, |hw| {
             hw.text_styled(node.child(2), context.styles.text.dim, &counter);
-            for (idx, (label, act)) in [
-                ("Prev", actions.prev_hunk),
-                ("Next", actions.next_hunk),
-                ("Revert", actions.revert_hunk),
-                ("Show Full Diff", actions.show_full_diff),
+            for (idx, (label_key, act)) in [
+                ("git-hunk-prev", actions.prev_hunk),
+                ("git-hunk-next", actions.next_hunk),
+                ("git-hunk-revert", actions.revert_hunk),
+                ("git-hunk-show-full-diff", actions.show_full_diff),
             ]
             .into_iter()
             .enumerate()
             {
                 if let Some(bound) = act {
                     let btn = node.child(10 + idx as u64);
+                    let label = crate::workbench_app::i18n::tr(label_key);
                     hw.begin_container(btn, context.styles.shell.controls.header_icon_button);
                     hw.on_click(bound);
-                    hw.text_static(btn.child(1), context.styles.text.body, label);
+                    hw.text_styled(btn.child(1), context.styles.text.body, &label);
                     hw.end();
                 }
             }
@@ -73,4 +74,16 @@ pub(crate) fn emit(
             w.text_styled(node.child(200 + idx as u64), context.styles.text.accent, &line);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gutter_popup_width_clamps_to_blueprint_bounds() {
+        assert_eq!(compute_popup_width_px(300.0), GUTTER_POPUP_MIN_WIDTH_PX);
+        assert_eq!(compute_popup_width_px(1200.0), GUTTER_POPUP_MAX_WIDTH_PX);
+        assert!((compute_popup_width_px(500.0) - 452.0).abs() < f32::EPSILON);
+    }
 }
