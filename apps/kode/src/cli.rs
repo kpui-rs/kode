@@ -435,11 +435,7 @@ pub(crate) fn try_forward_to_existing_instance(
     {
         return Ok(false);
     }
-    let Some(port) = obj
-        .get("port")
-        .and_then(JsonValue::as_u64)
-        .and_then(|p| u16::try_from(p).ok())
-    else {
+    let Some(port) = obj.get("port").and_then(JsonValue::as_u64).and_then(|p| u16::try_from(p).ok()) else {
         return Ok(false);
     };
     let Some(token) = obj.get("token").and_then(JsonValue::as_str) else {
