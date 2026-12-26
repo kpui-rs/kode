@@ -4,7 +4,7 @@
 //! Caret-flip geometry, Signature Help, Peek Definition/References (`260px`), and Rename preview dialog.
 
 use kpui::kit::Anchored;
-use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, Point, Px, Route, Size, SlotWriter};
+use kpui::prelude::{BoundAction, Point, Px, Route, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, key, text_button};
 use super::LspPopupStyles;
@@ -95,16 +95,7 @@ pub(crate) fn emit_peek_popup(
     let node = key("kode/lsp/peek");
     writer.begin_container(node, styles.card);
     writer.on_click(command_action(context, Command::Noop));
-    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
-    if let Ok(ov) = LayoutOverride::new_checked(
-        0.0,
-        PEEK_CARD_HEIGHT_PX,
-        0.0,
-        0.0,
-        LayoutOverrideFlags::FIXED_H,
-    ) {
-        writer.set_layout_override(ov);
-    }
+    Anchored::apply_fixed_height(writer, origin.x.0, origin.y.0, PEEK_CARD_HEIGHT_PX);
     writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
         writer.text_styled(node.child(1).child(1), context.styles.text.title, &state.title);
         let close_label = crate::workbench_app::i18n::tr("common-close");
