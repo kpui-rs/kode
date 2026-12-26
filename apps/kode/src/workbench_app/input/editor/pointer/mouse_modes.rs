@@ -162,6 +162,7 @@ pub(crate) fn apply_column_selection_to_state(
 ) {
     let ((first_line, last_line), (left_col, right_col)) = col_sel.rect();
     let mut carets = Vec::new();
+    let mut extra_selections = Vec::new();
     let mut primary_range = None;
     {
         let Ok(controller) = state.controller.try_borrow() else {
@@ -192,6 +193,9 @@ pub(crate) fn apply_column_selection_to_state(
                 primary_range = Some((anchor, head));
             } else {
                 carets.push(head);
+                if abs_left < abs_right {
+                    extra_selections.push((abs_left, abs_right));
+                }
             }
         }
     }
@@ -203,6 +207,7 @@ pub(crate) fn apply_column_selection_to_state(
     carets.sort_unstable();
     carets.dedup();
     state.shell.w6.editor_extra_carets = carets;
+    state.shell.w6.editor_extra_selections = extra_selections;
     state.shell.w6.multi_cursor_count = 1 + state.shell.w6.editor_extra_carets.len();
 }
 

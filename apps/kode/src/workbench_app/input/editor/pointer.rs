@@ -92,6 +92,9 @@ impl PointerSelectionState {
         Self::default()
     }
 
+    /// Returns whether a standard drag selection gesture is active.
+    pub(crate) const fn is_dragging_any(&self) -> bool { self.dragging }
+
     /// Returns whether a drag selection gesture is currently active.
     #[cfg(test)]
     pub(crate) const fn is_dragging(&self) -> bool {
@@ -210,16 +213,15 @@ impl PointerSelectionState {
     }
 
     /// Computes Winc-style distance-scaled edge auto-scroll line delta (`6..=120 lines/s`).
-    pub(crate) fn edge_scroll_step(
-        &mut self,
-        now_ms: u64,
-        pointer_y: f32,
-        viewport_top: f32,
-        viewport_bottom: f32,
-    ) -> i64 {
-        if !self.dragging || !pointer_y.is_finite() || viewport_bottom <= viewport_top {
-            return 0;
-        }
+    #[cfg(test)]
+    pub(crate) fn edge_scroll_step(&mut self, now_ms: u64, pointer_y: f32, viewport_top: f32, viewport_bottom: f32) -> i64 {
+        let row_h = crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
+        self.edge_scroll_step_with_row_h(now_ms, pointer_y, viewport_top, viewport_bottom, row_h)
+    }
+
+    /// Computes edge auto-scroll delta using the active editor `row_h` in logical pixels.
+    pub(crate) fn edge_scroll_step_with_row_h(&mut self, now_ms: u64, pointer_y: f32, viewport_top: f32, viewport_bottom: f32, row_h: f32) -> i64 {
+        if !self.dragging || !pointer_y.is_finite() || viewport_bottom <= viewport_top { return 0; }
         let elapsed_ms = match self.last_edge_scroll_ms {
             None => { self.last_edge_scroll_ms = Some(now_ms); EDGE_SCROLL_INTERVAL_MS }
             Some(prev) => {
@@ -228,10 +230,7 @@ impl PointerSelectionState {
                 self.last_edge_scroll_ms = Some(now_ms); dt
             }
         };
-        let row_h = crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
-        let frac = mouse_modes::compute_edge_scroll_lines(
-            pointer_y, viewport_top, viewport_bottom, EDGE_SCROLL_MARGIN_PX, row_h, elapsed_ms,
-        );
+        let frac = mouse_modes::compute_edge_scroll_lines(pointer_y, viewport_top, viewport_bottom, EDGE_SCROLL_MARGIN_PX, row_h, elapsed_ms);
         if frac == 0.0 { self.last_edge_scroll_ms = None; 0 }
         else if frac.abs() < 1.0 { if frac > 0.0 { 1 } else { -1 } }
         else { frac.round() as i64 }
@@ -381,11 +380,15 @@ pub(crate) fn handle_pointer_move(
         return CaptureRequest::Keep;
     };
     if let Some(bounds) = viewport_bounds {
-        let scroll_delta = pointer.edge_scroll_step(
+        let row_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(
+            state.shell.settings.v5.font_config.size_px,
+        ));
+        let scroll_delta = pointer.edge_scroll_step_with_row_h(
             now_ms,
             pt.y.0,
             bounds.origin.y.0,
             bounds.origin.y.0 + bounds.size.height.0,
+            row_h,
         );
         if scroll_delta != 0
             && let Ok(mut controller) = state.controller.try_borrow_mut()

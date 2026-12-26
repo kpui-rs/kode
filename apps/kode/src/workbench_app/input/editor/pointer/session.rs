@@ -27,14 +27,18 @@ pub(crate) fn sync_secondary_carets_to_shell(
     state.shell.w6.multi_cursor_count = 1 + pointer.secondary_carets.len();
 }
 
-/// Clears all `Alt+Click` secondary carets from both pointer state and rendered shell state.
+/// Clears all `Alt+Click` secondary carets and column fills from pointer and rendered shell state.
 pub(crate) fn clear_secondary_carets(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
 ) {
-    if !pointer.secondary_carets.is_empty() || !state.shell.w6.editor_extra_carets.is_empty() {
+    if !pointer.secondary_carets.is_empty()
+        || !state.shell.w6.editor_extra_carets.is_empty()
+        || !state.shell.w6.editor_extra_selections.is_empty()
+    {
         pointer.secondary_carets.clear();
         state.shell.w6.editor_extra_carets.clear();
+        state.shell.w6.editor_extra_selections.clear();
         state.shell.w6.multi_cursor_count = 1;
     }
 }
@@ -252,7 +256,9 @@ pub(crate) fn try_smooth_editor_wheel(
     {
         return None;
     }
-    let row_h = f64::from(crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX);
+    let row_h = f64::from(crate::workbench_app::shell_state::code_font_line_height_px(
+        state.shell.settings.v5.font_config.size_px,
+    ));
     let dy_px = super::wheel_inertia::smooth_wheel_delta_px(delta_y, row_h);
     pointer.inertia.add_impulse(dy_px, now_ms);
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
@@ -296,6 +302,31 @@ pub(crate) fn poll_wheel_inertia(
     state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
     state.shell.w6.editor_scroll_sub_line_px = next_sub;
     changed
+}
+
+/// Advances viewport-edge auto-scroll during `IdleTimeout` while drag pointer sits motionless.
+pub(crate) fn poll_edge_scroll(
+    state: &mut WorkbenchState,
+    pointer: &mut PointerSelectionState,
+    ctx: &kpui::prelude::EventCtx<'_>,
+    now_ms: u64,
+) -> bool {
+    if !pointer.is_dragging_any() { return false; }
+    let Some(pt) = state.shell.w6.last_pointer_pos else { return false; };
+    let Some(bounds) = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(super::EDITOR_SURFACE_KEY)) else {
+        return false;
+    };
+    let row_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(
+        state.shell.settings.v5.font_config.size_px,
+    ));
+    let delta = pointer.edge_scroll_step_with_row_h(now_ms, pt.y.0, bounds.origin.y.0, bounds.origin.y.0 + bounds.size.height.0, row_h);
+    if delta == 0 { return false; }
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.scroll_active_vertical(delta);
+        state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+        return true;
+    }
+    false
 }
 
 /// Handles Phase 7 `Ctrl+Click` multi-cursor, `Alt+Drag` column/box selection, and
@@ -406,9 +437,10 @@ pub(crate) fn try_p7_pointer_move(
         return Some(kpui::prelude::CaptureRequest::Keep);
     }
     if let Some(mut drag) = pointer.move_text_drag {
+        let was_moving = drag.moving;
         if let Some(byte_offset) = super::hit::resolve_doc_byte(state, target) {
             let _ = drag.update(pt, byte_offset);
-            if drag.moving && state.window_id.is_defined() {
+            if !was_moving && drag.moving && state.window_id.is_defined() {
                 state.pending_commands.push(
                     kpui::platform::PlatformCommand::SetCursor {
                         window: state.window_id,

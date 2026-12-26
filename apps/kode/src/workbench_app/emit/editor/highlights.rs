@@ -100,6 +100,7 @@ impl HighlightBudget {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LineOverlayRanges<'a> {
     pub(crate) selection: Option<(u64, u64)>,
+    pub(crate) extra_selections: &'a [(u64, u64)],
     pub(crate) selection_focused: bool,
     pub(crate) word_occurrence: Option<&'a str>,
     pub(crate) find_matches: &'a [(u64, u64)],
@@ -221,44 +222,19 @@ pub(crate) fn compute_slice_highlights(
         }
     }
     for &(start, end) in overlays.find_matches {
-        push_doc_range(
-            &mut raw,
-            start,
-            end,
-            doc_slice_start,
-            doc_slice_end,
-            HighlightLayer::FindAll,
-        );
+        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::FindAll);
     }
     if let Some((start, end)) = overlays.active_find {
-        push_doc_range(
-            &mut raw,
-            start,
-            end,
-            doc_slice_start,
-            doc_slice_end,
-            HighlightLayer::FindActive,
-        );
+        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::FindActive);
     }
     if let Some((start, end)) = overlays.bracket_pair {
-        push_bracket_range(
-            &mut raw,
-            start,
-            end,
-            doc_slice_start,
-            doc_slice_end,
-            slice_text,
-        );
+        push_bracket_range(&mut raw, start, end, doc_slice_start, doc_slice_end, slice_text);
     }
     if let Some((start, end)) = overlays.selection {
-        push_doc_range(
-            &mut raw,
-            start,
-            end,
-            doc_slice_start,
-            doc_slice_end,
-            HighlightLayer::Selection,
-        );
+        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::Selection);
+    }
+    for &(start, end) in overlays.extra_selections {
+        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::Selection);
     }
     for diag in overlays.diagnostics {
         if diag.line != line.number || !paths_match(&diag.path, overlays.active_path) {

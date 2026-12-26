@@ -121,6 +121,8 @@ fn alt_drag_column_selection_projects_rectangular_carets() {
     );
     // Line 1 ends at col 5 (byte 5); short line 2 clamps at byte 7+2=9.
     assert_eq!(state.shell.w6.editor_extra_carets, vec![5, 9]);
+    // Non-head line 1 keeps its rectangular highlight span (2..5); clamped line 2 has no width.
+    assert_eq!(state.shell.w6.editor_extra_selections, vec![(2, 5)]);
     let _ = fs::remove_dir_all(&dir);
 }
 

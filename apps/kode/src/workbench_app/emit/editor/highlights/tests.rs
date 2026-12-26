@@ -219,6 +219,7 @@ fn selection_focus_switches_between_active_and_inactive_styles() {
         0,
         LineOverlayRanges {
             selection: Some((4, 15)),
+            extra_selections: &[(18, 29)],
             selection_focused: true,
             word_occurrence: Some("application"),
             ..LineOverlayRanges::default()
@@ -227,7 +228,7 @@ fn selection_focus_switches_between_active_and_inactive_styles() {
         64,
     );
     assert!(focused.iter().any(|h| h.start_byte() == 4 && h.end_byte() == 15 && h.style() == styles.selection_bg));
-    assert!(focused.iter().any(|h| h.start_byte() == 18 && h.end_byte() == 29 && h.style() == styles.word_occurrence_bg));
+    assert!(focused.iter().any(|h| h.start_byte() == 18 && h.end_byte() == 29 && h.style() == styles.selection_bg));
 
     let unfocused = compute_slice_highlights(
         &line,
@@ -243,6 +244,7 @@ fn selection_focus_switches_between_active_and_inactive_styles() {
         64,
     );
     assert!(unfocused.iter().any(|h| h.start_byte() == 4 && h.end_byte() == 15 && h.style() == styles.selection_inactive_bg));
+    assert!(unfocused.iter().any(|h| h.start_byte() == 18 && h.end_byte() == 29 && h.style() == styles.word_occurrence_bg));
     assert!(!unfocused.iter().any(|h| h.style() == styles.selection_bg));
 }
 
