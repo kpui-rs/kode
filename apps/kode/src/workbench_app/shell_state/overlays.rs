@@ -98,6 +98,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) editor_preferred_x_px: Option<f64>,
     pub(crate) keymap_preset: crate::workbench_app::picker::KeymapPreset,
     pub(crate) keymap_override_count: usize,
+    pub(crate) keymap_overrides: Vec<crate::workbench_app::picker::key_recorder::RecordedBinding>,
     pub(crate) git_gutter: Option<crate::workbench_app::emit::editor::GitGutterSnapshot>,
     pub(crate) git_gutter_path: Option<String>,
     pub(crate) git_gutter_sync: crate::workbench_app::emit::editor::gutter_diff::GutterAsyncState,

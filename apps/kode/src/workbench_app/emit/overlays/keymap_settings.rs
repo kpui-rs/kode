@@ -16,6 +16,141 @@ use crate::workbench_app::picker::{
 #[allow(unused_imports, reason = "Used by full Keys table during Wave F integration")]
 pub(crate) use crate::workbench_app::chrome::tokens::KEYMAP_TABLE_ROW_H_PX;
 
+/// Canonical shortcut rows surfaced on the Settings `Keys` page with inline `Record` triggers.
+pub(crate) const RECORDABLE_SHORTCUT_IDS: &[&str] = &[
+    "search.everywhere",
+    "quickopen.actions",
+    "quickopen.files",
+    "view.settings",
+    "file.close_tab",
+    "view.toggle_left_dock",
+    "git.log",
+];
+
+/// Converts live `kode_core::keymap` conflicts for `preset` plus user overrides into view rows.
+#[must_use]
+pub(crate) fn conflicts_for_preset(
+    preset: KeymapPreset,
+    overrides: &[crate::workbench_app::picker::key_recorder::RecordedBinding],
+) -> Vec<kode_core::workbench::KeymapConflict> {
+    let core_preset =
+        crate::workbench_app::quick_open::commands_catalog::core_preset_id(preset);
+    let (mut bindings, _) = kode_core::keymap::switch_keymap_preset(core_preset);
+    for ov in overrides {
+        if let Some(chord) = kode_core::keymap::parse_chord(&ov.chord) {
+            bindings.push(kode_core::keymap::KeyBinding {
+                chord,
+                action: ov.action_id.clone(),
+                when: if ov.when.trim().is_empty() {
+                    None
+                } else {
+                    kode_core::commands::WhenExpr::parse(&ov.when).ok()
+                },
+                source: kode_core::keymap::BindingSource::User,
+                negated: false,
+            });
+        }
+    }
+    kode_core::keymap::detect_keymap_conflicts(&bindings)
+        .into_iter()
+        .map(|c| kode_core::workbench::KeymapConflict {
+            kind: kode_core::workbench::KeymapConflictKind::ExactDuplicate,
+            left_command: c.action_a,
+            right_command: c.action_b,
+            left_sequence: c.chord.clone(),
+            right_sequence: c.chord,
+        })
+        .collect()
+}
+
+/// Emits the preset-synced recordable shortcut rows inside the Settings `Keys` card.
+pub(crate) fn emit_shortcut_rows(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: NodeKey,
+) {
+    let preset = context.shell.w6.keymap_preset;
+    let sc = |id: &str| -> String {
+        if let Some(ov) = context
+            .shell
+            .w6
+            .keymap_overrides
+            .iter()
+            .find(|b| b.action_id == id)
+        {
+            return ov.chord.clone();
+        }
+        crate::workbench_app::quick_open::commands_catalog::preset_shortcut_for_command(preset, id)
+    };
+    let rows = [
+        (0_u64, 11_u64, "common-settings-sc-everywhere", "search.everywhere"),
+        (1_u64, 12_u64, "common-settings-sc-actions", "quickopen.actions"),
+        (2_u64, 13_u64, "common-settings-sc-files", "quickopen.files"),
+        (3_u64, 14_u64, "common-settings-sc-settings", "view.settings"),
+        (4_u64, 15_u64, "common-settings-sc-close-tab", "file.close_tab"),
+    ];
+    for (rec_idx, child_id, label_key, cmd_id) in rows {
+        let chord = sc(cmd_id);
+        emit_recordable_shortcut_row(
+            writer,
+            context,
+            parent.child(child_id),
+            &crate::workbench_app::i18n::tr(label_key),
+            &chord,
+            cmd_id,
+            context.routes.w10.open_key_recorder.bind(rec_idx),
+        );
+    }
+    let dock_pair = format!("{} / {}", sc("view.toggle_left_dock"), sc("git.log"));
+    super::settings::emit_info_row_pub(
+        writer,
+        context,
+        parent.child(18),
+        &crate::workbench_app::i18n::tr("common-settings-sc-docks"),
+        &dock_pair,
+    );
+    super::settings::emit_info_row_pub(
+        writer,
+        context,
+        parent.child(19),
+        &crate::workbench_app::i18n::tr("common-settings-sc-dismiss"),
+        "Esc",
+    );
+}
+
+/// Emits one keybinding row displaying the effective chord and a clickable `Record` button.
+pub(crate) fn emit_recordable_shortcut_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    chord: &str,
+    cmd_id: &str,
+    on_record: BoundAction,
+) {
+    writer.container(node, context.styles.shell.settings.quota_row, |w| {
+        w.text_styled(node.child(1), context.styles.text.muted, label);
+        w.container(
+            node.child(2),
+            context.styles.shell.settings.header_group,
+            |w| {
+                w.text_styled(node.child(3), context.styles.text.body, chord);
+                let btn = node.child(4);
+                let btn_lbl = crate::workbench_app::i18n::tr("settings-keymap-record-btn");
+                let a11y_lbl = crate::workbench_app::i18n::tr_args(
+                    "settings-keymap-record-a11y",
+                    &[("id", kode_core::i18n::ArgValue::Str(cmd_id))],
+                );
+                w.begin_container(btn, context.styles.shell.settings.compact_btn);
+                w.on_click(on_record);
+                w.a11y(kpui::prelude::SemanticRole::Button, &a11y_lbl);
+                w.text_styled(btn.child(1), context.styles.text.accent, &btn_lbl);
+                w.end();
+            },
+        );
+    });
+}
+
 /// Optional route hooks for the `Keys` settings page preset switcher and importers.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct KeymapSettingsRoutes {

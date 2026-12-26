@@ -70,6 +70,9 @@ pub(crate) enum W10Msg {
     MinimapJumpLine(u64),
     SelectKeymapPreset(u64),
     ResetKeymapOverrides,
+    OpenKeyRecorder(u64),
+    ConfirmKeyRecorder,
+    CancelKeyRecorder,
     RebaseSelectRow(u64),
     RebaseCycleAction(u64),
     RebaseMoveUp(u64),
@@ -96,6 +99,9 @@ pub(crate) struct W10Routes {
     pub(crate) minimap_jump_line: Route<u64>,
     pub(crate) select_keymap_preset: Route<u64>,
     pub(crate) reset_keymap_overrides: Route<u64>,
+    pub(crate) open_key_recorder: Route<u64>,
+    pub(crate) confirm_key_recorder: Route<u64>,
+    pub(crate) cancel_key_recorder: Route<u64>,
     pub(crate) rebase_select_row: Route<u64>,
     pub(crate) rebase_cycle_action: Route<u64>,
     pub(crate) rebase_move_up: Route<u64>,
@@ -122,6 +128,9 @@ pub(super) fn register_w10_routes(
         minimap_jump_line: setup.route(|r| WorkbenchMsg::W10(W10Msg::MinimapJumpLine(r)))?,
         select_keymap_preset: setup.route(|r| WorkbenchMsg::W10(W10Msg::SelectKeymapPreset(r)))?,
         reset_keymap_overrides: setup.route(|_| WorkbenchMsg::W10(W10Msg::ResetKeymapOverrides))?,
+        open_key_recorder: setup.route(|r| WorkbenchMsg::W10(W10Msg::OpenKeyRecorder(r)))?,
+        confirm_key_recorder: setup.route(|_| WorkbenchMsg::W10(W10Msg::ConfirmKeyRecorder))?,
+        cancel_key_recorder: setup.route(|_| WorkbenchMsg::W10(W10Msg::CancelKeyRecorder))?,
         rebase_select_row: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseSelectRow(r)))?,
         rebase_cycle_action: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseCycleAction(r)))?,
         rebase_move_up: setup.route(|r| WorkbenchMsg::W10(W10Msg::RebaseMoveUp(r)))?,
@@ -218,17 +227,11 @@ fn chrome_layout(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> 
             })?;
             state.shell.editor_scroll_line = next_scroll;
         }
-        W10Msg::SelectKeymapPreset(idx) => {
-            use crate::workbench_app::picker::KeymapPreset;
-            if let Some(preset) = KeymapPreset::ALL.get(idx as usize).copied() {
-                state.shell.w6.keymap_preset = preset;
-            }
-        }
-        W10Msg::ResetKeymapOverrides => {
-            state.shell.w6.keymap_preset =
-                crate::workbench_app::picker::KeymapPreset::IntelliJIdea;
-            state.shell.w6.keymap_override_count = 0;
-        }
+        W10Msg::SelectKeymapPreset(_)
+        | W10Msg::ResetKeymapOverrides
+        | W10Msg::OpenKeyRecorder(_)
+        | W10Msg::ConfirmKeyRecorder
+        | W10Msg::CancelKeyRecorder => reduce_keymap_msg(state, msg),
         W10Msg::RebaseSelectRow(r) | W10Msg::RebaseCycleAction(r) | W10Msg::RebaseMoveUp(r) | W10Msg::RebaseMoveDown(r) | W10Msg::RebaseConfirm(r) | W10Msg::GutterPopupOp(r) => {
             reduce_rebase_msg(state, msg, r);
         }
@@ -247,6 +250,85 @@ fn chrome_layout(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+/// Handles Wave 10 keymap preset switching, reset, and inline chord recorder actions.
+fn reduce_keymap_msg(state: &mut WorkbenchState, msg: W10Msg) {
+    match msg {
+        W10Msg::SelectKeymapPreset(idx) => {
+            use crate::workbench_app::picker::KeymapPreset;
+            if let Some(preset) = KeymapPreset::ALL.get(idx as usize).copied() {
+                state.shell.w6.keymap_preset = preset;
+                let lit = format!("\"{}\"", preset.id());
+                let _ = state.shell.settings.apply_jsonc_update("keyboard.preset", &lit);
+                state.shell.w6.quick_open.set_keymap_preset(preset);
+            }
+        }
+        W10Msg::ResetKeymapOverrides => {
+            let default_preset = crate::workbench_app::picker::KeymapPreset::IntelliJIdea;
+            state.shell.w6.keymap_preset = default_preset;
+            state.shell.w6.keymap_overrides.clear();
+            state.shell.w6.keymap_override_count = 0;
+            state.shell.w6.quick_open.keymap_overrides.clear();
+            state.shell.w6.quick_open.set_keymap_preset(default_preset);
+        }
+        W10Msg::OpenKeyRecorder(idx) => {
+            use crate::workbench_app::emit::overlays::keymap_settings::RECORDABLE_SHORTCUT_IDS;
+            if let Some(&cmd_id) = RECORDABLE_SHORTCUT_IDS.get(idx as usize) {
+                let current = crate::workbench_app::quick_open::commands_catalog::preset_shortcut_for_command(
+                    state.shell.w6.keymap_preset,
+                    cmd_id,
+                );
+                state.shell.w6.floating_picker.open_inline_recorder(cmd_id.to_owned(), current);
+            }
+        }
+        W10Msg::ConfirmKeyRecorder => confirm_key_recorder(state),
+        W10Msg::CancelKeyRecorder => state.shell.w6.floating_picker.recorder.cancel(),
+        _ => {}
+    }
+}
+
+/// Copies the active keymap preset and user overrides into `quick_open` state.
+pub(crate) fn sync_quick_open_keymap(state: &mut WorkbenchState) {
+    let w6 = &mut state.shell.w6;
+    w6.quick_open.keymap_preset = w6.keymap_preset;
+    w6.quick_open.keymap_overrides = w6
+        .keymap_overrides
+        .iter()
+        .map(|b| (b.action_id.clone(), b.chord.clone()))
+        .collect();
+}
+
+/// Commits the active `KeyChordRecorder` binding into user overrides and refreshes palette badges.
+pub(crate) fn confirm_key_recorder(state: &mut WorkbenchState) {
+    let Some(binding) = state.shell.w6.floating_picker.recorder.confirm("") else {
+        return;
+    };
+    let action_id = binding.action_id.clone();
+    let chord = binding.chord.clone();
+    if let Some(slot) = state
+        .shell
+        .w6
+        .keymap_overrides
+        .iter_mut()
+        .find(|b| b.action_id == action_id)
+    {
+        *slot = binding;
+    } else {
+        state.shell.w6.keymap_overrides.push(binding);
+    }
+    state.shell.w6.keymap_override_count = state.shell.w6.keymap_overrides.len();
+    sync_quick_open_keymap(state);
+    if state.shell.w6.quick_open.open {
+        state.shell.w6.quick_open.refresh_results();
+    }
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "settings-keymap-recorded",
+        &[
+            ("id", kode_core::i18n::ArgValue::Str(&action_id)),
+            ("chord", kode_core::i18n::ArgValue::Str(&chord)),
+        ],
+    ));
 }
 
 /// Toggles one editor fold range with bounded per-file cache eviction.

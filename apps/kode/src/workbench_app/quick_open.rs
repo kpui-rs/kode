@@ -21,7 +21,9 @@ use kpui::render::IconSource;
 
 use crate::icons::KodeIcon;
 
-pub(crate) use self::commands_catalog::{QuickOpenAction, filter_commands};
+#[cfg(test)]
+pub(crate) use self::commands_catalog::filter_commands;
+pub(crate) use self::commands_catalog::QuickOpenAction;
 pub(crate) use self::index_worker::FileIndexCoordinator;
 pub(crate) use self::mode::{
     GoToLineError, GoToLinePreview, QuickOpenMode, parse_go_to_line, parse_path_with_position,
@@ -113,6 +115,8 @@ pub(crate) struct QuickOpenState {
     pub(crate) items: Vec<QuickOpenItem>,
     pub(crate) go_to_line: Result<GoToLinePreview, GoToLineError>,
     pub(crate) mru: mru::QuickOpenMru,
+    pub(crate) keymap_preset: crate::workbench_app::picker::KeymapPreset,
+    pub(crate) keymap_overrides: Vec<(String, String)>,
 }
 
 impl Default for QuickOpenState {
@@ -141,6 +145,19 @@ impl QuickOpenState {
             items: Vec::new(),
             go_to_line: Err(GoToLineError::Empty),
             mru: mru::QuickOpenMru::default(),
+            keymap_preset: crate::workbench_app::picker::KeymapPreset::default(),
+            keymap_overrides: Vec::new(),
+        }
+    }
+
+    /// Syncs the active keymap preset and refreshes Command Palette badges immediately.
+    pub(crate) fn set_keymap_preset(
+        &mut self,
+        preset: crate::workbench_app::picker::KeymapPreset,
+    ) {
+        self.keymap_preset = preset;
+        if self.open && self.mode() == QuickOpenMode::Commands {
+            self.refresh_results();
         }
     }
 
@@ -386,20 +403,12 @@ impl QuickOpenState {
                 self.go_to_line = parse_go_to_line(&inner, self.active_line_count, |_| max_col);
             }
             QuickOpenMode::Commands => {
-                self.items = filter_commands(&inner, MAX_QUERY_RESULTS)
-                    .into_iter()
-                    .map(|m| QuickOpenItem {
-                        title: m.title,
-                        subtitle: m.category,
-                        badge: m.command.shortcut.to_owned(),
-                        icon: KodeIcon::Keyboard.source(),
-                        match_positions: m.match_positions,
-                        kind: QuickOpenItemKind::Command {
-                            id: m.command.id,
-                            action: m.command.action,
-                        },
-                    })
-                    .collect();
+                self.items = commands_catalog::build_command_items(
+                    &inner,
+                    MAX_QUERY_RESULTS,
+                    self.keymap_preset,
+                    &self.keymap_overrides,
+                );
                 self.mru.sort_command_items(&mut self.items);
             }
             QuickOpenMode::Symbols => {

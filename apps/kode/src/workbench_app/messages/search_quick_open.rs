@@ -166,6 +166,7 @@ pub(crate) fn open_quick_open(state: &mut WorkbenchState, mode: QuickOpenMode) {
     state.shell.close_popup();
     state.shell.overflow_zone = None;
     state.shell.settings_open = false;
+    super::chrome_layout::sync_quick_open_keymap(state);
     if let Ok(controller) = state.controller.try_borrow() {
         let qo = &mut state.shell.w6.quick_open;
         qo.set_workspace_gen(controller.workspace_gen());

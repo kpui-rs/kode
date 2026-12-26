@@ -6,8 +6,9 @@
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action};
+use super::provenance::{SettingRowMeta, setting_row_with_meta};
 use super::widgets::{
-    LockState, SwitchState, info_row, numeric_stepper, pill_switch, section_card,
+    LockState, SwitchState, numeric_stepper, pill_switch, section_card,
     segmented_selector, setting_row,
 };
 use crate::workbench_app::i18n::tr;
@@ -30,13 +31,16 @@ pub(super) fn emit_appearance(
             let theme_lbl = tr("common-settings-theme-label");
             writer.text_styled(parent.child(11), context.styles.text.body, &theme_lbl);
             super::widgets::theme_thumbnail_grid_8(writer, context, parent.child(12));
-            setting_row(
+            setting_row_with_meta(
                 writer,
                 context,
                 parent.child(13),
-                &tr("common-settings-follow-sys-title"),
-                &tr("common-settings-follow-sys-desc"),
-                false,
+                SettingRowMeta {
+                    title: &tr("common-settings-follow-sys-title"),
+                    description: &tr("common-settings-follow-sys-desc"),
+                    jsonc_key: "workbench.followSystemTheme",
+                    locked_by_trust: false,
+                },
                 |writer| {
                     pill_switch(
                         writer,
@@ -53,13 +57,16 @@ pub(super) fn emit_appearance(
                     );
                 },
             );
-            setting_row(
+            setting_row_with_meta(
                 writer,
                 context,
                 parent.child(15),
-                &tr("common-settings-minimap-title"),
-                &tr("common-settings-minimap-desc"),
-                false,
+                SettingRowMeta {
+                    title: &tr("common-settings-minimap-title"),
+                    description: &tr("common-settings-minimap-desc"),
+                    jsonc_key: "editor.minimap",
+                    locked_by_trust: false,
+                },
                 |writer| {
                     pill_switch(
                         writer,
@@ -82,13 +89,16 @@ pub(super) fn emit_appearance(
 /// Emits the pluggable file/folder vector icon theme selector (`Seti | Minimal | Lucide`).
 fn emit_icon_theme_row(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     use crate::workbench_app::messages::settings_h3::SettingsH3Action;
-    setting_row(
+    setting_row_with_meta(
         writer,
         context,
         parent.child(21),
-        &tr("common-settings-icon-theme-title"),
-        &tr("common-settings-icon-theme-desc"),
-        false,
+        SettingRowMeta {
+            title: &tr("common-settings-icon-theme-title"),
+            description: &tr("common-settings-icon-theme-desc"),
+            jsonc_key: "workbench.iconTheme",
+            locked_by_trust: false,
+        },
         |writer| {
             let active = crate::icons::theme::IconThemeId::from_config(
                 context.shell.settings.v5.icon_theme.as_str(),
@@ -121,13 +131,16 @@ fn emit_icon_theme_row(writer: &mut SlotWriter, context: &RenderContext<'_>, par
 /// Emits the runtime-interchangeable GPU / CPU render backend selector row.
 fn emit_render_backend_row(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     use crate::workbench_app::messages::settings_h3::SettingsH3Action;
-    setting_row(
+    setting_row_with_meta(
         writer,
         context,
         parent.child(19),
-        &tr("common-settings-backend-title"),
-        &tr("common-settings-backend-desc"),
-        false,
+        SettingRowMeta {
+            title: &tr("common-settings-backend-title"),
+            description: &tr("common-settings-backend-desc"),
+            jsonc_key: "render.backend",
+            locked_by_trust: false,
+        },
         |writer| {
             let active = context.shell.settings.v5.render_backend.as_str();
             let auto_lbl = tr("common-settings-backend-auto");
@@ -171,13 +184,16 @@ pub(super) fn emit_editor(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         parent.child(20),
         &tr("common-settings-editor-save-card"),
         |writer| {
-            setting_row(
+            setting_row_with_meta(
                 writer,
                 context,
                 parent.child(21),
-                &tr("common-settings-autosave-title"),
-                &tr("common-settings-autosave-desc"),
-                false,
+                SettingRowMeta {
+                    title: &tr("common-settings-autosave-title"),
+                    description: &tr("common-settings-autosave-desc"),
+                    jsonc_key: "files.autoSave",
+                    locked_by_trust: false,
+                },
                 |writer| {
                     pill_switch(
                         writer,
@@ -196,13 +212,16 @@ pub(super) fn emit_editor(writer: &mut SlotWriter, context: &RenderContext<'_>, 
 fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
     let size_label = format!("{} px", settings.font_size);
-    setting_row(
+    setting_row_with_meta(
         writer,
         context,
         parent.child(11),
-        &tr("common-settings-fontsize-title"),
-        &tr("common-settings-fontsize-desc"),
-        false,
+        SettingRowMeta {
+            title: &tr("common-settings-fontsize-title"),
+            description: &tr("common-settings-fontsize-desc"),
+            jsonc_key: "editor.fontSize",
+            locked_by_trust: false,
+        },
         |writer| {
             numeric_stepper(
                 writer,
@@ -214,13 +233,16 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
             );
         },
     );
-    setting_row(
+    setting_row_with_meta(
         writer,
         context,
         parent.child(19),
-        &tr("common-settings-ligatures-title"),
-        &tr("common-settings-ligatures-desc"),
-        false,
+        SettingRowMeta {
+            title: &tr("common-settings-ligatures-title"),
+            description: &tr("common-settings-ligatures-desc"),
+            jsonc_key: "editor.fontLigatures",
+            locked_by_trust: false,
+        },
         |writer| {
             pill_switch(
                 writer,
@@ -235,13 +257,16 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         },
     );
     super::widgets::font_family_bar(writer, context, parent.child(24));
-    setting_row(
+    setting_row_with_meta(
         writer,
         context,
         parent.child(13),
-        &tr("common-settings-tabsize-title"),
-        &tr("common-settings-tabsize-desc"),
-        false,
+        SettingRowMeta {
+            title: &tr("common-settings-tabsize-title"),
+            description: &tr("common-settings-tabsize-desc"),
+            jsonc_key: "editor.tabSize",
+            locked_by_trust: false,
+        },
         |writer| {
             let options = [
                 (
@@ -268,13 +293,16 @@ fn emit_editor_typography(writer: &mut SlotWriter, context: &RenderContext<'_>, 
 /// Emits word wrap and line number switches inside the Editor typography card.
 fn emit_editor_toggles(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
     let settings = &context.shell.settings;
-    setting_row(
+    setting_row_with_meta(
         writer,
         context,
         parent.child(15),
-        &tr("common-settings-wrap-title"),
-        &tr("common-settings-wrap-desc"),
-        false,
+        SettingRowMeta {
+            title: &tr("common-settings-wrap-title"),
+            description: &tr("common-settings-wrap-desc"),
+            jsonc_key: "editor.wordWrap",
+            locked_by_trust: false,
+        },
         |writer| {
             pill_switch(
                 writer,
@@ -285,13 +313,16 @@ fn emit_editor_toggles(writer: &mut SlotWriter, context: &RenderContext<'_>, par
             );
         },
     );
-    setting_row(
+    setting_row_with_meta(
         writer,
         context,
         parent.child(17),
-        &tr("common-settings-linenum-title"),
-        &tr("common-settings-linenum-desc"),
-        false,
+        SettingRowMeta {
+            title: &tr("common-settings-linenum-title"),
+            description: &tr("common-settings-linenum-desc"),
+            jsonc_key: "editor.lineNumbers",
+            locked_by_trust: false,
+        },
         |writer| {
             pill_switch(
                 writer,
@@ -306,84 +337,75 @@ fn emit_editor_toggles(writer: &mut SlotWriter, context: &RenderContext<'_>, par
 
 /// Emits the Terminal page with trust-locked shell selector and confirm-close policy.
 pub(super) fn emit_terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
-    let settings = &context.shell.settings;
-    let shell_locked = settings.is_locked("terminal.shell");
     section_card(
         writer,
         context,
         parent.child(10),
         &tr("common-settings-term-card"),
         |writer| {
-            setting_row(
-                writer,
+            emit_terminal_shell_row(writer, context, parent);
+            emit_terminal_close_row(writer, context, parent);
+        },
+    );
+}
+
+fn emit_terminal_shell_row(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
+    let settings = &context.shell.settings;
+    let shell_locked = settings.is_locked("terminal.shell");
+    setting_row_with_meta(
+        writer,
+        context,
+        parent.child(11),
+        SettingRowMeta {
+            title: &tr("common-settings-term-shell-title"),
+            description: &tr("common-settings-term-shell-desc"),
+            jsonc_key: "terminal.shell",
+            locked_by_trust: shell_locked,
+        },
+        |writer| {
+            let locked_notice = super::widgets::h3_action(
                 context,
-                parent.child(11),
-                &tr("common-settings-term-shell-title"),
-                &tr("common-settings-term-shell-desc"),
-                shell_locked,
-                |writer| {
-                    let locked_notice = super::widgets::h3_action(
-                        context,
-                        crate::workbench_app::messages::settings_h3::SettingsH3Action::TrustLockedNotice,
-                    );
-                    let action_for = |cmd| {
-                        if shell_locked {
-                            locked_notice
-                        } else {
-                            command_action(context, cmd)
-                        }
-                    };
-                    let options = [
-                        (
-                            TerminalShellChoice::Pwsh.label(),
-                            settings.terminal_shell == TerminalShellChoice::Pwsh,
-                            action_for(Command::SettingsShellPwsh),
-                        ),
-                        (
-                            TerminalShellChoice::Cmd.label(),
-                            settings.terminal_shell == TerminalShellChoice::Cmd,
-                            action_for(Command::SettingsShellCmd),
-                        ),
-                        (
-                            TerminalShellChoice::Sh.label(),
-                            settings.terminal_shell == TerminalShellChoice::Sh,
-                            action_for(Command::SettingsShellSh),
-                        ),
-                    ];
-                    segmented_selector(writer, context, parent.child(12), &options);
-                },
+                crate::workbench_app::messages::settings_h3::SettingsH3Action::TrustLockedNotice,
             );
-            setting_row(
-                writer,
-                context,
-                parent.child(13),
-                &tr("common-settings-term-close-title"),
-                &tr("common-settings-term-close-desc"),
-                false,
-                |writer| {
-                    let running_lbl = ConfirmCloseChoice::Running.label();
-                    let always_lbl = ConfirmCloseChoice::Always.label();
-                    let never_lbl = ConfirmCloseChoice::Never.label();
-                    let options = [
-                        (
-                            running_lbl.as_str(),
-                            settings.confirm_close == ConfirmCloseChoice::Running,
-                            command_action(context, Command::SettingsConfirmRunning),
-                        ),
-                        (
-                            always_lbl.as_str(),
-                            settings.confirm_close == ConfirmCloseChoice::Always,
-                            command_action(context, Command::SettingsConfirmAlways),
-                        ),
-                        (
-                            never_lbl.as_str(),
-                            settings.confirm_close == ConfirmCloseChoice::Never,
-                            command_action(context, Command::SettingsConfirmNever),
-                        ),
-                    ];
-                    segmented_selector(writer, context, parent.child(14), &options);
-                },
-            );
+            let action_for = |cmd| {
+                if shell_locked {
+                    locked_notice
+                } else {
+                    command_action(context, cmd)
+                }
+            };
+            let options = [
+                (TerminalShellChoice::Pwsh.label(), settings.terminal_shell == TerminalShellChoice::Pwsh, action_for(Command::SettingsShellPwsh)),
+                (TerminalShellChoice::Cmd.label(), settings.terminal_shell == TerminalShellChoice::Cmd, action_for(Command::SettingsShellCmd)),
+                (TerminalShellChoice::Sh.label(), settings.terminal_shell == TerminalShellChoice::Sh, action_for(Command::SettingsShellSh)),
+            ];
+            segmented_selector(writer, context, parent.child(12), &options);
+        },
+    );
+}
+
+fn emit_terminal_close_row(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: NodeKey) {
+    let settings = &context.shell.settings;
+    setting_row_with_meta(
+        writer,
+        context,
+        parent.child(13),
+        SettingRowMeta {
+            title: &tr("common-settings-term-close-title"),
+            description: &tr("common-settings-term-close-desc"),
+            jsonc_key: "terminal.confirmClose",
+            locked_by_trust: false,
+        },
+        |writer| {
+            let running_lbl = ConfirmCloseChoice::Running.label();
+            let always_lbl = ConfirmCloseChoice::Always.label();
+            let never_lbl = ConfirmCloseChoice::Never.label();
+            let options = [
+                (running_lbl.as_str(), settings.confirm_close == ConfirmCloseChoice::Running, command_action(context, Command::SettingsConfirmRunning)),
+                (always_lbl.as_str(), settings.confirm_close == ConfirmCloseChoice::Always, command_action(context, Command::SettingsConfirmAlways)),
+                (never_lbl.as_str(), settings.confirm_close == ConfirmCloseChoice::Never, command_action(context, Command::SettingsConfirmNever)),
+            ];
+            segmented_selector(writer, context, parent.child(14), &options);
         },
     );
 }
@@ -407,13 +429,16 @@ pub(super) fn emit_shortcuts(
             reset_overrides: Some(context.routes.w10.reset_keymap_overrides.bind(0)),
         },
     );
-    let keymap_conflicts = crate::keymap::default_effective_keymap().conflicts();
+    let keymap_conflicts = super::super::keymap_settings::conflicts_for_preset(
+        context.shell.w6.keymap_preset,
+        &context.shell.w6.keymap_overrides,
+    );
     super::super::keymap_settings::emit_conflict_summary(
         writer,
         context,
         parent.child(20),
         &keymap_conflicts,
-        None,
+        Some(context.routes.w10.reset_keymap_overrides.bind(0)),
     );
     section_card(
         writer,
@@ -421,15 +446,7 @@ pub(super) fn emit_shortcuts(
         parent.child(10),
         &tr("common-settings-sc-card"),
         |writer| {
-            let sc = |id: &str| crate::keymap::effective_shortcut_for_command(id).unwrap_or("");
-            info_row(writer, context, parent.child(11), &tr("common-settings-sc-everywhere"), sc("search.everywhere"));
-            info_row(writer, context, parent.child(12), &tr("common-settings-sc-actions"), sc("quickopen.actions"));
-            info_row(writer, context, parent.child(13), &tr("common-settings-sc-files"), sc("quickopen.files"));
-            info_row(writer, context, parent.child(14), &tr("common-settings-sc-settings"), sc("view.settings"));
-            info_row(writer, context, parent.child(15), &tr("common-settings-sc-close-tab"), sc("file.close_tab"));
-            let dock_pair = format!("{} / {}", sc("view.toggle_left_dock"), sc("git.log"));
-            info_row(writer, context, parent.child(18), &tr("common-settings-sc-docks"), &dock_pair);
-            info_row(writer, context, parent.child(19), &tr("common-settings-sc-dismiss"), "Esc");
+            super::super::keymap_settings::emit_shortcut_rows(writer, context, parent);
             setting_row(
                 writer,
                 context,

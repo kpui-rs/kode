@@ -3,6 +3,7 @@
 
 //! Live Settings state backed by comment-preserving JSONC editing.
 
+mod jsonc_reset;
 mod settings_v5;
 
 use std::io::Write;

@@ -17,6 +17,7 @@ use super::QuickOpenMode;
 use super::fuzzy_text::fuzzy_match_text;
 use crate::keymap::effective_shortcut_for_command;
 use crate::workbench_app::messages::Command;
+use crate::workbench_app::picker::KeymapPreset;
 
 /// Typed action emitted when the user accepts a command palette entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +205,110 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("dev.toggle_perf_hud", "cmd-dev-toggle-perf-hud", "cmd-cat-dev", "perf hud profiler telemetry fps", QuickOpenAction::TogglePerfHud),
 ];
 
+/// Maps the UI `KeymapPreset` enum to `kode_core::keymap::KeymapPresetId`.
+#[must_use]
+pub(crate) const fn core_preset_id(preset: KeymapPreset) -> kode_core::keymap::KeymapPresetId {
+    match preset {
+        KeymapPreset::IntelliJIdea => kode_core::keymap::KeymapPresetId::IntelliJIdea,
+        KeymapPreset::VsCode => kode_core::keymap::KeymapPresetId::VsCode,
+        KeymapPreset::Eclipse => kode_core::keymap::KeymapPresetId::Eclipse,
+    }
+}
+
+/// Maps a Command Palette entry ID to the canonical action ID in `kode_core::keymap::presets`.
+const fn preset_action_for_command(command_id: &str) -> Option<&'static str> {
+    match command_id.as_bytes() {
+        b"quickopen.files" => Some("workbench.quickOpen"),
+        b"quickopen.actions" => Some("workbench.commandPalette"),
+        b"quickopen.goto_line" => Some("editor.gotoLine"),
+        b"quickopen.symbols" => Some("editor.gotoSymbol"),
+        b"search.everywhere" => Some("workbench.searchEverywhere"),
+        b"search.workspace" => Some("search.findInFiles"),
+        b"editor.find" => Some("find.open"),
+        b"editor.replace" => Some("find.replace"),
+        b"lsp.goto_definition" => Some("lsp.gotoDefinition"),
+        b"lsp.completion" => Some("lsp.triggerCompletion"),
+        b"lsp.hover" => Some("lsp.hover"),
+        b"lsp.references" => Some("lsp.findReferences"),
+        b"lsp.rename_preview" => Some("lsp.rename"),
+        b"lsp.format_document" => Some("editor.formatDocument"),
+        b"file.save" => Some("file.save"),
+        b"file.close_tab" => Some("view.closeTab"),
+        b"editor.undo" => Some("editor.undo"),
+        b"editor.redo" => Some("editor.redo"),
+        b"view.settings" => Some("settings.open"),
+        b"view.toggle_left_dock" => Some("view.toggleProject"),
+        b"view.toggle_bottom_dock" => Some("view.toggleTerminal"),
+        b"git.commit" => Some("git.openCommit"),
+        b"git.update" => Some("git.pull"),
+        b"git.push" => Some("git.push"),
+        b"git.branches" => Some("git.openBranchesPopup"),
+        b"git.log" => Some("view.toggleGitLog"),
+        b"git.toggle_blame" => Some("git.toggleBlame"),
+        b"terminal.focus" => Some("view.toggleTerminal"),
+        _ => None,
+    }
+}
+
+/// Resolves the live shortcut badge for `command_id` under `preset` (`IntelliJ IDEA` / `VS Code` / `Eclipse`).
+///
+/// For `IntelliJIdea`, falls back to `idea-windows.jsonc` when no preset binding overrides it so
+/// all legacy palette entries stay synchronized with a single source of truth.
+#[must_use]
+pub(crate) fn preset_shortcut_for_command(preset: KeymapPreset, command_id: &str) -> String {
+    if let Some(action_id) = preset_action_for_command(command_id) {
+        let bindings = kode_core::keymap::preset_bindings(core_preset_id(preset));
+        let found = bindings
+            .iter()
+            .find(|b| !b.negated && b.action == action_id)
+            .or_else(|| {
+                (action_id == "file.save")
+                    .then(|| bindings.iter().find(|b| !b.negated && b.action == "file.saveAll"))
+                    .flatten()
+            });
+        if let Some(binding) = found {
+            return kode_core::keymap::format_chord(&binding.chord);
+        }
+    }
+    if preset == KeymapPreset::IntelliJIdea {
+        return effective_shortcut_for_command(command_id)
+            .unwrap_or("")
+            .to_owned();
+    }
+    String::new()
+}
+
+/// Builds Command Palette items using live shortcuts from `preset` and user overrides.
+#[must_use]
+pub(crate) fn build_command_items(
+    query: &str,
+    limit: usize,
+    preset: KeymapPreset,
+    overrides: &[(String, String)],
+) -> Vec<super::QuickOpenItem> {
+    filter_commands(query, limit)
+        .into_iter()
+        .map(|m| {
+            let badge = overrides
+                .iter()
+                .find(|(id, _)| id == m.command.id)
+                .map(|(_, chord)| chord.clone())
+                .unwrap_or_else(|| preset_shortcut_for_command(preset, m.command.id));
+            super::QuickOpenItem {
+                title: m.title,
+                subtitle: m.category,
+                badge,
+                icon: crate::icons::KodeIcon::Keyboard.source(),
+                match_positions: m.match_positions,
+                kind: super::QuickOpenItemKind::Command {
+                    id: m.command.id,
+                    action: m.command.action,
+                },
+            }
+        })
+        .collect()
+}
+
 /// Returns all palette commands with shortcut badges resolved live from `idea-windows.jsonc`.
 pub(crate) fn resolved_commands() -> &'static [PaletteCommand] {
     static RESOLVED: OnceLock<Vec<PaletteCommand>> = OnceLock::new();
@@ -311,6 +416,39 @@ mod tests {
     use super::*;
     use crate::keymap::default_effective_keymap;
     use kode_core::services::ContextKeyService;
+
+    /// Confirms preset-aware shortcut resolution switches dynamically across IDEA / VS Code / Eclipse.
+    #[test]
+    fn preset_shortcut_for_command_syncs_across_all_three_presets() {
+        assert_eq!(
+            preset_shortcut_for_command(KeymapPreset::IntelliJIdea, "quickopen.files"),
+            "Ctrl+Shift+N"
+        );
+        assert_eq!(
+            preset_shortcut_for_command(KeymapPreset::VsCode, "quickopen.files"),
+            "Ctrl+P"
+        );
+        assert_eq!(
+            preset_shortcut_for_command(KeymapPreset::Eclipse, "quickopen.files"),
+            "Ctrl+Shift+R"
+        );
+        assert_eq!(
+            preset_shortcut_for_command(KeymapPreset::VsCode, "view.settings"),
+            "Ctrl+,"
+        );
+        assert_eq!(
+            preset_shortcut_for_command(KeymapPreset::IntelliJIdea, "view.settings"),
+            "Ctrl+Alt+S"
+        );
+        assert_eq!(
+            preset_shortcut_for_command(KeymapPreset::Eclipse, "lsp.goto_definition"),
+            "F3"
+        );
+        assert_eq!(
+            preset_shortcut_for_command(KeymapPreset::VsCode, "lsp.goto_definition"),
+            "F12"
+        );
+    }
 
     /// Confirms palette badges and `UnifiedCommandRegistry` derive identically from `idea-windows.jsonc`.
     #[test]

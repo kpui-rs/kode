@@ -32,6 +32,7 @@ pub(crate) enum SettingsH3Action {
     SetLocale(u8),
     ResetToDefaults,
     SetIconTheme(u8),
+    ResetSettingKey(u8),
 }
 
 impl SettingsH3Action {
@@ -55,6 +56,7 @@ impl SettingsH3Action {
             Self::SetLocale(idx) => 0x0F00 | (idx as u64),
             Self::ResetToDefaults => 0x1000,
             Self::SetIconTheme(idx) => 0x1100 | (idx as u64),
+            Self::ResetSettingKey(code) => 0x1200 | (code as u64),
         }
     }
 
@@ -80,6 +82,7 @@ impl SettingsH3Action {
             0x0F00 if val < 2 => Some(Self::SetLocale(val)),
             0x1000 => Some(Self::ResetToDefaults),
             0x1100 if val < 3 => Some(Self::SetIconTheme(val)),
+            0x1200 if val < 32 => Some(Self::ResetSettingKey(val)),
             _ => None,
         }
     }
@@ -118,6 +121,7 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::AbsorbCardClick => Ok(()),
         SettingsH3Action::SetRenderBackend(idx) => apply_render_backend(state, idx),
         SettingsH3Action::SetIconTheme(idx) => apply_icon_theme(state, idx),
+        SettingsH3Action::ResetSettingKey(code) => reset_setting_key(state, code),
         SettingsH3Action::SetLocale(idx) => {
             let locale = if idx == 1 {
                 kode_core::i18n::LocaleId::EnUs
@@ -154,6 +158,27 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
             Ok(())
         }
     }
+}
+
+fn reset_setting_key(state: &mut WorkbenchState, code: u8) -> Result<(), String> {
+    let Some(key) =
+        crate::workbench_app::emit::overlays::settings::provenance::resettable_key_by_code(code)
+    else {
+        return Ok(());
+    };
+    let removed = state.shell.settings.reset_jsonc_key(key)?;
+    if removed {
+        state.shell.theme = state.shell.settings.theme;
+        if let Ok(mut c) = controller_mut(state) {
+            c.set_git_auto_refresh(state.shell.settings.git_auto_refresh);
+            c.set_lsp_enabled(state.shell.settings.lsp_enabled);
+        }
+        state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+            "settings-reset-key-done",
+            &[("key", kode_core::i18n::ArgValue::Str(key))],
+        ));
+    }
+    Ok(())
 }
 
 fn apply_icon_theme(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
