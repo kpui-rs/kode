@@ -259,11 +259,7 @@ impl TerminalSlot {
             let Some(delta) = self.manager.take_delta(id) else {
                 continue;
             };
-            let mirror = self
-                .mirrors
-                .entry(id)
-                .or_insert_with(|| TermScreenMirror::new(delta.meta().cols(), delta.meta().rows()));
-            let outcome = mirror.apply_delta_with_invalidation(&delta);
+            let outcome = self.apply_mirror_delta(id, active_id == Some(id), &delta);
             if outcome.applied {
                 changed = true;
                 if outcome.invalidate_selection

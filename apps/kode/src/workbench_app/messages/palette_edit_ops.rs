@@ -82,7 +82,7 @@ pub(super) fn apply_edit_palette_action(
             }
             Ok(())
         }
-        other => apply_lsp_palette_action(state, other),
+        other => apply_secondary_palette_action(state, other),
     }
 }
 
@@ -120,8 +120,18 @@ pub(crate) fn sync_editor_folds_from_controller(state: &mut WorkbenchState) {
         .sync_from_ranges_and_anchors(&ranges, &anchors);
 }
 
-fn apply_lsp_palette_action(state: &mut WorkbenchState, action: QuickOpenAction) -> Result<(), String> {
+fn apply_secondary_palette_action(state: &mut WorkbenchState, action: QuickOpenAction) -> Result<(), String> {
     match action {
+        QuickOpenAction::TerminalPrevPrompt => {
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
+                let _ = c.terminal_slot_mut().jump_prev_command();
+            }
+        }
+        QuickOpenAction::TerminalNextPrompt => {
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
+                let _ = c.terminal_slot_mut().jump_next_command();
+            }
+        }
         QuickOpenAction::LspCompletion => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_ctrl_space(state);
         }
@@ -191,5 +201,21 @@ mod tests {
         assert!(!folds.is_line_hidden(9));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn terminal_prompt_jump_commands_are_registered_in_palette_and_ftl() {
+        let cmds = crate::workbench_app::quick_open::commands_catalog::resolved_commands();
+        let prev = cmds.iter().find(|c| c.id == "terminal.prev_prompt");
+        let next = cmds.iter().find(|c| c.id == "terminal.next_prompt");
+        assert_eq!(prev.map(|c| c.action), Some(QuickOpenAction::TerminalPrevPrompt));
+        assert_eq!(next.map(|c| c.action), Some(QuickOpenAction::TerminalNextPrompt));
+
+        let en = include_str!("../../../../../crates/kode_core/locales/en-US/commands.ftl");
+        let zh = include_str!("../../../../../crates/kode_core/locales/zh-CN/commands.ftl");
+        assert!(en.contains("cmd-terminal-prev-prompt = Terminal: Previous Prompt"));
+        assert!(en.contains("cmd-terminal-next-prompt = Terminal: Next Prompt"));
+        assert!(zh.contains("cmd-terminal-prev-prompt ="));
+        assert!(zh.contains("cmd-terminal-next-prompt ="));
     }
 }

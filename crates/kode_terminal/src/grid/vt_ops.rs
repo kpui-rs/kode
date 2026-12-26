@@ -2,9 +2,22 @@
 
 //! VT operation adapter, ANSI rendition colors, and grid clearing behavior.
 
-use super::{TermGrid, screen::AlternateTransition};
-use crate::vt_parser::VtSink;
-use crate::{TERM_ATTR_BOLD, TERM_ATTR_INVERSE, TERM_ATTR_ITALIC, TERM_ATTR_UNDERLINE, TermCell};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use super::{MAX_OSC_133_PER_DELTA, TermGrid, screen::AlternateTransition};
+use crate::vt_parser::{Osc133Event, VtSink};
+use crate::{
+    Osc133Record, TERM_ATTR_BOLD, TERM_ATTR_INVERSE, TERM_ATTR_ITALIC, TERM_ATTR_UNDERLINE,
+    TermCell,
+};
+
+/// Returns monotonic elapsed milliseconds for `OSC 133` command duration tracking.
+fn monotonic_ms() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    let origin = EPOCH.get_or_init(Instant::now);
+    u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
 
 impl VtSink for TermGrid {
     fn print_ascii(&mut self, bytes: &[u8]) {
@@ -254,6 +267,19 @@ impl VtSink for TermGrid {
         self.set_hyperlink(uri);
     }
 
+    fn osc_133(&mut self, event: Osc133Event) {
+        if self.pending_osc_133.len() >= MAX_OSC_133_PER_DELTA {
+            self.pending_osc_133.remove(0);
+        }
+        let screen_row = u16::try_from(self.cursor().row).unwrap_or(0);
+        self.pending_osc_133.push(Osc133Record {
+            event,
+            screen_row,
+            timestamp_ms: monotonic_ms(),
+        });
+        self.meta_dirty = true;
+    }
+
     fn reset(&mut self) {
         self.erase_display(2);
         self.switch_alternate(AlternateTransition::LeaveAndRestore);
@@ -265,6 +291,7 @@ impl VtSink for TermGrid {
         self.bg = 0;
         self.attrs = 0;
         self.active_link = None;
+        self.pending_osc_133.clear();
         self.bracketed_paste = false;
         self.set_hyperlink(None);
         self.clear_scrollback();

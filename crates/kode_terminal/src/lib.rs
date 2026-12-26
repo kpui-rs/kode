@@ -281,6 +281,17 @@ pub struct GraphemeClusterSnapshot {
     pub text: String,
 }
 
+/// One `OSC 133` shell-integration event captured on a worker grid with screen row and monotonic timestamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Osc133Record {
+    /// Parsed `OSC 133` event (`A`/`B`/`C`/`D[;exit]`).
+    pub event: Osc133Event,
+    /// Zero-based visible viewport row where the cursor sat when the marker arrived.
+    pub screen_row: u16,
+    /// Monotonic elapsed milliseconds when the marker was observed.
+    pub timestamp_ms: u64,
+}
+
 /// Immutable grid delta published per frame from the PTY worker to the UI thread (packs dirty rows contiguously with zero per-row `Vec` allocations).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridDelta {
@@ -289,6 +300,7 @@ pub struct GridDelta {
     dirty_rows: Vec<u16>,
     packed_cells: Vec<TermCell>,
     graphemes: Vec<GraphemeClusterSnapshot>,
+    osc_133_events: Vec<Osc133Record>,
     full_repaint: bool,
 }
 
@@ -302,6 +314,7 @@ impl GridDelta {
             dirty_rows: Vec::new(),
             packed_cells: Vec::new(),
             graphemes: Vec::new(),
+            osc_133_events: Vec::new(),
             full_repaint: false,
         }
     }
@@ -391,16 +404,27 @@ impl GridDelta {
         &self.graphemes
     }
 
+    /// Appends one bounded `OSC 133` marker captured during this frame.
+    pub fn push_osc_133(&mut self, record: Osc133Record) {
+        self.osc_133_events.push(record);
+    }
+
+    /// Returns `OSC 133` shell-integration markers captured during this frame.
+    #[must_use]
+    pub fn osc_133_events(&self) -> &[Osc133Record] {
+        &self.osc_133_events
+    }
+
     /// Returns `true` if a full-screen replacement repaint is required.
     #[must_use]
     pub const fn is_full_repaint(&self) -> bool {
         self.full_repaint
     }
 
-    /// Returns `true` if this delta carries no dirty rows and does not request a full repaint.
+    /// Returns `true` if this delta carries no dirty rows, no `OSC 133` events, and no full repaint.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.dirty_rows.is_empty() && !self.full_repaint
+        self.dirty_rows.is_empty() && self.osc_133_events.is_empty() && !self.full_repaint
     }
 }
 

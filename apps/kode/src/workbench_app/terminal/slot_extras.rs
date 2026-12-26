@@ -187,6 +187,44 @@ impl TerminalSlot {
         })
     }
 
+    /// Applies one `GridDelta` into `id`'s mirror and synchronizes active `OSC 133` prompt marks.
+    ///
+    /// Keeps prompt block row numbers locked to the bounded UI mirror even after scrollback
+    /// eviction drops older lines at `MAX_SCROLLBACK_LINES`.
+    pub(super) fn apply_mirror_delta(
+        &mut self,
+        id: TerminalSessionId,
+        is_active: bool,
+        delta: &kode_terminal::GridDelta,
+    ) -> super::view_types::ApplyOutcome {
+        let mirror = self
+            .mirrors
+            .entry(id)
+            .or_insert_with(|| super::mirror::TermScreenMirror::new(delta.meta().cols(), delta.meta().rows()));
+        let prev_prefix = mirror.total_lines().saturating_sub(mirror.screen_rows());
+        let outcome = mirror.apply_delta_with_invalidation(delta);
+        let next_prefix = mirror.total_lines().saturating_sub(mirror.screen_rows());
+        if outcome.applied && is_active {
+            let new_sb = delta.meta().scrollback_lines();
+            let prev_sb = self.extras.last_grid_scrollback;
+            let promoted = new_sb.saturating_sub(prev_sb) as usize;
+            let drained = prev_prefix.saturating_add(promoted).saturating_sub(next_prefix);
+            if drained > 0 {
+                self.extras.command_blocks.shift_rows_up(drained as u64);
+            } else if new_sb == 0 && prev_sb > 0 {
+                self.extras.command_blocks = kode_terminal::CommandBlockTracker::new(512);
+            }
+            self.extras.last_grid_scrollback = new_sb;
+            for rec in delta.osc_133_events() {
+                let abs_row = next_prefix.saturating_add(usize::from(rec.screen_row)) as u64;
+                self.extras
+                    .command_blocks
+                    .apply_event(rec.event, abs_row, rec.timestamp_ms);
+            }
+        }
+        outcome
+    }
+
     /// Scrolls the active mirror so `abs_row` aligns near the top of the visible viewport.
     fn scroll_to_abs_row(&mut self, abs_row: usize) {
         let Some(active) = self.manager.active_session_id() else {
