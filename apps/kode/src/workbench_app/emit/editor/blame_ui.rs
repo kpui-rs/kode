@@ -56,6 +56,30 @@ pub(crate) fn blame_age_intensity(author_time_secs: i64, now_epoch_secs: i64) ->
     1.0 - ratio * 0.85
 }
 
+/// Emits trailing EOL inline blame ghost text **only** on the active caret line.
+pub(crate) fn emit_active_line_eol_blame(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    line_number: u64,
+    active: bool,
+) {
+    if !active || !context.shell.w6.blame_visible {
+        return;
+    }
+    let Some((_, info, now_secs)) = context
+        .shell
+        .w6
+        .blame_lines
+        .iter()
+        .find(|(ln, _, _)| *ln == line_number)
+    else {
+        return;
+    };
+    let label = format!("    {}", format_inline_eol_blame(info, *now_secs));
+    writer.text_styled(node, context.styles.text.dim, &label);
+}
+
 /// Emits the `176px` Gutter Blame cell for one visible line.
 pub(crate) fn emit_gutter_blame_cell(
     writer: &mut SlotWriter,

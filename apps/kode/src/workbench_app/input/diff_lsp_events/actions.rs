@@ -27,6 +27,7 @@ pub(crate) fn handle_code_actions(state: &mut WorkbenchState) -> bool {
         });
     match result {
         Ok(items) if !items.is_empty() => {
+            state.lsp_bridge.close_popups();
             state.lsp_bridge.intel_mut().open_code_actions(items);
         }
         Ok(_) => {
@@ -55,6 +56,7 @@ pub(crate) fn handle_workspace_symbols(state: &mut WorkbenchState) -> bool {
             }
         })
         .unwrap_or_default();
+    state.lsp_bridge.close_popups();
     state
         .lsp_bridge
         .intel_mut()

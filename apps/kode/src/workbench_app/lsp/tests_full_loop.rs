@@ -410,3 +410,27 @@ fn all_lsp_popups_emit_without_duplicate_layout_override_and_cli_backend_stays_c
         "rendering all LSP popups must succeed without DuplicateLayoutOverride: {rebuilt:?}"
     );
 }
+
+#[test]
+fn escape_dismisses_signature_help_and_peek_height_scales_compactly() {
+    use crate::workbench_app::emit::overlays::lsp_popups::extra::peek_card_height;
+    use crate::workbench_app::input::diff_lsp_events::dismiss_top_w9_overlay;
+    use crate::workbench_app::messages::WorkbenchState;
+    use kpui::prelude::WindowId;
+
+    assert!((peek_card_height(1) - 86.0).abs() < 0.01);
+    assert!((peek_card_height(2) - 114.0).abs() < 0.01);
+    assert!((peek_card_height(20) - 254.0).abs() < 0.01);
+
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(
+        crate::workbench_app::controller::KodeWorkbench::new(env!("CARGO_MANIFEST_DIR"))
+            .unwrap_or_else(|e| panic!("controller init failed: {e}")),
+    ));
+    let mut state = WorkbenchState::new(controller, WindowId::INVALID);
+    state
+        .lsp_bridge
+        .open_signature_help(vec!["fn add(a: i32, b: i32)".to_owned()], 0);
+    assert!(state.lsp_bridge.signature_help().open);
+    assert!(dismiss_top_w9_overlay(&mut state));
+    assert!(!state.lsp_bridge.signature_help().open);
+}
