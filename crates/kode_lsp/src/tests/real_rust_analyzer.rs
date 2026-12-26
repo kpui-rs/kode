@@ -405,3 +405,77 @@ fn real_rust_analyzer_full_lsp_loop_and_clean_shutdown() {
     assert_rename_format_and_diagnostics(&session, &client, &doc, &temp, &disk_before);
     let _unused: &Path = &temp.root;
 }
+
+#[test]
+fn real_rust_analyzer_code_action_offers_quick_fix_with_edit() {
+    let Some(ra_path) = find_rust_analyzer() else {
+        return;
+    };
+    let source = "fn main() {\n    let value = 1;\n    let _ = value + 2;\n}\n";
+    let temp = TempCrate::create(source)
+        .unwrap_or_else(|e| panic!("temp crate creation failed: {e}"));
+    let root_uri = path_to_canonical_uri(&temp.root);
+    let file_uri = path_to_canonical_uri(&temp.main_rs);
+    let transport = Arc::new(
+        StdioTransport::spawn_in_dir(&ra_path, &[], Some(&temp.root))
+            .unwrap_or_else(|e| panic!("spawn rust-analyzer failed: {e:?}")),
+    );
+    let dyn_transport: Arc<dyn LspTransport> = transport.clone();
+    let session = Arc::new(
+        LspSession::new(dyn_transport).unwrap_or_else(|e| panic!("session failed: {e:?}")),
+    );
+    let _guard = SessionGuard {
+        session: Arc::clone(&session),
+        transport: Arc::clone(&transport),
+    };
+    let mut init_req = session
+        .initialize_workspace(Some(&root_uri), Duration::from_secs(15), CancellationToken::default())
+        .unwrap_or_else(|e| panic!("initialize failed: {e:?}"));
+    let init_resp = init_req.recv_timeout(Duration::from_secs(15)).unwrap_or_else(|e| panic!("{e:?}"));
+    let _ = session.accept_initialize_response(&init_resp.response).unwrap_or_else(|e| panic!("{e:?}"));
+    let stamp = session.analysis_stamp(DocumentId::new(1), 1, 1, 1, 1);
+    session
+        .did_open(stamp, DidOpenParams { uri: file_uri.clone(), language_id: "rust".to_owned(), version: 1, text: source.to_owned() })
+        .unwrap_or_else(|e| panic!("didOpen failed: {e:?}"));
+    let client = LspFeatureClient::new(Arc::clone(&session), Duration::from_secs(15));
+    let doc = LspDocumentSnapshot::from_parts(stamp, file_uri.clone(), source, []);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let _ = wait_for_symbols(&client, &doc, deadline);
+    let target = find_pos(source, "value = 1", 0);
+    let range = Utf8Range::new(target, target).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut applied_preview = None;
+    let mut last_result = String::new();
+    while Instant::now() < deadline {
+        match client
+            .code_actions(&doc, range.clone(), CancellationToken::default())
+            .and_then(|mut req| req.recv_timeout(Duration::from_secs(5)))
+            .and_then(|res| res.into_value_for(stamp))
+        {
+            Ok(actions) => {
+                last_result = format!(
+                    "Ok({} actions): {:?}",
+                    actions.len(),
+                    actions.iter().map(|a| (a.title(), a.edit().is_some())).collect::<Vec<_>>()
+                );
+                if let Some(edit) = actions
+                    .iter()
+                    .find_map(|a| a.edit().filter(|e| !e.documents().is_empty()))
+                {
+                    let updated = edit
+                        .apply_to_document(&file_uri, source)
+                        .unwrap_or_else(|e| panic!("apply_to_document failed: {e:?}"));
+                    applied_preview = updated;
+                    break;
+                }
+            }
+            Err(err) => {
+                last_result = format!("Err({err:?})");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let updated = applied_preview.unwrap_or_else(|| {
+        panic!("expected rust-analyzer codeAction with applicable WorkspaceEdit, last={last_result}")
+    });
+    assert_ne!(updated, source, "expected codeAction edit to modify source: {last_result}");
+}

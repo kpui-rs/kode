@@ -1,8 +1,4 @@
 // @author kongweiguang
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "WP-F6 module consumed by Wave F/G navigation integration")
-)]
 #![deny(unsafe_code)]
 
 //! Clickable `Ctrl+Click` link detector backed by `kpui::types::terminal_link::scan_links`.
@@ -52,6 +48,72 @@ pub(crate) fn link_at_byte(line: &str, byte_offset: usize) -> Option<ClickableLi
     detect_links_in_line(line)
         .into_iter()
         .find_map(|(range, link)| range.contains(&byte_offset).then_some(link))
+}
+
+/// Handles editor `Ctrl+Click` on URLs and `path:line[:col]` tokens without breaking multi-cursor.
+///
+/// Returns `true` only when a clickable link matched and was handled; otherwise returns `false`
+/// so callers keep standard `Ctrl+Click` / `Alt+Click` multi-cursor toggling intact (`MS-04`).
+pub(crate) fn try_open_ctrl_click_link(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    line_number: u64,
+    byte_offset: u64,
+) -> bool {
+    let info = state.controller.try_borrow().ok().and_then(|c| {
+        let (ls, _) = c.line_byte_range_for_view(line_number)?;
+        let line_text = c.line_text_for_view(line_number)?;
+        let ws_root = std::path::PathBuf::from(c.workspace_root_str());
+        let origin = c
+            .active_nav_location()
+            .map(|(path, line, col)| kode_lsp::NavLocation { path, line, col });
+        Some((ls, line_text, ws_root, origin))
+    });
+    let Some((ls, line_text, ws_root, origin)) = info else {
+        return false;
+    };
+    let local_byte = byte_offset.saturating_sub(ls) as usize;
+    let Some(link) = link_at_byte(&line_text, local_byte) else {
+        return false;
+    };
+    use crate::workbench_app::terminal::links::{
+        ResolvedLinkAction, open_safe_url, resolve_link_action,
+    };
+    let Some(action) = resolve_link_action(&link, None, Some(&ws_root)) else {
+        return false;
+    };
+    match action {
+        ResolvedLinkAction::OpenUrl(url) => {
+            if let Err(err) = open_safe_url(&url) {
+                state.shell.notice = Some(err);
+            } else {
+                state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+                    "common-link-opened",
+                    &[("target", kode_core::i18n::ArgValue::Str(&url))],
+                ));
+            }
+            true
+        }
+        ResolvedLinkAction::OpenFile {
+            relative_path,
+            line,
+            col,
+        } => {
+            let target = kode_lsp::NavLocation {
+                path: relative_path.clone(),
+                line,
+                col,
+            };
+            if let Some(from) = origin {
+                let _ = state.lsp_bridge.record_navigation_jump(from, target);
+            }
+            if let Ok(mut c) = state.controller.try_borrow_mut()
+                && let Err(err) = c.open_file_at(&relative_path, line, col)
+            {
+                state.shell.notice = Some(err);
+            }
+            true
+        }
+    }
 }
 
 /// Strips trailing `:line` or `:line:col` suffix from a validated `FileLineCol` token.

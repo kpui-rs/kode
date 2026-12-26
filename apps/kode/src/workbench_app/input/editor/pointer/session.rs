@@ -354,6 +354,9 @@ pub(crate) fn try_p7_primary_down(
     let byte_offset = super::hit::resolve_doc_byte(state, target)?;
     // Ctrl+Click (or Alt+Click without drag) toggles secondary carets.
     if (mods.ctrl || mods.alt) && !mods.shift {
+        if mods.ctrl && !mods.alt && crate::workbench_app::navigation::links::try_open_ctrl_click_link(state, line_number, byte_offset) {
+            return Some(kpui::prelude::CaptureRequest::Keep);
+        }
         pointer.reset_click_streak();
         toggle_alt_click_caret(state, pointer, byte_offset);
         if mods.alt && let Ok(controller) = state.controller.try_borrow() {

@@ -426,3 +426,4 @@ common-startup-terminal = Terminal
 common-startup-switched = Startup view set to { $label }
 common-qo-keep-open = Keep Open
 common-qo-recent-badge = Recent
+common-link-opened = Opened link: { $target }

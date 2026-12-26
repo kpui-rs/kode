@@ -139,7 +139,10 @@ impl WorkspaceEdit {
 
     /// Applies one document's edits after the caller has validated the result stamp.
     pub fn apply_to_document(&self, uri: &str, text: &str) -> Result<Option<String>, LspError> {
-        let Some(document) = self.documents.iter().find(|document| document.uri == uri) else {
+        let canonical = crate::codec::canonicalize_file_uri(uri);
+        let Some(document) = self.documents.iter().find(|document| {
+            document.uri == uri || crate::codec::canonicalize_file_uri(&document.uri) == canonical
+        }) else {
             return Ok(None);
         };
         apply_text_edits(text, &document.edits).map(Some)
