@@ -24,12 +24,7 @@ pub(super) fn reduce_tool_message(
             }
             with_controller(state, |controller| controller.execute_command("kode.save"))
         }
-        WorkbenchMsg::TogglePopup(popup) => {
-            state.shell.overflow_zone = None;
-            state.shell.tab_overflow_page = 0;
-            state.shell.open_popup = (state.shell.open_popup != Some(popup)).then_some(popup);
-            Ok(())
-        }
+        WorkbenchMsg::TogglePopup(popup) => super::menu_bar::toggle_popup(state, popup),
         WorkbenchMsg::TabOverflowPrev => {
             if state.shell.open_popup
                 == Some(crate::workbench_app::shell_state::PopupKind::TabOverflow)
@@ -47,6 +42,7 @@ pub(super) fn reduce_tool_message(
             Ok(())
         }
         WorkbenchMsg::CloseOverlays => {
+            state.shell.menu_bar.close();
             state.shell.close_popup();
             state.shell.overflow_zone = None;
             state.shell.settings_open = false;

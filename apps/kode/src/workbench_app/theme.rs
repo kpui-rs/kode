@@ -126,6 +126,7 @@ pub(crate) struct ThemeColors {
     pub(crate) tab_underline: Color,
     pub(crate) switch_off: Color,
     pub(crate) switch_on: Color,
+    pub(crate) project_badges: [(Color, Color); 8],
 }
 
 /// Projects raw canonical Kode v5 tokens into the flat compatibility `ThemeColors` view.
@@ -178,6 +179,11 @@ const fn from_kode_tokens(t: KodeThemeTokens) -> ThemeColors {
         tab_underline: t.tab_underline,
         switch_off: t.border,
         switch_on: t.accent_fill,
+        project_badges: if t.dark {
+            crate::theme::project_badges::DARK
+        } else {
+            crate::theme::project_badges::LIGHT
+        },
     }
 }
 
@@ -240,6 +246,17 @@ mod tests {
         assert_eq!(LIGHT.card, rgb(0xFF, 0xFF, 0xFF));
         assert_ne!(DARK, LIGHT);
         assert_ne!(UiTheme::Dark.palette(), UiTheme::Light.palette());
+    }
+
+    /// Keeps every dark and light project badge foreground above the readable contrast threshold.
+    #[test]
+    fn every_project_badge_palette_pair_has_readable_contrast() {
+        for preset in KodeThemeId::ALL {
+            let colors = theme_colors_for_preset(preset);
+            for (background, foreground) in colors.project_badges {
+                assert!(contrast_ratio(foreground, background) >= 4.5);
+            }
+        }
     }
 
     #[test]

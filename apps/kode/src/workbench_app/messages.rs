@@ -3,19 +3,20 @@
 
 //! Typed workbench messages and closure-free KPUI route payloads.
 
-mod command;
-pub(crate) mod feedback;
-mod g3;
-mod reduce;
-mod reduce_p1;
-pub(crate) mod reduce_tools;
 pub(crate) mod chrome_layout;
-pub(crate) mod search_quick_open;
+mod command;
 pub(crate) mod explorer_click;
 pub(crate) mod explorer_drag;
 pub(crate) mod explorer_tabs_ops;
+pub(crate) mod feedback;
+mod g3;
 pub(crate) mod git_log_lsp;
+mod menu_bar;
 pub(crate) mod palette_edit_ops;
+mod reduce;
+mod reduce_p1;
+pub(crate) mod reduce_tools;
+pub(crate) mod search_quick_open;
 pub(crate) mod settings_h3;
 mod settings_h3_editor;
 pub(crate) mod terminal_g1;
@@ -130,6 +131,7 @@ pub(crate) enum WorkbenchMsg {
     ProblemsCurrent,
     ProblemsProject,
     TogglePopup(PopupKind),
+    TopMenuAction(u64),
     TabOverflowPrev,
     TabOverflowNext,
     TabRailAction(u64),
@@ -312,6 +314,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) tab_rail_action: Route<u64>,
     pub(crate) jump_to_line: Route<u64>,
     pub(crate) command: Route<u64>,
+    pub(crate) top_menu: Route<u64>,
     pub(crate) hide_panel: Route<u64>,
     pub(crate) restore_panel: Route<u64>,
     pub(crate) move_panel: Route<u64>,
@@ -371,6 +374,7 @@ impl WorkbenchRoutes {
             tab_rail_action: setup.route(WorkbenchMsg::TabRailAction)?,
             jump_to_line: setup.route(WorkbenchMsg::JumpToLine)?,
             command: setup.route(Command::decode)?,
+            top_menu: setup.route(WorkbenchMsg::TopMenuAction)?,
             hide_panel: setup.route(decode_hide_panel)?,
             restore_panel: setup.route(decode_restore_panel)?,
             move_panel: setup.route(decode_move_panel)?,

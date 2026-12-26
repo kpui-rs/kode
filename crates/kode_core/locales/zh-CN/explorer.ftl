@@ -16,6 +16,7 @@ explorer-project-switch = 切换项目
 explorer-project-recent = 最近项目
 explorer-project-empty = 暂无最近打开的项目
 explorer-project-current = 当前
+explorer-project-current-heading = 当前项目
 explorer-file-count = { $count ->
     [one] { $count } 个文件
    *[other] { $count } 个文件

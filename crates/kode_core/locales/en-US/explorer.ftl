@@ -16,6 +16,7 @@ explorer-project-switch = Switch Project
 explorer-project-recent = Recent Projects
 explorer-project-empty = No recent projects
 explorer-project-current = Current
+explorer-project-current-heading = Current Project
 explorer-file-count = { $count ->
     [one] { $count } file
    *[other] { $count } files

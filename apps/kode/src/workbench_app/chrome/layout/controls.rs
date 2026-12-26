@@ -5,12 +5,18 @@
 mod buttons;
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{AppSetup, DisplayMode, Edges, LayoutStyle, Px, Sizing, StyleId, ValueState};
+use kpui::prelude::{
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, PaintOverride, PaintStyle, Px,
+    Sizing, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
+};
 use kpui::style::{AlignItems, JustifyContent};
-use kpui::types::Color;
+use kpui::types::{Color, Corners, StateMask};
 
 use super::super::tokens::{self, DIALOG_MAX_H, MENU_MAX_W, MENU_MIN_W, TIGHT_GAP};
-use super::super::{centered, column, container, grow, grow_max, grow_min_zero, padding, row};
+use super::super::{
+    centered, column, container, fixed, grow, grow_max, grow_min_zero, intern, no_padding, padding,
+    row,
+};
 use super::ControlStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
@@ -57,6 +63,21 @@ pub(crate) fn register(
         badge,
     ) = buttons::register_buttons(setup, colors)?;
     let (button_tiers, button_primary_tiers) = buttons::register_button_tiers(setup, colors)?;
+    let menu_separator = register_menu_separator(setup, colors)?;
+    let project_row = register_project_row(setup, colors)?;
+    let project_text = container(
+        setup,
+        column(
+            grow_min_zero(),
+            Sizing::FitContent,
+            no_padding(),
+            AlignItems::Stretch,
+        )
+        .with_gap(Px(2.0)),
+        Color::TRANSPARENT,
+        colors.text_body,
+        tokens::font_scale().sm(),
+    )?;
     Ok(ControlStyles {
         scrim,
         popup_scrim,
@@ -81,8 +102,113 @@ pub(crate) fn register(
         window_button_max,
         window_close_button,
         menu_item,
+        menu_separator,
+        project_row,
+        project_text,
         badge,
     })
+}
+
+/// Registers eight paired background and foreground styles before any project row is emitted.
+pub(crate) fn register_project_badges(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<[super::ProjectBadgeStyles; 8], RegisterError> {
+    let mut styles = [super::ProjectBadgeStyles {
+        container: StyleId::DEFAULT,
+        text: StyleId::DEFAULT,
+    }; 8];
+    for (index, (background, foreground)) in colors.project_badges.into_iter().enumerate() {
+        let container = setup
+            .intern_style(
+                StyleEntry::new()
+                    .with_layout(
+                        row(fixed(20.0), fixed(20.0), no_padding(), AlignItems::Center)
+                            .with_justify_content(JustifyContent::Center),
+                    )
+                    .with_paint(
+                        PaintStyle::new()
+                            .with_background(ColorVal::literal(background))
+                            .with_corner_radii(Corners::all(Px(4.0))),
+                    ),
+            )
+            .map_err(|_| RegisterError::RegistryFull)?;
+        let text = setup
+            .intern_style(
+                StyleEntry::new().with_paint(
+                    PaintStyle::new()
+                        .with_foreground(ColorVal::literal(foreground))
+                        .with_font_size(Px(10.0)),
+                ),
+            )
+            .map_err(|_| RegisterError::RegistryFull)?;
+        styles[index] = super::ProjectBadgeStyles { container, text };
+    }
+    Ok(styles)
+}
+
+/// Registers a one-pixel menu divider with the active theme's subtle separator color.
+fn register_menu_separator(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    container(
+        setup,
+        row(
+            grow_min_zero(),
+            fixed(1.0),
+            no_padding(),
+            AlignItems::Center,
+        ),
+        colors.divider,
+        colors.text_body,
+        tokens::font_scale().sm(),
+    )
+}
+
+/// Registers the two-line project row used for current and recent workspace entries.
+fn register_project_row(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    let rad = tokens::radii();
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    grow_min_zero(),
+                    Sizing::FitContent,
+                    Edges::new(Px(6.0), Px(8.0), Px(6.0), Px(8.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(Px(10.0)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_corner_radii(Corners::all(rad.md()))
+                    .with_font_size(tokens::font_scale().sm()),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_row))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
 }
 
 /// Registers the clamped `800x560` Settings card and its flex body container with strict clipping.
@@ -137,7 +263,12 @@ fn register_overlays(
     Ok((
         container(
             setup,
-            centered(column(grow(), grow(), padding(sp.s12().0), AlignItems::Center)),
+            centered(column(
+                grow(),
+                grow(),
+                padding(sp.s12().0),
+                AlignItems::Center,
+            )),
             kpui::kit::with_alpha(Color::BLACK, 120.0 / 255.0),
             colors.text_body,
             fs.base(),
@@ -216,6 +347,8 @@ fn register_popup_anchors(
     colors: ThemeColors,
 ) -> Result<StyleTuple8, RegisterError> {
     let fs = tokens::font_scale();
+    let branch_min_width = Px(tokens::BRANCH_PICKER_MIN_WIDTH_PX.max(300.0));
+    let branch_max_width = Px(tokens::BRANCH_PICKER_MAX_WIDTH_PX.min(360.0));
     let popup_scrim = container(
         setup,
         LayoutStyle::new()
@@ -231,12 +364,33 @@ fn register_popup_anchors(
     )?;
     Ok((
         popup_scrim,
-        anchored_menu_card(setup, colors, 6.0, 42.0)?,
-        anchored_menu_card(setup, colors, 38.0, 42.0)?,
-        anchored_menu_card(setup, colors, 126.0, 42.0)?,
-        anchored_menu_card(setup, colors, 220.0, 74.0)?,
+        anchored_menu_card(
+            setup,
+            colors,
+            crate::theme::metrics::STRIPE_W + 4.0,
+            42.0,
+            MENU_MIN_W,
+            MENU_MAX_W,
+        )?,
+        anchored_menu_card(
+            setup,
+            colors,
+            crate::theme::metrics::STRIPE_W + 4.0,
+            42.0,
+            Px(320.0),
+            Px(360.0),
+        )?,
+        anchored_menu_card(
+            setup,
+            colors,
+            126.0,
+            42.0,
+            branch_min_width,
+            branch_max_width,
+        )?,
+        anchored_menu_card(setup, colors, 220.0, 74.0, MENU_MIN_W, MENU_MAX_W)?,
         right_anchor_wrapper(setup, colors, 76.0, 48.0)?,
-        anchored_menu_card(setup, colors, 42.0, 42.0)?,
+        anchored_menu_card(setup, colors, 42.0, 42.0, MENU_MIN_W, MENU_MAX_W)?,
         right_anchor_wrapper(setup, colors, 42.0, 42.0)?,
     ))
 }
@@ -247,6 +401,8 @@ fn anchored_menu_card(
     colors: ThemeColors,
     left_px: f32,
     top_px: f32,
+    min_width: Px,
+    max_width: Px,
 ) -> Result<StyleId, RegisterError> {
     let sp = tokens::spacing();
     let rad = tokens::radii();
@@ -255,8 +411,8 @@ fn anchored_menu_card(
         setup,
         column(
             Sizing::MinMax {
-                min: MENU_MIN_W,
-                max: MENU_MAX_W,
+                min: min_width,
+                max: max_width,
             },
             Sizing::FitContent,
             padding(sp.s6().0),
@@ -288,18 +444,16 @@ fn elevated_card(
     radius: Px,
     elevation: kpui::style::Elevation,
 ) -> Result<StyleId, RegisterError> {
-    let entry = kpui::prelude::StyleEntry::new()
-        .with_layout(layout)
-        .with_paint(
-            kpui::prelude::PaintStyle::new()
-                .with_background(kpui::prelude::ColorVal::literal(bg))
-                .with_foreground(kpui::prelude::ColorVal::literal(fg))
-                .with_font_size(font_size)
-                .with_border_color(kpui::prelude::ColorVal::literal(border))
-                .with_border_widths(Edges::all(Px(1.0)))
-                .with_corner_radii(kpui::types::Corners::all(radius))
-                .with_elevation(elevation),
-        );
+    let entry = StyleEntry::new().with_layout(layout).with_paint(
+        PaintStyle::new()
+            .with_background(ColorVal::literal(bg))
+            .with_foreground(ColorVal::literal(fg))
+            .with_font_size(font_size)
+            .with_border_color(ColorVal::literal(border))
+            .with_border_widths(Edges::all(Px(1.0)))
+            .with_corner_radii(Corners::all(radius))
+            .with_elevation(elevation),
+    );
     setup
         .intern_style(entry)
         .map_err(|_| RegisterError::RegistryFull)
@@ -326,6 +480,3 @@ fn right_anchor_wrapper(
         tokens::font_scale().base(),
     )
 }
-
-
-

@@ -5,6 +5,8 @@
 use kode_core::i18n::ArgValue;
 use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
+use kode_core::derive_project_badge;
+
 use crate::icons::KodeIcon;
 
 use super::common::{RenderContext, command_action, icon_button_a11y, key};
@@ -24,23 +26,36 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             key("kode/topbar/left"),
             styles.frame.topbar_group,
             |writer| {
-                let menu_lbl = tr("topbar-a11y-menu");
-                icon_button_a11y(
-                    writer,
-                    key("kode/topbar/menu"),
-                    styles.controls.icon_button,
-                    IconId::Menu,
-                    context.styles.text.inherit,
-                    command_action(context, Command::ToggleMenuPopup),
-                    (SemanticRole::Button, &menu_lbl),
+                writer.container(
+                    key("kode/topbar/leading"),
+                    styles.frame.topbar_leading,
+                    |writer| {
+                        let menu_lbl = tr("topbar-a11y-menu");
+                        icon_button_a11y(
+                            writer,
+                            key("kode/topbar/menu"),
+                            styles.controls.icon_button,
+                            IconId::Menu,
+                            context.styles.text.inherit,
+                            command_action(context, Command::ToggleMenuPopup),
+                            (SemanticRole::Button, &menu_lbl),
+                        );
+                    },
                 );
-                emit_project_pill(writer, context);
-                if context.viewport.width.0 >= COMPACT_BRANCH_THRESHOLD {
-                    emit_branch_pill(writer, context);
+                if context.shell.menu_bar.expanded {
+                    super::topbar_menu::emit_topbar_bar(writer, context);
+                } else {
+                    emit_project_pill(writer, context);
+                    if context.viewport.width.0 >= COMPACT_BRANCH_THRESHOLD {
+                        emit_branch_pill(writer, context);
+                    }
                 }
             },
         );
-        writer.begin_container(key("kode/topbar/drag-space"), styles.frame.topbar_drag_space);
+        writer.begin_container(
+            key("kode/topbar/drag-space"),
+            styles.frame.topbar_drag_space,
+        );
         writer.end();
         emit_trailing_controls(writer, context);
     }
@@ -75,9 +90,24 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
                 (SemanticRole::Button, &settings_lbl),
             );
             for (index, (icon, action, button_style, label_key)) in [
-                (IconId::WindowMinimize, WindowAction::Minimize, styles.controls.window_button_min, "topbar-a11y-minimize"),
-                (IconId::WindowMaximize, WindowAction::Maximize, styles.controls.window_button_max, "topbar-a11y-maximize"),
-                (IconId::WindowClose, WindowAction::Close, styles.controls.window_close_button, "topbar-a11y-close"),
+                (
+                    IconId::WindowMinimize,
+                    WindowAction::Minimize,
+                    styles.controls.window_button_min,
+                    "topbar-a11y-minimize",
+                ),
+                (
+                    IconId::WindowMaximize,
+                    WindowAction::Maximize,
+                    styles.controls.window_button_max,
+                    "topbar-a11y-maximize",
+                ),
+                (
+                    IconId::WindowClose,
+                    WindowAction::Close,
+                    styles.controls.window_close_button,
+                    "topbar-a11y-close",
+                ),
             ]
             .into_iter()
             .enumerate()
@@ -97,18 +127,23 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
     );
 }
 
-/// Emits the blue `[K]` badge, real project name, and project chevron when room allows.
+/// Emits the deterministic two-letter project badge, project name, and dropdown chevron.
 fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
+    let badge = derive_project_badge(&context.view.title);
+    let badge_styles = styles.project_badges[usize::from(badge.color_slot)];
     let node = key("kode/topbar/project");
     writer.begin_container(node, styles.frame.topbar_pill);
     writer.on_click(command_action(context, Command::ToggleProjectPopup));
     writer.a11y(
         SemanticRole::Button,
-        &tr_args("topbar-a11y-project", &[("title", ArgValue::Str(&context.view.title))]),
+        &tr_args(
+            "topbar-a11y-project",
+            &[("title", ArgValue::Str(&context.view.title))],
+        ),
     );
-    writer.begin_container(node.child(1), styles.controls.badge);
-    writer.text_static(node.child(2), context.styles.text.white, "KO");
+    writer.begin_container(node.child(1), badge_styles.container);
+    writer.text_styled(node.child(2), badge_styles.text, &badge.initials);
     writer.end();
     if context.viewport.width.0 >= 440.0 {
         let title = truncate_display_units(&context.view.title, 8.0);
@@ -155,7 +190,10 @@ fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let display_branch = crate::workbench_app::i18n::display_branch_label(&context.view.branch);
     writer.a11y(
         SemanticRole::Button,
-        &tr_args("topbar-a11y-branch", &[("branch", ArgValue::Str(&display_branch))]),
+        &tr_args(
+            "topbar-a11y-branch",
+            &[("branch", ArgValue::Str(&display_branch))],
+        ),
     );
     writer.icon_source(
         node.child(1),
@@ -164,7 +202,12 @@ fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     );
     let branch = truncate_display_units(&display_branch, 8.0);
     writer.text_styled(node.child(2), context.styles.text.inherit_sm, &branch);
-    if let Some(current) = context.view.branches.local().iter().find(|b| b.is_current())
+    if let Some(current) = context
+        .view
+        .branches
+        .local()
+        .iter()
+        .find(|b| b.is_current())
         && (current.behind() > 0 || current.ahead() > 0)
     {
         let mut sync = String::new();
@@ -220,15 +263,26 @@ mod tests {
             kpui::types::WindowId::INVALID,
         )
         .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
-        let slots = session.runtime.kernel().committed_scope_slots(session.scope)
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scope)
             .unwrap_or_else(|| panic!("missing scope"));
         for (name, expected) in [
-            ("kode/topbar/drag-space", kpui::types::WindowControlArea::Drag),
+            (
+                "kode/topbar/drag-space",
+                kpui::types::WindowControlArea::Drag,
+            ),
             ("kode/topbar/menu", kpui::types::WindowControlArea::None),
         ] {
-            let slot = slots.iter().find(|slot| slot.key == kpui::types::NodeKey::from_str(name))
+            let slot = slots
+                .iter()
+                .find(|slot| slot.key == kpui::types::NodeKey::from_str(name))
                 .unwrap_or_else(|| panic!("missing {name}"));
-            let style = session.runtime.style_table().get(slot.style)
+            let style = session
+                .runtime
+                .style_table()
+                .get(slot.style)
                 .unwrap_or_else(|error| panic!("missing style: {error}"));
             assert_eq!(style.layout().window_control_area(), expected);
         }

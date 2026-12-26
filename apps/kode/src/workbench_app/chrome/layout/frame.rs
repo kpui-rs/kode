@@ -10,7 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 
-use super::super::tokens::{self, FONT_STATUS, FONT_TITLE, CONTROL_GAP, PANEL_INSET};
+use super::super::tokens::{self, CONTROL_GAP, FONT_STATUS, FONT_TITLE, PANEL_INSET};
 use super::super::{
     column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
@@ -20,6 +20,8 @@ use crate::workbench_app::geometry::{
 };
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
+
+pub(crate) const TOPBAR_MENU_BUTTON_WIDTH_PX: f32 = 58.0;
 
 type StyleTuple7 = (
     StyleId,
@@ -42,6 +44,8 @@ pub(crate) fn register(
     let (stripe, stripe_zone, stripe_button, stripe_button_active, statusbar, spacer) =
         register_stripes(setup, colors)?;
     let topbar_pill = register_topbar_pill(setup, colors)?;
+    let (topbar_leading, topbar_menu_bar, topbar_menu, topbar_menu_active) =
+        register_topbar_menu(setup, colors)?;
     let topbar_drag_space = intern(
         setup,
         StyleEntry::new().with_layout(
@@ -56,6 +60,10 @@ pub(crate) fn register(
         root,
         workbench,
         topbar,
+        topbar_leading,
+        topbar_menu_bar,
+        topbar_menu,
+        topbar_menu_active,
         topbar_drag_space,
         topbar_group,
         topbar_pill,
@@ -115,6 +123,98 @@ fn register_topbar_pill(
     )
 }
 
+/// Registers the centered leading stripe slot and fixed top-level menu hit targets.
+fn register_topbar_menu(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
+    let leading = container(
+        setup,
+        row(
+            fixed(STRIPE_W),
+            fixed(TOP_BAR),
+            no_padding(),
+            AlignItems::Center,
+        )
+        .with_justify_content(JustifyContent::Center),
+        Color::TRANSPARENT,
+        colors.text_body,
+        FONT_TITLE,
+    )?;
+    let menu_bar = container(
+        setup,
+        row(
+            Sizing::FitContent,
+            fixed(TOP_BAR),
+            no_padding(),
+            AlignItems::Center,
+        )
+        .with_gap(Px(2.0)),
+        Color::TRANSPARENT,
+        colors.text_body,
+        FONT_TITLE,
+    )?;
+    let menu = register_topbar_menu_button(setup, colors, false)?;
+    let menu_active = register_topbar_menu_button(setup, colors, true)?;
+    Ok((leading, menu_bar, menu, menu_active))
+}
+
+/// Registers one client-side menu label with an explicit active surface for the selected dropdown.
+fn register_topbar_menu_button(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    active: bool,
+) -> Result<StyleId, RegisterError> {
+    let rad = tokens::radii();
+    let background = if active {
+        colors.active_surface
+    } else {
+        Color::TRANSPARENT
+    };
+    let foreground = if active {
+        colors.text_body
+    } else {
+        colors.text_muted
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    fixed(TOPBAR_MENU_BUTTON_WIDTH_PX),
+                    fixed(26.0),
+                    no_padding(),
+                    AlignItems::Center,
+                )
+                .with_justify_content(JustifyContent::Center),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(background))
+                    .with_foreground(ColorVal::literal(foreground))
+                    .with_corner_radii(Corners::all(rad.md()))
+                    .with_font_size(FONT_TITLE),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_row))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
+}
+
 /// Registers the 34px frameless topbar with its 1px bottom divider hairline.
 fn register_topbar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
@@ -126,8 +226,13 @@ fn register_topbar(
         setup,
         StyleEntry::new()
             .with_layout(
-                row(grow_min_zero(), fixed(TOP_BAR), Edges::new(Px(0.0), sp.s6(), Px(0.0), Px(0.0)), AlignItems::Center)
-                    .with_gap(sp.s6()),
+                row(
+                    grow_min_zero(),
+                    fixed(TOP_BAR),
+                    Edges::new(Px(0.0), sp.s6(), Px(0.0), Px(0.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(sp.s6()),
             )
             .with_paint(
                 PaintStyle::new()
@@ -161,15 +266,25 @@ fn register_core(
         )?,
         container(
             setup,
-            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch)
-                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            column(
+                grow_min_zero(),
+                grow_min_zero(),
+                no_padding(),
+                AlignItems::Stretch,
+            )
+            .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.frame,
             colors.text_body,
             fs.base(),
         )?,
         container(
             setup,
-            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch),
+            column(
+                grow_min_zero(),
+                grow_min_zero(),
+                no_padding(),
+                AlignItems::Stretch,
+            ),
             colors.frame,
             colors.text_body,
             fs.base(),
@@ -353,52 +468,5 @@ fn stripe_button_style(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kpui::prelude::{HeadlessHost, Size, WindowId};
-
-    #[test]
-    fn frame_renders_crisp_panel_borders_top_hairline_and_active_stripe() {
-        let dir = std::env::temp_dir().join(format!("kode-p4-frame-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        let session = crate::fixture::create_workbench_runtime(
-            &kode_core::WorkbenchSettings::new(),
-            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-            &dir,
-            WindowId::INVALID,
-        )
-        .unwrap_or_else(|e| panic!("fixture build failed: {e}"));
-        let colors = crate::workbench_app::theme::DARK;
-        let quads = session.runtime.frame_plan().quads();
-        let has_topbar_hairline = quads.iter().any(|q| {
-            q.bounds[1].abs() <= 1.0
-                && q.bounds[2] >= 1200.0
-                && (q.bounds[3] - TOP_BAR).abs() <= 1.0
-                && q.border_widths_q2[2] >= 4
-                && q.border_color == colors.divider.0
-        });
-        assert!(has_topbar_hairline, "expected 1px bottom hairline on topbar");
-        let panel_border_count = quads
-            .iter()
-            .filter(|q| {
-                q.bounds[1] >= TOP_BAR + PANEL_GAP - 1.0
-                    && q.bounds[2] >= 200.0
-                    && q.bounds[3] >= 200.0
-                    && q.border_widths_q2[0] >= 4
-                    && q.border_color == colors.popup_border.0
-            })
-            .count();
-        assert!(
-            panel_border_count >= 2,
-            "expected crisp 1px popup_border on dock and editor panels, got {panel_border_count}"
-        );
-        let has_active_stripe = quads.iter().any(|q| {
-            (q.bounds[2] - STRIPE_BTN).abs() <= 1.0
-                && (q.bounds[3] - STRIPE_BTN).abs() <= 1.0
-                && q.bg_color_a == colors.stripe_active_bg.0
-        });
-        assert!(has_active_stripe, "active stripe must use its neutral active surface");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "frame_tests.rs"]
+mod tests;

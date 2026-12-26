@@ -13,6 +13,7 @@ pub(crate) mod scrollbar;
 pub(crate) mod statusbar;
 pub(crate) mod stripes;
 mod topbar;
+pub(crate) mod topbar_menu;
 
 use kpui::prelude::SlotWriter;
 
@@ -45,10 +46,7 @@ pub(crate) fn emit_workbench(writer: &mut SlotWriter, context: RenderContext<'_>
                             let splitter =
                                 crate::workbench_app::input::splitters::SplitterId::BottomDrawer;
                             let h_node = splitter.key();
-                            writer.begin_container(
-                                h_node,
-                                context.styles.splitters.horizontal_hit,
-                            );
+                            writer.begin_container(h_node, context.styles.splitters.horizontal_hit);
                             project::bind_splitter_events(writer, &context, splitter);
                             writer.begin_container(
                                 h_node.child(1),

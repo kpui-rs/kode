@@ -10,6 +10,7 @@ mod git_diff;
 mod settings_styles;
 
 pub(crate) use self::editor::register_row_tier;
+pub(crate) use self::frame::TOPBAR_MENU_BUTTON_WIDTH_PX;
 pub(crate) use self::git_diff::GitDiffStyles;
 pub(crate) use self::settings_styles::SettingsStyles;
 
@@ -18,6 +19,13 @@ use kpui::prelude::{AppSetup, StyleId, ValueState};
 
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
+
+/// One deterministic badge palette entry pre-interned for project names.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ProjectBadgeStyles {
+    pub(crate) container: StyleId,
+    pub(crate) text: StyleId,
+}
 
 /// Complete layout-style bundle used by all emission regions.
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +36,7 @@ pub(crate) struct ShellStyles {
     pub(crate) controls: ControlStyles,
     pub(crate) git_diff: GitDiffStyles,
     pub(crate) settings: SettingsStyles,
+    pub(crate) project_badges: [ProjectBadgeStyles; 8],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -36,6 +45,10 @@ pub(crate) struct FrameStyles {
     pub(crate) root: StyleId,
     pub(crate) workbench: StyleId,
     pub(crate) topbar: StyleId,
+    pub(crate) topbar_leading: StyleId,
+    pub(crate) topbar_menu_bar: StyleId,
+    pub(crate) topbar_menu: StyleId,
+    pub(crate) topbar_menu_active: StyleId,
     pub(crate) topbar_drag_space: StyleId,
     pub(crate) topbar_group: StyleId,
     pub(crate) topbar_pill: StyleId,
@@ -58,7 +71,10 @@ pub(crate) struct DockStyles {
     pub(crate) left: StyleId,
     pub(crate) right: StyleId,
     pub(crate) bottom: StyleId,
-    #[allow(dead_code, reason = "Retained for maximize-panel single-surface toggle")]
+    #[allow(
+        dead_code,
+        reason = "Retained for maximize-panel single-surface toggle"
+    )]
     pub(crate) full: StyleId,
     pub(crate) header: StyleId,
     pub(crate) body: StyleId,
@@ -142,6 +158,9 @@ pub(crate) struct ControlStyles {
     pub(crate) window_button_max: StyleId,
     pub(crate) window_close_button: StyleId,
     pub(crate) menu_item: StyleId,
+    pub(crate) menu_separator: StyleId,
+    pub(crate) project_row: StyleId,
+    pub(crate) project_text: StyleId,
     pub(crate) badge: StyleId,
 }
 
@@ -190,5 +209,6 @@ pub(crate) fn register(
         controls: controls::register(setup, colors)?,
         git_diff: git_diff::register(setup, colors)?,
         settings: settings_styles::register(setup, colors)?,
+        project_badges: controls::register_project_badges(setup, colors)?,
     })
 }

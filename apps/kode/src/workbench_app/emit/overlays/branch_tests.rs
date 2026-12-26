@@ -10,7 +10,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kode_core::WorkbenchSettings;
-use kode_git::{GitCliRepo, StashPopOutcome, StashSaveOptions, add_worktree, pop_stash, save_stash};
+use kode_git::{
+    GitCliRepo, StashPopOutcome, StashSaveOptions, add_worktree, pop_stash, save_stash,
+};
 use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
 
 use super::*;
@@ -97,22 +99,39 @@ fn formats_detached_head_and_truncates_long_branch_names() {
     );
 }
 
+/// Filters the Git action rows by their localized name and shortcut label.
+#[test]
+fn branch_action_search_filters_labels_and_shortcuts() {
+    assert!(branch_action_matches("commit", "Commit...", "Ctrl+K"));
+    assert!(branch_action_matches("shift+k", "Push...", "Ctrl+Shift+K"));
+    assert!(!branch_action_matches("update", "Push...", "Ctrl+Shift+K"));
+}
+
+/// Exercises the no-cap branch list, fuzzy ranking, shortcuts, and popup geometry.
 #[test]
 fn branch_picker_no_24_cap_and_fuzzy_rank() {
     assert_eq!(pull_action_label(false), "Pull");
     assert_eq!(pull_action_label(true), "Pull --rebase");
-    assert_eq!(BRANCH_PICKER_MIN_WIDTH_PX, 260.0);
-    assert_eq!(BRANCH_PICKER_MAX_WIDTH_PX, 420.0);
+    assert_eq!(BRANCH_PICKER_MIN_WIDTH_PX, 300.0);
+    assert_eq!(BRANCH_PICKER_MAX_WIDTH_PX, 360.0);
     assert_eq!(BRANCH_PICKER_MAX_HEIGHT_PX, 520.0);
     assert_eq!(BRANCH_PICKER_RADIUS_PX, 10.0);
 
     let mut local_owned: Vec<(String, String)> = (0..120)
         .map(|i| (format!("b-{i:03}"), format!("refs/heads/b-{i:03}")))
         .collect();
-    local_owned.push(("f-e-a-t-other".to_owned(), "refs/heads/f-e-a-t-other".to_owned()));
+    local_owned.push((
+        "f-e-a-t-other".to_owned(),
+        "refs/heads/f-e-a-t-other".to_owned(),
+    ));
     local_owned.push(("feature/x".to_owned(), "refs/heads/feature/x".to_owned()));
     let remote_owned: Vec<(String, String)> = (0..80)
-        .map(|i| (format!("origin/r-{i:03}"), format!("refs/remotes/origin/r-{i:03}")))
+        .map(|i| {
+            (
+                format!("origin/r-{i:03}"),
+                format!("refs/remotes/origin/r-{i:03}"),
+            )
+        })
         .collect();
     let local_refs: Vec<(&str, &str)> = local_owned
         .iter()
@@ -137,7 +156,10 @@ fn branch_picker_no_24_cap_and_fuzzy_rank() {
 
     // Contiguous substring `feature/x` strictly outranks non-contiguous `f-e-a-t-other`.
     let ranked = rank_branch_ref_indices(&local_refs, "feat");
-    assert_eq!(ranked.first().map(|&idx| local_refs[idx].0), Some("feature/x"));
+    assert_eq!(
+        ranked.first().map(|&idx| local_refs[idx].0),
+        Some("feature/x")
+    );
     assert_eq!(
         ranked.get(1).map(|&idx| local_refs[idx].0),
         Some("f-e-a-t-other")
@@ -285,7 +307,10 @@ fn live_branch_alt_and_scroll_offset_wiring() {
         },
     ));
     assert!(state.shell.w6.branch_alt_held);
-    assert_eq!(pull_action_label(state.shell.w6.branch_alt_held), "Pull --rebase");
+    assert_eq!(
+        pull_action_label(state.shell.w6.branch_alt_held),
+        "Pull --rebase"
+    );
     assert!(crate::workbench_app::input::handle_platform_event(
         &mut state,
         &kpui::platform::PlatformEvent::KeyInput {

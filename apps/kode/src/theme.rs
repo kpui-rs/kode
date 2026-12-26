@@ -8,6 +8,7 @@ pub(crate) mod kode_theme_json;
 pub(crate) mod kode_theme_presets;
 pub(crate) mod kode_themes;
 pub(crate) mod metrics;
+pub(crate) mod project_badges;
 pub(crate) mod terminal_palette;
 pub(crate) mod theme_catalog;
 pub(crate) mod theme_watch;

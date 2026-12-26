@@ -8,6 +8,8 @@
 use core::fmt;
 
 pub mod commands;
+mod project_badge;
+pub use project_badge::{ProjectBadge, derive_project_badge};
 pub mod contributions;
 pub mod file_index;
 pub mod i18n;
@@ -66,23 +68,22 @@ pub use services::{
     CommandDefinition, CommandExecutionError, CommandId, CommandMetadata, CommandOwnerLease,
     CommandRegistry, CommandRegistryError, ContextKey, ContextKeyService, ContextPredicate,
     ContextValue, ContextValueType, Contribution, ContributionError, ContributionKind,
-    ContributionRegistry, ContributionSnapshot, DecorationBatch,
-    DecorationError, DecorationProvider, DecorationSpan, Diagnostic, DiagnosticError,
-    DiagnosticPublisher, DiagnosticSet, DiagnosticStamp, DocumentEntry, DocumentId,
-    DocumentRegistry, DocumentRegistryError, DocumentSnapshot, EditError, EditOutcome,
-    EditRequestLedger, EditTransaction, ExtensionAuditEvent, ExtensionGrantIdentity,
-    ExtensionGrantSet, ExtensionId, ExtensionQuotas, ExtensionSession, ExtensionSessionError,
-    ExtensionSessionState, GrantBoundary, GrantCapability, GrantError, GrantState,
-    InputDisposition, InputEvent, InputInterceptor, LanguageError, LanguageProvider,
-    LanguageResult, OpenDocument, OwnerId, ProcessError, ProcessHandle, ProcessPolicy, ProcessSpec,
-    ProcessSupervisor, RequestId, ResourceId, ResourceKey, RestartBudget, SPEC_ACTION_RECORD_BYTES,
-    SPEC_FLAG_FULL_SNAPSHOT, SPEC_FLAG_RESERVED_V2_DELTA, SPEC_HEADER_BYTES, SPEC_MAX_ACTIONS,
-    SPEC_MAX_DEPTH, SPEC_MAX_FRAME_BYTES, SPEC_MAX_NODES, SPEC_MAX_STRING_BYTES,
-    SPEC_NODE_RECORD_BYTES, SaveAbortReason, SaveStatus, SaveStatusRecord, SpecActionRecordV1,
-    SpecChunkError, SpecChunkHeader, SpecNodeRecordV1, SpecValidationPolicy, TaskDescriptor,
-    TaskError, TaskProvider, TextEdit, Utf8Slice, Utf8SliceError, ValidatedSpecChunk, ViewEntry,
-    ViewId, WorkspaceUri, WorkspaceUriError, generate_recovery_entropy, trash_path,
-    validate_spec_chunk,
+    ContributionRegistry, ContributionSnapshot, DecorationBatch, DecorationError,
+    DecorationProvider, DecorationSpan, Diagnostic, DiagnosticError, DiagnosticPublisher,
+    DiagnosticSet, DiagnosticStamp, DocumentEntry, DocumentId, DocumentRegistry,
+    DocumentRegistryError, DocumentSnapshot, EditError, EditOutcome, EditRequestLedger,
+    EditTransaction, ExtensionAuditEvent, ExtensionGrantIdentity, ExtensionGrantSet, ExtensionId,
+    ExtensionQuotas, ExtensionSession, ExtensionSessionError, ExtensionSessionState, GrantBoundary,
+    GrantCapability, GrantError, GrantState, InputDisposition, InputEvent, InputInterceptor,
+    LanguageError, LanguageProvider, LanguageResult, OpenDocument, OwnerId, ProcessError,
+    ProcessHandle, ProcessPolicy, ProcessSpec, ProcessSupervisor, RequestId, ResourceId,
+    ResourceKey, RestartBudget, SPEC_ACTION_RECORD_BYTES, SPEC_FLAG_FULL_SNAPSHOT,
+    SPEC_FLAG_RESERVED_V2_DELTA, SPEC_HEADER_BYTES, SPEC_MAX_ACTIONS, SPEC_MAX_DEPTH,
+    SPEC_MAX_FRAME_BYTES, SPEC_MAX_NODES, SPEC_MAX_STRING_BYTES, SPEC_NODE_RECORD_BYTES,
+    SaveAbortReason, SaveStatus, SaveStatusRecord, SpecActionRecordV1, SpecChunkError,
+    SpecChunkHeader, SpecNodeRecordV1, SpecValidationPolicy, TaskDescriptor, TaskError,
+    TaskProvider, TextEdit, Utf8Slice, Utf8SliceError, ValidatedSpecChunk, ViewEntry, ViewId,
+    WorkspaceUri, WorkspaceUriError, generate_recovery_entropy, trash_path, validate_spec_chunk,
 };
 pub use workspace::{
     FsChangeDebouncer, FsChangeEvent, GitFileStatus, GitignoreMatcher, QuickOpenIndex,

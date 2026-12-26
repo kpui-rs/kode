@@ -21,6 +21,7 @@ pub(crate) fn reduce_workbench(
 ) -> Result<(), ReduceError> {
     hydrate_startup_settings(&mut state.0);
     let _ = crate::workbench_app::input::explorer_view::reconcile(&mut state.0);
+    super::menu_bar::sync_for_message(&mut state.0, &message);
     let persist = crate::workbench_app::controller::msg_affects_session(&message);
     super::explorer_click::blur_for_message(&mut state.0, &message);
     let result = match message {
@@ -58,6 +59,7 @@ pub(crate) fn reduce_workbench(
         WorkbenchMsg::TabRailAction(raw) => super::reduce_tools::handle_tab_rail_action(&mut state.0, raw),
         WorkbenchMsg::EditorContextAction(raw) => super::reduce_tools::handle_editor_context_action(&mut state.0, raw),
         WorkbenchMsg::WelcomeAction(raw) => crate::workbench_app::startup_view::reduce_welcome_action(&mut state.0, raw),
+        WorkbenchMsg::TopMenuAction(raw) => super::menu_bar::reduce_menu_bar_action(&mut state.0, raw),
         WorkbenchMsg::SaveAndApproveClose => save_and_approve_close(&state.0, transaction),
         WorkbenchMsg::DiscardAndApproveClose => discard_and_approve_close(&state.0, transaction),
         WorkbenchMsg::WindowAction(action) => window_action(&mut state.0, action, transaction),

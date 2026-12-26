@@ -3,6 +3,7 @@
 //! Persistent v7 shell presentation state and non-destructive dock transitions.
 
 mod drawer;
+mod menu_bar;
 pub(super) mod overlays;
 mod panel;
 mod path;
@@ -25,7 +26,7 @@ pub(crate) use self::drawer::{
     VERTICAL_CHROME_GAPS_PX, drawer_mode, effective_side_docks, split_bottom_height,
 };
 use std::collections::BTreeSet;
-
+pub(crate) use self::menu_bar::{MenuBarAction, MenuBarState, TopLevelMenu};
 pub(crate) use self::panel::{
     CommitActionPrompt, CommitGroup, DockArea, DockState, PanelId, PanelPlacement,
     PendingPushRetry, StripeZone, UpdatePromptState,
@@ -104,6 +105,7 @@ pub(crate) struct ShellState {
     pub(crate) preview_active: bool,
     pub(crate) overflow_zone: Option<StripeZone>,
     pub(crate) open_popup: Option<PopupKind>,
+    pub(crate) menu_bar: MenuBarState,
     pub(crate) tab_overflow_page: usize,
     pub(crate) active_input: ActiveInput,
     pub(crate) new_entry_prompt: Option<NewEntryPrompt>,
@@ -180,6 +182,7 @@ impl Default for ShellState {
             preview_active: false,
             overflow_zone: None,
             open_popup: None,
+            menu_bar: MenuBarState::default(),
             tab_overflow_page: 0,
             active_input: ActiveInput::Editor,
             new_entry_prompt: None,

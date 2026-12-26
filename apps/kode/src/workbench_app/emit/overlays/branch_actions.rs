@@ -235,3 +235,55 @@ pub(crate) fn emit_worktree_list(
         }
     });
 }
+
+/// Emits favorite, merge, and delete controls for one inactive local branch row.
+pub(super) fn emit_local_branch_ops(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    branch: &kode_git::BranchEntry,
+    ref_id: u64,
+) {
+    use crate::icons::KodeIcon;
+    use crate::workbench_app::i18n::tr_args;
+    use kode_core::i18n::ArgValue;
+    use kpui::prelude::{IconId, SemanticRole};
+
+    let star = if context
+        .shell
+        .w6
+        .branch_prefs
+        .favorites
+        .contains(branch.full_ref())
+    {
+        "★"
+    } else {
+        "☆"
+    };
+    let fav_lbl = tr_args("git-branch-favorite-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+    let merge_lbl = tr_args("git-branch-merge-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+    let del_lbl = tr_args("git-branch-delete-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+    writer.begin_container(row.child(20), context.styles.shell.git_diff.diff_icon_btn);
+    writer.on_click(context.routes.extra_w9.branch_toggle_favorite.bind(ref_id));
+    writer.a11y(SemanticRole::ToggleButton, &fav_lbl);
+    writer.text_static(row.child(21), context.styles.text.accent, star);
+    writer.end();
+    super::super::common::icon_source_button_a11y(
+        writer,
+        row.child(22),
+        context.styles.shell.git_diff.diff_icon_btn,
+        KodeIcon::GitPull.source(),
+        context.styles.text.muted,
+        context.routes.extra_w9.branch_merge.bind(ref_id),
+        (SemanticRole::Button, &merge_lbl),
+    );
+    super::super::common::icon_button_a11y(
+        writer,
+        row.child(23),
+        context.styles.shell.git_diff.diff_icon_btn,
+        IconId::Trash,
+        context.styles.text.muted,
+        context.routes.extra_w9.branch_delete.bind(ref_id),
+        (SemanticRole::Button, &del_lbl),
+    );
+}

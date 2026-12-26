@@ -1,0 +1,215 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! The expanding IDEA-style menu bar and its lightweight command dropdowns.
+
+mod items;
+
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+
+use self::items::{MenuItemAction, menu_icon, menu_items};
+use crate::workbench_app::emit::common::{RenderContext, command_action, key};
+use crate::workbench_app::emit::overlays::context_menu::{AnchorSlot, emit_anchored_popup};
+use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::{Command, WindowAction};
+use crate::workbench_app::shell_state::{DockArea, MenuBarAction, TopLevelMenu};
+use crate::workbench_app::theme::UiTheme;
+
+const OVERFLOW_ACTION: u64 = MenuBarAction::ToggleOverflow.raw();
+const MENU_BUTTON_WIDTH_PX: f32 = crate::workbench_app::chrome::layout::TOPBAR_MENU_BUTTON_WIDTH_PX;
+const MENU_BUTTON_GAP_PX: f32 = 2.0;
+const OVERFLOW_BUTTON_WIDTH_PX: f32 = 32.0;
+const LEADING_MENU_GAP_PX: f32 = 4.0;
+const TRAILING_CONTROLS_RESERVE_PX: f32 = 192.0;
+
+/// Emits the horizontal top-level menu labels while the hamburger bar is expanded.
+pub(crate) fn emit_topbar_bar(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    if !context.shell.menu_bar.expanded {
+        return;
+    }
+    let visible_count = visible_menu_count(context.viewport.width.0);
+    let active = context.shell.menu_bar.active_menu_index;
+    let node = key("kode/topbar/menu-bar");
+    writer.container(node, context.styles.shell.frame.topbar_menu_bar, |writer| {
+        for menu in TopLevelMenu::ALL.into_iter().take(visible_count) {
+            let index = menu.index();
+            let label = tr(menu.label_key());
+            let button = node.child(u64::from(index));
+            let style = if active == index {
+                context.styles.shell.frame.topbar_menu_active
+            } else {
+                context.styles.shell.frame.topbar_menu
+            };
+            writer.begin_container(button, style);
+            let action = context
+                .routes
+                .top_menu
+                .bind(MenuBarAction::SelectTopLevel(index).raw());
+            writer.on_click(action);
+            writer.on_pointer_enter(action);
+            writer.a11y(SemanticRole::MenuItem, &label);
+            writer.text_styled(button.child(1), context.styles.text.body, &label);
+            writer.end();
+        }
+        if visible_count < TopLevelMenu::ALL.len() {
+            emit_overflow_button(writer, context, node.child(20));
+        }
+    });
+}
+
+/// Calculates the largest leading menu-label set that fits beside reserved caption controls.
+#[must_use]
+pub(crate) fn visible_menu_count(viewport_width: f32) -> usize {
+    let available = viewport_width
+        - crate::theme::metrics::STRIPE_W
+        - LEADING_MENU_GAP_PX
+        - TRAILING_CONTROLS_RESERVE_PX;
+    (1..=TopLevelMenu::ALL.len())
+        .rev()
+        .find(|count| {
+            let labels = *count as f32 * MENU_BUTTON_WIDTH_PX
+                + count.saturating_sub(1) as f32 * MENU_BUTTON_GAP_PX;
+            let overflow = if *count < TopLevelMenu::ALL.len() {
+                MENU_BUTTON_GAP_PX + OVERFLOW_BUTTON_WIDTH_PX
+            } else {
+                0.0
+            };
+            labels + overflow <= available
+        })
+        .unwrap_or(1)
+}
+
+/// Emits a compact overflow list or the selected top-level dropdown below the expanded bar.
+pub(crate) fn emit_dropdown(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    if !context.shell.menu_bar.expanded {
+        return;
+    }
+    let scrim = key("kode/topbar/menu-bar/scrim");
+    let menu_node = key("kode/popup/menu");
+    let slot = AnchorSlot::LeftCard(context.styles.shell.controls.popup_anchor_menu);
+    let dismiss = command_action(context, Command::CloseOverlays);
+    emit_anchored_popup(writer, context, scrim, menu_node, slot, dismiss, |writer| {
+        if context.shell.menu_bar.overflow_open {
+            emit_overflow_items(writer, context, menu_node);
+        } else {
+            let selected = TopLevelMenu::from_index(context.shell.menu_bar.active_menu_index)
+                .unwrap_or(TopLevelMenu::File);
+            emit_selected_menu(writer, context, menu_node, selected);
+        }
+    });
+}
+
+/// Emits the rightmost `»` button and its localized accessible name.
+fn emit_overflow_button(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    writer.begin_container(node, context.styles.shell.frame.topbar_menu);
+    writer.on_click(context.routes.top_menu.bind(OVERFLOW_ACTION));
+    let label = tr("menubar-overflow-a11y");
+    writer.a11y(SemanticRole::Button, &label);
+    writer.text_static(node.child(1), context.styles.text.body, "»");
+    writer.end();
+}
+
+/// Emits menu names hidden after the largest fitting leading run.
+fn emit_overflow_items(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let visible_count = visible_menu_count(context.viewport.width.0);
+    for menu in TopLevelMenu::ALL.into_iter().skip(visible_count) {
+        let label = tr(menu.label_key());
+        let row = node.child(100 + u64::from(menu.index()));
+        writer.begin_container(row, context.styles.shell.controls.menu_item);
+        writer.on_click(
+            context
+                .routes
+                .top_menu
+                .bind(MenuBarAction::SelectTopLevel(menu.index()).raw()),
+        );
+        writer.a11y(SemanticRole::MenuItem, &label);
+        writer.icon_source(
+            row.child(1),
+            menu_icon(menu).source(),
+            context.styles.text.muted,
+        );
+        writer.text_styled(row.child(2), context.styles.text.body, &label);
+        writer.end();
+    }
+}
+
+/// Emits all command rows for the currently selected top-level menu.
+fn emit_selected_menu(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    menu: TopLevelMenu,
+) {
+    for (index, entry) in menu_items(menu).iter().copied().enumerate() {
+        let row = node.child(200 + index as u64 * 2);
+        if entry.separator_before {
+            let separator = node.child(201 + index as u64 * 2);
+            writer.begin_container(separator, context.styles.shell.controls.menu_separator);
+            writer.end();
+        }
+        let label = if matches!(entry.action, MenuItemAction::Theme) {
+            let key = if context.shell.theme == UiTheme::Dark {
+                "cmd-theme-switch-light"
+            } else {
+                "cmd-theme-switch-dark"
+            };
+            tr(key)
+        } else {
+            tr(entry.label_key)
+        };
+        writer.begin_container(row, context.styles.shell.controls.menu_item);
+        writer.on_click(bind_action(context, entry.action));
+        writer.a11y(SemanticRole::MenuItem, &label);
+        writer.icon_source(row.child(1), entry.icon.source(), context.styles.text.muted);
+        writer.text_styled(row.child(2), context.styles.text.body, &label);
+        if !entry.shortcut.is_empty() {
+            writer.begin_container(row.child(3), context.styles.shell.frame.spacer);
+            writer.end();
+            writer.text_styled(row.child(4), context.styles.text.dim, entry.shortcut);
+        }
+        writer.end();
+    }
+}
+
+/// Resolves one menu item's typed destination without hiding missing commands behind no-ops.
+fn bind_action(context: &RenderContext<'_>, action: MenuItemAction) -> BoundAction {
+    match action {
+        MenuItemAction::Command(command) => command_action(context, command),
+        MenuItemAction::MenuBar(menu_action) => context.routes.top_menu.bind(menu_action.raw()),
+        MenuItemAction::Panel(DockArea::Left, panel) => {
+            context.routes.toggle_left.bind(panel.raw())
+        }
+        MenuItemAction::Panel(DockArea::Right, panel) => {
+            context.routes.toggle_right.bind(panel.raw())
+        }
+        MenuItemAction::Panel(DockArea::Bottom, panel) => {
+            context.routes.toggle_bottom.bind(panel.raw())
+        }
+        MenuItemAction::Theme => {
+            let target = if context.shell.theme == UiTheme::Dark {
+                UiTheme::Light
+            } else {
+                UiTheme::Dark
+            };
+            context.routes.set_theme.bind(target.raw())
+        }
+        MenuItemAction::CloseWindow => context.routes.window_action.bind(WindowAction::Close.raw()),
+        MenuItemAction::Shortcuts => context.routes.w10.open_shortcuts_modal.bind(0),
+        MenuItemAction::BranchWorktrees => context.routes.extra_w9.branch_worktrees.bind(0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keeps at least File and an overflow affordance while compact widths hide trailing labels.
+    #[test]
+    fn menu_bar_overflow_preserves_order_and_compact_fallback() {
+        assert_eq!(visible_menu_count(1280.0), 7);
+        assert!(visible_menu_count(640.0) < 7);
+        assert!(visible_menu_count(320.0) >= 1);
+        assert_eq!(TopLevelMenu::ALL[0], TopLevelMenu::File);
+        assert_eq!(TopLevelMenu::ALL[6], TopLevelMenu::Help);
+    }
+}

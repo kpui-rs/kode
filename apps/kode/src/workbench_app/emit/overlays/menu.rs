@@ -18,11 +18,15 @@ use crate::workbench_app::theme::UiTheme;
 
 /// Emits either the active stripe overflow menu or the active topbar/Explorer popup.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    super::super::topbar_menu::emit_dropdown(writer, context);
     if let Some(zone) = context.shell.overflow_zone {
         emit_stripe_overflow(writer, context, zone);
         return;
     }
     if let Some(popup) = context.shell.open_popup {
+        if popup == PopupKind::Menu && context.shell.menu_bar.expanded {
+            return;
+        }
         emit_popup(writer, context, popup);
     }
 }
@@ -60,7 +64,11 @@ fn emit_panel_row(
     writer.on_click(panel_action(context, panel));
     let panel_label = panel.label();
     writer.a11y(SemanticRole::MenuItem, &panel_label);
-    writer.icon_source(node.child(1), panel.icon_source(), context.styles.text.muted);
+    writer.icon_source(
+        node.child(1),
+        panel.icon_source(),
+        context.styles.text.muted,
+    );
     writer.text_styled(node.child(2), context.styles.text.body, &panel_label);
     writer.container(
         node.child(3),
@@ -82,7 +90,10 @@ fn emit_panel_row(
                 );
             }
             let (label_key, action) = if hidden {
-                ("common-restore", context.routes.restore_panel.bind(panel.raw()))
+                (
+                    "common-restore",
+                    context.routes.restore_panel.bind(panel.raw()),
+                )
             } else {
                 ("common-hide", context.routes.hide_panel.bind(panel.raw()))
             };
@@ -141,13 +152,48 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
         tr("cmd-app-quit"),
     );
     let items = [
-        ContextMenuItem::new(IconId::NewFile, &new_file, "Ctrl+N", command_action(context, Command::NewFile)),
-        ContextMenuItem::new(IconId::File, &save, "Ctrl+S", command_action(context, Command::SaveActive)),
-        ContextMenuItem::new(IconId::Settings, &settings, "Ctrl+Alt+S", command_action(context, Command::ToggleSettings)),
-        ContextMenuItem::new(IconId::Palette, &theme_label, "", context.routes.set_theme.bind(next_theme.raw())),
-        ContextMenuItem::new(IconId::Folder, &left_dock, "Alt+1", command_action(context, Command::ToggleLeftDock)),
-        ContextMenuItem::from_source(KodeIcon::Terminal.source(), &bottom_dock, "Alt+F12", command_action(context, Command::ToggleBottomDock)),
-        ContextMenuItem::new(IconId::Close, &quit, "", context.routes.window_action.bind(WindowAction::Close.raw())),
+        ContextMenuItem::new(
+            IconId::NewFile,
+            &new_file,
+            "Ctrl+N",
+            command_action(context, Command::NewFile),
+        ),
+        ContextMenuItem::new(
+            IconId::File,
+            &save,
+            "Ctrl+S",
+            command_action(context, Command::SaveActive),
+        ),
+        ContextMenuItem::new(
+            IconId::Settings,
+            &settings,
+            "Ctrl+Alt+S",
+            command_action(context, Command::ToggleSettings),
+        ),
+        ContextMenuItem::new(
+            IconId::Palette,
+            &theme_label,
+            "",
+            context.routes.set_theme.bind(next_theme.raw()),
+        ),
+        ContextMenuItem::new(
+            IconId::Folder,
+            &left_dock,
+            "Alt+1",
+            command_action(context, Command::ToggleLeftDock),
+        ),
+        ContextMenuItem::from_source(
+            KodeIcon::Terminal.source(),
+            &bottom_dock,
+            "Alt+F12",
+            command_action(context, Command::ToggleBottomDock),
+        ),
+        ContextMenuItem::new(
+            IconId::Close,
+            &quit,
+            "",
+            context.routes.window_action.bind(WindowAction::Close.raw()),
+        ),
     ];
     emit_menu_items(writer, context, menu, &items);
 }
@@ -155,9 +201,8 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
 /// Emits the topbar project switcher popup backed by recent workspaces and `OpenFolderDialog`.
 fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
     let routes = super::project_switcher::ProjectSwitcherRoutes {
-        select_recent: Some(context.routes.open_recent_project),
-        open_folder: Some(command_action(context, Command::OpenFolderDialog)),
-        dismiss: command_action(context, Command::CloseOverlays),
+        select_recent: context.routes.open_recent_project,
+        open_folder: command_action(context, Command::OpenFolderDialog),
     };
     super::project_switcher::emit_contents(
         writer,
@@ -179,9 +224,24 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     let collapse_label = tr("explorer-header-collapse-all");
     let refresh_label = tr("common-refresh");
     let items = [
-        ContextMenuItem::new(IconId::File, &ignored_label, "", command_action(context, Command::ToggleIgnoredFiles)),
-        ContextMenuItem::new(IconId::CollapseAll, &collapse_label, "", command_action(context, Command::CollapseAllDirs)),
-        ContextMenuItem::new(IconId::Refresh, &refresh_label, "", command_action(context, Command::RefreshExplorer)),
+        ContextMenuItem::new(
+            IconId::File,
+            &ignored_label,
+            "",
+            command_action(context, Command::ToggleIgnoredFiles),
+        ),
+        ContextMenuItem::new(
+            IconId::CollapseAll,
+            &collapse_label,
+            "",
+            command_action(context, Command::CollapseAllDirs),
+        ),
+        ContextMenuItem::new(
+            IconId::Refresh,
+            &refresh_label,
+            "",
+            command_action(context, Command::RefreshExplorer),
+        ),
     ];
     emit_menu_items(writer, context, menu, &items);
 }
