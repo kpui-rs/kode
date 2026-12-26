@@ -23,6 +23,8 @@ pub(crate) struct Wave8ControllerState {
     pub(crate) split: SplitLayoutState,
     pub(crate) quick_open_index: FileIndexCoordinator,
     pub(crate) disk_stamps: BTreeMap<DocumentId, DiskStamp>,
+    pub(crate) ipc_server: Option<std::sync::Arc<crate::cli::SingleInstanceServer>>,
+    pub(crate) ipc_wait_channels: Vec<std::net::TcpStream>,
 }
 
 impl Wave8ControllerState {
@@ -48,6 +50,8 @@ impl Wave8ControllerState {
             split: SplitLayoutState::new(),
             quick_open_index: FileIndexCoordinator::new(),
             disk_stamps: BTreeMap::new(),
+            ipc_server: None,
+            ipc_wait_channels: Vec::new(),
         }
     }
 
@@ -229,6 +233,48 @@ impl KodeWorkbench {
             return self.activate_view(new_view);
         }
         Ok(())
+    }
+
+    /// Installs the live single-instance loopback server for idle-loop request draining.
+    pub(crate) fn attach_ipc_server(
+        &mut self,
+        server: std::sync::Arc<crate::cli::SingleInstanceServer>,
+    ) {
+        self.w8.ipc_server = Some(server);
+    }
+
+    /// Returns a cloned handle to the host coalesced wake notifier, if attached.
+    pub(crate) fn wake_handle(&self) -> Option<crate::fixture::host::AsyncWakeHandle> {
+        self.wake.clone()
+    }
+
+    /// Drains authenticated single-instance IPC requests into the live workbench.
+    ///
+    /// Keeps `--wait` (`GIT_EDITOR`) TCP streams open until the workbench closes so callers
+    /// block until editing completes and exit cleanly with code `0` on EOF.
+    pub(crate) fn drain_ipc_requests(&mut self) -> bool {
+        let Some(server) = self.w8.ipc_server.clone() else {
+            return false;
+        };
+        let requests = server.drain_requests();
+        if requests.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for pending in requests {
+            let intent = super::cli_launch::LaunchIntent {
+                targets: pending.req.targets,
+                diff: pending.req.diff,
+                wait: pending.req.wait,
+            };
+            if self.apply_launch_intent(&intent).is_ok() {
+                changed = true;
+            }
+            if let Some(stream) = pending.wait_stream {
+                self.w8.ipc_wait_channels.push(stream);
+            }
+        }
+        changed
     }
 
     /// Reconciles `split_layout` against the live `DocumentRegistry` view list so single-pane

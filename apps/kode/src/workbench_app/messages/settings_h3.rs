@@ -439,10 +439,34 @@ fn import_settings_or_theme(state: &mut WorkbenchState) -> Result<(), String> {
         state.shell.notice = Some(crate::workbench_app::i18n::tr("common-settings-no-dir"));
         return Ok(());
     };
-    let theme_path = path.with_file_name("theme.jsonc");
+    let json_path = path.with_file_name("theme.json");
+    let jsonc_path = path.with_file_name("theme.jsonc");
+    let theme_path = if json_path.exists() { json_path } else { jsonc_path };
     if theme_path.exists() {
         let raw = std::fs::read_to_string(&theme_path)
             .map_err(|err| format!("theme import read failed: {err}"))?;
+        let mut wizard = crate::workbench_app::window_domain::ThemeImportWizardState::default();
+        if wizard.preview_jsonc(Some(theme_path), &raw).is_ok() {
+            let preset = if wizard.is_dark == Some(false) {
+                KodeThemeId::Light
+            } else {
+                KodeThemeId::Dark
+            };
+            let idx = KodeThemeId::ALL.iter().position(|&p| p == preset).unwrap_or(0) as u8;
+            let name = wizard
+                .theme_name
+                .clone()
+                .unwrap_or_else(|| preset.display_name().to_owned());
+            let _ = apply_theme_preset(state, idx);
+            state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+                "common-settings-theme-imported",
+                &[
+                    ("name", kode_core::i18n::ArgValue::Str(&name)),
+                    ("warnings", kode_core::i18n::ArgValue::Int(wizard.warning_count as i64)),
+                ],
+            ));
+            return Ok(());
+        }
         let parsed = crate::workbench_app::theme::json_import::import_custom_theme_jsonc(&raw)?;
         state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
             "common-settings-theme-imported",

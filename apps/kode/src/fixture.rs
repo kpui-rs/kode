@@ -317,7 +317,11 @@ pub(crate) fn run_native_workbench_with_launch(
             }
         }
         apply_launch_and_hydrate(&session, intent);
-        let _ipc_server = crate::cli::SingleInstanceServer::start_for_current_env();
+        if let Ok(mut c) = session.controller.try_borrow_mut()
+            && let Some(srv) = crate::cli::SingleInstanceServer::start_for_current_env_with_wake(c.wake_handle())
+        {
+            c.attach_ipc_server(std::sync::Arc::new(srv));
+        }
         let loop_res = session
             .runtime
             .run_until_close()

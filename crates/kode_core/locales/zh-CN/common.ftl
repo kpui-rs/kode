@@ -228,6 +228,7 @@ common-settings-exported-mem = 已生成导出快照（{ $bytes } B）
 common-settings-no-dir = 未绑定配置目录：请先打开或保存 settings.jsonc
 common-settings-theme-imported = 已导入自定义主题：{ $name }（{ $warnings } 条提示）
 common-settings-theme-place-hint = 请将自定义主题放入 { $path } 后重试
+common-ui-zoom = 界面缩放：{ $pct }%
 common-settings-trust-needed = 需信任
 common-settings-trusted = 已信任
 common-settings-custom = 自定义
