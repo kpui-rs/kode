@@ -3,7 +3,7 @@
 
 //! Inline Find & Replace bar emission with compact Chinese labels and optional action hooks.
 
-use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::super::common::{RenderContext, spacer, text_button};
 use crate::workbench_app::i18n::tr;
@@ -11,6 +11,7 @@ use crate::workbench_app::i18n::tr;
 /// Optional route bindings for interactive Find & Replace controls.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FindBarActions {
+    pub(crate) focus_query: Option<BoundAction>,
     pub(crate) toggle_case: Option<BoundAction>,
     pub(crate) toggle_whole_word: Option<BoundAction>,
     pub(crate) toggle_regex: Option<BoundAction>,
@@ -80,6 +81,9 @@ fn emit_find_replace_bar_inner(
     if let Some((x, y, w, h)) = box_rect {
         let _ = kpui::kit::Anchored::apply_box(writer, x, y, w, h);
     }
+    if let Some(bound) = props.actions.focus_query {
+        writer.on_click(bound);
+    }
     let clipped: String = props.query.chars().take(120).collect();
     let find_placeholder = tr("search-find-short");
     let query_text = if props.query.is_empty() {
@@ -94,7 +98,13 @@ fn emit_find_replace_bar_inner(
     } else {
         context.styles.text.muted
     };
-    writer.text_styled(find_node.child(1), query_fg, query_text);
+    writer.begin_container(find_node.child(1), context.styles.shell.frame.fit_row);
+    writer.a11y(SemanticRole::TextBox, &find_placeholder);
+    if let Some(bound) = props.actions.focus_query {
+        writer.on_click(bound);
+    }
+    writer.text_styled(find_node.child(1).child(1), query_fg, query_text);
+    writer.end();
     if props.replace_open {
         let repl_clipped: String = props.replacement.chars().take(80).collect();
         let repl_placeholder = tr("search-replace-placeholder");

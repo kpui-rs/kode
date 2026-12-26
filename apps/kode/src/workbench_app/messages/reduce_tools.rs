@@ -305,7 +305,7 @@ fn reduce_tool_view_message(
         WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,
         WorkbenchMsg::ProblemsProject => state.shell.problems_project = true,
         WorkbenchMsg::FindToggleCase | WorkbenchMsg::FindToggleWholeWord | WorkbenchMsg::FindToggleRegex
-        | WorkbenchMsg::FindToggleInSelection | WorkbenchMsg::FindPrev
+        | WorkbenchMsg::FindToggleInSelection | WorkbenchMsg::FindFocusQuery | WorkbenchMsg::FindPrev
         | WorkbenchMsg::FindNext
         | WorkbenchMsg::FindReplaceOne
         | WorkbenchMsg::FindReplaceAll
@@ -327,7 +327,7 @@ fn reduce_tool_view_message(
 }
 
 /// Applies inline Find & Replace bar button commands against `Wave6ShellState::find_replace`.
-fn reduce_find_replace(state: &mut WorkbenchState, message: WorkbenchMsg) {
+pub(crate) fn reduce_find_replace(state: &mut WorkbenchState, message: WorkbenchMsg) {
     use kode_buffer::SearchDirection;
     let mut find = std::mem::take(&mut state.shell.w6.find_replace);
     match message {
@@ -367,6 +367,10 @@ fn reduce_find_replace(state: &mut WorkbenchState, message: WorkbenchMsg) {
                 &mut find,
                 SearchDirection::Forward,
             );
+        }
+        WorkbenchMsg::FindFocusQuery => {
+            find.focus_replace = false;
+            state.shell.active_input = ActiveInput::EditorFind;
         }
         WorkbenchMsg::FindPrev => {
             let _ = crate::workbench_app::input::run_find_with_state(

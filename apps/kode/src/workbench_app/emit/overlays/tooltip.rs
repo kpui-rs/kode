@@ -32,7 +32,6 @@ pub(crate) enum TooltipTargetId {
     TopbarSearch,
     TopbarSettings,
     WindowMinimize,
-    WindowMaximize,
     WindowClose,
     // Stripes
     StripePanel(PanelId),
@@ -80,7 +79,6 @@ pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Opti
         TooltipTargetId::TopbarSearch => ("common-tooltip-global-search", Some("Ctrl+Shift+F")),
         TooltipTargetId::TopbarSettings => ("common-tooltip-open-settings", Some("Ctrl+,")),
         TooltipTargetId::WindowMinimize => ("common-tooltip-window-minimize", None),
-        TooltipTargetId::WindowMaximize => ("common-tooltip-window-maximize", None),
         TooltipTargetId::WindowClose => ("common-tooltip-window-close", Some("Alt+F4")),
         TooltipTargetId::StripePanel(panel) => stripe_panel_spec(panel),
         TooltipTargetId::ExplorerNewFile => ("common-tooltip-explorer-new-file", Some("Ctrl+N")),
