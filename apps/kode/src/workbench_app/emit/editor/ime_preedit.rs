@@ -187,6 +187,75 @@ pub(crate) fn try_emit_editor_row_preedit(
     true
 }
 
+/// Splices inline IME preedit onto a terminal line at `cursor_byte` while preserving ANSI spans.
+pub(crate) fn splice_terminal_preedit(
+    base_text: &str,
+    base_spans: &[kpui::prelude::TextPaintSpan],
+    base_highlights: &[TextHighlight],
+    cursor_byte: usize,
+    ime: &ImeComposition,
+    styles: ImePreeditStyles,
+) -> (String, Vec<kpui::prelude::TextPaintSpan>, Vec<TextHighlight>) {
+    let split = snap_grapheme(base_text, cursor_byte);
+    let preedit_len = ime.text.len();
+    let mut text = String::with_capacity(base_text.len().saturating_add(preedit_len));
+    text.push_str(&base_text[..split]);
+    text.push_str(&ime.text);
+    text.push_str(&base_text[split..]);
+
+    let mut spans = Vec::with_capacity(base_spans.len().saturating_add(1));
+    for span in base_spans {
+        let (s, e, st) = (span.start_byte(), span.end_byte(), span.style());
+        let (su, eu) = (s as usize, e as usize);
+        if eu <= split {
+            spans.push(*span);
+        } else if su >= split {
+            spans.push(kpui::prelude::TextPaintSpan::new(
+                su.saturating_add(preedit_len) as u32,
+                eu.saturating_add(preedit_len) as u32,
+                st,
+            ));
+        } else {
+            if su < split {
+                spans.push(kpui::prelude::TextPaintSpan::new(s, split as u32, st));
+            }
+            if split < eu {
+                spans.push(kpui::prelude::TextPaintSpan::new(
+                    split.saturating_add(preedit_len) as u32,
+                    eu.saturating_add(preedit_len) as u32,
+                    st,
+                ));
+            }
+        }
+    }
+
+    let mut highlights = Vec::with_capacity(base_highlights.len().saturating_add(6));
+    for hl in base_highlights {
+        if hl.kind() == TextHighlightKind::Caret {
+            continue;
+        }
+        let (s, e) = (hl.start_byte() as usize, hl.end_byte() as usize);
+        let (ns, ne) = if e <= split {
+            (s, e)
+        } else if s >= split {
+            (s.saturating_add(preedit_len), e.saturating_add(preedit_len))
+        } else {
+            (s, e.saturating_add(preedit_len))
+        };
+        if let Ok(shifted) = TextHighlight::new_checked(ns as u32, ne as u32, hl.style(), hl.kind())
+        {
+            highlights.push(shifted);
+        }
+    }
+    push_clause_highlights(&mut highlights, split, ime, styles);
+    let caret_pos = snap_grapheme(
+        &text,
+        split.saturating_add(ime.caret_range_utf8.end.min(preedit_len)),
+    );
+    highlights.push(TextHighlight::caret(caret_pos as u32, styles.caret));
+    (text, spans, highlights)
+}
+
 /// Emits a single-line plain field with appended inline underlined IME preedit.
 pub(crate) fn emit_field_with_preedit(
     writer: &mut SlotWriter,
