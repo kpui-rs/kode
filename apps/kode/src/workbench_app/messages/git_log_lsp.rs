@@ -5,6 +5,8 @@
 
 #[path = "git_branch.rs"]
 mod git_branch;
+#[path = "git_log_lsp/lsp_actions.rs"]
+mod lsp_actions;
 
 use kode_core::i18n::ArgValue;
 use kode_git::CommitHandle;
@@ -43,6 +45,9 @@ pub(crate) enum W9Msg {
     LspClosePopups,
     LspConfirmRename,
     LspAcceptCompletion(usize),
+    LspJumpPeek(usize),
+    LspApplyCodeAction(usize),
+    LspJumpWorkspaceSymbol(usize),
     CommitDiscardFile(u64),
     BranchMerge(u64),
     BranchDelete(u64),
@@ -74,6 +79,9 @@ pub(crate) struct LspW9Routes {
     pub(crate) close_popups: Route<u64>,
     pub(crate) confirm_rename: Route<u64>,
     pub(crate) accept_completion: Route<u64>,
+    pub(crate) jump_peek: Route<u64>,
+    pub(crate) apply_code_action: Route<u64>,
+    pub(crate) jump_workspace_symbol: Route<u64>,
 }
 
 /// Registers every Wave 9 Git Log filter dropdown, commit menu, reset guard, and repo-op route.
@@ -108,6 +116,11 @@ pub(super) fn register_lsp_w9_routes(
         confirm_rename: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspConfirmRename))?,
         accept_completion: setup
             .route(|r| WorkbenchMsg::W9(W9Msg::LspAcceptCompletion(r as usize)))?,
+        jump_peek: setup.route(|r| WorkbenchMsg::W9(W9Msg::LspJumpPeek(r as usize)))?,
+        apply_code_action: setup
+            .route(|r| WorkbenchMsg::W9(W9Msg::LspApplyCodeAction(r as usize)))?,
+        jump_workspace_symbol: setup
+            .route(|r| WorkbenchMsg::W9(W9Msg::LspJumpWorkspaceSymbol(r as usize)))?,
     })
 }
 
@@ -156,14 +169,24 @@ pub(super) fn try_reduce_w9(
     Ok(None)
 }
 
+/// Dispatches a `W9Msg` action directly from keyboard handlers inside transient LSP popups.
+pub(crate) fn dispatch_w9_action(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
+    git_log_lsp(state, msg)
+}
+
 fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
     match msg {
         W9Msg::LspPillClick => handle_lsp_pill_click(state),
         W9Msg::LspTrustApprove => reduce_lsp_trust_approve(state)?,
         W9Msg::LspTrustDismiss => state.lsp_bridge.dismiss_trust_prompt(),
         W9Msg::LspClosePopups => state.lsp_bridge.close_popups(),
-        W9Msg::LspConfirmRename => reduce_lsp_confirm_rename(state)?,
+        W9Msg::LspConfirmRename => lsp_actions::reduce_lsp_confirm_rename(state)?,
         W9Msg::LspAcceptCompletion(idx) => apply_lsp_completion(state, idx)?,
+        W9Msg::LspJumpPeek(idx) => lsp_actions::reduce_lsp_jump_peek(state, idx)?,
+        W9Msg::LspApplyCodeAction(idx) => lsp_actions::reduce_lsp_apply_code_action(state, idx)?,
+        W9Msg::LspJumpWorkspaceSymbol(idx) => {
+            lsp_actions::reduce_lsp_jump_workspace_symbol(state, idx)?;
+        }
         W9Msg::CommitDiscardFile(path_id) => reduce_commit_discard_file(state, path_id)?,
         W9Msg::BranchMerge(ref_id) => git_branch::reduce_branch_merge(state, ref_id)?,
         W9Msg::BranchDelete(ref_id) => git_branch::reduce_branch_delete(state, ref_id, false)?,
@@ -405,18 +428,6 @@ fn handle_lsp_pill_click(state: &mut WorkbenchState) {
         return;
     }
     state.shell.activate_panel(PanelId::Problems);
-}
-
-/// Applies the user-confirmed in-memory rename plan and closes the preview modal.
-fn reduce_lsp_confirm_rename(state: &mut WorkbenchState) -> Result<(), String> {
-    let plan = state.lsp_bridge.intel_mut().take_pending_rename();
-    state.lsp_bridge.close_popups();
-    let Some(plan) = plan else {
-        return Ok(());
-    };
-    let count = super::reduce::controller_mut(state)?.lsp_apply_pending_rename(&plan)?;
-    state.shell.notice = Some(tr_args("dialog-lsp-rename-applied", &[("count", ArgValue::Int(count as i64))]));
-    Ok(())
 }
 
 /// Applies the selected LSP completion transaction atomically against the active document.

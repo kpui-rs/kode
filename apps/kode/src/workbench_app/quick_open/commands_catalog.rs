@@ -41,6 +41,12 @@ pub(crate) enum QuickOpenAction {
     LspRenamePreview,
     /// Formats the active document via the attached LSP server.
     LspFormatDocument,
+    /// Opens LSP Code Actions / Quick Fixes at the active cursor.
+    LspCodeActions,
+    /// Opens the LSP Workspace Symbols picker.
+    LspWorkspaceSymbols,
+    /// Opens LSP Signature Help at the active cursor.
+    LspSignatureHelp,
     /// Switches the workbench theme to dark appearance.
     SetThemeDark,
     /// Switches the workbench theme to light appearance.
@@ -152,6 +158,9 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("lsp.references", "cmd-lsp-references", "cmd-cat-lang", "lsp references usages find", QuickOpenAction::LspReferences),
     def("lsp.rename_preview", "cmd-lsp-rename-preview", "cmd-cat-lang", "lsp rename refactor preview", QuickOpenAction::LspRenamePreview),
     def("lsp.format_document", "cmd-lsp-format-document", "cmd-cat-lang", "lsp format document prettify", QuickOpenAction::LspFormatDocument),
+    def("lsp.code_actions", "cmd-lsp-code-actions", "cmd-cat-lang", "lsp code action quick fix lightbulb", QuickOpenAction::LspCodeActions),
+    def("lsp.workspace_symbols", "cmd-lsp-workspace-symbols", "cmd-cat-lang", "lsp workspace symbol search jump", QuickOpenAction::LspWorkspaceSymbols),
+    def("lsp.signature_help", "cmd-lsp-signature-help", "cmd-cat-lang", "lsp signature help params", QuickOpenAction::LspSignatureHelp),
     def("file.save", "cmd-file-save-active", "cmd-cat-file", "save write file", QuickOpenAction::Command(Command::SaveActive)),
     def("file.new", "cmd-file-new", "cmd-cat-file", "new file create", QuickOpenAction::Command(Command::NewFile)),
     def("file.new_folder", "cmd-file-new-folder", "cmd-cat-file", "new folder dir directory", QuickOpenAction::Command(Command::NewFolder)),

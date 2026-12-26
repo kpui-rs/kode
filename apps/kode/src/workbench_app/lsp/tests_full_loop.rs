@@ -258,8 +258,61 @@ fn friendly_lsp_error_formatting_and_palette_commands() {
         "lsp.references",
         "lsp.rename_preview",
         "lsp.format_document",
+        "lsp.code_actions",
+        "lsp.workspace_symbols",
+        "lsp.signature_help",
         "editor.find",
     ] {
         assert!(cmds.iter().any(|c| c.id == id), "missing palette command: {id}");
     }
+}
+
+#[test]
+fn wp_p7_3b_signature_param_highlight_format_on_save_and_popup_lifecycles() {
+    use super::real_ops::{CodeActionEntry, WorkspaceSymbolEntry, format_on_save_enabled};
+    use crate::workbench_app::lsp_bridge::intelligence::split_signature_active_param;
+
+    let (p0, a0, s0) = split_signature_active_param("fn map<T, U>(items: Vec<T>, f: Fn(T) -> U)", 0);
+    assert_eq!(p0, "fn map<T, U>(");
+    assert_eq!(a0, "items: Vec<T>");
+    assert_eq!(s0, ", f: Fn(T) -> U)");
+
+    let (p1, a1, s1) = split_signature_active_param("fn add(left: i32, right: i32) -> i32", 1);
+    assert_eq!(p1, "fn add(left: i32, ");
+    assert_eq!(a1, "right: i32");
+    assert_eq!(s1, ") -> i32");
+
+    let (p2, a2, s2) = split_signature_active_param("fn add(left: i32) -> i32", 5);
+    assert_eq!(p2, "fn add(left: i32) -> i32");
+    assert_eq!(a2, "");
+    assert_eq!(s2, "");
+
+    assert!(format_on_save_enabled("{\n  // comment\n  \"editor.formatOnSave\": true\n}"));
+    assert!(!format_on_save_enabled("{ \"editor.formatOnSave\": false }"));
+    assert!(!format_on_save_enabled("{}"));
+    assert!(!format_on_save_enabled("not jsonc"));
+
+    let mut bridge = LspBridge::new(WorkspaceTrust::Trusted);
+    bridge.intel_mut().open_code_actions(vec![CodeActionEntry {
+        title: "Import std::fmt".to_owned(),
+        kind: Some("quickfix".to_owned()),
+        plan: None,
+    }]);
+    assert!(bridge.intel().code_actions.open);
+    assert_eq!(bridge.intel().code_actions.items.len(), 1);
+
+    bridge.intel_mut().open_workspace_symbols(
+        "add".to_owned(),
+        vec![WorkspaceSymbolEntry {
+            name: "add".to_owned(),
+            kind_label: "fn",
+            path: "src/lib.rs".to_owned(),
+            line: 1,
+            col: 1,
+        }],
+    );
+    assert!(bridge.intel().workspace_symbols.open);
+    bridge.close_popups();
+    assert!(!bridge.intel().code_actions.open);
+    assert!(!bridge.intel().workspace_symbols.open);
 }

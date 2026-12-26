@@ -430,6 +430,16 @@ impl LspBridge {
         &self.rename_preview
     }
 
+    /// Mutably accesses Peek popup state for keyboard/selection updates.
+    pub(crate) const fn peek_mut(&mut self) -> &mut PeekPopupState {
+        &mut self.peek
+    }
+
+    /// Mutably accesses Rename preview state for live editable target-name input.
+    pub(crate) const fn rename_preview_mut(&mut self) -> &mut RenamePreviewState {
+        &mut self.rename_preview
+    }
+
     /// Applies the selected completion item atomically (primary + `additionalTextEdits`).
     pub(crate) fn accept_completion(
         &mut self,
@@ -471,6 +481,7 @@ impl LspBridge {
         self.peek.open = false;
         self.rename_preview.open = false;
         let _ = self.intel.take_pending_rename();
+        self.intel.close_extra_popups();
     }
 
     /// Builds the clickable statusbar pill summary for the current LSP runtime state.

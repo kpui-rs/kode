@@ -13,6 +13,25 @@ use kode_lsp::{
     LspDocumentSymbol, hints_for_line, rank_completion_items,
 };
 
+use crate::workbench_app::lsp::real_ops::{CodeActionEntry, PendingRenamePlan, WorkspaceSymbolEntry};
+
+/// Quick-Fix / Code Actions popover state (`Ctrl+.`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodeActionsPopupState {
+    pub(crate) open: bool,
+    pub(crate) selected: usize,
+    pub(crate) items: Vec<CodeActionEntry>,
+}
+
+/// Workspace Symbols picker state (`Ctrl+T`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WorkspaceSymbolsState {
+    pub(crate) open: bool,
+    pub(crate) query: String,
+    pub(crate) selected: usize,
+    pub(crate) items: Vec<WorkspaceSymbolEntry>,
+}
+
 /// Cached LSP intelligence projections retained across frames for the active document.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LspIntelligenceCache {
@@ -22,14 +41,17 @@ pub(crate) struct LspIntelligenceCache {
     pub(crate) symbols_doc_rev: u64,
     pub(crate) outline_filter: String,
     pub(crate) outline_collapsed: BTreeSet<String>,
-    pub(crate) pending_rename: Option<crate::workbench_app::lsp::real_ops::PendingRenamePlan>,
+    pub(crate) pending_rename: Option<PendingRenamePlan>,
+    pub(crate) active_rename_query_name: String,
+    pub(crate) code_actions: CodeActionsPopupState,
+    pub(crate) workspace_symbols: WorkspaceSymbolsState,
 }
 
 impl LspIntelligenceCache {
     /// Stores an in-memory rename plan awaiting explicit user confirmation.
     pub(crate) fn set_pending_rename(
         &mut self,
-        plan: crate::workbench_app::lsp::real_ops::PendingRenamePlan,
+        plan: PendingRenamePlan,
     ) {
         self.pending_rename = Some(plan);
     }
@@ -37,7 +59,7 @@ impl LspIntelligenceCache {
     /// Consumes the pending rename plan on confirm or discard.
     pub(crate) fn take_pending_rename(
         &mut self,
-    ) -> Option<crate::workbench_app::lsp::real_ops::PendingRenamePlan> {
+    ) -> Option<PendingRenamePlan> {
         self.pending_rename.take()
     }
 
@@ -73,6 +95,43 @@ impl LspIntelligenceCache {
         self.document_symbols.clear();
         self.symbols_doc_rev = 0;
         self.pending_rename = None;
+        self.active_rename_query_name.clear();
+        self.code_actions.open = false;
+        self.code_actions.items.clear();
+        self.workspace_symbols.open = false;
+        self.workspace_symbols.items.clear();
+    }
+
+    /// Closes transient code-action and workspace-symbol overlays.
+    pub(crate) fn close_extra_popups(&mut self) {
+        self.code_actions.open = false;
+        self.workspace_symbols.open = false;
+        self.active_rename_query_name.clear();
+    }
+
+    /// Opens the Code Actions popover with decoded entries.
+    pub(crate) fn open_code_actions(&mut self, items: Vec<CodeActionEntry>) {
+        self.code_actions.open = !items.is_empty();
+        self.code_actions.selected = 0;
+        self.code_actions.items = items;
+    }
+
+    /// Opens the Workspace Symbols picker pre-seeded with query and results.
+    pub(crate) fn open_workspace_symbols(
+        &mut self,
+        query: String,
+        items: Vec<WorkspaceSymbolEntry>,
+    ) {
+        self.workspace_symbols.open = true;
+        self.workspace_symbols.query = query;
+        self.workspace_symbols.selected = 0;
+        self.workspace_symbols.items = items;
+    }
+
+    /// Replaces the live Workspace Symbols list after a query edit.
+    pub(crate) fn set_workspace_symbol_items(&mut self, items: Vec<WorkspaceSymbolEntry>) {
+        self.workspace_symbols.selected = 0;
+        self.workspace_symbols.items = items;
     }
 
     /// Opens the inline Peek popup with decoded definition or reference locations.
@@ -93,15 +152,62 @@ impl LspIntelligenceCache {
         preview: &mut super::RenamePreviewState,
         symbol: String,
         new_name: String,
-        plan: crate::workbench_app::lsp::real_ops::PendingRenamePlan,
+        plan: PendingRenamePlan,
     ) {
         let rows = plan.summary_rows();
+        self.active_rename_query_name = new_name.clone();
         self.set_pending_rename(plan);
         preview.open = !rows.is_empty();
         preview.symbol = symbol;
         preview.new_name = new_name;
         preview.files = rows;
     }
+}
+
+/// Splits a callable signature into `(prefix, active_param, suffix)` respecting nested delimiters.
+#[must_use]
+pub(crate) fn split_signature_active_param(sig: &str, active_param: usize) -> (&str, &str, &str) {
+    let Some(open) = sig.find('(') else {
+        return (sig, "", "");
+    };
+    let Some(close) = sig.rfind(')') else {
+        return (sig, "", "");
+    };
+    if close <= open + 1 {
+        return (sig, "", "");
+    }
+    let inner = &sig[open + 1..close];
+    let mut depth = 0_usize;
+    let mut param_idx = 0_usize;
+    let mut start = 0_usize;
+    for (i, ch) in inner.char_indices() {
+        match ch {
+            '<' | '(' | '[' | '{' => depth = depth.saturating_add(1),
+            '>' | ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                if param_idx == active_param {
+                    let abs_s = open + 1 + start;
+                    let abs_e = open + 1 + i;
+                    return (&sig[..abs_s], sig[abs_s..abs_e].trim(), &sig[abs_e..]);
+                }
+                param_idx += 1;
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if param_idx == active_param {
+        let abs_s = open + 1 + start;
+        let abs_e = close;
+        let trimmed = sig[abs_s..abs_e].trim();
+        let lead = sig[abs_s..abs_e]
+            .find(trimmed)
+            .map_or(0, |off| off);
+        let p_start = abs_s + lead;
+        let p_end = p_start + trimmed.len();
+        return (&sig[..p_start], &sig[p_start..p_end], &sig[p_end..]);
+    }
+    (sig, "", "")
 }
 
 /// Fuzzy-ranks completion candidates and enforces strict IME composition isolation before opening.

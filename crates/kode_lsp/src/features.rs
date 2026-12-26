@@ -14,7 +14,7 @@ mod types;
 
 pub use client::LspFeatureClient;
 pub use edit::{DocumentEdits, WorkspaceEdit};
-pub use extra_requests::SignatureHelpResult;
+pub use extra_requests::{SignatureHelpResult, WorkspaceSymbolItem};
 pub use formatter::{ExternalFormatterDescriptor, FormatterPipeline};
 pub use request::LspFeatureRequest;
 pub use types::{

@@ -256,6 +256,48 @@ fn assert_nav_completion_and_hints(
     assert!(!hints.is_empty(), "expected non-empty inlay hints from rust-analyzer");
 }
 
+fn assert_sig_symbols_and_actions(
+    client: &LspFeatureClient,
+    doc: &LspDocumentSnapshot,
+    deadline: Instant,
+) {
+    let stamp = doc.stamp();
+    let call_pos = find_pos(GOOD_MAIN, "add(1, 2)", 1);
+    let sig_pos = find_pos(GOOD_MAIN, "add(1, 2)", 4);
+    let sig_help = client
+        .signature_help(doc, sig_pos, CancellationToken::default())
+        .and_then(|mut r| r.recv_timeout(Duration::from_secs(10)))
+        .and_then(|r| r.into_value_for(stamp))
+        .unwrap_or_else(|e| panic!("signatureHelp failed: {e:?}"));
+    assert!(
+        sig_help.signatures.iter().any(|s| s.contains("left") && s.contains("right")),
+        "expected add signature with left/right params, got {sig_help:?}"
+    );
+    let mut ws_syms = Vec::new();
+    while Instant::now() < deadline {
+        if let Ok(mut req) = client.workspace_symbols(doc, "add", CancellationToken::default())
+            && let Ok(res) = req.recv_timeout(Duration::from_secs(5))
+            && let Ok(items) = res.into_value_for(stamp)
+            && items.iter().any(|s| s.name == "add")
+        {
+            ws_syms = items;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(
+        ws_syms.iter().any(|s| s.name == "add" && s.line >= 1),
+        "expected workspace symbol 'add', got {ws_syms:?}"
+    );
+    let action_range = Utf8Range::new(call_pos, call_pos)
+        .unwrap_or_else(|e| panic!("action range failed: {e:?}"));
+    let actions = client
+        .code_actions(doc, action_range, CancellationToken::default())
+        .and_then(|mut r| r.recv_timeout(Duration::from_secs(10)))
+        .and_then(|r| r.into_value_for(stamp));
+    assert!(actions.is_ok(), "codeAction request failed: {actions:?}");
+}
+
 fn assert_rename_format_and_diagnostics(
     session: &LspSession,
     client: &LspFeatureClient,
@@ -359,6 +401,7 @@ fn real_rust_analyzer_full_lsp_loop_and_clean_shutdown() {
     assert!(symbols.iter().any(|s| s.name == "add"), "missing fn add in {symbols:?}");
     assert!(symbols.iter().any(|s| s.name == "main"), "missing fn main in {symbols:?}");
     assert_nav_completion_and_hints(&client, &doc, deadline);
+    assert_sig_symbols_and_actions(&client, &doc, deadline);
     assert_rename_format_and_diagnostics(&session, &client, &doc, &temp, &disk_before);
     let _unused: &Path = &temp.root;
 }

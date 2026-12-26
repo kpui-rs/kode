@@ -60,26 +60,37 @@ pub(super) fn apply_edit_palette_action(
             }
             Ok(())
         }
+        other => apply_lsp_palette_action(state, other),
+    }
+}
+
+fn apply_lsp_palette_action(state: &mut WorkbenchState, action: QuickOpenAction) -> Result<(), String> {
+    match action {
         QuickOpenAction::LspCompletion => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_ctrl_space(state);
-            Ok(())
         }
         QuickOpenAction::LspHover => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_show_hover(state);
-            Ok(())
         }
         QuickOpenAction::LspReferences => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_find_references(state);
-            Ok(())
         }
         QuickOpenAction::LspRenamePreview => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_rename_preview(state);
-            Ok(())
         }
         QuickOpenAction::LspFormatDocument => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
-            Ok(())
         }
-        _ => Ok(()),
+        QuickOpenAction::LspCodeActions => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_code_actions(state);
+        }
+        QuickOpenAction::LspWorkspaceSymbols => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_workspace_symbols(state);
+        }
+        QuickOpenAction::LspSignatureHelp => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_signature_help(state);
+        }
+        _ => {}
     }
+    Ok(())
 }

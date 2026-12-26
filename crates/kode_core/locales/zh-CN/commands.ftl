@@ -105,3 +105,6 @@ cmd-lsp-hover = LSP：显示悬停文档
 cmd-lsp-references = LSP：查找引用
 cmd-lsp-rename-preview = LSP：重命名符号（预览）
 cmd-lsp-format-document = LSP：格式化文档
+cmd-lsp-code-actions = LSP：代码操作 / 快速修复
+cmd-lsp-workspace-symbols = LSP：工作区符号
+cmd-lsp-signature-help = LSP：参数签名提示
