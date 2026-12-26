@@ -21,13 +21,17 @@ pub use self::scrollback::{
     DEFAULT_CHUNK_ROWS, MAX_SCROLLBACK_LINES, MIN_SCROLLBACK_LINES, ScrollbackBudget,
     ScrollbackPolicy, global_scrollback_budget,
 };
-use crate::{GraphemeClusterSnapshot, GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
+use crate::{
+    GraphemeClusterSnapshot, GridDelta, Osc133Record, TermCell, TerminalRevision,
+    TerminalSnapshotMeta,
+};
 use std::sync::Arc;
 
 const CLUSTER_MARK: u32 = 0x8000_0000;
 const DEFAULT_FG: u32 = 0xE6EA_F2FF;
 const CLUSTER_TEXT_LIMIT: usize = 128;
 const SESSION_SCROLLBACK_LIMIT: usize = 16 * 1024 * 1024;
+pub(super) const MAX_OSC_133_PER_DELTA: usize = 256;
 
 #[derive(Clone, Debug)]
 struct ClusterEntry {
@@ -107,6 +111,7 @@ pub struct TermGrid {
     hyperlink_free: Vec<usize>,
     hyperlink_limit: usize,
     active_link: Option<usize>,
+    pending_osc_133: Vec<Osc133Record>,
     title: String,
 }
 
@@ -223,6 +228,7 @@ impl TermGrid {
             hyperlink_free: Vec::new(),
             hyperlink_limit: hyperlink_limit.min(4095),
             active_link: None,
+            pending_osc_133: Vec::new(),
             title: String::new(),
         }
     }
@@ -318,6 +324,9 @@ impl TermGrid {
                     }
                 }
             }
+        }
+        for record in self.pending_osc_133.drain(..) {
+            delta.push_osc_133(record);
         }
         self.dirty.fill(false);
         self.full_repaint = false;

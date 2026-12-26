@@ -150,6 +150,31 @@ impl CommandBlockTracker {
         }
     }
 
+    /// Shifts retained block rows upward when bounded scrollback drops `rows` oldest lines.
+    pub fn shift_rows_up(&mut self, rows: u64) {
+        if rows == 0 || self.blocks.is_empty() {
+            return;
+        }
+        let active_id = self.active_index.and_then(|idx| self.blocks.get(idx)).map(|b| b.id);
+        let mut retained = Vec::with_capacity(self.blocks.len());
+        for mut block in self.blocks.drain(..) {
+            let max_row = block
+                .output_end_row
+                .or(block.output_start_row)
+                .unwrap_or(block.prompt_abs_row);
+            if max_row < rows {
+                continue;
+            }
+            block.prompt_abs_row = block.prompt_abs_row.saturating_sub(rows);
+            block.cmd_abs_row = block.cmd_abs_row.saturating_sub(rows);
+            block.output_start_row = block.output_start_row.map(|r| r.saturating_sub(rows));
+            block.output_end_row = block.output_end_row.map(|r| r.saturating_sub(rows));
+            retained.push(block);
+        }
+        self.active_index = active_id.and_then(|id| retained.iter().position(|b| b.id == id));
+        self.blocks = retained;
+    }
+
     /// Toggles folding for `block_id` when foldable; returns the new folded state.
     pub fn toggle_fold(&mut self, block_id: u64) -> Option<bool> {
         let block = self.blocks.iter_mut().find(|b| b.id == block_id)?;

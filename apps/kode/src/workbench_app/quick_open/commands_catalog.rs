@@ -90,6 +90,10 @@ pub(crate) enum QuickOpenAction {
     FoldLevel2,
     /// Toggles inline/gutter Git Blame annotations.
     ToggleGitBlame,
+    /// Jumps the terminal viewport to the previous `OSC 133` prompt mark.
+    TerminalPrevPrompt,
+    /// Jumps the terminal viewport to the next `OSC 133` prompt mark.
+    TerminalNextPrompt,
 }
 
 impl QuickOpenAction {
@@ -203,6 +207,8 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("terminal.focus", "cmd-terminal-focus", "cmd-cat-terminal", "terminal focus shell", QuickOpenAction::Command(Command::FocusTerminal)),
     def("terminal.new", "cmd-terminal-new", "cmd-cat-terminal", "terminal new shell create", QuickOpenAction::Command(Command::NewTerminal)),
     def("terminal.close", "cmd-terminal-close", "cmd-cat-terminal", "terminal close kill", QuickOpenAction::Command(Command::CloseTerminal)),
+    def("terminal.prev_prompt", "cmd-terminal-prev-prompt", "cmd-cat-terminal", "terminal prompt previous jump osc133", QuickOpenAction::TerminalPrevPrompt),
+    def("terminal.next_prompt", "cmd-terminal-next-prompt", "cmd-cat-terminal", "terminal prompt next jump osc133", QuickOpenAction::TerminalNextPrompt),
     def("problems.current", "cmd-problems-current", "cmd-cat-lang", "problems diagnostics errors current", QuickOpenAction::Command(Command::ProblemsCurrent)),
     def("problems.project", "cmd-problems-project", "cmd-cat-lang", "problems diagnostics errors workspace project", QuickOpenAction::Command(Command::ProblemsProject)),
     def("editor.focus", "cmd-editor-focus", "cmd-cat-nav", "focus editor", QuickOpenAction::Command(Command::FocusEditor)),

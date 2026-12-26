@@ -109,11 +109,6 @@ pub(super) fn emit_command_block_gutter(
         Some(_) => context.styles.text.error,
         None => context.styles.text.dim,
     };
-    let icon = if block.foldable && block.folded {
-        crate::icons::KodeIcon::ChevronRight
-    } else {
-        crate::icons::KodeIcon::ChevronDown
-    };
     writer.begin_container(node, context.styles.shell.frame.topbar_group);
     if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
         crate::workbench_app::terminal::layout_state::COMMAND_BLOCK_GUTTER_PX,
@@ -124,7 +119,17 @@ pub(super) fn emit_command_block_gutter(
     ) {
         writer.set_layout_override(ov);
     }
-    writer.icon_source(node.child(1), icon.source(), style);
+    if block.foldable {
+        let icon = if block.folded {
+            crate::icons::KodeIcon::ChevronRight
+        } else {
+            crate::icons::KodeIcon::ChevronDown
+        };
+        writer.icon_source(node.child(1), icon.source(), style);
+    } else {
+        // Subtle prompt status dot for OSC 133;A lines that are not foldable (< 3 output lines).
+        writer.text_static(node.child(1), style, "\u{25CF}");
+    }
     if let Some(badge) = block.duration_badge.as_deref() {
         writer.text_styled(node.child(2), context.styles.text.dim, badge);
     }

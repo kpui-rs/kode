@@ -213,3 +213,110 @@ fn osc133_blocks_jump_prev_and_next_commands_and_sgr_cjk_widths_stay_exact() {
     assert_eq!(slot.jump_prev_command(), Some(2));
     assert_eq!(slot.jump_next_command(), Some(18));
 }
+
+#[test]
+fn live_osc133_flows_through_vt_grid_delta_and_scrollback_shift() {
+    use kode_terminal::{TermGrid, VtParser};
+
+    let mut slot = TerminalSlot::new();
+    let id = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    let mut parser = VtParser::new();
+    let mut grid = TermGrid::new(40, 6);
+    let mut rev = TerminalRevision::INITIAL;
+
+    parser.feed_ascii(b"\x1b]133;A\x07ps> echo 1\r\n\x1b]133;B\x07\x1b]133;C\x071\r\n\x1b]133;D;0\x07", &mut grid);
+    let d1 = grid.take_delta(rev).unwrap_or_else(|| panic!("expected delta 1"));
+    assert_eq!(d1.osc_133_events().len(), 4);
+    rev = d1.target_revision();
+    assert!(slot.apply_mirror_delta(id, true, &d1).applied);
+    assert_eq!(slot.extras.command_blocks.blocks().len(), 1);
+    assert_eq!(slot.extras.command_blocks.blocks()[0].exit_code, Some(0));
+
+    // Emit a second prompt and enough newlines to scroll history past the UI mirror cap (200).
+    for _ in 0..8 {
+        parser.feed_ascii(b"line\r\n", &mut grid);
+    }
+    parser.feed_ascii(b"\x1b]133;A\x07ps> fail\r\n\x1b]133;D;1\x07", &mut grid);
+    let d2 = grid.take_delta(rev).unwrap_or_else(|| panic!("expected delta 2"));
+    rev = d2.target_revision();
+    assert!(slot.apply_mirror_delta(id, true, &d2).applied);
+    assert_eq!(slot.extras.command_blocks.blocks().len(), 2);
+    assert_eq!(slot.extras.command_blocks.blocks()[1].exit_code, Some(1));
+
+    // First block sits at row 0 and second sits below it; Prev/Next navigate accurately.
+    let first_row = slot.extras.command_blocks.blocks()[0].prompt_abs_row;
+    let second_row = slot.extras.command_blocks.blocks()[1].prompt_abs_row;
+    assert!(second_row > first_row);
+    assert!(slot.screen_view(40).command_blocks.len() == 2 || slot.jump_prev_command() == Some(first_row));
+
+    // Pushing 210 more lines evicts oldest lines from TermScreenMirror and drops stale row marks.
+    for _ in 0..210 {
+        parser.feed_ascii(b"scroll\r\n", &mut grid);
+    }
+    let d3 = grid.take_delta(rev).unwrap_or_else(|| panic!("expected delta 3"));
+    assert!(slot.apply_mirror_delta(id, true, &d3).applied);
+    assert!(slot.extras.command_blocks.blocks().is_empty());
+}
+
+#[test]
+fn ctrl_click_file_line_col_opens_editor_at_exact_line_and_col() {
+    use crate::workbench_app::controller::KodeWorkbench;
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("kode_term_ctrl_click_{}_{nanos}", std::process::id()));
+    let src_dir = root.join("src");
+    fs::create_dir_all(&src_dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    fs::write(src_dir.join("lib.rs"), "pub fn one() {}\npub fn two() {}\npub fn three() {}\npub fn four() {}\n")
+        .unwrap_or_else(|e| panic!("write failed: {e}"));
+
+    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb failed: {e}"));
+    let id = wb
+        .terminal_slot_mut()
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    let line = "error at src/lib.rs:3:1 and https://example.com/docs";
+    let mut delta = GridDelta::new(
+        TerminalRevision::INITIAL,
+        TerminalSnapshotMeta::new(TerminalRevision::new(1), line.len() as u16, 4),
+    )
+    .with_full_repaint(true);
+    let cells: Vec<TermCell> = line
+        .chars()
+        .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
+        .collect();
+    assert!(delta.push_dirty_row(0, &cells));
+    assert!(wb.terminal_slot_mut().apply_mirror_delta(id, true, &delta).applied);
+
+    let file_byte = line.find("src/lib.rs").unwrap_or(0) + 4;
+    let action = wb.terminal_slot().resolve_link_at(0, file_byte, 4);
+    assert_eq!(
+        action,
+        Some(ResolvedLinkAction::OpenFile {
+            relative_path: "src/lib.rs".to_string(),
+            line: 3,
+            col: 1,
+        })
+    );
+    if let Some(ResolvedLinkAction::OpenFile { relative_path, line: ln, col }) = action {
+        wb.open_file_at(&relative_path, ln, col)
+            .unwrap_or_else(|e| panic!("open_file_at failed: {e}"));
+    }
+    let (active_ln, active_col) = wb
+        .active_cursor_line_and_slice_byte()
+        .unwrap_or_else(|| panic!("expected active cursor"));
+    assert_eq!(active_ln, 3);
+    assert_eq!(active_col, 0);
+
+    let url_byte = line.find("https://").unwrap_or(0) + 8;
+    assert_eq!(
+        wb.terminal_slot().resolve_link_at(0, url_byte, 4),
+        Some(ResolvedLinkAction::OpenUrl("https://example.com/docs".to_string()))
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

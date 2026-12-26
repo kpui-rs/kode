@@ -321,7 +321,7 @@ impl HighlightCache {
             .is_multiple_of(CHECKPOINT_INTERVAL)
             .then(|| checkpoint_for(line, &value, revision));
         let lookahead_line =
-            (line > 0 && (line - 1).is_multiple_of(CHECKPOINT_INTERVAL)).then_some(line - 1);
+            (line > 0 && (line - 1).is_multiple_of(CHECKPOINT_INTERVAL)).then(|| line - 1);
         let source_len = value.source_len;
         let source_hash = value.source_hash;
         let state_in = value.state_in;

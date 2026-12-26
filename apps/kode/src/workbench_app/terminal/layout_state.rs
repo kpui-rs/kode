@@ -143,6 +143,7 @@ pub(crate) struct TerminalExtras {
     pub(crate) resize_debouncer: super::shell_escape::TerminalResizeDebouncer,
     pub(crate) find: super::find::TerminalFindState,
     pub(crate) command_blocks: kode_terminal::CommandBlockTracker,
+    pub(crate) last_grid_scrollback: u32,
     pub(crate) profile_cursor: usize,
 }
 
@@ -156,6 +157,7 @@ impl Default for TerminalExtras {
             resize_debouncer: super::shell_escape::TerminalResizeDebouncer::default(),
             find: super::find::TerminalFindState::default(),
             command_blocks: kode_terminal::CommandBlockTracker::new(512),
+            last_grid_scrollback: 0,
             profile_cursor: 0,
         }
     }
