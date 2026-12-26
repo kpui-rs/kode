@@ -82,6 +82,7 @@ pub(super) fn emit_appearance(
             super::widgets::density_selector(writer, context, parent.child(18));
             emit_icon_theme_row(writer, context, parent);
             emit_render_backend_row(writer, context, parent);
+            super::backdrop_row::emit_window_backdrop_row(writer, context, parent);
         },
     );
 }

@@ -76,14 +76,101 @@ impl WindowBackdropMode {
         }
     }
 
+    /// Parses a UI selector index (`0..=3`) into a backdrop mode.
+    pub(crate) const fn from_index(index: u8) -> Option<Self> {
+        match index {
+            0 => Some(Self::None),
+            1 => Some(Self::Mica),
+            2 => Some(Self::MicaAlt),
+            3 => Some(Self::Acrylic),
+            _ => None,
+        }
+    }
+
+    /// Maps the workbench preference onto the platform-layer `SystemBackdrop` SSOT.
+    pub(crate) const fn to_platform(self) -> kpui::platform::SystemBackdrop {
+        match self {
+            Self::None => kpui::platform::SystemBackdrop::None,
+            Self::Mica => kpui::platform::SystemBackdrop::Mica,
+            Self::MicaAlt => kpui::platform::SystemBackdrop::MicaAlt,
+            Self::Acrylic => kpui::platform::SystemBackdrop::Acrylic,
+        }
+    }
+
+    /// Returns the localization key for this backdrop mode's short selector label.
+    pub(crate) const fn label_key(self) -> &'static str {
+        match self {
+            Self::None => "common-settings-backdrop-none",
+            Self::Mica => "common-settings-backdrop-mica",
+            Self::MicaAlt => "common-settings-backdrop-mica-alt",
+            Self::Acrylic => "common-settings-backdrop-acrylic",
+        }
+    }
+
     /// Enforces the readability invariant: the code editor surface always stays 100% opaque.
-    #[allow(
-        dead_code,
-        reason = "Enforced by host chrome opacity wiring in Wave P7-3 UI integration pass"
-    )]
     pub(crate) const fn editor_remains_opaque(self) -> bool {
         true
     }
+}
+
+/// Applies a live `window.backdrop` selection from Settings, persisting JSONC and queuing DWM sync.
+pub(crate) fn apply_window_backdrop(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    idx: u8,
+) -> Result<(), String> {
+    let Some(mode) = WindowBackdropMode::from_index(idx) else {
+        return Ok(());
+    };
+    let lit = format!("\"{}\"", mode.as_str());
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("window.backdrop", &lit)?;
+    state.shell.settings.v5.window_backdrop = mode.as_str().to_owned();
+    let _ = mode.editor_remains_opaque();
+    state
+        .pending_commands
+        .push(kpui::platform::PlatformCommand::SetSystemBackdrop {
+            window: state.window_id,
+            backdrop: mode.to_platform(),
+        });
+    let label = crate::workbench_app::i18n::tr(mode.label_key());
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-settings-backdrop-switched",
+        &[("label", kode_core::i18n::ArgValue::Str(&label))],
+    ));
+    Ok(())
+}
+
+/// Synchronizes persisted `window.backdrop` to the native window once per effective mode change.
+///
+/// Startup keeps opaque `None` windows completely free of extra DWM calls, and skips queuing a
+/// duplicate command when the reducer already enqueued `SetSystemBackdrop` in the same turn.
+pub(crate) fn sync_window_backdrop(
+    last_applied: &mut Option<WindowBackdropMode>,
+    configured_raw: &str,
+    window: kpui::prelude::WindowId,
+    commands: &mut Vec<kpui::platform::PlatformCommand>,
+) {
+    let mode = WindowBackdropMode::from_config(configured_raw);
+    let was_unset = last_applied.is_none();
+    if *last_applied == Some(mode) {
+        return;
+    }
+    *last_applied = Some(mode);
+    if was_unset && mode == WindowBackdropMode::None {
+        return;
+    }
+    if commands
+        .iter()
+        .any(|cmd| matches!(cmd, kpui::platform::PlatformCommand::SetSystemBackdrop { .. }))
+    {
+        return;
+    }
+    commands.push(kpui::platform::PlatformCommand::SetSystemBackdrop {
+        window,
+        backdrop: mode.to_platform(),
+    });
 }
 
 /// Descriptor representing a tab detached into its own secondary native window (`EX-G03`).

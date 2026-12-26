@@ -34,6 +34,7 @@ pub(crate) enum SettingsH3Action {
     SetIconTheme(u8),
     ResetSettingKey(u8),
     ToggleGitInlineBlame,
+    SetWindowBackdrop(u8),
 }
 
 impl SettingsH3Action {
@@ -59,6 +60,7 @@ impl SettingsH3Action {
             Self::SetIconTheme(idx) => 0x1100 | (idx as u64),
             Self::ResetSettingKey(code) => 0x1200 | (code as u64),
             Self::ToggleGitInlineBlame => 0x1300,
+            Self::SetWindowBackdrop(idx) => 0x1400 | (idx as u64),
         }
     }
 
@@ -86,6 +88,7 @@ impl SettingsH3Action {
             0x1100 if val < 3 => Some(Self::SetIconTheme(val)),
             0x1200 if val < 32 => Some(Self::ResetSettingKey(val)),
             0x1300 => Some(Self::ToggleGitInlineBlame),
+            0x1400 if val < 4 => Some(Self::SetWindowBackdrop(val)),
             _ => None,
         }
     }
@@ -116,9 +119,7 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::ExportSettings => export_settings_snapshot(state),
         SettingsH3Action::ImportSettings => import_settings_or_theme(state),
         SettingsH3Action::TrustLockedNotice => {
-            state.shell.notice = Some(crate::workbench_app::i18n::tr(
-                "common-settings-locked-notice",
-            ));
+            state.shell.notice = Some(crate::workbench_app::i18n::tr("common-settings-locked-notice"));
             Ok(())
         }
         SettingsH3Action::AbsorbCardClick => Ok(()),
@@ -126,6 +127,7 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::SetIconTheme(idx) => apply_icon_theme(state, idx),
         SettingsH3Action::ResetSettingKey(code) => reset_setting_key(state, code),
         SettingsH3Action::ToggleGitInlineBlame => toggle_git_inline_blame(state),
+        SettingsH3Action::SetWindowBackdrop(idx) => crate::workbench_app::window_domain::apply_window_backdrop(state, idx),
         SettingsH3Action::SetLocale(idx) => {
             let locale = if idx == 1 {
                 kode_core::i18n::LocaleId::EnUs
@@ -196,10 +198,7 @@ fn apply_icon_theme(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
         return Ok(());
     };
     let lit = format!("\"{}\"", theme.as_str());
-    state
-        .shell
-        .settings
-        .apply_jsonc_update("workbench.iconTheme", &lit)?;
+    state.shell.settings.apply_jsonc_update("workbench.iconTheme", &lit)?;
     state.shell.settings.v5.icon_theme = theme.as_str().to_owned();
     let label = crate::workbench_app::i18n::tr(match theme {
         crate::icons::theme::IconThemeId::Seti => "common-settings-icon-theme-seti",
