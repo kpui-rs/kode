@@ -231,6 +231,7 @@ impl ShellState {
     /// Closes any active popup overlay and resets tab-overflow pagination to page 0.
     pub(crate) fn close_popup(&mut self) {
         self.open_popup = None;
+        self.w6.editor_context_menu = None;
         self.tab_overflow_page = 0;
         self.new_branch_open = false;
         self.new_branch_error = None;

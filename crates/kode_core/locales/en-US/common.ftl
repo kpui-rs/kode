@@ -428,3 +428,7 @@ common-startup-switched = Startup view set to { $label }
 common-qo-keep-open = Keep Open
 common-qo-recent-badge = Recent
 common-link-opened = Opened link: { $target }
+editor-menu-cut = Cut
+editor-menu-copy = Copy
+editor-menu-paste = Paste
+editor-menu-select-all = Select All

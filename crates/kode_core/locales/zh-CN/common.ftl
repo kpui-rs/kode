@@ -428,3 +428,7 @@ common-startup-switched = 启动视图已设为：{ $label }
 common-qo-keep-open = 保持打开
 common-qo-recent-badge = 最近
 common-link-opened = 已打开链接：{ $target }
+editor-menu-cut = 剪切
+editor-menu-copy = 复制
+editor-menu-paste = 粘贴
+editor-menu-select-all = 全选

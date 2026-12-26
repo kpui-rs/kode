@@ -120,6 +120,71 @@ pub(super) fn handle_tab_rail_action(state: &mut WorkbenchState, raw: u64) -> Re
     Ok(())
 }
 
+/// Dispatches an editor right-click context menu action and restores Editor focus.
+pub(super) fn handle_editor_context_action(
+    state: &mut WorkbenchState,
+    raw: u64,
+) -> Result<(), String> {
+    use crate::workbench_app::emit::overlays::context_menu::EditorContextAction;
+    state.shell.w6.editor_context_menu = None;
+    state.shell.active_input = ActiveInput::Editor;
+    let action = EditorContextAction::decode(raw);
+    match action {
+        EditorContextAction::Dismiss => {}
+        EditorContextAction::Cut => {
+            let _ = crate::workbench_app::input::handle_platform_event(
+                state,
+                &kpui::platform::PlatformEvent::KeyInput {
+                    window: state.window_id,
+                    virtual_key: 0x58,
+                    pressed: true,
+                    modifiers: 2,
+                },
+            );
+        }
+        EditorContextAction::Copy => {
+            let _ = crate::workbench_app::input::handle_platform_event(
+                state,
+                &kpui::platform::PlatformEvent::KeyInput {
+                    window: state.window_id,
+                    virtual_key: 0x43,
+                    pressed: true,
+                    modifiers: 2,
+                },
+            );
+        }
+        EditorContextAction::Paste => {
+            let _ = crate::workbench_app::input::handle_platform_event(
+                state,
+                &kpui::platform::PlatformEvent::KeyInput {
+                    window: state.window_id,
+                    virtual_key: 0x56,
+                    pressed: true,
+                    modifiers: 2,
+                },
+            );
+        }
+        EditorContextAction::SelectAll => {
+            let _ = crate::workbench_app::input::handle_platform_event(
+                state,
+                &kpui::platform::PlatformEvent::KeyInput {
+                    window: state.window_id,
+                    virtual_key: 0x41,
+                    pressed: true,
+                    modifiers: 2,
+                },
+            );
+        }
+        EditorContextAction::GoToDefinition => {
+            let _ = crate::workbench_app::input::diff_lsp_events::handle_go_to_definition(state);
+        }
+    }
+    // Menu clicks originate from pointer actions, not Ctrl chords, so never swallow the next key.
+    state.shell.suppress_ctrl_char = None;
+    state.shell.active_input = ActiveInput::Editor;
+    Ok(())
+}
+
 /// Opens the Git Log filter bar and triggers deferred initial history loading.
 fn focus_git_log_filter(state: &mut WorkbenchState) {
     state.shell.git_console = false;
