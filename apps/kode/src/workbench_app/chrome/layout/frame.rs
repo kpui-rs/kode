@@ -281,16 +281,18 @@ fn stripe_button_style(
     let fs = tokens::font_scale();
     let paint = if active {
         PaintStyle::new()
-            .with_background(ColorVal::literal(colors.accent_fill))
-            .with_foreground(ColorVal::literal(Color::WHITE))
-            .with_border_color(ColorVal::literal(colors.accent_fill))
-            .with_border_widths(Edges::all(Px(1.0)))
+            .with_background(ColorVal::literal(colors.stripe_active_bg))
+            .with_foreground(ColorVal::literal(colors.stripe_active_fg))
+            .with_border_color(ColorVal::literal(Color::TRANSPARENT))
+            .with_border_widths(Edges::all(Px(0.0)))
             .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
             .with_font_size(fs.base())
     } else {
         PaintStyle::new()
             .with_background(ColorVal::literal(Color::TRANSPARENT))
             .with_foreground(ColorVal::literal(colors.text_muted))
+            .with_border_color(ColorVal::literal(Color::TRANSPARENT))
+            .with_border_widths(Edges::all(Px(0.0)))
             .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
             .with_font_size(fs.base())
     };
@@ -298,15 +300,17 @@ fn stripe_button_style(
         VariantSet::new()
             .with_rule(
                 StateMask::HOVER,
-                PaintOverride::new()
-                    .with_background(ColorVal::literal(colors.accent_hover))
-                    .with_border_color(ColorVal::literal(colors.accent_hover)),
+                PaintOverride::new().with_background(ColorVal::literal(colors.stripe_active_hover)),
             )
             .with_rule(
                 StateMask::ACTIVE,
+                PaintOverride::new().with_background(ColorVal::literal(colors.active_row)),
+            )
+            .with_rule(
+                StateMask::FOCUS_VISIBLE,
                 PaintOverride::new()
-                    .with_background(ColorVal::literal(colors.accent_active))
-                    .with_border_color(ColorVal::literal(colors.accent_active)),
+                    .with_border_color(ColorVal::literal(colors.accent))
+                    .with_border_widths(Edges::all(Px(1.0))),
             )
     } else {
         VariantSet::new()
@@ -321,6 +325,12 @@ fn stripe_button_style(
                 PaintOverride::new()
                     .with_background(ColorVal::literal(colors.active_surface))
                     .with_foreground(ColorVal::literal(colors.text_body)),
+            )
+            .with_rule(
+                StateMask::FOCUS_VISIBLE,
+                PaintOverride::new()
+                    .with_border_color(ColorVal::literal(colors.accent))
+                    .with_border_widths(Edges::all(Px(1.0))),
             )
     };
     intern(
@@ -386,9 +396,9 @@ mod tests {
         let has_active_stripe = quads.iter().any(|q| {
             (q.bounds[2] - STRIPE_BTN).abs() <= 1.0
                 && (q.bounds[3] - STRIPE_BTN).abs() <= 1.0
-                && q.bg_color_a == colors.accent_fill.0
+                && q.bg_color_a == colors.stripe_active_bg.0
         });
-        assert!(has_active_stripe, "active stripe must keep accent_fill bg");
+        assert!(has_active_stripe, "active stripe must use its neutral active surface");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

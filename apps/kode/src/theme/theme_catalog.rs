@@ -39,13 +39,17 @@ pub(crate) const fn builtin_theme_jsonc(id: KodeThemeId) -> &'static str {
 
 /// Loads one built-in theme directly from its embedded `assets/themes/*.jsonc` source.
 pub(crate) fn load_builtin_theme_from_jsonc(id: KodeThemeId) -> Result<KodePalette, ThemeJsonError> {
-    let fallback_id = if id.is_dark() {
-        KodeThemeId::Dark
-    } else {
-        KodeThemeId::Light
-    };
-    let fallback = KodePalette::build(fallback_id.tokens());
-    parse_custom_theme_jsonc(builtin_theme_jsonc(id), &fallback).map(|parsed| parsed.palette)
+    let fallback = KodePalette::build(id.tokens());
+    parse_custom_theme_jsonc(builtin_theme_jsonc(id), &fallback)
+        .map(|parsed| preserve_builtin_stripe_tokens(id, parsed.palette))
+}
+
+/// Reapplies preset-owned stripe colors that legacy JSONC themes do not encode.
+fn preserve_builtin_stripe_tokens(id: KodeThemeId, mut palette: KodePalette) -> KodePalette {
+    let tokens = id.tokens();
+    palette.raw.stripe_active_bg = tokens.stripe_active_bg;
+    palette.raw.stripe_active_hover = tokens.stripe_active_hover;
+    KodePalette::build(palette.raw)
 }
 
 /// One loaded theme entry from the catalog (built-in or user override directory).
@@ -142,7 +146,7 @@ fn load_disk_builtin_asset(
             for warning in parsed.warnings {
                 problems.push(format!("asset theme '{}': {warning}", id.id()));
             }
-            Some(parsed.palette)
+            Some(preserve_builtin_stripe_tokens(id, parsed.palette))
         }
         Err(err) => {
             problems.push(format!(

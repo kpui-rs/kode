@@ -231,18 +231,13 @@ pub(crate) const GUTTER_DELETE_WEDGE_HEIGHT_PX: f32 = 6.0;
 pub(crate) const GUTTER_POPOVER_MAX_WIDTH_PX: f32 = 560.0;
 pub(crate) const GUTTER_POPOVER_MARGIN_PX: f32 = 48.0;
 
+/// Shared inter-pill spacing used by the compact statusbar cluster.
 pub(crate) const STATUS_PILL_GAP_PX: f32 = 2.0;
+/// Shared horizontal inset used by intrinsic statusbar pills.
+pub(crate) const STATUS_PILL_PAD_X_PX: f32 = 6.0;
+/// Logical statusbar pill height shared by statusbar and LSP badge styles.
+pub(crate) const STATUS_PILL_HEIGHT_PX: f32 = STATUS_PILL_H;
 pub(crate) const STATUS_PAD_X_PX: f32 = 8.0;
-pub(crate) const STATUS_DIAG_PILL_W_PX: f32 = 68.0;
-pub(crate) const STATUS_CURSOR_PILL_W_PX: f32 = 112.0;
-pub(crate) const STATUS_INDENT_PILL_W_PX: f32 = 74.0;
-pub(crate) const STATUS_EOL_PILL_W_PX: f32 = 38.0;
-pub(crate) const STATUS_ENCODING_PILL_W_PX: f32 = 56.0;
-pub(crate) const STATUS_LANGUAGE_PILL_MAX_W_PX: f32 = 96.0;
-pub(crate) const STATUS_FONT_SIZE_PILL_W_PX: f32 = 44.0;
-pub(crate) const STATUS_LSP_PILL_W_PX: f32 = 48.0;
-pub(crate) const STATUS_SELECTION_PILL_W_PX: f32 = 96.0;
-pub(crate) const STATUS_NOTICE_PILL_MAX_W_PX: f32 = 120.0;
 pub(crate) const STATUS_BREADCRUMB_GAP_PX: f32 = 22.0;
 #[allow(dead_code, reason = "Documented blueprint token referenced by breadcrumb styling")]
 pub(crate) const STATUS_BREADCRUMB_CHEVRON_PX: f32 = 6.5;

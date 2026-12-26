@@ -9,19 +9,15 @@ use kpui::prelude::IconId;
 
 use crate::workbench_app::shell_state::{StatusItemId, StatusbarVisibility};
 
-#[allow(unused_imports, reason = "Documented blueprint token referenced by breadcrumb styling and tests")]
+#[allow(
+    unused_imports,
+    reason = "Shared statusbar geometry tokens are consumed by styles and tests"
+)]
 pub(crate) use crate::workbench_app::chrome::tokens::{
     RADIUS_ROW as STATUS_PILL_RADIUS_PX, STATUS_BREADCRUMB_CHEVRON_PX as BREADCRUMB_CHEVRON_PX,
-    STATUS_BREADCRUMB_GAP_PX as BREADCRUMB_GAP_PX, STATUS_CURSOR_PILL_W_PX as CURSOR_PILL_WIDTH_PX,
-    STATUS_DIAG_PILL_W_PX as DIAG_PILL_WIDTH_PX,
-    STATUS_ENCODING_PILL_W_PX as ENCODING_PILL_WIDTH_PX, STATUS_EOL_PILL_W_PX as EOL_PILL_WIDTH_PX,
-    STATUS_FONT_SIZE_PILL_W_PX as FONT_SIZE_PILL_WIDTH_PX, STATUS_HEIGHT as STATUS_HEIGHT_PX,
-    STATUS_INDENT_PILL_W_PX as INDENT_PILL_WIDTH_PX,
-    STATUS_LANGUAGE_PILL_MAX_W_PX as LANGUAGE_PILL_MAX_WIDTH_PX,
-    STATUS_LSP_PILL_W_PX as LSP_PILL_WIDTH_PX,
-    STATUS_MIN_BREADCRUMB_W_PX as MIN_BREADCRUMB_WIDTH_PX,
-    STATUS_NOTICE_PILL_MAX_W_PX as NOTICE_PILL_MAX_WIDTH_PX, STATUS_PAD_X_PX, STATUS_PILL_GAP_PX,
-    STATUS_PILL_H as STATUS_PILL_HEIGHT_PX, STATUS_SELECTION_PILL_W_PX as SELECTION_PILL_WIDTH_PX,
+    STATUS_BREADCRUMB_GAP_PX as BREADCRUMB_GAP_PX, STATUS_HEIGHT as STATUS_HEIGHT_PX,
+    STATUS_MIN_BREADCRUMB_W_PX as MIN_BREADCRUMB_WIDTH_PX, STATUS_PAD_X_PX, STATUS_PILL_GAP_PX,
+    STATUS_PILL_HEIGHT_PX, STATUS_PILL_PAD_X_PX,
 };
 
 /// Semantic kind of one interactive breadcrumb segment.
@@ -124,66 +120,130 @@ pub(crate) struct StatusbarLayout {
     pub(crate) dropped_items: Vec<StatusItemId>,
 }
 
-/// Returns the fixed or maximum reserved pixel width for one right-side statusbar pill.
+/// Estimates compact right-side pill widths from their current labels and fixed six-pixel insets.
 ///
-/// Fixed widths ensure moving the cursor (`Ln 1, Col 1 -> Ln 12345, Col 88`) or cycling code
-/// font sizes (`14px..24px`) never shifts neighboring pills horizontally.
+/// The solver uses the same intrinsic content sizing as emission, with conservative text advances
+/// so localization or wide glyphs do not make the right cluster collide with compressed breadcrumbs.
 pub(crate) fn reserved_pill_width(item: StatusItemId, snapshot: &StatusSnapshot) -> f32 {
     match item {
-        StatusItemId::Diagnostics => DIAG_PILL_WIDTH_PX,
+        StatusItemId::Diagnostics => diagnostics_pill_width(snapshot),
         StatusItemId::Breadcrumbs => MIN_BREADCRUMB_WIDTH_PX,
         StatusItemId::Notice => snapshot
             .notice
             .as_ref()
-            .map_or(0.0, |_| NOTICE_PILL_MAX_WIDTH_PX),
-        StatusItemId::Selection => snapshot
-            .selection_summary
-            .as_ref()
-            .map_or(0.0, |_| SELECTION_PILL_WIDTH_PX),
+            .map_or(0.0, |notice| padded_text_width(&notice.label)),
+        StatusItemId::Selection => 0.0,
         StatusItemId::LspStatus => match snapshot.lsp_state {
             LspBadgeState::Hidden => 0.0,
-            LspBadgeState::Ready | LspBadgeState::Indexing | LspBadgeState::Error => {
-                LSP_PILL_WIDTH_PX
-            }
+            LspBadgeState::Ready => icon_pill_width("Ready"),
+            LspBadgeState::Indexing => icon_pill_width("Indexing"),
+            LspBadgeState::Error => icon_pill_width("Error"),
         },
-        StatusItemId::CodeFontSize => FONT_SIZE_PILL_WIDTH_PX,
+        StatusItemId::CodeFontSize => {
+            padded_ascii_width(decimal_digit_count(u64::from(snapshot.code_font_size_px)) + 2)
+        }
         StatusItemId::Language => {
             if snapshot.has_active_document {
-                LANGUAGE_PILL_MAX_WIDTH_PX
+                padded_text_width(snapshot.language)
             } else {
                 0.0
             }
         }
         StatusItemId::Encoding => {
             if snapshot.has_active_document {
-                ENCODING_PILL_WIDTH_PX
+                padded_text_width(snapshot.encoding)
             } else {
                 0.0
             }
         }
         StatusItemId::Eol => {
             if snapshot.has_active_document {
-                EOL_PILL_WIDTH_PX
+                padded_text_width(snapshot.eol)
             } else {
                 0.0
             }
         }
         StatusItemId::Indent => {
             if snapshot.has_active_document {
-                INDENT_PILL_WIDTH_PX
+                padded_text_width(&snapshot.indent_label)
             } else {
                 0.0
             }
         }
         StatusItemId::CursorPos => {
             if snapshot.has_active_document {
-                CURSOR_PILL_WIDTH_PX
+                cursor_pill_width(snapshot)
             } else {
                 0.0
             }
         }
     }
 }
+
+/// Estimates the diagnostics badge from its two icons, counts, inner gaps, and pill padding.
+fn diagnostics_pill_width(snapshot: &StatusSnapshot) -> f32 {
+    let count_chars =
+        decimal_digit_count(snapshot.errors as u64) + decimal_digit_count(snapshot.warnings as u64);
+    STATUS_PILL_PAD_X_PX * 2.0
+        + 2.0 * (STATUS_ICON_WIDTH_PX + STATUS_CONTENT_GAP_PX)
+        + STATUS_CONTENT_GAP_PX
+        + STATUS_ASCII_ADVANCE_PX * count_chars as f32
+}
+
+/// Estimates the cursor label while preserving the wide-glyph allowance for an optional selection.
+fn cursor_pill_width(snapshot: &StatusSnapshot) -> f32 {
+    let label_chars =
+        9 + decimal_digit_count(snapshot.cursor_line) + decimal_digit_count(snapshot.cursor_col);
+    let base = padded_ascii_width(label_chars);
+    snapshot
+        .selection_summary
+        .as_ref()
+        .map_or(base, |selection| {
+            base + STATUS_CONTENT_GAP_PX + estimated_text_width(selection)
+        })
+}
+
+/// Estimates padded label width using conservative ASCII and wide-glyph advances.
+fn padded_text_width(text: &str) -> f32 {
+    STATUS_PILL_PAD_X_PX * 2.0 + estimated_text_width(text)
+}
+
+/// Estimates a padded icon-and-label pill with the same compact content gap as statusbar styles.
+fn icon_pill_width(text: &str) -> f32 {
+    padded_text_width(text) + STATUS_ICON_WIDTH_PX + STATUS_CONTENT_GAP_PX
+}
+
+/// Estimates a content string without allocating a temporary formatted label.
+fn estimated_text_width(text: &str) -> f32 {
+    text.chars().fold(0.0, |width, character| {
+        width
+            + if character.is_ascii() {
+                STATUS_ASCII_ADVANCE_PX
+            } else {
+                STATUS_WIDE_ADVANCE_PX
+            }
+    })
+}
+
+/// Estimates ASCII-only content such as line and column labels or the code font size.
+fn padded_ascii_width(characters: usize) -> f32 {
+    STATUS_PILL_PAD_X_PX * 2.0 + STATUS_ASCII_ADVANCE_PX * characters as f32
+}
+
+/// Returns the number of decimal digits needed to render an unsigned integer, including zero.
+fn decimal_digit_count(mut value: u64) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+const STATUS_ASCII_ADVANCE_PX: f32 = 6.5;
+const STATUS_WIDE_ADVANCE_PX: f32 = 11.5;
+const STATUS_ICON_WIDTH_PX: f32 = 14.0;
+const STATUS_CONTENT_GAP_PX: f32 = 3.0;
 
 /// Solves statusbar pill retention and exact right-edge-anchored `origin_x` coordinates.
 pub(crate) fn compute_statusbar_layout(
@@ -194,7 +254,7 @@ pub(crate) fn compute_statusbar_layout(
     let inner_width = (viewport_width_px - 2.0 * STATUS_PAD_X_PX).max(0.0);
     let show_diagnostics = visibility.is_visible(StatusItemId::Diagnostics);
     let diagnostics_width = if show_diagnostics {
-        DIAG_PILL_WIDTH_PX
+        reserved_pill_width(StatusItemId::Diagnostics, snapshot)
     } else {
         0.0
     };

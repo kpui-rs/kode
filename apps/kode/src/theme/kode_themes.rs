@@ -175,6 +175,8 @@ impl DiffShade {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KodeThemeTokens {
     pub(crate) dark: bool,
+    pub(crate) stripe_active_bg: Color,
+    pub(crate) stripe_active_hover: Color,
     pub(crate) frame: Color,
     pub(crate) chrome: Color,
     pub(crate) card: Color,

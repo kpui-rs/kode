@@ -88,6 +88,9 @@ pub(crate) struct ThemeColors {
     pub(crate) active_row: Color,
     pub(crate) hover_row: Color,
     pub(crate) active_surface: Color,
+    pub(crate) stripe_active_bg: Color,
+    pub(crate) stripe_active_hover: Color,
+    pub(crate) stripe_active_fg: Color,
     pub(crate) popup: Color,
     pub(crate) popup_border: Color,
     pub(crate) input_bg: Color,
@@ -137,6 +140,9 @@ const fn from_kode_tokens(t: KodeThemeTokens) -> ThemeColors {
         active_row: t.selected,
         hover_row: tints.hover_row,
         active_surface: tints.active_surface,
+        stripe_active_bg: t.stripe_active_bg,
+        stripe_active_hover: t.stripe_active_hover,
+        stripe_active_fg: t.text,
         popup: t.popup,
         popup_border: t.border,
         input_bg: t.input_bg,
@@ -184,6 +190,44 @@ pub(crate) const LIGHT: ThemeColors = from_kode_tokens(kode_light_tokens());
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keeps active stripe surfaces neutral and their ink readable in every built-in preset.
+    #[test]
+    fn stripe_active_tokens_keep_neutral_surface_and_accessible_ink() {
+        assert_eq!(DARK.stripe_active_bg, rgb(0x43, 0x45, 0x4A));
+        assert_eq!(DARK.stripe_active_hover, rgb(0x4E, 0x51, 0x57));
+        assert_eq!(LIGHT.stripe_active_bg, rgb(0xDF, 0xE1, 0xE5));
+        assert_eq!(LIGHT.stripe_active_hover, rgb(0xD3, 0xD6, 0xDC));
+
+        for preset in KodeThemeId::ALL {
+            let colors = theme_colors_for_preset(preset);
+            assert!(
+                contrast_ratio(colors.stripe_active_fg, colors.stripe_active_bg) >= 4.5,
+                "stripe foreground lacks contrast in {preset:?}"
+            );
+        }
+    }
+
+    /// Computes WCAG contrast from opaque sRGB foreground and background colors.
+    fn contrast_ratio(foreground: Color, background: Color) -> f32 {
+        let fg = relative_luminance(foreground);
+        let bg = relative_luminance(background);
+        (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
+    }
+
+    /// Converts an opaque sRGB color to relative luminance for contrast assertions.
+    fn relative_luminance(color: Color) -> f32 {
+        let [red, green, blue, _] = color.to_rgba8_premul();
+        let linear = |channel: u8| {
+            let srgb = f32::from(channel) / 255.0;
+            if srgb <= 0.04045 {
+                srgb / 12.92
+            } else {
+                ((srgb + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
 
     #[test]
     fn dark_and_light_tokens_match_canonical_kode_v5_ssot() {

@@ -54,12 +54,12 @@ impl StatusItemId {
     pub(crate) const RIGHT_PRIORITY_ORDER: [Self; 9] = [
         Self::Notice,
         Self::Selection,
-        Self::LspStatus,
         Self::CodeFontSize,
-        Self::Language,
+        Self::Indent,
         Self::Encoding,
         Self::Eol,
-        Self::Indent,
+        Self::LspStatus,
+        Self::Language,
         Self::CursorPos,
     ];
 

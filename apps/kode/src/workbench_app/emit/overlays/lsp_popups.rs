@@ -388,7 +388,6 @@ fn intern_pill(
         StateMask::HOVER,
         PaintOverride::new().with_background(ColorVal::literal(hover_bg)),
     );
-    let sp = tokens::spacing();
     let rad = tokens::radii();
     setup
         .intern_style(
@@ -396,11 +395,16 @@ fn intern_pill(
                 .with_layout(
                     row(
                         Sizing::FitContent,
-                        Sizing::Fixed(sp.s20()),
-                        Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()),
+                        Sizing::Fixed(Px(tokens::STATUS_PILL_HEIGHT_PX)),
+                        Edges::new(
+                            Px(0.0),
+                            Px(tokens::STATUS_PILL_PAD_X_PX),
+                            Px(0.0),
+                            Px(tokens::STATUS_PILL_PAD_X_PX),
+                        ),
                         AlignItems::Center,
                     )
-                    .with_gap(sp.s4()),
+                    .with_gap(Px(tokens::STATUS_PILL_GAP_PX)),
                 )
                 .with_paint(
                     PaintStyle::new()

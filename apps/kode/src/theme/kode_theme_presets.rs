@@ -121,6 +121,8 @@ const fn syntax_light() -> SyntaxPalette {
 pub(crate) const fn kode_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         dark: true,
+        stripe_active_bg: rgb(0x43, 0x45, 0x4A),
+        stripe_active_hover: rgb(0x4E, 0x51, 0x57),
         frame: rgb(0x1E, 0x1F, 0x23),
         chrome: rgb(0x24, 0x25, 0x2A),
         card: rgb(0x29, 0x2A, 0x30),
@@ -159,6 +161,8 @@ pub(crate) const fn kode_dark_tokens() -> KodeThemeTokens {
 /// 2. Deep blue-charcoal `Kode Midnight` theme.
 pub(crate) const fn kode_midnight_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
+        stripe_active_bg: rgb(0x3A, 0x42, 0x50),
+        stripe_active_hover: rgb(0x46, 0x50, 0x5F),
         frame: rgb(0x11, 0x15, 0x1E),
         chrome: rgb(0x16, 0x1B, 0x26),
         card: rgb(0x1B, 0x21, 0x2E),
@@ -178,6 +182,8 @@ pub(crate) const fn kode_midnight_tokens() -> KodeThemeTokens {
 /// 3. Soft blue-gray `Kode Slate` theme.
 pub(crate) const fn kode_slate_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
+        stripe_active_bg: rgb(0x41, 0x46, 0x4F),
+        stripe_active_hover: rgb(0x4D, 0x53, 0x5E),
         frame: rgb(0x23, 0x27, 0x2E),
         chrome: rgb(0x29, 0x2D, 0x36),
         card: rgb(0x2E, 0x33, 0x3D),
@@ -213,6 +219,8 @@ pub(crate) const fn kode_slate_tokens() -> KodeThemeTokens {
 /// 4. Accessibility-focused `Kode High Contrast Dark` theme.
 pub(crate) const fn kode_contrast_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
+        stripe_active_bg: rgb(0x3E, 0x41, 0x48),
+        stripe_active_hover: rgb(0x4B, 0x4F, 0x58),
         frame: rgb(0x09, 0x0A, 0x0D),
         chrome: rgb(0x0F, 0x11, 0x15),
         card: rgb(0x12, 0x14, 0x18),
@@ -238,6 +246,8 @@ pub(crate) const fn kode_contrast_dark_tokens() -> KodeThemeTokens {
 pub(crate) const fn kode_light_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         dark: false,
+        stripe_active_bg: rgb(0xDF, 0xE1, 0xE5),
+        stripe_active_hover: rgb(0xD3, 0xD6, 0xDC),
         frame: rgb(0xE6, 0xE7, 0xEB),
         chrome: rgb(0xF2, 0xF2, 0xF4),
         card: rgb(0xFF, 0xFF, 0xFF),
@@ -276,6 +286,8 @@ pub(crate) const fn kode_light_tokens() -> KodeThemeTokens {
 /// 6. Warm low-glare `Kode Paper` theme.
 pub(crate) const fn kode_paper_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
+        stripe_active_bg: rgb(0xE5, 0xDF, 0xD3),
+        stripe_active_hover: rgb(0xD9, 0xD2, 0xC4),
         frame: rgb(0xE8, 0xE2, 0xD6),
         chrome: rgb(0xF3, 0xEE, 0xE3),
         card: rgb(0xFC, 0xF9, 0xF2),
@@ -295,6 +307,8 @@ pub(crate) const fn kode_paper_tokens() -> KodeThemeTokens {
 /// 7. Cool fog-tinted `Kode Mist` theme.
 pub(crate) const fn kode_mist_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
+        stripe_active_bg: rgb(0xD9, 0xE0, 0xE9),
+        stripe_active_hover: rgb(0xCD, 0xD7, 0xE3),
         frame: rgb(0xDC, 0xE3, 0xEC),
         chrome: rgb(0xE9, 0xEE, 0xF4),
         card: rgb(0xF5, 0xF8, 0xFB),
@@ -314,6 +328,8 @@ pub(crate) const fn kode_mist_tokens() -> KodeThemeTokens {
 /// 8. Accessibility-focused `Kode High Contrast Light` theme.
 pub(crate) const fn kode_contrast_light_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
+        stripe_active_bg: rgb(0xC9, 0xCE, 0xD6),
+        stripe_active_hover: rgb(0xBB, 0xC2, 0xCD),
         frame: rgb(0xEC, 0xEE, 0xF2),
         chrome: rgb(0xF7, 0xF8, 0xFA),
         card: rgb(0xFF, 0xFF, 0xFF),

@@ -10,6 +10,9 @@ use kpui::platform::PlatformEvent;
 use kpui::prelude::WindowId;
 use kpui::types::ImeComposition;
 
+#[cfg(test)]
+mod compact_layout;
+
 use super::breadcrumbs::{
     BreadcrumbDropdownEntry, BreadcrumbDropdownState, CollapsedSegment,
     collapse_breadcrumb_segments, parse_breadcrumb_segments,
@@ -54,26 +57,6 @@ fn status_item_enum_contains_zero_branch_worktree_or_dock_toggle_variants() {
         assert!(!lower.contains("worktree"), "forbidden worktree item: {lower}");
         assert!(!lower.contains("dock"), "forbidden dock toggle item: {lower}");
         assert!(!lower.contains("collapse"), "forbidden collapse item: {lower}");
-    }
-}
-
-#[test]
-fn cursor_movement_causes_zero_horizontal_jitter_across_all_right_pills() {
-    let vis = StatusbarVisibility::all_visible();
-    let baseline = compute_statusbar_layout(1280.0, vis, &sample_snapshot(1, 1, 16));
-    for (line, col) in [(9, 9), (100, 50), (12_345, 88)] {
-        let layout = compute_statusbar_layout(1280.0, vis, &sample_snapshot(line, col, 16));
-        assert_eq!(layout.right_pills.len(), baseline.right_pills.len());
-        for (a, b) in baseline.right_pills.iter().zip(layout.right_pills.iter()) {
-            assert_eq!(a.item, b.item);
-            assert!(
-                (a.origin_x - b.origin_x).abs() < f32::EPSILON,
-                "horizontal jitter detected on {:?}: {} vs {}",
-                a.item,
-                a.origin_x,
-                b.origin_x
-            );
-        }
     }
 }
 
@@ -295,6 +278,7 @@ fn statusbar_right_pills_sit_inside_700_to_1280_at_1280x820() {
         .unwrap_or_else(|e| panic!("project_snapshot failed: {e}"));
     let root = NodeKey::from_str("kode/statusbar");
     assert_statusbar_rect(&session, slots, &snapshot, root.child(4), "right_group");
+    assert_statusbar_rect(&session, slots, &snapshot, root.child(2), "diagnostics");
     for item in [
         StatusItemId::CodeFontSize,
         StatusItemId::Language,
@@ -313,6 +297,7 @@ fn statusbar_right_pills_sit_inside_700_to_1280_at_1280x820() {
     }
 }
 
+/// Checks one emitted statusbar node stays inside the viewport and uses compact pill sizing.
 fn assert_statusbar_rect(
     session: &crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost>,
     slots: &[kpui::prelude::Slot],
@@ -324,6 +309,20 @@ fn assert_statusbar_rect(
         .iter()
         .position(|s| s.key == target)
         .unwrap_or_else(|| panic!("missing statusbar slot {label}"));
+    if label != "right_group" {
+        let style = session
+            .runtime
+            .style_table()
+            .get(slots[slot_idx].style)
+            .unwrap_or_else(|e| panic!("missing style for {label}: {e}"));
+        assert_eq!(
+            style.layout().width(),
+            kpui::prelude::Sizing::FitContent,
+            "{label} must use intrinsic width"
+        );
+        assert_eq!(style.layout().padding().left, kpui::prelude::Px(6.0));
+        assert_eq!(style.layout().padding().right, kpui::prelude::Px(6.0));
+    }
     let node_id = session
         .runtime
         .kernel()
@@ -335,8 +334,9 @@ fn assert_statusbar_rect(
         .find(|(id, _)| *id == node_id)
         .map(|(_, rect)| *rect)
         .unwrap_or_else(|| panic!("missing snapped bounds for {label}"));
+    let min_x = if label == "diagnostics" { 8 } else { 700 };
     assert!(
-        rect.origin.x.0 >= 700
+        rect.origin.x.0 >= min_x
             && rect.origin.x.0 + rect.size.width.0 <= 1280
             && rect.origin.y.0 >= 794
             && rect.origin.y.0 + rect.size.height.0 <= 820

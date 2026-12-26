@@ -12,9 +12,8 @@ use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, FontFeatures, StateMask};
 
 use super::types::{
-    BREADCRUMB_GAP_PX, DIAG_PILL_WIDTH_PX, FONT_SIZE_PILL_WIDTH_PX, INDENT_PILL_WIDTH_PX,
-    LANGUAGE_PILL_MAX_WIDTH_PX, LSP_PILL_WIDTH_PX, NOTICE_PILL_MAX_WIDTH_PX, STATUS_HEIGHT_PX,
-    STATUS_PAD_X_PX, STATUS_PILL_GAP_PX, STATUS_PILL_HEIGHT_PX, STATUS_PILL_RADIUS_PX,
+    BREADCRUMB_GAP_PX, STATUS_HEIGHT_PX, STATUS_PAD_X_PX, STATUS_PILL_GAP_PX,
+    STATUS_PILL_HEIGHT_PX, STATUS_PILL_PAD_X_PX, STATUS_PILL_RADIUS_PX,
 };
 use crate::workbench_app::chrome::{fixed, grow_min_zero, intern};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -71,6 +70,10 @@ impl StatusbarStyles {
         let breadcrumb_row = intern_row_group(setup, grow_min_zero(), 0.0)?;
         let breadcrumb_seg = intern_pill(setup, colors, Sizing::FitContent, 4.0, JustifyContent::Start)?;
         let breadcrumb_sep = intern_breadcrumb_sep(setup, colors)?;
+        let fit = |s: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, j| {
+            intern_pill(s, colors, Sizing::FitContent, STATUS_PILL_PAD_X_PX, j)
+        };
+        let vim_bg = |c| kpui::kit::with_alpha(c, 0x26 as f32 / 255.0);
         Ok(Self {
             bar,
             left_group,
@@ -78,15 +81,15 @@ impl StatusbarStyles {
             breadcrumb_row,
             breadcrumb_seg,
             breadcrumb_sep,
-            diag_pill: intern_pill(setup, colors, fixed(DIAG_PILL_WIDTH_PX), 6.0, JustifyContent::Start)?,
-            cursor_pill: intern_pill(setup, colors, Sizing::FitContent, 6.0, JustifyContent::End)?,
-            indent_pill: intern_pill(setup, colors, fixed(INDENT_PILL_WIDTH_PX), 6.0, JustifyContent::Center)?,
-            eol_pill: intern_pill(setup, colors, Sizing::FitContent, 6.0, JustifyContent::Center)?,
-            encoding_pill: intern_pill(setup, colors, Sizing::FitContent, 6.0, JustifyContent::Center)?,
-            language_pill: intern_pill(setup, colors, fixed(LANGUAGE_PILL_MAX_WIDTH_PX), 6.0, JustifyContent::Center)?,
-            font_size_pill: intern_pill(setup, colors, fixed(FONT_SIZE_PILL_WIDTH_PX), 6.0, JustifyContent::Center)?,
-            lsp_pill: intern_pill(setup, colors, fixed(LSP_PILL_WIDTH_PX), 6.0, JustifyContent::Center)?,
-            notice_pill: intern_pill(setup, colors, fixed(NOTICE_PILL_MAX_WIDTH_PX), 6.0, JustifyContent::Start)?,
+            diag_pill: fit(setup, JustifyContent::Start)?,
+            cursor_pill: fit(setup, JustifyContent::End)?,
+            indent_pill: fit(setup, JustifyContent::Center)?,
+            eol_pill: fit(setup, JustifyContent::Center)?,
+            encoding_pill: fit(setup, JustifyContent::Center)?,
+            language_pill: fit(setup, JustifyContent::Center)?,
+            font_size_pill: fit(setup, JustifyContent::Center)?,
+            lsp_pill: fit(setup, JustifyContent::Center)?,
+            notice_pill: fit(setup, JustifyContent::Start)?,
             text_tnum: intern_text(setup, colors.text_muted, true)?,
             text_tnum_dim: intern_text(setup, colors.text_dim, true)?,
             text_tnum_error: intern_text(setup, colors.err, true)?,
@@ -96,9 +99,9 @@ impl StatusbarStyles {
             text_dim: intern_text(setup, colors.text_dim, false)?,
             picker_card: intern_picker_card(setup, colors)?,
             picker_row: intern_pill(setup, colors, Sizing::Percent(1.0), 8.0, JustifyContent::Start)?,
-            vim_pill_normal: intern_vim_pill(setup, colors.accent, kpui::kit::with_alpha(colors.accent, 0x26 as f32 / 255.0), colors.accent)?,
-            vim_pill_insert: intern_vim_pill(setup, colors.git_a, kpui::kit::with_alpha(colors.git_a, 0x26 as f32 / 255.0), colors.git_a)?,
-            vim_pill_visual: intern_vim_pill(setup, colors.warn, kpui::kit::with_alpha(colors.warn, 0x26 as f32 / 255.0), colors.warn)?,
+            vim_pill_normal: intern_vim_pill(setup, colors.accent, vim_bg(colors.accent), colors.accent)?,
+            vim_pill_insert: intern_vim_pill(setup, colors.git_a, vim_bg(colors.git_a), colors.git_a)?,
+            vim_pill_visual: intern_vim_pill(setup, colors.warn, vim_bg(colors.warn), colors.warn)?,
             vim_pill_command: intern_vim_pill(setup, colors.popup_border, colors.card_elevated, colors.text_body)?,
             vim_text_insert: intern_text(setup, colors.git_a, true)?,
             vim_text_command: intern_text(setup, colors.text_body, true)?,
@@ -183,7 +186,7 @@ fn intern_row_group(
     )
 }
 
-/// Registers one hoverable `20px` `RADIUS_ROW = 6.0` pill with optional fixed or max width.
+/// Registers one hoverable `20px` `RADIUS_ROW = 6.0` pill with intrinsic content width.
 fn intern_pill(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
