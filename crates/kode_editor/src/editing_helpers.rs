@@ -45,19 +45,33 @@ pub fn word_bounds_at(line: &str, byte_offset: usize) -> (usize, usize) {
         (caret, caret + ch.len_utf8(), ch)
     };
     let target = classify_char(anchor);
+    if target == CharClass::Cjk && is_cjk_particle(anchor) {
+        return (start, end);
+    }
     while let Some(prev) = line[..start].chars().next_back() {
-        if classify_char(prev) != target {
+        if classify_char(prev) != target || (target == CharClass::Cjk && is_cjk_particle(prev)) {
             break;
         }
         start -= prev.len_utf8();
     }
     while let Some(next) = line[end..].chars().next() {
-        if classify_char(next) != target {
+        if classify_char(next) != target || (target == CharClass::Cjk && is_cjk_particle(next)) {
             break;
         }
         end += next.len_utf8();
     }
     (start, end)
+}
+
+/// Common single-character CJK particles / function words used as natural double-click boundaries
+/// so double-clicking inside Chinese prose selects a local phrase rather than an entire sentence.
+const fn is_cjk_particle(ch: char) -> bool {
+    matches!(
+        ch,
+        '的' | '了' | '是' | '在' | '和' | '与' | '及' | '或' | '而' | '但' | '被' | '把' | '给'
+            | '到' | '从' | '为' | '以' | '于' | '之' | '也' | '都' | '就' | '便' | '却' | '很'
+            | '这' | '那' | '着' | '过' | '得' | '地'
+    )
 }
 
 /// Finds the matching `()`, `[]`, or `{}` bracket pair adjacent to `caret_byte`.

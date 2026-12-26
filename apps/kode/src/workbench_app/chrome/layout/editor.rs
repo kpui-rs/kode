@@ -114,33 +114,29 @@ fn register_surfaces(
         colors.text_body,
     )?;
     let row_h = tokens::CODE_LINE_HEIGHT;
-    let lines_col = container(
+    let lines_col = text_surface(
         setup,
         column(grow_min_zero(), grow_min_zero(), Edges::new(sp.s4(), Px(0.0), sp.s4(), Px(0.0)), AlignItems::Stretch).with_overflow(clip),
         colors.card,
         colors.text_body,
-        Px(tokens::CODE_FONT),
     )?;
-    let row_style = mono_container(
+    let row_style = text_surface(
         setup,
         row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        Px(tokens::CODE_FONT),
     )?;
-    let row_active = mono_container(
+    let row_active = text_surface(
         setup,
         row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
         colors.active_line,
         colors.text_body,
-        Px(tokens::CODE_FONT),
     )?;
-    let gutter = mono_container(
+    let gutter = text_surface(
         setup,
         row(fixed(54.0), fixed(row_h), Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)), AlignItems::Center).with_justify_content(JustifyContent::End),
         Color::TRANSPARENT,
         colors.gutter_dim,
-        Px(tokens::CODE_FONT),
     )?;
     let code_layer = text_surface(
         setup,

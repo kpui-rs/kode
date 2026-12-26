@@ -78,12 +78,16 @@ pub(crate) struct PointerSelectionState {
     pub(crate) preferred_x_px: Option<f64>,
     pub(crate) scroll_sub_line_px: f64,
     pub(crate) scrollbar_drag: Option<scrollbar::ActiveScrollbarDrag>,
+    pub(crate) column_selection: Option<mouse_modes::ColumnSelectionState>,
+    pub(crate) move_text_drag: Option<mouse_modes::MoveTextDragState>,
+    pub(crate) inertia: wheel_inertia::WheelInertiaState,
     last_edge_scroll_ms: Option<u64>,
     ime_composing: bool,
 }
 
 impl PointerSelectionState {
     /// Creates an idle pointer selection state machine.
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -128,10 +132,10 @@ impl PointerSelectionState {
         self.preferred_x_px = None;
     }
 
-    /// Classifies a pointer-down event as Single, Double, or Triple click (`<= 500ms`, `<= 4px`).
-    pub(crate) fn register_click(&mut self, now_ms: u64, pos: Point<Px>) -> EditorClickKind {
-        let within_chain = match (self.last_click_ms, self.last_click_pos) {
-            (Some(prev_ms), Some(prev_pos)) => {
+    /// Returns whether a pointer press at `(now_ms, pos)` continues the current click chain.
+    pub(crate) fn is_within_click_chain(&self, now_ms: u64, pos: Point<Px>) -> bool {
+        match (self.last_click_ms, self.last_click_pos) {
+            (Some(prev_ms), Some(prev_pos)) if self.click_count > 0 => {
                 let elapsed = now_ms.saturating_sub(prev_ms);
                 let dx = pos.x.0 - prev_pos.x.0;
                 let dy = pos.y.0 - prev_pos.y.0;
@@ -141,7 +145,12 @@ impl PointerSelectionState {
                     && (dx * dx + dy * dy) <= DOUBLE_CLICK_MAX_DRIFT_PX * DOUBLE_CLICK_MAX_DRIFT_PX
             }
             _ => false,
-        };
+        }
+    }
+
+    /// Classifies a pointer-down event as Single, Double, or Triple click (`<= 500ms`, `<= 4px`).
+    pub(crate) fn register_click(&mut self, now_ms: u64, pos: Point<Px>) -> EditorClickKind {
+        let within_chain = self.is_within_click_chain(now_ms, pos);
         self.click_count = if within_chain {
             match self.click_count {
                 1 => 2,
@@ -193,11 +202,14 @@ impl PointerSelectionState {
         self.ime_composing = false;
         self.reset_click_streak();
         self.scrollbar_drag = None;
+        self.column_selection = None;
+        self.move_text_drag = None;
+        self.inertia.cancel();
         let _ = self.session.cancel_pending();
         self.end_drag()
     }
 
-    /// Computes elapsed-time drag edge auto-scroll line delta (`-1`, `0`, or `+1`).
+    /// Computes Winc-style distance-scaled edge auto-scroll line delta (`6..=120 lines/s`).
     pub(crate) fn edge_scroll_step(
         &mut self,
         now_ms: u64,
@@ -208,23 +220,21 @@ impl PointerSelectionState {
         if !self.dragging || !pointer_y.is_finite() || viewport_bottom <= viewport_top {
             return 0;
         }
-        let dir = if pointer_y < viewport_top + EDGE_SCROLL_MARGIN_PX {
-            -1_i64
-        } else if pointer_y > viewport_bottom - EDGE_SCROLL_MARGIN_PX {
-            1_i64
-        } else {
-            self.last_edge_scroll_ms = None;
-            return 0;
+        let elapsed_ms = match self.last_edge_scroll_ms {
+            None => { self.last_edge_scroll_ms = Some(now_ms); EDGE_SCROLL_INTERVAL_MS }
+            Some(prev) => {
+                let dt = now_ms.saturating_sub(prev);
+                if dt < EDGE_SCROLL_INTERVAL_MS { return 0; }
+                self.last_edge_scroll_ms = Some(now_ms); dt
+            }
         };
-        let elapsed_ok = match self.last_edge_scroll_ms {
-            None => true,
-            Some(prev) => now_ms.saturating_sub(prev) >= EDGE_SCROLL_INTERVAL_MS,
-        };
-        if !elapsed_ok {
-            return 0;
-        }
-        self.last_edge_scroll_ms = Some(now_ms);
-        dir
+        let row_h = crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
+        let frac = mouse_modes::compute_edge_scroll_lines(
+            pointer_y, viewport_top, viewport_bottom, EDGE_SCROLL_MARGIN_PX, row_h, elapsed_ms,
+        );
+        if frac == 0.0 { self.last_edge_scroll_ms = None; 0 }
+        else if frac.abs() < 1.0 { if frac > 0.0 { 1 } else { -1 } }
+        else { frac.round() as i64 }
     }
 }
 
@@ -245,8 +255,10 @@ pub(crate) enum EditorPointerTarget {
 }
 
 mod hit;
+pub(crate) mod mouse_modes;
 pub(crate) mod scrollbar;
 pub(crate) mod session;
+pub(crate) mod wheel_inertia;
 
 pub(crate) use self::hit::{compute_ime_cursor_area, resolve_pointer_target};
 use self::hit::resolve_doc_byte;
@@ -406,6 +418,10 @@ pub(crate) fn handle_pointer_cancel_escape(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
 ) -> (bool, CaptureRequest) {
+    if pointer.move_text_drag.take().is_some() || pointer.column_selection.take().is_some() {
+        pointer.inertia.cancel();
+        return (true, CaptureRequest::Release);
+    }
     if pointer.scrollbar_drag.is_some() {
         let cap = scrollbar::handle_scrollbar_cancel(state, pointer);
         return (true, cap);
@@ -474,3 +490,5 @@ pub(crate) fn handle_horizontal_wheel(state: &mut WorkbenchState, delta_y: f32) 
 mod tests;
 #[cfg(test)]
 mod tests_ed1ab;
+#[cfg(test)]
+mod tests_p7_mouse;
