@@ -4,12 +4,15 @@
 //! Domain C CLI parsing (`path[:line[:col]]`, `-w/--wait`, `--diff <a> <b>`) and
 //! strictly profile-isolated loopback single-instance forwarding (zero `unsafe`).
 
-use std::fmt::{self, Write as _};
+mod server;
+pub(crate) use server::{SingleInstanceServer, csprng_instance_token};
+
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use kode_core::workbench::jsonc::{JsonValue, JsoncParser};
 use kpui::host::RenderBackendPreference;
@@ -342,20 +345,9 @@ pub(crate) fn decode_forward_request(
     })
 }
 
-/// Generates a 128-bit CSPRNG loopback token for authenticating local forwarding requests.
+/// Generates a per-process loopback token backed by the OS CSPRNG.
 pub(crate) fn generate_instance_token() -> String {
-    let mut bytes = [0_u8; 16];
-    if kpui::os::fill_os_random_bytes(&mut bytes).is_ok() {
-        let mut hex = String::with_capacity(32);
-        for b in bytes {
-            let _ = fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
-        }
-        return hex;
-    }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0_u128, |d| d.as_nanos());
-    format!("{:08x}-{nanos:032x}", std::process::id())
+    csprng_instance_token()
 }
 
 /// Binds a loopback listener and writes `<user_data_dir>/instance.json` for single-instance reuse.

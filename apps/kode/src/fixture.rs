@@ -233,6 +233,10 @@ pub(crate) fn run_native_workbench(
 }
 
 /// Runs the native workbench honoring an optional CLI `--renderer gpu|cpu|auto` override.
+#[allow(
+    dead_code,
+    reason = "Convenience wrapper kept for existing callers without explicit LaunchIntent"
+)]
 #[cold]
 #[inline(never)]
 pub(crate) fn run_native_workbench_with_backend(
@@ -240,6 +244,21 @@ pub(crate) fn run_native_workbench_with_backend(
     descriptor: WindowConfig,
     root: impl AsRef<Path>,
     cli_backend: Option<kpui::host::RenderBackendPreference>,
+) -> Result<(), String> {
+    let default_intent = crate::workbench_app::controller::cli_launch::LaunchIntent::default();
+    run_native_workbench_with_launch(settings, descriptor, root, cli_backend, &default_intent)
+}
+
+/// Runs the native workbench with live CLI `LaunchIntent` (`path:line:col`, `--diff`, `--wait`)
+/// and a profile-isolated single-instance loopback listener.
+#[cold]
+#[inline(never)]
+pub(crate) fn run_native_workbench_with_launch(
+    settings: &WorkbenchSettings,
+    descriptor: WindowConfig,
+    root: impl AsRef<Path>,
+    cli_backend: Option<kpui::host::RenderBackendPreference>,
+    intent: &crate::workbench_app::controller::cli_launch::LaunchIntent,
 ) -> Result<(), String> {
     let launch_started = std::time::Instant::now();
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -299,8 +318,20 @@ pub(crate) fn run_native_workbench_with_backend(
         // Defer workspace scanning, entry-file probing, and Git discovery until frame 0 is live.
         // Restored session tabs already mark `entry_file_opened` inside `initial_state()`.
         if let Ok(mut controller) = session.controller.try_borrow_mut() {
+            let _ = controller.apply_launch_intent(intent);
             controller.start_background_hydration();
         }
+        let ipc_mode = if std::env::var("KODE_E2E")
+            .is_ok_and(|v| {
+                let t = v.trim();
+                !t.is_empty() && t != "0" && !t.eq_ignore_ascii_case("false")
+            }) {
+            crate::cli::InstanceMode::E2e
+        } else {
+            crate::cli::InstanceMode::User
+        };
+        let _ipc_server = kode_core::workbench::resolve_user_data_dir()
+            .and_then(|dir| crate::cli::SingleInstanceServer::start(&dir, ipc_mode).ok());
         let loop_res = session
             .runtime
             .run_until_close()

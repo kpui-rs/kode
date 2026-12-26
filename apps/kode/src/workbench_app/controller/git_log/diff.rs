@@ -77,8 +77,11 @@ pub(crate) const fn max_diff_scroll_row(total_rows: usize, visible_rows: usize) 
 
 impl GitLogController {
     /// Returns whether the 1:1 Diff viewer is currently active in the center editor card.
-    pub(crate) const fn is_diff_active(&self) -> bool {
-        self.diff_doc.is_some()
+    pub(crate) const fn is_diff_active(&self) -> bool { self.diff_doc.is_some() }
+
+    /// Installs a standalone file-vs-file `DiffDocument` opened from CLI `kode --diff <a> <b>`.
+    pub(crate) fn set_standalone_diff_doc(&mut self, doc: kode_git::DiffDocument) {
+        self.diff_scroll_row = 0; self.reset_diff_horizontal_scroll(); self.diff_doc = Some(doc); self.reconcile_active_hunk(None, 0);
     }
 
     /// Returns the currently selected visual layout for the Diff viewer.
