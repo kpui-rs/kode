@@ -471,9 +471,7 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
         }
         ActiveInput::Search if panel_vis(PanelId::Search) => {
             let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
-            if filtered.is_empty() {
-                return false;
-            }
+            if filtered.is_empty() { return false; }
             state.shell.search_query.push_str(&filtered);
             restart_search(state);
             true
@@ -488,9 +486,7 @@ fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
         }
         ActiveInput::Editor if editor_owns_input(state) => {
             let filtered = normalize_multiline_text(text);
-            if filtered.is_empty() {
-                return false;
-            }
+            if filtered.is_empty() { return false; }
             if let Some(handled) = vim::try_handle_vim_text(state, &filtered) {
                 return handled;
             }
