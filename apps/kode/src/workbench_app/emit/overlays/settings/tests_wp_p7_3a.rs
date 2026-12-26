@@ -260,7 +260,8 @@ fn keymap_page_reports_live_conflicts_and_binds_record_and_restore() {
     session.dispatch_message(WorkbenchMsg::SetSettingsCategory(3)).unwrap_or_else(|e| panic!("{e}"));
     let slots = session.runtime.kernel().committed_scope_slots(session.scope).unwrap_or(&[]);
     let content = NodeKey::from_str("kode/settings/card").child(2).child(2);
-    assert!(slots.iter().any(|s| s.key == content.child(20).child(3) && s.binding != Slot::NONE_INDEX));
+    assert!(slots.iter().any(|s| s.key == content.child(9).child(14) && s.binding != Slot::NONE_INDEX));
+    assert!(slots.iter().all(|s| s.key != content.child(20).child(3)));
     assert!(slots.iter().any(|s| s.key == content.child(11).child(4) && s.binding != Slot::NONE_INDEX));
 
     session.dispatch_message(WorkbenchMsg::W10(W10Msg::OpenKeyRecorder(2))).unwrap_or_else(|e| panic!("{e}"));
@@ -297,5 +298,17 @@ fn keymap_recorder_confirm_syncs_palette_and_reset_restores_default() {
     let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(st.0.shell.w6.keymap_preset, KeymapPreset::IntelliJIdea);
     assert_eq!(st.0.shell.w6.keymap_override_count, 0);
+
+    let toggle_raw = SettingsH3Action::ToggleGitInlineBlame.encode();
+    assert_eq!(
+        SettingsH3Action::decode(toggle_raw),
+        Some(SettingsH3Action::ToggleGitInlineBlame)
+    );
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(toggle_raw))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    assert!(st.0.shell.w6.blame_visible);
+    assert!(st.0.shell.settings.jsonc_source.contains("\"git.inlineBlame\": true"));
     let _ = fs::remove_dir_all(&dir);
 }

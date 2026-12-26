@@ -33,6 +33,7 @@ pub(crate) enum SettingsH3Action {
     ResetToDefaults,
     SetIconTheme(u8),
     ResetSettingKey(u8),
+    ToggleGitInlineBlame,
 }
 
 impl SettingsH3Action {
@@ -57,6 +58,7 @@ impl SettingsH3Action {
             Self::ResetToDefaults => 0x1000,
             Self::SetIconTheme(idx) => 0x1100 | (idx as u64),
             Self::ResetSettingKey(code) => 0x1200 | (code as u64),
+            Self::ToggleGitInlineBlame => 0x1300,
         }
     }
 
@@ -83,6 +85,7 @@ impl SettingsH3Action {
             0x1000 => Some(Self::ResetToDefaults),
             0x1100 if val < 3 => Some(Self::SetIconTheme(val)),
             0x1200 if val < 32 => Some(Self::ResetSettingKey(val)),
+            0x1300 => Some(Self::ToggleGitInlineBlame),
             _ => None,
         }
     }
@@ -122,6 +125,7 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::SetRenderBackend(idx) => apply_render_backend(state, idx),
         SettingsH3Action::SetIconTheme(idx) => apply_icon_theme(state, idx),
         SettingsH3Action::ResetSettingKey(code) => reset_setting_key(state, code),
+        SettingsH3Action::ToggleGitInlineBlame => toggle_git_inline_blame(state),
         SettingsH3Action::SetLocale(idx) => {
             let locale = if idx == 1 {
                 kode_core::i18n::LocaleId::EnUs
@@ -160,14 +164,20 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
     }
 }
 
+fn toggle_git_inline_blame(state: &mut WorkbenchState) -> Result<(), String> {
+    let next = !state.shell.w6.blame_visible;
+    let lit = if next { "true" } else { "false" };
+    state.shell.settings.apply_jsonc_update("git.inlineBlame", lit)?;
+    state.shell.w6.blame_visible = next;
+    if next { crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None); }
+    Ok(())
+}
+
 fn reset_setting_key(state: &mut WorkbenchState, code: u8) -> Result<(), String> {
-    let Some(key) =
-        crate::workbench_app::emit::overlays::settings::provenance::resettable_key_by_code(code)
-    else {
+    let Some(key) = crate::workbench_app::emit::overlays::settings::provenance::resettable_key_by_code(code) else {
         return Ok(());
     };
-    let removed = state.shell.settings.reset_jsonc_key(key)?;
-    if removed {
+    if state.shell.settings.reset_jsonc_key(key)? {
         state.shell.theme = state.shell.settings.theme;
         if let Ok(mut c) = controller_mut(state) {
             c.set_git_auto_refresh(state.shell.settings.git_auto_refresh);

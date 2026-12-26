@@ -77,3 +77,5 @@ settings-validation-banner = JSONC 校验错误（{ $count }）：{ $key } — {
 settings-keymap-record-btn = 录制
 settings-keymap-record-a11y = 录制 { $id } 的快捷键
 settings-keymap-recorded = 已将 { $id } 的快捷键更新为 { $chord }
+settings-git-blame-title = 行内 Git 追溯
+settings-git-blame-desc = 在当前光标行尾显示提交作者与摘要

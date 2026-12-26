@@ -77,3 +77,5 @@ settings-validation-banner = JSONC validation errors ({ $count }): { $key } — 
 settings-keymap-record-btn = Record
 settings-keymap-record-a11y = Record shortcut for { $id }
 settings-keymap-recorded = Updated shortcut for { $id } to { $chord }
+settings-git-blame-title = Inline Git Blame
+settings-git-blame-desc = Show active-line commit blame after end of line
