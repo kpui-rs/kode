@@ -57,6 +57,17 @@ pub fn resolve_git_dirs(worktree_root: &Path) -> Result<ResolvedGitDirs, GitErro
     Err(GitError::NotRepository)
 }
 
+/// Walks upward from `start` to resolve the enclosing Git repository or linked worktree.
+pub fn resolve_git_dirs_in_ancestors(start: &Path) -> Result<ResolvedGitDirs, GitError> {
+    let base = canonical_or_owned(start);
+    for ancestor in base.ancestors() {
+        if let Ok(resolved) = resolve_git_dirs(ancestor) {
+            return Ok(resolved);
+        }
+    }
+    Err(GitError::NotRepository)
+}
+
 /// Discovers Git repositories and linked worktrees beneath `workspace_root` up to `max_depth`.
 #[must_use]
 pub fn discover_repos(workspace_root: &Path, max_depth: usize) -> Vec<ResolvedGitDirs> {

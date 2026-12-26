@@ -70,11 +70,18 @@ fn highlight(reg: &mut GrammarRegistry, lang: &str, src: &str) -> Option<Vec<Hig
 fn golden_tokens_systems_and_config_languages() {
     let mut reg = GrammarRegistry::new(grammars_dir(), queries_dir());
 
-    let rust = "//! module doc\n// line comment\n#[derive(Debug)]\npub mod demo;\nuse std::fmt::Result;\npub fn greet(x: u32) -> String {\n    let msg = \"kpui\";\n    let n = 42;\n    msg.to_owned()\n}\n";
+    let rust = "//! module doc\n// line comment\n#[derive(Debug)]\npub const MAX_RETRY_COUNT: usize = 3;\npub mod demo;\nuse std::fmt::Result;\npub fn greet(x: u32) -> String {\n    let msg = \"kpui\";\n    let n = 42;\n    let _ = MAX_RETRY_COUNT;\n    msg.to_owned()\n}\n";
     if let Some(spans) = highlight(&mut reg, "rust", rust) {
         assert_eq!(token_at(rust, &spans, "//! module doc"), Some(TOKEN_COMMENT), "rust doc comment");
         assert_eq!(token_at(rust, &spans, "// line comment"), Some(TOKEN_COMMENT), "rust line comment");
         assert_eq!(token_at(rust, &spans, "pub"), Some(TOKEN_KEYWORD), "rust pub");
+        assert_eq!(token_at(rust, &spans, "MAX_RETRY_COUNT"), Some(TOKEN_NUMBER), "rust SCREAMING_CASE constant");
+        let const_use = rust.rfind("MAX_RETRY_COUNT").unwrap_or(0) as u32;
+        assert_eq!(
+            spans.iter().find(|s| s.start_byte <= const_use && s.end_byte >= const_use + 15).map(|s| s.token_kind),
+            Some(TOKEN_NUMBER),
+            "rust SCREAMING_CASE constant use must beat @constructor"
+        );
         let mod_pos = rust.find("mod demo").unwrap_or(0) as u32;
         assert_eq!(spans.iter().find(|s| s.start_byte <= mod_pos && s.end_byte >= mod_pos + 3).map(|s| s.token_kind), Some(TOKEN_KEYWORD), "rust mod");
         assert_eq!(token_at(rust, &spans, "use"), Some(TOKEN_KEYWORD), "rust use");
@@ -123,9 +130,10 @@ fn golden_tokens_systems_and_config_languages() {
 fn golden_tokens_scripting_markup_and_markdown_injection() {
     let mut reg = GrammarRegistry::new(grammars_dir(), queries_dir());
 
-    let ts = "// note\nexport function hello(name: string): number {\n    const s = \"hi\";\n    return 42;\n}\n";
+    let ts = "// note\nconst MAX_ITEMS = 9;\nexport function hello(name: string): number {\n    const s = \"hi\";\n    return MAX_ITEMS + 42;\n}\n";
     if let Some(spans) = highlight(&mut reg, "typescript", ts) {
         assert_eq!(token_at(ts, &spans, "// note"), Some(TOKEN_COMMENT), "ts comment");
+        assert_eq!(token_at(ts, &spans, "MAX_ITEMS"), Some(TOKEN_NUMBER), "ts SCREAMING_CASE constant");
         assert_eq!(token_at(ts, &spans, "function"), Some(TOKEN_KEYWORD), "ts function kw");
         assert_eq!(token_at(ts, &spans, "const"), Some(TOKEN_KEYWORD), "ts const");
         assert_eq!(token_at(ts, &spans, "return"), Some(TOKEN_KEYWORD), "ts return");
@@ -134,9 +142,10 @@ fn golden_tokens_scripting_markup_and_markdown_injection() {
         assert_eq!(token_at(ts, &spans, "42"), Some(TOKEN_NUMBER), "ts number");
     }
 
-    let py = "# py comment\ndef add(a, b):\n    msg = \"sum\"\n    return 3\n";
+    let py = "# py comment\nDEFAULT_LIMIT = 5\ndef add(a, b):\n    msg = \"sum\"\n    return DEFAULT_LIMIT + 3\n";
     if let Some(spans) = highlight(&mut reg, "python", py) {
         assert_eq!(token_at(py, &spans, "# py comment"), Some(TOKEN_COMMENT), "py comment");
+        assert_eq!(token_at(py, &spans, "DEFAULT_LIMIT"), Some(TOKEN_NUMBER), "py SCREAMING_CASE constant");
         assert_eq!(token_at(py, &spans, "def"), Some(TOKEN_KEYWORD), "py def");
         assert_eq!(token_at(py, &spans, "return"), Some(TOKEN_KEYWORD), "py return");
         assert_eq!(token_at(py, &spans, "add"), Some(TOKEN_FUNCTION), "py func");

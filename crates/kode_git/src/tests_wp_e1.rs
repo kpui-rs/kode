@@ -216,3 +216,17 @@ impl WatcherTestExt for WatchCoalescer {
         });
     }
 }
+
+#[test]
+fn resolve_git_dirs_in_ancestors_finds_enclosing_repo_root() {
+    let tmp = TempDir::new("ancestors");
+    let repo_root = tmp.0.join("repo");
+    let nested = repo_root.join("crates/app/src");
+    fs::create_dir_all(repo_root.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(&nested).unwrap_or_else(|e| panic!("{e}"));
+
+    let resolved = crate::resolve_git_dirs_in_ancestors(&nested).unwrap_or_else(|e| panic!("{e}"));
+    let expected_root = fs::canonicalize(&repo_root).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(resolved.worktree_root, expected_root);
+    assert!(!resolved.is_linked_worktree);
+}
