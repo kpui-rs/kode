@@ -71,6 +71,7 @@ pub(crate) struct WorkbenchApp {
     window_id: WindowId,
     last_viewport_key: Option<(i32, i32, u32, DrawerMode, bool)>,
     last_window_title: Option<String>,
+    last_window_backdrop: Option<window_domain::WindowBackdropMode>,
     pointer: input::PointerBridgeState,
     last_ime_area: Option<Rect<Px>>,
     pending_capture: CaptureRequest,
@@ -96,6 +97,7 @@ impl WorkbenchApp {
             window_id: WindowId::INVALID,
             last_viewport_key: None,
             last_window_title: None,
+            last_window_backdrop: None,
             pointer: input::PointerBridgeState::new(),
             last_ime_area: None,
             pending_capture: CaptureRequest::Keep,
@@ -345,6 +347,7 @@ impl Application for WorkbenchApp {
                     });
                 }
             }
+            window_domain::sync_window_backdrop(&mut self.last_window_backdrop, &state.0.shell.settings.v5.window_backdrop, window, &mut commands);
         }
         commands
     }

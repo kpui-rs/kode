@@ -3,6 +3,7 @@
 
 //! 16-category `800×560` Settings Center overlay with `200px` grouped sidebar search.
 
+mod backdrop_row;
 mod pages_extra;
 mod pages_general;
 mod pages_services;
