@@ -1,7 +1,9 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Pure ANSI style-run, selection, and cursor decoration projection for terminal rows.
+//! Pure ANSI style-run, selection, find-match, link-underline, and cursor projection.
+
+use std::ops::Range;
 
 use kpui::prelude::{
     StyleId, TextHighlight, TextHighlightKind, TextPaintSpan, validate_text_paint_spans,
@@ -9,6 +11,7 @@ use kpui::prelude::{
 use kpui::types::text_highlight::validate_text_highlights;
 use kpui::types::text_span::compute_grapheme_boundaries;
 
+use crate::workbench_app::terminal::find::TerminalFindMatch;
 use crate::workbench_app::terminal::{
     AnsiPalette, AnsiStyleRun, BG_DEFAULT, TerminalSelection, cluster_cell_width,
 };
@@ -16,8 +19,19 @@ use crate::workbench_app::terminal::{
 /// Full-block glyph rendered when the active cursor sits at or beyond the end of a trimmed row.
 const BLOCK_CURSOR_GLYPH: char = '\u{2588}';
 
+/// Optional per-row search match bands and clickable link underline ranges.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RowOverlays<'a> {
+    pub(crate) find_matches: &'a [(TerminalFindMatch, bool)],
+    pub(crate) link_ranges: &'a [Range<usize>],
+}
+
 /// Projects ANSI style runs, optional cursor highlight, and mouse drag selection into validated
 /// `TextPaintSpan` (foreground) and `TextHighlight` (background) slices.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "kept as concise wrapper for projection tests")
+)]
 pub(crate) fn project_row_decorations(
     rendered: &str,
     runs: &[AnsiStyleRun],
@@ -25,6 +39,27 @@ pub(crate) fn project_row_decorations(
     cursor: Option<((usize, usize), StyleId)>,
     palette: Option<&AnsiPalette>,
     selection: Option<&TerminalSelection>,
+) -> (Vec<TextPaintSpan>, Vec<TextHighlight>) {
+    project_row_decorations_with_overlays(
+        rendered,
+        runs,
+        abs_row,
+        cursor,
+        palette,
+        selection,
+        RowOverlays::default(),
+    )
+}
+
+/// Projects ANSI runs, selection, search-match highlights, link underlines, and cursor span.
+pub(crate) fn project_row_decorations_with_overlays(
+    rendered: &str,
+    runs: &[AnsiStyleRun],
+    abs_row: usize,
+    cursor: Option<((usize, usize), StyleId)>,
+    palette: Option<&AnsiPalette>,
+    selection: Option<&TerminalSelection>,
+    overlays: RowOverlays<'_>,
 ) -> (Vec<TextPaintSpan>, Vec<TextHighlight>) {
     let boundaries = compute_grapheme_boundaries(rendered);
     let mut fg_spans = Vec::new();
@@ -60,6 +95,14 @@ pub(crate) fn project_row_decorations(
         {
             bg_highlights.push(hl);
         }
+        push_find_match_highlights(
+            &mut bg_highlights,
+            overlays.find_matches,
+            abs_row,
+            ansi,
+            &boundaries,
+        );
+        push_link_underlines(&mut bg_highlights, overlays.link_ranges, ansi, &boundaries);
     }
 
     let spans = merge_cursor_into_spans(fg_spans, cursor, &boundaries, rendered);
@@ -72,6 +115,57 @@ pub(crate) fn project_row_decorations(
         bg_highlights.clear();
     }
     (spans, bg_highlights)
+}
+
+/// Appends background highlight bands for visible terminal search matches on `abs_row`.
+fn push_find_match_highlights(
+    out: &mut Vec<TextHighlight>,
+    matches: &[(TerminalFindMatch, bool)],
+    abs_row: usize,
+    ansi: &AnsiPalette,
+    boundaries: &[usize],
+) {
+    for &(m, is_active) in matches {
+        if m.abs_row != abs_row as u64 {
+            continue;
+        }
+        let (Ok(s32), Ok(e32)) = (u32::try_from(m.start_col), u32::try_from(m.end_col)) else {
+            continue;
+        };
+        let Some((s, e)) = clamp_to_grapheme_bounds(s32, e32, boundaries) else {
+            continue;
+        };
+        // Use amber (slot 3) for the active match and subtle cyan (slot 6) for other matches.
+        let bg_style = if is_active {
+            ansi.style_for_bg(3).unwrap_or_else(|| ansi.selection_bg_style())
+        } else {
+            ansi.style_for_bg(6).unwrap_or_else(|| ansi.selection_bg_style())
+        };
+        if let Ok(hl) = TextHighlight::new_checked(s, e, bg_style, TextHighlightKind::Background) {
+            out.push(hl);
+        }
+    }
+}
+
+/// Appends underline highlights for detected safe URL and `file:line[:col]` link ranges.
+fn push_link_underlines(
+    out: &mut Vec<TextHighlight>,
+    link_ranges: &[Range<usize>],
+    ansi: &AnsiPalette,
+    boundaries: &[usize],
+) {
+    let link_style = ansi.style_for_fg(6);
+    for range in link_ranges {
+        let (Ok(s32), Ok(e32)) = (u32::try_from(range.start), u32::try_from(range.end)) else {
+            continue;
+        };
+        let Some((s, e)) = clamp_to_grapheme_bounds(s32, e32, boundaries) else {
+            continue;
+        };
+        if let Ok(hl) = TextHighlight::new_checked(s, e, link_style, TextHighlightKind::Underline) {
+            out.push(hl);
+        }
+    }
 }
 
 /// Formats one row with a visible cursor span at terminal cell column `cursor_col`.
@@ -272,5 +366,56 @@ mod tests {
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0].style(), StyleId(77));
         assert!(highlights.is_empty());
+    }
+
+    #[test]
+    fn project_row_decorations_emits_find_matches_and_link_underlines() {
+        let mut fg = [StyleId(0); 33];
+        for (i, slot) in fg.iter_mut().enumerate() {
+            *slot = StyleId(100 + i as u32);
+        }
+        let mut bg = [StyleId(0); 16];
+        for (i, slot) in bg.iter_mut().enumerate() {
+            *slot = StyleId(200 + i as u32);
+        }
+        let palette = AnsiPalette { fg, bg };
+        let matches = [
+            (
+                TerminalFindMatch {
+                    abs_row: 5,
+                    start_col: 0,
+                    end_col: 3,
+                },
+                true,
+            ),
+            (
+                TerminalFindMatch {
+                    abs_row: 5,
+                    start_col: 4,
+                    end_col: 7,
+                },
+                false,
+            ),
+        ];
+        let link = 8..27;
+        let (_, highlights) = project_row_decorations_with_overlays(
+            "foo foo https://example.com",
+            &[],
+            5,
+            None,
+            Some(&palette),
+            None,
+            RowOverlays {
+                find_matches: &matches,
+                link_ranges: std::slice::from_ref(&link),
+            },
+        );
+        assert_eq!(highlights.len(), 3);
+        assert_eq!(highlights[0].style(), StyleId(203));
+        assert_eq!(highlights[0].kind(), TextHighlightKind::Background);
+        assert_eq!(highlights[1].style(), StyleId(206));
+        assert_eq!(highlights[1].kind(), TextHighlightKind::Background);
+        assert_eq!(highlights[2].style(), StyleId(106));
+        assert_eq!(highlights[2].kind(), TextHighlightKind::Underline);
     }
 }

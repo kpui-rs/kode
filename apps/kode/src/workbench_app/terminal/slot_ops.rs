@@ -207,7 +207,7 @@ impl TerminalSlot {
     pub(crate) fn screen_view(&self, max_rows: usize) -> TerminalScreenView {
         let summaries = self.manager.summaries();
         let active_id = self.manager.active_session_id();
-        let sessions = self
+        let sessions: Vec<TerminalTabView> = self
             .sessions_summary()
             .into_iter()
             .map(|(id, label, active)| TerminalTabView { id, label, active })
@@ -248,6 +248,8 @@ impl TerminalSlot {
                     )
                 });
         let command_blocks = self.visible_command_blocks(first_abs_row as u64, lines.len());
+        let find_matches = self.extras.find.visible_matches(first_abs_row as u64, lines.len());
+        let (split_axis, split_panes) = self.visible_split_panes(active_id, &sessions, max_rows);
         let find_match_label = if self.extras.find.matches.is_empty() {
             "0/0".to_string()
         } else {
@@ -272,7 +274,10 @@ impl TerminalSlot {
             find_open: self.extras.find.open,
             find_query: self.extras.find.query.clone(),
             find_match_label,
+            find_matches,
             command_blocks,
+            split_axis,
+            split_panes,
         }
     }
 
@@ -305,23 +310,6 @@ impl TerminalSlot {
     /// Moves the terminal surface placement without recreating any live PTY process.
     pub(crate) fn set_dock_placement(&mut self, placement: super::layout_state::TerminalDockPlacement) {
         self.extras.dock_placement = placement;
-    }
-
-    /// Splits the active terminal view along `axis` with a newly spawned loopback/native pane.
-    pub(crate) fn split_active(&mut self, axis: super::layout_state::SplitAxis) {
-        let Some(active) = self.manager.active_session_id() else {
-            return;
-        };
-        let cmd = self.active_shell_command.clone();
-        let new_id = cmd.and_then(|command| self.open_shell(&command).ok());
-        let tree = self
-            .extras
-            .split_tree
-            .get_or_insert_with(|| super::layout_state::TerminalSplitTree::single(active));
-        if let Some(id) = new_id {
-            let _ = tree.split_active(axis, id);
-            tree.clamp_ratios();
-        }
     }
 
     /// Opens the compact `Ctrl+F` terminal find overlay and kicks off a generation-fenced scan.
@@ -396,14 +384,7 @@ impl TerminalSlot {
     }
 
     /// Converts a visible viewport row index into an absolute row index on `session_id`.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "used by selection drag hooks wired by Wave 7B Integration Owner"
-        )
-    )]
-    fn visible_row_to_abs(
+    pub(super) fn visible_row_to_abs(
         &self,
         session_id: TerminalSessionId,
         visible_row: usize,

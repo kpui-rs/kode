@@ -129,6 +129,13 @@ fn detect_windows_shells() -> Vec<(String, String)> {
         push_if_file("Git Bash", install_root.join("bin").join("bash.exe"));
     }
 
+    if let Some(path) = find_on_path("wsl.exe") {
+        push_if_file("WSL", path);
+    }
+    if let Some(root) = env::var_os("SystemRoot").or_else(|| env::var_os("WINDIR")) {
+        push_if_file("WSL", PathBuf::from(&root).join("System32").join("wsl.exe"));
+    }
+
     found
 }
 
@@ -247,12 +254,29 @@ mod tests {
     fn detect_available_shells_returns_validated_entries() {
         let shells = detect_available_shells();
         assert!(!shells.is_empty(), "expected at least one host shell");
+        let mut seen = std::collections::HashSet::new();
         for (label, path) in &shells {
             assert!(!label.is_empty(), "shell label must be non-empty");
             assert!(
                 Path::new(path).is_file(),
                 "detected shell path must exist as a file: {path}"
             );
+            assert!(
+                seen.insert(path.to_ascii_lowercase()),
+                "detected shell path must be deduplicated: {path}"
+            );
+        }
+        #[cfg(windows)]
+        {
+            let wsl_exists = std::env::var_os("SystemRoot")
+                .or_else(|| std::env::var_os("WINDIR"))
+                .is_some_and(|root| PathBuf::from(root).join("System32").join("wsl.exe").is_file());
+            if wsl_exists {
+                assert!(
+                    shells.iter().any(|(label, _)| label == "WSL"),
+                    "expected WSL entry when System32\\wsl.exe exists: {shells:?}"
+                );
+            }
         }
     }
 

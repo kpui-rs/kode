@@ -48,7 +48,6 @@ impl TerminalFindState {
     }
 
     /// Advances to the next match with wraparound.
-    #[cfg(test)]
     pub(crate) fn select_next(&mut self) -> Option<TerminalFindMatch> {
         if self.matches.is_empty() {
             return None;
@@ -58,7 +57,6 @@ impl TerminalFindState {
     }
 
     /// Moves to the previous match with wraparound.
-    #[cfg(test)]
     pub(crate) fn select_prev(&mut self) -> Option<TerminalFindMatch> {
         if self.matches.is_empty() {
             return None;
@@ -69,6 +67,26 @@ impl TerminalFindState {
             self.active_idx - 1
         };
         self.matches.get(self.active_idx).copied()
+    }
+
+    /// Returns visible matches intersecting `[first_abs_row, first_abs_row + row_count)` paired
+    /// with whether each entry is the active match.
+    #[must_use]
+    pub(crate) fn visible_matches(
+        &self,
+        first_abs_row: u64,
+        row_count: usize,
+    ) -> Vec<(TerminalFindMatch, bool)> {
+        if !self.open || self.matches.is_empty() || row_count == 0 {
+            return Vec::new();
+        }
+        let end_row = first_abs_row.saturating_add(row_count as u64);
+        self.matches
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.abs_row >= first_abs_row && m.abs_row < end_row)
+            .map(|(idx, &m)| (m, idx == self.active_idx))
+            .collect()
     }
 
     /// Runs a literal (case-sensitive or ASCII-insensitive) scan across indexed rows.

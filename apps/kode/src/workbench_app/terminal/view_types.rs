@@ -31,6 +31,18 @@ pub(crate) struct TerminalTabView {
     pub(crate) active: bool,
 }
 
+/// Projection for one live leaf pane inside a split terminal layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalSplitPaneView {
+    pub(crate) id: TerminalSessionId,
+    pub(crate) label: String,
+    pub(crate) active: bool,
+    pub(crate) lines: Vec<String>,
+    pub(crate) style_runs: Vec<Vec<AnsiStyleRun>>,
+    pub(crate) first_abs_row: usize,
+    pub(crate) cursor: Option<(usize, usize)>,
+}
+
 /// Bounded terminal screen projection consumed by `emit/bottom/terminal.rs`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TerminalScreenView {
@@ -48,5 +60,8 @@ pub(crate) struct TerminalScreenView {
     pub(crate) find_open: bool,
     pub(crate) find_query: String,
     pub(crate) find_match_label: String,
+    pub(crate) find_matches: Vec<(super::find::TerminalFindMatch, bool)>,
     pub(crate) command_blocks: Vec<super::layout_state::CommandBlockRowView>,
+    pub(crate) split_axis: Option<super::layout_state::SplitAxis>,
+    pub(crate) split_panes: Vec<TerminalSplitPaneView>,
 }

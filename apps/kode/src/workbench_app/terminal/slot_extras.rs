@@ -1,0 +1,170 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Extended `TerminalSlot` helpers for split panes, find navigation, OSC-133 jumps, and links.
+
+use kode_terminal::TerminalSessionId;
+use kode_terminal::driver::TerminalTransport;
+
+use super::TerminalSlot;
+use super::find::TerminalFindMatch;
+use super::layout_state::{SplitAxis, TerminalSplitTree};
+use super::links::{ResolvedLinkAction, link_at_byte, resolve_link_action};
+use super::mirror::TerminalTabView;
+use super::view_types::TerminalSplitPaneView;
+
+impl TerminalSlot {
+    /// Splits the active terminal view along `axis` with a newly spawned native pane.
+    pub(crate) fn split_active(&mut self, axis: SplitAxis) {
+        let Some(cmd) = self.active_shell_command.clone() else {
+            return;
+        };
+        let transport = super::shell_selector::native_transport_for_command(&cmd);
+        let _ = self.split_active_with_transport(axis, transport);
+    }
+
+    /// Splits the active terminal view along `axis` using an explicit `TerminalTransport`.
+    pub(crate) fn split_active_with_transport(
+        &mut self,
+        axis: SplitAxis,
+        transport: TerminalTransport,
+    ) -> Result<TerminalSessionId, String> {
+        let active = self
+            .manager
+            .active_session_id()
+            .ok_or_else(|| "no active terminal session".to_string())?;
+        let new_id = self.open(transport)?;
+        let tree = self
+            .extras
+            .split_tree
+            .get_or_insert_with(|| TerminalSplitTree::single(active));
+        let _ = tree.split_active(axis, new_id);
+        tree.clamp_ratios();
+        Ok(new_id)
+    }
+
+    /// Returns whether the compact terminal find overlay is currently open.
+    pub(crate) const fn is_find_open(&self) -> bool {
+        self.extras.find.open
+    }
+
+    /// Advances active search focus to the next match with wraparound.
+    pub(crate) fn find_next_match(&mut self) -> Option<TerminalFindMatch> {
+        let target = self.extras.find.select_next()?;
+        self.scroll_to_abs_row(target.abs_row as usize);
+        Some(target)
+    }
+
+    /// Moves active search focus to the previous match with wraparound.
+    pub(crate) fn find_prev_match(&mut self) -> Option<TerminalFindMatch> {
+        let target = self.extras.find.select_prev()?;
+        self.scroll_to_abs_row(target.abs_row as usize);
+        Some(target)
+    }
+
+    /// Closes the terminal find overlay and clears stale highlight results.
+    pub(crate) fn close_find(&mut self) {
+        self.extras.find.open = false;
+        self.extras.find.matches.clear();
+        self.extras.find.active_idx = 0;
+    }
+
+    /// Jumps to the previous OSC-133 command prompt strictly before the current viewport.
+    pub(crate) fn jump_prev_command(&mut self) -> Option<u64> {
+        let current = self.active_first_abs_row() as u64;
+        let target = self.extras.command_blocks.prev_block_row(current)?;
+        self.scroll_to_abs_row(target as usize);
+        Some(target)
+    }
+
+    /// Jumps to the next OSC-133 command prompt strictly after the current viewport.
+    pub(crate) fn jump_next_command(&mut self) -> Option<u64> {
+        let current = self.active_first_abs_row() as u64;
+        let target = self.extras.command_blocks.next_block_row(current)?;
+        self.scroll_to_abs_row(target as usize);
+        Some(target)
+    }
+
+    /// Resolves a clickable URL or `file:line[:col]` link under `(visible_row, byte_offset)`.
+    pub(crate) fn resolve_link_at(
+        &self,
+        visible_row: usize,
+        byte_offset: usize,
+        max_rows: usize,
+    ) -> Option<ResolvedLinkAction> {
+        let active = self.manager.active_session_id()?;
+        let abs_row = self.visible_row_to_abs(active, visible_row, max_rows)?;
+        let line = self.mirrors.get(&active)?.line_at(abs_row)?;
+        let link = link_at_byte(line, byte_offset)?;
+        let cwd = self.session_cwds.get(&active).map(std::path::PathBuf::as_path);
+        resolve_link_action(&link, cwd, self.workspace_root.as_deref())
+    }
+
+    /// Builds multi-pane projections when `split_tree` holds at least two live sessions.
+    pub(super) fn visible_split_panes(
+        &self,
+        active_id: Option<TerminalSessionId>,
+        sessions: &[TerminalTabView],
+        max_rows: usize,
+    ) -> (Option<SplitAxis>, Vec<TerminalSplitPaneView>) {
+        let Some(tree) = self.extras.split_tree.as_ref() else {
+            return (None, Vec::new());
+        };
+        let leaves = tree.leaves();
+        if leaves.len() < 2 {
+            return (None, Vec::new());
+        }
+        let panes: Vec<_> = leaves
+            .into_iter()
+            .filter_map(|id| {
+                let mirror = self.mirrors.get(&id)?;
+                let win = mirror.visible_window(mirror.scroll_offset(), max_rows);
+                let label = sessions
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map_or_else(|| format!("term {}", id.raw()), |s| s.label.clone());
+                Some(TerminalSplitPaneView {
+                    id,
+                    label,
+                    active: active_id == Some(id),
+                    lines: win.lines.to_vec(),
+                    style_runs: win.style_runs.to_vec(),
+                    first_abs_row: win.first_abs_row,
+                    cursor: win.cursor,
+                })
+            })
+            .collect();
+        if panes.len() < 2 {
+            (None, Vec::new())
+        } else {
+            (tree.root_axis(), panes)
+        }
+    }
+
+    /// Returns the first absolute row currently visible in the active mirror.
+    fn active_first_abs_row(&self) -> usize {
+        self.active_mirror().map_or(0, |m| {
+            m.visible_window(m.scroll_offset(), m.screen_rows().max(1))
+                .first_abs_row
+        })
+    }
+
+    /// Scrolls the active mirror so `abs_row` aligns near the top of the visible viewport.
+    fn scroll_to_abs_row(&mut self, abs_row: usize) {
+        let Some(active) = self.manager.active_session_id() else {
+            return;
+        };
+        let Some(mirror) = self.mirrors.get_mut(&active) else {
+            return;
+        };
+        let total = mirror.total_lines();
+        if total == 0 || abs_row >= total {
+            return;
+        }
+        let rows = mirror.screen_rows().max(1);
+        let max_offset = total.saturating_sub(rows);
+        let desired_offset = total.saturating_sub(abs_row.saturating_add(rows)).min(max_offset) as i64;
+        let current = mirror.scroll_offset() as i64;
+        let _ = mirror.scroll_by(current - desired_offset, rows);
+    }
+}

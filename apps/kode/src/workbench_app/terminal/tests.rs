@@ -3,6 +3,7 @@
 
 //! Unit tests for `TermScreenMirror`, key encoding, and loopback `TerminalSlot` end-to-end flow.
 
+mod domain_f;
 mod scrollback;
 mod wave7;
 

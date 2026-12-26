@@ -7,11 +7,13 @@ mod cwd_actions;
 pub(crate) mod find;
 mod keymap;
 pub(crate) mod layout_state;
+pub(crate) mod links;
 mod mirror;
 pub(crate) mod palette;
 mod selection;
 pub(crate) mod shell_escape;
 mod shell_selector;
+mod slot_extras;
 mod slot_ops;
 mod style_runs;
 #[cfg(test)]
@@ -35,7 +37,7 @@ use kode_terminal::{
 pub(crate) use self::keymap::{TerminalShortcut, classify_terminal_shortcut, encode_terminal_key};
 #[cfg(test)]
 pub(crate) use self::mirror::MAX_SCROLLBACK_LINES;
-pub(crate) use self::mirror::{TermScreenMirror, TerminalScreenView, TerminalTabView};
+pub(crate) use self::mirror::{TermScreenMirror, TerminalScreenView, TerminalTabView}; pub(crate) use self::view_types::TerminalSplitPaneView;
 pub(crate) use self::palette::{AnsiPalette, BG_DEFAULT};
 #[cfg(test)]
 pub(crate) use self::selection::TermPos;
@@ -313,7 +315,13 @@ impl TerminalSlot {
         let closed = self.manager.close_session(active).is_ok();
         if closed {
             self.mirrors.remove(&active);
+            self.session_cwds.remove(&active);
             self.last_synced_resize = None;
+            if let Some(next_leaf) = self.extras.split_tree.as_mut().and_then(|t| t.remove_leaf(active)) {
+                let _ = self.manager.set_active_session(next_leaf);
+            } else {
+                self.extras.split_tree = None;
+            }
             if self.selection_session == Some(active) {
                 self.selection.clear();
                 self.selection_session = None;
