@@ -6,6 +6,7 @@ mod actions;
 mod close;
 mod cursor;
 mod documents;
+pub(crate) mod drop_handler;
 mod editor_ops;
 pub(crate) mod explorer_ops;
 pub(crate) mod fs_helpers;

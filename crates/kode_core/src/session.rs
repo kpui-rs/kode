@@ -41,6 +41,8 @@ pub struct SessionTabSnapshot {
     pub scroll_left_px: f64,
     /// Whether this tab is pinned.
     pub pinned: bool,
+    /// One-based line numbers whose fold regions are collapsed in this tab.
+    pub folded_lines: Vec<u64>,
 }
 
 impl SessionTabSnapshot {
@@ -58,6 +60,7 @@ impl SessionTabSnapshot {
             scroll_top_px: 0.0,
             scroll_left_px: 0.0,
             pinned: false,
+            folded_lines: Vec::new(),
         }
     }
 
@@ -73,6 +76,7 @@ impl SessionTabSnapshot {
             scroll_top_px: 0.0,
             scroll_left_px: 0.0,
             pinned: false,
+            folded_lines: Vec::new(),
         }
     }
 }
@@ -138,6 +142,8 @@ pub struct WorkspaceSessionSnapshot {
     pub tabs: Vec<SessionTabSnapshot>,
     pub split: Option<SplitLayoutSnapshot>,
     pub docks: DockLayoutSnapshot,
+    /// Stable identifier of the active tab inside the bottom drawer, if any.
+    pub bottom_active_panel: Option<String>,
     pub hot_exit_drafts: Vec<HotExitDraft>,
 }
 
@@ -152,6 +158,7 @@ impl WorkspaceSessionSnapshot {
             tabs: Vec::new(),
             split: None,
             docks: DockLayoutSnapshot::default(),
+            bottom_active_panel: None,
             hot_exit_drafts: Vec::new(),
         }
     }

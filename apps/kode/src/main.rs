@@ -8,9 +8,9 @@
 
 //! Native Kode entry point with earliest PTY helper dispatch and clean product CLI modes.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod cli;
 mod explorer;
 mod fixture;
 #[allow(
@@ -34,27 +34,14 @@ mod search_panel;
 pub(crate) mod theme;
 mod workbench_app;
 
+use cli::{CLI_USAGE, CliMode, parse_cli_args};
 use fixture::bench::bench_cpu_4k_summary;
 use fixture::{
     DEFAULT_VIEWPORT, WINDOW_TITLE, fixture_smoke_summary, run_native_workbench_with_backend,
 };
 use kode_core::WorkbenchSettings;
-use kpui::host::RenderBackendPreference;
 use kpui::prelude::WindowConfig;
 use workbench_app::{current_workspace_root, inspect_summary_json};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum CliMode {
-    Launch {
-        path: Option<PathBuf>,
-        renderer: Option<RenderBackendPreference>,
-        user_data_dir: Option<PathBuf>,
-    },
-    FixtureSmoke,
-    CheckConfig,
-    InspectSummary,
-    BenchBackend,
-}
 
 /// Validates startup settings before constructing any native window descriptor.
 fn build_startup_window_config(settings: &WorkbenchSettings) -> Result<WindowConfig, String> {
@@ -64,98 +51,6 @@ fn build_startup_window_config(settings: &WorkbenchSettings) -> Result<WindowCon
     WindowConfig::try_new(WINDOW_TITLE, DEFAULT_VIEWPORT)
         .map(|config| config.with_decorations(false))
         .map_err(|error| format!("Kode window descriptor rejected: {error}")) // I18N-ALLOW: CLI stderr error before UI init
-}
-
-/// Parses `--renderer` value (`gpu`, `cpu`, `auto`).
-fn parse_renderer_value(raw: &str) -> Result<RenderBackendPreference, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "auto" => Ok(RenderBackendPreference::Auto),
-        "gpu" | "d3d11" => Ok(RenderBackendPreference::Gpu),
-        "cpu" | "software" => Ok(RenderBackendPreference::Cpu),
-        other => Err(format!(
-            "unknown renderer '{other}'. Expected one of: auto, gpu, cpu" // I18N-ALLOW: CLI stderr flag usage error
-        )),
-    }
-}
-
-/// Parses public application flags after the private PTY helper switch was handled in `main`.
-fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
-    let usage = "Usage: kode [path] [--renderer auto|gpu|cpu] [--user-data-dir <path>] [--fixture-smoke|--check-config|--inspect-summary|--bench-backend]";
-    let mut path: Option<PathBuf> = None;
-    let mut renderer: Option<RenderBackendPreference> = None;
-    let mut user_data_dir: Option<PathBuf> = None;
-    let mut single_mode: Option<CliMode> = None;
-    let mut idx = 0_usize;
-    while idx < args.len() {
-        let arg = args[idx].as_str();
-        if let Some(value) = arg.strip_prefix("--renderer=") {
-            renderer = Some(parse_renderer_value(value)?);
-            idx += 1;
-            continue;
-        }
-        if let Some(value) = arg.strip_prefix("--user-data-dir=") {
-            if value.trim().is_empty() {
-                return Err(format!("empty value for '--user-data-dir'. {usage}"));
-            }
-            user_data_dir = Some(PathBuf::from(value));
-            idx += 1;
-            continue;
-        }
-        match arg {
-            "--renderer" => {
-                let value = args
-                    .get(idx + 1)
-                    .ok_or_else(|| format!("missing value for '--renderer'. {usage}"))?;
-                renderer = Some(parse_renderer_value(value)?);
-                idx += 2;
-            }
-            "--user-data-dir" => {
-                let value = args
-                    .get(idx + 1)
-                    .filter(|v| !v.trim().is_empty())
-                    .ok_or_else(|| format!("missing value for '--user-data-dir'. {usage}"))?;
-                user_data_dir = Some(PathBuf::from(value));
-                idx += 2;
-            }
-            "--fixture-smoke" => {
-                single_mode = Some(CliMode::FixtureSmoke);
-                idx += 1;
-            }
-            "--check-config" => {
-                single_mode = Some(CliMode::CheckConfig);
-                idx += 1;
-            }
-            "--inspect-summary" | "--inspect" => {
-                single_mode = Some(CliMode::InspectSummary);
-                idx += 1;
-            }
-            "--bench-backend" => {
-                single_mode = Some(CliMode::BenchBackend);
-                idx += 1;
-            }
-            flag if flag.starts_with('-') => {
-                return Err(format!("unknown argument '{flag}'. {usage}"));
-            }
-            positional if path.is_none() => {
-                path = Some(PathBuf::from(positional));
-                idx += 1;
-            }
-            extra => {
-                return Err(format!("unexpected extra argument '{extra}'. {usage}"));
-            }
-        }
-    }
-    if let Some(mode) = single_mode {
-        if path.is_some() || renderer.is_some() || user_data_dir.is_some() {
-            return Err(format!("expected at most one option. {usage}"));
-        }
-        return Ok(mode);
-    }
-    Ok(CliMode::Launch {
-        path,
-        renderer,
-        user_data_dir,
-    })
 }
 
 /// Checks whether an environment variable holds a non-empty value.
@@ -215,6 +110,7 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
         .with_tab_spaces(4);
     let descriptor = build_startup_window_config(&settings)?;
     match mode {
+        CliMode::Help => Ok(CLI_USAGE.to_owned()),
         CliMode::CheckConfig => Ok(format!(
             "{{\"mode\":\"check-config\",\"window\":\"{}\",\"size_px\":[{:.0},{:.0}],\"settings\":\"valid\"}}",
             descriptor.title(),
@@ -229,7 +125,10 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             bench_cpu_4k_summary(&settings, &descriptor, current_workspace_root()?)
         }
         CliMode::Launch {
-            path,
+            targets,
+            diff,
+            wait,
+            new_window,
             renderer,
             user_data_dir,
         } => {
@@ -240,9 +139,10 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             } else {
                 IsolationSource::None
             };
+            let is_e2e = env_flag_is_enabled("KODE_E2E");
             let guard_reason = if cfg!(debug_assertions) {
                 Some(GuardReason::DebugBuild)
-            } else if env_flag_is_enabled("KODE_E2E") {
+            } else if is_e2e {
                 Some(GuardReason::E2eEnv)
             } else if env_flag_is_enabled("CI") {
                 Some(GuardReason::CiEnv)
@@ -253,8 +153,28 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             if let Some(dir) = user_data_dir {
                 let _ = kode_core::workbench::set_user_data_dir_override(dir);
             }
-            let root = match path {
-                Some(path) => path,
+            if !new_window
+                && let Some(profile_dir) = kode_core::workbench::resolve_user_data_dir()
+            {
+                let mode = if is_e2e {
+                    cli::InstanceMode::E2e
+                } else {
+                    cli::InstanceMode::User
+                };
+                if cli::try_forward_to_existing_instance(
+                    &profile_dir,
+                    mode,
+                    &targets,
+                    diff.as_ref(),
+                    wait,
+                )
+                .unwrap_or(false)
+                {
+                    return Ok("Forwarded to running Kode instance.".to_owned());
+                }
+            }
+            let root = match targets.first() {
+                Some(target) => target.path.clone(),
                 None => current_workspace_root()?,
             };
             run_native_workbench_with_backend(&settings, descriptor, root, renderer)?;
@@ -318,7 +238,10 @@ mod tests {
         assert_eq!(
             parse_cli_args(&[]),
             Ok(CliMode::Launch {
-                path: None,
+                targets: Vec::new(),
+                diff: None,
+                wait: false,
+                new_window: false,
                 renderer: None,
                 user_data_dir: None,
             })
@@ -352,63 +275,6 @@ mod tests {
                 Ok(CliMode::InspectSummary)
             );
         }
-    }
-
-    /// Rejects unsupported flags with a direct usage hint.
-    #[test]
-    fn cli_unknown_flag_returns_human_readable_usage() {
-        let error = match parse_cli_args(&["--unknown".to_owned()]) {
-            Ok(mode) => panic!("unknown flag unexpectedly parsed as {mode:?}"),
-            Err(error) => error,
-        };
-        assert!(error.contains("unknown argument '--unknown'"));
-        assert!(error.contains("Usage: kode"));
-    }
-
-    /// Parses one positional workspace path while still rejecting unknown long flags.
-    #[test]
-    fn cli_parses_positional_workspace_path_and_rejects_unknown_flags() {
-        assert_eq!(
-            parse_cli_args(&[String::from("workspace")]),
-            Ok(CliMode::Launch {
-                path: Some(PathBuf::from("workspace")),
-                renderer: None,
-                user_data_dir: None,
-            })
-        );
-        assert_eq!(
-            parse_cli_args(&[
-                String::from("--renderer"),
-                String::from("cpu"),
-                String::from("--user-data-dir"),
-                String::from("scratch/profile"),
-                String::from("workspace"),
-            ]),
-            Ok(CliMode::Launch {
-                path: Some(PathBuf::from("workspace")),
-                renderer: Some(RenderBackendPreference::Cpu),
-                user_data_dir: Some(PathBuf::from("scratch/profile")),
-            })
-        );
-        assert_eq!(
-            parse_cli_args(&[
-                String::from("--renderer=gpu"),
-                String::from("--user-data-dir=scratch/alt"),
-            ]),
-            Ok(CliMode::Launch {
-                path: None,
-                renderer: Some(RenderBackendPreference::Gpu),
-                user_data_dir: Some(PathBuf::from("scratch/alt")),
-            })
-        );
-        assert!(parse_cli_args(&[String::from("--user-data-dir=")]).is_err());
-        assert!(parse_cli_args(&[String::from("--renderer=vulkan")]).is_err());
-        let error = match parse_cli_args(&[String::from("--unknown")]) {
-            Ok(mode) => panic!("unknown flag unexpectedly parsed as {mode:?}"),
-            Err(error) => error,
-        };
-        assert!(error.contains("unknown argument '--unknown'"));
-        assert!(error.contains("Usage: kode"));
     }
 
     /// Verifies startup window uses borderless chrome without a duplicate OS caption.

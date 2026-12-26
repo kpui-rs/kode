@@ -90,6 +90,7 @@ impl KodeWorkbench {
             bottom_open: shell.bottom.open,
             bottom_height_px: f64::from(w10.layout_prefs.bottom_drawer_height_px),
         };
+        snap.bottom_active_panel = Some(shell.bottom.active.raw().to_string());
         if self.w8.split.split_active {
             let sec_tab = self
                 .w8
@@ -182,6 +183,12 @@ impl KodeWorkbench {
             && snap.root_path == normalize_workspace_path(&root_str)
         {
             apply_dock_layout(shell, w10, snap.docks);
+            if let Some(raw_str) = snap.bottom_active_panel.as_deref()
+                && let Ok(raw) = raw_str.parse::<u64>()
+                && let Some(panel) = crate::workbench_app::shell_state::PanelId::from_raw(raw)
+            {
+                shell.bottom.active = panel;
+            }
             for tab in &snap.tabs {
                 let opened = if tab.is_untitled {
                     self.new_untitled().ok().and_then(|()| self.registry.active_view())
