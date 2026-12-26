@@ -196,7 +196,7 @@ fn emit_terminal_header_tools(
         IconId::Search,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_OPEN),
-        (SemanticRole::Button, &tr("terminal-menu-find")),
+        (SemanticRole::Button, &tr("terminal-find-button")),
     );
     icon_button_a11y(
         writer,

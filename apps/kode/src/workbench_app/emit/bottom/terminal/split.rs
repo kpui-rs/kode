@@ -38,6 +38,19 @@ pub(super) fn emit_split_grid(
     };
     writer.container(node, container_style, |writer| {
         for (idx, pane) in panes.iter().enumerate() {
+            if idx > 0 {
+                let gap = crate::workbench_app::chrome::tokens::PANEL_GAP;
+                let (gw, gh, flags) = match axis.unwrap_or(SplitAxis::Vertical) {
+                    SplitAxis::Vertical => (gap, 0.0, kpui::prelude::LayoutOverrideFlags::FIXED_W),
+                    SplitAxis::Horizontal => (0.0, gap, kpui::prelude::LayoutOverrideFlags::FIXED_H),
+                };
+                let sep_node = node.child(450 + idx as u64);
+                writer.begin_container(sep_node, context.styles.shell.dock.body);
+                if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(gw, gh, 0.0, 0.0, flags) {
+                    writer.set_layout_override(ov);
+                }
+                writer.end();
+            }
             let pane_node = node.child(500 + idx as u64);
             writer.begin_container(pane_node, context.styles.shell.editor.lines_col);
             if let Some(route) = switch_session_route {

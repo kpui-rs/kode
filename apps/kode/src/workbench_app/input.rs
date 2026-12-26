@@ -236,6 +236,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         }
         return handle_settings_search_key(state, virtual_key);
     }
+    if terminal_owns_input(state) && let Some(h) = pointer_terminal::handle_terminal_chord(state, virtual_key, exact_mods) { return h; }
     if branch::handle_git_shortcut(state, virtual_key, exact_mods, MOD_CONTROL, MOD_SHIFT) {
         return true;
     }

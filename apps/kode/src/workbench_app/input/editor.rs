@@ -418,6 +418,9 @@ pub(super) fn route_terminal_key(
     virtual_key: u32,
     exact_mods: u16,
 ) -> bool {
+    if let Some(handled) = super::pointer_terminal::handle_terminal_chord(state, virtual_key, exact_mods) {
+        return handled;
+    }
     let Some(bytes) = super::terminal::encode_key(virtual_key, exact_mods) else {
         return false;
     };

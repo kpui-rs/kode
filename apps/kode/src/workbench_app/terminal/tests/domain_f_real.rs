@@ -58,6 +58,50 @@ fn interactive_find_query_edits_and_profile_picker_state_work_cleanly() {
     assert!(!slot.screen_view(8).profile_menu_open);
 }
 
+#[test]
+fn terminal_ctrl_f_and_find_bar_route_open_find_cleanly() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kpui::platform::PlatformEvent;
+    use kpui::prelude::WindowId;
+
+    use crate::workbench_app::KodeWorkbench;
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+
+    let controller = KodeWorkbench::new(env!("CARGO_MANIFEST_DIR"))
+        .unwrap_or_else(|e| panic!("controller init failed: {e}"));
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
+    state.shell.bottom.open = true;
+    state.shell.bottom.active = PanelId::Terminal;
+    state.shell.active_input = ActiveInput::Terminal;
+    // Ctrl+F (mod=2) must open the terminal find bar even via non-ctx handle_platform_event.
+    assert!(crate::workbench_app::input::handle_platform_event(
+        &mut state,
+        &PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x46,
+            pressed: true,
+            modifiers: 2,
+        },
+    ));
+    let opened = state.controller.borrow().terminal_slot().is_find_open();
+    assert!(opened);
+    state.controller.borrow_mut().terminal_slot_mut().close_find();
+    // Ctrl+Shift+F (mod=3) opens terminal find bar as well.
+    assert!(crate::workbench_app::input::handle_platform_event(
+        &mut state,
+        &PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x46,
+            pressed: true,
+            modifiers: 3,
+        },
+    ));
+    assert!(state.controller.borrow().terminal_slot().is_find_open());
+}
+
 #[cfg(windows)]
 #[test]
 fn real_conpty_split_panes_isolate_output_and_close_without_orphans() {

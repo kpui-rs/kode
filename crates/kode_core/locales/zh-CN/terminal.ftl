@@ -53,4 +53,5 @@ terminal-split-down = 向下拆分
 terminal-find-prev = 上一个匹配
 terminal-find-next = 下一个匹配
 terminal-find-close = 关闭查找
+terminal-find-button = 查找
 terminal-profile-picker = Shell 配置

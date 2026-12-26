@@ -53,4 +53,5 @@ terminal-split-down = Split Down
 terminal-find-prev = Previous Match
 terminal-find-next = Next Match
 terminal-find-close = Close Find
+terminal-find-button = Find
 terminal-profile-picker = Shell Profile

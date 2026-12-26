@@ -102,6 +102,8 @@ fn reduce_terminal_bar_action(state: &mut WorkbenchState, raw: u64) -> Result<bo
             Ok(true)
         }
         RAW_FIND_OPEN => {
+            state.shell.bottom.open = true;
+            state.shell.bottom.active = PanelId::Terminal;
             state.shell.active_input = ActiveInput::Terminal;
             super::reduce::with_controller(state, |c| {
                 let query = c.terminal_slot().selected_text().unwrap_or_default();

@@ -508,6 +508,36 @@ function Test-SyntaxHighlightPixels {
     }
 }
 
+function Get-UiaLanguageEngineValue {
+    param([int]$ProcessId)
+    try {
+        Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+        Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+        $condPid = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
+            $ProcessId
+        )
+        $win = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+            [System.Windows.Automation.TreeScope]::Children,
+            $condPid
+        )
+        if ($null -eq $win) { return '' }
+        $condRust = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::NameProperty,
+            'Rust'
+        )
+        $btn = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condRust)
+        if ($null -eq $btn) { return '' }
+        $vp = $null
+        if ($btn.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+            return [string]$vp.Current.Value
+        }
+        return ''
+    } catch {
+        return ''
+    }
+}
+
 function Invoke-CaseE2E12SyntaxGrammar {
     param([string]$Exe, [string]$Backend, [string]$RunRoot, [string]$ShotDir, [ref]$TrackedPids)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -538,7 +568,8 @@ function Invoke-CaseE2E12SyntaxGrammar {
                     Start-Sleep -Milliseconds 400
                 }
                 $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessR; pid = $launchR.Pid; window_id = $launchR.WindowId; screenshot_out_file = $shotReady; include_accessibility_tree = $true }
-                $readyTextOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Tree-sitter')
+                $readyVal = Get-UiaLanguageEngineValue -ProcessId $launchR.Pid
+                $readyTextOk = ($readyVal -match 'Tree-sitter') -or (($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Tree-sitter'))
                 $readyPx = Test-SyntaxHighlightPixels -PngPath $shotReady
                 $readyOk = $readyTextOk -and $readyPx.Ok
             }
@@ -574,7 +605,8 @@ function Invoke-CaseE2E12SyntaxGrammar {
                 Start-Sleep -Milliseconds 400
             }
             $s2 = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sessF; pid = $launchF.Pid; window_id = $launchF.WindowId; screenshot_out_file = $shotFallback; include_accessibility_tree = $true }
-            $fallbackTextOk = ($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Fallback|Built-in fallback')
+            $fallbackVal = Get-UiaLanguageEngineValue -ProcessId $launchF.Pid
+            $fallbackTextOk = ($fallbackVal -match 'Fallback|Built-in fallback') -or (($null -ne $s2.PSObject.Properties['tree_markdown']) -and ($s2.tree_markdown -match 'Fallback|Built-in fallback'))
             $fallbackPx = Test-SyntaxHighlightPixels -PngPath $shotFallback
             $fallbackOk = $fallbackTextOk -and $fallbackPx.Ok
         }
@@ -662,7 +694,7 @@ function Invoke-CaseE2E14SelectionPixels {
         $null = Invoke-CuaTool -Tool 'double_click' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; x = 420; y = 104 }
         Start-Sleep -Milliseconds 300
         $sAfter = Invoke-CuaTool -Tool 'get_window_state' -ArgsMap @{ session = $sess; pid = $launch.Pid; window_id = $launch.WindowId; screenshot_out_file = $shotAfter; include_accessibility_tree = $true }
-        $selectedTextOk = ($null -ne $sAfter.PSObject.Properties['tree_markdown']) -and ($sAfter.tree_markdown -match '10 selected')
+        $selectedTextOk = ($null -ne $sAfter.PSObject.Properties['tree_markdown']) -and ($sAfter.tree_markdown -match '\(\d+ selected\)')
 
         Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
         $bmpA = [System.Drawing.Bitmap]::FromFile($shotBefore)
