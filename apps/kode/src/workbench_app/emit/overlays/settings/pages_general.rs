@@ -177,6 +177,7 @@ pub(super) fn emit_editor(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         |writer| {
             emit_editor_typography(writer, context, parent);
             emit_editor_toggles(writer, context, parent);
+            super::editor_extra_rows::emit_editor_visual_rows(writer, context, parent);
         },
     );
     section_card(

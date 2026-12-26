@@ -14,8 +14,9 @@ pub(crate) mod search_quick_open;
 pub(crate) mod explorer_drag;
 pub(crate) mod explorer_tabs_ops;
 pub(crate) mod git_log_lsp;
-mod palette_edit_ops;
+pub(crate) mod palette_edit_ops;
 pub(crate) mod settings_h3;
+mod settings_h3_editor;
 pub(crate) mod terminal_g1;
 
 pub(crate) use self::g3::G3Command;

@@ -35,6 +35,8 @@ pub(crate) enum SettingsH3Action {
     ResetSettingKey(u8),
     ToggleGitInlineBlame,
     SetWindowBackdrop(u8),
+    SetRenderWhitespace(u8),
+    SetCursorStyle(u8),
 }
 
 impl SettingsH3Action {
@@ -61,6 +63,8 @@ impl SettingsH3Action {
             Self::ResetSettingKey(code) => 0x1200 | (code as u64),
             Self::ToggleGitInlineBlame => 0x1300,
             Self::SetWindowBackdrop(idx) => 0x1400 | (idx as u64),
+            Self::SetRenderWhitespace(idx) => 0x1500 | (idx as u64),
+            Self::SetCursorStyle(idx) => 0x1510 | (idx as u64),
         }
     }
 
@@ -89,6 +93,8 @@ impl SettingsH3Action {
             0x1200 if val < 32 => Some(Self::ResetSettingKey(val)),
             0x1300 => Some(Self::ToggleGitInlineBlame),
             0x1400 if val < 4 => Some(Self::SetWindowBackdrop(val)),
+            0x1500 if val < 3 => Some(Self::SetRenderWhitespace(val)),
+            0x1500 if val >= 0x10 && val <= 0x12 => Some(Self::SetCursorStyle(val - 0x10)),
             _ => None,
         }
     }
@@ -116,7 +122,7 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::ToggleModule(idx) => toggle_module(state, idx),
         SettingsH3Action::OpenJson => open_settings_json(state, false),
         SettingsH3Action::OpenInTab => open_settings_json(state, true),
-        SettingsH3Action::ExportSettings => export_settings_snapshot(state),
+        SettingsH3Action::ExportSettings => super::settings_h3_editor::export_settings_snapshot(state),
         SettingsH3Action::ImportSettings => import_settings_or_theme(state),
         SettingsH3Action::TrustLockedNotice => {
             state.shell.notice = Some(crate::workbench_app::i18n::tr("common-settings-locked-notice"));
@@ -128,6 +134,8 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::ResetSettingKey(code) => reset_setting_key(state, code),
         SettingsH3Action::ToggleGitInlineBlame => toggle_git_inline_blame(state),
         SettingsH3Action::SetWindowBackdrop(idx) => crate::workbench_app::window_domain::apply_window_backdrop(state, idx),
+        SettingsH3Action::SetRenderWhitespace(idx) => super::settings_h3_editor::apply_render_whitespace(state, idx),
+        SettingsH3Action::SetCursorStyle(idx) => super::settings_h3_editor::apply_cursor_style(state, idx),
         SettingsH3Action::SetLocale(idx) => {
             let locale = if idx == 1 {
                 kode_core::i18n::LocaleId::EnUs
@@ -421,26 +429,6 @@ fn open_settings_json(state: &mut WorkbenchState, close_modal: bool) -> Result<(
             Ok(())
         }
     }
-}
-
-fn export_settings_snapshot(state: &mut WorkbenchState) -> Result<(), String> {
-    let bytes = state.shell.settings.jsonc_source.as_bytes();
-    if let Some(path) = state.shell.settings.file_path.clone() {
-        let export_path = path.with_file_name("settings.export.jsonc");
-        std::fs::write(&export_path, bytes)
-            .map_err(|err| format!("settings export failed: {err}"))?;
-        let path_s = export_path.display().to_string();
-        state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
-            "common-settings-exported-path",
-            &[("path", kode_core::i18n::ArgValue::Str(&path_s))],
-        ));
-    } else {
-        state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
-            "common-settings-exported-mem",
-            &[("bytes", kode_core::i18n::ArgValue::Int(bytes.len() as i64))],
-        ));
-    }
-    Ok(())
 }
 
 fn import_settings_or_theme(state: &mut WorkbenchState) -> Result<(), String> {

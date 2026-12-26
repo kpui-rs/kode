@@ -19,6 +19,8 @@ pub(crate) struct SettingsV5State {
     pub(crate) cli_render_backend: bool,
     pub(crate) font_config: EditorFontConfig,
     pub(crate) italic_comments: bool,
+    pub(crate) render_whitespace: String,
+    pub(crate) cursor_style: String,
     pub(crate) ui_density: UiDensity,
     pub(crate) ui_scale_pct: u8,
     pub(crate) modules: ModuleFlags,
@@ -38,6 +40,8 @@ impl Default for SettingsV5State {
             cli_render_backend: false,
             font_config: EditorFontConfig::default(),
             italic_comments: true,
+            render_whitespace: "selection".to_owned(),
+            cursor_style: "line".to_owned(),
             ui_density: UiDensity::Default,
             ui_scale_pct: 100,
             modules: ModuleFlags::default(),
@@ -63,9 +67,29 @@ impl SettingsV5State {
             || (!self.cli_render_backend && self.render_backend != "auto")
             || self.font_config != EditorFontConfig::default()
             || !self.italic_comments
+            || self.render_whitespace != "selection"
+            || self.cursor_style != "line"
             || self.ui_density != UiDensity::Default
             || self.ui_scale_pct != 100
             || self.modules != ModuleFlags::default()
+    }
+}
+
+/// Normalizes `editor.renderWhitespace` to `"none" | "selection" | "all"`.
+pub(crate) fn normalize_render_whitespace(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "none" => "none",
+        "all" => "all",
+        _ => "selection",
+    }
+}
+
+/// Normalizes `editor.cursorStyle` to `"line" | "block" | "underline"`.
+pub(crate) fn normalize_cursor_style(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "block" => "block",
+        "underline" => "underline",
+        _ => "line",
     }
 }
 
@@ -130,6 +154,12 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
     }
     if let Some(italic) = root.get("editor.italicComments").and_then(JsonValue::as_bool) {
         v5.italic_comments = italic;
+    }
+    if let Some(ws) = root.get("editor.renderWhitespace").and_then(JsonValue::as_str) {
+        v5.render_whitespace = normalize_render_whitespace(ws).to_owned();
+    }
+    if let Some(cs) = root.get("editor.cursorStyle").and_then(JsonValue::as_str) {
+        v5.cursor_style = normalize_cursor_style(cs).to_owned();
     }
     if let Some(density) = root.get("workbench.density").and_then(JsonValue::as_str) {
         v5.ui_density = match density.to_ascii_lowercase().as_str() {

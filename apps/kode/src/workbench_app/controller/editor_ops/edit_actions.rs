@@ -165,9 +165,24 @@ impl KodeWorkbench {
         self.apply_whole_doc_diff(&doc, &next)
     }
 
+    /// Rebuilds the active `FoldingMap` when empty so fold commands work on any opened file.
+    fn ensure_folding_ready(&mut self) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        if self.editor.folding().regions().is_empty()
+            && let Ok(src) = tab.buffer().read_text()
+        {
+            let lang = kode_editor::Language::from_path(tab.display_path());
+            *self.editor.folding_mut() =
+                kode_editor::FoldingMap::from_source_with_language(&src, lang);
+        }
+        true
+    }
+
     /// Collapses every foldable region in the active editor tab.
     pub(crate) fn fold_all_active(&mut self) -> bool {
-        if self.active_tab().is_none() {
+        if !self.ensure_folding_ready() {
             return false;
         }
         self.editor.folding_mut().fold_all();
@@ -176,7 +191,7 @@ impl KodeWorkbench {
 
     /// Expands every collapsed region in the active editor tab.
     pub(crate) fn unfold_all_active(&mut self) -> bool {
-        if self.active_tab().is_none() {
+        if !self.ensure_folding_ready() {
             return false;
         }
         self.editor.folding_mut().unfold_all();
@@ -185,7 +200,7 @@ impl KodeWorkbench {
 
     /// Folds all regions at nesting depth `>= level` (1-based `1..=7`).
     pub(crate) fn fold_level_active(&mut self, level: u8) -> bool {
-        if self.active_tab().is_none() {
+        if !self.ensure_folding_ready() {
             return false;
         }
         let Some(fold_level) = FoldLevel::new(level.clamp(FoldLevel::MIN, FoldLevel::MAX)) else {
@@ -193,6 +208,31 @@ impl KodeWorkbench {
         };
         self.editor.folding_mut().fold_level(fold_level);
         true
+    }
+
+    /// Returns 1-based `(ranges, collapsed_anchors)` from the active `FoldingMap` (`FD-03`).
+    pub(crate) fn folding_snapshot_1based(&self) -> (Vec<(usize, usize)>, Vec<usize>) {
+        let map = self.editor.folding();
+        let ranges = map
+            .regions()
+            .iter()
+            .map(|r| (r.start_line().saturating_add(1) as usize, r.end_line().saturating_add(1) as usize))
+            .collect();
+        let anchors = map
+            .collapsed_anchor_lines()
+            .into_iter()
+            .map(|line| line.saturating_add(1) as usize)
+            .collect();
+        (ranges, anchors)
+    }
+
+    /// Sets one 0-based anchor line collapsed or expanded inside the active `FoldingMap`.
+    pub(crate) fn set_fold_anchor_collapsed(&mut self, anchor: u64, collapsed: bool) {
+        if collapsed {
+            let _ = self.editor.folding_mut().fold(anchor);
+        } else {
+            let _ = self.editor.folding_mut().unfold(anchor);
+        }
     }
 
     /// Reverts a 1-based Git gutter hunk by replacing `start_line..=end_line` with `removed_lines`.

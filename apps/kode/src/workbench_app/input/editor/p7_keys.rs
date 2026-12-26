@@ -37,14 +37,22 @@ pub(super) fn handle_advanced_chord(
                     c.transform_case_active(kode_editor::edit_core::CaseTransform::Upper)
                 }))
             }
-            VK_OEM_4 => Some(with_notice(state, |c| {
-                let _ = c.fold_all_active();
-                Ok(())
-            })),
-            VK_OEM_6 => Some(with_notice(state, |c| {
-                let _ = c.unfold_all_active();
-                Ok(())
-            })),
+            VK_OEM_4 => {
+                let handled = with_notice(state, |c| {
+                    let _ = c.fold_all_active();
+                    Ok(())
+                });
+                crate::workbench_app::messages::palette_edit_ops::sync_editor_folds_from_controller(state);
+                Some(handled)
+            }
+            VK_OEM_6 => {
+                let handled = with_notice(state, |c| {
+                    let _ = c.unfold_all_active();
+                    Ok(())
+                });
+                crate::workbench_app::messages::palette_edit_ops::sync_editor_folds_from_controller(state);
+                Some(handled)
+            }
             VK_OEM_5 => {
                 state.shell.suppress_ctrl_char = Some('\\');
                 Some(with_notice(state, |c| {

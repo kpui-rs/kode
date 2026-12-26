@@ -413,4 +413,4 @@ common-term-error = Terminal error: { $reason }
 ops-safe-mode-title = Safe Mode Active
 ops-safe-mode-body = Custom user themes and plugin auto-activation are skipped for this session.
 ops-corrupt-backup-title = Settings Recovered
-ops-corrupt-backup-body = Corrupt config preserved at { $path }; defaults restored.
+ops-corrupt-backup-body = Backed up to { $path }; using defaults.
