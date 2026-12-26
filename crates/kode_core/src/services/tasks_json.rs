@@ -146,6 +146,51 @@ pub fn match_problem_line(raw_line: &str) -> Option<ProblemMatch> {
     })
 }
 
+/// Scans task output lines and carries preceding `rustc` header severity/message onto `-->`.
+#[must_use]
+pub fn collect_problem_matches(lines: &[String]) -> Vec<ProblemMatch> {
+    let mut matches = Vec::new();
+    let mut pending_header: Option<(ProblemSeverity, String)> = None;
+    for raw in lines {
+        let trimmed = raw.trim();
+        if let Some((sev, msg)) = parse_rustc_header(trimmed) {
+            pending_header = Some((sev, msg));
+            continue;
+        }
+        if let Some(mut hit) = match_problem_line(trimmed) {
+            if trimmed.starts_with("--> ")
+                && let Some((sev, msg)) = pending_header.take()
+            {
+                hit.severity = sev;
+                hit.message = msg;
+            } else {
+                pending_header = None;
+            }
+            matches.push(hit);
+        } else if trimmed.is_empty() {
+            pending_header = None;
+        }
+    }
+    matches
+}
+
+fn parse_rustc_header(trimmed: &str) -> Option<(ProblemSeverity, String)> {
+    let (head, msg) = trimmed.split_once(": ")?;
+    let is_error = head == "error" || (head.starts_with("error[") && head.ends_with(']'));
+    let is_warning = head == "warning" || (head.starts_with("warning(") && head.ends_with(')'));
+    let is_note = head == "note" || head == "help";
+    let severity = if is_error {
+        ProblemSeverity::Error
+    } else if is_warning {
+        ProblemSeverity::Warning
+    } else if is_note {
+        ProblemSeverity::Info
+    } else {
+        return None;
+    };
+    Some((severity, msg.trim().to_owned()))
+}
+
 fn split_colon_location(text: &str) -> Option<(String, u64, u64)> {
     let mut parts = text.rsplitn(3, ':');
     let last = parts.next()?.trim();

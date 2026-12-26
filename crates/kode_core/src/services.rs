@@ -22,6 +22,7 @@ pub mod spec_chunk;
 pub mod spec_vectors;
 pub mod task;
 pub mod tasks_json;
+pub mod tasks_json_runner;
 pub mod workspace_uri;
 
 pub use audit::{AuditAction, AuditOutcome, ExtensionAuditEvent};
