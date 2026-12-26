@@ -282,7 +282,8 @@ impl WorkbenchState {
         } else {
             kode_core::services::WorkspaceTrust::Untrusted
         };
-        let shell = ShellState::default();
+        let mut shell = ShellState::default();
+        super::services::ops_bridge::flush_ops_logs(&mut shell, feedback::current_epoch_ms());
         let w10 = chrome_layout::W10State::from_settings(&shell.settings);
         Self {
             controller,

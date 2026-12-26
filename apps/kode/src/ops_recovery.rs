@@ -7,9 +7,70 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Maximum retained entries inside the in-memory structured Logs panel ring.
 pub(crate) const MAX_LOG_RING_ENTRIES: usize = 512;
+
+static SAFE_MODE: AtomicBool = AtomicBool::new(false);
+static STARTUP_LOG: OnceLock<Mutex<LogRingBuffer>> = OnceLock::new();
+
+fn global_log_ring() -> &'static Mutex<LogRingBuffer> {
+    STARTUP_LOG.get_or_init(|| Mutex::new(LogRingBuffer::default()))
+}
+
+/// Enables or disables process-wide `--safe-mode` (skips custom user themes and plugins).
+pub(crate) fn set_safe_mode(enabled: bool) {
+    SAFE_MODE.store(enabled, Ordering::Release);
+}
+
+/// Returns whether the current process was launched with `--safe-mode`.
+pub(crate) fn is_safe_mode() -> bool {
+    SAFE_MODE.load(Ordering::Acquire)
+}
+
+/// Appends one structured entry into the process-wide `LogRingBuffer` backing the Logs panel.
+pub(crate) fn record_log(level: LogLevel, subsystem: &str, message: &str) {
+    if let Ok(mut ring) = global_log_ring().lock() {
+        ring.push(level, subsystem, message);
+    }
+}
+
+/// Drains all buffered startup/runtime entries from the global `LogRingBuffer`.
+pub(crate) fn take_logs() -> Vec<LogEntry> {
+    global_log_ring().lock().map_or_else(
+        |_| Vec::new(),
+        |mut ring| {
+            let drained: Vec<LogEntry> = ring.entries.iter().cloned().collect();
+            ring.clear();
+            drained
+        },
+    )
+}
+
+/// Backs up a corrupt config file to `<path>.corrupt.bak` and records the recovery log entry.
+pub(crate) fn recover_corrupt_settings_file(path: &Path, error: &str) -> Option<PathBuf> {
+    match backup_corrupt_jsonc(path) {
+        Ok(Some(bak)) => {
+            record_log(
+                LogLevel::Warn,
+                "settings-recovery",
+                &format!("{} ({error})", bak.display()),
+            );
+            Some(bak)
+        }
+        Ok(None) => None,
+        Err(io_err) => {
+            record_log(
+                LogLevel::Error,
+                "settings",
+                &format!("backup failed for {}: {io_err} ({error})", path.display()),
+            );
+            None
+        }
+    }
+}
 
 /// Severity level for structured workbench log records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -133,5 +194,17 @@ mod tests {
         assert_eq!(ring.filtered(LogLevel::Error)[0].level.label(), "ERROR");
         ring.clear();
         assert_eq!(ring.len(), 0);
+    }
+
+    #[test]
+    fn safe_mode_and_global_log_ring_drain_cleanly() {
+        set_safe_mode(true);
+        assert!(is_safe_mode());
+        record_log(LogLevel::Info, "safe-mode", "enabled");
+        let drained = take_logs();
+        assert!(drained.iter().any(|e| e.subsystem == "safe-mode"));
+        assert!(take_logs().is_empty());
+        set_safe_mode(false);
+        assert!(!is_safe_mode());
     }
 }

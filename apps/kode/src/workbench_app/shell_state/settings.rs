@@ -193,20 +193,23 @@ impl SettingsState {
         Ok(settings)
     }
 
-    /// Loads settings from `path`, latching `load_failed` when an existing file cannot be parsed.
+    /// Loads settings from `path`, backing up corrupt JSONC files to `.corrupt.bak`.
     pub(crate) fn load_from_startup_path(path: &Path) -> Self {
-        if !path.exists() {
-            return Self::default().with_file_path(path.to_path_buf());
+        let mut loaded = if !path.exists() {
+            Self::default().with_file_path(path.to_path_buf())
+        } else {
+            Self::load_from_file(path).unwrap_or_else(|error| {
+                let bak = crate::ops_recovery::recover_corrupt_settings_file(path, &error);
+                let mut fb = Self::default().with_file_path(path.to_path_buf());
+                fb.load_failed = bak.is_none();
+                fb.last_error = Some(error);
+                fb
+            })
+        };
+        if crate::ops_recovery::is_safe_mode() {
+            loaded.plugins_auto_activate = false;
         }
-        match Self::load_from_file(path) {
-            Ok(settings) => settings,
-            Err(error) => {
-                let mut fallback = Self::default().with_file_path(path.to_path_buf());
-                fallback.load_failed = true;
-                fallback.last_error = Some(error);
-                fallback
-            }
-        }
+        loaded
     }
 
     /// Loads user settings from `default_settings_path()` when configured, preserving the path.

@@ -402,3 +402,7 @@ common-close-wal-lag = WAL 修订 { $old } 尚未持久化到修订 { $new }。
 common-close-terminal-active = 终端会话 { $id } ({ $detail }) 仍在运行或状态未知。
 common-close-unsavable-tabs = { $count } 个未命名或欢迎标签页无法自动保存，请放弃更改或取消
 common-term-error = 终端错误：{ $reason }
+ops-safe-mode-title = 安全模式已启用
+ops-safe-mode-body = 本次会话已跳过自定义主题与插件自动激活。
+ops-corrupt-backup-title = 设置已自动恢复
+ops-corrupt-backup-body = 损坏的配置文件已备份至 { $path }，已恢复默认设置。
