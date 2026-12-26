@@ -18,6 +18,32 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
     NOTIFICATION_DRAWER_WIDTH_PX as DRAWER_WIDTH_PX, TOAST_WIDTH_PX,
 };
 
+/// Computes the bottom-right `(x, y)` origin for the floating toast stack so it paints above
+/// editor/modal overlays without wrapping the viewport in a click-swallowing container (`#985`).
+#[must_use]
+pub(crate) fn toast_stack_origin(
+    viewport_w: f32,
+    viewport_h: f32,
+    items: &[&NotificationItem],
+    has_overflow: bool,
+) -> (f32, f32) {
+    let cards_h: f32 = items
+        .iter()
+        .map(|item| {
+            let extra = if item.progress.is_some() { 18.0 } else { 0.0 }
+                + if item.actions.is_empty() { 0.0 } else { 20.0 };
+            56.0 + extra
+        })
+        .sum();
+    let gaps_h = items.len().saturating_sub(1) as f32 * 8.0;
+    let overflow_h = if has_overflow { 22.0 } else { 0.0 };
+    // `controls.dialog` adds `18px` vertical padding (`36px` total); keep `38px` above statusbar.
+    let est_h = (cards_h + gaps_h + overflow_h + 36.0).min((viewport_h - 50.0).max(56.0));
+    let x = (viewport_w - TOAST_WIDTH_PX - 12.0).max(0.0);
+    let y = (viewport_h - 38.0 - est_h).max(12.0);
+    (x, y)
+}
+
 /// Emits up to 4 stacked Toast cards pinned to bottom-right above the `26px` statusbar.
 pub(crate) fn emit_toasts(
     writer: &mut SlotWriter,
@@ -29,24 +55,27 @@ pub(crate) fn emit_toasts(
         return;
     }
     let root = key("kode/overlay/toasts");
-    writer.container(root, context.styles.shell.controls.toast_anchor, |writer| {
-        let card_stack = root.child(1);
-        writer.begin_container(card_stack, context.styles.shell.controls.dialog);
-        if let Some(ov) = layout_override_fixed_w(TOAST_WIDTH_PX) {
-            writer.set_layout_override(ov);
-        }
-        for (idx, item) in visible.iter().enumerate() {
-            emit_toast_card(writer, context, root.child(10 + idx as u64), item);
-        }
-        if overflow > 0 {
-            let label = crate::workbench_app::i18n::tr_args(
-                "common-toast-overflow",
-                &[("count", kode_core::i18n::ArgValue::Int(overflow as i64))],
-            );
-            writer.text_styled(root.child(90), context.styles.text.accent, &label);
-        }
-        writer.end();
-    });
+    let (x, y) = toast_stack_origin(
+        context.viewport.width.0,
+        context.viewport.height.0,
+        &visible,
+        overflow > 0,
+    );
+    // Anchor only the bottom-right card stack (NOT a full-viewport box!) so clicks outside the
+    // toast cards pass straight through to the editor and modals while still painting on top.
+    writer.begin_container(root, context.styles.shell.controls.dialog);
+    let _ = kpui::kit::Anchored::apply_fixed_width(writer, x, y, TOAST_WIDTH_PX);
+    for (idx, item) in visible.iter().enumerate() {
+        emit_toast_card(writer, context, root.child(10 + idx as u64), item);
+    }
+    if overflow > 0 {
+        let label = crate::workbench_app::i18n::tr_args(
+            "common-toast-overflow",
+            &[("count", kode_core::i18n::ArgValue::Int(overflow as i64))],
+        );
+        writer.text_styled(root.child(90), context.styles.text.accent, &label);
+    }
+    writer.end();
 }
 
 /// Emits the `288px` Notifications Center history drawer anchored along the right edge.
@@ -151,5 +180,37 @@ fn severity_text_style(
         ToastSeverity::Success => context.styles.text.body,
         ToastSeverity::Warning => context.styles.text.warn,
         ToastSeverity::Error => context.styles.text.error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench_app::services::notifications::NotificationRequest;
+
+    #[test]
+    fn toast_stack_origin_stays_bottom_right_and_never_covers_viewport() {
+        let mut store = NotificationStore::new();
+        for i in 0..5 {
+            let _ = store.push(
+                NotificationRequest {
+                    progress_key: None,
+                    severity: ToastSeverity::Info,
+                    title: format!("T{i}"),
+                    body: format!("Body {i}"),
+                    progress: None,
+                    actions: Vec::new(),
+                    source: "test",
+                },
+                100 + i,
+            );
+        }
+        let (visible, overflow) = store.visible_toasts();
+        assert_eq!(visible.len(), 4);
+        assert_eq!(overflow, 1);
+        let (x, y) = toast_stack_origin(1280.0, 720.0, &visible, overflow > 0);
+        // Must sit strictly in bottom-right, leaving editor/modal region untouched for hit-testing.
+        assert!(x > 800.0 && (x + TOAST_WIDTH_PX) <= 1280.0, "unexpected x={x}");
+        assert!(y > 300.0, "unexpected y={y}");
     }
 }

@@ -195,6 +195,13 @@ fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'
     let scrim = super::common::key("kode/overlay/find_in_files/scrim");
     let frame = super::common::key("kode/overlay/find_in_files/frame");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    let _ = kpui::kit::Anchored::apply_box(
+        writer,
+        0.0,
+        0.0,
+        context.viewport.width.0.max(1.0),
+        context.viewport.height.0.max(1.0),
+    );
     writer.on_click(dismiss);
     writer.begin_container(frame, context.styles.shell.controls.settings_card);
     writer.on_click(noop);

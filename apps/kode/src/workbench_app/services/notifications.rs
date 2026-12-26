@@ -133,12 +133,21 @@ impl NotificationStore {
         let ttl = req.severity.default_ttl_ms(has_actions);
         let expires_at_ms = ttl.map(|d| now_ms.saturating_add(d));
 
-        if let Some(ref key) = req.progress_key
-            && let Some(existing) = self
-                .active
-                .iter_mut()
-                .find(|item| item.progress_key.as_deref() == Some(key.as_str()))
-        {
+        let existing_idx = if let Some(ref key) = req.progress_key {
+            self.active
+                .iter()
+                .position(|item| item.progress_key.as_deref() == Some(key.as_str()))
+        } else {
+            // Collapse identical active notices (e.g. repeated corrupt-settings clicks) in place.
+            self.active.iter().position(|item| {
+                item.progress_key.is_none()
+                    && item.severity == req.severity
+                    && item.title == req.title
+                    && item.body == req.body
+            })
+        };
+        if let Some(idx) = existing_idx {
+            let existing = &mut self.active[idx];
             existing.severity = req.severity;
             existing.title = req.title;
             existing.body = req.body;
@@ -183,12 +192,13 @@ impl NotificationStore {
             return;
         }
         self.last_bridged_notice = Some(text.to_owned());
+        let body = elide_notice_body(text, 96);
         let _ = self.push(
             NotificationRequest {
                 progress_key: None,
                 severity: ToastSeverity::Info,
                 title: crate::workbench_app::i18n::tr("common-notice-title"),
-                body: text.to_owned(),
+                body,
                 progress: None,
                 actions: Vec::new(),
                 source: "System",
@@ -280,5 +290,52 @@ impl NotificationStore {
         while self.history.len() > MAX_NOTIFICATION_HISTORY {
             let _ = self.history.pop_back();
         }
+    }
+}
+
+/// Elides long legacy notice strings cleanly on a UTF-8 char boundary so toasts never clip.
+fn elide_notice_body(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = text.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_active_notices_collapse_and_long_bodies_elide() {
+        let mut store = NotificationStore::new();
+        let req = || NotificationRequest {
+            progress_key: None,
+            severity: ToastSeverity::Info,
+            title: "Notice".to_owned(),
+            body: "Cannot parse settings; write aborted.".to_owned(),
+            progress: None,
+            actions: Vec::new(),
+            source: "System",
+        };
+        let id1 = store.push(req(), 100);
+        let id2 = store.push(req(), 500);
+        assert_eq!(id1, id2);
+        assert_eq!(store.visible_toasts().0.len(), 1);
+        assert_eq!(store.history_len(), 1);
+
+        let long_msg = "x".repeat(160);
+        store.bridge_legacy_notice(Some(&long_msg), 900);
+        let body = &store
+            .visible_toasts()
+            .0
+            .iter()
+            .find(|t| t.body.ends_with('…'))
+            .unwrap_or_else(|| panic!("expected elided toast"))
+            .body;
+        assert_eq!(body.chars().count(), 96);
+        assert!(body.ends_with('…'));
     }
 }

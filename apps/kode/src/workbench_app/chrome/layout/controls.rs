@@ -57,7 +57,6 @@ pub(crate) fn register(
         badge,
     ) = buttons::register_buttons(setup, colors)?;
     let (button_tiers, button_primary_tiers) = buttons::register_button_tiers(setup, colors)?;
-    let toast_anchor = bottom_right_anchor_wrapper(setup, colors, 38.0, 12.0)?;
     Ok(ControlStyles {
         scrim,
         popup_scrim,
@@ -68,7 +67,6 @@ pub(crate) fn register(
         popup_anchor_tab_overflow,
         popup_anchor_stripe_left,
         popup_anchor_stripe_right,
-        toast_anchor,
         toast_card,
         settings_card,
         settings_body,
@@ -329,24 +327,5 @@ fn right_anchor_wrapper(
     )
 }
 
-/// Builds a transparent full-viewport wrapper pinning toasts to bottom-right above the statusbar.
-fn bottom_right_anchor_wrapper(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    bottom_px: f32,
-    right_px: f32,
-) -> Result<StyleId, RegisterError> {
-    container(
-        setup,
-        column(
-            grow(),
-            grow(),
-            Edges::new(Px(0.0), Px(right_px), Px(bottom_px), Px(0.0)),
-            AlignItems::End,
-        )
-        .with_justify_content(JustifyContent::End),
-        Color::TRANSPARENT,
-        colors.text_body,
-        tokens::font_scale().base(),
-    )
-}
+
+

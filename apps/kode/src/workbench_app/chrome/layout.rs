@@ -125,7 +125,6 @@ pub(crate) struct ControlStyles {
     pub(crate) popup_anchor_tab_overflow: StyleId,
     pub(crate) popup_anchor_stripe_left: StyleId,
     pub(crate) popup_anchor_stripe_right: StyleId,
-    pub(crate) toast_anchor: StyleId,
     pub(crate) toast_card: StyleId,
     pub(crate) settings_card: StyleId,
     pub(crate) settings_body: StyleId,
@@ -171,7 +170,7 @@ fn estimate_pill_width(label: &str) -> f32 {
         .chars()
         .map(|ch| crate::workbench_app::font_metrics::ui_char_width_px(font_size, ch.is_ascii()))
         .sum();
-    content + 26.0
+    content + 40.0
 }
 
 /// Registers independent style groups to keep each construction path small and auditable.

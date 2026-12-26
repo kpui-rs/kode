@@ -104,7 +104,7 @@ pub(crate) fn emit_collapsed_pill(
     toggle_route: Route<u64>,
 ) {
     let hidden = end_line.saturating_sub(line_number as usize);
-    let label = format!("⋯ {hidden} lines");
+    let label = format!(" ⋯ {hidden} lines ");
     let packed = (line_number << 32) | (end_line as u64 & 0xFFFF_FFFF); // TOKEN-ALLOW: 32-bit packed line range mask
     writer.begin_container(node, pill_style);
     writer.a11y(SemanticRole::Button, &label);

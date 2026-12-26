@@ -41,6 +41,7 @@ pub(crate) fn emit_floating_picker(
         .unwrap_or_else(|| command_action(context, Command::CloseOverlays));
 
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    let _ = kpui::kit::Anchored::apply_box(writer, 0.0, 0.0, context.viewport.width.0.max(1.0), context.viewport.height.0.max(1.0));
     writer.on_click(dismiss);
     writer.begin_container(card, context.styles.shell.controls.dialog);
     let _ = kpui::kit::Anchored::apply_fixed_width(writer, x, PICKER_TOP_OFFSET_PX, width);

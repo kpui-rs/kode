@@ -408,18 +408,17 @@ fn toasts_anchor_pins_notices_to_bottom_right_above_statusbar() {
         .iter()
         .find(|s| s.key == toast_root)
         .unwrap_or_else(|| panic!("missing toast root slot"));
-    let entry = session
+    let ov = session
         .runtime
-        .style_table()
-        .get(root_slot.style)
-        .unwrap_or_else(|e| panic!("missing toast anchor style: {e}"));
-    assert_eq!(entry.layout().padding().bottom, Px(38.0));
-    assert_eq!(entry.layout().padding().right, Px(12.0));
-    assert_eq!(
-        entry.layout().justify_content(),
-        kpui::style::JustifyContent::End
-    );
-    assert_eq!(entry.layout().align_items(), kpui::style::AlignItems::End);
+        .kernel()
+        .committed_layout_override(session.scope, kpui::types::LocalNodeKey::semantic(toast_root))
+        .unwrap_or_else(|| panic!("expected overlay override on toast root"));
+    assert!(ov.is_overlay(), "toast stack must hoist above editor/modal overlays");
+    let expected_x = 1280.0 - crate::workbench_app::chrome::tokens::TOAST_WIDTH_PX - 12.0;
+    assert!((ov.offset_x_px() - expected_x).abs() < 1.0, "x={}", ov.offset_x_px());
+    assert!(ov.offset_y_px() > 500.0, "toast stack must stay bottom-right: y={}", ov.offset_y_px());
+    assert!((ov.width_px() - crate::workbench_app::chrome::tokens::TOAST_WIDTH_PX).abs() < 1.0);
+    let _ = root_slot;
 }
 
 #[test]
