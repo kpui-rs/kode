@@ -247,15 +247,15 @@ mod tests {
     #[test]
     fn editor_visible_lines_fills_full_viewport_with_22px_rows() {
         let default_h = CommittedPaneHeights::default();
-        // 820px window hidden drawer -> 704px available -> 32 full 22px lines (NOT 28!).
-        assert_eq!(default_h.editor_visible_lines(820.0, DrawerMode::Hidden, false), 32);
+        // 820px window hidden drawer -> 720px available -> 45 full 16px lines (>= Winc's 42!).
+        assert_eq!(default_h.editor_visible_lines(820.0, DrawerMode::Hidden, false), 45);
 
-        // Real committed height of 704 + 16 = 720px yields 32 full lines directly.
+        // Real committed height of 720px yields 45 full 16px lines directly.
         let committed = CommittedPaneHeights {
             editor_surface_px: Some(720.0),
             ..CommittedPaneHeights::default()
         };
-        assert_eq!(committed.editor_visible_lines(600.0, DrawerMode::Split, false), 32);
+        assert_eq!(committed.editor_visible_lines(600.0, DrawerMode::Split, false), 45);
 
         // Tall 1000px committed surface expands dynamically without any 28-line or 48-line cap.
         let tall = CommittedPaneHeights {
@@ -263,7 +263,7 @@ mod tests {
             terminal_px: Some(1200.0),
             ..CommittedPaneHeights::default()
         };
-        assert_eq!(tall.editor_visible_lines(820.0, DrawerMode::Hidden, false), 45);
+        assert_eq!(tall.editor_visible_lines(820.0, DrawerMode::Hidden, false), 62);
         assert!(tall.terminal_visible_rows(820.0, DrawerMode::Split, false, DockArea::Bottom) > 48);
     }
 

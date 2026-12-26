@@ -21,7 +21,7 @@ use crate::theme::metrics::{TREE_INDENT, TREE_ROW};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::ListViewport;
 
-use crate::workbench_app::chrome::tokens::{OUTLINE_CHAR_WIDTH_PX, OUTLINE_HEADER_OVERHEAD_PX};
+use crate::workbench_app::chrome::tokens::OUTLINE_HEADER_OVERHEAD_PX;
 
 /// Dynamically formats `(kind_with_gap, truncated_name, line_suffix)` from live dock width.
 #[must_use]
@@ -36,8 +36,12 @@ pub(crate) fn format_outline_row_dynamic(
     let line_label = format!(":{line}");
     let indent_px = depth as f32 * TREE_INDENT;
     let fixed_px = indent_px + OUTLINE_ICON_PX + 20.0;
+    let char_w = crate::workbench_app::font_metrics::ui_char_width_px(
+        crate::workbench_app::chrome::tokens::META_FONT,
+        true,
+    );
     let total_chars =
-        ((available_width_px - fixed_px).max(80.0) / OUTLINE_CHAR_WIDTH_PX).floor() as usize;
+        ((available_width_px - fixed_px).max(80.0) / char_w).floor() as usize;
     let reserved = kind_label.chars().count() + line_label.chars().count() + 1;
     let max_name = total_chars.saturating_sub(reserved).max(8);
     (kind_label, truncate_chars(name, max_name), line_label)

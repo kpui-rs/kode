@@ -12,7 +12,7 @@ use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::Color;
 
 use super::super::tokens::{self, PANEL_INSET};
-use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
+use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, mono_container, no_padding, row};
 use super::EditorStyles;
 use crate::workbench_app::geometry::{PANEL_GAP, RADIUS_PANEL};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -113,37 +113,38 @@ fn register_surfaces(
         colors.card,
         colors.text_body,
     )?;
+    let row_h = tokens::CODE_LINE_HEIGHT;
     let lines_col = container(
         setup,
-        column(grow_min_zero(), grow_min_zero(), Edges::new(sp.s8(), Px(0.0), sp.s8(), Px(0.0)), AlignItems::Stretch).with_overflow(clip),
+        column(grow_min_zero(), grow_min_zero(), Edges::new(sp.s4(), Px(0.0), sp.s4(), Px(0.0)), AlignItems::Stretch).with_overflow(clip),
         colors.card,
         colors.text_body,
-        fs.md(),
+        Px(tokens::CODE_FONT),
     )?;
-    let row_style = container(
+    let row_style = mono_container(
         setup,
-        row(grow_min_zero(), fixed(22.0), no_padding(), AlignItems::Center).with_overflow(clip),
+        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        fs.md(),
+        Px(tokens::CODE_FONT),
     )?;
-    let row_active = container(
+    let row_active = mono_container(
         setup,
-        row(grow_min_zero(), fixed(22.0), no_padding(), AlignItems::Center).with_overflow(clip),
+        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
         colors.active_line,
         colors.text_body,
-        fs.md(),
+        Px(tokens::CODE_FONT),
     )?;
-    let gutter = container(
+    let gutter = mono_container(
         setup,
-        row(fixed(62.0), fixed(22.0), Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)), AlignItems::Center).with_justify_content(JustifyContent::End),
+        row(fixed(54.0), fixed(row_h), Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)), AlignItems::Center).with_justify_content(JustifyContent::End),
         Color::TRANSPARENT,
         colors.gutter_dim,
-        fs.md(),
+        Px(tokens::CODE_FONT),
     )?;
     let code_layer = text_surface(
         setup,
-        row(grow_min_zero(), fixed(22.0), Edges::new(Px(0.0), sp.s16(), Px(0.0), sp.s6()), AlignItems::Center).with_overflow(clip),
+        row(grow_min_zero(), fixed(row_h), Edges::new(Px(0.0), sp.s16(), Px(0.0), sp.s6()), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
     )?;
@@ -165,7 +166,8 @@ fn text_surface(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(background))
                     .with_foreground(ColorVal::literal(foreground))
-                    .with_font_size(tokens::font_scale().md()),
+                    .with_font_size(Px(tokens::CODE_FONT))
+                    .with_font_family(kpui::style::FontFamily::Mono),
             )
             .with_cursor(CursorIcon::Text),
     )
@@ -180,7 +182,7 @@ fn register_extras(
     let find_bar = register_find_bar(setup, colors)?;
     let fold_slot = container(
         setup,
-        row(fixed(14.0), fixed(22.0), no_padding(), AlignItems::Center)
+        row(fixed(14.0), fixed(tokens::CODE_LINE_HEIGHT), no_padding(), AlignItems::Center)
             .with_justify_content(JustifyContent::Center),
         Color::TRANSPARENT,
         colors.gutter_dim,
@@ -197,7 +199,7 @@ fn register_caret_and_selection(
     let fs = tokens::font_scale();
     let caret = container(
         setup,
-        column(fixed(2.0), fixed(18.0), no_padding(), AlignItems::Stretch),
+        column(fixed(2.0), fixed((tokens::CODE_LINE_HEIGHT - 2.0).max(12.0)), no_padding(), AlignItems::Stretch),
         colors.accent,
         colors.accent,
         fs.md(),

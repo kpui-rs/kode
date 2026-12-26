@@ -280,7 +280,10 @@ fn emit_pane_surface(
         .focus_action
         .unwrap_or_else(|| command_action(context, Command::FocusEditor));
     let mut hl_budget = HighlightBudget::new();
-    let max_cols = ((pane_width_px - 96.0).max(100.0) / 8.4).floor().max(16.0) as usize;
+    let cell = crate::workbench_app::font_metrics::mono_cell_width_px(
+        crate::theme::metrics::CODE_FONT,
+    );
+    let max_cols = ((pane_width_px - 88.0).max(100.0) / cell).floor().max(16.0) as usize;
     writer.begin_container(surface_key, context.styles.shell.editor.surface);
     writer.on_click(focus_action);
     let lines_node = surface_key.child(10);

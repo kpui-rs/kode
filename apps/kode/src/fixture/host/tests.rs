@@ -293,7 +293,7 @@ fn default_viewport_is_1280x820_and_font_is_16px() {
     let shell = crate::workbench_app::shell_state::ShellState::default();
     assert_eq!(shell.viewport_width, 1280.0);
     assert_eq!(shell.viewport_height, 820.0);
-    assert_eq!(shell.settings.font_size, 16);
+    assert_eq!(shell.settings.font_size, 13);
 }
 
 #[test]

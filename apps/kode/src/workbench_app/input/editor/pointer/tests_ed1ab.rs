@@ -57,7 +57,9 @@ fn make_temp_doc(tag: &str, body: &str) -> (PathBuf, WorkbenchState) {
 fn row_x_cjk_tab_and_half_cell_affinity_hit_test() {
     let (dir, mut state) = make_temp_doc("rowx", "\tab中文cd\n");
     let mut ptr = PointerSelectionState::new();
-    let cell = crate::workbench_app::chrome::tokens::TERMINAL_CELL_WIDTH_FALLBACK_PX as f64;
+    let cell = f64::from(crate::workbench_app::font_metrics::mono_cell_width_px(
+        crate::workbench_app::chrome::tokens::CODE_FONT,
+    ));
     // Tab = 4 cells, 'a' = 1 cell, 'b' = 1 cell, CJK glyph = 2 cells (left/right half affinity).
     let cjk_left = cell * 6.2;
     let _ = handle_pointer_down_with_mods(

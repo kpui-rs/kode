@@ -80,19 +80,19 @@ fn cursor_movement_causes_zero_horizontal_jitter_across_all_right_pills() {
 #[test]
 fn code_font_size_quick_cycle_and_line_height_presets_match_v5_spec() {
     let mut size = DEFAULT_CODE_FONT_SIZE_PX;
-    assert_eq!(size, 16);
-    assert_eq!(code_font_line_height_px(16), 25);
-    assert_eq!(code_font_line_height_px(14), 22);
-    assert_eq!(code_font_line_height_px(15), 23);
-    assert_eq!(code_font_line_height_px(17), 26);
-    assert_eq!(code_font_line_height_px(18), 28);
+    assert_eq!(size, 13);
+    assert_eq!(code_font_line_height_px(12), 16);
+    assert_eq!(code_font_line_height_px(13), 16);
+    assert_eq!(code_font_line_height_px(14), 18);
+    assert_eq!(code_font_line_height_px(15), 20);
+    assert_eq!(code_font_line_height_px(16), 22);
 
     let mut seen = Vec::new();
     for _ in 0..5 {
         size = next_code_font_quick_cycle(size);
         seen.push(size);
     }
-    assert_eq!(seen, vec![17, 18, 14, 15, 16]);
+    assert_eq!(seen, vec![14, 15, 16, 12, 13]);
 }
 
 #[test]

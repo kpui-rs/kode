@@ -13,7 +13,7 @@ use kpui::style::{AlignItems, JustifyContent, ScrollGutterPolicy};
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, FONT_TITLE, TIGHT_GAP};
-use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
+use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, mono_container, no_padding, row};
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
@@ -374,12 +374,12 @@ fn row_style(
     foreground: Color,
     height: f32,
 ) -> Result<StyleId, RegisterError> {
-    container(
+    mono_container(
         setup,
         pad_row(grow(), height, 4.0, 4.0, 4.0),
         background,
         foreground,
-        tokens::font_scale().sm(),
+        Px(tokens::CODE_FONT),
     )
 }
 
@@ -388,12 +388,12 @@ fn half_pane_style(
     background: Color,
     foreground: Color,
 ) -> Result<StyleId, RegisterError> {
-    container(
+    mono_container(
         setup,
         half_pane_layout(),
         background,
         foreground,
-        tokens::font_scale().sm(),
+        Px(tokens::CODE_FONT),
     )
 }
 

@@ -10,6 +10,7 @@ mod commands;
 mod controller;
 mod editor;
 mod emit;
+pub(crate) mod font_metrics;
 mod git;
 pub(crate) mod geometry;
 mod grapheme;

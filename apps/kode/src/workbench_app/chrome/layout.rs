@@ -161,11 +161,12 @@ impl ControlStyles {
     }
 }
 
-/// Estimates pill button width with conservative CJK glyph advances plus 12px side padding.
+/// Estimates pill button width using DirectWrite-measured UI character advances plus padding.
 fn estimate_pill_width(label: &str) -> f32 {
+    let font_size = super::tokens::font_scale().sm().0;
     let content: f32 = label
         .chars()
-        .map(|ch| if ch.is_ascii() { 7.5 } else { 13.0 })
+        .map(|ch| crate::workbench_app::font_metrics::ui_char_width_px(font_size, ch.is_ascii()))
         .sum();
     content + 26.0
 }
