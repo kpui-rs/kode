@@ -139,25 +139,11 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
     if let Some(scale) = root.get("workbench.uiScale").and_then(JsonValue::as_u64) {
         v5.ui_scale_pct = scale.clamp(75, 200) as u8;
     }
-    if let Some(v) = root.get("modules.git").and_then(JsonValue::as_bool) {
-        v5.modules.git = v;
-    }
-    if let Some(v) = root.get("modules.terminal").and_then(JsonValue::as_bool) {
-        v5.modules.terminal = v;
-    }
-    if let Some(v) = root.get("modules.lsp").and_then(JsonValue::as_bool) {
-        v5.modules.lsp = v;
-    }
-    if let Some(v) = root.get("modules.plugins").and_then(JsonValue::as_bool) {
-        v5.modules.plugins = v;
-    }
-    if let Some(v) = root.get("modules.debug").and_then(JsonValue::as_bool) {
-        v5.modules.debug = v;
-    }
-    if let Some(v) = root.get("modules.remote").and_then(JsonValue::as_bool) {
-        v5.modules.remote = v;
-    }
-    if let Some(v) = root.get("modules.ai").and_then(JsonValue::as_bool) {
-        v5.modules.ai = v;
-    }
+    if let Some(v) = root.get("modules.git").and_then(JsonValue::as_bool) { v5.modules.git = v; }
+    if let Some(v) = root.get("modules.terminal").and_then(JsonValue::as_bool) { v5.modules.terminal = v; }
+    if let Some(v) = root.get("modules.lsp").and_then(JsonValue::as_bool) { v5.modules.lsp = v; }
+    if let Some(v) = root.get("modules.plugins").and_then(JsonValue::as_bool) { v5.modules.plugins = v; }
+    if let Some(v) = root.get("modules.debug").and_then(JsonValue::as_bool) { v5.modules.debug = v; }
+    if let Some(v) = root.get("modules.remote").and_then(JsonValue::as_bool) { v5.modules.remote = v; }
+    if let Some(v) = root.get("modules.ai").and_then(JsonValue::as_bool) { v5.modules.ai = v; }
 }
