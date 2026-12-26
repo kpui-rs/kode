@@ -21,7 +21,7 @@ pub(crate) mod project_switcher;
 pub(crate) mod push_preview;
 mod prompt;
 mod quick_open;
-mod settings;
+pub(crate) mod settings;
 pub(crate) mod shortcuts_modal;
 pub(crate) mod stripe_menu;
 pub(crate) mod terminal_menu;
@@ -137,8 +137,8 @@ fn emit_picker_and_rebase_overlays(writer: &mut SlotWriter, context: &RenderCont
             writer,
             context,
             &context.shell.w6.floating_picker.recorder,
-            Some(close),
-            Some(close),
+            Some(context.routes.w10.confirm_key_recorder.bind(0)),
+            Some(context.routes.w10.cancel_key_recorder.bind(0)),
         );
     }
     emit_find_in_files_overlay(writer, context);

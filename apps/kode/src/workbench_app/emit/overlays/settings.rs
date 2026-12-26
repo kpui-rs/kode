@@ -6,10 +6,13 @@
 mod pages_extra;
 mod pages_general;
 mod pages_services;
+pub(crate) mod provenance;
 #[cfg(test)]
 mod tests_wp_g3;
 #[cfg(test)]
 mod tests_wp_h3;
+#[cfg(test)]
+mod tests_wp_p7_3a;
 mod widgets;
 
 use kode_core::workbench::SettingsCategory16;
@@ -184,6 +187,17 @@ pub(crate) fn category16_matches_query(category: SettingsCategory16, query: &str
             .to_ascii_lowercase()
             .contains(&trimmed)
         || category.keywords().to_ascii_lowercase().contains(&trimmed)
+}
+
+/// Exposes `widgets::info_row` to sibling `keymap_settings` emitters.
+pub(super) fn emit_info_row_pub(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    value: &str,
+) {
+    widgets::info_row(writer, context, node, label, value);
 }
 
 /// Emits the centered `800×560` Settings Center card with a `200px` grouped searchable sidebar.
@@ -393,6 +407,7 @@ fn emit_content(writer: &mut SlotWriter, context: &RenderContext<'_>, parent: No
             &title,
         );
         widgets::modified_bar(writer, context, node.child(2));
+        provenance::emit_jsonc_validation_banner(writer, context, node.child(3));
         match category {
             SettingsCategory16::General => pages_extra::emit_general(writer, context, node),
             SettingsCategory16::Appearance => pages_general::emit_appearance(writer, context, node),

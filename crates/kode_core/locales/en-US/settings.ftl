@@ -63,3 +63,17 @@ settings-err-jsonc-parse = Settings JSONC parse failed: { $err }
 settings-err-jsonc-update = Settings JSONC update failed for '{ $key }': { $detail }
 settings-err-external-utf8 = Settings file changed to invalid UTF-8: { $err }
 settings-err-external-jsonc = External settings JSONC is malformed: { $err }
+
+# Wave P7-3A: 5-tier provenance badges, per-key reset, JSONC validation, and keymap record
+settings-tier-default = Default
+settings-tier-global = Global
+settings-tier-profile = Profile
+settings-tier-workspace = Workspace
+settings-tier-session = Session
+settings-reset-key = Reset
+settings-reset-key-a11y = Reset { $key } to default
+settings-reset-key-done = Reset { $key } to default
+settings-validation-banner = JSONC validation errors ({ $count }): { $key } — { $msg }
+settings-keymap-record-btn = Record
+settings-keymap-record-a11y = Record shortcut for { $id }
+settings-keymap-recorded = Updated shortcut for { $id } to { $chord }

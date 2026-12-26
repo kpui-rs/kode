@@ -63,3 +63,17 @@ settings-err-jsonc-parse = 设置文件 JSONC 解析失败：{ $err }
 settings-err-jsonc-update = 更新设置项 '{ $key }' 失败：{ $detail }
 settings-err-external-utf8 = 外部设置文件变为无效 UTF-8：{ $err }
 settings-err-external-jsonc = 外部设置文件 JSONC 格式错误：{ $err }
+
+# Wave P7-3A: 5-tier provenance badges, per-key reset, JSONC validation, and keymap record
+settings-tier-default = 默认
+settings-tier-global = 全局
+settings-tier-profile = 配置集
+settings-tier-workspace = 工作区
+settings-tier-session = 会话
+settings-reset-key = 重置
+settings-reset-key-a11y = 重置 { $key } 为默认值
+settings-reset-key-done = 已将 { $key } 重置为默认值
+settings-validation-banner = JSONC 校验错误（{ $count }）：{ $key } — { $msg }
+settings-keymap-record-btn = 录制
+settings-keymap-record-a11y = 录制 { $id } 的快捷键
+settings-keymap-recorded = 已将 { $id } 的快捷键更新为 { $chord }

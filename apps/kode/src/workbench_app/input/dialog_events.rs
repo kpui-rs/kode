@@ -168,6 +168,9 @@ pub(crate) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
 
 /// Routes keyboard events for Explorer rename/trash dialogs, Quick Open, and Search inputs.
 fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -> Option<bool> {
+    if state.shell.w6.floating_picker.recorder.active {
+        return Some(handle_key_recorder_key(state, virtual_key, modifiers));
+    }
     if state.shell.w6.explorer_rename_prompt.is_some() {
         return Some(handle_rename_key(state, virtual_key));
     }
@@ -288,8 +291,91 @@ fn handle_search_aux_backspace(state: &mut WorkbenchState) -> Option<bool> {
     }
 }
 
+/// Handles keystrokes while the centered `KeyChordRecorder` modal is open.
+fn handle_key_recorder_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    modifiers: u16,
+) -> bool {
+    if virtual_key == super::VK_ESCAPE {
+        state.shell.w6.floating_picker.recorder.cancel();
+        return true;
+    }
+    if virtual_key == super::VK_RETURN {
+        crate::workbench_app::messages::chrome_layout::confirm_key_recorder(state);
+        return true;
+    }
+    let Some(stroke) = format_recorded_stroke(virtual_key, modifiers) else {
+        return true;
+    };
+    let core_preset = crate::workbench_app::quick_open::commands_catalog::core_preset_id(
+        state.shell.w6.keymap_preset,
+    );
+    let mut existing = state.shell.w6.keymap_overrides.clone();
+    for b in kode_core::keymap::preset_bindings(core_preset) {
+        if !b.negated {
+            existing.push(crate::workbench_app::picker::key_recorder::RecordedBinding {
+                action_id: b.action,
+                chord: kode_core::keymap::format_chord(&b.chord),
+                when: String::new(),
+            });
+        }
+    }
+    state
+        .shell
+        .w6
+        .floating_picker
+        .recorder
+        .capture_stroke(stroke, &existing, "");
+    true
+}
+
+/// Formats a non-modifier Win32 virtual key + modifiers into canonical chord notation.
+fn format_recorded_stroke(virtual_key: u32, modifiers: u16) -> Option<String> {
+    if matches!(virtual_key, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) {
+        return None;
+    }
+    let key_name = match virtual_key {
+        0x30..=0x39 | 0x41..=0x5A => (virtual_key as u8 as char).to_string(),
+        0x70..=0x7B => format!("F{}", virtual_key - 0x6F),
+        0x20 => "Space".to_owned(),
+        0x08 => "Backspace".to_owned(),
+        0x2E => "Delete".to_owned(),
+        0x09 => "Tab".to_owned(),
+        0xBC => ",".to_owned(),
+        0xBE => ".".to_owned(),
+        0xBF => "/".to_owned(),
+        0xBD => "-".to_owned(),
+        0xBB => "=".to_owned(),
+        0xC0 => "`".to_owned(),
+        0x25 => "Left".to_owned(),
+        0x26 => "Up".to_owned(),
+        0x27 => "Right".to_owned(),
+        0x28 => "Down".to_owned(),
+        _ => return None,
+    };
+    let mut parts = Vec::with_capacity(5);
+    if modifiers & super::MOD_CONTROL != 0 {
+        parts.push("Ctrl");
+    }
+    if modifiers & super::MOD_ALT != 0 {
+        parts.push("Alt");
+    }
+    if modifiers & super::MOD_SHIFT != 0 {
+        parts.push("Shift");
+    }
+    if modifiers & super::MOD_META != 0 {
+        parts.push("Meta");
+    }
+    parts.push(&key_name);
+    Some(parts.join("+"))
+}
+
 /// Routes committed scalar text into Explorer rename, Quick Open, or Search filter/replace fields.
 fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
+    if state.shell.w6.floating_picker.recorder.active {
+        return Some(true);
+    }
     if state.shell.w6.explorer_rename_prompt.is_some() {
         let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
         if let Some((_, draft)) = state.shell.w6.explorer_rename_prompt.as_mut() {
