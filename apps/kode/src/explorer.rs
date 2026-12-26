@@ -9,6 +9,7 @@
 
 mod compact;
 mod error;
+pub(crate) mod filter;
 #[allow(
     dead_code,
     reason = "Integration Owner wires Explorer keyboard nav into input.rs."

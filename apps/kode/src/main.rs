@@ -36,9 +36,7 @@ mod workbench_app;
 
 use cli::{CLI_USAGE, CliMode, parse_cli_args};
 use fixture::bench::bench_cpu_4k_summary;
-use fixture::{
-    DEFAULT_VIEWPORT, WINDOW_TITLE, fixture_smoke_summary, run_native_workbench_with_backend,
-};
+use fixture::{DEFAULT_VIEWPORT, WINDOW_TITLE, fixture_smoke_summary};
 use kode_core::WorkbenchSettings;
 use kpui::prelude::WindowConfig;
 use workbench_app::{current_workspace_root, inspect_summary_json};
@@ -131,56 +129,86 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             new_window,
             renderer,
             user_data_dir,
-        } => {
-            let isolation = if user_data_dir.is_some() {
-                IsolationSource::CliFlag
-            } else if env_var_is_non_empty("KODE_HOME") {
-                IsolationSource::KodeHome
-            } else {
-                IsolationSource::None
-            };
-            let is_e2e = env_flag_is_enabled("KODE_E2E");
-            let guard_reason = if cfg!(debug_assertions) {
-                Some(GuardReason::DebugBuild)
-            } else if is_e2e {
-                Some(GuardReason::E2eEnv)
-            } else if env_flag_is_enabled("CI") {
-                Some(GuardReason::CiEnv)
-            } else {
-                None
-            };
-            ensure_isolated_user_data_dir(isolation, guard_reason)?;
-            if let Some(dir) = user_data_dir {
-                let _ = kode_core::workbench::set_user_data_dir_override(dir);
-            }
-            if !new_window
-                && let Some(profile_dir) = kode_core::workbench::resolve_user_data_dir()
-            {
-                let mode = if is_e2e {
-                    cli::InstanceMode::E2e
-                } else {
-                    cli::InstanceMode::User
-                };
-                if cli::try_forward_to_existing_instance(
-                    &profile_dir,
-                    mode,
-                    &targets,
-                    diff.as_ref(),
-                    wait,
-                )
-                .unwrap_or(false)
-                {
-                    return Ok("Forwarded to running Kode instance.".to_owned());
-                }
-            }
-            let root = match targets.first() {
-                Some(target) => target.path.clone(),
-                None => current_workspace_root()?,
-            };
-            run_native_workbench_with_backend(&settings, descriptor, root, renderer)?;
-            Ok("Kode closed cleanly.".to_owned())
+        } => launch_gui(
+            &settings,
+            descriptor,
+            LaunchParams {
+                targets,
+                diff,
+                wait,
+                new_window,
+                renderer,
+                user_data_dir,
+            },
+        ),
+    }
+}
+
+struct LaunchParams {
+    targets: Vec<cli::PathTarget>,
+    diff: Option<cli::DiffLaunchSpec>,
+    wait: bool,
+    new_window: bool,
+    renderer: Option<kpui::host::RenderBackendPreference>,
+    user_data_dir: Option<std::path::PathBuf>,
+}
+
+fn launch_gui(
+    settings: &WorkbenchSettings,
+    descriptor: WindowConfig,
+    params: LaunchParams,
+) -> Result<String, String> {
+    let isolation = if params.user_data_dir.is_some() {
+        IsolationSource::CliFlag
+    } else if env_var_is_non_empty("KODE_HOME") {
+        IsolationSource::KodeHome
+    } else {
+        IsolationSource::None
+    };
+    let is_e2e = env_flag_is_enabled("KODE_E2E");
+    let guard_reason = if cfg!(debug_assertions) {
+        Some(GuardReason::DebugBuild)
+    } else if is_e2e {
+        Some(GuardReason::E2eEnv)
+    } else if env_flag_is_enabled("CI") {
+        Some(GuardReason::CiEnv)
+    } else {
+        None
+    };
+    ensure_isolated_user_data_dir(isolation, guard_reason)?;
+    if let Some(dir) = params.user_data_dir {
+        let _ = kode_core::workbench::set_user_data_dir_override(dir);
+    }
+    if !params.new_window
+        && let Some(profile_dir) = kode_core::workbench::resolve_user_data_dir()
+    {
+        let mode = if is_e2e {
+            cli::InstanceMode::E2e
+        } else {
+            cli::InstanceMode::User
+        };
+        if cli::try_forward_to_existing_instance(
+            &profile_dir,
+            mode,
+            &params.targets,
+            params.diff.as_ref(),
+            params.wait,
+        )
+        .unwrap_or(false)
+        {
+            return Ok("Forwarded to running Kode instance.".to_owned());
         }
     }
+    let intent = workbench_app::controller::cli_launch::LaunchIntent {
+        targets: params.targets,
+        diff: params.diff,
+        wait: params.wait,
+    };
+    let fallback = current_workspace_root()?;
+    let (root, _multi_root) =
+        workbench_app::controller::cli_launch::resolve_launch_root(&intent, &fallback);
+    fixture::run_native_workbench_with_launch(settings, descriptor, root, params.renderer, &intent)?;
+    Ok("Kode closed cleanly.".to_owned())
 }
 
 /// Dispatches the private terminal helper before public flags, settings, or UI construction.

@@ -3,6 +3,7 @@
 //! Stateful product controller joining workspace, documents, services, and preview panels.
 
 mod actions;
+pub(crate) mod cli_launch;
 mod close;
 mod cursor;
 mod documents;

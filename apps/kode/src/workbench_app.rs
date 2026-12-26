@@ -7,7 +7,7 @@
 pub(crate) mod chrome;
 mod clipboard;
 mod commands;
-mod controller;
+pub(crate) mod controller;
 mod editor;
 mod emit;
 pub(crate) mod font_metrics;
