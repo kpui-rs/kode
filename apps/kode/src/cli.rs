@@ -40,6 +40,7 @@ pub(crate) enum CliMode {
         diff: Option<DiffLaunchSpec>,
         wait: bool,
         new_window: bool,
+        safe_mode: bool,
         renderer: Option<RenderBackendPreference>,
         user_data_dir: Option<PathBuf>,
     },
@@ -51,7 +52,7 @@ pub(crate) enum CliMode {
 }
 
 /// Usage summary printed on `--help` or invalid argument errors.
-pub(crate) const CLI_USAGE: &str = "Usage: kode [path[:line[:col]] ...] [--diff <a> <b>] [-w|--wait] [-n|--new-window] [--renderer auto|gpu|cpu] [--user-data-dir <path>] [--fixture-smoke|--check-config|--inspect-summary|--bench-backend|--help]";
+pub(crate) const CLI_USAGE: &str = "Usage: kode [path[:line[:col]] ...] [--diff <a> <b>] [-w|--wait] [-n|--new-window] [--safe-mode] [--renderer auto|gpu|cpu] [--user-data-dir <path>] [--fixture-smoke|--check-config|--inspect-summary|--bench-backend|--help]";
 
 /// Parses a path target supporting trailing `:line` and `:line:col` without breaking
 /// Windows drive prefixes like `C:\dir\file.rs` or `C:/dir/file.rs:42:7`.
@@ -110,6 +111,7 @@ pub(crate) fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
     let mut diff: Option<DiffLaunchSpec> = None;
     let mut wait = false;
     let mut new_window = false;
+    let mut safe_mode = false;
     let mut renderer: Option<RenderBackendPreference> = None;
     let mut user_data_dir: Option<PathBuf> = None;
     let mut single_mode: Option<CliMode> = None;
@@ -130,6 +132,7 @@ pub(crate) fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
             "-h" | "--help" => single_mode = Some(CliMode::Help),
             "-w" | "--wait" => wait = true,
             "-n" | "--new-window" => new_window = true,
+            "--safe-mode" => safe_mode = true,
             "--fixture-smoke" => single_mode = Some(CliMode::FixtureSmoke),
             "--check-config" => single_mode = Some(CliMode::CheckConfig),
             "--inspect-summary" | "--inspect" => single_mode = Some(CliMode::InspectSummary),
@@ -152,6 +155,7 @@ pub(crate) fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
         diff,
         wait,
         new_window,
+        safe_mode,
         renderer,
         user_data_dir,
     })

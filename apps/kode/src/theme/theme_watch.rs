@@ -45,9 +45,12 @@ impl ThemeWatcher {
         let (tx, rx) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
+        // Capture the baseline synchronously so writes occurring right after `start`
+        // cannot race ahead of the worker thread and be swallowed as initial state.
+        let initial_fingerprint = fingerprint_dir(&user_dir);
         let worker = thread::Builder::new()
             .name("kode-themes".to_owned())
-            .spawn(move || watch_loop(user_dir, debounce, stop, tx))?;
+            .spawn(move || watch_loop(user_dir, debounce, initial_fingerprint, stop, tx))?;
         Ok(Self {
             stopping,
             rx,
@@ -77,11 +80,11 @@ impl Drop for ThemeWatcher {
 fn watch_loop(
     user_dir: PathBuf,
     debounce: Duration,
+    mut last_committed: DirFingerprint,
     stopping: Arc<AtomicBool>,
     tx: mpsc::Sender<ThemeCatalogSnapshot>,
 ) {
     let poll_step = debounce.min(Duration::from_millis(60)).max(Duration::from_millis(10));
-    let mut last_committed = fingerprint_dir(&user_dir);
     let mut pending: Option<(DirFingerprint, std::time::Instant)> = None;
 
     while !stopping.load(Ordering::Acquire) {

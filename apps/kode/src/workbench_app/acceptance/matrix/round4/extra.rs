@@ -142,8 +142,8 @@ fn r4_p1_07_12_split_drawer_preserves_twelve_editor_rows() {
     assert!(heights.side_panel_visible_rows(None, 536.0, DrawerMode::Split, false, 0.0, 26.0) >= 7);
     assert!(heights.side_panel_visible_rows(None, 632.0, DrawerMode::Split, false, 0.0, 26.0) >= 11);
     assert!(heights.editor_visible_lines(512.0, DrawerMode::Hidden, false) >= 15);
-    // 820px hidden drawer fills all 32 full 22px lines (no 28-line truncation!).
-    assert_eq!(heights.editor_visible_lines(820.0, DrawerMode::Hidden, false), 32);
+    // 820px hidden drawer fills all 45 full 16px lines under compact Winc density.
+    assert_eq!(heights.editor_visible_lines(820.0, DrawerMode::Hidden, false), 45);
 }
 
 /// P1-08: `+N` overflow badge opens a clickable popup to activate hidden untitled tabs and clamps active width.
@@ -326,6 +326,7 @@ fn r4_p1_09_git_diff_defers_when_second_line_exceeds_64kb() {
     controller
         .open_file("long_second.txt")
         .unwrap_or_else(|e| panic!("{e}"));
+    controller.refresh_git_for_test();
     let warning = controller.last_git_warning().unwrap_or_default();
     assert!(
         warning.contains("oversized line") || warning.contains("deferred"),

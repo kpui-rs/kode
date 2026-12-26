@@ -51,12 +51,10 @@ statusbar-lsp-idle-tip = { $name }: Click to start language server
 statusbar-lsp-indexing-tip = { $name }: Indexing workspace
 statusbar-lsp-issues-tip = { $name }: { $errors } errors · { $warnings } warnings
 statusbar-lsp-ready-tip = { $name }: Ready
-syntax-backend-builtin = Built-in lexer
 syntax-backend-treesitter = Tree-sitter
 syntax-backend-fallback-missing = Built-in fallback (grammar missing)
 syntax-backend-fallback-abi = Built-in fallback (ABI mismatch)
 syntax-backend-fallback-error = Built-in fallback (load failed)
-syntax-backend-lang-fallback = { $label } · Fallback
 
 # WP-P5-HYGIENE
 statusbar-lang-plain-text = Plain Text

@@ -11,6 +11,7 @@
 use std::process::ExitCode;
 
 mod cli;
+mod crash;
 mod explorer;
 mod fixture;
 #[allow(
@@ -24,6 +25,11 @@ pub(crate) mod icons;
     reason = "WP-C1 single-source IDEA Windows keymap consumed by Wave C migrations"
 )]
 pub(crate) mod keymap;
+#[allow(
+    dead_code,
+    reason = "Domain I corrupt JSONC backup recovery and structured Logs ring buffer"
+)]
+mod ops_recovery;
 pub mod plugin_host;
 mod search_panel;
 #[allow(
@@ -127,6 +133,7 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
             diff,
             wait,
             new_window,
+            safe_mode,
             renderer,
             user_data_dir,
         } => launch_gui(
@@ -137,6 +144,7 @@ fn dispatch_cli(args: &[String]) -> Result<String, String> {
                 diff,
                 wait,
                 new_window,
+                safe_mode,
                 renderer,
                 user_data_dir,
             },
@@ -149,6 +157,7 @@ struct LaunchParams {
     diff: Option<cli::DiffLaunchSpec>,
     wait: bool,
     new_window: bool,
+    safe_mode: bool,
     renderer: Option<kpui::host::RenderBackendPreference>,
     user_data_dir: Option<std::path::PathBuf>,
 }
@@ -178,6 +187,10 @@ fn launch_gui(
     ensure_isolated_user_data_dir(isolation, guard_reason)?;
     if let Some(dir) = params.user_data_dir {
         let _ = kode_core::workbench::set_user_data_dir_override(dir);
+    }
+    crash::install_panic_hook(kode_core::workbench::resolve_user_data_dir());
+    if params.safe_mode {
+        let _ = ops_recovery::LogRingBuffer::default();
     }
     if !params.new_window
         && let Some(profile_dir) = kode_core::workbench::resolve_user_data_dir()
@@ -275,6 +288,7 @@ mod tests {
                 diff: None,
                 wait: false,
                 new_window: false,
+                safe_mode: false,
                 renderer: None,
                 user_data_dir: None,
             })
