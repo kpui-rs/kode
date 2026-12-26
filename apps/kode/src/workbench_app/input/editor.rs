@@ -128,20 +128,12 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
     match virtual_key {
         VK_F if clipboard::editor_surface_is_active(state) => {
             state.shell.suppress_ctrl_char = Some('f');
-            let mut find = std::mem::take(&mut state.shell.w6.find_replace);
-            find.open_find();
-            find.sync_to_w6(state);
-            state.shell.w6.find_replace = find;
-            state.shell.active_input = ActiveInput::EditorFind;
+            open_find_with_selection(state, false);
             Some(true)
         }
         VK_R | VK_H if clipboard::editor_surface_is_active(state) => {
             state.shell.suppress_ctrl_char = Some(if virtual_key == VK_R { 'r' } else { 'h' });
-            let mut find = std::mem::take(&mut state.shell.w6.find_replace);
-            find.open_replace();
-            find.sync_to_w6(state);
-            state.shell.w6.find_replace = find;
-            state.shell.active_input = ActiveInput::EditorFind;
+            open_find_with_selection(state, true);
             Some(true)
         }
         VK_D if editor_owns_input(state) => Some(p7_keys::handle_ctrl_d(state)),
@@ -429,6 +421,27 @@ pub(super) fn route_terminal_key(
     };
     let _ = controller.write_terminal_bytes(bytes);
     true
+}
+
+/// Opens inline Find or Replace, prefilling single-line selections or scoping multi-line selections.
+fn open_find_with_selection(state: &mut WorkbenchState, replace_open: bool) {
+    let mut find = std::mem::take(&mut state.shell.w6.find_replace);
+    if replace_open {
+        find.open_replace();
+    } else {
+        find.open_find();
+    }
+    let prefill = state.controller.try_borrow().ok().and_then(|c| {
+        let scope = c.active_view_state().selection_range()?;
+        let text = c.active_selected_text()?;
+        (!text.is_empty()).then_some((text, scope))
+    });
+    if let Some((text, scope)) = prefill {
+        find.prefill_from_selection(&text, scope);
+    }
+    find.sync_to_w6(state);
+    state.shell.w6.find_replace = find;
+    state.shell.active_input = ActiveInput::EditorFind;
 }
 
 /// Handles Escape, Backspace, and Enter inside the inline New File / New Folder prompt.

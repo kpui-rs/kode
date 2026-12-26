@@ -164,7 +164,7 @@ fn session_restores_bottom_active_panel_and_folded_lines_codec() {
 
     let ws = Scratch::new("bottom-ws");
     let store = Scratch::new("bottom-store");
-    let _ = fs::write(ws.0.join("a.rs"), "fn a() {}\n");
+    let _ = fs::write(ws.0.join("a.rs"), "fn a() {\n    let x = 1;\n    let y = 2;\n}\n");
 
     let mut shell = ShellState::default();
     shell.bottom.open = true;
@@ -172,6 +172,7 @@ fn session_restores_bottom_active_panel_and_folded_lines_codec() {
     let w10 = W10State::default();
     let mut wb = KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("{e}"));
     let _ = wb.open_file("a.rs").unwrap_or_else(|e| panic!("{e}"));
+    let folded_before = wb.editor.folding_mut().fold(0);
     wb.save_session_to_dir(&store.0, &shell, &w10)
         .unwrap_or_else(|e| panic!("{e}"));
 
@@ -180,6 +181,8 @@ fn session_restores_bottom_active_panel_and_folded_lines_codec() {
     let mut w10_2 = W10State::default();
     assert!(wb2.restore_session_from_dir(&store.0, &mut shell2, &mut w10_2));
     assert_eq!(shell2.bottom.active, PanelId::Terminal);
+    assert!(folded_before, "expected line 0 to be foldable in a.rs");
+    assert!(wb2.editor.folding().collapsed_anchor_lines().contains(&0));
 
     let mut snap = WorkspaceSessionSnapshot::new("/repo");
     let mut tab = SessionTabSnapshot::file("src/lib.rs");

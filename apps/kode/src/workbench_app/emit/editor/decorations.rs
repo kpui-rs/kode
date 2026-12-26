@@ -128,6 +128,39 @@ pub(crate) fn unmap_byte_from_whitespace_dots(
     line.len()
 }
 
+/// Computes quantized, deduplicated pixel Y offsets for Find matches on the scrollbar track (`FR-06`).
+#[cfg(test)]
+#[must_use]
+pub(crate) fn find_tick_offsets_px(
+    match_lines_1based: &[u64],
+    total_lines: usize,
+    track_height_px: f32,
+    max_ticks: usize,
+) -> Vec<f32> {
+    if match_lines_1based.is_empty()
+        || total_lines == 0
+        || !track_height_px.is_finite()
+        || track_height_px <= 0.0
+        || max_ticks == 0
+    {
+        return Vec::new();
+    }
+    let cap = max_ticks.min(64);
+    let denom = total_lines.max(1) as f32;
+    let mut out: Vec<f32> = Vec::with_capacity(match_lines_1based.len().min(cap));
+    for &ln in match_lines_1based {
+        if out.len() >= cap {
+            break;
+        }
+        let ratio = ((ln.saturating_sub(1) as f32) / denom).clamp(0.0, 1.0);
+        let y = (ratio * (track_height_px - 2.0).max(0.0)).round();
+        if out.last().copied() != Some(y) {
+            out.push(y);
+        }
+    }
+    out
+}
+
 /// Computes horizontal pixel offsets for configured vertical column rulers (e.g. `[80, 120]`).
 #[allow(
     dead_code,
@@ -186,5 +219,7 @@ mod tests {
             assert_eq!(unmap_byte_from_whitespace_dots(mixed, disp_b, &sel), src_b);
         }
         assert_eq!(ruler_offsets_px(&[0, 80, 120], 7.5), vec![600.0, 900.0]);
+        assert_eq!(find_tick_offsets_px(&[1, 51, 100], 100, 202.0, 64), vec![0.0, 100.0, 198.0]);
+        assert!(find_tick_offsets_px(&[1], 0, 200.0, 64).is_empty());
     }
 }

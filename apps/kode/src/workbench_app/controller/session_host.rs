@@ -78,6 +78,12 @@ impl KodeWorkbench {
             tab.scroll_left_px = vstate.scroll_col as f64;
             tab.pinned = pinned;
             if active_doc == Some(entry.document_id()) {
+                tab.folded_lines = self
+                    .editor
+                    .folding()
+                    .collapsed_anchor_lines()
+                    .into_iter()
+                    .collect();
                 snap.active_tab = Some(snap.tabs.len());
             }
             snap.tabs.push(tab);
@@ -177,7 +183,7 @@ impl KodeWorkbench {
         let (snap_path, drafts_dir) = workspace_session_paths(base_dir, &root_str);
         let mut restored_any = false;
         let mut restored_views: Vec<Option<ViewId>> = Vec::new();
-        let mut snap_opt = None;
+        let mut pending_folds: Option<(ViewId, Vec<u64>)> = None;
 
         if let Ok(snap) = load_snapshot(&snap_path)
             && snap.root_path == normalize_workspace_path(&root_str)
@@ -218,8 +224,12 @@ impl KodeWorkbench {
                 && let Some(Some(active_vid)) = restored_views.get(active_idx).copied()
             {
                 let _ = self.activate_view(active_vid);
+                if let Some(active_tab) = snap.tabs.get(active_idx)
+                    && !active_tab.folded_lines.is_empty()
+                {
+                    pending_folds = Some((active_vid, active_tab.folded_lines.clone()));
+                }
             }
-            snap_opt = Some(snap);
         }
 
         if self.restore_hot_exit_drafts(&drafts_dir) {
@@ -229,7 +239,22 @@ impl KodeWorkbench {
             self.close_clean_welcome_if_superseded();
             self.mark_entry_file_opened();
         }
-        let _ = snap_opt;
+        // Apply persisted folds after closing Welcome, since `close_view` refreshes the
+        // active document and replaces the editor's folding map with a fresh unfolded one.
+        if let Some((active_vid, folded_lines)) = pending_folds
+            && self.registry.active_view() == Some(active_vid)
+        {
+            if let Some(tab_entry) = self.active_tab()
+                && let Ok(src) = tab_entry.buffer().read_text()
+            {
+                let lang = kode_editor::Language::from_path(tab_entry.display_path());
+                *self.editor.folding_mut() =
+                    kode_editor::FoldingMap::from_source_with_language(&src, lang);
+            }
+            for line in folded_lines {
+                let _ = self.editor.folding_mut().fold(line);
+            }
+        }
         restored_any
     }
 

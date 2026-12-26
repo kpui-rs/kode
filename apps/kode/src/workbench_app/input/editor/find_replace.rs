@@ -24,6 +24,8 @@ pub(crate) struct FindReplaceState {
     pub(crate) case_sensitive: bool,
     pub(crate) whole_word: bool,
     pub(crate) regex: bool,
+    pub(crate) in_selection: bool,
+    pub(crate) selection_scope: Option<(u64, u64)>,
     pub(crate) match_status: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) match_revision: Option<u64>,
@@ -69,6 +71,8 @@ impl FindReplaceState {
         self.open = false;
         self.replace_open = false;
         self.focus_replace = false;
+        self.in_selection = false;
+        self.selection_scope = None;
         self.match_status = None;
         self.error = None;
         self.match_revision = None;
@@ -109,6 +113,41 @@ impl FindReplaceState {
     )]
     pub(crate) fn toggle_whole_word(&mut self) {
         self.whole_word = !self.whole_word;
+        self.error = None;
+        self.match_revision = None;
+        self.match_view_raw = None;
+    }
+
+    /// Prefills single-line selections as `query`, or scopes multi-line selections as Find-in-Selection.
+    pub(crate) fn prefill_from_selection(&mut self, selected: &str, scope: (u64, u64)) {
+        if selected.is_empty() {
+            return;
+        }
+        if !selected.contains('\n') && !selected.contains('\r') && selected.chars().count() <= 200 {
+            self.query = selected.to_owned();
+            self.in_selection = false;
+            self.selection_scope = None;
+        } else {
+            self.in_selection = true;
+            self.selection_scope = Some((scope.0.min(scope.1), scope.0.max(scope.1)));
+        }
+        self.error = None;
+        self.match_revision = None;
+        self.match_view_raw = None;
+    }
+
+    /// Toggles Find-in-Selection scoping to `current_sel`.
+    #[allow(dead_code, reason = "Bound to Find-in-Selection chip click in UI integration")]
+    pub(crate) fn toggle_in_selection(&mut self, current_sel: Option<(u64, u64)>) {
+        if self.in_selection {
+            self.in_selection = false;
+            self.selection_scope = None;
+        } else if let Some((s, e)) = current_sel
+            && s != e
+        {
+            self.in_selection = true;
+            self.selection_scope = Some((s.min(e), s.max(e)));
+        }
         self.error = None;
         self.match_revision = None;
         self.match_view_raw = None;
@@ -252,19 +291,32 @@ pub(crate) fn run_find_with_state(
             .active_document_identity()
             .map(|(view_id, rev)| (view_id.raw(), rev));
         let view_state = controller.active_view_state();
-        let from = match direction {
-            SearchDirection::Forward => view_state
+        let scope = find.in_selection.then_some(find.selection_scope).flatten();
+        let from = match (direction, scope) {
+            (SearchDirection::Forward, Some((lo, hi))) => view_state
+                .selection_range()
+                .map_or(lo, |(_, end)| end.clamp(lo, hi)),
+            (SearchDirection::Backward, Some((lo, hi))) => view_state
+                .selection_range()
+                .map_or(hi, |(start, _)| start.clamp(lo, hi)),
+            (SearchDirection::Forward, None) => view_state
                 .selection_range()
                 .map_or(view_state.offset, |(_, end)| end),
-            SearchDirection::Backward => view_state
+            (SearchDirection::Backward, None) => view_state
                 .selection_range()
                 .map_or(view_state.offset, |(start, _)| start),
         };
         match controller.find_in_active_with_flags(&query, option_bits, from, direction) {
             Ok(Some((start, end, idx, total))) => {
-                controller.select_byte_range(start, end);
-                state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-                Ok((Some((idx, total)), identity))
+                if let Some((lo, hi)) = scope
+                    && (start < lo || end > hi)
+                {
+                    Ok((None, identity))
+                } else {
+                    controller.select_byte_range(start, end);
+                    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+                    Ok((Some((idx, total)), identity))
+                }
             }
             Ok(None) => Ok((None, identity)),
             Err(err) => Err(err),
@@ -389,50 +441,5 @@ pub(crate) fn replace_all_with_state(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workbench_app::controller::KodeWorkbench;
-    use kpui::prelude::WindowId;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    #[test]
-    fn replace_all_rejects_stale_revision_after_document_edit() {
-        let root = std::env::temp_dir().join(format!("kode_w7b_find_stale_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("mkdir");
-        let file = root.join("sample.txt");
-        std::fs::write(&file, "foo bar foo").expect("write");
-        let mut controller = KodeWorkbench::new(&root).expect("wb");
-        controller.open_file("sample.txt").expect("open");
-        let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
-
-        let mut find = FindReplaceState {
-            open: true,
-            replace_open: true,
-            query: "foo".to_string(),
-            replacement: "baz".to_string(),
-            ..FindReplaceState::default()
-        };
-        assert!(run_find_with_state(
-            &mut state,
-            &mut find,
-            SearchDirection::Forward
-        ));
-        assert!(find.match_revision.is_some());
-
-        // Edit document after find so the stored revision becomes stale.
-        state
-            .controller
-            .borrow_mut()
-            .insert_text_at_cursor("!")
-            .expect("edit");
-        assert!(replace_all_with_state(&mut state, &mut find));
-        assert_eq!(
-            find.error.as_deref(),
-            Some(tr("search-doc-changed").as_str())
-        );
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
+#[path = "find_replace_tests.rs"]
+mod tests;
