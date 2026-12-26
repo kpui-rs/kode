@@ -369,6 +369,7 @@ pub(crate) fn reduce_find_replace(state: &mut WorkbenchState, message: Workbench
             );
         }
         WorkbenchMsg::FindFocusQuery => {
+            find.open = true;
             find.focus_replace = false;
             state.shell.active_input = ActiveInput::EditorFind;
         }

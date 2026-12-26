@@ -21,6 +21,10 @@ const COMMIT_INPUT_KEY: NodeKey = NodeKey::from_str("kode/commit").child(20).chi
 const COMMIT_TEXT_KEY: NodeKey = NodeKey::from_str("kode/commit").child(20).child(11);
 const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
+const FIND_CARD_KEY: NodeKey = NodeKey::from_str("kode/editor/find-card");
+const FIND_QUERY_BOX_KEY: NodeKey = FIND_CARD_KEY.child(1);
+const FIND_QUERY_TEXT_KEY: NodeKey = FIND_CARD_KEY.child(1).child(1);
+const FIND_REPLACE_KEY: NodeKey = FIND_CARD_KEY.child(2);
 
 /// Computes and queues `SetImeCursorArea` for the currently focused input surface.
 pub(super) fn sync_ime_cursor_area(
@@ -47,6 +51,7 @@ pub(super) fn sync_ime_cursor_area(
             )
             .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(COMMIT_INPUT_KEY))),
         ActiveInput::Terminal => terminal_caret_area(state, ctx),
+        ActiveInput::EditorFind => editor_find_caret_area(state, ctx),
         _ => None,
     };
     let Some(area) = area else {
@@ -115,6 +120,27 @@ fn terminal_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rec
         }
     }
     ctx.node_bounds(LocalNodeKey::semantic(TERMINAL_GRID_KEY))
+}
+
+/// Resolves the floating Find/Replace bar input caret rect for `FR-05` IME positioning.
+fn editor_find_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rect<Px>> {
+    let find = &state.shell.w6.find_replace;
+    let preedit_len = state
+        .ime_composition
+        .as_ref()
+        .filter(|_| state.ime_composing)
+        .map_or(0, |comp| comp.caret_range_utf8.end.min(comp.text.len()));
+    if find.replace_open && find.focus_replace {
+        let byte = find.replacement.len().saturating_add(preedit_len);
+        ctx.text_caret_rect(LocalNodeKey::semantic(FIND_REPLACE_KEY), byte)
+            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(FIND_REPLACE_KEY)))
+            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(FIND_CARD_KEY)))
+    } else {
+        let byte = find.query.len().saturating_add(preedit_len);
+        ctx.text_caret_rect(LocalNodeKey::semantic(FIND_QUERY_TEXT_KEY), byte)
+            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(FIND_QUERY_BOX_KEY)))
+            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(FIND_CARD_KEY)))
+    }
 }
 
 /// Maps a terminal cell column inside `line` to its UTF-8 byte offset for shaped caret queries.
@@ -390,6 +416,47 @@ mod tests {
             slots.iter().all(|s| s.key != stale_key),
             "stale row_node.child(1).child(2) must not exist"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editor_find_emits_matching_query_and_replace_keys_for_ime_caret_area() {
+        use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-p7-ime-find-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::write(dir.join("sample.rs"), "let needle = 1;\n");
+        let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
+        let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+        let mut session = crate::fixture::create_workbench_runtime(
+            &settings,
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("init failed: {e}"));
+        {
+            let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+            let _ = st.0.controller.borrow_mut().open_file("sample.rs");
+        }
+        let _ = session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::FindFocusQuery);
+        let _ = session.runtime.rebuild_frame();
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        assert_eq!(st.0.shell.active_input, ActiveInput::EditorFind);
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scope)
+            .unwrap_or_else(|| panic!("missing committed slots"));
+        assert!(slots.iter().any(|s| s.key == FIND_CARD_KEY), "missing find card");
+        assert!(slots.iter().any(|s| s.key == FIND_QUERY_BOX_KEY), "missing find query box");
+        assert!(slots.iter().any(|s| s.key == FIND_QUERY_TEXT_KEY), "missing find query text");
         let _ = fs::remove_dir_all(&dir);
     }
 }
