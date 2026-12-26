@@ -81,10 +81,7 @@ impl KodeWorkbench {
     }
 
     /// Queries live `textDocument/rename` returning an in-memory plan (never writes disk).
-    pub(crate) fn lsp_live_rename_preview(
-        &mut self,
-        new_name: &str,
-    ) -> Result<(String, PendingRenamePlan), String> {
+    pub(crate) fn lsp_live_rename_preview(&mut self) -> Result<(String, String, PendingRenamePlan), String> {
         if !self.lsp.has_opened_active_doc() {
             self.sync_active_doc_to_lsp();
         }
@@ -94,8 +91,9 @@ impl KodeWorkbench {
         let symbol = self
             .active_word_at_cursor()
             .unwrap_or_else(|| "symbol".to_owned());
-        let plan = self.lsp.query_rename_preview_live(line, col, new_name)?;
-        Ok((symbol, plan))
+        let new_name = format!("{symbol}_renamed");
+        let plan = self.lsp.query_rename_preview_live(line, col, &new_name)?;
+        Ok((symbol, new_name, plan))
     }
 
     /// Queries live `textDocument/formatting` returning `(expected_rev, edits)`.
@@ -125,17 +123,12 @@ impl KodeWorkbench {
             .filter(|res| !res.signatures.is_empty())
     }
 
-    /// Fetches live inlay hints and hierarchical document symbols for the active tab.
-    pub(crate) fn lsp_live_intelligence(
+    /// Drains any background inlay-hint and document-symbol batch without blocking the UI.
+    pub(crate) fn poll_lsp_intel(
         &mut self,
     ) -> Option<(u64, Vec<InlayHintItem>, Vec<LspDocumentSymbol>)> {
-        if !self.lsp.is_external_running() {
-            return None;
-        }
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        self.lsp.query_intelligence_live().ok()
+        let batch = self.lsp.poll_intel_batch()?;
+        Some((batch.rev, batch.hints, batch.symbols))
     }
 
     /// Applies an explicitly confirmed multi-file rename plan through `UndoTree` / disk write.

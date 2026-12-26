@@ -5,6 +5,7 @@
 
 #[cfg_attr(not(test), allow(dead_code, reason = "Coalescer and guarded format helpers wired on save/edit hooks"))]
 pub(crate) mod sync;
+pub(crate) mod intel_worker;
 pub(crate) mod real_ops;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -24,8 +25,8 @@ use kode_lsp::{
 
 pub(crate) use self::sync::DiagnosticsFanoutSnapshot;
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(1_500);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1_500);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(8_000);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(3_000);
 
 /// Bounded lifecycle status surfaced in Settings and the Problems panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +93,8 @@ pub(crate) struct LspIntegration {
     initialized: bool,
     status: LspServerStatus,
     wake: Option<crate::fixture::host::AsyncWakeHandle>,
+    pending_intel: Option<std::sync::mpsc::Receiver<intel_worker::IntelBatch>>,
+    intel_requested_for: Option<(u64, u64)>,
 }
 
 impl LspIntegration {
@@ -124,6 +127,8 @@ impl LspIntegration {
             initialized: false,
             status: LspServerStatus::Idle,
             wake: None,
+            pending_intel: None,
+            intel_requested_for: None,
         })
     }
 
@@ -183,6 +188,8 @@ impl LspIntegration {
         self.initialized = true;
         self.tracked.clear();
         self.active_stamp = None;
+        self.pending_intel = None;
+        self.intel_requested_for = None;
         self.status = LspServerStatus::Running(server_name.to_string());
         Ok(())
     }
@@ -203,6 +210,8 @@ impl LspIntegration {
             self._peer = Some(peer);
             self.tracked.clear();
             self.active_stamp = None;
+            self.pending_intel = None;
+            self.intel_requested_for = None;
         }
         self.status = if self.enabled {
             LspServerStatus::Idle
@@ -290,6 +299,9 @@ impl LspIntegration {
                     opened_on_server,
                 },
             );
+            if self.is_external_running() && opened_on_server {
+                self.schedule_intel_fetch();
+            }
         }
         Ok(stamp)
     }

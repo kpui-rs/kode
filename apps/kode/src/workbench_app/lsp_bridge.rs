@@ -324,11 +324,11 @@ impl LspBridge {
         Some(trigger)
     }
 
-    /// Immediately displays the Quick Documentation (`Ctrl+Q`) hover card.
+    /// Immediately displays the Quick Documentation (`Ctrl+Q`) hover card with Markdown blocks.
     pub(crate) fn trigger_quick_doc(&mut self, summary: String, anchor_x: i32, anchor_y: i32) {
         self.active_hover = Some(ActiveHoverPopup {
             card: HoverCardModel {
-                blocks: vec![kode_lsp::HoverBlock::TextLine(summary)],
+                blocks: intelligence::parse_hover_markdown_blocks(&summary),
                 range: None,
             },
             anchor_x,

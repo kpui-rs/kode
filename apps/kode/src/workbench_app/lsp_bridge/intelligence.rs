@@ -119,3 +119,47 @@ pub(crate) fn open_ranked_completion(
     rank_completion_items(&mut items, prefix);
     popup.open(version, items, false)
 }
+
+/// Splits Markdown hover documentation into styled fenced code blocks and prose lines.
+pub(super) fn parse_hover_markdown_blocks(input: &str) -> Vec<kode_lsp::HoverBlock> {
+    let mut blocks = Vec::new();
+    let mut in_code = false;
+    let mut lang: Option<String> = None;
+    let mut code_lines = Vec::new();
+    for line in input.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            if in_code {
+                let code = code_lines.join("\n");
+                if !code.trim().is_empty() {
+                    blocks.push(kode_lsp::HoverBlock::CodeBlock {
+                        language: lang.take(),
+                        code,
+                    });
+                }
+                code_lines.clear();
+                in_code = false;
+            } else {
+                in_code = true;
+                let tag = rest.trim();
+                lang = (!tag.is_empty()).then(|| tag.to_owned());
+            }
+            continue;
+        }
+        if in_code {
+            code_lines.push(line.to_owned());
+        } else if !trimmed.is_empty() {
+            blocks.push(kode_lsp::HoverBlock::TextLine(trimmed.to_owned()));
+        }
+    }
+    if in_code && !code_lines.is_empty() {
+        blocks.push(kode_lsp::HoverBlock::CodeBlock {
+            language: lang,
+            code: code_lines.join("\n"),
+        });
+    }
+    if blocks.is_empty() && !input.trim().is_empty() {
+        blocks.push(kode_lsp::HoverBlock::TextLine(input.trim().to_owned()));
+    }
+    blocks
+}
