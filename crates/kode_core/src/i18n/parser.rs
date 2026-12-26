@@ -17,7 +17,7 @@ use super::ast::{FtlParseError, MessagePattern, ParsedCatalog, PatternPart, Sele
 /// Rejects duplicate keys, missing `=`, unclosed braces, and select expressions
 /// lacking exactly one default `*[...]` variant.
 pub fn parse_ftl(source: &str) -> Result<ParsedCatalog, FtlParseError> {
-    let lines: Vec<&str> = source.lines().collect();
+    let lines: Vec<&str> = crate::decode_text_input(source).lines().collect();
     let mut catalog = ParsedCatalog::new();
     let mut idx = 0;
 

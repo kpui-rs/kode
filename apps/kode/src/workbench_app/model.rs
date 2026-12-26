@@ -246,14 +246,15 @@ pub(crate) struct WorkbenchView {
 }
 
 /// Uses stable encoding labels in product chrome rather than implementation debug strings.
-pub(crate) const fn encoding_label(encoding: TextEncoding) -> &'static str {
-    match encoding {
-        TextEncoding::Utf8 => "UTF-8",
-        TextEncoding::Utf16Le => "UTF-16 LE",
-        TextEncoding::Utf16Be => "UTF-16 BE",
-        TextEncoding::Gbk => "GBK",
-        TextEncoding::Gb18030 => "GB18030",
-        TextEncoding::ShiftJis => "Shift-JIS",
+pub(crate) const fn encoding_label(encoding: TextEncoding, has_bom: bool) -> &'static str {
+    match (encoding, has_bom) {
+        (TextEncoding::Utf8, true) => "UTF-8 BOM",
+        (TextEncoding::Utf8, false) => "UTF-8",
+        (TextEncoding::Utf16Le, _) => "UTF-16 LE",
+        (TextEncoding::Utf16Be, _) => "UTF-16 BE",
+        (TextEncoding::Gbk, _) => "GBK",
+        (TextEncoding::Gb18030, _) => "GB18030",
+        (TextEncoding::ShiftJis, _) => "Shift-JIS",
     }
 }
 

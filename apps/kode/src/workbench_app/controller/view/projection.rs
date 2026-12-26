@@ -427,7 +427,8 @@ fn symbol_kind_label(kind: SymbolKind) -> &'static str {
 /// Maps the active buffer's encoding metadata to its status bar label.
 fn active_encoding(active: Option<&DocumentTab>) -> &'static str {
     active.map_or("UTF-8", |tab| {
-        encoding_label(tab.buffer().metadata().encoding())
+        let meta = tab.buffer().metadata();
+        encoding_label(meta.encoding(), meta.has_bom())
     })
 }
 

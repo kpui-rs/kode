@@ -199,5 +199,9 @@ mod tests {
             validate_manifest_sandbox(&trav, &[]),
             Err(ManifestSandboxError::InvalidThemePath(_))
         ));
+
+        let bom_manifest = parse_plugin_manifest(&format!("\u{feff}{safe_raw}"))
+            .unwrap_or_else(|e| panic!("BOM manifest failed: {e:?}"));
+        assert_eq!(bom_manifest, manifest);
     }
 }

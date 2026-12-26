@@ -88,7 +88,7 @@ impl GitignoreMatcher {
     ) -> Result<(), super::WorkspaceError> {
         let base = super::types::normalize_relative_path(directory)?;
         self.rules.retain(|rule| rule.base != base);
-        for raw_line in contents.lines() {
+        for raw_line in crate::decode_text_input(contents).lines() {
             let line = raw_line.trim_end_matches([' ', '\t', '\r']);
             if line.is_empty() || line.starts_with('#') {
                 continue;

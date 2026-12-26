@@ -261,7 +261,7 @@ impl IncludeCtx {
         let source = fs::read_to_string(&canon)
             .map_err(|err| ThemeJsonError::new(format!("cannot read theme file: {err}")))?;
         let root = JsoncParser
-            .parse(source.trim().strip_prefix('\u{feff}').unwrap_or(source.trim()))
+            .parse(kode_core::decode_text_input(&source).trim())
             .map_err(|err| ThemeJsonError::new(format!("theme JSONC parse failed: {err}")))?; // I18N-ALLOW: internal theme JSONC parse diagnostic
 
         if let Some(include_rel) = root.get("include").and_then(|v| v.as_str()) {

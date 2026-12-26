@@ -58,7 +58,7 @@ pub(crate) fn parse_custom_theme_jsonc(
     source: &str,
     fallback: &KodePalette,
 ) -> Result<ParsedTheme, ThemeJsonError> {
-    let trimmed = source.trim().strip_prefix('\u{feff}').unwrap_or(source.trim());
+    let trimmed = kode_core::decode_text_input(source).trim();
     let root = JsoncParser
         .parse(trimmed)
         .map_err(|err| ThemeJsonError::new(format!("theme JSONC parse failed: {err}")))?; // I18N-ALLOW: internal theme JSONC parse diagnostic
