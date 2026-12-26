@@ -320,10 +320,15 @@ fn wp_p5_live_runtime_click_menu_find_modal_scroll_and_splitter_drag() {
         (DEFAULT_LEFT_DOCK_WIDTH_PX + 120.0).min(MAX_LEFT_DOCK_WIDTH_PX),
         "live splitter drag from x=296 must resize Left Dock"
     );
+    let scroll_line = session.controller.borrow().active_view_state().scroll_line;
+    let sub_px = st.0.shell.w6.editor_scroll_sub_line_px;
+    assert!(
+        scroll_line > 0 || sub_px > 0.0,
+        "live wheel dy=-8.0 must smoothly scroll editor forward (scroll_line={scroll_line}, sub_px={sub_px})"
+    );
     assert_eq!(
-        session.controller.borrow().active_view_state().scroll_line,
-        1,
-        "live wheel dy=-8.0 must scroll editor forward"
+        scroll_line, 0,
+        "precision touchpad delta dy=-8.0 must stay sub-pixel instead of snapping to a full row"
     );
     let _ = fs::remove_dir_all(&dir);
 }

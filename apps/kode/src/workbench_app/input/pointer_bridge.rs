@@ -13,21 +13,23 @@ use super::editor::pointer::{
 };
 use super::ime;
 use super::filter::editor_owns_input;
+use crate::workbench_app::chrome::tokens::TERMINAL_CELL_WIDTH_FALLBACK_PX;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 
 const VK_SHIFT: u32 = 0x10;
+const VK_CONTROL: u32 = 0x11;
 const VK_MENU: u32 = 0x12;
 const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
-use crate::workbench_app::chrome::tokens::TERMINAL_CELL_WIDTH_FALLBACK_PX;
 
 /// Tracks transient pointer gesture state owned by `WorkbenchApp`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PointerBridgeState {
     pub(crate) editor: PointerSelectionState,
     shift_held: bool,
+    ctrl_held: bool,
     alt_held: bool,
     terminal_dragging: bool,
     terminal_visible_rows: usize,
@@ -36,13 +38,7 @@ pub(crate) struct PointerBridgeState {
 impl PointerBridgeState {
     /// Creates an idle pointer bridge state.
     pub(crate) fn new() -> Self {
-        Self {
-            editor: PointerSelectionState::new(),
-            shift_held: false,
-            alt_held: false,
-            terminal_dragging: false,
-            terminal_visible_rows: 24,
-        }
+        Self { terminal_visible_rows: 24, ..Self::default() }
     }
 }
 
@@ -58,8 +54,9 @@ pub(crate) fn handle_event_with_ctx(
     if let Some((rebuild, cap)) = super::chrome_shortcuts::try_handle_w10_event(state, Some(ctx), event) {
         return (rebuild, cap);
     }
-    let w10_idle =
-        matches!(event, PlatformEvent::IdleTimeout) && super::chrome_shortcuts::poll_w10_idle(state);
+    let w10_idle = matches!(event, PlatformEvent::IdleTimeout)
+        && (super::chrome_shortcuts::poll_w10_idle(state)
+            || session::poll_wheel_inertia(state, &mut bridge.editor, now_ms));
     if let Some(handled) =
         super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
     {
@@ -71,6 +68,7 @@ pub(crate) fn handle_event_with_ctx(
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
         PlatformEvent::KeyInput { virtual_key: VK_SHIFT, pressed, .. } => { bridge.shift_held = *pressed; false }
+        PlatformEvent::KeyInput { virtual_key: VK_CONTROL, pressed, .. } => { bridge.ctrl_held = *pressed; false }
         PlatformEvent::KeyInput { virtual_key: VK_MENU, pressed, .. } => { bridge.alt_held = *pressed; false }
         PlatformEvent::ImeComposition { composition, .. } => { ime::apply_ime_text(state, Some(&mut bridge.editor), composition); true }
         PlatformEvent::ImeCompositionUpdate { state: comp, .. } => { ime::apply_ime_update(state, Some(&mut bridge.editor), comp); true }
@@ -86,15 +84,12 @@ pub(crate) fn handle_event_with_ctx(
         }
         PlatformEvent::KeyInput { pressed: true, virtual_key, modifiers, .. } => {
             let mods = kode_editor::selection_gesture::PointerGestureModifiers { shift: bridge.shift_held, alt: bridge.alt_held };
-            if let Some((r, c)) = session::intercept_editor_key(state, &mut bridge.editor, *virtual_key, *modifiers, mods) {
-                capture = c; r
-            } else {
-                handle_key_event(state, bridge, event, *virtual_key, *modifiers)
-            }
+            session::intercept_editor_key(state, &mut bridge.editor, *virtual_key, *modifiers, mods)
+                .map_or_else(|| handle_key_event(state, bridge, event, *virtual_key, *modifiers), |(r, c)| { capture = c; r })
         }
         PlatformEvent::TextInput { text, .. } => handle_text_with_ime(state, text, bridge.editor.is_ime_composing()),
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
-            handle_wheel(state, bridge, ctx, delta.x.0, delta.y.0)
+            handle_wheel(state, bridge, ctx, delta.x.0, delta.y.0, now_ms)
         }
         _ => super::handle_platform_event_without_w9(state, event),
     };
@@ -111,19 +106,13 @@ fn handle_capture_lost_or_blur(
     capture: &mut CaptureRequest,
 ) -> bool {
     bridge.shift_held = false;
+    bridge.ctrl_held = false;
     bridge.alt_held = false;
     ime::clear_ime_state(state, Some(&mut bridge.editor));
     let (w10_rebuild, w10_cap) = super::chrome_shortcuts::cancel_w10_on_blur(state);
     let ed_cap = handle_pointer_cancel_or_blur(state, &mut bridge.editor);
     let term_cap = clear_terminal_drag(state, bridge);
-    *capture = if w10_cap == CaptureRequest::Release
-        || ed_cap == CaptureRequest::Release
-        || term_cap == CaptureRequest::Release
-    {
-        CaptureRequest::Release
-    } else {
-        CaptureRequest::Keep
-    };
+    *capture = if [w10_cap, ed_cap, term_cap].contains(&CaptureRequest::Release) { CaptureRequest::Release } else { CaptureRequest::Keep };
     let base = super::handle_platform_event_without_w9(state, event);
     base || w10_rebuild || *capture != CaptureRequest::Keep
 }
@@ -159,11 +148,8 @@ fn handle_primary_down(
         state.shell.active_input = ActiveInput::Terminal;
         bridge.terminal_dragging = true;
         bridge.terminal_visible_rows = visible_rows;
-        if let Ok(mut controller) = state.controller.try_borrow_mut() {
-            *capture =
-                controller
-                    .terminal_slot_mut()
-                    .begin_selection_drag(row_idx, col, visible_rows);
+        if let Ok(mut c) = state.controller.try_borrow_mut() {
+            *capture = c.terminal_slot_mut().begin_selection_drag(row_idx, col, visible_rows);
         }
         return true;
     }
@@ -175,10 +161,12 @@ fn handle_primary_down(
         let visible = visible_editor_line_numbers(state);
         let target = resolve_pointer_target(ctx, position, &visible);
         if !matches!(target, super::editor::EditorPointerTarget::Outside) {
-            let mods = kode_editor::selection_gesture::PointerGestureModifiers {
-                shift: bridge.shift_held,
-                alt: bridge.alt_held,
-            };
+            let p7_mods = session::PointerModKeys { shift: bridge.shift_held, ctrl: bridge.ctrl_held, alt: bridge.alt_held };
+            if let Some(c) = session::try_p7_primary_down(state, &mut bridge.editor, now_ms, position, p7_mods, target) {
+                *capture = c;
+                return true;
+            }
+            let mods = kode_editor::selection_gesture::PointerGestureModifiers { shift: bridge.shift_held, alt: bridge.alt_held };
             *capture = handle_pointer_down_with_mods(state, &mut bridge.editor, now_ms, position, mods, target);
             return true;
         }
@@ -206,16 +194,17 @@ fn handle_pointer_moved(
         if let Some((row_idx, col, visible_rows)) = resolve_terminal_hit(state, ctx, position)
             && let Ok(mut controller) = state.controller.try_borrow_mut()
         {
-            *capture =
-                controller
-                    .terminal_slot_mut()
-                    .update_selection_drag(row_idx, col, visible_rows);
+            *capture = controller.terminal_slot_mut().update_selection_drag(row_idx, col, visible_rows);
         }
         return true;
     }
-    if bridge.editor.scrollbar_drag.is_some() {
-        *capture = scrollbar::handle_scrollbar_up(&mut bridge.editor);
-        return true;
+    if bridge.editor.column_selection.is_some() || bridge.editor.move_text_drag.is_some() {
+        let visible = visible_editor_line_numbers(state);
+        let target = resolve_pointer_target(ctx, position, &visible);
+        if let Some(c) = session::try_p7_pointer_move(state, &mut bridge.editor, position, target) {
+            *capture = c;
+            return true;
+        }
     }
     if bridge.editor.active_drag().is_some() {
         let visible = visible_editor_line_numbers(state);
@@ -237,21 +226,19 @@ fn handle_primary_up(
 ) -> bool {
     if bridge.terminal_dragging {
         bridge.terminal_dragging = false;
-        let (row_idx, col, visible_rows) = resolve_terminal_hit(state, ctx, position).unwrap_or((
-            0,
-            0,
-            bridge.terminal_visible_rows,
-        ));
-        if let Ok(mut controller) = state.controller.try_borrow_mut() {
-            *capture =
-                controller
-                    .terminal_slot_mut()
-                    .end_selection_drag(row_idx, col, visible_rows);
+        let (row_idx, col, visible_rows) = resolve_terminal_hit(state, ctx, position)
+            .unwrap_or((0, 0, bridge.terminal_visible_rows));
+        if let Ok(mut c) = state.controller.try_borrow_mut() {
+            *capture = c.terminal_slot_mut().end_selection_drag(row_idx, col, visible_rows);
         }
         return true;
     }
     if bridge.editor.scrollbar_drag.is_some() {
         *capture = scrollbar::handle_scrollbar_up(&mut bridge.editor);
+        return true;
+    }
+    if let Some(c) = session::try_p7_pointer_up(state, &mut bridge.editor, bridge.ctrl_held) {
+        *capture = c;
         return true;
     }
     if bridge.editor.active_drag().is_some() {
@@ -285,15 +272,11 @@ fn handle_wheel(
     ctx: &EventCtx<'_>,
     delta_x: f32,
     delta_y: f32,
+    now_ms: u64,
 ) -> bool {
-    if bridge.shift_held && delta_y != 0.0 {
-        return super::editor::handle_horizontal_wheel(state, delta_y);
-    }
-    if delta_x != 0.0 && super::editor::handle_horizontal_wheel(state, delta_x) {
-        return true;
-    }
-    if let Some(changed) = session::try_smooth_editor_wheel(state, &mut bridge.editor, ctx, delta_y)
-    {
+    if bridge.shift_held && delta_y != 0.0 { return super::editor::handle_horizontal_wheel(state, delta_y); }
+    if delta_x != 0.0 && super::editor::handle_horizontal_wheel(state, delta_x) { return true; }
+    if let Some(changed) = session::try_smooth_editor_wheel(state, &mut bridge.editor, ctx, delta_y, now_ms) {
         return changed;
     }
     super::wheel::handle_wheel_delta_with_ctx(state, ctx, delta_y)

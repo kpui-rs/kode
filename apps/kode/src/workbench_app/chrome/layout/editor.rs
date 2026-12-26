@@ -113,33 +113,29 @@ fn register_surfaces(
         colors.card,
         colors.text_body,
     )?;
-    let lines_col = container(
+    let lines_col = text_surface(
         setup,
         column(grow_min_zero(), grow_min_zero(), Edges::new(sp.s8(), Px(0.0), sp.s8(), Px(0.0)), AlignItems::Stretch).with_overflow(clip),
         colors.card,
         colors.text_body,
-        fs.md(),
     )?;
-    let row_style = container(
+    let row_style = text_surface(
         setup,
         row(grow_min_zero(), fixed(22.0), no_padding(), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        fs.md(),
     )?;
-    let row_active = container(
+    let row_active = text_surface(
         setup,
         row(grow_min_zero(), fixed(22.0), no_padding(), AlignItems::Center).with_overflow(clip),
         colors.active_line,
         colors.text_body,
-        fs.md(),
     )?;
-    let gutter = container(
+    let gutter = text_surface(
         setup,
         row(fixed(62.0), fixed(22.0), Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)), AlignItems::Center).with_justify_content(JustifyContent::End),
         Color::TRANSPARENT,
         colors.gutter_dim,
-        fs.md(),
     )?;
     let code_layer = text_surface(
         setup,
