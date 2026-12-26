@@ -146,6 +146,9 @@ pub(crate) const CODE_FONT_PRESETS: [(u8, u8); 5] =
 
 pub(crate) const ICON_GRID_PX: f32 = 24.0;
 pub(crate) const ICON_STROKE_PX: f32 = 1.25;
+pub(crate) const FILE_ICON_GRID_PX: f32 = 16.0;
+pub(crate) const FILE_ICON_STROKE_PX: f32 = 1.5;
+pub(crate) const KODE_ICON_ALIGNED_STROKE_PX: f32 = 2.25;
 
 pub(crate) const WATCH_COALESCE_MS: u64 = 350;
 pub(crate) const SEARCH_DELAY_MS: u64 = 300;

@@ -12,6 +12,7 @@ use kode_core::workbench::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SettingsV5State {
     pub(crate) selected_theme_id: String,
+    pub(crate) icon_theme: String,
     pub(crate) follow_system_theme: bool,
     pub(crate) render_backend: String,
     pub(crate) font_config: EditorFontConfig,
@@ -27,6 +28,7 @@ impl Default for SettingsV5State {
     fn default() -> Self {
         Self {
             selected_theme_id: DEFAULT_THEME_ID.to_owned(),
+            icon_theme: "seti".to_owned(),
             follow_system_theme: false,
             render_backend: "auto".to_owned(),
             font_config: EditorFontConfig::default(),
@@ -49,6 +51,7 @@ impl SettingsV5State {
     /// Returns whether any v5 preference differs from factory defaults.
     pub(crate) fn has_modified_values(&self) -> bool {
         self.selected_theme_id != DEFAULT_THEME_ID
+            || self.icon_theme != "seti"
             || self.follow_system_theme
             || self.render_backend != "auto"
             || self.font_config != EditorFontConfig::default()
@@ -74,6 +77,11 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
         && BUILTIN_KODE_THEMES.contains(&theme_id)
     {
         v5.selected_theme_id = theme_id.to_owned();
+    }
+    if let Some(icon_theme) = root.get("workbench.iconTheme").and_then(JsonValue::as_str) {
+        v5.icon_theme = crate::icons::theme::IconThemeId::from_config(icon_theme)
+            .as_str()
+            .to_owned();
     }
     if let Some(follow) = root
         .get("workbench.followSystemTheme")

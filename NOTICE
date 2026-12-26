@@ -23,3 +23,12 @@ the `kode.exe` binary `.rdata` section:
 - `python/highlights.scm`, `typescript/highlights.scm`, `bash/highlights.scm`,
   `c/injections.scm`, `bash/injections.scm`, `yaml/injections.scm` — Zed Editor
   `crates/grammars/src/` (**GPL-3.0-or-later**)
+
+## Vector Icon System (`apps/kode/src/icons/`)
+First-party vector path geometry authored on a `16x16` grid (`stroke-width = 1.5`), following
+design conventions, file-type classifications, and stroke proportions from GPL-3.0-compatible
+projects:
+
+- **Seti UI** (https://github.com/jesseweed/seti-ui) — file-type icon motif conventions (**MIT License**)
+- **Lucide** (https://github.com/lucide-icons/lucide) — open linear stroke icon proportions (**ISC License**)
+- **VS Code Codicons** (https://github.com/microsoft/vscode-codicons) — IDE/workbench geometric symbol conventions (**CC-BY-4.0**)
