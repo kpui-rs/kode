@@ -17,7 +17,6 @@ const VK_ESCAPE: u32 = 0x1B;
 const VK_SPACE: u32 = 0x20;
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;
-const VK_B: u32 = 0x42;
 const VK_F: u32 = 0x46;
 const VK_P: u32 = 0x50;
 const VK_Q: u32 = 0x51;
@@ -192,12 +191,7 @@ fn handle_editor_lsp_key(
         state.lsp_bridge.open_signature_help(sigs, active_param);
         return Some(true);
     }
-    if (virtual_key == VK_F12 && exact_mods == 0)
-        || (virtual_key == VK_B && exact_mods == MOD_CONTROL)
-    {
-        if virtual_key == VK_B {
-            state.shell.suppress_ctrl_char = Some('b');
-        }
+    if virtual_key == VK_F12 && exact_mods == 0 {
         return Some(handle_go_to_definition(state));
     }
     if virtual_key == VK_F12 && exact_mods == MOD_SHIFT {
