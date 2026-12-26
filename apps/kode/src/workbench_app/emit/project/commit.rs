@@ -6,6 +6,7 @@ pub(crate) mod actions;
 pub(crate) mod actions_ops;
 pub(crate) mod composer;
 pub(crate) mod drawers;
+pub(crate) mod stash_history;
 pub(crate) mod tree;
 
 #[cfg(test)]
@@ -94,9 +95,55 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
                         (SemanticRole::Button, &label),
                     );
                 }
+                emit_toolbar_git_ops(writer, context, node);
             },
         );
     });
+}
+
+/// Emits Pull, Push, Fetch, and Inline Blame icon buttons inside the Commit toolbar.
+fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let blame_fg = if context.shell.w6.blame_visible {
+        context.styles.text.accent
+    } else {
+        context.styles.text.muted
+    };
+    icon_button_a11y(
+        writer,
+        node.child(15),
+        context.styles.shell.controls.icon_button,
+        IconId::ArrowDown,
+        context.styles.text.muted,
+        command_action(context, Command::UpdateProject),
+        (SemanticRole::Button, &tr("git-branch-pull")),
+    );
+    icon_button_a11y(
+        writer,
+        node.child(16),
+        context.styles.shell.controls.icon_button,
+        IconId::ArrowUp,
+        context.styles.text.muted,
+        context.routes.commit_e2.bind(CommitE2Msg::OpenPushPreview.encode()),
+        (SemanticRole::Button, &tr("git-branch-push")),
+    );
+    icon_button_a11y(
+        writer,
+        node.child(17),
+        context.styles.shell.controls.icon_button,
+        IconId::ArrowRight,
+        context.styles.text.muted,
+        super::super::common::g3_action(context, crate::workbench_app::messages::G3Command::GitLogFetch),
+        (SemanticRole::Button, &tr("git-branch-fetch")),
+    );
+    icon_button_a11y(
+        writer,
+        node.child(18),
+        context.styles.shell.controls.icon_button,
+        IconId::Info,
+        blame_fg,
+        context.routes.commit_e2.bind(CommitE2Msg::ToggleBlame.encode()),
+        (SemanticRole::ToggleButton, &tr("git-toolbar-blame")),
+    );
 }
 
 /// Emits active push-retry, hook-modified warning, or diverged-update guidance banners.

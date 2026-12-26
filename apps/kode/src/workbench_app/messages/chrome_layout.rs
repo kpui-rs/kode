@@ -370,6 +370,36 @@ fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
                 crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None);
             }
         }
+        4 => {
+            state.shell.w6.gutter_popup_hunk = None;
+            let rel_path = state
+                .controller
+                .try_borrow()
+                .ok()
+                .and_then(|c| c.active_display_path());
+            if let Some(rel) = rel_path {
+                let staged = state
+                    .controller
+                    .try_borrow_mut()
+                    .ok()
+                    .and_then(|mut c| c.stage_file_disk(&rel).ok())
+                    .is_some();
+                if staged {
+                    if let Ok(mut c) = state.controller.try_borrow_mut() {
+                        c.refresh_git_state();
+                    }
+                    let _ = crate::workbench_app::emit::editor::gutter_diff::recompute_active_gutter(state);
+                }
+            }
+        }
+        open_idx if open_idx >= 1000 && hunk_count > 0 => {
+            let target_idx = ((open_idx - 1000) as usize).min(hunk_count - 1);
+            state.shell.w6.gutter_popup_hunk = if state.shell.w6.gutter_popup_hunk == Some(target_idx) {
+                None
+            } else {
+                Some(target_idx)
+            };
+        }
         _ => {}
     }
 }

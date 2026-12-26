@@ -257,6 +257,7 @@ pub(crate) fn emit_gutter_diff_popup_if_open(
     let actions = GutterPopupActions {
         prev_hunk: Some(context.routes.w10.gutter_popup_op.bind(0)),
         next_hunk: Some(context.routes.w10.gutter_popup_op.bind(1)),
+        stage_hunk: Some(context.routes.w10.gutter_popup_op.bind(4)),
         revert_hunk: Some(context.routes.w10.gutter_popup_op.bind(2)),
         show_full_diff: Some(context.routes.command.bind(Command::OpenGitLog.raw())),
     };

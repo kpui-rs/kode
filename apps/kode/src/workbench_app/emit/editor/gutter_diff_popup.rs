@@ -19,6 +19,7 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
 pub(crate) struct GutterPopupActions {
     pub(crate) prev_hunk: Option<BoundAction>,
     pub(crate) next_hunk: Option<BoundAction>,
+    pub(crate) stage_hunk: Option<BoundAction>,
     pub(crate) revert_hunk: Option<BoundAction>,
     pub(crate) show_full_diff: Option<BoundAction>,
 }
@@ -47,6 +48,7 @@ pub(crate) fn emit(
             for (idx, (label_key, act)) in [
                 ("git-hunk-prev", actions.prev_hunk),
                 ("git-hunk-next", actions.next_hunk),
+                ("git-diff-stage-hunk", actions.stage_hunk),
                 ("git-hunk-revert", actions.revert_hunk),
                 ("git-hunk-show-full-diff", actions.show_full_diff),
             ]
