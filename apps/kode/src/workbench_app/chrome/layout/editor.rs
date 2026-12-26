@@ -12,7 +12,7 @@ use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::Color;
 
 use super::super::tokens::{self, PANEL_INSET};
-use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, mono_container, no_padding, row};
+use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use super::EditorStyles;
 use crate::workbench_app::geometry::{PANEL_GAP, RADIUS_PANEL};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
