@@ -11,6 +11,7 @@ use super::{
 
 /// Checks the byte cap before allocating syntax nodes, then requires one root value.
 pub(super) fn parse(source: &str) -> Result<JsonValue, JsoncError> {
+    let source = crate::decode_text_input(source);
     if source.len() > MAX_JSONC_BYTES {
         return Err(JsoncError {
             kind: JsoncErrorKind::InputTooLarge,

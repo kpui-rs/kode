@@ -204,3 +204,32 @@ fn esc_multicursor_clears_editor_extra_carets() {
     assert!(state.shell.w6.editor_extra_carets.is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn utf8_bom_document_hides_bom_shows_status_label_and_preserves_bom_on_save() {
+    let dir = temp_ws("utf8_bom_rt");
+    let path = dir.join("bom.rs");
+    let mut initial = vec![0xEF, 0xBB, 0xBF];
+    initial.extend_from_slice(b"pub fn hello() {}\n");
+    fs::write(&path, &initial).unwrap_or_else(|e| panic!("write bom.rs: {e}"));
+
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+    wb.open_file("bom.rs").unwrap_or_else(|e| panic!("open bom.rs: {e}"));
+    let view = wb.view();
+    assert_eq!(view.encoding, "UTF-8 BOM");
+    let text = wb.active_buffer_text().unwrap_or_default();
+    assert!(!text.starts_with('\u{feff}'), "BOM must not leak into line 1 buffer text");
+    assert_eq!(text, "pub fn hello() {}\n");
+
+    // Round-trip save must preserve the leading UTF-8 BOM byte-for-byte.
+    let buf = wb.active_buffer().unwrap_or_else(|| panic!("missing active buffer"));
+    let spec = EncodingSpec {
+        encoding: buf.metadata().encoding(),
+        has_bom: buf.metadata().has_bom(),
+        line_ending: buf.metadata().line_ending(),
+    };
+    assert!(spec.has_bom);
+    save_atomic(&path, &text, spec).unwrap_or_else(|e| panic!("save bom.rs: {e}"));
+    assert_eq!(fs::read(&path).unwrap_or_default(), initial);
+    let _ = fs::remove_dir_all(&dir);
+}

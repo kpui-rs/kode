@@ -84,8 +84,12 @@ impl GrammarRegistry {
     pub fn ensure_loaded(&mut self, lang_id: &str) -> &GrammarStatus {
         if !self.statuses.contains_key(lang_id) {
             let lang_dir = self.queries_dir.join(lang_id);
-            let highlights = std::fs::read_to_string(lang_dir.join("highlights.scm")).ok();
-            let injections = std::fs::read_to_string(lang_dir.join("injections.scm")).ok();
+            let highlights = std::fs::read_to_string(lang_dir.join("highlights.scm"))
+                .ok()
+                .map(|src| kode_core::decode_text_input(&src).to_owned());
+            let injections = std::fs::read_to_string(lang_dir.join("injections.scm"))
+                .ok()
+                .map(|src| kode_core::decode_text_input(&src).to_owned());
             match LoadedGrammar::load_bundle(
                 &self.grammars_dir,
                 lang_id,

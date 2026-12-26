@@ -69,6 +69,7 @@ impl UserKeymapConfig {
     /// Parses user `keymap.json` safely, defaulting unknown presets to `IntelliJIdea`.
     #[must_use]
     pub fn from_json_str(raw: &str) -> Self {
+        let raw = crate::decode_text_input(raw);
         let preset = extract_json_string_field(raw, "preset")
             .and_then(|s| KeymapPresetId::from_str_id(&s))
             .unwrap_or_default();
@@ -178,7 +179,7 @@ pub struct ImportReport {
 #[must_use]
 pub fn import_jetbrains_xml(xml: &str, registry: &ActionRegistry) -> ImportReport {
     let mut report = ImportReport::default();
-    let mut cursor = xml;
+    let mut cursor = crate::decode_text_input(xml);
     while let Some(action_start) = cursor.find("<action ") {
         let rest = &cursor[action_start..];
         let Some(action_end) = rest.find("</action>").or_else(|| rest.find("/>")) else {
@@ -260,7 +261,7 @@ pub fn import_jetbrains_json(raw: &str, registry: &ActionRegistry) -> ImportRepo
 #[must_use]
 pub fn import_vscode_keybindings_json(raw: &str, registry: &ActionRegistry) -> ImportReport {
     let mut report = ImportReport::default();
-    let trimmed = raw.trim();
+    let trimmed = crate::decode_text_input(raw).trim();
     let body = trimmed
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))

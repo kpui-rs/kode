@@ -28,7 +28,7 @@ impl HighlightQueryTable {
     pub fn parse_scm(source: &str) -> Self {
         let mut captures = BTreeMap::new();
         let mut keywords = Vec::new();
-        for raw_line in source.lines() {
+        for raw_line in kode_core::decode_text_input(source).lines() {
             let line = raw_line.split(';').next().unwrap_or("").trim();
             if line.is_empty() {
                 continue;
@@ -290,5 +290,15 @@ mod tests {
         let missing = load_query_table_or_default(std::path::Path::new("nonexistent-highlights.scm"));
         assert!(missing.captures().is_empty());
         assert!(PlainFallbackEngine.highlight_line("rust", "fn main() {}", Some(&missing)).is_empty());
+    }
+
+    #[test]
+    fn parse_scm_matches_with_and_without_utf8_bom() {
+        let raw = "[\"fn\" \"let\"] @keyword\n(string_literal) @string\n";
+        let plain = HighlightQueryTable::parse_scm(raw);
+        let with_bom = HighlightQueryTable::parse_scm(&format!("\u{feff}{raw}"));
+        assert_eq!(plain.keywords(), with_bom.keywords());
+        assert_eq!(plain.captures(), with_bom.captures());
+        assert!(with_bom.keywords().contains(&"fn".to_owned()));
     }
 }

@@ -248,6 +248,18 @@ impl WorkbenchSettings {
     }
 }
 
+/// Strips a single leading UTF-8 BOM (`U+FEFF`) from decoded text configuration inputs.
+///
+/// Only the initial byte-order mark is stripped so interior code points and non-BOM
+/// inputs remain unchanged.
+#[must_use]
+pub fn decode_text_input(raw: &str) -> &str {
+    raw.strip_prefix('\u{feff}').unwrap_or(raw)
+}
+
+#[cfg(test)]
+mod bom_audit_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
