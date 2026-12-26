@@ -254,7 +254,8 @@ fn scroll_anchor_and_scrollbar_virtualize_100k_lines_in_f64() {
     assert!(total >= 100_000);
 
     // Jump halfway down in f64 pixels and verify strictly O(viewport) row window.
-    let mid_px = 50_000.0 * 22.0 + 7.5;
+    let row_h = f64::from(crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX);
+    let mid_px = 50_000.0 * row_h + 7.5;
     let (changed, sub_px) = state
         .controller
         .borrow_mut()
@@ -272,7 +273,7 @@ fn scroll_anchor_and_scrollbar_virtualize_100k_lines_in_f64() {
     let thumb = compute_editor_scrollbar_thumb(50_000, sub_px, visible, total, 660.0)
         .unwrap_or_else(|| panic!("expected scrollbar thumb for 100k lines"));
     assert!(thumb.thumb_len_px >= 24.0);
-    let cur_scroll = 50_000.0 * 22.0 + sub_px;
+    let cur_scroll = 50_000.0 * row_h + sub_px;
     let drag = ScrollbarDragState::begin(thumb.thumb_offset_px + 6.0, thumb, cur_scroll);
     let dragged_scroll = drag_pointer_to_scroll(thumb.thumb_offset_px + 6.0, thumb, drag);
     assert!((dragged_scroll - cur_scroll).abs() < 1.0);
