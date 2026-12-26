@@ -528,6 +528,11 @@ function Get-UiaLanguageEngineValue {
         )
         $btn = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condRust)
         if ($null -eq $btn) { return '' }
+        $rawProp = $btn.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty)
+        if ($null -ne $rawProp -and $rawProp -ne [System.Windows.Automation.AutomationElement]::NotSupported) {
+            $text = [string]$rawProp
+            if ($text.Length -gt 0) { return $text }
+        }
         $vp = $null
         if ($btn.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
             return [string]$vp.Current.Value

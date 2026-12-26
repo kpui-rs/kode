@@ -50,6 +50,12 @@ pub(super) fn emit_split_grid(
                     writer.set_layout_override(ov);
                 }
                 writer.end();
+                let sep_pad = node.child(470 + idx as u64);
+                writer.begin_container(sep_pad, context.styles.shell.dock.body);
+                if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(gw, gh, 0.0, 0.0, flags) {
+                    writer.set_layout_override(ov);
+                }
+                writer.end();
             }
             let pane_node = node.child(500 + idx as u64);
             writer.begin_container(pane_node, context.styles.shell.editor.lines_col);
