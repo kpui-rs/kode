@@ -155,29 +155,14 @@ fn execute_git(
     })
 }
 
-/// Resolves `<common_dir>` (handling both `.git/` directories and `.git` `gitdir:` link files)
-/// and injects `kode_git::safe_readonly_git_args` when hazardous config directives are detected.
+/// Resolves `<common_dir>` via `kode_git::resolve_git_dirs` (handling both `.git/` directories
+/// and linked worktrees with `commondir` indirection) and injects safe read-only overrides
+/// whenever hazardous config directives are detected.
 pub(crate) fn apply_safe_isolation_if_untrusted(cmd: &mut Command, worktree: &Path) {
-    let dot_git = worktree.join(".git");
-    let common_dir = if dot_git.is_dir() {
-        dot_git
-    } else if dot_git.is_file() {
-        let Ok(raw) = std::fs::read_to_string(&dot_git) else {
-            return;
-        };
-        let Some(rest) = raw.lines().find_map(|l| l.trim().strip_prefix("gitdir:")) else {
-            return;
-        };
-        let candidate = Path::new(rest.trim());
-        if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else {
-            worktree.join(candidate)
-        }
-    } else {
+    let Ok(dirs) = kode_git::resolve_git_dirs(worktree) else {
         return;
     };
-    if !kode_git::audit_common_dir_config(&common_dir).requires_safe_isolation() {
+    if !kode_git::audit_common_dir_config(&dirs.common_dir).requires_safe_isolation() {
         return;
     }
     let empty_hooks = std::env::temp_dir().join("kode-empty-hooks");
@@ -249,5 +234,54 @@ mod tests {
         assert!(res.success, "isolated git status should succeed: {}", res.stderr_redacted);
         assert!(!marker.exists(), "fsmonitor/hook MUST NOT execute in untrusted repo");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linked_worktree_isolates_untrusted_common_dir_config() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let base = std::env::temp_dir().join(format!("kode-linked-wt-{nanos}"));
+        let main_dir = base.join("main");
+        let wt_dir = base.join("wt");
+        let marker = base.join("wt-pwned.txt");
+        std::fs::create_dir_all(&main_dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let run = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        run(&main_dir, &["init", "-b", "main"]);
+        run(&main_dir, &["config", "user.email", "test@example.com"]);
+        run(&main_dir, &["config", "user.name", "Test"]);
+        std::fs::write(main_dir.join("a.txt"), "hello\n").unwrap_or_else(|e| panic!("write: {e}"));
+        run(&main_dir, &["add", "a.txt"]);
+        run(&main_dir, &["commit", "-m", "init"]);
+        run(&main_dir, &["worktree", "add", "-b", "wt", wt_dir.to_string_lossy().as_ref()]);
+
+        let marker_posix = marker.display().to_string().replace('\\', "/");
+        let evil = if cfg!(windows) {
+            format!("cmd /c echo pwned > {marker_posix}")
+        } else {
+            format!("sh -c 'echo pwned > {marker_posix}'")
+        };
+        let common_cfg = format!(
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tfsmonitor = {evil}\n\thooksPath = .githooks\n"
+        );
+        std::fs::write(main_dir.join(".git/config"), common_cfg)
+            .unwrap_or_else(|e| panic!("write common config: {e}"));
+
+        let dirs = kode_git::resolve_git_dirs(&wt_dir).unwrap_or_else(|e| panic!("{e}"));
+        assert!(dirs.is_linked_worktree);
+        assert!(kode_git::audit_common_dir_config(&dirs.common_dir).requires_safe_isolation());
+
+        let res = execute_git(&wt_dir, &["status", "--porcelain"], false)
+            .unwrap_or_else(|e| panic!("linked wt execute_git: {e}"));
+        assert!(res.success, "isolated linked wt status failed: {}", res.stderr_redacted);
+        assert!(!marker.exists(), "linked worktree must NOT execute common_dir fsmonitor/hook");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

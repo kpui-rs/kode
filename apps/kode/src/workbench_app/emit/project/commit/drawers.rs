@@ -149,6 +149,16 @@ fn emit_history_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>
             text_button(
                 writer,
                 node.child(3),
+                context.styles.shell.controls.button_for(&cmp_lbl, false),
+                &cmp_lbl,
+                context.styles.text.body,
+                e2.bind(CommitE2Msg::CompareBranches.encode()),
+            );
+        });
+        writer.container(node.child(6), context.styles.shell.frame.fit_row, |writer| {
+            text_button(
+                writer,
+                node.child(4),
                 context.styles.shell.controls.button_for(&cp_lbl, false),
                 &cp_lbl,
                 context.styles.text.body,
@@ -156,19 +166,11 @@ fn emit_history_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>
             );
             text_button(
                 writer,
-                node.child(4),
+                node.child(5),
                 context.styles.shell.controls.button_for(&rev_lbl, false),
                 &rev_lbl,
                 context.styles.text.body,
                 e2.bind(CommitE2Msg::RevertLatest.encode()),
-            );
-            text_button(
-                writer,
-                node.child(5),
-                context.styles.shell.controls.button_for(&cmp_lbl, false),
-                &cmp_lbl,
-                context.styles.text.body,
-                e2.bind(CommitE2Msg::CompareBranches.encode()),
             );
         });
         for (idx, line) in context.shell.commit_drawers.file_history_entries.iter().take(6).enumerate() {

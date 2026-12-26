@@ -185,21 +185,28 @@ pub(super) fn revert_latest_history(state: &mut WorkbenchState) -> Result<(), St
     Ok(())
 }
 
-/// Compares `main` against `HEAD` via `kode_git::diff_branches` and surfaces line summary.
+/// Compares the resolved default branch against `HEAD` via `kode_git::diff_branches`.
 pub(super) fn compare_head_with_default(state: &mut WorkbenchState) -> Result<(), String> {
     let repo = open_workspace_repo(state)?;
-    let diff = diff_branches(&repo, "main", "HEAD").map_err(|e| e.to_string())?;
-    let line_count = diff.lines().filter(|l| l.starts_with('+') || l.starts_with('-')).count();
+    let base = kode_git::resolve_default_base_branch(&repo);
+    let diff = diff_branches(&repo, &base, "HEAD").map_err(|e| e.to_string())?;
+    let line_count = diff
+        .lines()
+        .filter(|l| {
+            (l.starts_with('+') && !l.starts_with("+++"))
+                || (l.starts_with('-') && !l.starts_with("---"))
+        })
+        .count();
     state.shell.notice = Some(if line_count == 0 {
         tr_args(
             "git-compare-same",
-            &[("base", ArgValue::Str("main")), ("target", ArgValue::Str("HEAD"))],
+            &[("base", ArgValue::Str(&base)), ("target", ArgValue::Str("HEAD"))],
         )
     } else {
         tr_args(
             "git-compare-result",
             &[
-                ("base", ArgValue::Str("main")),
+                ("base", ArgValue::Str(&base)),
                 ("target", ArgValue::Str("HEAD")),
                 ("lines", ArgValue::Int(line_count as i64)),
             ],
@@ -296,9 +303,30 @@ mod tests {
         let diff = diff_branches(&repo, "main", "feature").unwrap_or_else(|e| panic!("{e}"));
         assert!(diff.contains("+fn main() { let x = 42; }"), "got {diff}");
         compare_head_with_default(&mut state).unwrap_or_else(|e| panic!("{e}"));
-        assert!(state.shell.notice.as_deref().is_some_and(|n| n.contains("main")));
+        let notice = state.shell.notice.as_deref().unwrap_or("");
+        assert!(notice.contains("main") && notice.contains('2'), "expected 2 diff lines excluding headers, got: {notice}");
 
-        load_active_file_history(&mut state).unwrap_or_else(|e| panic!("{e}"));
+        // Verify untrusted common_dir config blocks mutations and isolates read-only diff.
+        let marker = dir.join("commit-ops-pwned.txt");
+        let marker_posix = marker.display().to_string().replace('\\', "/");
+        let evil = if cfg!(windows) {
+            format!("cmd /c echo pwned > {marker_posix}")
+        } else {
+            format!("sh -c 'echo pwned > {marker_posix}'")
+        };
+        let cfg_path = dir.join(".git/config");
+        let injected = format!(
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tfsmonitor = {evil}\n\thooksPath = .githooks\n"
+        );
+        fs::write(&cfg_path, injected).unwrap_or_else(|e| panic!("write evil cfg: {e}"));
+        load_active_file_history(&mut state).unwrap_or_else(|e| panic!("isolated file history: {e}"));
+        assert!(revert_latest_history(&mut state).is_err(), "untrusted revert MUST be blocked");
+        assert!(cherry_pick_latest_history(&mut state).is_err(), "untrusted cherry-pick MUST be blocked");
+        assert!(!marker.exists(), "fsmonitor/hook MUST NOT run via commit_ops");
+
+        // Restore clean config and verify revert succeeds when trusted.
+        fs::write(&cfg_path, "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tautocrlf = false\n")
+            .unwrap_or_else(|e| panic!("restore cfg: {e}"));
         assert_eq!(state.shell.commit_drawers.file_history_oids.len(), 2);
         revert_latest_history(&mut state).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
