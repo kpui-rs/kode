@@ -12,6 +12,8 @@ mod persistence;
 mod pointer;
 mod search;
 mod search_scan;
+#[cfg(test)]
+mod wp_p7_6c_tests;
 
 #[cfg(test)]
 pub(crate) use self::editing::CharInsertOutcome;

@@ -121,6 +121,9 @@ impl KodeWorkbench {
                     true,
                     Some(cursor_after),
                 )?;
+                // Preserve inner selection so chained surround (`foo` -> `(` -> `"`) works.
+                let inner_start = sel_start.saturating_add(ch.len_utf8() as u64);
+                self.select_byte_range(inner_start, cursor_after);
                 return Ok(CharInsertOutcome::AutoClosedPair { open: ch, close });
             }
             let mut pair = String::with_capacity(ch.len_utf8() + close.len_utf8());

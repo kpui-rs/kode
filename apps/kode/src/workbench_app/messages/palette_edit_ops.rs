@@ -41,6 +41,16 @@ pub(super) fn apply_edit_palette_action(
             let _ = c.surround_selection_active('`')?;
             Ok(())
         }),
+        QuickOpenAction::JoinLines => {
+            super::reduce::with_controller(state, |c| c.join_lines_active())
+        }
+        QuickOpenAction::ToggleLineComment => super::reduce::with_controller(state, |c| {
+            let _ = c.toggle_line_comment_active()?;
+            Ok(())
+        }),
+        QuickOpenAction::ToggleBlockComment => {
+            super::reduce::with_controller(state, |c| c.toggle_block_comment_active())
+        }
         QuickOpenAction::FoldAll => super::reduce::with_controller(state, |c| {
             let _ = c.fold_all_active();
             Ok(())
