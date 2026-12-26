@@ -139,10 +139,6 @@ pub(super) fn handle_tab_key_down(
 }
 
 /// Handles middle-click close on a tab (ignored for pinned tabs).
-#[allow(
-    dead_code,
-    reason = "Wired by EventCtx pointer dispatch when tab middle-clicks arrive"
-)]
 pub(crate) fn handle_middle_click_close(state: &mut WorkbenchState, view_id: ViewId) -> bool {
     if state.shell.w6.tabs_ui.is_pinned(view_id.raw()) {
         return false;

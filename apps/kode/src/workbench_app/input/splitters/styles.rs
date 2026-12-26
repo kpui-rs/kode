@@ -43,36 +43,24 @@ impl SplitterStyles {
     }
 }
 
-/// Registers a 4px hit handle whose foreground drives the child 1px divider accent color.
-fn register_hit_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    vertical_bar: bool,
-) -> Result<StyleId, RegisterError> {
+/// Builds the declarative hit-handle style carrying `EwResize` / `NsResize` hover cursors.
+pub(super) fn hit_style_entry(colors: ThemeColors, vertical_bar: bool) -> StyleEntry {
     let (width, height, display, cursor) = if vertical_bar {
         (
             Sizing::Fixed(Px(SPLITTER_HIT_PX)),
-            Sizing::Grow {
-                weight: 1.0,
-                min: Some(Px(0.0)),
-                max: None,
-            },
+            Sizing::Grow { weight: 1.0, min: Some(Px(0.0)), max: None },
             DisplayMode::FlexRow,
             CursorIcon::EwResize,
         )
     } else {
         (
-            Sizing::Grow {
-                weight: 1.0,
-                min: Some(Px(0.0)),
-                max: None,
-            },
+            Sizing::Grow { weight: 1.0, min: Some(Px(0.0)), max: None },
             Sizing::Fixed(Px(SPLITTER_HIT_PX)),
             DisplayMode::FlexCol,
             CursorIcon::NsResize,
         )
     };
-    let entry = StyleEntry::new()
+    StyleEntry::new()
         .with_layout(
             LayoutStyle::new()
                 .with_display(display)
@@ -102,8 +90,16 @@ fn register_hit_style(
                 ),
         )
         .with_cursor(cursor)
-        .with_transition(TransitionSpec::fast());
-    intern(setup, entry)
+        .with_transition(TransitionSpec::fast())
+}
+
+/// Registers a 4px hit handle whose foreground drives the child 1px divider accent color.
+fn register_hit_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    vertical_bar: bool,
+) -> Result<StyleId, RegisterError> {
+    intern(setup, hit_style_entry(colors, vertical_bar))
 }
 
 /// Registers the 1px center divider inheriting its color from the parent hit handle foreground.

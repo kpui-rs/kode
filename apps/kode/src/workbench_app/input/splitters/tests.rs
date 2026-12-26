@@ -173,3 +173,25 @@ fn drag_away_and_back_clears_dirty_and_reserves_opposite_dock() {
     );
     let _ = state.cancel_drag();
 }
+
+#[test]
+fn splitter_hit_styles_emit_resize_cursors_and_generous_hit_band() {
+    use kpui::prelude::CursorIcon;
+    let colors = crate::workbench_app::theme::DARK;
+    let vertical = styles::hit_style_entry(colors, true);
+    let horizontal = styles::hit_style_entry(colors, false);
+    assert_eq!(vertical.cursor(), Some(CursorIcon::EwResize));
+    assert_eq!(horizontal.cursor(), Some(CursorIcon::NsResize));
+    assert!((4.0..=6.0).contains(&SPLITTER_HIT_PX));
+    let left_rect = Rect {
+        origin: Point::new(Px(260.0), Px(40.0)),
+        size: kpui::types::Size::new(Px(SPLITTER_HIT_PX), Px(600.0)),
+    };
+    assert!(rect_contains_with_slop(left_rect, SplitterId::LeftDock, Point::new(Px(255.0), Px(120.0))));
+    assert!(rect_contains_with_slop(left_rect, SplitterId::RightDock, Point::new(Px(269.0), Px(120.0))));
+    let bottom_rect = Rect {
+        origin: Point::new(Px(40.0), Px(500.0)),
+        size: kpui::types::Size::new(Px(900.0), Px(SPLITTER_HIT_PX)),
+    };
+    assert!(rect_contains_with_slop(bottom_rect, SplitterId::BottomDrawer, Point::new(Px(200.0), Px(507.0))));
+}

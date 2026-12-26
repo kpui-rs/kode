@@ -30,6 +30,7 @@ const VK_RMENU: u32 = 0xA5;
 const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
+const TAB_RAIL_KEY: NodeKey = NodeKey::from_str("kode/editor/tabbar").child(1);
 
 /// Tracks transient pointer gesture state owned by `WorkbenchApp`.
 #[derive(Clone, Debug, Default)]
@@ -40,6 +41,7 @@ pub(crate) struct PointerBridgeState {
     alt_held: bool,
     terminal_dragging: bool,
     terminal_visible_rows: usize,
+    middle_down_tab: Option<u64>,
 }
 
 impl PointerBridgeState {
@@ -86,6 +88,15 @@ pub(crate) fn handle_event_with_ctx(
         PlatformEvent::PointerMoved { position, .. } => handle_pointer_moved(state, bridge, ctx, now_ms, *position, &mut capture),
         PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: false, position, .. } => {
             handle_primary_up(state, bridge, ctx, *position, &mut capture)
+        }
+        PlatformEvent::PointerButton { button: PointerButton::Middle, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {
+            bridge.middle_down_tab = resolve_tab_hit(state, ctx, *position);
+            bridge.middle_down_tab.is_some()
+        }
+        PlatformEvent::PointerButton { button: PointerButton::Middle, pressed: false, position, .. } => {
+            let down = bridge.middle_down_tab.take();
+            down.filter(|&id| resolve_tab_hit(state, ctx, *position) == Some(id))
+                .is_some_and(|id| super::tabs::handle_middle_click_close(state, kode_core::services::ViewId::new(id)))
         }
         PlatformEvent::PointerCaptureLost { .. } | PlatformEvent::Focused { focused: false, .. } => {
             *last_ime_area = None;
@@ -134,6 +145,7 @@ fn handle_capture_lost_or_blur(
     bridge.shift_held = false;
     bridge.ctrl_held = false;
     bridge.alt_held = false;
+    bridge.middle_down_tab = None;
     ime::clear_ime_state(state, Some(&mut bridge.editor));
     let (w10_rebuild, w10_cap) = super::chrome_shortcuts::cancel_w10_on_blur(state);
     let ed_cap = handle_pointer_cancel_or_blur(state, &mut bridge.editor);
@@ -389,10 +401,17 @@ fn resolve_terminal_hit(
 
 /// Checks whether a logical point falls inside a rectangle.
 fn rect_contains(rect: Rect<Px>, pt: Point<Px>) -> bool {
-    pt.x.0 >= rect.origin.x.0
-        && pt.x.0 < rect.origin.x.0 + rect.size.width.0
-        && pt.y.0 >= rect.origin.y.0
-        && pt.y.0 < rect.origin.y.0 + rect.size.height.0
+    pt.x.0 >= rect.origin.x.0 && pt.x.0 < rect.origin.x.0 + rect.size.width.0
+        && pt.y.0 >= rect.origin.y.0 && pt.y.0 < rect.origin.y.0 + rect.size.height.0
+}
+
+/// Resolves which open tab header contains `pt` using committed layout bounds.
+fn resolve_tab_hit(state: &WorkbenchState, ctx: &EventCtx<'_>, pt: Point<Px>) -> Option<u64> {
+    let ids = state.controller.try_borrow().ok()?.live_tab_view_ids();
+    ids.into_iter().find(|&id| {
+        ctx.node_bounds(LocalNodeKey::semantic(TAB_RAIL_KEY.child(id)))
+            .is_some_and(|bounds| rect_contains(bounds, pt))
+    })
 }
 
 /// Dispatches text input with live IME state so bracket auto-close/skip-over never fires in IME.
