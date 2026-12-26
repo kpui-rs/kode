@@ -22,12 +22,20 @@ const MIN_EDITOR_FONT_PX: u8 = 10;
 const MAX_EDITOR_FONT_PX: u8 = 24;
 const EDITOR_FONT_TIER_COUNT: usize = (MAX_EDITOR_FONT_PX - MIN_EDITOR_FONT_PX + 1) as usize;
 
-/// Syntax and gutter style tier for one integer editor font size.
+/// Syntax, gutter, and row-height style tier for one integer editor font size.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EditorFontTier {
+    pub(crate) row_height_px: f32,
     pub(crate) syntax: text::SyntaxStyles,
     pub(crate) gutter_dim: StyleId,
     pub(crate) gutter_active: StyleId,
+    pub(crate) row: StyleId,
+    pub(crate) row_active: StyleId,
+    pub(crate) gutter: StyleId,
+    pub(crate) code_layer: StyleId,
+    pub(crate) fold_slot: StyleId,
+    pub(crate) caret: StyleId,
+    pub(crate) sticky_root: StyleId,
 }
 
 /// All 8 built-in Kode theme presets are registered up front so switching themes swaps style sets.
@@ -120,10 +128,20 @@ fn register_font_tiers(
     let mut tiers = Vec::with_capacity(EDITOR_FONT_TIER_COUNT);
     for size in MIN_EDITOR_FONT_PX..=MAX_EDITOR_FONT_PX {
         let px = Px(f32::from(size));
+        let row_h = f32::from(super::shell_state::code_font_line_height_px(size));
+        let rows = layout::register_row_tier(setup, colors, row_h, px)?;
         tiers.push(EditorFontTier {
+            row_height_px: row_h,
             syntax: text::register_syntax(setup, colors, px)?,
             gutter_dim: mono_text(setup, colors.gutter_dim, px)?,
             gutter_active: mono_text(setup, colors.gutter_active, px)?,
+            row: rows.row,
+            row_active: rows.row_active,
+            gutter: rows.gutter,
+            code_layer: rows.code_layer,
+            fold_slot: rows.fold_slot,
+            caret: rows.caret,
+            sticky_root: rows.sticky_root,
         });
     }
     tiers.try_into().map_err(|_| RegisterError::RegistryFull)
@@ -146,7 +164,9 @@ fn register_theme(
         text: text::register(setup, colors, font_size)?,
         syntax: text::register_syntax(setup, colors, font_size)?,
         editor_highlights: crate::workbench_app::emit::EditorHighlightStyles::register(
-            setup, colors,
+            setup,
+            colors,
+            preset.is_dark(),
         )?,
         ansi_palette: crate::workbench_app::terminal::palette::register_ansi_palette(
             setup, polarity, font_size,

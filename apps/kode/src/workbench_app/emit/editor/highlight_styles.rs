@@ -21,6 +21,7 @@ pub(crate) struct EditorHighlightStyles {
     pub(crate) find_active_bg: StyleId,
     pub(crate) bracket_match_bg: StyleId,
     pub(crate) selection_bg: StyleId,
+    pub(crate) selection_inactive_bg: StyleId,
     pub(crate) diagnostic_error: StyleId,
     pub(crate) diagnostic_warning: StyleId,
     pub(crate) git_added_bar: StyleId,
@@ -28,27 +29,45 @@ pub(crate) struct EditorHighlightStyles {
     pub(crate) git_deleted_bar: StyleId,
 }
 
+/// Computes high-visibility `(selection, selection_inactive, word_occurrence)` fills for a theme.
+///
+/// Solid sRGB mixes against `colors.card` guarantee unmistakable selection contrast on both
+/// GPU and CPU backends while preserving readable syntax foreground contrast across all 8 themes.
+pub(crate) fn selection_palette_for(colors: ThemeColors, is_dark: bool) -> (Color, Color, Color) {
+    if is_dark {
+        (
+            kpui::kit::mix(colors.accent, colors.card, 0.56),
+            kpui::kit::mix(colors.accent, colors.card, 0.34),
+            kpui::kit::with_alpha(colors.accent, 0.28),
+        )
+    } else {
+        (
+            kpui::kit::mix(colors.accent, colors.card, 0.38),
+            kpui::kit::mix(colors.accent, colors.card, 0.22),
+            kpui::kit::with_alpha(colors.accent, 0.16),
+        )
+    }
+}
+
 impl EditorHighlightStyles {
     /// Registers dedicated highlight and Git gutter styles for one theme appearance.
-    #[allow(
-        dead_code,
-        reason = "Called by chrome style registration once Integration Owner wires the shared table"
-    )]
     pub(crate) fn register(
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
+        is_dark: bool,
     ) -> Result<Self, RegisterError> {
-        let word_occurrence = kpui::kit::with_alpha(colors.text_muted, 42.0 / 255.0);
-        let find_all = kpui::kit::with_alpha(colors.warn, 62.0 / 255.0);
-        let find_active = kpui::kit::with_alpha(colors.warn, 118.0 / 255.0);
-        let bracket_match = kpui::kit::with_alpha(colors.accent, 68.0 / 255.0);
-        let selection = kpui::kit::with_alpha(colors.selection_bg, 190.0 / 255.0);
+        let (selection, selection_inactive, word_occurrence) =
+            selection_palette_for(colors, is_dark);
+        let find_all = kpui::kit::with_alpha(colors.warn, 0.32);
+        let find_active = kpui::kit::with_alpha(colors.warn, 0.54);
+        let bracket_match = kpui::kit::with_alpha(colors.accent, 0.30);
         Ok(Self {
             word_occurrence_bg: intern_bg(setup, word_occurrence)?,
             find_all_bg: intern_bg(setup, find_all)?,
             find_active_bg: intern_bg(setup, find_active)?,
             bracket_match_bg: intern_bg(setup, bracket_match)?,
             selection_bg: intern_bg(setup, selection)?,
+            selection_inactive_bg: intern_bg(setup, selection_inactive)?,
             diagnostic_error: intern_fg(setup, colors.err)?,
             diagnostic_warning: intern_fg(setup, colors.warn)?,
             git_added_bar: intern_gutter_bar(setup, colors.git_a)?,
@@ -68,6 +87,7 @@ impl EditorHighlightStyles {
             find_active_bg: styles.shell.editor.tab_accent,
             bracket_match_bg: styles.shell.editor.selection_bg,
             selection_bg: styles.shell.editor.selection_bg,
+            selection_inactive_bg: styles.shell.editor.row_active,
             diagnostic_error: styles.text.error,
             diagnostic_warning: styles.text.warn,
             git_added_bar: styles.text.git_a,

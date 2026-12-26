@@ -36,10 +36,10 @@ pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<EditorStyles, RegisterError> {
-    let (area, card, surface, lines_col, row, row_active, gutter, code_layer) =
+    let (area, card, surface, lines_col, row, row_active, _gutter, code_layer) =
         register_surfaces(setup, colors)?;
     let t = tabs::register_tabs(setup, colors)?;
-    let (caret, selection_bg, find_bar, fold_slot) = register_extras(setup, colors)?;
+    let (caret, selection_bg, find_bar, _fold_slot) = register_extras(setup, colors)?;
     Ok(EditorStyles {
         area,
         card,
@@ -74,8 +74,6 @@ pub(crate) fn register(
         lines_col,
         row,
         row_active,
-        gutter,
-        fold_slot,
         code_layer,
         caret,
         selection_bg,
@@ -147,12 +145,112 @@ fn register_surfaces(
     Ok((area, card_style, surface, lines_col, row_style, row_active, gutter, code_layer))
 }
 
+/// Pre-registered row geometry styles matching one integer editor font-size tier.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EditorRowTierStyles {
+    pub(crate) row: StyleId,
+    pub(crate) row_active: StyleId,
+    pub(crate) gutter: StyleId,
+    pub(crate) code_layer: StyleId,
+    pub(crate) fold_slot: StyleId,
+    pub(crate) caret: StyleId,
+    pub(crate) sticky_root: StyleId,
+}
+
+/// Registers row, gutter, code layer, fold slot, caret, and sticky-header wrapper for one tier.
+pub(crate) fn register_row_tier(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    row_h: f32,
+    font_px: Px,
+) -> Result<EditorRowTierStyles, RegisterError> {
+    let sp = tokens::spacing();
+    let clip = OverflowAxes::all(Overflow::Clip);
+    let row_style = text_surface_sized(
+        setup,
+        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
+        Color::TRANSPARENT,
+        colors.text_body,
+        font_px,
+    )?;
+    let row_active = text_surface_sized(
+        setup,
+        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
+        colors.active_line,
+        colors.text_body,
+        font_px,
+    )?;
+    let gutter = text_surface_sized(
+        setup,
+        row(fixed(54.0), fixed(row_h), Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)), AlignItems::Center).with_justify_content(JustifyContent::End),
+        Color::TRANSPARENT,
+        colors.gutter_dim,
+        font_px,
+    )?;
+    let code_layer = text_surface_sized(
+        setup,
+        row(grow_min_zero(), fixed(row_h), Edges::new(Px(0.0), sp.s16(), Px(0.0), sp.s6()), AlignItems::Center).with_overflow(clip),
+        Color::TRANSPARENT,
+        colors.text_body,
+        font_px,
+    )?;
+    let fold_slot = container(
+        setup,
+        row(fixed(14.0), fixed(row_h), no_padding(), AlignItems::Center)
+            .with_justify_content(JustifyContent::Center),
+        Color::TRANSPARENT,
+        colors.gutter_dim,
+        tokens::font_scale().sm(),
+    )?;
+    let caret = container(
+        setup,
+        column(fixed(2.0), fixed((row_h - 2.0).max(12.0)), no_padding(), AlignItems::Stretch),
+        colors.accent,
+        colors.accent,
+        font_px,
+    )?;
+    let sticky_root = intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch)
+                    .with_overflow(clip),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.card))
+                    .with_border_color(ColorVal::literal(colors.divider))
+                    .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0))),
+            ),
+    )?;
+    Ok(EditorRowTierStyles {
+        row: row_style,
+        row_active,
+        gutter,
+        code_layer,
+        fold_slot,
+        caret,
+        sticky_root,
+    })
+}
+
 /// Registers an editor surface style with the declarative text I-beam cursor.
 fn text_surface(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     layout: kpui::prelude::LayoutStyle,
     background: Color,
     foreground: Color,
+) -> Result<StyleId, RegisterError> {
+    text_surface_sized(setup, layout, background, foreground, Px(tokens::CODE_FONT))
+}
+
+/// Registers an editor surface style with an explicit monospace font size and text I-beam cursor.
+fn text_surface_sized(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: kpui::prelude::LayoutStyle,
+    background: Color,
+    foreground: Color,
+    font_px: Px,
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
@@ -162,7 +260,7 @@ fn text_surface(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(background))
                     .with_foreground(ColorVal::literal(foreground))
-                    .with_font_size(Px(tokens::CODE_FONT))
+                    .with_font_size(font_px)
                     .with_font_family(kpui::style::FontFamily::Mono),
             )
             .with_cursor(CursorIcon::Text),

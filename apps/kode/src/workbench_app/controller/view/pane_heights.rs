@@ -49,10 +49,8 @@ impl CommittedPaneHeights {
         changed
     }
 
-    /// Computes full visible editor line count from committed `kode/editor/surface` height.
-    ///
-    /// Divides by the actual rendered row height (`22.0px`, never the stale `25.0px` constant)
-    /// so every visible row fills 100% of the editor card with zero trailing blank space.
+    /// Computes full visible editor line count from committed `kode/editor/surface` height
+    /// using the default compact `16.0px` row height.
     #[must_use]
     pub(crate) fn editor_visible_lines(
         self,
@@ -60,9 +58,31 @@ impl CommittedPaneHeights {
         drawer: DrawerMode,
         diff_toolbar: bool,
     ) -> u64 {
+        self.editor_visible_lines_with_row_height(
+            viewport_height,
+            drawer,
+            diff_toolbar,
+            EDITOR_ACTUAL_ROW_HEIGHT_PX,
+        )
+    }
+
+    /// Computes full visible editor line count for a live font-tier row height in logical pixels.
+    #[must_use]
+    pub(crate) fn editor_visible_lines_with_row_height(
+        self,
+        viewport_height: f32,
+        drawer: DrawerMode,
+        diff_toolbar: bool,
+        row_height_px: f32,
+    ) -> u64 {
         if drawer == DrawerMode::FullBody || !viewport_height.is_finite() {
             return 0;
         }
+        let row_h = if row_height_px.is_finite() && row_height_px > 0.0 {
+            row_height_px
+        } else {
+            EDITOR_ACTUAL_ROW_HEIGHT_PX
+        };
         let inner_px = self
             .editor_surface_px
             .filter(|h| h.is_finite() && *h > EDITOR_SURFACE_PADDING_PX)
@@ -87,7 +107,7 @@ impl CommittedPaneHeights {
                     + diff_extra;
                 (viewport_height - reserved).max(0.0)
             });
-        let win = UniformList::new(100_000, Px(EDITOR_ACTUAL_ROW_HEIGHT_PX))
+        let win = UniformList::new(100_000, Px(row_h))
             .with_overscan(0)
             .window(Some(Px(inner_px)), Px(0.0), 1);
         win.range().len() as u64
@@ -281,6 +301,23 @@ mod tests {
         assert_eq!(
             heights.side_panel_visible_rows(heights.outline_px, 820.0, DrawerMode::Hidden, false, 40.0, 26.0),
             10
+        );
+    }
+
+    #[test]
+    fn editor_visible_lines_scales_with_font_tier_row_height() {
+        let committed = CommittedPaneHeights {
+            editor_surface_px: Some(720.0),
+            ..CommittedPaneHeights::default()
+        };
+        assert_eq!(
+            committed.editor_visible_lines_with_row_height(820.0, DrawerMode::Hidden, false, 16.0),
+            45
+        );
+        // 712px inner height / 22px = 32 full rows + 1 peeking bottom row.
+        assert_eq!(
+            committed.editor_visible_lines_with_row_height(820.0, DrawerMode::Hidden, false, 22.0),
+            33
         );
     }
 }

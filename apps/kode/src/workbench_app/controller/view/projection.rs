@@ -118,7 +118,12 @@ impl KodeWorkbench {
             self.explorer_projection(viewport.height.0, drawer, diff_toolbar, panes.explorer);
         let (outline, outline_total) =
             self.outline_projection(viewport.height.0, drawer, diff_toolbar, panes.outline);
-        let visible_lines = self.pane_heights.editor_visible_lines(viewport.height.0, drawer, diff_toolbar);
+        let visible_lines = self.pane_heights.editor_visible_lines_with_row_height(
+            viewport.height.0,
+            drawer,
+            diff_toolbar,
+            self.editor_row_height_px(),
+        );
         let (editor_lines, editor_error, sticky_headers, selected_chars) = self.project_editor_slice(
             active, &active_path, clamped_scroll_line, visible_lines, &view_state, viewport.width.0,
         );

@@ -126,20 +126,26 @@ pub(super) fn handle_platform_event_without_w9(state: &mut WorkbenchState, event
             editor::handle_clipboard_write_result(state, window.raw(), *succeeded)
         }
         PlatformEvent::Focused { focused: false, .. } => {
+            state.shell.window_focused = false;
             state.shell.w6.branch_alt_held = false;
             esc_double_shift::note_non_shift_activity(state);
             ime::clear_ime_state(state, None);
             let (w10_cancel, _) = chrome_shortcuts::cancel_w10_on_blur(state);
             editor::handle_focus_lost_auto_save(state);
-            wheel::handle_pointer_lifecycle(state, event) || w10_cancel
+            let _ = wheel::handle_pointer_lifecycle(state, event) || w10_cancel;
+            true
         }
         PlatformEvent::PointerCaptureLost { .. } => {
             let (w10_cancel, _) = chrome_shortcuts::cancel_w10_on_blur(state);
             wheel::handle_pointer_lifecycle(state, event) || w10_cancel
         }
+        PlatformEvent::Focused { focused: true, .. } => {
+            state.shell.window_focused = true;
+            let _ = wheel::handle_pointer_lifecycle(state, event);
+            true
+        }
         PlatformEvent::PointerMoved { .. }
-        | PlatformEvent::PointerLeft { .. }
-        | PlatformEvent::Focused { .. } => wheel::handle_pointer_lifecycle(state, event),
+        | PlatformEvent::PointerLeft { .. } => wheel::handle_pointer_lifecycle(state, event),
         PlatformEvent::PointerWheel { delta, .. } if !has_blocking_overlay(state) => {
             esc_double_shift::note_non_shift_activity(state);
             wheel::handle_wheel_delta(state, delta.y.0)

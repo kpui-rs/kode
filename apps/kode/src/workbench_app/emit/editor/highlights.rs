@@ -100,12 +100,27 @@ impl HighlightBudget {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LineOverlayRanges<'a> {
     pub(crate) selection: Option<(u64, u64)>,
+    pub(crate) selection_focused: bool,
     pub(crate) word_occurrence: Option<&'a str>,
     pub(crate) find_matches: &'a [(u64, u64)],
     pub(crate) active_find: Option<(u64, u64)>,
     pub(crate) bracket_pair: Option<(u64, u64)>,
     pub(crate) diagnostics: &'a [ProblemItemView],
     pub(crate) active_path: &'a str,
+}
+
+impl LineOverlayRanges<'_> {
+    /// Returns highlight styles selecting active vs unfocused selection fill.
+    const fn effective_styles(self, styles: &EditorHighlightStyles) -> EditorHighlightStyles {
+        if self.selection_focused {
+            *styles
+        } else {
+            EditorHighlightStyles {
+                selection_bg: styles.selection_inactive_bg,
+                ..*styles
+            }
+        }
+    }
 }
 
 /// Composes deterministic, non-overlapping background bands and prioritized diagnostic decorations.
@@ -262,7 +277,8 @@ pub(crate) fn compute_slice_highlights(
             });
         }
     }
-    compose_line_highlights(slice_text, &raw, styles, budget)
+    let effective_styles = overlays.effective_styles(styles);
+    compose_line_highlights(slice_text, &raw, &effective_styles, budget)
 }
 
 /// Splits already-composed highlights cleanly across a caret byte offset.

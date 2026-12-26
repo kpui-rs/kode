@@ -249,8 +249,7 @@ pub(crate) fn emit_scrollbar(
     visible_lines: usize,
     total_lines: usize,
 ) {
-    use crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
-    let row_h = f64::from(EDITOR_ACTUAL_ROW_HEIGHT_PX);
+    let row_h = f64::from(context.editor_font_tier.row_height_px.max(12.0));
     let track_h_f64 = (visible_lines.max(1) as f64 * row_h).max(24.0);
     let max_scroll_px = (total_lines.saturating_sub(visible_lines.max(1)) as f64) * row_h;
     let current_scroll_px = ((first_line as f64) * row_h

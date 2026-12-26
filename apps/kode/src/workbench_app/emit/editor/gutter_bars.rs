@@ -243,6 +243,7 @@ mod tests {
             find_active_bg: StyleId(2),
             bracket_match_bg: StyleId(3),
             selection_bg: StyleId(4),
+            selection_inactive_bg: StyleId(10),
             diagnostic_error: StyleId(5),
             diagnostic_warning: StyleId(6),
             git_added_bar: StyleId(7),

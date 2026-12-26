@@ -9,6 +9,7 @@ mod frame;
 mod git_diff;
 mod settings_styles;
 
+pub(crate) use self::editor::register_row_tier;
 pub(crate) use self::git_diff::GitDiffStyles;
 pub(crate) use self::settings_styles::SettingsStyles;
 
@@ -104,8 +105,6 @@ pub(crate) struct EditorStyles {
     pub(crate) lines_col: StyleId,
     pub(crate) row: StyleId,
     pub(crate) row_active: StyleId,
-    pub(crate) gutter: StyleId,
-    pub(crate) fold_slot: StyleId,
     pub(crate) code_layer: StyleId,
     pub(crate) caret: StyleId,
     pub(crate) selection_bg: StyleId,

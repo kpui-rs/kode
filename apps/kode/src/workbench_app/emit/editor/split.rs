@@ -324,14 +324,16 @@ fn emit_pane_lines(
     hl_styles: &EditorHighlightStyles,
     hl_budget: &mut HighlightBudget,
 ) {
-    let row_budget = context.view.pane_heights.editor_visible_lines(
+    let row_budget = context.view.pane_heights.editor_visible_lines_with_row_height(
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,
+        context.editor_font_tier.row_height_px,
     ) as usize;
     let word_occurrence = super::word_highlight::active_word_under_caret(pane.lines, pane.cursor_line);
     let overlays = LineOverlayRanges {
         selection: pane.selection,
+        selection_focused: context.shell.window_focused && pane.focused,
         word_occurrence: word_occurrence.as_deref(),
         find_matches: pane.find_matches,
         active_find: pane.active_find,
@@ -394,14 +396,14 @@ struct PaneRowEmission<'a> {
 
 fn emit_pane_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: PaneRowEmission<'_>) {
     let row_style = if row.active {
-        context.styles.shell.editor.row_active
+        context.editor_font_tier.row_active
     } else {
-        context.styles.shell.editor.row
+        context.editor_font_tier.row
     };
     writer.begin_container(row.node, row_style);
     writer.container(
         row.node.child(1),
-        context.styles.shell.editor.gutter,
+        context.editor_font_tier.gutter,
         |writer| {
             if let Some(status) = row.git_status {
                 emit_gutter_bar(writer, row.node.child(7), status, row.hl_styles);
@@ -419,12 +421,12 @@ fn emit_pane_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Pane
     );
     writer.container(
         row.node.child(3),
-        context.styles.shell.editor.code_layer,
+        context.editor_font_tier.code_layer,
         |writer| {
             let caret_hl = row.local_cursor.filter(|_| row.active).map(|byte| {
                 TextHighlight::caret(
                     snap_caret_byte(row.text, byte) as u32,
-                    context.styles.shell.editor.caret,
+                    context.editor_font_tier.caret,
                 )
             });
             if row.text.is_empty() {

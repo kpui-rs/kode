@@ -19,20 +19,36 @@ use crate::workbench_app::font_metrics::mono_cell_width_px;
 
 /// Maximum bytes read from a single logical line when computing `RowXLayout` hit-test geometry.
 const MAX_ROW_X_LINE_BYTES: u64 = 16 * 1024;
-/// Canonical logical height of one editor visual row.
-pub(crate) const DEFAULT_EDITOR_ROW_HEIGHT_PX: f64 = EDITOR_ACTUAL_ROW_HEIGHT_PX as f64;
 
 impl KodeWorkbench {
-    /// Builds `RowMetrics` aligned with Kode's active DirectWrite-measured monospace advance.
+    /// Builds `RowMetrics` aligned with Kode's active DirectWrite-measured monospace advance
+    /// and live font-tier row height.
     #[must_use]
     pub(crate) fn editor_row_metrics(&self, wrap_columns: Option<usize>) -> RowMetrics {
         RowMetrics {
-            line_height_px: DEFAULT_EDITOR_ROW_HEIGHT_PX,
+            line_height_px: f64::from(self.editor_row_height_px()),
             cell_width_px: f64::from(mono_cell_width_px(
                 crate::workbench_app::chrome::tokens::CODE_FONT,
             )),
             tab_width: 4,
             wrap_columns,
+        }
+    }
+
+    /// Returns the active editor visual row height in logical pixels, falling back to `16.0px`.
+    #[must_use]
+    pub(crate) fn editor_row_height_px(&self) -> f32 {
+        if self.editor_row_height_px.is_finite() && self.editor_row_height_px > 0.0 {
+            self.editor_row_height_px
+        } else {
+            EDITOR_ACTUAL_ROW_HEIGHT_PX
+        }
+    }
+
+    /// Updates the live editor visual row height from the active `editor.fontSize` tier.
+    pub(crate) fn set_editor_row_height_px(&mut self, row_height_px: f32) {
+        if row_height_px.is_finite() && row_height_px > 0.0 {
+            self.editor_row_height_px = row_height_px;
         }
     }
 
@@ -73,7 +89,7 @@ impl KodeWorkbench {
         viewport_width_px: f64,
     ) -> ScrollMetrics {
         let total_rows = self.active_line_count().max(1);
-        let lh = DEFAULT_EDITOR_ROW_HEIGHT_PX;
+        let lh = f64::from(self.editor_row_height_px());
         let vh = (visible_lines.max(1) as f64) * lh;
         ScrollMetrics {
             total_rows,

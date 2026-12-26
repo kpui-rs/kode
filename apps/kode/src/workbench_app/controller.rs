@@ -110,6 +110,7 @@ pub(crate) struct KodeWorkbench {
     visible_lines: u64,
     visible_cols: usize,
     last_terminal_rows: usize,
+    editor_row_height_px: f32,
     pane_heights: CommittedPaneHeights,
     w8: workspace_dialog_state::Wave8ControllerState,
     startup: startup::StartupHydrationState,
@@ -172,6 +173,7 @@ impl KodeWorkbench {
             visible_lines: 24,
             visible_cols: 60,
             last_terminal_rows: 24,
+            editor_row_height_px: crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX,
             pane_heights: CommittedPaneHeights::default(),
         };
         if eager_sync {

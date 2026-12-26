@@ -22,6 +22,8 @@ pub(crate) mod tabs;
 pub(crate) mod welcome_page;
 pub(crate) mod word_highlight;
 #[cfg(test)]
+mod tests_p7w1_hotfix;
+#[cfg(test)]
 mod tests_wp_h10a;
 
 #[allow(unused_imports, reason = "Find/Replace overlay hooks")]
@@ -201,11 +203,16 @@ pub(crate) fn emit_code_with_overlays(
         }
     }
     let lines_node = node.child(10);
-    sticky_scroll::emit_sticky_headers(writer, context, node, &context.view.sticky_headers);
     writer.container(
         lines_node,
         context.styles.shell.editor.lines_col,
         |writer| {
+            sticky_scroll::emit_sticky_headers(
+                writer,
+                context,
+                lines_node,
+                &context.view.sticky_headers,
+            );
             if !context.view.has_active_document {
                 let hint = crate::workbench_app::i18n::tr("editor-empty-hint");
                 writer.text_styled(lines_node.child(1), context.styles.text.dim, &hint);
@@ -215,11 +222,7 @@ pub(crate) fn emit_code_with_overlays(
                 let empty = crate::workbench_app::i18n::tr("editor-empty-file");
                 writer.text_styled(lines_node.child(3), context.styles.text.dim, &empty);
             } else {
-                let row_budget = context.view.pane_heights.editor_visible_lines(
-                    context.viewport.height.0,
-                    context.drawer,
-                    context.diff_toolbar,
-                ) as usize;
+                let row_budget = editor_row_budget(context);
                 let (ranges, folds) = build_doc_folds(context);
                 let mut emitted_rows = 0_usize;
                 for line in &context.view.editor_lines {
@@ -257,6 +260,21 @@ pub(crate) fn emit_code_with_overlays(
     writer.end();
 }
 
+/// Returns remaining scrollable line budget after reserving pinned sticky headers.
+fn editor_row_budget(context: &RenderContext<'_>) -> usize {
+    let total = context.view.pane_heights.editor_visible_lines_with_row_height(
+        context.viewport.height.0,
+        context.drawer,
+        context.diff_toolbar,
+        context.editor_font_tier.row_height_px,
+    ) as usize;
+    if total == 0 {
+        0
+    } else {
+        total.saturating_sub(context.view.sticky_headers.len()).max(1)
+    }
+}
+
 /// Emits active gutter diff popover and floating Find card strictly after chrome strips.
 fn emit_editor_overlays_after_strips(
     writer: &mut SlotWriter,
@@ -287,6 +305,7 @@ fn emit_line(
     let word_occurrence = word_highlight::resolve_caret_word_for_emission(context, overlay.selection);
     let line_overlays = LineOverlayRanges {
         selection: overlay.selection,
+        selection_focused: context.shell.window_focused,
         word_occurrence: word_occurrence.as_deref(),
         find_matches: overlay.find_matches,
         active_find: overlay.active_find,
@@ -350,14 +369,14 @@ fn active_caret_offset(line: &EditorLineView, byte_start: usize, byte_end: usize
 /// Emits a single 22px editor row with gutter, Git bar, syntax spans, highlights, and caret bar.
 fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: RowEmission<'_>) {
     let row_style = if row.active {
-        context.styles.shell.editor.row_active
+        context.editor_font_tier.row_active
     } else {
-        context.styles.shell.editor.row
+        context.editor_font_tier.row
     };
     writer.begin_container(row.node, row_style);
     writer.container(
         row.node.child(1),
-        context.styles.shell.editor.gutter,
+        context.editor_font_tier.gutter,
         |writer| {
             if let Some(status) = row.git_status { gutter_bars::emit_gutter_bar(writer, row.node.child(7), status, row.hl_styles); }
             if context.shell.w6.blame_visible && let Some((_, info, now_secs)) = context.shell.w6.blame_lines.iter().find(|(ln, _, _)| *ln == row.line_number) {
@@ -380,19 +399,19 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
                         line_number: row.line_number,
                         collapsed,
                         end_line,
-                        fold_slot_style: context.styles.shell.editor.fold_slot,
+                        fold_slot_style: context.editor_font_tier.fold_slot,
                         icon_style: context.editor_font_tier.gutter_dim,
                         toggle_route: context.routes.w10.toggle_editor_fold,
                     },
                 );
             } else {
                 // Reserve fixed chevron slot width so line numbers align vertically to the pixel.
-                writer.begin_container(row.node.child(8), context.styles.shell.editor.fold_slot);
+                writer.begin_container(row.node.child(8), context.editor_font_tier.fold_slot);
                 writer.end();
             }
         },
     );
-    writer.container(row.node.child(3), context.styles.shell.editor.code_layer, |writer| {
+    writer.container(row.node.child(3), context.editor_font_tier.code_layer, |writer| {
         emit_row_code_layer(writer, context, &row);
     });
     writer.end();
@@ -401,7 +420,7 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
 /// Emits code text, primary + secondary carets, inline IME preedit, and optional collapsed fold pill.
 fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>) {
     if !ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) {
-        let carets = collect_row_caret_highlights(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.styles.shell.editor.caret);
+        let carets = collect_row_caret_highlights(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, context.editor_font_tier.caret);
         if row.text.is_empty() {
             writer.text_static(row.node.child(4), context.editor_font_tier.syntax.body, "");
             if !carets.is_empty() { writer.text_highlights(&carets); }
