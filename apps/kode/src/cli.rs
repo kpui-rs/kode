@@ -7,7 +7,7 @@
 mod server;
 pub(crate) use server::{SingleInstanceServer, csprng_instance_token};
 
-use std::fmt::Write as _;
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
