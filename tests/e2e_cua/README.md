@@ -15,6 +15,10 @@ pwsh tests/e2e_cua/run-e2e.ps1 -Exe <path\to\kode.exe> -Backend gpu -Cases E2E-0
 
 # Custom report directory (defaults to %TEMP%\kode-e2e-<run_id>\report)
 pwsh tests/e2e_cua/run-e2e.ps1 -Exe <path\to\kode.exe> -OutDir <report_dir>
+
+# One-click foreground Microsoft Pinyin IME (IM-01..08, GT-05) + MS-01 + E2E-07 sweep
+# Cleanly prints SKIP(locked) and exits 0 if the desktop is locked; restores IME/cursor on exit.
+pwsh tests/e2e_cua/ime_foreground.ps1 -Exe <path\to\kode.exe> -Backend gpu
 ```
 
 ## Mandatory Safety Guarantees
