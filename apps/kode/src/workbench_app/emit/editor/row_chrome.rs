@@ -163,13 +163,21 @@ pub(super) fn snap_caret_byte(text: &str, cursor_byte: usize) -> usize {
     if idx == 0 { 0 } else { bounds[idx - 1] }
 }
 
+/// Caret style IDs for `"line"`, `"block"`, and `"underline"` modes (`CR-06`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CaretStyleSet {
+    pub(super) line: StyleId,
+    pub(super) block: StyleId,
+    pub(super) underline: StyleId,
+}
+
 /// Emits caret highlights using the configured cursor style (`"line" | "block" | "underline"`, `CR-06`).
 pub(super) fn collect_row_caret_highlights_styled(
     text: &str,
     local_cursor: Option<usize>,
     slice_start_doc: u64,
     extra_doc_carets: &[u64],
-    caret_style: StyleId,
+    styles: CaretStyleSet,
     cursor_style_mode: &str,
 ) -> Vec<kpui::prelude::TextHighlight> {
     let mut out = Vec::new();
@@ -185,18 +193,25 @@ pub(super) fn collect_row_caret_highlights_styled(
             if let Some(&next_b) = bounds.get(idx)
                 && next_b > snapped
             {
-                let kind = if cursor_style_mode == "block" {
-                    kpui::types::text_highlight::TextHighlightKind::Background
+                let style = if cursor_style_mode == "block" {
+                    styles.block
                 } else {
-                    kpui::types::text_highlight::TextHighlightKind::Underline
+                    styles.underline
                 };
-                kpui::prelude::TextHighlight::new_checked(snapped as u32, next_b as u32, caret_style, kind)
-                    .unwrap_or_else(|_| kpui::prelude::TextHighlight::caret(snapped as u32, caret_style))
+                // Both modes use `Background` so Block is translucent and Underline draws a crisp
+                // `2px` solid bottom border without disappearing on thin DPI rounding.
+                kpui::prelude::TextHighlight::new_checked(
+                    snapped as u32,
+                    next_b as u32,
+                    style,
+                    kpui::types::text_highlight::TextHighlightKind::Background,
+                )
+                .unwrap_or_else(|_| kpui::prelude::TextHighlight::caret(snapped as u32, styles.line))
             } else {
-                kpui::prelude::TextHighlight::caret(snapped as u32, caret_style)
+                kpui::prelude::TextHighlight::caret(snapped as u32, styles.line)
             }
         } else {
-            kpui::prelude::TextHighlight::caret(snapped as u32, caret_style)
+            kpui::prelude::TextHighlight::caret(snapped as u32, styles.line)
         };
         out.push(hl);
     };
@@ -270,16 +285,21 @@ mod tests {
     #[test]
     fn cursor_style_modes_emit_caret_block_and_underline_highlights() {
         use kpui::types::text_highlight::TextHighlightKind;
-        let line = collect_row_caret_highlights_styled("abc", Some(1), 0, &[], StyleId(1), "line");
-        assert_eq!(line[0].kind(), TextHighlightKind::Caret);
-        let block = collect_row_caret_highlights_styled("abc", Some(1), 0, &[], StyleId(1), "block");
-        assert_eq!(block[0].kind(), TextHighlightKind::Background);
+        let styles = CaretStyleSet {
+            line: StyleId(1),
+            block: StyleId(2),
+            underline: StyleId(3),
+        };
+        let line = collect_row_caret_highlights_styled("abc", Some(1), 0, &[], styles, "line");
+        assert_eq!((line[0].kind(), line[0].style()), (TextHighlightKind::Caret, styles.line));
+        let block = collect_row_caret_highlights_styled("abc", Some(1), 0, &[], styles, "block");
+        assert_eq!((block[0].kind(), block[0].style()), (TextHighlightKind::Background, styles.block));
         assert_eq!((block[0].start_byte(), block[0].end_byte()), (1, 2));
-        let under = collect_row_caret_highlights_styled("hé", Some(1), 0, &[], StyleId(1), "underline");
-        assert_eq!(under[0].kind(), TextHighlightKind::Underline);
+        let under = collect_row_caret_highlights_styled("hé", Some(1), 0, &[], styles, "underline");
+        assert_eq!((under[0].kind(), under[0].style()), (TextHighlightKind::Background, styles.underline));
         assert_eq!((under[0].start_byte(), under[0].end_byte()), (1, 3));
         // End-of-line safely falls back to a vertical caret bar so cursor stays visible.
-        let eol = collect_row_caret_highlights_styled("abc", Some(3), 0, &[], StyleId(1), "block");
-        assert_eq!(eol[0].kind(), TextHighlightKind::Caret);
+        let eol = collect_row_caret_highlights_styled("abc", Some(3), 0, &[], styles, "block");
+        assert_eq!((eol[0].kind(), eol[0].style()), (TextHighlightKind::Caret, styles.line));
     }
 }

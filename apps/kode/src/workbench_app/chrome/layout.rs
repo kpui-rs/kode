@@ -107,6 +107,8 @@ pub(crate) struct EditorStyles {
     pub(crate) row_active: StyleId,
     pub(crate) code_layer: StyleId,
     pub(crate) caret: StyleId,
+    pub(crate) caret_block: StyleId,
+    pub(crate) caret_underline: StyleId,
     pub(crate) selection_bg: StyleId,
     pub(crate) find_bar: StyleId,
     pub(crate) indent_guide: StyleId,
