@@ -77,6 +77,16 @@ pub(super) fn handle_wheel_delta_with_ctx(
     ctx: &EventCtx<'_>,
     delta_y: f32,
 ) -> bool {
+    if let Some(pos) = ctx.last_pointer_position() {
+        state.shell.w6.last_pointer_pos = Some(pos);
+    }
+    let overlay_wheel = PlatformEvent::PointerWheel {
+        window: state.window_id,
+        delta: Point::new(Px(0.0), Px(delta_y)),
+    };
+    if let Some(handled) = super::overlay_dispatch::try_handle_topmost_overlay(state, &overlay_wheel) {
+        return handled;
+    }
     let Some(delta) = wheel_delta_to_lines(delta_y) else {
         return false;
     };
@@ -127,6 +137,13 @@ pub(super) fn handle_wheel_delta(state: &mut WorkbenchState, delta_y: f32) -> bo
 
 /// Scrolls whichever region was last resolved via committed bounds (or the active center surface).
 pub(super) fn handle_wheel_scroll(state: &mut WorkbenchState, delta: i64) -> bool {
+    let overlay_wheel = PlatformEvent::PointerWheel {
+        window: state.window_id,
+        delta: Point::new(Px(0.0), Px(-(delta as f32) * 40.0)),
+    };
+    if let Some(handled) = super::overlay_dispatch::try_handle_topmost_overlay(state, &overlay_wheel) {
+        return handled;
+    }
     let (diff_active, has_preview) = match state.controller.try_borrow() {
         Ok(c) => (c.is_diff_toolbar_active(), c.has_preview_snapshot()),
         Err(_) => return false,
