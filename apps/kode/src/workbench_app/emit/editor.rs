@@ -21,10 +21,13 @@ mod split_bridge;
 pub(crate) mod sticky_scroll;
 pub(crate) mod tab_menu;
 pub(crate) mod tabs;
+pub(crate) mod visible_lines;
 pub(crate) mod welcome_page;
 pub(crate) mod word_highlight;
 #[cfg(test)]
 mod tests_p7w1_hotfix;
+#[cfg(test)]
+mod tests_p9w2;
 #[cfg(test)]
 mod tests_wp_h10a;
 
@@ -43,7 +46,8 @@ use self::helpers::{
 pub(crate) use self::helpers::{editor_columns_for, resolve_line_scroll_col};
 pub(crate) use self::highlight_styles::EditorHighlightStyles;
 use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
-use self::row_chrome::{build_doc_folds, emit_editor_chrome_strips};
+use self::decorations::emit_column_ruler;
+use self::row_chrome::emit_editor_chrome_strips;
 #[cfg(test)]
 pub(crate) use self::tabs::{fit_tab_label_chars, visible_tab_window};
 pub(crate) use self::tabs::hidden_tabs;
@@ -218,35 +222,18 @@ pub(crate) fn emit_code_with_overlays(
                 let empty = crate::workbench_app::i18n::tr("editor-empty-file");
                 writer.text_styled(lines_node.child(3), context.styles.text.dim, &empty);
             } else {
-                let row_budget = editor_row_budget(context);
-                let (ranges, folds) = build_doc_folds(context);
-                let vis_texts: Vec<&str> = context.view.editor_lines.iter().filter(|l| !folds.is_line_hidden(l.number as usize)).map(|l| l.text.as_str()).collect();
-                let cursor_vis_idx = context.view.editor_lines.iter().filter(|l| !folds.is_line_hidden(l.number as usize)).position(|l| l.number == context.view.cursor_line).unwrap_or(0);
-                let guides = folding_minimap::compute_indent_guides(&vis_texts, cursor_vis_idx, usize::from(context.tab_spaces.max(1)));
-                let (mut emitted_rows, mut vis_idx) = (0_usize, 0_usize);
-                for line in &context.view.editor_lines {
-                    let doc_line = line.number as usize;
-                    if folds.is_line_hidden(doc_line) { continue; }
-                    if row_budget > 0 && emitted_rows >= row_budget { break; }
-                    let remaining = if row_budget > 0 { row_budget.saturating_sub(emitted_rows) } else { usize::MAX };
-                    let chevron = folds.chevron_range_for(doc_line, &ranges);
-                    let row_guides = guides.get(vis_idx).map_or(&[][..], Vec::as_slice);
-                    let emitted = emit_line(writer, context, line, lines_node, remaining, overlay, hl_styles, &mut hl_budget, chevron, row_guides, cell_w);
-                    emitted_rows = emitted_rows.saturating_add(emitted);
-                    vis_idx += 1;
-                }
+                visible_lines::emit_visible_lines(writer, context, lines_node, overlay, hl_styles, &mut hl_budget, cell_w);
             }
         },
     );
-    let surface_h = (context.view.pane_heights.editor_visible_lines_with_row_height(context.viewport.height.0, context.drawer, context.diff_toolbar, context.editor_font_tier.row_height_px) as f32 * context.editor_font_tier.row_height_px.max(12.0)).max(0.0);
-    decorations::emit_column_ruler(writer, context, node, surface_h, context.view.editor_scroll_col, cell_w);
+    let surface_h = (editor_row_budget(context) as f32 * context.editor_font_tier.row_height_px.max(12.0)).max(0.0);
+    emit_column_ruler(writer, context, node, surface_h, context.view.editor_scroll_col, cell_w);
     emit_editor_chrome_strips(writer, context, node);
     emit_editor_overlays_after_strips(writer, context, node, overlay);
     writer.end();
 }
-
 /// Returns remaining scrollable line budget after reserving pinned sticky headers.
-fn editor_row_budget(context: &RenderContext<'_>) -> usize {
+pub(crate) fn editor_row_budget(context: &RenderContext<'_>) -> usize {
     let total = context.view.pane_heights.editor_visible_lines_with_row_height(
         context.viewport.height.0,
         context.drawer,

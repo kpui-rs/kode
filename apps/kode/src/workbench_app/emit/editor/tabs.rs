@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! `32px` underline tab bar emission with `2px` focus/inactive indicators, edge fades, and toggles.
+//! Flat IDEA `36px` tab bar emission with `3px` active accent indicator, edge fades, and toggles.
 
 mod window;
 
@@ -22,63 +22,29 @@ use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::TabView;
 use crate::workbench_app::tabs_state::PreviewMode;
 
-/// Semantic key prefix for the active tab's bottom `2px` underline indicator.
+/// Semantic key prefix for the active tab's bottom `3px` accent indicator.
 pub(crate) const TAB_UNDERLINE_CHILD: u64 = 1;
+/// Height of IDEA's solid active-tab bottom accent bar.
+pub(crate) const TAB_ACTIVE_INDICATOR_HEIGHT_PX: f32 = 3.0;
 /// Semantic key prefix for the `24px` left/right edge fade slots.
 pub(crate) const TAB_FADE_LEFT_KEY: u64 = 999_991;
 pub(crate) const TAB_FADE_RIGHT_KEY: u64 = 999_992;
 /// Semantic key prefix for the Markdown 3-icon `[Source | Split | Preview]` segmented track.
 pub(crate) const PREVIEW_SEG_TRACK_KEY: u64 = 10;
 
-/// Emits the complete `32px` tab bar: `[<][>] | tabs + 24px fade | [v] [Src|Split|Prev] [+] [split]`.
+/// Emits the flat IDEA `36px` tab bar: `tabs + 24px fade | [v] [Src|Split|Prev] [+] [split]`.
+///
+/// Back/Forward navigation stays bound to `Alt+Left` / `Alt+Right` and the Navigate menu,
+/// so the rail starts cleanly with the first tab like `idea-ref-4-main-shell.png`.
 pub(super) fn emit_tabbar_v5(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let tab_ui = &context.shell.w6.tabs_ui;
-    let can_back = tab_ui.nav_history.can_go_back();
-    let can_fwd = tab_ui.nav_history.can_go_forward();
     writer.begin_container(node, context.styles.shell.editor.tabbar);
     let tabbar_a11y = tr("editor-tabbar-a11y");
     writer.a11y(SemanticRole::Tab, &tabbar_a11y);
     {
-        emit_history_nav(writer, context, node.child(20), (can_back, can_fwd));
-        writer.begin_container(node.child(21), context.styles.shell.editor.tab_divider);
-        writer.end();
         emit_tab_rail(writer, context, node.child(1), true);
         emit_tab_actions(writer, context, node.child(2));
     }
     writer.end();
-}
-
-fn emit_history_nav(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    enabled: (bool, bool),
-) {
-    let (can_back, can_fwd) = enabled;
-    let back_style = if can_back {
-        context.styles.shell.editor.tab_nav_btn
-    } else {
-        context.styles.shell.editor.tab_nav_btn_disabled
-    };
-    let fwd_style = if can_fwd {
-        context.styles.shell.editor.tab_nav_btn
-    } else {
-        context.styles.shell.editor.tab_nav_btn_disabled
-    };
-    let back_fg = if can_back {
-        context.styles.text.muted
-    } else {
-        context.styles.text.dim
-    };
-    let fwd_fg = if can_fwd {
-        context.styles.text.muted
-    } else {
-        context.styles.text.dim
-    };
-    let back_lbl = tr("common-back");
-    icon_button_a11y(writer, node.child(1), back_style, IconId::ArrowLeft, back_fg, command_action(context, Command::TabHistoryBack), (SemanticRole::Button, &back_lbl));
-    let fwd_lbl = tr("common-forward");
-    icon_button_a11y(writer, node.child(2), fwd_style, IconId::ArrowRight, fwd_fg, command_action(context, Command::TabHistoryForward), (SemanticRole::Button, &fwd_lbl));
 }
 
 /// Emits visible tabs separated by `1x16` dividers (hidden next to active/hovered) and edge fades.
@@ -248,7 +214,7 @@ fn emit_markdown_preview_toggle(
     );
 }
 
-/// Emits one tab with a `2.0px` bottom `tab_underline`, italic preview, and pinned/dirty slot.
+/// Emits one tab with a `3.0px` solid bottom accent indicator, italic preview, and pinned/dirty slot.
 pub(super) fn emit_tab_in_pane(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -319,7 +285,7 @@ pub(super) fn emit_tab_in_pane(
             );
         },
     );
-    // Bottom 2.0px tab_underline: 100% accent when pane focused, 50% dimmed when inactive.
+    // Bottom 3.0px IDEA accent bar: 100% accent when pane focused, 50% dimmed when inactive.
     let underline = if is_active && pane_focused {
         context.styles.shell.editor.tab_accent
     } else if is_active {
@@ -328,6 +294,15 @@ pub(super) fn emit_tab_in_pane(
         context.styles.shell.editor.tab_accent_idle
     };
     writer.begin_container(node.child(TAB_UNDERLINE_CHILD), underline);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        0.0,
+        TAB_ACTIVE_INDICATOR_HEIGHT_PX,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.end();
     writer.end();
 }
@@ -401,7 +376,7 @@ fn emit_right_slot(
     }
 }
 
-/// Emits the active Diff tab with its `2.0px` bottom `tab_underline`.
+/// Emits the active Diff tab with its `3.0px` bottom accent indicator.
 pub(super) fn emit_diff_tab(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -439,6 +414,15 @@ pub(super) fn emit_diff_tab(
         },
     );
     writer.begin_container(node.child(TAB_UNDERLINE_CHILD), context.styles.shell.editor.tab_accent);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        0.0,
+        TAB_ACTIVE_INDICATOR_HEIGHT_PX,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.end();
     writer.end();
 }
@@ -472,6 +456,15 @@ pub(super) fn emit_preview_tab(
         },
     );
     writer.begin_container(node.child(TAB_UNDERLINE_CHILD), context.styles.shell.editor.tab_accent);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        0.0,
+        TAB_ACTIVE_INDICATOR_HEIGHT_PX,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.end();
     writer.end();
 }

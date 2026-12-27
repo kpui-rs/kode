@@ -188,16 +188,10 @@ pub(crate) fn next_code_font_quick_cycle(current: u8) -> u8 {
 /// Matches the compact Winc-parity presets (`12/16`, `13/16`, `14/18`, `15/20`, `16/22`) and
 /// scales proportionally outside the quick-cycle range.
 pub(crate) fn code_font_line_height_px(font_size_px: u8) -> u8 {
-    match font_size_px {
-        12 => 16,
-        13 => 16,
-        14 => 18,
-        15 => 20,
-        16 => 22,
-        other => kode_core::workbench::line_height_for_size(
-            other.clamp(MIN_CODE_FONT_SIZE_PX, MAX_CODE_FONT_SIZE_PX),
-        ),
-    }
+    let clamped = font_size_px.clamp(MIN_CODE_FONT_SIZE_PX, MAX_CODE_FONT_SIZE_PX);
+    crate::theme::metrics::code_line_height_px(f32::from(clamped))
+        .round()
+        .clamp(u8::MIN as f32, u8::MAX as f32) as u8
 }
 
 /// Hydrates `StatusbarVisibility` from a parsed JSONC root object.

@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Editor `32px` underline tab bar, `2px` focus/inactive indicators, edge fades, and MRU styles.
+//! Editor `36px` flat IDEA tab bar with `3px` active accent indicator, edge fades, and MRU styles.
 
 mod controls;
 
@@ -18,7 +18,7 @@ use super::super::super::{column, container, fixed, grow, grow_min_zero, intern,
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::tabs_state::{
     TAB_DIRTY_DOT_PX, TAB_DIVIDER_HEIGHT_PX, TAB_EDGE_FADE_PX, TAB_HEIGHT, TAB_ICON_SLOT_PX,
-    TAB_MAX_WIDTH_PX, TAB_MIN_WIDTH_PX, TAB_UNDERLINE_PX,
+    TAB_MAX_WIDTH_PX, TAB_MIN_WIDTH_PX,
 };
 use crate::workbench_app::theme::ThemeColors;
 
@@ -62,7 +62,7 @@ pub(super) fn with_alpha_factor(color: Color, factor: f32) -> Color {
     kpui::kit::with_alpha(color, scaled_alpha)
 }
 
-/// Registers the `32px` underline tab bar, `80..180px` tabs, `24px` edge fades, and MRU overlay.
+/// Registers the `36px` flat IDEA tab bar, `80..200px` tabs, `24px` edge fades, and MRU overlay.
 pub(super) fn register_tabs(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -72,9 +72,8 @@ pub(super) fn register_tabs(
         .with_max_width(Px(TAB_MAX_WIDTH_PX));
     let tab_accent_dim = with_alpha_factor(colors.accent, 0.5);
     let tab_fill_focused = colors.card;
-    let tab_fill_inactive = with_alpha_factor(colors.card, 0.5);
     let (tabbar, tabs_scroll, tab, tab_active, tab_active_inactive) =
-        register_tab_shell(setup, colors, tab_bounds, tab_fill_focused, tab_fill_inactive)?;
+        register_tab_shell(setup, colors, tab_bounds, tab_fill_focused)?;
     let (
         tab_accent,
         tab_accent_inactive,
@@ -130,7 +129,6 @@ fn register_tab_shell(
     colors: ThemeColors,
     tab_bounds: ConstraintBounds,
     tab_fill_focused: Color,
-    tab_fill_inactive: Color,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let tab_layout = column(
@@ -218,7 +216,7 @@ fn register_tab_shell(
                 .with_layout(tab_layout)
                 .with_paint(
                     PaintStyle::new()
-                        .with_background(ColorVal::literal(tab_fill_inactive))
+                        .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_muted))
                         .with_font_size(FONT_TITLE),
                 )
@@ -256,9 +254,10 @@ fn register_tab_items(
     let sp = tokens::spacing();
     let rad = tokens::radii();
     let fs = tokens::font_scale();
+    // IDEA active tab indicator: 3px solid accent bar directly along the 36px tab bottom.
     let underline_layout = column(
         grow(),
-        fixed(TAB_UNDERLINE_PX),
+        fixed(tokens::DOCK_TAB_UNDERLINE),
         no_padding(),
         AlignItems::Stretch,
     );
@@ -267,8 +266,8 @@ fn register_tab_items(
         container(
             setup,
             underline_layout,
-            colors.tab_underline,
-            colors.tab_underline,
+            colors.accent,
+            colors.accent,
             fs.sm(),
         )?,
         container(
@@ -291,7 +290,7 @@ fn register_tab_items(
                 .with_layout(
                     row(
                         grow_min_zero(),
-                        fixed(TAB_HEIGHT - TAB_UNDERLINE_PX),
+                        fixed(TAB_HEIGHT - tokens::DOCK_TAB_UNDERLINE),
                         Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
                         AlignItems::Center,
                     )

@@ -10,7 +10,7 @@ use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, PaintStyle, Px, Sizing, StyleEntry,
     StyleId, ValueState,
 };
-use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
+use kpui::style::{AlignItems, JustifyContent, OverflowAxes};
 use kpui::types::Color;
 
 use super::super::tokens::{self, PANEL_INSET};
@@ -96,7 +96,7 @@ fn register_surfaces(
 ) -> Result<SurfaceStyles, RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
-    let clip = OverflowAxes::all(Overflow::Clip);
+    let clip = OverflowAxes::all(kpui::style::Overflow::Hidden);
     let area = container(
         setup,
         row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_gap(Px(PANEL_GAP)),
@@ -119,7 +119,9 @@ fn register_surfaces(
         colors.card,
         colors.text_body,
     )?;
-    let row_h = tokens::CODE_LINE_HEIGHT;
+    // The code viewport clips strictly to whole `code_line_height_px` rows so a trailing
+    // partial line never bleeds into the bottom border or statusbar.
+    let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
     let lines_col = text_surface(
         setup,
         column(grow_min_zero(), grow_min_zero(), Edges::new(sp.s4(), Px(0.0), sp.s4(), Px(0.0)), AlignItems::Stretch).with_overflow(clip),
@@ -173,7 +175,7 @@ pub(crate) fn register_row_tier(
     font_px: Px,
 ) -> Result<EditorRowTierStyles, RegisterError> {
     let sp = tokens::spacing();
-    let clip = OverflowAxes::all(Overflow::Clip);
+    let clip = OverflowAxes::all(kpui::style::Overflow::Hidden);
     let row_style = text_surface_sized(
         setup,
         row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
@@ -197,7 +199,7 @@ pub(crate) fn register_row_tier(
     )?;
     let code_layer = text_surface_sized(
         setup,
-        row(grow_min_zero(), fixed(row_h), Edges::new(Px(0.0), sp.s16(), Px(0.0), sp.s6()), AlignItems::Center).with_overflow(clip),
+        row(grow_min_zero(), fixed(row_h), Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s6()), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
         font_px,
@@ -302,9 +304,10 @@ fn register_extras(
         ),
     )?;
     let find_bar = register_find_bar(setup, colors)?;
+    let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
     let fold_slot = container(
         setup,
-        row(fixed(14.0), fixed(tokens::CODE_LINE_HEIGHT), no_padding(), AlignItems::Center)
+        row(fixed(14.0), fixed(row_h), no_padding(), AlignItems::Center)
             .with_justify_content(JustifyContent::Center),
         Color::TRANSPARENT,
         colors.gutter_dim,
@@ -318,7 +321,7 @@ fn register_extras(
                     kpui::prelude::LayoutStyle::new()
                         .with_display(DisplayMode::Overlay)
                         .with_width(Sizing::Fixed(Px(1.0)))
-                        .with_height(Sizing::Fixed(Px(tokens::CODE_LINE_HEIGHT))),
+                        .with_height(Sizing::Fixed(Px(row_h))),
                 )
                 .with_paint(PaintStyle::new().with_background(ColorVal::literal(color))),
         )
@@ -335,9 +338,10 @@ fn register_caret_and_selection(
     colors: ThemeColors,
 ) -> Result<(StyleId, StyleId), RegisterError> {
     let fs = tokens::font_scale();
+    let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
     let caret = container(
         setup,
-        column(fixed(2.0), fixed((tokens::CODE_LINE_HEIGHT - 2.0).max(12.0)), no_padding(), AlignItems::Stretch),
+        column(fixed(2.0), fixed((row_h - 2.0).max(12.0)), no_padding(), AlignItems::Stretch),
         colors.accent,
         colors.accent,
         fs.md(),
@@ -346,7 +350,7 @@ fn register_caret_and_selection(
         setup,
         row(
             Sizing::FitContent,
-            fixed(18.0),
+            fixed(row_h),
             no_padding(),
             AlignItems::Center,
         ),

@@ -14,7 +14,6 @@ use kode_editor::selection_gesture::{RowMetrics, RowXLayout};
 use super::super::KodeWorkbench;
 use super::super::cursor::line_end_offset;
 use super::super::super::util::floor_utf8_boundary;
-use crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
 use crate::workbench_app::font_metrics::mono_cell_width_px;
 
 /// Maximum bytes read from a single logical line when computing `RowXLayout` hit-test geometry.
@@ -35,13 +34,16 @@ impl KodeWorkbench {
         }
     }
 
-    /// Returns the active editor visual row height in logical pixels, falling back to `16.0px`.
+    /// Returns the active editor visual row height in logical pixels, using the canonical
+    /// `code_line_height_px(CODE_FONT)` Winc 20/13 baseline until a live tier is synced.
     #[must_use]
     pub(crate) fn editor_row_height_px(&self) -> f32 {
         if self.editor_row_height_px.is_finite() && self.editor_row_height_px > 0.0 {
             self.editor_row_height_px
         } else {
-            EDITOR_ACTUAL_ROW_HEIGHT_PX
+            crate::theme::metrics::code_line_height_px(
+                crate::workbench_app::chrome::tokens::CODE_FONT,
+            )
         }
     }
 

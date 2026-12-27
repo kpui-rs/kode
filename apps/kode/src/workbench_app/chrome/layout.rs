@@ -108,6 +108,7 @@ pub(crate) struct EditorStyles {
     pub(crate) tab_fade_left: StyleId,
     pub(crate) tab_fade_right: StyleId,
     pub(crate) tab_nav_btn: StyleId,
+    #[allow(dead_code, reason = "Retained for WC3 tab history style compatibility")]
     pub(crate) tab_nav_btn_disabled: StyleId,
     pub(crate) tab_actions: StyleId,
     pub(crate) seg_track: StyleId,

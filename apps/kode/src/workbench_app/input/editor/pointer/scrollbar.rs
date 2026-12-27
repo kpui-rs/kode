@@ -12,13 +12,17 @@ use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, Point, Px, Rect};
 
 use super::EDITOR_SURFACE_KEY;
 use super::PointerSelectionState;
-use crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
 use crate::workbench_app::messages::WorkbenchState;
 
 /// Child index matching `emit/editor/row_chrome.rs` (`node.child(30)`).
 const EDITOR_SCROLLBAR_TRACK_CHILD: u64 = 30;
-/// Logical height of one visual editor row as `f64`.
-const ROW_HEIGHT_F64: f64 = EDITOR_ACTUAL_ROW_HEIGHT_PX as f64;
+
+/// Returns the canonical integer editor row height as `f64`.
+fn row_height_f64() -> f64 {
+    f64::from(crate::theme::metrics::code_line_height_px(
+        crate::workbench_app::chrome::tokens::CODE_FONT,
+    ))
+}
 
 /// Active `f64` thumb drag session anchored to the editor scrollbar track geometry.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,11 +46,12 @@ pub(crate) fn compute_editor_scrollbar_thumb(
     if total_lines <= visible || !track_height_px.is_finite() || track_height_px <= 24.0 {
         return None;
     }
-    let content_h = (total_lines as f64) * ROW_HEIGHT_F64;
-    let viewport_h = (visible as f64) * ROW_HEIGHT_F64;
-    let max_scroll = ((total_lines - visible) as f64) * ROW_HEIGHT_F64;
-    let current_scroll = ((scroll_line as f64) * ROW_HEIGHT_F64 + sub_line_px.max(0.0))
-        .clamp(0.0, max_scroll);
+    let row_h = row_height_f64();
+    let content_h = (total_lines as f64) * row_h;
+    let viewport_h = (visible as f64) * row_h;
+    let max_scroll = ((total_lines - visible) as f64) * row_h;
+    let current_scroll =
+        ((scroll_line as f64) * row_h + sub_line_px.max(0.0)).clamp(0.0, max_scroll);
     compute_scrollbar_thumb(
         current_scroll,
         content_h,
@@ -91,7 +96,7 @@ pub(crate) fn handle_scrollbar_down(
         )
     };
     let current_scroll_px =
-        (scroll_line as f64) * ROW_HEIGHT_F64 + pointer.scroll_sub_line_px.max(0.0);
+        (scroll_line as f64) * row_height_f64() + pointer.scroll_sub_line_px.max(0.0);
     let thumb = compute_editor_scrollbar_thumb(
         scroll_line,
         pointer.scroll_sub_line_px,
@@ -102,7 +107,7 @@ pub(crate) fn handle_scrollbar_down(
     match track_click_to_scroll(
         rel_y,
         current_scroll_px,
-        (visible_lines as f64) * ROW_HEIGHT_F64,
+        (visible_lines as f64) * row_height_f64(),
         thumb,
     ) {
         TrackClickOutcome::OnThumb => {
