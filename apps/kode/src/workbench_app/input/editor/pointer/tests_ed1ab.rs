@@ -254,7 +254,9 @@ fn scroll_anchor_and_scrollbar_virtualize_100k_lines_in_f64() {
     assert!(total >= 100_000);
 
     // Jump halfway down in f64 pixels and verify strictly O(viewport) row window.
-    let row_h = f64::from(crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX);
+    let row_h = f64::from(crate::theme::metrics::code_line_height_px(
+        crate::workbench_app::chrome::tokens::CODE_FONT,
+    ));
     let mid_px = 50_000.0 * row_h + 7.5;
     let (changed, sub_px) = state
         .controller

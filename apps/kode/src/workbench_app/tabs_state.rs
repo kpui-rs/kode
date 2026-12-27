@@ -13,13 +13,12 @@ pub(crate) mod shell;
 #[cfg(test)]
 mod tests;
 
-#[allow(
-    unused_imports,
-    reason = "Re-exported for WP-C3 tab metadata consumers and tests"
-)]
+#[cfg(test)]
+pub(crate) use crate::workbench_app::chrome::tokens::TAB_UNDERLINE as TAB_UNDERLINE_PX;
+#[cfg(test)]
+pub(crate) use self::drag_scroll::{disambiguate_tab_titles, sort_pinned_first};
 pub(crate) use self::drag_scroll::{
     TabBarScrollState, TabDragReorderState, TabRenameState, clamped_tab_width,
-    disambiguate_tab_titles, sort_pinned_first,
 };
 pub(crate) use self::shell::TabShellState;
 
@@ -36,7 +35,7 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
     MIN_SPLIT_PREVIEW_EDITOR_W, TAB_DETACH_OUTSIDE_WINDOW_PX, TAB_DIRTY_DOT_PX,
     TAB_DIVIDER_HEIGHT_PX, TAB_DRAG_DETACH_VERTICAL_PX, TAB_DRAG_REORDER_THRESHOLD_PX,
     TAB_FADE as TAB_EDGE_FADE_PX, TAB_HEIGHT, TAB_ICON_SLOT_PX, TAB_MAX_WIDTH_PX,
-    TAB_MIN_W as TAB_MIN_WIDTH_PX, TAB_UNDERLINE as TAB_UNDERLINE_PX,
+    TAB_MIN_W as TAB_MIN_WIDTH_PX,
 };
 pub(crate) const TAB_REORDER_SLIDE_MS: u64 = 150;
 pub(crate) const TAB_SCROLL_FOLLOW_MS: u64 = 125;

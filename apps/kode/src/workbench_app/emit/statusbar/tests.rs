@@ -64,11 +64,11 @@ fn status_item_enum_contains_zero_branch_worktree_or_dock_toggle_variants() {
 fn code_font_size_quick_cycle_and_line_height_presets_match_v5_spec() {
     let mut size = DEFAULT_CODE_FONT_SIZE_PX;
     assert_eq!(size, 13);
-    assert_eq!(code_font_line_height_px(12), 16);
-    assert_eq!(code_font_line_height_px(13), 16);
-    assert_eq!(code_font_line_height_px(14), 18);
-    assert_eq!(code_font_line_height_px(15), 20);
-    assert_eq!(code_font_line_height_px(16), 22);
+    assert_eq!(code_font_line_height_px(12), 18);
+    assert_eq!(code_font_line_height_px(13), 20);
+    assert_eq!(code_font_line_height_px(14), 22);
+    assert_eq!(code_font_line_height_px(15), 23);
+    assert_eq!(code_font_line_height_px(16), 25);
 
     let mut seen = Vec::new();
     for _ in 0..5 {

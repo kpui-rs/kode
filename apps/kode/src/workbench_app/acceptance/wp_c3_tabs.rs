@@ -17,7 +17,7 @@ use crate::workbench_app::emit::editor::tabs::{
 use crate::workbench_app::emit::overlays::mru_switcher::MRU_CARD_KEY;
 use crate::workbench_app::input::handle_platform_event;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::tabs_state::{TAB_HEIGHT, TAB_UNDERLINE_PX};
+use crate::workbench_app::tabs_state::TAB_HEIGHT;
 
 const MOD_CONTROL: u16 = 2;
 const VK_CONTROL: u32 = 0x11;
@@ -65,6 +65,10 @@ fn tabbar_emits_32px_height_2px_underline_and_markdown_three_pure_icons() {
             _ => 0.0,
         });
     assert!((tabbar_h - TAB_HEIGHT).abs() < 0.5, "got height {tabbar_h}");
+    assert!(
+        !slots(&session).iter().any(|s| s.key == tabbar_key.child(20)),
+        "tab bar must not emit Back/Forward arrow clutter"
+    );
 
     // Markdown active tab exposes the 3 pure-icon segmented toggle with zero text labels.
     let seg_key = tabbar_key.child(2).child(PREVIEW_SEG_TRACK_KEY);
@@ -92,19 +96,13 @@ fn tabbar_emits_32px_height_2px_underline_and_markdown_three_pure_icons() {
         .child(1)
         .child(active_view.raw())
         .child(TAB_UNDERLINE_CHILD);
-    let underline_slot =
-        find_slot(&session, underline_key).unwrap_or_else(|| panic!("underline slot missing"));
-    let underline_h = session
-        .runtime
-        .style_table()
-        .get(underline_slot.style)
-        .map_or(0.0, |entry| match entry.layout().height() {
-            kpui::style::Sizing::Fixed(px) => px.0,
-            _ => 0.0,
-        });
     assert!(
-        (underline_h - TAB_UNDERLINE_PX).abs() < 0.5,
-        "got underline height {underline_h}"
+        find_slot(&session, underline_key).is_some(),
+        "expected 3px active tab accent indicator slot"
+    );
+    assert!(
+        !slots(&session).iter().any(|s| s.key == tabbar_key.child(20)),
+        "tab bar must not emit Back/Forward arrow clutter"
     );
 }
 

@@ -113,11 +113,13 @@ impl KodeWorkbench {
             self.explorer_projection(viewport.height.0, drawer, diff_toolbar, panes.explorer, explorer_filter, explorer_anchor);
         let (outline, outline_total) =
             self.outline_projection(viewport.height.0, drawer, diff_toolbar, panes.outline);
+        let font_size = crate::theme::metrics::CODE_FONT;
+        let row_height = crate::theme::metrics::code_line_height_px(font_size);
         let visible_lines = self.pane_heights.editor_visible_lines_with_row_height(
             viewport.height.0,
             drawer,
             diff_toolbar,
-            self.editor_row_height_px(),
+            row_height,
         );
         let (editor_lines, editor_error, sticky_headers, selected_chars) = self.project_editor_slice(
             active, &active_path, clamped_scroll_line, visible_lines, &view_state, viewport.width.0,

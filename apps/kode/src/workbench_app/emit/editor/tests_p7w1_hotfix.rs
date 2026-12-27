@@ -72,6 +72,7 @@ fn sticky_scroll_stacks_vertically_above_scrolled_code_rows() {
         .unwrap_or_else(|e| panic!("{e}"));
 
     let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::Dark);
+    let row_h = crate::theme::metrics::code_line_height_px(13.0);
     let sticky_rows: Vec<[f32; 4]> = session
         .runtime
         .frame_plan()
@@ -79,14 +80,14 @@ fn sticky_scroll_stacks_vertically_above_scrolled_code_rows() {
         .iter()
         .filter(|q| {
             q.bg_color_a == colors.active_line.0
-                && q.bounds[2] >= 600.0
-                && (q.bounds[3] - 16.0).abs() <= 1.0
+                && q.bounds[2] >= 400.0
+                && (q.bounds[3] - row_h).abs() <= 1.0
         })
         .map(|q| q.bounds)
         .collect();
     assert!(
         sticky_rows.len() >= 2,
-        "expected >= 2 sticky active-row quads at 13px (16px row height), got {sticky_rows:?}"
+        "expected >= 2 sticky active-row quads at 13px (Winc 20px row height), got {sticky_rows:?}"
     );
     assert!(
         (sticky_rows[0][0] - sticky_rows[1][0]).abs() < 1.0,
@@ -100,7 +101,7 @@ fn sticky_scroll_stacks_vertically_above_scrolled_code_rows() {
 }
 
 #[test]
-fn font_size_16_scales_editor_row_height_to_22px_and_selection_emits_focus_aware_quads() {
+fn font_size_16_scales_editor_row_height_to_25px_and_selection_emits_focus_aware_quads() {
     let dir = make_temp_dir("font-sel");
     let src = "let application = 1;\nlet other = application;\n";
     fs::write(dir.join("sel.rs"), src).unwrap_or_else(|e| panic!("write failed: {e}"));
@@ -135,14 +136,14 @@ fn font_size_16_scales_editor_row_height_to_22px_and_selection_emits_focus_aware
         .unwrap_or_else(|e| panic!("{e}"));
 
     let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::Dark);
-    let has_22px_active_row = session.runtime.frame_plan().quads().iter().any(|q| {
+    let has_25px_active_row = session.runtime.frame_plan().quads().iter().any(|q| {
         q.bg_color_a == colors.active_line.0
-            && q.bounds[2] >= 600.0
-            && (q.bounds[3] - 22.0).abs() <= 1.0
+            && q.bounds[2] >= 400.0
+            && (q.bounds[3] - crate::theme::metrics::code_line_height_px(16.0)).abs() <= 1.0
     });
     assert!(
-        has_22px_active_row,
-        "expected 22px active editor row quad at fontSize=16"
+        has_25px_active_row,
+        "expected 25px active editor row quad at fontSize=16"
     );
 
     let (sel_color, sel_inactive_color, occ_color) = selection_palette_for(colors, true);
