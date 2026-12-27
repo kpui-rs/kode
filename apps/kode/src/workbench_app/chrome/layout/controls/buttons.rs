@@ -13,7 +13,7 @@ use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 use super::super::super::tokens::{self, FONT_BADGE, CONTROL_GAP, PANEL_INSET};
 use super::super::super::{card, fixed, grow, intern, no_padding, row};
 use super::super::BUTTON_WIDTH_TIERS;
-use crate::workbench_app::geometry::{RADIUS_ROW, WIN_BTN};
+use crate::workbench_app::geometry::WIN_BTN;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -176,7 +176,11 @@ fn primary_pill(
     )
 }
 
-/// Registers 28x28 rounded window controls declaring `WindowControlArea`, popup rows, and badge.
+/// Windows 11 caption controls are 46px wide by 40px tall to match the IDEA New UI topbar.
+const CAPTION_BUTTON_WIDTH_PX: f32 = WIN_BTN + 18.0;
+const CAPTION_BUTTON_HEIGHT_PX: f32 = crate::theme::metrics::TOP_BAR;
+
+/// Registers 46x40 caption window controls declaring `WindowControlArea`, popup rows, and badge.
 fn register_chrome_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -195,15 +199,27 @@ fn register_chrome_buttons(
                 .with_foreground(ColorVal::literal(Color::WHITE)),
         );
     Ok((
-        hover_box_style(setup, WIN_BTN, WIN_BTN, WindowControlArea::Minimize, colors)?,
-        hover_box_style(setup, WIN_BTN, WIN_BTN, WindowControlArea::Maximize, colors)?,
+        hover_box_style(
+            setup,
+            CAPTION_BUTTON_WIDTH_PX,
+            CAPTION_BUTTON_HEIGHT_PX,
+            WindowControlArea::Minimize,
+            colors,
+        )?,
+        hover_box_style(
+            setup,
+            CAPTION_BUTTON_WIDTH_PX,
+            CAPTION_BUTTON_HEIGHT_PX,
+            WindowControlArea::Maximize,
+            colors,
+        )?,
         intern(
             setup,
             StyleEntry::new()
                 .with_layout(
                     row(
-                        fixed(WIN_BTN),
-                        fixed(WIN_BTN),
+                        fixed(CAPTION_BUTTON_WIDTH_PX),
+                        fixed(CAPTION_BUTTON_HEIGHT_PX),
                         no_padding(),
                         AlignItems::Center,
                     )
@@ -214,7 +230,7 @@ fn register_chrome_buttons(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_muted))
-                        .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
+                        .with_corner_radii(Corners::all(Px(0.0)))
                         .with_font_size(tokens::font_scale().base()),
                 )
                 .with_variants(close_variants)
@@ -324,7 +340,7 @@ fn hover_icon_style(
     )
 }
 
-/// Builds a rounded 28x28 window control style declaring its native `WindowControlArea`.
+/// Builds a crisp caption control style declaring its native `WindowControlArea`.
 fn hover_box_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     width: f32,
@@ -349,7 +365,7 @@ fn hover_box_style(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_muted))
-                    .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
+                    .with_corner_radii(Corners::all(Px(0.0)))
                     .with_font_size(tokens::font_scale().base()),
             )
             .with_variants(

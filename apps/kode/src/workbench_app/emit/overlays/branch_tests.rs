@@ -27,13 +27,13 @@ use crate::workbench_app::shell_state::SettingsState;
 
 static E5_UI_SEQ: AtomicU64 = AtomicU64::new(1);
 
-struct UiTempRepo {
-    root: PathBuf,
+pub(super) struct UiTempRepo {
+    pub(super) root: PathBuf,
     extra: Vec<PathBuf>,
 }
 
 impl UiTempRepo {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         let seq = E5_UI_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
             "kode-wp-e5-ui-{label}-{}-{seq}",
@@ -50,7 +50,7 @@ impl UiTempRepo {
         repo
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(super) fn git(&self, args: &[&str]) -> String {
         let out = Command::new("git")
             .arg("-C")
             .arg(&self.root)
@@ -65,7 +65,7 @@ impl UiTempRepo {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    fn write(&self, rel: &str, text: &str) {
+    pub(super) fn write(&self, rel: &str, text: &str) {
         let full = self.root.join(rel);
         if let Some(parent) = full.parent() {
             fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir parent: {e}"));
@@ -336,6 +336,11 @@ fn live_branch_alt_and_scroll_offset_wiring() {
         );
     }
     assert_eq!(state.shell.w6.branch_scroll_offset, 30);
-    let slice = branch_virtual_slice(122, state.shell.w6.branch_scroll_offset, 21);
-    assert_eq!(slice, 30..51);
+    state.shell.w6.branch_popup_scroll = 30;
+    let visible = branch_visible_rows(720.0, false);
+    let clamped = clamp_branch_popup_scroll(122, visible, state.shell.w6.branch_popup_scroll);
+    assert_eq!(clamped, 30);
+    let slice = branch_virtual_slice(122, clamped, visible);
+    assert_eq!(slice.start, 30);
+    assert_eq!(slice.end, (30 + visible).min(122));
 }

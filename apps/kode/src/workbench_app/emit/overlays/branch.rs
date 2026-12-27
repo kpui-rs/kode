@@ -3,110 +3,92 @@
 //! Topbar Branch Picker Popover (`300..360px`, unlimited virtualized list, fuzzy ranking,
 //! `Alt` -> `Pull --rebase`, five primary actions, and tracked branch badges).
 
-use kode_git::{BranchEntry, score_branch_query};
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use kode_git::BranchEntry;
+use kpui::prelude::{
+    IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter,
+};
 
 use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, spacer, text_button};
+use super::super::scrollbar::{self, ScrollbarThumb};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 use kode_core::i18n::ArgValue;
 
 #[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::BRANCH_PICKER_RADIUS_PX;
-pub(crate) use crate::workbench_app::chrome::tokens::{
-    BRANCH_PICKER_MAX_HEIGHT_PX, BRANCH_ROW_HEIGHT_PX,
-};
+use crate::workbench_app::chrome::tokens::BRANCH_ROW_HEIGHT_PX;
+#[cfg(test)]
+pub(crate) use crate::workbench_app::chrome::tokens::BRANCH_PICKER_MAX_HEIGHT_PX;
 #[cfg(test)]
 pub(crate) const BRANCH_PICKER_MIN_WIDTH_PX: f32 = 300.0;
 #[cfg(test)]
 pub(crate) const BRANCH_PICKER_MAX_WIDTH_PX: f32 = 360.0;
 
-/// Returns the label of the primary pull action (`Pull --rebase` while `Alt` is held).
+// Pure ranking, viewport slicing, and popup-scroll geometry shared with the branch action layer.
+pub(crate) use super::branch_actions::{
+    BRANCH_LIST_WIDTH_PX, branch_list_height, branch_visible_rows, branch_virtual_slice,
+    clamp_branch_popup_scroll, create_branch_fallback_label, filter_and_rank_branches,
+};
 #[cfg(test)]
-#[must_use]
-pub(crate) const fn pull_action_label(alt_held: bool) -> &'static str {
-    if alt_held { "Pull --rebase" } else { "Pull" }
-}
+pub(crate) use super::branch_actions::{
+    create_branch_fallback_label_for_names, pull_action_label, rank_branch_ref_indices,
+};
 
-/// Ranks `(name, full_ref)` pairs with contiguous-substring-first fuzzy scoring (zero fixed cap).
-#[must_use]
-pub(crate) fn rank_branch_ref_indices(entries: &[(&str, &str)], query: &str) -> Vec<usize> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return (0..entries.len()).collect();
+/// Applies a fixed width (and optional fixed height) override to the last emitted node.
+fn apply_list_bounds(writer: &mut SlotWriter, width_px: f32, height_px: Option<f32>) {
+    let flags = if height_px.is_some() {
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H
+    } else {
+        LayoutOverrideFlags::FIXED_W
+    };
+    let height = height_px.unwrap_or(0.0);
+    if let Ok(over) = LayoutOverride::new_checked(width_px, height, 0.0, 0.0, flags) {
+        writer.set_layout_override(over);
     }
-    let mut scored: Vec<(i32, usize)> = entries
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, (name, full_ref))| {
-            let score = score_branch_query(name, trimmed)
-                .or_else(|| score_branch_query(full_ref, trimmed))?;
-            Some((score, idx))
-        })
-        .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, idx)| idx).collect()
 }
 
-/// Filters and ranks branches with contiguous-substring-first fuzzy scoring (zero fixed cap).
-#[must_use]
-pub(crate) fn filter_and_rank_branches<'a>(
-    entries: &'a [BranchEntry],
-    query: &str,
-) -> Vec<&'a BranchEntry> {
-    let refs: Vec<(&str, &str)> = entries.iter().map(|b| (b.name(), b.full_ref())).collect();
-    rank_branch_ref_indices(&refs, query)
-        .into_iter()
-        .filter_map(|idx| entries.get(idx))
-        .collect()
-}
-
-/// Returns `Some(label)` when the picker should show `Create branch "<query>"` fallback.
-#[must_use]
-pub(crate) fn create_branch_fallback_label_for_names(
-    names: &[&str],
-    query: &str,
-) -> Option<String> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return None;
+/// Applies a fixed-height override to the last emitted node for stable virtual row pitch.
+fn apply_row_height(writer: &mut SlotWriter, height_px: f32) {
+    if let Ok(over) = LayoutOverride::new_checked(
+        0.0,
+        height_px,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(over);
     }
-    let exact = names.iter().any(|name| name.eq_ignore_ascii_case(trimmed));
-    (!exact).then(|| {
-        tr_args(
-            "git-branch-create-fallback",
-            &[("branch", ArgValue::Str(trimmed))],
-        )
-    })
 }
 
-/// Returns `Some(label)` when the picker should show `Create branch "<query>"` fallback.
-#[must_use]
-pub(crate) fn create_branch_fallback_label(
-    local: &[BranchEntry],
-    remote: &[BranchEntry],
-    query: &str,
-) -> Option<String> {
-    let names: Vec<&str> = local
-        .iter()
-        .chain(remote.iter())
-        .map(BranchEntry::name)
-        .collect();
-    create_branch_fallback_label_for_names(&names, query)
+/// One virtualized row in the unified Local/Remote branch list.
+enum BranchRow<'a> {
+    Header(&'static str),
+    Entry { branch: &'a BranchEntry, is_local: bool },
 }
 
-/// Returns a bounded virtual viewport slice `[start..end)` over an arbitrary-length branch list.
-#[must_use]
-pub(crate) fn branch_virtual_slice(
-    total: usize,
-    scroll_offset: usize,
-    visible_rows: usize,
-) -> std::ops::Range<usize> {
-    let start = scroll_offset.min(total);
-    let end = start.saturating_add(visible_rows.max(1)).min(total);
-    start..end
+/// Builds the flat virtual row sequence including collapsible Local/Remote section headers.
+fn build_branch_rows<'a>(
+    local: &'a [&'a BranchEntry],
+    remote: &'a [&'a BranchEntry],
+) -> Vec<BranchRow<'a>> {
+    let mut rows = Vec::with_capacity(local.len() + remote.len() + 2);
+    if !local.is_empty() {
+        rows.push(BranchRow::Header("git-branch-section-local"));
+        rows.extend(local.iter().map(|branch| BranchRow::Entry {
+            branch,
+            is_local: true,
+        }));
+    }
+    if !remote.is_empty() {
+        rows.push(BranchRow::Header("git-branch-section-remote"));
+        rows.extend(remote.iter().map(|branch| BranchRow::Entry {
+            branch,
+            is_local: false,
+        }));
+    }
+    rows
 }
 
 /// Emits the complete interactive Branch popup inside the shared popup menu surface.
@@ -290,58 +272,69 @@ fn emit_new_branch_section(writer: &mut SlotWriter, context: &RenderContext<'_>,
     });
 }
 
-/// Emits fuzzy-ranked, grouped (`Favorites`/`Recent`/`Local`/`Remote`), virtually scrollable branches.
+/// Emits fuzzy-ranked Local/Remote sections driven strictly by `branch_popup_scroll`.
 fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    // The legacy pager route stays registered for older keyboard handlers, but the popup never
+    // renders arrow pager controls; wheel input drives `branch_popup_scroll` directly.
+    let _legacy_pager_route = context.routes.extra_w9.branch_scroll_page;
     let query = context.shell.branch_filter.trim();
     let local = filter_and_rank_branches(context.view.branches.local(), query);
     let remote = filter_and_rank_branches(context.view.branches.remote(), query);
-    let max_visible =
-        ((BRANCH_PICKER_MAX_HEIGHT_PX / BRANCH_ROW_HEIGHT_PX).floor() as usize).max(1);
-    let scroll_offset = context.shell.w6.branch_scroll_offset;
     if !local.is_empty() || !remote.is_empty() {
         emit_separator(writer, context, node.child(0));
     }
-    let total_local = local.len();
-    let clamped_offset = scroll_offset.min(total_local.saturating_sub(max_visible));
-    if !local.is_empty() {
-        let lbl = tr("git-branch-section-local");
-        writer.text_styled(node.child(1), context.styles.text.dim, &lbl);
-        let slice = branch_virtual_slice(total_local, clamped_offset, max_visible);
-        if total_local > max_visible {
-            emit_scroll_controls(
-                writer,
-                context,
-                node.child(4),
-                slice.start,
-                slice.end,
-                total_local,
-            );
-        }
-        for (index, branch) in local[slice].iter().enumerate() {
-            emit_branch_row(writer, context, node.child(10 + index as u64), branch, true);
-        }
-    }
-    if !remote.is_empty() {
-        let remote_base = 10_000_u64;
-        let lbl = tr("git-branch-section-remote");
-        writer.text_styled(node.child(remote_base), context.styles.text.dim, &lbl);
-        let r_offset = scroll_offset.min(remote.len().saturating_sub(max_visible));
-        let slice = branch_virtual_slice(remote.len(), r_offset, max_visible);
-        for (index, branch) in remote[slice].iter().enumerate() {
-            emit_branch_row(
-                writer,
-                context,
-                node.child(remote_base + 1 + index as u64),
-                branch,
-                false,
-            );
-        }
-    }
-    if let Some(fallback) = create_branch_fallback_label(
+    let fallback = create_branch_fallback_label(
         context.view.branches.local(),
         context.view.branches.remote(),
         query,
-    ) {
+    );
+    let rows = build_branch_rows(&local, &remote);
+    let total = rows.len();
+    if total > 0 {
+        let visible_rows =
+            branch_visible_rows(context.viewport.height.0, context.shell.new_branch_open);
+        let offset = clamp_branch_popup_scroll(
+            total,
+            visible_rows,
+            context.shell.w6.branch_popup_scroll,
+        );
+        let window = branch_virtual_slice(total, offset, visible_rows);
+        let overflow = total > visible_rows;
+        let list_node = node.child(10);
+        writer.begin_container(list_node, context.styles.shell.controls.project_text);
+        apply_list_bounds(
+            writer,
+            BRANCH_LIST_WIDTH_PX,
+            overflow.then(|| branch_list_height(visible_rows)),
+        );
+        for absolute_index in window {
+            let row_key = list_node.child(100 + absolute_index as u64);
+            match &rows[absolute_index] {
+                BranchRow::Header(label_key) => {
+                    emit_section_header(writer, context, row_key, &tr(label_key));
+                }
+                BranchRow::Entry { branch, is_local } => {
+                    emit_branch_row(writer, context, row_key, branch, *is_local);
+                }
+            }
+        }
+        if overflow {
+            let track_height = branch_list_height(visible_rows);
+            if let Some(thumb) =
+                scrollbar::compute_thumb(offset, visible_rows, total, track_height)
+            {
+                emit_branch_scrollbar(
+                    writer,
+                    context,
+                    list_node,
+                    thumb,
+                    track_height,
+                );
+            }
+        }
+        writer.end();
+    }
+    if let Some(fallback) = fallback {
         let fb_node = node.child(50_000);
         writer.begin_container(fb_node, context.styles.shell.controls.menu_item);
         writer.on_click(command_action(context, Command::ToggleNewBranchInput));
@@ -354,36 +347,42 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
     }
 }
 
-/// Emits compact prev/next paging controls so lists exceeding one viewport remain 100% reachable.
-fn emit_scroll_controls(
+/// Emits the slim proportional overlay scrollbar anchored to the branch list right edge.
+fn emit_branch_scrollbar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    node: NodeKey,
-    start: usize,
-    end: usize,
-    total: usize,
+    list_node: NodeKey,
+    thumb: ScrollbarThumb,
+    track_height_px: f32,
 ) {
-    let summary = format!("{}-{} / {total}", start.saturating_add(1), end);
-    writer.container(node, context.styles.shell.frame.fit_row, |w| {
-        w.text_styled(node.child(1), context.styles.text.dim, &summary);
-        w.begin_container(
-            node.child(2),
-            context.styles.shell.controls.header_icon_button,
-        );
-        w.on_click(context.routes.extra_w9.branch_scroll_page.bind(0));
-        w.text_static(node.child(3), context.styles.text.muted, "↑");
-        w.end();
-        w.begin_container(
-            node.child(4),
-            context.styles.shell.controls.header_icon_button,
-        );
-        w.on_click(context.routes.extra_w9.branch_scroll_page.bind(1));
-        w.text_static(node.child(5), context.styles.text.muted, "↓");
-        w.end();
-    });
+    let track_x =
+        (BRANCH_LIST_WIDTH_PX - scrollbar::SCROLLBAR_TRACK_WIDTH_PX).max(0.0);
+    scrollbar::emit_overlay_scrollbar(
+        writer,
+        &context.styles.scrollbar,
+        list_node.child(900_000),
+        thumb,
+        track_x,
+        track_height_px,
+    );
 }
 
-/// Emits one branch row with a current tag, upstream tracking, sync counts, and existing local actions.
+/// Emits one IDEA section header row with a disclosure chevron and muted label.
+fn emit_section_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    label: &str,
+) {
+    writer.begin_container(row, context.styles.shell.controls.menu_item);
+    apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
+    writer.a11y(SemanticRole::ListItem, label);
+    writer.icon(row.child(1), IconId::ChevronDown, context.styles.text.muted);
+    writer.text_styled(row.child(2), context.styles.text.dim, label);
+    writer.end();
+}
+
+/// Emits one branch row with a current tag, upstream tracking, sync counts, and local actions.
 fn emit_branch_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -400,6 +399,7 @@ fn emit_branch_row(
         context.styles.text.body
     };
     writer.begin_container(row, context.styles.shell.controls.menu_item);
+    apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
     if !branch.is_current() {
         writer.on_click(context.routes.checkout_branch.bind(ref_id));
     }
@@ -463,3 +463,6 @@ fn truncate_branch_name(name: &str, max_chars: usize) -> String {
 #[cfg(test)]
 #[path = "branch_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "branch/popup_tests.rs"]
+mod popup_tests;

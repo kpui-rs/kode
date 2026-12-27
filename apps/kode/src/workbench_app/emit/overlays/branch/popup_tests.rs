@@ -1,0 +1,179 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Committed-slot regression tests for the pager-free virtualized Branch Picker popup.
+
+use kode_core::WorkbenchSettings;
+use crate::fixture::create_workbench_runtime_with_settings;
+use kpui::prelude::{
+    AppRuntime, AppSetup, Application, HeadlessHost, NodeKey, Px, Size, SlotWriter, ValueState,
+    WindowId,
+};
+use kpui::types::ScopeId;
+
+use super::tests::UiTempRepo;
+use super::*;
+use crate::workbench_app::WorkbenchApp;
+use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState};
+use crate::workbench_app::shell_state::{PopupKind, SettingsState};
+
+/// Builds a disposable Git repository with `count` extra local branches for scroll tests.
+fn branch_fixture_repo(label: &str, count: usize) -> UiTempRepo {
+    let tmp = UiTempRepo::new(label);
+    tmp.write("base.txt", "base\n");
+    tmp.git(&["add", "-A"]);
+    tmp.git(&["commit", "-m", "base"]);
+    for i in 0..count {
+        tmp.git(&["branch", &format!("b-{i:02}")]);
+    }
+    tmp
+}
+
+/// Builds a real runtime whose initial branch popup is pre-scrolled to `scroll`.
+fn scrolled_branch_runtime(
+    tmp: &UiTempRepo,
+    scroll: usize,
+) -> (AppRuntime<ScrolledBranchApp, HeadlessHost>, ScopeId) {
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(
+        crate::workbench_app::controller::KodeWorkbench::new(&tmp.root)
+            .unwrap_or_else(|e| panic!("open workbench: {e}")),
+    ));
+    controller.borrow_mut().ensure_branch_inventory_loaded();
+    let inner = WorkbenchApp::new(
+        std::rc::Rc::clone(&controller),
+        &WorkbenchSettings::new(),
+    );
+    let app = ScrolledBranchApp { inner, scroll };
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut runtime = AppRuntime::new(app, host)
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let scope = runtime.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
+    runtime
+        .dispatch_message(WorkbenchMsg::Noop)
+        .unwrap_or_else(|e| panic!("noop: {e}"));
+    runtime.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
+    (runtime, scope)
+}
+
+/// Minimal application wrapper seeding `branch_popup_scroll` before the first emitted frame.
+struct ScrolledBranchApp {
+    inner: WorkbenchApp,
+    scroll: usize,
+}
+
+impl Application for ScrolledBranchApp {
+    type State = ValueState<WorkbenchState>;
+    type Message = WorkbenchMsg;
+    type Routes = WorkbenchRoutes;
+
+    fn initial_state(&self) -> Self::State {
+        let mut state = <WorkbenchApp as Application>::initial_state(&self.inner);
+        state.0.shell.open_popup = Some(PopupKind::Branch);
+        state.0.shell.w6.branch_popup_scroll = self.scroll;
+        state
+    }
+
+    fn register(
+        &mut self,
+        setup: &mut AppSetup<'_, Self::State, Self::Message>,
+    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
+        <WorkbenchApp as Application>::register(&mut self.inner, setup)
+    }
+
+    fn emit(
+        &self,
+        state: &Self::State,
+        routes: &Self::Routes,
+        scope: ScopeId,
+        writer: &mut SlotWriter,
+    ) {
+        <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
+    }
+
+    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
+        <WorkbenchApp as Application>::reducer()
+    }
+}
+
+/// Ensures the pager row is gone and only the bounded virtual branch window is emitted.
+#[test]
+fn branch_popup_has_no_arrow_pager_and_renders_only_the_visible_window() {
+    let tmp = branch_fixture_repo("branch-window", 28);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        SettingsState::default(),
+        host,
+        &tmp.root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::TogglePopup(PopupKind::Branch))
+        .unwrap_or_else(|e| panic!("open branch popup: {e}"));
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or_else(|| panic!("missing slots"));
+    let texts: Vec<String> = slots
+        .iter()
+        .filter_map(|slot| {
+            session
+                .runtime
+                .kernel()
+                .committed_text(session.scope, slot)
+                .map(str::to_string)
+        })
+        .collect();
+    assert!(!texts.iter().any(|text| text == "↑" || text == "↓"));
+    assert!(!texts.iter().any(|text| text.contains(" / ")));
+
+    let list_node = NodeKey::from_str("kode/popup/menu").child(40).child(10);
+    let visible = branch_visible_rows(820.0, false);
+    assert!(visible > 1 && visible < 30);
+    for index in 0..visible {
+        assert!(
+            slots
+                .iter()
+                .any(|slot| slot.key == list_node.child(100 + index as u64)),
+            "missing virtual branch row {index}"
+        );
+    }
+    assert!(
+        !slots
+            .iter()
+            .any(|slot| slot.key == list_node.child(100 + visible as u64)),
+        "row beyond the bounded window leaked into the frame"
+    );
+    assert!(
+        slots
+            .iter()
+            .any(|slot| slot.key == list_node.child(900_000)),
+        "overflowing branch list must emit the proportional overlay scrollbar"
+    );
+}
+
+/// Proves the emitted branch window starts exactly at the persisted `branch_popup_scroll` row.
+#[test]
+fn branch_popup_renders_the_slice_starting_at_persisted_scroll() {
+    let tmp = branch_fixture_repo("branch-scroll", 28);
+    let (runtime, scope) = scrolled_branch_runtime(&tmp, 7);
+    let slots = runtime
+        .kernel()
+        .committed_scope_slots(scope)
+        .unwrap_or_else(|| panic!("missing slots"));
+    let list_node = NodeKey::from_str("kode/popup/menu").child(40).child(10);
+    assert!(
+        slots.iter().any(|slot| slot.key == list_node.child(107)),
+        "first visible virtual row must be absolute index 7"
+    );
+    assert!(
+        !slots.iter().any(|slot| slot.key == list_node.child(100)),
+        "rows before branch_popup_scroll must not be emitted"
+    );
+    assert!(
+        slots.iter().any(|slot| slot.key == list_node.child(900_000)),
+        "scrolled overflow list must keep its overlay scrollbar"
+    );
+}

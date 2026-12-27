@@ -3,7 +3,7 @@
 //! Compact 34px v5 topbar with left 32px menu slot, project/branch pills, search, settings, and 28px controls.
 
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{IconId, SemanticRole, SlotWriter};
+use kpui::prelude::{IconId, LayoutOverride, LayoutOverrideFlags, SemanticRole, SlotWriter};
 
 use kode_core::derive_project_badge;
 
@@ -127,6 +127,22 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
     );
 }
 
+/// IDEA pill height centered inside the 40px topbar regardless of the shared frame style.
+const TOPBAR_PILL_HEIGHT_PX: f32 = 28.0;
+
+/// Applies a fixed-height layout override to the most recently emitted node.
+fn apply_fixed_height(writer: &mut SlotWriter, height_px: f32) {
+    if let Ok(over) = LayoutOverride::new_checked(
+        0.0,
+        height_px,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(over);
+    }
+}
+
 /// Emits the deterministic two-letter project badge, project name, and dropdown chevron.
 fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
@@ -134,6 +150,7 @@ fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let badge_styles = styles.project_badges[usize::from(badge.color_slot)];
     let node = key("kode/topbar/project");
     writer.begin_container(node, styles.frame.topbar_pill);
+    apply_fixed_height(writer, TOPBAR_PILL_HEIGHT_PX);
     writer.on_click(command_action(context, Command::ToggleProjectPopup));
     writer.a11y(
         SemanticRole::Button,
@@ -186,6 +203,7 @@ fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     let node = key("kode/topbar/branch");
     writer.begin_container(node, styles.frame.topbar_pill);
+    apply_fixed_height(writer, TOPBAR_PILL_HEIGHT_PX);
     writer.on_click(command_action(context, Command::ToggleBranchPopup));
     let display_branch = crate::workbench_app::i18n::display_branch_label(&context.view.branch);
     writer.a11y(
@@ -268,23 +286,63 @@ mod tests {
             .kernel()
             .committed_scope_slots(session.scope)
             .unwrap_or_else(|| panic!("missing scope"));
-        for (name, expected) in [
-            (
-                "kode/topbar/drag-space",
-                kpui::types::WindowControlArea::Drag,
-            ),
-            ("kode/topbar/menu", kpui::types::WindowControlArea::None),
-        ] {
+        let slot_style = |name: kpui::types::NodeKey| {
             let slot = slots
                 .iter()
-                .find(|slot| slot.key == kpui::types::NodeKey::from_str(name))
-                .unwrap_or_else(|| panic!("missing {name}"));
-            let style = session
+                .find(|slot| slot.key == name)
+                .unwrap_or_else(|| panic!("missing {name:?}"));
+            session
                 .runtime
                 .style_table()
                 .get(slot.style)
-                .unwrap_or_else(|error| panic!("missing style: {error}"));
-            assert_eq!(style.layout().window_control_area(), expected);
+                .unwrap_or_else(|error| panic!("missing style: {error}"))
+        };
+        let topbar = slot_style(key("kode/topbar"));
+        assert_eq!(
+            topbar.layout().height(),
+            kpui::prelude::Sizing::Fixed(kpui::types::Px(40.0))
+        );
+        assert_eq!(
+            slot_style(key("kode/topbar/drag-space"))
+                .layout()
+                .window_control_area(),
+            kpui::types::WindowControlArea::Drag
+        );
+        let interactive = [
+            key("kode/topbar/menu"),
+            key("kode/topbar/project"),
+            key("kode/topbar/branch"),
+            key("kode/topbar/search"),
+            key("kode/topbar/settings"),
+        ];
+        for name in interactive {
+            assert_eq!(
+                slot_style(name).layout().window_control_area(),
+                kpui::types::WindowControlArea::None,
+                "{name:?} must never claim Drag"
+            );
+        }
+        for (index, area, label) in [
+            (0, kpui::types::WindowControlArea::Minimize, "minimize"),
+            (1, kpui::types::WindowControlArea::Maximize, "maximize"),
+            (2, kpui::types::WindowControlArea::Close, "close"),
+        ] {
+            let style = slot_style(key("kode/topbar/window").child(index));
+            assert_eq!(style.layout().width(), kpui::prelude::Sizing::Fixed(kpui::types::Px(46.0)), "{label} width");
+            assert_eq!(style.layout().height(), kpui::prelude::Sizing::Fixed(kpui::types::Px(40.0)), "{label} height");
+            assert_eq!(style.layout().window_control_area(), area);
+        }
+        for pill in [key("kode/topbar/project"), key("kode/topbar/branch")] {
+            let over = session
+                .runtime
+                .kernel()
+                .committed_layout_override(
+                    session.scope,
+                    kpui::types::LocalNodeKey::semantic(pill),
+                )
+                .unwrap_or_else(|| panic!("missing 28px pill override for {pill:?}"));
+            assert!(over.has_fixed_h());
+            assert_eq!(over.height_px(), TOPBAR_PILL_HEIGHT_PX);
         }
     }
 

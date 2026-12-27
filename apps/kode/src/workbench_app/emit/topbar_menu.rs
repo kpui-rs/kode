@@ -5,7 +5,9 @@
 
 mod items;
 
-use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{
+    BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter,
+};
 
 use self::items::{MenuItemAction, menu_icon, menu_items};
 use crate::workbench_app::emit::common::{RenderContext, command_action, key};
@@ -20,7 +22,21 @@ const MENU_BUTTON_WIDTH_PX: f32 = crate::workbench_app::chrome::layout::TOPBAR_M
 const MENU_BUTTON_GAP_PX: f32 = 2.0;
 const OVERFLOW_BUTTON_WIDTH_PX: f32 = 32.0;
 const LEADING_MENU_GAP_PX: f32 = 4.0;
-const TRAILING_CONTROLS_RESERVE_PX: f32 = 192.0;
+const TRAILING_CONTROLS_RESERVE_PX: f32 = 220.0;
+const MENU_BUTTON_HEIGHT_PX: f32 = 28.0;
+
+/// Applies the shared 28px menu-item height so labels stay centered in the 40px topbar.
+fn apply_menu_button_height(writer: &mut SlotWriter) {
+    if let Ok(over) = LayoutOverride::new_checked(
+        0.0,
+        MENU_BUTTON_HEIGHT_PX,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(over);
+    }
+}
 
 /// Emits the horizontal top-level menu labels while the hamburger bar is expanded.
 pub(crate) fn emit_topbar_bar(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -41,6 +57,7 @@ pub(crate) fn emit_topbar_bar(writer: &mut SlotWriter, context: &RenderContext<'
                 context.styles.shell.frame.topbar_menu
             };
             writer.begin_container(button, style);
+            apply_menu_button_height(writer);
             let action = context
                 .routes
                 .top_menu
@@ -102,6 +119,7 @@ pub(crate) fn emit_dropdown(writer: &mut SlotWriter, context: &RenderContext<'_>
 /// Emits the rightmost `»` button and its localized accessible name.
 fn emit_overflow_button(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.begin_container(node, context.styles.shell.frame.topbar_menu);
+    apply_menu_button_height(writer);
     writer.on_click(context.routes.top_menu.bind(OVERFLOW_ACTION));
     let label = tr("menubar-overflow-a11y");
     writer.a11y(SemanticRole::Button, &label);
@@ -211,5 +229,22 @@ mod tests {
         assert!(visible_menu_count(320.0) >= 1);
         assert_eq!(TopLevelMenu::ALL[0], TopLevelMenu::File);
         assert_eq!(TopLevelMenu::ALL[6], TopLevelMenu::Help);
+    }
+
+    /// Every expanded menu entry resolves to a live command or menu-bar action.
+    #[test]
+    fn menu_bar_has_zero_dead_items_across_all_seven_menus() {
+        assert_eq!(TopLevelMenu::ALL.len(), 7);
+        for menu in TopLevelMenu::ALL {
+            let entries = menu_items(menu);
+            assert!(!entries.is_empty(), "{menu:?} must expose at least one item");
+            for entry in entries {
+                assert!(
+                    !matches!(entry.action, MenuItemAction::Command(Command::Noop)),
+                    "{menu:?} contains a Noop placeholder row"
+                );
+                assert!(!tr(entry.label_key).is_empty());
+            }
+        }
     }
 }
