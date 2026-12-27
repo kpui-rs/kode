@@ -10,22 +10,35 @@ use kpui::prelude::{NodeKey, SlotWriter};
 
 use self::filter_bar::emit_filter_bar;
 use super::super::super::common::{RenderContext, g3_action, spacer};
-use super::canvas_graph::{RowGraphStyle, emit_row_graph_canvas};
+use super::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
+use super::canvas_graph::{RowGraphStyle, RowNodeStyle, emit_row_graph_canvas};
 use super::graph_lanes_ui::{
     compact_date, display_width, emit_lane_cell, lane_cells_for_row, truncate_width,
 };
-use super::popups::{GitLogW9Routes, emit_repo_op_banner};
 use super::log_models::{VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
+use super::popups::{GitLogW9Routes, emit_repo_op_banner};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::G3Command;
 
-/// Computes visible graph rows from real committed `kode/git_log/root` height.
+/// Computes visible graph rows from the committed Git Log height and synchronized 22px pitch.
 fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
-    context.view.pane_heights.git_log_visible_rows(
+    if let Some(height) = context
+        .view
+        .pane_heights
+        .git_log_px
+        .filter(|height| height.is_finite() && *height > 0.0)
+    {
+        let usable = (height - 72.0).max(GIT_LOG_COMMIT_ROW_HEIGHT_PX);
+        return (usable / GIT_LOG_COMMIT_ROW_HEIGHT_PX).floor().max(1.0) as usize;
+    }
+    let legacy_rows = context.view.pane_heights.git_log_visible_rows(
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,
-    )
+    );
+    ((legacy_rows as f32 * 28.0 / GIT_LOG_COMMIT_ROW_HEIGHT_PX)
+        .floor()
+        .max(1.0)) as usize
 }
 
 /// Emits the center commit graph pane with wide filter bar, Virtual Row 0, and 10-lane graph.
@@ -207,11 +220,7 @@ fn emit_virtual_uncommitted_row(
         writer.text_styled(node.child(2).child(1), badge_fg, &badge);
     });
     let summary_label = row.summary_label();
-    writer.text_styled(
-        node.child(3),
-        context.styles.text.title,
-        &summary_label,
-    );
+    writer.text_styled(node.child(3), context.styles.text.title, &summary_label);
     spacer(writer, context, node.child(4));
     let meta = if row.conflict_count > 0 {
         tr_args(
@@ -272,6 +281,7 @@ fn emit_pagination_footer(
     });
 }
 
+/// Emits a synchronized commit row with compact refs and dimmed merge subjects.
 fn emit_commit_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -301,8 +311,17 @@ fn emit_commit_row(
     if let Some(menu_route) = routes.open_commit_menu {
         writer.on_secondary_click(menu_route.bind(commit.handle.raw()));
     }
-    let is_dark = matches!(context.shell.theme, crate::workbench_app::theme::UiTheme::Dark);
-    let card_bg = context.shell.theme.colors().card;
+    let is_dark = matches!(
+        context.shell.theme,
+        crate::workbench_app::theme::UiTheme::Dark
+    );
+    let ref_summary = merge_commit_refs(&commit.refs, context.view.git_log.head_branch.as_deref());
+    let card_bg = if selected {
+        context.shell.theme.colors().active_row
+    } else {
+        context.shell.theme.colors().card
+    };
+    let is_head = ref_summary.visible.iter().any(|badge| badge.is_head);
     if let Some(layout) = graph_layout {
         let opts = RowGraphStyle {
             is_merge_commit: commit.parents.len() > 1,
@@ -315,40 +334,62 @@ fn emit_commit_row(
             layout,
             lanes,
             opts,
-            card_bg,
+            RowNodeStyle {
+                is_head,
+                background: card_bg,
+            },
         );
     } else {
         emit_row_lane_fallback(writer, context, commit, graph_layout, lanes, node.child(1));
     }
-    let ref_summary = merge_commit_refs(&commit.refs, context.view.git_log.head_branch.as_deref());
-    let mut ref_budget = 0.0_f32;
-    for (badge_idx, badge) in ref_summary.visible.iter().enumerate() {
-        let short = truncate_width(&badge.label, 16);
-        let cols = display_width(&short) as f32;
-        let pill_style = match badge.kind {
-            RefBadgeKind::HeadBranch | RefBadgeKind::LocalRemotePair => styles.log_chip_active,
-            _ => styles.log_chip,
-        };
-        let fg = if badge.is_head || badge.kind == RefBadgeKind::LocalRemotePair {
-            context.styles.text.accent
-        } else {
-            context.styles.text.muted
-        };
-        let pill_node = node.child(2).child(badge_idx as u64 + 1);
-        writer.container(pill_node, pill_style, |writer| {
-            writer.text_styled(pill_node.child(1), fg, &short);
-        });
-        ref_budget += cols * 7.0 + 18.0;
-    }
+    let ref_budget = emit_ref_pills(writer, context, &ref_summary.visible, node.child(2));
     let subject_cols = commit_subject_budget_cols(context, lanes, ref_budget);
     let short_subject = truncate_width(&commit.subject, subject_cols);
     let short_author = truncate_width(&commit.author, 10);
     let short_date = compact_date(&commit.date);
-    writer.text_styled(node.child(3), context.styles.text.body, &short_subject);
+    let subject_style = if commit.parents.len() > 1 {
+        context.styles.text.dim
+    } else {
+        context.styles.text.body
+    };
+    writer.text_styled(node.child(3), subject_style, &short_subject);
     spacer(writer, context, node.child(4));
     writer.text_styled(node.child(5), context.styles.text.dim, &short_author);
     writer.text_styled(node.child(6), context.styles.text.dim, &short_date);
     writer.end();
+}
+
+/// Emits compact typed ref pills and returns their reserved subject-column width.
+fn emit_ref_pills(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    badges: &[kode_git::MergedRefBadge],
+    node: NodeKey,
+) -> f32 {
+    let styles = &context.styles.shell.git_diff;
+    let mut width_px = 0.0_f32;
+    for (index, badge) in badges.iter().enumerate() {
+        let label = truncate_width(&badge.label, 16);
+        let pill_width = display_width(&label) as f32;
+        let style = match badge.kind {
+            RefBadgeKind::HeadBranch => styles.log_ref_pill_head,
+            RefBadgeKind::LocalRemotePair | RefBadgeKind::Local => styles.log_ref_pill_local,
+            RefBadgeKind::Remote => styles.log_ref_pill_remote,
+            RefBadgeKind::Tag => styles.log_ref_pill_tag,
+            RefBadgeKind::Overflow => styles.log_ref_pill_overflow,
+        };
+        let foreground = if badge.is_head {
+            context.styles.text.accent
+        } else {
+            context.styles.text.body
+        };
+        let pill = node.child(index as u64 + 1);
+        writer.container(pill, style, |writer| {
+            writer.text_styled(pill.child(1), foreground, &label);
+        });
+        width_px += pill_width * 7.0 + 14.0;
+    }
+    width_px
 }
 
 fn emit_row_lane_fallback(

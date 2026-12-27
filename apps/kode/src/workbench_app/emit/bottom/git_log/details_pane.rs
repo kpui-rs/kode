@@ -7,9 +7,9 @@ use kode_git::{CommitDetails, CommitFileTreeNode, DiffstatBlock};
 use kpui::prelude::{IconId, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, g3_action, icon_source_button, spacer};
-use crate::icons::KodeIcon;
 use super::graph_lanes_ui::truncate_width;
 use super::log_models::VirtualUncommittedRow;
+use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::G3Command;
@@ -113,7 +113,7 @@ fn emit_virtual_uncommitted_top(
     });
 }
 
-/// Emits commit metadata with stacked parents and wrapped branch chips so labels never overlap.
+/// Emits full commit identity and message text before parents, branch labels, and changed files.
 fn emit_metadata_top(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -122,19 +122,10 @@ fn emit_metadata_top(
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, styles.log_meta_box, |writer| {
-        let subject = truncate_width(&details.subject, META_MAX_COLS);
-        writer.text_styled(node.child(1), context.styles.text.title, &subject);
-        if !details.body.is_empty() {
-            let body_line = details
-                .body
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .unwrap_or("");
-            if !body_line.is_empty() {
-                let clipped_body = truncate_width(body_line, META_MAX_COLS);
-                writer.text_styled(node.child(2), context.styles.text.muted, &clipped_body);
-            }
+        writer.text_styled(node.child(1), context.styles.text.title, &details.subject);
+        let body = details.body.trim();
+        if !body.is_empty() {
+            writer.text_styled(node.child(2), context.styles.text.muted, body);
         }
         let date_short = details
             .author_date
@@ -146,20 +137,25 @@ fn emit_metadata_top(
             META_MAX_COLS,
         );
         writer.text_styled(node.child(3), context.styles.text.dim, &author_line);
-        let hash_line = tr_args(
+        let short_hash = tr_args(
             "git-details-hash",
             &[("short", ArgValue::Str(&details.short_oid))],
         );
-        writer.text_styled(node.child(4), context.styles.text.dim, &hash_line);
+        writer.text_styled(node.child(4), context.styles.text.dim, &short_hash);
+        let full_hash = tr_args(
+            "git-details-full-hash",
+            &[("short", ArgValue::Str(details.oid.as_str()))],
+        );
+        writer.text_styled(node.child(5), context.styles.text.dim, &full_hash);
         if !details.parents.is_empty() {
-            emit_parent_chips_stacked(writer, context, details, node.child(5));
+            emit_parent_chips_stacked(writer, context, details, node.child(6));
         }
         if !details.containing_branches.is_empty() {
             emit_branch_badges_wrapped(
                 writer,
                 context,
                 &details.containing_branches,
-                node.child(6),
+                node.child(7),
             );
         }
     });

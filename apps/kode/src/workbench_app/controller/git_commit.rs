@@ -66,10 +66,7 @@ impl KodeWorkbench {
 
     /// Stages one literal file path from disk without modifying open editor buffers.
     pub(crate) fn stage_file_disk(&mut self, relative_path: &str) -> Result<(), String> {
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         stage_whole_files(repo, &[relative_path])
             .map_err(|error| format!("stage failed: {error}"))?;
         self.refresh_git_state();
@@ -78,10 +75,7 @@ impl KodeWorkbench {
 
     /// Unstages one literal file path without altering worktree bytes.
     pub(crate) fn unstage_file(&mut self, relative_path: &str) -> Result<(), String> {
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         unstage_whole_files(repo, &[relative_path])
             .map_err(|error| format!("unstage failed: {error}"))?;
         self.refresh_git_state();
@@ -114,10 +108,7 @@ impl KodeWorkbench {
 
     /// Toggles staging across all non-conflict descendants of `folder` (including collapsed ones).
     pub(crate) fn toggle_stage_folder(&mut self, folder: &str) -> Result<(), String> {
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         let entries = self.git.commit_entries().to_vec();
         let current = self
             .git
@@ -150,10 +141,7 @@ impl KodeWorkbench {
                     .to_owned(),
             );
         };
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         // Capture intended remote/branch BEFORE running `git commit` so post-commit drift cannot retarget push.
         let planned_push_target =
             (push_mode == CommitPushMode::CommitAndPush).then(|| resolve_default_push_target(repo));
@@ -252,10 +240,7 @@ impl KodeWorkbench {
         remote: &str,
         branch: &str,
     ) -> Result<PushOutcome, String> {
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         let oid = repo
             .status()
             .ok()
@@ -270,10 +255,7 @@ impl KodeWorkbench {
 
     /// Pushes the current `HEAD` commit OID to the resolved default remote/branch.
     pub(crate) fn push_head_oid(&mut self) -> Result<PushOutcome, String> {
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         let oid = repo
             .status()
             .map_err(|error| {
@@ -298,10 +280,7 @@ impl KodeWorkbench {
 
     /// Runs `git pull --ff-only` and refreshes live Git projections.
     pub(crate) fn update_project_ff_only(&mut self) -> Result<UpdateOutcome, String> {
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         let outcome = update_project(repo).map_err(|error| format!("update failed: {error}"))?;
         self.refresh_git_state();
         Ok(outcome)
@@ -314,10 +293,7 @@ impl KodeWorkbench {
         start_point: Option<&str>,
         checkout: bool,
     ) -> Result<String, String> {
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         create_branch(repo, name, start_point, checkout)
             .map_err(|error| format!("create branch failed: {error}"))?;
         self.refresh_git_state();
@@ -349,14 +325,22 @@ impl KodeWorkbench {
                 }
             }
         };
-        let repo = self
-            .git
-            .repo()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         checkout_branch(repo, &resolved_target)
             .map_err(|error| format!("checkout failed: {error}"))?;
         self.refresh_git_state();
         Ok(self.git.branch().to_owned())
+    }
+
+    /// Ensures the branch picker has a live local/remote inventory before it is emitted.
+    pub(crate) fn ensure_branch_inventory_loaded(&mut self) {
+        self.git.ensure_commit_metadata_loaded();
+        if self.git.repo().is_some()
+            && self.git.branches().local().is_empty()
+            && self.git.branches().remote().is_empty()
+        {
+            self.git.refresh_commit_metadata();
+        }
     }
 
     /// Refreshes status and commit metadata once without redundant double refreshes.
@@ -366,6 +350,17 @@ impl KodeWorkbench {
         } else {
             let _ = self.git.refresh();
         }
+    }
+
+    /// Returns local branch names after an on-demand picker refresh.
+    #[cfg(test)]
+    pub(crate) fn local_branch_names_for_test(&self) -> Vec<String> {
+        self.git
+            .branches()
+            .local()
+            .iter()
+            .map(|branch| branch.name().to_owned())
+            .collect()
     }
 }
 

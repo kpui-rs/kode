@@ -7,20 +7,28 @@ use kpui::canvas::CanvasPath;
 use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 use kpui::types::{Color, Point, Px, VectorCommand};
 
-use crate::workbench_app::chrome::tokens::{
-    GRAPH_EDGE_STROKE_PX as EDGE_STROKE_PX, GRAPH_MERGE_DOT_RADIUS_PX as MERGE_DOT_RADIUS_PX,
-    GRAPH_MERGE_RING_GAP_PX as MERGE_RING_GAP_PX,
-};
+use super::GIT_LOG_COMMIT_ROW_HEIGHT_PX as ROW_HEIGHT_PX;
 pub(crate) use crate::workbench_app::chrome::tokens::{
     GRAPH_EDGE_STROKE_HOVER_PX as EDGE_STROKE_HOVER_PX,
     GRAPH_EDGE_STROKE_IDLE_PX as EDGE_STROKE_IDLE_PX, GRAPH_LANE_WIDTH_PX as LANE_WIDTH_PX,
     GRAPH_MERGE_NODE_RADIUS_PX as MERGE_NODE_RADIUS_PX, GRAPH_NODE_RADIUS_PX as NODE_RADIUS_PX,
-    GRAPH_ROW_HEIGHT_PX as ROW_HEIGHT_PX, GRAPH_UNRELATED_EDGE_ALPHA as UNRELATED_EDGE_ALPHA,
+    GRAPH_UNRELATED_EDGE_ALPHA as UNRELATED_EDGE_ALPHA,
+};
+use crate::workbench_app::chrome::tokens::{
+    GRAPH_EDGE_STROKE_PX as EDGE_STROKE_PX, GRAPH_MERGE_DOT_RADIUS_PX as MERGE_DOT_RADIUS_PX,
+    GRAPH_MERGE_RING_GAP_PX as MERGE_RING_GAP_PX,
 };
 
-/// Returns the WCAG-verified SSOT color for `lane_index` on dark or light card backgrounds.
-///
-/// Reuses `crate::theme::kode_theme_presets::{lanes_dark, lanes_light}` instead of duplicating hex tables.
+const IDEA_LANE_PALETTE: [Color; 6] = [
+    Color::from_rgba8_unpremultiplied(0x5B, 0x8F, 0xF9, 0xFF),
+    Color::from_rgba8_unpremultiplied(0x9B, 0x7B, 0xF7, 0xFF),
+    Color::from_rgba8_unpremultiplied(0x52, 0xB7, 0x88, 0xFF),
+    Color::from_rgba8_unpremultiplied(0xE0, 0xA4, 0x58, 0xFF),
+    Color::from_rgba8_unpremultiplied(0xE0, 0x6C, 0x75, 0xFF),
+    Color::from_rgba8_unpremultiplied(0x56, 0xB6, 0xC2, 0xFF),
+];
+
+/// Returns the existing theme palette color used by retained `CanvasPath` APIs.
 #[must_use]
 pub(crate) fn lane_color(lane_index: u8, is_dark: bool, alpha: f32) -> Color {
     let table = if is_dark {
@@ -32,8 +40,18 @@ pub(crate) fn lane_color(lane_index: u8, is_dark: bool, alpha: f32) -> Color {
     kpui::kit::with_alpha(base, alpha.clamp(0.0, 1.0))
 }
 
+/// Returns one of the six IDEA New UI lane colors for the live Git Log canvas.
+#[must_use]
+pub(crate) fn idea_lane_color(lane_index: u8, alpha: f32) -> Color {
+    let base = IDEA_LANE_PALETTE[(lane_index as usize) % IDEA_LANE_PALETTE.len()];
+    kpui::kit::with_alpha(base, alpha.clamp(0.0, 1.0))
+}
+
 /// Visual stroke parameters resolved for one edge after applying hover highlight state.
-#[cfg_attr(not(test), allow(dead_code, reason = "Retained CanvasPath hover-style API"))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Retained CanvasPath hover-style API")
+)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ResolvedEdgeStyle {
     pub(crate) width_px: f32,
@@ -42,7 +60,10 @@ pub(crate) struct ResolvedEdgeStyle {
 }
 
 /// Resolves stroke width and opacity for `edge` given the currently hovered edge key.
-#[cfg_attr(not(test), allow(dead_code, reason = "Retained CanvasPath hover-style API"))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Retained CanvasPath hover-style API")
+)]
 #[must_use]
 pub(crate) fn resolve_edge_style(
     edge: &GraphEdgeKey,
@@ -68,7 +89,10 @@ pub(crate) fn resolve_edge_style(
 }
 
 /// Lightweight tooltip payload shown when hovering a continuous Bezier lane edge.
-#[allow(dead_code, reason = "Consumed by hover tooltip emitter once canvas hit-testing lands")]
+#[allow(
+    dead_code,
+    reason = "Consumed by hover tooltip emitter once canvas hit-testing lands"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GraphEdgeTooltip {
     pub(crate) short_oid: String,
@@ -112,6 +136,13 @@ pub(crate) struct RowGraphStyle {
     pub(crate) is_dark: bool,
 }
 
+/// Per-row marker inputs kept together to preserve the canvas emitter's narrow signature.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RowNodeStyle {
+    pub(crate) is_head: bool,
+    pub(crate) background: Color,
+}
+
 /// Builds the retained `CanvasPath` list for one commit row (edges + node dot / merge ring).
 #[cfg_attr(not(test), allow(dead_code, reason = "Retained CanvasPath row API"))]
 #[must_use]
@@ -152,10 +183,10 @@ pub(super) fn emit_row_graph_canvas(
     layout: &GraphRowLayout,
     lanes: usize,
     opts: RowGraphStyle,
-    card_bg: Color,
+    marker: RowNodeStyle,
 ) {
     let width = (lanes.clamp(1, MAX_VISIBLE_LANES) as f32) * LANE_WIDTH_PX;
-    let commands = build_row_vector_commands(layout, opts, card_bg);
+    let commands = build_row_vector_commands_with_head(layout, opts, marker);
     writer.canvas(node, style, commands);
     if let Ok(ov) = kpui::types::LayoutOverride::new_checked(
         width,
@@ -169,42 +200,66 @@ pub(super) fn emit_row_graph_canvas(
 }
 
 /// Converts a `GraphRowLayout` into slot-local `VectorCommand` cubic Bezier rails and dots.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Retained vector row API for Git Log graph checks")
+)]
 pub(crate) fn build_row_vector_commands(
     layout: &GraphRowLayout,
     opts: RowGraphStyle,
     card_bg: Color,
 ) -> Vec<VectorCommand> {
-    let (is_dark, is_merge) = (opts.is_dark, opts.is_merge_commit);
-    let mut cmds = Vec::with_capacity(layout.edges.len() + layout.incoming_lanes.len() + 3);
-    // Vertical pass-through rails connecting top edge -> bottom edge for continuing lanes.
+    build_row_vector_commands_with_head(
+        layout,
+        opts,
+        RowNodeStyle {
+            is_head: false,
+            background: card_bg,
+        },
+    )
+}
+
+/// Converts one row into vector rails and commit markers, including the optional current-HEAD rings.
+fn build_row_vector_commands_with_head(
+    layout: &GraphRowLayout,
+    opts: RowGraphStyle,
+    marker: RowNodeStyle,
+) -> Vec<VectorCommand> {
+    let mut commands = Vec::with_capacity(layout.edges.len() + layout.incoming_lanes.len() + 3);
+    append_incoming_rails(layout, &mut commands);
+    append_outgoing_edges(layout, &mut commands);
+    append_commit_marker(layout, opts, marker, &mut commands);
+    commands
+}
+
+/// Emits vertical pass-through rails for lanes that continue through the row.
+fn append_incoming_rails(layout: &GraphRowLayout, commands: &mut Vec<VectorCommand>) {
     for &lane in &layout.incoming_lanes {
         let x = (f32::from(lane) + 0.5) * LANE_WIDTH_PX;
-        let color = lane_color(lane, is_dark, 0.9);
-        if layout.outgoing_lanes.contains(&lane) {
-            cmds.push(VectorCommand::Line {
-                from: Point::new(Px(x), Px(0.0)),
-                to: Point::new(Px(x), Px(ROW_HEIGHT_PX)),
-                stroke_width: EDGE_STROKE_PX,
-                color,
-            });
+        let to_y = if layout.outgoing_lanes.contains(&lane) {
+            ROW_HEIGHT_PX
         } else {
-            cmds.push(VectorCommand::Line {
-                from: Point::new(Px(x), Px(0.0)),
-                to: Point::new(Px(x), Px(ROW_HEIGHT_PX * 0.5)),
-                stroke_width: EDGE_STROKE_PX,
-                color,
-            });
-        }
+            ROW_HEIGHT_PX * 0.5
+        };
+        commands.push(VectorCommand::Line {
+            from: Point::new(Px(x), Px(0.0)),
+            to: Point::new(Px(x), Px(to_y)),
+            stroke_width: EDGE_STROKE_PX,
+            color: idea_lane_color(lane, 0.9),
+        });
     }
-    // Smooth cubic Bezier branch/merge curves for outgoing edges.
+}
+
+/// Emits straight or cubic branch edges in slot-local coordinates.
+fn append_outgoing_edges(layout: &GraphRowLayout, commands: &mut Vec<VectorCommand>) {
     for edge in &layout.edges {
-        let color = lane_color(edge.color_index, is_dark, 1.0);
+        let color = idea_lane_color(edge.color_index, 1.0);
         let x1 = (f32::from(edge.from_lane) + 0.5) * LANE_WIDTH_PX;
         let x2 = (f32::from(edge.to_lane) + 0.5) * LANE_WIDTH_PX;
         let y1 = ROW_HEIGHT_PX * 0.5;
         let y2 = ROW_HEIGHT_PX;
         if (x1 - x2).abs() < 0.25 {
-            cmds.push(VectorCommand::Line {
+            commands.push(VectorCommand::Line {
                 from: Point::new(Px(x1), Px(y1)),
                 to: Point::new(Px(x2), Px(y2)),
                 stroke_width: EDGE_STROKE_PX,
@@ -212,42 +267,105 @@ pub(crate) fn build_row_vector_commands(
             });
         } else {
             let mid_y = (y1 + y2) * 0.5;
-            let pts = sample_cubic_bezier((x1, y1), (x1, mid_y), (x2, mid_y), (x2, y2), 8);
-            cmds.push(VectorCommand::StrokePolyline {
-                points: pts,
+            commands.push(VectorCommand::StrokePolyline {
+                points: sample_cubic_bezier((x1, y1), (x1, mid_y), (x2, mid_y), (x2, y2), 8),
                 stroke_width: EDGE_STROKE_PX,
                 color,
             });
         }
     }
-    // Crisp antialiased commit node dot (or double-ring merge commit dot).
+}
+
+/// Emits the HEAD, merge, or ordinary node marker for one commit row.
+fn append_commit_marker(
+    layout: &GraphRowLayout,
+    opts: RowGraphStyle,
+    marker: RowNodeStyle,
+    commands: &mut Vec<VectorCommand>,
+) {
     let cx = (f32::from(layout.node_lane) + 0.5) * LANE_WIDTH_PX;
     let cy = ROW_HEIGHT_PX * 0.5;
-    let color = lane_color(layout.color_index, is_dark, 1.0);
-    if is_merge {
-        cmds.push(VectorCommand::FillCircle {
-            center: Point::new(Px(cx), Px(cy)),
-            radius: Px(MERGE_NODE_RADIUS_PX),
-            color,
-        });
-        cmds.push(VectorCommand::FillCircle {
-            center: Point::new(Px(cx), Px(cy)),
-            radius: Px(MERGE_NODE_RADIUS_PX - MERGE_RING_GAP_PX),
-            color: card_bg,
-        });
-        cmds.push(VectorCommand::FillCircle {
-            center: Point::new(Px(cx), Px(cy)),
-            radius: MERGE_DOT_RADIUS_PX,
-            color,
-        });
+    let color = idea_lane_color(layout.color_index, 1.0);
+    if marker.is_head {
+        append_head_marker(cx, cy, color, commands);
+    } else if opts.is_merge_commit {
+        append_merge_marker(cx, cy, color, marker.background, commands);
     } else {
-        cmds.push(VectorCommand::FillCircle {
-            center: Point::new(Px(cx), Px(cy)),
-            radius: Px(NODE_RADIUS_PX),
-            color,
-        });
+        append_plain_marker(cx, cy, color, commands);
     }
-    cmds
+}
+
+/// Draws two background-independent rings and the filled HEAD center dot.
+fn append_head_marker(cx: f32, cy: f32, color: Color, commands: &mut Vec<VectorCommand>) {
+    commands.push(VectorCommand::StrokePolyline {
+        points: sample_circle(cx, cy, MERGE_NODE_RADIUS_PX + 0.5, 16),
+        stroke_width: Px(1.0),
+        color,
+    });
+    commands.push(VectorCommand::StrokePolyline {
+        points: sample_circle(cx, cy, MERGE_NODE_RADIUS_PX - 1.5, 16),
+        stroke_width: Px(0.9),
+        color,
+    });
+    commands.push(VectorCommand::FillCircle {
+        center: Point::new(Px(cx), Px(cy)),
+        radius: MERGE_DOT_RADIUS_PX,
+        color,
+    });
+}
+
+/// Draws the hollow merge marker over its active row surface.
+fn append_merge_marker(
+    cx: f32,
+    cy: f32,
+    color: Color,
+    background: Color,
+    commands: &mut Vec<VectorCommand>,
+) {
+    commands.push(VectorCommand::FillCircle {
+        center: Point::new(Px(cx), Px(cy)),
+        radius: Px(MERGE_NODE_RADIUS_PX),
+        color,
+    });
+    commands.push(VectorCommand::FillCircle {
+        center: Point::new(Px(cx), Px(cy)),
+        radius: Px(MERGE_NODE_RADIUS_PX - MERGE_RING_GAP_PX),
+        color: background,
+    });
+    commands.push(VectorCommand::FillCircle {
+        center: Point::new(Px(cx), Px(cy)),
+        radius: MERGE_DOT_RADIUS_PX,
+        color,
+    });
+}
+
+/// Draws an ordinary commit dot with a low-opacity outer edge.
+fn append_plain_marker(cx: f32, cy: f32, color: Color, commands: &mut Vec<VectorCommand>) {
+    commands.push(VectorCommand::FillCircle {
+        center: Point::new(Px(cx), Px(cy)),
+        radius: Px(NODE_RADIUS_PX + 0.8),
+        color: kpui::kit::with_alpha(color, 0.42),
+    });
+    commands.push(VectorCommand::FillCircle {
+        center: Point::new(Px(cx), Px(cy)),
+        radius: Px(NODE_RADIUS_PX),
+        color,
+    });
+}
+
+/// Samples a closed circle as joined capsule segments for row-background independent rings.
+fn sample_circle(cx: f32, cy: f32, radius: f32, segments: usize) -> Vec<Point<Px>> {
+    let count = segments.max(3);
+    let mut points: Vec<Point<Px>> = (0..count)
+        .map(|index| {
+            let angle = core::f32::consts::TAU * index as f32 / count as f32;
+            Point::new(Px(cx + radius * angle.cos()), Px(cy + radius * angle.sin()))
+        })
+        .collect();
+    if let Some(first) = points.first().copied() {
+        points.push(first);
+    }
+    points
 }
 
 /// Samples a cubic Bezier curve into `segments + 1` slot-local points for capsule rendering.
@@ -275,68 +393,5 @@ fn sample_cubic_bezier(
 }
 
 #[cfg(test)]
-mod wp_p2_tests {
-    use super::*;
-    use crate::workbench_app::emit::diff::ribbons::{BezierRibbon, build_ribbon_polygon};
-
-    #[test]
-    fn row_vector_commands_emit_bezier_curve_and_merge_double_ring() {
-        let layout = GraphRowLayout {
-            node_lane: 0,
-            color_index: 0,
-            active_lanes: 2,
-            overflowed: false,
-            incoming_lanes: vec![0, 1],
-            outgoing_lanes: vec![0, 1],
-            edges: vec![GraphEdgeKey {
-                from_oid: "aaa".into(),
-                to_oid: "bbb".into(),
-                from_lane: 0,
-                to_lane: 1,
-                color_index: 1,
-                is_merge: true,
-            }],
-        };
-        let cmds = build_row_vector_commands(
-            &layout,
-            RowGraphStyle {
-                is_merge_commit: true,
-                is_dark: true,
-            },
-            Color::BLACK,
-        );
-        assert!(cmds.iter().any(|c| matches!(c, VectorCommand::StrokePolyline { points, .. } if points.len() == 9)));
-        assert_eq!(
-            cmds.iter().filter(|c| matches!(c, VectorCommand::FillCircle { .. })).count(),
-            3,
-            "merge commit must emit outer ring, inner cutout, and core dot"
-        );
-    }
-
-    #[test]
-    fn diff_bezier_ribbon_builds_closed_polygon() {
-        let ribbon = BezierRibbon::new(0.0, 18.0, 1.0, 21.0, 1.0, 21.0);
-        let cmd = build_ribbon_polygon(ribbon, Color::WHITE, 6);
-        assert!(matches!(cmd, VectorCommand::FillPolygon { points, .. } if points.len() == 14));
-    }
-
-    #[test]
-    fn settings_and_menu_emit_real_gpu_elevation_shadows() {
-        let settings = kode_core::WorkbenchSettings::new();
-        let host = kpui::prelude::HeadlessHost::new(kpui::types::Size::new(Px(1280.0), Px(820.0)));
-        let mut session = crate::fixture::create_workbench_runtime(
-            &settings,
-            host,
-            env!("CARGO_MANIFEST_DIR"),
-            kpui::types::WindowId::INVALID,
-        )
-        .unwrap_or_else(|e| panic!("session init failed: {e}"));
-        session
-            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::ToggleSettings)
-            .unwrap_or_else(|e| panic!("open settings failed: {e}"));
-        assert!(
-            !session.runtime.frame_plan().shadows().is_empty(),
-            "Settings modal must emit at least one real ShadowInstance for shadow.hlsl"
-        );
-    }
-}
+#[path = "canvas_graph/tests.rs"]
+mod wp_p2_tests;

@@ -3,6 +3,8 @@
 
 //! IDEA-style Project Switcher backed by recent workspaces and the native folder picker.
 
+use std::borrow::Cow;
+
 use kode_core::recent_workspaces::RecentWorkspaceEntry;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter, WindowId};
@@ -157,8 +159,10 @@ fn truncate_display_name(name: &str, max_chars: usize) -> String {
     }
 }
 
-/// Keeps the path suffix visible when a workspace root exceeds its row's text width.
+/// Truncates a long project path after stripping any Windows verbatim prefix for display only.
 fn truncate_path_from_left(path: &str, max_chars: usize) -> String {
+    let display_path = strip_windows_verbatim_prefix(path);
+    let path = display_path.as_ref();
     let chars: Vec<char> = path.chars().collect();
     if chars.len() <= max_chars {
         return path.to_owned();
@@ -169,4 +173,47 @@ fn truncate_path_from_left(path: &str, max_chars: usize) -> String {
         .copied()
         .collect();
     format!("…{suffix}")
+}
+
+/// Removes Windows verbatim path syntax without changing the stored or opened path.
+fn strip_windows_verbatim_prefix(path: &str) -> Cow<'_, str> {
+    if let Some(rest) = strip_ascii_prefix(path, r"\\?\UNC\") {
+        return Cow::Owned(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = strip_ascii_prefix(path, "//?/UNC/") {
+        return Cow::Owned(format!("//{rest}"));
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        return Cow::Borrowed(rest);
+    }
+    if let Some(rest) = path.strip_prefix("//?/") {
+        return Cow::Borrowed(rest);
+    }
+    Cow::Borrowed(path)
+}
+
+/// Matches an ASCII prefix without treating UNC casing as significant.
+fn strip_ascii_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = path.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        path.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_windows_verbatim_prefix;
+
+    /// Keeps display paths readable while leaving ordinary and UNC roots intact.
+    #[test]
+    fn strips_windows_verbatim_prefix_for_display() {
+        assert_eq!(strip_windows_verbatim_prefix(r"\\?\C:\repo"), r"C:\repo");
+        assert_eq!(strip_windows_verbatim_prefix("//?/C:/repo"), "C:/repo");
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\UNC\server\share"),
+            r"\\server\share"
+        );
+    }
 }

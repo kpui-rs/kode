@@ -10,11 +10,12 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::super::tokens::{self, FONT_STATUS, CONTROL_GAP};
+use super::super::super::tokens::{self, CONTROL_GAP, FONT_STATUS};
 use super::super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row,
 };
 use super::{pad_row, tint};
+use crate::workbench_app::emit::bottom::git_log::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -37,6 +38,12 @@ pub(super) struct LogStyleGroup {
     pub(super) lane_colors: [StyleId; 6],
     pub(super) chip: StyleId,
     pub(super) chip_active: StyleId,
+    pub(super) group_header: StyleId,
+    pub(super) ref_pill_head: StyleId,
+    pub(super) ref_pill_local: StyleId,
+    pub(super) ref_pill_remote: StyleId,
+    pub(super) ref_pill_tag: StyleId,
+    pub(super) ref_pill_overflow: StyleId,
     pub(super) status_badge: StyleId,
 }
 
@@ -101,6 +108,12 @@ pub(super) fn register_log_styles(
         lane_colors,
         chip: chip_style(setup, colors, false)?,
         chip_active: chip_style(setup, colors, true)?,
+        group_header: group_header_style(setup, colors)?,
+        ref_pill_head: ref_pill_style(setup, colors.accent)?,
+        ref_pill_local: ref_pill_style(setup, colors.git_a)?,
+        ref_pill_remote: ref_pill_style(setup, colors.syn_type)?,
+        ref_pill_tag: ref_pill_style(setup, colors.warn)?,
+        ref_pill_overflow: ref_pill_style(setup, colors.text_muted)?,
         status_badge: container(
             setup,
             badge_l,
@@ -134,6 +147,7 @@ fn pad_col(width: Sizing, height: Sizing, v: f32, h: f32, gap: f32, center: bool
     column(width, height, Edges::new(Px(v), Px(h), Px(v), Px(h)), align).with_gap(Px(gap))
 }
 
+/// Registers one compact commit row while keeping selection and hover states theme-owned.
 fn interactive_log_row(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -157,7 +171,7 @@ fn interactive_log_row(
     intern(
         setup,
         StyleEntry::new()
-            .with_layout(pad_row(grow(), 22.0, 4.0, 4.0, 4.0))
+            .with_layout(pad_row(grow(), GIT_LOG_COMMIT_ROW_HEIGHT_PX, 4.0, 4.0, 4.0))
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(base_bg))
@@ -237,6 +251,60 @@ fn chip_style(
             )
             .with_cursor(CursorIcon::Pointer)
             .with_transition(TransitionSpec::fast()),
+    )
+}
+
+/// Registers the non-interactive compact section header used above ref groups.
+fn group_header_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(pad_row(grow(), GIT_LOG_COMMIT_ROW_HEIGHT_PX, 4.0, 4.0, 4.0))
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_dim))
+                    .with_font_size(tokens::font_scale().xs()),
+            ),
+    )
+}
+
+/// Registers a compact, theme-friendly tinted ref pill for one semantic category.
+fn ref_pill_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    color: Color,
+) -> Result<StyleId, RegisterError> {
+    let background = kpui::kit::with_alpha(color, 0.12);
+    let border = kpui::kit::with_alpha(color, 0.42);
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(row(
+                Sizing::FitContent,
+                fixed(18.0),
+                Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(4.0)),
+                AlignItems::Center,
+            ))
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(background))
+                    .with_foreground(ColorVal::literal(color))
+                    .with_border_color(ColorVal::literal(border))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(Px(4.0)))
+                    .with_font_size(FONT_STATUS),
+            )
+            .with_variants(
+                VariantSet::new().with_rule(
+                    StateMask::HOVER,
+                    PaintOverride::new()
+                        .with_background(ColorVal::literal(kpui::kit::with_alpha(color, 0.19)))
+                        .with_border_color(ColorVal::literal(kpui::kit::with_alpha(color, 0.62))),
+                ),
+            ),
     )
 }
 

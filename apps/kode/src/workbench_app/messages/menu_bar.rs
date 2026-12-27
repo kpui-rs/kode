@@ -24,7 +24,7 @@ pub(super) fn sync_for_message(state: &mut WorkbenchState, message: &WorkbenchMs
     }
 }
 
-/// Toggles a topbar/chrome popup, expanding the menu bar in-place for `PopupKind::Menu`.
+/// Toggles a topbar/chrome popup, hydrating the branch inventory on its first open.
 pub(super) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Result<(), String> {
     if popup == PopupKind::Menu {
         state.shell.close_popup();
@@ -35,10 +35,17 @@ pub(super) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Resu
         }
         return Ok(());
     }
+    let opening_branch_popup = popup == PopupKind::Branch && state.shell.open_popup != Some(popup);
     state.shell.menu_bar.close();
     state.shell.overflow_zone = None;
     state.shell.tab_overflow_page = 0;
     state.shell.open_popup = (state.shell.open_popup != Some(popup)).then_some(popup);
+    if opening_branch_popup {
+        reduce::with_controller(state, |controller| {
+            controller.ensure_branch_inventory_loaded();
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 
@@ -102,4 +109,99 @@ fn open_find_card(state: &mut WorkbenchState, replace: bool) {
     find.sync_to_w6(state);
     state.shell.w6.find_replace = find;
     state.shell.active_input = ActiveInput::EditorFind;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::toggle_popup;
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::shell_state::PopupKind;
+
+    static NEXT_REPO_ID: AtomicU64 = AtomicU64::new(1);
+
+    struct TempRepo(PathBuf);
+
+    impl TempRepo {
+        /// Creates an unborn repository so the workbench starts with an empty branch inventory.
+        fn unborn() -> Self {
+            let id = NEXT_REPO_ID.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("kode-branch-popup-{}-{id}", std::process::id()));
+            std::fs::create_dir_all(&path)
+                .unwrap_or_else(|error| panic!("create temp repo: {error}"));
+            let repo = Self(path);
+            repo.git(&["init", "--quiet"]);
+            repo.git(&["config", "user.name", "Kode Popup Test"]);
+            repo.git(&["config", "user.email", "popup-test@example.invalid"]);
+            repo
+        }
+
+        /// Writes and commits one file so Git creates the repository's first local branch.
+        fn commit(&self) {
+            std::fs::write(self.0.join("first.txt"), b"first branch\n")
+                .unwrap_or_else(|error| panic!("write temp file: {error}"));
+            self.git(&["add", "first.txt"]);
+            self.git(&["commit", "--quiet", "-m", "initial branch"]);
+        }
+
+        /// Runs one Git command in the disposable repository and returns standard output.
+        fn git(&self, args: &[&str]) -> String {
+            run_git(&self.0, args)
+        }
+    }
+
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Runs a Git command and reports its stderr when the process fails.
+    fn run_git(root: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap_or_else(|error| panic!("run git {args:?}: {error}"));
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    /// Loads a newly created local branch into the picker on the first popup open.
+    #[test]
+    fn branch_popup_refreshes_local_branches_when_opened() {
+        let repo = TempRepo::unborn();
+        let controller =
+            KodeWorkbench::new(&repo.0).unwrap_or_else(|error| panic!("open workbench: {error}"));
+        repo.commit();
+        let branch = repo.git(&["branch", "--show-current"]);
+        let mut state = WorkbenchState::new(
+            Rc::new(RefCell::new(controller)),
+            kpui::types::WindowId::INVALID,
+        );
+
+        toggle_popup(&mut state, PopupKind::Branch)
+            .unwrap_or_else(|error| panic!("open branch popup: {error}"));
+
+        assert_eq!(state.shell.open_popup, Some(PopupKind::Branch));
+        assert!(
+            state
+                .controller
+                .borrow()
+                .local_branch_names_for_test()
+                .iter()
+                .any(|name| name == &branch)
+        );
+    }
 }

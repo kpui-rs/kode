@@ -13,7 +13,9 @@ use kpui::style::{AlignItems, JustifyContent, ScrollGutterPolicy};
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, FONT_TITLE, TIGHT_GAP};
-use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, mono_container, no_padding, row};
+use super::super::{
+    card, column, container, fixed, grow, grow_min_zero, intern, mono_container, no_padding, row,
+};
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
@@ -68,6 +70,12 @@ pub(crate) struct GitDiffStyles {
     pub(crate) log_lane_colors: [StyleId; 6],
     pub(crate) log_chip: StyleId,
     pub(crate) log_chip_active: StyleId,
+    pub(crate) log_group_header: StyleId,
+    pub(crate) log_ref_pill_head: StyleId,
+    pub(crate) log_ref_pill_local: StyleId,
+    pub(crate) log_ref_pill_remote: StyleId,
+    pub(crate) log_ref_pill_tag: StyleId,
+    pub(crate) log_ref_pill_overflow: StyleId,
     pub(crate) log_status_badge: StyleId,
 }
 
@@ -206,6 +214,12 @@ pub(crate) fn register(
         log_lane_colors: log.lane_colors,
         log_chip: log.chip,
         log_chip_active: log.chip_active,
+        log_group_header: log.group_header,
+        log_ref_pill_head: log.ref_pill_head,
+        log_ref_pill_local: log.ref_pill_local,
+        log_ref_pill_remote: log.ref_pill_remote,
+        log_ref_pill_tag: log.ref_pill_tag,
+        log_ref_pill_overflow: log.ref_pill_overflow,
         log_status_badge: log.status_badge,
     })
 }
