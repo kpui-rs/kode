@@ -121,7 +121,11 @@ pub(super) fn segmented_selector(
         context.styles.shell.settings.segmented_group,
         |writer| {
             for (index, (label, active, action)) in options.iter().enumerate() {
-                let style = context.styles.shell.controls.button_for(label, *active);
+                let style = if *active {
+                    context.styles.shell.settings.segment_btn_active
+                } else {
+                    context.styles.shell.settings.segment_btn
+                };
                 let fg = if *active {
                     context.styles.text.white
                 } else {
@@ -156,7 +160,7 @@ pub(super) fn numeric_stepper(
             text_button(
                 writer,
                 node.child(1),
-                context.styles.shell.controls.button_for("-", false),
+                context.styles.shell.settings.segment_btn,
                 "-",
                 context.styles.text.body,
                 command_action(context, dec_command),
@@ -165,7 +169,7 @@ pub(super) fn numeric_stepper(
             text_button(
                 writer,
                 node.child(3),
-                context.styles.shell.controls.button_for("+", false),
+                context.styles.shell.settings.segment_btn,
                 "+",
                 context.styles.text.body,
                 command_action(context, inc_command),
@@ -445,7 +449,7 @@ pub(super) fn modified_bar(writer: &mut SlotWriter, context: &RenderContext<'_>,
             text_button(
                 writer,
                 node.child(4),
-                context.styles.shell.controls.button_for(&reset_lbl, false),
+                context.styles.shell.settings.action_btn,
                 &reset_lbl,
                 context.styles.text.body,
                 h3_action(context, SettingsH3Action::ResetToDefaults),

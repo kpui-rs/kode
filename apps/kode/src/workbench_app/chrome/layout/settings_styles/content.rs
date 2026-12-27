@@ -54,17 +54,17 @@ pub(super) fn register_content(
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
+    // The main column is the clipped viewport; the emitted scroll content child owns padding.
     let main_col = clipped_box(
         setup,
         column(
             grow_min_zero(),
             grow_min_zero(),
-            Edges::new(sp.s12(), sp.s16(), sp.s12(), sp.s16()),
+            no_padding(),
             AlignItems::Stretch,
         )
-        .with_gap(PANEL_INSET)
-        .with_overflow(OverflowAxes::new(Overflow::Clip, Overflow::Auto)),
-        colors.popup,
+        .with_overflow(OverflowAxes::all(Overflow::Clip)),
+        colors.card,
         colors.text_body,
         FONT_TITLE,
     )?;
@@ -78,7 +78,7 @@ pub(super) fn register_content(
         )
         .with_gap(PANEL_INSET)
         .with_overflow(clip),
-        colors.popup,
+        colors.card,
         colors.text_body,
         fs.sm(),
     )?;
@@ -86,8 +86,9 @@ pub(super) fn register_content(
         register_row_containers(setup, colors)?;
     let theme_card = theme_card_style(setup, colors, false)?;
     let theme_card_active = theme_card_style(setup, colors, true)?;
-    let compact_btn = compact_button_style(setup, colors, false, grow_min_zero(), 26.0, 6.0)?;
-    let compact_btn_active = compact_button_style(setup, colors, true, grow_min_zero(), 26.0, 6.0)?;
+    let compact_btn = compact_button_style(setup, colors, false, Sizing::FitContent, 24.0, 12.0)?;
+    let compact_btn_active =
+        compact_button_style(setup, colors, true, Sizing::FitContent, 24.0, 12.0)?;
     let theme_swatches = register_theme_swatches(setup)?;
     Ok(ContentStyles {
         main_col,
@@ -127,7 +128,7 @@ fn register_row_containers(
         row(
             grow_min_zero(),
             Sizing::FitContent,
-            no_padding(),
+            Edges::new(sp.s6(), Px(0.0), sp.s6(), Px(0.0)),
             AlignItems::Center,
         )
         .with_justify_content(JustifyContent::SpaceBetween)

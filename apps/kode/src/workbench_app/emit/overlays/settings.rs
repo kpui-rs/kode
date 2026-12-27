@@ -8,6 +8,7 @@
     reason = "Retained legacy render helpers support existing settings integrations"
 )]
 mod backdrop_row;
+mod chrome;
 #[allow(
     dead_code,
     reason = "Retained legacy render helpers support existing settings integrations"
@@ -42,8 +43,11 @@ mod pages_services_idea;
 )]
 pub(crate) mod provenance;
 pub(crate) mod schema;
+mod scroll;
 #[cfg(test)]
 mod tests_idea;
+#[cfg(test)]
+mod tests_phase9_w3;
 #[cfg(test)]
 mod tests_wp_g3;
 #[cfg(test)]
@@ -55,7 +59,7 @@ mod widgets;
 use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
 use schema::{CATEGORY_KEYS, SettingsPageId};
 
-use super::super::common::{RenderContext, command_action, icon_button_a11y, key, text_button};
+use super::super::common::{RenderContext, command_action, icon_button_a11y, key};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::{
     Command,
@@ -79,6 +83,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         return;
     }
     let scrim = key("kode/settings/scrim");
+    // Reuse the legacy scrim slot so no settings style ID becomes unread.
+    let _ = context.styles.shell.controls.settings_body;
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
     let _ = kpui::kit::Anchored::apply_box(
         writer,
@@ -94,15 +100,17 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context,
         SettingsH3Action::AbsorbCardClick,
     ));
-    writer.container(
-        card.child(2),
-        context.styles.shell.controls.settings_body,
-        |writer| {
-            sidebar(writer, context, card.child(2).child(1));
-            content(writer, context, card.child(2).child(2));
-        },
-    );
-    footer(writer, context, card.child(3));
+    chrome::titlebar(writer, context, card.child(1));
+    writer.container(card.child(2), context.styles.shell.settings.body, |writer| {
+        sidebar(writer, context, card.child(2).child(1));
+        writer.container(
+            card.child(2).child(4),
+            context.styles.shell.settings.pane_divider,
+            |_| {},
+        );
+        content(writer, context, card.child(2).child(2));
+    });
+    chrome::footer(writer, context, card.child(3));
     writer.end();
     writer.end();
 }
@@ -275,58 +283,14 @@ fn search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKe
 fn content(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let page = current_page(context);
     writer.container(node, context.styles.shell.settings.right_pane, |writer| {
-        breadcrumb(writer, context, node.child(1), page);
+        chrome::breadcrumb(writer, context, node.child(1), page);
         banners(writer, context, node.child(2));
         writer.container(
             node.child(3),
             context.styles.shell.settings.main_col,
             |writer| {
-                pages_idea::emit(writer, context, node.child(3), page);
+                scroll::emit_body(writer, context, node.child(3), page);
             },
-        );
-    });
-}
-
-/// Disables unavailable history directions while preserving their visible affordance.
-fn breadcrumb(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    page: SettingsPageId,
-) {
-    let nav = context
-        .shell
-        .settings
-        .draft_session
-        .as_ref()
-        .map(|session| &session.navigation);
-    writer.container(node, context.styles.shell.settings.breadcrumb, |writer| {
-        button(
-            writer,
-            context,
-            node.child(1),
-            "←",
-            ButtonKind::normal(nav.is_some_and(|n| n.cursor > 0)),
-            actions::BACK,
-        );
-        button(
-            writer,
-            context,
-            node.child(2),
-            "→",
-            ButtonKind::normal(nav.is_some_and(|n| n.cursor + 1 < n.history.len())),
-            actions::FORWARD,
-        );
-        writer.text_styled(
-            node.child(3),
-            context.styles.text.muted,
-            &tr(CATEGORY_KEYS[page.category()]),
-        );
-        writer.text_styled(node.child(4), context.styles.text.dim, ">");
-        writer.text_styled(
-            node.child(5),
-            context.styles.text.body,
-            &tr(page.label_key()),
         );
     });
 }
@@ -358,12 +322,12 @@ fn banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
                         .into_iter()
                         .enumerate()
                         {
-                            button(
+                            chrome::action_button(
                                 writer,
                                 context,
                                 node.child(10 + index as u64),
                                 &tr(label),
-                                ButtonKind::Normal,
+                                chrome::ButtonKind::Normal,
                                 action,
                             );
                         }
@@ -381,113 +345,7 @@ fn banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
     }
 }
 
-/// The footer remains outside the scrolling page so Apply never moves off-screen.
-fn footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let dirty = context
-        .shell
-        .settings
-        .draft_session
-        .as_ref()
-        .is_some_and(|session| session.is_dirty());
-    writer.container(node, context.styles.shell.settings.footer, |writer| {
-        text_button(
-            writer,
-            node.child(1),
-            context
-                .styles
-                .shell
-                .controls
-                .button_for(&tr("settings-footer-open-json"), false),
-            &tr("settings-footer-open-json"),
-            context.styles.text.body,
-            widgets::h3_action(context, SettingsH3Action::OpenJson),
-        );
-        writer.container(
-            node.child(2),
-            context.styles.shell.settings.header_group,
-            |writer| {
-                button(
-                    writer,
-                    context,
-                    node.child(3),
-                    &tr("settings-footer-ok"),
-                    ButtonKind::Primary,
-                    actions::OK,
-                );
-                button(
-                    writer,
-                    context,
-                    node.child(4),
-                    &tr("settings-footer-cancel"),
-                    ButtonKind::Normal,
-                    actions::CANCEL,
-                );
-                button(
-                    writer,
-                    context,
-                    node.child(5),
-                    &tr("settings-footer-apply"),
-                    ButtonKind::normal(dirty),
-                    actions::APPLY,
-                );
-            },
-        );
-    });
-}
-
-/// Describes button emphasis and interaction as one valid state.
-enum ButtonKind {
-    Disabled,
-    Normal,
-    Primary,
-}
-
-impl ButtonKind {
-    /// Derives a neutral button state from the availability of its action.
-    fn normal(enabled: bool) -> Self {
-        if enabled {
-            Self::Normal
-        } else {
-            Self::Disabled
-        }
-    }
-}
-
-/// Disabled buttons expose no action and use muted text so an unchanged draft cannot be applied.
-fn button(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    label: &str,
-    kind: ButtonKind,
-    action: u64,
-) {
-    let enabled = !matches!(kind, ButtonKind::Disabled);
-    let primary = matches!(kind, ButtonKind::Primary);
-    writer.begin_container(
-        node,
-        context
-            .styles
-            .shell
-            .controls
-            .button_for(label, primary && enabled),
-    );
-    if enabled {
-        writer.on_click(route(context, action));
-    }
-    writer.a11y(SemanticRole::Button, label);
-    let color = if !enabled {
-        context.styles.text.dim
-    } else if primary {
-        context.styles.text.white
-    } else {
-        context.styles.text.body
-    };
-    writer.text_styled(node.child(1), color, label);
-    writer.end();
-}
-
 /// Shares the existing compact route instead of creating another registry domain.
-fn route(context: &RenderContext<'_>, raw: u64) -> BoundAction {
+pub(super) fn route(context: &RenderContext<'_>, raw: u64) -> BoundAction {
     context.routes.settings_h3.bind(raw)
 }

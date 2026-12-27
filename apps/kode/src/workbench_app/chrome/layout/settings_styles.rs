@@ -3,8 +3,10 @@
 
 //! Rounded card, pill toggle switch, 2×4 theme grid, compact sidebar, and badge styles for Settings.
 
+mod buttons;
 mod content;
 mod frame;
+mod scroll;
 mod switches;
 
 pub(crate) use self::content::ThemeSwatchStyles;
@@ -21,7 +23,8 @@ use kpui::types::{Color, Corners, StateMask};
 
 use super::super::tokens::{
     self, CONTROL_GAP, FONT_STATUS, FONT_SUB_XS, FONT_TITLE, HEADER_TITLE_MAX_W,
-    HEADER_TITLE_MIN_W, MICRO_GAP, PANEL_INSET, SETTINGS_SIDEBAR_MIN_W, TIGHT_GAP,
+    HEADER_TITLE_MIN_W, MICRO_GAP, PANEL_INSET, SETTINGS_SIDEBAR_MAX_W, SETTINGS_SIDEBAR_MIN_W,
+    TIGHT_GAP,
 };
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -36,7 +39,28 @@ use crate::workbench_app::theme::ThemeColors;
 pub(crate) struct SettingsStyles {
     pub(crate) dialog: StyleId,
     pub(crate) right_pane: StyleId,
+    pub(crate) body: StyleId,
+    pub(crate) pane_divider: StyleId,
     pub(crate) breadcrumb: StyleId,
+    pub(crate) breadcrumb_left: StyleId,
+    pub(crate) breadcrumb_page: StyleId,
+    pub(crate) history_btn: StyleId,
+    pub(crate) titlebar: StyleId,
+    pub(crate) title_group: StyleId,
+    pub(crate) title_text: StyleId,
+    pub(crate) title_close: StyleId,
+    pub(crate) scroll_content: StyleId,
+    pub(crate) scroll_track: StyleId,
+    pub(crate) scroll_thumb: StyleId,
+    pub(crate) segment_btn: StyleId,
+    pub(crate) segment_btn_active: StyleId,
+    pub(crate) action_btn: StyleId,
+    pub(crate) action_btn_primary: StyleId,
+    pub(crate) action_btn_disabled: StyleId,
+    pub(crate) footer_link: StyleId,
+    pub(crate) footer_primary: StyleId,
+    pub(crate) footer_secondary: StyleId,
+    pub(crate) footer_secondary_disabled: StyleId,
     pub(crate) footer: StyleId,
     pub(crate) header: StyleId,
     pub(crate) header_group: StyleId,
@@ -87,12 +111,35 @@ pub(crate) fn register(
     let nav = register_sidebar(setup, colors)?;
     let shell = frame::register(setup, colors)?;
     let body = content::register_content(setup, colors)?;
+    let scroll = scroll::register(setup, colors)?;
+    let buttons = buttons::register(setup, colors)?;
     let (switch_track_off, switch_track_on, switch_knob, segmented_group) =
         register_controls(setup, colors)?;
     Ok(SettingsStyles {
         dialog: shell.dialog,
         right_pane: shell.right_pane,
+        body: shell.body,
+        pane_divider: shell.pane_divider,
         breadcrumb: shell.breadcrumb,
+        breadcrumb_left: shell.breadcrumb_left,
+        breadcrumb_page: shell.breadcrumb_page,
+        history_btn: shell.history_btn,
+        titlebar: shell.titlebar,
+        title_group: shell.title_group,
+        title_text: shell.title_text,
+        title_close: shell.title_close,
+        scroll_content: scroll.content,
+        scroll_track: scroll.track,
+        scroll_thumb: scroll.thumb,
+        segment_btn: buttons.segment,
+        segment_btn_active: buttons.segment_active,
+        action_btn: buttons.action,
+        action_btn_primary: buttons.action_primary,
+        action_btn_disabled: buttons.action_disabled,
+        footer_link: buttons.footer_link,
+        footer_primary: buttons.footer_primary,
+        footer_secondary: buttons.footer_secondary,
+        footer_secondary_disabled: buttons.footer_secondary_disabled,
         footer: shell.footer,
         header: nav.header,
         header_group: nav.header_group,
@@ -132,11 +179,8 @@ fn register_sidebar(
     let fs = tokens::font_scale();
     let (header, header_group, header_title, header_btn) = register_header(setup, colors)?;
     let clip = OverflowAxes::all(Overflow::Clip);
-    let nav_width = Sizing::Grow {
-        weight: 1.0,
-        min: Some(SETTINGS_SIDEBAR_MIN_W),
-        max: Some(Px(240.0)),
-    };
+    // A fixed 240px IDE-style tree column leaves the content pane a stable two-tone edge.
+    let nav_width = Sizing::Fixed(Px(SETTINGS_SIDEBAR_MAX_W.0.max(SETTINGS_SIDEBAR_MIN_W.0)));
     let sidebar = container(
         setup,
         column(

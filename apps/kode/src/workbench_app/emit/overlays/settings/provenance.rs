@@ -168,7 +168,7 @@ pub(super) fn setting_row_with_meta(
                             let btn = node.child(7);
                             writer.begin_container(
                                 btn,
-                                context.styles.shell.controls.button_for(&reset_lbl, false),
+                                context.styles.shell.settings.action_btn,
                             );
                             writer.on_click(h3_action(context, SettingsH3Action::ResetSettingKey(code)));
                             writer.a11y(SemanticRole::Button, &a11y_lbl);

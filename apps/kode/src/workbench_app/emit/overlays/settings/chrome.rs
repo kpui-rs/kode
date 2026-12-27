@@ -1,0 +1,255 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! IDEA-style titlebar, breadcrumb history header, and fixed footer action bar.
+
+use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
+
+use super::super::super::common::{RenderContext, text_button};
+use super::schema::{CATEGORY_KEYS, SettingsPageId};
+use super::widgets;
+use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::settings_h3::{SettingsH3Action, settings_draft as actions};
+
+/// Emits the `36px` titlebar with the app icon, localized title, and safe Cancel close button.
+pub(super) fn titlebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let title = format!(
+        "{} – {}",
+        tr("settings-window-title"),
+        project_name(context.workspace_root)
+    );
+    writer.container(node, context.styles.shell.settings.titlebar, |writer| {
+        writer.container(
+            node.child(1),
+            context.styles.shell.settings.title_group,
+            |writer| {
+                writer.icon(
+                    node.child(1).child(1),
+                    IconId::Settings,
+                    context.styles.text.muted,
+                );
+                writer.text_styled(
+                    node.child(1).child(2),
+                    context.styles.shell.settings.title_text,
+                    &title,
+                );
+            },
+        );
+        let close = node.child(2);
+        writer.begin_container(close, context.styles.shell.settings.title_close);
+        writer.on_click(route(context, actions::CANCEL));
+        writer.a11y(SemanticRole::Button, &tr("settings-close"));
+        writer.icon(close.child(1), IconId::Close, context.styles.text.body);
+        writer.end();
+    });
+}
+
+/// Emits a bold left breadcrumb and right-aligned Back/Forward history controls.
+pub(super) fn breadcrumb(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    page: SettingsPageId,
+) {
+    let nav = context
+        .shell
+        .settings
+        .draft_session
+        .as_ref()
+        .map(|session| &session.navigation);
+    writer.container(node, context.styles.shell.settings.breadcrumb, |writer| {
+        writer.container(
+            node.child(1),
+            context.styles.shell.settings.breadcrumb_left,
+            |writer| {
+                writer.text_styled(
+                    node.child(1).child(1),
+                    context.styles.text.muted,
+                    &tr(CATEGORY_KEYS[page.category()]),
+                );
+                writer.text_styled(node.child(1).child(2), context.styles.text.dim, ">");
+                writer.text_styled(
+                    node.child(1).child(3),
+                    context.styles.shell.settings.breadcrumb_page,
+                    &tr(page.label_key()),
+                );
+            },
+        );
+        writer.container(
+            node.child(2),
+            context.styles.shell.settings.header_group,
+            |writer| {
+                history_button(
+                    writer,
+                    context,
+                    node.child(2).child(1),
+                    "←",
+                    nav.is_some_and(|n| n.cursor > 0),
+                    actions::BACK,
+                );
+                history_button(
+                    writer,
+                    context,
+                    node.child(2).child(2),
+                    "→",
+                    nav.is_some_and(|n| n.cursor + 1 < n.history.len()),
+                    actions::FORWARD,
+                );
+            },
+        );
+    });
+}
+
+/// Emits the fixed footer with Open JSON on the left and IDEA action buttons on the right.
+pub(super) fn footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let dirty = context
+        .shell
+        .settings
+        .draft_session
+        .as_ref()
+        .is_some_and(|session| session.is_dirty());
+    writer.container(node, context.styles.shell.settings.footer, |writer| {
+        text_button(
+            writer,
+            node.child(1),
+            context.styles.shell.settings.footer_link,
+            &tr("settings-footer-open-json"),
+            context.styles.text.muted,
+            widgets::h3_action(context, SettingsH3Action::OpenJson),
+        );
+        writer.container(
+            node.child(2),
+            context.styles.shell.settings.header_group,
+            |writer| {
+                button(
+                    writer,
+                    context,
+                    node.child(3),
+                    &tr("settings-footer-ok"),
+                    ButtonKind::Primary,
+                    actions::OK,
+                );
+                button(
+                    writer,
+                    context,
+                    node.child(4),
+                    &tr("settings-footer-cancel"),
+                    ButtonKind::Normal,
+                    actions::CANCEL,
+                );
+                button(
+                    writer,
+                    context,
+                    node.child(5),
+                    &tr("settings-footer-apply"),
+                    ButtonKind::normal(dirty),
+                    actions::APPLY,
+                );
+            },
+        );
+    });
+}
+
+/// Emits one `FitContent` action/banner button bound to a settings route.
+pub(super) fn action_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    kind: ButtonKind,
+    action: u64,
+) {
+    button(writer, context, node, label, kind, action);
+}
+
+/// Describes button emphasis and interaction as one valid state.
+#[derive(Clone, Copy)]
+pub(super) enum ButtonKind {
+    Disabled,
+    Normal,
+    Primary,
+}
+
+impl ButtonKind {
+    /// Derives a neutral button state from the availability of its action.
+    pub(super) fn normal(enabled: bool) -> Self {
+        if enabled {
+            Self::Normal
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
+/// Disabled buttons expose no action and use muted text so an unchanged draft cannot be applied.
+fn button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    kind: ButtonKind,
+    action: u64,
+) {
+    let enabled = !matches!(kind, ButtonKind::Disabled);
+    let primary = matches!(kind, ButtonKind::Primary);
+    let style = if !enabled {
+        context.styles.shell.settings.footer_secondary_disabled
+    } else if primary {
+        context.styles.shell.settings.footer_primary
+    } else {
+        context.styles.shell.settings.footer_secondary
+    };
+    writer.begin_container(node, style);
+    if enabled {
+        writer.on_click(route(context, action));
+    }
+    writer.a11y(SemanticRole::Button, label);
+    let color = if !enabled {
+        context.styles.text.dim
+    } else if primary {
+        context.styles.text.white
+    } else {
+        context.styles.text.body
+    };
+    writer.text_styled(node.child(1), color, label);
+    writer.end();
+}
+
+/// Emits one fixed-size history arrow while preserving its disabled affordance.
+fn history_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    glyph: &str,
+    enabled: bool,
+    action: u64,
+) {
+    writer.begin_container(node, context.styles.shell.settings.history_btn);
+    if enabled {
+        writer.on_click(route(context, action));
+    }
+    writer.a11y(SemanticRole::Button, glyph);
+    let color = if enabled {
+        context.styles.text.body
+    } else {
+        context.styles.text.dim
+    };
+    writer.text_styled(node.child(1), color, glyph);
+    writer.end();
+}
+
+/// Derives the project display name from the active workspace root without allocations upstream.
+fn project_name(root: &str) -> String {
+    let trimmed = root.trim_end_matches(['/', '\\']);
+    trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Kode")
+        .to_owned()
+}
+
+/// Shares the existing compact route instead of creating another registry domain.
+fn route(context: &RenderContext<'_>, raw: u64) -> BoundAction {
+    context.routes.settings_h3.bind(raw)
+}

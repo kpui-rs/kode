@@ -4,14 +4,17 @@
 //! Git, language server, terminal, and plugin Settings pages.
 
 use super::pages_idea::toggle;
-use super::widgets::{info_row, section_card, segmented_selector, setting_row};
+use super::widgets::{
+    SwitchState, info_row, pill_switch, section_card, segmented_selector, setting_row,
+};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
+use crate::workbench_app::messages::settings_h3::settings_draft as actions;
 use crate::workbench_app::shell_state::{ConfirmCloseChoice, TerminalShellChoice};
 use kpui::prelude::{NodeKey, SlotWriter};
 
-/// Exposes only settings with an existing application integration, and states the hook limitation.
+/// Exposes Git integration settings including the live repository-hook opt-in.
 pub(super) fn git(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let s = context.shell.settings.settings_view();
     section_card(
@@ -42,10 +45,21 @@ pub(super) fn git(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
                 s.respect_ignore_rules,
                 command_action(context, Command::SettingsToggleIgnoreRules),
             );
-            writer.text_styled(
+            setting_row(
+                writer,
+                context,
                 node.child(13),
-                context.styles.text.dim,
-                &tr("settings-git-hooks-unavailable"),
+                "Allow Repository Hooks",
+                "Run .git/hooks scripts on commit (git.allowRepositoryHooks)",
+                |writer| {
+                    pill_switch(
+                        writer,
+                        context,
+                        node.child(14),
+                        SwitchState::for_flag(s.git_allow_repository_hooks),
+                        super::route(context, actions::TOGGLE_GIT_REPOSITORY_HOOKS),
+                    );
+                },
             );
         },
     );

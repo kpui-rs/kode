@@ -13,9 +13,9 @@ mod w9_tests;
 use kode_buffer::SaveOutcome;
 use kode_core::i18n::ArgValue;
 use kode_git::{
-    GitObjectId, PushOutcome, StageCheckState, UpdateOutcome, checkout_branch, commit_checked,
-    create_branch, push_commit_oid, resolve_default_push_target, stage_folder, stage_whole_files,
-    unstage_folder, unstage_whole_files, update_project,
+    CommitMode, GitObjectId, PushOutcome, StageCheckState, UpdateOutcome, checkout_branch,
+    commit_checked_with_hooks, create_branch, push_commit_oid, resolve_default_push_target,
+    stage_folder, stage_whole_files, unstage_folder, unstage_whole_files, update_project,
 };
 
 pub(crate) use self::reduce::reduce_git_commit_message;
@@ -145,7 +145,14 @@ impl KodeWorkbench {
         // Capture intended remote/branch BEFORE running `git commit` so post-commit drift cannot retarget push.
         let planned_push_target =
             (push_mode == CommitPushMode::CommitAndPush).then(|| resolve_default_push_target(repo));
-        let committed = match commit_checked(repo, &reviewed, message, amend) {
+        let mode = if amend { CommitMode::Amend } else { CommitMode::Create };
+        let committed = match commit_checked_with_hooks(
+            repo,
+            &reviewed,
+            message,
+            mode,
+            self.git_allow_repository_hooks(),
+        ) {
             Ok(result) => result,
             Err(error) => {
                 self.refresh_git_state();
