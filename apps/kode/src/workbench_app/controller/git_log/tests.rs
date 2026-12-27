@@ -14,6 +14,7 @@ use crate::fixture::{WorkbenchSession, create_workbench_runtime};
 use crate::workbench_app::messages::{G3Command, WorkbenchMsg};
 use crate::workbench_app::shell_state::PanelId;
 
+mod p9w4;
 mod r2;
 mod r3;
 mod w9;
@@ -308,7 +309,11 @@ fn verify_diff_page_navigation(session: &mut WorkbenchSession<HeadlessHost>) {
 }
 
 #[test]
-fn git_log_load_more_exposes_page_two_and_pins_against_concurrent_commit() {
+#[allow(
+    clippy::too_many_lines,
+    reason = "End-to-end async prefetch and UI projection assertions"
+)]
+fn git_log_async_prefetch_exposes_page_two_and_pins_against_concurrent_commit() {
     let temp = TempRepo::new("paginate-ui");
     for i in 1..=36 {
         temp.write("log.txt", &format!("v{i}\n"));
@@ -320,8 +325,11 @@ fn git_log_load_more_exposes_page_two_and_pins_against_concurrent_commit() {
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Git))
         .unwrap_or_else(|e| panic!("open Git panel failed: {e}"));
     // Test explicit 30-row pagination explicitly now that production default is 500 (INITIAL_LOG_BATCH).
-    session.controller.borrow_mut().git_log_mut().paginator =
-        kode_git::GraphPaginator::new(GitLogFilter::default(), 30);
+    session
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .set_paginator_for_test(kode_git::GraphPaginator::new(GitLogFilter::default(), 30));
     session
         .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogRefresh))
         .unwrap_or_else(|e| panic!("refresh failed: {e}"));
@@ -329,23 +337,44 @@ fn git_log_load_more_exposes_page_two_and_pins_against_concurrent_commit() {
     let page1_texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     assert!(page1_texts.iter().any(|t| t.contains("hist-commit-36")));
     let load_more_label = crate::workbench_app::i18n::tr("git-log-load-more");
-    assert!(page1_texts.iter().any(|t| t.contains(&load_more_label)));
+    assert!(
+        !page1_texts.iter().any(|t| t.contains(&load_more_label)),
+        "static blue Load More button must stay removed"
+    );
     assert!(
         !page1_texts.iter().any(|t| t.contains("hist-commit-01")),
-        "page 2 commit should not be emitted before Load More"
+        "page 2 commit should not be emitted before prefetch"
     );
 
     // Create a new commit between page 1 and page 2.
     temp.write("log.txt", "v37\n");
     temp.commit("concurrent-commit-37");
 
+    let in_flight = {
+        let mut c = session.controller.borrow_mut();
+        c.git_log_mut()
+            .load_more()
+            .unwrap_or_else(|e| panic!("async load more dispatch failed: {e}"));
+        c.git_log().has_async_git_in_flight()
+    };
+    assert!(in_flight, "load more must dispatch asynchronously");
+    let _ = session
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    {
+        let mut c = session.controller.borrow_mut();
+        let last = c.git_log().paginator.commits().len().saturating_sub(1);
+        c.git_log_mut().graph_scroll_offset = last;
+    }
     session
-        .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogLoadMore))
-        .unwrap_or_else(|e| panic!("Load More failed: {e}"));
+        .sync_palette()
+        .unwrap_or_else(|e| panic!("sync failed: {e}"));
     let page2_texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     assert!(
         page2_texts.iter().any(|t| t.contains("hist-commit-01")),
-        "Load More must advance viewport to expose page-2 commits"
+        "async prefetch must expose page-2 commits"
     );
     assert!(
         !page2_texts
@@ -367,12 +396,12 @@ fn git_log_load_more_exposes_page_two_and_pins_against_concurrent_commit() {
     assert_eq!(loaded_oids.len(), 36);
     assert_eq!(unique.len(), 36, "zero duplicate commits allowed");
 
-    // Verify Load More remains emitted even when a filter matches 0 commits on page 1.
+    // Filtered page 1 with zero matches still reports `has_more` without a Load More button.
     {
         let repo = kode_git::GitCliRepo::open(&temp.dir)
             .unwrap_or_else(|e| panic!("open repo failed: {e}"));
         let mut c = session.controller.borrow_mut();
-        c.git_log_mut().paginator.reset_with_filter(GitLogFilter {
+        c.git_log_mut().reset_paginator_filter(GitLogFilter {
             query: "hist-commit-01".to_owned(),
             ..GitLogFilter::default()
         });
@@ -385,7 +414,7 @@ fn git_log_load_more_exposes_page_two_and_pins_against_concurrent_commit() {
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
     let filtered_texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     assert!(
-        filtered_texts.iter().any(|t| t.contains(&load_more_label)),
-        "Load More must remain clickable when filtered page 1 has 0 matches"
+        !filtered_texts.iter().any(|t| t.contains(&load_more_label)),
+        "filtered empty page still emits zero static Load More button"
     );
 }
