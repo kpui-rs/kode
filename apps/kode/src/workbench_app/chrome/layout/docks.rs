@@ -4,24 +4,83 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
-    StyleId, TransitionSpec, ValueState, VariantSet,
+    AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing,
+    StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::tokens::{self, FONT_MICRO, FONT_STATUS, TIGHT_GAP, CONTROL_GAP, ICON_LABEL_GAP};
+use super::super::tokens::{self, CONTROL_GAP, FONT_MICRO, FONT_STATUS, ICON_LABEL_GAP, TIGHT_GAP};
 use super::super::{
-    card, column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
+    column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
 use super::DockStyles;
 use crate::workbench_app::geometry::{
-    LEFT_DOCK, PANEL_HEADER_H, RADIUS_PANEL, RADIUS_ROW, RIGHT_DOCK, TERMINAL_DEFAULT, TREE_ROW,
+    LEFT_DOCK, PANEL_HEADER_H, RADIUS_ROW, RIGHT_DOCK, TERMINAL_DEFAULT, TREE_ROW,
 };
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
 type StyleTuple5 = (StyleId, StyleId, StyleId, StyleId, StyleId);
+
+/// Styles for the flat tool tabs shared by bottom panels and their local tab strips.
+#[allow(dead_code, reason = "Consumed by the parallel bottom-tool emitters")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DockToolTabStyles {
+    pub(crate) tab: StyleId,
+    pub(crate) tab_active: StyleId,
+}
+
+/// Registers transparent 28px tool tabs with a 3px accent underline for the active tab.
+#[allow(
+    dead_code,
+    reason = "Shared registration hook for the parallel bottom-tool emitters"
+)]
+pub(crate) fn register_tool_tabs(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<DockToolTabStyles, RegisterError> {
+    Ok(DockToolTabStyles {
+        tab: register_tool_tab(setup, colors, false)?,
+        tab_active: register_tool_tab(setup, colors, true)?,
+    })
+}
+
+/// Builds one flat, transparent tool tab with body text and an optional active underline.
+fn register_tool_tab(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    active: bool,
+) -> Result<StyleId, RegisterError> {
+    let underline = if active {
+        tokens::DOCK_TAB_UNDERLINE
+    } else {
+        0.0
+    };
+    let border_color = if active {
+        colors.accent
+    } else {
+        colors.divider
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(row(
+                Sizing::FitContent,
+                fixed(tokens::DOCK_TAB_HEIGHT),
+                Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
+                AlignItems::Center,
+            ))
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_border_color(ColorVal::literal(border_color))
+                    .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(underline), Px(0.0)))
+                    .with_font_size(FONT_STATUS),
+            ),
+    )
+}
 
 /// Registers dock surfaces and content styles in bounded helpers.
 pub(crate) fn register(
@@ -29,8 +88,7 @@ pub(crate) fn register(
     colors: ThemeColors,
 ) -> Result<DockStyles, RegisterError> {
     let (left, right, full, header, body) = register_surfaces(setup, colors)?;
-    let fs = tokens::font_scale();
-    let bottom = card(
+    let bottom = flat_surface(
         setup,
         column(
             grow_min_zero(),
@@ -39,11 +97,8 @@ pub(crate) fn register(
             AlignItems::Stretch,
         )
         .with_overflow(OverflowAxes::all(Overflow::Clip)),
-        colors.dock,
-        colors.text_body,
-        fs.base(),
-        colors.popup_border,
-        Px(RADIUS_PANEL),
+        colors,
+        Edges::new(Px(1.0), Px(0.0), Px(0.0), Px(0.0)),
     )?;
     let (input, commit_bar, commit_footer, tree_row, tree_row_selected) =
         register_content(setup, colors)?;
@@ -65,7 +120,7 @@ pub(crate) fn register(
     })
 }
 
-/// Registers side/full dock surfaces and their 30px single-tool headers.
+/// Registers flat side/full dock surfaces and their single-tool headers.
 fn register_surfaces(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -73,7 +128,7 @@ fn register_surfaces(
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
     Ok((
-        card(
+        flat_surface(
             setup,
             column(
                 fixed(LEFT_DOCK),
@@ -81,13 +136,10 @@ fn register_surfaces(
                 no_padding(),
                 AlignItems::Stretch,
             ),
-            colors.dock,
-            colors.text_body,
-            fs.base(),
-            colors.popup_border,
-            Px(RADIUS_PANEL),
+            colors,
+            Edges::new(Px(0.0), Px(1.0), Px(0.0), Px(0.0)),
         )?,
-        card(
+        flat_surface(
             setup,
             column(
                 fixed(RIGHT_DOCK),
@@ -95,21 +147,20 @@ fn register_surfaces(
                 no_padding(),
                 AlignItems::Stretch,
             ),
-            colors.dock,
-            colors.text_body,
-            fs.base(),
-            colors.popup_border,
-            Px(RADIUS_PANEL),
+            colors,
+            Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(1.0)),
         )?,
-        card(
+        flat_surface(
             setup,
-            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch)
-                .with_overflow(OverflowAxes::all(Overflow::Clip)),
-            colors.dock,
-            colors.text_body,
-            fs.base(),
-            colors.popup_border,
-            Px(RADIUS_PANEL),
+            column(
+                grow_min_zero(),
+                grow_min_zero(),
+                no_padding(),
+                AlignItems::Stretch,
+            )
+            .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            colors,
+            Edges::all(Px(0.0)),
         )?,
         container(
             setup,
@@ -128,8 +179,13 @@ fn register_surfaces(
         )?,
         container(
             setup,
-            column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch)
-                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            column(
+                grow_min_zero(),
+                grow_min_zero(),
+                no_padding(),
+                AlignItems::Stretch,
+            )
+            .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors.dock,
             colors.text_body,
             fs.base(),
@@ -137,7 +193,28 @@ fn register_surfaces(
     ))
 }
 
-/// Registers input, Commit, and exact 24px Explorer row styles.
+/// Registers one full-bleed dock surface with a single-pixel divider edge.
+fn flat_surface(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: LayoutStyle,
+    colors: ThemeColors,
+    border_widths: Edges<Px>,
+) -> Result<StyleId, RegisterError> {
+    let fs = tokens::font_scale();
+    intern(
+        setup,
+        StyleEntry::new().with_layout(layout).with_paint(
+            PaintStyle::new()
+                .with_background(ColorVal::literal(colors.dock))
+                .with_foreground(ColorVal::literal(colors.text_body))
+                .with_font_size(fs.base())
+                .with_border_color(ColorVal::literal(colors.divider))
+                .with_border_widths(border_widths),
+        ),
+    )
+}
+
+/// Registers input, Commit, and exact 22px Explorer row styles.
 fn register_content(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -214,7 +291,7 @@ fn register_content(
     ))
 }
 
-/// Builds one 26px tree row with smooth hover/press transitions and pointer cursor.
+/// Builds one 22px tree row with smooth hover/press transitions and pointer cursor.
 fn tree_row(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,

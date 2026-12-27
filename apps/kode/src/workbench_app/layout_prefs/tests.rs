@@ -64,9 +64,9 @@ fn responsive_clamping_protects_center_editor_without_mutating_persisted_prefs()
     // and preserving at least EDITOR_MIN_H (96px) for the center editor.
     assert_eq!(prefs.effective_left_width(480.0, docks), 0.0);
     assert_eq!(prefs.effective_right_width(480.0, docks), 0.0);
-    let inner_h_360 = 360.0 - 34.0 - 26.0 - 8.0;
+    let inner_h_360 = 360.0 - TOP_BAR - STATUSBAR_HEIGHT_PX - VERTICAL_CHROME_GAPS_PX;
     let eff_b_360 = prefs.effective_bottom_height(360.0, false);
-    assert!(inner_h_360 - 4.0 - eff_b_360 >= 96.0 - 0.01);
+    assert!(inner_h_360 - PANEL_GAP - eff_b_360 >= 96.0 - 0.01);
     assert_eq!(prefs.effective_git_refs_width(480.0, git_panes), 0.0);
     assert_eq!(prefs.effective_git_details_width(480.0, git_panes), 0.0);
 

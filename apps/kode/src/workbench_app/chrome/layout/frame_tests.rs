@@ -6,7 +6,7 @@ use super::*;
 use kpui::prelude::{HeadlessHost, Size, WindowId};
 
 #[test]
-fn frame_renders_crisp_panel_borders_top_hairline_and_active_stripe() {
+fn frame_renders_flat_one_pixel_dividers_and_active_stripe() {
     let dir = std::env::temp_dir().join(format!("kode-p4-frame-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
@@ -26,20 +26,20 @@ fn frame_renders_crisp_panel_borders_top_hairline_and_active_stripe() {
             && q.border_widths_q2[2] >= 4
             && q.border_color == colors.divider.0
     });
-    assert!(has_topbar_hairline, "expected 1px bottom hairline on topbar");
-    let panel_border_count = quads
-        .iter()
-        .filter(|q| {
-            q.bounds[1] >= TOP_BAR + PANEL_GAP - 1.0
-                && q.bounds[2] >= 200.0
-                && q.bounds[3] >= 200.0
-                && q.border_widths_q2[0] >= 4
-                && q.border_color == colors.popup_border.0
-        })
-        .count();
     assert!(
-        panel_border_count >= 2,
-        "expected crisp 1px popup_border on dock and editor panels, got {panel_border_count}"
+        has_topbar_hairline,
+        "expected 1px bottom hairline on topbar"
+    );
+    let has_left_dock_divider = quads.iter().any(|q| {
+        (q.bounds[0] - STRIPE_W).abs() <= 1.0
+            && q.bounds[2] >= 200.0
+            && q.bounds[3] >= 200.0
+            && q.border_widths_q2[1] >= 4
+            && q.border_color == colors.divider.0
+    });
+    assert!(
+        has_left_dock_divider,
+        "expected a 1px right divider on the left dock"
     );
     let has_active_stripe = quads.iter().any(|q| {
         (q.bounds[2] - STRIPE_BTN).abs() <= 1.0

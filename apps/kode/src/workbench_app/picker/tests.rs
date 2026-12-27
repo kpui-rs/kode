@@ -24,7 +24,7 @@ fn picker_geometry_and_64mb_zero_io_open_under_2ms() {
     assert_eq!(super::PICKER_RADIUS_BAR_PX, 10.0);
     assert_eq!(super::PICKER_MAX_VISIBLE_ROWS, 12);
     assert_eq!(super::key_recorder::CHORD_TIMEOUT_MS, 1_500);
-    assert_eq!(PICKER_TOP_OFFSET_PX, 52.0);
+    assert_eq!(PICKER_TOP_OFFSET_PX, 58.0);
     assert_eq!(PickerMode::RecentLocations.row_height_px(), 38.0);
     assert_eq!(PickerMode::FindAction.row_height_px(), 24.0);
     assert!(!PickerMode::RecentFiles.placeholder().is_empty());

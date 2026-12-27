@@ -158,7 +158,7 @@ fn markdown_defaults_to_split_and_disables_split_under_484px() {
 
 #[test]
 fn tab_metrics_drag_buffer_slide_and_edge_fades() {
-    assert_eq!(TAB_HEIGHT, 32.0);
+    assert_eq!(TAB_HEIGHT, 36.0);
     assert_eq!(TAB_UNDERLINE_PX, 2.0);
     assert_eq!(TAB_EDGE_FADE_PX, 24.0);
     assert_eq!(clamped_tab_width(20.0), TAB_MIN_WIDTH_PX);
@@ -169,22 +169,43 @@ fn tab_metrics_drag_buffer_slide_and_edge_fades() {
         source_index: 0,
         target_index: 0,
         origin_x: 100.0,
-        origin_y: 16.0,
+        origin_y: TAB_HEIGHT * 0.5,
         pointer_x: 100.0,
-        pointer_y: 16.0,
+        pointer_y: TAB_HEIGHT * 0.5,
         active: false,
         detach_to_split: false,
         detach_to_window: false,
         slide_started_ms: 100,
     };
-    // Moving 10px past 32px tabbar is still inside the 18px vertical detach buffer.
-    drag.update(140.0, 32.0 + TAB_DRAG_DETACH_VERTICAL_PX - 1.0, 0.0, 32.0, 1280.0, 820.0);
+    // Moving 10px past the tab rail remains inside the 18px vertical detach buffer.
+    drag.update(
+        140.0,
+        TAB_HEIGHT + TAB_DRAG_DETACH_VERTICAL_PX - 1.0,
+        0.0,
+        TAB_HEIGHT,
+        1280.0,
+        820.0,
+    );
     assert!(drag.active);
     assert!(!drag.detach_to_split);
     assert!(!drag.detach_to_window);
-    drag.update(140.0, 32.0 + TAB_DRAG_DETACH_VERTICAL_PX + 2.0, 0.0, 32.0, 1280.0, 820.0);
+    drag.update(
+        140.0,
+        TAB_HEIGHT + TAB_DRAG_DETACH_VERTICAL_PX + 2.0,
+        0.0,
+        TAB_HEIGHT,
+        1280.0,
+        820.0,
+    );
     assert!(drag.detach_to_split);
-    drag.update(1280.0 + TAB_DETACH_OUTSIDE_WINDOW_PX + 2.0, 80.0, 0.0, 32.0, 1280.0, 820.0);
+    drag.update(
+        1280.0 + TAB_DETACH_OUTSIDE_WINDOW_PX + 2.0,
+        80.0,
+        0.0,
+        TAB_HEIGHT,
+        1280.0,
+        820.0,
+    );
     assert!(drag.detach_to_window);
     assert!((drag.slide_progress(100 + TAB_REORDER_SLIDE_MS) - 1.0).abs() < 1e-4);
 

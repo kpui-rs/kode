@@ -31,17 +31,25 @@ fn geometry_invariants_hold_across_viewports_and_scales() {
 
         if let Some(left) = geom.left_dock {
             let gap = geom.editor_area.origin.x.0 - (left.origin.x.0 + left.size.width.0);
-            assert!((gap - PANEL_GAP).abs() <= 1e-4);
+            assert!((gap - SPLITTER_LINE_PX).abs() <= 1e-4);
         }
         if let Some(right) = geom.right_dock {
             let gap = right.origin.x.0
                 - (geom.editor_area.origin.x.0 + geom.editor_area.size.width.0);
-            assert!((gap - PANEL_GAP).abs() <= 1e-4);
+            assert!((gap - SPLITTER_LINE_PX).abs() <= 1e-4);
         }
         if let Some(bottom) = geom.bottom_dock {
             let gap = bottom.origin.y.0
                 - (geom.editor_area.origin.y.0 + geom.editor_area.size.height.0);
-            assert!((gap - PANEL_GAP).abs() <= 1e-4);
+            assert!((gap - SPLITTER_LINE_PX).abs() <= 1e-4);
+        }
+        for (id, splitter) in geom.splitters.into_iter().flatten() {
+            let thickness = if id == SplitterId::BottomDrawer {
+                splitter.size.height.0
+            } else {
+                splitter.size.width.0
+            };
+            assert!((thickness - SPLITTER_LINE_PX).abs() <= 1e-4);
         }
         for scale in [1.0_f64, 1.25, 1.5, 2.0] {
             let sf = ScaleFactor::new(scale).unwrap_or_else(|e| panic!("scale {scale}: {e}"));

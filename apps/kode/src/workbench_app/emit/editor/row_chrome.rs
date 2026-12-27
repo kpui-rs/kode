@@ -278,8 +278,8 @@ mod tests {
     }
 
     #[test]
-    fn settings_default_enables_live_minimap() {
-        assert!(crate::workbench_app::shell_state::SettingsState::default().minimap);
+    fn settings_default_disables_live_minimap() {
+        assert!(!crate::workbench_app::shell_state::SettingsState::default().minimap);
     }
 
     #[test]

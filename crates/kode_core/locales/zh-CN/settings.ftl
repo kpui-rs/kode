@@ -1,5 +1,6 @@
 # Settings center categories, headers, and theme labels.
 settings-title = 设置
+settings-window-title = 设置
 settings-search-placeholder = 搜索设置…
 settings-clear-search = 清空搜索
 settings-open-json = 打开 JSON

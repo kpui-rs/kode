@@ -207,22 +207,22 @@ fn live_interaction_events(wid: WindowId) -> Vec<PlatformEvent> {
             pressed: true,
             modifiers: 0,
         },
-        // 3. Drag Left Dock splitter from x=296 -> x=416.
+        // 3. Drag the Left Dock splitter from x=304 -> x=424.
         PlatformEvent::PointerButton {
             window: wid,
             button: PointerButton::Primary,
             pressed: true,
-            position: Point::new(Px(296.0), Px(400.0)),
+            position: Point::new(Px(304.0), Px(400.0)),
         },
         PlatformEvent::PointerMoved {
             window: wid,
-            position: Point::new(Px(416.0), Px(400.0)),
+            position: Point::new(Px(424.0), Px(400.0)),
         },
         PlatformEvent::PointerButton {
             window: wid,
             button: PointerButton::Primary,
             pressed: false,
-            position: Point::new(Px(416.0), Px(400.0)),
+            position: Point::new(Px(424.0), Px(400.0)),
         },
         // 4. Hover editor and scroll down with dy=-8.0.
         PlatformEvent::PointerMoved {
@@ -318,7 +318,7 @@ fn wp_p5_live_runtime_click_menu_find_modal_scroll_and_splitter_drag() {
     assert_eq!(
         st.0.w10.layout_prefs.left_dock_width_px,
         (DEFAULT_LEFT_DOCK_WIDTH_PX + 120.0).min(MAX_LEFT_DOCK_WIDTH_PX),
-        "live splitter drag from x=296 must resize Left Dock"
+        "live splitter drag from x=304 must resize Left Dock"
     );
     let scroll_line = session.controller.borrow().active_view_state().scroll_line;
     let sub_px = st.0.shell.w6.editor_scroll_sub_line_px;

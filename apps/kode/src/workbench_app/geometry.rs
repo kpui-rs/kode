@@ -36,6 +36,8 @@ pub(crate) use crate::theme::metrics::{
 };
 pub(crate) use crate::workbench_app::chrome::tokens::{COMPACT_BRANCH_THRESHOLD, PANEL_HEADER_H};
 #[cfg(test)]
+pub(crate) use crate::workbench_app::chrome::tokens::SPLITTER_LINE_PX;
+#[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::{
     LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX, TOPBAR_CONTROLS_GAP, TOPBAR_ICON_BTN,
 };
@@ -124,7 +126,7 @@ pub(crate) struct LayoutGeometry {
 
 #[cfg(test)]
 impl LayoutGeometry {
-    /// Computes all frame bars, rounded panel bounds, window controls, and 4px splitter seams.
+    /// Computes flat frame bars, dock bounds, window controls, and 1px splitter seams.
     #[must_use]
     pub(crate) fn compute(
         viewport: Size<Px>,
@@ -332,7 +334,7 @@ fn compute_bottom_split(
     } else {
         prefs.terminal_height_px.max(TERMINAL_MIN)
     } * progress;
-    let max_bottom = (h - PANEL_GAP - EDITOR_MIN_H).max(0.0);
+    let max_bottom = (h - SPLITTER_LINE_PX - EDITOR_MIN_H).max(0.0);
     let eff_bottom = desired.min(max_bottom);
     if eff_bottom <= 0.0 {
         return BottomSplit {
@@ -341,8 +343,8 @@ fn compute_bottom_split(
             splitter: None,
         };
     }
-    let upper_h = (h - PANEL_GAP - eff_bottom).max(EDITOR_MIN_H.min(h));
-    let bottom_y = y + upper_h + PANEL_GAP;
+    let upper_h = (h - SPLITTER_LINE_PX - eff_bottom).max(EDITOR_MIN_H.min(h));
+    let bottom_y = y + upper_h + SPLITTER_LINE_PX;
     let actual_bottom = (y + h - bottom_y).max(0.0);
     if actual_bottom <= 0.0 {
         return BottomSplit {
@@ -354,7 +356,10 @@ fn compute_bottom_split(
     BottomSplit {
         upper_h,
         dock: Some(rect(x, bottom_y, w, actual_bottom)),
-        splitter: Some((SplitterId::BottomDrawer, rect(x, y + upper_h, w, PANEL_GAP))),
+        splitter: Some((
+            SplitterId::BottomDrawer,
+            rect(x, y + upper_h, w, SPLITTER_LINE_PX),
+        )),
     }
 }
 
@@ -377,22 +382,27 @@ fn compute_upper_split(
         * progress;
 
     let (eff_left, eff_right) = if want_left && want_right {
-        if w >= LEFT_DOCK_MIN + RIGHT_DOCK_MIN + 2.0 * PANEL_GAP + EDITOR_MIN_W {
-            let max_left = (w - EDITOR_MIN_W - 2.0 * PANEL_GAP - RIGHT_DOCK_MIN).clamp(LEFT_DOCK_MIN, LEFT_DOCK_MAX);
+        if w >= LEFT_DOCK_MIN + RIGHT_DOCK_MIN + 2.0 * SPLITTER_LINE_PX + EDITOR_MIN_W {
+            let max_left = (w - EDITOR_MIN_W - 2.0 * SPLITTER_LINE_PX - RIGHT_DOCK_MIN)
+                .clamp(LEFT_DOCK_MIN, LEFT_DOCK_MAX);
             let l = raw_left.min(max_left);
-            let max_right = (w - EDITOR_MIN_W - 2.0 * PANEL_GAP - l).clamp(RIGHT_DOCK_MIN, RIGHT_DOCK_MAX);
+            let max_right = (w - EDITOR_MIN_W - 2.0 * SPLITTER_LINE_PX - l)
+                .clamp(RIGHT_DOCK_MIN, RIGHT_DOCK_MAX);
             (l, raw_right.min(max_right))
-        } else if w >= LEFT_DOCK_MIN + PANEL_GAP + EDITOR_MIN_W {
-            let max_left = (w - EDITOR_MIN_W - PANEL_GAP).clamp(LEFT_DOCK_MIN, LEFT_DOCK_MAX);
+        } else if w >= LEFT_DOCK_MIN + SPLITTER_LINE_PX + EDITOR_MIN_W {
+            let max_left = (w - EDITOR_MIN_W - SPLITTER_LINE_PX)
+                .clamp(LEFT_DOCK_MIN, LEFT_DOCK_MAX);
             (raw_left.min(max_left), 0.0)
         } else {
             (0.0, 0.0)
         }
-    } else if want_left && w >= LEFT_DOCK_MIN + PANEL_GAP + EDITOR_MIN_W {
-        let max_left = (w - EDITOR_MIN_W - PANEL_GAP).clamp(LEFT_DOCK_MIN, LEFT_DOCK_MAX);
+    } else if want_left && w >= LEFT_DOCK_MIN + SPLITTER_LINE_PX + EDITOR_MIN_W {
+        let max_left = (w - EDITOR_MIN_W - SPLITTER_LINE_PX)
+            .clamp(LEFT_DOCK_MIN, LEFT_DOCK_MAX);
         (raw_left.min(max_left), 0.0)
-    } else if want_right && w >= RIGHT_DOCK_MIN + PANEL_GAP + EDITOR_MIN_W {
-        let max_right = (w - EDITOR_MIN_W - PANEL_GAP).clamp(RIGHT_DOCK_MIN, RIGHT_DOCK_MAX);
+    } else if want_right && w >= RIGHT_DOCK_MIN + SPLITTER_LINE_PX + EDITOR_MIN_W {
+        let max_right = (w - EDITOR_MIN_W - SPLITTER_LINE_PX)
+            .clamp(RIGHT_DOCK_MIN, RIGHT_DOCK_MAX);
         (0.0, raw_right.min(max_right))
     } else {
         (0.0, 0.0)
@@ -404,17 +414,23 @@ fn compute_upper_split(
     let mut left_splitter = None;
     if eff_left > 0.0 {
         left_dock = Some(rect(x, y, eff_left, h));
-        left_splitter = Some((SplitterId::LeftDock, rect(x + eff_left, y, PANEL_GAP, h)));
-        ed_x += eff_left + PANEL_GAP;
-        ed_w = (ed_w - eff_left - PANEL_GAP).max(0.0);
+        left_splitter = Some((
+            SplitterId::LeftDock,
+            rect(x + eff_left, y, SPLITTER_LINE_PX, h),
+        ));
+        ed_x += eff_left + SPLITTER_LINE_PX;
+        ed_w = (ed_w - eff_left - SPLITTER_LINE_PX).max(0.0);
     }
     let mut right_dock = None;
     let mut right_splitter = None;
     if eff_right > 0.0 {
         let rx = x + w - eff_right;
         right_dock = Some(rect(rx, y, eff_right, h));
-        right_splitter = Some((SplitterId::RightDock, rect(rx - PANEL_GAP, y, PANEL_GAP, h)));
-        ed_w = (ed_w - eff_right - PANEL_GAP).max(0.0);
+        right_splitter = Some((
+            SplitterId::RightDock,
+            rect(rx - SPLITTER_LINE_PX, y, SPLITTER_LINE_PX, h),
+        ));
+        ed_w = (ed_w - eff_right - SPLITTER_LINE_PX).max(0.0);
     }
     UpperSplit {
         left_dock,

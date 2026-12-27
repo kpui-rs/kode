@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn overflow_reserves_one_more_button_only_when_required() {
         assert_eq!(visible_button_count(3, 200.0), (3, false));
-        assert_eq!(visible_button_count(20, 100.0), (2, true));
+        assert_eq!(visible_button_count(20, 100.0), (3, true));
         assert_eq!(visible_button_count(0, 100.0), (0, false));
     }
 

@@ -1,5 +1,6 @@
 # Settings center categories, headers, and theme labels.
 settings-title = Settings
+settings-window-title = Settings
 settings-search-placeholder = Search settings...
 settings-clear-search = Clear Search
 settings-open-json = Open JSON

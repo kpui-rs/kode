@@ -140,7 +140,7 @@ fn a14_150_dpi_960x600_logical_viewport_is_complete() {
         .any(|(_, area)| *area == kpui::types::WindowControlArea::Maximize));
     assert!(rects
         .iter()
-        .any(|(r, area)| *area == kpui::types::WindowControlArea::Drag && r.size.height.0 == 51));
+        .any(|(r, area)| *area == kpui::types::WindowControlArea::Drag && r.size.height.0 == 60));
     assert!(!subtree(&session, key("kode/topbar/settings")).is_empty());
     assert!(!subtree(&session, key("kode/editor/card")).is_empty());
     assert!(!subtree(&session, key("kode/statusbar")).is_empty());

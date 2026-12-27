@@ -11,13 +11,9 @@ use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 
 use super::super::tokens::{self, CONTROL_GAP, FONT_STATUS, FONT_TITLE, PANEL_INSET};
-use super::super::{
-    column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
-};
+use super::super::{column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use super::FrameStyles;
-use crate::workbench_app::geometry::{
-    PANEL_GAP, RADIUS_ROW, STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TOP_BAR,
-};
+use crate::workbench_app::geometry::{RADIUS_ROW, STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TOP_BAR};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -215,7 +211,7 @@ fn register_topbar_menu_button(
     )
 }
 
-/// Registers the 34px frameless topbar with its 1px bottom divider hairline.
+/// Registers the 40px frameless topbar with its 1px bottom divider hairline.
 fn register_topbar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -321,7 +317,7 @@ fn register_core(
             row(
                 grow_min_zero(),
                 grow_min_zero(),
-                Edges::new(Px(PANEL_GAP), Px(0.0), Px(PANEL_GAP), Px(0.0)),
+                no_padding(),
                 AlignItems::Stretch,
             ),
             colors.frame,
@@ -331,7 +327,7 @@ fn register_core(
     ))
 }
 
-/// Registers both 32px stripes, 24px hit targets, and the 26px statusbar.
+/// Registers both 40px stripes, 24px hit targets, and the 24px statusbar.
 fn register_stripes(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -339,35 +335,26 @@ fn register_stripes(
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
     Ok((
-        container(
+        surface_with_border(
             setup,
-            column(
-                fixed(STRIPE_W),
-                grow(),
-                Edges::new(Px(PANEL_GAP), Px(0.0), Px(PANEL_GAP), Px(0.0)),
-                AlignItems::Center,
-            )
-            .with_justify_content(JustifyContent::SpaceBetween),
+            column(fixed(STRIPE_W), grow(), no_padding(), AlignItems::Center)
+                .with_justify_content(JustifyContent::SpaceBetween),
             colors.frame,
             colors.text_muted,
             fs.base(),
+            Edges::new(Px(0.0), Px(1.0), Px(0.0), Px(1.0)),
+            colors.divider,
         )?,
         container(
             setup,
-            column(
-                grow(),
-                Sizing::FitContent,
-                padding(PANEL_GAP * 0.5),
-                AlignItems::Center,
-            )
-            .with_gap(Px(PANEL_GAP)),
+            column(grow(), Sizing::FitContent, no_padding(), AlignItems::Center),
             Color::TRANSPARENT,
             colors.text_muted,
             fs.base(),
         )?,
         stripe_button_style(setup, colors, false)?,
         stripe_button_style(setup, colors, true)?,
-        container(
+        surface_with_border(
             setup,
             row(
                 grow(),
@@ -379,12 +366,39 @@ fn register_stripes(
             colors.frame,
             colors.text_muted,
             FONT_STATUS,
+            Edges::new(Px(1.0), Px(0.0), Px(0.0), Px(0.0)),
+            colors.divider,
         )?,
         intern(
             setup,
             StyleEntry::new().with_layout(LayoutStyle::new().with_width(grow_min_zero())),
         )?,
     ))
+}
+
+/// Registers a full-bleed frame surface with explicit divider edges.
+///
+/// Border widths live inside the surface so adjacent shell regions share a single crisp pixel.
+fn surface_with_border(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: LayoutStyle,
+    background: Color,
+    foreground: Color,
+    font_size: Px,
+    border_widths: Edges<Px>,
+    border_color: Color,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new().with_layout(layout).with_paint(
+            PaintStyle::new()
+                .with_background(ColorVal::literal(background))
+                .with_foreground(ColorVal::literal(foreground))
+                .with_font_size(font_size)
+                .with_border_color(ColorVal::literal(border_color))
+                .with_border_widths(border_widths),
+        ),
+    )
 }
 
 /// Registers an idle or active 24px stripe icon button with smooth hover and press transitions.

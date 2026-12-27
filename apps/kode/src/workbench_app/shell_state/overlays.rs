@@ -64,6 +64,8 @@ pub(crate) struct Wave6ShellState {
     pub(crate) find_match_status: Option<String>,
     pub(crate) find_replace: crate::workbench_app::input::FindReplaceState,
     pub(crate) git_log_query: String,
+    pub(crate) git_log_refs_filter: String,
+    pub(crate) git_log_refs_filter_focused: bool,
     pub(crate) pending_paste: VecDeque<PendingPasteTarget>,
     pub(crate) pending_cut: Option<PendingCutTarget>,
     pub(crate) pending_explorer_reveal: bool,
@@ -89,6 +91,11 @@ pub(crate) struct Wave6ShellState {
     pub(crate) pending_replace_snapshots: Vec<crate::search_panel::replace::ReplaceSnapshot>,
     pub(crate) pending_branch_base: Option<(String, String)>,
     pub(crate) branch_scroll_offset: usize,
+    pub(crate) branch_popup_scroll: usize,
+    pub(crate) project_popup_scroll: usize,
+    pub(crate) settings_body_scroll: usize,
+    pub(crate) settings_tree_scroll: usize,
+    pub(crate) lsp_picker_scroll: usize,
     pub(crate) branch_alt_held: bool,
     pub(crate) branch_prefs: kode_git::BranchPrefs,
     pub(crate) telemetry: crate::workbench_app::telemetry::KodeTelemetryHub,
@@ -96,7 +103,8 @@ pub(crate) struct Wave6ShellState {
     pub(crate) find_in_files_open: bool,
     pub(crate) find_in_files_replace: bool,
     pub(crate) floating_picker: crate::workbench_app::picker::PickerState,
-    pub(crate) rebase_dialog: Option<crate::workbench_app::emit::overlays::interactive_rebase::InteractiveRebaseState>,
+    pub(crate) rebase_dialog:
+        Option<crate::workbench_app::emit::overlays::interactive_rebase::InteractiveRebaseState>,
     pub(crate) multi_cursor_count: usize,
     pub(crate) editor_extra_carets: Vec<u64>,
     pub(crate) editor_extra_selections: Vec<(u64, u64)>,
@@ -126,6 +134,47 @@ impl Wave6ShellState {
         }
         self.find_open = false;
         self.find_match_status = None;
+    }
+
+    /// Resets branch popup paging when its overlay closes.
+    #[allow(
+        dead_code,
+        reason = "Shared reset hook for the parallel branch popup work"
+    )]
+    pub(crate) fn close_branch_popup(&mut self) {
+        self.branch_popup_scroll = 0;
+    }
+
+    /// Resets project popup paging when its overlay closes.
+    #[allow(
+        dead_code,
+        reason = "Shared reset hook for the parallel project popup work"
+    )]
+    pub(crate) fn close_project_popup(&mut self) {
+        self.project_popup_scroll = 0;
+    }
+
+    /// Resets Settings body and tree positions when the overlay closes.
+    #[allow(dead_code, reason = "Shared reset hook for the parallel Settings work")]
+    pub(crate) fn close_settings(&mut self) {
+        self.settings_body_scroll = 0;
+        self.settings_tree_scroll = 0;
+    }
+
+    /// Resets LSP picker paging when its overlay closes.
+    #[allow(
+        dead_code,
+        reason = "Shared reset hook for the parallel LSP picker work"
+    )]
+    pub(crate) fn close_lsp_picker(&mut self) {
+        self.lsp_picker_scroll = 0;
+    }
+
+    /// Clears the Git Log refs filter and focus when its filter field closes.
+    #[allow(dead_code, reason = "Shared reset hook for the parallel Git Log work")]
+    pub(crate) fn close_git_log_refs_filter(&mut self) {
+        self.git_log_refs_filter.clear();
+        self.git_log_refs_filter_focused = false;
     }
 
     /// Returns the active filter only while its inline field is open.

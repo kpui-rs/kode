@@ -121,7 +121,7 @@ impl Default for SettingsState {
             tab_size: 4,
             word_wrap: false,
             line_numbers: true,
-            minimap: true,
+            minimap: false,
             auto_save: false,
             terminal_shell: if cfg!(windows) {
                 TerminalShellChoice::Pwsh

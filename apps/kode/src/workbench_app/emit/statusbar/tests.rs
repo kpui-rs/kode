@@ -245,8 +245,8 @@ fn statusbar_right_pills_sit_inside_700_to_1280_at_1280x820() {
     let bar_quad = frame
         .quads()
         .iter()
-        .find(|q| q.bounds[1] >= 793.0 && q.bounds[3] >= 25.0 && q.bounds[3] <= 27.0)
-        .unwrap_or_else(|| panic!("missing 26px bottom statusbar quad"));
+        .find(|q| q.bounds[1] >= 795.0 && q.bounds[3] >= 23.0 && q.bounds[3] <= 25.0)
+        .unwrap_or_else(|| panic!("missing 24px bottom statusbar quad"));
     assert!(
         bar_quad.bounds[2] > 1200.0 && bar_quad.bounds[2] <= 1280.5,
         "statusbar quad width out of viewport: {:?}",

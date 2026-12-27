@@ -9,6 +9,11 @@ use std::thread;
 use super::*;
 
 #[test]
+fn minimap_defaults_to_disabled() {
+    assert!(!SettingsState::default().minimap);
+}
+
+#[test]
 fn jsonc_update_preserves_comments_and_persists_workspace_tools() {
     let mut settings = SettingsState::default();
 

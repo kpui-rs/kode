@@ -95,6 +95,7 @@ pub(crate) struct KodeWorkbench {
     diff_view_active: bool,
     git_refresh_dirty: bool,
     git_auto_refresh: bool,
+    git_allow_repository_hooks: bool,
     wake: Option<crate::fixture::host::AsyncWakeHandle>,
     startup_settings: Option<super::shell_state::SettingsState>,
     #[cfg(test)]
@@ -162,6 +163,7 @@ impl KodeWorkbench {
             diff_view_active: false,
             git_refresh_dirty: false,
             git_auto_refresh: true,
+            git_allow_repository_hooks: false,
             wake: None,
             startup_settings: None,
             #[cfg(test)]
@@ -226,6 +228,14 @@ impl KodeWorkbench {
     pub(crate) const fn is_diff_toolbar_active(&self) -> bool {
         self.diff_view_active || self.git_log.is_diff_active()
     }
+
+    /// Sets the explicit opt-in for repository-provided Git hooks.
+    #[allow(dead_code, reason = "Reserved for the parallel Git commit work")]
+    pub(crate) fn set_git_allow_repository_hooks(&mut self, allow: bool) { self.git_allow_repository_hooks = allow; }
+
+    /// Returns whether repository-provided Git hooks were explicitly allowed.
+    #[allow(dead_code, reason = "Reserved for the parallel Git commit work")]
+    pub(crate) const fn git_allow_repository_hooks(&self) -> bool { self.git_allow_repository_hooks }
 
     /// Provides mutable access to the Diff and 3-pane Git Log controller.
     pub(crate) fn git_log_mut(&mut self) -> &mut GitLogController {
