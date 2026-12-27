@@ -23,12 +23,14 @@ pub(crate) const RELOAD: u64 = 0x2005;
 pub(crate) const OVERWRITE: u64 = 0x2006;
 pub(crate) const KEEP_EDITING: u64 = 0x2007;
 pub(crate) const TOGGLE_STATUSBAR: u64 = 0x2008;
+pub(crate) const TOGGLE_GIT_REPOSITORY_HOOKS: u64 = 0x2009;
 pub(crate) const SELECT_PAGE: u64 = 0x2100;
 pub(crate) const TOGGLE_CATEGORY: u64 = 0x2200;
 
 /// Opens the dialog from one authoritative baseline for menu and keyboard entry points.
 pub(crate) fn open(state: &mut WorkbenchState) {
     state.shell.close_popup();
+    state.shell.w6.close_settings();
     state.shell.overflow_zone = None;
     state.shell.settings_open = true;
     state.shell.settings_category = 0;
@@ -125,6 +127,18 @@ fn reduce_dialog_action(state: &mut WorkbenchState, raw: u64) -> bool {
                 session.keep_editing();
             }
         }
+        TOGGLE_GIT_REPOSITORY_HOOKS => {
+            let current = state
+                .shell
+                .settings
+                .settings_view()
+                .git_allow_repository_hooks;
+            edit(
+                &mut state.shell.settings,
+                "git.allowRepositoryHooks",
+                &(!current).to_string(),
+            );
+        }
         TOGGLE_STATUSBAR => {
             let current = state
                 .shell
@@ -186,6 +200,7 @@ fn apply(state: &mut WorkbenchState, mode: SaveMode) {
         session.apply()
     };
     if succeeded {
+        let hooks_allowed = session.persisted_baseline.git_allow_repository_hooks;
         let mut committed = session.persisted_baseline.clone_without_session();
         committed
             .search_query
@@ -193,6 +208,9 @@ fn apply(state: &mut WorkbenchState, mode: SaveMode) {
         committed.search_focused = state.shell.settings.search_focused;
         state.shell.settings = committed;
         state.shell.theme = state.shell.settings.theme;
+        if let Ok(mut controller) = state.controller.try_borrow_mut() {
+            controller.set_git_allow_repository_hooks(hooks_allowed);
+        }
         keymap::publish(state, &session.keymap_baseline);
         if let Err(error) = sync_services(state) {
             session.error = Some(error);
@@ -211,6 +229,10 @@ fn reload(state: &mut WorkbenchState) {
         return;
     };
     if session.reload_disk() {
+        let hooks_allowed = session.persisted_baseline.git_allow_repository_hooks;
+        if let Ok(mut controller) = state.controller.try_borrow_mut() {
+            controller.set_git_allow_repository_hooks(hooks_allowed);
+        }
         keymap::publish(state, &session.keymap_baseline);
         let mut baseline = session.persisted_baseline.clone_without_session();
         baseline
@@ -238,6 +260,7 @@ fn sync_services(state: &mut WorkbenchState) -> Result<(), String> {
         controller.set_ignored_files_visible(showing_ignored)?;
         controller.set_terminal_confirm_close(settings.confirm_close);
         controller.set_git_auto_refresh(settings.git_auto_refresh);
+        controller.set_git_allow_repository_hooks(settings.git_allow_repository_hooks);
         controller.set_lsp_enabled(settings.lsp_enabled);
         controller.refresh_open_settings_file(settings);
     }
