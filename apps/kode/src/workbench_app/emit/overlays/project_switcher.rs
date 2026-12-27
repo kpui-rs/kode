@@ -388,5 +388,6 @@ mod tests {
         let display = truncate_path_from_left(r"\\?\C:\kong\projects\repo", 300.0, 12.0);
         assert!(!display.contains("\\\\?\\"));
         assert_eq!(display, r"C:\kong\projects\repo");
+        assert!(crate::workbench_app::i18n::tr("menubar-open").ends_with('…'));
     }
 }

@@ -218,6 +218,34 @@ fn en_and_zh_settings_labels_fit_without_fixed_width_clipping() {
                 label_of(key.child(1))
             );
         }
+        let theme = session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("state: {e}"))
+            .0
+            .shell
+            .theme;
+        let colors = crate::workbench_app::theme::theme_colors_for_preset(theme.preset());
+        let ok_style = slot_style(&session, card.child(3).child(3));
+        let ok_resolved = session
+            .runtime
+            .style_table()
+            .resolve(
+                ok_style,
+                kpui::types::StateMask::NONE,
+                &theme.palette(),
+            )
+            .unwrap_or_else(|e| panic!("resolve OK button: {e}"));
+        assert_eq!(
+            ok_resolved.background(),
+            colors.accent_fill,
+            "footer primary OK button must use solid accent fill"
+        );
+        assert_eq!(
+            ok_resolved.foreground(),
+            kpui::types::Color::WHITE,
+            "footer primary OK button must use crisp white ink"
+        );
         let language_segment = content.child(10).child(11).child(12).child(15);
         assert_fit_content(&session, language_segment.child(1));
         assert_fit_content(&session, language_segment.child(2));

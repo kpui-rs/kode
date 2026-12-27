@@ -127,8 +127,8 @@ pub(super) fn register(
     let footer_link =
         PillSpec::base(28.0, 12.0, colors).with_transparent(colors, colors.text_muted);
     let footer_primary = PillSpec::base(28.0, 14.0, colors)
-        .with_accent(colors)
-        .with_footer(colors);
+        .with_footer(colors)
+        .with_accent(colors);
     let footer_secondary = PillSpec::base(28.0, 14.0, colors).with_footer(colors);
     let footer_secondary_disabled = footer_secondary.with_disabled(colors);
     Ok(ButtonStyles {

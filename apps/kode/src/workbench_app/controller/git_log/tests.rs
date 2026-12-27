@@ -341,6 +341,20 @@ fn git_log_async_prefetch_exposes_page_two_and_pins_against_concurrent_commit() 
         !page1_texts.iter().any(|t| t.contains(&load_more_label)),
         "static blue Load More button must stay removed"
     );
+    let next_label = crate::workbench_app::i18n::tr("git-log-next-page");
+    let prev_label = crate::workbench_app::i18n::tr("git-log-prev-page");
+    assert!(
+        !page1_texts
+            .iter()
+            .any(|t| t == &next_label || t == &prev_label),
+        "legacy Prev/Next pagination footer must stay removed"
+    );
+    assert!(
+        !page1_texts
+            .iter()
+            .any(|t| t.starts_with("1-") && t.contains('/')),
+        "legacy range counter footer must stay removed"
+    );
     assert!(
         !page1_texts.iter().any(|t| t.contains("hist-commit-01")),
         "page 2 commit should not be emitted before prefetch"

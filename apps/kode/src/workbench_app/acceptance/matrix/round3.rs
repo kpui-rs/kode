@@ -421,7 +421,7 @@ fn r3_p1_06_split_view_cursor_transform() {
 fn r3_p1_07_08_09_budget_tabs_and_huge_git_defer() {
     assert_eq!(
         CommittedPaneHeights::default().editor_visible_lines(600.0, DrawerMode::Split, false),
-        16
+        15
     );
 
     let tabs: Vec<TabView> = (0..6)

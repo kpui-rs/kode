@@ -12,6 +12,7 @@ use kpui::prelude::{EventCtx, NodeKey, Px};
 use kpui::types::LocalNodeKey;
 
 use crate::theme::metrics::TOP_BAR;
+use crate::workbench_app::chrome::tokens::SPLITTER_HIT_PX;
 use crate::workbench_app::shell_state::{
     DIFF_TOOLBAR_HEIGHT_PX, DockArea, DrawerMode, STATUSBAR_HEIGHT_PX, TABBAR_HEIGHT_PX,
     VERTICAL_CHROME_GAPS_PX, split_bottom_height,
@@ -93,6 +94,11 @@ impl CommittedPaneHeights {
                 } else {
                     0.0
                 };
+                let splitter_h = if drawer == DrawerMode::Split {
+                    SPLITTER_HIT_PX
+                } else {
+                    0.0
+                };
                 let diff_extra = if diff_toolbar && drawer == DrawerMode::Split {
                     DIFF_TOOLBAR_HEIGHT_PX
                 } else {
@@ -104,13 +110,12 @@ impl CommittedPaneHeights {
                     + EDITOR_SURFACE_PADDING_PX
                     + VERTICAL_CHROME_GAPS_PX
                     + bottom_h
+                    + splitter_h
                     + diff_extra;
                 (viewport_height - reserved).max(0.0)
             });
-        let win = UniformList::new(100_000, Px(row_h))
-            .with_overscan(0)
-            .window(Some(Px(inner_px)), Px(0.0), 1);
-        win.range().len() as u64
+        // Only whole rows may be emitted so the clipped viewport never shows a partial bottom line.
+        (inner_px / row_h).floor().max(0.0) as u64
     }
 
     /// Computes visible rows for Explorer, Outline, Commit, or Search using committed container height.
@@ -267,15 +272,15 @@ mod tests {
     #[test]
     fn editor_visible_lines_fills_full_viewport_with_22px_rows() {
         let default_h = CommittedPaneHeights::default();
-        // 820px window hidden drawer -> 720px available -> 45 full 16px lines (>= Winc's 42!).
-        assert_eq!(default_h.editor_visible_lines(820.0, DrawerMode::Hidden, false), 45);
+        // 820px window hidden drawer -> 712px usable -> 44 full 16px rows without a partial tail.
+        assert_eq!(default_h.editor_visible_lines(820.0, DrawerMode::Hidden, false), 44);
 
-        // Real committed height of 720px yields 45 full 16px lines directly.
+        // Real committed height of 720px yields 44 full 16px rows directly.
         let committed = CommittedPaneHeights {
             editor_surface_px: Some(720.0),
             ..CommittedPaneHeights::default()
         };
-        assert_eq!(committed.editor_visible_lines(600.0, DrawerMode::Split, false), 45);
+        assert_eq!(committed.editor_visible_lines(600.0, DrawerMode::Split, false), 44);
 
         // Tall 1000px committed surface expands dynamically without any 28-line or 48-line cap.
         let tall = CommittedPaneHeights {
@@ -312,12 +317,46 @@ mod tests {
         };
         assert_eq!(
             committed.editor_visible_lines_with_row_height(820.0, DrawerMode::Hidden, false, 16.0),
-            45
+            44
         );
-        // 712px inner height / 22px = 32 full rows + 1 peeking bottom row.
+        // 712px inner height / 22px = 32 whole rows; the 0.36 tail row must never be emitted.
         assert_eq!(
             committed.editor_visible_lines_with_row_height(820.0, DrawerMode::Hidden, false, 22.0),
-            33
+            32
         );
+    }
+
+    #[test]
+    fn split_drawer_never_emits_partial_bottom_editor_line() {
+        for surface_h in [180.0_f32, 404.6, 720.0, 999.5] {
+            let committed = CommittedPaneHeights {
+                editor_surface_px: Some(surface_h),
+                ..CommittedPaneHeights::default()
+            };
+            for row_h in [16.0_f32, 20.0, 22.0, 25.0] {
+                let lines = committed.editor_visible_lines_with_row_height(
+                    820.0,
+                    DrawerMode::Split,
+                    false,
+                    row_h,
+                );
+                let usable = (surface_h - EDITOR_SURFACE_PADDING_PX).max(0.0);
+                assert_eq!(lines, (usable / row_h).floor() as u64);
+                assert!(lines as f32 * row_h <= usable + 1e-3);
+            }
+        }
+        let fallback = CommittedPaneHeights::default();
+        let lines =
+            fallback.editor_visible_lines_with_row_height(820.0, DrawerMode::Split, false, 20.0);
+        let usable = 820.0
+            - TOP_BAR
+            - STATUSBAR_HEIGHT_PX
+            - TABBAR_HEIGHT_PX
+            - EDITOR_SURFACE_PADDING_PX
+            - VERTICAL_CHROME_GAPS_PX
+            - split_bottom_height(820.0, false)
+            - SPLITTER_HIT_PX;
+        assert_eq!(lines, (usable / 20.0).floor() as u64);
+        assert!(lines as f32 * 20.0 <= usable + 1e-3);
     }
 }

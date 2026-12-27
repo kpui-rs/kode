@@ -89,8 +89,8 @@ pub(super) fn emit(
             );
         }
         let end = (start + visible_budget).min(data.commits.len());
-        if start > 0 || end < data.commits.len() || data.has_more {
-            emit_pagination_footer(writer, context, start, end, node.child(21));
+        if (data.loading_more && end >= data.commits.len()) || data.load_more_failed {
+            emit_prefetch_status(writer, context, node.child(21));
         }
         if let Some((_, overflow_refs)) = data.overflow_ref_popover.as_ref() {
             emit_overflow_ref_popover(writer, context, overflow_refs, node.child(22));
@@ -237,35 +237,12 @@ fn emit_virtual_uncommitted_row(
     writer.end();
 }
 
-/// Emits compact localized pagination without duplicating a Next button beside the Load More button.
-fn emit_pagination_footer(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    start: usize,
-    end: usize,
-    node: NodeKey,
-) {
+/// Emits only the transient tail-fetch indicator or retry chip for continuous wheel scrolling.
+fn emit_prefetch_status(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
     writer.container(node, styles.diff_fold_bar, |writer| {
-        if start > 0 {
-            let prev = node.child(1);
-            writer.begin_container(prev, styles.diff_badge);
-            writer.on_click(g3_action(context, G3Command::GitLogGraphPageUp));
-            let prev_label = tr("git-log-prev-page");
-            writer.text_styled(prev.child(1), context.styles.text.accent, &prev_label);
-            writer.end();
-        }
-        let at_end = end >= data.commits.len();
-        if end < data.commits.len() {
-            let next = node.child(2);
-            writer.begin_container(next, styles.diff_badge);
-            writer.on_click(g3_action(context, G3Command::GitLogGraphPageDown));
-            let next_label = tr("git-log-next-page");
-            writer.text_styled(next.child(1), context.styles.text.accent, &next_label);
-            writer.end();
-        }
-        if data.loading_more && at_end {
+        if data.loading_more {
             let loading = tr("git-log-loading-more");
             writer.text_styled(node.child(3), context.styles.text.dim, &loading);
         }
@@ -277,13 +254,6 @@ fn emit_pagination_footer(
             writer.text_styled(retry.child(1), context.styles.text.warn, &retry_label);
             writer.end();
         }
-        spacer(writer, context, node.child(5));
-        let count_text = if data.commits.is_empty() {
-            "0".to_owned()
-        } else {
-            format!("{}-{}/{}", start + 1, end, data.commits.len())
-        };
-        writer.text_styled(node.child(6), context.styles.text.dim, &count_text);
     });
 }
 

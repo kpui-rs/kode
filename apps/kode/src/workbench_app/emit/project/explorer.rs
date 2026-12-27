@@ -10,7 +10,11 @@ use super::super::common::{RenderContext, git_style, key};
 use crate::explorer::is_dirty_status;
 
 use crate::theme::metrics::{LEFT_DOCK, TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
-use crate::workbench_app::chrome::tokens::{INDENT_RAIL_WIDTH_PX, INDENT_SPACER_WIDTH_PX};
+use crate::workbench_app::chrome::tokens::{
+    CONTROL_GAP, FILE_ICON_GRID_PX, INDENT_RAIL_WIDTH_PX, INDENT_SPACER_WIDTH_PX, font_scale,
+    spacing,
+};
+use crate::workbench_app::font_metrics::{text_width_px, truncate_prefix_with_ellipsis};
 const MAX_INDENT_DEPTH: u16 = 12;
 
 /// Emits the viewport-bounded Explorer slice without secondary-click context routing.
@@ -78,14 +82,7 @@ pub(crate) fn emit_with_context_menu(
             emit_row(writer, context, row, secondary_route, overlay_y);
         }
         if let Some(thumb) = overlay_thumb {
-            let live_left_w = context.w10.map_or(LEFT_DOCK, |w10| {
-                let vis = crate::workbench_app::shell_state::SideDockVisibility {
-                    left: context.left_visible,
-                    right: context.right_visible,
-                };
-                w10.layout_prefs
-                    .effective_left_width(context.viewport.width.0, vis)
-            });
+            let live_left_w = left_dock_width_px(context);
             let track_x = (live_left_w
                 - crate::workbench_app::emit::scrollbar::SCROLLBAR_TRACK_WIDTH_PX)
                 .max(0.0);
@@ -100,6 +97,18 @@ pub(crate) fn emit_with_context_menu(
         }
     }
     writer.end();
+}
+
+/// Mirrors the live left-dock width used by Explorer rows and overlay scrollbars.
+fn left_dock_width_px(context: &RenderContext<'_>) -> f32 {
+    context.w10.map_or(LEFT_DOCK, |w10| {
+        let vis = crate::workbench_app::shell_state::SideDockVisibility {
+            left: context.left_visible,
+            right: context.right_visible,
+        };
+        w10.layout_prefs
+            .effective_left_width(context.viewport.width.0, vis)
+    })
 }
 
 /// Emits the inline Explorer file filter bar (`FT-09`) with focus, match count, and clear button.
@@ -294,7 +303,26 @@ fn emit_indent_guides(
 
 /// Returns the cleaned, dimmed workspace path rendered beside a depth-0 root folder row.
 fn root_row_display_path(context: &RenderContext<'_>, row: &crate::explorer::ExplorerRow) -> Option<String> {
-    root_row_display_path_parts(row.depth, &row.path, context.workspace_root)
+    let path = root_row_display_path_parts(row.depth, &row.path, context.workspace_root)?;
+    let budget = root_path_budget_px(context, &row.label);
+    Some(truncate_prefix_with_ellipsis(
+        &path,
+        budget,
+        font_scale().sm().0,
+    ))
+}
+
+/// Reserves chevron, icon, label, row padding, and trailing indicator widths before the path.
+fn root_path_budget_px(context: &RenderContext<'_>, label: &str) -> f32 {
+    let sp = spacing();
+    let label_w = text_width_px(label, font_scale().base().0);
+    let fixed = sp.s6().0 * 2.0
+        + TREE_INDENT
+        + FILE_ICON_GRID_PX
+        + CONTROL_GAP.0 * 3.0
+        + 16.0
+        + 4.0;
+    (left_dock_width_px(context) - fixed - label_w).max(0.0)
 }
 
 /// Resolves a root-row display path without exposing Windows verbatim prefixes to the UI.

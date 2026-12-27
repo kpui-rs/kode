@@ -102,9 +102,13 @@ fn formats_detached_head_and_truncates_long_branch_names() {
 /// Filters the Git action rows by their localized name and shortcut label.
 #[test]
 fn branch_action_search_filters_labels_and_shortcuts() {
-    assert!(branch_action_matches("commit", "Commit...", "Ctrl+K"));
-    assert!(branch_action_matches("shift+k", "Push...", "Ctrl+Shift+K"));
-    assert!(!branch_action_matches("update", "Push...", "Ctrl+Shift+K"));
+    assert!(branch_action_matches("commit", "Commit…", "Ctrl+K"));
+    assert!(branch_action_matches("shift+k", "Push…", "Ctrl+Shift+K"));
+    assert!(!branch_action_matches("update", "Push…", "Ctrl+Shift+K"));
+    assert!(tr("git-branch-action-commit").ends_with('…'));
+    assert!(tr("git-branch-action-push").ends_with('…'));
+    assert!(tr("git-branch-action-new").ends_with('…'));
+    assert!(tr("git-branch-filter-placeholder").ends_with('…'));
 }
 
 /// Exercises the no-cap branch list, fuzzy ranking, shortcuts, and popup geometry.

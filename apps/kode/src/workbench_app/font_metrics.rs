@@ -128,6 +128,46 @@ pub(crate) fn ui_char_width_px(font_size_px: f32, is_ascii: bool) -> f32 {
     )
 }
 
+/// Measures a UI string with the cached per-script advances for width budgeting.
+#[must_use]
+pub(crate) fn text_width_px(text: &str, font_px: f32) -> f32 {
+    text.chars()
+        .map(|ch| ui_char_width_px(font_px, ch.is_ascii()))
+        .sum()
+}
+
+/// Truncates a label from the right so it fits inside `max_px` and ends with a crisp ellipsis.
+#[must_use]
+pub(crate) fn truncate_prefix_with_ellipsis(text: &str, max_px: f32, font_px: f32) -> String {
+    if text_width_px(text, font_px) <= max_px {
+        return text.to_owned();
+    }
+    let ellipsis_w = ui_char_width_px(font_px, false);
+    if max_px <= ellipsis_w {
+        return "…".to_owned();
+    }
+    let budget = max_px - ellipsis_w;
+    let mut used = 0.0_f32;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let w = ui_char_width_px(font_px, ch.is_ascii());
+        if used + w > budget {
+            break;
+        }
+        used += w;
+        out.push(ch);
+    }
+    while out.ends_with('\\') || out.ends_with('/') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "…".to_owned()
+    } else {
+        out.push('…');
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,5 +181,15 @@ mod tests {
         let ui_a = ui_char_width_px(12.0, true);
         let ui_c = ui_char_width_px(12.0, false);
         assert!(ui_a > 3.0 && ui_c > ui_a, "expected CJK > ASCII: {ui_a} vs {ui_c}");
+    }
+
+    #[test]
+    fn prefix_truncation_always_fits_budget_with_crisp_ellipsis() {
+        let path = r"C:\kong\personal-projects\kpui\code\kode";
+        let fitted = truncate_prefix_with_ellipsis(path, 140.0, 12.0);
+        assert!(fitted.ends_with('…'));
+        assert!(!fitted.ends_with("..."));
+        assert!(text_width_px(&fitted, 12.0) <= 140.0 + 1e-3);
+        assert_eq!(truncate_prefix_with_ellipsis("short", 140.0, 12.0), "short");
     }
 }

@@ -18,13 +18,16 @@ use kode_core::i18n::ArgValue;
 
 #[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::BRANCH_PICKER_RADIUS_PX;
-use crate::workbench_app::chrome::tokens::BRANCH_ROW_HEIGHT_PX;
+use crate::workbench_app::chrome::tokens::{BRANCH_ROW_HEIGHT_PX, spacing};
 #[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::BRANCH_PICKER_MAX_HEIGHT_PX;
 #[cfg(test)]
 pub(crate) const BRANCH_PICKER_MIN_WIDTH_PX: f32 = 300.0;
 #[cfg(test)]
 pub(crate) const BRANCH_PICKER_MAX_WIDTH_PX: f32 = 360.0;
+const BRANCH_SCROLLBAR_GUTTER_PX: f32 = 10.0;
+#[derive(Clone, Copy)]
+enum ScrollbarGutter { Hidden, Visible }
 
 // Pure ranking, viewport slicing, and popup-scroll geometry shared with the branch action layer.
 pub(crate) use super::branch_actions::{
@@ -300,6 +303,7 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
         );
         let window = branch_virtual_slice(total, offset, visible_rows);
         let overflow = total > visible_rows;
+        let gutter = if overflow { ScrollbarGutter::Visible } else { ScrollbarGutter::Hidden };
         let list_node = node.child(10);
         writer.begin_container(list_node, context.styles.shell.controls.project_text);
         apply_list_bounds(
@@ -311,10 +315,10 @@ fn emit_branch_list(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
             let row_key = list_node.child(100 + absolute_index as u64);
             match &rows[absolute_index] {
                 BranchRow::Header(label_key) => {
-                    emit_section_header(writer, context, row_key, &tr(label_key));
+                    emit_section_header(writer, context, row_key, &tr(label_key), gutter);
                 }
                 BranchRow::Entry { branch, is_local } => {
-                    emit_branch_row(writer, context, row_key, branch, *is_local);
+                    emit_branch_row(writer, context, row_key, branch, *is_local, gutter);
                 }
             }
         }
@@ -373,12 +377,38 @@ fn emit_section_header(
     context: &RenderContext<'_>,
     row: NodeKey,
     label: &str,
+    gutter: ScrollbarGutter,
 ) {
     writer.begin_container(row, context.styles.shell.controls.menu_item);
     apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
     writer.a11y(SemanticRole::ListItem, label);
     writer.icon(row.child(1), IconId::ChevronDown, context.styles.text.muted);
     writer.text_styled(row.child(2), context.styles.text.dim, label);
+    emit_scrollbar_gutter(writer, context, row, gutter);
+    writer.end();
+}
+
+/// Reserves a 10px right gutter beside the 6px overlay scrollbar thumb when overflowing.
+fn emit_scrollbar_gutter(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    gutter: ScrollbarGutter,
+) {
+    if matches!(gutter, ScrollbarGutter::Hidden) {
+        return;
+    }
+    let trailing_w = (BRANCH_SCROLLBAR_GUTTER_PX - spacing().s8().0).max(0.0);
+    writer.begin_container(row.child(30), context.styles.shell.frame.spacer);
+    if let Ok(over) = LayoutOverride::new_checked(
+        trailing_w,
+        0.0,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W,
+    ) {
+        writer.set_layout_override(over);
+    }
     writer.end();
 }
 
@@ -389,6 +419,7 @@ fn emit_branch_row(
     row: NodeKey,
     branch: &BranchEntry,
     is_local: bool,
+    gutter: ScrollbarGutter,
 ) {
     let ref_id = context.intern(branch.full_ref());
     let name_style = if branch.is_current() {
@@ -439,6 +470,7 @@ fn emit_branch_row(
     if show_local_ops {
         super::branch_actions::emit_local_branch_ops(writer, context, row, branch, ref_id);
     }
+    emit_scrollbar_gutter(writer, context, row, gutter);
     writer.end();
 }
 
