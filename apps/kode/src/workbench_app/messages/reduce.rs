@@ -235,21 +235,20 @@ fn reduce_settings_message(
 ) -> Result<(), String> {
     match message {
         WorkbenchMsg::ToggleSettings => {
-            state.shell.close_popup();
-            state.shell.overflow_zone = None;
-            state.shell.settings_open = !state.shell.settings_open;
-            state.shell.settings_category = 0;
-            state.shell.settings.search_focused = false;
-            if state.shell.settings_open
-                && let Ok(controller) = state.controller.try_borrow()
-            {
-                state.shell.settings.lsp_status_label = controller.lsp_status_label();
+            if state.shell.settings_open {
+                super::settings_h3::settings_draft::cancel(state);
+            } else {
+                super::settings_h3::settings_draft::open(state);
             }
         }
         WorkbenchMsg::SetSettingsCategory(index) => {
-            state.shell.settings_category = index.min(15);
+            super::settings_h3::settings_draft::select_legacy(state, index);
         }
         WorkbenchMsg::SetTheme(theme) => {
+            if state.shell.settings_open {
+                super::settings_h3::settings_draft::preview_polarity(state, theme);
+                return Ok(());
+            }
             let (polarity, preset) = (
                 if matches!(theme, crate::workbench_app::theme::UiTheme::Light) { "\"light\"" } else { "\"dark\"" },
                 theme.preset(),
@@ -487,6 +486,7 @@ fn hydrate_startup_settings(state: &mut WorkbenchState) {
         state.shell.theme = settings.theme;
         state.shell.show_ignored_files = !settings.respect_ignore_rules;
         state.shell.settings = settings;
+        super::settings_h3::settings_draft::keymap::hydrate_applied(state);
         if crate::workbench_app::startup_view::apply_startup_view_if_configured(state)
             && let Ok(mut c) = state.controller.try_borrow_mut() { c.mark_entry_file_opened(); }
     }

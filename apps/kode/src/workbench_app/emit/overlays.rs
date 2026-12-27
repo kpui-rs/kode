@@ -18,8 +18,8 @@ pub(crate) mod mru_switcher;
 pub(crate) mod perf_hud;
 pub(crate) mod plugin_consent;
 pub(crate) mod project_switcher;
-pub(crate) mod push_preview;
 mod prompt;
+pub(crate) mod push_preview;
 mod quick_open;
 pub(crate) mod settings;
 pub(crate) mod shortcuts_modal;
@@ -91,9 +91,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             )),
         ],
         accept_row: Some(context.routes.quick_open_accept),
-        keep_open_toggle: Some(context.routes.welcome_action.bind(
-            crate::workbench_app::startup_view::WelcomeRouteAction::ToggleQuickOpenKeepOpen.encode(),
-        )),
+        keep_open_toggle: Some(
+            context.routes.welcome_action.bind(
+                crate::workbench_app::startup_view::WelcomeRouteAction::ToggleQuickOpenKeepOpen
+                    .encode(),
+            ),
+        ),
         match_highlight_style: Some(context.styles.shell.editor.selection_bg),
     };
     quick_open::emit(writer, context, &context.shell.w6.quick_open, qo_actions);
@@ -101,12 +104,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     emit_lsp_overlays(writer, context);
     super::bottom::git_log::emit_overlays(writer, context);
     settings::emit(writer, context);
-    super::statusbar::pickers::emit_open_picker(
-        writer,
-        context,
-        &context.styles.statusbar,
-        &context.shell.statusbar_picker,
-    );
+    emit_after_settings(writer, context);
     emit_w10_overlays(writer, context);
     push_preview::emit(writer, context);
     mru_switcher::emit(writer, context);
@@ -116,7 +114,26 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     perf_hud::emit_perf_hud(writer, context, &context.shell.w6.telemetry);
 }
 
-/// Emits the Floating Picker, Key Chord Recorder, Find in Files, and Interactive Rebase overlays.
+/// Paints recorder and status pickers after Settings so their actions remain reachable.
+fn emit_after_settings(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    if context.shell.w6.floating_picker.recorder.active {
+        keymap_settings::emit_key_chord_recorder_modal(
+            writer,
+            context,
+            &context.shell.w6.floating_picker.recorder,
+            Some(context.routes.w10.confirm_key_recorder.bind(0)),
+            Some(context.routes.w10.cancel_key_recorder.bind(0)),
+        );
+    }
+    super::statusbar::pickers::emit_open_picker(
+        writer,
+        context,
+        &context.styles.statusbar,
+        &context.shell.statusbar_picker,
+    );
+}
+
+/// Emits the Floating Picker, Find in Files, and Interactive Rebase overlays.
 #[cold]
 #[inline(never)]
 fn emit_picker_and_rebase_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -134,15 +151,6 @@ fn emit_picker_and_rebase_overlays(writer: &mut SlotWriter, context: &RenderCont
                 accept_row: Some(context.routes.quick_open_accept),
                 rebind_gear: None,
             },
-        );
-    }
-    if context.shell.w6.floating_picker.recorder.active {
-        keymap_settings::emit_key_chord_recorder_modal(
-            writer,
-            context,
-            &context.shell.w6.floating_picker.recorder,
-            Some(context.routes.w10.confirm_key_recorder.bind(0)),
-            Some(context.routes.w10.cancel_key_recorder.bind(0)),
         );
     }
     emit_find_in_files_overlay(writer, context);
@@ -189,10 +197,8 @@ fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'
         context,
         crate::workbench_app::messages::Command::CloseOverlays,
     );
-    let noop = super::common::command_action(
-        context,
-        crate::workbench_app::messages::Command::Noop,
-    );
+    let noop =
+        super::common::command_action(context, crate::workbench_app::messages::Command::Noop);
     let scrim = super::common::key("kode/overlay/find_in_files/scrim");
     let frame = super::common::key("kode/overlay/find_in_files/frame");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);

@@ -96,23 +96,50 @@ fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
     loop {
         let mut controller = session.controller.borrow_mut();
         controller.poll_explorer();
-        if !controller.explorer_has_pending() || std::time::Instant::now() >= deadline { break; }
+        if !controller.explorer_has_pending() || std::time::Instant::now() >= deadline {
+            break;
+        }
         drop(controller);
         std::thread::yield_now();
     }
-    session.sync_palette().unwrap_or_else(|error| panic!("{error}"));
-    let row = session.controller.borrow().explorer_projected_rows("").into_iter()
-        .find(|row| row.path == "src").unwrap_or_else(|| panic!("missing src"));
+    session
+        .sync_palette()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let row = session
+        .controller
+        .borrow()
+        .explorer_projected_rows("")
+        .into_iter()
+        .find(|row| row.path == "src")
+        .unwrap_or_else(|| panic!("missing src"));
     let node = NodeKey::from_row(row.key);
     let slots = super::support::slots(&session);
-    let index = slots.iter().position(|slot| slot.key == node).unwrap_or_else(|| panic!("missing row slot"));
-    let (role, _, _, expand) = session.runtime.kernel().committed_a11y_meta(session.scope, index as u32)
+    let index = slots
+        .iter()
+        .position(|slot| slot.key == node)
+        .unwrap_or_else(|| panic!("missing row slot"));
+    let (role, _, _, expand) = session
+        .runtime
+        .kernel()
+        .committed_a11y_meta(session.scope, index as u32)
         .unwrap_or_else(|| panic!("missing tree item semantics"));
     assert_eq!(role, SemanticRole::TreeItem);
-    assert_eq!(expand, if row.expanded { SemanticExpandState::Expanded } else { SemanticExpandState::Collapsed });
+    assert_eq!(
+        expand,
+        if row.expanded {
+            SemanticExpandState::Expanded
+        } else {
+            SemanticExpandState::Collapsed
+        }
+    );
     assert!(activate_key(&mut session, node).unwrap_or_else(|error| panic!("{error}")));
-    let selected = session.controller.borrow().explorer_projected_rows("").into_iter()
-        .find(|item| item.path == "src").unwrap_or_else(|| panic!("missing src"));
+    let selected = session
+        .controller
+        .borrow()
+        .explorer_projected_rows("")
+        .into_iter()
+        .find(|item| item.path == "src")
+        .unwrap_or_else(|| panic!("missing src"));
     assert!(selected.selected);
     assert_eq!(selected.expanded, row.expanded);
     assert!(activate_key(&mut session, node.child(2)).unwrap_or_else(|error| panic!("{error}")));
@@ -120,12 +147,19 @@ fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
     loop {
         let mut controller = session.controller.borrow_mut();
         controller.poll_explorer();
-        if !controller.explorer_has_pending() || std::time::Instant::now() >= deadline { break; }
+        if !controller.explorer_has_pending() || std::time::Instant::now() >= deadline {
+            break;
+        }
         drop(controller);
         std::thread::yield_now();
     }
-    let toggled = session.controller.borrow().explorer_projected_rows("").into_iter()
-        .find(|item| item.path == "src").unwrap_or_else(|| panic!("missing src"));
+    let toggled = session
+        .controller
+        .borrow()
+        .explorer_projected_rows("")
+        .into_iter()
+        .find(|item| item.path == "src")
+        .unwrap_or_else(|| panic!("missing src"));
     assert_ne!(toggled.expanded, row.expanded);
 }
 
@@ -159,7 +193,7 @@ fn tab_close_button_closes_the_real_registry_view() {
 }
 
 #[test]
-fn settings_overlay_lists_all_nine_categories() {
+fn settings_overlay_lists_six_idea_categories() {
     let workspace =
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
     let mut session = new_session(&workspace, 960.0, 600.0);
@@ -169,23 +203,12 @@ fn settings_overlay_lists_all_nine_categories() {
     );
     let card = subtree(&session, key("kode/settings/card"));
     let labels = texts(&session, &card);
-    for key_name in [
-        "settings-cat-appearance",
-        "settings-cat-editor",
-        "settings-cat-terminal",
-        "settings-cat-keys",
-        "settings-cat-files",
-        "settings-cat-plugins",
-        "settings-cat-about",
-    ] {
+    for key_name in crate::workbench_app::emit::overlays::settings::schema::CATEGORY_KEYS {
         let category = crate::workbench_app::i18n::tr(key_name);
         assert!(
             labels.iter().any(|text| text == &category),
             "missing {category}"
         );
-    }
-    for literal in ["Git", "LSP"] {
-        assert!(labels.iter().any(|text| text == literal), "missing {literal}");
     }
 }
 

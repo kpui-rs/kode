@@ -21,11 +21,22 @@ fn valid_window() -> WindowId {
     WindowId::new(0, NonZeroU32::MIN)
 }
 
-/// Verifies all nine Settings categories render and live editor JSONC updates preserve comments.
+/// The six-category tree edits a draft and preserves JSONC comments across Apply and Cancel.
 #[test]
-fn p1_settings_nine_categories_and_jsonc_preservation() {
+fn p1_settings_six_categories_and_jsonc_preservation() {
+    use crate::workbench_app::messages::settings_h3::settings_draft as action;
     let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
-    let mut session = new_session(&workspace, 1440.0, 900.0);
+    let path = workspace.root().join("p1-settings.jsonc");
+    let settings =
+        crate::workbench_app::shell_state::SettingsState::default().with_file_path(path.clone());
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &kode_core::WorkbenchSettings::new(),
+        settings,
+        HeadlessHost::new(Size::new(Px(1440.0), Px(900.0))),
+        workspace.root(),
+        valid_window(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     session
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -33,28 +44,13 @@ fn p1_settings_nine_categories_and_jsonc_preservation() {
         &session,
         &subtree(&session, key("kode/settings/card").child(2).child(1)),
     );
-    for key_name in [
-        "settings-cat-appearance",
-        "settings-cat-editor",
-        "settings-cat-terminal",
-        "settings-cat-keys",
-        "settings-cat-files",
-        "settings-cat-plugins",
-        "settings-cat-about",
-    ] {
+    for key_name in crate::workbench_app::emit::overlays::settings::schema::CATEGORY_KEYS {
         let expected = crate::workbench_app::i18n::tr(key_name);
         assert!(
             sidebar.iter().any(|item| item == &expected),
             "missing category {expected} in {sidebar:?}"
         );
     }
-    for literal in ["Git", "LSP"] {
-        assert!(
-            sidebar.iter().any(|item| item == literal),
-            "missing category {literal} in {sidebar:?}"
-        );
-    }
-
     session
         .dispatch_message(WorkbenchMsg::SettingsToggleWordWrap)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -62,35 +58,60 @@ fn p1_settings_nine_categories_and_jsonc_preservation() {
         .dispatch_message(WorkbenchMsg::SettingsFontSizeInc)
         .unwrap_or_else(|e| panic!("{e}"));
     let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
-    assert!(state.0.shell.settings.word_wrap);
-    // Increment once from the configured default code font size (currently 13px).
+    assert!(!state.0.shell.settings.word_wrap);
+    assert!(state.0.shell.settings.settings_view().word_wrap);
+    assert!(!path.exists());
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(action::APPLY))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    assert!(state.0.shell.settings_open && state.0.shell.settings.word_wrap);
     assert_eq!(
         state.0.shell.settings.font_size,
         crate::workbench_app::shell_state::statusbar_prefs::DEFAULT_CODE_FONT_SIZE_PX + 1
     );
+    let applied = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        state
-            .0
-            .shell
-            .settings
-            .jsonc_source
-            .contains("// Kode user preferences")
+        applied.contains("// Kode user preferences")
+            && applied.contains("\"editor.wordWrap\": true")
     );
+    session
+        .dispatch_message(WorkbenchMsg::SettingsToggleWordWrap)
+        .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(action::CANCEL))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        state
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
             .0
             .shell
             .settings
-            .jsonc_source
-            .contains("\"editor.wordWrap\": true")
+            .word_wrap
+    );
+    assert_eq!(
+        fs::read_to_string(path).ok().as_deref(),
+        Some(applied.as_str())
     );
 }
 
-/// Verifies shell settings are immediately editable and the Extensions page retains quotas.
+/// The terminal setting remains a draft and the legacy Extensions route opens Plugins & About.
 #[test]
 fn p1_settings_shell_and_extensions_page() {
+    use crate::workbench_app::messages::settings_h3::settings_draft as action;
     let workspace = TempWorkspace::new().unwrap_or_else(|e| panic!("{e}"));
-    let mut session = new_session(&workspace, 1440.0, 900.0);
+    let path = workspace.root().join("p1-terminal.jsonc");
+    let settings = crate::workbench_app::shell_state::SettingsState::default().with_file_path(path);
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &kode_core::WorkbenchSettings::new(),
+        settings,
+        HeadlessHost::new(Size::new(Px(1440.0), Px(900.0))),
+        workspace.root(),
+        valid_window(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     session
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -99,8 +120,23 @@ fn p1_settings_shell_and_extensions_page() {
             crate::workbench_app::shell_state::TerminalShellChoice::Cmd,
         ))
         .unwrap_or_else(|e| panic!("{e}"));
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
-        session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.settings.terminal_shell,
+        state.0.shell.settings.settings_view().terminal_shell,
+        crate::workbench_app::shell_state::TerminalShellChoice::Cmd
+    );
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(action::APPLY))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .shell
+            .settings
+            .terminal_shell,
         crate::workbench_app::shell_state::TerminalShellChoice::Cmd
     );
     session
@@ -110,15 +146,16 @@ fn p1_settings_shell_and_extensions_page() {
         &session,
         &subtree(&session, key("kode/settings/card").child(2).child(2)),
     );
-    let expected_plugins = crate::workbench_app::i18n::tr("common-settings-plugins-card");
+    let expected = crate::workbench_app::i18n::tr("common-settings-plugins-card");
+    assert!(
+        plugins_text.iter().any(|text| text.contains(&expected)),
+        "missing Plugins label: {plugins_text:?}"
+    );
     assert!(
         plugins_text
             .iter()
-            .any(|t| t.contains(&expected_plugins)),
-        "missing Extensions label: {plugins_text:?}"
+            .any(|text| text.contains("GPL-3.0-or-later"))
     );
-    assert!(plugins_text.iter().any(|t| t.contains("1 MiB")));
-    assert!(plugins_text.iter().any(|t| t.contains("128 MiB")));
 }
 
 /// A recoverable settings failure keeps the current UI state and reports a non-modal notice.
@@ -131,19 +168,43 @@ fn p1_business_error_keeps_state_and_dispatch_succeeds() {
         ..Default::default()
     };
     let mut session = crate::fixture::create_workbench_runtime_with_settings(
-        &kode_core::WorkbenchSettings::new(), settings,
-        HeadlessHost::new(Size::new(Px(1440.0), Px(900.0))), workspace.root(), valid_window(),
-    ).unwrap_or_else(|error| panic!("runtime: {error}"));
-    session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|error| panic!("open: {error}"));
-    let before = session.runtime.state().unwrap_or_else(|error| panic!("state: {error}"))
-        .0.shell.settings.terminal_shell;
-    session.dispatch_message(WorkbenchMsg::SettingsSetShell(
-        crate::workbench_app::shell_state::TerminalShellChoice::Cmd,
-    )).unwrap_or_else(|error| panic!("business error escaped dispatch: {error}"));
-    let state = session.runtime.state().unwrap_or_else(|error| panic!("state: {error}"));
+        &kode_core::WorkbenchSettings::new(),
+        settings,
+        HeadlessHost::new(Size::new(Px(1440.0), Px(900.0))),
+        workspace.root(),
+        valid_window(),
+    )
+    .unwrap_or_else(|error| panic!("runtime: {error}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|error| panic!("open: {error}"));
+    let before = session
+        .runtime
+        .state()
+        .unwrap_or_else(|error| panic!("state: {error}"))
+        .0
+        .shell
+        .settings
+        .terminal_shell;
+    session
+        .dispatch_message(WorkbenchMsg::SettingsSetShell(
+            crate::workbench_app::shell_state::TerminalShellChoice::Cmd,
+        ))
+        .unwrap_or_else(|error| panic!("business error escaped dispatch: {error}"));
+    let state = session
+        .runtime
+        .state()
+        .unwrap_or_else(|error| panic!("state: {error}"));
     assert!(state.0.shell.settings_open);
     assert_eq!(state.0.shell.settings.terminal_shell, before);
-    assert!(state.0.shell.notice.as_deref().is_some_and(|notice| notice.contains("broken settings fixture")));
+    assert!(
+        state
+            .0
+            .shell
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("broken settings fixture"))
+    );
     assert!(!state.0.shell.notifications.visible_toasts().0.is_empty());
 }
 

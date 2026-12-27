@@ -165,7 +165,7 @@ pub(super) fn try_reduce_w8(
 pub(crate) fn open_quick_open(state: &mut WorkbenchState, mode: QuickOpenMode) {
     state.shell.close_popup();
     state.shell.overflow_zone = None;
-    state.shell.settings_open = false;
+    super::settings_h3::settings_draft::close_if_open(state);
     super::chrome_layout::sync_quick_open_keymap(state);
     if let Ok(controller) = state.controller.try_borrow() {
         let qo = &mut state.shell.w6.quick_open;

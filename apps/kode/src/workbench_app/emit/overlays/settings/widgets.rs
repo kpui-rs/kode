@@ -12,14 +12,14 @@ use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 
 /// Concise non-overlapping display labels for the 2×4 theme swatch grid.
 const THEME_CARD_LABELS: [(&str, KodeThemeId); 8] = [
-    ("Dark", KodeThemeId::Dark),
-    ("Midnight", KodeThemeId::Midnight),
-    ("Slate", KodeThemeId::Slate),
-    ("Contrast", KodeThemeId::ContrastDark),
-    ("Light", KodeThemeId::Light),
-    ("Paper", KodeThemeId::Paper),
-    ("Mist", KodeThemeId::Mist),
-    ("Hi-Light", KodeThemeId::ContrastLight),
+    ("settings-theme-dark", KodeThemeId::Dark),
+    ("settings-theme-midnight", KodeThemeId::Midnight),
+    ("settings-theme-slate", KodeThemeId::Slate),
+    ("settings-theme-hc-dark", KodeThemeId::ContrastDark),
+    ("settings-theme-light", KodeThemeId::Light),
+    ("settings-theme-paper", KodeThemeId::Paper),
+    ("settings-theme-mist", KodeThemeId::Mist),
+    ("settings-theme-hc-light", KodeThemeId::ContrastLight),
 ];
 
 /// Binds one WP-H3 Settings action onto the dedicated `settings_h3` route.
@@ -27,7 +27,7 @@ pub(super) fn h3_action(context: &RenderContext<'_>, action: SettingsH3Action) -
     context.routes.settings_h3.bind(action.encode())
 }
 
-/// Emits one rounded section card with a compact heading and tight stacked rows.
+/// Emits a section heading and separator to align its settings without nested cards.
 pub(super) fn section_card(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -37,6 +37,11 @@ pub(super) fn section_card(
 ) {
     writer.container(node, context.styles.shell.settings.section_card, |writer| {
         writer.text_styled(node.child(1), context.styles.text.title, title);
+        writer.container(
+            node.child(2),
+            context.styles.shell.controls.menu_separator,
+            |_| {},
+        );
         body(writer);
     });
 }
@@ -189,7 +194,13 @@ pub(super) fn theme_thumbnail_grid_8(
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
-    let selected = context.shell.settings.v5.selected_theme_id.as_str();
+    let selected = context
+        .shell
+        .settings
+        .settings_view()
+        .v5
+        .selected_theme_id
+        .as_str();
     let s = &context.styles.shell.settings;
     writer.container(node, s.grid_col, |writer| {
         for (row_idx, chunk) in THEME_CARD_LABELS.chunks(4).enumerate() {
@@ -206,7 +217,10 @@ pub(super) fn theme_thumbnail_grid_8(
                     let sw = s.theme_swatches[preset_idx];
                     let card_node = row_node.child(1 + col_idx as u64);
                     writer.begin_container(card_node, style);
-                    writer.on_click(h3_action(context, SettingsH3Action::SetThemePreset(preset_idx as u8)));
+                    writer.on_click(h3_action(
+                        context,
+                        SettingsH3Action::SetThemePreset(preset_idx as u8),
+                    ));
                     let sw_node = card_node.child(1);
                     writer.container(sw_node, sw.frame, |writer| {
                         writer.container(sw_node.child(1), sw.rail_left, |_| {});
@@ -215,7 +229,11 @@ pub(super) fn theme_thumbnail_grid_8(
                         });
                         writer.container(sw_node.child(4), sw.rail_right, |_| {});
                     });
-                    writer.text_static(card_node.child(2), context.styles.text.body, label);
+                    writer.text_styled(
+                        card_node.child(2),
+                        context.styles.text.body,
+                        &crate::workbench_app::i18n::tr(label),
+                    );
                     writer.end();
                 }
             });
@@ -224,11 +242,7 @@ pub(super) fn theme_thumbnail_grid_8(
 }
 
 /// Emits the 6 monospace font presets (wrapped 2 rows), Custom button, and `14..18px` size bar.
-pub(super) fn font_family_bar(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-) {
+pub(super) fn font_family_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let font = &context.shell.settings.v5.font_config;
     let s = &context.styles.shell.settings;
     writer.container(node, s.grid_col, |writer| {
@@ -345,27 +359,51 @@ pub(super) fn density_selector(
     let density = context.shell.settings.v5.ui_density;
     let s = &context.styles.shell.settings;
     let choices = [
-        ("common-settings-density-compact", kode_core::workbench::UiDensity::Compact, 0_u8),
-        ("common-settings-density-default", kode_core::workbench::UiDensity::Default, 1_u8),
-        ("common-settings-density-comfortable", kode_core::workbench::UiDensity::Comfortable, 2_u8),
+        (
+            "common-settings-density-compact",
+            kode_core::workbench::UiDensity::Compact,
+            0_u8,
+        ),
+        (
+            "common-settings-density-default",
+            kode_core::workbench::UiDensity::Default,
+            1_u8,
+        ),
+        (
+            "common-settings-density-comfortable",
+            kode_core::workbench::UiDensity::Comfortable,
+            2_u8,
+        ),
     ];
     writer.container(node, s.grid_row, |writer| {
         for (idx, (key, variant, code)) in choices.into_iter().enumerate() {
             let label = crate::workbench_app::i18n::tr(key);
             let active = density == variant;
-            let style = if active { s.compact_btn_active } else { s.compact_btn };
-            let fg = if active { context.styles.text.white } else { context.styles.text.body };
-            text_button(writer, node.child(1 + idx as u64), style, &label, fg, h3_action(context, SettingsH3Action::SetUiDensity(code)));
+            let style = if active {
+                s.compact_btn_active
+            } else {
+                s.compact_btn
+            };
+            let fg = if active {
+                context.styles.text.white
+            } else {
+                context.styles.text.body
+            };
+            text_button(
+                writer,
+                node.child(1 + idx as u64),
+                style,
+                &label,
+                fg,
+                h3_action(context, SettingsH3Action::SetUiDensity(code)),
+            );
         }
     });
 }
 
 /// Emits a compact Zed/VS Code style modified-setting indicator with inline Reset to Default action.
-pub(super) fn modified_bar(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-) {
+#[allow(dead_code, reason = "Retained for legacy settings render helpers")]
+pub(super) fn modified_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let settings = &context.shell.settings;
     if settings.last_updated_key.is_none()
         && !settings.v5.has_modified_values()

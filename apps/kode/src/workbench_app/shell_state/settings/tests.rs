@@ -41,11 +41,12 @@ fn jsonc_update_preserves_comments_and_persists_workspace_tools() {
 
 #[test]
 fn category_search_filters_live() {
-    assert!(category_matches_query(0, "外观", ""));
-    assert!(category_matches_query(0, "外观", "dark"));
-    assert!(!category_matches_query(0, "外观", "lsp"));
-    assert!(category_matches_query(6, "LSP", "lsp"));
-    assert!(category_matches_query(7, "插件", "plugins"));
+    use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId as Page;
+    assert!(Page::AppearanceGeneral.matches(""));
+    assert!(Page::AppearanceGeneral.matches("theme"));
+    assert!(!Page::AppearanceGeneral.matches("lsp"));
+    assert!(Page::LanguagesLsp.matches("lsp"));
+    assert!(Page::ToolsPluginsAbout.matches("插件"));
 }
 
 #[test]

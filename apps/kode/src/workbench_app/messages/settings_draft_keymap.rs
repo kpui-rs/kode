@@ -1,0 +1,114 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Stages keymap edits inside the same transaction as the Settings form.
+
+use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::messages::chrome_layout::W10Msg;
+use crate::workbench_app::picker::KeymapPreset;
+use crate::workbench_app::picker::key_recorder::UserKeymapFile;
+
+/// Captures applied shortcuts before opening a new settings transaction.
+pub(super) fn initialize(state: &mut WorkbenchState) {
+    let live = live_keymap(state);
+    if let Some(session) = state.shell.settings.draft_session.as_mut() {
+        session.initialize_keymap(live);
+    }
+}
+
+/// Restores persisted shortcuts once when startup settings are hydrated.
+pub(crate) fn hydrate_applied(state: &mut WorkbenchState) {
+    let current = live_keymap(state);
+    let saved = state.shell.settings.stored_keymap(&current);
+    publish(state, &saved);
+}
+
+/// Returns pending shortcuts when the dialog is active, otherwise the applied shortcuts.
+pub(crate) fn current(state: &WorkbenchState) -> UserKeymapFile {
+    state.shell.settings.draft_session.as_ref().map_or_else(
+        || live_keymap(state),
+        |session| session.keymap_draft.clone(),
+    )
+}
+
+/// Applies a committed snapshot to the palette and all live shortcut viewers.
+pub(super) fn publish(state: &mut WorkbenchState, keymap: &UserKeymapFile) {
+    state.shell.w6.keymap_preset = keymap.preset;
+    state
+        .shell
+        .w6
+        .keymap_overrides
+        .clone_from(&keymap.overrides);
+    state.shell.w6.keymap_override_count = keymap.overrides.len();
+    crate::workbench_app::messages::chrome_layout::sync_quick_open_keymap(state);
+    if state.shell.w6.quick_open.open {
+        state.shell.w6.quick_open.refresh_results();
+    }
+}
+
+/// Handles legacy keymap routes only while the settings draft owns their changes.
+pub(crate) fn reduce(state: &mut WorkbenchState, message: W10Msg) -> bool {
+    if !state.shell.settings_open {
+        return false;
+    }
+    match message {
+        W10Msg::SelectKeymapPreset(index) => {
+            if let Some(preset) = KeymapPreset::ALL.get(index as usize).copied() {
+                let mut next = current(state);
+                next.preset = preset;
+                stage(state, next);
+            }
+        }
+        W10Msg::ResetKeymapOverrides => stage(state, UserKeymapFile::default()),
+        W10Msg::OpenKeyRecorder(index) => open_recorder(state, index),
+        W10Msg::ConfirmKeyRecorder => {
+            confirm(state);
+        }
+        W10Msg::CancelKeyRecorder => state.shell.w6.floating_picker.recorder.cancel(),
+        _ => return false,
+    }
+    true
+}
+
+/// Captures a shortcut against the draft without modifying the applied keymap.
+pub(crate) fn confirm(state: &mut WorkbenchState) -> bool {
+    if !state.shell.settings_open {
+        return false;
+    }
+    if let Some(binding) = state.shell.w6.floating_picker.recorder.confirm("") {
+        let mut next = current(state);
+        next.upsert_override(binding);
+        stage(state, next);
+    }
+    true
+}
+
+/// Starts a fresh capture; the existing chord remains visible on the underlying row.
+fn open_recorder(state: &mut WorkbenchState, index: u64) {
+    use crate::workbench_app::emit::overlays::keymap_settings::RECORDABLE_SHORTCUT_IDS;
+    let Some(&command) = RECORDABLE_SHORTCUT_IDS.get(index as usize) else {
+        return;
+    };
+    state
+        .shell
+        .w6
+        .floating_picker
+        .open_inline_recorder(command.to_owned(), String::new());
+}
+
+/// Keeps a failed JSONC edit inside the dialog and leaves the previous draft intact.
+fn stage(state: &mut WorkbenchState, next: UserKeymapFile) {
+    if let Some(session) = state.shell.settings.draft_session.as_mut()
+        && let Err(error) = session.update_keymap(next)
+    {
+        session.error = Some(error);
+    }
+}
+
+/// Reads live values as a single snapshot for defaults and non-Settings callers.
+fn live_keymap(state: &WorkbenchState) -> UserKeymapFile {
+    UserKeymapFile {
+        preset: state.shell.w6.keymap_preset,
+        overrides: state.shell.w6.keymap_overrides.clone(),
+    }
+}

@@ -3,17 +3,16 @@
 
 //! Keymaps settings summary card (`IntelliJ IDEA` default preset) and `380px` recorder modal.
 
-use kpui::prelude::{
-    BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter,
-};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter};
 
 use super::super::common::{RenderContext, command_action, key, spacer};
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::picker::{
-    KeyChordRecorderState, KeymapPreset, RECORDER_MODAL_W_PX,
-};
+use crate::workbench_app::picker::{KeyChordRecorderState, KeymapPreset, RECORDER_MODAL_W_PX};
 
-#[allow(unused_imports, reason = "Used by full Keys table during Wave F integration")]
+#[allow(
+    unused_imports,
+    reason = "Used by full Keys table during Wave F integration"
+)]
 pub(crate) use crate::workbench_app::chrome::tokens::KEYMAP_TABLE_ROW_H_PX;
 
 /// Canonical shortcut rows surfaced on the Settings `Keys` page with inline `Record` triggers.
@@ -27,17 +26,39 @@ pub(crate) const RECORDABLE_SHORTCUT_IDS: &[&str] = &[
     "git.log",
 ];
 
-/// Converts live `kode_core::keymap` conflicts for `preset` plus user overrides into view rows.
+/// Converts effective preset and user overrides into live conflict rows.
 #[must_use]
 pub(crate) fn conflicts_for_preset(
     preset: KeymapPreset,
     overrides: &[crate::workbench_app::picker::key_recorder::RecordedBinding],
 ) -> Vec<kode_core::workbench::KeymapConflict> {
-    let core_preset =
-        crate::workbench_app::quick_open::commands_catalog::core_preset_id(preset);
-    let (mut bindings, _) = kode_core::keymap::switch_keymap_preset(core_preset);
+    let bindings = effective_bindings_for_preset(preset, overrides);
+    kode_core::keymap::detect_keymap_conflicts(&bindings)
+        .into_iter()
+        .map(|c| kode_core::workbench::KeymapConflict {
+            kind: kode_core::workbench::KeymapConflictKind::ExactDuplicate,
+            left_command: c.action_a,
+            right_command: c.action_b,
+            left_sequence: c.chord.clone(),
+            right_sequence: c.chord,
+        })
+        .collect()
+}
+
+/// Removes the replaced preset action before combining user bindings for warnings and recording.
+pub(crate) fn effective_bindings_for_preset(
+    preset: KeymapPreset,
+    overrides: &[crate::workbench_app::picker::key_recorder::RecordedBinding],
+) -> Vec<kode_core::keymap::KeyBinding> {
+    let core_preset = crate::workbench_app::quick_open::commands_catalog::core_preset_id(preset);
+    let original = kode_core::keymap::preset_bindings(core_preset);
+    let mut bindings = original.clone();
     for ov in overrides {
         if let Some(chord) = kode_core::keymap::parse_chord(&ov.chord) {
+            if let Some(action) = preset_action_for_override(preset, &original, &ov.action_id) {
+                bindings.retain(|binding| binding.action != action);
+            }
+            bindings.retain(|binding| binding.action != ov.action_id);
             bindings.push(kode_core::keymap::KeyBinding {
                 chord,
                 action: ov.action_id.clone(),
@@ -51,16 +72,32 @@ pub(crate) fn conflicts_for_preset(
             });
         }
     }
-    kode_core::keymap::detect_keymap_conflicts(&bindings)
-        .into_iter()
-        .map(|c| kode_core::workbench::KeymapConflict {
-            kind: kode_core::workbench::KeymapConflictKind::ExactDuplicate,
-            left_command: c.action_a,
-            right_command: c.action_b,
-            left_sequence: c.chord.clone(),
-            right_sequence: c.chord,
-        })
-        .collect()
+    bindings
+}
+
+/// Resolves the existing preset mapping only when its shortcut identifies one action unambiguously.
+fn preset_action_for_override<'a>(
+    preset: KeymapPreset,
+    bindings: &'a [kode_core::keymap::KeyBinding],
+    command: &str,
+) -> Option<&'a str> {
+    if let Some(binding) = bindings.iter().find(|binding| binding.action == command) {
+        return Some(binding.action.as_str());
+    }
+    if !RECORDABLE_SHORTCUT_IDS.contains(&command) {
+        return None;
+    }
+    let label = crate::workbench_app::quick_open::commands_catalog::preset_shortcut_for_command(
+        preset, command,
+    );
+    let chord = kode_core::keymap::parse_chord(&label)?;
+    let mut matches = bindings
+        .iter()
+        .filter(|binding| !binding.negated && binding.chord == chord);
+    let action = matches.next()?.action.as_str();
+    matches
+        .all(|binding| binding.action == action)
+        .then_some(action)
 }
 
 /// Emits the preset-synced recordable shortcut rows inside the Settings `Keys` card.
@@ -83,11 +120,31 @@ pub(crate) fn emit_shortcut_rows(
         crate::workbench_app::quick_open::commands_catalog::preset_shortcut_for_command(preset, id)
     };
     let rows = [
-        (0_u64, 11_u64, "common-settings-sc-everywhere", "search.everywhere"),
-        (1_u64, 12_u64, "common-settings-sc-actions", "quickopen.actions"),
+        (
+            0_u64,
+            11_u64,
+            "common-settings-sc-everywhere",
+            "search.everywhere",
+        ),
+        (
+            1_u64,
+            12_u64,
+            "common-settings-sc-actions",
+            "quickopen.actions",
+        ),
         (2_u64, 13_u64, "common-settings-sc-files", "quickopen.files"),
-        (3_u64, 14_u64, "common-settings-sc-settings", "view.settings"),
-        (4_u64, 15_u64, "common-settings-sc-close-tab", "file.close_tab"),
+        (
+            3_u64,
+            14_u64,
+            "common-settings-sc-settings",
+            "view.settings",
+        ),
+        (
+            4_u64,
+            15_u64,
+            "common-settings-sc-close-tab",
+            "file.close_tab",
+        ),
     ];
     for (rec_idx, child_id, label_key, cmd_id) in rows {
         let chord = sc(cmd_id);
@@ -203,7 +260,10 @@ pub(crate) fn emit_preset_summary(
         spacer(w, context, node.child(10));
         let count_label = crate::workbench_app::i18n::tr_args(
             "common-keymap-overrides",
-            &[("count", kode_core::i18n::ArgValue::Int(override_count as i64))],
+            &[(
+                "count",
+                kode_core::i18n::ArgValue::Int(override_count as i64),
+            )],
         );
         w.text_styled(node.child(11), context.styles.text.dim, &count_label);
         if let Some(jb) = routes.import_jetbrains {
@@ -250,7 +310,10 @@ pub(crate) fn emit_conflict_summary(
         } else {
             crate::workbench_app::i18n::tr_args(
                 "common-keymap-conflicts-count",
-                &[("count", kode_core::i18n::ArgValue::Int(conflicts.len() as i64))],
+                &[(
+                    "count",
+                    kode_core::i18n::ArgValue::Int(conflicts.len() as i64),
+                )],
             )
         };
         let style = if conflicts.is_empty() {
@@ -259,7 +322,11 @@ pub(crate) fn emit_conflict_summary(
             context.styles.text.warn
         };
         w.text_styled(node.child(1), style, &summary);
-        for (idx, line) in format_conflict_lines(conflicts).into_iter().take(2).enumerate() {
+        for (idx, line) in format_conflict_lines(conflicts)
+            .into_iter()
+            .take(2)
+            .enumerate()
+        {
             w.text_styled(node.child(10 + idx as u64), context.styles.text.warn, &line);
         }
         spacer(w, context, node.child(2));
@@ -285,8 +352,12 @@ pub(crate) fn format_conflict_lines(
         .iter()
         .map(|conflict| {
             let kind_label = crate::workbench_app::i18n::tr(match conflict.kind {
-                kode_core::workbench::KeymapConflictKind::ExactDuplicate => "common-keymap-conflict-dup",
-                kode_core::workbench::KeymapConflictKind::ChordPrefix => "common-keymap-conflict-prefix",
+                kode_core::workbench::KeymapConflictKind::ExactDuplicate => {
+                    "common-keymap-conflict-dup"
+                }
+                kode_core::workbench::KeymapConflictKind::ChordPrefix => {
+                    "common-keymap-conflict-prefix"
+                }
             });
             format!(
                 "[{kind_label}] {} ({}) ↔ {} ({})",
@@ -316,7 +387,13 @@ pub(crate) fn emit_key_chord_recorder_modal(
     let cancel = on_cancel.unwrap_or_else(|| command_action(context, Command::CloseOverlays));
 
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
-    let _ = kpui::kit::Anchored::apply_box(writer, 0.0, 0.0, context.viewport.width.0.max(1.0), context.viewport.height.0.max(1.0));
+    let _ = kpui::kit::Anchored::apply_box(
+        writer,
+        0.0,
+        0.0,
+        context.viewport.width.0.max(1.0),
+        context.viewport.height.0.max(1.0),
+    );
     writer.on_click(cancel);
     writer.begin_container(modal, context.styles.shell.controls.dialog);
     if let Ok(ov) = LayoutOverride::new_checked(
@@ -342,7 +419,11 @@ pub(crate) fn emit_key_chord_recorder_modal(
         state.chord_string()
     };
     writer.container(modal.child(2), context.styles.shell.dock.input, |w| {
-        w.text_styled(modal.child(2).child(1), context.styles.text.accent, &chord_label);
+        w.text_styled(
+            modal.child(2).child(1),
+            context.styles.text.accent,
+            &chord_label,
+        );
     });
 
     if let Some(conflict) = state.conflict_warning.as_deref() {

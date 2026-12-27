@@ -180,11 +180,7 @@ fn handle_w10_pointer(
                 let changed = state
                     .w10
                     .splitter_drag
-                    .update_drag_with_constraints(
-                        *position,
-                        &constraints,
-                        &state.w10.layout_prefs,
-                    )
+                    .update_drag_with_constraints(*position, &constraints, &state.w10.layout_prefs)
                     .map(|updated| state.w10.layout_prefs = updated)
                     .is_some();
                 return Some((changed, CaptureRequest::Keep));
@@ -214,6 +210,7 @@ fn handle_w10_key(
     virtual_key: u32,
     modifiers: u16,
 ) -> Option<(bool, CaptureRequest)> {
+    if state.shell.w6.floating_picker.recorder.active { return None; }
     let exact = modifiers & (MOD_CONTROL | MOD_SHIFT | MOD_ALT);
     if state.w10.shortcuts_modal.is_open() {
         state.w10.chord_k_armed = false;
@@ -225,6 +222,9 @@ fn handle_w10_key(
     if state.w10.stripe_menu.is_open() && virtual_key == VK_ESCAPE {
         state.w10.chord_k_armed = false;
         state.w10.stripe_menu.close();
+        return Some((true, CaptureRequest::Keep));
+    }
+    if super::idea_shortcuts::handle_settings_chord(state, virtual_key, modifiers) {
         return Some((true, CaptureRequest::Keep));
     }
     if state.w10.chord_k_armed {
@@ -261,9 +261,7 @@ fn apply_global_ui_zoom(
     state: &mut WorkbenchState,
     action: crate::workbench_app::window_domain::UiZoomAction,
 ) {
-    use crate::workbench_app::window_domain::{
-        UI_ZOOM_DEFAULT_PCT, apply_ui_zoom, ui_zoom_factor,
-    };
+    use crate::workbench_app::window_domain::{UI_ZOOM_DEFAULT_PCT, apply_ui_zoom, ui_zoom_factor};
     let cur = state.shell.w6.ui_zoom_pct.unwrap_or(UI_ZOOM_DEFAULT_PCT);
     let base = *state
         .shell
@@ -276,7 +274,9 @@ fn apply_global_ui_zoom(
         state.shell.w6.base_font_size = None;
         state.shell.settings.font_size = base;
     } else {
-        let scaled = (f32::from(base) * ui_zoom_factor(next)).round().clamp(9.0, 28.0);
+        let scaled = (f32::from(base) * ui_zoom_factor(next))
+            .round()
+            .clamp(9.0, 28.0);
         state.shell.settings.font_size = scaled as u8;
     }
     state.shell.suppress_ctrl_char = Some(match action {
@@ -323,7 +323,8 @@ fn update_hover_tooltip(
         state.w10.tooltip.dismiss();
         return had_tooltip;
     }
-    let Some((target, anchor)) = ctx.and_then(|c| hit_test_tooltip_target_ctx(state, c, pos)) else {
+    let Some((target, anchor)) = ctx.and_then(|c| hit_test_tooltip_target_ctx(state, c, pos))
+    else {
         let current = state.w10.tooltip.current_gen();
         state.w10.tooltip.on_hover_leave(current);
         return had_tooltip && state.w10.tooltip.active().is_none();
@@ -331,7 +332,10 @@ fn update_hover_tooltip(
     if state.w10.tooltip.current_target() == Some(target) {
         return false;
     }
-    let _ = state.w10.tooltip.on_hover_enter(target, anchor, Instant::now());
+    let _ = state
+        .w10
+        .tooltip
+        .on_hover_enter(target, anchor, Instant::now());
     had_tooltip && state.w10.tooltip.active().is_none()
 }
 
@@ -342,11 +346,26 @@ fn hit_test_tooltip_target_ctx(
     pos: Point<Px>,
 ) -> Option<(TooltipTargetId, Rect<Px>)> {
     const TOPBAR_TARGETS: [(NodeKey, TooltipTargetId); 5] = [
-        (NodeKey::from_str("kode/topbar/menu"), TooltipTargetId::TopbarMenu),
-        (NodeKey::from_str("kode/topbar/search"), TooltipTargetId::TopbarSearch),
-        (NodeKey::from_str("kode/topbar/settings"), TooltipTargetId::TopbarSettings),
-        (NodeKey::from_str("kode/topbar/window").child(0), TooltipTargetId::WindowMinimize),
-        (NodeKey::from_str("kode/topbar/window").child(2), TooltipTargetId::WindowClose),
+        (
+            NodeKey::from_str("kode/topbar/menu"),
+            TooltipTargetId::TopbarMenu,
+        ),
+        (
+            NodeKey::from_str("kode/topbar/search"),
+            TooltipTargetId::TopbarSearch,
+        ),
+        (
+            NodeKey::from_str("kode/topbar/settings"),
+            TooltipTargetId::TopbarSettings,
+        ),
+        (
+            NodeKey::from_str("kode/topbar/window").child(0),
+            TooltipTargetId::WindowMinimize,
+        ),
+        (
+            NodeKey::from_str("kode/topbar/window").child(2),
+            TooltipTargetId::WindowClose,
+        ),
     ];
     if let Some(hit) = find_hit_in_table(ctx, pos, &TOPBAR_TARGETS) {
         return Some(hit);
@@ -419,15 +438,24 @@ fn hit_test_panel_tooltips_ctx(
     }
     if state.shell.bottom.open && state.shell.bottom.active == PanelId::Terminal {
         let terminal_targets = [
-            (BOTTOM_HEADER_TOOLS_KEY.child(7), TooltipTargetId::TerminalNew),
-            (BOTTOM_HEADER_TOOLS_KEY.child(8), TooltipTargetId::TerminalClose),
+            (
+                BOTTOM_HEADER_TOOLS_KEY.child(7),
+                TooltipTargetId::TerminalNew,
+            ),
+            (
+                BOTTOM_HEADER_TOOLS_KEY.child(8),
+                TooltipTargetId::TerminalClose,
+            ),
             (BOTTOM_HEADER_TOOLS_KEY.child(9), TooltipTargetId::DockMore),
         ];
         if let Some(hit) = find_hit_in_table(ctx, pos, &terminal_targets) {
             return Some(hit);
         }
     }
-    if state.shell.bottom.open && state.shell.bottom.active == PanelId::Git && !state.shell.git_console {
+    if state.shell.bottom.open
+        && state.shell.bottom.active == PanelId::Git
+        && !state.shell.git_console
+    {
         let rail = GIT_LOG_ROOT_KEY.child(1);
         let rail_targets = [
             (rail.child(1), TooltipTargetId::GitLogToggleTreeCollapse),
@@ -467,7 +495,6 @@ fn hit_rect(ctx: &EventCtx<'_>, key: NodeKey, pos: Point<Px>) -> Option<Rect<Px>
         && pos.y.0 < rect.origin.y.0 + rect.size.height.0)
         .then_some(rect)
 }
-
 #[cfg(test)]
 #[path = "w10_bridge_tests.rs"]
 mod tests;

@@ -115,13 +115,16 @@ pub(crate) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
         changed = true;
     }
     let had_hover = state.shell.w6.explorer_drag_hover.take().is_some();
-    let had_drag = state.controller.try_borrow_mut().is_ok_and(|mut controller| {
-        let active = controller.explorer_ops().drag_is_active();
-        if active {
-            controller.explorer_ops_mut().cancel_drag();
-        }
-        active
-    });
+    let had_drag = state
+        .controller
+        .try_borrow_mut()
+        .is_ok_and(|mut controller| {
+            let active = controller.explorer_ops().drag_is_active();
+            if active {
+                controller.explorer_ops_mut().cancel_drag();
+            }
+            active
+        });
     if had_hover || had_drag {
         return true;
     }
@@ -154,7 +157,7 @@ pub(crate) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
         changed = true;
     }
     if state.shell.settings_open {
-        state.shell.settings_open = false;
+        crate::workbench_app::messages::settings_h3::settings_draft::cancel(state);
         changed = true;
     }
     if super::chrome_shortcuts::dismiss_top_w10_overlay(state) {
@@ -170,6 +173,9 @@ pub(crate) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
 fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -> Option<bool> {
     if state.shell.w6.floating_picker.recorder.active {
         return Some(handle_key_recorder_key(state, virtual_key, modifiers));
+    }
+    if state.shell.settings_open {
+        return None;
     }
     if state.shell.w6.explorer_rename_prompt.is_some() {
         return Some(handle_rename_key(state, virtual_key));
@@ -292,11 +298,7 @@ fn handle_search_aux_backspace(state: &mut WorkbenchState) -> Option<bool> {
 }
 
 /// Handles keystrokes while the centered `KeyChordRecorder` modal is open.
-fn handle_key_recorder_key(
-    state: &mut WorkbenchState,
-    virtual_key: u32,
-    modifiers: u16,
-) -> bool {
+fn handle_key_recorder_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -> bool {
     if virtual_key == super::VK_ESCAPE {
         state.shell.w6.floating_picker.recorder.cancel();
         return true;
@@ -308,19 +310,35 @@ fn handle_key_recorder_key(
     let Some(stroke) = format_recorded_stroke(virtual_key, modifiers) else {
         return true;
     };
-    let core_preset = crate::workbench_app::quick_open::commands_catalog::core_preset_id(
-        state.shell.w6.keymap_preset,
+    let keymap =
+        crate::workbench_app::messages::settings_h3::settings_draft::keymap::current(state);
+    let action_id = state.shell.w6.floating_picker.recorder.action_id.clone();
+    let mut overrides = keymap.overrides;
+    overrides.retain(|binding| binding.action_id != action_id);
+    overrides.push(
+        crate::workbench_app::picker::key_recorder::RecordedBinding {
+            action_id,
+            chord: stroke.clone(),
+            when: String::new(),
+        },
     );
-    let mut existing = state.shell.w6.keymap_overrides.clone();
-    for b in kode_core::keymap::preset_bindings(core_preset) {
-        if !b.negated {
-            existing.push(crate::workbench_app::picker::key_recorder::RecordedBinding {
-                action_id: b.action,
-                chord: kode_core::keymap::format_chord(&b.chord),
-                when: String::new(),
-            });
-        }
-    }
+    let existing =
+        crate::workbench_app::emit::overlays::keymap_settings::effective_bindings_for_preset(
+            keymap.preset,
+            &overrides,
+        )
+        .into_iter()
+        .filter(|binding| !binding.negated)
+        .map(
+            |binding| crate::workbench_app::picker::key_recorder::RecordedBinding {
+                action_id: binding.action,
+                chord: kode_core::keymap::format_chord(&binding.chord),
+                when: binding
+                    .when
+                    .map_or_else(String::new, |expr| expr.format_canonical()),
+            },
+        )
+        .collect::<Vec<_>>();
     state
         .shell
         .w6
@@ -375,6 +393,9 @@ fn format_recorded_stroke(virtual_key: u32, modifiers: u16) -> Option<String> {
 fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     if state.shell.w6.floating_picker.recorder.active {
         return Some(true);
+    }
+    if state.shell.settings_open {
+        return None;
     }
     if state.shell.w6.explorer_rename_prompt.is_some() {
         let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();

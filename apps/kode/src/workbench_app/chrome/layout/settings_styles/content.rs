@@ -13,7 +13,9 @@ use kpui::style::{
 };
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::super::tokens::{self, FONT_STATUS, FONT_TITLE, TIGHT_GAP, MICRO_GAP, CONTROL_GAP, PANEL_INSET};
+use super::super::super::tokens::{
+    self, CONTROL_GAP, FONT_STATUS, FONT_TITLE, MICRO_GAP, PANEL_INSET, TIGHT_GAP,
+};
 use super::super::super::{card, column, container, fixed, grow_min_zero, intern, no_padding, row};
 use crate::theme::KodeThemeId;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -61,26 +63,24 @@ pub(super) fn register_content(
             AlignItems::Stretch,
         )
         .with_gap(PANEL_INSET)
-        .with_overflow(clip),
+        .with_overflow(OverflowAxes::new(Overflow::Clip, Overflow::Auto)),
         colors.popup,
         colors.text_body,
         FONT_TITLE,
     )?;
-    let section_card = card(
+    let section_card = container(
         setup,
         column(
             grow_min_zero(),
             Sizing::FitContent,
-            Edges::new(sp.s12(), fs.md(), sp.s12(), fs.md()),
+            Edges::new(sp.s8(), Px(0.0), sp.s8(), Px(0.0)),
             AlignItems::Stretch,
         )
         .with_gap(PANEL_INSET)
         .with_overflow(clip),
-        colors.card,
+        colors.popup,
         colors.text_body,
         fs.sm(),
-        colors.popup_border,
-        PANEL_INSET,
     )?;
     let (setting_row, setting_text_col, grid_col, grid_row, quota_row) =
         register_row_containers(setup, colors)?;
@@ -288,7 +288,14 @@ fn register_theme_swatches(
             p.popup_border,
             CONTROL_GAP,
         )?;
-        let rail_left = swatch_block(setup, Sizing::Percent(0.24), grow_min_zero(), no_padding(), p.card, 3.0)?;
+        let rail_left = swatch_block(
+            setup,
+            Sizing::Percent(0.24),
+            grow_min_zero(),
+            no_padding(),
+            p.card,
+            3.0,
+        )?;
         let pane = swatch_block(
             setup,
             grow_min_zero(),
@@ -297,8 +304,22 @@ fn register_theme_swatches(
             p.card,
             3.0,
         )?;
-        let accent = swatch_block(setup, Sizing::Percent(0.44), fixed(4.0), no_padding(), p.accent, 2.0)?;
-        let rail_right = swatch_block(setup, Sizing::Percent(0.14), grow_min_zero(), no_padding(), p.card, 3.0)?;
+        let accent = swatch_block(
+            setup,
+            Sizing::Percent(0.44),
+            fixed(4.0),
+            no_padding(),
+            p.accent,
+            2.0,
+        )?;
+        let rail_right = swatch_block(
+            setup,
+            Sizing::Percent(0.14),
+            grow_min_zero(),
+            no_padding(),
+            p.card,
+            3.0,
+        )?;
         theme_swatches[idx] = ThemeSwatchStyles {
             frame,
             rail_left,

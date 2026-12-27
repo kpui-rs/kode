@@ -59,6 +59,7 @@ impl SettingsV5State {
     }
 
     /// Returns whether any v5 preference differs from factory defaults.
+    #[allow(dead_code, reason = "Retained for legacy settings summaries")]
     pub(crate) fn has_modified_values(&self) -> bool {
         self.selected_theme_id != DEFAULT_THEME_ID
             || self.icon_theme != "seti"

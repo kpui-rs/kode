@@ -4,6 +4,8 @@
 //! Live Settings state backed by comment-preserving JSONC editing.
 
 mod jsonc_reset;
+#[path = "settings_draft.rs"]
+pub(crate) mod settings_draft;
 mod settings_v5;
 
 use std::io::Write;
@@ -93,6 +95,7 @@ pub(crate) struct SettingsState {
     pub(crate) confirm_close: ConfirmCloseChoice,
     pub(crate) respect_ignore_rules: bool,
     pub(crate) git_auto_refresh: bool,
+    pub(crate) git_allow_repository_hooks: bool,
     pub(crate) lsp_enabled: bool,
     pub(crate) plugins_auto_activate: bool,
     pub(crate) lsp_status_label: String,
@@ -102,6 +105,7 @@ pub(crate) struct SettingsState {
     pub(crate) observed_disk_bytes: Option<Vec<u8>>,
     pub(crate) last_updated_key: Option<String>,
     pub(crate) last_error: Option<String>,
+    pub(crate) draft_session: Option<Box<settings_draft::SettingsDraftSession>>,
     pub(crate) v5: settings_v5::SettingsV5State,
 }
 
@@ -127,6 +131,7 @@ impl Default for SettingsState {
             confirm_close: ConfirmCloseChoice::Running,
             respect_ignore_rules: true,
             git_auto_refresh: true,
+            git_allow_repository_hooks: false,
             lsp_enabled: true,
             plugins_auto_activate: false,
             lsp_status_label: crate::workbench_app::i18n::tr("common-lsp-status-idle"),
@@ -136,6 +141,7 @@ impl Default for SettingsState {
             observed_disk_bytes: None,
             last_updated_key: None,
             last_error: None,
+            draft_session: None,
             v5: settings_v5::SettingsV5State::default(),
         }
     }
@@ -158,8 +164,7 @@ impl SettingsState {
         }
         #[cfg(not(test))]
         {
-            kode_core::workbench::resolve_user_data_dir()
-                .map(|dir| dir.join("settings.jsonc"))
+            kode_core::workbench::resolve_user_data_dir().map(|dir| dir.join("settings.jsonc"))
         }
     }
 
@@ -174,11 +179,17 @@ impl SettingsState {
         let raw = std::fs::read(path).map_err(|error| format!("settings read failed: {error}"))?;
         let source = String::from_utf8(raw.clone()).map_err(|error| {
             let msg = error.to_string();
-            crate::workbench_app::i18n::tr_args("settings-err-utf8-decode", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
+            crate::workbench_app::i18n::tr_args(
+                "settings-err-utf8-decode",
+                &[("err", kode_core::i18n::ArgValue::Str(&msg))],
+            )
         })?;
         let parsed = JsoncParser.parse(&source).map_err(|error| {
             let msg = error.to_string();
-            crate::workbench_app::i18n::tr_args("settings-err-jsonc-parse", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
+            crate::workbench_app::i18n::tr_args(
+                "settings-err-jsonc-parse",
+                &[("err", kode_core::i18n::ArgValue::Str(&msg))],
+            )
         })?;
         let mut settings = Self {
             jsonc_source: source,
@@ -212,8 +223,10 @@ impl SettingsState {
 
     /// Loads user settings from `default_settings_path()` when configured, preserving the path.
     pub(crate) fn load_startup() -> Self {
-        Self::default_settings_path()
-            .map_or_else(Self::default, |p| Self::load_from_startup_path(&p))
+        let loaded = Self::default_settings_path()
+            .map_or_else(Self::default, |p| Self::load_from_startup_path(&p));
+        loaded.apply_saved_locale();
+        loaded
     }
 
     /// Updates one JSONC key in-place while preserving comments and external edits.
@@ -223,8 +236,14 @@ impl SettingsState {
         json_literal: &str,
     ) -> Result<(), String> {
         if self.load_failed {
-            let detail = self.last_error.as_deref().unwrap_or("settings parse failed");
-            let msg = crate::workbench_app::i18n::tr_args("common-settings-parse-err", &[("detail", kode_core::i18n::ArgValue::Str(detail))]);
+            let detail = self
+                .last_error
+                .as_deref()
+                .unwrap_or("settings parse failed");
+            let msg = crate::workbench_app::i18n::tr_args(
+                "common-settings-parse-err",
+                &[("detail", kode_core::i18n::ArgValue::Str(detail))],
+            );
             self.last_error = Some(msg.clone());
             return Err(msg);
         }
@@ -280,11 +299,17 @@ impl SettingsState {
         }
         let source = String::from_utf8(disk_bytes).map_err(|error| {
             let msg = error.to_string();
-            crate::workbench_app::i18n::tr_args("settings-err-external-utf8", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
+            crate::workbench_app::i18n::tr_args(
+                "settings-err-external-utf8",
+                &[("err", kode_core::i18n::ArgValue::Str(&msg))],
+            )
         })?;
         JsoncParser.parse(&source).map_err(|error| {
             let msg = error.to_string();
-            crate::workbench_app::i18n::tr_args("settings-err-external-jsonc", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
+            crate::workbench_app::i18n::tr_args(
+                "settings-err-external-jsonc",
+                &[("err", kode_core::i18n::ArgValue::Str(&msg))],
+            )
         })?;
         Ok((source, true))
     }
@@ -383,6 +408,12 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
     if let Some(v) = root.get("git.autoRefresh").and_then(|v| v.as_bool()) {
         settings.git_auto_refresh = v;
     }
+    if let Some(v) = root
+        .get("git.allowRepositoryHooks")
+        .and_then(|v| v.as_bool())
+    {
+        settings.git_allow_repository_hooks = v;
+    }
     if let Some(v) = root.get("lsp.enabled").and_then(|v| v.as_bool()) {
         settings.lsp_enabled = v;
     }
@@ -397,35 +428,6 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
             UiTheme::Light
         };
     }
-}
-
-/// Static search keywords for each of the nine legacy Settings categories.
-#[cfg(test)]
-pub(crate) const CATEGORY_KEYWORDS: [&str; 9] = [
-    "外观 主题 深色 浅色 theme dark light appearance",
-    "编辑器 字体 字号 缩进 制表符 换行 行号 缩略图 自动保存 editor font tab wrap minimap autosave",
-    "终端 壳 shell pwsh cmd sh 关闭 确认 terminal confirm",
-    "快捷键 键位 keymap shortcut ctrl",
-    "搜索 忽略 gitignore 规则 search ignore",
-    "git 刷新 分支 提交 自动刷新",
-    "lsp 语言服务器 诊断 language server diagnostics",
-    "插件 扩展 plugins extensions 配额 quota 自动激活 autoactivate",
-    "关于 版本 许可 apache gpl about version",
-];
-
-/// Returns whether category `index` matches the current live Settings search query.
-#[cfg(test)]
-pub(crate) fn category_matches_query(index: usize, label: &str, query: &str) -> bool {
-    let trimmed = query.trim().to_ascii_lowercase();
-    if trimmed.is_empty() {
-        return true;
-    }
-    if label.to_ascii_lowercase().contains(&trimmed) {
-        return true;
-    }
-    CATEGORY_KEYWORDS
-        .get(index)
-        .is_some_and(|words| words.to_ascii_lowercase().contains(&trimmed))
 }
 
 /// OS-managed exclusive sibling lockfile guard that serializes cross-window settings writes.

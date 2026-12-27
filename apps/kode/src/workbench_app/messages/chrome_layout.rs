@@ -211,7 +211,7 @@ fn chrome_layout(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> 
         W10Msg::CloseStripeMenu => state.w10.stripe_menu.close(),
         W10Msg::OpenShortcutsModal => {
             state.shell.close_popup();
-            state.shell.settings_open = false;
+            super::settings_h3::settings_draft::close_if_open(state);
             state.w10.stripe_menu.close();
             state.w10.tooltip.dismiss();
             state.w10.shortcuts_modal.open();
@@ -254,6 +254,7 @@ fn chrome_layout(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> 
 
 /// Handles Wave 10 keymap preset switching, reset, and inline chord recorder actions.
 fn reduce_keymap_msg(state: &mut WorkbenchState, msg: W10Msg) {
+    if super::settings_h3::settings_draft::keymap::reduce(state, msg) { return; }
     match msg {
         W10Msg::SelectKeymapPreset(idx) => {
             use crate::workbench_app::picker::KeymapPreset;
@@ -301,6 +302,7 @@ pub(crate) fn sync_quick_open_keymap(state: &mut WorkbenchState) {
 
 /// Commits the active `KeyChordRecorder` binding into user overrides and refreshes palette badges.
 pub(crate) fn confirm_key_recorder(state: &mut WorkbenchState) {
+    if super::settings_h3::settings_draft::keymap::confirm(state) { return; }
     let Some(binding) = state.shell.w6.floating_picker.recorder.confirm("") else {
         return;
     };

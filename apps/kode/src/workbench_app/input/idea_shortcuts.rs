@@ -23,6 +23,31 @@ const VK_S: u32 = 0x53;
 const VK_F4: u32 = 0x73;
 const VK_F12: u32 = 0x7B;
 
+/// Routes both Settings chords through the same session lifecycle as menu actions.
+pub(super) fn handle_settings_chord(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    modifiers: u16,
+) -> bool {
+    let exact = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
+    let matches = (virtual_key == super::VK_OEM_COMMA && exact == MOD_CONTROL)
+        || (virtual_key == VK_S && exact == (MOD_CONTROL | MOD_ALT));
+    if !matches
+        || state.ime_composing
+        || super::has_pending_close(state)
+        || (!state.shell.settings_open && super::has_blocking_overlay(state))
+    {
+        return false;
+    }
+    state.shell.suppress_ctrl_char = Some(if virtual_key == VK_S { 's' } else { ',' });
+    if state.shell.settings_open {
+        crate::workbench_app::messages::settings_h3::settings_draft::cancel(state);
+    } else {
+        crate::workbench_app::messages::settings_h3::settings_draft::open(state);
+    }
+    true
+}
+
 /// Dispatches global `IntelliJ` IDEA shortcuts (`Alt+1/0/9/6/7/F12`, `Ctrl+Alt+S`, `Ctrl+Shift+F/R`,
 /// `Ctrl+K`, `Ctrl+F4`, `Ctrl+E`, `Alt+J`, `Shift+Esc`, `Ctrl+Shift+F12`).
 ///
@@ -38,10 +63,11 @@ pub(super) fn try_handle_idea_shortcut(
     }
     if exact == (MOD_CONTROL | MOD_ALT) && virtual_key == VK_S {
         state.shell.suppress_ctrl_char = Some('s');
-        state.shell.open_popup = None;
-        state.shell.overflow_zone = None;
-        state.shell.settings_open = !state.shell.settings_open;
-        state.shell.settings_category = 0;
+        if state.shell.settings_open {
+            crate::workbench_app::messages::settings_h3::settings_draft::cancel(state);
+        } else {
+            crate::workbench_app::messages::settings_h3::settings_draft::open(state);
+        }
         return Some(true);
     }
     if exact == (MOD_CONTROL | MOD_SHIFT) {
@@ -104,7 +130,8 @@ fn handle_ctrl_shift_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> O
         }
         VK_F12 => {
             // Hide or restore all tool windows so editor maximizes cleanly.
-            let any_open = state.shell.left.open || state.shell.right.open || state.shell.bottom.open;
+            let any_open =
+                state.shell.left.open || state.shell.right.open || state.shell.bottom.open;
             if any_open {
                 state.shell.left.open = false;
                 state.shell.right.open = false;

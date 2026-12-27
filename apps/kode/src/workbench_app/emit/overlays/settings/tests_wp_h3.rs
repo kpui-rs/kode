@@ -76,7 +76,7 @@ fn wp_h3_zero_command_noop_in_settings_emit_modules() {
 }
 
 #[test]
-fn wp_h3_settings_modal_has_zero_theme_overlap_and_all_16_nav_items_bound() {
+fn settings_modal_binds_eight_swatches_and_six_tree_categories() {
     let dir = make_temp_dir("bounds");
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
@@ -89,14 +89,14 @@ fn wp_h3_settings_modal_has_zero_theme_overlap_and_all_16_nav_items_bound() {
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("{e}"));
 
-    // 1. Verify all 8 theme cards, 3 density buttons, and all 16 nav items are committed & bound.
+    // The theme swatches and the six real category rows are independently bound.
     let slots = session
         .runtime
         .kernel()
         .committed_scope_slots(session.scope)
         .unwrap_or(&[]);
     let card_key = NodeKey::from_str("kode/settings/card");
-    let grid_root = card_key.child(2).child(2).child(12);
+    let grid_root = card_key.child(2).child(2).child(3).child(11);
     for r in 1..=2_u64 {
         for c in 1..=4_u64 {
             let k = grid_root.child(r).child(c);
@@ -108,19 +108,9 @@ fn wp_h3_settings_modal_has_zero_theme_overlap_and_all_16_nav_items_bound() {
             );
         }
     }
-    let density_root = card_key.child(2).child(2).child(18);
-    for idx in 1..=3_u64 {
-        let k = density_root.child(idx);
-        assert!(
-            slots
-                .iter()
-                .any(|s| s.key == k && s.binding != Slot::NONE_INDEX),
-            "density button {idx} missing or unbound"
-        );
-    }
     let sidebar_key = card_key.child(2).child(1);
-    for idx in 0..16_u64 {
-        let k = sidebar_key.child(idx);
+    for idx in 0..6_u64 {
+        let k = sidebar_key.child(200 + idx);
         assert!(
             slots
                 .iter()
@@ -129,7 +119,7 @@ fn wp_h3_settings_modal_has_zero_theme_overlap_and_all_16_nav_items_bound() {
         );
     }
 
-    // 2. Verify rendered `FramePlan::quads()` shows modal <= 800x560 and 8 non-overlapping swatches.
+    // The 960x640 modal contains eight non-overlapping swatches.
     assert_swatches_no_overlap(session.runtime.frame_plan().quads());
     let _ = fs::remove_dir_all(&dir);
 }
@@ -138,12 +128,12 @@ fn assert_swatches_no_overlap(quads: &[kpui::scene::QuadInstance]) {
     let card_quad = quads
         .iter()
         .find(|q| {
-            q.bounds[2] >= 700.0
-                && q.bounds[2] <= 800.5
-                && q.bounds[3] >= 500.0
-                && q.bounds[3] <= 560.5
+            q.bounds[2] >= 900.0
+                && q.bounds[2] <= 960.5
+                && q.bounds[3] >= 600.0
+                && q.bounds[3] <= 640.5
         })
-        .unwrap_or_else(|| panic!("expected clamped <= 800x560 settings modal quad"));
+        .unwrap_or_else(|| panic!("expected clamped <= 960x640 settings modal quad"));
     let cb = card_quad.bounds;
 
     let mut matched_indices = BTreeSet::new();

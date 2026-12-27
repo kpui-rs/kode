@@ -1,0 +1,290 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Settings dialog transitions are centralized so no editable control writes immediately.
+
+#[path = "settings_draft_fields.rs"]
+mod fields;
+#[path = "settings_draft_keymap.rs"]
+pub(crate) mod keymap;
+
+use super::SettingsH3Action;
+use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
+use crate::workbench_app::messages::WorkbenchState;
+use fields::{edit, edit_h3};
+pub(crate) use fields::{preview_polarity, reduce_field};
+
+pub(crate) const APPLY: u64 = 0x2000;
+pub(crate) const OK: u64 = 0x2001;
+pub(crate) const CANCEL: u64 = 0x2002;
+pub(crate) const BACK: u64 = 0x2003;
+pub(crate) const FORWARD: u64 = 0x2004;
+pub(crate) const RELOAD: u64 = 0x2005;
+pub(crate) const OVERWRITE: u64 = 0x2006;
+pub(crate) const KEEP_EDITING: u64 = 0x2007;
+pub(crate) const TOGGLE_STATUSBAR: u64 = 0x2008;
+pub(crate) const SELECT_PAGE: u64 = 0x2100;
+pub(crate) const TOGGLE_CATEGORY: u64 = 0x2200;
+
+/// Opens the dialog from one authoritative baseline for menu and keyboard entry points.
+pub(crate) fn open(state: &mut WorkbenchState) {
+    state.shell.close_popup();
+    state.shell.overflow_zone = None;
+    state.shell.settings_open = true;
+    state.shell.settings_category = 0;
+    state.shell.w6.explorer_filter_focused = false;
+    state.shell.settings.search_query.clear();
+    state.shell.settings.search_focused = false;
+    if let Ok(controller) = state.controller.try_borrow() {
+        state.shell.settings.lsp_status_label = controller.lsp_status_label();
+    }
+    if let Err(error) = state.shell.settings.begin_draft() {
+        state.shell.notice = Some(error);
+    }
+    keymap::initialize(state);
+}
+
+/// Discards uncommitted values and revokes any temporary palette preview.
+pub(crate) fn cancel(state: &mut WorkbenchState) {
+    state.shell.w6.floating_picker.recorder.cancel();
+    if let Some(mut session) = state.shell.settings.draft_session.take() {
+        session.cancel();
+        state.shell.theme = session.persisted_baseline.theme;
+        state.shell.settings.theme = session.persisted_baseline.theme;
+        state.shell.settings.v5.selected_theme_id =
+            session.persisted_baseline.v5.selected_theme_id.clone();
+    }
+    state.shell.settings.search_focused = false;
+    state.shell.settings_open = false;
+}
+
+/// Discards a draft when another modal supersedes Settings.
+pub(crate) fn close_if_open(state: &mut WorkbenchState) {
+    if state.shell.settings_open {
+        cancel(state);
+    }
+}
+
+/// Adapts historical category messages to the shared page history.
+pub(crate) fn select_legacy(state: &mut WorkbenchState, index: usize) {
+    state.shell.settings_category = index;
+    if let Some(session) = state.shell.settings.draft_session.as_mut() {
+        session
+            .navigation
+            .select(SettingsPageId::from_legacy(index));
+    }
+}
+
+/// Handles dialog routes before legacy reducers can perform immediate filesystem writes.
+pub(super) fn try_reduce_action(
+    state: &mut WorkbenchState,
+    raw: u64,
+) -> Option<Result<(), String>> {
+    if !state.shell.settings_open {
+        return None;
+    }
+    if reduce_dialog_action(state, raw) || reduce_navigation_action(state, raw) {
+        return Some(Ok(()));
+    }
+    let action = SettingsH3Action::decode(raw)?;
+    if matches!(action, SettingsH3Action::AbsorbCardClick) {
+        return None;
+    }
+    if matches!(
+        action,
+        SettingsH3Action::OpenJson | SettingsH3Action::OpenInTab
+    ) {
+        open_json(state);
+        return Some(Ok(()));
+    }
+    edit_h3(state, action);
+    Some(Ok(()))
+}
+
+enum SaveMode {
+    Apply,
+    Ok,
+    Overwrite,
+}
+
+/// Applies footer and conflict commands without allowing failed writes to close the dialog.
+fn reduce_dialog_action(state: &mut WorkbenchState, raw: u64) -> bool {
+    match raw {
+        APPLY => apply(state, SaveMode::Apply),
+        OK => apply(state, SaveMode::Ok),
+        CANCEL => cancel(state),
+        BACK | FORWARD => {
+            if let Some(session) = state.shell.settings.draft_session.as_mut() {
+                session.navigation.step(raw == FORWARD);
+            }
+        }
+        RELOAD => reload(state),
+        OVERWRITE => apply(state, SaveMode::Overwrite),
+        KEEP_EDITING => {
+            if let Some(session) = state.shell.settings.draft_session.as_mut() {
+                session.keep_editing();
+            }
+        }
+        TOGGLE_STATUSBAR => {
+            let current = state
+                .shell
+                .settings
+                .settings_view()
+                .statusbar_visibility
+                .hidden_bits();
+            let value = if current == 0 { 1022 } else { 0 };
+            edit(
+                &mut state.shell.settings,
+                "workbench.statusBar.hidden",
+                &value.to_string(),
+            );
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Applies tree navigation independently of the preference draft.
+fn reduce_navigation_action(state: &mut WorkbenchState, raw: u64) -> bool {
+    if raw & 0xff00 == SELECT_PAGE {
+        if let Some(page) = SettingsPageId::from_raw((raw & 0xff) as u8)
+            && let Some(session) = state.shell.settings.draft_session.as_mut()
+        {
+            session.navigation.select(page);
+        }
+        return true;
+    }
+    if raw & 0xff00 == TOGGLE_CATEGORY {
+        let index = (raw & 0xff) as usize;
+        if let Some(session) = state.shell.settings.draft_session.as_mut()
+            && let Some(expanded) = session.navigation.expanded.get_mut(index)
+        {
+            *expanded = !*expanded;
+        }
+        return true;
+    }
+    false
+}
+
+/// Applies or overwrites, keeping the dialog open whenever publication did not succeed.
+fn apply(state: &mut WorkbenchState, mode: SaveMode) {
+    let overwrite = matches!(mode, SaveMode::Overwrite);
+    let close_after = matches!(mode, SaveMode::Ok);
+    let Some(mut session) = state.shell.settings.draft_session.take() else {
+        return;
+    };
+    if !overwrite && !session.is_dirty() {
+        state.shell.settings.draft_session = Some(session);
+        if close_after {
+            cancel(state);
+        }
+        return;
+    }
+    let mut succeeded = if overwrite {
+        session.overwrite()
+    } else {
+        session.apply()
+    };
+    if succeeded {
+        let mut committed = session.persisted_baseline.clone_without_session();
+        committed
+            .search_query
+            .clone_from(&state.shell.settings.search_query);
+        committed.search_focused = state.shell.settings.search_focused;
+        state.shell.settings = committed;
+        state.shell.theme = state.shell.settings.theme;
+        keymap::publish(state, &session.keymap_baseline);
+        if let Err(error) = sync_services(state) {
+            session.error = Some(error);
+            succeeded = false;
+        }
+    }
+    state.shell.settings.draft_session = Some(session);
+    if succeeded && close_after {
+        cancel(state);
+    }
+}
+
+/// Reloads the disk snapshot and applies its already-persisted values to running services.
+fn reload(state: &mut WorkbenchState) {
+    let Some(mut session) = state.shell.settings.draft_session.take() else {
+        return;
+    };
+    if session.reload_disk() {
+        keymap::publish(state, &session.keymap_baseline);
+        let mut baseline = session.persisted_baseline.clone_without_session();
+        baseline
+            .search_query
+            .clone_from(&state.shell.settings.search_query);
+        baseline.search_focused = state.shell.settings.search_focused;
+        state.shell.settings = baseline;
+        state.shell.theme = state.shell.settings.theme;
+        if let Err(error) = sync_services(state) {
+            session.error = Some(error);
+        }
+    }
+    state.shell.settings.draft_session = Some(session);
+}
+
+/// Updates services only after the new snapshot has reached disk.
+fn sync_services(state: &mut WorkbenchState) -> Result<(), String> {
+    let settings = &state.shell.settings;
+    let showing_ignored = !settings.respect_ignore_rules;
+    {
+        let mut controller = state
+            .controller
+            .try_borrow_mut()
+            .map_err(|_| crate::workbench_app::i18n::tr("settings-draft-services-error"))?;
+        controller.set_ignored_files_visible(showing_ignored)?;
+        controller.set_terminal_confirm_close(settings.confirm_close);
+        controller.set_git_auto_refresh(settings.git_auto_refresh);
+        controller.set_lsp_enabled(settings.lsp_enabled);
+        controller.refresh_open_settings_file(settings);
+    }
+    state.shell.show_ignored_files = showing_ignored;
+    if let Ok(root) = kode_core::workbench::JsoncParser.parse(&settings.jsonc_source)
+        && let Some(locale) = root
+            .get("workbench.locale")
+            .and_then(|value| value.as_str())
+    {
+        crate::workbench_app::i18n::apply_locale_setting(locale);
+        state.shell.commit_composer.refresh_placeholder();
+    }
+    Ok(())
+}
+
+/// Opens the configured settings file while preserving any unapplied dialog edits.
+fn open_json(state: &mut WorkbenchState) {
+    let Some(session) = state.shell.settings.draft_session.as_mut() else {
+        return;
+    };
+    let path = match session.ensure_editor_file() {
+        Ok(path) => path,
+        Err(error) => {
+            session.error = Some(error);
+            return;
+        }
+    };
+    let dirty = session.is_dirty();
+    let mut settings = session.persisted_baseline.clone_without_session();
+    settings.file_path = Some(path.clone());
+    let opened = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|error| error.to_string())
+        .and_then(|mut controller| controller.open_settings_file(&settings).map(|_| ()));
+    match opened {
+        Ok(()) => {
+            state.shell.settings.file_path = Some(path);
+            if !dirty {
+                cancel(state);
+                state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+            }
+        }
+        Err(error) => {
+            if let Some(session) = state.shell.settings.draft_session.as_mut() {
+                session.error = Some(error);
+            }
+        }
+    }
+}

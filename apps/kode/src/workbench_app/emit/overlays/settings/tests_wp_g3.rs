@@ -1,38 +1,25 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! WP-G3 headless acceptance tests for the 16-category Settings Center, 8 pure Kode themes,
-//! and real `git.autoRefresh` watcher gating.
+//! Headless acceptance tests for the six Settings categories and Git watcher gating.
 
 use std::fs;
 use std::process::Command as ProcessCommand;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use kode_core::workbench::{BUILTIN_KODE_THEMES, SettingsCategory16};
+use kode_core::workbench::BUILTIN_KODE_THEMES;
 
-use super::{
-    SETTINGS_HEADER_HEIGHT_PX, SETTINGS_HEIGHT_PX, SETTINGS_NAV_WIDTH_PX, SETTINGS_RADIUS_CARD_PX,
-    SETTINGS_ROW_DESC_HEIGHT_PX, SETTINGS_ROW_HEIGHT_PX, SETTINGS_SWITCH_H_PX,
-    SETTINGS_SWITCH_W_PX, SETTINGS_WIDTH_PX, category16_matches_query,
-};
+use super::schema::{CATEGORY_KEYS, SettingsPageId};
 use crate::theme::KodeThemeId;
 use crate::workbench_app::KodeWorkbench;
 
 #[test]
-fn settings_card_constants_and_16_categories_match_kode_v5() {
-    assert!((SETTINGS_WIDTH_PX - 800.0).abs() < f32::EPSILON);
-    assert!((SETTINGS_HEIGHT_PX - 560.0).abs() < f32::EPSILON);
-    assert!((SETTINGS_NAV_WIDTH_PX - 200.0).abs() < f32::EPSILON);
-    assert!((SETTINGS_HEADER_HEIGHT_PX - 52.0).abs() < f32::EPSILON);
-    assert!((SETTINGS_RADIUS_CARD_PX - 12.0).abs() < f32::EPSILON);
-    assert!((SETTINGS_ROW_HEIGHT_PX - 40.0).abs() < f32::EPSILON);
-    assert!((SETTINGS_ROW_DESC_HEIGHT_PX - 54.0).abs() < f32::EPSILON);
-    assert!((SETTINGS_SWITCH_W_PX - 32.0).abs() < f32::EPSILON);
-    assert!((SETTINGS_SWITCH_H_PX - 18.0).abs() < f32::EPSILON);
-    assert_eq!(SettingsCategory16::ALL.len(), 16);
-    assert!(category16_matches_query(SettingsCategory16::Modules, "threads"));
-    assert!(category16_matches_query(SettingsCategory16::Appearance, "kode-dark"));
-    assert!(!category16_matches_query(SettingsCategory16::About, "terminal"));
+fn settings_tree_has_six_real_categories_and_searches_both_languages() {
+    assert_eq!(CATEGORY_KEYS.len(), 6);
+    assert_eq!(SettingsPageId::ALL.len(), 8);
+    assert!(SettingsPageId::AppearanceGeneral.matches("主题"));
+    assert!(SettingsPageId::EditorFontTabs.matches("indentation"));
+    assert!(!SettingsPageId::ToolsPluginsAbout.matches("terminal"));
 }
 
 #[test]

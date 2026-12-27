@@ -11,7 +11,7 @@ use kode_core::services::{DocumentId, OpenDocument, ResourceId, SaveStatus, Save
 
 use super::super::commands::CommandTarget;
 use super::KodeWorkbench;
-
+mod settings_file;
 const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 
 impl KodeWorkbench {
@@ -423,7 +423,7 @@ impl KodeWorkbench {
     fn refresh_git(&mut self, document_id: DocumentId) {
         let mut warnings = Vec::new();
         let warning = match self.registry.document(document_id) {
-            Some(tab) if tab.buffer().metadata().path().is_some() => {
+            Some(tab) if tab.buffer().metadata().path().is_some_and(|path| path.starts_with(&self.root)) => {
                 let label = tab.display_path().to_string();
                 self.git.refresh_diff(&label, tab.buffer()).err()
             }

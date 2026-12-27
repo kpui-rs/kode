@@ -4,6 +4,7 @@
 //! Rounded card, pill toggle switch, 2×4 theme grid, compact sidebar, and badge styles for Settings.
 
 mod content;
+mod frame;
 mod switches;
 
 pub(crate) use self::content::ThemeSwatchStyles;
@@ -19,16 +20,24 @@ use kpui::style::{
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::tokens::{
-    self, FONT_STATUS, FONT_SUB_XS, FONT_TITLE, HEADER_TITLE_MAX_W, HEADER_TITLE_MIN_W,
-    SETTINGS_SIDEBAR_MAX_W, SETTINGS_SIDEBAR_MIN_W, TIGHT_GAP, MICRO_GAP, CONTROL_GAP, PANEL_INSET,
+    self, CONTROL_GAP, FONT_STATUS, FONT_SUB_XS, FONT_TITLE, HEADER_TITLE_MAX_W,
+    HEADER_TITLE_MIN_W, MICRO_GAP, PANEL_INSET, SETTINGS_SIDEBAR_MIN_W, TIGHT_GAP,
 };
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-/// Style handles shared across the 16-category `800×560` Settings Center overlay.
+/// Style handles shared by current and retained Settings render helpers.
+#[allow(
+    dead_code,
+    reason = "Legacy settings render helpers retain their style handles"
+)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SettingsStyles {
+    pub(crate) dialog: StyleId,
+    pub(crate) right_pane: StyleId,
+    pub(crate) breadcrumb: StyleId,
+    pub(crate) footer: StyleId,
     pub(crate) header: StyleId,
     pub(crate) header_group: StyleId,
     pub(crate) header_title: StyleId,
@@ -76,10 +85,15 @@ pub(crate) fn register(
     colors: ThemeColors,
 ) -> Result<SettingsStyles, RegisterError> {
     let nav = register_sidebar(setup, colors)?;
+    let shell = frame::register(setup, colors)?;
     let body = content::register_content(setup, colors)?;
     let (switch_track_off, switch_track_on, switch_knob, segmented_group) =
         register_controls(setup, colors)?;
     Ok(SettingsStyles {
+        dialog: shell.dialog,
+        right_pane: shell.right_pane,
+        breadcrumb: shell.breadcrumb,
+        footer: shell.footer,
         header: nav.header,
         header_group: nav.header_group,
         header_title: nav.header_title,
@@ -121,7 +135,7 @@ fn register_sidebar(
     let nav_width = Sizing::Grow {
         weight: 1.0,
         min: Some(SETTINGS_SIDEBAR_MIN_W),
-        max: Some(SETTINGS_SIDEBAR_MAX_W),
+        max: Some(Px(240.0)),
     };
     let sidebar = container(
         setup,
@@ -132,7 +146,7 @@ fn register_sidebar(
             AlignItems::Stretch,
         )
         .with_gap(Px(1.0))
-        .with_overflow(clip),
+        .with_overflow(OverflowAxes::new(Overflow::Clip, Overflow::Auto)),
         colors.dock,
         colors.text_body,
         fs.sm(),
@@ -293,7 +307,7 @@ fn register_nav_items(
     let fs = tokens::font_scale();
     let nav_layout = row(
         grow(),
-        fixed(22.0),
+        fixed(28.0),
         Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
         AlignItems::Center,
     )
@@ -335,8 +349,8 @@ fn register_nav_items(
                 .with_layout(nav_layout)
                 .with_paint(
                     PaintStyle::new()
-                        .with_background(ColorVal::literal(colors.accent_fill))
-                        .with_foreground(ColorVal::literal(Color::WHITE))
+                        .with_background(ColorVal::literal(colors.active_row))
+                        .with_foreground(ColorVal::literal(colors.text_body))
                         .with_corner_radii(Corners::all(CONTROL_GAP))
                         .with_font_size(fs.sm()),
                 )
@@ -345,12 +359,12 @@ fn register_nav_items(
                         .with_rule(
                             StateMask::HOVER,
                             PaintOverride::new()
-                                .with_background(ColorVal::literal(colors.accent_hover)),
+                                .with_background(ColorVal::literal(colors.active_row)),
                         )
                         .with_rule(
                             StateMask::ACTIVE,
                             PaintOverride::new()
-                                .with_background(ColorVal::literal(colors.accent_active)),
+                                .with_background(ColorVal::literal(colors.active_surface)),
                         ),
                 )
                 .with_cursor(CursorIcon::Pointer)

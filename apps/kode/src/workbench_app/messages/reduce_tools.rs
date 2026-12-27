@@ -45,7 +45,7 @@ pub(super) fn reduce_tool_message(
             state.shell.menu_bar.close();
             state.shell.close_popup();
             state.shell.overflow_zone = None;
-            state.shell.settings_open = false;
+            super::settings_h3::settings_draft::close_if_open(state);
             state.shell.new_entry_prompt = None;
             with_controller(state, |controller| {
                 controller.cancel_pending_close();

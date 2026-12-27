@@ -117,7 +117,7 @@ pub(crate) fn handle_event_with_ctx(
                 false
             } else {
                 let mods = kode_editor::selection_gesture::PointerGestureModifiers { shift: bridge.shift_held, alt: bridge.alt_held };
-                if let Some((r, c)) = session::intercept_editor_key(state, &mut bridge.editor, *virtual_key, *modifiers, mods) {
+                if !state.shell.settings_open && let Some((r, c)) = session::intercept_editor_key(state, &mut bridge.editor, *virtual_key, *modifiers, mods) {
                     capture = c; r
                 } else {
                     handle_key_event(state, bridge, event, *virtual_key, *modifiers)

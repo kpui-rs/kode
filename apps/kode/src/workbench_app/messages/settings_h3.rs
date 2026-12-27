@@ -3,6 +3,9 @@
 
 //! Wave H / WP-H3 typed route actions and real reducers for all 16-category Settings controls.
 
+#[path = "settings_draft.rs"]
+pub(crate) mod settings_draft;
+
 use kode_core::workbench::{MONO_FONT_PRESETS, UiDensity};
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, Route, ValueState};
@@ -106,6 +109,9 @@ pub(crate) fn register_settings_h3_route(
 
 /// Executes one decoded `SettingsH3Action` against live workbench state and JSONC storage.
 pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
+    if let Some(result) = settings_draft::try_reduce_action(state, raw) {
+        return result;
+    }
     let Some(action) = SettingsH3Action::decode(raw) else {
         return Ok(());
     };

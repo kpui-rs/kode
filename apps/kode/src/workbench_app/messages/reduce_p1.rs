@@ -11,6 +11,27 @@ pub(super) fn try_reduce_p1(
     state: &mut WorkbenchState,
     message: WorkbenchMsg,
 ) -> Result<Option<WorkbenchMsg>, String> {
+    if state.shell.settings_open
+        && matches!(
+            &message,
+            WorkbenchMsg::SettingsToggleWordWrap
+                | WorkbenchMsg::SettingsToggleLineNumbers
+                | WorkbenchMsg::SettingsToggleMinimap
+                | WorkbenchMsg::SettingsToggleAutoSave
+                | WorkbenchMsg::SettingsFontSizeDec
+                | WorkbenchMsg::SettingsFontSizeInc
+                | WorkbenchMsg::SettingsTabSize(_)
+                | WorkbenchMsg::SettingsSetShell(_)
+                | WorkbenchMsg::SettingsSetConfirmClose(_)
+                | WorkbenchMsg::SettingsToggleIgnoreRules
+                | WorkbenchMsg::SettingsToggleGitAutoRefresh
+                | WorkbenchMsg::SettingsToggleLspEnabled
+                | WorkbenchMsg::SettingsTogglePluginsAutoActivate
+        )
+    {
+        super::settings_h3::settings_draft::reduce_field(state, message);
+        return Ok(None);
+    }
     match message {
         WorkbenchMsg::SettingsH3(raw) => {
             super::settings_h3::reduce_settings_h3(state, raw).map(|()| None)
@@ -201,12 +222,10 @@ fn reduce_preview_or_clipboard(
         WorkbenchMsg::TabHistoryBack => navigate_tab_history(state, true),
         WorkbenchMsg::TabHistoryForward => navigate_tab_history(state, false),
         WorkbenchMsg::PreviewModeSet(mode) => set_preview_mode(state, mode),
-        WorkbenchMsg::ImageFitReset => {
-            with_controller(state, |c| {
-                c.reset_preview_image_fit();
-                Ok(())
-            })
-        }
+        WorkbenchMsg::ImageFitReset => with_controller(state, |c| {
+            c.reset_preview_image_fit();
+            Ok(())
+        }),
         WorkbenchMsg::OpenActiveAsHex => {
             with_controller(state, |c| c.open_preview_source_as_hex())?;
             state.shell.preview_active = true;

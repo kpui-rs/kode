@@ -70,11 +70,30 @@ fn project_toolbar_emits_all_five_exact_icons() {
     }
 }
 
+/// Uses a dedicated file so theme Apply can be verified without touching user settings.
+fn theme_session(workspace: &TempWorkspace) -> (super::support::Session, std::path::PathBuf) {
+    let path = workspace.root().join("theme-settings.jsonc");
+    let settings =
+        crate::workbench_app::shell_state::SettingsState::default().with_file_path(path.clone());
+    let session = crate::fixture::create_workbench_runtime_with_settings(
+        &kode_core::WorkbenchSettings::new(),
+        settings,
+        kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(
+            kpui::prelude::Px(1440.0),
+            kpui::prelude::Px(900.0),
+        )),
+        workspace.root(),
+        kpui::prelude::WindowId::INVALID,
+    )
+    .unwrap_or_else(|error| panic!("runtime: {error}"));
+    (session, path)
+}
+
 #[test]
 fn dark_and_light_buttons_swap_styles_and_runtime_palette() {
     let workspace =
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
-    let mut session = new_session(&workspace, 1440.0, 900.0);
+    let (mut session, path) = theme_session(&workspace);
     let dark_style = slots(&session)
         .iter()
         .find(|slot| slot.key == key("kode/root"))
@@ -91,12 +110,12 @@ fn dark_and_light_buttons_swap_styles_and_runtime_palette() {
         activate_key(&mut session, key("kode/topbar/settings"))
             .unwrap_or_else(|error| panic!("settings click failed: {error}"))
     );
-    let light_button = key("kode/settings/card")
+    let grid = key("kode/settings/card")
         .child(2)
         .child(2)
-        .child(12)
-        .child(2)
-        .child(1);
+        .child(3)
+        .child(11);
+    let light_button = grid.child(2).child(1);
     assert!(
         activate_key(&mut session, light_button)
             .unwrap_or_else(|error| panic!("Light click failed: {error}"))
@@ -113,6 +132,44 @@ fn dark_and_light_buttons_swap_styles_and_runtime_palette() {
         .resolve(light_style, StateMask::NONE, &UiTheme::Light.palette())
         .unwrap_or_else(|error| panic!("light style resolution failed: {error}"));
     assert_eq!(light.background(), LIGHT.frame);
+    assert_eq!(session.runtime.frame_plan().clear_color(), LIGHT.frame);
+    let footer = key("kode/settings/card").child(3);
+    assert!(
+        activate_key(&mut session, footer.child(5))
+            .unwrap_or_else(|error| panic!("Apply: {error}"))
+    );
+    assert!(
+        std::fs::read_to_string(&path)
+            .is_ok_and(|text| text.contains("\"workbench.theme\": \"light\""))
+    );
+    assert!(
+        activate_key(&mut session, grid.child(1).child(1))
+            .unwrap_or_else(|error| panic!("dark preview: {error}"))
+    );
+    assert_eq!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("state: {error}"))
+            .0
+            .shell
+            .theme,
+        UiTheme::Dark
+    );
+    assert!(
+        activate_key(&mut session, footer.child(4))
+            .unwrap_or_else(|error| panic!("Cancel: {error}"))
+    );
+    assert_eq!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("state: {error}"))
+            .0
+            .shell
+            .theme,
+        UiTheme::Light
+    );
     assert_eq!(session.runtime.frame_plan().clear_color(), LIGHT.frame);
 }
 

@@ -111,18 +111,33 @@ fn palette_mru_pins_command_and_switches_modes_and_locales() {
         .quick_open
         .open_with_mode(QuickOpenMode::Commands);
     assert!(matches!(
-        direct_state.shell.w6.quick_open.items.first().map(|i| &i.kind),
+        direct_state
+            .shell
+            .w6
+            .quick_open
+            .items
+            .first()
+            .map(|i| &i.kind),
         Some(QuickOpenItemKind::Command {
             id: "dev.toggle_perf_hud",
             ..
         })
     ));
     direct_state.shell.w6.quick_open.set_query("@".to_owned());
-    assert_eq!(direct_state.shell.w6.quick_open.mode(), QuickOpenMode::Symbols);
+    assert_eq!(
+        direct_state.shell.w6.quick_open.mode(),
+        QuickOpenMode::Symbols
+    );
     direct_state.shell.w6.quick_open.set_query(":12".to_owned());
-    assert_eq!(direct_state.shell.w6.quick_open.mode(), QuickOpenMode::GoToLine);
+    assert_eq!(
+        direct_state.shell.w6.quick_open.mode(),
+        QuickOpenMode::GoToLine
+    );
     direct_state.shell.w6.quick_open.set_query(">".to_owned());
-    assert_eq!(direct_state.shell.w6.quick_open.mode(), QuickOpenMode::Commands);
+    assert_eq!(
+        direct_state.shell.w6.quick_open.mode(),
+        QuickOpenMode::Commands
+    );
 
     let en_ftl = include_str!("../../../../../../../crates/kode_core/locales/en-US/settings.ftl");
     let zh_ftl = include_str!("../../../../../../../crates/kode_core/locales/zh-CN/settings.ftl");
@@ -162,10 +177,8 @@ fn settings_per_key_reset_preserves_comments_and_validates_jsonc_schema() {
     {
         let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(st.0.shell.settings.font_size, 20);
-        let (tier, overridden) = resolve_key_provenance(
-            &st.0.shell.settings.jsonc_source,
-            "editor.fontSize",
-        );
+        let (tier, overridden) =
+            resolve_key_provenance(&st.0.shell.settings.jsonc_source, "editor.fontSize");
         assert_eq!(
             tier,
             kode_core::workbench::config::tiers::ConfigTier5::Global
@@ -193,10 +206,8 @@ fn settings_per_key_reset_preserves_comments_and_validates_jsonc_schema() {
                 .jsonc_source
                 .contains("comments are preserved")
         );
-        let (tier, overridden) = resolve_key_provenance(
-            &st.0.shell.settings.jsonc_source,
-            "editor.fontSize",
-        );
+        let (tier, overridden) =
+            resolve_key_provenance(&st.0.shell.settings.jsonc_source, "editor.fontSize");
         assert_eq!(
             tier,
             kode_core::workbench::config::tiers::ConfigTier5::Default
@@ -224,8 +235,8 @@ fn settings_per_key_reset_preserves_comments_and_validates_jsonc_schema() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn keymap_page_reports_live_conflicts_and_binds_record_and_restore() {
+/// Ensures both built-in presets and explicit collisions feed the conflict summary.
+fn assert_keymap_conflict_detection() {
     for preset in KeymapPreset::ALL {
         assert!(conflicts_for_preset(preset, &[]).is_empty());
     }
@@ -245,28 +256,159 @@ fn keymap_page_reports_live_conflicts_and_binds_record_and_restore() {
         ],
     );
     assert_eq!(collision.len(), 1);
+    // Rebinding removes all preset shortcuts for the same command before conflict detection.
+    let unchanged = RecordedBinding {
+        action_id: "quickopen.files".to_owned(),
+        chord: "Ctrl+Shift+N".to_owned(),
+        when: String::new(),
+    };
+    assert!(conflicts_for_preset(KeymapPreset::IntelliJIdea, &[unchanged]).is_empty());
+    let changed = [
+        RecordedBinding {
+            action_id: "quickopen.files".to_owned(),
+            chord: "Ctrl+Alt+P".to_owned(),
+            when: String::new(),
+        },
+        RecordedBinding {
+            action_id: "custom.reuse".to_owned(),
+            chord: "Ctrl+Shift+N".to_owned(),
+            when: String::new(),
+        },
+    ];
+    assert!(conflicts_for_preset(KeymapPreset::IntelliJIdea, &changed).is_empty());
+}
+
+#[test]
+fn keymap_page_reports_live_conflicts_and_binds_record_and_restore() {
+    assert_keymap_conflict_detection();
 
     let dir = make_temp_dir("keymap-ui");
-    let mut session = crate::fixture::create_workbench_runtime(
+    let settings_path = dir.join("settings.jsonc");
+    fs::write(&settings_path, r#"{"keyboard.keymap":{"preset":"intellij-idea","bindings":[{"action":"custom.dup_a","chord":"Ctrl+Shift+M","when":""},{"action":"custom.dup_b","chord":"Ctrl+Shift+M","when":""}]}}"#).unwrap_or_else(|e| panic!("{e}"));
+    let settings = crate::workbench_app::shell_state::SettingsState::load_from_file(&settings_path)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
         &kode_core::WorkbenchSettings::new(),
+        settings,
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
         &dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
-    session.dispatch_message(WorkbenchMsg::SetSettingsCategory(3)).unwrap_or_else(|e| panic!("{e}"));
-    let slots = session.runtime.kernel().committed_scope_slots(session.scope).unwrap_or(&[]);
-    let content = NodeKey::from_str("kode/settings/card").child(2).child(2);
-    assert!(slots.iter().any(|s| s.key == content.child(9).child(14) && s.binding != Slot::NONE_INDEX));
-    assert!(slots.iter().all(|s| s.key != content.child(20).child(3)));
-    assert!(slots.iter().any(|s| s.key == content.child(11).child(4) && s.binding != Slot::NONE_INDEX));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::SetSettingsCategory(3))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_keymap_controls(&session);
 
-    session.dispatch_message(WorkbenchMsg::W10(W10Msg::OpenKeyRecorder(2))).unwrap_or_else(|e| panic!("{e}"));
-    assert!(session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.w6.floating_picker.recorder.active);
-    session.dispatch_message(WorkbenchMsg::W10(W10Msg::CancelKeyRecorder)).unwrap_or_else(|e| panic!("{e}"));
-    assert!(!session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.w6.floating_picker.recorder.active);
+    session
+        .dispatch_message(WorkbenchMsg::W10(W10Msg::OpenKeyRecorder(2)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_keymap_recorder_layer(&session);
+    session
+        .dispatch_message(WorkbenchMsg::W10(W10Msg::CancelKeyRecorder))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .shell
+            .w6
+            .floating_picker
+            .recorder
+            .active
+    );
+    session
+        .dispatch_message(WorkbenchMsg::W10(W10Msg::ResetKeymapOverrides))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state.0.shell.w6.keymap_overrides.len(), 2);
+    assert!(
+        state
+            .0
+            .shell
+            .settings
+            .draft_session
+            .as_ref()
+            .is_some_and(|draft| draft.keymap_draft.overrides.is_empty() && draft.is_dirty())
+    );
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            crate::workbench_app::messages::settings_h3::settings_draft::CANCEL,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .shell
+            .w6
+            .keymap_overrides
+            .len(),
+        2
+    );
+    drop(session);
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Checks that the visible Keymap controls carry real actions.
+fn assert_keymap_controls(session: &crate::fixture::WorkbenchSession<HeadlessHost>) {
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or(&[]);
+    let content = NodeKey::from_str("kode/settings/card")
+        .child(2)
+        .child(2)
+        .child(3);
+    for key in [
+        content.child(9).child(14),
+        content.child(8).child(3),
+        content.child(20).child(4),
+    ] {
+        assert!(
+            slots
+                .iter()
+                .any(|slot| slot.key == key && slot.binding != Slot::NONE_INDEX)
+        );
+    }
+}
+
+/// A recorder above the settings scrim remains visible and receives its own actions.
+fn assert_keymap_recorder_layer(session: &crate::fixture::WorkbenchSession<HeadlessHost>) {
+    assert!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0
+            .shell
+            .w6
+            .floating_picker
+            .recorder
+            .active
+    );
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .unwrap_or(&[]);
+    let settings = slots
+        .iter()
+        .position(|slot| slot.key == NodeKey::from_str("kode/settings/card"))
+        .unwrap_or_else(|| panic!("settings missing"));
+    let recorder = slots
+        .iter()
+        .position(|slot| slot.key == NodeKey::from_str("kode/keymap_recorder/scrim"))
+        .unwrap_or_else(|| panic!("recorder missing"));
+    assert!(recorder > settings, "recorder must paint above Settings");
 }
 
 #[test]
@@ -282,7 +424,11 @@ fn keymap_recorder_confirm_syncs_palette_and_reset_restores_default() {
     direct_state.shell.w6.floating_picker.recorder.strokes = vec!["Ctrl+Alt+P".to_owned()];
     crate::workbench_app::messages::chrome_layout::confirm_key_recorder(&mut direct_state);
     assert_eq!(direct_state.shell.w6.keymap_override_count, 1);
-    direct_state.shell.w6.quick_open.open_with_mode(QuickOpenMode::Commands);
+    direct_state
+        .shell
+        .w6
+        .quick_open
+        .open_with_mode(QuickOpenMode::Commands);
     assert_eq!(palette_badge_for_files(&direct_state), Some("Ctrl+Alt+P"));
 
     let mut session = crate::fixture::create_workbench_runtime(
@@ -292,7 +438,9 @@ fn keymap_recorder_confirm_syncs_palette_and_reset_restores_default() {
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    session.dispatch_message(WorkbenchMsg::W10(W10Msg::ResetKeymapOverrides)).unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::W10(W10Msg::ResetKeymapOverrides))
+        .unwrap_or_else(|e| panic!("{e}"));
     let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(st.0.shell.w6.keymap_preset, KeymapPreset::IntelliJIdea);
     assert_eq!(st.0.shell.w6.keymap_override_count, 0);
@@ -307,6 +455,11 @@ fn keymap_recorder_confirm_syncs_palette_and_reset_restores_default() {
         .unwrap_or_else(|e| panic!("{e}"));
     let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
     assert!(st.0.shell.w6.blame_visible);
-    assert!(st.0.shell.settings.jsonc_source.contains("\"git.inlineBlame\": true"));
+    assert!(
+        st.0.shell
+            .settings
+            .jsonc_source
+            .contains("\"git.inlineBlame\": true")
+    );
     let _ = fs::remove_dir_all(&dir);
 }
