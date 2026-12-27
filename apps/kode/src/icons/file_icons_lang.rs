@@ -50,8 +50,8 @@ fn systems_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconL
             l.push(seg(8.2, 7.7, 5.9, 7.7, 1.05, palette.glyph_light));
             l.push(seg(5.9, 7.9, 5.9, 10.7, 1.05, palette.glyph_light));
             l.push(seg(5.9, 10.9, 8.2, 10.9, 1.05, palette.glyph_light));
-            l.push(seg(10.6, 8.9, 13.0, 8.9, 1.05, palette.glyph_light));
-            l.push(seg(11.8, 7.7, 11.8, 10.1, 1.05, palette.glyph_light));
+            l.push(seg(10.4, 8.9, 12.8, 8.9, 1.05, palette.glyph_light));
+            l.push(seg(11.6, 7.7, 11.6, 10.1, 1.05, palette.glyph_light));
             l
         }
         FileIconKind::Go => {
