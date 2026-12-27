@@ -339,6 +339,7 @@ fn emit_pane_lines(
         find_matches: pane.find_matches,
         active_find: pane.active_find,
         bracket_pair: pane.bracket_pair,
+        hover_link: pane.focused.then(|| context.lsp_bridge.and_then(|b| b.pointer_hover()).map(|h| (h.start, h.end))).flatten(),
         diagnostics: &context.view.problems_current,
         active_path: pane.active_path,
     };

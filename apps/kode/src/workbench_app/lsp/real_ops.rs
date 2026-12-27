@@ -4,6 +4,8 @@
 //! Live stdio `rust-analyzer` launch (with workspace `rootUri`/`cwd`) and typed feature queries.
 
 mod extra;
+pub(crate) mod async_aux;
+pub(crate) mod async_navigation;
 
 pub(crate) use extra::{CodeActionEntry, WorkspaceSymbolEntry, format_on_save_enabled};
 
@@ -12,8 +14,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kode_lsp::{
-    CancellationToken, CompletionEditItem, CompletionItem, LocationLink, LspDocumentSnapshot,
-    LspTransport, NavLocation, SignatureHelpResult, StdioTransport, TextEdit, Utf8Position,
+    CompletionEditItem, CompletionItem, LocationLink, LspDocumentSnapshot, LspTransport,
+    NavLocation, StdioTransport, TextEdit,
     path_to_canonical_uri, resolve_lsp_executable,
 };
 
@@ -22,7 +24,8 @@ use super::{LspIntegration, LspServerStatus};
 use crate::workbench_app::i18n::tr_args;
 use kode_core::i18n::ArgValue;
 
-const LIVE_QUERY_TIMEOUT: Duration = Duration::from_millis(6_000);
+#[cfg(test)]
+use kode_lsp::Utf8Position;
 
 /// Decoded rename plan kept strictly in memory until the user confirms the preview dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -114,198 +117,6 @@ impl LspIntegration {
         ))
     }
 
-    /// Queries live `textDocument/completion` and adapts items for the ranked popup.
-    pub(crate) fn query_completion_live(
-        &self,
-        line_1based: u64,
-        col_1based: u64,
-    ) -> Result<Vec<CompletionEditItem>, String> {
-        if !self.is_external_running() {
-            return Err("no external LSP server running".to_owned());
-        }
-        let doc = self
-            .active_doc_snapshot()
-            .ok_or_else(|| "active document is not open on LSP server".to_owned())?;
-        let pos = utf8_pos_from_1based(doc.text(), line_1based, col_1based);
-        let mut req = self
-            .client
-            .completion(&doc, pos, CancellationToken::default())
-            .map_err(|e| format_lsp_error(&e))?;
-        let res = req
-            .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format_lsp_error(&e))?;
-        let items = res
-            .into_value_for(doc.stamp())
-            .map_err(|e| format_lsp_error(&e))?;
-        Ok(items.into_iter().take(64).map(adapt_completion_item).collect())
-    }
-
-    /// Queries live `textDocument/hover` and flattens Markdown/code blocks for the hover card.
-    pub(crate) fn query_hover_live(
-        &self,
-        line_1based: u64,
-        col_1based: u64,
-    ) -> Result<Option<String>, String> {
-        if !self.is_external_running() {
-            return Err("no external LSP server running".to_owned());
-        }
-        let doc = self
-            .active_doc_snapshot()
-            .ok_or_else(|| "active document is not open on LSP server".to_owned())?;
-        let pos = utf8_pos_from_1based(doc.text(), line_1based, col_1based);
-        let mut req = self
-            .client
-            .hover(&doc, pos, CancellationToken::default())
-            .map_err(|e| format_lsp_error(&e))?;
-        let res = req
-            .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format_lsp_error(&e))?;
-        let hover = res
-            .into_value_for(doc.stamp())
-            .map_err(|e| format_lsp_error(&e))?;
-        let joined = hover
-            .contents()
-            .iter()
-            .map(|b| b.value().trim())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        Ok((!joined.is_empty()).then_some(joined))
-    }
-
-    /// Queries live `textDocument/definition` returning 1-based workspace navigation locations.
-    pub(crate) fn query_definition_live(
-        &self,
-        line_1based: u64,
-        col_1based: u64,
-    ) -> Result<Vec<NavLocation>, String> {
-        if !self.is_external_running() {
-            return Err("no external LSP server running".to_owned());
-        }
-        let doc = self
-            .active_doc_snapshot()
-            .ok_or_else(|| "active document is not open on LSP server".to_owned())?;
-        let pos = utf8_pos_from_1based(doc.text(), line_1based, col_1based);
-        let mut req = self
-            .client
-            .definition(&doc, pos, CancellationToken::default())
-            .map_err(|e| format_lsp_error(&e))?;
-        let res = req
-            .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format_lsp_error(&e))?;
-        let links = res
-            .into_value_for(doc.stamp())
-            .map_err(|e| format_lsp_error(&e))?;
-        Ok(links.iter().map(location_link_to_nav).collect())
-    }
-
-    /// Queries live `textDocument/references` returning 1-based reference locations.
-    pub(crate) fn query_references_live(
-        &self,
-        line_1based: u64,
-        col_1based: u64,
-    ) -> Result<Vec<NavLocation>, String> {
-        if !self.is_external_running() {
-            return Err("no external LSP server running".to_owned());
-        }
-        let doc = self
-            .active_doc_snapshot()
-            .ok_or_else(|| "active document is not open on LSP server".to_owned())?;
-        let pos = utf8_pos_from_1based(doc.text(), line_1based, col_1based);
-        let mut req = self
-            .client
-            .references(&doc, pos, true, CancellationToken::default())
-            .map_err(|e| format_lsp_error(&e))?;
-        let res = req
-            .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format_lsp_error(&e))?;
-        let links = res
-            .into_value_for(doc.stamp())
-            .map_err(|e| format_lsp_error(&e))?;
-        Ok(links.iter().map(location_link_to_nav).collect())
-    }
-
-    /// Queries live `textDocument/rename` without mutating any file on disk.
-    pub(crate) fn query_rename_preview_live(
-        &self,
-        line_1based: u64,
-        col_1based: u64,
-        new_name: &str,
-    ) -> Result<PendingRenamePlan, String> {
-        if !self.is_external_running() {
-            return Err("no external LSP server running".to_owned());
-        }
-        let doc = self
-            .active_doc_snapshot()
-            .ok_or_else(|| "active document is not open on LSP server".to_owned())?;
-        let pos = utf8_pos_from_1based(doc.text(), line_1based, col_1based);
-        let mut req = self
-            .client
-            .rename(&doc, pos, new_name, CancellationToken::default())
-            .map_err(|e| format_lsp_error(&e))?;
-        let res = req
-            .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format_lsp_error(&e))?;
-        let edit = res
-            .into_value_for(doc.stamp())
-            .map_err(|e| format_lsp_error(&e))?;
-        let files = edit
-            .documents()
-            .iter()
-            .map(|d| (uri_to_display_path(d.uri()), d.edits().to_vec()))
-            .collect();
-        Ok(PendingRenamePlan { files })
-    }
-
-    /// Queries live `textDocument/formatting` returning `(expected_rev, edits)`.
-    pub(crate) fn query_formatting_live(
-        &self,
-        tab_size: u32,
-        insert_spaces: bool,
-    ) -> Result<(u64, Vec<TextEdit>), String> {
-        if !self.is_external_running() {
-            return Err("no external LSP server running".to_owned());
-        }
-        let doc = self
-            .active_doc_snapshot()
-            .ok_or_else(|| "active document is not open on LSP server".to_owned())?;
-        let mut req = self
-            .client
-            .formatting(&doc, tab_size, insert_spaces, CancellationToken::default())
-            .map_err(|e| format_lsp_error(&e))?;
-        let res = req
-            .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format_lsp_error(&e))?;
-        let edits = res
-            .into_value_for(doc.stamp())
-            .map_err(|e| format_lsp_error(&e))?;
-        Ok((doc.stamp().revision, edits))
-    }
-
-    /// Queries live `textDocument/signatureHelp`.
-    pub(crate) fn query_signature_help_live(
-        &self,
-        line_1based: u64,
-        col_1based: u64,
-    ) -> Result<SignatureHelpResult, String> {
-        if !self.is_external_running() {
-            return Err("no external LSP server running".to_owned());
-        }
-        let doc = self
-            .active_doc_snapshot()
-            .ok_or_else(|| "active document is not open on LSP server".to_owned())?;
-        let pos = utf8_pos_from_1based(doc.text(), line_1based, col_1based);
-        let mut req = self
-            .client
-            .signature_help(&doc, pos, CancellationToken::default())
-            .map_err(|e| format_lsp_error(&e))?;
-        let res = req
-            .recv_timeout(LIVE_QUERY_TIMEOUT)
-            .map_err(|e| format_lsp_error(&e))?;
-        res.into_value_for(doc.stamp())
-            .map_err(|e| format_lsp_error(&e))
-    }
-
     /// Ensures the active document is synchronized on a freshly launched server.
     pub(crate) fn has_opened_active_doc(&self) -> bool {
         self.active_stamp
@@ -347,6 +158,7 @@ pub(super) fn format_lsp_error(error: &kode_lsp::LspError) -> String {
 }
 
 /// Converts a 1-based `(line, char_col)` cursor into a 0-based UTF-8 byte `Utf8Position`.
+#[cfg(test)]
 pub(super) fn utf8_pos_from_1based(text: &str, line_1based: u64, col_1based: u64) -> Utf8Position {
     let target_line = line_1based.saturating_sub(1) as usize;
     let line_str = text.split('\n').nth(target_line).unwrap_or("");
@@ -359,7 +171,7 @@ pub(super) fn utf8_pos_from_1based(text: &str, line_1based: u64, col_1based: u64
     Utf8Position::new(target_line, byte_col)
 }
 
-fn adapt_completion_item(item: CompletionItem) -> CompletionEditItem {
+pub(super) fn adapt_completion_item(item: CompletionItem) -> CompletionEditItem {
     let primary_edit = item.text_edit().and_then(|te| {
         te.range()
             .cloned()
@@ -381,7 +193,7 @@ fn adapt_completion_item(item: CompletionItem) -> CompletionEditItem {
     }
 }
 
-fn location_link_to_nav(link: &LocationLink) -> NavLocation {
+pub(super) fn location_link_to_nav(link: &LocationLink) -> NavLocation {
     let start = link.target_selection_range().start();
     NavLocation {
         path: uri_to_display_path(link.target_uri()),

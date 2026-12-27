@@ -263,6 +263,7 @@ mod tests {
             selection_inactive_bg: StyleId(10),
             diagnostic_error: StyleId(5),
             diagnostic_warning: StyleId(6),
+        hover_link: StyleId(20),
             git_added_bar: StyleId(7),
             git_modified_bar: StyleId(8),
             git_deleted_bar: StyleId(9),

@@ -26,6 +26,31 @@ use crate::workbench_app::lsp_bridge::{
     LspBridge, RenamePreviewState, expand_snippet_placeholders,
 };
 
+/// Ensures fabricated hover documentation is absent from all production Rust sources.
+#[test]
+fn production_code_contains_no_placeholder_hover_documentation() {
+    fn scan(path: &std::path::Path, needle: &str) {
+        let entries = std::fs::read_dir(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        for entry in entries {
+            let entry = entry.unwrap_or_else(|e| panic!("directory entry: {e}"));
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|name| name == "tests") { continue; }
+                scan(&path, needle);
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("tests"))
+            {
+                let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+                assert!(!source.contains(needle), "placeholder found in {}", path.display());
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let needle = ["Symbol documentation ", "(offset"].concat();
+    scan(&root.join("apps"), &needle);
+    scan(&root.join("crates"), &needle);
+}
+
 #[test]
 fn diagnostics_publish_rejects_stale_stamp_and_accepts_current() {
     let mut lsp = LspIntegration::new()
@@ -278,7 +303,7 @@ fn hover_dwell_and_completion_dispatch_and_nav_history() {
     assert!(bridge.poll_hover_due(t0 + Duration::from_millis(100)).is_none());
     let fired = bridge.poll_hover_due(t0 + kode_lsp::HOVER_DWELL_DURATION);
     assert!(fired.is_some());
-    assert!(bridge.active_hover().is_some());
+    assert!(bridge.active_hover().is_none());
 
     let a = NavLocation::new("a.rs", 1, 1);
     let b = NavLocation::new("b.rs", 10, 2);

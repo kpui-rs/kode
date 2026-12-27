@@ -92,9 +92,15 @@ pub(crate) fn emit_hover_card(
         context.viewport,
         context.shell.scale_factor,
     );
-    let scrim = key("kode/lsp/hover/scrim");
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    writer.on_click(dismiss);
+    let passive = context.lsp_bridge.is_some_and(|bridge| {
+        bridge.pointer_hover().is_some()
+            && bridge.active_hover().is_some_and(|hover| hover.generation == bridge.pointer_hover_gen())
+    });
+    if !passive {
+        let scrim = key("kode/lsp/hover/scrim");
+        writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+        writer.on_click(dismiss);
+    }
     let card = key("kode/lsp/hover/card");
     writer.begin_container(card, styles.card);
     writer.on_click(command_action(context, Command::Noop));
@@ -137,7 +143,7 @@ pub(crate) fn emit_hover_card(
         }
     }
     writer.end();
-    writer.end();
+    if !passive { writer.end(); }
 }
 
 /// Emits the edge-clamped `Ctrl+Space` completion popup list with active row selection.

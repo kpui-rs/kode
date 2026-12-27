@@ -410,9 +410,18 @@ pub(super) fn sync_lsp_active_doc(state: &mut WorkbenchState) {
         .controller
         .try_borrow()
         .ok()
-        .and_then(|c| c.active_nav_location().zip(c.active_document_identity()));
-    if let Some(((path, _, _), (_, rev))) = info {
-        state.lsp_bridge.on_document_changed(path, rev);
+        .and_then(|c| c.active_display_path().zip(c.active_document_identity()));
+    if let Some((path, (view, rev))) = info {
+        let generation = state.lsp_bridge.pointer_hover_gen();
+        let had_hover = state.lsp_bridge.pointer_hover().is_some();
+        state.lsp_bridge.on_document_changed(path, rev, view.raw());
+        if generation != state.lsp_bridge.pointer_hover_gen() && had_hover {
+            state.pending_commands.push(PlatformCommand::SetCursor {
+                window: state.window_id, cursor: kpui::prelude::CursorIcon::Text,
+            });
+        }
+    } else if state.lsp_bridge.pointer_hover().is_some() {
+        crate::workbench_app::input::diff_lsp_events::async_navigation::clear_hover(state);
     }
 }
 

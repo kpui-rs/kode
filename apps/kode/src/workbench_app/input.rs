@@ -155,7 +155,7 @@ pub(super) fn handle_platform_event_without_w9(state: &mut WorkbenchState, event
             if tabs::try_scroll_tabbar(state, delta.x.0, delta.y.0) { return true; }
             wheel::handle_wheel_delta(state, delta.y.0)
         }
-        PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout => handle_async_wake(state),
+        PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout => diff_lsp_events::async_navigation::handle_wake(state),
         _ => false,
     }
 }

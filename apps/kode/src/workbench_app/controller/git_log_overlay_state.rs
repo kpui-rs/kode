@@ -4,6 +4,7 @@
 //! Wave 9 controller accessors supporting LSP atomic completion edits and nav history.
 
 mod lsp_live;
+mod lsp_navigation;
 
 use kode_buffer::ByteOffset;
 

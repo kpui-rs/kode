@@ -300,7 +300,7 @@ fn emit_line(
         word_occurrence: word_occurrence.as_deref(),
         find_matches: overlay.find_matches,
         active_find: overlay.active_find,
-        bracket_pair: overlay.bracket_pair,
+        bracket_pair: overlay.bracket_pair, hover_link: context.lsp_bridge.and_then(|b| b.pointer_hover()).map(|h| (h.start, h.end)),
         diagnostics: &context.view.problems_current,
         active_path: &context.view.active_path,
     };

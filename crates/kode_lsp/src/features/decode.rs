@@ -3,6 +3,7 @@
 
 //! Validated decoding for completion, hover, navigation, actions, and tokens.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -168,9 +169,9 @@ fn location_link(
 ) -> Result<LocationLink, LspError> {
     if let Some(target_uri) = value.get("targetUri").and_then(Value::as_str) {
         let text = source_for(sources, target_uri)?;
-        let target_range = parse_context_range(required(value, "targetRange")?, text, codec)?;
+        let target_range = parse_context_range(required(value, "targetRange")?, &text, codec)?;
         let target_selection_range =
-            parse_context_range(required(value, "targetSelectionRange")?, text, codec)?;
+            parse_context_range(required(value, "targetSelectionRange")?, &text, codec)?;
         let origin_selection_range = value
             .get("originSelectionRange")
             .map(|range| parse_context_range(range, origin_source, codec))
@@ -184,12 +185,12 @@ fn location_link(
     }
     let uri = required_string(value, "uri")?;
     let text = source_for(sources, uri)?;
-    let range = parse_context_range(required(value, "range")?, text, codec)?;
+    let range = parse_context_range(required(value, "range")?, &text, codec)?;
     Ok(LocationLink {
         origin_selection_range: None,
         target_uri: uri.to_owned(),
         target_range: range,
-        target_selection_range: parse_context_range(required(value, "range")?, text, codec)?,
+        target_selection_range: parse_context_range(required(value, "range")?, &text, codec)?,
     })
 }
 
@@ -413,19 +414,18 @@ fn parse_command(value: &Value) -> Result<LspCommand, LspError> {
 }
 
 /// Looks up one source snapshot needed to convert a server range.
-fn source_for<'a>(sources: &'a HashMap<String, Arc<str>>, uri: &str) -> Result<&'a str, LspError> {
+fn source_for<'a>(sources: &'a HashMap<String, Arc<str>>, uri: &str) -> Result<Cow<'a, str>, LspError> {
     if let Some(found) = sources.get(uri) {
-        return Ok(found.as_ref());
+        return Ok(Cow::Borrowed(found.as_ref()));
     }
     let canonical = crate::codec::canonicalize_file_uri(uri);
     if let Some(found) = sources.get(&canonical) {
-        return Ok(found.as_ref());
+        return Ok(Cow::Borrowed(found.as_ref()));
     }
-    sources
-        .iter()
-        .find(|(k, _)| crate::codec::canonicalize_file_uri(k) == canonical)
-        .map(|(_, v)| v.as_ref())
-        .ok_or_else(|| LspError::MissingDocumentText(uri.to_owned()))
+    if let Some((_, found)) = sources.iter().find(|(key, _)| crate::codec::canonicalize_file_uri(key) == canonical) {
+        return Ok(Cow::Borrowed(found.as_ref()));
+    }
+    super::target_source::load_target_source(uri).map(Cow::Owned)
 }
 
 /// Returns a required object property.

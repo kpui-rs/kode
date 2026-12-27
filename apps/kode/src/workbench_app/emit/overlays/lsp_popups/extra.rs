@@ -103,6 +103,12 @@ pub(crate) fn emit_peek_popup(
     writer.begin_container(node, styles.card);
     writer.on_click(command_action(context, Command::Noop));
     let card_h = peek_card_height(state.locations.len());
+    let origin = state.anchor.map_or(origin, |(x, y)| {
+        compute_caret_popup_origin(
+            Point::new(Px(x as f32), Px(y as f32)), 18.0,
+            Size::new(crate::workbench_app::chrome::tokens::LSP_HOVER_MAX_W, Px(card_h)), context.viewport,
+        )
+    });
     Anchored::apply_fixed_height(writer, origin.x.0, origin.y.0, card_h);
     writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
         writer.text_styled(node.child(1).child(1), context.styles.text.title, &state.title);
@@ -116,15 +122,21 @@ pub(crate) fn emit_peek_popup(
             dismiss,
         );
     });
-    for (idx, loc) in state.locations.iter().take(7).enumerate() {
+    let first = state.selected.saturating_sub(6);
+    for (idx, loc) in state.locations.iter().enumerate().skip(first).take(7) {
         let row = node.child(10 + idx as u64);
         let row_style = if idx == state.selected {
             styles.completion_row_selected
         } else {
             styles.completion_row
         };
-        let short = format_rename_preview_path(&loc.path, context.workspace_root, 38);
-        let label = format!("{short}:{}:{}", loc.line, loc.col);
+        let short = loc.path.rsplit(['/', '\\']).next().unwrap_or(&loc.path);
+        let preview = state.previews.get(idx).map_or("", String::as_str);
+        let label = if preview.is_empty() {
+            format!("{short}:{}", loc.line)
+        } else {
+            format!("{short}:{}  {preview}", loc.line)
+        };
         writer.begin_container(row, row_style);
         writer.on_click(jump_route.bind(idx as u64));
         writer.text_styled(row.child(1), styles.row_ink, &label);

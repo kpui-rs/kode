@@ -372,7 +372,7 @@ impl KodeWorkbench {
     }
 
     /// Refreshes editor, LSP, and explicit Git projections after an open or view switch.
-    fn refresh_active_document(&mut self) -> Result<(), String> {
+    pub(super) fn refresh_active_document(&mut self) -> Result<(), String> {
         self.refresh_active_document_with_git(true)
     }
 

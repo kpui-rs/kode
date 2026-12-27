@@ -3,15 +3,10 @@
 
 //! Thin controller facade delegating live LSP feature queries to `lsp::real_ops`.
 
-use kode_lsp::{
-    CompletionEditItem, InlayHintItem, LspDocumentSymbol, NavLocation, SignatureHelpResult,
-    TextEdit,
-};
+use kode_lsp::{InlayHintItem, LspDocumentSymbol, TextEdit};
 
 use super::super::KodeWorkbench;
-use crate::workbench_app::lsp::real_ops::{
-    CodeActionEntry, PendingRenamePlan, WorkspaceSymbolEntry,
-};
+use crate::workbench_app::lsp::real_ops::PendingRenamePlan;
 
 impl KodeWorkbench {
     /// Returns true when an external stdio language server is initialized and running.
@@ -30,132 +25,6 @@ impl KodeWorkbench {
         };
         let grammar_gen = self.editor.grammar_generation();
         let _ = self.lsp.refresh_stamp(tab.buffer(), grammar_gen);
-    }
-
-    /// Queries live completion items at the active cursor when an external server is running.
-    pub(crate) fn lsp_live_completion(&mut self) -> Option<Vec<CompletionEditItem>> {
-        if !self.lsp.is_external_running() {
-            return None;
-        }
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        let (_, line, col) = self.active_nav_location()?;
-        self.lsp
-            .query_completion_live(line, col)
-            .ok()
-            .filter(|items| !items.is_empty())
-    }
-
-    /// Queries live hover documentation at the active cursor when an external server is running.
-    pub(crate) fn lsp_live_hover(&mut self) -> Option<(String, u64, u64)> {
-        if !self.lsp.is_external_running() {
-            return None;
-        }
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        let (_, line, col) = self.active_nav_location()?;
-        let body = self.lsp.query_hover_live(line, col).ok().flatten()?;
-        Some((body, line, col))
-    }
-
-    /// Queries live `textDocument/definition` locations at the active cursor.
-    pub(crate) fn lsp_live_definition(&mut self) -> Result<Vec<NavLocation>, String> {
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        let (_, line, col) = self
-            .active_nav_location()
-            .ok_or_else(|| "there is no active document".to_owned())?;
-        self.lsp.query_definition_live(line, col)
-    }
-
-    /// Queries live `textDocument/references` locations at the active cursor.
-    pub(crate) fn lsp_live_references(&mut self) -> Result<Vec<NavLocation>, String> {
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        let (_, line, col) = self
-            .active_nav_location()
-            .ok_or_else(|| "there is no active document".to_owned())?;
-        self.lsp.query_references_live(line, col)
-    }
-
-    /// Queries live `textDocument/rename` returning an in-memory plan (never writes disk).
-    pub(crate) fn lsp_live_rename_preview(&mut self) -> Result<(String, String, PendingRenamePlan), String> {
-        self.lsp_live_rename_preview_for(None)
-    }
-
-    /// Queries live `textDocument/rename` using `custom_name` when provided.
-    pub(crate) fn lsp_live_rename_preview_for(
-        &mut self,
-        custom_name: Option<&str>,
-    ) -> Result<(String, String, PendingRenamePlan), String> {
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        let (_, line, col) = self
-            .active_nav_location()
-            .ok_or_else(|| "there is no active document".to_owned())?;
-        let symbol = self
-            .active_word_at_cursor()
-            .unwrap_or_else(|| "symbol".to_owned());
-        let new_name = custom_name
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| format!("{symbol}_renamed"), str::to_owned);
-        let plan = self.lsp.query_rename_preview_live(line, col, &new_name)?;
-        Ok((symbol, new_name, plan))
-    }
-
-    /// Queries live `textDocument/codeAction` at the active cursor.
-    pub(crate) fn lsp_live_code_actions(&mut self) -> Result<Vec<CodeActionEntry>, String> {
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        let (_, line, col) = self
-            .active_nav_location()
-            .ok_or_else(|| "there is no active document".to_owned())?;
-        self.lsp.query_code_actions_live(line, col)
-    }
-
-    /// Queries live `workspace/symbol` matching `query`.
-    pub(crate) fn lsp_live_workspace_symbols(
-        &mut self,
-        query: &str,
-    ) -> Result<Vec<WorkspaceSymbolEntry>, String> {
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        self.lsp.query_workspace_symbols_live(query)
-    }
-
-    /// Queries live `textDocument/formatting` returning `(expected_rev, edits)`.
-    pub(crate) fn lsp_live_formatting(
-        &mut self,
-        tab_size: u32,
-        insert_spaces: bool,
-    ) -> Result<(u64, Vec<TextEdit>), String> {
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        self.lsp.query_formatting_live(tab_size, insert_spaces)
-    }
-
-    /// Queries live `textDocument/signatureHelp` at the active cursor.
-    pub(crate) fn lsp_live_signature_help(&mut self) -> Option<SignatureHelpResult> {
-        if !self.lsp.is_external_running() {
-            return None;
-        }
-        if !self.lsp.has_opened_active_doc() {
-            self.sync_active_doc_to_lsp();
-        }
-        let (_, line, col) = self.active_nav_location()?;
-        self.lsp
-            .query_signature_help_live(line, col)
-            .ok()
-            .filter(|res| !res.signatures.is_empty())
     }
 
     /// Drains any background inlay-hint and document-symbol batch without blocking the UI.
@@ -197,7 +66,7 @@ impl KodeWorkbench {
     }
 
     /// Extracts the identifier word currently under the active editor cursor.
-    fn active_word_at_cursor(&self) -> Option<String> {
+    pub(crate) fn active_word_at_cursor(&self) -> Option<String> {
         let (source, _) = self.active_document_snapshot()?;
         let (_, line, col) = self.active_nav_location()?;
         let line_text = source.lines().nth(line.saturating_sub(1) as usize)?;

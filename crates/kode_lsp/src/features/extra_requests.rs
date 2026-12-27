@@ -13,9 +13,10 @@ use crate::inlay_hints::{InlayHintItem, decode_inlay_hints};
 use crate::workspace_sync::LspDocumentSnapshot;
 
 use super::client::{LspFeatureClient, codec_for, document_position_object, position_params};
+use super::decode::locations;
 use super::position::encode_range;
 use super::request::LspFeatureRequest;
-use super::types::{Utf8Position, Utf8Range};
+use super::types::{LocationLink, Utf8Position, Utf8Range};
 
 /// Decoded `textDocument/signatureHelp` payload free of `serde_json` types.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,6 +43,26 @@ pub struct WorkspaceSymbolItem {
 }
 
 impl LspFeatureClient {
+    /// Requests implementations using the same negotiated position and location decoding as definitions.
+    pub fn implementation(
+        &self,
+        document: &LspDocumentSnapshot,
+        position: Utf8Position,
+        cancellation: CancellationToken,
+    ) -> Result<LspFeatureRequest<Vec<LocationLink>>, LspError> {
+        let codec = codec_for(document.stamp());
+        let params = position_params(document.uri(), &position, document.text(), codec)?;
+        let sources = document.workspace_texts();
+        let origin_source = document.source();
+        self.start(
+            "textDocument/implementation",
+            document,
+            params,
+            cancellation,
+            move |value| locations(value, &sources, &origin_source, codec),
+        )
+    }
+
     /// Requests `textDocument/inlayHint` for one UTF-8 source range.
     pub fn inlay_hints(
         &self,

@@ -5,6 +5,7 @@
 
 mod clipboard;
 mod find_replace;
+pub(super) mod hover;
 pub(crate) mod ime_clipboard_wire;
 mod p7_keys;
 pub(super) mod pointer;

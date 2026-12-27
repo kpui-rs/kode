@@ -144,6 +144,9 @@ impl LspIntelligenceCache {
         peek.title = title;
         peek.locations = locations;
         peek.selected = 0;
+        peek.origin = None;
+        peek.anchor = None;
+        peek.previews.clear();
     }
 
     /// Opens the Rename preview modal strictly without mutating any file on disk.

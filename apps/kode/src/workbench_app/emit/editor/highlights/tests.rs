@@ -16,10 +16,37 @@ fn dummy_styles() -> EditorHighlightStyles {
         selection_inactive_bg: StyleId(19),
         diagnostic_error: StyleId(14),
         diagnostic_warning: StyleId(15),
+        hover_link: StyleId(20),
         git_added_bar: StyleId(16),
         git_modified_bar: StyleId(17),
         git_deleted_bar: StyleId(18),
     }
+}
+
+/// The hovered identifier is underlined in the accent color, including over diagnostics.
+#[test]
+fn hover_link_underlines_the_symbol_and_clears_with_its_range() {
+    let line = EditorLineView {
+        number: 1,
+        text: "fn target() {}".to_owned(),
+        slice_start_byte: 0,
+        slice_start_col: 0,
+        slice_applied: false,
+        spans: Vec::new(),
+        cursor_in_slice: None,
+    };
+    let styles = dummy_styles();
+    let overlays = LineOverlayRanges { hover_link: Some((3, 9)), ..LineOverlayRanges::default() };
+    let highlights = compute_slice_highlights(&line, &line.text, 0, overlays, &styles, 64);
+    assert!(highlights.iter().any(|h| h.kind() == TextHighlightKind::Underline
+        && h.style() == styles.hover_link && h.start_byte() == 3 && h.end_byte() == 9));
+    let overlap = compose_line_highlights(&line.text, &[
+        RawHighlightRange { start_byte: 3, end_byte: 9, layer: HighlightLayer::DiagnosticError },
+        RawHighlightRange { start_byte: 3, end_byte: 9, layer: HighlightLayer::HoverLink },
+    ], &styles, 64);
+    assert!(overlap.iter().any(|h| h.kind() == TextHighlightKind::Underline && h.style() == styles.hover_link));
+    let cleared = compute_slice_highlights(&line, &line.text, 0, LineOverlayRanges::default(), &styles, 64);
+    assert!(cleared.is_empty());
 }
 
 #[test]

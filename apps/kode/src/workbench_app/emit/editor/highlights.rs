@@ -21,6 +21,7 @@ pub(crate) enum HighlightLayer {
     Selection = 4,
     DiagnosticWarning = 5,
     DiagnosticError = 6,
+    HoverLink = 7,
 }
 
 impl HighlightLayer {
@@ -32,7 +33,7 @@ impl HighlightLayer {
             | Self::FindActive
             | Self::BracketMatch
             | Self::Selection => TextHighlightKind::Background,
-            Self::DiagnosticWarning => TextHighlightKind::Underline,
+            Self::HoverLink | Self::DiagnosticWarning => TextHighlightKind::Underline,
             Self::DiagnosticError => TextHighlightKind::Squiggle,
         }
     }
@@ -57,6 +58,7 @@ impl HighlightLayer {
             Self::FindActive => styles.find_active_bg,
             Self::BracketMatch => styles.bracket_match_bg,
             Self::Selection => styles.selection_bg,
+            Self::HoverLink => styles.hover_link,
             Self::DiagnosticWarning => styles.diagnostic_warning,
             Self::DiagnosticError => styles.diagnostic_error,
         }
@@ -106,6 +108,7 @@ pub(crate) struct LineOverlayRanges<'a> {
     pub(crate) find_matches: &'a [(u64, u64)],
     pub(crate) active_find: Option<(u64, u64)>,
     pub(crate) bracket_pair: Option<(u64, u64)>,
+    pub(crate) hover_link: Option<(u64, u64)>,
     pub(crate) diagnostics: &'a [ProblemItemView],
     pub(crate) active_path: &'a str,
 }
@@ -229,6 +232,9 @@ pub(crate) fn compute_slice_highlights(
     }
     if let Some((start, end)) = overlays.bracket_pair {
         push_bracket_range(&mut raw, start, end, doc_slice_start, doc_slice_end, slice_text);
+    }
+    if let Some((start, end)) = overlays.hover_link {
+        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::HoverLink);
     }
     if let Some((start, end)) = overlays.selection {
         push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::Selection);

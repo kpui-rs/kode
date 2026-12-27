@@ -260,7 +260,7 @@ pub(crate) mod session;
 pub(crate) mod wheel_inertia;
 
 pub(crate) use self::hit::{compute_ime_cursor_area, resolve_pointer_target};
-use self::hit::resolve_doc_byte;
+pub(crate) use self::hit::resolve_doc_byte;
 
 /// Backwards-compatible pointer-down handler forwarding `shift` with `alt: false`.
 #[cfg(test)]

@@ -133,7 +133,7 @@ fn hit_within_row(
 ///
 /// Uses `RowXLayout` (`controller.row_byte_at_x`) when shaped `text_hit_test` is unavailable so
 /// CJK double-width characters, 4-column tabs, and soft-wrapped segments use half-cell affinity.
-pub(super) fn resolve_doc_byte(
+pub(crate) fn resolve_doc_byte(
     state: &crate::workbench_app::messages::WorkbenchState,
     target: EditorPointerTarget,
 ) -> Option<u64> {

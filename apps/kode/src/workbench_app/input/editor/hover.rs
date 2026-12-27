@@ -1,0 +1,323 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Pointer-link hit testing and immediate invalidation of transient hover UI.
+
+use kpui::platform::{PlatformCommand, PlatformEvent, PointerButton};
+use kpui::prelude::{CursorIcon, EventCtx, Point, Px};
+
+use crate::workbench_app::input::diff_lsp_events::async_navigation::{
+    begin_hover, begin_navigation, clear_hover,
+};
+use crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind;
+use crate::workbench_app::lsp_bridge::PointerHover;
+use crate::workbench_app::messages::WorkbenchState;
+
+use super::pointer::{EditorPointerTarget, resolve_doc_byte, resolve_pointer_target};
+
+/// Handles hover lifetime before other input routes, consuming only a successful Ctrl+Click hit.
+pub(crate) fn handle_event(
+    state: &mut WorkbenchState,
+    ctrl_held: bool,
+    event: &PlatformEvent,
+    ctx: &EventCtx<'_>,
+) -> (bool, bool) {
+    if let Some(changed) = teardown_for_event(state, ctrl_held, event) {
+        return (changed, false);
+    }
+    match event {
+        PlatformEvent::KeyInput {
+            virtual_key: 0x11 | 0xA2 | 0xA3,
+            pressed: true,
+            ..
+        } => {
+            let changed = state
+                .shell
+                .w6
+                .last_pointer_pos
+                .is_some_and(|point| update(state, ctx, point));
+            (changed, false)
+        }
+        PlatformEvent::PointerMoved { position, .. } => {
+            if ctrl_held {
+                (update(state, ctx, *position), false)
+            } else {
+                (teardown_if_active(state), false)
+            }
+        }
+        PlatformEvent::PointerButton {
+            button: PointerButton::Primary,
+            pressed: true,
+            position,
+            ..
+        } if ctrl_held => {
+            if let Some(hover) = hit_symbol(state, ctx, *position) {
+                let anchor = Some((position.x.0 as i32, position.y.0 as i32));
+                let _ =
+                    begin_navigation(state, NavigationKind::Definition, Some(hover.start), anchor);
+                (true, true)
+            } else {
+                (teardown_if_active(state), false)
+            }
+        }
+        _ => (false, false),
+    }
+}
+
+/// Clears the link on the same event that invalidates its geometry or document.
+fn teardown_for_event(
+    state: &mut WorkbenchState,
+    ctrl_held: bool,
+    event: &PlatformEvent,
+) -> Option<bool> {
+    match event {
+        PlatformEvent::KeyInput {
+            virtual_key: 0x11 | 0xA2 | 0xA3,
+            pressed: false,
+            ..
+        } => Some(teardown(state)),
+        PlatformEvent::PointerLeft { .. }
+        | PlatformEvent::Focused { focused: false, .. }
+        | PlatformEvent::PointerWheel { .. }
+        | PlatformEvent::TextInput { .. }
+        | PlatformEvent::ImeComposition { .. }
+        | PlatformEvent::ImeCompositionUpdate { .. } => Some(teardown_if_active(state)),
+        PlatformEvent::PointerButton {
+            button: PointerButton::Primary,
+            pressed: true,
+            ..
+        } if !ctrl_held => Some(teardown_if_active(state)),
+        PlatformEvent::KeyInput {
+            virtual_key: 0x08 | 0x0D | 0x09 | 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E,
+            pressed: true,
+            ..
+        } => Some(teardown_if_active(state)),
+        PlatformEvent::KeyInput {
+            virtual_key: 0x56 | 0x58 | 0x59 | 0x5A,
+            pressed: true,
+            modifiers,
+            ..
+        } if modifiers & 2 != 0 => Some(teardown_if_active(state)),
+        _ => None,
+    }
+}
+
+/// Resolves one symbol and dispatches only when the hovered span actually changes.
+fn update(state: &mut WorkbenchState, ctx: &EventCtx<'_>, point: Point<Px>) -> bool {
+    let Some(hover) = hit_symbol(state, ctx, point) else {
+        return teardown_if_active(state);
+    };
+    install_hover(state, hover)
+}
+
+/// Installs the pointer cursor and starts a request only for a new symbol span.
+fn install_hover(state: &mut WorkbenchState, hover: PointerHover) -> bool {
+    let start = hover.start;
+    if !state.lsp_bridge.set_pointer_hover(hover) {
+        return false;
+    }
+    set_cursor(state, CursorIcon::Pointer);
+    begin_hover(state, start);
+    true
+}
+
+/// Converts shaped editor hit geometry into a UTF-8 identifier span.
+fn hit_symbol(
+    state: &WorkbenchState,
+    ctx: &EventCtx<'_>,
+    point: Point<Px>,
+) -> Option<PointerHover> {
+    if !super::super::filter::editor_owns_input(state) {
+        return None;
+    }
+    let visible = {
+        let controller = state.controller.try_borrow().ok()?;
+        let total = controller.active_line_count();
+        let start = controller
+            .active_view_state()
+            .scroll_line
+            .min(total.saturating_sub(1));
+        (start..total.min(start.saturating_add(controller.visible_lines_count().max(1))))
+            .map(|line| line + 1)
+            .collect::<Vec<_>>()
+    };
+    let target = resolve_pointer_target(ctx, point, &visible);
+    let EditorPointerTarget::CodeLine { line_number, .. } = target else {
+        return None;
+    };
+    let offset = resolve_doc_byte(state, target)?;
+    let controller = state.controller.try_borrow().ok()?;
+    let (line_start, _) = controller.line_byte_range_for_view(line_number)?;
+    let text = controller.line_text_for_view(line_number)?;
+    let local = usize::try_from(offset.checked_sub(line_start)?).ok()?;
+    let (start, end) = identifier_span(&text, local)?;
+    Some(PointerHover {
+        start: line_start + start as u64,
+        end: line_start + end as u64,
+        anchor_x: point.x.0 as i32,
+        anchor_y: point.y.0 as i32,
+    })
+}
+
+/// Finds Unicode identifier boundaries without slicing through UTF-8 code points.
+fn identifier_span(text: &str, local: usize) -> Option<(usize, usize)> {
+    if local >= text.len() || !text.is_char_boundary(local) {
+        return None;
+    }
+    let is_ident = |ch: char| ch.is_alphanumeric() || ch == '_';
+    if !text[local..].chars().next().is_some_and(is_ident) {
+        return None;
+    }
+    let start = text[..local]
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| !is_ident(*ch))
+        .map_or(0, |(index, ch)| index + ch.len_utf8());
+    let end = text[local..]
+        .char_indices()
+        .find(|(_, ch)| !is_ident(*ch))
+        .map_or(text.len(), |(index, _)| local + index);
+    (start < end).then_some((start, end))
+}
+
+/// Avoids changing the cursor when no pointer link exists.
+fn teardown_if_active(state: &mut WorkbenchState) -> bool {
+    if state.lsp_bridge.pointer_hover().is_some() {
+        teardown(state)
+    } else {
+        false
+    }
+}
+
+/// Clears the visual link and sends cancellation without waiting for the server.
+fn teardown(state: &mut WorkbenchState) -> bool {
+    clear_hover(state)
+}
+
+/// Uses the existing platform command path so cursor feedback is immediate.
+fn set_cursor(state: &mut WorkbenchState, cursor: CursorIcon) {
+    state.pending_commands.push(PlatformCommand::SetCursor {
+        window: state.window_id,
+        cursor,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use kpui::platform::{PlatformCommand, PlatformEvent};
+    use kpui::prelude::{CursorIcon, Point, Px, WindowId};
+
+    use super::{identifier_span, install_hover, teardown_for_event};
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::lsp_bridge::PointerHover;
+    use crate::workbench_app::messages::WorkbenchState;
+
+    /// Builds a headless state; no native window or language server is started.
+    fn state() -> WorkbenchState {
+        let controller = KodeWorkbench::new(env!("CARGO_MANIFEST_DIR"))
+            .unwrap_or_else(|e| panic!("workbench: {e}"));
+        WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID)
+    }
+
+    /// Release, blur, scroll, edit, and pointer leave clear link and tooltip in the same event.
+    #[test]
+    fn pointer_link_tears_down_immediately_for_all_lifetime_events() {
+        let mut state = state();
+        let events = [
+            PlatformEvent::KeyInput {
+                window: WindowId::INVALID,
+                virtual_key: 0x11,
+                pressed: false,
+                modifiers: 0,
+            },
+            PlatformEvent::Focused {
+                window: WindowId::INVALID,
+                focused: false,
+            },
+            PlatformEvent::PointerWheel {
+                window: WindowId::INVALID,
+                delta: Point::new(Px(0.0), Px(20.0)),
+            },
+            PlatformEvent::TextInput {
+                window: WindowId::INVALID,
+                text: "x".to_owned(),
+            },
+            PlatformEvent::PointerLeft {
+                window: WindowId::INVALID,
+            },
+        ];
+        for event in events {
+            assert!(install_hover(
+                &mut state,
+                PointerHover {
+                    start: 3,
+                    end: 9,
+                    anchor_x: 40,
+                    anchor_y: 20
+                }
+            ));
+            assert!(matches!(
+                state.pending_commands.last(),
+                Some(PlatformCommand::SetCursor {
+                    cursor: CursorIcon::Pointer,
+                    ..
+                })
+            ));
+            let generation = state.lsp_bridge.pointer_hover_gen();
+            assert!(
+                state
+                    .lsp_bridge
+                    .apply_pointer_hover(generation, "fn target()")
+            );
+            assert_eq!(teardown_for_event(&mut state, true, &event), Some(true));
+            assert!(state.lsp_bridge.pointer_hover().is_none());
+            assert!(state.lsp_bridge.active_hover().is_none());
+            assert!(state.lsp_bridge.pointer_hover_gen() > generation);
+            assert!(matches!(
+                state.pending_commands.last(),
+                Some(PlatformCommand::SetCursor {
+                    cursor: CursorIcon::Text,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// Document edits and view switches invalidate the same pointer generation.
+    #[test]
+    fn document_and_view_changes_clear_pointer_hover() {
+        let mut state = state();
+        state.lsp_bridge.on_document_changed("a.rs", 1, 1);
+        for (path, version, view) in [("a.rs", 2, 1), ("a.rs", 2, 2), ("b.rs", 2, 2)] {
+            assert!(install_hover(
+                &mut state,
+                PointerHover {
+                    start: 0,
+                    end: 1,
+                    anchor_x: 1,
+                    anchor_y: 1
+                }
+            ));
+            let generation = state.lsp_bridge.pointer_hover_gen();
+            assert!(
+                state
+                    .lsp_bridge
+                    .apply_pointer_hover(generation, "signature")
+            );
+            state.lsp_bridge.on_document_changed(path, version, view);
+            assert!(state.lsp_bridge.pointer_hover().is_none());
+            assert!(state.lsp_bridge.active_hover().is_none());
+            assert!(state.lsp_bridge.pointer_hover_gen() > generation);
+        }
+    }
+
+    /// Identifier hit testing preserves UTF-8 boundaries and excludes whitespace.
+    #[test]
+    fn identifier_span_handles_unicode_and_non_symbols() {
+        assert_eq!(identifier_span("x 名称_1()", 2), Some((2, 10)));
+        assert_eq!(identifier_span("x 名称_1()", 1), None);
+        assert_eq!(identifier_span("x 名称_1()", 3), None);
+    }
+}

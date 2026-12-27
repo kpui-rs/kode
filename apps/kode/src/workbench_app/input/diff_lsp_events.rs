@@ -5,6 +5,8 @@
 
 #[path = "diff_lsp_events/actions.rs"]
 mod actions;
+pub(crate) mod async_aux;
+pub(crate) mod async_navigation;
 
 pub(crate) use actions::{handle_code_actions, handle_signature_help, handle_workspace_symbols};
 
@@ -22,6 +24,7 @@ const VK_ESCAPE: u32 = 0x1B;
 const VK_SPACE: u32 = 0x20;
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;
+const VK_B: u32 = 0x42;
 const VK_F: u32 = 0x46;
 const VK_P: u32 = 0x50;
 const VK_Q: u32 = 0x51;
@@ -87,6 +90,7 @@ pub(crate) fn dismiss_top_w9_overlay(state: &mut WorkbenchState) -> bool {
         || state.lsp_bridge.intel().code_actions.open
         || state.lsp_bridge.intel().workspace_symbols.open
     {
+        async_navigation::clear_hover(state);
         state.lsp_bridge.close_popups();
         return true;
     }
@@ -163,16 +167,10 @@ pub(super) fn apply_lsp_intel(
 
 pub(crate) fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some(' ');
-    let items = state
-        .controller
-        .try_borrow_mut()
-        .ok()
-        .map(|mut c| {
-            c.lsp_live_completion()
-                .unwrap_or_else(|| super::lsp_local::build_local_completions(&c))
-        })
-        .unwrap_or_default();
+    let items = state.controller.try_borrow().ok()
+        .map(|c| super::lsp_local::build_local_completions(&c)).unwrap_or_default();
     state.lsp_bridge.request_completion(items);
+    let _ = async_aux::begin(state, crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Completion);
     true
 }
 
@@ -199,8 +197,11 @@ fn handle_editor_lsp_key(
     if virtual_key == VK_F12 && exact_mods == 0 {
         return Some(handle_go_to_definition(state));
     }
-    if virtual_key == VK_F12 && exact_mods == MOD_SHIFT {
+    if virtual_key == VK_F12 && exact_mods == MOD_SHIFT || virtual_key == VK_F7 && exact_mods == MOD_ALT {
         return Some(handle_find_references(state));
+    }
+    if virtual_key == VK_B && exact_mods == (MOD_CONTROL | MOD_ALT) {
+        return Some(async_navigation::begin_navigation(state, crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::Implementation, None, None));
     }
     if virtual_key == VK_F2 && exact_mods == 0 {
         return Some(handle_rename_preview(state));
@@ -263,191 +264,63 @@ fn handle_diff_horizontal_wheel(
 /// Shows live LSP hover documentation (falling back locally when offline).
 pub(crate) fn handle_show_hover(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('q');
-    let (doc, line, col) = state
-        .controller
-        .try_borrow_mut()
-        .ok()
-        .and_then(|mut c| {
-            c.lsp_live_hover()
-                .or_else(|| super::lsp_local::build_local_hover_doc(&c))
-        })
-        .unwrap_or_else(|| ("No active document".to_owned(), 1, 1));
-    state
-        .lsp_bridge
-        .trigger_quick_doc(doc, col as i32, line as i32);
+    if let Some((doc, line, col)) = state.controller.try_borrow().ok()
+        .and_then(|c| super::lsp_local::build_local_hover_doc(&c))
+    {
+        state.lsp_bridge.trigger_quick_doc(doc, col as i32, line as i32);
+    }
+    let _ = async_aux::begin(state, crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::QuickHover);
     true
 }
 
+/// Starts definition lookup without waiting for the language server.
 pub(crate) fn handle_go_to_definition(state: &mut WorkbenchState) -> bool {
-    let origin = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_nav_location())
-        .map(|(path, line, col)| kode_lsp::NavLocation { path, line, col });
-    let result = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())
-        .and_then(|mut c| {
-            if !c.lsp_is_running() {
-                return Err("no external LSP server running".to_owned());
-            }
-            c.lsp_live_definition()
-        });
-    match result {
-        Ok(locs) if locs.len() == 1 => {
-            let target = locs[0].clone();
-            if let Some(from) = origin {
-                let _ = state.lsp_bridge.record_navigation_jump(from, target.clone());
-            }
-            if let Ok(mut c) = state.controller.try_borrow_mut()
-                && let Err(err) = c.open_file_at(&target.path, target.line, target.col)
-            {
-                state.shell.notice = Some(err);
-            }
-            true
-        }
-        Ok(locs) if !locs.is_empty() => {
-            state.lsp_bridge.open_peek("Definitions".to_owned(), locs);
-            true
-        }
-        Ok(_) => {
-            state.shell.notice = Some(crate::workbench_app::i18n::tr("dialog-lsp-no-definition"));
-            true
-        }
-        Err(err) => {
-            state.shell.notice = Some(err);
-            true
-        }
-    }
+    async_navigation::begin_navigation(state, crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::Definition, None, None)
 }
 
+/// Starts explicit references lookup without changing the hover slot.
 pub(crate) fn handle_find_references(state: &mut WorkbenchState) -> bool {
-    let result = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())
-        .and_then(|mut c| {
-            if !c.lsp_is_running() {
-                return Err("no external LSP server running".to_owned());
-            }
-            c.lsp_live_references()
-        });
-    match result {
-        Ok(locs) if !locs.is_empty() => {
-            state.lsp_bridge.close_popups();
-            state.lsp_bridge.open_peek("References".to_owned(), locs);
-            true
-        }
-        Ok(_) => {
-            state.shell.notice = Some(crate::workbench_app::i18n::tr("dialog-lsp-no-references"));
-            true
-        }
-        Err(err) => {
-            state.shell.notice = Some(err);
-            true
-        }
-    }
+    async_navigation::begin_navigation(state, crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::References, None, None)
 }
 
 pub(crate) fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
-    let result = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())
-        .and_then(|mut c| {
-            if !c.lsp_is_running() {
-                return Err("no external LSP server running".to_owned());
-            }
-            c.lsp_live_rename_preview()
-        });
-    match result {
-        Ok((symbol, new_name, plan)) if !plan.files.is_empty() => {
-            state.lsp_bridge.close_popups();
-            state.lsp_bridge.open_rename_preview(symbol, new_name, plan);
-            true
-        }
-        Ok(_) => {
-            state.shell.notice = Some(crate::workbench_app::i18n::tr("dialog-lsp-no-rename"));
-            true
-        }
-        Err(err) => {
-            state.shell.notice = Some(err);
-            true
-        }
-    }
+    let symbol = state.controller.try_borrow().ok().and_then(|c| c.active_word_at_cursor())
+        .unwrap_or_else(|| crate::workbench_app::i18n::tr("dialog-lsp-default-symbol"));
+    let new_name = crate::workbench_app::i18n::tr_args(
+        "dialog-lsp-default-rename", &[("symbol", kode_core::i18n::ArgValue::Str(&symbol))],
+    );
+    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Rename { symbol, new_name, apply: false };
+    if let Err(error) = async_aux::begin(state, request) { state.shell.notice = Some(error); }
+    true
 }
 
 pub(crate) fn handle_format_document(state: &mut WorkbenchState) -> bool {
-    let tab_size = u32::from(state.shell.settings.tab_size.max(1));
-    let insert_spaces = true;
-    let result = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())
-        .and_then(|mut c| {
-            if !c.lsp_is_running() {
-                return Err("no external LSP server running".to_owned());
-            }
-            let (rev, edits) = c.lsp_live_formatting(tab_size, insert_spaces)?;
-            let count = edits.len();
-            if !edits.is_empty() {
-                c.apply_lsp_text_edits(rev, &edits)?;
-            }
-            Ok(count)
-        });
-    match result {
-        Ok(0) => {
-            state.shell.notice = Some(crate::workbench_app::i18n::tr("dialog-lsp-format-noop"));
-            true
-        }
-        Ok(count) => {
-            state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
-                "dialog-lsp-format-done",
-                &[("count", kode_core::i18n::ArgValue::Int(count as i64))],
-            ));
-            true
-        }
-        Err(err) => {
-            state.shell.notice = Some(err);
-            true
-        }
-    }
+    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Formatting {
+        tab_size: u32::from(state.shell.settings.tab_size.max(1)),
+        insert_spaces: true,
+    };
+    if let Err(error) = async_aux::begin(state, request) { state.shell.notice = Some(error); }
+    true
 }
 
+/// Restores history if the target cannot be opened, preserving the user's navigation stacks.
 fn navigate_lsp_history(state: &mut WorkbenchState, go_back: bool) -> bool {
-    let current = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_nav_location())
-        .map_or(
-            kode_lsp::NavLocation {
-                path: String::new(),
-                line: 1,
-                col: 1,
-            },
-            |(path, line, col)| kode_lsp::NavLocation { path, line, col },
-        );
-    let dest = if go_back {
-        state.lsp_bridge.navigate_back(current)
-    } else {
-        state.lsp_bridge.navigate_forward(current)
-    };
-    if let Some(target) = dest {
-        let res = state
-            .controller
-            .try_borrow_mut()
-            .map_err(|_| "workbench controller is already borrowed".to_owned())
-            .and_then(|mut c| {
-                c.open_file_at(&target.path, target.line, target.col)
-                    .map(|_| ())
-            });
-        if let Err(err) = res {
-            state.shell.notice = Some(err);
+    let current = state.controller.try_borrow().ok()
+        .and_then(|c| c.lsp_origin_at_offset(c.active_view_state().offset));
+    let Some(current) = current else { return false; };
+    let checkpoint = state.lsp_bridge.navigation_checkpoint();
+    let dest = if go_back { state.lsp_bridge.navigate_back(current) }
+        else { state.lsp_bridge.navigate_forward(current) };
+    let Some(target) = dest else { return false; };
+    let result = state.controller.try_borrow_mut()
+        .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
+        .and_then(|mut c| c.open_lsp_location(&target));
+    match result {
+        Ok(()) => { async_navigation::clear_hover(state); }
+        Err(error) => {
+            state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
+            state.shell.notice = Some(error);
         }
-        return true;
     }
-    false
+    true
 }

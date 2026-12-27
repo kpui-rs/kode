@@ -81,15 +81,23 @@ pub(super) fn dispatch_loop(session: Weak<SessionInner>) {
                     && let Some(pending) = state.pending.remove(&id)
                 {
                     let stamp = pending.stamp;
+                    let cancelled = pending.cancellation.is_cancelled();
                     let result = if stamp
                         .is_some_and(|stamp| validate_current_stamp(&state, stamp).is_err())
                     {
                         Err(LspError::StaleResponseDropped)
-                    } else if pending.cancellation.is_cancelled() {
+                    } else if cancelled {
                         Err(LspError::Cancelled)
                     } else {
                         Ok(StampedResponse { stamp, response })
                     };
+                    if cancelled {
+                        drop(state);
+                        let _ = inner.client.send_notification(
+                            "$/cancelRequest",
+                            CancelRequestParams { id }.to_value().ok(),
+                        );
+                    }
                     let _ = pending.sender.send(result);
                 }
             }

@@ -11,44 +11,39 @@ use crate::workbench_app::i18n::{tr, tr_args};
 /// Jumps to the selected Peek Definition / References location and records nav history.
 pub(super) fn reduce_lsp_jump_peek(state: &mut WorkbenchState, index: usize) -> Result<(), String> {
     let target = state.lsp_bridge.peek().locations.get(index).cloned();
-    let origin = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_nav_location())
-        .map(|(path, line, col)| kode_lsp::NavLocation { path, line, col });
+    let origin = state.lsp_bridge.peek().origin.clone().or_else(|| {
+        state
+            .controller
+            .try_borrow()
+            .ok()
+            .and_then(|c| c.lsp_origin_at_offset(c.active_view_state().offset))
+    });
+    crate::workbench_app::input::diff_lsp_events::async_navigation::clear_hover(state);
     state.lsp_bridge.close_popups();
     let Some(target) = target else {
         return Ok(());
     };
+    super::super::reduce::controller_mut(state)?.open_lsp_location(&target)?;
     if let Some(from) = origin {
-        let _ = state.lsp_bridge.record_navigation_jump(from, target.clone());
+        let _ = state.lsp_bridge.record_navigation_jump(from, target);
     }
-    super::super::reduce::controller_mut(state)?
-        .open_file_at(&target.path, target.line, target.col)
-        .map(|_| ())
+    Ok(())
 }
 
 /// Applies the user-confirmed Rename plan, re-querying `rust-analyzer` if `new_name` was edited.
 pub(super) fn reduce_lsp_confirm_rename(state: &mut WorkbenchState) -> Result<(), String> {
     let edited_name = state.lsp_bridge.rename_preview().new_name.trim().to_owned();
-    let cached_name = state
-        .lsp_bridge
-        .intel()
-        .active_rename_query_name
-        .trim()
-        .to_owned();
+    let symbol = state.lsp_bridge.rename_preview().symbol.clone();
+    let cached_name = state.lsp_bridge.intel().active_rename_query_name.trim().to_owned();
     let cached_plan = state.lsp_bridge.intel_mut().take_pending_rename();
     state.lsp_bridge.close_popups();
-    let plan = if !edited_name.is_empty() && edited_name != cached_name {
-        let mut c = super::super::reduce::controller_mut(state)?;
-        let (_, _, fresh) = c.lsp_live_rename_preview_for(Some(&edited_name))?;
-        fresh
-    } else if let Some(plan) = cached_plan {
-        plan
-    } else {
-        return Ok(());
-    };
+    if !edited_name.is_empty() && edited_name != cached_name {
+        let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Rename {
+            symbol, new_name: edited_name, apply: true,
+        };
+        return crate::workbench_app::input::diff_lsp_events::async_aux::begin(state, request);
+    }
+    let Some(plan) = cached_plan else { return Ok(()); };
     let count = super::super::reduce::controller_mut(state)?.lsp_apply_pending_rename(&plan)?;
     state.shell.notice = Some(tr_args(
         "dialog-lsp-rename-applied",
@@ -98,8 +93,7 @@ pub(super) fn reduce_lsp_jump_workspace_symbol(
         .controller
         .try_borrow()
         .ok()
-        .and_then(|c| c.active_nav_location())
-        .map(|(path, line, col)| kode_lsp::NavLocation { path, line, col });
+        .and_then(|c| c.lsp_origin_at_offset(c.active_view_state().offset));
     state.lsp_bridge.close_popups();
     let Some(sym) = sym else {
         return Ok(());
@@ -109,10 +103,9 @@ pub(super) fn reduce_lsp_jump_workspace_symbol(
         line: sym.line,
         col: sym.col,
     };
+    super::super::reduce::controller_mut(state)?.open_lsp_location(&target)?;
     if let Some(from) = origin {
-        let _ = state.lsp_bridge.record_navigation_jump(from, target.clone());
+        let _ = state.lsp_bridge.record_navigation_jump(from, target);
     }
-    super::super::reduce::controller_mut(state)?
-        .open_file_at(&target.path, target.line, target.col)
-        .map(|_| ())
+    Ok(())
 }

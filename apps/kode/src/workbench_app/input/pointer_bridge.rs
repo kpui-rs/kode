@@ -33,7 +33,6 @@ const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
 const TAB_RAIL_KEY: NodeKey = NodeKey::from_str("kode/editor/tabbar").child(1);
-
 /// Tracks transient pointer gesture state owned by `WorkbenchApp`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PointerBridgeState {
@@ -45,7 +44,6 @@ pub(crate) struct PointerBridgeState {
     terminal_visible_rows: usize,
     middle_down_tab: Option<u64>,
 }
-
 impl PointerBridgeState {
     /// Creates an idle pointer bridge state.
     pub(crate) fn new() -> Self {
@@ -62,8 +60,10 @@ pub(crate) fn handle_event_with_ctx(
     ctx: &EventCtx<'_>,
     now_ms: u64,
 ) -> (bool, CaptureRequest) {
+    let (link_changed, link_consumed) = super::editor::hover::handle_event(state, bridge.ctrl_held, event, ctx);
+    if link_consumed { return (true, CaptureRequest::Keep); }
     if let Some((rebuild, cap)) = super::chrome_shortcuts::try_handle_w10_event(state, Some(ctx), event) {
-        return (rebuild, cap);
+        return (rebuild || link_changed, cap);
     }
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout)
         && (super::chrome_shortcuts::poll_w10_idle(state)
@@ -72,10 +72,10 @@ pub(crate) fn handle_event_with_ctx(
     if let Some(handled) =
         super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
     {
-        return (handled || w10_idle, CaptureRequest::Keep);
+        return (handled || w10_idle || link_changed, CaptureRequest::Keep);
     }
     if let Some(handled) = super::dialog_events::try_handle_w8_event(state, event) {
-        return (handled || w10_idle, CaptureRequest::Keep);
+        return (handled || w10_idle || link_changed, CaptureRequest::Keep);
     }
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
@@ -139,7 +139,7 @@ pub(crate) fn handle_event_with_ctx(
     if state.window_id.is_defined() {
         super::ime_area::sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
     }
-    (rebuild || w10_idle, capture)
+    (rebuild || w10_idle || link_changed, capture)
 }
 
 fn handle_capture_lost_or_blur(

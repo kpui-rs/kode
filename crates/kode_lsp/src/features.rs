@@ -10,6 +10,7 @@ mod extra_requests;
 mod formatter;
 pub(crate) mod position;
 mod request;
+mod target_source;
 mod types;
 
 pub use client::LspFeatureClient;

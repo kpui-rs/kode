@@ -3,7 +3,6 @@
 
 //! Code Actions (`Ctrl+.`), Workspace Symbols (`Ctrl+T`), Signature Help, and popup keyboard nav.
 
-use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::git_log_lsp::W9Msg;
 
@@ -15,70 +14,29 @@ const VK_DOWN: u32 = 0x28;
 /// Opens the live LSP Code Actions / Quick Fix popover at the cursor (`Ctrl+.`).
 pub(crate) fn handle_code_actions(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('.');
-    let result = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())
-        .and_then(|mut c| {
-            if !c.lsp_is_running() {
-                return Err("no external LSP server running".to_owned());
-            }
-            c.lsp_live_code_actions()
-        });
-    match result {
-        Ok(items) if !items.is_empty() => {
-            state.lsp_bridge.close_popups();
-            state.lsp_bridge.intel_mut().open_code_actions(items);
-        }
-        Ok(_) => {
-            state.shell.notice = Some(tr("dialog-lsp-no-code-actions"));
-        }
-        Err(err) => {
-            state.shell.notice = Some(err);
-        }
+    if let Err(error) = super::async_aux::begin(state, crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::CodeActions) {
+        state.shell.notice = Some(error);
     }
     true
 }
 
-/// Opens the live LSP Workspace Symbols picker (`Ctrl+T`).
+/// Opens a workspace symbol picker and refreshes it asynchronously as the query changes.
 pub(crate) fn handle_workspace_symbols(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('t');
-    let query = String::new();
-    let items = state
-        .controller
-        .try_borrow_mut()
-        .ok()
-        .and_then(|mut c| {
-            if c.lsp_is_running() {
-                c.lsp_live_workspace_symbols(&query).ok()
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default();
     state.lsp_bridge.close_popups();
-    state
-        .lsp_bridge
-        .intel_mut()
-        .open_workspace_symbols(query, items);
+    state.lsp_bridge.intel_mut().open_workspace_symbols(String::new(), Vec::new());
+    refresh_workspace_symbols(state, "");
     true
 }
 
-/// Opens live LSP Signature Help (or local fallback) at the active cursor (`Ctrl+P`).
+/// Opens local signature help immediately and refreshes it from the server asynchronously.
 pub(crate) fn handle_signature_help(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('p');
-    let (sigs, active_param) = state
-        .controller
-        .try_borrow_mut()
-        .ok()
-        .map(|mut c| {
-            c.lsp_live_signature_help().map_or_else(
-                || super::super::lsp_local::build_local_signature_help(&c),
-                |res| (res.signatures, res.active_parameter),
-            )
-        })
+    let (sigs, active_param) = state.controller.try_borrow().ok()
+        .map(|c| super::super::lsp_local::build_local_signature_help(&c))
         .unwrap_or_default();
     state.lsp_bridge.open_signature_help(sigs, active_param);
+    let _ = super::async_aux::begin(state, crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Signature);
     true
 }
 
@@ -250,20 +208,6 @@ fn handle_peek_key(state: &mut WorkbenchState, vk: u32) -> Option<bool> {
 }
 
 fn refresh_workspace_symbols(state: &mut WorkbenchState, query: &str) {
-    let items = state
-        .controller
-        .try_borrow_mut()
-        .ok()
-        .and_then(|mut c| {
-            if c.lsp_is_running() {
-                c.lsp_live_workspace_symbols(query).ok()
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default();
-    state
-        .lsp_bridge
-        .intel_mut()
-        .set_workspace_symbol_items(items);
+    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::WorkspaceSymbols(query.to_owned());
+    let _ = super::async_aux::begin(state, request);
 }
