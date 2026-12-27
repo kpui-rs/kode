@@ -2,6 +2,7 @@
 
 //! Theme-tokenized styles for the 1:1 Diff viewer and 3-pane bottom Git Log panel.
 
+mod extra_styles;
 mod log_styles;
 
 use kpui::kernel::RegisterError;
@@ -77,6 +78,10 @@ pub(crate) struct GitDiffStyles {
     pub(crate) log_ref_pill_tag: StyleId,
     pub(crate) log_ref_pill_overflow: StyleId,
     pub(crate) log_status_badge: StyleId,
+    pub(crate) log_parent_link: StyleId,
+    pub(crate) log_visually_hidden: StyleId,
+    pub(crate) log_header_tab: StyleId,
+    pub(crate) log_header_tab_active: StyleId,
 }
 
 /// Shared layout geometry for every 50/50 side-by-side half pane (`min: 0` enforces equal split).
@@ -221,6 +226,10 @@ pub(crate) fn register(
         log_ref_pill_tag: log.ref_pill_tag,
         log_ref_pill_overflow: log.ref_pill_overflow,
         log_status_badge: log.status_badge,
+        log_parent_link: extra_styles::register_parent_link_style(setup, colors)?,
+        log_visually_hidden: extra_styles::register_visually_hidden_style(setup, colors)?,
+        log_header_tab: extra_styles::register_header_tab_style(setup, colors, false)?,
+        log_header_tab_active: extra_styles::register_header_tab_style(setup, colors, true)?,
     })
 }
 

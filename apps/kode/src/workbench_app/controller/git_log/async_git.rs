@@ -9,11 +9,14 @@
 //! non-blockingly inside `poll_async_git()`.
 
 mod handlers;
+mod load_more;
+mod state;
 
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::collections::BTreeSet;
 use std::time::Instant;
 
+use self::load_more::LoadMorePayload;
+pub(super) use self::state::AsyncGitState;
 use super::GitLogController;
 use crate::fixture::host::AsyncWakeHandle;
 use crate::workbench_app::git::exec_worker::{
@@ -91,6 +94,7 @@ pub(super) enum AsyncGitEvent {
         key: DiffExtrasKey,
         extras: DiffExtraPayloads,
     },
+    LoadMore(Box<LoadMorePayload>),
 }
 
 /// Outcome flags produced when draining completed background Git events.
@@ -100,60 +104,6 @@ pub(crate) struct AsyncGitPollResult {
     pub(crate) changed: bool,
     /// Whether `GitPanel` status/branch metadata should also be refreshed.
     pub(crate) refresh_panel: bool,
-}
-
-/// Per-controller queue and cached snapshots for non-blocking background Git jobs.
-#[derive(Debug)]
-pub(super) struct AsyncGitState {
-    tx: Sender<AsyncGitEvent>,
-    rx: Receiver<AsyncGitEvent>,
-    wake: Option<AsyncWakeHandle>,
-    pub(super) fetch_in_flight: bool,
-    pub(super) active_jobs: usize,
-    pub(super) pending_notices: VecDeque<String>,
-    pub(super) head_meta: CachedHeadMeta,
-    pub(super) head_msg_in_flight: bool,
-    pub(super) merged_refs: BTreeSet<String>,
-    pub(super) merged_in_flight: bool,
-    pub(super) initial_load_in_flight: bool,
-    pub(super) load_requested: bool,
-    pub(super) diff_extras_cache: Option<(DiffExtrasKey, DiffExtraPayloads)>,
-    pub(super) diff_extras_in_flight: Option<DiffExtrasKey>,
-}
-
-impl Default for AsyncGitState {
-    fn default() -> Self {
-        let (tx, rx) = mpsc::channel();
-        Self {
-            tx,
-            rx,
-            wake: None,
-            fetch_in_flight: false,
-            active_jobs: 0,
-            pending_notices: VecDeque::new(),
-            head_meta: CachedHeadMeta::default(),
-            head_msg_in_flight: false,
-            merged_refs: BTreeSet::new(),
-            merged_in_flight: false,
-            initial_load_in_flight: false,
-            load_requested: false,
-            diff_extras_cache: None,
-            diff_extras_in_flight: None,
-        }
-    }
-}
-
-impl AsyncGitState {
-    fn send_and_wake(
-        tx: &Sender<AsyncGitEvent>,
-        wake: Option<&AsyncWakeHandle>,
-        event: AsyncGitEvent,
-    ) {
-        let _ = tx.send(event);
-        if let Some(handle) = wake {
-            handle.notify();
-        }
-    }
 }
 
 impl GitLogController {
@@ -234,37 +184,51 @@ impl GitLogController {
         let filter = self.paginator.filter().clone();
         let tx = self.async_git.tx.clone();
         let wake = self.async_git.wake.clone();
-        let spawn = std::thread::Builder::new().name("kode-git-log-init".to_owned()).spawn(move || {
-            let started = Instant::now();
-            let (repo, mut error) = match kode_git::GitCliRepo::open(&root) {
-                Ok(opened) => (Some(opened), None),
-                Err(e) => (None, Some(e.to_string())),
-            };
-            let mut paginator = kode_git::GraphPaginator::new(filter, super::DEFAULT_PAGE_SIZE);
-            let (mut refs, mut selected_handle, mut selected_details) = (Vec::new(), None, None);
-            if let Some(r) = repo.as_ref() {
-                match kode_git::load_refs(r) {
-                    Ok(loaded) => refs = loaded,
-                    Err(e) => error = Some(e.to_string()),
-                }
-                if error.is_none() {
-                    match paginator.load_next_page(r) {
-                        Ok(_) => {
-                            if let Some(first) = paginator.commits().first() {
-                                selected_handle = Some(first.handle);
-                                if let Some(oid) = paginator.handles().resolve(first.handle) {
-                                    selected_details = kode_git::load_commit_details(r, oid, 0).ok();
-                                }
-                            }
-                        }
+        let spawn = std::thread::Builder::new()
+            .name("kode-git-log-init".to_owned())
+            .spawn(move || {
+                let started = Instant::now();
+                let (repo, mut error) = match kode_git::GitCliRepo::open(&root) {
+                    Ok(opened) => (Some(opened), None),
+                    Err(e) => (None, Some(e.to_string())),
+                };
+                let mut paginator = kode_git::GraphPaginator::new(filter, super::DEFAULT_PAGE_SIZE);
+                let (mut refs, mut selected_handle, mut selected_details) =
+                    (Vec::new(), None, None);
+                if let Some(r) = repo.as_ref() {
+                    match kode_git::load_refs(r) {
+                        Ok(loaded) => refs = loaded,
                         Err(e) => error = Some(e.to_string()),
                     }
+                    if error.is_none() {
+                        match paginator.load_next_page(r) {
+                            Ok(_) => {
+                                if let Some(first) = paginator.commits().first() {
+                                    selected_handle = Some(first.handle);
+                                    if let Some(oid) = paginator.handles().resolve(first.handle) {
+                                        selected_details =
+                                            kode_git::load_commit_details(r, oid, 0).ok();
+                                    }
+                                }
+                            }
+                            Err(e) => error = Some(e.to_string()),
+                        }
+                    }
                 }
-            }
-            AsyncGitState::send_and_wake(&tx, wake.as_ref(), AsyncGitEvent::InitialLoad(Box::new(InitialLoadPayload {
-                started, repo, refs, paginator, selected_handle, selected_details, error,
-            })));
-        });
+                AsyncGitState::send_and_wake(
+                    &tx,
+                    wake.as_ref(),
+                    AsyncGitEvent::InitialLoad(Box::new(InitialLoadPayload {
+                        started,
+                        repo,
+                        refs,
+                        paginator,
+                        selected_handle,
+                        selected_details,
+                        error,
+                    })),
+                );
+            });
         if spawn.is_err() {
             self.async_git.initial_load_in_flight = false;
             self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);
@@ -392,7 +356,11 @@ impl GitLogController {
     }
 
     /// Spawns a non-blocking local branch delete command (`-d` or `-D`).
-    pub(crate) fn spawn_branch_delete(&mut self, branch: String, force: bool) -> Result<(), String> {
+    pub(crate) fn spawn_branch_delete(
+        &mut self,
+        branch: String,
+        force: bool,
+    ) -> Result<(), String> {
         let flag = if force { "-D" } else { "-d" };
         let args = vec!["branch".to_owned(), flag.to_owned(), branch.clone()];
         self.dispatch_git_job(args, false, move |started, result| {
@@ -442,9 +410,18 @@ impl GitLogController {
         let tx = self.async_git.tx.clone();
         let wake = self.async_git.wake.clone();
         self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
-        let res = spawn_diff_extras_async(self.root.clone(), path.to_owned(), is_conflict, move |extras| {
-            AsyncGitState::send_and_wake(&tx, wake.as_ref(), AsyncGitEvent::DiffExtras { key, extras });
-        });
+        let res = spawn_diff_extras_async(
+            self.root.clone(),
+            path.to_owned(),
+            is_conflict,
+            move |extras| {
+                AsyncGitState::send_and_wake(
+                    &tx,
+                    wake.as_ref(),
+                    AsyncGitEvent::DiffExtras { key, extras },
+                );
+            },
+        );
         if res.is_err() {
             self.async_git.diff_extras_in_flight = None;
             self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);

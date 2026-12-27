@@ -48,6 +48,10 @@ pub(super) struct LogStyleGroup {
 }
 
 /// Registers every Git Log style token for the active Dark or Light palette.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Single flat table registering all Git Log style handles"
+)]
 pub(super) fn register_log_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -76,6 +80,7 @@ pub(super) fn register_log_styles(
     let root_l = row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
     let badge_l =
         pad_row(fixed(18.0), 18.0, 2.0, 2.0, 0.0).with_justify_content(JustifyContent::Center);
+    let pill_fill = super::extra_styles::pill_fill(colors);
     Ok(LogStyleGroup {
         root: container(setup, root_l, colors.dock, colors.text_body, fs.sm())?,
         rail: container(setup, rail, colors.card, colors.text_muted, fs.sm())?,
@@ -94,26 +99,40 @@ pub(super) fn register_log_styles(
         )?,
         row: interactive_log_row(setup, colors, false)?,
         row_selected: interactive_log_row(setup, colors, true)?,
-        meta_box: container(
-            setup,
-            meta,
-            colors.card_elevated,
-            colors.text_body,
-            FONT_STATUS,
-        )?,
-        files_box: container(setup, files, colors.dock, colors.text_body, FONT_STATUS)?,
-        stat_add: stat_block(setup, colors.git_a)?,
-        stat_del: stat_block(setup, colors.git_d)?,
-        stat_empty: stat_block(setup, tint(colors.text_dim, 60))?,
+        meta_box: container(setup, meta, colors.dock, colors.text_body, FONT_STATUS)?,
+        files_box: container(setup, files, colors.card, colors.text_body, FONT_STATUS)?,
+        stat_add: super::extra_styles::stat_block(setup, colors.git_a)?,
+        stat_del: super::extra_styles::stat_block(setup, colors.git_d)?,
+        stat_empty: super::extra_styles::stat_block(setup, tint(colors.text_dim, 60))?,
         lane_colors,
         chip: chip_style(setup, colors, false)?,
         chip_active: chip_style(setup, colors, true)?,
         group_header: group_header_style(setup, colors)?,
-        ref_pill_head: ref_pill_style(setup, colors.accent)?,
-        ref_pill_local: ref_pill_style(setup, colors.git_a)?,
-        ref_pill_remote: ref_pill_style(setup, colors.syn_type)?,
-        ref_pill_tag: ref_pill_style(setup, colors.warn)?,
-        ref_pill_overflow: ref_pill_style(setup, colors.text_muted)?,
+        ref_pill_head: super::extra_styles::ref_pill_style(
+            setup,
+            pill_fill,
+            super::extra_styles::IDEA_PILL_HEAD_LOCAL,
+        )?,
+        ref_pill_local: super::extra_styles::ref_pill_style(
+            setup,
+            pill_fill,
+            super::extra_styles::IDEA_PILL_HEAD_LOCAL,
+        )?,
+        ref_pill_remote: super::extra_styles::ref_pill_style(
+            setup,
+            pill_fill,
+            super::extra_styles::IDEA_PILL_REMOTE,
+        )?,
+        ref_pill_tag: super::extra_styles::ref_pill_style(
+            setup,
+            pill_fill,
+            super::extra_styles::IDEA_PILL_TAG,
+        )?,
+        ref_pill_overflow: super::extra_styles::ref_pill_style(
+            setup,
+            pill_fill,
+            colors.text_muted,
+        )?,
         status_badge: container(
             setup,
             badge_l,
@@ -129,12 +148,12 @@ fn register_lane_colors(
     colors: ThemeColors,
 ) -> Result<[StyleId; 6], RegisterError> {
     Ok([
-        lane_dot_style(setup, colors.accent)?,
-        lane_dot_style(setup, colors.git_a)?,
-        lane_dot_style(setup, colors.warn)?,
-        lane_dot_style(setup, colors.git_d)?,
-        lane_dot_style(setup, colors.syn_num)?,
-        lane_dot_style(setup, colors.syn_type)?,
+        super::extra_styles::lane_dot_style(setup, colors.accent)?,
+        super::extra_styles::lane_dot_style(setup, colors.git_a)?,
+        super::extra_styles::lane_dot_style(setup, colors.warn)?,
+        super::extra_styles::lane_dot_style(setup, colors.git_d)?,
+        super::extra_styles::lane_dot_style(setup, colors.syn_num)?,
+        super::extra_styles::lane_dot_style(setup, colors.syn_type)?,
     ])
 }
 
@@ -146,7 +165,6 @@ fn pad_col(width: Sizing, height: Sizing, v: f32, h: f32, gap: f32, center: bool
     };
     column(width, height, Edges::new(Px(v), Px(h), Px(v), Px(h)), align).with_gap(Px(gap))
 }
-
 /// Registers one compact commit row while keeping selection and hover states theme-owned.
 fn interactive_log_row(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
@@ -268,84 +286,6 @@ fn group_header_style(
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_dim))
                     .with_font_size(tokens::font_scale().xs()),
-            ),
-    )
-}
-
-/// Registers a compact, theme-friendly tinted ref pill for one semantic category.
-fn ref_pill_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    color: Color,
-) -> Result<StyleId, RegisterError> {
-    let background = kpui::kit::with_alpha(color, 0.12);
-    let border = kpui::kit::with_alpha(color, 0.42);
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(row(
-                Sizing::FitContent,
-                fixed(18.0),
-                Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(4.0)),
-                AlignItems::Center,
-            ))
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(background))
-                    .with_foreground(ColorVal::literal(color))
-                    .with_border_color(ColorVal::literal(border))
-                    .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(Px(4.0)))
-                    .with_font_size(FONT_STATUS),
-            )
-            .with_variants(
-                VariantSet::new().with_rule(
-                    StateMask::HOVER,
-                    PaintOverride::new()
-                        .with_background(ColorVal::literal(kpui::kit::with_alpha(color, 0.19)))
-                        .with_border_color(ColorVal::literal(kpui::kit::with_alpha(color, 0.62))),
-                ),
-            ),
-    )
-}
-
-fn stat_block(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    color: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(row(
-                fixed(5.0),
-                fixed(8.0),
-                no_padding(),
-                AlignItems::Center,
-            ))
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(color))
-                    .with_corner_radii(Corners::all(Px(1.0))),
-            ),
-    )
-}
-
-fn lane_dot_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    color: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(row(
-                fixed(8.0),
-                fixed(8.0),
-                no_padding(),
-                AlignItems::Center,
-            ))
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(color))
-                    .with_corner_radii(Corners::all(tokens::radii().sm())),
             ),
     )
 }

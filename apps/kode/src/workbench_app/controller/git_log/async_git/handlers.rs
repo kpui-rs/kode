@@ -71,6 +71,7 @@ impl GitLogController {
                 }
             }
             AsyncGitEvent::DiffExtras { key, extras } => self.finish_diff_extras(key, extras),
+            AsyncGitEvent::LoadMore(payload) => self.finish_load_more(*payload),
         }
     }
 
@@ -172,7 +173,10 @@ impl GitLogController {
         result: Result<GitOpResult, String>,
     ) -> AsyncGitPollResult {
         let ok_msg = if force {
-            tr_args("git-branch-deleted-force", &[("name", ArgValue::Str(branch))])
+            tr_args(
+                "git-branch-deleted-force",
+                &[("name", ArgValue::Str(branch))],
+            )
         } else {
             tr_args("git-branch-deleted", &[("name", ArgValue::Str(branch))])
         };
@@ -282,7 +286,10 @@ impl GitLogController {
                     } else if stdout.is_empty() {
                         tr_args("git-merge-branch-done", &[("name", ArgValue::Str(source))])
                     } else {
-                        tr_args("git-merge-done-detail", &[("detail", ArgValue::Str(&stdout))])
+                        tr_args(
+                            "git-merge-done-detail",
+                            &[("detail", ArgValue::Str(&stdout))],
+                        )
                     };
                     self.async_git.pending_notices.push_back(msg);
                 } else if let Some(banner) = self.detect_conflict_banner() {

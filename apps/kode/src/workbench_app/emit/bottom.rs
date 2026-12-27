@@ -227,9 +227,13 @@ fn subtab(
     active: bool,
     command: Command,
 ) {
-    let style = context.styles.shell.controls.button_for(label, active);
+    let style = if active {
+        context.styles.shell.git_diff.log_header_tab_active
+    } else {
+        context.styles.shell.git_diff.log_header_tab
+    };
     let foreground = if active {
-        context.styles.text.white
+        context.styles.text.body
     } else {
         context.styles.text.muted
     };

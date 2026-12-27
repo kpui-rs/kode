@@ -256,14 +256,8 @@ fn emit_pagination_footer(
             writer.text_styled(prev.child(1), context.styles.text.accent, &prev_label);
             writer.end();
         }
-        if data.has_more {
-            let more = node.child(3);
-            writer.begin_container(more, styles.diff_badge);
-            writer.on_click(g3_action(context, G3Command::GitLogLoadMore));
-            let more_label = tr("git-log-load-more");
-            writer.text_styled(more.child(1), context.styles.text.accent, &more_label);
-            writer.end();
-        } else if end < data.commits.len() {
+        let at_end = end >= data.commits.len();
+        if end < data.commits.len() {
             let next = node.child(2);
             writer.begin_container(next, styles.diff_badge);
             writer.on_click(g3_action(context, G3Command::GitLogGraphPageDown));
@@ -271,13 +265,25 @@ fn emit_pagination_footer(
             writer.text_styled(next.child(1), context.styles.text.accent, &next_label);
             writer.end();
         }
-        spacer(writer, context, node.child(4));
+        if data.loading_more && at_end {
+            let loading = tr("git-log-loading-more");
+            writer.text_styled(node.child(3), context.styles.text.dim, &loading);
+        }
+        if data.load_more_failed {
+            let retry = node.child(4);
+            writer.begin_container(retry, styles.log_chip);
+            writer.on_click(g3_action(context, G3Command::GitLogLoadMore));
+            let retry_label = tr("git-log-load-more-failed");
+            writer.text_styled(retry.child(1), context.styles.text.warn, &retry_label);
+            writer.end();
+        }
+        spacer(writer, context, node.child(5));
         let count_text = if data.commits.is_empty() {
             "0".to_owned()
         } else {
             format!("{}-{}/{}", start + 1, end, data.commits.len())
         };
-        writer.text_styled(node.child(5), context.styles.text.dim, &count_text);
+        writer.text_styled(node.child(6), context.styles.text.dim, &count_text);
     });
 }
 

@@ -147,12 +147,20 @@ impl GitLogController {
         self.w9.active_dropdown = GitLogFilterDropdown::None;
     }
 
+    /// Returns recorded console entry count for wheel clamping.
+    pub(crate) fn console_count(&self) -> usize {
+        self.service.as_deref().map_or_else(
+            || self.console.entries().len(),
+            super::p9w4_helpers::console_entry_count,
+        )
+    }
+
     /// Applies a branch filter chosen from the Branch dropdown and reloads the graph.
     pub(crate) fn select_branch_dropdown(&mut self, branch: Option<String>) -> Result<(), String> {
         self.w9.active_dropdown = GitLogFilterDropdown::None;
         let mut filter = self.paginator.filter().clone();
         filter.branch = branch.filter(|s| !s.trim().is_empty());
-        self.paginator.reset_with_filter(filter);
+        self.reset_paginator_filter(filter);
         self.refresh_page_only()
     }
 
@@ -161,7 +169,7 @@ impl GitLogController {
         self.w9.active_dropdown = GitLogFilterDropdown::None;
         let mut filter = self.paginator.filter().clone();
         filter.author = author.filter(|s| !s.trim().is_empty());
-        self.paginator.reset_with_filter(filter);
+        self.reset_paginator_filter(filter);
         self.refresh_page_only()
     }
 
@@ -171,7 +179,7 @@ impl GitLogController {
         let mut filter = self.paginator.filter().clone();
         filter.date_from = preset.to_date_from(current_epoch_secs());
         filter.date_to = None;
-        self.paginator.reset_with_filter(filter);
+        self.reset_paginator_filter(filter);
         self.refresh_page_only()
     }
 
@@ -180,7 +188,7 @@ impl GitLogController {
         self.w9.active_dropdown = GitLogFilterDropdown::None;
         let mut filter = self.paginator.filter().clone();
         filter.path = path.filter(|s| !s.trim().is_empty());
-        self.paginator.reset_with_filter(filter);
+        self.reset_paginator_filter(filter);
         self.refresh_page_only()
     }
 
@@ -257,7 +265,10 @@ impl GitLogController {
         };
         let repo_gen = self.w9.repo_gen;
         self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let outcome = match plan_menu_action(repo, &menu, action, repo_gen) {
             MenuActionPlan::Immediate(immediate) => immediate,
             MenuActionPlan::AsyncOp(plan) => {
@@ -292,14 +303,21 @@ impl GitLogController {
         guard.confirmed = true;
         validate_reset_guard(&guard, self.w9.repo_gen)?;
         self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let backup_ref = create_pre_reset_backup_ref(repo)?;
         let args = [
             ("short", ArgValue::Str(&guard.short_oid)),
             ("ref", ArgValue::Str(&backup_ref)),
         ];
         self.spawn_menu_op(
-            vec!["reset".to_owned(), "--hard".to_owned(), guard.target_oid.clone()],
+            vec![
+                "reset".to_owned(),
+                "--hard".to_owned(),
+                guard.target_oid.clone(),
+            ],
             "git-reset-hard-label",
             tr_args("git-reset-hard-done", &args),
             false,
@@ -314,7 +332,10 @@ impl GitLogController {
     pub(crate) fn continue_repo_op(&mut self) -> Result<String, String> {
         let repo_gen = self.w9.repo_gen;
         self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let Some(plan) = plan_continue_repo_op(repo, repo_gen)? else {
             return Ok(tr("git-no-conflict-op"));
         };
@@ -331,7 +352,10 @@ impl GitLogController {
     /// Aborts the active multi-step Git operation and refreshes the repository snapshot.
     pub(crate) fn abort_repo_op(&mut self) -> Result<String, String> {
         self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| tr("git-repo-unavailable"))?;
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| tr("git-repo-unavailable"))?;
         let Some(plan) = plan_abort_repo_op(repo)? else {
             return Ok(tr("git-no-conflict-op"));
         };
@@ -354,7 +378,7 @@ impl GitLogController {
     /// Resets filter state to defaults and refreshes the graph.
     pub(super) fn clear_all_filters_inner(&mut self) -> Result<(), String> {
         self.reset_w9_filters();
-        self.paginator.reset_with_filter(GitLogFilter::default());
+        self.reset_paginator_filter(GitLogFilter::default());
         self.refresh_page_only()
     }
 

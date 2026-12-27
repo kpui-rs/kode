@@ -5,35 +5,37 @@
 mod async_git;
 mod context_menu;
 mod diff;
+mod filter_and_actions;
 mod filters;
 mod hunk_ops;
+mod lane_navigation;
+mod p9w4_helpers;
+use self::p9w4_helpers as file_nodes;
 #[cfg(test)]
 mod tests;
 mod types;
 mod virtual_row;
-mod filter_and_actions;
-mod lane_navigation;
 
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 use kode_git::{
-    CommitChangedFile, CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument,
-    DiffViewLayout, GitCliRepo, GitConsoleLog, GitLogFilter, GitRefEntry, GraphPaginator, HunkId,
-    INITIAL_LOG_BATCH, build_commit_file_tree, flatten_commit_files, load_commit_details,
-    load_refs,
+    CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument, DiffViewLayout, GitCliRepo,
+    GitConsoleLog, GitLogFilter, GitRefEntry, GraphPaginator, HunkId, INITIAL_LOG_BATCH,
+    load_commit_details, load_refs,
 };
 
 pub(crate) use self::context_menu::CommitMenuExecution;
 use self::diff::DEFAULT_DIFF_VISIBLE_ROWS;
 pub(crate) use self::diff::DIFF_HORIZONTAL_SCROLL_COLS;
-pub(crate) use self::types::{DiffViewData, GitLogViewData};
-use self::virtual_row::{
-    VIRTUAL_UNCOMMITTED_HANDLE, build_virtual_file_tree, compute_graph_layouts,
-};
 use self::filter_and_actions::Wave9GitLogState;
-use self::lane_navigation::WpE4State;
-#[allow(unused_imports, reason = "Re-exported for UI placement toggle and debounce tests")]
+#[allow(
+    unused_imports,
+    reason = "Re-exported for UI placement toggle and debounce tests"
+)]
 pub(crate) use self::lane_navigation::LogPlacement;
+use self::lane_navigation::WpE4State;
+pub(crate) use self::types::{DiffViewData, GitLogViewData};
+use self::virtual_row::{VIRTUAL_UNCOMMITTED_HANDLE, compute_graph_layouts};
 
 const DEFAULT_PAGE_SIZE: usize = INITIAL_LOG_BATCH;
 
@@ -67,6 +69,7 @@ pub(crate) struct GitLogController {
     last_error: Option<String>,
     w9: Wave9GitLogState,
     e4: WpE4State,
+    filter_generation: u64,
     async_git: async_git::AsyncGitState,
 }
 
@@ -107,12 +110,24 @@ impl GitLogController {
     }
 
     /// Initializes the controller lazily sharing `service` with `GitPanel`.
-    pub(crate) fn new_with_service(root: PathBuf, service: Option<std::sync::Arc<kode_git::SharedGitService>>) -> Self {
+    pub(crate) fn new_with_service(
+        root: PathBuf,
+        service: Option<std::sync::Arc<kode_git::SharedGitService>>,
+    ) -> Self {
         let mut controller = Self::new_lazy(root, service);
-        let dir = controller.service.as_deref().map(|s| s.dirs().worktree_root.clone())
-            .or_else(|| kode_git::resolve_git_dirs_in_ancestors(&controller.root).ok().map(|d| d.worktree_root));
+        let dir = controller
+            .service
+            .as_deref()
+            .map(|s| s.dirs().worktree_root.clone())
+            .or_else(|| {
+                kode_git::resolve_git_dirs_in_ancestors(&controller.root)
+                    .ok()
+                    .map(|d| d.worktree_root)
+            });
         controller.repo = dir.and_then(|d| GitCliRepo::open(&d).ok());
-        if controller.repo.is_some() { let _ = controller.refresh(); }
+        if controller.repo.is_some() {
+            let _ = controller.refresh();
+        }
         controller
     }
 
@@ -121,24 +136,50 @@ impl GitLogController {
         root: PathBuf,
         service: Option<std::sync::Arc<kode_git::SharedGitService>>,
     ) -> Self {
-        let repo_name = root.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or("workspace").to_owned();
+        let repo_name = root
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("workspace")
+            .to_owned();
         Self {
-            root, repo_name, repo: None, refs: Vec::new(),
+            root,
+            repo_name,
+            repo: None,
+            refs: Vec::new(),
             paginator: GraphPaginator::new(GitLogFilter::default(), DEFAULT_PAGE_SIZE),
-            graph_scroll_offset: 0, details_scroll_offset: 0, selected_handle: None,
-            selected_details: None, collapsed_dirs: BTreeSet::new(), tree_mode: true,
-            console: GitConsoleLog::default(), service, diff_doc: None,
-            diff_layout: DiffViewLayout::SideBySide, diff_active_hunk: 0, diff_active_hunk_id: None,
-            diff_scroll_row: 0, diff_viewport: diff::DiffViewViewportState::default(),
-            diff_visible_rows: DEFAULT_DIFF_VISIBLE_ROWS, diff_file_list: Vec::new(),
-            diff_file_index: 0, diff_snapshot_seq: 1, ignore_whitespace: false,
-            last_error: None, w9: Wave9GitLogState::default(), e4: WpE4State::default(),
+            graph_scroll_offset: 0,
+            details_scroll_offset: 0,
+            selected_handle: None,
+            selected_details: None,
+            collapsed_dirs: BTreeSet::new(),
+            tree_mode: true,
+            console: GitConsoleLog::default(),
+            service,
+            diff_doc: None,
+            diff_layout: DiffViewLayout::SideBySide,
+            diff_active_hunk: 0,
+            diff_active_hunk_id: None,
+            diff_scroll_row: 0,
+            diff_viewport: diff::DiffViewViewportState::default(),
+            diff_visible_rows: DEFAULT_DIFF_VISIBLE_ROWS,
+            diff_file_list: Vec::new(),
+            diff_file_index: 0,
+            diff_snapshot_seq: 1,
+            ignore_whitespace: false,
+            last_error: None,
+            w9: Wave9GitLogState::default(),
+            e4: WpE4State::default(),
+            filter_generation: 0,
             async_git: async_git::AsyncGitState::default(),
         }
     }
 
     /// Installs the background-opened repository handle and shared service without loading history.
-    pub(crate) fn set_repo_and_service(&mut self, repo: Option<GitCliRepo>, service: Option<std::sync::Arc<kode_git::SharedGitService>>) {
+    pub(crate) fn set_repo_and_service(
+        &mut self,
+        repo: Option<GitCliRepo>,
+        service: Option<std::sync::Arc<kode_git::SharedGitService>>,
+    ) {
         if let Some(svc) = service.as_deref() {
             self.repo_name = svc.repo_name().to_owned();
         }
@@ -152,17 +193,12 @@ impl GitLogController {
 
     /// Lazily opens `GitCliRepo` from the enclosing repo root so subdirectory opens stay wired.
     pub(crate) fn ensure_repo(&mut self) -> Result<(), String> {
-        if self.repo.is_none() {
-            let dir = self.service.as_deref().map(|s| s.dirs().worktree_root.clone())
-                .or_else(|| kode_git::resolve_git_dirs_in_ancestors(&self.root).ok().map(|d| d.worktree_root));
-            self.repo = dir.and_then(|d| GitCliRepo::open(&d).ok());
-        }
-        if self.repo.is_none() {
-            let msg = crate::workbench_app::i18n::tr("git-repo-unavailable");
-            self.last_error = Some(msg.clone());
-            return Err(msg);
-        }
-        Ok(())
+        file_nodes::ensure_repo(
+            &self.root,
+            self.service.as_deref(),
+            &mut self.repo,
+            &mut self.last_error,
+        )
     }
 
     /// Lazily schedules refs and the first commit graph page off the UI thread.
@@ -180,7 +216,14 @@ impl GitLogController {
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
         let started = Instant::now();
         self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
+        let filter = self.paginator.filter().clone();
+        self.reset_paginator_filter(filter);
+        self.graph_scroll_offset = 0;
+        self.details_scroll_offset = 0;
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
         match load_refs(repo) {
             Ok(refs) => self.refs = refs,
             Err(error) => {
@@ -190,10 +233,6 @@ impl GitLogController {
                 return Err(message);
             }
         }
-        let filter = self.paginator.filter().clone();
-        self.paginator.reset_with_filter(filter);
-        self.graph_scroll_offset = 0;
-        self.details_scroll_offset = 0;
         match self.paginator.load_next_page(repo) {
             Ok(_) => {
                 self.record_console("git log --topo-order", started, Some(0), "");
@@ -226,41 +265,6 @@ impl GitLogController {
     /// Dispatches a non-blocking `git fetch --prune` audit action on the background worker.
     pub(crate) fn fetch(&mut self) -> Result<(), String> {
         self.spawn_fetch_async()
-    }
-
-    /// Appends the next graph page while preserving active lane continuity and exposing new rows.
-    pub(crate) fn load_more(&mut self) -> Result<(), String> {
-        let started = Instant::now();
-        self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
-        let prev_len = self.paginator.commits().len();
-        match self.paginator.load_next_page(repo) {
-            Ok(_) => {
-                let new_len = self.paginator.commits().len();
-                if new_len > prev_len {
-                    self.graph_scroll_offset = prev_len;
-                    self.e4.next_batch_size =
-                        kode_git::next_doubling_batch(self.e4.next_batch_size);
-                }
-                self.record_console("git log (next page)", started, Some(0), "");
-                Ok(())
-            }
-            Err(error) => {
-                let msg = error.to_string();
-                self.record_console("git log (next page)", started, Some(1), &msg);
-                Err(msg)
-            }
-        }
-    }
-
-    /// Scrolls the commit graph viewport offset by `delta` rows, clamped to loaded commits.
-    pub(crate) fn scroll_graph(&mut self, delta: isize) {
-        let max_offset = self.paginator.commits().len().saturating_sub(1);
-        let next = self.graph_scroll_offset.saturating_add_signed(delta);
-        self.graph_scroll_offset = next.min(max_offset);
-        if delta > 0 {
-            let _ = self.maybe_prefetch_more(Self::default_page_rows());
-        }
     }
 
     /// Scrolls the commit changed-files details viewport offset by `delta` rows.
@@ -321,7 +325,10 @@ impl GitLogController {
         }
         let started = Instant::now();
         self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
         let Some(oid) = self.paginator.handles().resolve(handle).cloned() else {
             return Err("selected commit is no longer loaded".to_owned());
         };
@@ -345,21 +352,20 @@ impl GitLogController {
 
     /// Selects a branch/tag row from the left ref tree by index and reloads the filtered graph.
     pub(crate) fn select_ref_index(&mut self, index: usize) -> Result<(), String> {
+        if let Some(kind) = Self::ref_group_from_collapse_payload(index as u64) {
+            self.toggle_ref_group(kind);
+            return Ok(());
+        }
         let Some(entry) = self.refs.get(index) else {
             return Ok(());
         };
-        let branch = if entry.kind == kode_git::GitRefKind::Head {
-            None
-        } else {
-            Some(entry.name.clone())
-        };
-        self.select_branch_filter(branch)
+        self.select_branch_filter(file_nodes::branch_filter_for_ref(entry))
     }
 
     fn select_branch_filter(&mut self, branch: Option<String>) -> Result<(), String> {
         let mut filter = self.paginator.filter().clone();
         filter.branch = branch;
-        self.paginator.reset_with_filter(filter);
+        self.reset_paginator_filter(filter);
         self.refresh_page_only()
     }
 
@@ -367,7 +373,7 @@ impl GitLogController {
     pub(crate) fn toggle_regex(&mut self) -> Result<(), String> {
         let mut filter = self.paginator.filter().clone();
         filter.regex = !filter.regex;
-        self.paginator.reset_with_filter(filter);
+        self.reset_paginator_filter(filter);
         self.refresh_page_only()
     }
 
@@ -375,7 +381,7 @@ impl GitLogController {
     pub(crate) fn toggle_case(&mut self) -> Result<(), String> {
         let mut filter = self.paginator.filter().clone();
         filter.case_sensitive = !filter.case_sensitive;
-        self.paginator.reset_with_filter(filter);
+        self.reset_paginator_filter(filter);
         self.refresh_page_only()
     }
 
@@ -388,7 +394,7 @@ impl GitLogController {
     pub(crate) fn set_text_filter(&mut self, query: &str) -> Result<(), String> {
         let mut filter = self.paginator.filter().clone();
         filter.query = query.trim().to_owned();
-        self.paginator.reset_with_filter(filter);
+        self.reset_paginator_filter(filter);
         self.refresh_page_only()
     }
 
@@ -397,7 +403,10 @@ impl GitLogController {
         self.graph_scroll_offset = 0;
         self.details_scroll_offset = 0;
         self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
+        let repo = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
         match self.paginator.load_next_page(repo) {
             Ok(_) => {
                 self.record_console("git log (filtered)", started, Some(0), "");
@@ -469,31 +478,19 @@ impl GitLogController {
             hovered_edge: self.e4.hovered_edge.clone(),
             overflow_ref_popover: self.e4.overflow_ref_popover.clone(),
             head_branch,
-        }
-    }
-
-    /// Returns recorded console entry count for wheel clamping.
-    pub(crate) fn console_count(&self) -> usize {
-        match self.service.as_deref() {
-            Some(svc) => svc.console_snapshot().len(),
-            None => self.console.entries().len(),
+            loading_more: self.async_git.load_more_in_flight.is_some(),
+            load_more_failed: self.async_git.load_more_failed,
+            collapsed_ref_groups: self.collapsed_ref_groups(),
         }
     }
 
     fn current_file_nodes(&self) -> Vec<CommitFileTreeNode> {
-        if self.w9.virtual_row_selected
-            && let Some(row) = self.w9.virtual_uncommitted.as_ref()
-        {
-            return build_virtual_file_tree(row, self.tree_mode, &self.collapsed_dirs);
-        }
-        let files: &[CommitChangedFile] = self
-            .selected_details
-            .as_ref()
-            .map_or(&[], |details| details.files.as_slice());
-        if self.tree_mode {
-            build_commit_file_tree(files, &self.collapsed_dirs)
-        } else {
-            flatten_commit_files(files)
-        }
+        file_nodes::project_file_nodes(file_nodes::FileNodesInput {
+            details: self.selected_details.as_ref(),
+            uncommitted: self.w9.virtual_uncommitted.as_ref(),
+            virtual_row_selected: self.w9.virtual_row_selected,
+            tree_mode: self.tree_mode,
+            collapsed_dirs: &self.collapsed_dirs,
+        })
     }
 }

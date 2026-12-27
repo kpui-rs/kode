@@ -39,9 +39,6 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     if data.virtual_row_selected
         && let Some(uncommitted) = data.virtual_uncommitted.as_ref()
     {
-        emit_virtual_uncommitted_top(writer, context, uncommitted, node.child(2));
-        writer.begin_container(node.child(3), styles.diff_divider_h);
-        writer.end();
         emit_files_bottom(
             writer,
             context,
@@ -49,6 +46,9 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             uncommitted.total_files,
             node.child(4),
         );
+        writer.begin_container(node.child(3), styles.diff_divider_h);
+        writer.end();
+        emit_virtual_uncommitted_top(writer, context, uncommitted, node.child(2));
         writer.end();
         return;
     }
@@ -58,9 +58,6 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         writer.end();
         return;
     };
-    emit_metadata_top(writer, context, details, node.child(2));
-    writer.begin_container(node.child(3), styles.diff_divider_h);
-    writer.end();
     emit_files_bottom(
         writer,
         context,
@@ -68,6 +65,9 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         details.files.len(),
         node.child(4),
     );
+    writer.begin_container(node.child(3), styles.diff_divider_h);
+    writer.end();
+    emit_metadata_top(writer, context, details, node.child(2));
     writer.end();
 }
 
@@ -142,13 +142,8 @@ fn emit_metadata_top(
             &[("short", ArgValue::Str(&details.short_oid))],
         );
         writer.text_styled(node.child(4), context.styles.text.dim, &short_hash);
-        let full_hash = tr_args(
-            "git-details-full-hash",
-            &[("short", ArgValue::Str(details.oid.as_str()))],
-        );
-        writer.text_styled(node.child(5), context.styles.text.dim, &full_hash);
         if !details.parents.is_empty() {
-            emit_parent_chips_stacked(writer, context, details, node.child(6));
+            emit_parent_links_inline(writer, context, details, node.child(6));
         }
         if !details.containing_branches.is_empty() {
             emit_branch_badges_wrapped(
@@ -161,8 +156,8 @@ fn emit_metadata_top(
     });
 }
 
-/// Stacks the parent-commit label above wrapped rows of parent hash chips so borders never collide.
-fn emit_parent_chips_stacked(
+/// Emits subtle inline parent links (no filled blue box) inside one compact details row.
+fn emit_parent_links_inline(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     details: &CommitDetails,
@@ -177,42 +172,38 @@ fn emit_parent_chips_stacked(
     } else {
         tr("git-details-parents-one")
     };
-    writer.text_styled(node.child(1), context.styles.text.dim, &label);
-    let shown = details.parents.len().min(MAX_DISPLAYED_PARENTS);
-    let overflow = details.parents.len().saturating_sub(shown);
-    for (row_idx, chunk) in details.parents[..shown].chunks(PARENTS_PER_ROW).enumerate() {
-        let row_node = node.child(10 + row_idx as u64);
-        writer.container(row_node, context.styles.shell.frame.fit_row, |writer| {
-            for (offset, parent) in chunk.iter().enumerate() {
-                let index = row_idx * PARENTS_PER_ROW + offset;
-                let chip = row_node.child(index as u64 + 1);
-                let active = index == details.selected_parent_index;
-                let chip_style = if active {
-                    styles.log_chip_active
-                } else {
-                    styles.log_chip
-                };
-                let short: String = parent.as_str().chars().take(7).collect();
-                writer.begin_container(chip, chip_style);
-                writer.on_click(context.routes.git_log_select_parent.bind(index as u64));
-                writer.text_styled(
-                    chip.child(1),
-                    if active {
-                        context.styles.text.accent
-                    } else {
-                        context.styles.text.muted
-                    },
-                    &short,
-                );
-                writer.end();
-            }
-            if overflow > 0 && row_idx == (shown.saturating_sub(1) / PARENTS_PER_ROW) {
-                let badge = row_node.child(99);
-                let more = format!("+{overflow}");
-                writer.text_styled(badge, context.styles.text.dim, &more);
-            }
-        });
-    }
+    writer.container(node, context.styles.shell.frame.fit_row, |writer| {
+        writer.text_styled(node.child(1), context.styles.text.dim, &label);
+        let shown = details.parents.len().min(MAX_DISPLAYED_PARENTS);
+        let overflow = details.parents.len().saturating_sub(shown);
+        for (row_idx, chunk) in details.parents[..shown].chunks(PARENTS_PER_ROW).enumerate() {
+            let row_node = node.child(10 + row_idx as u64);
+            writer.container(row_node, context.styles.shell.frame.fit_row, |writer| {
+                for (offset, parent) in chunk.iter().enumerate() {
+                    let index = row_idx * PARENTS_PER_ROW + offset;
+                    let link = row_node.child(index as u64 + 1);
+                    let active = index == details.selected_parent_index;
+                    let short: String = parent.as_str().chars().take(7).collect();
+                    writer.begin_container(link, styles.log_parent_link);
+                    writer.on_click(context.routes.git_log_select_parent.bind(index as u64));
+                    writer.text_styled(
+                        link.child(1),
+                        if active {
+                            context.styles.text.accent
+                        } else {
+                            context.styles.text.muted
+                        },
+                        &short,
+                    );
+                    writer.end();
+                }
+                if overflow > 0 && row_idx == (shown.saturating_sub(1) / PARENTS_PER_ROW) {
+                    let more = format!("+{overflow}");
+                    writer.text_styled(row_node.child(99), context.styles.text.dim, &more);
+                }
+            });
+        }
+    });
 }
 
 /// Renders containing branch labels cleanly on their own row separated from parent chips.

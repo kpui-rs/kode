@@ -2,12 +2,12 @@
 
 //! WP-E4 Git Log extensions: dual placement, 300ms filter debounce, doubling prefetch, and hover state.
 
-use kode_git::{
-    CommitHandle, FilterDebouncer, GraphEdgeKey, INITIAL_LOG_BATCH, next_doubling_batch,
-    should_prefetch_more,
-};
+use kode_git::{CommitHandle, FilterDebouncer, GitRefKind, GraphEdgeKey, INITIAL_LOG_BATCH};
 
 use super::GitLogController;
+use super::p9w4_helpers::{
+    ref_group_bit, ref_group_collapse_payload, ref_group_from_collapse_payload,
+};
 
 /// Graph row and chrome heights derived from `chrome::tokens`.
 pub(crate) use crate::workbench_app::chrome::tokens::{
@@ -23,13 +23,19 @@ pub(crate) enum LogPlacement {
     #[default]
     BottomPanel,
     /// Migrated into a primary editor tab preserving selection, filter, and scroll offset.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Toggled when ToEditor route lands"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Toggled when ToEditor route lands")
+    )]
     EditorTab,
 }
 
 impl LogPlacement {
     /// Toggles between `BottomPanel` and `EditorTab`.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called when ToEditor route lands"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Called when ToEditor route lands")
+    )]
     #[must_use]
     pub(crate) const fn toggled(self) -> Self {
         match self {
@@ -48,6 +54,7 @@ pub(super) struct WpE4State {
     pub(super) hovered_edge: Option<GraphEdgeKey>,
     pub(super) overflow_ref_popover: Option<(CommitHandle, Vec<String>)>,
     pub(super) standalone_diff_sides: Option<(String, String)>,
+    pub(super) collapsed_ref_groups: u8,
 }
 
 impl Default for WpE4State {
@@ -59,11 +66,27 @@ impl Default for WpE4State {
             hovered_edge: None,
             overflow_ref_popover: None,
             standalone_diff_sides: None,
+            collapsed_ref_groups: 0,
         }
     }
 }
 
 impl GitLogController {
+    /// Returns the stable collapse bit for one ref group.
+    pub(crate) const fn ref_group_bit(kind: GitRefKind) -> u8 {
+        ref_group_bit(kind)
+    }
+
+    /// Encodes one collapsible ref group as a route payload inside the reserved sentinel range.
+    pub(crate) const fn ref_group_collapse_payload(kind: GitRefKind) -> u64 {
+        ref_group_collapse_payload(kind)
+    }
+
+    /// Decodes a sentinel route payload back into its ref group.
+    pub(crate) const fn ref_group_from_collapse_payload(raw: u64) -> Option<GitRefKind> {
+        ref_group_from_collapse_payload(raw)
+    }
+
     /// Computes how many commit rows fit in `available_height_px` without any artificial 8-row cap.
     #[must_use]
     pub(crate) fn visible_graph_rows_for(available_height_px: f32) -> usize {
@@ -85,14 +108,20 @@ impl GitLogController {
     }
 
     /// Migrates Git Log between bottom dock and editor tab while keeping state intact.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called when ToEditor route lands"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Called when ToEditor route lands")
+    )]
     pub(crate) fn toggle_placement(&mut self) -> LogPlacement {
         self.e4.placement = self.e4.placement.toggled();
         self.e4.placement
     }
 
     /// Returns the active next doubling batch size (`500 -> 1000 -> ... -> 20_000`).
-    #[allow(dead_code, reason = "Read by async doubling-prefetch driver once wired")]
+    #[allow(
+        dead_code,
+        reason = "Read by async doubling-prefetch driver once wired"
+    )]
     #[must_use]
     pub(crate) const fn next_batch_size(&self) -> usize {
         self.e4.next_batch_size
@@ -106,7 +135,10 @@ impl GitLogController {
     }
 
     /// Executes the debounced text filter once `LOG_FILTER_DEBOUNCE_MS` has elapsed.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Polled by async service loop once WP-E1 merges"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Polled by async service loop once WP-E1 merges")
+    )]
     pub(crate) fn poll_filter_debounce(&mut self, now_ms: u64) -> Option<Result<(), String>> {
         let (_generation, query) = self.e4.debouncer.poll_due(now_ms)?;
         Some(self.set_text_filter(&query))
@@ -118,35 +150,47 @@ impl GitLogController {
         self.set_text_filter(query)
     }
 
-    /// Prefetches the next doubling page when scroll position enters `LOG_PREFETCH_ROWS` of tail.
-    pub(crate) fn maybe_prefetch_more(&mut self, visible_rows: usize) -> Result<bool, String> {
-        let loaded = self.paginator.commits().len();
-        if !should_prefetch_more(
-            self.graph_scroll_offset,
-            visible_rows,
-            loaded,
-            self.paginator.has_more(),
-        ) {
-            return Ok(false);
+    /// Scrolls the commit graph viewport and triggers non-blocking tail prefetch.
+    pub(crate) fn scroll_graph(&mut self, delta: isize) {
+        let max_offset = self.paginator.commits().len().saturating_sub(1);
+        let next = self.graph_scroll_offset.saturating_add_signed(delta);
+        self.graph_scroll_offset = next.min(max_offset);
+        if delta > 0 {
+            let _ = self.maybe_prefetch_more(Self::default_page_rows());
         }
-        self.e4.next_batch_size = next_doubling_batch(self.e4.next_batch_size);
-        self.load_more()?;
-        Ok(true)
+    }
+
+    /// Triggers background prefetch when scrolling enters `LOG_PREFETCH_ROWS` of tail.
+    pub(crate) fn maybe_prefetch_more(&mut self, visible_rows: usize) -> bool {
+        self.maybe_prefetch_more_async(visible_rows)
+    }
+
+    /// Toggles collapse state for one left refs group bit.
+    pub(crate) fn toggle_ref_group(&mut self, kind: GitRefKind) {
+        let bit = Self::ref_group_bit(kind);
+        self.e4.collapsed_ref_groups ^= bit;
+    }
+
+    /// Returns the bitmask of collapsed ref groups.
+    pub(crate) const fn collapsed_ref_groups(&self) -> u8 {
+        self.e4.collapsed_ref_groups
     }
 
     /// Records the hovered graph edge for `1.0 -> 2.2px` highlighting and `0.35` dim fade.
-    #[allow(dead_code, reason = "Called by pointer hover handler once canvas hit-testing lands")]
+    #[allow(
+        dead_code,
+        reason = "Called by pointer hover handler once canvas hit-testing lands"
+    )]
     pub(crate) fn set_hovered_edge(&mut self, edge: Option<GraphEdgeKey>) {
         self.e4.hovered_edge = edge;
     }
 
     /// Toggles the `+N` merged-ref overflow popover for a commit row.
-    #[allow(dead_code, reason = "Called by +N badge route once wired in messages.rs")]
-    pub(crate) fn toggle_overflow_ref_popover(
-        &mut self,
-        handle: CommitHandle,
-        refs: Vec<String>,
-    ) {
+    #[allow(
+        dead_code,
+        reason = "Called by +N badge route once wired in messages.rs"
+    )]
+    pub(crate) fn toggle_overflow_ref_popover(&mut self, handle: CommitHandle, refs: Vec<String>) {
         if self
             .e4
             .overflow_ref_popover
@@ -163,7 +207,7 @@ impl GitLogController {
     pub(super) fn head_branch_name(&self) -> Option<String> {
         self.refs
             .iter()
-            .find(|r| r.kind == kode_git::GitRefKind::Local && r.is_current)
+            .find(|r| r.kind == GitRefKind::Local && r.is_current)
             .map(|r| r.name.clone())
     }
 }
