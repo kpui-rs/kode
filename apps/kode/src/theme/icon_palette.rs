@@ -71,6 +71,15 @@ mod tests {
             assert_eq!(variant_for_tokens(&tokens), variant_for_preset(preset));
             let palette = palette_for_preset(preset);
             assert_ne!(palette.sheet, Color::TRANSPARENT);
+            let folder_body = palette.folder_body.to_rgba8_premul();
+            assert!(
+                folder_body[2] >= folder_body[0],
+                "{preset:?} folder fill must stay cool slate, not warm yellow"
+            );
+            assert!(
+                u16::from(folder_body[2]) - u16::from(folder_body[0]) <= 32,
+                "{preset:?} folder fill must remain a muted slate tone"
+            );
         }
     }
 }

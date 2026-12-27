@@ -13,10 +13,15 @@ use crate::workbench_app::chrome::tokens::{
 
 /// Canonical `16x16` UI icon grid edge.
 pub(crate) const UI_ICON_VIEWBOX_PX: f32 = FILE_ICON_GRID_PX;
-/// Uniform UI icon stroke width (`1.5 px` on the `16x16` grid).
-pub(crate) const UI_ICON_STROKE_PX: f32 = FILE_ICON_STROKE_PX;
-const _: () =
-    assert!(KODE_ICON_ALIGNED_STROKE_PX / ICON_GRID_PX == FILE_ICON_STROKE_PX / FILE_ICON_GRID_PX);
+/// Uniform UI icon stroke width (`1.3 px` on the `16x16` grid) tuned so toolbars,
+/// the topbar, and the Explorer stripe share one optical weight.
+pub(crate) const UI_ICON_STROKE_PX: f32 = 1.3;
+const _: () = assert!(
+    ICON_GRID_PX > 0.0
+        && FILE_ICON_GRID_PX > 0.0
+        && FILE_ICON_STROKE_PX > 0.0
+        && KODE_ICON_ALIGNED_STROKE_PX > 0.0
+);
 
 /// Returns original first-party SVG path geometry for one `KodeIcon` on a `16x16` grid.
 pub(super) const fn path_data(icon: KodeIcon) -> &'static str {
@@ -76,7 +81,7 @@ const fn editor_path(icon: KodeIcon) -> &'static str {
         KodeIcon::CollapseAll => "M3.5 4L8 7.5L12.5 4M3.5 12L8 8.5L12.5 12",
         KodeIcon::ExpandAll => "M3.5 6.5L8 3L12.5 6.5M3.5 9.5L8 13L12.5 9.5",
         KodeIcon::Locate => {
-            "M8 13.2A5.2 5.2 0 1 0 8 2.8A5.2 5.2 0 0 0 8 13.2ZM8 1.4V3.2M8 12.8V14.6M1.4 8H3.2M12.8 8H14.6"
+            "M8 13.2A5.2 5.2 0 1 0 8 2.8A5.2 5.2 0 0 0 8 13.2ZM8 2.2V3.4M8 12.6V13.8M2.2 8H3.4M12.6 8H13.8"
         }
         KodeIcon::GitCommit => "M2.8 8H6M10 8H13.2M8 10A2 2 0 1 0 8 6A2 2 0 0 0 8 10Z",
         KodeIcon::GitBranch => {

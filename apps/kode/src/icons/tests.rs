@@ -15,7 +15,7 @@ use kpui::render::{
 };
 
 use super::file_icons::{EntryKind, FileIconKind, classify_entry_icon};
-use super::palette::IconVariant;
+use super::palette::{IconPalette, IconVariant};
 use super::theme::IconThemeId;
 use super::{KodeAssetSource, KodeIcon};
 
@@ -84,7 +84,7 @@ fn all_kode_icons_resolve_and_rasterize_across_dpi() {
             .unwrap_or_else(|| panic!("missing UI icon {icon:?}"));
         assert_eq!(data.color_mode(), IconColorMode::MonochromeTint);
         assert_eq!(data.viewbox(), [16.0, 16.0]);
-        assert!((1.25..=1.5).contains(&data.stroke_width()));
+        assert!((1.25..=1.35).contains(&data.stroke_width()));
         assert!(!data.paths().is_empty());
         assert!(data.paths()[0].starts_with('M'));
         for (scale, side) in DPI_TARGETS {
@@ -168,6 +168,64 @@ fn representative_icons_are_true_polychrome_with_multiple_rgb_colors() {
             );
         }
     }
+}
+
+/// Generic Dark folders must read as calm cool slate, never saturated yellow blocks.
+#[test]
+fn generic_dark_folder_pixels_stay_within_muted_cool_slate_bounds() {
+    let palette = IconPalette::dark();
+    for color in [
+        palette.folder_tab,
+        palette.folder_body,
+        palette.folder_front,
+        palette.folder_hi,
+    ] {
+        let [r, g, b, a] = color.to_rgba8_premul();
+        assert_eq!(a, 255);
+        assert!(b >= r, "folder token must stay cool: {r},{g},{b}");
+        assert!(
+            u16::from(b) - u16::from(r) <= 32,
+            "folder token is too warm/saturated: {r},{g},{b}"
+        );
+        assert!(
+            u16::from(r) <= u16::from(g) + 8,
+            "folder token must not tilt yellow: {r},{g},{b}"
+        );
+    }
+    let key = IconThemeId::Seti.asset_key_for(FileIconKind::Folder, IconVariant::Dark);
+    let data = KodeAssetSource
+        .resolve_icon(key)
+        .unwrap_or_else(|| panic!("missing dark generic folder icon"));
+    let descriptor = data
+        .layered_descriptor()
+        .unwrap_or_else(|| panic!("dark folder missing layered descriptor"));
+    let image = rasterize_layered_icon(descriptor, 32)
+        .unwrap_or_else(|error| panic!("dark folder raster failed: {error}"));
+    let mut visible = 0_usize;
+    for pixel in image.pixels().chunks_exact(4) {
+        let alpha = u32::from(pixel[3]);
+        if alpha < 220 {
+            continue;
+        }
+        let r = u32::from(pixel[0]) * 255 / alpha;
+        let g = u32::from(pixel[1]) * 255 / alpha;
+        let b = u32::from(pixel[2]) * 255 / alpha;
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        assert!(
+            max - min <= 48,
+            "dark folder pixel is too saturated: {r},{g},{b}"
+        );
+        assert!(
+            r <= b + 12 && r <= g + 12,
+            "dark folder pixel must not read yellow: {r},{g},{b}"
+        );
+        visible += 1;
+    }
+    assert!(
+        visible > 100,
+        "dark folder rasterized too few opaque pixels"
+    );
 }
 
 /// Verifies all 12 special folder names classify to exact closed and open variants.

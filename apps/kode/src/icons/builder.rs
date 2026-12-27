@@ -115,10 +115,13 @@ pub(super) fn descriptor(layers: Vec<IconLayer>) -> LayeredIconDescriptor {
 }
 
 /// Shared three-layer folded-corner document sheet used by language and repo file icons.
+///
+/// Geometry keeps a uniform `1.5px` optical margin on the vertical axis and a calmer
+/// `2.6px` side margin so sheet icons never crowd the Explorer row bounds.
 pub(super) fn sheet_base(palette: &IconPalette) -> Vec<IconLayer> {
     vec![
-        frect(2.5, 1.4, 11.0, 13.2, 1.9, palette.sheet),
-        srect(2.5, 1.4, 11.0, 13.2, 1.9, 0.75, palette.sheet_edge),
-        poly(&[[9.7, 1.4], [13.5, 5.2], [9.7, 5.2]], palette.sheet_fold),
+        frect(2.6, 1.5, 10.8, 13.0, 1.8, palette.sheet),
+        srect(2.6, 1.5, 10.8, 13.0, 1.8, 0.75, palette.sheet_edge),
+        poly(&[[9.5, 1.5], [13.4, 5.4], [9.5, 5.4]], palette.sheet_fold),
     ]
 }
