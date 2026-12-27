@@ -24,6 +24,9 @@ pub(super) fn try_handle_w8_event(
     state: &mut WorkbenchState,
     event: &PlatformEvent,
 ) -> Option<bool> {
+    if let Some(handled) = super::overlay_dispatch::try_handle_topmost_overlay(state, event) {
+        return Some(handled);
+    }
     match event {
         PlatformEvent::FolderDialogResult {
             window,
@@ -92,27 +95,10 @@ pub(super) fn try_handle_w8_event(
     }
 }
 
-/// Dismisses the topmost active modal, prompt, popup, or Settings overlay.
+/// Dismisses only the single topmost active modal, prompt, popup, or Settings overlay.
 pub(crate) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
-    if let Ok(mut controller) = state.controller.try_borrow_mut()
-        && controller.pending_close_report().is_some()
-    {
-        controller.cancel_pending_close();
-        return true;
-    }
-    if state.shell.new_entry_prompt.take().is_some() {
-        return true;
-    }
-    let mut changed = false;
-    if state.shell.open_popup.take().is_some() {
-        changed = true;
-    }
-    if state.shell.overflow_zone.take().is_some() {
-        changed = true;
-    }
-    if state.shell.w6.tab_menu.is_open() {
-        state.shell.w6.tab_menu.close();
-        changed = true;
+    if let Some(overlay) = super::overlay_dispatch::resolve_topmost(state) {
+        return super::overlay_dispatch::dismiss_overlay(state, overlay);
     }
     let had_hover = state.shell.w6.explorer_drag_hover.take().is_some();
     let had_drag = state
@@ -125,48 +111,7 @@ pub(crate) fn dismiss_overlays(state: &mut WorkbenchState) -> bool {
             }
             active
         });
-    if had_hover || had_drag {
-        return true;
-    }
-    if state.shell.w6.explorer_menu_target.take().is_some() {
-        changed = true;
-    }
-    if state.shell.w6.explorer_rename_prompt.take().is_some() {
-        changed = true;
-    }
-    if state.shell.w6.explorer_trash_confirm.take().is_some() {
-        changed = true;
-    }
-    if state.shell.w6.quick_open.open {
-        state.shell.w6.quick_open.close();
-        changed = true;
-    }
-    if state.shell.w6.floating_picker.recorder.active {
-        state.shell.w6.floating_picker.recorder.active = false;
-        changed = true;
-    }
-    if state.shell.w6.floating_picker.open {
-        state.shell.w6.floating_picker.open = false;
-        changed = true;
-    }
-    if state.shell.w6.find_in_files_open {
-        state.shell.w6.find_in_files_open = false;
-        changed = true;
-    }
-    if state.shell.w6.rebase_dialog.take().is_some() {
-        changed = true;
-    }
-    if state.shell.settings_open {
-        crate::workbench_app::messages::settings_h3::settings_draft::cancel(state);
-        changed = true;
-    }
-    if super::chrome_shortcuts::dismiss_top_w10_overlay(state) {
-        changed = true;
-    }
-    if super::diff_lsp_events::dismiss_top_w9_overlay(state) {
-        changed = true;
-    }
-    changed
+    had_hover || had_drag
 }
 
 /// Routes keyboard events for Explorer rename/trash dialogs, Quick Open, and Search inputs.

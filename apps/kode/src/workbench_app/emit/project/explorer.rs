@@ -9,7 +9,7 @@ use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 use super::super::common::{RenderContext, git_style, key};
 use crate::explorer::is_dirty_status;
 
-use crate::theme::metrics::{LEFT_DOCK, TREE_ROW as ROW_HEIGHT_PX};
+use crate::theme::metrics::{LEFT_DOCK, TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
 use crate::workbench_app::chrome::tokens::{INDENT_RAIL_WIDTH_PX, INDENT_SPACER_WIDTH_PX};
 const MAX_INDENT_DEPTH: u16 = 12;
 
@@ -205,7 +205,7 @@ fn emit_row(
             let node = row_node.child(2);
             writer.begin_container(node, context.styles.shell.controls.header_icon_button);
             if let Ok(geometry) = LayoutOverride::new_checked(
-                18.0, ROW_HEIGHT_PX, 0.0, 0.0,
+                TREE_INDENT, ROW_HEIGHT_PX, 0.0, 0.0,
                 LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
             ) {
                 writer.set_layout_override(geometry);
@@ -217,6 +217,9 @@ fn emit_row(
         }
         writer.icon_source(row_node.child(3), entry_icon_src, entry_icon_style);
         writer.text_styled(row_node.child(4), label_style, &row.label);
+        if let Some(path) = root_row_display_path(context, row) {
+            writer.text_styled(row_node.child(7), context.styles.text.dim, &path);
+        }
         super::super::common::spacer(writer, context, row_node.child(6));
         emit_row_git_indicator(writer, context, row_node, row);
     });
@@ -287,6 +290,46 @@ fn emit_indent_guides(
         }
         writer.end();
     }
+}
+
+/// Returns the cleaned, dimmed workspace path rendered beside a depth-0 root folder row.
+fn root_row_display_path(context: &RenderContext<'_>, row: &crate::explorer::ExplorerRow) -> Option<String> {
+    root_row_display_path_parts(row.depth, &row.path, context.workspace_root)
+}
+
+/// Resolves a root-row display path without exposing Windows verbatim prefixes to the UI.
+fn root_row_display_path_parts(depth: u16, row_path: &str, workspace_root: &str) -> Option<String> {
+    if depth != 0 {
+        return None;
+    }
+    let raw = if row_path.is_empty() { workspace_root } else { row_path };
+    let cleaned = strip_windows_verbatim_prefix(raw);
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+/// Removes `\\?\` / `//?/` verbatim prefixes from a display-only workspace path.
+fn strip_windows_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = strip_ascii_prefix(path, r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = strip_ascii_prefix(path, "//?/UNC/") {
+        return format!("//{rest}");
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        return rest.to_owned();
+    }
+    if let Some(rest) = path.strip_prefix("//?/") {
+        return rest.to_owned();
+    }
+    path.to_owned()
+}
+
+/// Matches an ASCII path prefix without treating UNC casing as significant.
+fn strip_ascii_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = path.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| path.get(prefix.len()..))
+        .flatten()
 }
 
 /// Emits a file badge or upward-propagated parent directory dirty blue dot `•`.
@@ -371,6 +414,26 @@ mod tests {
         assert_eq!(classify_entry_icon("pom.xml", EntryKind::File), FileIconKind::Html);
         assert_eq!(classify_entry_icon(".gitignore", EntryKind::File), FileIconKind::Git);
         assert_eq!(classify_entry_icon("LICENSE", EntryKind::File), FileIconKind::License);
+    }
+
+    #[test]
+    fn explorer_root_rows_show_cleaned_workspace_path_only_at_depth_zero() {
+        assert_eq!(
+            root_row_display_path_parts(0, "", r"\\?\C:\kong\kode"),
+            Some(r"C:\kong\kode".to_owned())
+        );
+        assert_eq!(
+            root_row_display_path_parts(0, "//?/C:/kong/kode", r"C:\primary"),
+            Some("C:/kong/kode".to_owned())
+        );
+        assert_eq!(root_row_display_path_parts(1, "src", r"C:\kong\kode"), None);
+        assert!(!strip_windows_verbatim_prefix(r"\\?\C:\kong\kode").contains(r"\\?\"));
+    }
+
+    #[test]
+    fn explorer_rows_use_idea_22px_compact_metrics() {
+        assert!((ROW_HEIGHT_PX - 22.0).abs() < f32::EPSILON);
+        assert!((TREE_INDENT - 16.0).abs() < f32::EPSILON);
     }
 
     #[test]

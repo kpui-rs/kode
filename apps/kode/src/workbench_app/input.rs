@@ -26,8 +26,8 @@ mod dialog_events;
 pub(crate) mod diff_lsp_events;
 mod explorer_filter;
 pub(crate) mod explorer_view;
+mod overlay_dispatch;
 mod wheel;
-
 #[cfg(test)]
 pub(crate) use self::dialog_events::dismiss_overlays;
 pub(crate) use self::editor::{
@@ -50,7 +50,6 @@ const MOD_SHIFT: u16 = 1;
 const MOD_CONTROL: u16 = 2;
 const MOD_ALT: u16 = 4;
 const MOD_META: u16 = 8;
-
 const VK_BACK: u32 = 0x08;
 const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
@@ -69,7 +68,6 @@ const VK_S: u32 = 0x53;
 const VK_OEM_COMMA: u32 = 0xBC;
 const PAGE_STEP_LINES: i64 = 24;
 const DEFAULT_TAB_SPACES: u8 = 4;
-
 /// Applies platform event to workbench state and returns whether re-emit is required.
 pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout) && chrome_shortcuts::poll_w10_idle(state);
@@ -77,7 +75,12 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
     handle_platform_event_without_w9(state, event) || w10_idle
 }
 /// Dispatches non-Wave-9 events (after W9 already ran once).
-pub(super) fn handle_platform_event_without_w9(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
+#[allow(clippy::too_many_lines, reason = "Flat platform event dispatch with topmost overlay gate")]
+pub(super) fn handle_platform_event_without_w9(
+    state: &mut WorkbenchState,
+    event: &PlatformEvent,
+) -> bool {
+    if let Some(handled) = overlay_dispatch::try_handle_topmost_overlay(state, event) { return handled; }
     if let Some((rebuild, _)) = chrome_shortcuts::try_handle_w10_event(state, None, event) { return rebuild; }
     if let Some(handled) = ime::try_handle_ime_event(state, None, event) { return handled; }
     if let Some(handled) = dialog_events::try_handle_w8_event(state, event) { return handled; }
@@ -162,25 +165,17 @@ pub(super) fn handle_platform_event_without_w9(state: &mut WorkbenchState, event
 
 /// Returns whether the native close negotiation dialog currently owns topmost focus.
 fn has_pending_close(state: &WorkbenchState) -> bool {
-    state
-        .controller
-        .try_borrow()
-        .is_ok_and(|c| c.pending_close_report().is_some())
+    state.controller.try_borrow().is_ok_and(|c| c.pending_close_report().is_some())
 }
 
 /// Returns whether the active document currently shows the Diff toolbar.
 fn diff_toolbar_active(state: &WorkbenchState) -> bool {
-    state
-        .controller
-        .try_borrow()
-        .is_ok_and(|c| c.is_diff_toolbar_active())
+    state.controller.try_borrow().is_ok_and(|c| c.is_diff_toolbar_active())
 }
 
 fn terminal_owns_input(state: &WorkbenchState) -> bool {
     state.shell.active_input == ActiveInput::Terminal
-        && state
-            .shell
-            .is_panel_effectively_visible(PanelId::Terminal, diff_toolbar_active(state))
+        && state.shell.is_panel_effectively_visible(PanelId::Terminal, diff_toolbar_active(state))
 }
 
 /// Returns whether any blocking modal or popup currently owns keyboard focus.
@@ -193,12 +188,12 @@ fn has_blocking_overlay(state: &WorkbenchState) -> bool {
         || state.shell.w6.floating_picker.open
         || state.shell.w6.find_in_files_open
         || state.shell.w6.rebase_dialog.is_some()
-        || state.shell.w6.tab_menu.is_open()
-        || state.shell.w6.explorer_menu_target.is_some()
+        || state.shell.w6.tab_menu.is_open()        || state.shell.w6.explorer_menu_target.is_some()
         || state.shell.w6.explorer_rename_prompt.is_some()
         || state.shell.w6.explorer_trash_confirm.is_some()
         || state.w10.shortcuts_modal.is_open()
         || state.w10.stripe_menu.is_open()
+        || state.shell.plugin_gui.consent_dialog_open
         || has_pending_close(state)
 }
 
