@@ -1,0 +1,76 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Maps Kode's 8 built-in theme presets onto Dark/Light/High-Contrast icon palettes.
+
+use kpui::prelude::Color;
+
+use super::kode_themes::{KodeThemeId, KodeThemeTokens};
+use crate::icons::palette::{IconPalette, IconVariant};
+
+/// Returns the icon variant matching one built-in Kode theme preset.
+pub(crate) const fn variant_for_preset(preset: KodeThemeId) -> IconVariant {
+    match preset {
+        KodeThemeId::Dark | KodeThemeId::Midnight | KodeThemeId::Slate => IconVariant::Dark,
+        KodeThemeId::ContrastDark => IconVariant::HighContrastDark,
+        KodeThemeId::Light | KodeThemeId::Paper | KodeThemeId::Mist => IconVariant::Light,
+        KodeThemeId::ContrastLight => IconVariant::HighContrastLight,
+    }
+}
+
+/// Returns the icon variant for derived tokens, preserving polarity and contrast intent.
+pub(crate) fn variant_for_tokens(raw: &KodeThemeTokens) -> IconVariant {
+    let dark = raw.dark;
+    match (dark, is_high_contrast(raw)) {
+        (true, false) => IconVariant::Dark,
+        (true, true) => IconVariant::HighContrastDark,
+        (false, false) => IconVariant::Light,
+        (false, true) => IconVariant::HighContrastLight,
+    }
+}
+
+/// Returns the full `IconPalette` tokens for one built-in Kode theme preset.
+pub(crate) const fn palette_for_preset(preset: KodeThemeId) -> IconPalette {
+    IconPalette::for_variant(variant_for_preset(preset))
+}
+
+/// Returns the full `IconPalette` tokens derived from arbitrary theme tokens.
+pub(crate) fn palette_for_tokens(raw: &KodeThemeTokens) -> IconPalette {
+    IconPalette::for_variant(variant_for_tokens(raw))
+}
+
+/// Detects Kode's two accessibility presets from their pure-ink contrast anchors.
+pub(crate) fn is_high_contrast(raw: &KodeThemeTokens) -> bool {
+    if raw.dark {
+        raw.ident == Color::WHITE
+    } else {
+        raw.text == Color::BLACK
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies all 8 presets map to the expected polarity/contrast icon palette.
+    #[test]
+    fn all_presets_cover_dark_light_and_high_contrast_palettes() {
+        assert_eq!(variant_for_preset(KodeThemeId::Dark), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::Slate), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::Paper), IconVariant::Light);
+        assert_eq!(
+            variant_for_preset(KodeThemeId::ContrastDark),
+            IconVariant::HighContrastDark
+        );
+        assert_eq!(
+            variant_for_preset(KodeThemeId::ContrastLight),
+            IconVariant::HighContrastLight
+        );
+        for preset in KodeThemeId::ALL {
+            let tokens = preset.tokens();
+            assert_eq!(variant_for_tokens(&tokens), variant_for_preset(preset));
+            let palette = palette_for_preset(preset);
+            assert_ne!(palette.sheet, Color::TRANSPARENT);
+        }
+    }
+}

@@ -8,6 +8,8 @@ use std::sync::Arc;
 use kpui::kit::{ThemeColor, ThemeTokenId, mix, with_alpha};
 use kpui::prelude::{Color, Palette};
 
+use crate::icons::palette::IconPalette;
+
 use super::kode_theme_presets::{
     ansi_dark, ansi_light, kode_contrast_dark_tokens, kode_contrast_light_tokens, kode_dark_tokens,
     kode_light_tokens, kode_midnight_tokens, kode_mist_tokens, kode_paper_tokens,
@@ -215,6 +217,7 @@ pub(crate) struct KodeThemeTokens {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KodePalette {
     pub(crate) raw: KodeThemeTokens,
+    pub(crate) icon_palette: IconPalette,
     pub(crate) tab_fill: Color,
     pub(crate) tab_edge: Color,
     pub(crate) group_bg: Color,
@@ -244,6 +247,8 @@ impl KodePalette {
         let ink = if dark { Color::WHITE } else { Color::BLACK };
         let card = raw.card;
         let del_text = if dark { DELETED_DARK } else { DELETED_LIGHT };
+        let icon_palette = super::icon_palette::palette_for_tokens(&raw);
+        crate::icons::theme::set_active_variant(super::icon_palette::variant_for_tokens(&raw));
         let diff_del = DiffShade {
             mark: mix(raw.git_del, card, if dark { 0.75 } else { 0.62 }),
             ..DiffShade::from_base(del_text, card, dark)
@@ -251,6 +256,7 @@ impl KodePalette {
         let sel_inactive_base = mix(ink, card, if dark { 0.12 } else { 0.08 });
         Self {
             raw,
+            icon_palette,
             tab_fill: mix(raw.accent_fill, card, if dark { 0.24 } else { 0.10 }),
             tab_edge: mix(raw.accent_fill, card, if dark { 0.60 } else { 0.45 }),
             group_bg: mix(ink, card, if dark { 0.035 } else { 0.030 }),
@@ -338,6 +344,11 @@ impl KodePalette {
         let mut palette = self.to_kpui_theme_color().to_palette();
         let _ = palette.set(ThemeTokenId::BACKGROUND, self.raw.frame);
         palette
+    }
+
+    /// Returns the icon color tokens harmonized with this theme palette.
+    pub(crate) const fn icon_palette(&self) -> IconPalette {
+        self.icon_palette
     }
 }
 

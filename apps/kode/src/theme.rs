@@ -4,6 +4,7 @@
 //! Kode v5 design-system metrics, 8 externalized JSONC themes, catalog, and hot-reload watcher.
 
 pub(crate) mod compat_colors;
+pub(crate) mod icon_palette;
 pub(crate) mod kode_theme_json;
 pub(crate) mod kode_theme_presets;
 pub(crate) mod kode_themes;

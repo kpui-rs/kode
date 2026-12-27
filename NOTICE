@@ -32,3 +32,11 @@ projects:
 - **Seti UI** (https://github.com/jesseweed/seti-ui) — file-type icon motif conventions (**MIT License**)
 - **Lucide** (https://github.com/lucide-icons/lucide) — open linear stroke icon proportions (**ISC License**)
 - **VS Code Codicons** (https://github.com/microsoft/vscode-codicons) — IDE/workbench geometric symbol conventions (**CC-BY-4.0**)
+
+### First-Party Original Layered Vector Icon Set
+All multi-color layered vector icon geometry in `apps/kode/src/icons/` (`palette.rs`,
+`folder_icons.rs`, `file_icons_lang.rs`, `file_icons_repo.rs`, and `ui_icons.rs`) is original
+first-party work authored for Kode under `GPL-3.0-or-later`. No third-party copyrighted icon
+assets (including JetBrains, IntelliJ IDEA, or VS Code icon SVG files) are redistributed. The
+geometric compositions, badge motifs, and palette tokens are built exclusively from Kode's own
+bounded `LayeredPrimitive` shapes and monochrome SVG paths.

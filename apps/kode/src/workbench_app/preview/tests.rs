@@ -262,11 +262,22 @@ fn wp_h4_open_file_routed_opens_bmp_without_utf8_error() {
         .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(file_id))
         .unwrap_or_else(|e| panic!("OpenFile failed: {e}"));
     let plan = session.runtime.frame_plan();
-    assert_eq!(plan.retained_sprites().len(), 1);
-    assert_eq!(plan.sprite_instances().len(), 1);
-    assert_eq!(plan.sprite_instances()[0].atlas_uv, [0.0, 0.0, 1.0, 1.0]);
-    let bounds = plan.sprite_instances()[0].bounds;
-    assert_eq!((bounds[2], bounds[3]), (8.0, 8.0));
+    let image_sprites: Vec<_> = plan
+        .retained_sprites()
+        .iter()
+        .filter(|sprite| sprite.flags & (1 << 31) == 0)
+        .collect();
+    assert_eq!(image_sprites.len(), 1);
+    let image_instance = plan
+        .sprite_instances()
+        .iter()
+        .find(|instance| (instance.bounds[2], instance.bounds[3]) == (8.0, 8.0))
+        .unwrap_or_else(|| panic!("missing 8x8 preview image sprite"));
+    assert_eq!(image_instance.atlas_uv, [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(
+        (image_instance.bounds[2], image_instance.bounds[3]),
+        (8.0, 8.0)
+    );
     let preview_tab = kpui::prelude::NodeKey::from_str("kode/editor/tabbar")
         .child(1)
         .child(997_000);
