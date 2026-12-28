@@ -249,7 +249,7 @@ fn workspace_editor_vim_and_save_workflow_is_revision_consistent() {
     assert_eq!(
         workbench.route_input(&InputEvent {
             key: "i".to_owned(),
-            modifiers: 0,
+            modifiers: 0
         }),
         InputDisposition::Dispatch(CommandId::new("editor.vim.insert"))
     );
@@ -346,6 +346,20 @@ fn git_panel_reports_and_transacts_one_live_hunk() {
     workbench
         .save_active()
         .unwrap_or_else(|error| panic!("document save failed: {error}"));
+    // Save now schedules the Git snapshot + diff off-thread; drive the frame poll to apply it.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (_, changes, hunks, rows) = workbench.git_summary();
+        if changes > 0 && hunks > 0 && rows > 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "background Git snapshot + diff must apply within 30s after save"
+        );
+        let _ = workbench.poll_async_services();
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let (available, changes, hunks, rows) = workbench.git_summary();
     assert!(available);
     assert!(changes > 0);
@@ -379,7 +393,7 @@ fn headless_component_driver_emits_editor_text_from_shared_props() {
         )),
         app,
     )
-        .unwrap_or_else(|error| panic!("headless editor host failed: {error:?}"));
+    .unwrap_or_else(|error| panic!("headless editor host failed: {error:?}"));
     assert!(host.assert_lints().is_ok());
 
     let runtime = host.runtime_mut();

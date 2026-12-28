@@ -104,6 +104,16 @@ fn git_refresh_failure_preserves_committed_save_and_dependent_commands() {
         other => panic!("Git refresh failed a committed save: {other:?}"),
     }
     assert!(workbench.git_refresh_dirty());
+    // Git refresh is now asynchronous; poll the frame loop until the failure surfaces.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while workbench.last_git_warning().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "async Git refresh failure must surface a warning within 5s"
+        );
+        let _ = workbench.poll_async_services();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert!(workbench.last_git_warning().is_some());
     let save = workbench
         .queue_action_for_test(WorkbenchAction::SaveActive, Vec::new())

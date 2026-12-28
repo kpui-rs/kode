@@ -2,8 +2,14 @@
 
 //! Live Git repository and side-by-side diff state for one workbench workspace.
 
+mod async_state;
 pub(crate) mod exec_worker;
 mod porcelain;
+#[cfg(test)]
+mod tests_async;
+pub(crate) use self::async_state::{
+    AsyncDiffResult, CommitJobOutcome, CommitJobResult, CommitMetadata, WakeCallback,
+};
 pub(crate) use self::porcelain::GitRefreshTicket;
 
 use std::collections::BTreeMap;
@@ -11,16 +17,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use kode_buffer::{ByteOffset, TextBuffer};
+use super::i18n::{tr, tr_args};
+use kode_buffer::{ByteOffset, DocumentRevision, TextBuffer};
 use kode_core::i18n::ArgValue;
 use kode_core::workspace::GitFileStatus;
 use kode_git::{
     BranchList, ChangeTreeEntry, CommitPreflightSnapshot, FolderStateSummary, GitCliRepo,
     GitCommitOutcome, GitDiffSnapshot, HunkId, RepoOpState, SharedGitService, SideBySideView,
-    aggregate_folder_states, build_change_entries, detect_repo_op_state, list_branches,
 };
 use kpui::types::DocPx;
-use super::i18n::{tr, tr_args};
 
 /// Maximum buffer size materialized for synchronous worktree Git diffing.
 pub(crate) const MAX_GIT_DIFF_BYTES: u64 = 1024 * 1024;
@@ -53,40 +58,92 @@ pub(crate) struct GitPanel {
     git_gen: u64,
     latest_ticket: u64,
     deferred_commit_metadata: bool,
-    pending_status: Option<Receiver<Result<porcelain::AsyncGitSnapshot, (GitRefreshTicket, String)>>>,
+    pending_status:
+        Option<Receiver<Result<porcelain::AsyncGitSnapshot, (GitRefreshTicket, String)>>>,
+    /// Real UI wake callback retained so coalesced reruns still repaint the interface.
+    pending_wake: Option<WakeCallback>,
+    /// Marker that a background snapshot is in flight (UI shows an "updating" hint, keeps stale).
+    updating: bool,
+    /// Independent revision-tagged active-file diff task.
+    pending_diff: Option<Receiver<Result<AsyncDiffResult, (u64, String)>>>,
+    diff_ticket: u64,
+    active_diff_revision: Option<DocumentRevision>,
+    /// Background verified-commit job result channel (commit runs entirely off the UI thread).
+    pending_commit: Option<Receiver<CommitJobOutcome>>,
 }
 
 impl GitPanel {
     /// Returns the enclosing repository worktree root when a shared service resolved one.
     fn repo_root_dir(&self) -> &std::path::Path {
-        self.service.as_deref().map_or(self.root.as_path(), |s| s.dirs().worktree_root.as_path())
+        self.service
+            .as_deref()
+            .map_or(self.root.as_path(), |s| s.dirs().worktree_root.as_path())
     }
 
     /// Opens the real worktree adapter sharing `service` with `GitLogController`.
-    pub(crate) fn new_with_service(root: impl Into<PathBuf>, service: Option<Arc<SharedGitService>>) -> Self {
+    pub(crate) fn new_with_service(
+        root: impl Into<PathBuf>,
+        service: Option<Arc<SharedGitService>>,
+    ) -> Self {
         let mut panel = Self::new_lazy(root, service);
-        let repo_root = panel.service.as_deref().map(|s| s.dirs().worktree_root.clone())
-            .or_else(|| kode_git::resolve_git_dirs_in_ancestors(&panel.root).ok().map(|d| d.worktree_root));
+        let repo_root = panel
+            .service
+            .as_deref()
+            .map(|s| s.dirs().worktree_root.clone())
+            .or_else(|| {
+                kode_git::resolve_git_dirs_in_ancestors(&panel.root)
+                    .ok()
+                    .map(|d| d.worktree_root)
+            });
         panel.repo = repo_root.and_then(|dir| GitCliRepo::open(&dir).ok());
-        if let Err(error) = panel.refresh() { panel.last_warning = Some(error); }
+        if let Err(error) = panel.refresh() {
+            panel.last_warning = Some(error);
+        }
         panel
     }
 
     /// Creates a pure in-memory panel placeholder with zero Git subprocesses on cold start.
-    pub(crate) fn new_lazy(root: impl Into<PathBuf>, service: Option<Arc<SharedGitService>>) -> Self {
+    pub(crate) fn new_lazy(
+        root: impl Into<PathBuf>,
+        service: Option<Arc<SharedGitService>>,
+    ) -> Self {
         Self {
-            root: root.into(), repo: None, service, branch: String::new(),
-            changed_files: Vec::new(), commit_entries: Vec::new(), folder_summaries: BTreeMap::new(),
-            reviewed_preflight: None, branches: BranchList::default(), repo_op_state: RepoOpState::Normal,
-            diff: None, diff_rows: 0, last_warning: None, git_gen: 1, latest_ticket: 0,
-            deferred_commit_metadata: false, pending_status: None,
+            root: root.into(),
+            repo: None,
+            service,
+            branch: String::new(),
+            changed_files: Vec::new(),
+            commit_entries: Vec::new(),
+            folder_summaries: BTreeMap::new(),
+            reviewed_preflight: None,
+            branches: BranchList::default(),
+            repo_op_state: RepoOpState::Normal,
+            diff: None,
+            diff_rows: 0,
+            last_warning: None,
+            git_gen: 1,
+            latest_ticket: 0,
+            deferred_commit_metadata: false,
+            pending_status: None,
+            pending_wake: None,
+            updating: false,
+            pending_diff: None,
+            diff_ticket: 0,
+            active_diff_revision: None,
+            pending_commit: None,
         }
     }
 
     /// Installs the background-opened repository handle and shared service without blocking.
-    pub(crate) fn set_repo_and_service(&mut self, repo: Option<GitCliRepo>, service: Option<Arc<SharedGitService>>) {
+    pub(crate) fn set_repo_and_service(
+        &mut self,
+        repo: Option<GitCliRepo>,
+        service: Option<Arc<SharedGitService>>,
+    ) {
         self.service = service;
-        if repo.is_none() && self.branch.is_empty() { self.branch = String::from("No repository"); }
+        if repo.is_none() && self.branch.is_empty() {
+            self.branch = String::from("No repository");
+        }
         self.repo = repo;
         // Replay a Commit metadata load requested before background `.git` discovery finished.
         if self.repo.is_some() && std::mem::take(&mut self.deferred_commit_metadata) {
@@ -101,7 +158,9 @@ impl GitPanel {
     }
 
     /// Returns whether a live Git repository handle has been attached.
-    pub(crate) const fn has_repo(&self) -> bool { self.repo.is_some() }
+    pub(crate) const fn has_repo(&self) -> bool {
+        self.repo.is_some()
+    }
 
     /// Lazily captures Commit panel metadata, queuing if hydration has not yet attached a repo.
     pub(crate) fn ensure_commit_metadata_loaded(&mut self) {
@@ -118,7 +177,7 @@ impl GitPanel {
         self.service.as_ref()
     }
 
-    /// Refreshes branch and changed files in ONE `porcelain=v2 -z -b` pass (no second branch spawn).
+    /// Refreshes branch and changed files synchronously (construction-time eager path only).
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
         let root = self.repo_root_dir();
         let (parsed, _) = porcelain::fetch_and_record_status_v2(root, self.service.as_deref())?;
@@ -127,68 +186,6 @@ impl GitPanel {
         self.git_gen = self.git_gen.saturating_add(1);
         self.refresh_commit_metadata();
         Ok(())
-    }
-
-    /// Submits a single-flight non-blocking background Git status refresh tagged with `ticket`.
-    pub(crate) fn request_async_refresh(
-        &mut self,
-        on_done: impl Fn() + Send + 'static,
-    ) -> GitRefreshTicket {
-        if let Some(svc) = self.service.as_deref()
-            && svc.begin_status_read().is_none()
-        {
-            return GitRefreshTicket(self.latest_ticket);
-        }
-        self.latest_ticket = self.latest_ticket.saturating_add(1);
-        let ticket = GitRefreshTicket(self.latest_ticket);
-        if self.repo.is_some() {
-            self.pending_status = porcelain::spawn_async_status(
-                self.repo_root_dir().to_path_buf(),
-                self.service.clone(),
-                ticket,
-                on_done,
-            );
-            if self.pending_status.is_none()
-                && let Some(svc) = self.service.as_deref()
-            {
-                let _ = svc.finish_status_read();
-            }
-        } else if let Some(svc) = self.service.as_deref() {
-            let _ = svc.finish_status_read();
-        }
-        ticket
-    }
-
-    /// Non-blockingly polls any completed background Git status ticket, dropping stale results.
-    pub(crate) fn poll_async_refresh(&mut self) -> bool {
-        let Some(rx) = self.pending_status.as_ref() else {
-            return false;
-        };
-        let Ok(result) = rx.try_recv() else {
-            return false;
-        };
-        self.pending_status = None;
-        let rerun = self
-            .service
-            .as_deref()
-            .is_some_and(SharedGitService::finish_status_read);
-        let updated = match result {
-            Ok(snapshot) if snapshot.ticket.0 == self.latest_ticket => {
-                self.branch = snapshot.branch;
-                self.changed_files = snapshot.changed_files;
-                self.git_gen = self.git_gen.saturating_add(1);
-                true
-            }
-            Err((ticket, warning)) if ticket.0 == self.latest_ticket => {
-                self.last_warning = Some(warning);
-                false
-            }
-            _ => false,
-        };
-        if rerun {
-            let _ = self.request_async_refresh(|| {});
-        }
-        updated
     }
 
     /// Returns the monotonic Git projection generation for cache invalidation.
@@ -200,40 +197,41 @@ impl GitPanel {
     /// Refreshes tri-state index entries, collapsed-safe folder summaries, and branch metadata.
     pub(crate) fn refresh_commit_metadata(&mut self) {
         let Some(repo) = self.repo.as_ref() else {
-            self.commit_entries.clear();
-            self.folder_summaries.clear();
-            self.reviewed_preflight = None;
-            self.branches = BranchList::default();
-            self.repo_op_state = RepoOpState::Normal;
+            self.apply_commit_metadata(CommitMetadata::default());
             return;
         };
-        // Publish commit entries, folder summaries, and preflight atomically from one validated capture.
-        let mut next_branch = None;
-        match CommitPreflightSnapshot::capture_reviewed(repo) {
-            Ok((entries, preflight)) => {
-                next_branch = branch_label_from_preflight(&preflight);
-                self.folder_summaries = aggregate_folder_states(&entries);
-                self.commit_entries = entries;
-                self.reviewed_preflight = Some(preflight);
-            }
-            Err(_) => {
-                // Clear on failure (unmerged conflicts or unstable index) so stale snapshots cannot commit.
-                self.reviewed_preflight = None;
-                if let Ok(snapshot) = repo.status() {
-                    let entries = build_change_entries(snapshot.entries());
-                    self.folder_summaries = aggregate_folder_states(&entries);
-                    self.commit_entries = entries;
-                    next_branch = branch_label_from_head(snapshot.branch().head());
-                }
-            }
-        }
-        if let Ok(list) = list_branches(repo) {
-            self.branches = list;
-        }
-        self.repo_op_state = detect_repo_op_state(repo);
-        if let Some(branch) = next_branch {
+        let metadata = async_state::capture_commit_metadata(repo);
+        self.apply_commit_metadata(metadata);
+    }
+
+    /// Publishes one cohesive commit-metadata capture into the live panel.
+    fn apply_commit_metadata(&mut self, metadata: CommitMetadata) {
+        self.folder_summaries = metadata.summaries;
+        self.commit_entries = metadata.entries;
+        self.reviewed_preflight = metadata.preflight;
+        self.branches = metadata.branches;
+        self.repo_op_state = metadata.repo_op_state;
+        if let Some(branch) = metadata.branch_label {
             self.branch = branch;
         }
+    }
+
+    /// Returns the number of changed paths that currently have staged content (fully or partially).
+    ///
+    /// This is the accurate value behind `Commit (N)`; it excludes purely unstaged/untracked
+    /// entries so the button never over-counts (E0-014).
+    #[must_use]
+    pub(crate) fn staged_entry_count(&self) -> usize {
+        self.commit_entries
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.stage_state(),
+                    kode_git::StageCheckState::FullyStaged
+                        | kode_git::StageCheckState::PartiallyStaged
+                )
+            })
+            .count()
     }
 
     /// Exposes the live repository handle for commit, push, update, and branch flows.
@@ -302,12 +300,17 @@ impl GitPanel {
                 "Git diff deferred for oversized line ({oversized} bytes exceeds {MAX_GIT_DIFF_LINE_BYTES} byte limit)"
             ));
         }
-        let text = buffer.read_text().map_err(|e| git_err("git-err-diff-read", e))?;
+        let text = buffer
+            .read_text()
+            .map_err(|e| git_err("git-err-diff-read", e))?;
         let snapshot = repo
             .diff_worktree(relative_path, &text, buffer.revision())
             .map_err(|e| git_err("git-err-diff-worktree", e))?;
-        let view = SideBySideView::new(snapshot.snapshot(), DocPx(f64::from(crate::theme::metrics::CODE_LINE_HEIGHT)))
-            .map_err(|e| git_err("git-err-diff-side-by-side", format!("{e:?}")))?;
+        let view = SideBySideView::new(
+            snapshot.snapshot(),
+            DocPx(f64::from(crate::theme::metrics::CODE_LINE_HEIGHT)),
+        )
+        .map_err(|e| git_err("git-err-diff-side-by-side", format!("{e:?}")))?;
         self.diff_rows = view.virtual_index().row_count();
         self.diff = Some(snapshot);
         Ok(())
@@ -321,7 +324,7 @@ impl GitPanel {
     pub(crate) fn stage_hunk(
         &self,
         hunk: HunkId,
-        current_document_revision: impl FnOnce() -> kode_buffer::DocumentRevision,
+        current_document_revision: impl FnOnce() -> DocumentRevision,
     ) -> Result<GitCommitOutcome, String> {
         let repo = self
             .repo
@@ -331,7 +334,9 @@ impl GitPanel {
             .diff
             .as_ref()
             .ok_or_else(|| "Git worktree diff is unavailable".to_owned())?;
-        let transaction = diff.stage_hunk(hunk).map_err(|e| git_err("git-err-stage-tx", e))?;
+        let transaction = diff
+            .stage_hunk(hunk)
+            .map_err(|e| git_err("git-err-stage-tx", e))?;
         transaction
             .execute(repo, current_document_revision)
             .map_err(|e| git_err("git-err-stage-pub", e))
@@ -361,7 +366,9 @@ impl GitPanel {
             .ok_or_else(|| "Git staged diff has no hunk".to_owned())?
             .header()
             .id();
-        let transaction = diff.unstage_hunk(hunk).map_err(|e| git_err("git-err-unstage-tx", e))?;
+        let transaction = diff
+            .unstage_hunk(hunk)
+            .map_err(|e| git_err("git-err-unstage-tx", e))?;
         transaction
             .execute(repo, || buffer.revision())
             .map_err(|e| git_err("git-err-unstage-pub", e))

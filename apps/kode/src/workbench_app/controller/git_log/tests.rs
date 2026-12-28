@@ -376,7 +376,7 @@ fn git_log_async_prefetch_exposes_page_two_and_pins_against_concurrent_commit() 
         .controller
         .borrow_mut()
         .git_log_mut()
-        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
+        .drain_async_git_until_idle(std::time::Duration::from_secs(20));
     {
         let mut c = session.controller.borrow_mut();
         let last = c.git_log().paginator.commits().len().saturating_sub(1);

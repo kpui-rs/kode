@@ -44,6 +44,7 @@ git-stage-conflict = Resolve conflicts before staging: { $path }
 git-stage-folder-conflict = Folder contains conflicts; resolve them before staging: { $path }
 git-committed-and-pushed = Committed and pushed { $short }
 git-committed = Committed { $short }
+git-committing = Committing…
 git-committed-hook = Committed { $short } (hook modified or unexpected state; auto-push paused)
 git-committed-push-failed = Committed { $short }, push failed: { $reason }
 git-committed-push-pending = Committed { $short }, push pending retry: { $reason }

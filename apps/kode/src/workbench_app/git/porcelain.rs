@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use kode_core::workspace::GitFileStatus;
 use kode_git::SharedGitService;
 
-use super::GitChangedFile;
+use super::{CommitMetadata, GitChangedFile, WakeCallback};
 
 /// Parsed result of a single NUL-delimited `git status --porcelain=v2 -z -b` pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,12 +29,18 @@ pub(crate) struct ParsedPorcelainSnapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct GitRefreshTicket(pub(crate) u64);
 
-/// Completed background Git status payload returned to the UI frame poll.
+/// Completed background Git snapshot returned to the UI frame poll.
+///
+/// A single worker coalesces status, branch, and commit metadata so one revision-fenced payload
+/// updates the whole Git projection atomically (no interleaved half-refreshed states).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AsyncGitSnapshot {
     pub(crate) ticket: GitRefreshTicket,
+    /// Worktree root captured at spawn; stale results from a previous project are discarded.
+    pub(crate) repo_root: PathBuf,
     pub(crate) branch: String,
     pub(crate) changed_files: Vec<GitChangedFile>,
+    pub(crate) metadata: CommitMetadata,
 }
 
 /// Parses porcelain v1 status output WITHOUT trimming leading spaces from the first line.
@@ -187,20 +193,24 @@ fn status_from_xy(xy: &str) -> GitFileStatus {
     }
 }
 
-/// Spawns a single non-blocking background Git status worker tagged with `ticket`.
-pub(crate) fn spawn_async_status(
+/// Spawns a single non-blocking background Git snapshot worker tagged with `ticket`.
+///
+/// The worker computes status + branch + commit metadata together and always invokes `wake`
+/// after publishing so the UI is guaranteed a repaint even for coalesced reruns.
+pub(crate) fn spawn_async_snapshot(
     root: PathBuf,
     service: Option<Arc<SharedGitService>>,
     ticket: GitRefreshTicket,
-    on_done: impl Fn() + Send + 'static,
+    wake: WakeCallback,
 ) -> Option<Receiver<Result<AsyncGitSnapshot, (GitRefreshTicket, String)>>> {
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name("kode-git-status".to_owned())
         .spawn(move || {
-            let result = fetch_status_v2(&root, service.as_deref(), ticket).map_err(|err| (ticket, err));
+            let result =
+                fetch_full_snapshot(&root, service.as_deref(), ticket).map_err(|err| (ticket, err));
             let _ = tx.send(result);
-            on_done();
+            wake.call();
         })
         .ok()?;
     Some(rx)
@@ -214,7 +224,13 @@ pub(crate) fn fetch_and_record_status_v2(
     let started = Instant::now();
     let status_out = super::exec_worker::execute_git(
         root,
-        &["status", "--porcelain=v2", "-z", "-b", "--untracked-files=all"],
+        &[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "-b",
+            "--untracked-files=all",
+        ],
         false,
     )
     .map_err(|e| format!("git status spawn failed: {e}"))?;
@@ -234,19 +250,30 @@ pub(crate) fn fetch_and_record_status_v2(
     if !status_out.success {
         return Err(String::from("Git status refresh failed"));
     }
-    Ok((parse_porcelain_v2_z_snapshot(&status_out.stdout), duration_ms))
+    Ok((
+        parse_porcelain_v2_z_snapshot(&status_out.stdout),
+        duration_ms,
+    ))
 }
 
-fn fetch_status_v2(
+fn fetch_full_snapshot(
     root: &std::path::Path,
     service: Option<&SharedGitService>,
     ticket: GitRefreshTicket,
 ) -> Result<AsyncGitSnapshot, String> {
+    // Status + branch from one porcelain pass; commit metadata from a bounded capture. Both run on
+    // this worker thread so the UI thread never waits on a Git subprocess.
     let (parsed, _) = fetch_and_record_status_v2(root, service)?;
+    let repo = kode_git::GitCliRepo::open(root)
+        .map_err(|err| format!("Git repository open failed: {err}"))?;
+    let metadata = super::async_state::capture_commit_metadata(&repo);
+    let branch = metadata.branch_label.clone().unwrap_or(parsed.branch);
     Ok(AsyncGitSnapshot {
         ticket,
-        branch: parsed.branch,
+        repo_root: root.to_path_buf(),
+        branch,
         changed_files: parsed.changed_files,
+        metadata,
     })
 }
 
@@ -289,7 +316,10 @@ u UU N... 100644 100644 100644 100644 a1 b2 c3 src/conflict.rs\0\
         assert_eq!(snap.changed_files[1].path, "src/new name.rs");
         assert_eq!(snap.changed_files[2].path, "src/conflict.rs");
         assert_eq!(snap.changed_files[2].status, GitFileStatus::Conflict);
-        assert_eq!(snap.changed_files[3].path, "src/中文 \"quoted\"/file (1).rs");
+        assert_eq!(
+            snap.changed_files[3].path,
+            "src/中文 \"quoted\"/file (1).rs"
+        );
         assert_eq!(snap.changed_files[3].status, GitFileStatus::Untracked);
         assert_eq!(snap.changed_files[4].path, "target/debug.log");
         assert_eq!(snap.changed_files[4].status, GitFileStatus::Ignored);

@@ -109,14 +109,14 @@ fn ensure_save_outcome_stageable_allows_only_committed() {
     assert!(
         ensure_save_outcome_stageable(&SaveOutcome::Aborted {
             phase: SavePhase::Validating,
-            error: BufferError::ExternalConflict,
+            error: BufferError::ExternalConflict
         })
         .is_err()
     );
     assert!(
         ensure_save_outcome_stageable(&SaveOutcome::CommittedRemapPending {
             revision: rev,
-            path: PathBuf::from("a.txt"),
+            path: PathBuf::from("a.txt")
         })
         .is_err()
     );
@@ -124,14 +124,14 @@ fn ensure_save_outcome_stageable_allows_only_committed() {
         ensure_save_outcome_stageable(&SaveOutcome::CommittedDurabilityUncertain {
             saved_revision: rev,
             current_revision: rev,
-            dirty: true,
+            dirty: true
         })
         .is_err()
     );
     assert!(
         ensure_save_outcome_stageable(&SaveOutcome::RecoveryRequired {
             revision: rev,
-            path: PathBuf::from("a.txt"),
+            path: PathBuf::from("a.txt")
         })
         .is_err()
     );
@@ -222,8 +222,14 @@ fn commit_and_push_does_not_run_symbolic_head_hook_by_default() {
     let outcome = wb
         .commit_and_optionally_push("feat: push check", false, CommitPushMode::CommitAndPush)
         .unwrap_or_else(|error| panic!("commit returned unexpected error: {error}"));
-    assert!(matches!(outcome, CommitExecution::Committed { pushed: true, .. }));
-    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), format!("refs/heads/{branch}"));
+    assert!(matches!(
+        outcome,
+        CommitExecution::Committed { pushed: true, .. }
+    ));
+    assert_eq!(
+        repo.git(&["symbolic-ref", "HEAD"]),
+        format!("refs/heads/{branch}")
+    );
 
     let remote_after = git_checked(
         &remote.root,
@@ -303,10 +309,7 @@ fn commit_and_push_does_not_run_amend_hook_by_default() {
         &["rev-parse", &format!("refs/heads/{branch}")],
     );
 
-    repo.write_hook(
-        "post-commit",
-        b"#!/bin/sh\nif [ ! -f .git/hook_ran ]; then\n  touch .git/hook_ran\n  git commit --amend -m \"rewritten\" --no-verify -q\nfi\n",
-    );
+    repo.write_hook("post-commit", b"#!/bin/sh\nif [ ! -f .git/hook_ran ]; then\n  touch .git/hook_ran\n  git commit --amend -m \"rewritten\" --no-verify -q\nfi\n");
 
     let mut wb = open_workbench(&repo.root);
     repo.write("app.txt", b"same-tree-amend-test\n");
@@ -316,7 +319,10 @@ fn commit_and_push_does_not_run_amend_hook_by_default() {
     let outcome = wb
         .commit_and_optionally_push("feat: original", false, CommitPushMode::CommitAndPush)
         .unwrap_or_else(|error| panic!("commit returned unexpected error: {error}"));
-    assert!(matches!(outcome, CommitExecution::Committed { pushed: true, .. }));
+    assert!(matches!(
+        outcome,
+        CommitExecution::Committed { pushed: true, .. }
+    ));
     assert!(!repo.root.join(".git/hook_ran").exists());
 
     let remote_after = git_checked(
@@ -356,5 +362,53 @@ fn refresh_commit_metadata_clears_preflight_on_unmerged_conflict() {
             .iter()
             .any(|entry| entry.path() == "app.txt"),
         "conflict entry must still be displayed for user resolution"
+    );
+}
+
+#[test]
+fn commit_runs_off_ui_thread_and_completes() {
+    let repo = TempGitDir::new_repo();
+    let mut wb = open_workbench(&repo.root);
+    repo.write("app.txt", b"async-commit-change\n");
+    wb.stage_file_disk("app.txt")
+        .unwrap_or_else(|error| panic!("stage app.txt: {error}"));
+    let head_before = repo.git(&["rev-parse", "HEAD"]);
+
+    // The Commit button must return immediately instead of waiting ~1501ms on Git subprocesses.
+    let started = std::time::Instant::now();
+    wb.begin_commit_async(
+        "feat: async commit".to_owned(),
+        false,
+        CommitPushMode::CommitOnly,
+    )
+    .unwrap_or_else(|error| panic!("begin commit failed: {error}"));
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(500),
+        "begin_commit_async must return without waiting on Git, took {:?}",
+        started.elapsed()
+    );
+    assert!(
+        wb.git.is_committing(),
+        "background commit job must be in flight right after begin"
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut outcome = None;
+    while std::time::Instant::now() < deadline {
+        if let Some(completed) = wb.poll_commit_completion() {
+            outcome = Some(completed);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let outcome = outcome.unwrap_or_else(|| panic!("background commit must complete within 10s"));
+    assert!(matches!(
+        outcome.result,
+        Ok(crate::workbench_app::git::CommitJobResult::Committed { pushed: false, .. })
+    ));
+    assert_ne!(
+        repo.git(&["rev-parse", "HEAD"]),
+        head_before,
+        "HEAD must advance after the background commit completes"
     );
 }

@@ -11,6 +11,7 @@ use kode_core::services::{DocumentId, OpenDocument, ResourceId, SaveStatus, Save
 
 use super::super::commands::CommandTarget;
 use super::KodeWorkbench;
+mod git_refresh;
 mod settings_file;
 const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 
@@ -18,14 +19,8 @@ impl KodeWorkbench {
     /// Opens one canonical file beneath the workspace root and focuses its existing view if open.
     pub(crate) fn open_file(&mut self, relative_path: &str) -> Result<OpenDocument, String> {
         let opened = self.open_file_inner(relative_path, false)?;
-        if self.git.has_repo() {
-            let wake = self.wake.clone();
-            let _ = self.git.request_async_refresh(move || {
-                if let Some(handle) = wake.as_ref() {
-                    handle.notify();
-                }
-            });
-        }
+        // Finish file I/O and UI update first, then schedule the Git snapshot + diff off-thread.
+        self.schedule_git_refresh(opened.document_id());
         Ok(opened)
     }
     /// Opens a startup file without blocking the UI thread on synchronous Git status/diff calls.
@@ -375,66 +370,12 @@ impl KodeWorkbench {
     }
 
     /// Reuses the explicit open/save Git boundary for the Explorer refresh action.
-    pub(super) fn refresh_git_boundary(&mut self) {
-        if let Some(document_id) = self.registry.active_document_id() {
-            self.refresh_git(document_id);
-        }
-    }
-    #[cfg(test)]
-    pub(crate) fn refresh_git_for_test(&mut self) {
-        self.refresh_git_boundary();
-    }
     #[cfg(test)]
     pub(crate) fn open_shared_view_for_test(&mut self, rel: &str) -> Result<OpenDocument, String> {
         let path = std::fs::canonicalize(self.root.join(rel)).map_err(|e| e.to_string())?;
         self.registry
             .open_file(&path, rel.replace('\\', "/"))
             .map_err(|e| e.to_string())
-    }
-
-    /// Refreshes the saved document rather than whichever view became active later.
-    fn refresh_saved_document(&mut self, document_id: DocumentId) {
-        self.refresh_git_document(document_id);
-    }
-
-    /// Runs Git only at explicit open/save boundaries, never in the edit transaction.
-    pub(super) fn refresh_git_document(&mut self, document_id: DocumentId) {
-        self.refresh_git(document_id);
-    }
-
-    /// Contains every Git failure as a notice instead of a document operation failure.
-    fn refresh_git(&mut self, document_id: DocumentId) {
-        let mut warnings = Vec::new();
-        let warning = match self.registry.document(document_id) {
-            Some(tab)
-                if tab
-                    .buffer()
-                    .metadata()
-                    .path()
-                    .is_some_and(|path| path.starts_with(&self.root)) =>
-            {
-                let label = tab.display_path().to_string();
-                self.git.refresh_diff(&label, tab.buffer()).err()
-            }
-            Some(_) => None,
-            None => Some(String::from("Git document state is unavailable")),
-        };
-        if let Some(warning) = warning {
-            warnings.push(warning);
-        }
-        if let Err(error) = self.git.refresh() {
-            warnings.push(error);
-        }
-        self.finish_git_refresh(warnings);
-    }
-
-    /// Keeps Git dirtiness sticky on failure and recomputes it after full success.
-    fn finish_git_refresh(&mut self, warnings: Vec<String>) {
-        self.git.finish_refresh(warnings);
-        self.git_refresh_dirty = self.git.last_warning().is_some()
-            || self.registry.documents().any(|entry| {
-                entry.buffer().is_dirty() && entry.buffer().metadata().path().is_some()
-            });
     }
 
     /// Updates the active document's dominant line-ending metadata when one is open.

@@ -5,7 +5,7 @@
 use kode_core::i18n::ArgValue;
 use kode_git::{PushOutcome, StageCheckState, UpdateOutcome};
 
-use super::{CommitExecution, CommitPushMode};
+use super::CommitPushMode;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{
@@ -148,7 +148,10 @@ fn handle_toggle_stage_file(state: &mut WorkbenchState, id: u64) -> Result<(), S
     };
     match stage_state {
         Some(StageCheckState::Conflict) => {
-            state.shell.notice = Some(tr_args("git-stage-conflict", &[("path", ArgValue::Str(&path))]));
+            state.shell.notice = Some(tr_args(
+                "git-stage-conflict",
+                &[("path", ArgValue::Str(&path))],
+            ));
             Ok(())
         }
         Some(StageCheckState::PartiallyStaged) => {
@@ -227,7 +230,10 @@ fn handle_toggle_stage_folder(state: &mut WorkbenchState, id: u64) -> Result<(),
     if !fully_staged {
         if let Some(path) = has_conflict {
             state.shell.commit_prompt = None;
-            state.shell.notice = Some(tr_args("git-stage-folder-conflict", &[("path", ArgValue::Str(&path))]));
+            state.shell.notice = Some(tr_args(
+                "git-stage-folder-conflict",
+                &[("path", ArgValue::Str(&path))],
+            ));
             return Ok(());
         }
         if let Some(path) = partial_path {
@@ -291,60 +297,13 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
         state.shell.commit_message.clone()
     };
     let amend = state.shell.commit_composer.amend || state.shell.commit_amend;
-    let outcome = state
+    // Kick off the full verified commit on a worker so the UI thread never blocks on Git.
+    state
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?
-        .commit_and_optionally_push(&message, amend, push_mode)?;
-    match outcome {
-        CommitExecution::Committed { oid, pushed } => {
-            state.shell.commit_composer.clear_after_commit(&message);
-            state.shell.commit_message.clear();
-            state.shell.commit_amend = false;
-            state.amend_draft = super::quick_ops::AmendDraftState::default();
-            state.shell.commit_warning = None;
-            state.shell.pending_push_retry = None;
-            let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(if pushed {
-                tr_args("git-committed-and-pushed", &[("short", ArgValue::Str(short))])
-            } else {
-                tr_args("git-committed", &[("short", ArgValue::Str(short))])
-            });
-        }
-        CommitExecution::HookModified { oid, warning } => {
-            state.shell.commit_composer.clear_after_commit(&message);
-            state.shell.commit_message.clear();
-            state.shell.commit_amend = false;
-            state.amend_draft = super::quick_ops::AmendDraftState::default();
-            state.shell.pending_push_retry = None;
-            state.shell.commit_warning = Some(warning);
-            let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(tr_args("git-committed-hook", &[("short", ArgValue::Str(short))]));
-        }
-        CommitExecution::CommittedPushPending {
-            oid,
-            remote,
-            branch,
-            reason,
-            rejected,
-        } => {
-            state.shell.commit_composer.clear_after_commit(&message);
-            state.shell.commit_message.clear();
-            state.shell.commit_amend = false;
-            state.amend_draft = super::quick_ops::AmendDraftState::default();
-            state.shell.commit_warning = None;
-            let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.pending_push_retry = Some(PendingPushRetry {
-                oid: oid.as_str().to_owned(),
-                remote,
-                branch,
-                reason: reason.clone(),
-                rejected,
-            });
-            state.shell.notice = Some(tr_args("git-committed-push-failed", &[("short", ArgValue::Str(short)), ("reason", ArgValue::Str(&reason))]));
-        }
-    }
-    crate::workbench_app::emit::project::commit::actions::refresh_undo_snapshot(state);
+        .begin_commit_async(message, amend, push_mode)?;
+    state.shell.notice = Some(tr("git-committing"));
     Ok(())
 }
 
@@ -377,7 +336,13 @@ fn record_push_outcome(state: &mut WorkbenchState, outcome: PushOutcome) {
         PushOutcome::Pushed { oid, branch, .. } => {
             state.shell.pending_push_retry = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(tr_args("git-pushed-ref", &[("short", ArgValue::Str(short)), ("branch", ArgValue::Str(&branch))]));
+            state.shell.notice = Some(tr_args(
+                "git-pushed-ref",
+                &[
+                    ("short", ArgValue::Str(short)),
+                    ("branch", ArgValue::Str(&branch)),
+                ],
+            ));
         }
         PushOutcome::Rejected {
             oid,
@@ -392,7 +357,10 @@ fn record_push_outcome(state: &mut WorkbenchState, outcome: PushOutcome) {
                 reason: reason.clone(),
                 rejected: true,
             });
-            state.shell.notice = Some(tr_args("git-push-rejected-no-force", &[("reason", ArgValue::Str(&reason))]));
+            state.shell.notice = Some(tr_args(
+                "git-push-rejected-no-force",
+                &[("reason", ArgValue::Str(&reason))],
+            ));
         }
         PushOutcome::Failed {
             oid,
@@ -407,7 +375,10 @@ fn record_push_outcome(state: &mut WorkbenchState, outcome: PushOutcome) {
                 reason: reason.clone(),
                 rejected: false,
             });
-            state.shell.notice = Some(tr_args("git-push-failed", &[("reason", ArgValue::Str(&reason))]));
+            state.shell.notice = Some(tr_args(
+                "git-push-failed",
+                &[("reason", ArgValue::Str(&reason))],
+            ));
         }
         _ => {}
     }
@@ -435,17 +406,26 @@ fn run_update_project(state: &mut WorkbenchState) -> Result<(), String> {
                 title: "git-update-diverged-title",
                 message: message.clone(),
             });
-            state.shell.notice = Some(tr_args("git-update-diverged-notice", &[("message", ArgValue::Str(&message))]));
+            state.shell.notice = Some(tr_args(
+                "git-update-diverged-notice",
+                &[("message", ArgValue::Str(&message))],
+            ));
         }
         UpdateOutcome::NoUpstream { message } => {
             state.shell.update_prompt = Some(UpdatePromptState {
                 title: "git-update-no-upstream-title",
                 message: message.clone(),
             });
-            state.shell.notice = Some(tr_args("git-update-failed", &[("message", ArgValue::Str(&message))]));
+            state.shell.notice = Some(tr_args(
+                "git-update-failed",
+                &[("message", ArgValue::Str(&message))],
+            ));
         }
         UpdateOutcome::Failed { message } => {
-            state.shell.notice = Some(tr_args("git-update-failed", &[("message", ArgValue::Str(&message))]));
+            state.shell.notice = Some(tr_args(
+                "git-update-failed",
+                &[("message", ArgValue::Str(&message))],
+            ));
         }
         _ => {}
     }
@@ -474,7 +454,10 @@ fn run_create_branch(state: &mut WorkbenchState) -> Result<(), String> {
             state.shell.w6.pending_branch_base = None;
             state.shell.close_popup();
             state.shell.notice = Some(if checkout {
-                tr_args("git-branch-created-switched", &[("name", ArgValue::Str(&created))])
+                tr_args(
+                    "git-branch-created-switched",
+                    &[("name", ArgValue::Str(&created))],
+                )
             } else {
                 tr_args("git-branch-created", &[("name", ArgValue::Str(&created))])
             });
@@ -488,7 +471,11 @@ fn run_create_branch(state: &mut WorkbenchState) -> Result<(), String> {
 
 fn handle_checkout_branch(state: &mut WorkbenchState, id: u64) -> Result<(), String> {
     let target = resolve_path(state, id)?;
-    let res = state.controller.try_borrow_mut().map_err(|_| "workbench controller is already borrowed".to_owned())?.checkout_branch_named(&target);
+    let res = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())?
+        .checkout_branch_named(&target);
     state.shell.close_popup();
     state.shell.notice = Some(match res {
         Ok(switched) => tr_args("git-branch-switched", &[("name", ArgValue::Str(&switched))]),

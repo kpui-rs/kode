@@ -193,6 +193,15 @@ impl KodeWorkbench {
         self.git_log.ensure_loaded();
     }
 
+    /// E0-014: auto-load Git Log history when a restored session reopens the Git Log tab.
+    /// Without this a restart shows the false "Open a Git repository to view commit history"
+    /// empty state until the user manually refreshes.
+    pub(crate) fn auto_load_restored_git_log(&mut self, bottom_active_is_git: bool) {
+        if bottom_active_is_git {
+            self.ensure_git_log_loaded();
+        }
+    }
+
     /// Triggers lazy Commit panel metadata capture when the user opens Commit.
     pub(crate) fn ensure_commit_metadata_loaded(&mut self) {
         self.git.ensure_commit_metadata_loaded();
@@ -224,16 +233,20 @@ impl KodeWorkbench {
                 root.to_path_buf(),
                 service.clone(),
             );
-            let git_log = super::GitLogController::new_with_service(
+            let git_log =
+                super::GitLogController::new_with_service(root.to_path_buf(), service.clone());
+            let w8 = super::workspace_dialog_state::Wave8ControllerState::new(
                 root.to_path_buf(),
-                service.clone(),
+                recent,
             );
-            let w8 = super::workspace_dialog_state::Wave8ControllerState::new(root.to_path_buf(), recent);
             (service, git, git_log, w8, StartupHydrationState::idle())
         } else {
             let git = crate::workbench_app::git::GitPanel::new_lazy(root.to_path_buf(), None);
             let git_log = super::GitLogController::new_lazy(root.to_path_buf(), None);
-            let w8 = super::workspace_dialog_state::Wave8ControllerState::new_lazy(root.to_path_buf(), recent);
+            let w8 = super::workspace_dialog_state::Wave8ControllerState::new_lazy(
+                root.to_path_buf(),
+                recent,
+            );
             (None, git, git_log, w8, StartupHydrationState::pending())
         }
     }
@@ -252,8 +265,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::write(dir.join("src/main.rs"), "fn main() {}\n")
-            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("{e}"));
         dir
     }
 
@@ -268,14 +280,19 @@ mod tests {
             "expected pure in-memory skeleton < 100ms, got {skeleton_ms}ms"
         );
         assert!(wb.is_startup_hydrating());
-        assert!(wb.active_tab().is_some_and(|t| t.display_path() == "Welcome"));
+        assert!(
+            wb.active_tab()
+                .is_some_and(|t| t.display_path() == "Welcome")
+        );
 
         wb.start_background_hydration();
         let deadline = Instant::now() + std::time::Duration::from_secs(5);
         while Instant::now() < deadline {
             let _ = wb.poll_async_services();
             if !wb.is_startup_hydrating()
-                && wb.active_tab().is_some_and(|t| t.display_path() == "src/main.rs")
+                && wb
+                    .active_tab()
+                    .is_some_and(|t| t.display_path() == "src/main.rs")
                 && !wb.explorer.snapshot().rows.is_empty()
             {
                 break;
@@ -284,7 +301,8 @@ mod tests {
         }
         assert!(!wb.is_startup_hydrating());
         assert!(
-            wb.active_tab().is_some_and(|t| t.display_path() == "src/main.rs"),
+            wb.active_tab()
+                .is_some_and(|t| t.display_path() == "src/main.rs"),
             "background hydration must open startup entry file"
         );
         assert!(
@@ -319,11 +337,22 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(wb.git.has_repo(), "subdirectory launch must bind enclosing repo");
+        assert!(
+            wb.git.has_repo(),
+            "subdirectory launch must bind enclosing repo"
+        );
         assert!(wb.git_service.is_some());
         let expected = std::fs::canonicalize(&root).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(wb.git_service.as_ref().map(|s| s.dirs().worktree_root.clone()), Some(expected));
-        assert!(!wb.git.deferred_commit_metadata_for_test(), "deferred commit metadata must replay");
+        assert_eq!(
+            wb.git_service
+                .as_ref()
+                .map(|s| s.dirs().worktree_root.clone()),
+            Some(expected)
+        );
+        assert!(
+            !wb.git.deferred_commit_metadata_for_test(),
+            "deferred commit metadata must replay"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -44,6 +44,7 @@ git-stage-conflict = 冲突文件需先解决冲突后再暂存: { $path }
 git-stage-folder-conflict = 目录包含冲突文件，请先解决冲突后再暂存: { $path }
 git-committed-and-pushed = 已提交并推送 { $short }
 git-committed = 已提交 { $short }
+git-committing = 正在提交…
 git-committed-hook = 已提交 { $short }（提交状态异常或被 Hook 修改，已暂停自动推送）
 git-committed-push-failed = 提交 { $short } 成功，推送失败：{ $reason }
 git-committed-push-pending = 提交 { $short } 成功，推送待重试：{ $reason }
