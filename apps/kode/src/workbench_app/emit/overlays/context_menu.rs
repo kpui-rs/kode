@@ -2,11 +2,10 @@
 
 //! Reusable anchored popup and context-menu helpers backed by `kpui::platform::solve_popup_placement`.
 
+use crate::icons::KodeIcon;
 use kpui::kit::Anchored;
 use kpui::platform::{MonitorWorkArea, solve_popup_placement};
-use kpui::prelude::{
-    BoundAction, DevicePx, IconId, NodeKey, Point, Px, Rect, ScaleFactor, Size, SlotWriter, StyleId,
-};
+use kpui::prelude::{BoundAction, DevicePx, NodeKey, Point, Px, Rect, ScaleFactor, Size, SlotWriter, StyleId};
 
 use super::super::common::{RenderContext, command_action, spacer};
 use crate::workbench_app::chrome::tokens;
@@ -32,7 +31,7 @@ pub(crate) enum AnchorSlot {
 /// One clickable menu entry reusable by topbar popups and right-click context menus.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ContextMenuItem<'a> {
-    pub(crate) icon: IconId,
+    pub(crate) icon: KodeIcon,
     pub(crate) icon_source: Option<kpui::render::IconSource>,
     pub(crate) label: &'a str,
     pub(crate) shortcut: &'a str,
@@ -43,7 +42,7 @@ impl<'a> ContextMenuItem<'a> {
     /// Builds a standard menu item with an icon, label, optional shortcut hint, and action.
     #[must_use]
     pub(crate) const fn new(
-        icon: IconId,
+        icon: KodeIcon,
         label: &'a str,
         shortcut: &'a str,
         action: BoundAction,
@@ -66,7 +65,7 @@ impl<'a> ContextMenuItem<'a> {
         action: BoundAction,
     ) -> Self {
         Self {
-            icon: IconId::File,
+            icon: KodeIcon::File,
             icon_source: Some(source),
             label,
             shortcut,
@@ -336,7 +335,7 @@ pub(crate) fn emit_menu_items(
         if let Some(source) = item.icon_source {
             writer.icon_source(row.child(1), source, context.styles.text.muted);
         } else {
-            writer.icon(row.child(1), item.icon, context.styles.text.muted);
+            writer.icon_source(row.child(1), item.icon.source(), context.styles.text.muted);
         }
         writer.text_styled(row.child(2), context.styles.text.body, item.label);
         if !item.shortcut.is_empty() {
@@ -422,31 +421,31 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
     let items = [
         ContextMenuItem::new(
-            IconId::File,
+            KodeIcon::File,
             &cut_lbl,
             "Ctrl+X",
             route.bind(EditorContextAction::Cut as u64),
         ),
         ContextMenuItem::new(
-            IconId::File,
+            KodeIcon::File,
             &copy_lbl,
             "Ctrl+C",
             route.bind(EditorContextAction::Copy as u64),
         ),
         ContextMenuItem::new(
-            IconId::File,
+            KodeIcon::File,
             &paste_lbl,
             "Ctrl+V",
             route.bind(EditorContextAction::Paste as u64),
         ),
         ContextMenuItem::new(
-            IconId::File,
+            KodeIcon::File,
             &select_all_lbl,
             "Ctrl+A",
             route.bind(EditorContextAction::SelectAll as u64),
         ),
         ContextMenuItem::new(
-            IconId::File,
+            KodeIcon::File,
             &goto_lbl,
             "F12",
             route.bind(EditorContextAction::GoToDefinition as u64),

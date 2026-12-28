@@ -7,7 +7,8 @@ mod csv_hex;
 mod image;
 mod markdown;
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::messages::Command;
@@ -69,7 +70,7 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
             node.child(1),
             context.styles.shell.frame.topbar_group,
             |writer| {
-                writer.icon(node.child(2), IconId::Preview, context.styles.text.muted);
+                writer.icon_source(node.child(2), KodeIcon::Preview.source(), context.styles.text.muted);
                 writer.text_styled(node.child(3), context.styles.text.title, label);
             },
         );

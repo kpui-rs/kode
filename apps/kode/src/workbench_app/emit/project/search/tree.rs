@@ -3,13 +3,14 @@
 
 //! File-grouped collapsible search result tree with exact `TextHighlight` token overlays.
 
+use crate::icons::KodeIcon;
 use std::collections::BTreeMap;
 
 use kode_core::search::{SearchHit, SearchViewMode};
 use kode_core::search_groups::{
     GlobFilter, SearchGroupSummary, filter_hits_by_glob, group_search_hits, summarize_search_groups,
 };
-use kpui::prelude::{IconId, NodeKey, SlotWriter, TextHighlight, TextHighlightKind};
+use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextHighlightKind};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::super::super::common::{RenderContext, spacer};
@@ -348,16 +349,16 @@ fn emit_file_header(
     actions: &SearchPanelActions,
 ) {
     let chevron = if collapsed {
-        IconId::ChevronRight
+        KodeIcon::ChevronRight
     } else {
-        IconId::ChevronDown
+        KodeIcon::ChevronDown
     };
     writer.begin_container(row_node, context.styles.shell.dock.tree_row);
     if let Some(toggle_route) = actions.toggle_file_route {
         writer.on_click(toggle_route.bind(context.intern(path)));
     }
-    writer.icon(row_node.child(1), chevron, context.styles.text.muted);
-    writer.icon(row_node.child(2), IconId::File, context.styles.text.muted);
+    writer.icon_source(row_node.child(1), chevron.source(), context.styles.text.muted);
+    writer.icon_source(row_node.child(2), KodeIcon::File.source(), context.styles.text.muted);
     let shown_name = truncate_chars(basename, 16);
     writer.text_styled(row_node.child(3), context.styles.text.body, &shown_name);
     if !parent_dir.is_empty() {
@@ -378,7 +379,7 @@ fn emit_file_header(
             context.styles.shell.controls.header_icon_button,
         );
         writer.on_click(dismiss_file.bind(context.intern(path)));
-        writer.icon(row_node.child(9), IconId::Close, context.styles.text.dim);
+        writer.icon_source(row_node.child(9), KodeIcon::Close.source(), context.styles.text.dim);
         writer.end();
     }
     writer.end();
@@ -452,7 +453,7 @@ fn emit_hit_row(
             context.styles.shell.controls.header_icon_button,
         );
         writer.on_click(dismiss_route.bind(loc_id));
-        writer.icon(row_node.child(8), IconId::Close, context.styles.text.dim);
+        writer.icon_source(row_node.child(8), KodeIcon::Close.source(), context.styles.text.dim);
         writer.end();
     }
     writer.end();

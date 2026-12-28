@@ -7,7 +7,7 @@
 //! real registry tabs, but are driven by transient preview/diff projections rather than the
 //! live `DocumentRegistry` tab list.
 
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action};
 use super::window::truncate_tab_label;
@@ -49,7 +49,7 @@ pub(super) fn emit_diff_tab(
                 writer,
                 node.child(5),
                 context.styles.shell.editor.tab_close,
-                IconId::Close,
+                KodeIcon::Close,
                 context.styles.text.inherit_sm,
                 super::super::super::common::g3_action(
                     context,
@@ -90,7 +90,7 @@ pub(super) fn emit_preview_tab(
         node.child(2),
         context.styles.shell.editor.tab_content,
         |writer| {
-            writer.icon(node.child(3), IconId::Preview, context.styles.text.accent);
+            writer.icon_source(node.child(3), KodeIcon::Preview.source(), context.styles.text.accent);
             writer.text_styled(node.child(4), context.styles.shell.editor.tab_label, &label);
             let close_lbl = tr_args(
                 "editor-tab-close",
@@ -100,7 +100,7 @@ pub(super) fn emit_preview_tab(
                 writer,
                 node.child(5),
                 context.styles.shell.editor.tab_close,
-                IconId::Close,
+                KodeIcon::Close,
                 context.styles.text.inherit_sm,
                 command_action(context, Command::ClosePreview),
                 (SemanticRole::Button, &close_lbl),

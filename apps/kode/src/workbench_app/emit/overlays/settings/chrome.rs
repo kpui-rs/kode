@@ -3,7 +3,8 @@
 
 //! IDEA-style titlebar, breadcrumb history header, and fixed footer action bar.
 
-use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::common::{RenderContext, text_button};
 use super::schema::{CATEGORY_KEYS, SettingsPageId};
@@ -23,11 +24,11 @@ pub(super) fn titlebar(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
             node.child(1),
             context.styles.shell.settings.title_group,
             |writer| {
-                writer.icon(
-                    node.child(1).child(1),
-                    IconId::Settings,
-                    context.styles.text.muted,
-                );
+                writer.icon_source(
+        node.child(1).child(1),
+        KodeIcon::Settings.source(),
+        context.styles.text.muted,
+    );
                 writer.text_styled(
                     node.child(1).child(2),
                     context.styles.shell.settings.title_text,
@@ -39,7 +40,7 @@ pub(super) fn titlebar(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
         writer.begin_container(close, context.styles.shell.settings.title_close);
         writer.on_click(route(context, actions::CANCEL));
         writer.a11y(SemanticRole::Button, &tr("settings-close"));
-        writer.icon(close.child(1), IconId::Close, context.styles.text.body);
+        writer.icon_source(close.child(1), KodeIcon::Close.source(), context.styles.text.body);
         writer.end();
     });
 }

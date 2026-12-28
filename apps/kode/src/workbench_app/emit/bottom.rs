@@ -7,8 +7,9 @@ pub(crate) mod problems;
 mod terminal;
 pub(crate) use self::terminal::MAX_TERMINAL_VISIBLE_ROWS;
 
+use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{IconId, SemanticRole, SlotWriter};
+use kpui::prelude::{SemanticRole, SlotWriter};
 
 use super::common::{
     RenderContext, command_action, icon_button, icon_button_a11y, key, text_button,
@@ -160,7 +161,7 @@ fn emit_header_tools(
                 writer,
                 parent.child(9),
                 context.styles.shell.controls.icon_button,
-                IconId::MoreVertical,
+                KodeIcon::MoreVertical,
                 context.styles.text.muted,
                 context.routes.toggle_overflow.bind(zone_raw(zone)),
             );
@@ -181,7 +182,7 @@ fn emit_terminal_header_tools(
         writer,
         parent.child(7),
         context.styles.shell.controls.icon_button,
-        IconId::Plus,
+        KodeIcon::Plus,
         context.styles.text.muted,
         command_action(context, Command::NewTerminal),
         (SemanticRole::Button, &tr("terminal-new-tab")),
@@ -190,7 +191,7 @@ fn emit_terminal_header_tools(
         writer,
         parent.child(10),
         context.styles.shell.controls.icon_button,
-        IconId::ArrowRight,
+        KodeIcon::ArrowRight,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_SPLIT_VERTICAL),
         (SemanticRole::Button, &tr("terminal-split-right")),
@@ -199,7 +200,7 @@ fn emit_terminal_header_tools(
         writer,
         parent.child(11),
         context.styles.shell.controls.icon_button,
-        IconId::ArrowDown,
+        KodeIcon::ArrowDown,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_SPLIT_HORIZONTAL),
         (SemanticRole::Button, &tr("terminal-split-down")),
@@ -208,7 +209,7 @@ fn emit_terminal_header_tools(
         writer,
         parent.child(12),
         context.styles.shell.controls.icon_button,
-        IconId::Search,
+        KodeIcon::Search,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_OPEN),
         (SemanticRole::Button, &tr("terminal-find-button")),
@@ -217,7 +218,7 @@ fn emit_terminal_header_tools(
         writer,
         parent.child(13),
         context.styles.shell.controls.icon_button,
-        IconId::ChevronDown,
+        KodeIcon::ChevronDown,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU),
         (SemanticRole::Button, &tr("terminal-profile-picker")),
@@ -226,7 +227,7 @@ fn emit_terminal_header_tools(
         writer,
         parent.child(8),
         context.styles.shell.controls.icon_button,
-        IconId::Trash,
+        KodeIcon::Trash,
         context.styles.text.muted,
         command_action(context, Command::CloseTerminal),
         (SemanticRole::Button, &tr("terminal-close-tab")),

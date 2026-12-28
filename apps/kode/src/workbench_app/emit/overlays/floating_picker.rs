@@ -3,9 +3,8 @@
 
 //! Unified `560px` Floating Picker overlay emitter (`bar 36px`, `row 24/38px`, `top 52px`).
 
-use kpui::prelude::{
-    BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter,
-};
+use crate::icons::KodeIcon;
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter};
 
 use super::super::common::{RenderContext, command_action, icon_button, key, spacer};
 use crate::workbench_app::messages::Command;
@@ -72,7 +71,7 @@ fn emit_input_bar(
     ) {
         writer.set_layout_override(ov);
     }
-    writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
+    writer.icon_source(node.child(1), KodeIcon::Search.source(), context.styles.text.muted);
     let body = PickerMode::strip_prefix(&state.query);
     if body.is_empty() {
         writer.text_static(
@@ -184,7 +183,7 @@ fn emit_picker_row(
             writer,
             node.child(6),
             styles.diff_icon_btn,
-            IconId::Settings,
+            KodeIcon::Settings,
             context.styles.text.muted,
             gear.bind(row.id),
         );

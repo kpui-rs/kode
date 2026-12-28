@@ -3,7 +3,8 @@
 
 //! Centered `Ctrl+Tab` / `Ctrl+Shift+Tab` MRU tab switcher overlay.
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::common::{RenderContext, command_action, spacer};
 use crate::workbench_app::messages::Command;
@@ -43,7 +44,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         };
         writer.begin_container(row_key, row_style);
         writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
-        writer.icon(row_key.child(1), IconId::File, context.styles.text.muted);
+        writer.icon_source(row_key.child(1), KodeIcon::File.source(), context.styles.text.muted);
         let tab_label = crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
         writer.text_styled(row_key.child(2), context.styles.text.body, &tab_label);
         if !tab.path.is_empty() && tab.path != tab.label {

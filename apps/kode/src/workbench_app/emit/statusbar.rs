@@ -16,8 +16,9 @@ pub(crate) mod types;
 #[cfg(test)]
 mod tests;
 
+use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use self::actions::StatusbarMsg;
 use self::breadcrumbs::{
@@ -216,9 +217,9 @@ fn emit_diagnostics_pill(
             ],
         ),
     );
-    writer.icon(node.child(1), IconId::ErrorCircle, err_style);
+    writer.icon_source(node.child(1), KodeIcon::ErrorCircle.source(), err_style);
     writer.text_styled(node.child(2), err_style, &snapshot.errors.to_string());
-    writer.icon(node.child(3), IconId::WarningTriangle, warn_style);
+    writer.icon_source(node.child(3), KodeIcon::WarningTriangle.source(), warn_style);
     writer.text_styled(node.child(4), warn_style, &snapshot.warnings.to_string());
     writer.end();
 }

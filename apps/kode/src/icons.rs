@@ -9,10 +9,13 @@ pub(crate) mod file_icons;
 mod file_icons_lang;
 mod file_icons_repo;
 mod folder_icons;
+mod monochrome_theme;
 pub(crate) mod palette;
 pub(crate) mod theme;
 mod ui_icons;
 
+#[cfg(test)]
+mod semantics_tests;
 #[cfg(test)]
 mod tests;
 
@@ -190,6 +193,58 @@ impl KodeIcon {
     /// Returns normalized `16x16` SVG path commands (round cap/join, monochrome tintable).
     pub(crate) const fn path_data(self) -> &'static str {
         ui_icons::path_data(self)
+    }
+}
+
+impl From<kpui::prelude::IconId> for KodeIcon {
+    /// Maps every legacy framework `IconId` onto the unified first-party `KodeIcon` catalog.
+    fn from(icon: kpui::prelude::IconId) -> Self {
+        use kpui::prelude::IconId;
+        match icon {
+            IconId::NewFile => Self::NewFile,
+            IconId::NewFolder => Self::NewFolder,
+            IconId::Refresh => Self::Refresh,
+            IconId::CollapseAll => Self::CollapseAll,
+            IconId::ExpandAll => Self::ExpandAll,
+            IconId::Locate => Self::Locate,
+            IconId::ListFlat => Self::ListFlat,
+            IconId::Trash => Self::Trash,
+            IconId::Settings => Self::Settings,
+            IconId::Search => Self::Search,
+            IconId::Project => Self::Project,
+            IconId::Output => Self::Output,
+            IconId::Plugins => Self::Plugins,
+            IconId::Notifications => Self::Notifications,
+            IconId::Menu => Self::Menu,
+            IconId::ChevronDown => Self::ChevronDown,
+            IconId::ChevronRight => Self::ChevronRight,
+            IconId::ChevronLeft => Self::ChevronLeft,
+            IconId::ArrowUp => Self::ArrowUp,
+            IconId::ArrowDown => Self::ArrowDown,
+            IconId::ArrowLeft => Self::ArrowLeft,
+            IconId::ArrowRight => Self::ArrowRight,
+            IconId::Close => Self::Close,
+            IconId::Plus => Self::Plus,
+            IconId::Minus => Self::Minus,
+            IconId::MoreHorizontal => Self::MoreHorizontal,
+            IconId::MoreVertical => Self::MoreVertical,
+            IconId::WindowMinimize => Self::WindowMinimize,
+            IconId::WindowMaximize => Self::WindowMaximize,
+            IconId::WindowClose => Self::WindowClose,
+            IconId::Folder => Self::Folder,
+            IconId::FolderOpen => Self::FolderOpen,
+            IconId::File => Self::File,
+            IconId::Preview => Self::Preview,
+            IconId::Tag => Self::Tag,
+            IconId::ErrorCircle => Self::ErrorCircle,
+            IconId::WarningTriangle => Self::WarningTriangle,
+            IconId::Palette => Self::Palette,
+            IconId::Code => Self::Code,
+            IconId::Keyboard => Self::Keyboard,
+            IconId::Info => Self::Info,
+            IconId::Sliders => Self::Sliders,
+            _ => Self::File,
+        }
     }
 }
 

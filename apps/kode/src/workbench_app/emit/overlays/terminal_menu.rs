@@ -3,8 +3,8 @@
 
 //! Terminal context menu actions (`Copy`, `Paste`, `Split`, `Profile`, `Dock`, `Kill`).
 
+use crate::icons::KodeIcon;
 use kpui::kernel::SlotWriter;
-use kpui::prelude::IconId;
 
 use crate::workbench_app::emit::RenderContext;
 use crate::workbench_app::emit::common::{command_action, key, spacer};
@@ -108,7 +108,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             } else {
                 context.styles.text.muted
             };
-            writer.icon(row.child(1), IconId::File, icon_ink);
+            writer.icon_source(row.child(1), KodeIcon::File.source(), icon_ink);
             let label_ink = if is_dangerous {
                 context.styles.text.error
             } else {

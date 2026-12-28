@@ -2,10 +2,11 @@
 
 //! Shared emission context and full-hit-target native button helpers.
 
+use crate::icons::KodeIcon;
 use std::cell::RefCell;
 
 use kode_core::workspace::GitFileStatus;
-use kpui::prelude::{BoundAction, IconId, NodeKey, Px, Size, SlotWriter, StyleId};
+use kpui::prelude::{BoundAction, NodeKey, Px, Size, SlotWriter, StyleId};
 
 use crate::workbench_app::chrome::ChromeStyles;
 use crate::workbench_app::messages::{Command, WorkbenchRoutes};
@@ -91,13 +92,13 @@ pub(crate) fn icon_button(
     writer: &mut SlotWriter,
     node: NodeKey,
     container_style: StyleId,
-    icon: IconId,
+    icon: impl Into<KodeIcon>,
     icon_style: StyleId,
     action: BoundAction,
 ) {
     writer.begin_container(node, container_style);
     writer.on_click(action);
-    writer.icon(node.child(1), icon, icon_style);
+    writer.icon_source(node.child(1), icon.into().source(), icon_style);
     writer.end();
 }
 
@@ -106,7 +107,7 @@ pub(crate) fn icon_button_a11y(
     writer: &mut SlotWriter,
     node: NodeKey,
     container_style: StyleId,
-    icon: IconId,
+    icon: impl Into<KodeIcon>,
     icon_style: StyleId,
     action: BoundAction,
     a11y: (kpui::prelude::SemanticRole, &str),
@@ -114,7 +115,7 @@ pub(crate) fn icon_button_a11y(
     writer.begin_container(node, container_style);
     writer.on_click(action);
     writer.a11y(a11y.0, a11y.1);
-    writer.icon(node.child(1), icon, icon_style);
+    writer.icon_source(node.child(1), icon.into().source(), icon_style);
     writer.end();
 }
 

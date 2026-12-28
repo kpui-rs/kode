@@ -62,7 +62,8 @@ mod tests_wp_h3;
 mod tests_wp_p7_3a;
 mod widgets;
 
-use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 use schema::{CATEGORY_KEYS, SettingsPageId};
 
 use super::super::common::{RenderContext, command_action, icon_button_a11y, key};
@@ -275,7 +276,7 @@ fn search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKe
         writer.on_click(command_action(context, Command::SettingsFocusSearch));
     }
     writer.a11y(SemanticRole::TextBox, &tr("settings-search-a11y"));
-    writer.icon(node.child(1), IconId::Search, context.styles.text.dim);
+    writer.icon_source(node.child(1), KodeIcon::Search.source(), context.styles.text.dim);
     let placeholder = tr("settings-search-placeholder");
     let visible_query = if settings.font_size_editing {
         ""
@@ -293,7 +294,7 @@ fn search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKe
             writer,
             node.child(3),
             context.styles.shell.controls.header_icon_button,
-            IconId::Close,
+            KodeIcon::Close,
             context.styles.text.dim,
             command_action(context, Command::SettingsClearSearch),
             (SemanticRole::Button, &tr("settings-clear-search")),

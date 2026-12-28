@@ -3,7 +3,8 @@
 
 //! Inline Find & Replace bar emission with compact Chinese labels and optional action hooks.
 
-use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::super::common::{RenderContext, command_action, icon_button, spacer, text_button};
 use super::find_bar_layout::{budget_find_row, budget_replace_row, find_ui_font_px};
@@ -357,21 +358,21 @@ fn emit_find_bar_controls(
         writer,
         context,
         find_node.child(13),
-        IconId::ArrowUp,
+        KodeIcon::ArrowUp,
         props.actions.prev_match,
     );
     emit_action_icon(
         writer,
         context,
         find_node.child(14),
-        IconId::ArrowDown,
+        KodeIcon::ArrowDown,
         props.actions.next_match,
     );
     emit_action_icon(
         writer,
         context,
         find_node.child(17),
-        IconId::Close,
+        KodeIcon::Close,
         props.actions.close,
     );
 }
@@ -409,7 +410,7 @@ fn emit_action_icon(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    icon: IconId,
+    icon: KodeIcon,
     action: Option<BoundAction>,
 ) {
     if let Some(bound) = action {

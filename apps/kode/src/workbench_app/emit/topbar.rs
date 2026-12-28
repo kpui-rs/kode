@@ -7,9 +7,7 @@
 mod topbar_layout;
 
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{
-    BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, SemanticRole, SlotWriter,
-};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, SemanticRole, SlotWriter};
 use kpui::render::IconSource;
 
 use kode_core::derive_project_badge;
@@ -52,7 +50,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                             writer,
                             key("kode/topbar/menu"),
                             styles.controls.icon_button,
-                            IconId::Menu,
+                            KodeIcon::Menu,
                             context.styles.text.inherit,
                             command_action(context, Command::ToggleMenuPopup),
                             (SemanticRole::Button, &menu_lbl),
@@ -97,7 +95,7 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
                 writer,
                 key("kode/topbar/search"),
                 styles.controls.icon_button,
-                IconId::Search,
+                KodeIcon::Search,
                 context.styles.text.inherit,
                 command_action(context, Command::OpenQuickOpenFiles),
                 (SemanticRole::Button, &search_lbl),
@@ -107,7 +105,7 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
                 writer,
                 key("kode/topbar/settings"),
                 styles.controls.icon_button,
-                IconId::Settings,
+                KodeIcon::Settings,
                 context.styles.text.inherit,
                 command_action(context, Command::ToggleSettings),
                 (SemanticRole::Button, &settings_lbl),
@@ -188,7 +186,7 @@ fn topbar_icon_button(
     writer: &mut SlotWriter,
     node: kpui::prelude::NodeKey,
     container_style: kpui::prelude::StyleId,
-    icon: IconId,
+    icon: KodeIcon,
     icon_style: kpui::prelude::StyleId,
     action: BoundAction,
     a11y: (SemanticRole, &str),
@@ -197,7 +195,7 @@ fn topbar_icon_button(
     apply_square_size(writer, TOPBAR_HIT_SIDE_PX);
     writer.on_click(action);
     writer.a11y(a11y.0, a11y.1);
-    writer.icon(node.child(1), icon, icon_style);
+    writer.icon_source(node.child(1), icon.source(), icon_style);
     apply_square_size(writer, TOPBAR_ICON_SIDE_PX);
     writer.end();
 }
@@ -263,9 +261,9 @@ fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>, plan:
         project_text_style(context),
         &plan.project_text,
     );
-    writer.icon(
+    writer.icon_source(
         node.child(4),
-        IconId::ChevronDown,
+        KodeIcon::ChevronDown.source(),
         branch_text_style(context),
     );
     apply_square_size(writer, TOPBAR_ICON_SIDE_PX);
@@ -302,9 +300,9 @@ fn emit_branch_pill(
     if plan.show_aux {
         writer.text_styled(node.child(4), context.styles.text.dim, aux);
     }
-    writer.icon(
+    writer.icon_source(
         node.child(3),
-        IconId::ChevronDown,
+        KodeIcon::ChevronDown.source(),
         branch_text_style(context),
     );
     apply_square_size(writer, TOPBAR_ICON_SIDE_PX);

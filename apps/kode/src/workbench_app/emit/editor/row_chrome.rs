@@ -3,8 +3,9 @@
 
 //! Code-folding state projection, SVG chevron helper, caret grapheme snapping, and editor strips.
 
+use crate::icons::KodeIcon;
 use kode_editor::FoldingMap;
-use kpui::prelude::{IconId, NodeKey, Route, SemanticRole, SlotWriter, StyleId};
+use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter, StyleId};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::folding_minimap::FoldRange;
@@ -48,14 +49,14 @@ pub(crate) fn emit_fold_chevron_svg(
     args: FoldChevronArgs,
 ) {
     let icon = if args.collapsed {
-        IconId::ChevronRight
+        KodeIcon::ChevronRight
     } else {
-        IconId::ChevronDown
+        KodeIcon::ChevronDown
     };
     let packed = (args.line_number << 32) | (args.end_line as u64 & 0xFFFF_FFFF); // TOKEN-ALLOW: 32-bit packed line range mask
     writer.begin_container(node, args.fold_slot_style);
     writer.on_click(args.toggle_route.bind(packed));
-    writer.icon(node.child(1), icon, args.icon_style);
+    writer.icon_source(node.child(1), icon.source(), args.icon_style);
     writer.end();
 }
 

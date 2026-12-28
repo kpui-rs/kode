@@ -3,13 +3,10 @@
 
 //! Right-click context menu for Stripe panel icons (move dock, hide, restore hidden panels).
 
+use crate::icons::KodeIcon;
 use kpui::kernel::RegisterError;
 use kpui::kit::Anchored;
-use kpui::prelude::{
-    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, IconId, NodeKey, PaintOverride, PaintStyle,
-    Point, Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec,
-    ValueState, VariantSet,
-};
+use kpui::prelude::{AppSetup, BoundAction, ColorVal, CursorIcon, Edges, NodeKey, PaintOverride, PaintStyle, Point, Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet};
 use kpui::style::AlignItems;
 use kpui::types::{Color, Corners, StateMask};
 
@@ -352,10 +349,10 @@ fn emit_primary_actions(
     let move_bottom = crate::workbench_app::i18n::tr("common-stripe-move-bottom");
     let hide_panel = crate::workbench_app::i18n::tr("common-stripe-hide-panel");
     let rows = [
-        (IconId::ArrowLeft, move_left.as_str(), StripeMenuAction::MoveToLeft),
-        (IconId::ArrowRight, move_right.as_str(), StripeMenuAction::MoveToRight),
-        (IconId::ArrowDown, move_bottom.as_str(), StripeMenuAction::MoveToBottom),
-        (IconId::Close, hide_panel.as_str(), StripeMenuAction::HidePanel),
+        (KodeIcon::ArrowLeft, move_left.as_str(), StripeMenuAction::MoveToLeft),
+        (KodeIcon::ArrowRight, move_right.as_str(), StripeMenuAction::MoveToRight),
+        (KodeIcon::ArrowDown, move_bottom.as_str(), StripeMenuAction::MoveToBottom),
+        (KodeIcon::Close, hide_panel.as_str(), StripeMenuAction::HidePanel),
     ];
     for (idx, (icon, label, action)) in rows.into_iter().enumerate() {
         if idx == 3 {
@@ -408,13 +405,13 @@ fn emit_menu_row(
     writer: &mut SlotWriter,
     styles: &StripeMenuStyles,
     node: NodeKey,
-    icon: IconId,
+    icon: KodeIcon,
     label: &str,
     action: BoundAction,
 ) {
     writer.begin_container(node, styles.item);
     writer.on_click(action);
-    writer.icon(node.child(1), icon, styles.item_ink);
+    writer.icon_source(node.child(1), icon.source(), styles.item_ink);
     writer.text_styled(node.child(2), styles.item_ink, label);
     writer.end();
 }

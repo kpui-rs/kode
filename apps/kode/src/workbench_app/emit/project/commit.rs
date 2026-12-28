@@ -18,7 +18,7 @@ mod tests_wp_e2_ops;
 
 use self::actions::CommitE2Msg;
 
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::common::{
     RenderContext, command_action, icon_button_a11y, icon_source_button_a11y, key, text_button,
@@ -109,17 +109,17 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
             |writer| {
                 for (index, (icon, command, label)) in [
                     (
-                        IconId::ExpandAll,
+                        KodeIcon::ExpandAll,
                         Command::CommitExpandAll,
                         tr("git-commit-expand-all"),
                     ),
                     (
-                        IconId::CollapseAll,
+                        KodeIcon::CollapseAll,
                         Command::CommitCollapseAll,
                         tr("git-commit-collapse-all"),
                     ),
                     (
-                        IconId::Refresh,
+                        KodeIcon::Refresh,
                         Command::CommitRefresh,
                         tr("git-commit-refresh"),
                     ),
@@ -154,7 +154,7 @@ fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, no
         writer,
         node.child(15),
         context.styles.shell.controls.icon_button,
-        IconId::ArrowDown,
+        KodeIcon::ArrowDown,
         context.styles.text.muted,
         command_action(context, Command::UpdateProject),
         (SemanticRole::Button, &tr("git-branch-pull")),
@@ -163,7 +163,7 @@ fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, no
         writer,
         node.child(16),
         context.styles.shell.controls.icon_button,
-        IconId::ArrowUp,
+        KodeIcon::ArrowUp,
         context.styles.text.muted,
         context
             .routes
@@ -175,7 +175,7 @@ fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, no
         writer,
         node.child(17),
         context.styles.shell.controls.icon_button,
-        IconId::ArrowRight,
+        KodeIcon::ArrowRight,
         context.styles.text.muted,
         super::super::common::g3_action(
             context,
@@ -187,7 +187,7 @@ fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, no
         writer,
         node.child(18),
         context.styles.shell.controls.icon_button,
-        IconId::Info,
+        KodeIcon::Info,
         blame_fg,
         context
             .routes

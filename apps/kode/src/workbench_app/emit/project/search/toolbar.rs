@@ -3,8 +3,9 @@
 
 //! Compact search toolbar, `Aa`/`\b`/`.*` chips, `GlobFilter` inputs, and expandable Replace row.
 
+use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, icon_button, text_button};
 use super::SearchPanelActions;
@@ -70,16 +71,16 @@ pub(super) fn emit_query_row(
                 context,
                 node.child(10),
                 if replace.expanded {
-                    IconId::ChevronDown
+                    KodeIcon::ChevronDown
                 } else {
-                    IconId::ChevronRight
+                    KodeIcon::ChevronRight
                 },
                 replace.expanded,
                 actions.toggle_replace,
             );
             writer.begin_container(node.child(2), context.styles.shell.dock.input);
             writer.on_click(command_action(context, Command::FocusSearch));
-            writer.icon(node.child(3), IconId::Search, context.styles.text.muted);
+            writer.icon_source(node.child(3), KodeIcon::Search.source(), context.styles.text.muted);
             if context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Search
                 && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
             {
@@ -144,7 +145,7 @@ fn emit_option_chip_row(
                 writer,
                 context,
                 node.child(11),
-                IconId::Sliders,
+                KodeIcon::Sliders,
                 filters.open || filters.has_active_filter(),
                 actions.toggle_filters,
             );
@@ -152,7 +153,7 @@ fn emit_option_chip_row(
                 writer,
                 context,
                 node.child(12),
-                IconId::CollapseAll,
+                KodeIcon::CollapseAll,
                 false,
                 actions.collapse_all,
             );
@@ -160,7 +161,7 @@ fn emit_option_chip_row(
                 writer,
                 context,
                 node.child(13),
-                IconId::ExpandAll,
+                KodeIcon::ExpandAll,
                 false,
                 actions.expand_all,
             );
@@ -168,7 +169,7 @@ fn emit_option_chip_row(
                 writer,
                 context,
                 node.child(14),
-                IconId::ListFlat,
+                KodeIcon::ListFlat,
                 false,
                 actions.toggle_view_mode,
             );
@@ -339,7 +340,7 @@ fn emit_optional_icon(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    icon: IconId,
+    icon: KodeIcon,
     active: bool,
     action: Option<BoundAction>,
 ) {

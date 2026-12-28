@@ -3,9 +3,10 @@
 
 //! Image/SVG preview canvas emitter with backdrop toggle, zoom/pan info bar, and error cards.
 
+use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
 use kode_preview::SvgValidation;
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -100,11 +101,11 @@ pub(crate) fn emit_error_card(
     card: &PreviewErrorCard,
 ) {
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.icon(
-            node.child(1),
-            IconId::WarningTriangle,
-            context.styles.text.warn,
-        );
+        writer.icon_source(
+        node.child(1),
+        KodeIcon::WarningTriangle.source(),
+        context.styles.text.warn,
+    );
         writer.text_styled(node.child(2), context.styles.text.error, card.code);
         writer.text_styled(node.child(3), context.styles.text.body, &card.reason);
         writer.container(

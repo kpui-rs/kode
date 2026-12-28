@@ -2,7 +2,8 @@
 
 //! Dual 32px tool stripes enforcing the canonical Kode v5 button set (zero placeholders).
 
-use kpui::prelude::{IconId, SemanticRole, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{SemanticRole, SlotWriter};
 
 use super::common::{RenderContext, icon_button_a11y, key, panel_action};
 use crate::workbench_app::geometry::{PANEL_GAP, STATUS_HEIGHT, STRIPE_BTN, TOP_BAR};
@@ -95,7 +96,7 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                     writer,
                     zone_key(zone).child(100),
                     context.styles.shell.controls.icon_button,
-                    IconId::MoreHorizontal,
+                    KodeIcon::MoreHorizontal,
                     context.styles.text.inherit,
                     context.routes.toggle_overflow.bind(zone_raw(zone)),
                     (SemanticRole::Button, more_label.as_str()),

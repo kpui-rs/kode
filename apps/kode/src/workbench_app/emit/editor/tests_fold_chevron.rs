@@ -3,16 +3,14 @@
 
 //! Regression test guaranteeing expanded fold chevrons use dimmed gutter ink, not guide lines.
 
+use crate::icons::KodeIcon;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kode_editor::visual_row_node_key;
 use kode_core::WorkbenchSettings;
-use kpui::prelude::{
-    ColorVal, HeadlessHost, IconId, NodeKey, Px, ResolvedStyle, Size, Slot, SlotKind, StateMask,
-    WindowId,
-};
+use kpui::prelude::{ColorVal, HeadlessHost, NodeKey, Px, ResolvedStyle, Size, Slot, SlotKind, StateMask, WindowId};
 
 use crate::theme::KodeThemeId;
 use crate::workbench_app::messages::WorkbenchMsg;
@@ -112,8 +110,11 @@ fn expanded_fold_chevron_uses_dimmed_gutter_ink_not_indent_guide_hairline() {
     let expanded = chevron_slot(&session, 1);
     assert_eq!(SlotKind::from_raw(expanded.kind), Some(SlotKind::Icon));
     assert_eq!(
-        session.runtime.kernel().committed_icon(session.scope, &expanded),
-        Some(IconId::ChevronDown)
+        session
+            .runtime
+            .kernel()
+            .committed_icon_source(session.scope, &expanded),
+        Some(KodeIcon::ChevronDown.source())
     );
     let expanded_style = resolve_style(&session, &expanded);
     let gutter_dim = ColorVal::literal(colors.gutter_dim)
@@ -155,8 +156,11 @@ fn expanded_fold_chevron_uses_dimmed_gutter_ink_not_indent_guide_hairline() {
         .unwrap_or_else(|error| panic!("fold refresh failed: {error}"));
     let collapsed = chevron_slot(&session, 1);
     assert_eq!(
-        session.runtime.kernel().committed_icon(session.scope, &collapsed),
-        Some(IconId::ChevronRight)
+        session
+            .runtime
+            .kernel()
+            .committed_icon_source(session.scope, &collapsed),
+        Some(KodeIcon::ChevronRight.source())
     );
     let collapsed_style = resolve_style(&session, &collapsed);
     let gutter_active = ColorVal::literal(colors.gutter_active)

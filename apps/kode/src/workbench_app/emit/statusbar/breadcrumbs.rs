@@ -3,11 +3,10 @@
 
 //! Interactive breadcrumb parsing, middle-ellipsis collapsing, and generation-gated dir dropdown.
 
+use crate::icons::KodeIcon;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-use kpui::prelude::IconId;
 
 use super::types::{BREADCRUMB_GAP_PX, BreadcrumbSegment, SegmentKind};
 
@@ -69,9 +68,9 @@ pub(crate) fn parse_breadcrumb_segments(
                 SegmentKind::Dir(running.clone())
             },
             icon: if is_file {
-                IconId::File
+                KodeIcon::File
             } else {
-                IconId::Folder
+                KodeIcon::Folder
             },
         });
     }

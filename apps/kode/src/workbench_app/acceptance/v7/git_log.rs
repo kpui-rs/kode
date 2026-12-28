@@ -6,10 +6,9 @@ use std::path::Path;
 use std::process::Command;
 
 use kode_git::DiffCompareMode;
-use kpui::prelude::IconId;
 
 use super::TempWorkspace;
-use super::support::{icon_sources, icons, key, new_session, slots, subtree, texts};
+use super::support::{icon_sources, key, new_session, slots, subtree, texts};
 use crate::icons::KodeIcon;
 use crate::workbench_app::messages::{G3Command, WorkbenchMsg};
 use crate::workbench_app::shell_state::{DrawerMode, PanelId};
@@ -104,11 +103,7 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     assert!(!console.is_empty());
     let console_text = texts(&session, &console);
     let console_header = crate::workbench_app::i18n::tr("git-log-console-header");
-    assert!(
-        console_text
-            .iter()
-            .any(|t| t.contains(&console_header))
-    );
+    assert!(console_text.iter().any(|t| t.contains(&console_header)));
     assert!(
         console_text.iter().any(|t| t.contains("git log")),
         "console tab must record audit entries"
@@ -147,18 +142,13 @@ fn diff_viewer_triggers_546_drawer_threshold_below_boundary() {
 }
 
 fn assert_diff_toolbar_icons(session: &super::support::Session, toolbar: &[kpui::prelude::Slot]) {
-    let toolbar_icons = icons(session, toolbar);
-    for required in [
-        IconId::ArrowUp,
-        IconId::ArrowDown,
-        IconId::ArrowLeft,
-        IconId::ArrowRight,
-        IconId::Close,
-    ] {
-        assert!(toolbar_icons.contains(&required), "missing icon {required:?}");
-    }
     let toolbar_sources = icon_sources(session, toolbar);
     for required in [
+        KodeIcon::ArrowUp,
+        KodeIcon::ArrowDown,
+        KodeIcon::ArrowLeft,
+        KodeIcon::ArrowRight,
+        KodeIcon::Close,
         KodeIcon::DiffSideBySide,
         KodeIcon::DiffTopBottom,
         KodeIcon::DiffUnified,

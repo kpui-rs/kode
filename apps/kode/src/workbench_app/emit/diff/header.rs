@@ -3,10 +3,11 @@
 
 //! Approved v5 2-Row Diff Header (`30px + 28px`), `DiffCross` `1.8s` guard, and sync/async rediff gate.
 
+use crate::icons::KodeIcon;
 use std::time::{Duration, Instant};
 
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, icon_button};
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -200,10 +201,10 @@ pub(crate) fn emit_row2_header(
             writer.text_styled(r2.child(3).child(2), context.styles.text.dim, &hunk_txt);
             writer.text_styled(r2.child(3).child(3), context.styles.text.git_a, &add_txt);
             writer.text_styled(r2.child(3).child(4), context.styles.text.git_d, &del_txt);
-            emit_nav_btn(writer, context, r2.child(3).child(5), IconId::ArrowLeft, props.prev_file);
-            emit_nav_btn(writer, context, r2.child(3).child(6), IconId::ArrowRight, props.next_file);
-            emit_nav_btn(writer, context, r2.child(3).child(7), IconId::ArrowUp, props.prev_hunk);
-            emit_nav_btn(writer, context, r2.child(3).child(8), IconId::ArrowDown, props.next_hunk);
+            emit_nav_btn(writer, context, r2.child(3).child(5), KodeIcon::ArrowLeft, props.prev_file);
+            emit_nav_btn(writer, context, r2.child(3).child(6), KodeIcon::ArrowRight, props.next_file);
+            emit_nav_btn(writer, context, r2.child(3).child(7), KodeIcon::ArrowUp, props.prev_hunk);
+            emit_nav_btn(writer, context, r2.child(3).child(8), KodeIcon::ArrowDown, props.next_hunk);
             if props.selected_line_count > 0
                 && let Some(action) = props.stage_selected
             {
@@ -224,7 +225,7 @@ fn emit_nav_btn(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    icon: IconId,
+    icon: KodeIcon,
     action: Option<BoundAction>,
 ) {
     if let Some(bound) = action {

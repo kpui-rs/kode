@@ -2,11 +2,12 @@
 
 //! Tri-state checkbox change tree for `Status`, `Directory`, and `Flat` groupings.
 
+use crate::icons::KodeIcon;
 use std::collections::{BTreeMap, BTreeSet};
 
 use kode_core::workspace::GitFileStatus;
 use kode_git::{ChangeTreeEntry, FolderStateSummary, StageCheckState};
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, git_style};
 use crate::workbench_app::i18n::tr;
@@ -268,9 +269,9 @@ fn emit_folder_row(
 ) {
     let folder_id = context.intern(folder);
     let chevron = if collapsed {
-        IconId::ChevronRight
+        KodeIcon::ChevronRight
     } else {
-        IconId::ChevronDown
+        KodeIcon::ChevronDown
     };
     let state = summary.state();
     let check_style = checkbox_style(context, state);
@@ -278,7 +279,7 @@ fn emit_folder_row(
     writer.container(row, context.styles.shell.dock.tree_row, |writer| {
         writer.begin_container(row.child(1), context.styles.shell.frame.topbar_group);
         writer.on_click(context.routes.toggle_commit_folder.bind(folder_id));
-        writer.icon(row.child(2), chevron, context.styles.text.muted);
+        writer.icon_source(row.child(2), chevron.source(), context.styles.text.muted);
         writer.end();
 
         writer.begin_container(row.child(3), context.styles.shell.frame.topbar_group);
@@ -288,7 +289,7 @@ fn emit_folder_row(
         writer.text_static(row.child(4), check_style, state.glyph());
         writer.end();
 
-        writer.icon(row.child(5), IconId::Folder, context.styles.text.muted);
+        writer.icon_source(row.child(5), KodeIcon::Folder.source(), context.styles.text.muted);
         writer.text_styled(row.child(6), context.styles.text.dim, &title);
     });
 }
@@ -324,7 +325,7 @@ fn emit_file_row(
                 .commit_e2
                 .bind(super::actions::CommitE2Msg::OpenDiff(path_id).encode()),
         );
-        writer.icon(row.child(4), IconId::File, context.styles.text.muted);
+        writer.icon_source(row.child(4), KodeIcon::File.source(), context.styles.text.muted);
         writer.text_styled(row.child(5), context.styles.text.body, display_name);
         writer.end();
 
@@ -333,7 +334,7 @@ fn emit_file_row(
             writer,
             row.child(8),
             context.styles.shell.git_diff.diff_icon_btn,
-            IconId::File,
+            KodeIcon::File,
             context.styles.text.dim,
             context.routes.open_file.bind(path_id),
             (kpui::prelude::SemanticRole::Button, &open_lbl),
@@ -343,7 +344,7 @@ fn emit_file_row(
                 writer,
                 row.child(9),
                 context.styles.shell.git_diff.diff_icon_btn,
-                IconId::Plus,
+                KodeIcon::Plus,
                 context.styles.text.dim,
                 context
                     .routes
@@ -357,7 +358,7 @@ fn emit_file_row(
                 writer,
                 row.child(7),
                 context.styles.shell.git_diff.diff_icon_btn,
-                IconId::Trash,
+                KodeIcon::Trash,
                 context.styles.text.muted,
                 context.routes.extra_w9.commit_discard_file.bind(path_id),
                 (kpui::prelude::SemanticRole::Button, &discard_lbl),

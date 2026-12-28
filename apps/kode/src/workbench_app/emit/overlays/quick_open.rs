@@ -3,9 +3,8 @@
 
 //! Centered unified Quick Open / Go-to-Line / Command Palette / Symbols modal emitter.
 
-use kpui::prelude::{
-    BoundAction, IconId, NodeKey, Route, SlotWriter, StyleId, TextHighlight, TextHighlightKind,
-};
+use crate::icons::KodeIcon;
+use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter, StyleId, TextHighlight, TextHighlightKind};
 
 use super::super::common::{RenderContext, command_action, key, spacer, text_button};
 use crate::workbench_app::messages::Command;
@@ -136,7 +135,7 @@ fn emit_search_input(
     let mode = state.mode();
     let inner = QuickOpenMode::strip_prefix(&state.query);
     writer.container(node, context.styles.shell.dock.input, |writer| {
-        writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
+        writer.icon_source(node.child(1), KodeIcon::Search.source(), context.styles.text.muted);
         let prefix = mode.prefix();
         if !prefix.is_empty() {
             writer.text_static(node.child(2), context.styles.text.accent, prefix);

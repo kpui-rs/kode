@@ -8,7 +8,8 @@ mod misc;
 pub(crate) mod outline;
 pub(crate) mod search;
 
-use kpui::prelude::{IconId, SemanticRole, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{SemanticRole, SlotWriter};
 
 use super::common::{RenderContext, command_action, icon_button_a11y, key};
 use super::stripes::zone_raw;
@@ -138,7 +139,7 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
                     writer,
                     node.child(30),
                     context.styles.shell.controls.header_icon_button,
-                    IconId::MoreVertical,
+                    KodeIcon::MoreVertical,
                     context.styles.text.muted,
                     more_action,
                     (SemanticRole::Button, &more_label),
@@ -165,7 +166,7 @@ fn emit_explorer_header_buttons(
         writer,
         node.child(9),
         context.styles.shell.controls.header_icon_button,
-        IconId::Search,
+        KodeIcon::Search,
         filter_fg,
         context.routes.explorer_drag.bind(
             crate::workbench_app::messages::explorer_drag::encode_filter_toggle(),
@@ -173,11 +174,11 @@ fn emit_explorer_header_buttons(
         (SemanticRole::Button, &filter_label),
     );
     for (index, (icon, label_key, command)) in [
-        (IconId::NewFile, "explorer-header-new-file", Command::NewFile),
-        (IconId::NewFolder, "explorer-header-new-folder", Command::NewFolder),
-        (IconId::Refresh, "explorer-header-refresh", Command::RefreshExplorer),
-        (IconId::CollapseAll, "explorer-header-collapse-all", Command::CollapseAllDirs),
-        (IconId::Locate, "explorer-header-locate", Command::LocateActiveFile),
+        (KodeIcon::NewFile, "explorer-header-new-file", Command::NewFile),
+        (KodeIcon::NewFolder, "explorer-header-new-folder", Command::NewFolder),
+        (KodeIcon::Refresh, "explorer-header-refresh", Command::RefreshExplorer),
+        (KodeIcon::CollapseAll, "explorer-header-collapse-all", Command::CollapseAllDirs),
+        (KodeIcon::Locate, "explorer-header-locate", Command::LocateActiveFile),
     ]
     .into_iter()
     .enumerate()

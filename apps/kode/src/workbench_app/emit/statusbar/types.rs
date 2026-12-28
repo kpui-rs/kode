@@ -3,9 +3,8 @@
 
 //! Canonical Wave C statusbar geometry constants, snapshot model, and progressive collapse solver.
 
+use crate::icons::KodeIcon;
 use std::path::PathBuf;
-
-use kpui::prelude::IconId;
 
 use crate::workbench_app::shell_state::{StatusItemId, StatusbarVisibility};
 
@@ -43,7 +42,7 @@ pub(crate) enum SegmentKind {
 pub(crate) struct BreadcrumbSegment {
     pub(crate) label: String,
     pub(crate) kind: SegmentKind,
-    pub(crate) icon: IconId,
+    pub(crate) icon: KodeIcon,
 }
 
 /// Concise LSP status pill state surfaced on the right side of the statusbar.

@@ -14,9 +14,8 @@ pub(crate) use self::drawer::emit_notifications_drawer;
 pub(crate) use self::history::emit_history_row;
 pub(crate) use self::layout::max_history_rows;
 
-use kpui::prelude::{
-    EventCtx, IconId, LocalNodeKey, NodeKey, Point, Px, Rect, SemanticRole, SlotWriter,
-};
+use crate::icons::KodeIcon;
+use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect, SemanticRole, SlotWriter};
 
 use self::history::{severity_icon, severity_icon_style};
 use self::layout::{
@@ -114,7 +113,7 @@ fn emit_toast_card(
     writer.begin_container(node, context.styles.shell.controls.toast_card);
     writer.on_click(fb.bind(FeedbackMsg::Noop.encode()));
     writer.a11y(SemanticRole::Region, &title);
-    writer.icon(node.child(1), severity_icon(item.severity), icon_style);
+    writer.icon_source(node.child(1), severity_icon(item.severity).source(), icon_style);
     let content = node.child(2);
     writer.begin_container(content, context.styles.shell.controls.project_text);
     writer.text_styled(content.child(1), context.styles.text.title, &title);
@@ -168,7 +167,7 @@ fn emit_toast_card(
     writer.begin_container(close, context.styles.shell.controls.icon_button);
     writer.on_click(fb.bind(FeedbackMsg::DismissToast(item.id).encode()));
     writer.a11y(SemanticRole::Button, &dismiss_label(item));
-    writer.icon(close.child(1), IconId::Close, context.styles.text.muted);
+    writer.icon_source(close.child(1), KodeIcon::Close.source(), context.styles.text.muted);
     writer.end();
     writer.end();
 }

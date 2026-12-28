@@ -3,7 +3,7 @@
 //! Shared committed-slot inspection and native activation helpers for v7 acceptance.
 
 use kode_core::WorkbenchSettings;
-use kpui::prelude::{HeadlessHost, IconId, NodeKey, Px, Size, Slot, WindowId};
+use kpui::prelude::{HeadlessHost, NodeKey, Px, Size, Slot, WindowId};
 
 use super::TempWorkspace;
 use crate::fixture::{WorkbenchSession, create_workbench_runtime};
@@ -78,19 +78,8 @@ pub(in crate::workbench_app::acceptance) fn texts(
         .collect()
 }
 
-/// Reads committed vector icons from an arbitrary slot slice.
-pub(super) fn icons(session: &Session, slots: &[Slot]) -> Vec<IconId> {
-    slots
-        .iter()
-        .filter_map(|slot| session.runtime.kernel().committed_icon(session.scope, slot))
-        .collect()
-}
-
 /// Reads committed open `IconSource` descriptors from an arbitrary slot slice.
-pub(super) fn icon_sources(
-    session: &Session,
-    slots: &[Slot],
-) -> Vec<kpui::render::IconSource> {
+pub(super) fn icon_sources(session: &Session, slots: &[Slot]) -> Vec<kpui::render::IconSource> {
     slots
         .iter()
         .filter_map(|slot| {

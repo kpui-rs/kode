@@ -3,6 +3,7 @@
 
 //! Section 7.1 deterministic regression tests for WP-C4 statusbar, breadcrumbs, and inline IME.
 
+use crate::icons::KodeIcon;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -131,7 +132,7 @@ fn breadcrumbs_collapse_middle_dirs_and_reject_stale_dir_gen_responses() {
     let symbols = vec![BreadcrumbSegment {
         label: "fn emit()".to_owned(),
         kind: SegmentKind::Symbol { line: 30, col: 1 },
-        icon: kpui::prelude::IconId::File,
+        icon: KodeIcon::File,
     }];
     let segments =
         parse_breadcrumb_segments("apps/kode/src/workbench_app/emit/statusbar.rs", &symbols);
