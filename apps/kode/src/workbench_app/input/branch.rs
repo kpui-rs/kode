@@ -44,6 +44,12 @@ pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u
                 state.shell.new_branch_open = false;
                 state.shell.new_branch_error = None;
                 state.shell.active_input = ActiveInput::BranchFilter;
+            } else if !state.shell.branch_filter.is_empty() {
+                // First Esc clears the live search so a mistyped filter never closes the popup;
+                // a second, already-empty Esc then dismisses the whole overlay.
+                state.shell.branch_filter.clear();
+                state.shell.w6.branch_scroll_offset = 0;
+                state.shell.w6.branch_popup_scroll = 0;
             } else {
                 state.shell.w6.branch_alt_held = false;
                 state.shell.w6.branch_scroll_offset = 0;
@@ -85,6 +91,9 @@ pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u
             let _ = reduce_git_commit_message(state, WorkbenchMsg::ConfirmNewBranch);
             true
         }
+        // Enter must never fall through to the Editor behind the popup; with no inline form open
+        // it is consumed as an inert confirm until a row selection layer owns it.
+        VK_RETURN => true,
         _ => false,
     }
 }

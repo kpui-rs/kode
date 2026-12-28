@@ -1,0 +1,183 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Committed-frame anchoring tests: the editor context menu must open at the right-click point
+//! (never the Explorer corner), and topbar Project/Branch popups must clamp inside a 420px
+//! viewport at both 100% and 150% DPI.
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use kode_core::WorkbenchSettings;
+use kpui::prelude::{
+    AppRuntime, AppSetup, Application, HeadlessHost, NodeKey, Px, ScaleFactor, Size, SlotWriter,
+    ValueState, WindowId,
+};
+use kpui::types::{LocalNodeKey, ScopeId};
+
+use crate::workbench_app::WorkbenchApp;
+use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState};
+use crate::workbench_app::shell_state::PopupKind;
+
+/// Minimal wrapper seeding a fixed editor right-click point before the first emitted frame.
+struct EditorMenuApp {
+    inner: WorkbenchApp,
+    click: (f32, f32),
+}
+
+impl Application for EditorMenuApp {
+    type State = ValueState<WorkbenchState>;
+    type Message = WorkbenchMsg;
+    type Routes = WorkbenchRoutes;
+
+    fn initial_state(&self) -> Self::State {
+        let mut state = <WorkbenchApp as Application>::initial_state(&self.inner);
+        state.0.shell.w6.editor_context_menu = Some(self.click);
+        state
+    }
+
+    fn register(
+        &mut self,
+        setup: &mut AppSetup<'_, Self::State, Self::Message>,
+    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
+        <WorkbenchApp as Application>::register(&mut self.inner, setup)
+    }
+
+    fn emit(
+        &self,
+        state: &Self::State,
+        routes: &Self::Routes,
+        scope: ScopeId,
+        writer: &mut SlotWriter,
+    ) {
+        <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
+    }
+
+    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
+        <WorkbenchApp as Application>::reducer()
+    }
+}
+
+/// Creates a tiny disposable workspace so anchor tests never scan the whole crate tree.
+fn tiny_workspace(label: &str) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "kode-b10-anchor-{label}-{}-{seq}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
+    dir
+}
+
+/// Builds a headless runtime whose first frame already has an editor right-click menu open.
+fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<EditorMenuApp, HeadlessHost>, ScopeId) {
+    let root = tiny_workspace("editor");
+    let controller = Rc::new(RefCell::new(
+        crate::workbench_app::controller::KodeWorkbench::new(&root)
+            .unwrap_or_else(|e| panic!("open workbench: {e}")),
+    ));
+    let inner = WorkbenchApp::new(Rc::clone(&controller), &WorkbenchSettings::new());
+    let app = EditorMenuApp { inner, click };
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut runtime =
+        AppRuntime::new(app, host).unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let scope = runtime
+        .create_scope()
+        .unwrap_or_else(|e| panic!("scope: {e}"));
+    runtime
+        .dispatch_message(WorkbenchMsg::Noop)
+        .unwrap_or_else(|e| panic!("noop: {e}"));
+    runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("frame: {e}"));
+    (runtime, scope)
+}
+
+/// Reads the committed overlay offset of one node key, failing loudly when it is unanchored.
+fn committed_offset(
+    runtime: &AppRuntime<EditorMenuApp, HeadlessHost>,
+    scope: ScopeId,
+    key: NodeKey,
+) -> (f32, f32) {
+    let over = runtime
+        .kernel()
+        .committed_layout_override(scope, LocalNodeKey::semantic(key))
+        .unwrap_or_else(|| panic!("missing layout override for {key:?}"));
+    assert!(
+        over.is_overlay(),
+        "{key:?} must be an out-of-flow overlay card"
+    );
+    (over.offset_x_px(), over.offset_y_px())
+}
+
+/// Regression for the W6 bug: a right-click inside the editor anchored the menu near the
+/// top-left Explorer corner instead of the pointer. The card must land exactly on the click.
+#[test]
+fn editor_context_menu_anchors_at_click_point_not_explorer_corner() {
+    let (doc_x, doc_y) = (300.0_f32, 100.0_f32);
+    let click = (doc_x + 180.0, doc_y + 202.0);
+    let (runtime, scope) = editor_menu_runtime(click);
+    let (x, y) = committed_offset(&runtime, scope, NodeKey::from_str("kode/editor_menu/menu"));
+    assert!((x - click.0).abs() < 0.5, "expected x={}, got {x}", click.0);
+    assert!((y - click.1).abs() < 0.5, "expected y={}, got {y}", click.1);
+    // The legacy Explorer popup anchor lives near (220, 74); the click is far away from it.
+    assert!(
+        x >= 400.0 && y >= 250.0,
+        "menu anchored near Explorer corner: ({x}, {y})"
+    );
+}
+
+/// Builds a real runtime at the requested logical width and DPI, opens `popup`, and returns the
+/// committed menu origin.
+fn popup_offset_at(width: f32, scale: f64, popup: PopupKind) -> (f32, f32) {
+    let sf = ScaleFactor::new(scale).unwrap_or_else(|e| panic!("scale: {e}"));
+    let host = HeadlessHost::new(Size::new(Px(width), Px(820.0))).with_scale_factor(sf);
+    let root = tiny_workspace("popup");
+    let mut session = crate::fixture::create_workbench_runtime(
+        &WorkbenchSettings::new(),
+        host,
+        &root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::TogglePopup(popup))
+        .unwrap_or_else(|e| panic!("open popup: {e}"));
+    let key = NodeKey::from_str("kode/popup/menu");
+    let over = session
+        .runtime
+        .kernel()
+        .committed_layout_override(session.scope, LocalNodeKey::semantic(key))
+        .unwrap_or_else(|| panic!("missing popup layout override"));
+    assert!(
+        over.is_overlay(),
+        "popup menu must be anchored as an overlay card"
+    );
+    (over.offset_x_px(), over.offset_y_px())
+}
+
+/// Project and Branch popups clamp fully inside a 420px window at 100% and 150% DPI.
+#[test]
+fn project_and_branch_popups_clamp_inside_420px_at_100_and_150_dpi() {
+    const CARD_MAX_W: f32 = 360.0;
+    for scale in [1.0_f64, 1.5] {
+        for popup in [PopupKind::Project, PopupKind::Branch] {
+            let (x, y) = popup_offset_at(420.0, scale, popup);
+            assert!(x >= 0.0, "scale={scale} {popup:?} x={x}");
+            assert!(
+                x + CARD_MAX_W <= 420.0 + 0.5,
+                "scale={scale} {popup:?} clips at 420px (x={x})"
+            );
+            assert!(
+                (y - 44.0).abs() < 0.5,
+                "scale={scale} {popup:?} y={y} expected 44"
+            );
+        }
+    }
+}

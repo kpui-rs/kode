@@ -2,6 +2,7 @@
 
 //! Reusable anchored popup and context-menu helpers backed by `kpui::platform::solve_popup_placement`.
 
+use kpui::kit::Anchored;
 use kpui::platform::{MonitorWorkArea, solve_popup_placement};
 use kpui::prelude::{
     BoundAction, DevicePx, IconId, NodeKey, Point, Px, Rect, ScaleFactor, Size, SlotWriter, StyleId,
@@ -13,12 +14,19 @@ use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{PopupKind, StripeZone};
 
 /// Quantized placement strategy for a popup card inside the transparent `popup_scrim`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum AnchorSlot {
     /// Positioned with `margin.left` / `margin.top` directly inside `popup_scrim`.
     LeftCard(StyleId),
     /// Right-aligned inside a full-viewport transparent wrapper wrapping `controls.menu`.
     RightWrapper(StyleId),
+    /// Positioned at an exact, pre-clamped logical origin as an out-of-flow overlay child.
+    AnchoredCard {
+        /// Card surface style; must not rely on static margins for placement.
+        style: StyleId,
+        /// Clamped viewport-relative top-left origin in logical pixels.
+        offset: Point<Px>,
+    },
 }
 
 /// One clickable menu entry reusable by topbar popups and right-click context menus.
@@ -122,12 +130,32 @@ pub(crate) fn solve_anchor_point(
     clamp_logical_origin(anchor.origin, content_size, viewport)
 }
 
-const MENU_POPUP_SIZE: Size<Px> = Size::new(tokens::POPUP_MENU_ANCHOR_W, tokens::POPUP_MENU_ANCHOR_H);
-const PROJECT_POPUP_SIZE: Size<Px> = Size::new(tokens::POPUP_PROJECT_ANCHOR_W, tokens::POPUP_PROJECT_ANCHOR_H);
-const BRANCH_POPUP_SIZE: Size<Px> = Size::new(tokens::MENU_MAX_W, tokens::POPUP_BRANCH_ANCHOR_H);
-const EXPLORER_POPUP_SIZE: Size<Px> = Size::new(tokens::SETTINGS_SIDEBAR_MAX_W, tokens::POPUP_EXPLORER_ANCHOR_H);
-const TAB_OVERFLOW_SIZE: Size<Px> = Size::new(tokens::POPUP_TAB_OVERFLOW_ANCHOR_W, tokens::POPUP_TAB_OVERFLOW_ANCHOR_H);
-const STRIPE_POPUP_SIZE: Size<Px> = Size::new(tokens::POPUP_STRIPE_ANCHOR_W, tokens::POPUP_STRIPE_ANCHOR_H);
+const MENU_POPUP_SIZE: Size<Px> =
+    Size::new(tokens::POPUP_MENU_ANCHOR_W, tokens::POPUP_MENU_ANCHOR_H);
+/// Widest Project card content, used to clamp the popup fully inside narrow viewports.
+/// `POPUP_PROJECT_ANCHOR_W` remains the canonical minimum so this stays the single source of
+/// truth for the anchor's nominal width while never shrinking below the 360px card maximum.
+const PROJECT_POPUP_SIZE: Size<Px> = Size::new(
+    Px(tokens::POPUP_PROJECT_ANCHOR_W.0.max(360.0)),
+    tokens::POPUP_PROJECT_ANCHOR_H,
+);
+/// Widest Branch card content, used to clamp the popup fully inside narrow viewports.
+const BRANCH_POPUP_SIZE: Size<Px> = Size::new(Px(360.0), tokens::POPUP_BRANCH_ANCHOR_H);
+const EXPLORER_POPUP_SIZE: Size<Px> = Size::new(
+    tokens::SETTINGS_SIDEBAR_MAX_W,
+    tokens::POPUP_EXPLORER_ANCHOR_H,
+);
+const TAB_OVERFLOW_SIZE: Size<Px> = Size::new(
+    tokens::POPUP_TAB_OVERFLOW_ANCHOR_W,
+    tokens::POPUP_TAB_OVERFLOW_ANCHOR_H,
+);
+const STRIPE_POPUP_SIZE: Size<Px> =
+    Size::new(tokens::POPUP_STRIPE_ANCHOR_W, tokens::POPUP_STRIPE_ANCHOR_H);
+
+/// Gap in logical pixels between a trigger button and its drop-down popup.
+const POPUP_TRIGGER_GAP: f32 = 4.0;
+/// Minimum viewport margin kept clear so the card never touches the window edge.
+const POPUP_VIEWPORT_MARGIN: f32 = 8.0;
 
 /// Selects the quantized pre-registered anchor style for a topbar or Explorer popup.
 #[must_use]
@@ -143,35 +171,24 @@ pub(crate) fn popup_anchor_slot(context: &RenderContext<'_>, popup: PopupKind) -
             );
             AnchorSlot::LeftCard(controls.popup_anchor_menu)
         }
-        PopupKind::Project => {
-            let resolved = solve_anchor_point(
+        PopupKind::Project => AnchorSlot::AnchoredCard {
+            style: controls.popup_anchor_project,
+            offset: popup_origin_below(
                 trigger_rect(38.0, 6.0, 84.0, 34.0),
                 PROJECT_POPUP_SIZE,
                 context.viewport,
-                context.shell.scale_factor,
-            );
-            AnchorSlot::LeftCard(if resolved.x.0 < 24.0 {
-                controls.popup_anchor_menu
-            } else {
-                controls.popup_anchor_project
-            })
-        }
-        PopupKind::Branch => {
-            let resolved = solve_anchor_point(
+                POPUP_TRIGGER_GAP,
+            ),
+        },
+        PopupKind::Branch => AnchorSlot::AnchoredCard {
+            style: controls.popup_anchor_branch,
+            offset: popup_origin_below(
                 trigger_rect(126.0, 6.0, 96.0, 34.0),
                 BRANCH_POPUP_SIZE,
                 context.viewport,
-                context.shell.scale_factor,
-            );
-            let style = if resolved.x.0 < 24.0 {
-                controls.popup_anchor_menu
-            } else if resolved.x.0 < 96.0 {
-                controls.popup_anchor_project
-            } else {
-                controls.popup_anchor_branch
-            };
-            AnchorSlot::LeftCard(style)
-        }
+                POPUP_TRIGGER_GAP,
+            ),
+        },
         PopupKind::ExplorerMore => {
             let resolved = solve_anchor_point(
                 trigger_rect(220.0, 42.0, 24.0, 30.0),
@@ -253,7 +270,56 @@ pub(crate) fn emit_anchored_popup(
             writer.end();
             writer.end();
         }
+        AnchorSlot::AnchoredCard { style, offset } => {
+            writer.begin_container(scrim_key, context.styles.shell.controls.popup_scrim);
+            writer.on_click(dismiss_action);
+            writer.begin_container(menu_key, style);
+            writer.on_click(command_action(context, Command::Noop));
+            Anchored::apply_offset(writer, offset.x.0, offset.y.0);
+            body(writer);
+            writer.end();
+            writer.end();
+        }
     }
+}
+
+/// Computes a trigger-aligned drop-down origin: left edge matches the button, a 4px gap sits
+/// below it, and the card is clamped (with an above-flip) so it never clips the viewport.
+///
+/// `size` should carry the widest plausible card content so narrow windows still clamp fully
+/// inside the viewport even before the final layout pass measures the real card.
+#[must_use]
+pub(crate) fn popup_origin_below(
+    trigger: Rect<Px>,
+    size: Size<Px>,
+    viewport: Size<Px>,
+    gap: f32,
+) -> Point<Px> {
+    let size_w = size.width.0.max(0.0);
+    let size_h = size.height.0.max(0.0);
+    let view_w = if viewport.width.0.is_finite() && viewport.width.0 > 0.0 {
+        viewport.width.0
+    } else {
+        size_w + POPUP_VIEWPORT_MARGIN * 2.0
+    };
+    let view_h = if viewport.height.0.is_finite() && viewport.height.0 > 0.0 {
+        viewport.height.0
+    } else {
+        size_h + POPUP_VIEWPORT_MARGIN * 2.0
+    };
+    let max_x = (view_w - size_w - POPUP_VIEWPORT_MARGIN).max(POPUP_VIEWPORT_MARGIN);
+    let x = trigger.origin.x.0.clamp(POPUP_VIEWPORT_MARGIN, max_x);
+    let max_y = (view_h - size_h - POPUP_VIEWPORT_MARGIN).max(POPUP_VIEWPORT_MARGIN);
+    let below = trigger.origin.y.0 + trigger.size.height.0 + gap;
+    let above = trigger.origin.y.0 - size_h - gap;
+    let y = if below <= max_y {
+        below
+    } else if above >= POPUP_VIEWPORT_MARGIN {
+        above
+    } else {
+        below
+    };
+    Point::new(Px(x), Px(y.clamp(POPUP_VIEWPORT_MARGIN, max_y)))
 }
 
 /// Emits a list of clickable menu rows with optional right-aligned shortcut hints.
@@ -333,16 +399,17 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let Some((x, y)) = context.shell.w6.editor_context_menu else {
         return;
     };
+    // Anchor the card exactly at the right-click point: `solve_anchor_point` clamps and flips
+    // against the viewport so the menu is never shoved back to the top-left Explorer corner.
     let anchor = solve_anchor_point(
-        trigger_rect(x, y, 1.0, 1.0),
+        trigger_rect(x, y, 0.0, 0.0),
         Size::new(tokens::MENU_MAX_W, tokens::POPUP_MENU_ANCHOR_H),
         context.viewport,
         context.shell.scale_factor,
     );
-    let slot = if anchor.x.0 + tokens::MENU_MAX_W.0 > context.viewport.width.0 - 8.0 {
-        AnchorSlot::RightWrapper(context.styles.shell.controls.popup_anchor_tab_overflow)
-    } else {
-        AnchorSlot::LeftCard(context.styles.shell.controls.popup_anchor_explorer)
+    let slot = AnchorSlot::AnchoredCard {
+        style: context.styles.shell.controls.menu,
+        offset: anchor,
     };
     let scrim = super::super::common::key("kode/editor_menu/scrim");
     let menu = super::super::common::key("kode/editor_menu/menu");
@@ -354,11 +421,36 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let select_all_lbl = crate::workbench_app::i18n::tr("editor-menu-select-all");
     let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
     let items = [
-        ContextMenuItem::new(IconId::File, &cut_lbl, "Ctrl+X", route.bind(EditorContextAction::Cut as u64)),
-        ContextMenuItem::new(IconId::File, &copy_lbl, "Ctrl+C", route.bind(EditorContextAction::Copy as u64)),
-        ContextMenuItem::new(IconId::File, &paste_lbl, "Ctrl+V", route.bind(EditorContextAction::Paste as u64)),
-        ContextMenuItem::new(IconId::File, &select_all_lbl, "Ctrl+A", route.bind(EditorContextAction::SelectAll as u64)),
-        ContextMenuItem::new(IconId::File, &goto_lbl, "F12", route.bind(EditorContextAction::GoToDefinition as u64)),
+        ContextMenuItem::new(
+            IconId::File,
+            &cut_lbl,
+            "Ctrl+X",
+            route.bind(EditorContextAction::Cut as u64),
+        ),
+        ContextMenuItem::new(
+            IconId::File,
+            &copy_lbl,
+            "Ctrl+C",
+            route.bind(EditorContextAction::Copy as u64),
+        ),
+        ContextMenuItem::new(
+            IconId::File,
+            &paste_lbl,
+            "Ctrl+V",
+            route.bind(EditorContextAction::Paste as u64),
+        ),
+        ContextMenuItem::new(
+            IconId::File,
+            &select_all_lbl,
+            "Ctrl+A",
+            route.bind(EditorContextAction::SelectAll as u64),
+        ),
+        ContextMenuItem::new(
+            IconId::File,
+            &goto_lbl,
+            "F12",
+            route.bind(EditorContextAction::GoToDefinition as u64),
+        ),
     ];
     emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
         emit_menu_items(writer, context, menu, &items);
@@ -366,101 +458,9 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "context_menu/tests.rs"]
+mod tests;
 
-    #[test]
-    fn solve_anchor_point_places_below_and_clamps_inside_viewport() {
-        let vp = Size::new(Px(1440.0), Px(900.0));
-        let below = solve_anchor_point(
-            trigger_rect(126.0, 6.0, 96.0, 34.0),
-            Size::new(Px(296.0), Px(300.0)),
-            vp,
-            1.0,
-        );
-        assert!((below.x.0 - 126.0).abs() < 0.5);
-        assert!((below.y.0 - 40.0).abs() < 0.5);
-
-        let right_edge = solve_anchor_point(
-            trigger_rect(1400.0, 6.0, 30.0, 34.0),
-            Size::new(Px(296.0), Px(200.0)),
-            vp,
-            1.0,
-        );
-        assert!(right_edge.x.0 + 296.0 <= 1440.5);
-        assert!(right_edge.x.0 >= 0.0);
-    }
-
-    #[test]
-    fn solve_anchor_point_flips_above_near_bottom_edge_with_mixed_dpi() {
-        let vp = Size::new(Px(1200.0), Px(720.0));
-        let flipped = solve_anchor_point(
-            trigger_rect(40.0, 680.0, 30.0, 28.0),
-            Size::new(Px(220.0), Px(200.0)),
-            vp,
-            1.5,
-        );
-        assert!(flipped.y.0 < 680.0);
-        assert!(flipped.y.0 >= 0.0);
-    }
-
-    #[test]
-    fn solve_anchor_point_handles_degenerate_viewport_without_panicking() {
-        let zero = solve_anchor_point(
-            trigger_rect(10.0, 10.0, 20.0, 20.0),
-            Size::new(Px(200.0), Px(150.0)),
-            Size::new(Px(0.0), Px(0.0)),
-            1.0,
-        );
-        assert_eq!(zero, Point::new(Px(0.0), Px(0.0)));
-    }
-
-    #[test]
-    fn editor_context_menu_actions_decode_and_restore_editor_focus() {
-        assert_eq!(EditorContextAction::decode(1), EditorContextAction::Cut);
-        assert_eq!(EditorContextAction::decode(2), EditorContextAction::Copy);
-        assert_eq!(EditorContextAction::decode(3), EditorContextAction::Paste);
-        assert_eq!(EditorContextAction::decode(4), EditorContextAction::SelectAll);
-        assert_eq!(EditorContextAction::decode(5), EditorContextAction::GoToDefinition);
-        assert_eq!(EditorContextAction::decode(99), EditorContextAction::Dismiss);
-
-        let dir = std::env::temp_dir().join(format!("kode-p79b-ctx-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        std::fs::write(dir.join("main.rs"), "pub fn hello() {}\n")
-            .unwrap_or_else(|e| panic!("write: {e}"));
-        let host = kpui::host::HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
-        let mut session = crate::fixture::create_workbench_runtime(
-            &kode_core::WorkbenchSettings::default(),
-            host,
-            &dir,
-            kpui::types::WindowId::INVALID,
-        )
-        .unwrap_or_else(|e| panic!("runtime init: {e}"));
-        session
-            .controller
-            .borrow_mut()
-            .open_file("main.rs")
-            .unwrap_or_else(|e| panic!("open: {e}"));
-        // Right-click opens menu on Editor; executing SelectAll selects all text,
-        // clears suppress_ctrl_char, closes the menu, and restores ActiveInput::Editor.
-        session
-            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::EditorContextAction(
-                EditorContextAction::SelectAll as u64,
-            ))
-            .unwrap_or_else(|e| panic!("select all action failed: {e}"));
-        assert_eq!(
-            session.controller.borrow().active_selected_text().as_deref(),
-            Some("pub fn hello() {}\n")
-        );
-        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
-        assert_eq!(st.0.shell.w6.editor_context_menu, None);
-        assert_eq!(st.0.shell.suppress_ctrl_char, None);
-        assert_eq!(
-            st.0.shell.active_input,
-            crate::workbench_app::shell_state::ActiveInput::Editor
-        );
-        drop(session);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[cfg(test)]
+#[path = "context_menu/anchor_tests.rs"]
+mod anchor_tests;
