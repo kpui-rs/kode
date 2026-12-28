@@ -35,6 +35,7 @@ pub(super) struct ContentStyles {
     pub(super) main_col: StyleId,
     pub(super) section_card: StyleId,
     pub(super) setting_row: StyleId,
+    pub(super) setting_row_highlighted: StyleId,
     pub(super) setting_text_col: StyleId,
     pub(super) grid_col: StyleId,
     pub(super) grid_row: StyleId,
@@ -84,6 +85,7 @@ pub(super) fn register_content(
     )?;
     let (setting_row, setting_text_col, grid_col, grid_row, quota_row) =
         register_row_containers(setup, colors)?;
+    let setting_row_highlighted = highlighted_row_style(setup, colors)?;
     let theme_card = theme_card_style(setup, colors, false)?;
     let theme_card_active = theme_card_style(setup, colors, true)?;
     let compact_btn = compact_button_style(setup, colors, false, Sizing::FitContent, 24.0, 12.0)?;
@@ -94,6 +96,7 @@ pub(super) fn register_content(
         main_col,
         section_card,
         setting_row,
+        setting_row_highlighted,
         setting_text_col,
         grid_col,
         grid_row,
@@ -114,6 +117,38 @@ fn clipped_box(
     font_size: Px,
 ) -> Result<StyleId, RegisterError> {
     container(setup, layout, bg, fg, font_size)
+}
+
+/// Builds the accented row treatment used for settings that match the live search query.
+fn highlighted_row_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    grow_min_zero(),
+                    Sizing::FitContent,
+                    Edges::new(sp.s6(), Px(0.0), sp.s6(), Px(0.0)),
+                    AlignItems::Center,
+                )
+                .with_justify_content(JustifyContent::SpaceBetween)
+                .with_gap(PANEL_INSET)
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.active_surface))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_border_color(ColorVal::literal(colors.accent_fill))
+                    .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(2.0)))
+                    .with_corner_radii(Corners::all(tokens::radii().sm()))
+                    .with_font_size(tokens::font_scale().sm()),
+            ),
+    )
 }
 
 fn register_row_containers(

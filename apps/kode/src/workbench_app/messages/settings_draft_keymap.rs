@@ -75,12 +75,45 @@ pub(crate) fn confirm(state: &mut WorkbenchState) -> bool {
     if !state.shell.settings_open {
         return false;
     }
+    let chord = state.shell.w6.floating_picker.recorder.chord_string();
+    if let Some(reason) =
+        crate::workbench_app::emit::overlays::settings::keymap_reserved::reserved_chord_label(
+            &chord,
+        )
+    {
+        state.shell.w6.floating_picker.recorder.conflict_warning = Some(
+            crate::workbench_app::emit::overlays::settings::keymap_reserved::conflict_warning(
+                reason,
+            ),
+        );
+        return true;
+    }
     if let Some(binding) = state.shell.w6.floating_picker.recorder.confirm("") {
         let mut next = current(state);
         next.upsert_override(binding);
         stage(state, next);
     }
     true
+}
+
+/// Removes the draft override for one visible shortcut row, restoring its preset chord.
+pub(super) fn clear_index(state: &mut WorkbenchState, index: usize) {
+    use crate::workbench_app::emit::overlays::keymap_settings::RECORDABLE_SHORTCUT_IDS;
+    let Some(&command) = RECORDABLE_SHORTCUT_IDS.get(index) else {
+        return;
+    };
+    clear_action(state, command);
+}
+
+/// Removes the draft override for `action_id` without changing any other binding.
+pub(super) fn clear_action(state: &mut WorkbenchState, action_id: &str) {
+    let mut next = current(state);
+    let before = next.overrides.len();
+    next.overrides
+        .retain(|binding| binding.action_id != action_id);
+    if next.overrides.len() != before {
+        stage(state, next);
+    }
 }
 
 /// Starts a fresh capture; the existing chord remains visible on the underlying row.

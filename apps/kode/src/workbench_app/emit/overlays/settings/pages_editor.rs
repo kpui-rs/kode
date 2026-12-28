@@ -4,7 +4,7 @@
 //! Editor settings pages share the same in-memory draft.
 
 use super::pages_idea::toggle;
-use super::widgets::{numeric_stepper, section_card, segmented_selector, setting_row};
+use super::widgets::{section_card, segmented_selector, setting_row};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
@@ -80,14 +80,7 @@ pub(super) fn editor_font(writer: &mut SlotWriter, context: &RenderContext<'_>, 
                 &tr("common-settings-fontsize-title"),
                 &tr("common-settings-fontsize-desc"),
                 |writer| {
-                    numeric_stepper(
-                        writer,
-                        context,
-                        node.child(12),
-                        &format!("{} px", s.font_size),
-                        Command::SettingsFontSizeDec,
-                        Command::SettingsFontSizeInc,
-                    );
+                    super::numeric_field::emit_font_size_field(writer, context, node.child(12));
                 },
             );
             setting_row(
@@ -117,6 +110,7 @@ pub(super) fn editor_font(writer: &mut SlotWriter, context: &RenderContext<'_>, 
                     segmented_selector(writer, context, node.child(14), &options);
                 },
             );
+            super::font_family::emit_font_family_row(writer, context, node.child(15));
         },
     );
 }

@@ -4,8 +4,8 @@
 //! Wave G / v5 extended Settings state (pure-Kode 8 themes, font config, density, modules).
 
 use kode_core::workbench::{
-    BUILTIN_KODE_THEMES, DEFAULT_THEME_ID, DiskConflictStatus, EditorFontConfig,
-    FONT_SIZE_MAX_PX, FONT_SIZE_MIN_PX, JsonValue, ModuleFlags, SettingsCategory16, UiDensity,
+    BUILTIN_KODE_THEMES, DEFAULT_THEME_ID, DiskConflictStatus, EditorFontConfig, FONT_SIZE_MAX_PX,
+    FONT_SIZE_MIN_PX, JsonValue, ModuleFlags, SettingsCategory16, UiDensity,
 };
 
 /// Extended 16-category Settings Center state attached to [`super::SettingsState`].
@@ -105,6 +105,10 @@ pub(crate) fn parse_render_backend_str(raw: &str) -> Option<kpui::host::RenderBa
 }
 
 /// Hydrates extended v5 fields from a parsed JSONC root object without failing on unknown keys.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One linear JSONC hydration pass keeps every v5 key in a single mapping"
+)]
 pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
     if let Some(theme_id) = root
         .get("workbench.colorTheme")
@@ -150,13 +154,22 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
         let clamped = size.clamp(u64::from(FONT_SIZE_MIN_PX), u64::from(FONT_SIZE_MAX_PX)) as u8;
         v5.font_config = v5.font_config.clone().with_size_clamped(clamped);
     }
-    if let Some(ligatures) = root.get("editor.fontLigatures").and_then(JsonValue::as_bool) {
+    if let Some(ligatures) = root
+        .get("editor.fontLigatures")
+        .and_then(JsonValue::as_bool)
+    {
         v5.font_config.ligatures = ligatures;
     }
-    if let Some(italic) = root.get("editor.italicComments").and_then(JsonValue::as_bool) {
+    if let Some(italic) = root
+        .get("editor.italicComments")
+        .and_then(JsonValue::as_bool)
+    {
         v5.italic_comments = italic;
     }
-    if let Some(ws) = root.get("editor.renderWhitespace").and_then(JsonValue::as_str) {
+    if let Some(ws) = root
+        .get("editor.renderWhitespace")
+        .and_then(JsonValue::as_str)
+    {
         v5.render_whitespace = normalize_render_whitespace(ws).to_owned();
     }
     if let Some(cs) = root.get("editor.cursorStyle").and_then(JsonValue::as_str) {
@@ -172,11 +185,25 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
     if let Some(scale) = root.get("workbench.uiScale").and_then(JsonValue::as_u64) {
         v5.ui_scale_pct = scale.clamp(75, 200) as u8;
     }
-    if let Some(v) = root.get("modules.git").and_then(JsonValue::as_bool) { v5.modules.git = v; }
-    if let Some(v) = root.get("modules.terminal").and_then(JsonValue::as_bool) { v5.modules.terminal = v; }
-    if let Some(v) = root.get("modules.lsp").and_then(JsonValue::as_bool) { v5.modules.lsp = v; }
-    if let Some(v) = root.get("modules.plugins").and_then(JsonValue::as_bool) { v5.modules.plugins = v; }
-    if let Some(v) = root.get("modules.debug").and_then(JsonValue::as_bool) { v5.modules.debug = v; }
-    if let Some(v) = root.get("modules.remote").and_then(JsonValue::as_bool) { v5.modules.remote = v; }
-    if let Some(v) = root.get("modules.ai").and_then(JsonValue::as_bool) { v5.modules.ai = v; }
+    if let Some(v) = root.get("modules.git").and_then(JsonValue::as_bool) {
+        v5.modules.git = v;
+    }
+    if let Some(v) = root.get("modules.terminal").and_then(JsonValue::as_bool) {
+        v5.modules.terminal = v;
+    }
+    if let Some(v) = root.get("modules.lsp").and_then(JsonValue::as_bool) {
+        v5.modules.lsp = v;
+    }
+    if let Some(v) = root.get("modules.plugins").and_then(JsonValue::as_bool) {
+        v5.modules.plugins = v;
+    }
+    if let Some(v) = root.get("modules.debug").and_then(JsonValue::as_bool) {
+        v5.modules.debug = v;
+    }
+    if let Some(v) = root.get("modules.remote").and_then(JsonValue::as_bool) {
+        v5.modules.remote = v;
+    }
+    if let Some(v) = root.get("modules.ai").and_then(JsonValue::as_bool) {
+        v5.modules.ai = v;
+    }
 }

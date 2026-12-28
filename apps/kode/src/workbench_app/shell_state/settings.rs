@@ -78,11 +78,17 @@ impl ConfirmCloseChoice {
     }
 }
 
-/// Mutable state for the nine-category `900×600` Settings overlay.
+/// Mutable state for the seven-category Settings overlay.
 #[derive(Clone, Debug)]
 pub(crate) struct SettingsState {
     pub(crate) search_query: String,
     pub(crate) search_focused: bool,
+    /// True while the editor font-size text field owns the shared text input slot.
+    pub(crate) font_size_editing: bool,
+    /// Search text preserved while the numeric field temporarily reuses the input buffer.
+    pub(crate) font_size_saved_query: String,
+    /// Shows the supported `editor.fontSize` range after an empty or invalid blur.
+    pub(crate) font_size_show_range: bool,
     pub(crate) theme: UiTheme,
     pub(crate) font_size: u8,
     pub(crate) statusbar_visibility: super::statusbar_prefs::StatusbarVisibility,
@@ -115,6 +121,9 @@ impl Default for SettingsState {
         Self {
             search_query: String::new(),
             search_focused: false,
+            font_size_editing: false,
+            font_size_saved_query: String::new(),
+            font_size_show_range: false,
             theme: UiTheme::Dark,
             font_size: super::statusbar_prefs::DEFAULT_CODE_FONT_SIZE_PX,
             statusbar_visibility: super::statusbar_prefs::StatusbarVisibility::all_visible(),
@@ -362,7 +371,7 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
         };
     }
     if let Some(font) = root.get("editor.fontSize").and_then(|v| v.as_u64()) {
-        settings.font_size = font.clamp(10, 24) as u8;
+        settings.font_size = font.clamp(12, 24) as u8;
     }
     settings.statusbar_visibility = super::statusbar_prefs::hydrate_statusbar_visibility(root);
     if let Some(tab) = root.get("editor.tabSize").and_then(|v| v.as_u64()) {

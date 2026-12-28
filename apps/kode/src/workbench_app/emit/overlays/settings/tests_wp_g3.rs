@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Headless acceptance tests for the six Settings categories and Git watcher gating.
+//! Headless acceptance tests for the seven Settings categories and Git watcher gating.
 
 use std::fs;
 use std::process::Command as ProcessCommand;
@@ -14,8 +14,8 @@ use crate::theme::KodeThemeId;
 use crate::workbench_app::KodeWorkbench;
 
 #[test]
-fn settings_tree_has_six_real_categories_and_searches_both_languages() {
-    assert_eq!(CATEGORY_KEYS.len(), 6);
+fn settings_tree_has_seven_real_categories_and_searches_both_languages() {
+    assert_eq!(CATEGORY_KEYS.len(), 7);
     assert_eq!(SettingsPageId::ALL.len(), 8);
     assert!(SettingsPageId::AppearanceGeneral.matches("主题"));
     assert!(SettingsPageId::EditorFontTabs.matches("indentation"));

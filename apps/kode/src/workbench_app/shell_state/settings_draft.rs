@@ -83,20 +83,23 @@ pub(crate) struct SettingsDraftSession {
         crate::workbench_app::emit::overlays::settings::schema::SettingsNavigation,
     pub(crate) keymap_baseline: crate::workbench_app::picker::key_recorder::UserKeymapFile,
     pub(crate) keymap_draft: crate::workbench_app::picker::key_recorder::UserKeymapFile,
+    /// Locale that was active when the dialog opened, restored on Cancel.
+    pub(crate) applied_locale: kode_core::i18n::LocaleId,
     baseline_bytes: Option<Vec<u8>>,
 }
 
 impl SettingsDraftSession {
     /// Captures current disk bytes and hydrates the snapshot when they changed since startup.
     pub(crate) fn open(settings: &SettingsState) -> Result<Self, String> {
-        if settings.load_failed {
+        let bytes = read_optional(settings.file_path.as_deref())?;
+        if settings.load_failed && (settings.file_path.is_none() || bytes.is_none()) {
             return Err(settings
                 .last_error
                 .clone()
                 .unwrap_or_else(|| crate::workbench_app::i18n::tr("settings-draft-load-error")));
         }
-        let bytes = read_optional(settings.file_path.as_deref())?;
-        let baseline = if bytes != settings.observed_disk_bytes {
+        // Re-read a previously corrupt file so fixing it on disk restores Settings without restart.
+        let baseline = if settings.load_failed || bytes != settings.observed_disk_bytes {
             hydrate_disk(settings, bytes.as_deref())?
         } else {
             settings.clone_without_session()
@@ -112,6 +115,7 @@ impl SettingsDraftSession {
             navigation: Default::default(),
             keymap_baseline: keymap.clone(),
             keymap_draft: keymap,
+            applied_locale: crate::workbench_app::i18n::app_locale(),
             baseline_bytes: bytes,
         })
     }
@@ -131,6 +135,7 @@ impl SettingsDraftSession {
             navigation: Default::default(),
             keymap_baseline: keymap.clone(),
             keymap_draft: keymap,
+            applied_locale: crate::workbench_app::i18n::app_locale(),
             baseline_bytes: bytes,
         }
     }

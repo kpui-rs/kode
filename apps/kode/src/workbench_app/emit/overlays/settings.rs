@@ -14,6 +14,10 @@ mod chrome;
     reason = "Retained legacy render helpers support existing settings integrations"
 )]
 mod editor_extra_rows;
+mod font_family;
+pub(crate) mod keymap_recorder_modal;
+pub(crate) mod keymap_reserved;
+mod numeric_field;
 mod pages_editor;
 #[allow(
     dead_code,
@@ -42,6 +46,8 @@ mod pages_services_idea;
     reason = "Legacy settings provenance remains available to integrations"
 )]
 pub(crate) mod provenance;
+#[cfg(test)]
+mod redesign_tests;
 pub(crate) mod schema;
 mod scroll;
 #[cfg(test)]
@@ -101,15 +107,19 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         SettingsH3Action::AbsorbCardClick,
     ));
     chrome::titlebar(writer, context, card.child(1));
-    writer.container(card.child(2), context.styles.shell.settings.body, |writer| {
-        sidebar(writer, context, card.child(2).child(1));
-        writer.container(
-            card.child(2).child(4),
-            context.styles.shell.settings.pane_divider,
-            |_| {},
-        );
-        content(writer, context, card.child(2).child(2));
-    });
+    writer.container(
+        card.child(2),
+        context.styles.shell.settings.body,
+        |writer| {
+            sidebar(writer, context, card.child(2).child(1));
+            writer.container(
+                card.child(2).child(4),
+                context.styles.shell.settings.pane_divider,
+                |_| {},
+            );
+            content(writer, context, card.child(2).child(2));
+        },
+    );
     chrome::footer(writer, context, card.child(3));
     writer.end();
     writer.end();
@@ -125,7 +135,11 @@ fn current_page(context: &RenderContext<'_>) -> SettingsPageId {
 
 /// Emits only categories and pages that match either embedded language's search vocabulary.
 fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let query = &context.shell.settings.search_query;
+    let query = if context.shell.settings.font_size_editing {
+        ""
+    } else {
+        context.shell.settings.search_query.as_str()
+    };
     let selected = current_page(context);
     writer.container(node, context.styles.shell.settings.sidebar, |writer| {
         search_box(writer, context, node.child(100));
@@ -191,7 +205,7 @@ fn tree_category(
         context.styles.shell.settings.nav_item
     };
     writer.begin_container(node, style);
-    let legacy = [0, 3, 1, 5, 6, 2][category];
+    let legacy = [0, 3, 1, 5, 6, 2, 7][category];
     writer.on_click(if SettingsPageId::from_legacy(legacy) == page {
         command_action(context, Command::SettingsCategory(legacy))
     } else {
@@ -255,17 +269,26 @@ fn search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKe
         context.styles.shell.settings.search_box
     };
     writer.begin_container(node, style);
-    writer.on_click(command_action(context, Command::SettingsFocusSearch));
+    if settings.font_size_editing {
+        writer.on_click(route(context, actions::FOCUS_SEARCH));
+    } else {
+        writer.on_click(command_action(context, Command::SettingsFocusSearch));
+    }
     writer.a11y(SemanticRole::TextBox, &tr("settings-search-a11y"));
     writer.icon(node.child(1), IconId::Search, context.styles.text.dim);
     let placeholder = tr("settings-search-placeholder");
-    let value = if settings.search_query.is_empty() {
-        placeholder.as_str()
+    let visible_query = if settings.font_size_editing {
+        ""
     } else {
         settings.search_query.as_str()
     };
+    let value = if visible_query.is_empty() {
+        placeholder.as_str()
+    } else {
+        visible_query
+    };
     writer.text_styled(node.child(2), context.styles.text.body, value);
-    if !settings.search_query.is_empty() {
+    if !settings.font_size_editing && !settings.search_query.is_empty() {
         icon_button_a11y(
             writer,
             node.child(3),
@@ -297,6 +320,7 @@ fn content(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
 
 /// Only the disk-conflict state displays overwrite choices; ordinary errors remain separate.
 fn banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    provenance::emit_jsonc_validation_banner(writer, context, node.child(9));
     let Some(session) = context.shell.settings.draft_session.as_ref() else {
         return;
     };

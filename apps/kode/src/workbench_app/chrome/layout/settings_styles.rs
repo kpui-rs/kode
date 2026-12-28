@@ -75,6 +75,7 @@ pub(crate) struct SettingsStyles {
     pub(crate) main_col: StyleId,
     pub(crate) section_card: StyleId,
     pub(crate) setting_row: StyleId,
+    pub(crate) setting_row_highlighted: StyleId,
     pub(crate) setting_text_col: StyleId,
     pub(crate) grid_col: StyleId,
     pub(crate) grid_row: StyleId,
@@ -154,6 +155,7 @@ pub(crate) fn register(
         main_col: body.main_col,
         section_card: body.section_card,
         setting_row: body.setting_row,
+        setting_row_highlighted: body.setting_row_highlighted,
         setting_text_col: body.setting_text_col,
         grid_col: body.grid_col,
         grid_row: body.grid_row,
@@ -180,7 +182,9 @@ fn register_sidebar(
     let (header, header_group, header_title, header_btn) = register_header(setup, colors)?;
     let clip = OverflowAxes::all(Overflow::Clip);
     // A fixed 240px IDE-style tree column leaves the content pane a stable two-tone edge.
-    let nav_width = Sizing::Fixed(Px(SETTINGS_SIDEBAR_MAX_W.0.max(SETTINGS_SIDEBAR_MIN_W.0)));
+    let nav_width = Sizing::Fixed(Px(
+        240.0_f32.max(SETTINGS_SIDEBAR_MAX_W.0.max(SETTINGS_SIDEBAR_MIN_W.0))
+    ));
     let sidebar = container(
         setup,
         column(
@@ -395,6 +399,8 @@ fn register_nav_items(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(colors.active_row))
                         .with_foreground(ColorVal::literal(colors.text_body))
+                        .with_border_color(ColorVal::literal(colors.accent_fill))
+                        .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(2.0)))
                         .with_corner_radii(Corners::all(CONTROL_GAP))
                         .with_font_size(fs.sm()),
                 )
