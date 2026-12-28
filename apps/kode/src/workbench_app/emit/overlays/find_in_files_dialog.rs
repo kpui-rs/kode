@@ -4,10 +4,9 @@
 //! IDEA-style floating `Find in Files` dialog geometry, `.kode-search` virtual tab builder,
 //! and zero-I/O preview emitter.
 
+use crate::icons::KodeIcon;
 use kode_core::search::{BROWSE_DELAY_MS, SEARCH_DELAY_MS, SearchHit, SearchScopeKind};
-use kpui::prelude::{
-    BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter,
-};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
 use crate::search_panel::view_state::{
     SEARCH_DIM_OPACITY, SearchPanelViewState, regex_pattern_error,
@@ -194,7 +193,7 @@ fn emit_dialog_header(
             writer,
             node.child(12),
             context.styles.shell.controls.header_icon_button,
-            IconId::Close,
+            KodeIcon::Close,
             context.styles.text.muted,
             dismiss,
         );
@@ -213,7 +212,7 @@ fn emit_dialog_query_bar(
     apply_fixed_h(writer, 38.0);
     writer.begin_container(node.child(6), context.styles.shell.dock.input);
     writer.on_click(command_action(context, Command::FocusSearch));
-    writer.icon(node.child(7), IconId::Search, context.styles.text.muted);
+    writer.icon_source(node.child(7), KodeIcon::Search.source(), context.styles.text.muted);
     if state.query.is_empty() {
         let ph = crate::workbench_app::i18n::tr("common-find-placeholder");
         writer.text_styled(node.child(8), context.styles.text.dim, &ph);

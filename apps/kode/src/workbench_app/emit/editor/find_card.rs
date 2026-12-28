@@ -7,12 +7,10 @@
 #[cfg(test)]
 mod tests;
 
+use crate::icons::KodeIcon;
 use kode_editor::find::{FindBarState, FindStatus};
 use kpui::kit::MultilineTextInput;
-use kpui::prelude::{
-    BoundAction, ColorVal, CursorIcon, Edges, IconId, NodeKey, PaintStyle, Px, Sizing, SlotWriter,
-    StyleEntry, StyleId, ValueState,
-};
+use kpui::prelude::{BoundAction, ColorVal, CursorIcon, Edges, NodeKey, PaintStyle, Px, Sizing, SlotWriter, StyleEntry, StyleId, ValueState};
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, FontFeatures};
 
@@ -352,9 +350,9 @@ pub(crate) fn emit_find_card(
     // Row 1: chevron, multiline query TextInput, Aa/ab/.*, tnum counter, nav & actions.
     writer.container(FIND_CARD_KEY.child(1), styles.row, |writer| {
         let chev = if card_state.find.replace_expanded {
-            IconId::ChevronDown
+            KodeIcon::ChevronDown
         } else {
-            IconId::ChevronRight
+            KodeIcon::ChevronRight
         };
         icon_button(
             writer,
@@ -384,14 +382,14 @@ pub(crate) fn emit_find_card(
             styles.counter
         };
         writer.text_styled(FIND_CARD_KEY.child(15), cnt_style, &label);
-        icon_button(writer, FIND_CARD_KEY.child(16), styles.chip, IconId::ArrowUp, context.styles.text.muted, actions.prev_match.unwrap_or(noop));
-        icon_button(writer, FIND_CARD_KEY.child(17), styles.chip, IconId::ArrowDown, context.styles.text.muted, actions.next_match.unwrap_or(noop));
+        icon_button(writer, FIND_CARD_KEY.child(16), styles.chip, KodeIcon::ArrowUp, context.styles.text.muted, actions.prev_match.unwrap_or(noop));
+        icon_button(writer, FIND_CARD_KEY.child(17), styles.chip, KodeIcon::ArrowDown, context.styles.text.muted, actions.next_match.unwrap_or(noop));
         let filter_style = if card_state.find.options.filter_lines { styles.filter_active } else { styles.chip };
-        icon_button(writer, FIND_CARD_KEY.child(18), filter_style, IconId::Search, context.styles.text.muted, actions.toggle_filter_lines.unwrap_or(noop));
+        icon_button(writer, FIND_CARD_KEY.child(18), filter_style, KodeIcon::Search, context.styles.text.muted, actions.toggle_filter_lines.unwrap_or(noop));
         let sel_style = if card_state.find.options.in_selection { styles.chip_active } else { styles.chip };
-        icon_button(writer, FIND_CARD_KEY.child(19), sel_style, IconId::Code, context.styles.text.muted, actions.toggle_in_selection.unwrap_or(noop));
-        icon_button(writer, FIND_CARD_KEY.child(20), styles.chip, IconId::MoreHorizontal, context.styles.text.muted, actions.dock_results.unwrap_or(noop));
-        icon_button(writer, FIND_CARD_KEY.child(21), styles.chip, IconId::Close, context.styles.text.muted, actions.close.unwrap_or(noop));
+        icon_button(writer, FIND_CARD_KEY.child(19), sel_style, KodeIcon::Code, context.styles.text.muted, actions.toggle_in_selection.unwrap_or(noop));
+        icon_button(writer, FIND_CARD_KEY.child(20), styles.chip, KodeIcon::MoreHorizontal, context.styles.text.muted, actions.dock_results.unwrap_or(noop));
+        icon_button(writer, FIND_CARD_KEY.child(21), styles.chip, KodeIcon::Close, context.styles.text.muted, actions.close.unwrap_or(noop));
     });
     // Row 2: optional Replace bar.
     if card_state.find.replace_expanded {

@@ -11,7 +11,7 @@ use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
 use kpui::render::{
     AssetKey, AssetSource, DEFAULT_ICON_ATLAS_BUDGET_BYTES, DEFAULT_POLYCHROME_ICON_BUDGET_BYTES,
     IconAtlas, IconColorMode, LayeredPrimitive, MAX_LAYERED_ICON_LAYERS,
-    MAX_LAYERED_ICON_POLY_VERTS, VectorIconData, rasterize_layered_icon,
+    MAX_LAYERED_ICON_POLY_VERTS, VectorIconData, rasterize_layered_icon, rasterize_svg_icon,
 };
 
 use super::file_icons::{EntryKind, FileIconKind, classify_entry_icon};
@@ -68,6 +68,25 @@ fn assert_rasterized_non_empty(kind: FileIconKind, data: &VectorIconData, side: 
     );
 }
 
+/// Verifies one monochrome theme glyph resolves to a tintable non-empty vector outline.
+fn assert_monochrome_vector(kind: FileIconKind, data: &VectorIconData, side: u16) {
+    assert_eq!(
+        data.color_mode(),
+        IconColorMode::MonochromeTint,
+        "{kind:?} must resolve to a monochrome tintable icon"
+    );
+    assert_eq!(data.viewbox(), [16.0, 16.0], "{kind:?} viewbox mismatch");
+    assert!((1.25..=1.35).contains(&data.stroke_width()));
+    assert!(!data.paths().is_empty() && data.paths()[0].starts_with('M'));
+    let paths: Vec<&str> = data.paths().iter().map(String::as_str).collect();
+    let alpha = rasterize_svg_icon(&paths, data.viewbox(), data.stroke_width(), side)
+        .unwrap_or_else(|error| panic!("{kind:?} monochrome raster failed: {error}"));
+    assert!(
+        alpha.iter().any(|&value| value > 0),
+        "{kind:?} monochrome icon rasterized blank at {side}px"
+    );
+}
+
 /// All 60 monochrome UI icons resolve, validate, and rasterize at every physical DPI.
 #[test]
 fn all_kode_icons_resolve_and_rasterize_across_dpi() {
@@ -116,13 +135,13 @@ fn all_file_and_folder_icons_validate_and_rasterize_across_themes_and_dpi() {
                 let data = source
                     .resolve_icon(key)
                     .unwrap_or_else(|| panic!("missing {theme:?}/{variant:?}/{kind:?}"));
-                assert_valid_descriptor(kind, &data);
                 if theme == IconThemeId::Seti {
+                    assert_valid_descriptor(kind, &data);
                     for (_, side) in DPI_TARGETS {
                         assert_rasterized_non_empty(kind, &data, side);
                     }
                 } else {
-                    assert_rasterized_non_empty(kind, &data, 16);
+                    assert_monochrome_vector(kind, &data, 16);
                 }
             }
         }

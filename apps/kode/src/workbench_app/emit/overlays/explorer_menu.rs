@@ -3,7 +3,7 @@
 
 //! Anchored Explorer right-click menu plus inline Rename (`F2`) and Trash confirmation modals.
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::icons::KodeIcon;
 
@@ -166,19 +166,19 @@ fn emit_trash_confirm_modal(
 }
 
 /// Maps each Explorer context menu action to a crisp semantic icon.
-const fn icon_for_action(action: ExplorerMenuAction) -> IconId {
+const fn icon_for_action(action: ExplorerMenuAction) -> KodeIcon {
     match action {
-        ExplorerMenuAction::NewFile => IconId::NewFile,
-        ExplorerMenuAction::NewFolder => IconId::NewFolder,
-        ExplorerMenuAction::Rename => IconId::File,
-        ExplorerMenuAction::Trash => IconId::Trash,
+        ExplorerMenuAction::NewFile => KodeIcon::NewFile,
+        ExplorerMenuAction::NewFolder => KodeIcon::NewFolder,
+        ExplorerMenuAction::Rename => KodeIcon::File,
+        ExplorerMenuAction::Trash => KodeIcon::Trash,
         ExplorerMenuAction::Cut | ExplorerMenuAction::Copy | ExplorerMenuAction::Paste => {
-            IconId::File
+            KodeIcon::File
         }
         ExplorerMenuAction::CopyPath
         | ExplorerMenuAction::CopyRelativePath
-        | ExplorerMenuAction::CopyAsPrompt => IconId::File,
-        ExplorerMenuAction::OpenInTerminal => IconId::File,
-        ExplorerMenuAction::RevealInFileManager => IconId::FolderOpen,
+        | ExplorerMenuAction::CopyAsPrompt => KodeIcon::File,
+        ExplorerMenuAction::OpenInTerminal => KodeIcon::File,
+        ExplorerMenuAction::RevealInFileManager => KodeIcon::FolderOpen,
     }
 }

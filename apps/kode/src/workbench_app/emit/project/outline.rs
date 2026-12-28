@@ -13,7 +13,7 @@ use self::model::{
     FlatOutlineRow, OUTLINE_ICON_PX, OUTLINE_RIGHT_DOCK_W_PX, OutlineNode, OutlineState,
 };
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::common::{RenderContext, key, spacer};
 use crate::icons::KodeIcon;
@@ -189,11 +189,11 @@ fn emit_outline_row(
     }
     if symbol.has_children {
         let chevron = if symbol.collapsed {
-            IconId::ChevronRight
+            KodeIcon::ChevronRight
         } else {
-            IconId::ChevronDown
+            KodeIcon::ChevronDown
         };
-        writer.icon(row.child(5), chevron, context.styles.text.dim);
+        writer.icon_source(row.child(5), chevron.source(), context.styles.text.dim);
     }
     writer.icon_source(
         row.child(6),

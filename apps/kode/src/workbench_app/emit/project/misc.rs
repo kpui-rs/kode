@@ -2,7 +2,8 @@
 
 //! Outline, Plugins, Notifications, and Preview side-dock bodies.
 
-use kpui::prelude::{IconId, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::SlotWriter;
 
 use super::super::common::{RenderContext, key, text_button};
 use crate::workbench_app::emit::overlays::toasts::{emit_history_row, max_history_rows};
@@ -35,7 +36,7 @@ fn emit_plugins(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         let title = crate::workbench_app::i18n::tr("common-plugins-host-title");
         let enable_label = crate::workbench_app::i18n::tr("common-plugins-enable");
         let audit_hint = crate::workbench_app::i18n::tr("common-plugins-audit-hint");
-        writer.icon(node.child(1), IconId::Plugins, context.styles.text.muted);
+        writer.icon_source(node.child(1), KodeIcon::Plugins.source(), context.styles.text.muted);
         writer.text_styled(node.child(2), context.styles.text.title, &title);
         writer.text_styled(node.child(3), context.styles.text.dim, &subtitle);
         text_button(
@@ -117,7 +118,7 @@ fn emit_notifications(writer: &mut SlotWriter, context: &RenderContext<'_>) {
 fn emit_preview(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/preview-panel");
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.icon(node.child(1), IconId::Preview, context.styles.text.accent);
+        writer.icon_source(node.child(1), KodeIcon::Preview.source(), context.styles.text.accent);
         writer.text_styled(
             node.child(2),
             context.styles.text.body,

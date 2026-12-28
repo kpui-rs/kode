@@ -17,7 +17,7 @@ pub(crate) use self::refs_pane::refs_row_count;
 #[cfg(test)]
 pub(crate) use self::graph_lanes_ui::{LaneCellKind, lane_cells_for_row};
 
-use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 pub(crate) use self::popups::GitLogW9Routes;
 use self::popups::{
@@ -177,7 +177,7 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
                 writer,
                 root.child(1).child(2),
                 styles.diff_icon_btn,
-                IconId::Trash,
+                KodeIcon::Trash,
                 context.styles.text.muted,
                 g3_action(context, G3Command::GitLogClearConsole),
             );

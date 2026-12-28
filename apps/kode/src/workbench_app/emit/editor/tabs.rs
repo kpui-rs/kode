@@ -14,7 +14,7 @@ pub(crate) use self::window::{
 use self::window::{hidden_tab_count, rail_window, tab_rail_budget_px, truncate_tab_label};
 use crate::workbench_app::chrome::tokens::TAB_UNDERLINE;
 
-use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::super::common::{
     RenderContext, command_action, icon_button_a11y, icon_source_button_a11y,
@@ -72,7 +72,7 @@ fn emit_tab_rail(
                     writer,
                     rail_node.child(TAB_FADE_LEFT_KEY),
                     context.styles.shell.editor.tab_fade_left,
-                    IconId::ChevronLeft,
+                    KodeIcon::ChevronLeft,
                     context.styles.text.muted,
                     context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_LEFT),
                     (SemanticRole::Button, &lbl),
@@ -127,7 +127,7 @@ fn emit_tab_rail(
                     writer,
                     rail_node.child(TAB_FADE_RIGHT_KEY),
                     context.styles.shell.editor.tab_fade_right,
-                    IconId::ChevronRight,
+                    KodeIcon::ChevronRight,
                     context.styles.text.muted,
                     context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_RIGHT),
                     (SemanticRole::Button, &lbl),
@@ -148,7 +148,7 @@ fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
                 writer,
                 node.child(1),
                 context.styles.shell.editor.tab_nav_btn,
-                IconId::ChevronDown,
+                KodeIcon::ChevronDown,
                 context.styles.text.muted,
                 command_action(context, Command::ToggleTabOverflow),
                 (SemanticRole::Button, &overflow_lbl),
@@ -169,7 +169,7 @@ fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
             writer,
             node.child(4),
             context.styles.shell.editor.tab_nav_btn,
-            IconId::Plus,
+            KodeIcon::Plus,
             context.styles.text.muted,
             command_action(context, Command::NewTab),
             (SemanticRole::Button, &new_tab_lbl),
@@ -400,7 +400,7 @@ fn emit_right_slot(
                 writer,
                 slot_node,
                 context.styles.shell.editor.tab_close,
-                IconId::Tag,
+                KodeIcon::Tag,
                 context.styles.text.accent,
                 context.routes.activate_tab.bind(tab.view_id.raw()),
                 (SemanticRole::Button, &pinned_lbl),
@@ -428,7 +428,7 @@ fn emit_right_slot(
             writer,
             slot_node,
             context.styles.shell.editor.tab_close,
-            IconId::Close,
+            KodeIcon::Close,
             context.styles.text.inherit_sm,
             context.routes.close_tab.bind(tab.view_id.raw()),
             (SemanticRole::Button, &close_lbl),

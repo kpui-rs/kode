@@ -2,10 +2,10 @@
 
 //! V7 chrome, theme, Explorer icon, and syntax-span acceptance through committed slots.
 
-use kpui::prelude::{IconId, StateMask};
+use kpui::prelude::StateMask;
 
 use super::TempWorkspace;
-use super::support::{activate_key, icon_sources, icons, key, new_session, slots, subtree, texts};
+use super::support::{activate_key, icon_sources, key, new_session, slots, subtree, texts};
 use crate::icons::KodeIcon;
 use crate::workbench_app::theme::{DARK, LIGHT, UiTheme};
 
@@ -15,9 +15,8 @@ fn forbidden_chrome_actions_are_absent_from_real_subtrees() {
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
     let session = new_session(&workspace, 1440.0, 900.0);
     let topbar = subtree(&session, key("kode/topbar"));
-    let topbar_icons = icons(&session, &topbar);
     let topbar_sources = icon_sources(&session, &topbar);
-    assert!(!topbar_icons.contains(&IconId::Palette));
+    assert!(!topbar_sources.contains(&KodeIcon::Palette.source()));
     for forbidden in [
         KodeIcon::GitPull,
         KodeIcon::GitPush,
@@ -57,16 +56,16 @@ fn project_toolbar_emits_all_five_exact_icons() {
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
     let session = new_session(&workspace, 1440.0, 900.0);
     let dock = subtree(&session, key("kode/dock/left"));
-    let icons = icons(&session, &dock);
+    let icons = icon_sources(&session, &dock);
     for expected in [
-        IconId::NewFile,
-        IconId::NewFolder,
-        IconId::Refresh,
-        IconId::CollapseAll,
-        IconId::Locate,
-        IconId::MoreVertical,
+        KodeIcon::NewFile,
+        KodeIcon::NewFolder,
+        KodeIcon::Refresh,
+        KodeIcon::CollapseAll,
+        KodeIcon::Locate,
+        KodeIcon::MoreVertical,
     ] {
-        assert!(icons.contains(&expected), "missing {expected:?}");
+        assert!(icons.contains(&expected.source()), "missing {expected:?}");
     }
 }
 

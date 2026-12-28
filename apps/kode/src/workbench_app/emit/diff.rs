@@ -17,7 +17,7 @@ mod viewport;
 mod wp_e3_tests;
 
 use kode_git::DiffViewLayout;
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::icons::KodeIcon;
 use self::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
@@ -166,7 +166,7 @@ fn emit_nav_group(
             writer,
             node.child(1),
             styles.diff_icon_btn,
-            IconId::ArrowUp,
+            KodeIcon::ArrowUp,
             context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffPrevHunk),
         );
@@ -174,7 +174,7 @@ fn emit_nav_group(
             writer,
             node.child(2),
             styles.diff_icon_btn,
-            IconId::ArrowDown,
+            KodeIcon::ArrowDown,
             context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffNextHunk),
         );
@@ -182,7 +182,7 @@ fn emit_nav_group(
             writer,
             node.child(3),
             styles.diff_icon_btn,
-            IconId::ArrowLeft,
+            KodeIcon::ArrowLeft,
             context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffPrevFile),
         );
@@ -190,7 +190,7 @@ fn emit_nav_group(
             writer,
             node.child(4),
             styles.diff_icon_btn,
-            IconId::ArrowRight,
+            KodeIcon::ArrowRight,
             context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffNextFile),
         );
@@ -398,7 +398,7 @@ fn emit_layout_group(
             writer,
             node.child(6),
             styles.diff_icon_btn,
-            IconId::Code,
+            KodeIcon::Code,
             context.styles.text.inherit_sm,
             context.routes.command.bind(DIFF_CMD_JUMP_TO_SOURCE),
         );
@@ -406,7 +406,7 @@ fn emit_layout_group(
             writer,
             node.child(7),
             styles.diff_icon_btn,
-            IconId::Close,
+            KodeIcon::Close,
             context.styles.text.inherit_sm,
             g3_action(context, G3Command::DiffClose),
         );

@@ -2,7 +2,8 @@
 
 //! Git Log filter bar: search box, regex/case toggles, 4 dropdown chips, and tabular hit count.
 
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::super::super::common::{RenderContext, command_action, g3_action, icon_button};
 use super::super::graph_lanes_ui::truncate_width;
@@ -26,11 +27,11 @@ pub(super) fn emit_filter_bar(
         let query_node = node.child(2);
         writer.begin_container(query_node, context.styles.shell.dock.input);
         writer.on_click(command_action(context, Command::FocusGitLogFilter));
-        writer.icon(
-            query_node.child(1),
-            IconId::Search,
-            context.styles.text.muted,
-        );
+        writer.icon_source(
+        query_node.child(1),
+        KodeIcon::Search.source(),
+        context.styles.text.muted,
+    );
         let live_query = if !context.shell.w6.git_log_query.is_empty() {
             context.shell.w6.git_log_query.as_str()
         } else {
@@ -67,7 +68,7 @@ pub(super) fn emit_filter_bar(
                 writer,
                 node.child(9),
                 styles.diff_icon_btn,
-                IconId::Trash,
+                KodeIcon::Trash,
                 context.styles.text.accent,
                 g3_action(context, G3Command::GitLogClearFilters),
             );
@@ -76,7 +77,7 @@ pub(super) fn emit_filter_bar(
             writer,
             node.child(10),
             styles.diff_icon_btn,
-            IconId::Refresh,
+            KodeIcon::Refresh,
             context.styles.text.muted,
             g3_action(context, G3Command::GitLogRefresh),
         );
@@ -84,7 +85,7 @@ pub(super) fn emit_filter_bar(
             writer,
             node.child(11),
             styles.diff_icon_btn,
-            IconId::Locate,
+            KodeIcon::Locate,
             context.styles.text.muted,
             g3_action(context, G3Command::GitLogLocateHead),
         );

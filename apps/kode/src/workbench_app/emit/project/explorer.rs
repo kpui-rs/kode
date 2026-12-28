@@ -2,8 +2,9 @@
 
 //! Real Explorer tree rows with compact dirs, 1px indent guides, file-type tints, and Git status.
 
+use crate::icons::KodeIcon;
 use kode_core::workspace::GitFileStatus;
-use kpui::prelude::{BoundAction, IconId, Route, SemanticExpandState, SemanticRole, SlotWriter, StyleId};
+use kpui::prelude::{BoundAction, Route, SemanticExpandState, SemanticRole, SlotWriter, StyleId};
 use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use super::super::common::{RenderContext, git_style, key};
@@ -139,7 +140,7 @@ fn emit_inline_filter_bar(
             writer,
             bar_node.child(4),
             context.styles.shell.controls.header_icon_button,
-            IconId::Close,
+            KodeIcon::Close,
             context.styles.text.muted,
             context.routes.explorer_drag.bind(encode_filter_clear()),
             (SemanticRole::Button, &clear_label),
@@ -216,9 +217,9 @@ fn emit_row(
         emit_indent_guides(writer, context, row_node, row.depth, row.selected);
         if directory {
             let chevron = if row.expanded {
-                IconId::ChevronDown
+                KodeIcon::ChevronDown
             } else {
-                IconId::ChevronRight
+                KodeIcon::ChevronRight
             };
             let node = row_node.child(2);
             writer.begin_container(node, context.styles.shell.controls.header_icon_button);
@@ -230,7 +231,7 @@ fn emit_row(
             }
             writer.on_click(context.routes.toggle_dir.bind(path_id));
             writer.a11y(SemanticRole::Button, &row.label);
-            writer.icon(node.child(1), chevron, context.styles.text.dim);
+            writer.icon_source(node.child(1), chevron.source(), context.styles.text.dim);
             writer.end();
         }
         writer.icon_source(row_node.child(3), entry_icon_src, entry_icon_style);

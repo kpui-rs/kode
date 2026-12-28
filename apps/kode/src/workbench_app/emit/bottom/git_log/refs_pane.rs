@@ -155,11 +155,11 @@ fn emit_refs_search(
     writer.container(node, styles.log_filter_bar, |writer| {
         let input = node.child(1);
         writer.container(input, context.styles.shell.dock.input, |writer| {
-            writer.icon(
-                input.child(1),
-                kpui::prelude::IconId::Search,
-                context.styles.text.muted,
-            );
+            writer.icon_source(
+        input.child(1),
+        KodeIcon::Search.source(),
+        context.styles.text.muted,
+    );
             let trimmed = query.trim();
             let placeholder = tr("git-log-refs-search-placeholder");
             let clipped: String = trimmed.chars().take(80).collect();

@@ -8,10 +8,7 @@
 
 use kode_core::i18n::LocaleId;
 use kpui::kernel::FocusSpec;
-use kpui::prelude::{
-    BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter,
-    StyleId,
-};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter, StyleId};
 
 use super::welcome_styles::WelcomeStyles;
 use crate::icons::KodeIcon;
@@ -316,7 +313,7 @@ pub(super) fn emit_icon_action(
     writer: &mut SlotWriter,
     node: NodeKey,
     styles: &WelcomeStyles<'_>,
-    icon: IconId,
+    icon: KodeIcon,
     icon_ink: StyleId,
     action: BoundAction,
     role: SemanticRole,
@@ -327,7 +324,7 @@ pub(super) fn emit_icon_action(
     writer.on_key_event(action);
     writer.set_focus_spec(FocusSpec::tab_stop(0));
     writer.a11y(role, label);
-    writer.icon(node.child(1), icon, icon_ink);
+    writer.icon_source(node.child(1), icon.source(), icon_ink);
     writer.end();
 }
 

@@ -17,7 +17,7 @@ mod welcome_styles;
 
 use kpui::kernel::FocusSpec;
 use kpui::kit::Anchored;
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use self::welcome_sections::{
     MAX_NAME_CHARS, RECENT_ACTION_GAP_PX, RECENT_ACTION_SLOT_PX, apply_fixed_box,
@@ -400,7 +400,7 @@ fn emit_recent_actions(
         writer,
         node.child(1),
         styles,
-        IconId::Tag,
+        KodeIcon::Tag,
         pin_ink,
         pin_action,
         SemanticRole::ToggleButton,
@@ -410,7 +410,7 @@ fn emit_recent_actions(
         writer,
         node.child(2),
         styles,
-        IconId::Close,
+        KodeIcon::Close,
         styles.dim(),
         remove_action,
         SemanticRole::Button,

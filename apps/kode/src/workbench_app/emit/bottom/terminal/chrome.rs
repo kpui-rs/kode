@@ -3,8 +3,9 @@
 
 //! Terminal interactive find bar, shell profile picker bar, and OSC-133 command-block gutter.
 
+use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, icon_button_a11y, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -44,7 +45,7 @@ pub(super) fn emit_find_bar(
         writer,
         node.child(3),
         context.styles.shell.controls.icon_button,
-        IconId::ArrowUp,
+        KodeIcon::ArrowUp,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_PREV),
         (SemanticRole::Button, &tr("terminal-find-prev")),
@@ -53,7 +54,7 @@ pub(super) fn emit_find_bar(
         writer,
         node.child(4),
         context.styles.shell.controls.icon_button,
-        IconId::ArrowDown,
+        KodeIcon::ArrowDown,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_NEXT),
         (SemanticRole::Button, &tr("terminal-find-next")),
@@ -62,7 +63,7 @@ pub(super) fn emit_find_bar(
         writer,
         node.child(5),
         context.styles.shell.controls.icon_button,
-        IconId::Close,
+        KodeIcon::Close,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_CLOSE),
         (SemanticRole::Button, &tr("terminal-find-close")),
@@ -121,9 +122,9 @@ pub(super) fn emit_command_block_gutter(
     }
     if block.foldable {
         let icon = if block.folded {
-            crate::icons::KodeIcon::ChevronRight
+            KodeIcon::ChevronRight
         } else {
-            crate::icons::KodeIcon::ChevronDown
+            KodeIcon::ChevronDown
         };
         writer.icon_source(node.child(1), icon.source(), style);
     } else {

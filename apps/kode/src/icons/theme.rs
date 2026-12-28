@@ -139,11 +139,17 @@ impl IconThemeId {
     }
 
     /// Resolves the validated layered descriptor for one `(theme, kind, variant)` pair.
+    ///
+    /// `Seti` stays polychrome layered; `Minimal` and `Lucide` resolve to original
+    /// monochrome tintable outlines so their foreground style reaches every file icon.
     pub(crate) fn vector_data_for(
         self,
         kind: FileIconKind,
         variant: IconVariant,
     ) -> VectorIconData {
+        if !matches!(self, Self::Seti) {
+            return super::monochrome_theme::monochrome_vector_data(self, kind);
+        }
         let palette = IconPalette::for_variant(variant);
         let descriptor = if kind.is_folder() {
             folder_descriptor(&palette, kind)
@@ -222,7 +228,10 @@ pub(crate) fn resolve_themed_file_icon(key: AssetKey) -> Option<VectorIconData> 
     let raw_id = u64::from_le_bytes([
         bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
     ]);
-    let kind = FileIconKind::from_id(u16::try_from(raw_id).ok()?)?;
+    let kind = u16::try_from(raw_id)
+        .ok()
+        .and_then(FileIconKind::from_id)
+        .unwrap_or(FileIconKind::GenericFile);
     Some(theme.vector_data_for(kind, variant))
 }
 

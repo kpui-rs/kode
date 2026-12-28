@@ -2,7 +2,7 @@
 
 //! Actionable stripe overflow, topbar (`☰`/project/branch), and Explorer `⋮` popups.
 
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 
@@ -153,31 +153,31 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     );
     let items = [
         ContextMenuItem::new(
-            IconId::NewFile,
+            KodeIcon::NewFile,
             &new_file,
             "Ctrl+N",
             command_action(context, Command::NewFile),
         ),
         ContextMenuItem::new(
-            IconId::File,
+            KodeIcon::File,
             &save,
             "Ctrl+S",
             command_action(context, Command::SaveActive),
         ),
         ContextMenuItem::new(
-            IconId::Settings,
+            KodeIcon::Settings,
             &settings,
             "Ctrl+Alt+S",
             command_action(context, Command::ToggleSettings),
         ),
         ContextMenuItem::new(
-            IconId::Palette,
+            KodeIcon::Palette,
             &theme_label,
             "",
             context.routes.set_theme.bind(next_theme.raw()),
         ),
         ContextMenuItem::new(
-            IconId::Folder,
+            KodeIcon::Folder,
             &left_dock,
             "Alt+1",
             command_action(context, Command::ToggleLeftDock),
@@ -189,7 +189,7 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
             command_action(context, Command::ToggleBottomDock),
         ),
         ContextMenuItem::new(
-            IconId::Close,
+            KodeIcon::Close,
             &quit,
             "",
             context.routes.window_action.bind(WindowAction::Close.raw()),
@@ -225,19 +225,19 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     let refresh_label = tr("common-refresh");
     let items = [
         ContextMenuItem::new(
-            IconId::File,
+            KodeIcon::File,
             &ignored_label,
             "",
             command_action(context, Command::ToggleIgnoredFiles),
         ),
         ContextMenuItem::new(
-            IconId::CollapseAll,
+            KodeIcon::CollapseAll,
             &collapse_label,
             "",
             command_action(context, Command::CollapseAllDirs),
         ),
         ContextMenuItem::new(
-            IconId::Refresh,
+            KodeIcon::Refresh,
             &refresh_label,
             "",
             command_action(context, Command::RefreshExplorer),
@@ -279,7 +279,7 @@ fn emit_tab_overflow_popup(writer: &mut SlotWriter, context: &RenderContext<'_>,
         writer.begin_container(row, context.styles.shell.controls.menu_item);
         writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
         writer.a11y(SemanticRole::MenuItem, &label);
-        writer.icon(row.child(1), IconId::File, context.styles.text.muted);
+        writer.icon_source(row.child(1), KodeIcon::File.source(), context.styles.text.muted);
         writer.text_styled(row.child(2), context.styles.text.body, &label);
         writer.end();
     }

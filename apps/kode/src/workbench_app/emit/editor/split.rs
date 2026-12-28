@@ -3,10 +3,7 @@
 
 //! Side-by-side 2-pane Split Editor emission with independent tab bars and focus accents.
 
-use kpui::prelude::{
-    BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter, StyleId,
-    TextHighlight,
-};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter, StyleId, TextHighlight};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::super::common::{
@@ -249,7 +246,7 @@ fn emit_pane_tabbar(
                 writer,
                 node.child(3),
                 context.styles.shell.controls.icon_button,
-                IconId::Plus,
+                KodeIcon::Plus,
                 context.styles.text.muted,
                 command_action(context, Command::NewTab),
             );

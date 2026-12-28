@@ -3,7 +3,8 @@
 
 //! Top-anchored `288px` Notifications Center drawer overlay.
 
-use kpui::prelude::{IconId, SemanticRole, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{SemanticRole, SlotWriter};
 
 use super::DRAWER_ROOT_KEY;
 use super::history::emit_history_row;
@@ -65,7 +66,7 @@ fn emit_drawer_header(
         SemanticRole::Button,
         &crate::workbench_app::i18n::tr("common-close"),
     );
-    writer.icon(close.child(1), IconId::Close, context.styles.text.muted);
+    writer.icon_source(close.child(1), KodeIcon::Close.source(), context.styles.text.muted);
     writer.end();
     writer.end();
 }

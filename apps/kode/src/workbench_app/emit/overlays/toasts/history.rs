@@ -3,7 +3,8 @@
 
 //! Structured notification history rows shared by the drawer overlay and side panel.
 
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis;
@@ -20,7 +21,7 @@ pub(crate) fn emit_history_row(
     let icon_style = severity_icon_style(context, item.severity);
     writer.begin_container(row_node, context.styles.shell.controls.project_row);
     writer.a11y(SemanticRole::ListItem, &item.title);
-    writer.icon(row_node.child(1), severity_icon(item.severity), icon_style);
+    writer.icon_source(row_node.child(1), severity_icon(item.severity).source(), icon_style);
     let column = row_node.child(2);
     writer.begin_container(column, context.styles.shell.controls.project_text);
     let title = truncate_prefix_with_ellipsis(
@@ -43,11 +44,11 @@ pub(crate) fn emit_history_row(
 }
 
 /// Maps severity to a crisp icon used by Toast cards and history rows.
-pub(crate) const fn severity_icon(severity: ToastSeverity) -> IconId {
+pub(crate) const fn severity_icon(severity: ToastSeverity) -> KodeIcon {
     match severity {
-        ToastSeverity::Info | ToastSeverity::Success => IconId::Info,
-        ToastSeverity::Warning => IconId::WarningTriangle,
-        ToastSeverity::Error => IconId::ErrorCircle,
+        ToastSeverity::Info | ToastSeverity::Success => KodeIcon::Info,
+        ToastSeverity::Warning => KodeIcon::WarningTriangle,
+        ToastSeverity::Error => KodeIcon::ErrorCircle,
     }
 }
 

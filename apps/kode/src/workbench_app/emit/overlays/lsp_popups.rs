@@ -5,15 +5,12 @@
 
 pub(crate) mod extra;
 
+use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
 use kode_lsp::{CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill};
 use kpui::kernel::RegisterError;
 use kpui::kit::Anchored;
-use kpui::prelude::{
-    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, IconId, PaintOverride, PaintStyle, Point,
-    Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState,
-    VariantSet,
-};
+use kpui::prelude::{AppSetup, BoundAction, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Point, Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet};
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
@@ -254,17 +251,17 @@ pub(crate) fn emit_lsp_status_pill(
     on_click: BoundAction,
 ) {
     let (pill_style, icon) = match pill.kind {
-        LspPillKind::Fault => (styles.status_pill_error, IconId::ErrorCircle),
+        LspPillKind::Fault => (styles.status_pill_error, KodeIcon::ErrorCircle),
         LspPillKind::Issues => {
             if pill.error_count > 0 {
-                (styles.status_pill_error, IconId::ErrorCircle)
+                (styles.status_pill_error, KodeIcon::ErrorCircle)
             } else {
-                (styles.status_pill_warn, IconId::WarningTriangle)
+                (styles.status_pill_warn, KodeIcon::WarningTriangle)
             }
         }
-        LspPillKind::Ready => (styles.status_pill_ready, IconId::Code),
-        LspPillKind::Idle | LspPillKind::Indexing => (styles.status_pill, IconId::Info),
-        _ => (styles.status_pill, IconId::Info),
+        LspPillKind::Ready => (styles.status_pill_ready, KodeIcon::Code),
+        LspPillKind::Idle | LspPillKind::Indexing => (styles.status_pill, KodeIcon::Info),
+        _ => (styles.status_pill, KodeIcon::Info),
     };
     let label = if pill.kind == LspPillKind::Issues {
         tr_args(
@@ -281,7 +278,7 @@ pub(crate) fn emit_lsp_status_pill(
     writer.begin_container(node, pill_style);
     writer.a11y(kpui::prelude::SemanticRole::Button, &label);
     writer.on_click(on_click);
-    writer.icon(node.child(1), icon, styles.status_pill_ink);
+    writer.icon_source(node.child(1), icon.source(), styles.status_pill_ink);
     writer.text_styled(node.child(2), styles.status_pill_ink, &label);
     writer.end();
 }

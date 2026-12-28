@@ -5,7 +5,8 @@
 
 mod styles;
 
-use kpui::prelude::{BoundAction, IconId, NodeKey, SlotWriter};
+use crate::icons::KodeIcon;
+use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 pub(crate) use self::styles::ShortcutsModalStyles;
 use super::super::common::{RenderContext, command_action, key, spacer};
@@ -251,7 +252,7 @@ fn emit_header(
         });
         writer.begin_container(node.child(5), styles.close_btn);
         writer.on_click(dismiss);
-        writer.icon(node.child(6), IconId::Close, styles.row_ink);
+        writer.icon_source(node.child(6), KodeIcon::Close.source(), styles.row_ink);
         writer.end();
     });
 }
@@ -265,7 +266,7 @@ fn emit_search_box(
     query: &str,
 ) {
     writer.container(node, styles.search_box, |writer| {
-        writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
+        writer.icon_source(node.child(1), KodeIcon::Search.source(), context.styles.text.muted);
         if query.is_empty() {
             let ph = crate::workbench_app::i18n::tr("common-shortcuts-search-placeholder");
             writer.text_styled(node.child(2), context.styles.text.dim, &ph);

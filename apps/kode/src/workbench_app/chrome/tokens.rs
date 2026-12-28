@@ -159,10 +159,12 @@ pub(crate) const CODE_FONT_PRESETS: [(u8, u8); 5] =
     [(12, 18), (13, 20), (14, 22), (15, 23), (16, 25)];
 
 pub(crate) const ICON_GRID_PX: f32 = 24.0;
-pub(crate) const ICON_STROKE_PX: f32 = 1.25;
+/// Canonical monochrome UI icon stroke on the `16x16` grid (`~1.3 px` at 1x).
+pub(crate) const ICON_STROKE_PX: f32 = 1.3;
 pub(crate) const FILE_ICON_GRID_PX: f32 = 16.0;
 pub(crate) const FILE_ICON_STROKE_PX: f32 = 1.5;
-pub(crate) const KODE_ICON_ALIGNED_STROKE_PX: f32 = 2.25;
+/// Aligned legacy constant kept equal to [`ICON_STROKE_PX`] for one visual weight.
+pub(crate) const KODE_ICON_ALIGNED_STROKE_PX: f32 = ICON_STROKE_PX;
 
 pub(crate) const WATCH_COALESCE_MS: u64 = 350;
 pub(crate) const SEARCH_DELAY_MS: u64 = 300;

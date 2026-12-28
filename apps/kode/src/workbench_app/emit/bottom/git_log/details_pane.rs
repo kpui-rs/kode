@@ -4,7 +4,7 @@
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitDetails, CommitFileTreeNode, DiffstatBlock};
-use kpui::prelude::{IconId, NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, g3_action, icon_source_button, spacer};
 use super::graph_lanes_ui::truncate_width;
@@ -336,14 +336,14 @@ fn emit_file_tree_row(
     }
     let icon = if item.is_dir {
         if item.collapsed {
-            IconId::Folder
+            KodeIcon::Folder
         } else {
-            IconId::FolderOpen
+            KodeIcon::FolderOpen
         }
     } else {
-        IconId::File
+        KodeIcon::File
     };
-    writer.icon(node.child(2), icon, context.styles.text.muted);
+    writer.icon_source(node.child(2), icon.source(), context.styles.text.muted);
     if !item.is_dir && !item.status.is_empty() {
         let st_style = match item.status.as_str() {
             "A" | "?" => context.styles.text.git_a,
