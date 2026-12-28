@@ -206,7 +206,10 @@ pub(crate) fn emit_code_with_overlays(
             writer.a11y_value(&preview);
         }
     }
-    let cell_w = crate::workbench_app::font_metrics::mono_cell_width_px(f32::from(context.shell.settings.font_size.max(8)));
+    let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
+        context.shell.settings.font_size.max(8),
+    ))
+    .cell_width_px();
     let lines_node = node.child(10);
     writer.container(
         lines_node,

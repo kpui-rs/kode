@@ -34,8 +34,12 @@ pub(crate) mod telemetry;
 mod terminal;
 pub(crate) mod theme;
 mod toast_wake; pub(crate) mod typography;
+mod terminal_geometry;
 mod util;
 pub(crate) mod window_domain;
+
+pub(crate) use self::terminal_geometry::sync_terminal_geometry_for_state;
+use self::terminal_geometry::sync_terminal_geometry;
 
 #[cfg(test)]
 mod acceptance;
@@ -357,55 +361,6 @@ impl Application for WorkbenchApp {
         }
         commands
     }
-}
-
-/// Computes exact terminal row budget from its live dock placement and syncs PTY dimensions.
-pub(crate) fn sync_terminal_geometry_for_state(state: &WorkbenchState) {
-    let diff_toolbar = state
-        .controller
-        .try_borrow()
-        .is_ok_and(|controller| controller.is_diff_toolbar_active());
-    let viewport = Size::new(
-        Px(state.shell.viewport_width),
-        Px(state.shell.viewport_height),
-    );
-    let drawer = state
-        .shell
-        .drawer_mode_with_diff(viewport.height.0, diff_toolbar);
-    if let Ok(mut controller) = state.controller.try_borrow_mut() {
-        let _ = sync_terminal_geometry(
-            &mut controller,
-            &state.shell,
-            viewport,
-            drawer,
-            diff_toolbar,
-        );
-    }
-}
-
-/// Computes exact terminal row budget from its live dock placement and syncs PTY dimensions.
-fn sync_terminal_geometry(
-    controller: &mut KodeWorkbench,
-    shell: &shell_state::ShellState,
-    viewport: Size<Px>,
-    drawer: DrawerMode,
-    diff_toolbar: bool,
-) -> usize {
-    let area = shell
-        .placement(shell_state::PanelId::Terminal)
-        .zone
-        .dock_area();
-    let term_rows = controller.pane_heights().terminal_visible_rows(viewport.height.0, drawer, diff_toolbar, area);
-    if term_rows > 0 {
-        let rail_w = if area != shell_state::DockArea::Bottom {
-            270.0_f32
-        } else {
-            (viewport.width.0 - 76.0).max(160.0)
-        };
-        let term_cols = (rail_w / 8.5).floor().clamp(20.0, 240.0) as u16;
-        controller.resize_terminal(term_cols, term_rows as u16);
-    }
-    term_rows
 }
 
 /// Snapshot assembled for one `WorkbenchApp::emit` pass.
