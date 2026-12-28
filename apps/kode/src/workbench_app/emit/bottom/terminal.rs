@@ -6,6 +6,9 @@
 mod chrome;
 mod projection;
 mod split;
+mod tabs;
+
+pub(crate) use self::tabs::emit_session_tabs_inline;
 
 use kpui::prelude::{
     BoundAction, NodeKey, Route, SemanticRole, SlotWriter, StyleId, TextHighlight, TextPaintSpan,
@@ -16,11 +19,12 @@ use self::chrome::{emit_command_block_gutter, emit_find_bar, emit_profile_picker
 use self::projection::{
     RowOverlays, format_line_with_cursor, project_row_decorations_with_overlays,
 };
-use super::super::common::{RenderContext, key, text_button};
+use super::super::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::messages::Command;
 use crate::workbench_app::terminal::links::visible_link_ranges;
 use crate::workbench_app::terminal::{
-    AnsiPalette, AnsiStyleRun, TerminalScreenView, TerminalSelection, TerminalTabView,
+    AnsiPalette, AnsiStyleRun, TerminalScreenView, TerminalSelection,
 };
 use kode_core::i18n::ArgValue;
 
@@ -54,15 +58,8 @@ pub(crate) fn emit_with_extras(
         writer.on_secondary_click(menu_action);
     }
 
-    if !screen.sessions.is_empty() {
-        emit_session_tabs(
-            writer,
-            context,
-            &screen.sessions,
-            switch_session_route,
-            node.child(1),
-        );
-    }
+    // Session tabs are merged into the single-row bottom header (see `emit/bottom.rs`);
+    // the body only carries transient find/profile bars and the terminal grid.
     if screen.profile_menu_open {
         emit_profile_picker_bar(writer, context, &screen.available_profiles, node.child(5));
     }
@@ -96,159 +93,14 @@ pub(crate) fn emit_with_extras(
     } else {
         emit_grid_body(writer, context, screen, focused, &extras, node.child(2));
     }
-    emit_status_bar(writer, context, screen, focused, node.child(3));
     writer.end();
 }
 
-/// Emits clickable session tab chips (`pwsh 1`, `cmd 2`, ...) inside a compact 30px bar.
-fn emit_session_tabs(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    sessions: &[TerminalTabView],
-    switch_session_route: Option<Route<u64>>,
-    node: NodeKey,
-) {
-    writer.container(node, context.styles.shell.dock.commit_bar, |writer| {
-        writer.container(
-            node.child(1),
-            context.styles.shell.frame.topbar_group,
-            |writer| {
-                let (tab_window, start_idx) =
-                    visible_terminal_tabs_for_width(sessions, terminal_rail_budget_px(context));
-                if start_idx > 0
-                    && let Some(route) = switch_session_route
-                {
-                    let prev = &sessions[start_idx - 1];
-                    crate::workbench_app::emit::common::icon_source_button(
-                        writer,
-                        node.child(90),
-                        context.styles.shell.controls.button,
-                        crate::icons::KodeIcon::ChevronLeft.source(),
-                        context.styles.text.muted,
-                        route.bind(prev.id.raw()),
-                    );
-                }
-                for tab in tab_window {
-                    let chip_node = node.child(100 + tab.id.raw());
-                    let style = context
-                        .styles
-                        .shell
-                        .controls
-                        .button_for(&tab.label, tab.active);
-                    let fg = if tab.active {
-                        context.styles.text.white
-                    } else {
-                        context.styles.text.muted
-                    };
-                    if let Some(route) = switch_session_route {
-                        text_button(
-                            writer,
-                            chip_node,
-                            style,
-                            &tab.label,
-                            fg,
-                            route.bind(tab.id.raw()),
-                        );
-                    } else {
-                        writer.container(chip_node, style, |writer| {
-                            writer.text_styled(chip_node.child(1), fg, &tab.label);
-                        });
-                    }
-                }
-                let end_idx = start_idx + tab_window.len();
-                if end_idx < sessions.len()
-                    && let Some(route) = switch_session_route
-                {
-                    let next = &sessions[end_idx];
-                    crate::workbench_app::emit::common::icon_source_button(
-                        writer,
-                        node.child(91),
-                        context.styles.shell.controls.button,
-                        crate::icons::KodeIcon::ChevronRight.source(),
-                        context.styles.text.muted,
-                        route.bind(next.id.raw()),
-                    );
-                }
-            },
-        );
-    });
-}
-
-/// Computes the allocated pixel width for the terminal session tab rail.
-fn terminal_rail_budget_px(context: &RenderContext<'_>) -> f32 {
-    let in_side = context
-        .shell
-        .placement(crate::workbench_app::shell_state::PanelId::Terminal)
-        .zone
-        .dock_area()
-        != crate::workbench_app::shell_state::DockArea::Bottom;
-    if in_side {
-        return 250.0;
-    }
-    (context.viewport.width.0 - 76.0 - 20.0).max(88.0)
-}
-
-/// Conservatively matches the `ControlStyles::button_for` tier width plus inter-pill gap.
-fn estimate_chip_width_px(label: &str) -> f32 {
-    let chars = label.chars().count();
-    let pill = if chars <= 4 {
-        64.0
-    } else if chars <= 6 {
-        76.0
-    } else if chars <= 8 {
-        92.0
-    } else {
-        112.0
-    };
-    pill + 6.0
-}
-
-/// Fits actual session-pill widths around the active tab after reserving both prev and next buttons.
-fn visible_terminal_tabs_for_width(
-    sessions: &[TerminalTabView],
-    rail_width_px: f32,
-) -> (&[TerminalTabView], usize) {
-    if sessions.is_empty() {
-        return (&[], 0);
-    }
-    let total_width: f32 = sessions
-        .iter()
-        .map(|s| estimate_chip_width_px(&s.label))
-        .sum();
-    if total_width <= rail_width_px {
-        return (sessions, 0);
-    }
-    let budget = (rail_width_px - 88.0).max(64.0);
-    let active = sessions.iter().position(|t| t.active).unwrap_or(0);
-    let mut start = active;
-    let mut end = active + 1;
-    let mut used = estimate_chip_width_px(&sessions[active].label);
-    loop {
-        let mut grew = false;
-        if end < sessions.len() {
-            let w = estimate_chip_width_px(&sessions[end].label);
-            if used + w <= budget {
-                used += w;
-                end += 1;
-                grew = true;
-            }
-        }
-        if start > 0 {
-            let w = estimate_chip_width_px(&sessions[start - 1].label);
-            if used + w <= budget {
-                used += w;
-                start -= 1;
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
-    (&sessions[start..end], start)
-}
-
 /// Emits either lifecycle empty guidance or bounded monospace rows with ANSI runs and cursor.
+#[allow(
+    clippy::too_many_lines,
+    reason = "flat lifecycle branches plus bounded row loop share one cohesive grid body"
+)]
 fn emit_grid_body(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -267,17 +119,34 @@ fn emit_grid_body(
         if let Some(reason) = screen.failure_reason.as_deref()
             && !screen.has_live_session
         {
-            let msg = tr_args("terminal-start-failed", &[("reason", ArgValue::Str(reason))]);
+            let msg = tr_args(
+                "terminal-start-failed",
+                &[("reason", ArgValue::Str(reason))],
+            );
             writer.text_styled(node.child(2), context.styles.text.error, &msg);
-            let hint = tr("terminal-click-to-type");
-            writer.text_styled(node.child(3), context.styles.text.dim, &hint);
+            let retry = tr("terminal-restart");
+            text_button(
+                writer,
+                node.child(3),
+                context.styles.shell.controls.button_for(&retry, false),
+                &retry,
+                context.styles.text.body,
+                command_action(context, Command::NewTerminal),
+            );
             return;
         }
         if screen.is_exited && !screen.has_live_session {
             let exited = tr("terminal-exited-hint");
-            let hint = tr("terminal-click-to-type");
             writer.text_styled(node.child(4), context.styles.text.muted, &exited);
-            writer.text_styled(node.child(5), context.styles.text.dim, &hint);
+            let restart = tr("terminal-restart");
+            text_button(
+                writer,
+                node.child(5),
+                context.styles.shell.controls.button_for(&restart, false),
+                &restart,
+                context.styles.text.body,
+                command_action(context, Command::NewTerminal),
+            );
             return;
         }
         if screen.lines.is_empty() {
@@ -297,7 +166,7 @@ fn emit_grid_body(
             } else {
                 tr("terminal-click-to-type")
             };
-            writer.text_styled(node.child(6), context.styles.text.dim, &msg);
+            writer.text_styled(node.child(6), context.styles.text.status, &msg);
             return;
         }
 
@@ -306,8 +175,17 @@ fn emit_grid_body(
         } else {
             context.styles.text.dim
         };
-        let area = context.shell.placement(crate::workbench_app::shell_state::PanelId::Terminal).zone.dock_area();
-        let budget = context.view.pane_heights.terminal_visible_rows(context.viewport.height.0, context.drawer, context.diff_toolbar, area);
+        let area = context
+            .shell
+            .placement(crate::workbench_app::shell_state::PanelId::Terminal)
+            .zone
+            .dock_area();
+        let budget = context.view.pane_heights.terminal_visible_rows(
+            context.viewport.height.0,
+            context.drawer,
+            context.diff_toolbar,
+            area,
+        );
         let visible = screen.lines.len().min(budget.max(1));
         for (row_idx, line) in screen.lines.iter().take(visible).enumerate() {
             let row_node = node.child(100 + row_idx as u64);
@@ -345,10 +223,17 @@ struct RowSpec<'a> {
     cursor_col: Option<usize>,
     cursor_style: StyleId,
     block: Option<&'a crate::workbench_app::terminal::layout_state::CommandBlockRowView>,
-    find_matches: &'a [(crate::workbench_app::terminal::find::TerminalFindMatch, bool)],
+    find_matches: &'a [(
+        crate::workbench_app::terminal::find::TerminalFindMatch,
+        bool,
+    )],
 }
 
 /// Emits one fixed-height monospace terminal row with command-block gutter, ANSI spans, and cursor.
+#[allow(
+    clippy::too_many_lines,
+    reason = "single row covers gutter, ANSI spans, cursor, and IME preedit paths"
+)]
 fn emit_terminal_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -383,15 +268,42 @@ fn emit_terminal_row(
                         extras.selection,
                         overlays,
                     );
-                    if context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Terminal
+                    if context.shell.active_input
+                        == crate::workbench_app::shell_state::ActiveInput::Terminal
                         && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
                     {
-                        use crate::workbench_app::emit::editor::ime_preedit::{ImePreeditStyles, splice_terminal_preedit};
-                        let styles = ImePreeditStyles::from_context(context, &context.styles.editor_highlights);
-                        let (display, shifted, merged) = splice_terminal_preedit(&rendered, &spans, &highlights, cursor_range.0, ime, styles);
-                        emit_styled_text(writer, node.child(2), &display, base_style, &shifted, &merged);
+                        use crate::workbench_app::emit::editor::ime_preedit::{
+                            ImePreeditStyles, splice_terminal_preedit,
+                        };
+                        let styles = ImePreeditStyles::from_context(
+                            context,
+                            &context.styles.editor_highlights,
+                        );
+                        let (display, shifted, merged) = splice_terminal_preedit(
+                            &rendered,
+                            &spans,
+                            &highlights,
+                            cursor_range.0,
+                            ime,
+                            styles,
+                        );
+                        emit_styled_text(
+                            writer,
+                            node.child(2),
+                            &display,
+                            base_style,
+                            &shifted,
+                            &merged,
+                        );
                     } else {
-                        emit_styled_text(writer, node.child(2), &rendered, base_style, &spans, &highlights);
+                        emit_styled_text(
+                            writer,
+                            node.child(2),
+                            &rendered,
+                            base_style,
+                            &spans,
+                            &highlights,
+                        );
                     }
                 } else if row.line.is_empty() {
                     writer.text_static(node.child(2), base_style, "");
@@ -436,31 +348,4 @@ fn emit_styled_text(
     if !highlights.is_empty() {
         writer.text_highlights(highlights);
     }
-}
-
-/// Emits a compact bottom hint row showing focus guidance or live session status.
-fn emit_status_bar(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    screen: &TerminalScreenView,
-    focused: bool,
-    node: NodeKey,
-) {
-    writer.container(node, context.styles.shell.dock.commit_bar, |writer| {
-        let hint = if screen.is_starting {
-            tr("terminal-starting")
-        } else if screen.is_exited && !screen.has_live_session {
-            tr("terminal-exited-hint")
-        } else if !focused {
-            tr("terminal-click-to-type")
-        } else if screen.has_live_session {
-            tr("terminal-focused-hint")
-        } else {
-            tr("terminal-click-to-type")
-        };
-        writer.text_styled(node.child(1), context.styles.text.status, &hint);
-        writer.begin_container(node.child(2), context.styles.shell.frame.spacer);
-        writer.end();
-        writer.text_styled(node.child(3), context.styles.text.dim, &screen.status_label);
-    });
 }

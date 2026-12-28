@@ -2,15 +2,15 @@
 
 //! Worker loop, transport lifecycle, parser ownership, and per-chunk acknowledgements.
 
+mod backend;
+mod backoff;
 mod transport;
+mod types;
 
 use super::credit::{CreditLedger, WriteReceipt};
 use super::{PublishedState, TerminalSessionState};
-use crate::ConPty;
-use crate::PtyTransport;
 use crate::TerminalRevision;
 use crate::grid::TermGrid;
-use crate::helper::PtyHelperClient;
 use crate::session::worker::transport::{
     ParserTarget, helper_io_error, lock_recover, mark_faulted, publish, pump_helper,
     pump_native_output, pump_native_pending,
@@ -19,69 +19,21 @@ use crate::utf8_stream::Utf8StreamDecoder;
 use crate::vt_parser::VtParser;
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use self::backend::{WorkerBackend, create_backend};
+#[allow(
+    unused_imports,
+    reason = "IDLE_* re-exported so session tests can assert backoff bounds"
+)]
+pub(super) use self::backoff::{IDLE_MAX, IDLE_MIN, IdleBackoff};
+pub(super) use self::types::{PendingWrite, TransportSpec, WorkerCommand, WorkerStart};
+
 const FRAME_INTERVAL: Duration = Duration::from_micros(4167);
-const IDLE_POLL: Duration = Duration::from_millis(2);
 const NATIVE_READ_CAPACITY: usize = 16 * 1024;
-
-#[derive(Debug)]
-pub(super) enum TransportSpec {
-    Loopback,
-    Pty {
-        command: String,
-        working_dir: Option<PathBuf>,
-    },
-    ConPty {
-        command: String,
-        working_dir: Option<PathBuf>,
-    },
-    Helper {
-        command: String,
-        working_dir: Option<PathBuf>,
-    },
-    #[cfg(test)]
-    LoopbackDelayed(Duration),
-    #[cfg(test)]
-    InjectedHelper(PtyHelperClient),
-    InjectedPty(Box<dyn PtyTransport>),
-}
-
-#[derive(Debug)]
-pub(super) enum WorkerCommand {
-    Write {
-        sequence: u64,
-        bytes: Vec<u8>,
-        receipt: Arc<WriteReceipt>,
-    },
-    Resize {
-        cols: u16,
-        rows: u16,
-    },
-    RequestFullSync,
-    Shutdown,
-}
-
-struct PendingWrite {
-    bytes: Vec<u8>,
-    offset: usize,
-    receipt: Arc<WriteReceipt>,
-}
-
-pub(super) struct WorkerStart {
-    pub(super) receiver: Receiver<WorkerCommand>,
-    pub(super) published: Arc<PublishedState>,
-    pub(super) credit: Arc<CreditLedger>,
-    pub(super) wake: Arc<dyn Fn() + Send + Sync>,
-    pub(super) cols: u16,
-    pub(super) rows: u16,
-    pub(super) transport: TransportSpec,
-    pub(super) ready: SyncSender<io::Result<()>>,
-}
 
 struct WorkerContext {
     receiver: Receiver<WorkerCommand>,
@@ -97,21 +49,14 @@ struct WorkerContext {
     pending_bytes: usize,
     last_revision: TerminalRevision,
     next_frame: Instant,
+    idle: IdleBackoff,
+    dirty: bool,
     read_buffer: [u8; NATIVE_READ_CAPACITY],
 }
 
 struct WorkerExitGuard {
     published: Arc<PublishedState>,
     credit: Arc<CreditLedger>,
-}
-
-#[derive(Debug)]
-enum WorkerBackend {
-    Loopback,
-    Pty(Box<dyn PtyTransport>),
-    Helper(PtyHelperClient),
-    #[cfg(test)]
-    LoopbackDelayed(Duration),
 }
 
 /// Starts one worker whose join result carries transport cleanup failure after startup.
@@ -164,6 +109,9 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<io::Resu
                 pending_bytes: 0,
                 last_revision: TerminalRevision::INITIAL,
                 next_frame: Instant::now() + FRAME_INTERVAL,
+                idle: IdleBackoff::new(),
+                // A fresh grid carries an initial full-repaint delta; publish it promptly.
+                dirty: true,
                 read_buffer: [0_u8; NATIVE_READ_CAPACITY],
             })
         })
@@ -190,72 +138,6 @@ impl Drop for WorkerExitGuard {
     }
 }
 
-fn create_backend(transport: TransportSpec, cols: u16, rows: u16) -> io::Result<WorkerBackend> {
-    match transport {
-        TransportSpec::Loopback => Ok(WorkerBackend::Loopback),
-        #[cfg(test)]
-        TransportSpec::LoopbackDelayed(delay) => Ok(WorkerBackend::LoopbackDelayed(delay)),
-        TransportSpec::ConPty {
-            command,
-            working_dir,
-        } => ConPty::spawn_in(&command, cols, rows, working_dir.as_deref())
-            .map(|pty| WorkerBackend::Pty(Box::new(pty))),
-        TransportSpec::Pty {
-            command,
-            working_dir,
-        } => {
-            spawn_platform_pty(&command, cols, rows, working_dir.as_deref()).map(WorkerBackend::Pty)
-        }
-        TransportSpec::Helper {
-            command,
-            working_dir,
-        } => PtyHelperClient::spawn_in(&command, cols, rows, working_dir.as_deref())
-            .map(WorkerBackend::Helper)
-            .map_err(helper_io_error),
-        #[cfg(test)]
-        TransportSpec::InjectedHelper(client) => Ok(WorkerBackend::Helper(client)),
-        TransportSpec::InjectedPty(pty) => Ok(WorkerBackend::Pty(pty)),
-    }
-}
-
-/// Starts the native PTY implementation selected by the host operating system.
-#[cfg(windows)]
-fn spawn_platform_pty(
-    command: &str,
-    cols: u16,
-    rows: u16,
-    working_dir: Option<&Path>,
-) -> io::Result<Box<dyn PtyTransport>> {
-    ConPty::spawn_in(command, cols, rows, working_dir)
-        .map(|pty| Box::new(pty) as Box<dyn PtyTransport>)
-}
-
-/// Starts the POSIX PTY implementation selected by the host operating system.
-#[cfg(unix)]
-fn spawn_platform_pty(
-    command: &str,
-    cols: u16,
-    rows: u16,
-    working_dir: Option<&Path>,
-) -> io::Result<Box<dyn PtyTransport>> {
-    crate::UnixPty::spawn_in(command, cols, rows, working_dir)
-        .map(|pty| Box::new(pty) as Box<dyn PtyTransport>)
-}
-
-/// Reports that this target has no native PTY implementation.
-#[cfg(not(any(windows, unix)))]
-fn spawn_platform_pty(
-    _command: &str,
-    _cols: u16,
-    _rows: u16,
-    _working_dir: Option<&Path>,
-) -> io::Result<Box<dyn PtyTransport>> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "native PTY transport is unavailable on this target",
-    ))
-}
-
 /// Runs the worker context while keeping the thread entry point argument bundle narrow.
 fn worker_loop(context: WorkerContext) -> io::Result<()> {
     context.run()
@@ -272,21 +154,37 @@ impl WorkerContext {
             {
                 break;
             }
-            if self.pump_transport() {
-                self.mark_faulted();
-                break;
+            match self.pump_transport() {
+                Ok(true) => {
+                    self.dirty = true;
+                    self.idle.reset();
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    self.mark_faulted();
+                    break;
+                }
             }
-            let timeout = self
-                .next_frame
-                .saturating_duration_since(Instant::now())
-                .min(IDLE_POLL);
+            // Only chase the frame boundary while output is waiting to publish; otherwise
+            // block for the (growing) idle interval so a silent PTY never busy-spins.
+            let timeout = if self.dirty {
+                self.next_frame.saturating_duration_since(Instant::now())
+            } else {
+                self.idle.interval()
+            };
             match self.receiver.recv_timeout(timeout) {
                 Ok(command) => {
                     if self.process_received_command(command) {
                         break;
                     }
+                    // Fresh input must stay responsive even after a long idle backoff.
+                    self.idle.reset();
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if !self.dirty {
+                        self.idle.grow();
+                    }
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
             if self.drain_commands() {
@@ -296,6 +194,7 @@ impl WorkerContext {
                 .published
                 .running
                 .load(std::sync::atomic::Ordering::Acquire)
+                && self.dirty
                 && Instant::now() >= self.next_frame
             {
                 self.publish_frame();
@@ -305,26 +204,29 @@ impl WorkerContext {
     }
 
     /// Pumps native output and pending input without holding the command receiver.
-    fn pump_transport(&mut self) -> bool {
-        let result = match &mut self.backend {
-            WorkerBackend::Loopback => Ok(()),
+    ///
+    /// Returns whether the transport produced decodable output this cycle.
+    fn pump_transport(&mut self) -> io::Result<bool> {
+        match &mut self.backend {
+            WorkerBackend::Loopback => Ok(false),
             #[cfg(test)]
-            WorkerBackend::LoopbackDelayed(_) => Ok(()),
-            WorkerBackend::Pty(pty) => pump_native_output(
-                pty.as_mut(),
-                &mut self.read_buffer,
-                &mut self.decoder,
-                &mut self.parser,
-                &mut self.grid,
-            )
-            .and_then(|()| {
+            WorkerBackend::LoopbackDelayed(_) => Ok(false),
+            WorkerBackend::Pty(pty) => {
+                let produced = pump_native_output(
+                    pty.as_mut(),
+                    &mut self.read_buffer,
+                    &mut self.decoder,
+                    &mut self.parser,
+                    &mut self.grid,
+                )?;
                 pump_native_pending(
                     pty.as_mut(),
                     &mut self.pending,
                     &mut self.pending_bytes,
                     &self.credit,
-                )
-            }),
+                )?;
+                Ok(produced)
+            }
             WorkerBackend::Helper(client) => pump_helper(
                 client,
                 &mut self.decoder,
@@ -333,8 +235,7 @@ impl WorkerContext {
                 &mut self.helper_pending,
                 &self.credit,
             ),
-        };
-        result.is_err()
+        }
     }
 
     /// Handles a received command and marks transport failures before leaving the loop.
@@ -381,6 +282,7 @@ impl WorkerContext {
                     );
                     self.credit.acknowledge(bytes.len());
                     receipt.acknowledge(bytes.len());
+                    self.dirty = true;
                 }
                 #[cfg(test)]
                 WorkerBackend::LoopbackDelayed(delay) => {
@@ -394,6 +296,7 @@ impl WorkerContext {
                     );
                     self.credit.acknowledge(bytes.len());
                     receipt.acknowledge(bytes.len());
+                    self.dirty = true;
                 }
                 WorkerBackend::Pty(_) => {
                     self.pending_bytes = self.pending_bytes.saturating_add(bytes.len());
@@ -416,6 +319,7 @@ impl WorkerContext {
             },
             WorkerCommand::Resize { cols, rows } => {
                 self.grid.resize(cols, rows);
+                self.dirty = true;
                 let result = match &mut self.backend {
                     WorkerBackend::Pty(pty) => pty.resize(cols, rows),
                     WorkerBackend::Helper(client) => {
@@ -430,7 +334,10 @@ impl WorkerContext {
                     return true;
                 }
             }
-            WorkerCommand::RequestFullSync => self.grid.request_full_repaint(),
+            WorkerCommand::RequestFullSync => {
+                self.grid.request_full_repaint();
+                self.dirty = true;
+            }
             WorkerCommand::Shutdown => return true,
         }
         false
@@ -446,6 +353,7 @@ impl WorkerContext {
             publish(delta, &self.published, &self.wake);
         }
         self.next_frame = Instant::now() + FRAME_INTERVAL;
+        self.dirty = false;
     }
 
     /// Flushes decoder state, closes the transport, and returns any cleanup failure.

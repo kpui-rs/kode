@@ -16,21 +16,26 @@ use std::io;
 use std::sync::Arc;
 
 /// Reads bounded output from the native pseudo-console into the worker-owned parser.
+///
+/// Returns `true` when at least one byte was decoded so the worker can publish a frame and
+/// reset its idle backoff instead of continuing to poll a silent transport.
 pub(super) fn pump_native_output(
     pty: &mut dyn PtyTransport,
     buffer: &mut [u8],
     decoder: &mut Utf8StreamDecoder,
     parser: &mut VtParser,
     grid: &mut TermGrid,
-) -> io::Result<()> {
+) -> io::Result<bool> {
+    let mut produced = false;
     for _ in 0..8 {
         let count = pty.read_output(buffer)?;
         if count == 0 {
             break;
         }
+        produced = true;
         decoder.feed(&buffer[..count], &mut ParserTarget { parser, sink: grid });
     }
-    Ok(())
+    Ok(produced)
 }
 
 /// Advances pending native writes and returns credit for each accepted byte range.
@@ -67,6 +72,8 @@ pub(super) fn pump_native_pending(
 }
 
 /// Applies helper output and validates each acknowledgement before returning its credit.
+///
+/// Returns `true` when helper output was decoded so the worker resets its idle backoff.
 pub(super) fn pump_helper(
     client: &mut PtyHelperClient,
     decoder: &mut Utf8StreamDecoder,
@@ -74,13 +81,15 @@ pub(super) fn pump_helper(
     grid: &mut TermGrid,
     pending: &mut HashMap<u64, (usize, Arc<WriteReceipt>)>,
     credit: &CreditLedger,
-) -> io::Result<()> {
+) -> io::Result<bool> {
+    let mut produced = false;
     for _ in 0..64 {
         let Some(event) = client.try_event().map_err(helper_io_error)? else {
             break;
         };
         match event {
             HelperMessage::Output(bytes) => {
+                produced = true;
                 decoder.feed(&bytes, &mut ParserTarget { parser, sink: grid });
             }
             HelperMessage::CreditAck { sequence, bytes } => {
@@ -122,7 +131,7 @@ pub(super) fn pump_helper(
             }
         }
     }
-    Ok(())
+    Ok(produced)
 }
 
 /// Faults the session and releases all pending receipts after a transport error.

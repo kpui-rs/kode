@@ -32,6 +32,8 @@ pub(crate) const RAW_FIND_CLOSE: u64 = 107;
 pub(crate) const RAW_TOGGLE_PROFILE_MENU: u64 = 108;
 /// Base raw tag for `TerminalContextAction::ALL[idx]` menu dispatch.
 pub(crate) const RAW_ACTION_BASE: u64 = 200;
+/// Base raw tag for closing the terminal session whose raw id follows the base.
+pub(crate) const RAW_CLOSE_SESSION_BASE: u64 = 400;
 /// Base raw tag for launching discovered shell profile `idx`.
 pub(crate) const RAW_PROFILE_BASE: u64 = 300;
 
@@ -68,6 +70,15 @@ pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result
             close_menu(state);
             Ok(())
         }
+        close_raw if close_raw >= RAW_CLOSE_SESSION_BASE => {
+            let id = kode_terminal::TerminalSessionId::new(close_raw - RAW_CLOSE_SESSION_BASE);
+            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Terminal;
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().close_session(id);
+                Ok(())
+            })?;
+            Ok(())
+        }
         profile_raw if profile_raw >= RAW_PROFILE_BASE => {
             let idx = (profile_raw - RAW_PROFILE_BASE) as usize;
             state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Terminal;
@@ -94,7 +105,11 @@ fn reduce_terminal_bar_action(state: &mut WorkbenchState, raw: u64) -> Result<bo
     match raw {
         RAW_SPLIT_VERTICAL | RAW_SPLIT_HORIZONTAL => {
             state.shell.active_input = ActiveInput::Terminal;
-            let axis = if raw == RAW_SPLIT_VERTICAL { SplitAxis::Vertical } else { SplitAxis::Horizontal };
+            let axis = if raw == RAW_SPLIT_VERTICAL {
+                SplitAxis::Vertical
+            } else {
+                SplitAxis::Horizontal
+            };
             super::reduce::with_controller(state, |c| {
                 c.terminal_slot_mut().split_active(axis);
                 Ok(())
@@ -115,8 +130,12 @@ fn reduce_terminal_bar_action(state: &mut WorkbenchState, raw: u64) -> Result<bo
         RAW_FIND_PREV | RAW_FIND_NEXT | RAW_FIND_CLOSE => {
             super::reduce::with_controller(state, |c| {
                 match raw {
-                    RAW_FIND_PREV => { let _ = c.terminal_slot_mut().find_prev_match(); }
-                    RAW_FIND_NEXT => { let _ = c.terminal_slot_mut().find_next_match(); }
+                    RAW_FIND_PREV => {
+                        let _ = c.terminal_slot_mut().find_prev_match();
+                    }
+                    RAW_FIND_NEXT => {
+                        let _ = c.terminal_slot_mut().find_next_match();
+                    }
                     _ => c.terminal_slot_mut().close_find(),
                 }
                 Ok(())

@@ -83,6 +83,10 @@ pub(crate) struct DockStyles {
     pub(crate) input: StyleId,
     pub(crate) commit_bar: StyleId,
     pub(crate) commit_footer: StyleId,
+    /// Transparent dock tool tab (inactive) with no underline, used for terminal session tabs.
+    pub(crate) tool_tab: StyleId,
+    /// Active dock tool tab: same metrics with a thin `3px` accent bottom underline.
+    pub(crate) tool_tab_active: StyleId,
     pub(crate) tree_row: StyleId,
     pub(crate) tree_row_selected: StyleId,
     pub(crate) scrollbar_track: StyleId,

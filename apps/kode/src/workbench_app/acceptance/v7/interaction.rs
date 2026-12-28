@@ -8,9 +8,11 @@ use kode_buffer::ByteOffset;
 use kpui::prelude::{CloseDecision, NodeKey, WindowId};
 
 use super::TempWorkspace;
-use super::support::{Session, activate_key, key, new_session, subtree, texts};
+use super::support::{Session, activate_key, key, new_session, slots, subtree, texts};
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::shell_state::PanelId;
+
+mod terminal;
 
 #[test]
 fn stripe_clicks_switch_and_collapse_without_killing_terminal() {
@@ -134,7 +136,7 @@ fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
         .find(|row| row.path == "src")
         .unwrap_or_else(|| panic!("missing src"));
     let node = NodeKey::from_row(row.key);
-    let slots = super::support::slots(&session);
+    let slots = slots(&session);
     let index = slots
         .iter()
         .position(|slot| slot.key == node)

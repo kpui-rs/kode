@@ -7,6 +7,11 @@ pub(crate) use crate::workbench_app::terminal::{
     TerminalShortcut, TerminalSlot, classify_terminal_shortcut, encode_terminal_key,
 };
 
+/// Windows Control modifier bit within the normalized modifier mask.
+const MOD_CONTROL: u16 = 2;
+const VK_C: u32 = 0x43;
+const VK_V: u32 = 0x56;
+
 /// Maximum inline byte count forwarded synchronously before switching to chunked async paste.
 const INLINE_TEXT_LIMIT_BYTES: usize = 64 * 1024;
 
@@ -56,6 +61,18 @@ pub(crate) fn handle_terminal_key(
                 TerminalKeyOutcome::ClearedScrollback
             }
         };
+    }
+    // Plain `Ctrl+C` copies the current selection when one exists; with no selection it falls
+    // through to the standard interrupt encoding below so the shell still receives `\x03`.
+    if modifiers & 0x0F == MOD_CONTROL {
+        if virtual_key == VK_C
+            && let Some(text) = terminal.selected_text()
+        {
+            return TerminalKeyOutcome::Copy(Some(text));
+        }
+        if virtual_key == VK_V {
+            return TerminalKeyOutcome::PasteRequest;
+        }
     }
     let Some(bytes) = encode_key(virtual_key, modifiers) else {
         return TerminalKeyOutcome::Unhandled;
@@ -113,6 +130,7 @@ pub(crate) fn paste_async_and_snap(terminal: &mut TerminalSlot, text: String) {
 mod tests {
     use super::*;
     use kode_terminal::driver::TerminalTransport;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn handle_terminal_key_routes_shortcuts_and_preserves_ctrl_l() {
@@ -138,5 +156,46 @@ mod tests {
         );
         assert!(send_text_and_snap(&mut slot, "echo ok").is_ok());
         paste_async_and_snap(&mut slot, "pasted".to_string());
+    }
+
+    #[test]
+    fn ctrl_c_copies_selection_else_interrupts_and_ctrl_v_pastes() {
+        let mut slot = TerminalSlot::new();
+        let _id = slot
+            .open(TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|error| panic!("open failed: {error}"));
+        // No selection: Ctrl+C must fall through to the SIGINT encoding, not copy.
+        assert_eq!(
+            handle_terminal_key(&mut slot, 0x43, 2),
+            TerminalKeyOutcome::SentBytes
+        );
+        // Plain Ctrl+V requests a clipboard paste.
+        assert_eq!(
+            handle_terminal_key(&mut slot, 0x56, 2),
+            TerminalKeyOutcome::PasteRequest
+        );
+        // Feed echo output, select everything, then Ctrl+C copies the selection text.
+        slot.write_active_bytes(b"copy-me")
+            .unwrap_or_else(|error| panic!("write failed: {error}"));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            let _ = slot.poll_deltas();
+            let has_text = slot.active_mirror().is_some_and(|mirror| {
+                mirror
+                    .visible_lines(0, 24)
+                    .0
+                    .iter()
+                    .any(|line| line.contains("copy-me"))
+            });
+            if has_text {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(slot.select_all_active());
+        match handle_terminal_key(&mut slot, 0x43, 2) {
+            TerminalKeyOutcome::Copy(Some(text)) => assert!(text.contains("copy-me")),
+            other => panic!("expected Copy(Some(_)), got {other:?}"),
+        }
     }
 }
