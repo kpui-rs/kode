@@ -58,6 +58,8 @@ pub(crate) struct FrameStyles {
     pub(crate) stripe_zone: StyleId,
     pub(crate) stripe_button: StyleId,
     pub(crate) stripe_button_active: StyleId,
+    /// Inheriting ink style sized to `STRIPE_ICON_PX` so active/inactive stripe icons stay crisp and high-contrast.
+    pub(crate) stripe_icon: StyleId,
     #[allow(
         dead_code,
         reason = "Superseded by Wave C StatusbarStyles with FontFeatures::TNUM; retained for WP-C2."

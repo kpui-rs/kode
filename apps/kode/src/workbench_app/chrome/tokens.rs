@@ -94,7 +94,10 @@ pub(crate) const PANEL_GAP: f32 = 0.0;
 pub(crate) const TOP_BAR: f32 = 40.0;
 pub(crate) const TOP_BAR_END: f32 = 40.0;
 pub(crate) const STRIPE_W: f32 = 40.0;
-pub(crate) const STRIPE_BTN: f32 = 24.0;
+/// Stripe button hit box inside the 40px rail (B4: enlarged from 24px for confident, crisp icons).
+pub(crate) const STRIPE_BTN: f32 = 30.0;
+/// Stripe icon visual size (B4: enlarged from the 13px base so icons balance the 40px rail).
+pub(crate) const STRIPE_ICON_PX: f32 = 19.0;
 pub(crate) const STATUS_HEIGHT: f32 = 24.0;
 pub(crate) const STATUS_PILL_H: f32 = 20.0;
 

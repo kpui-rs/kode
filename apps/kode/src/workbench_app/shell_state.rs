@@ -277,16 +277,26 @@ impl ShellState {
             && self.dock(placement.zone.dock_area()).active == panel
     }
 
-    /// Toggles a tool, collapsing its active dock or opening the newly selected tool.
+    /// IDEA three-state stripe rule: closed opens+focuses, open+unfocused focuses, focused closes.
+    /// Focus flows through `focus_shell_panel` so mouse clicks match the Alt+number shortcuts.
     pub(crate) fn toggle_panel(&mut self, panel: PanelId) {
         let area = self.placement(panel).zone.dock_area();
-        self.placements[panel.raw() as usize].hidden = false;
         let dock = self.dock(area);
-        let next = DockState {
-            open: !(dock.open && dock.active == panel),
-            active: panel,
-        };
-        self.set_dock(area, next);
+        let focused = super::input::focus::focused_shell_panel(self) == Some(panel);
+        let open = !(dock.open && dock.active == panel && focused);
+        self.set_dock(
+            area,
+            DockState {
+                open,
+                active: panel,
+            },
+        );
+        if open {
+            self.placements[panel.raw() as usize].hidden = false;
+            super::input::focus::focus_shell_panel(self, panel);
+        } else if self.panel_focus == Some(panel) {
+            self.panel_focus = None;
+        }
         self.overflow_zone = None;
         self.reconcile_active_input();
     }

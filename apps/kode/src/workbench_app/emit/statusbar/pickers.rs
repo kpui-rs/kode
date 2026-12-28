@@ -58,8 +58,7 @@ pub(crate) const INDENT_OPTIONS: [(&str, u8); 3] =
     [("Spaces: 2", 2), ("Spaces: 4", 4), ("Spaces: 8", 8)];
 
 use crate::workbench_app::chrome::tokens::{
-    STATUS_PICKER_CARD_W_PX as PICKER_CARD_WIDTH_PX,
-    STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX,
+    STATUS_PICKER_CARD_W_PX as PICKER_CARD_WIDTH_PX, STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX,
 };
 
 /// Mutable transient state for statusbar pickers and encoding safety guards.
@@ -95,9 +94,11 @@ fn estimate_picker_height(kind: StatusbarPickerKind, state: &StatusbarPickerStat
         StatusbarPickerKind::CodeFontSize => {
             usize::from(MAX_CODE_FONT_SIZE_PX.saturating_sub(MIN_CODE_FONT_SIZE_PX)) + 1
         }
-        StatusbarPickerKind::Eol => EOL_OPTIONS.len(),
+        // One extra row reserves space for the byte-impact note under the options.
+        StatusbarPickerKind::Eol => EOL_OPTIONS.len() + 1,
         StatusbarPickerKind::Encoding => {
             ENCODING_OPTIONS.len()
+                + 1
                 + usize::from(state.encoding_dirty_confirm || state.encoding_lossy_warning)
         }
         StatusbarPickerKind::Indent => INDENT_OPTIONS.len(),
@@ -204,6 +205,12 @@ fn emit_eol_picker(
                 .bind(StatusbarMsg::SetEol(idx as u8).encode()),
         );
     }
+    // Rewrites file bytes: state the impact so the user knows this is not a view-only toggle.
+    writer.text_styled(
+        root.child(90),
+        styles.text_dim,
+        "Rewrites line endings in the file on disk",
+    );
 }
 
 /// Emits clickable encoding options with active checkmark and safety warnings.
@@ -239,6 +246,12 @@ fn emit_encoding_picker(
                 .bind(StatusbarMsg::SetEncoding(idx as u8).encode()),
         );
     }
+    // Re-encoding rewrites file bytes on save; surface the impact plainly in the picker.
+    writer.text_styled(
+        root.child(102),
+        styles.text_dim,
+        "Re-encodes the file bytes when saved",
+    );
 }
 
 /// Emits clickable syntax language choices with active checkmark.
