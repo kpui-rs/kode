@@ -180,7 +180,8 @@ impl KodeWorkbench {
             let _ = self.expand_directory(&first_dir);
             changed = true;
         }
-        changed
+        let opens_changed = self.poll_async_opens();
+        changed || opens_changed
     }
 
     /// Prevents background startup hydration from overwriting a restored session tab.

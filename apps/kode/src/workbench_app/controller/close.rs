@@ -16,6 +16,10 @@ use super::KodeWorkbench;
 
 impl KodeWorkbench {
     /// Collects all four close blocker categories without dropping buffers or terminals.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One pass collects every blocker category from the registry."
+    )]
     pub(crate) fn evaluate_close(&self) -> CloseNegotiationReport {
         let mut dirty_documents = Vec::new();
         let mut publications = BTreeMap::new();
@@ -39,7 +43,10 @@ impl KodeWorkbench {
                         "common-close-dirty-views",
                         &[
                             ("name", kode_core::i18n::ArgValue::Str(&name)),
-                            ("count", kode_core::i18n::ArgValue::Int(entry.view_count() as i64)),
+                            (
+                                "count",
+                                kode_core::i18n::ArgValue::Int(entry.view_count() as i64),
+                            ),
                         ],
                     ),
                 ));
@@ -82,8 +89,18 @@ impl KodeWorkbench {
                         crate::workbench_app::i18n::tr_args(
                             "common-close-wal-lag",
                             &[
-                                ("old", kode_core::i18n::ArgValue::Int(buffer.durable_revision().raw() as i64)),
-                                ("new", kode_core::i18n::ArgValue::Int(buffer.queued_revision().raw() as i64)),
+                                (
+                                    "old",
+                                    kode_core::i18n::ArgValue::Int(
+                                        buffer.durable_revision().raw() as i64
+                                    ),
+                                ),
+                                (
+                                    "new",
+                                    kode_core::i18n::ArgValue::Int(
+                                        buffer.queued_revision().raw() as i64
+                                    ),
+                                ),
                             ],
                         ),
                     ),
@@ -104,28 +121,25 @@ impl KodeWorkbench {
             .active_close_blockers()
             .into_iter()
             .map(|summary| {
-                CloseBlocker::new(
-                    CloseBlockerCategory::ActiveTerminal,
-                    None,
-                    None,
-                    {
-                        let id_s = summary.id().raw().to_string();
-                        let detail = format!("{:?}", summary.state());
-                        crate::workbench_app::i18n::tr_args(
-                            "common-close-terminal-active",
-                            &[
-                                ("id", kode_core::i18n::ArgValue::Str(&id_s)),
-                                ("detail", kode_core::i18n::ArgValue::Str(&detail)),
-                            ],
-                        )
-                    },
-                )
+                CloseBlocker::new(CloseBlockerCategory::ActiveTerminal, None, None, {
+                    let id_s = summary.id().raw().to_string();
+                    let detail = format!("{:?}", summary.state());
+                    crate::workbench_app::i18n::tr_args(
+                        "common-close-terminal-active",
+                        &[
+                            ("id", kode_core::i18n::ArgValue::Str(&id_s)),
+                            ("detail", kode_core::i18n::ArgValue::Str(&detail)),
+                        ],
+                    )
+                })
             })
             .collect()
     }
 
     /// Stores every veto report and allows only clean or explicitly approved close.
     pub(crate) fn resolve_close(&mut self, approved: bool) -> CloseDecision {
+        // A window-level close supersedes any single-tab prompt that was open.
+        self.w8.pending_close_tab = None;
         let report = self.evaluate_close();
         if report.is_clean() {
             self.cancel_pending_close();
@@ -147,12 +161,28 @@ impl KodeWorkbench {
     /// Cancels only the pending prompt, leaving every workbench domain untouched.
     pub(crate) fn cancel_pending_close(&mut self) {
         self.pending_close_report = None;
+        self.w8.pending_close_tab = None;
     }
 
     /// Revalidates blockers against the retained report before allowing approved destruction.
     ///
     /// If any new blocker appeared after the user was prompted, refreshes the report and vetoes.
     pub(crate) fn approve_pending_close(&mut self) -> CloseDecision {
+        // E0-002: a pending single-tab prompt closes just that tab and never the window.
+        if let Some(view_id) = self.w8.pending_close_tab {
+            let doc_id = self.registry.view(view_id).map(|view| view.document_id());
+            if let Some(doc_id) = doc_id {
+                let report = self.evaluate_close_for_document(doc_id);
+                if !report.is_clean() {
+                    self.pending_close_report = Some(report);
+                    return CloseDecision::Veto;
+                }
+            }
+            self.cancel_pending_close();
+            let _ = self.close_view(view_id);
+            self.sync_split_layout();
+            return CloseDecision::Veto;
+        }
         let current = self.evaluate_close();
         if current.is_clean() {
             self.cancel_pending_close();
@@ -173,6 +203,11 @@ impl KodeWorkbench {
     /// Revalidates blockers, persists discard barriers through each affected buffer's live
     /// recovery stream, and approves destruction only after every barrier succeeds.
     pub(crate) fn discard_and_approve_close(&mut self) -> Result<CloseDecision, String> {
+        // E0-002: discard only the pending tab; a Veto here prevents any window-close effect.
+        if self.w8.pending_close_tab.is_some() {
+            let _ = self.discard_pending_close_tab()?;
+            return Ok(CloseDecision::Veto);
+        }
         let current = self.evaluate_close();
         if current.is_clean() {
             self.cancel_pending_close();
@@ -228,6 +263,14 @@ impl KodeWorkbench {
             self.save_issues.remove(doc_id);
             #[cfg(test)]
             self.forced_pending_wal.remove(doc_id);
+        }
+        // E0-017: record every discarded document and drop its hot-exit draft so a later session
+        // save cannot resurrect the content the user explicitly chose not to keep.
+        for doc_id in &affected_ids {
+            self.w8.discarded_recovery.insert(*doc_id);
+        }
+        if let Some(dir) = super::session_host::default_sessions_dir() {
+            self.purge_discarded_recovery(&dir, &affected_ids);
         }
         self.cancel_pending_close();
         Ok(CloseDecision::Allow)
@@ -407,5 +450,6 @@ fn save_phase_pending(phase: SavePhase) -> bool {
     )
 }
 
+mod tab_close;
 #[cfg(test)]
 mod tests;

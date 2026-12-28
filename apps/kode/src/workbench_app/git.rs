@@ -264,16 +264,6 @@ impl GitPanel {
         self.repo_op_state
     }
 
-    /// Publishes one combined refresh notice, clearing it after complete success.
-    pub(crate) fn finish_refresh(&mut self, warnings: Vec<String>) {
-        self.last_warning = (!warnings.is_empty()).then(|| warnings.join("; "));
-    }
-
-    /// Returns the latest non-fatal refresh notice for status and diagnostics.
-    pub(crate) fn last_warning(&self) -> Option<&str> {
-        self.last_warning.as_deref()
-    }
-
     /// Computes and retains one exact worktree diff, deferring oversized buffers without reading them.
     pub(crate) fn refresh_diff(
         &mut self,

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use kode_buffer::ByteOffset;
-use kode_core::services::{ResourceKey, ViewId};
+use kode_core::services::{DocumentId, ResourceKey, ViewId};
 use kode_core::session::{
     DockLayoutSnapshot, HotExitDraft, SessionCodecError, SessionTabSnapshot, SplitLayoutSnapshot,
     WorkspaceSessionSnapshot, load_hot_exit_drafts, load_snapshot, normalize_workspace_path,
@@ -146,6 +146,12 @@ impl KodeWorkbench {
             else {
                 continue;
             };
+            // E0-017: a document whose unsaved edits were explicitly discarded must never leave a
+            // hot-exit draft behind, otherwise reopening would resurrect the discarded content.
+            if self.w8.discarded_recovery.contains(&entry.document_id()) {
+                let _ = remove_hot_exit_draft(&drafts_dir, &draft_id);
+                continue;
+            }
             let buf = entry.buffer();
             if !buf.is_dirty() || buf.len() > MAX_HOT_EXIT_BYTES {
                 let _ = remove_hot_exit_draft(&drafts_dir, &draft_id);
@@ -255,6 +261,39 @@ impl KodeWorkbench {
                 .set_pending_fold_restore(document_id, Some(active_vid), folded_lines);
         }
         restored_any
+    }
+
+    /// Records `document_ids` as discarded and removes any hot-exit draft under `base_dir` (E0-017).
+    ///
+    /// Called when the user approves `Don't Save / Discard & Close` so the crash-recovery draft and
+    /// the buffer WAL barrier together guarantee a discarded document cannot be resurrected.
+    pub(crate) fn purge_discarded_recovery(
+        &mut self,
+        base_dir: &Path,
+        document_ids: &[DocumentId],
+    ) {
+        let root_str = self.workspace_root_str();
+        let (_, drafts_dir) = workspace_session_paths(base_dir, &root_str);
+        for doc_id in document_ids {
+            self.w8.discarded_recovery.insert(*doc_id);
+            let Some(entry) = self.registry.document(*doc_id) else {
+                continue;
+            };
+            if let Some(draft_id) =
+                draft_id_for_resource(entry.resource_key(), entry.display_path())
+            {
+                let _ = remove_hot_exit_draft(&drafts_dir, &draft_id);
+            }
+        }
+    }
+
+    /// Clears the discarded flag when a document becomes dirty again (new edits after discard).
+    #[allow(
+        dead_code,
+        reason = "Called when a discarded-then-reopened document is edited again."
+    )]
+    pub(crate) fn forget_discarded_recovery(&mut self, document_id: DocumentId) {
+        self.w8.discarded_recovery.remove(&document_id);
     }
 
     /// Saves the active session into the isolated default sessions directory, if enabled.

@@ -6,13 +6,39 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use kode_buffer::save_reload::DiskStamp;
+use kode_buffer::save_reload::{DiskStamp, EncodingSpec};
 use kode_core::services::DocumentId;
 
 use super::KodeWorkbench;
 use super::explorer_ops::ExplorerOpsController;
 use super::split_groups::{CloseViewDisposition, EditorGroupId, SplitLayoutState};
 use crate::workbench_app::quick_open::FileIndexCoordinator;
+
+/// Captured external-modification conflict for one file-backed document (E0-003).
+#[allow(
+    dead_code,
+    reason = "Captured conflict payload is consumed by resolution entry points and tests."
+)]
+#[derive(Clone, Debug)]
+pub(crate) struct ExternalConflictSnapshot {
+    pub(crate) path: PathBuf,
+    pub(crate) disk_text: String,
+    pub(crate) spec: EncodingSpec,
+    pub(crate) disk_stamp: DiskStamp,
+}
+
+/// One view kept open while its backing file is read off the UI thread (async open).
+#[allow(
+    dead_code,
+    reason = "display/token identify the loading placeholder for projection and tests."
+)]
+#[derive(Debug)]
+pub(crate) struct LoadingOpen {
+    pub(crate) relative_path: String,
+    pub(crate) display_name: String,
+    pub(crate) token: u64,
+    pub(crate) rx: std::sync::mpsc::Receiver<(u64, Result<(), String>)>,
+}
 
 /// Bundles Wave 8 Explorer ops, real 2-pane split groups, workspace generation, and file index.
 #[derive(Debug)]
@@ -26,6 +52,14 @@ pub(crate) struct Wave8ControllerState {
     pub(crate) ipc_server: Option<std::sync::Arc<crate::cli::SingleInstanceServer>>,
     pub(crate) ipc_wait_channels: Vec<std::net::TcpStream>,
     pub(crate) multi_root: Option<kode_core::workspace::MultiRootWorkspace>,
+    /// Single dirty tab awaiting an explicit save/discard decision (E0-002).
+    pub(crate) pending_close_tab: Option<kode_core::services::ViewId>,
+    /// Documents whose unsaved edits were explicitly discarded, so drafts are never resurrected.
+    pub(crate) discarded_recovery: std::collections::BTreeSet<DocumentId>,
+    /// External disk conflicts awaiting an explicit Compare / Keep Mine / Reload / Save As choice.
+    pub(crate) external_conflicts: BTreeMap<DocumentId, ExternalConflictSnapshot>,
+    /// Tabs whose backing file is still being read off the UI thread, keyed by placeholder view.
+    pub(crate) loading_opens: BTreeMap<kode_core::services::ViewId, LoadingOpen>,
 }
 
 impl Wave8ControllerState {
@@ -54,6 +88,10 @@ impl Wave8ControllerState {
             ipc_server: None,
             ipc_wait_channels: Vec::new(),
             multi_root: None,
+            pending_close_tab: None,
+            discarded_recovery: std::collections::BTreeSet::new(),
+            external_conflicts: BTreeMap::new(),
+            loading_opens: BTreeMap::new(),
         }
     }
 
@@ -64,8 +102,7 @@ impl Wave8ControllerState {
         if cfg!(test) {
             return None;
         }
-        kode_core::workbench::resolve_user_data_dir()
-            .map(|dir| dir.join("recent-workspaces.json"))
+        kode_core::workbench::resolve_user_data_dir().map(|dir| dir.join("recent-workspaces.json"))
     }
 }
 

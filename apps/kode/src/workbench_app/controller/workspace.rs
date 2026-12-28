@@ -103,9 +103,17 @@ impl KodeWorkbench {
 
     /// Stops any active background filesystem watcher before switching roots or dropping.
     pub(crate) fn stop_workspace_watcher(&mut self) {
+        // A8: cancel every in-flight Git read so finishing workers cannot publish old-project data.
+        self.cancel_in_flight_git();
         if let Some(mut watcher) = self.workspace_watcher.take() {
             watcher.stop();
         }
+    }
+
+    /// Cancels or fences all in-flight Git status, diff, and log refresh tasks for this project.
+    pub(crate) fn cancel_in_flight_git(&mut self) {
+        self.git.cancel_in_flight();
+        self.git_log.fence_async_git();
     }
 
     /// Drains ready coalesced filesystem watch batches into the live Explorer tree.

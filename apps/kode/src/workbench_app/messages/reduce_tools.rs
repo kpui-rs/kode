@@ -18,7 +18,10 @@ pub(super) fn reduce_tool_message(
             state.shell.close_popup();
             if crate::workbench_app::lsp::real_ops::format_on_save_enabled(
                 &state.shell.settings.jsonc_source,
-            ) && state.controller.try_borrow().is_ok_and(|c| c.lsp_is_running())
+            ) && state
+                .controller
+                .try_borrow()
+                .is_ok_and(|c| c.lsp_is_running())
             {
                 let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
             }
@@ -262,7 +265,13 @@ pub(super) fn open_file(state: &mut WorkbenchState, id: u64) -> Result<(), Strin
             controller.git_log_mut().close_diff();
             controller.sync_diff_active();
         }
-        let auto = controller.open_file_routed(&path)?;
+        let auto = if controller.should_open_async(&path) {
+            // Large/slow files create a loading tab first and finish reading off the UI thread.
+            controller.open_file_async(&path)?;
+            None
+        } else {
+            controller.open_file_routed(&path)?
+        };
         (auto, controller.has_preview_snapshot())
     };
     if auto_preview.is_some() {
@@ -303,6 +312,10 @@ pub(super) fn toggle_directory(state: &WorkbenchState, id: u64) -> Result<(), St
 }
 
 /// Applies dock toggles, idempotent Open actions, Commit grouping, and tool subtabs.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Flat exhaustive dispatch across tool-panel and popup messages."
+)]
 fn reduce_tool_view_message(
     state: &mut WorkbenchState,
     message: WorkbenchMsg,
@@ -365,8 +378,12 @@ fn reduce_tool_view_message(
         WorkbenchMsg::GitConsole => state.shell.git_console = true,
         WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,
         WorkbenchMsg::ProblemsProject => state.shell.problems_project = true,
-        WorkbenchMsg::FindToggleCase | WorkbenchMsg::FindToggleWholeWord | WorkbenchMsg::FindToggleRegex
-        | WorkbenchMsg::FindToggleInSelection | WorkbenchMsg::FindFocusQuery | WorkbenchMsg::FindPrev
+        WorkbenchMsg::FindToggleCase
+        | WorkbenchMsg::FindToggleWholeWord
+        | WorkbenchMsg::FindToggleRegex
+        | WorkbenchMsg::FindToggleInSelection
+        | WorkbenchMsg::FindFocusQuery
+        | WorkbenchMsg::FindPrev
         | WorkbenchMsg::FindNext
         | WorkbenchMsg::FindReplaceOne
         | WorkbenchMsg::FindReplaceAll

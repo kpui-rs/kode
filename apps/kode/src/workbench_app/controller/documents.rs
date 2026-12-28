@@ -4,13 +4,15 @@
 //! Registry-owned document open, edit, target-bound save, and projection operations.
 
 use kode_buffer::{ByteOffset, LineEnding, SaveOutcome, TextEncoding};
-#[cfg(test)]
-use kode_core::services::ResourceKey;
 use kode_core::services::ViewId;
-use kode_core::services::{DocumentId, OpenDocument, ResourceId, SaveStatus, SaveStatusRecord};
+use kode_core::services::{
+    DocumentId, OpenDocument, ResourceId, ResourceKey, SaveStatus, SaveStatusRecord,
+};
 
 use super::super::commands::CommandTarget;
 use super::KodeWorkbench;
+mod async_open;
+mod document_state;
 mod git_refresh;
 mod settings_file;
 const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
@@ -274,11 +276,45 @@ impl KodeWorkbench {
         self.save_target(&target)
     }
 
+    /// Returns whether `document_id` is the built-in Welcome surface (never a real file).
+    pub(crate) fn is_welcome_document(&self, document_id: DocumentId) -> bool {
+        self.registry
+            .document(document_id)
+            .is_some_and(|entry| matches!(entry.resource_key(), ResourceKey::Welcome))
+    }
+
+    /// Returns whether the active document is the built-in Welcome surface.
+    pub(crate) fn active_document_is_welcome(&self) -> bool {
+        self.registry
+            .active_document()
+            .is_some_and(|entry| matches!(entry.resource_key(), ResourceKey::Welcome))
+    }
+
+    /// Returns whether the active surface is non-editable bookkeeping (Welcome or a loading tab).
+    pub(crate) fn active_surface_disallows_editing(&self) -> bool {
+        self.active_document_is_welcome() || self.active_view_is_loading_open()
+    }
+
     /// Saves only the captured target after proving its identity and generation remain valid.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Identity, revision, and encoding-save branches share one transaction."
+    )]
     pub(super) fn save_target(&mut self, target: &CommandTarget) -> Result<SaveOutcome, String> {
         let document_id = target
             .document_id()
             .ok_or_else(|| "save command has no captured document".to_string())?;
+        // E0-016: `File -> Save` on the Welcome surface is a safe no-op. It must never surface an
+        // error toast or attempt to write a non-existent backing file.
+        if self.is_welcome_document(document_id) {
+            let revision = self
+                .registry
+                .document(document_id)
+                .map_or(kode_buffer::DocumentRevision::INITIAL, |t| {
+                    t.buffer().revision()
+                });
+            return Ok(SaveOutcome::Committed { revision });
+        }
         let resource_id = target
             .resource_id()
             .ok_or_else(|| "save command has no captured resource".to_string())?;
@@ -409,7 +445,24 @@ impl KodeWorkbench {
     }
 
     /// Closes one view while retaining its document and dirty state until close negotiation.
+    ///
+    /// E0-002: when this is the last view of a dirty document, this refuses to close silently and
+    /// instead raises the canonical unsaved-change blocker (unless the edits were explicitly
+    /// discarded). Every user-facing tab close path funnels here.
     pub(crate) fn close_view(&mut self, view_id: ViewId) -> Result<(), String> {
+        // Cancelling a loading placeholder must drop its pending read so it never re-opens later.
+        self.w8.loading_opens.remove(&view_id);
+        if let Some(doc_id) = self.registry.view(view_id).map(|v| v.document_id())
+            && self.registry.views_for_document(doc_id).len() <= 1
+            && !self.w8.discarded_recovery.contains(&doc_id)
+        {
+            let report = self.evaluate_close_for_document(doc_id);
+            if !report.is_clean() {
+                self.w8.pending_close_tab = Some(view_id);
+                self.pending_close_report = Some(report);
+                return Ok(());
+            }
+        }
         let closed_doc = self.registry.view(view_id).map(|v| v.document_id());
         self.registry
             .close_view(view_id)

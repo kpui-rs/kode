@@ -307,6 +307,43 @@ impl GitPanel {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         }
     }
+
+    /// A8: drops every in-flight Git read for the current project and fences stale results.
+    ///
+    /// Called when the project is switched or closed so a worker that finishes after the switch
+    /// cannot publish a snapshot for the old worktree. Bumping both tickets invalidates any result
+    /// still in transit, and releasing the single-flight status slot lets the next project start
+    /// cleanly instead of inheriting an in-flight guard.
+    pub(crate) fn cancel_in_flight(&mut self) {
+        let had_status = self.pending_status.is_some() || self.updating;
+        self.pending_status = None;
+        self.pending_wake = None;
+        self.updating = false;
+        self.pending_diff = None;
+        self.active_diff_revision = None;
+        self.pending_commit = None;
+        self.latest_ticket = self.latest_ticket.saturating_add(1);
+        self.diff_ticket = self.diff_ticket.saturating_add(1);
+        if had_status && let Some(service) = self.service.as_deref() {
+            let _ = service.finish_status_read();
+        }
+    }
+
+    /// Returns whether a background Git snapshot or diff is still in flight.
+    #[cfg(test)]
+    pub(crate) fn has_in_flight_git(&self) -> bool {
+        self.updating || self.pending_status.is_some() || self.pending_diff.is_some()
+    }
+
+    /// Publishes one combined refresh notice, clearing it after complete success.
+    pub(crate) fn finish_refresh(&mut self, warnings: Vec<String>) {
+        self.last_warning = (!warnings.is_empty()).then(|| warnings.join("; "));
+    }
+
+    /// Returns the latest non-fatal refresh notice for status and diagnostics.
+    pub(crate) fn last_warning(&self) -> Option<&str> {
+        self.last_warning.as_deref()
+    }
 }
 
 /// Captures status entries, folder summaries, preflight, branches, and op state from a repo.
