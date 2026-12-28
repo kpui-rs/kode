@@ -22,6 +22,7 @@ fn dummy_styles() -> SyntaxStyles {
         attribute: StyleId(8),
         tag: StyleId(9),
         markdown_code: StyleId(10),
+        markdown_link: StyleId(14),
     }
 }
 

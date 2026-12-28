@@ -3,13 +3,13 @@
 //! Viewport-bounded source reads and grapheme-safe `FastLexer` paint-span projection.
 
 use kode_buffer::{ByteOffset, TextBuffer};
-use kode_editor::{
-    FastLexer, Language, LexerState, TOKEN_ATTRIBUTE, TOKEN_COMMENT, TOKEN_FUNCTION, TOKEN_KEYWORD,
-    TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
-};
+use kode_editor::{FastLexer, Language, LexerState};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
+mod roles;
 mod treesitter;
+
+use self::roles::SemanticSpan;
 
 use super::grapheme::{
     MAX_SINGLE_CLUSTER_BYTES, ceil_grapheme_boundary, offset_at_grapheme_col, prev_editing_boundary,
@@ -334,7 +334,11 @@ pub(crate) struct HighlightSession {
 
 /// Returns the active syntax engine label exposed to UIA on the statusbar language pill.
 pub(crate) fn syntax_engine_status(path: &str) -> &'static str {
-    if Language::from_path(path).is_some_and(treesitter::is_ready_for) { "Tree-sitter" } else { "Built-in fallback" }
+    if Language::from_path(path).is_some_and(treesitter::is_ready_for) {
+        "Tree-sitter"
+    } else {
+        "Built-in fallback"
+    }
 }
 
 /// Returns true only for the two Markdown extensions that expose the v7 preview eye.
@@ -344,101 +348,16 @@ pub(crate) fn is_markdown_path(path: &str) -> bool {
     lower.ends_with(".md") || lower.ends_with(".markdown")
 }
 
-/// Semantic range before grapheme normalization; lower priority values win on overlap.
-#[derive(Clone, Copy)]
-struct SemanticSpan {
-    start: usize,
-    end: usize,
-    priority: u8,
-    kind: SyntaxKind,
-}
-
-/// Converts lexer or Tree-sitter tokens to cluster-safe ranges without masking AST spans.
+/// Converts lexer or Tree-sitter tokens to cluster-safe semantic spans via the role mapper.
 fn grapheme_safe_spans(
     text: &str,
     highlights: &[kode_editor::HighlightSpan],
     path: &str,
     from_treesitter: bool,
 ) -> Result<Vec<SyntaxSpanView>, String> {
-    let mut semantic = base_spans(text, highlights);
-    if !from_treesitter {
-        let language = resolve_editor_language(path);
-        if language.is_some() {
-            semantic.extend(function_spans(text));
-        }
-        if language == Some(Language::Rust) && text.trim_start().starts_with('#') && !text.is_empty() {
-            semantic.push(SemanticSpan { start: 0, end: text.len(), priority: 0, kind: SyntaxKind::Attribute });
-        }
-    }
+    let language = resolve_editor_language(path);
+    let mut semantic = roles::role_spans(text, highlights, language, from_treesitter);
     normalize_clusters(text, &mut semantic)
-}
-
-/// Maps `FastLexer` token categories onto the v7 semantic syntax roles.
-fn base_spans(text: &str, highlights: &[kode_editor::HighlightSpan]) -> Vec<SemanticSpan> {
-    highlights
-        .iter()
-        .filter_map(|span| {
-            let start = usize::try_from(span.start_byte).ok()?;
-            let end = usize::try_from(span.end_byte).ok()?;
-            if start >= end || end > text.len() {
-                return None;
-            }
-            let kind = match span.token_kind {
-                TOKEN_COMMENT => SyntaxKind::Comment,
-                TOKEN_KEYWORD => SyntaxKind::Keyword,
-                TOKEN_TYPE => SyntaxKind::Type,
-                TOKEN_STRING => SyntaxKind::String,
-                TOKEN_NUMBER => SyntaxKind::Number,
-                TOKEN_TAG => SyntaxKind::Tag,
-                TOKEN_MARKDOWN_CODE => SyntaxKind::MarkdownCode,
-                TOKEN_FUNCTION => SyntaxKind::Function,
-                TOKEN_ATTRIBUTE => SyntaxKind::Attribute,
-                _ => SyntaxKind::Body,
-            };
-            Some(SemanticSpan {
-                start,
-                end,
-                priority: 1,
-                kind,
-            })
-        })
-        .collect()
-}
-
-/// Adds function-name roles that the low-cost lexer intentionally does not own.
-fn function_spans(text: &str) -> Vec<SemanticSpan> {
-    let words = identifier_words(text);
-    words
-        .windows(2)
-        .filter(|pair| matches!(pair[0].2, "fn" | "func" | "function" | "def"))
-        .map(|pair| SemanticSpan {
-            start: pair[1].0,
-            end: pair[1].1,
-            priority: 2,
-            kind: SyntaxKind::Function,
-        })
-        .collect()
-}
-
-/// Collects UTF-8 identifier ranges without allocating each word.
-fn identifier_words(text: &str) -> Vec<(usize, usize, &str)> {
-    let mut words = Vec::new();
-    let mut start = None;
-    for (index, character) in text
-        .char_indices()
-        .chain(std::iter::once((text.len(), ' ')))
-    {
-        if character == '_' || character.is_alphanumeric() {
-            if start.is_none() {
-                start = Some(index);
-            }
-        } else if let Some(word_start) = start.take()
-            && let Some(word) = text.get(word_start..index)
-        {
-            words.push((word_start, index, word));
-        }
-    }
-    words
 }
 
 /// Assigns whole grapheme clusters using an O(N + M) moving cursor over sorted spans.

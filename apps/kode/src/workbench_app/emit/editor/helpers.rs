@@ -1,17 +1,12 @@
 // @author kongweiguang
-
 //! Caret splitting, word wrapping, minimap, and scrollbar helpers for editor emission.
-
-use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextPaintSpan, validate_text_paint_spans};
-use kpui::types::text_span::compute_grapheme_boundaries;
-
 use super::super::common::RenderContext;
 use crate::workbench_app::chrome::text::SyntaxStyles;
-use crate::workbench_app::model::{EditorLineView, SyntaxSpanView};
-
+use crate::workbench_app::model::{EditorLineView, SyntaxKind, SyntaxSpanView};
+use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextPaintSpan, validate_text_paint_spans};
+use kpui::types::text_span::compute_grapheme_boundaries;
 /// Hard upper bound on emitted minimap indicator rows per frame.
 pub(crate) const MAX_MINIMAP_ROWS: usize = 64;
-
 /// Result of splitting a visible line slice at a grapheme-safe caret boundary.
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,7 +16,6 @@ pub(crate) struct CaretSplit<'a> {
     pub(crate) suffix: &'a str,
     pub(crate) suffix_spans: Vec<SyntaxSpanView>,
 }
-
 /// One wrapped visual segment of a logical line along with its byte bounds in the source slice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WrappedSegment<'a> {
@@ -30,7 +24,6 @@ pub(crate) struct WrappedSegment<'a> {
     pub(crate) byte_start: usize,
     pub(crate) byte_end: usize,
 }
-
 /// Splits `text` at `cursor_byte` (snapped to a grapheme boundary) while preserving syntax spans.
 #[cfg(test)]
 pub(crate) fn caret_split_window<'a>(
@@ -49,7 +42,6 @@ pub(crate) fn caret_split_window<'a>(
         suffix_spans: remap_spans(spans, split_byte, text.len()),
     }
 }
-
 /// Wraps one line into visual slices of at most `max_cols` grapheme clusters.
 #[cfg(test)]
 pub(crate) fn wrap_line_window<'a>(
@@ -62,7 +54,6 @@ pub(crate) fn wrap_line_window<'a>(
         .map(|segment| (segment.text, segment.spans))
         .collect()
 }
-
 /// Wraps one line into grapheme-safe segments while retaining source-relative byte bounds.
 pub(crate) fn wrap_line_window_with_bounds<'a>(
     text: &'a str,
@@ -104,7 +95,6 @@ pub(crate) fn wrap_line_window_with_bounds<'a>(
     }
     segments
 }
-
 /// Slices `[start_col, start_col + max_cols)` on grapheme boundaries, returning byte bounds.
 pub(crate) fn clip_line_window_with_bounds<'a>(
     text: &'a str,
@@ -125,7 +115,6 @@ pub(crate) fn clip_line_window_with_bounds<'a>(
     let remapped = remap_spans(spans, byte_start, byte_end);
     (clipped, remapped, byte_start, byte_end)
 }
-
 /// Emits one text run with validated syntax spans, falling back to plain styled text on mismatch.
 #[allow(
     dead_code,
@@ -140,9 +129,11 @@ pub(crate) fn emit_styled_text(
 ) {
     emit_styled_text_with_highlights(writer, node, text, source_spans, syntax, &[]);
 }
-
 /// Emits one text run with syntax foreground spans and optional non-layout `TextHighlight` overlays.
-#[allow(dead_code, reason = "Retained for callers without selection-aware comment contrast")]
+#[allow(
+    dead_code,
+    reason = "Retained for callers without selection-aware comment contrast"
+)]
 pub(crate) fn emit_styled_text_with_highlights(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -153,7 +144,6 @@ pub(crate) fn emit_styled_text_with_highlights(
 ) {
     emit_styled_text_with_selection(writer, node, text, source_spans, syntax, highlights, &[]);
 }
-
 /// Emits syntax spans while lifting comment contrast inside active selection byte ranges.
 pub(crate) fn emit_styled_text_with_selection(
     writer: &mut SlotWriter,
@@ -176,7 +166,6 @@ pub(crate) fn emit_styled_text_with_selection(
         writer.text_highlights(highlights);
     }
 }
-
 /// Computes the live editor surface width from viewport and active docks (using v5 metrics).
 pub(super) fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
     use crate::theme::metrics::{LEFT_DOCK, PANEL_GAP, RIGHT_DOCK, STRIPE_W};
@@ -215,7 +204,6 @@ pub(super) fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
     }
     surface_w.max(0.0)
 }
-
 /// Emits clickable document-wide minimap bands (`84px` wide; auto-hidden below `480px` editor width).
 pub(crate) fn emit_minimap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let surface_w = compute_editor_surface_width(context);
@@ -235,7 +223,12 @@ pub(crate) fn emit_minimap(writer: &mut SlotWriter, context: &RenderContext<'_>,
         if line_no >= first_visible && line_no <= last_visible {
             let offset = line_no.saturating_sub(first_visible) as usize;
             if let Some(line) = lines.get(offset) {
-                let non_ws = line.text.chars().filter(|c| !c.is_whitespace()).count().min(80);
+                let non_ws = line
+                    .text
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .count()
+                    .min(80);
                 let density = ((non_ws * 255) / 80).min(255) as u8;
                 return (kode_editor::MiniColor::Code, density);
             }
@@ -252,7 +245,6 @@ pub(crate) fn emit_minimap(writer: &mut SlotWriter, context: &RenderContext<'_>,
         context.routes.w10.minimap_jump_line,
     );
 }
-
 /// Emits a proportional overlay scrollbar using `f64` `kode_editor::scroll_anchor` math when
 /// content overflows so million-line files preserve smooth, exact thumb positioning.
 pub(crate) fn emit_scrollbar(
@@ -291,13 +283,25 @@ pub(crate) fn emit_scrollbar(
     }
     let track_x = (surface_w - super::super::scrollbar::SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(0.0);
     let ticks = if context.shell.w6.find_replace.open {
-        super::decorations::find_tick_offsets_px(&context.shell.w6.find_replace.match_lines, total_lines, track_h_f64 as f32, 64)
-    } else { Vec::new() };
+        super::decorations::find_tick_offsets_px(
+            &context.shell.w6.find_replace.match_lines,
+            total_lines,
+            track_h_f64 as f32,
+            64,
+        )
+    } else {
+        Vec::new()
+    };
     super::super::scrollbar::emit_overlay_scrollbar_with_ticks(
-        writer, &context.styles.scrollbar, node, thumb, track_x, track_h_f64 as f32, &ticks,
+        writer,
+        &context.styles.scrollbar,
+        node,
+        thumb,
+        track_x,
+        track_h_f64 as f32,
+        &ticks,
     );
 }
-
 /// Clips and shifts syntax spans into local coordinates `[byte_start, byte_end)`.
 fn remap_spans(
     spans: &[SyntaxSpanView],
@@ -322,14 +326,12 @@ fn remap_spans(
         })
         .collect()
 }
-
 /// Snaps `byte_offset` down to the nearest valid grapheme cluster boundary.
 #[cfg(test)]
 fn snap_to_boundary(boundaries: &[usize], byte_offset: usize) -> usize {
     let idx = boundaries.partition_point(|&b| b <= byte_offset);
     if idx == 0 { 0 } else { boundaries[idx - 1] }
 }
-
 /// Converts semantic ranges to the 12B ABI and independently validates every cluster edge.
 #[cfg(test)]
 fn paint_spans(
@@ -339,7 +341,6 @@ fn paint_spans(
 ) -> Option<Vec<TextPaintSpan>> {
     paint_spans_with_selection(text, source_spans, styles, &[])
 }
-
 /// Splits comment spans overlapping active selections onto `comment_selected` for crisp contrast.
 fn paint_spans_with_selection(
     text: &str,
@@ -349,16 +350,17 @@ fn paint_spans_with_selection(
 ) -> Option<Vec<TextPaintSpan>> {
     let mut spans: Vec<TextPaintSpan> = Vec::with_capacity(source_spans.len());
     for span in source_spans {
-        if span.kind == crate::workbench_app::model::SyntaxKind::Comment
-            && !selection_ranges.is_empty()
-        {
+        if span.kind == SyntaxKind::Comment && !selection_ranges.is_empty() {
             append_split_comment_spans(span, styles, selection_ranges, &mut spans);
         } else {
-            spans.push(TextPaintSpan::new(
-                span.start_byte,
-                span.end_byte,
-                styles.get(span.kind),
-            ));
+            // `SyntaxKind::Attribute` marks Markdown link spans in emission; annotations are
+            // downgraded to `Body` by the role mapper so they keep calm body ink.
+            let style = if span.kind == SyntaxKind::Attribute {
+                styles.markdown_link()
+            } else {
+                styles.get(span.kind)
+            };
+            spans.push(TextPaintSpan::new(span.start_byte, span.end_byte, style));
         }
     }
     let boundaries = compute_grapheme_boundaries(text);
@@ -366,25 +368,38 @@ fn paint_spans_with_selection(
         .ok()
         .map(|()| spans)
 }
-
 /// Partitions one comment span across selection edges so only selected slices brighten.
-fn append_split_comment_spans(span: &SyntaxSpanView, styles: &SyntaxStyles, sel: &[(usize, usize)], out: &mut Vec<TextPaintSpan>) {
+fn append_split_comment_spans(
+    span: &SyntaxSpanView,
+    styles: &SyntaxStyles,
+    sel: &[(usize, usize)],
+    out: &mut Vec<TextPaintSpan>,
+) {
     let (s0, e0) = (span.start_byte as usize, span.end_byte as usize);
     let mut pts = vec![s0, e0];
     for &(rs, re) in sel {
         let (cs, ce) = (rs.clamp(s0, e0), re.clamp(s0, e0));
-        if cs < ce { pts.extend([cs, ce]); }
+        if cs < ce {
+            pts.extend([cs, ce]);
+        }
     }
     pts.sort_unstable();
     pts.dedup();
     for pair in pts.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        if a >= b { continue; }
-        let style = if sel.iter().any(|&(rs, re)| rs <= a && re >= b) { styles.comment_selected } else { styles.comment };
-        if let (Ok(start), Ok(end)) = (u32::try_from(a), u32::try_from(b)) { out.push(TextPaintSpan::new(start, end, style)); }
+        if a >= b {
+            continue;
+        }
+        let style = if sel.iter().any(|&(rs, re)| rs <= a && re >= b) {
+            styles.comment_selected
+        } else {
+            styles.comment
+        };
+        if let (Ok(start), Ok(end)) = (u32::try_from(a), u32::try_from(b)) {
+            out.push(TextPaintSpan::new(start, end, style));
+        }
     }
 }
-
 /// Estimates visible monospace column capacity from the live logical viewport width.
 pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
     let minimap_w = if context.shell.settings.minimap {
@@ -400,17 +415,14 @@ pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
         },
     )
 }
-
 /// Estimates visible monospace columns when the editor surface is constrained (e.g. Markdown Split).
 pub(crate) fn visible_editor_columns_for_surface_width(surface_width_px: f32) -> usize {
     let gutter_and_padding = 54.0 + 22.0 + 18.0;
     let available = (surface_width_px - gutter_and_padding).max(80.0);
-    let cell = crate::workbench_app::font_metrics::mono_cell_width_px(
-        crate::theme::metrics::CODE_FONT,
-    );
+    let cell =
+        crate::workbench_app::font_metrics::mono_cell_width_px(crate::theme::metrics::CODE_FONT);
     (available / cell).floor().max(12.0) as usize
 }
-
 /// Computes visible monospace columns for a given width and effective side-dock flags.
 pub(crate) fn editor_columns_for(
     viewport_width: f32,
@@ -430,12 +442,10 @@ pub(crate) fn editor_columns_for(
     let gutter_and_padding = 54.0 + 22.0 + 18.0;
     let available =
         (viewport_width - stripes - left_dock - right_dock - gutter_and_padding).max(120.0);
-    let cell = crate::workbench_app::font_metrics::mono_cell_width_px(
-        crate::theme::metrics::CODE_FONT,
-    );
+    let cell =
+        crate::workbench_app::font_metrics::mono_cell_width_px(crate::theme::metrics::CODE_FONT);
     (available / cell).floor().max(16.0) as usize
 }
-
 /// Computes the horizontal grapheme scroll offset relative to a projected line slice.
 pub(crate) fn resolve_line_scroll_col(
     line: &EditorLineView,
@@ -467,7 +477,6 @@ pub(crate) fn resolve_line_scroll_col(
     }
     base
 }
-
 /// Slices a horizontal window `[start_col, start_col + max_cols)` cleanly on grapheme boundaries.
 #[cfg(test)]
 pub(crate) fn clip_line_window<'a>(
@@ -479,6 +488,5 @@ pub(crate) fn clip_line_window<'a>(
     let (clipped, remapped, _, _) = clip_line_window_with_bounds(text, spans, start_col, max_cols);
     (clipped, remapped)
 }
-
 #[cfg(test)]
 mod tests;

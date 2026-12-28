@@ -1,16 +1,16 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-
 //! Deterministic multi-layer `TextHighlight` composer honoring priority and grapheme bounds.
-
-use kpui::MAX_HIGHLIGHTS_PER_SCOPE;
-use kpui::prelude::{StyleId, TextHighlight, TextHighlightKind};
-use kpui::types::text_span::compute_grapheme_boundaries;
-
 use super::highlight_styles::EditorHighlightStyles;
 use crate::workbench_app::lsp::ProblemItemView;
 use crate::workbench_app::model::EditorLineView;
-
+use kpui::MAX_HIGHLIGHTS_PER_SCOPE;
+use kpui::prelude::{StyleId, TextHighlight, TextHighlightKind};
+use kpui::types::text_span::compute_grapheme_boundaries;
+/// Rainbow bracket colorization is opt-in and off by default; only the caret-matched bracket
+/// pair (`HighlightLayer::BracketMatch`) paints in the default editor experience.
+pub(crate) const RAINBOW_BRACKETS_ENABLED_BY_DEFAULT: bool = false;
+const _: () = assert!(!RAINBOW_BRACKETS_ENABLED_BY_DEFAULT);
 /// Priority-ordered editor highlight layers (`WordOccurrence < FindAll < FindActive < BracketMatch < Selection < Diagnostics`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum HighlightLayer {
@@ -23,7 +23,6 @@ pub(crate) enum HighlightLayer {
     DiagnosticError = 6,
     HoverLink = 7,
 }
-
 impl HighlightLayer {
     /// Returns the KPUI decoration kind for this layer.
     pub(crate) const fn kind(self) -> TextHighlightKind {
@@ -37,7 +36,6 @@ impl HighlightLayer {
             Self::DiagnosticError => TextHighlightKind::Squiggle,
         }
     }
-
     /// Returns whether this layer paints behind glyphs as a background band.
     const fn is_background(self) -> bool {
         matches!(
@@ -49,7 +47,6 @@ impl HighlightLayer {
                 | Self::Selection
         )
     }
-
     /// Maps this layer to its registered `StyleId`.
     pub(crate) const fn style(self, styles: &EditorHighlightStyles) -> StyleId {
         match self {
@@ -64,7 +61,6 @@ impl HighlightLayer {
         }
     }
 }
-
 /// One slice-local byte range tagged with its highlight priority layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RawHighlightRange {
@@ -72,13 +68,11 @@ pub(crate) struct RawHighlightRange {
     pub(crate) end_byte: usize,
     pub(crate) layer: HighlightLayer,
 }
-
 /// Per-frame highlight quota preventing any editor scope from exceeding `MAX_HIGHLIGHTS_PER_SCOPE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HighlightBudget {
     remaining: usize,
 }
-
 impl HighlightBudget {
     /// Creates a new per-frame budget capped to `kpui::MAX_HIGHLIGHTS_PER_SCOPE`.
     pub(crate) const fn new() -> Self {
@@ -86,18 +80,15 @@ impl HighlightBudget {
             remaining: MAX_HIGHLIGHTS_PER_SCOPE,
         }
     }
-
     /// Returns how many highlights may still be emitted this frame.
     pub(crate) const fn remaining(self) -> usize {
         self.remaining
     }
-
     /// Consumes `count` highlights from the budget, saturating at zero.
     pub(crate) fn consume(&mut self, count: usize) {
         self.remaining = self.remaining.saturating_sub(count);
     }
 }
-
 /// Inputs describing optional document-level highlights projected onto a single visible line slice.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LineOverlayRanges<'a> {
@@ -112,7 +103,6 @@ pub(crate) struct LineOverlayRanges<'a> {
     pub(crate) diagnostics: &'a [ProblemItemView],
     pub(crate) active_path: &'a str,
 }
-
 impl LineOverlayRanges<'_> {
     /// Returns highlight styles selecting active vs unfocused selection fill.
     const fn effective_styles(self, styles: &EditorHighlightStyles) -> EditorHighlightStyles {
@@ -126,7 +116,6 @@ impl LineOverlayRanges<'_> {
         }
     }
 }
-
 /// Composes deterministic, non-overlapping background bands and prioritized diagnostic decorations.
 ///
 /// Every range edge is clamped and snapped onto valid UTF-8 grapheme cluster boundaries.
@@ -162,7 +151,6 @@ pub(crate) fn compose_line_highlights(
     }
     let mut resolved = resolve_priority_partition(&bg_ranges);
     resolved.extend(resolve_priority_partition(&diag_ranges));
-
     // When tight on scope budget, retain the highest-priority segments first, then restore
     // deterministic `(kind, start_byte)` output order.
     if resolved.len() > cap {
@@ -177,7 +165,6 @@ pub(crate) fn compose_line_highlights(
             .then(a.layer.cmp(&b.layer))
             .then(a.start_byte.cmp(&b.start_byte))
     });
-
     let mut out = Vec::with_capacity(resolved.len());
     for seg in resolved {
         let (Ok(start), Ok(end)) = (u32::try_from(seg.start_byte), u32::try_from(seg.end_byte))
@@ -192,8 +179,11 @@ pub(crate) fn compose_line_highlights(
     }
     out
 }
-
 /// Projects document-level overlays and matching diagnostics onto one clipped line slice.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Linear overlay projection kept together so layer priority stays auditable"
+)]
 pub(crate) fn compute_slice_highlights(
     line: &EditorLineView,
     slice_text: &str,
@@ -210,7 +200,6 @@ pub(crate) fn compute_slice_highlights(
         .saturating_add(local_byte_start as u64);
     let doc_slice_end = doc_slice_start.saturating_add(slice_text.len() as u64);
     let mut raw = Vec::new();
-
     if let Some(word) = overlays.word_occurrence {
         for (start, end) in super::word_highlight::find_visible_word_occurrences(
             slice_text,
@@ -225,22 +214,64 @@ pub(crate) fn compute_slice_highlights(
         }
     }
     for &(start, end) in overlays.find_matches {
-        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::FindAll);
+        push_doc_range(
+            &mut raw,
+            start,
+            end,
+            doc_slice_start,
+            doc_slice_end,
+            HighlightLayer::FindAll,
+        );
     }
     if let Some((start, end)) = overlays.active_find {
-        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::FindActive);
+        push_doc_range(
+            &mut raw,
+            start,
+            end,
+            doc_slice_start,
+            doc_slice_end,
+            HighlightLayer::FindActive,
+        );
     }
     if let Some((start, end)) = overlays.bracket_pair {
-        push_bracket_range(&mut raw, start, end, doc_slice_start, doc_slice_end, slice_text);
+        push_bracket_range(
+            &mut raw,
+            start,
+            end,
+            doc_slice_start,
+            doc_slice_end,
+            slice_text,
+        );
     }
     if let Some((start, end)) = overlays.hover_link {
-        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::HoverLink);
+        push_doc_range(
+            &mut raw,
+            start,
+            end,
+            doc_slice_start,
+            doc_slice_end,
+            HighlightLayer::HoverLink,
+        );
     }
     if let Some((start, end)) = overlays.selection {
-        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::Selection);
+        push_doc_range(
+            &mut raw,
+            start,
+            end,
+            doc_slice_start,
+            doc_slice_end,
+            HighlightLayer::Selection,
+        );
     }
     for &(start, end) in overlays.extra_selections {
-        push_doc_range(&mut raw, start, end, doc_slice_start, doc_slice_end, HighlightLayer::Selection);
+        push_doc_range(
+            &mut raw,
+            start,
+            end,
+            doc_slice_start,
+            doc_slice_end,
+            HighlightLayer::Selection,
+        );
     }
     for diag in overlays.diagnostics {
         if diag.line != line.number || !paths_match(&diag.path, overlays.active_path) {
@@ -262,7 +293,6 @@ pub(crate) fn compute_slice_highlights(
     let effective_styles = overlays.effective_styles(styles);
     compose_line_highlights(slice_text, &raw, &effective_styles, budget)
 }
-
 /// Splits already-composed highlights cleanly across a caret byte offset.
 #[cfg(test)]
 pub(crate) fn split_highlights_at(
@@ -294,7 +324,6 @@ pub(crate) fn split_highlights_at(
     }
     (prefix, suffix)
 }
-
 /// Clips a document-absolute byte range into `[doc_slice_start, doc_slice_end)`.
 fn push_doc_range(
     out: &mut Vec<RawHighlightRange>,
@@ -319,7 +348,6 @@ fn push_doc_range(
         });
     }
 }
-
 /// Highlights the single open and close bracket glyphs when present in this slice.
 fn push_bracket_range(
     out: &mut Vec<RawHighlightRange>,
@@ -343,7 +371,6 @@ fn push_bracket_range(
         }
     }
 }
-
 /// Partitions overlapping ranges so the highest `HighlightLayer` owns each elementary interval.
 fn resolve_priority_partition(ranges: &[RawHighlightRange]) -> Vec<RawHighlightRange> {
     if ranges.is_empty() {
@@ -385,7 +412,6 @@ fn resolve_priority_partition(ranges: &[RawHighlightRange]) -> Vec<RawHighlightR
     }
     out
 }
-
 /// Snaps `(start, end)` to valid grapheme boundaries, dropping ranges that collapse to empty.
 fn snap_range_to_graphemes(start: usize, end: usize, bounds: &[usize]) -> Option<(usize, usize)> {
     if start >= end || bounds.len() < 2 {
@@ -406,7 +432,6 @@ fn snap_range_to_graphemes(start: usize, end: usize, bounds: &[usize]) -> Option
     let snapped_end = bounds.get(e_idx).copied().unwrap_or(max_byte);
     (snapped_start < snapped_end).then_some((snapped_start, snapped_end))
 }
-
 /// Computes a slice-local diagnostic span anchored at a 1-based column.
 fn diagnostic_span_in_slice(slice_text: &str, col_1based: u64) -> Option<(usize, usize)> {
     let trimmed = slice_text.trim();
@@ -423,7 +448,10 @@ fn diagnostic_span_in_slice(slice_text: &str, col_1based: u64) -> Option<(usize,
     if let Some(quote @ ('"' | '\'')) = slice_text.get(anchor..).and_then(|s| s.chars().next()) {
         let rest = &slice_text[anchor + quote.len_utf8()..];
         if let Some(rel_end) = rest.find(quote) {
-            return Some((anchor, anchor + quote.len_utf8() + rel_end + quote.len_utf8()));
+            return Some((
+                anchor,
+                anchor + quote.len_utf8() + rel_end + quote.len_utf8(),
+            ));
         }
     }
     let (start, end) = kode_editor::editing_helpers::word_bounds_at(slice_text, anchor);
@@ -435,7 +463,6 @@ fn diagnostic_span_in_slice(slice_text: &str, col_1based: u64) -> Option<(usize,
         Some((lead, lead + ch.len_utf8()))
     }
 }
-
 /// Compares diagnostic and active tab paths after normalizing Windows backslashes.
 ///
 /// When `diag_path` carries only a basename (as projected by `lsp::sync::problem_items`),
@@ -458,6 +485,5 @@ fn paths_match(diag_path: &str, active_path: &str) -> bool {
     }
     false
 }
-
 #[cfg(test)]
 mod tests;

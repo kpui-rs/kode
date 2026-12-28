@@ -120,7 +120,8 @@ pub(crate) struct ThemeColors {
     pub(crate) syn_fn: Color,
     pub(crate) syn_string: Color,
     pub(crate) syn_num: Color,
-    pub(crate) syn_attr: Color,
+    /// Tag ink projected from the `SyntaxPalette.attr` slot; annotations stay body-colored.
+    pub(crate) syn_tag: Color,
     pub(crate) err: Color,
     pub(crate) warn: Color,
     pub(crate) git_a: Color,
@@ -175,7 +176,8 @@ const fn from_kode_tokens(t: KodeThemeTokens) -> ThemeColors {
         syn_fn: t.syntax.fn_name,
         syn_string: t.syntax.str_lit,
         syn_num: t.syntax.num,
-        syn_attr: t.syntax.attr,
+        // The canonical JSONC `attr` slot now carries tag ink after annotations moved to body.
+        syn_tag: t.syntax.attr,
         err: t.error,
         warn: t.warning,
         git_a: t.git_add,

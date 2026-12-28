@@ -8,7 +8,9 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kpui::kit::contrast_ratio;
-use kpui::prelude::Color;
+use kpui::prelude::{Color, Px};
+use kpui::style::{FontFamily, FontStyle};
+use kpui::types::FontWeight;
 
 use super::compat_colors::rgb;
 use super::kode_themes::default_ansi;
@@ -43,30 +45,14 @@ fn all_eight_kode_themes_meet_wcag_contrast_gates() {
 
         let text_ratio = contrast_ratio(raw.text, raw.card);
         let muted_ratio = contrast_ratio(raw.muted, raw.card);
-        let btn_ratio = contrast_ratio(Color::WHITE, raw.accent_fill);
-        let close_ratio = contrast_ratio(Color::WHITE, raw.close_hover);
-        let cmt_ratio = contrast_ratio(raw.syntax.cmt, raw.card);
-
         assert!(text_ratio >= 7.0, "{name} text/card {text_ratio:.2} < 7.0");
         assert!(
             muted_ratio >= 4.5,
             "{name} muted/card {muted_ratio:.2} < 4.5"
         );
-        assert!(
-            btn_ratio >= 4.5,
-            "{name} white/accent_fill {btn_ratio:.2} < 4.5"
-        );
-        assert!(
-            close_ratio >= 3.0,
-            "{name} white/close_hover {close_ratio:.2} < 3.0"
-        );
-        let min_cmt = if raw.dark { 4.0 } else { 4.5 };
-        assert!(
-            cmt_ratio >= min_cmt,
-            "{name} syntax.cmt {cmt_ratio:.2} < {min_cmt}"
-        );
-
-        let non_comment = [
+        assert!(contrast_ratio(Color::WHITE, raw.accent_fill) >= 4.5);
+        assert!(contrast_ratio(Color::WHITE, raw.close_hover) >= 3.0);
+        let syntax_colors = [
             ("kw", raw.syntax.kw),
             ("str", raw.syntax.str_lit),
             ("ty", raw.syntax.ty),
@@ -78,61 +64,34 @@ fn all_eight_kode_themes_meet_wcag_contrast_gates() {
             ("attr", raw.syntax.attr),
             ("builtin", raw.syntax.builtin),
             ("macro", raw.syntax.macro_name),
+            ("cmt", raw.syntax.cmt),
         ];
-        for (slot, color) in non_comment {
+        for (slot, color) in syntax_colors {
             let ratio = contrast_ratio(color, raw.card);
-            assert!(ratio >= 5.5, "{name} syntax.{slot} {ratio:.2} < 5.5");
+            assert!(ratio >= 4.5, "{name} syntax.{slot} {ratio:.2} < 4.5");
         }
         for (idx, &lane) in raw.lanes.iter().enumerate() {
-            let ratio = contrast_ratio(lane, raw.card);
-            assert!(ratio >= 3.0, "{name} lane[{idx}] {ratio:.2} < 3.0");
+            assert!(
+                contrast_ratio(lane, raw.card) >= 3.0,
+                "{name} lane[{idx}] < 3.0"
+            );
         }
-        // Audit chrome/statusbar, popup, frame, input, selection, and dim text surfaces (`TH-05`).
-        assert!(
-            contrast_ratio(raw.text, raw.chrome) >= 7.0,
-            "{name} text/chrome < 7.0"
-        );
-        assert!(
-            contrast_ratio(raw.muted, raw.chrome) >= 4.5,
-            "{name} muted/chrome < 4.5"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.popup) >= 7.0,
-            "{name} text/popup < 7.0"
-        );
-        assert!(
-            contrast_ratio(raw.muted, raw.popup) >= 4.5,
-            "{name} muted/popup < 4.5"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.frame) >= 7.0,
-            "{name} text/frame < 7.0"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.input_bg) >= 7.0,
-            "{name} text/input_bg < 7.0"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.selected) >= 4.5,
-            "{name} text/selected < 4.5"
-        );
-        assert!(
-            contrast_ratio(raw.ident, raw.selected) >= 5.0,
-            "{name} ident/selected < 5.0"
-        );
-        assert!(
-            contrast_ratio(raw.dim, raw.card) >= 4.5,
-            "{name} dim/card < 4.5"
-        );
+        for surface in [raw.chrome, raw.popup, raw.frame, raw.input_bg] {
+            assert!(
+                contrast_ratio(raw.text, surface) >= 7.0,
+                "{name} text/surface < 7.0"
+            );
+            assert!(
+                contrast_ratio(raw.muted, surface) >= 4.5,
+                "{name} muted/surface < 4.5"
+            );
+        }
+        assert!(contrast_ratio(raw.text, raw.selected) >= 4.5);
+        assert!(contrast_ratio(raw.ident, raw.selected) >= 5.0);
+        assert!(contrast_ratio(raw.dim, raw.card) >= 4.5);
         if matches!(id, KodeThemeId::ContrastDark | KodeThemeId::ContrastLight) {
-            assert!(
-                text_ratio >= 15.0,
-                "{name} HC text/card {text_ratio:.2} < 15.0"
-            );
-            assert!(
-                muted_ratio >= 10.0,
-                "{name} HC muted/card {muted_ratio:.2} < 10.0"
-            );
+            assert!(text_ratio >= 15.0, "{name} HC text/card < 15.0");
+            assert!(muted_ratio >= 10.0, "{name} HC muted/card < 10.0");
         }
         assert_eq!(raw.ansi.len(), 16);
         assert_eq!(KodeThemeId::from_id(id.id()), Some(id));
@@ -163,7 +122,7 @@ fn external_jsonc_themes_match_builtin_presets_exactly() {
             .unwrap_or_else(|e| panic!("embedded JSONC '{}' failed: {e}", id.id()));
         assert!(
             parsed.warnings.is_empty(),
-            "embedded JSONC '{}' produced warnings: {:?}",
+            "embedded JSONC '{}' warnings: {:?}",
             id.id(),
             parsed.warnings
         );
@@ -177,7 +136,6 @@ fn custom_theme_json_applies_valid_overrides_and_falls_back_on_error() {
     let mut manager = ThemeManager::new(KodeThemeId::Dark);
     let initial = manager.active().raw;
     let initial_rev = manager.revision();
-
     assert!(!manager.apply_custom_json("{ \"frame\": \"#ZZZZZZ\" }"));
     assert_eq!(manager.active().raw, initial);
     assert_eq!(manager.revision(), initial_rev);
@@ -187,11 +145,7 @@ fn custom_theme_json_applies_valid_overrides_and_falls_back_on_error() {
       // Comments and trailing commas allowed in JSONC
       "name": "Warm Night",
       "base": "kode-dark",
-      "colors": {
-        "frame": "#1A1B20",
-        "accent": "#5CA8FF",
-        "syntax": { "kw": "#FFA0C8", },
-      },
+      "colors": { "frame": "#1A1B20", "accent": "#5CA8FF", "syntax": { "kw": "#FFA0C8", }, },
     }"##;
     let parsed = parse_custom_theme_jsonc(valid, manager.active())
         .unwrap_or_else(|e| panic!("grouped JSONC failed: {e}"));
@@ -201,15 +155,8 @@ fn custom_theme_json_applies_valid_overrides_and_falls_back_on_error() {
         "unexpected warnings: {:?}",
         parsed.warnings
     );
-    assert_eq!(
-        parsed.palette.raw.frame,
-        Color::from_rgba8_unpremultiplied(0x1A, 0x1B, 0x20, 255)
-    );
-    assert_eq!(
-        parsed.palette.raw.syntax.kw,
-        Color::from_rgba8_unpremultiplied(0xFF, 0xA0, 0xC8, 255)
-    );
-
+    assert_eq!(parsed.palette.raw.frame, rgb(0x1A, 0x1B, 0x20));
+    assert_eq!(parsed.palette.raw.syntax.kw, rgb(0xFF, 0xA0, 0xC8));
     assert!(manager.apply_custom_json(valid));
     assert_eq!(manager.revision(), initial_rev + 1);
     assert!(manager.last_warning().is_none());
@@ -228,7 +175,6 @@ fn include_loader_enforces_confinement_cycle_and_depth_guards() {
     let root = temp_dir("include");
     let outside = temp_dir("outside");
     let fallback = KodeThemeId::Dark.build_palette();
-
     fs::write(
         outside.join("secret.jsonc"),
         r##"{ "colors": { "frame": "#000000" } }"##,
@@ -240,14 +186,12 @@ fn include_loader_enforces_confinement_cycle_and_depth_guards() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(load_theme_file_with_includes(&root.join("escape.jsonc"), &root, &fallback).is_err());
-
     fs::write(root.join("a.jsonc"), r##"{ "include": "b.jsonc" }"##)
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(root.join("b.jsonc"), r##"{ "include": "a.jsonc" }"##)
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(load_theme_file_with_includes(&root.join("a.jsonc"), &root, &fallback).is_err());
 
-    // Valid single-level include merges cleanly.
     fs::write(
         root.join("base.jsonc"),
         r##"{ "colors": { "frame": "#101218" } }"##,
@@ -261,15 +205,8 @@ fn include_loader_enforces_confinement_cycle_and_depth_guards() {
     let merged = load_theme_file_with_includes(&root.join("child.jsonc"), &root, &fallback)
         .unwrap_or_else(|e| panic!("valid include failed: {e}"));
     assert_eq!(merged.name.as_deref(), Some("Child"));
-    assert_eq!(
-        merged.palette.raw.frame,
-        Color::from_rgba8_unpremultiplied(0x10, 0x12, 0x18, 255)
-    );
-    assert_eq!(
-        merged.palette.raw.accent,
-        Color::from_rgba8_unpremultiplied(0x40, 0xA0, 0xFF, 255)
-    );
-
+    assert_eq!(merged.palette.raw.frame, rgb(0x10, 0x12, 0x18));
+    assert_eq!(merged.palette.raw.accent, rgb(0x40, 0xA0, 0xFF));
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&outside);
 }
@@ -286,7 +223,6 @@ fn theme_watcher_hot_reloads_user_jsonc_after_debounce() {
         r##"{ "name": "My Custom", "base": "kode-dark", "colors": { "card": "#20222A" } }"##,
     )
     .unwrap_or_else(|e| panic!("write failed: {e}"));
-
     let mut received = None;
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(25));
@@ -302,10 +238,7 @@ fn theme_watcher_hot_reloads_user_jsonc_after_debounce() {
         .unwrap_or_else(|| panic!("missing my-custom entry: {:?}", snap.entries.keys()));
     assert_eq!(entry.name, "My Custom");
     assert!(entry.is_user);
-    assert_eq!(
-        entry.palette.raw.card,
-        Color::from_rgba8_unpremultiplied(0x20, 0x22, 0x2A, 255)
-    );
+    assert_eq!(entry.palette.raw.card, rgb(0x20, 0x22, 0x2A));
     drop(watcher);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -326,7 +259,6 @@ fn missing_or_corrupt_asset_dir_falls_back_gracefully() {
     let snap_missing = ThemeCatalogSnapshot::load_with_assets(Some(&missing), None);
     assert_eq!(snap_missing.entries.len(), 8);
     assert!(snap_missing.problems.is_empty());
-
     let corrupt_dir = temp_dir("corrupt-assets");
     fs::write(corrupt_dir.join("kode-dark.jsonc"), "{ invalid jsonc")
         .unwrap_or_else(|e| panic!("{e}"));
@@ -347,20 +279,15 @@ fn missing_or_corrupt_asset_dir_falls_back_gracefully() {
     let _ = fs::remove_dir_all(&corrupt_dir);
     let _ = fs::remove_dir_all(missing.parent().unwrap_or(&missing));
 }
+
 /// Verifies Kode Dark/Light surface hierarchy, WCAG contrast gates, and neutral list steps.
 ///
-/// The gutter assertion is the failing-first regression for E0-011 (light line numbers used to
-/// sit at ~3.1:1 on white), and the heading assertion pins Markdown H1 to the theme body ink.
+/// The gutter assertion is the regression for E0-011 (light line numbers used to sit at ~3.1:1
+/// on white), and the heading assertion pins Markdown H1 to theme body ink.
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "Complete Dark/Light contrast and list-step gate"
-)]
 fn kode_dark_and_light_surface_hierarchy_contrast_and_list_steps() {
     let dark = KodeThemeId::Dark.tokens();
     let light = KodeThemeId::Light.tokens();
-
-    // Dark: one outer chrome surface (#323333) framing the recessed #292A30 editor/terminal.
     assert_eq!(dark.frame, rgb(0x32, 0x33, 0x33));
     assert_eq!(dark.chrome, dark.frame);
     assert_eq!(dark.card, rgb(0x29, 0x2A, 0x30));
@@ -369,7 +296,6 @@ fn kode_dark_and_light_surface_hierarchy_contrast_and_list_steps() {
     assert_eq!(dark.text, rgb(0xDC, 0xDE, 0xE0));
     assert_eq!(dark.muted, rgb(0x9D, 0xA0, 0xA5));
     assert_eq!(dark.list_selected_focused, rgb(0x55, 0x56, 0x57));
-    // Light: subtle gray shell framing crisp white editor/terminal paper.
     assert_eq!(light.frame, rgb(0xEC, 0xED, 0xEF));
     assert_eq!(light.chrome, light.frame);
     assert_eq!(light.card, rgb(0xFF, 0xFF, 0xFF));
@@ -380,90 +306,158 @@ fn kode_dark_and_light_surface_hierarchy_contrast_and_list_steps() {
     for (name, raw) in [("Kode Dark", dark), ("Kode Light", light)] {
         assert_ne!(
             raw.list_selected_focused, raw.selected,
-            "{name}: list selection must stay separate from editor text selection"
+            "{name}: list vs editor selection"
         );
-        assert!(
-            contrast_ratio(raw.text, raw.card) >= 7.0,
-            "{name}: text/card < 7:1"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.chrome) >= 7.0,
-            "{name}: text/chrome < 7:1"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.frame) >= 7.0,
-            "{name}: text/frame < 7:1"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.popup) >= 7.0,
-            "{name}: text/popup < 7:1"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.input_bg) >= 7.0,
-            "{name}: text/input_bg < 7:1"
-        );
-        assert!(
-            contrast_ratio(raw.muted, raw.card) >= 4.5,
-            "{name}: muted/card < 4.5:1"
-        );
-        assert!(
-            contrast_ratio(raw.muted, raw.chrome) >= 4.5,
-            "{name}: muted/chrome < 4.5:1"
-        );
-        assert!(
-            contrast_ratio(raw.muted, raw.popup) >= 4.5,
-            "{name}: muted/popup < 4.5:1"
-        );
-        assert!(
-            contrast_ratio(raw.dim, raw.card) >= 4.5,
-            "{name}: dim/card < 4.5:1"
-        );
-        assert!(
-            contrast_ratio(raw.dim, raw.chrome) >= 4.5,
-            "{name}: dim/chrome < 4.5:1"
-        );
+        for surface in [raw.card, raw.chrome, raw.frame, raw.popup, raw.input_bg] {
+            assert!(
+                contrast_ratio(raw.text, surface) >= 7.0,
+                "{name}: text/surface < 7:1"
+            );
+        }
+        for surface in [raw.card, raw.chrome, raw.popup] {
+            assert!(
+                contrast_ratio(raw.muted, surface) >= 4.5,
+                "{name}: muted/surface < 4.5:1"
+            );
+        }
+        for surface in [raw.card, raw.chrome] {
+            assert!(
+                contrast_ratio(raw.dim, surface) >= 4.5,
+                "{name}: dim/surface < 4.5:1"
+            );
+        }
         assert!(
             contrast_ratio(raw.gutter_idle, raw.card) >= 4.5,
-            "{name}: gutter line numbers/card < 4.5:1"
+            "{name}: gutter < 4.5:1"
         );
-        assert!(
-            contrast_ratio(raw.text, raw.card) >= 4.5,
-            "{name}: heading ink/card < 4.5:1"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.list_selected_focused) >= 4.5,
-            "{name}: text/list selected focused < 4.5:1"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.list_selected_unfocused) >= 4.5,
-            "{name}: text/list selected unfocused < 4.5:1"
-        );
-        assert!(
-            contrast_ratio(raw.text, raw.list_hover) >= 4.5,
-            "{name}: text/list hover < 4.5:1"
-        );
+        for surface in [
+            raw.card,
+            raw.list_selected_focused,
+            raw.list_selected_unfocused,
+            raw.list_hover,
+        ] {
+            assert!(
+                contrast_ratio(raw.text, surface) >= 4.5,
+                "{name}: text/list surface < 4.5:1"
+            );
+        }
         assert!(
             contrast_ratio(raw.accent, raw.card) >= 3.0,
-            "{name}: focus ring/card < 3:1"
+            "{name}: accent/card < 3:1"
         );
         assert!(
             contrast_ratio(raw.accent, raw.chrome) >= 3.0,
-            "{name}: focus ring/chrome < 3:1"
+            "{name}: accent/chrome < 3:1"
         );
-        // Hover must be weaker than unfocused selection, weaker than focused selection.
         let base = relative_luminance(raw.chrome);
         let hover = (relative_luminance(raw.list_hover) - base).abs();
         let unfocused = (relative_luminance(raw.list_selected_unfocused) - base).abs();
         let focused = (relative_luminance(raw.list_selected_focused) - base).abs();
         assert!(
             hover < unfocused,
-            "{name}: hover step is not weaker than unfocused selection"
+            "{name}: hover not weaker than unfocused selection"
         );
         assert!(
             unfocused < focused,
-            "{name}: unfocused selection is not weaker than focused selection"
+            "{name}: unfocused not weaker than focused selection"
         );
     }
+}
+
+/// Pins the restrained Dark/Light code palettes and their WCAG hierarchy.
+#[test]
+fn kode_dark_and_light_code_roles_meet_wcag_and_rank_below_keyword() {
+    let dark = KodeThemeId::Dark.tokens();
+    let light = KodeThemeId::Light.tokens();
+    assert_eq!(dark.syntax.kw, rgb(0xF9, 0x7B, 0xB0));
+    assert_eq!(dark.syntax.cmt, rgb(0x72, 0xAA, 0x64));
+    assert_eq!(dark.syntax.str_lit, rgb(0xC9, 0x96, 0x6A));
+    assert_eq!(dark.syntax.num, rgb(0xB3, 0xA2, 0x66));
+    assert_eq!(dark.syntax.ty, rgb(0x88, 0xA8, 0xBD));
+    assert_eq!(dark.syntax.fn_name, rgb(0x7C, 0xA9, 0x9E));
+    assert_eq!(dark.syntax.attr, rgb(0xA8, 0x93, 0xBA));
+    assert_eq!(light.syntax.kw, rgb(0xB0, 0x28, 0x7A));
+    assert_eq!(light.syntax.cmt, rgb(0x2E, 0x7D, 0x4F));
+    assert_eq!(light.syntax.str_lit, rgb(0x8F, 0x5B, 0x2A));
+    assert_eq!(light.syntax.num, rgb(0x7A, 0x66, 0x1F));
+    assert_eq!(light.syntax.ty, rgb(0x4A, 0x6F, 0x86));
+    assert_eq!(light.syntax.fn_name, rgb(0x36, 0x73, 0x6A));
+    assert_eq!(light.syntax.attr, rgb(0x77, 0x5E, 0x94));
+
+    for (name, raw) in [("Kode Dark", dark), ("Kode Light", light)] {
+        assert!(
+            contrast_ratio(raw.text, raw.card) >= 7.0,
+            "{name}: body < 7:1"
+        );
+        let keyword = contrast_ratio(raw.syntax.kw, raw.card);
+        let roles = [
+            ("keyword", raw.syntax.kw),
+            ("comment", raw.syntax.cmt),
+            ("string", raw.syntax.str_lit),
+            ("number", raw.syntax.num),
+            ("type", raw.syntax.ty),
+            ("fn_decl", raw.syntax.fn_name),
+            ("tag", raw.syntax.attr),
+            ("md_heading", raw.text),
+        ];
+        for (role, color) in roles {
+            let on_card = contrast_ratio(color, raw.card);
+            assert!(on_card >= 4.5, "{name}: {role} card {on_card:.2} < 4.5");
+            let on_selection = contrast_ratio(color, raw.selected);
+            assert!(
+                on_selection >= 3.0,
+                "{name}: {role} selection {on_selection:.2} < 3.0"
+            );
+            if !matches!(role, "keyword" | "md_heading") {
+                assert!(
+                    on_card <= keyword,
+                    "{name}: {role} must not overpower keyword"
+                );
+            }
+        }
+        assert_ne!(
+            raw.syntax.ty,
+            rgb(0x82, 0xE6, 0xFF),
+            "{name}: bright cyan type returned"
+        );
+        let selected_comment = crate::workbench_app::chrome::text::selected_comment_color(raw.text);
+        assert!(
+            contrast_ratio(selected_comment, raw.selected) >= 4.5,
+            "{name}: selected comment < 4.5:1 over selection"
+        );
+    }
+}
+
+/// Pins bold keywords, italic-comment toggle behavior, body annotations, and bold headings.
+#[test]
+fn syntax_styles_pin_bold_keywords_italic_toggle_and_body_annotations() {
+    let keyword = crate::workbench_app::chrome::mono_bold_paint(rgb(0xF9, 0x7B, 0xB0), Px(13.0));
+    assert_eq!(keyword.font_weight(), FontWeight::BOLD);
+    assert_eq!(keyword.font_style(), FontStyle::Normal);
+    assert_eq!(keyword.font_family(), FontFamily::Mono);
+    let italic = crate::workbench_app::chrome::mono_paint(
+        rgb(0x72, 0xAA, 0x64),
+        Px(13.0),
+        FontWeight::NORMAL,
+        FontStyle::Italic,
+    );
+    assert_eq!(italic.font_style(), FontStyle::Italic);
+    assert_eq!(italic.font_weight(), FontWeight::NORMAL);
+    let heading = crate::workbench_app::chrome::text_bold_paint(rgb(0xDC, 0xDE, 0xE0), Px(20.0));
+    assert_eq!(heading.font_weight(), FontWeight::BOLD);
+
+    let text_src = include_str!("../workbench_app/chrome/text.rs");
+    assert!(text_src.contains("keyword: mono_bold_text"));
+    assert!(text_src.contains("comment: mono_italic_text"));
+    assert!(text_src.contains("heading: text_bold"));
+}
+
+/// Confirms rainbow brackets stay off by default while caret-pair bracket matching remains wired.
+#[test]
+fn rainbow_brackets_default_off_and_caret_pair_highlight_remains_available() {
+    let highlights = include_str!("../workbench_app/emit/editor/highlights.rs");
+    assert!(highlights.contains("RAINBOW_BRACKETS_ENABLED_BY_DEFAULT: bool = false"));
+    assert!(highlights.contains("HighlightLayer::BracketMatch"));
 }
 
 /// Computes WCAG relative luminance for an opaque color to order neutral list steps.

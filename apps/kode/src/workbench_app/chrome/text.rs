@@ -7,7 +7,7 @@ use kpui::prelude::{AppSetup, ColorVal, PaintStyle, Px, StyleEntry, StyleId, Val
 use kpui::types::Color;
 
 use super::tokens::{self, FONT_STATUS, FONT_TITLE};
-use super::{intern, mono_italic_text, mono_text, text};
+use super::{intern, mono_bold_text, mono_italic_text, mono_text, text, text_bold};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::model::SyntaxKind;
 use crate::workbench_app::theme::ThemeColors;
@@ -22,7 +22,9 @@ pub(crate) struct TextStyles {
     /// On-accent ink for filled primary buttons and active pills (literal white by design).
     pub(crate) white: StyleId,
     /// Emphasized document heading ink derived from the theme body color, never literal white.
+    /// Bold weight plus the larger `xl` size expresses Markdown H1 hierarchy without hue.
     pub(crate) heading: StyleId,
+    /// Shared chrome title style (panel, dock, dialog, and drawer headers); unchanged from B1.
     pub(crate) title: StyleId,
     pub(crate) status: StyleId,
     pub(crate) gutter_dim: StyleId,
@@ -51,6 +53,8 @@ pub(crate) struct SyntaxStyles {
     pub(crate) attribute: StyleId,
     pub(crate) tag: StyleId,
     pub(crate) markdown_code: StyleId,
+    /// Accent-blue ink for Markdown link spans; kept separate from `attribute` icon ink.
+    pub(crate) markdown_link: StyleId,
 }
 
 impl SyntaxStyles {
@@ -64,6 +68,9 @@ impl SyntaxStyles {
     }
 
     /// Resolves a semantic syntax role without exposing token numbers to emission code.
+    ///
+    /// `Attribute` intentionally resolves to body ink so annotations and unknown consumers
+    /// stay calm; editor emission routes Markdown link spans through `markdown_link` instead.
     pub(crate) const fn get(&self, kind: SyntaxKind) -> StyleId {
         match kind {
             SyntaxKind::Body => self.body,
@@ -73,10 +80,15 @@ impl SyntaxStyles {
             SyntaxKind::Function => self.function,
             SyntaxKind::String => self.string,
             SyntaxKind::Number => self.number,
-            SyntaxKind::Attribute => self.attribute,
+            SyntaxKind::Attribute => self.body,
             SyntaxKind::Tag => self.tag,
             SyntaxKind::MarkdownCode => self.markdown_code,
         }
+    }
+
+    /// Returns the accent-blue style reserved for Markdown link spans.
+    pub(crate) const fn markdown_link(&self) -> StyleId {
+        self.markdown_link
     }
 }
 
@@ -93,7 +105,7 @@ pub(crate) fn register(
         dim: text(setup, colors.text_dim, fs.sm())?,
         accent: text(setup, colors.accent, fs.base())?,
         white: text(setup, Color::WHITE, fs.base())?,
-        heading: text(setup, colors.text_body, fs.base())?,
+        heading: text_bold(setup, colors.text_body, fs.xl())?,
         title: text(setup, colors.text_body, FONT_TITLE)?,
         status: text(setup, colors.text_muted, FONT_STATUS)?,
         gutter_dim: mono_text(setup, colors.gutter_dim, font_size)?,
@@ -149,13 +161,15 @@ pub(crate) fn register_syntax(
         comment_normal: mono_text(setup, colors.syn_comment, font_size)?,
         comment_selected: mono_italic_text(setup, comment_sel, font_size)?,
         comment_selected_normal: mono_text(setup, comment_sel, font_size)?,
-        keyword: mono_text(setup, colors.syn_keyword, font_size)?,
+        keyword: mono_bold_text(setup, colors.syn_keyword, font_size)?,
         type_: mono_text(setup, colors.syn_type, font_size)?,
         function: mono_text(setup, colors.syn_fn, font_size)?,
         string: mono_text(setup, colors.syn_string, font_size)?,
         number: mono_text(setup, colors.syn_num, font_size)?,
-        attribute: mono_text(setup, colors.syn_attr, font_size)?,
-        tag: mono_text(setup, colors.syn_attr, font_size)?,
-        markdown_code: mono_text(setup, colors.syn_string, font_size)?,
+        attribute: mono_text(setup, colors.syn_tag, font_size)?,
+        tag: mono_text(setup, colors.syn_tag, font_size)?,
+        // Markdown headings stay in body ink and rely on bold weight for calm hierarchy.
+        markdown_code: mono_bold_text(setup, colors.text_body, font_size)?,
+        markdown_link: mono_text(setup, colors.accent, font_size)?,
     })
 }

@@ -109,7 +109,9 @@ pub(crate) fn register_styles(
         presets.push(register_theme(setup, preset, font_size)?);
         preset_tiers.push(register_font_tiers(setup, preset)?);
     }
-    let presets: [ChromeStyles; 8] = presets.try_into().map_err(|_| RegisterError::RegistryFull)?;
+    let presets: [ChromeStyles; 8] = presets
+        .try_into()
+        .map_err(|_| RegisterError::RegistryFull)?;
     let preset_tiers: [[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 8] = preset_tiers
         .try_into()
         .map_err(|_| RegisterError::RegistryFull)?;
@@ -253,6 +255,21 @@ pub(crate) fn card(
     )
 }
 
+/// Builds a foreground-only UI text paint with the requested weight.
+///
+/// Keeping this as the single UI text builder prevents bold headings from drifting out of
+/// sync with body typography whenever font metrics change.
+pub(crate) fn ui_text_paint(
+    foreground: Color,
+    font_size: Px,
+    weight: kpui::types::FontWeight,
+) -> PaintStyle {
+    PaintStyle::new()
+        .with_foreground(ColorVal::literal(foreground))
+        .with_font_size(font_size)
+        .with_font_weight(weight)
+}
+
 /// Builds a foreground-only text or icon style without an extra background quad.
 pub(crate) fn text(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
@@ -261,11 +278,56 @@ pub(crate) fn text(
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
-        StyleEntry::new().with_paint(
-            PaintStyle::new()
-                .with_foreground(ColorVal::literal(foreground))
-                .with_font_size(font_size),
-        ),
+        StyleEntry::new().with_paint(ui_text_paint(
+            foreground,
+            font_size,
+            kpui::types::FontWeight::NORMAL,
+        )),
+    )
+}
+
+/// Builds a bold foreground-only UI text style for calm Markdown heading hierarchy.
+pub(crate) fn text_bold(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    foreground: Color,
+    font_size: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new().with_paint(text_bold_paint(foreground, font_size)),
+    )
+}
+
+/// Returns the exact bold UI paint used by `text_bold` so tests can pin heading emphasis.
+pub(crate) fn text_bold_paint(foreground: Color, font_size: Px) -> PaintStyle {
+    ui_text_paint(foreground, font_size, kpui::types::FontWeight::BOLD)
+}
+
+/// Shared monospace paint builder for regular, bold keyword, and italic comment styles.
+///
+/// All monospace variants pass through here so family, size, weight, and style stay in one
+/// place instead of being duplicated per syntax role.
+pub(crate) fn mono_paint(
+    foreground: Color,
+    font_size: Px,
+    weight: kpui::types::FontWeight,
+    style: kpui::style::FontStyle,
+) -> PaintStyle {
+    PaintStyle::new()
+        .with_foreground(ColorVal::literal(foreground))
+        .with_font_size(font_size)
+        .with_font_family(kpui::style::FontFamily::Mono)
+        .with_font_weight(weight)
+        .with_font_style(style)
+}
+
+/// Returns the exact bold monospace paint used by `mono_bold_text` for keyword emphasis.
+pub(crate) fn mono_bold_paint(foreground: Color, font_size: Px) -> PaintStyle {
+    mono_paint(
+        foreground,
+        font_size,
+        kpui::types::FontWeight::BOLD,
+        kpui::style::FontStyle::Normal,
     )
 }
 
@@ -277,12 +339,24 @@ pub(crate) fn mono_text(
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
-        StyleEntry::new().with_paint(
-            PaintStyle::new()
-                .with_foreground(ColorVal::literal(foreground))
-                .with_font_size(font_size)
-                .with_font_family(kpui::style::FontFamily::Mono),
-        ),
+        StyleEntry::new().with_paint(mono_paint(
+            foreground,
+            font_size,
+            kpui::types::FontWeight::NORMAL,
+            kpui::style::FontStyle::Normal,
+        )),
+    )
+}
+
+/// Builds a bold monospace style for code keywords and Markdown headings.
+pub(crate) fn mono_bold_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    foreground: Color,
+    font_size: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new().with_paint(mono_bold_paint(foreground, font_size)),
     )
 }
 
@@ -294,13 +368,12 @@ pub(crate) fn mono_italic_text(
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
-        StyleEntry::new().with_paint(
-            PaintStyle::new()
-                .with_foreground(ColorVal::literal(foreground))
-                .with_font_size(font_size)
-                .with_font_family(kpui::style::FontFamily::Mono)
-                .with_font_style(kpui::style::FontStyle::Italic),
-        ),
+        StyleEntry::new().with_paint(mono_paint(
+            foreground,
+            font_size,
+            kpui::types::FontWeight::NORMAL,
+            kpui::style::FontStyle::Italic,
+        )),
     )
 }
 
