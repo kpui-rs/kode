@@ -34,7 +34,9 @@ pub(crate) use crate::theme::metrics::{
     BUTTON_GAP, EDITOR_MIN_W, GIT_LOG_MIN, LEFT_DOCK_MAX, LEFT_DOCK_MIN, RIGHT_DOCK_MAX,
     RIGHT_DOCK_MIN, WIN_CONTROLS_W, WIN_RIGHT_INSET,
 };
-pub(crate) use crate::workbench_app::chrome::tokens::{COMPACT_BRANCH_THRESHOLD, PANEL_HEADER_H};
+pub(crate) use crate::workbench_app::chrome::tokens::PANEL_HEADER_H;
+#[cfg(test)]
+pub(crate) use crate::workbench_app::chrome::tokens::COMPACT_BRANCH_THRESHOLD;
 #[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::SPLITTER_LINE_PX;
 #[cfg(test)]
@@ -273,19 +275,21 @@ fn compute_topbar_right(
     top_h: f32,
     maximized: bool,
 ) -> ([Rect<Px>; 3], Rect<Px>, Rect<Px>) {
+    // Caption controls are 46x40 and share the topbar's full height; the old 28x28
+    // square oracle drifted from the emitted styles and under-reported the real hit area.
+    const CAPTION_W: f32 = WIN_BTN + 18.0;
     let inset = if maximized { 0.0 } else { WIN_RIGHT_INSET };
-    let btn_y = ((top_h - WIN_BTN) * 0.5).max(0.0);
-    let close_x = (vw - inset - WIN_BTN).max(0.0);
-    let max_x = (close_x - BUTTON_GAP - WIN_BTN).max(0.0);
-    let min_x = (max_x - BUTTON_GAP - WIN_BTN).max(0.0);
+    let close_x = (vw - inset - CAPTION_W).max(0.0);
+    let max_x = (close_x - CAPTION_W).max(0.0);
+    let min_x = (max_x - CAPTION_W).max(0.0);
     let close = if maximized {
         // Extend Close to the top-right screen corner when maximized (Fitts's law).
-        rect(close_x, 0.0, (vw - close_x).max(WIN_BTN), top_h)
+        rect(close_x, 0.0, (vw - close_x).max(CAPTION_W), top_h)
     } else {
-        rect(close_x, btn_y, WIN_BTN, WIN_BTN.min(top_h))
+        rect(close_x, 0.0, CAPTION_W, top_h)
     };
-    let max = rect(max_x, btn_y, WIN_BTN, WIN_BTN.min(top_h));
-    let min = rect(min_x, btn_y, WIN_BTN, WIN_BTN.min(top_h));
+    let max = rect(max_x, 0.0, CAPTION_W, top_h);
+    let min = rect(min_x, 0.0, CAPTION_W, top_h);
     let icon_y = ((top_h - TOPBAR_ICON_BTN) * 0.5).max(0.0);
     let settings_x = (min_x - TOPBAR_CONTROLS_GAP - TOPBAR_ICON_BTN).max(0.0);
     let search_x = (settings_x - BUTTON_GAP - TOPBAR_ICON_BTN).max(0.0);

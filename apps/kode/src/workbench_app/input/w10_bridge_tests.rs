@@ -5,7 +5,7 @@
 use super::{try_handle_w10_event, update_hover_tooltip};
 use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
 use crate::workbench_app::messages::WorkbenchState;
-use kpui::platform::PlatformEvent;
+use kpui::platform::{PlatformEvent, PointerButton};
 use kpui::prelude::{Point, Px, Rect, WindowId};
 use std::time::{Duration, Instant};
 
@@ -62,6 +62,36 @@ fn tooltip_hover_leave_and_pointer_left_request_redraw_when_visible() {
         None,
         &PlatformEvent::PointerLeft {
             window: WindowId::INVALID,
+        },
+    );
+    assert!(matches!(handled, Some((true, _))));
+    assert!(state.w10.tooltip.active().is_none());
+}
+
+#[test]
+fn primary_press_dismisses_visible_tooltip_immediately_even_off_splitter() {
+    let mut state = test_state();
+    let now = Instant::now();
+    let _ = state.w10.tooltip.on_hover_enter(
+        TooltipTargetId::TopbarSearch,
+        Rect::from_xywh(1000.0, 4.0, 28.0, 28.0),
+        now,
+    );
+    assert!(
+        state
+            .w10
+            .tooltip
+            .poll_due(now + Duration::from_secs(1))
+            .is_some()
+    );
+    let handled = try_handle_w10_event(
+        &mut state,
+        None,
+        &PlatformEvent::PointerButton {
+            window: WindowId::INVALID,
+            button: PointerButton::Primary,
+            pressed: true,
+            position: Point::new(Px(600.0), Px(400.0)),
         },
     );
     assert!(matches!(handled, Some((true, _))));

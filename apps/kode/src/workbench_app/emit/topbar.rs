@@ -1,16 +1,25 @@
 // @author kongweiguang
 
-//! Compact 34px v5 topbar with left 32px menu slot, project/branch pills, search, settings, and 28px controls.
+//! Compact 40px v5 topbar with a 28px menu slot, measured project/branch pills,
+//! 28px search/settings hits, 16px icon glyphs, and 46x40 caption controls.
+
+#[path = "topbar_layout.rs"]
+mod topbar_layout;
 
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{IconId, LayoutOverride, LayoutOverrideFlags, SemanticRole, SlotWriter};
+use kpui::prelude::{
+    BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, SemanticRole, SlotWriter,
+};
+use kpui::render::IconSource;
 
 use kode_core::derive_project_badge;
 
 use crate::icons::KodeIcon;
 
-use super::common::{RenderContext, command_action, icon_button_a11y, key};
-use crate::workbench_app::geometry::COMPACT_BRANCH_THRESHOLD;
+use self::topbar_layout::{
+    PillPlan, branch_aux_label, branch_display_label, branch_tooltip_label, plan_pills,
+};
+use super::common::{RenderContext, command_action, key};
 #[cfg(test)]
 use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX};
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -19,6 +28,14 @@ use crate::workbench_app::messages::{Command, WindowAction};
 /// Emits the leading and trailing v5 topbar groups (no theme toggle button in top bar).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
+    let pill_plan = (!context.shell.menu_bar.expanded).then(|| {
+        let branch = branch_display_label(&context.view.branch);
+        let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
+        (
+            plan_pills(context.viewport.width.0, &context.view.title, &branch, &aux),
+            aux,
+        )
+    });
     writer.begin_container(key("kode/topbar"), styles.frame.topbar);
     writer.a11y(SemanticRole::Toolbar, &tr("topbar-a11y-bar"));
     {
@@ -31,7 +48,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     styles.frame.topbar_leading,
                     |writer| {
                         let menu_lbl = tr("topbar-a11y-menu");
-                        icon_button_a11y(
+                        topbar_icon_button(
                             writer,
                             key("kode/topbar/menu"),
                             styles.controls.icon_button,
@@ -44,10 +61,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                 );
                 if context.shell.menu_bar.expanded {
                     super::topbar_menu::emit_topbar_bar(writer, context);
-                } else {
-                    emit_project_pill(writer, context);
-                    if context.viewport.width.0 >= COMPACT_BRANCH_THRESHOLD {
-                        emit_branch_pill(writer, context);
+                } else if let Some((plan, aux)) = pill_plan.as_ref() {
+                    emit_project_pill(writer, context, plan);
+                    if plan.show_branch {
+                        emit_branch_pill(writer, context, plan, aux);
                     }
                 }
             },
@@ -55,6 +72,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         writer.begin_container(
             key("kode/topbar/drag-space"),
             styles.frame.topbar_drag_space,
+        );
+        writer.on_double_click(
+            context
+                .routes
+                .window_action
+                .bind(WindowAction::Maximize.raw()),
         );
         writer.end();
         emit_trailing_controls(writer, context);
@@ -70,7 +93,7 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
         styles.frame.topbar_group,
         |writer| {
             let search_lbl = tr("topbar-a11y-search");
-            icon_button_a11y(
+            topbar_icon_button(
                 writer,
                 key("kode/topbar/search"),
                 styles.controls.icon_button,
@@ -80,7 +103,7 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
                 (SemanticRole::Button, &search_lbl),
             );
             let settings_lbl = tr("topbar-a11y-settings");
-            icon_button_a11y(
+            topbar_icon_button(
                 writer,
                 key("kode/topbar/settings"),
                 styles.controls.icon_button,
@@ -89,21 +112,26 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
                 command_action(context, Command::ToggleSettings),
                 (SemanticRole::Button, &settings_lbl),
             );
+            let maximize = if context.shell.window_maximized {
+                KodeIcon::WindowRestore
+            } else {
+                KodeIcon::WindowMaximize
+            };
             for (index, (icon, action, button_style, label_key)) in [
                 (
-                    IconId::WindowMinimize,
+                    KodeIcon::WindowMinimize,
                     WindowAction::Minimize,
                     styles.controls.window_button_min,
                     "topbar-a11y-minimize",
                 ),
                 (
-                    IconId::WindowMaximize,
+                    maximize,
                     WindowAction::Maximize,
                     styles.controls.window_button_max,
                     "topbar-a11y-maximize",
                 ),
                 (
-                    IconId::WindowClose,
+                    KodeIcon::WindowClose,
                     WindowAction::Close,
                     styles.controls.window_close_button,
                     "topbar-a11y-close",
@@ -113,11 +141,11 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
             .enumerate()
             {
                 let label = tr(label_key);
-                icon_button_a11y(
+                topbar_icon_source_button(
                     writer,
                     key("kode/topbar/window").child(index as u64),
                     button_style,
-                    icon,
+                    icon.source(),
                     context.styles.text.inherit,
                     context.routes.window_action.bind(action.raw()),
                     (SemanticRole::Button, &label),
@@ -129,22 +157,90 @@ fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) 
 
 /// IDEA pill height centered inside the 40px topbar regardless of the shared frame style.
 const TOPBAR_PILL_HEIGHT_PX: f32 = 28.0;
+/// Required visual icon size and minimum interactive square in logical pixels.
+const TOPBAR_ICON_SIDE_PX: f32 = 16.0;
+const TOPBAR_HIT_SIDE_PX: f32 = 28.0;
 
 /// Applies a fixed-height layout override to the most recently emitted node.
 fn apply_fixed_height(writer: &mut SlotWriter, height_px: f32) {
+    if let Ok(over) =
+        LayoutOverride::new_checked(0.0, height_px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
+    {
+        writer.set_layout_override(over);
+    }
+}
+
+/// Applies a square layout override so glyphs hit the exact 16px visual or 28px hit target.
+fn apply_square_size(writer: &mut SlotWriter, side_px: f32) {
     if let Ok(over) = LayoutOverride::new_checked(
+        side_px,
+        side_px,
         0.0,
-        height_px,
         0.0,
-        0.0,
-        LayoutOverrideFlags::FIXED_H,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
     ) {
         writer.set_layout_override(over);
     }
 }
 
-/// Emits the deterministic two-letter project badge, project name, and dropdown chevron.
-fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+/// Emits a topbar icon button with a 28px hit square and a 16px visual glyph.
+fn topbar_icon_button(
+    writer: &mut SlotWriter,
+    node: kpui::prelude::NodeKey,
+    container_style: kpui::prelude::StyleId,
+    icon: IconId,
+    icon_style: kpui::prelude::StyleId,
+    action: BoundAction,
+    a11y: (SemanticRole, &str),
+) {
+    writer.begin_container(node, container_style);
+    apply_square_size(writer, TOPBAR_HIT_SIDE_PX);
+    writer.on_click(action);
+    writer.a11y(a11y.0, a11y.1);
+    writer.icon(node.child(1), icon, icon_style);
+    apply_square_size(writer, TOPBAR_ICON_SIDE_PX);
+    writer.end();
+}
+
+/// Emits an open-icon topbar button with the same 28px hit and 16px visual square.
+fn topbar_icon_source_button(
+    writer: &mut SlotWriter,
+    node: kpui::prelude::NodeKey,
+    container_style: kpui::prelude::StyleId,
+    icon: IconSource,
+    icon_style: kpui::prelude::StyleId,
+    action: BoundAction,
+    a11y: (SemanticRole, &str),
+) {
+    writer.begin_container(node, container_style);
+    apply_square_size(writer, TOPBAR_HIT_SIDE_PX);
+    writer.on_click(action);
+    writer.a11y(a11y.0, a11y.1);
+    writer.icon_source(node.child(1), icon, icon_style);
+    apply_square_size(writer, TOPBAR_ICON_SIDE_PX);
+    writer.end();
+}
+
+/// Keeps focused project text on body ink and unfocused text one calm step dimmer.
+fn project_text_style(context: &RenderContext<'_>) -> kpui::prelude::StyleId {
+    if context.shell.window_focused {
+        context.styles.text.inherit
+    } else {
+        context.styles.text.muted
+    }
+}
+
+/// Keeps branch ink at the same 12px size in both focus states to avoid layout shift.
+fn branch_text_style(context: &RenderContext<'_>) -> kpui::prelude::StyleId {
+    if context.shell.window_focused {
+        context.styles.text.inherit_sm
+    } else {
+        context.styles.text.dim
+    }
+}
+
+/// Emits the deterministic two-letter project badge, measured project name, and chevron.
+fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>, plan: &PillPlan) {
     let styles = &context.styles.shell;
     let badge = derive_project_badge(&context.view.title);
     let badge_styles = styles.project_badges[usize::from(badge.color_slot)];
@@ -162,195 +258,59 @@ fn emit_project_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.begin_container(node.child(1), badge_styles.container);
     writer.text_styled(node.child(2), badge_styles.text, &badge.initials);
     writer.end();
-    if context.viewport.width.0 >= 440.0 {
-        let title = truncate_display_units(&context.view.title, 8.0);
-        writer.text_styled(node.child(3), context.styles.text.inherit, &title);
-    }
+    writer.text_styled(
+        node.child(3),
+        project_text_style(context),
+        &plan.project_text,
+    );
     writer.icon(
         node.child(4),
         IconId::ChevronDown,
-        context.styles.text.inherit_sm,
+        branch_text_style(context),
     );
+    apply_square_size(writer, TOPBAR_ICON_SIDE_PX);
     writer.end();
 }
 
-/// Truncates a label by approximate em-width units so CJK and ASCII fit identically in caption bounds.
-pub(crate) fn truncate_display_units(text: &str, max_units: f32) -> String {
-    let total: f32 = text
-        .chars()
-        .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
-        .sum();
-    if total <= max_units {
-        return text.to_string();
-    }
-    let budget = (max_units - 1.0).max(0.5);
-    let mut used = 0.0_f32;
-    let mut out = String::new();
-    for ch in text.chars() {
-        let unit = if ch.is_ascii() { 0.56 } else { 1.0 };
-        if used + unit > budget {
-            break;
-        }
-        used += unit;
-        out.push(ch);
-    }
-    out.push('…');
-    out
-}
-
-/// Emits the live branch pill only when the viewport has enough horizontal room.
-fn emit_branch_pill(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+/// Emits the measured branch pill with optional upstream/operation auxiliary text.
+fn emit_branch_pill(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    plan: &PillPlan,
+    aux: &str,
+) {
     let styles = &context.styles.shell;
     let node = key("kode/topbar/branch");
     writer.begin_container(node, styles.frame.topbar_pill);
     apply_fixed_height(writer, TOPBAR_PILL_HEIGHT_PX);
     writer.on_click(command_action(context, Command::ToggleBranchPopup));
-    let display_branch = crate::workbench_app::i18n::display_branch_label(&context.view.branch);
+    let full_label = branch_tooltip_label(&context.view.branch, aux);
     writer.a11y(
         SemanticRole::Button,
         &tr_args(
             "topbar-a11y-branch",
-            &[("branch", ArgValue::Str(&display_branch))],
+            &[("branch", ArgValue::Str(&full_label))],
         ),
     );
     writer.icon_source(
         node.child(1),
         KodeIcon::GitBranch.source(),
-        context.styles.text.inherit_sm,
+        branch_text_style(context),
     );
-    let branch = truncate_display_units(&display_branch, 8.0);
-    writer.text_styled(node.child(2), context.styles.text.inherit_sm, &branch);
-    if let Some(current) = context
-        .view
-        .branches
-        .local()
-        .iter()
-        .find(|b| b.is_current())
-        && (current.behind() > 0 || current.ahead() > 0)
-    {
-        let mut sync = String::new();
-        if current.behind() > 0 {
-            sync.push_str(&format!("↓{}", current.behind()));
-        }
-        if current.ahead() > 0 {
-            if !sync.is_empty() {
-                sync.push(' ');
-            }
-            sync.push_str(&format!("↑{}", current.ahead()));
-        }
-        writer.text_styled(node.child(4), context.styles.text.dim, &sync);
+    apply_square_size(writer, TOPBAR_ICON_SIDE_PX);
+    writer.text_styled(node.child(2), branch_text_style(context), &plan.branch_text);
+    if plan.show_aux {
+        writer.text_styled(node.child(4), context.styles.text.dim, aux);
     }
     writer.icon(
         node.child(3),
         IconId::ChevronDown,
-        context.styles.text.inherit_sm,
+        branch_text_style(context),
     );
+    apply_square_size(writer, TOPBAR_ICON_SIDE_PX);
     writer.end();
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn topbar_pills_stay_within_caption_exclusions_for_long_ascii_and_cjk() {
-        let wide_title = truncate_display_units("personal-projects-very-long", 8.0);
-        let wide_branch = truncate_display_units("feature/wave-8.5b-polish", 8.0);
-        let width_units = |s: &str| -> f32 {
-            s.chars()
-                .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
-                .sum()
-        };
-        let wide_px = 136.0 + width_units(&wide_title) * 13.0 + width_units(&wide_branch) * 12.0;
-        assert!(wide_px <= LEFT_CONTROLS_WIDE_MAX);
-
-        let cjk_title = truncate_display_units("个人工作台超长项目名称测试", 8.0);
-        let compact_px = 87.0 + width_units(&cjk_title) * 13.0;
-        assert!(compact_px <= LEFT_CONTROLS_COMPACT_MAX);
-    }
-
-    #[test]
-    fn drag_space_declares_native_drag_without_marking_interactive_controls() {
-        let session = crate::fixture::create_workbench_runtime(
-            &kode_core::WorkbenchSettings::new(),
-            kpui::prelude::HeadlessHost::new(kpui::types::Size::new(
-                kpui::types::Px(1280.0),
-                kpui::types::Px(820.0),
-            )),
-            env!("CARGO_MANIFEST_DIR"),
-            kpui::types::WindowId::INVALID,
-        )
-        .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
-        let slots = session
-            .runtime
-            .kernel()
-            .committed_scope_slots(session.scope)
-            .unwrap_or_else(|| panic!("missing scope"));
-        let slot_style = |name: kpui::types::NodeKey| {
-            let slot = slots
-                .iter()
-                .find(|slot| slot.key == name)
-                .unwrap_or_else(|| panic!("missing {name:?}"));
-            session
-                .runtime
-                .style_table()
-                .get(slot.style)
-                .unwrap_or_else(|error| panic!("missing style: {error}"))
-        };
-        let topbar = slot_style(key("kode/topbar"));
-        assert_eq!(
-            topbar.layout().height(),
-            kpui::prelude::Sizing::Fixed(kpui::types::Px(40.0))
-        );
-        assert_eq!(
-            slot_style(key("kode/topbar/drag-space"))
-                .layout()
-                .window_control_area(),
-            kpui::types::WindowControlArea::Drag
-        );
-        let interactive = [
-            key("kode/topbar/menu"),
-            key("kode/topbar/project"),
-            key("kode/topbar/branch"),
-            key("kode/topbar/search"),
-            key("kode/topbar/settings"),
-        ];
-        for name in interactive {
-            assert_eq!(
-                slot_style(name).layout().window_control_area(),
-                kpui::types::WindowControlArea::None,
-                "{name:?} must never claim Drag"
-            );
-        }
-        for (index, area, label) in [
-            (0, kpui::types::WindowControlArea::Minimize, "minimize"),
-            (1, kpui::types::WindowControlArea::Maximize, "maximize"),
-            (2, kpui::types::WindowControlArea::Close, "close"),
-        ] {
-            let style = slot_style(key("kode/topbar/window").child(index));
-            assert_eq!(style.layout().width(), kpui::prelude::Sizing::Fixed(kpui::types::Px(46.0)), "{label} width");
-            assert_eq!(style.layout().height(), kpui::prelude::Sizing::Fixed(kpui::types::Px(40.0)), "{label} height");
-            assert_eq!(style.layout().window_control_area(), area);
-        }
-        for pill in [key("kode/topbar/project"), key("kode/topbar/branch")] {
-            let over = session
-                .runtime
-                .kernel()
-                .committed_layout_override(
-                    session.scope,
-                    kpui::types::LocalNodeKey::semantic(pill),
-                )
-                .unwrap_or_else(|| panic!("missing 28px pill override for {pill:?}"));
-            assert!(over.has_fixed_h());
-            assert_eq!(over.height_px(), TOPBAR_PILL_HEIGHT_PX);
-        }
-    }
-
-    #[test]
-    fn topbar_search_binds_open_quick_open_files_and_branch_shows_sync_counts() {
-        let src = include_str!("topbar.rs");
-        assert!(src.contains("Command::OpenQuickOpenFiles"));
-        assert!(src.contains("current.behind()"));
-        assert!(src.contains("current.ahead()"));
-    }
-}
+#[path = "topbar_tests.rs"]
+mod tests;

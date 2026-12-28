@@ -440,11 +440,12 @@ pub(crate) const PANEL_HEADER_H: f32 = 30.0;
 #[cfg(test)]
 pub(crate) const TOPBAR_CONTROLS_GAP: f32 = 8.0;
 #[cfg(test)]
-pub(crate) const TOPBAR_ICON_BTN: f32 = 26.0;
+pub(crate) const TOPBAR_ICON_BTN: f32 = 28.0;
 #[cfg(test)]
 pub(crate) const LEFT_CONTROLS_WIDE_MAX: f32 = 340.0;
 #[cfg(test)]
 pub(crate) const LEFT_CONTROLS_COMPACT_MAX: f32 = 216.0;
+#[cfg(test)]
 pub(crate) const COMPACT_BRANCH_THRESHOLD: f32 = 640.0;
 pub(crate) const DEFAULT_GIT_REFS_WIDTH_PX: f32 = 164.0;
 pub(crate) const MIN_GIT_REFS_WIDTH_PX: f32 = 110.0;

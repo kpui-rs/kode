@@ -36,6 +36,7 @@ mod tabs;
 mod terminal;
 #[cfg(test)]
 mod tests_wp_h5;
+mod topbar_menu_key;
 mod vim;
 mod wheel;
 #[cfg(test)]

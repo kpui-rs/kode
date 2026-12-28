@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use kpui::prelude::{Point, Px, Rect, Size};
 
-use super::{TooltipTargetId, TooltipTracker, format_tooltip_label, tooltip_spec};
+use super::{
+    TOOLTIP_DWELL_DURATION, TooltipTargetId, TooltipTracker, format_tooltip_label, tooltip_spec,
+};
 use crate::workbench_app::shell_state::PanelId;
 
 fn sample_rect() -> Rect<Px> {
@@ -18,16 +20,21 @@ fn sample_rect() -> Rect<Px> {
 }
 
 #[test]
-fn dwell_timer_requires_full_350ms_before_showing() {
+fn dwell_timer_requires_full_configured_delay_before_showing() {
     let mut tracker = TooltipTracker::new();
     let t0 = Instant::now();
     let generation = tracker.on_hover_enter(TooltipTargetId::ExplorerNewFile, sample_rect(), t0);
     assert_eq!(generation, 1);
-    assert!(tracker.poll_due(t0 + Duration::from_millis(349)).is_none());
+    assert!(
+        tracker
+            .poll_due(t0 + TOOLTIP_DWELL_DURATION - Duration::from_millis(1))
+            .is_none()
+    );
     assert!(tracker.active().is_none());
 
-    let shown = tracker.poll_due(t0 + Duration::from_millis(350));
-    let active = shown.unwrap_or_else(|| panic!("tooltip should materialize at 350ms"));
+    let shown = tracker.poll_due(t0 + TOOLTIP_DWELL_DURATION);
+    let active =
+        shown.unwrap_or_else(|| panic!("tooltip should materialize at the dwell deadline"));
     assert_eq!(active.target(), TooltipTargetId::ExplorerNewFile);
     assert_eq!(active.shown_gen(), generation);
     let expected_new = format!(
@@ -35,8 +42,39 @@ fn dwell_timer_requires_full_350ms_before_showing() {
         crate::workbench_app::i18n::tr("common-tooltip-explorer-new-file")
     );
     assert_eq!(active.formatted_label(), expected_new);
-    assert!(tracker.poll_due(t0 + Duration::from_millis(500)).is_none());
+    assert!(
+        tracker
+            .poll_due(t0 + TOOLTIP_DWELL_DURATION + Duration::from_millis(100))
+            .is_none()
+    );
     assert!(tracker.active().is_some());
+}
+
+#[test]
+fn topbar_search_and_settings_tooltips_expose_real_shortcuts() {
+    assert_eq!(
+        format_tooltip_label(TooltipTargetId::TopbarSearch),
+        format!(
+            "{} · Ctrl+Shift+N",
+            crate::workbench_app::i18n::tr("topbar-a11y-search")
+        )
+    );
+    assert_eq!(
+        format_tooltip_label(TooltipTargetId::TopbarSettings),
+        format!(
+            "{} · Ctrl+Alt+S",
+            crate::workbench_app::i18n::tr("topbar-a11y-settings")
+        )
+    );
+    assert!(
+        !tooltip_spec(TooltipTargetId::TopbarSearch)
+            .1
+            .is_some_and(|chord| chord.contains("Ctrl+Shift+F"))
+    );
+    assert_eq!(
+        format_tooltip_label(TooltipTargetId::WindowMaximize),
+        crate::workbench_app::i18n::tr("common-tooltip-window-maximize")
+    );
 }
 
 #[test]
@@ -53,7 +91,9 @@ fn stale_hover_leave_is_fenced_by_tooltip_gen() {
 
     tracker.on_hover_leave(gen1);
     let active = tracker
-        .poll_due(t0 + Duration::from_millis(450))
+        .poll_due(
+            t0 + Duration::from_millis(100) + TOOLTIP_DWELL_DURATION + Duration::from_millis(1),
+        )
         .unwrap_or_else(|| panic!("second hover should still fire"));
     assert_eq!(active.target(), TooltipTargetId::TopbarSettings);
 

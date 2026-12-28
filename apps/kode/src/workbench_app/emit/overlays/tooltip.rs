@@ -5,6 +5,7 @@
 
 use std::time::{Duration, Instant};
 
+use kode_core::i18n::ArgValue;
 use kpui::kernel::RegisterError;
 use kpui::kit::Anchored;
 use kpui::prelude::{
@@ -22,16 +23,22 @@ use crate::workbench_app::shell_state::PanelId;
 use crate::workbench_app::theme::ThemeColors;
 
 /// Hover dwell delay before a tooltip materializes over an icon button.
-pub(crate) const TOOLTIP_DWELL_DURATION: Duration = Duration::from_millis(350);
+pub(crate) const TOOLTIP_DWELL_DURATION: Duration = Duration::from_millis(tokens::TOOLTIP_DELAY_MS);
+
+/// Extra anchor height keeps the floating card from visually touching its trigger.
+const TOOLTIP_ANCHOR_GAP_PX: f32 = 4.0;
 
 /// Stable identifier for every pure-icon button across the workbench chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TooltipTargetId {
     // Topbar
     TopbarMenu,
+    TopbarProject,
+    TopbarBranch,
     TopbarSearch,
     TopbarSettings,
     WindowMinimize,
+    WindowMaximize,
     WindowClose,
     // Stripes
     StripePanel(PanelId),
@@ -76,9 +83,13 @@ pub(crate) enum TooltipTargetId {
 pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Option<&'static str>) {
     match target {
         TooltipTargetId::TopbarMenu => ("common-tooltip-main-menu", None),
-        TooltipTargetId::TopbarSearch => ("common-tooltip-global-search", Some("Ctrl+Shift+F")),
-        TooltipTargetId::TopbarSettings => ("common-tooltip-open-settings", Some("Ctrl+,")),
+        TooltipTargetId::TopbarProject => ("topbar-a11y-project", None),
+        TooltipTargetId::TopbarBranch => ("topbar-a11y-branch", None),
+        // E0-027: this button opens Quick Open (Ctrl+Shift+N), not Find in Files.
+        TooltipTargetId::TopbarSearch => ("topbar-a11y-search", Some("Ctrl+Shift+N")),
+        TooltipTargetId::TopbarSettings => ("topbar-a11y-settings", Some("Ctrl+Alt+S")),
         TooltipTargetId::WindowMinimize => ("common-tooltip-window-minimize", None),
+        TooltipTargetId::WindowMaximize => ("common-tooltip-window-maximize", None),
         TooltipTargetId::WindowClose => ("common-tooltip-window-close", Some("Alt+F4")),
         TooltipTargetId::StripePanel(panel) => stripe_panel_spec(panel),
         TooltipTargetId::ExplorerNewFile => ("common-tooltip-explorer-new-file", Some("Ctrl+N")),
@@ -359,10 +370,17 @@ pub(crate) fn emit_tooltip(
     styles: &TooltipStyles,
     active: &ActiveTooltip,
 ) {
-    let label = crate::workbench_app::i18n::tr(active.label_key);
+    let label = active_label(active, context);
     let est_size = estimate_tooltip_size(&label, active.shortcut);
+    let anchor = Rect {
+        origin: active.anchor.origin,
+        size: Size::new(
+            active.anchor.size.width,
+            Px(active.anchor.size.height.0 + TOOLTIP_ANCHOR_GAP_PX),
+        ),
+    };
     let origin = solve_anchor_point(
-        active.anchor,
+        anchor,
         est_size,
         context.viewport,
         context.shell.scale_factor,
@@ -376,6 +394,28 @@ pub(crate) fn emit_tooltip(
         writer.text_styled(node.child(2), styles.chord_ink, &suffix);
     }
     writer.end();
+}
+
+/// Resolves dynamic project/branch labels while keeping static specs declarative.
+fn active_label(active: &ActiveTooltip, context: &RenderContext<'_>) -> String {
+    match active.target {
+        TooltipTargetId::TopbarProject => crate::workbench_app::i18n::tr_args(
+            "topbar-a11y-project",
+            &[("title", ArgValue::Str(&context.view.title))],
+        ),
+        TooltipTargetId::TopbarBranch => {
+            let display = if context.view.branch == "detached" {
+                crate::workbench_app::i18n::tr("git-branch-detached")
+            } else {
+                crate::workbench_app::i18n::display_branch_label(&context.view.branch)
+            };
+            crate::workbench_app::i18n::tr_args(
+                "topbar-a11y-branch",
+                &[("branch", ArgValue::Str(&display))],
+            )
+        }
+        _ => crate::workbench_app::i18n::tr(active.label_key),
+    }
 }
 
 /// Conservatively estimates tooltip logical dimensions for viewport-safe anchor placement.
