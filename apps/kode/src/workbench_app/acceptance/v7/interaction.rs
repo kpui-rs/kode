@@ -88,6 +88,10 @@ fn explorer_click_opens_real_file_and_welcome_never_shadows_main() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Single end-to-end Explorer click semantics test with settle loops"
+)]
 fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
     use kpui::prelude::{SemanticExpandState, SemanticRole};
     let workspace = TempWorkspace::new().unwrap_or_else(|error| panic!("{error}"));
@@ -141,7 +145,20 @@ fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
         .find(|item| item.path == "src")
         .unwrap_or_else(|| panic!("missing src"));
     assert!(selected.selected);
-    assert_eq!(selected.expanded, row.expanded);
+    // Winc-style single click on the row body toggles the folder immediately.
+    assert_ne!(selected.expanded, row.expanded);
+    drop(selected);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let mut controller = session.controller.borrow_mut();
+        controller.poll_explorer();
+        if !controller.explorer_has_pending() || std::time::Instant::now() >= deadline {
+            break;
+        }
+        drop(controller);
+        std::thread::yield_now();
+    }
+    // The chevron toggle path is still committed as its own action and toggles back.
     assert!(activate_key(&mut session, node.child(2)).unwrap_or_else(|error| panic!("{error}")));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
@@ -160,7 +177,7 @@ fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
         .into_iter()
         .find(|item| item.path == "src")
         .unwrap_or_else(|| panic!("missing src"));
-    assert_ne!(toggled.expanded, row.expanded);
+    assert_eq!(toggled.expanded, row.expanded);
 }
 
 #[test]

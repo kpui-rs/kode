@@ -10,12 +10,11 @@ use super::super::common::{RenderContext, git_style, key};
 use crate::explorer::is_dirty_status;
 
 use crate::theme::metrics::{LEFT_DOCK, TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
-use crate::workbench_app::chrome::tokens::{
-    CONTROL_GAP, FILE_ICON_GRID_PX, INDENT_RAIL_WIDTH_PX, INDENT_SPACER_WIDTH_PX, font_scale,
-    spacing,
-};
+use crate::workbench_app::chrome::tokens::{CONTROL_GAP, FILE_ICON_GRID_PX, font_scale, spacing};
 use crate::workbench_app::font_metrics::{text_width_px, truncate_prefix_with_ellipsis};
-const MAX_INDENT_DEPTH: u16 = 12;
+
+mod label;
+use label::{emit_indent_guides, fitted_row_label};
 
 /// Emits the viewport-bounded Explorer slice without secondary-click context routing.
 #[allow(
@@ -149,6 +148,10 @@ fn emit_inline_filter_bar(
 }
 
 /// Emits one compacted Explorer tree row with indent guides, icon tint, and Git indicator.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Row emission keeps label fit, guides, icon, and badge in one place"
+)]
 fn emit_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -191,6 +194,12 @@ fn emit_row(
     } else {
         SemanticExpandState::Collapsed
     };
+    let (label_text, label_full) = fitted_row_label(context, row);
+    let a11y_name = if label_full.is_empty() {
+        row.label.as_str()
+    } else {
+        label_full.as_str()
+    };
     writer.row(row.key, style, |writer| {
         if let Some(y) = overlay_y
             && let Ok(geometry) = LayoutOverride::new_checked(
@@ -202,9 +211,9 @@ fn emit_row(
         writer.on_click(action);
         bind_row_drag_events(writer, context, path_id, directory);
         bind_row_secondary_click(writer, secondary);
-        writer.a11y(SemanticRole::TreeItem, &row.label);
+        writer.a11y(SemanticRole::TreeItem, a11y_name);
         writer.a11y_expand_state(expand_state);
-        emit_indent_guides(writer, context, row_node, row.depth);
+        emit_indent_guides(writer, context, row_node, row.depth, row.selected);
         if directory {
             let chevron = if row.expanded {
                 IconId::ChevronDown
@@ -225,7 +234,7 @@ fn emit_row(
             writer.end();
         }
         writer.icon_source(row_node.child(3), entry_icon_src, entry_icon_style);
-        writer.text_styled(row_node.child(4), label_style, &row.label);
+        writer.text_styled(row_node.child(4), label_style, &label_text);
         if let Some(path) = root_row_display_path(context, row) {
             writer.text_styled(row_node.child(7), context.styles.text.dim, &path);
         }
@@ -260,44 +269,6 @@ pub(crate) fn bind_row_secondary_click(
 ) {
     if let Some(action) = secondary_action {
         writer.on_secondary_click(action);
-    }
-}
-
-/// Emits crisp 1px-wide vertical indent guide rails for each tree depth level.
-fn emit_indent_guides(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: kpui::prelude::NodeKey,
-    depth: u16,
-) {
-    let clamped = depth.min(MAX_INDENT_DEPTH);
-    if clamped == 0 {
-        return;
-    }
-    let flags = LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H;
-    let rail_override =
-        LayoutOverride::new_checked(INDENT_RAIL_WIDTH_PX, ROW_HEIGHT_PX, 0.0, 0.0, flags).ok();
-    let spacer_override =
-        LayoutOverride::new_checked(INDENT_SPACER_WIDTH_PX, ROW_HEIGHT_PX, 0.0, 0.0, flags).ok();
-
-    for level in 0..clamped {
-        writer.begin_container(
-            parent.child(100 + u64::from(level)),
-            context.styles.shell.dock.scrollbar_thumb,
-        );
-        if let Some(ov) = rail_override {
-            writer.set_layout_override(ov);
-        }
-        writer.end();
-
-        writer.begin_container(
-            parent.child(200 + u64::from(level)),
-            context.styles.shell.dock.scrollbar_track,
-        );
-        if let Some(ov) = spacer_override {
-            writer.set_layout_override(ov);
-        }
-        writer.end();
     }
 }
 
@@ -474,9 +445,14 @@ mod tests {
     #[test]
     fn indent_guide_override_dimensions_are_valid() {
         let flags = LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H;
-        let rail =
-            LayoutOverride::new_checked(INDENT_RAIL_WIDTH_PX, ROW_HEIGHT_PX, 0.0, 0.0, flags)
-                .unwrap_or_else(|e| panic!("rail override invalid: {e}"));
+        let rail = LayoutOverride::new_checked(
+            crate::workbench_app::chrome::tokens::INDENT_RAIL_WIDTH_PX,
+            ROW_HEIGHT_PX,
+            0.0,
+            0.0,
+            flags,
+        )
+        .unwrap_or_else(|e| panic!("rail override invalid: {e}"));
         assert!((rail.width_px() - 1.0).abs() < f32::EPSILON);
         assert!((rail.height_px() - ROW_HEIGHT_PX).abs() < f32::EPSILON);
     }
@@ -492,5 +468,30 @@ mod tests {
         let thumb = crate::workbench_app::emit::scrollbar::compute_thumb(0, 20, 200, 520.0)
             .unwrap_or_else(|| panic!("expected overflow thumb"));
         assert!(thumb.height_px >= 24.0);
+    }
+
+    #[test]
+    fn explorer_indent_guides_use_dedicated_guide_style_only() {
+        let source = include_str!("explorer/label.rs");
+        let thumb = concat!("scrollbar", "_thumb");
+        let track = concat!("scrollbar", "_track");
+        assert!(
+            !source.contains(thumb),
+            "indent guides must never reuse the scrollbar thumb style"
+        );
+        assert!(
+            !source.contains(track),
+            "indent guides must never reuse the scrollbar track style"
+        );
+        assert!(
+            source.contains("editor.indent_guide"),
+            "indent guides must use the dedicated editor indent-guide color"
+        );
+    }
+
+    #[test]
+    fn explorer_rows_select_with_rectangular_not_rounded_backgrounds() {
+        // B1/B5: list rows are sharp full-width rectangles, never rounded pills.
+        assert!((crate::workbench_app::chrome::tokens::RADIUS_LIST_ROW).abs() < f32::EPSILON);
     }
 }
