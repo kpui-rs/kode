@@ -7,9 +7,18 @@ use kode_git::{GitRefEntry, GitRefKind};
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, g3_action, spacer};
+use super::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
 use super::graph_lanes_ui;
 use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens::REF_ROW_HEIGHT_PX;
+
+/// Refs list pitch: track the shared 24px commit pitch but never dip below the compact ref token
+/// so scrollbar math and rendered row heights stay in lockstep after the row height bump.
+const REFS_ROW_PITCH_PX: f32 = if GIT_LOG_COMMIT_ROW_HEIGHT_PX > REF_ROW_HEIGHT_PX {
+    GIT_LOG_COMMIT_ROW_HEIGHT_PX
+} else {
+    REF_ROW_HEIGHT_PX
+};
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::input::splitters::layout_override_fixed_w;
@@ -44,7 +53,7 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
         0,
         flat_rows.len(),
     );
-    let track_px = visible_rows as f32 * REF_ROW_HEIGHT_PX;
+    let track_px = visible_rows as f32 * REFS_ROW_PITCH_PX;
     writer.begin_container(node, styles.log_refs_pane);
     if let Some(w10) = context.w10 {
         let panes = GitPaneVisibility {
@@ -420,8 +429,8 @@ fn refs_visible_rows_for(metrics: RefsViewportMetrics) -> usize {
     };
     let options_height = if metrics.options_open { 92.0 } else { 0.0 };
     let available =
-        (bottom_height - 32.0 - 30.0 - 28.0 - options_height).max(REF_ROW_HEIGHT_PX * 3.0);
-    (available / REF_ROW_HEIGHT_PX).floor().max(3.0) as usize
+        (bottom_height - 32.0 - 30.0 - 28.0 - options_height).max(REFS_ROW_PITCH_PX * 3.0);
+    (available / REFS_ROW_PITCH_PX).floor().max(3.0) as usize
 }
 
 /// Resolves the refs row budget from the active viewport and options state.

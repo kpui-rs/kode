@@ -10,7 +10,8 @@ pub(crate) mod log_models;
 mod popups;
 mod refs_pane;
 
-pub(crate) const GIT_LOG_COMMIT_ROW_HEIGHT_PX: f32 = 22.0;
+/// Uniform commit-row pitch shared by the graph canvas, row styles, and hit-testing.
+pub(crate) const GIT_LOG_COMMIT_ROW_HEIGHT_PX: f32 = 24.0;
 pub(crate) use self::refs_pane::refs_row_count;
 
 #[cfg(test)]

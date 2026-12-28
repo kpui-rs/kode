@@ -10,6 +10,8 @@ pub(crate) mod stash_history;
 pub(crate) mod tree;
 
 #[cfg(test)]
+mod tests_b9;
+#[cfg(test)]
 mod tests_wp_e2;
 #[cfg(test)]
 mod tests_wp_e2_ops;
@@ -38,11 +40,24 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         });
         emit_prompt(writer, context, node.child(15));
         drawers::emit_drawers(writer, context, node.child(18));
-        composer::emit_composer(writer, context, node.child(20), context.view.commit_entries.len());
+        let staged_count = staged_commit_count(&context.view.commit_entries);
+        composer::emit_composer(writer, context, node.child(20), staged_count);
     });
 }
 
+/// Counts changed paths that currently carry staged content (fully or partially).
+///
+/// This mirrors `GitPanel::staged_entry_count` so the `Commit (N)` button label never
+/// over-counts purely unstaged or untracked rows (E0-014).
+pub(crate) fn staged_commit_count(entries: &[kode_git::ChangeTreeEntry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| entry.has_staged_changes())
+        .count()
+}
+
 /// Emits icon-only grouping (`Status`/`Dir`/`Flat`), expand/collapse, and refresh actions.
+#[allow(clippy::too_many_lines, reason = "Single flat toolbar layout table")]
 fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let active_group = context.shell.commit_group;
     writer.container(node, context.styles.shell.dock.commit_bar, |writer| {
@@ -51,9 +66,24 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
             context.styles.shell.frame.topbar_group,
             |writer| {
                 let items = [
-                    (KodeIcon::GroupByStatus.source(), Command::GroupByStatus, active_group == CommitGroup::Status, tr("git-commit-group-by-status")),
-                    (KodeIcon::GroupByDir.source(), Command::GroupByDir, active_group == CommitGroup::Directory, tr("git-commit-group-by-dir")),
-                    (KodeIcon::ListFlat.source(), Command::GroupByFlat, active_group == CommitGroup::Flat, tr("git-commit-group-by-flat")),
+                    (
+                        KodeIcon::GroupByStatus.source(),
+                        Command::GroupByStatus,
+                        active_group == CommitGroup::Status,
+                        tr("git-commit-group-by-status"),
+                    ),
+                    (
+                        KodeIcon::GroupByDir.source(),
+                        Command::GroupByDir,
+                        active_group == CommitGroup::Directory,
+                        tr("git-commit-group-by-dir"),
+                    ),
+                    (
+                        KodeIcon::ListFlat.source(),
+                        Command::GroupByFlat,
+                        active_group == CommitGroup::Flat,
+                        tr("git-commit-group-by-flat"),
+                    ),
                 ];
                 for (index, (icon, command, active, label)) in items.into_iter().enumerate() {
                     let style = if active {
@@ -78,9 +108,21 @@ fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
             context.styles.shell.frame.topbar_group,
             |writer| {
                 for (index, (icon, command, label)) in [
-                    (IconId::ExpandAll, Command::CommitExpandAll, tr("git-commit-expand-all")),
-                    (IconId::CollapseAll, Command::CommitCollapseAll, tr("git-commit-collapse-all")),
-                    (IconId::Refresh, Command::CommitRefresh, tr("git-commit-refresh")),
+                    (
+                        IconId::ExpandAll,
+                        Command::CommitExpandAll,
+                        tr("git-commit-expand-all"),
+                    ),
+                    (
+                        IconId::CollapseAll,
+                        Command::CommitCollapseAll,
+                        tr("git-commit-collapse-all"),
+                    ),
+                    (
+                        IconId::Refresh,
+                        Command::CommitRefresh,
+                        tr("git-commit-refresh"),
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
@@ -123,7 +165,10 @@ fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, no
         context.styles.shell.controls.icon_button,
         IconId::ArrowUp,
         context.styles.text.muted,
-        context.routes.commit_e2.bind(CommitE2Msg::OpenPushPreview.encode()),
+        context
+            .routes
+            .commit_e2
+            .bind(CommitE2Msg::OpenPushPreview.encode()),
         (SemanticRole::Button, &tr("git-branch-push")),
     );
     icon_button_a11y(
@@ -132,7 +177,10 @@ fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, no
         context.styles.shell.controls.icon_button,
         IconId::ArrowRight,
         context.styles.text.muted,
-        super::super::common::g3_action(context, crate::workbench_app::messages::G3Command::GitLogFetch),
+        super::super::common::g3_action(
+            context,
+            crate::workbench_app::messages::G3Command::GitLogFetch,
+        ),
         (SemanticRole::Button, &tr("git-branch-fetch")),
     );
     icon_button_a11y(
@@ -141,7 +189,10 @@ fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, no
         context.styles.shell.controls.icon_button,
         IconId::Info,
         blame_fg,
-        context.routes.commit_e2.bind(CommitE2Msg::ToggleBlame.encode()),
+        context
+            .routes
+            .commit_e2
+            .bind(CommitE2Msg::ToggleBlame.encode()),
         (SemanticRole::ToggleButton, &tr("git-toolbar-blame")),
     );
 }
@@ -151,9 +202,15 @@ fn emit_banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
     if let Some(pending) = &context.shell.pending_push_retry {
         let short = pending.oid.get(..7).unwrap_or(pending.oid.as_str());
         let status = if pending.rejected {
-            tr_args("git-commit-push-rejected-short", &[("short", ArgValue::Str(short))])
+            tr_args(
+                "git-commit-push-rejected-short",
+                &[("short", ArgValue::Str(short))],
+            )
         } else {
-            tr_args("git-commit-pending-push", &[("short", ArgValue::Str(short))])
+            tr_args(
+                "git-commit-pending-push",
+                &[("short", ArgValue::Str(short))],
+            )
         };
         writer.container(
             node.child(1),
@@ -178,7 +235,11 @@ fn emit_banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
                         text_button(
                             writer,
                             node.child(6),
-                            context.styles.shell.controls.button_for(&close_label, false),
+                            context
+                                .styles
+                                .shell
+                                .controls
+                                .button_for(&close_label, false),
                             &close_label,
                             context.styles.text.body,
                             command_action(context, Command::DismissPushBanner),
@@ -213,38 +274,58 @@ fn emit_update_banner(
         let title = tr(update.title);
         writer.text_styled(node.child(1), context.styles.text.warn, &title);
         writer.text_styled(node.child(2), context.styles.text.dim, &update.message);
-        writer.container(node.child(3), context.styles.shell.frame.fit_row, |writer| {
-            for (idx, (label, primary, msg)) in [
-                (tr("git-commit-diverged-rebase"), true, CommitE2Msg::DivergedRebase),
-                (tr("git-commit-diverged-merge"), false, CommitE2Msg::DivergedMerge),
-                (tr("git-commit-diverged-force"), false, CommitE2Msg::DivergedForceConfirm),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+        writer.container(
+            node.child(3),
+            context.styles.shell.frame.fit_row,
+            |writer| {
+                for (idx, (label, primary, msg)) in [
+                    (
+                        tr("git-commit-diverged-rebase"),
+                        true,
+                        CommitE2Msg::DivergedRebase,
+                    ),
+                    (
+                        tr("git-commit-diverged-merge"),
+                        false,
+                        CommitE2Msg::DivergedMerge,
+                    ),
+                    (
+                        tr("git-commit-diverged-force"),
+                        false,
+                        CommitE2Msg::DivergedForceConfirm,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    text_button(
+                        writer,
+                        node.child(4 + idx as u64),
+                        context.styles.shell.controls.button_for(&label, primary),
+                        &label,
+                        if primary {
+                            context.styles.text.white
+                        } else {
+                            context.styles.text.body
+                        },
+                        context.routes.commit_e2.bind(msg.encode()),
+                    );
+                }
+                let cancel_label = tr("git-commit-cancel");
                 text_button(
                     writer,
-                    node.child(4 + idx as u64),
-                    context.styles.shell.controls.button_for(&label, primary),
-                    &label,
-                    if primary {
-                        context.styles.text.white
-                    } else {
-                        context.styles.text.body
-                    },
-                    context.routes.commit_e2.bind(msg.encode()),
+                    node.child(7),
+                    context
+                        .styles
+                        .shell
+                        .controls
+                        .button_for(&cancel_label, false),
+                    &cancel_label,
+                    context.styles.text.body,
+                    command_action(context, Command::DismissUpdatePrompt),
                 );
-            }
-            let cancel_label = tr("git-commit-cancel");
-            text_button(
-                writer,
-                node.child(7),
-                context.styles.shell.controls.button_for(&cancel_label, false),
-                &cancel_label,
-                context.styles.text.body,
-                command_action(context, Command::DismissUpdatePrompt),
-            );
-        });
+            },
+        );
     });
 }
 
@@ -263,7 +344,14 @@ fn emit_prompt(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeK
             }
         }
         let cancel_label = tr("git-commit-cancel");
-        prompt_button(writer, context, node.child(9), &cancel_label, false, Command::DismissCommitPrompt);
+        prompt_button(
+            writer,
+            context,
+            node.child(9),
+            &cancel_label,
+            false,
+            Command::DismissCommitPrompt,
+        );
     });
 }
 
@@ -297,14 +385,39 @@ fn emit_partial_prompt(
             text_button(
                 writer,
                 node.child(4),
-                context.styles.shell.controls.button_for(&switch_staging, false),
+                context
+                    .styles
+                    .shell
+                    .controls
+                    .button_for(&switch_staging, false),
                 &switch_staging,
                 context.styles.text.body,
                 e2.bind(CommitE2Msg::SwitchToStagingAndCommit.encode()),
             );
-            prompt_button(writer, context, node.child(5), &stage_rem, false, Command::PromptStageRemaining);
-            prompt_button(writer, context, node.child(6), &unstage_all, false, Command::PromptUnstageAll);
-            prompt_button(writer, context, node.child(7), &view_hunk, false, Command::PromptViewHunk);
+            prompt_button(
+                writer,
+                context,
+                node.child(5),
+                &stage_rem,
+                false,
+                Command::PromptStageRemaining,
+            );
+            prompt_button(
+                writer,
+                context,
+                node.child(6),
+                &unstage_all,
+                false,
+                Command::PromptUnstageAll,
+            );
+            prompt_button(
+                writer,
+                context,
+                node.child(7),
+                &view_hunk,
+                false,
+                Command::PromptViewHunk,
+            );
         },
     );
 }
@@ -324,8 +437,22 @@ fn emit_dirty_prompt(
         node.child(2),
         context.styles.shell.frame.fit_row,
         |writer| {
-            prompt_button(writer, context, node.child(3), &save_stage, true, Command::PromptSaveAndStage);
-            prompt_button(writer, context, node.child(4), &disk_only, false, Command::PromptStageDiskOnly);
+            prompt_button(
+                writer,
+                context,
+                node.child(3),
+                &save_stage,
+                true,
+                Command::PromptSaveAndStage,
+            );
+            prompt_button(
+                writer,
+                context,
+                node.child(4),
+                &disk_only,
+                false,
+                Command::PromptStageDiskOnly,
+            );
         },
     );
 }
@@ -353,5 +480,3 @@ fn prompt_button(
         command_action(context, command),
     );
 }
-
-

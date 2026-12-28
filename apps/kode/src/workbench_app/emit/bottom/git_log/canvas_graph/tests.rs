@@ -31,9 +31,11 @@ fn row_vector_commands_emit_bezier_curve_and_merge_double_ring() {
         },
         Color::BLACK,
     );
-    assert!(cmds.iter().any(
-        |c| matches!(c, VectorCommand::StrokePolyline { points, .. } if points.len() == 9)
-    ));
+    assert!(
+        cmds.iter().any(
+            |c| matches!(c, VectorCommand::StrokePolyline { points, .. } if points.len() == 9)
+        )
+    );
     assert_eq!(
         cmds.iter()
             .filter(|c| matches!(c, VectorCommand::FillCircle { .. }))
@@ -43,24 +45,38 @@ fn row_vector_commands_emit_bezier_curve_and_merge_double_ring() {
     );
 }
 
-/// Keeps the six IDEA lane colors stable and cycles lanes beyond six.
+/// Keeps the live graph on the theme's ten-lane palette without any hardcoded duplicate.
 #[test]
-fn idea_lane_palette_uses_the_six_reference_tokens() {
-    let expected = [
-        [0x5B, 0x8F, 0xF9, 0xFF],
-        [0x9B, 0x7B, 0xF7, 0xFF],
-        [0x52, 0xB7, 0x88, 0xFF],
-        [0xE0, 0xA4, 0x58, 0xFF],
-        [0xE0, 0x6C, 0x75, 0xFF],
-        [0x56, 0xB6, 0xC2, 0xFF],
-    ];
-    for (index, channels) in expected.into_iter().enumerate() {
-        assert_eq!(
-            idea_lane_color(index as u8, 1.0).to_rgba8_premul(),
-            channels
-        );
-    }
-    assert_eq!(idea_lane_color(6, 1.0), idea_lane_color(0, 1.0));
+fn row_vector_commands_use_theme_ten_lane_palette() {
+    use crate::theme::kode_theme_presets::{lanes_dark, lanes_light};
+    assert_eq!(lane_color(0, true, 1.0), lanes_dark()[0]);
+    assert_eq!(lane_color(9, true, 1.0), lanes_dark()[9]);
+    assert_eq!(lane_color(0, false, 1.0), lanes_light()[0]);
+    assert_ne!(lane_color(0, true, 1.0), lane_color(9, true, 1.0));
+
+    let layout = GraphRowLayout {
+        node_lane: 9,
+        color_index: 9,
+        active_lanes: 10,
+        overflowed: false,
+        incoming_lanes: Vec::new(),
+        outgoing_lanes: Vec::new(),
+        edges: Vec::new(),
+    };
+    let commands = build_row_vector_commands(
+        &layout,
+        RowGraphStyle {
+            is_merge_commit: false,
+            is_dark: true,
+        },
+        Color::BLACK,
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| matches!(cmd, VectorCommand::FillCircle { color, .. } if *color == lanes_dark()[9])),
+        "node dot must use the theme's tenth lane color"
+    );
 }
 
 /// Gives the current `HEAD` node its paired outer and inner ring with a filled center.
