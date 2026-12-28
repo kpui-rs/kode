@@ -20,10 +20,7 @@ pub(crate) const SELECTION_SPACE_DOT: char = '\u{00B7}';
 pub(crate) const SELECTION_TAB_GLYPH: char = '\u{2192}';
 
 /// Returns zero-based visual columns where vertical indent guides should be drawn for `line`.
-#[allow(
-    dead_code,
-    reason = "Consumed by editor indent-guide overlay layer"
-)]
+#[allow(dead_code, reason = "Consumed by editor indent-guide overlay layer")]
 pub(crate) fn compute_indent_guide_cols(line: &str, tab_width: usize) -> Vec<usize> {
     let tw = tab_width.max(1);
     let mut cols = 0_usize;
@@ -224,10 +221,14 @@ pub(crate) fn emit_column_ruler(
     {
         return;
     }
-    // `gutter` (54px) + `code_layer` left padding (6px) = 60px column-0 origin.
-    let origin_x = 60.0_f32;
+    // Gutter width follows the active document digit bucket; `code_layer` adds 6px left padding.
+    let origin_x =
+        super::guides::gutter_width_px(context.view.editor_total_lines, cell_width_px) + 6.0;
     let scroll_px = scroll_col as f32 * cell_width_px;
-    for (idx, offset) in ruler_offsets_px(&[80], cell_width_px).into_iter().enumerate() {
+    for (idx, offset) in ruler_offsets_px(&[80], cell_width_px)
+        .into_iter()
+        .enumerate()
+    {
         let x = origin_x + offset - scroll_px;
         if x <= origin_x {
             continue;
@@ -263,9 +264,15 @@ mod tests {
 
     #[test]
     fn indent_guide_cols_track_spaces_and_tabs() {
-        assert_eq!(compute_indent_guide_cols("let x = 1;", 4), Vec::<usize>::new());
+        assert_eq!(
+            compute_indent_guide_cols("let x = 1;", 4),
+            Vec::<usize>::new()
+        );
         assert_eq!(compute_indent_guide_cols("    let x = 1;", 4), vec![4]);
-        assert_eq!(compute_indent_guide_cols("        let x = 1;", 4), vec![4, 8]);
+        assert_eq!(
+            compute_indent_guide_cols("        let x = 1;", 4),
+            vec![4, 8]
+        );
         assert_eq!(compute_indent_guide_cols("\t  let x = 1;", 4), vec![4]);
     }
 
@@ -283,7 +290,10 @@ mod tests {
             assert_eq!(unmap_byte_from_whitespace_dots(mixed, disp_b, &sel), src_b);
         }
         assert_eq!(ruler_offsets_px(&[0, 80, 120], 7.5), vec![600.0, 900.0]);
-        assert_eq!(find_tick_offsets_px(&[1, 51, 100], 100, 202.0, 64), vec![0.0, 100.0, 198.0]);
+        assert_eq!(
+            find_tick_offsets_px(&[1, 51, 100], 100, 202.0, 64),
+            vec![0.0, 100.0, 198.0]
+        );
         assert!(find_tick_offsets_px(&[1], 0, 200.0, 64).is_empty());
     }
 }

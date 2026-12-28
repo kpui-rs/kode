@@ -292,7 +292,8 @@ pub(crate) fn emit_scrollbar(
     } else {
         Vec::new()
     };
-    super::super::scrollbar::emit_overlay_scrollbar_with_ticks(
+    let markers = super::overview_markers::collect(context, total_lines, track_h_f64 as f32);
+    super::super::scrollbar::emit_overlay_scrollbar_with_markers(
         writer,
         &context.styles.scrollbar,
         node,
@@ -300,6 +301,7 @@ pub(crate) fn emit_scrollbar(
         track_x,
         track_h_f64 as f32,
         &ticks,
+        &markers,
     );
 }
 /// Clips and shifts syntax spans into local coordinates `[byte_start, byte_end)`.
@@ -417,7 +419,7 @@ pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
 }
 /// Estimates visible monospace columns when the editor surface is constrained (e.g. Markdown Split).
 pub(crate) fn visible_editor_columns_for_surface_width(surface_width_px: f32) -> usize {
-    let gutter_and_padding = 54.0 + 22.0 + 18.0;
+    let gutter_and_padding = super::guides::GUTTER_BASE_WIDTH_PX + 22.0 + 18.0;
     let available = (surface_width_px - gutter_and_padding).max(80.0);
     let cell = crate::workbench_app::font_metrics::TextMetrics::for_font_size(
         crate::theme::metrics::CODE_FONT,
@@ -441,7 +443,7 @@ pub(crate) fn editor_columns_for(
         0.0
     };
     let stripes = crate::theme::metrics::STRIPE_W * 2.0;
-    let gutter_and_padding = 54.0 + 22.0 + 18.0;
+    let gutter_and_padding = super::guides::GUTTER_BASE_WIDTH_PX + 22.0 + 18.0;
     let available =
         (viewport_width - stripes - left_dock - right_dock - gutter_and_padding).max(120.0);
     let cell = crate::workbench_app::font_metrics::TextMetrics::for_font_size(

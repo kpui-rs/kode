@@ -104,19 +104,31 @@ pub(crate) struct ScrollbarStyles {
     pub(crate) track: StyleId,
     pub(crate) thumb: StyleId,
     pub(crate) tick: StyleId,
+    /// Overview markers for diagnostics, search hits, Git changes, and the caret line.
+    pub(crate) marker_error: StyleId,
+    pub(crate) marker_warning: StyleId,
+    pub(crate) marker_search: StyleId,
+    pub(crate) marker_git: StyleId,
+    pub(crate) marker_caret: StyleId,
 }
 
 impl ScrollbarStyles {
     /// Registers an overlay track and hover-widening/brightening proportional thumb style.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Flat scrollbar surface registration pass"
+    )]
     pub(crate) fn register(
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
         let rad = RadiusScale::default();
-        let thumb_rest = with_alpha(colors.text_muted, 150.0 / 255.0);
-        let thumb_hover = with_alpha(colors.text_muted, 210.0 / 255.0);
+        // Rest state is intentionally faint so the scrollbar recedes; hover/scroll (ACTIVE)
+        // lifts it back to a clearly visible thumb without changing its layout geometry.
+        let thumb_rest = with_alpha(colors.text_muted, 92.0 / 255.0);
+        let thumb_hover = with_alpha(colors.text_muted, 205.0 / 255.0);
         let thumb_active = with_alpha(colors.text_body, 235.0 / 255.0);
-        let track_hover = with_alpha(colors.text_muted, 38.0 / 255.0);
+        let track_hover = with_alpha(colors.text_muted, 40.0 / 255.0);
 
         let track = intern(
             setup,
@@ -189,16 +201,33 @@ impl ScrollbarStyles {
                 .with_transition(TransitionSpec::fast()),
         )?;
 
-        let tick = register_tick(setup, colors)?;
-
-        Ok(Self { track, thumb, tick })
+        let tick = register_marker(setup, colors.accent, 0.82)?;
+        Ok(Self {
+            track,
+            thumb,
+            tick,
+            marker_error: register_marker(setup, colors.err, 0.9)?,
+            marker_warning: register_marker(setup, colors.warn, 0.9)?,
+            marker_search: register_marker(setup, colors.accent, 0.9)?,
+            marker_git: register_marker(setup, colors.git_m, 0.9)?,
+            marker_caret: register_marker(setup, colors.text_body, 0.9)?,
+        })
     }
 }
 
-/// Registers the `2px` accent-tinted scrollbar Find match tick marker style (`FR-06`).
-fn register_tick(
+/// One clickable overview marker positioned at a document line on the scrollbar track.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollMarker {
+    pub(crate) top_px: f32,
+    pub(crate) style: StyleId,
+    pub(crate) action: Option<kpui::prelude::BoundAction>,
+}
+
+/// Registers one `2px` high overview marker tinted with `color` at `alpha`.
+fn register_marker(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
+    color: Color,
+    alpha: f32,
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
@@ -207,11 +236,13 @@ fn register_tick(
                 LayoutStyle::new()
                     .with_display(DisplayMode::Overlay)
                     .with_width(Sizing::Fixed(Px((SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(2.0))))
-                    .with_height(Sizing::Fixed(crate::workbench_app::chrome::tokens::TIGHT_GAP)),
+                    .with_height(Sizing::Fixed(
+                        crate::workbench_app::chrome::tokens::TIGHT_GAP,
+                    )),
             )
             .with_paint(
                 PaintStyle::new()
-                    .with_background(ColorVal::literal(with_alpha(colors.accent, 0.82)))
+                    .with_background(ColorVal::literal(with_alpha(color, alpha)))
                     .with_corner_radii(Corners::all(Px(1.0))),
             ),
     )
@@ -334,6 +365,33 @@ pub(crate) fn emit_overlay_scrollbar_with_ticks(
     track_height_px: f32,
     tick_offsets_px: &[f32],
 ) {
+    emit_overlay_scrollbar_with_markers(
+        writer,
+        styles,
+        track_key,
+        thumb,
+        track_offset_x_px,
+        track_height_px,
+        tick_offsets_px,
+        &[],
+    );
+}
+
+/// Emits an overlay scrollbar with Find ticks plus clickable overview markers.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "One overlay scrollbar geometry pass"
+)]
+pub(crate) fn emit_overlay_scrollbar_with_markers(
+    writer: &mut SlotWriter,
+    styles: &ScrollbarStyles,
+    track_key: NodeKey,
+    thumb: ScrollbarThumb,
+    track_offset_x_px: f32,
+    track_height_px: f32,
+    tick_offsets_px: &[f32],
+    markers: &[ScrollMarker],
+) {
     writer.begin_container(track_key, styles.track);
     if !Anchored::apply_box(
         writer,
@@ -351,8 +409,21 @@ pub(crate) fn emit_overlay_scrollbar_with_ticks(
         let _ = Anchored::apply_box(writer, 1.0, tick_y, tick_w, 2.0);
         writer.end();
     }
+    for (idx, marker) in markers.iter().take(64).enumerate() {
+        writer.begin_container(track_key.child(200 + idx as u64), marker.style);
+        if let Some(action) = marker.action {
+            writer.on_click(action);
+        }
+        let _ = Anchored::apply_box(writer, 1.0, marker.top_px, tick_w, 2.0);
+        writer.end();
+    }
     writer.begin_container(track_key.child(1), styles.thumb);
-    Anchored::apply_fixed_height(writer, SCROLLBAR_THUMB_INSET_PX, thumb.top_px, thumb.height_px);
+    Anchored::apply_fixed_height(
+        writer,
+        SCROLLBAR_THUMB_INSET_PX,
+        thumb.top_px,
+        thumb.height_px,
+    );
     writer.end();
     writer.end();
 }

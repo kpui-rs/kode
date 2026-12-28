@@ -4,7 +4,9 @@
 
 pub(crate) mod blame_ui;
 pub(crate) mod decorations;
+mod editor_a11y;
 mod find_bar;
+mod find_bar_layout;
 pub(crate) mod find_card;
 pub(crate) mod folding_minimap;
 mod gutter_bars;
@@ -15,6 +17,7 @@ mod helpers;
 mod highlight_styles;
 mod highlights;
 pub(crate) mod ime_preedit;
+mod overview_markers;
 mod row_chrome;
 pub(crate) mod split;
 mod split_bridge;
@@ -48,6 +51,7 @@ pub(crate) use self::highlight_styles::EditorHighlightStyles;
 use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
 use self::decorations::emit_column_ruler;
 use self::row_chrome::emit_editor_chrome_strips;
+use crate::workbench_app::input::splitters::layout_override_fixed_w;
 #[cfg(test)]
 pub(crate) use self::tabs::{fit_tab_label_chars, visible_tab_window};
 pub(crate) use self::tabs::hidden_tabs;
@@ -153,12 +157,23 @@ fn emit_code_with_width(
     split_width_px: Option<f32>,
 ) {
     let find_state = &context.shell.w6.find_replace;
+    // A status cached for a previous document must not leak across a tab switch; the
+    // match view fence is already stamped by `run_find_with_state`/replace-apply.
+    let active_view_raw = context
+        .view
+        .tabs
+        .iter()
+        .find(|tab| tab.active)
+        .map_or(u64::MAX, |tab| tab.view_id.raw());
+    let status = find_state.match_status.as_deref().filter(|_| {
+        find_bar_layout::status_matches_active_view(find_state.match_view_raw, active_view_raw)
+    });
     let find_props = find_state.open.then(|| FindBarProps {
         query: find_state.query.as_str(), replacement: find_state.replacement.as_str(),
         replace_open: find_state.replace_open, focus_replace: find_state.focus_replace,
         case_sensitive: find_state.case_sensitive, whole_word: find_state.whole_word,
         regex: find_state.regex, in_selection: find_state.in_selection,
-        match_status: find_state.match_status.as_deref(), error: find_state.error.as_deref(),
+        match_status: status, error: find_state.error.as_deref(),
         actions: FindBarActions {
             focus_query: Some(command_action(context, Command::FindFocusQuery)),
             toggle_case: Some(command_action(context, Command::FindToggleCase)),
@@ -198,10 +213,10 @@ pub(crate) fn emit_code_with_overlays(
     let node = key("kode/editor/surface");
     writer.begin_container(node, context.styles.shell.editor.surface);
     writer.on_click(command_action(context, Command::FocusEditor));
-    let doc_name = editor_document_name(context);
+    let doc_name = editor_a11y::editor_document_name(context);
     writer.a11y(SemanticRole::Document, &doc_name);
     if context.view.has_active_document && context.view.editor_error.is_none() {
-        let preview = collect_editor_a11y_value(&context.view.editor_lines);
+        let preview = editor_a11y::collect_editor_a11y_value(&context.view.editor_lines);
         if !preview.is_empty() {
             writer.a11y_value(&preview);
         }
@@ -360,43 +375,64 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         context.editor_font_tier.row
     };
     writer.begin_container(row.node, row_style);
-    writer.container(
-        row.node.child(1),
-        context.editor_font_tier.gutter,
-        |writer| {
-            if let Some(status) = row.git_status {
-                let act = gutter_diff::gutter_bar_click_action(context, row.line_number);
-                gutter_bars::emit_gutter_bar_clickable(writer, row.node.child(7), status, row.hl_styles, act);
-            }
-            if row.show_number && context.shell.settings.line_numbers {
-                let number = row.line_number.to_string();
-                let style = if row.active {
+    // Gutter slot order is frozen: fold chevron -> line number -> 7px Git bar slot.
+    // The 7px Git slot is always reserved so a change bar never displaces the number,
+    // and the whole gutter is clipped to the active line background so it stays continuous.
+    writer.begin_container(row.node.child(1), context.editor_font_tier.gutter);
+    let gutter_w = guides::gutter_width_px(context.view.editor_total_lines, row.cell_w);
+    if let Some(over) = layout_override_fixed_w(gutter_w) {
+        writer.set_layout_override(over);
+    }
+    // Fold chevron: clearly visible only when collapsed; otherwise gently dimmed.
+    if let Some((collapsed, end_line)) = row.fold_chevron {
+        row_chrome::emit_fold_chevron_svg(
+            writer,
+            row.node.child(8),
+            row_chrome::FoldChevronArgs {
+                line_number: row.line_number,
+                collapsed,
+                end_line,
+                fold_slot_style: context.editor_font_tier.fold_slot,
+                icon_style: if collapsed {
                     context.editor_font_tier.gutter_active
                 } else {
-                    context.editor_font_tier.gutter_dim
-                };
-                writer.text_styled(row.node.child(2), style, &number);
-            }
-            if let Some((collapsed, end_line)) = row.fold_chevron {
-                row_chrome::emit_fold_chevron_svg(
-                    writer,
-                    row.node.child(8),
-                    row_chrome::FoldChevronArgs {
-                        line_number: row.line_number,
-                        collapsed,
-                        end_line,
-                        fold_slot_style: context.editor_font_tier.fold_slot,
-                        icon_style: context.editor_font_tier.gutter_dim,
-                        toggle_route: context.routes.w10.toggle_editor_fold,
-                    },
-                );
-            } else {
-                // Reserve fixed chevron slot width so line numbers align vertically to the pixel.
-                writer.begin_container(row.node.child(8), context.editor_font_tier.fold_slot);
-                writer.end();
-            }
-        },
-    );
+                    context.styles.shell.editor.indent_guide_active
+                },
+                toggle_route: context.routes.w10.toggle_editor_fold,
+            },
+        );
+    } else {
+        // Reserve fixed chevron slot width so line numbers align vertically to the pixel.
+        writer.begin_container(row.node.child(8), context.editor_font_tier.fold_slot);
+        writer.end();
+    }
+    if row.show_number && context.shell.settings.line_numbers {
+        let number = row.line_number.to_string();
+        let style = if row.active {
+            context.editor_font_tier.gutter_active
+        } else {
+            context.editor_font_tier.gutter_dim
+        };
+        writer.text_styled(row.node.child(2), style, &number);
+    }
+    // Reserve a fixed 7px slot for the Git bar; the 3px visual bar lives inside it.
+    writer.begin_container(row.node.child(7), context.styles.shell.frame.fit_row);
+    if let Some(over) = layout_override_fixed_w(7.0) {
+        writer.set_layout_override(over);
+    }
+    if let Some(status) = row.git_status {
+        let act = gutter_diff::gutter_bar_click_action(context, row.line_number);
+        gutter_bars::emit_gutter_bar_clickable(
+            writer,
+            context,
+            row.node.child(7).child(1),
+            status,
+            row.hl_styles,
+            act,
+        );
+    }
+    writer.end();
+    writer.end();
     writer.container(row.node.child(3), context.editor_font_tier.code_layer, |writer| {
         emit_row_code_layer(writer, context, &row);
     });
@@ -458,33 +494,4 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
     }
     row_chrome::emit_inline_inlay_hints(writer, context, row.node.child(6), row.line_number);
     blame_ui::emit_active_line_eol_blame(writer, context, row.node.child(9), row.line_number, row.active);
-}
-
-/// Returns the active document title for UIA `Document` naming without concatenating code text.
-fn editor_document_name(context: &RenderContext<'_>) -> String {
-    context
-        .view
-        .tabs
-        .iter()
-        .find(|tab| tab.active)
-        .map(|tab| tab.label.clone())
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| crate::workbench_app::i18n::tr("editor-a11y-pane"))
-}
-
-/// Joins visible editor lines into a bounded UTF-8 snapshot for UIA `Value`/`Text` patterns.
-fn collect_editor_a11y_value(lines: &[EditorLineView]) -> String {
-    const MAX_EDITOR_A11Y_BYTES: usize = 16 * 1024;
-    let mut out = String::new();
-    for (idx, line) in lines.iter().enumerate() {
-        let sep = usize::from(idx > 0);
-        if out.len() + sep + line.text.len() > MAX_EDITOR_A11Y_BYTES {
-            break;
-        }
-        if idx > 0 {
-            out.push('\n');
-        }
-        out.push_str(&line.text);
-    }
-    out
 }
