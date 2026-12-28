@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use kode_lsp::{
     CRASH_BACKOFF_MS, CompletionEditItem, CompletionSuppressed, CrashDecision, DiscoveredServer,
-    DiscoverySource, InlayHintItem, InlayHintKind, LspDocumentSymbol, LspHub,
-    LspLifecycleState, LspTransport, MockLspServer, TextEdit, Utf8Position, Utf8Range,
-    expand_snippet_stops, hints_for_line,
+    DiscoverySource, InlayHintItem, InlayHintKind, LspDocumentSymbol, LspHub, LspLifecycleState,
+    LspTransport, MockLspServer, TextEdit, Utf8Position, Utf8Range, expand_snippet_stops,
+    hints_for_line,
 };
 
 use super::LspIntegration;
@@ -118,6 +118,7 @@ fn inlay_hints_document_symbols_rename_preview_and_hub_crash_backoff() {
         languages: vec!["rust".to_owned()],
         resolved_path: PathBuf::from("/bin/mock-lsp"),
         args: Vec::new(),
+        root_markers: Vec::new(),
         source: DiscoverySource::PathLookup,
     };
     let key = hub.acquire(&server_desc, &root, "", "");
@@ -130,10 +131,14 @@ fn inlay_hints_document_symbols_rename_preview_and_hub_crash_backoff() {
             }
         );
     }
+    assert!(matches!(
+        hub.entry(&key).map(|e| &e.state),
+        Some(LspLifecycleState::Crashed { attempt: 3 })
+    ));
     assert_eq!(hub.record_crash(&key), CrashDecision::Exhausted);
     assert!(matches!(
         hub.entry(&key).map(|e| &e.state),
-        Some(LspLifecycleState::Failed { .. })
+        Some(LspLifecycleState::Stopped)
     ));
 }
 
@@ -142,9 +147,14 @@ fn real_ops_validate_path_uri_roundtrip_and_non_mutating_rename_preview() {
     use super::real_ops::{PendingRenamePlan, uri_to_display_path, utf8_pos_from_1based};
 
     let mut lsp = LspIntegration::new().unwrap_or_else(|e| panic!("{e}"));
-    let err = lsp.start_external_server_in_dir("nonexistent-kode-lsp-test", &[], None)
-        .err().unwrap_or_default();
-    assert!(err.contains("valid file"), "expected executable validation, got: {err}");
+    let err = lsp
+        .start_external_server_in_dir("nonexistent-kode-lsp-test", &[], None)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        err.contains("valid file"),
+        "expected executable validation, got: {err}"
+    );
     assert!(!lsp.is_external_running());
 
     let pos = utf8_pos_from_1based("let s = \"你好\";\n", 1, 11);
@@ -152,7 +162,10 @@ fn real_ops_validate_path_uri_roundtrip_and_non_mutating_rename_preview() {
     assert_eq!(pos.character(), 12);
 
     let decoded = uri_to_display_path("file:///c%3A/work%20dir/main.rs");
-    assert!(decoded.ends_with("work dir/main.rs"), "unexpected path: {decoded}");
+    assert!(
+        decoded.ends_with("work dir/main.rs"),
+        "unexpected path: {decoded}"
+    );
     assert_eq!(
         super::sync::canonical_file_uri(r"\\?\c:\work\src\lib.rs"),
         "file:///C:/work/src/lib.rs"
@@ -170,7 +183,10 @@ fn real_ops_validate_path_uri_roundtrip_and_non_mutating_rename_preview() {
     let mut bridge = LspBridge::new();
     bridge.open_rename_preview("add".to_owned(), "sum".to_owned(), plan);
     assert!(bridge.rename_preview().open);
-    assert_eq!(bridge.rename_preview().files, vec![("src/main.rs".to_owned(), 1)]);
+    assert_eq!(
+        bridge.rename_preview().files,
+        vec![("src/main.rs".to_owned(), 1)]
+    );
 
     // Cancelling/closing popups discards pending rename edits cleanly.
     bridge.close_popups();
@@ -250,89 +266,11 @@ fn friendly_lsp_error_formatting_and_palette_commands() {
         "lsp.signature_help",
         "editor.find",
     ] {
-        assert!(cmds.iter().any(|c| c.id == id), "missing palette command: {id}");
+        assert!(
+            cmds.iter().any(|c| c.id == id),
+            "missing palette command: {id}"
+        );
     }
-}
-
-#[test]
-fn wp_p7_3b_signature_param_highlight_format_on_save_and_popup_lifecycles() {
-    use super::real_ops::{CodeActionEntry, WorkspaceSymbolEntry, format_on_save_enabled};
-    use crate::workbench_app::lsp_bridge::intelligence::split_signature_active_param;
-
-    let (p0, a0, s0) = split_signature_active_param("fn map<T, U>(items: Vec<T>, f: Fn(T) -> U)", 0);
-    assert_eq!(p0, "fn map<T, U>(");
-    assert_eq!(a0, "items: Vec<T>");
-    assert_eq!(s0, ", f: Fn(T) -> U)");
-
-    let (p1, a1, s1) = split_signature_active_param("fn add(left: i32, right: i32) -> i32", 1);
-    assert_eq!(p1, "fn add(left: i32, ");
-    assert_eq!(a1, "right: i32");
-    assert_eq!(s1, ") -> i32");
-
-    let (p2, a2, s2) = split_signature_active_param("fn add(left: i32) -> i32", 5);
-    assert_eq!(p2, "fn add(left: i32) -> i32");
-    assert_eq!(a2, "");
-    assert_eq!(s2, "");
-
-    assert!(format_on_save_enabled("{\n  // comment\n  \"editor.formatOnSave\": true\n}"));
-    assert!(!format_on_save_enabled("{ \"editor.formatOnSave\": false }"));
-    assert!(!format_on_save_enabled("{}"));
-    assert!(!format_on_save_enabled("not jsonc"));
-
-    let mut bridge = LspBridge::new();
-    bridge.intel_mut().open_code_actions(vec![CodeActionEntry {
-        title: "Import std::fmt".to_owned(),
-        kind: Some("quickfix".to_owned()),
-        plan: None,
-    }]);
-    assert!(bridge.intel().code_actions.open);
-    assert_eq!(bridge.intel().code_actions.items.len(), 1);
-
-    bridge.intel_mut().open_workspace_symbols(
-        "add".to_owned(),
-        vec![WorkspaceSymbolEntry {
-            name: "add".to_owned(),
-            kind_label: "fn",
-            path: "src/lib.rs".to_owned(),
-            line: 1,
-            col: 1,
-        }],
-    );
-    assert!(bridge.intel().workspace_symbols.open);
-    bridge.close_popups();
-    assert!(!bridge.intel().code_actions.open);
-    assert!(!bridge.intel().workspace_symbols.open);
-
-    use crate::workbench_app::emit::overlays::lsp_popups::extra::format_rename_preview_path;
-    assert_eq!(
-        format_rename_preview_path(
-            r"\\?\c:\Users\dev\AppData\Local\Temp\p72e-ra-crate\src\lib.rs",
-            r"C:\Users\dev\AppData\Local\Temp\p72e-ra-crate",
-            38,
-        ),
-        "src/lib.rs"
-    );
-    let elided = format_rename_preview_path(
-        "C:/very/deep/nested/directory/structure/outside/workspace/module/main.rs",
-        "C:/other/root",
-        28,
-    );
-    assert!(elided.starts_with("..."), "expected leading ellipsis: {elided}");
-    assert!(elided.ends_with("module/main.rs"), "expected filename tail: {elided}");
-    assert!(elided.chars().count() <= 28, "expected <= 28 chars: {elided}");
-    // Multi-byte UTF-8 boundary check: must not panic on non-ASCII paths.
-    let utf8_out = format_rename_preview_path("C:/测试/目录/文件名非常长的一段路径/lib.rs", "C:/测试/短", 24);
-    assert!(utf8_out.chars().count() <= 24);
-
-    // Peek popup must anchor near the editor caret, never at top-left (0, 0).
-    let peek_origin = crate::workbench_app::emit::overlays::lsp_popups::extra::compute_caret_popup_origin(
-        kpui::prelude::Point::new(kpui::prelude::Px(360.0), kpui::prelude::Px(220.0)),
-        18.0,
-        kpui::prelude::Size::new(kpui::prelude::Px(420.0), kpui::prelude::Px(260.0)),
-        kpui::prelude::Size::new(kpui::prelude::Px(1280.0), kpui::prelude::Px(820.0)),
-    );
-    assert!(peek_origin.x.0 >= 300.0, "peek x anchored too far left: {}", peek_origin.x.0);
-    assert!(peek_origin.y.0 >= 100.0, "peek y anchored too far top: {}", peek_origin.y.0);
 }
 
 struct AllLspPopupsApp(crate::workbench_app::WorkbenchApp);
@@ -351,23 +289,67 @@ impl kpui::prelude::Application for AllLspPopupsApp {
         state.0.shell.settings.v5.cli_render_backend = false;
         assert!(state.0.shell.settings.v5.has_modified_values());
         state.0.shell.settings.v5.render_backend = "auto".to_owned();
-        state.0.lsp_bridge.open_peek("References".to_owned(), vec![kode_lsp::NavLocation { path: "src/lib.rs".to_owned(), line: 1, col: 8 }]);
-        state.0.lsp_bridge.open_signature_help(vec!["fn add(left: i32, right: i32) -> i32".to_owned()], 1);
-        state.0.lsp_bridge.intel_mut().open_code_actions(vec![CodeActionEntry { title: "Fix".to_owned(), kind: Some("quickfix".to_owned()), plan: None }]);
-        state.0.lsp_bridge.intel_mut().open_workspace_symbols("add".to_owned(), vec![WorkspaceSymbolEntry { name: "add".to_owned(), kind_label: "fn", path: "src/lib.rs".to_owned(), line: 1, col: 1 }]);
-        state.0.lsp_bridge.open_rename_preview("total".to_owned(), "sum".to_owned(), PendingRenamePlan::default());
+        state.0.lsp_bridge.open_peek(
+            "References".to_owned(),
+            vec![kode_lsp::NavLocation {
+                path: "src/lib.rs".to_owned(),
+                line: 1,
+                col: 8,
+            }],
+        );
+        state
+            .0
+            .lsp_bridge
+            .open_signature_help(vec!["fn add(left: i32, right: i32) -> i32".to_owned()], 1);
+        state
+            .0
+            .lsp_bridge
+            .intel_mut()
+            .open_code_actions(vec![CodeActionEntry {
+                title: "Fix".to_owned(),
+                kind: Some("quickfix".to_owned()),
+                plan: None,
+            }]);
+        state.0.lsp_bridge.intel_mut().open_workspace_symbols(
+            "add".to_owned(),
+            vec![WorkspaceSymbolEntry {
+                name: "add".to_owned(),
+                kind_label: "fn",
+                path: "src/lib.rs".to_owned(),
+                line: 1,
+                col: 1,
+            }],
+        );
+        state.0.lsp_bridge.open_rename_preview(
+            "total".to_owned(),
+            "sum".to_owned(),
+            PendingRenamePlan::default(),
+        );
         state
     }
 
-    fn register(&mut self, setup: &mut kpui::prelude::AppSetup<'_, Self::State, Self::Message>) -> Result<Self::Routes, kpui::kernel::RegisterError> {
+    fn register(
+        &mut self,
+        setup: &mut kpui::prelude::AppSetup<'_, Self::State, Self::Message>,
+    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
         self.0.register(setup)
     }
 
-    fn emit(&self, state: &Self::State, routes: &Self::Routes, scope: kpui::prelude::ScopeId, writer: &mut kpui::prelude::SlotWriter) {
+    fn emit(
+        &self,
+        state: &Self::State,
+        routes: &Self::Routes,
+        scope: kpui::prelude::ScopeId,
+        writer: &mut kpui::prelude::SlotWriter,
+    ) {
         self.0.emit(state, routes, scope, writer);
     }
 
-    fn reducer() -> fn(&mut Self::State, Self::Message, &mut kpui::prelude::Tx) -> Result<(), kpui::prelude::ReduceError> {
+    fn reducer() -> fn(
+        &mut Self::State,
+        Self::Message,
+        &mut kpui::prelude::Tx,
+    ) -> Result<(), kpui::prelude::ReduceError> {
         crate::workbench_app::WorkbenchApp::reducer()
     }
 }

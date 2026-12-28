@@ -3,6 +3,8 @@
 
 //! Clickable statusbar LSP status pill state and concise UI label formatting.
 
+use crate::hub::LspLifecycleState;
+
 /// Semantic status category rendered in the workbench statusbar LSP pill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -17,6 +19,21 @@ pub enum LspPillKind {
     Issues,
     /// Server failed to launch, crashed, or reported a fatal error.
     Fault,
+}
+
+impl LspPillKind {
+    /// Maps a unified lifecycle state onto the compact statusbar pill category.
+    #[must_use]
+    pub const fn from_lifecycle(state: &LspLifecycleState) -> Self {
+        match state {
+            LspLifecycleState::NotInstalled
+            | LspLifecycleState::Stopped
+            | LspLifecycleState::Shutdown => Self::Idle,
+            LspLifecycleState::Starting | LspLifecycleState::Indexing => Self::Indexing,
+            LspLifecycleState::Ready | LspLifecycleState::Busy => Self::Ready,
+            LspLifecycleState::Crashed { .. } => Self::Fault,
+        }
+    }
 }
 
 /// Snapshot inputs used to compute the statusbar LSP pill model.

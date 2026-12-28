@@ -385,7 +385,10 @@ impl LspIntegration {
             .get(&document_id)
             .is_some_and(|doc| doc.opened_on_server);
         let mut opened_on_server = was_open;
-        if self.initialized && !source.is_empty() {
+        if self.initialized
+            && !source.is_empty()
+            && self.session.sync_kind() != kode_lsp::TextDocumentSyncKind::None
+        {
             if !was_open {
                 let params = kode_lsp::DidOpenParams {
                     uri: uri.clone(),

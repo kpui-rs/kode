@@ -3,9 +3,9 @@
 
 //! Session response loop and cancellation cleanup kept separate from the public facade.
 
+use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, MutexGuard, Weak};
-use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -15,7 +15,10 @@ use crate::error::LspError;
 use crate::protocol::{CancelRequestParams, DiagnosticsParams, JsonRpcMessage};
 use crate::stamp::AnalysisStamp;
 
-use super::{DISPATCH_POLL, SessionInner, SessionState, StampedDiagnostics, StampedResponse};
+use super::{
+    ACTIVE_DISPATCH_POLL, IDLE_DISPATCH_WAIT, SessionInner, SessionState, StampedDiagnostics,
+    StampedResponse,
+};
 
 /// Validates that the stamp belongs to this process generation and encoding.
 pub(super) fn validate_stamp_header(
@@ -54,24 +57,62 @@ pub(super) fn validate_current_stamp(
     Ok(())
 }
 
-/// Runs periodic cancellation and deadline cleanup before reading another response.
-pub(super) fn dispatch_loop(session: Weak<SessionInner>) {
+/// Chooses the dispatcher wait: a real deadline when work is pending, otherwise a long idle park.
+///
+/// Pending requests are polled at `ACTIVE_DISPATCH_POLL` so token cancellations and deadlines are
+/// observed promptly; an idle connected session blocks for an hour, which the transport `wake`
+/// call interrupts when a new request arrives or the transport is replaced.
+fn dispatch_wait(state: &SessionState) -> Duration {
+    if state.pending.is_empty() {
+        return IDLE_DISPATCH_WAIT;
+    }
+    let now = Instant::now();
+    state
+        .pending
+        .values()
+        .map(|pending| pending.deadline.saturating_duration_since(now))
+        .min()
+        .unwrap_or(IDLE_DISPATCH_WAIT)
+        .min(ACTIVE_DISPATCH_POLL)
+        .max(Duration::from_millis(1))
+}
+
+/// Runs cancellation and deadline cleanup, then blocks on the transport until work or a wake.
+pub(super) fn dispatch_loop(session: Weak<SessionInner>, wake_rx: Receiver<()>) {
     loop {
         let Some(inner) = session.upgrade() else {
             break;
         };
+        #[cfg(test)]
+        inner
+            .dispatch_wakes
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         sweep_pending(&inner);
-        let (generation, connected) = {
+        let (generation, connected, shutdown, wait) = {
             let state = lock_recover(&inner.state);
-            (state.server_generation, state.connected)
+            (
+                state.server_generation,
+                state.connected,
+                state.shutdown,
+                dispatch_wait(&state),
+            )
         };
-        if !connected {
-            drop(inner);
-            thread::sleep(DISPATCH_POLL);
-            continue;
+        if shutdown {
+            break;
         }
-        let result = inner.client.transport().receive(DISPATCH_POLL);
+        if !connected {
+            // Park without polling until `restart` signals a replacement transport.
+            drop(inner);
+            match wake_rx.recv() {
+                Ok(()) => continue,
+                Err(_) => break,
+            }
+        }
+        let result = inner.client.transport().receive(wait);
         let mut state = lock_recover(&inner.state);
+        if state.shutdown {
+            break;
+        }
         if state.server_generation != generation {
             continue;
         }
@@ -124,7 +165,9 @@ fn handle_server_request(inner: &SessionInner, request: crate::protocol::JsonRpc
         "window/workDoneProgress/create"
         | "client/registerCapability"
         | "client/unregisterCapability" => {
-            let _ = inner.client.send_response(request.id, Some(Value::Null), None);
+            let _ = inner
+                .client
+                .send_response(request.id, Some(Value::Null), None);
         }
         "workspace/configuration" => {
             let count = request
@@ -137,7 +180,9 @@ fn handle_server_request(inner: &SessionInner, request: crate::protocol::JsonRpc
             let _ = inner.client.send_response(request.id, Some(result), None);
         }
         "workspace/workspaceFolders" => {
-            let _ = inner.client.send_response(request.id, Some(Value::Null), None);
+            let _ = inner
+                .client
+                .send_response(request.id, Some(Value::Null), None);
         }
         _ => {
             let _ = inner.client.send_response(
@@ -204,6 +249,7 @@ pub(super) fn cancel_pending(session: &SessionInner, id: RequestId) -> bool {
         CancelRequestParams { id }.to_value().ok(),
     );
     let _ = pending.sender.send(Err(LspError::Cancelled));
+    let _ = session.wake_tx.send(());
     true
 }
 

@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::{
     AnalysisStamp, ChannelPeer, ChannelTransport, DidOpenParams, JsonRpcMessage, JsonRpcResponse,
     LspError, LspSession, PositionEncodingKind, RpcId, StdioTransport, SyncEligibility,
+    TextDocumentSyncKind,
 };
 
 /// Creates a session and fake server pair with independently owned endpoints.
@@ -194,4 +195,60 @@ fn stdio_transport_spawns_and_shuts_down_child() {
     transport.shutdown_bounded(Duration::from_millis(20));
 }
 
+/// Negotiating capabilities records the server sync kind for later document notifications.
+#[test]
+fn initialize_negotiates_document_sync_kind() {
+    let (session, peer) = session_pair();
+    let mut initialize = session
+        .initialize(
+            json!({"capabilities": {}}),
+            Duration::from_secs(2),
+            CancellationToken::default(),
+        )
+        .unwrap_or_else(|error| panic!("initialize failed: {error:?}"));
+    let JsonRpcMessage::Request(request) = receive(&peer) else {
+        panic!("expected initialize request");
+    };
+    peer.send(&response(
+        request
+            .id
+            .request_id()
+            .unwrap_or_else(|| panic!("numeric id expected")),
+        json!({"capabilities": {"positionEncoding": "utf-8", "textDocumentSync": {"change": 2}}}),
+    ))
+    .unwrap_or_else(|error| panic!("initialize response send failed: {error:?}"));
+    let initialized = initialize
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|error| panic!("initialize response failed: {error:?}"));
+    session
+        .accept_initialize_response(&initialized.response)
+        .unwrap_or_else(|error| panic!("capabilities rejected: {error:?}"));
+    assert_eq!(session.sync_kind(), TextDocumentSyncKind::Incremental);
+}
+
+/// Graceful shutdown must reap the owned child tree so no orphan server survives.
+#[cfg(windows)]
+#[test]
+fn stdio_shutdown_reaps_owned_child_tree() {
+    let transport = StdioTransport::spawn(
+        "cmd.exe",
+        &["/d".into(), "/c".into(), "ping -n 30 127.0.0.1 >nul".into()],
+    )
+    .unwrap_or_else(|error| panic!("stdio child spawn failed: {error:?}"));
+    let pid = transport
+        .child_pid()
+        .unwrap_or_else(|| panic!("child pid missing"));
+    transport.shutdown_bounded(Duration::from_millis(50));
+    let output = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .unwrap_or_else(|error| panic!("tasklist failed: {error}"));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !text.contains(&pid.to_string()),
+        "owned child survived shutdown: {text}"
+    );
+}
+
 mod failures;
+mod idle;

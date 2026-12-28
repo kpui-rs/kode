@@ -9,9 +9,13 @@ use std::sync::{
     Arc,
     mpsc::{self, Receiver, TryRecvError},
 };
+use std::time::{Duration, Instant};
 
 use kode_core::workbench::{JsonValue, JsoncParser, workspace_settings_path};
-use kode_lsp::{DiscoverySource, LspServerConfig, builtin_server_configs, discover_lsp_servers};
+use kode_lsp::{
+    DiscoverySource, LspLifecycleState, LspServerConfig, builtin_server_configs,
+    discover_lsp_servers,
+};
 
 use super::KodeWorkbench;
 use crate::workbench_app::lsp::{LspIntegration, LspServerStatus};
@@ -23,6 +27,8 @@ pub(super) struct AutoLspState {
     user_settings: String,
     attempted: Option<(PathBuf, String)>,
     pending: Option<PendingLaunch>,
+    crash_attempts: usize,
+    retry_at: Option<Instant>,
     #[cfg(test)]
     test_enabled: bool,
 }
@@ -49,6 +55,8 @@ impl Default for AutoLspState {
             user_settings: String::new(),
             attempted: None,
             pending: None,
+            crash_attempts: 0,
+            retry_at: None,
             #[cfg(test)]
             test_enabled: false,
         }
@@ -73,15 +81,50 @@ impl KodeWorkbench {
         self.lsp_auto.enabled = enabled;
         self.lsp_auto.user_settings = source;
         self.lsp_auto.attempted = None;
+        self.lsp_auto.crash_attempts = 0;
+        self.lsp_auto.retry_at = None;
     }
 
     /// Applies the current enabled preference and permits a fresh attempt when re-enabled.
     pub(super) fn set_lsp_auto_enabled(&mut self, enabled: bool) {
         self.lsp_auto.enabled = enabled;
         self.lsp_auto.attempted = None;
+        self.lsp_auto.crash_attempts = 0;
+        self.lsp_auto.retry_at = None;
         if !enabled && let Some(pending) = &self.lsp_auto.pending {
             pending.cancelled.store(true, Ordering::Release);
         }
+    }
+
+    /// Clears crash backoff and requests a fresh launch after a user-initiated Restart.
+    #[allow(dead_code, reason = "Wired to the status details Restart action")]
+    pub(crate) fn restart_lsp(&mut self) {
+        self.lsp_auto.crash_attempts = 0;
+        self.lsp_auto.retry_at = None;
+        self.lsp_auto.attempted = None;
+        self.lsp.set_lifecycle(LspLifecycleState::Stopped);
+        self.request_lsp_auto_start();
+        self.notify_wake();
+    }
+
+    /// Schedules an exponential-backoff restart after an unexpected server crash.
+    fn schedule_lsp_crash_retry(&mut self) {
+        let attempt = self.lsp_auto.crash_attempts.saturating_add(1);
+        self.lsp_auto.crash_attempts = attempt;
+        self.lsp_auto.attempted = None;
+        if attempt > kode_lsp::MAX_CRASH_RETRIES {
+            self.lsp.set_lifecycle(LspLifecycleState::Stopped);
+            self.lsp_auto.retry_at = None;
+            self.push_service_error(
+                "Language server crashed repeatedly; use Restart to try again".to_owned(),
+            );
+            return;
+        }
+        let delay_ms = kode_lsp::CRASH_BACKOFF_MS
+            .get(attempt.saturating_sub(1))
+            .copied()
+            .unwrap_or(5_000);
+        self.lsp_auto.retry_at = Some(Instant::now() + Duration::from_millis(delay_ms));
     }
 
     /// Retains user preferences when a workspace switch replaces the controller.
@@ -101,6 +144,12 @@ impl KodeWorkbench {
         }
         if !self.lsp_auto.enabled || self.wake.is_none() {
             return;
+        }
+        if let Some(retry_at) = self.lsp_auto.retry_at {
+            if Instant::now() < retry_at {
+                return;
+            }
+            self.lsp_auto.retry_at = None;
         }
         let identity = self.lsp_identity();
         if let Some(pending) = &self.lsp_auto.pending {
@@ -168,6 +217,20 @@ impl KodeWorkbench {
 
     /// Publishes only a result for the still-active workspace and language, then synchronizes its tab.
     pub(super) fn poll_lsp_auto_start(&mut self) -> bool {
+        if self.lsp.poll_idle_shutdown(Instant::now()) {
+            self.lsp_auto.attempted = None;
+            return true;
+        }
+        if self.lsp.observe_session() {
+            self.schedule_lsp_crash_retry();
+            return true;
+        }
+        if let Some(retry_at) = self.lsp_auto.retry_at
+            && Instant::now() >= retry_at
+        {
+            self.lsp_auto.retry_at = None;
+            self.request_lsp_auto_start();
+        }
         let result = match self
             .lsp_auto
             .pending
@@ -202,13 +265,18 @@ impl KodeWorkbench {
                 if let Some(wake) = self.wake.clone() {
                     integration.set_wake_handle(wake);
                 }
+                self.lsp_auto.crash_attempts = 0;
+                self.lsp_auto.retry_at = None;
                 self.lsp.stop_external_server();
                 self.lsp = integration;
                 self.sync_active_doc_to_lsp();
             }
-            Ok(None) => return true,
+            Ok(None) => {
+                self.lsp.note_missing(&result.identity.1);
+                return true;
+            }
             Err(error) => {
-                self.lsp.status = LspServerStatus::Failed(error.clone());
+                self.lsp.note_failure(&result.identity.1, &error);
                 self.push_service_error(error);
             }
         }
@@ -224,7 +292,56 @@ impl KodeWorkbench {
     }
 }
 
-/// Resolves configured candidates first and starts a matching server using direct arguments.
+/// Resolves the highest-precedence server for one language: user, project, then PATH discovery.
+fn resolve_language_server(
+    root: &Path,
+    language: &str,
+    user_source: &str,
+) -> Option<kode_lsp::DiscoveredServer> {
+    let mut claimed: Vec<String> = Vec::new();
+    let mut configured: Vec<LspServerConfig> = Vec::new();
+    if let Some((servers, names)) = parse_server_settings(user_source, root) {
+        configured.extend(servers);
+        claimed.extend(names);
+    }
+    let workspace_file = workspace_settings_path(root);
+    if let Some(source) = std::fs::metadata(&workspace_file)
+        .ok()
+        .filter(|metadata| metadata.is_file() && metadata.len() <= 2 * 1024 * 1024)
+        .and_then(|_| std::fs::read_to_string(&workspace_file).ok())
+        && let Some((servers, names)) = parse_server_settings(&source, root)
+    {
+        for server in servers {
+            if !claimed.contains(&server.server_name) {
+                claimed.push(server.server_name.clone());
+                configured.push(server);
+            }
+        }
+        for name in names {
+            if !claimed.contains(&name) {
+                claimed.push(name);
+            }
+        }
+    }
+    for builtin in builtin_server_configs() {
+        if !claimed.contains(&builtin.server_name) {
+            configured.push(builtin);
+        }
+    }
+    discover_lsp_servers(&configured)
+        .into_iter()
+        .find(|server| {
+            (!claimed.contains(&server.server_name)
+                || server.source == DiscoverySource::ConfigOverride)
+                && (server.languages.is_empty()
+                    || server
+                        .languages
+                        .iter()
+                        .any(|item| item.eq_ignore_ascii_case(language)))
+        })
+}
+
+/// Resolves a matching server and starts it using direct arguments without a shell.
 fn launch_for_language(
     root: &Path,
     language: &str,
@@ -234,47 +351,18 @@ fn launch_for_language(
     if cancelled.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let workspace_file = workspace_settings_path(root);
-    let workspace_source = std::fs::metadata(&workspace_file)
-        .ok()
-        .filter(|metadata| metadata.is_file() && metadata.len() <= 2 * 1024 * 1024)
-        .and_then(|_| std::fs::read_to_string(&workspace_file).ok());
-    let (mut configured, claimed_names) = workspace_source
-        .as_deref()
-        .and_then(|source| parse_server_settings(source, root))
-        .or_else(|| parse_server_settings(user_source, root))
-        .unwrap_or_default();
-    let enabled_names: Vec<String> = configured
-        .iter()
-        .map(|server| server.server_name.clone())
-        .collect();
-    configured.extend(
-        builtin_server_configs()
-            .into_iter()
-            .filter(|server| !claimed_names.contains(&server.server_name)),
-    );
-    let server = discover_lsp_servers(&configured)
-        .into_iter()
-        .find(|server| {
-            (!claimed_names.contains(&server.server_name)
-                || (server.source == DiscoverySource::ConfigOverride
-                    && enabled_names.contains(&server.server_name)))
-                && (server.languages.is_empty()
-                    || server
-                        .languages
-                        .iter()
-                        .any(|item| item.eq_ignore_ascii_case(language)))
-        });
-    let Some(server) = server else {
+    let Some(server) = resolve_language_server(root, language, user_source) else {
         return Ok(None);
     };
     if cancelled.load(Ordering::Acquire) {
         return Ok(None);
     }
     let mut integration = LspIntegration::new()?;
-    integration.start_external_server_in_dir(
+    integration.set_language(language);
+    integration.start_external_server_in_dir_with_markers(
         &server.resolved_path.to_string_lossy(),
         &server.args,
+        &server.root_markers,
         Some(root),
     )?;
     if cancelled.load(Ordering::Acquire) {
@@ -308,7 +396,10 @@ fn parse_server_settings(source: &str, root: &Path) -> Option<(Vec<LspServerConf
             continue;
         };
         claimed.push(name.to_owned());
-        if entry.get("autoStart").is_some_and(|value| value.as_bool() != Some(true)) {
+        if entry
+            .get("autoStart")
+            .is_some_and(|value| value.as_bool() != Some(true))
+        {
             continue;
         }
         let Some(executable) = executable else {
@@ -323,6 +414,13 @@ fn parse_server_settings(source: &str, root: &Path) -> Option<(Vec<LspServerConf
         ) else {
             continue;
         };
+        let Some(root_markers) = string_array(
+            entry
+                .get("rootMarkers")
+                .or_else(|| entry.get("root_markers")),
+        ) else {
+            continue;
+        };
         let path = Path::new(executable);
         let program = if !path.is_absolute() && executable.contains(['/', '\\']) {
             root.join(path).to_string_lossy().into_owned()
@@ -332,7 +430,8 @@ fn parse_server_settings(source: &str, root: &Path) -> Option<(Vec<LspServerConf
         out.push(
             LspServerConfig::new(name, program)
                 .with_args(args)
-                .with_languages(languages),
+                .with_languages(languages)
+                .with_root_markers(root_markers),
         );
     }
     Some((out, claimed))
@@ -358,134 +457,4 @@ fn string_array(value: Option<&JsonValue>) -> Option<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn server_settings_preserve_argument_boundaries_and_workspace_relative_paths() {
-        let root = Path::new("workspace");
-        let source = r#"{ // Comments and trailing commas are accepted.
-            "lsp.servers": [{"id":"custom", "executable":"./bin/lsp", "args":["--stdio", "a; b"], "languages":["rust"]},],
-        }"#;
-        let (servers, claimed) =
-            parse_server_settings(source, root).unwrap_or_else(|| panic!("server settings failed"));
-        assert_eq!(claimed, ["custom"]);
-        assert_eq!(servers.len(), 1);
-        assert_eq!(
-            servers[0].executable,
-            root.join("./bin/lsp").to_string_lossy()
-        );
-        assert_eq!(servers[0].args, ["--stdio", "a; b"]);
-        assert_eq!(servers[0].languages, ["rust"]);
-        assert!(parse_server_settings("{bad", root).is_none());
-    }
-
-    /// An explicitly disabled or invalid server must not fall back to a same-named PATH binary.
-    #[test]
-    fn disabled_and_invalid_servers_do_not_fall_back_to_path() {
-        let root = std::env::temp_dir();
-        for entry in [
-            r#"{"name":"rust-analyzer","executable":"missing-kode-lsp","autoStart":false}"#,
-            r#"{"name":"rust-analyzer","executable":"missing-kode-lsp","args":[3]}"#,
-        ] {
-            let source = format!(r#"{{"lsp.servers":[{entry}]}}"#);
-            let result = launch_for_language(&root, "rust", &source, &AtomicBool::new(false));
-            assert!(matches!(result, Ok(None)), "unexpected fallback: {result:?}");
-        }
-    }
-
-    /// Compiles a real executable fixture to exercise the shell-free process boundary.
-    fn compile_mock_server(root: &Path) -> PathBuf {
-        let executable = root.join(if cfg!(windows) {
-            "mock-lsp.exe"
-        } else {
-            "mock-lsp"
-        });
-        let mock_source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/workbench_app/controller/lsp_auto/mock_server.rs");
-        let compiled = std::process::Command::new("rustc")
-            .arg("--edition=2024")
-            .arg(mock_source)
-            .arg("-o")
-            .arg(&executable)
-            .output()
-            .unwrap_or_else(|error| panic!("rustc: {error}"));
-        assert!(
-            compiled.status.success(),
-            "mock server compile failed: {}",
-            String::from_utf8_lossy(&compiled.stderr)
-        );
-        executable
-    }
-
-    /// Exercises the real background launch, JSON-RPC handshake, and document synchronization.
-    #[test]
-    fn configured_server_starts_without_prompt_and_receives_literal_arguments() {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos());
-        let root =
-            std::env::temp_dir().join(format!("kode-auto-lsp-{}-{nonce}", std::process::id()));
-        std::fs::create_dir_all(root.join("src")).unwrap_or_else(|error| panic!("mkdir: {error}"));
-        std::fs::write(root.join("src/main.rs"), "fn main() {}\n")
-            .unwrap_or_else(|error| panic!("source: {error}"));
-        std::fs::write(
-            root.join("Cargo.toml"),
-            "[package]\nname='fixture'\nversion='0.1.0'\nedition='2021'\n",
-        )
-        .unwrap_or_else(|error| panic!("manifest: {error}"));
-        let executable = compile_mock_server(&root);
-        let marker = root.join("arguments.txt");
-        let json_path = |path: &Path| {
-            path.to_string_lossy()
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-        };
-        let source = format!(
-            r#"{{"lsp.servers":[{{"name":"fixture","executable":"{}","args":["{}","literal; still-one-arg"],"languages":["rust"]}}]}}"#,
-            json_path(&executable),
-            json_path(&marker)
-        );
-        let mut workbench =
-            KodeWorkbench::new(&root).unwrap_or_else(|error| panic!("workbench: {error}"));
-        workbench.configure_lsp_auto_start(true, source);
-        workbench.lsp_auto.test_enabled = true;
-        workbench.set_wake_handle(crate::fixture::host::AsyncWakeHandle::default());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        while std::time::Instant::now() < deadline {
-            let _ = workbench.poll_async_services();
-            if workbench.lsp_is_running()
-                && std::fs::read_to_string(&marker).is_ok_and(|value| value.contains("didOpen"))
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(
-            workbench.lsp_is_running(),
-            "server did not initialize: {:?}",
-            workbench.lsp.server_status()
-        );
-        assert_eq!(
-            std::fs::read_to_string(&marker).unwrap_or_default(),
-            "literal; still-one-arg\ndidOpen"
-        );
-        workbench.set_lsp_enabled(false);
-        assert!(!workbench.lsp_is_running());
-        workbench.set_lsp_enabled(true);
-        assert!(workbench.lsp_auto.pending.is_some());
-        workbench.set_lsp_enabled(false);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        while workbench.lsp_auto.pending.is_some() && std::time::Instant::now() < deadline {
-            let _ = workbench.poll_async_services();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(
-            workbench.lsp_auto.pending.is_none(),
-            "cancelled launch did not finish"
-        );
-        assert!(!workbench.lsp_is_running());
-        drop(workbench);
-        let _ = std::fs::remove_dir_all(root);
-    }
-}
+mod tests;

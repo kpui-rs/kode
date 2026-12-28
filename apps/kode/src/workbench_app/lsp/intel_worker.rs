@@ -105,15 +105,18 @@ impl LspIntegration {
     }
 }
 
-/// Walks up ancestor directories to find a `Cargo.toml` / `rust-project.json` root.
+/// Walks up ancestor directories to find a directory containing one of the server's root markers.
 pub(super) fn resolve_lsp_workspace_root(
     workspace_root: Option<&Path>,
     active_file: Option<&Path>,
+    root_markers: &[String],
 ) -> Option<PathBuf> {
     let start = active_file.and_then(Path::parent).or(workspace_root)?;
-    for dir in start.ancestors() {
-        if dir.join("Cargo.toml").is_file() || dir.join("rust-project.json").is_file() {
-            return Some(dir.to_path_buf());
+    if !root_markers.is_empty() {
+        for dir in start.ancestors() {
+            if root_markers.iter().any(|marker| dir.join(marker).exists()) {
+                return Some(dir.to_path_buf());
+            }
         }
     }
     workspace_root.map(Path::to_path_buf)

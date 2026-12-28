@@ -59,27 +59,61 @@ impl LspHubKey {
     }
 }
 
-/// Server lifecycle state machine matching `kode/09` §5.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Server lifecycle state machine matching the E5 unified status vocabulary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LspLifecycleState {
-    /// Discovered or registered, handshake not started.
-    Uninitialized,
-    /// `initialize` sent, awaiting `ServerCapabilities` and `initialized` ack.
-    Initializing,
+    /// No language server candidate was found for the active language.
+    NotInstalled,
+    /// Installed but no process is running (idle or explicitly stopped).
+    Stopped,
+    /// Process spawned; `initialize` handshake in progress.
+    Starting,
+    /// Handshake complete; the server is indexing the workspace.
+    Indexing,
     /// Handshake complete; ready for document sync and feature requests.
     Ready,
-    /// Server exited unexpectedly; waiting for exponential backoff restart.
-    Restarting {
-        /// 1-based restart attempt index (`1..=3`).
+    /// Ready but currently executing a user-visible feature request.
+    Busy,
+    /// Server exited unexpectedly; 1-based `attempt` counts the retries consumed.
+    Crashed {
+        /// 1-based crash restart attempt index (`1..=MAX_CRASH_RETRIES`).
         attempt: usize,
     },
-    /// Exhausted crash retries or failed handshake.
-    Failed {
-        /// Diagnostic failure description.
-        reason: String,
-    },
     /// Graceful `shutdown -> exit` in progress or completed.
-    ShuttingDown,
+    Shutdown,
+}
+
+impl LspLifecycleState {
+    /// Returns whether the server currently owns a live process.
+    #[must_use]
+    pub const fn is_running(&self) -> bool {
+        matches!(
+            self,
+            Self::Starting | Self::Indexing | Self::Ready | Self::Busy
+        )
+    }
+
+    /// Returns the concise statusbar label key for this state.
+    #[must_use]
+    pub const fn status_label_key(&self) -> &'static str {
+        match self {
+            Self::NotInstalled | Self::Stopped | Self::Shutdown => "statusbar-lsp-idle",
+            Self::Starting | Self::Indexing => "statusbar-lsp-indexing",
+            Self::Ready | Self::Busy => "statusbar-lsp-ready",
+            Self::Crashed { .. } => "statusbar-lsp-fault",
+        }
+    }
+
+    /// Returns the tooltip key shown when the user opens status details.
+    #[must_use]
+    pub const fn status_tooltip_key(&self) -> &'static str {
+        match self {
+            Self::NotInstalled | Self::Stopped | Self::Shutdown => "statusbar-lsp-idle-tip",
+            Self::Starting | Self::Indexing => "statusbar-lsp-indexing-tip",
+            Self::Ready | Self::Busy => "statusbar-lsp-ready-tip",
+            Self::Crashed { .. } => "statusbar-lsp-fault-tip",
+        }
+    }
 }
 
 /// Negotiated document synchronization mode.
@@ -237,7 +271,7 @@ impl LspHub {
             env_pairs,
         );
         let entry = self.entries.entry(key.clone()).or_insert(HubEntry {
-            state: LspLifecycleState::Uninitialized,
+            state: LspLifecycleState::Stopped,
             ref_count: 0,
             idle_since: None,
             crash_attempts: 0,
@@ -283,19 +317,31 @@ impl LspHub {
             return CrashDecision::Exhausted;
         };
         if entry.crash_attempts >= MAX_CRASH_RETRIES {
-            entry.state = LspLifecycleState::Failed {
-                reason: String::from("LSP server exceeded maximum crash restarts"),
-            };
+            entry.state = LspLifecycleState::Stopped;
             return CrashDecision::Exhausted;
         }
         let delay = Duration::from_millis(CRASH_BACKOFF_MS[entry.crash_attempts]);
         entry.crash_attempts += 1;
-        entry.state = LspLifecycleState::Restarting {
+        entry.state = LspLifecycleState::Crashed {
             attempt: entry.crash_attempts,
         };
         CrashDecision::RetryAfter {
             attempt: entry.crash_attempts,
             delay,
+        }
+    }
+
+    /// Overwrites the lifecycle state for one pooled entry (used by crash recovery drivers).
+    pub fn set_state(&mut self, key: &LspHubKey, state: LspLifecycleState) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.state = state;
+        }
+    }
+
+    /// Clears recorded crash retries after a successful restart.
+    pub fn reset_crashes(&mut self, key: &LspHubKey) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.crash_attempts = 0;
         }
     }
 

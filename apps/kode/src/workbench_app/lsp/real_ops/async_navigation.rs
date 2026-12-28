@@ -260,7 +260,9 @@ impl LspIntegration {
         kind: Option<NavigationKind>,
     ) -> Result<InteractionFence, String> {
         if !self.is_external_running() {
-            return Err(tr("dialog-lsp-no-server"));
+            return Err(self
+                .missing_server_hint()
+                .unwrap_or_else(|| tr("dialog-lsp-no-server")));
         }
         self.flush_pending_sync()?;
         let doc = self
