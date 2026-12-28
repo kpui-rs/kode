@@ -470,7 +470,7 @@ impl GitLogController {
         out
     }
 
-    /// Waits deterministically for all in-flight async Git jobs to complete (test-only helper).
+    /// Waits for all in-flight Git jobs; explicit flags gate idle since `active_jobs` saturates.
     #[cfg(test)]
     pub(crate) fn drain_async_git_until_idle(
         &mut self,
@@ -482,7 +482,15 @@ impl GitLogController {
             let step = self.poll_async_git();
             combined.changed |= step.changed;
             combined.refresh_panel |= step.refresh_panel;
-            if self.async_git.active_jobs == 0 || Instant::now() >= deadline {
+            let g = &self.async_git;
+            let outstanding = g.active_jobs > 0
+                || g.initial_load_in_flight
+                || g.head_msg_in_flight
+                || g.merged_in_flight
+                || g.fetch_in_flight
+                || g.load_more_in_flight.is_some()
+                || g.diff_extras_in_flight.is_some();
+            if !outstanding || Instant::now() >= deadline {
                 return combined;
             }
             std::thread::yield_now();

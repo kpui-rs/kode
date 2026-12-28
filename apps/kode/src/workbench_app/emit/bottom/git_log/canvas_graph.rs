@@ -19,16 +19,7 @@ use crate::workbench_app::chrome::tokens::{
     GRAPH_MERGE_RING_GAP_PX as MERGE_RING_GAP_PX,
 };
 
-const IDEA_LANE_PALETTE: [Color; 6] = [
-    Color::from_rgba8_unpremultiplied(0x5B, 0x8F, 0xF9, 0xFF),
-    Color::from_rgba8_unpremultiplied(0x9B, 0x7B, 0xF7, 0xFF),
-    Color::from_rgba8_unpremultiplied(0x52, 0xB7, 0x88, 0xFF),
-    Color::from_rgba8_unpremultiplied(0xE0, 0xA4, 0x58, 0xFF),
-    Color::from_rgba8_unpremultiplied(0xE0, 0x6C, 0x75, 0xFF),
-    Color::from_rgba8_unpremultiplied(0x56, 0xB6, 0xC2, 0xFF),
-];
-
-/// Returns the existing theme palette color used by retained `CanvasPath` APIs.
+/// Returns one of the theme's ten graph lane colors for the live Git Log canvas.
 #[must_use]
 pub(crate) fn lane_color(lane_index: u8, is_dark: bool, alpha: f32) -> Color {
     let table = if is_dark {
@@ -37,13 +28,6 @@ pub(crate) fn lane_color(lane_index: u8, is_dark: bool, alpha: f32) -> Color {
         crate::theme::kode_theme_presets::lanes_light()
     };
     let base = table[(lane_index as usize) % MAX_VISIBLE_LANES];
-    kpui::kit::with_alpha(base, alpha.clamp(0.0, 1.0))
-}
-
-/// Returns one of the six IDEA New UI lane colors for the live Git Log canvas.
-#[must_use]
-pub(crate) fn idea_lane_color(lane_index: u8, alpha: f32) -> Color {
-    let base = IDEA_LANE_PALETTE[(lane_index as usize) % IDEA_LANE_PALETTE.len()];
     kpui::kit::with_alpha(base, alpha.clamp(0.0, 1.0))
 }
 
@@ -226,14 +210,18 @@ fn build_row_vector_commands_with_head(
     marker: RowNodeStyle,
 ) -> Vec<VectorCommand> {
     let mut commands = Vec::with_capacity(layout.edges.len() + layout.incoming_lanes.len() + 3);
-    append_incoming_rails(layout, &mut commands);
-    append_outgoing_edges(layout, &mut commands);
+    append_incoming_rails(layout, opts.is_dark, &mut commands);
+    append_outgoing_edges(layout, opts.is_dark, &mut commands);
     append_commit_marker(layout, opts, marker, &mut commands);
     commands
 }
 
 /// Emits vertical pass-through rails for lanes that continue through the row.
-fn append_incoming_rails(layout: &GraphRowLayout, commands: &mut Vec<VectorCommand>) {
+fn append_incoming_rails(
+    layout: &GraphRowLayout,
+    is_dark: bool,
+    commands: &mut Vec<VectorCommand>,
+) {
     for &lane in &layout.incoming_lanes {
         let x = (f32::from(lane) + 0.5) * LANE_WIDTH_PX;
         let to_y = if layout.outgoing_lanes.contains(&lane) {
@@ -245,15 +233,19 @@ fn append_incoming_rails(layout: &GraphRowLayout, commands: &mut Vec<VectorComma
             from: Point::new(Px(x), Px(0.0)),
             to: Point::new(Px(x), Px(to_y)),
             stroke_width: EDGE_STROKE_PX,
-            color: idea_lane_color(lane, 0.9),
+            color: lane_color(lane, is_dark, 0.9),
         });
     }
 }
 
 /// Emits straight or cubic branch edges in slot-local coordinates.
-fn append_outgoing_edges(layout: &GraphRowLayout, commands: &mut Vec<VectorCommand>) {
+fn append_outgoing_edges(
+    layout: &GraphRowLayout,
+    is_dark: bool,
+    commands: &mut Vec<VectorCommand>,
+) {
     for edge in &layout.edges {
-        let color = idea_lane_color(edge.color_index, 1.0);
+        let color = lane_color(edge.color_index, is_dark, 1.0);
         let x1 = (f32::from(edge.from_lane) + 0.5) * LANE_WIDTH_PX;
         let x2 = (f32::from(edge.to_lane) + 0.5) * LANE_WIDTH_PX;
         let y1 = ROW_HEIGHT_PX * 0.5;
@@ -285,7 +277,7 @@ fn append_commit_marker(
 ) {
     let cx = (f32::from(layout.node_lane) + 0.5) * LANE_WIDTH_PX;
     let cy = ROW_HEIGHT_PX * 0.5;
-    let color = idea_lane_color(layout.color_index, 1.0);
+    let color = lane_color(layout.color_index, opts.is_dark, 1.0);
     if marker.is_head {
         append_head_marker(cx, cy, color, commands);
     } else if opts.is_merge_commit {
