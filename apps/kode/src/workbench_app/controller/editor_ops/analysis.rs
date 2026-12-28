@@ -7,18 +7,63 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use kode_buffer::{ByteOffset, TextBuffer};
-use kode_core::services::DocumentId;
+use kode_core::services::{DocumentId, DocumentRegistry};
 
 use super::super::KodeWorkbench;
-use crate::workbench_app::editor::{ANALYSIS_DEBOUNCE, EditDelta};
+use crate::workbench_app::editor::{ANALYSIS_DEBOUNCE, EditDelta, EditorComposition};
 
+#[cfg(test)]
+mod a3_edge_tests;
+#[cfg(test)]
+mod a3_replace_tests;
+#[cfg(test)]
+mod a3_session_tests;
+#[cfg(test)]
+mod a3_tests;
 #[cfg(test)]
 mod analysis_tests;
 use crate::workbench_app::lsp::LspIntegration;
 
+/// Builds the first editor and language projections from the registry-owned welcome document.
+pub(crate) fn refresh_initial_document(
+    registry: &DocumentRegistry,
+    editor: &mut EditorComposition,
+    lsp: &mut LspIntegration,
+) -> Result<(), String> {
+    let tab = registry
+        .active_document()
+        .ok_or_else(|| "welcome document is unavailable".to_owned())?;
+    let document_id = tab.document_id();
+    let line_count = tab.buffer().line_count();
+    let active_view = registry.active_view();
+    let bindings: Vec<_> = active_view
+        .into_iter()
+        .map(|view_id| (view_id, document_id, line_count))
+        .collect();
+    editor.sync_views(&bindings, active_view);
+    editor.replace_document(tab)?;
+    lsp.refresh_stamp(tab.buffer(), editor.grammar_generation())
+        .map(|_| ())
+}
+
 impl KodeWorkbench {
+    /// Synchronizes per-view fold bindings and the active document with the registry.
+    pub(crate) fn sync_editor_views(&mut self) {
+        let active = self.registry.active_view();
+        let mut bindings = Vec::new();
+        for entry in self.registry.documents() {
+            let document_id = entry.document_id();
+            let line_count = entry.buffer().line_count();
+            for view_id in self.registry.views_for_document(document_id) {
+                bindings.push((view_id, document_id, line_count));
+            }
+        }
+        self.editor.sync_views(&bindings, active);
+    }
+
     /// Submits a debounced background snapshot job instead of reading full text on the UI thread.
     pub(crate) fn request_analysis(&mut self, document_id: DocumentId) {
+        self.sync_editor_views();
         let Some(tab) = self.registry.document(document_id) else {
             return;
         };
@@ -32,6 +77,7 @@ impl KodeWorkbench {
         let Some(document_id) = self.registry.active_document_id() else {
             return false;
         };
+        self.sync_editor_views();
         let Some(tab) = self.registry.document(document_id) else {
             return false;
         };
@@ -45,20 +91,81 @@ impl KodeWorkbench {
         let keep: BTreeSet<DocumentId> = self
             .registry
             .documents()
+            .filter(|entry| entry.view_count() > 0)
             .map(|entry| entry.document_id())
             .collect();
         self.editor.cancel_missing_analysis(&keep);
-        let Some(document_id) = self.registry.active_document_id() else {
-            let published = self.editor.poll_analysis_without_document();
-            self.record_analysis_issue();
-            return published;
-        };
-        let Some(tab) = self.registry.document(document_id) else {
-            return false;
-        };
-        let published = self.editor.poll_analysis(tab);
+        self.sync_editor_views();
+        let active_tab = self
+            .registry
+            .active_document_id()
+            .and_then(|document_id| self.registry.document(document_id));
+        let published = self.editor.poll_analysis(active_tab);
         self.record_analysis_issue();
+        let resubmit: Vec<DocumentId> = keep
+            .iter()
+            .copied()
+            .filter(|document_id| self.editor.document_needs_submission(*document_id))
+            .collect();
+        for document_id in resubmit {
+            self.request_analysis(document_id);
+        }
         published
+    }
+
+    /// Refreshes the active document from the cached analysis entry or queues a new job.
+    pub(crate) fn refresh_active_document(&mut self) -> Result<(), String> {
+        self.refresh_active_document_with_git(true)
+    }
+
+    /// Refreshes editor, LSP, and explicit Git projections after an open or view switch.
+    pub(crate) fn refresh_active_document_with_git(
+        &mut self,
+        sync_git: bool,
+    ) -> Result<(), String> {
+        self.sync_editor_views();
+        let Some(document_id) = self.registry.active_document_id() else {
+            self.editor.clear();
+            self.lsp.clear_stamp();
+            return Ok(());
+        };
+        {
+            let tab = self
+                .registry
+                .document(document_id)
+                .ok_or_else(|| "active document state is unavailable".to_string())?;
+            let _ = self
+                .editor
+                .ensure_analysis(tab, Some(ANALYSIS_DEBOUNCE), Instant::now());
+            let grammar_generation = self.editor.grammar_generation();
+            self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
+        }
+        if sync_git {
+            self.refresh_git_document(document_id);
+        } else {
+            self.git_refresh_dirty = true;
+        }
+        Ok(())
+    }
+
+    /// Replaces the active document's analysis after encoding metadata or draft restoration.
+    pub(crate) fn replace_active_document_analysis(&mut self) -> Result<(), String> {
+        self.sync_editor_views();
+        let Some(document_id) = self.registry.active_document_id() else {
+            self.editor.clear();
+            self.lsp.clear_stamp();
+            return Ok(());
+        };
+        {
+            let tab = self
+                .registry
+                .document(document_id)
+                .ok_or_else(|| "active document state is unavailable".to_string())?;
+            self.editor.replace_document(tab)?;
+            let grammar_generation = self.editor.grammar_generation();
+            self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
+        }
+        Ok(())
     }
 
     /// Injects a background worker panic for graceful degradation regression coverage.
@@ -128,7 +235,16 @@ impl KodeWorkbench {
                         restore.forward_deltas.clone()
                     };
                     if !deltas.is_empty() {
-                        self.editor.apply_edit_deltas(&deltas);
+                        let revision = tab.buffer().revision().raw();
+                        let content_generation = tab.buffer().source_generation().raw();
+                        let line_count = tab.buffer().line_count();
+                        self.editor.apply_edit_deltas(
+                            document_id,
+                            &deltas,
+                            revision,
+                            content_generation,
+                            line_count,
+                        );
                         let grammar_generation = self.editor.grammar_generation();
                         sync_lsp_after_history_deltas(
                             &mut self.lsp,
@@ -138,13 +254,13 @@ impl KodeWorkbench {
                         )?;
                         (Some(restore), true)
                     } else {
-                        self.editor.refresh(tab)?;
+                        self.editor.replace_document(tab)?;
                         let grammar_generation = self.editor.grammar_generation();
                         self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
                         (Some(restore), false)
                     }
                 } else {
-                    self.editor.refresh(tab)?;
+                    self.editor.replace_document(tab)?;
                     let grammar_generation = self.editor.grammar_generation();
                     self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
                     (None, false)

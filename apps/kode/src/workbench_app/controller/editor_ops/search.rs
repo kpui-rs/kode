@@ -11,7 +11,6 @@ pub(super) use super::search_scan::collect_bounded_matches;
 use super::search_scan::collect_matches_with_options;
 #[cfg(test)]
 pub(super) use super::search_scan::word_range_at;
-use crate::workbench_app::editor::EditDelta;
 use crate::workbench_app::i18n::tr;
 
 /// Search matching flags shared by inline Find & Replace controller APIs.
@@ -288,6 +287,7 @@ impl KodeWorkbench {
         first_start: u64,
         last_end: u64,
     ) -> Result<(), String> {
+        self.sync_editor_views();
         let before_offset = self.active_view_state().offset;
         let before_views = self.capture_views_for_document(document_id);
         let (next_offset, file_backed, prev_depth, reset_history, old_len, new_len, deltas) = {
@@ -297,39 +297,9 @@ impl KodeWorkbench {
                 .ok_or_else(|| "active document state is unavailable".to_string())?;
             let buffer = tab.buffer_mut();
             let old_len = buffer.len();
-            let old_total_lines = buffer.line_count();
-            // Buffer applies edits in descending byte order; build matching sequential deltas
-            // so folding/outline are shifted once in the same coordinate order.
             let mut ordered = edits.clone();
             ordered.sort_by_key(|right| std::cmp::Reverse(right.start().0));
-            let mut running_total = old_total_lines;
-            let mut deltas = Vec::with_capacity(ordered.len());
-            for edit in &ordered {
-                let old_start_line = buffer
-                    .offset_to_line_col(edit.start())
-                    .map_or(0, |position| position.line);
-                let old_end_line = buffer
-                    .offset_to_line_col(edit.end())
-                    .map_or(0, |position| position.line)
-                    .saturating_add(1);
-                let inserted_lines =
-                    (edit.replacement().matches('\n').count() as u64).saturating_add(1);
-                let removed = old_end_line.saturating_sub(old_start_line);
-                running_total = running_total
-                    .saturating_add(inserted_lines)
-                    .saturating_sub(removed);
-                deltas.push(EditDelta::from_parts(
-                    old_start_line,
-                    old_end_line,
-                    inserted_lines,
-                    running_total,
-                    edit.start().0,
-                    edit.end().0,
-                    edit.start()
-                        .0
-                        .saturating_add(edit.replacement().len() as u64),
-                ));
-            }
+            let mut deltas = crate::workbench_app::editor::deltas_for_edits(buffer, &edits);
             let entry = self.undo_history.entry(document_id).or_default();
             entry.tree.break_coalescing();
             let prev_depth = entry.tree.undo_depth();
@@ -352,7 +322,16 @@ impl KodeWorkbench {
             if let Some(last) = deltas.last_mut() {
                 last.new_total_lines = buffer.line_count();
             }
-            self.editor.apply_edit_deltas(&deltas);
+            let revision = buffer.revision().raw();
+            let content_generation = buffer.source_generation().raw();
+            let line_count = buffer.line_count();
+            self.editor.apply_edit_deltas(
+                document_id,
+                &deltas,
+                revision,
+                content_generation,
+                line_count,
+            );
             for edit in &ordered {
                 self.lsp.record_incremental_edit(
                     buffer.id().raw(),

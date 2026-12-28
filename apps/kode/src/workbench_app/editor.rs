@@ -7,12 +7,15 @@ mod analysis_worker;
 mod delta;
 mod outline;
 
+pub(crate) use self::delta::deltas_for_edits;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kode_buffer::{BufferError, TextBuffer};
 use kode_core::services::{
-    DocumentEntry, DocumentId, InputDisposition, InputEvent, InputInterceptor,
+    DocumentEntry, DocumentId, InputDisposition, InputEvent, InputInterceptor, ViewId,
 };
 #[cfg(test)]
 use kode_editor::EditorDocument;
@@ -41,7 +44,7 @@ pub(crate) const ANALYSIS_DEBOUNCE: Duration = Duration::from_millis(80);
 pub(crate) const MAX_ANALYSIS_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024;
 /// Small files wait briefly on open so the first fold projection appears without a blank flash.
 const SYNC_OPEN_ANALYSIS_BYTES: u64 = 64 * 1024;
-const SYNC_OPEN_ANALYSIS_WAIT: Duration = Duration::from_millis(32);
+const SYNC_OPEN_ANALYSIS_WAIT: Duration = Duration::from_millis(250);
 static BUILTIN_GRAMMARS: OnceLock<Result<Arc<GrammarRegistry>, String>> = OnceLock::new();
 
 /// Test-only counter proving the typing hot path never materializes full buffer text.
@@ -108,14 +111,42 @@ pub(crate) struct EditDelta {
     pub(crate) new_end_byte: u64,
 }
 
+/// Cached folding and outline products for one stable `DocumentId`.
+#[derive(Debug, Default)]
+struct DocumentAnalysisState {
+    folding: FoldingMap,
+    symbols: Option<OutlineIndex>,
+    revision: u64,
+    source_generation: u64,
+    line_count: u64,
+    stale: bool,
+}
+
+/// Fold-collapse projection owned independently by one pane view.
+#[derive(Debug)]
+struct ViewFoldState {
+    document_id: DocumentId,
+    folding: FoldingMap,
+}
+
+/// Session-restored fold anchors waiting for the first analysis result of a document.
+#[derive(Debug)]
+struct PendingFoldRestore {
+    view_id: Option<ViewId>,
+    lines: Vec<u64>,
+}
+
 /// Owns grammar generations, mounted `EditorDriver` state, and optional Vim input interception.
 #[derive(Debug)]
 pub(crate) struct EditorComposition {
-    driver: EditorDriver,
     driver_state: Option<EditorState>,
     grammars: Arc<GrammarRegistry>,
     worker: analysis_worker::AnalysisWorker,
-    active_analysis_document: Option<DocumentId>,
+    analyses: BTreeMap<DocumentId, DocumentAnalysisState>,
+    view_folds: BTreeMap<ViewId, ViewFoldState>,
+    active_view: Option<ViewId>,
+    pending_folds: BTreeMap<DocumentId, PendingFoldRestore>,
+    fallback_folding: FoldingMap,
     analysis_issue: Option<String>,
     props: Option<EditorProps>,
     viewport_width_px: f32,
@@ -123,9 +154,6 @@ pub(crate) struct EditorComposition {
     line_height_px: f32,
     char_advance_px: f32,
     word_wrap: bool,
-    folding: FoldingMap,
-    symbols: Option<OutlineIndex>,
-    analysis_stale: bool,
     vim: VimInputInterceptor,
     vim_enabled: bool,
 }
@@ -136,11 +164,14 @@ impl EditorComposition {
         let grammars = builtin_grammars()?;
         let worker = analysis_worker::AnalysisWorker::spawn(Arc::clone(&grammars));
         Ok(Self {
-            driver: EditorDriver,
             driver_state: None,
             grammars,
             worker,
-            active_analysis_document: None,
+            analyses: BTreeMap::new(),
+            view_folds: BTreeMap::new(),
+            active_view: None,
+            pending_folds: BTreeMap::new(),
+            fallback_folding: FoldingMap::default(),
             analysis_issue: None,
             props: None,
             viewport_width_px: crate::theme::metrics::DEFAULT_WINDOW_W
@@ -155,9 +186,6 @@ impl EditorComposition {
                 crate::theme::metrics::CODE_FONT,
             ),
             word_wrap: false,
-            folding: FoldingMap::default(),
-            symbols: None,
-            analysis_stale: false,
             vim: VimInputInterceptor::new(),
             vim_enabled: false,
         })
@@ -225,16 +253,6 @@ impl EditorComposition {
         Some(state.completion_anchor_rect(props))
     }
 
-    /// Submits an immediate background projection refresh and bounds the interactive open wait.
-    pub(crate) fn refresh(&mut self, tab: &DocumentTab) -> Result<(), String> {
-        let submitted = self.submit_analysis(tab, None, Instant::now());
-        if submitted && tab.buffer().len() <= SYNC_OPEN_ANALYSIS_BYTES {
-            self.wait_for_analysis(tab, SYNC_OPEN_ANALYSIS_WAIT);
-        }
-        let _ = &self.driver;
-        Ok(())
-    }
-
     /// Installs the host wake handle on the single workbench analysis worker.
     pub(crate) fn set_wake_handle(&mut self, wake: crate::fixture::host::AsyncWakeHandle) {
         self.worker.set_wake_handle(wake);
@@ -273,17 +291,17 @@ impl EditorComposition {
         Ok(())
     }
 
-    /// Clears active projections when the final view closes or Plain Text needs no grammar.
+    /// Clears every cached projection after the final view closes.
     pub(crate) fn clear(&mut self) {
-        if let Some(document_id) = self.active_analysis_document.take() {
-            self.worker.cancel_document(document_id);
-        }
+        self.worker.cancel_missing(&BTreeSet::new());
         self.worker.set_active_document(None);
+        self.analyses.clear();
+        self.view_folds.clear();
+        self.pending_folds.clear();
+        self.active_view = None;
         self.props = None;
         self.driver_state = None;
-        self.folding = FoldingMap::default();
-        self.symbols = None;
-        self.analysis_stale = false;
+        self.fallback_folding = FoldingMap::default();
     }
 
     /// Returns whether the active source currently has a bounded component-driver snapshot.
@@ -300,9 +318,14 @@ impl EditorComposition {
         self.props.as_ref()
     }
 
-    /// Returns the token-aware folding projection maintained for the active document.
-    pub(crate) const fn folding(&self) -> &FoldingMap {
-        &self.folding
+    /// Returns the active view's folding projection over its document's shared analysis.
+    pub(crate) fn folding(&self) -> &FoldingMap {
+        let Some(view_id) = self.active_view else {
+            return &self.fallback_folding;
+        };
+        self.view_folds
+            .get(&view_id)
+            .map_or(&self.fallback_folding, |state| &state.folding)
     }
 
     /// Allows host commands to preserve fold choices by logical source line.
@@ -311,12 +334,19 @@ impl EditorComposition {
         reason = "The interactive editor host binds fold commands to this state projection."
     )]
     pub(crate) fn folding_mut(&mut self) -> &mut FoldingMap {
-        &mut self.folding
+        if let Some(view_id) = self.active_view
+            && let Some(state) = self.view_folds.get_mut(&view_id)
+        {
+            return &mut state.folding;
+        }
+        &mut self.fallback_folding
     }
 
-    /// Returns local declarations when a bounded syntax snapshot is available.
-    pub(crate) const fn symbols(&self) -> Option<&OutlineIndex> {
-        self.symbols.as_ref()
+    /// Returns the active view's document outline when a bounded snapshot is available.
+    pub(crate) fn symbols(&self) -> Option<&OutlineIndex> {
+        let view_id = self.active_view?;
+        let document_id = self.view_folds.get(&view_id)?.document_id;
+        self.analyses.get(&document_id)?.symbols.as_ref()
     }
 
     /// Returns the published grammar generation used by LSP freshness stamps and inspection.

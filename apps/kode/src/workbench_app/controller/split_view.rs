@@ -6,10 +6,17 @@
 #[path = "search_replace_ops.rs"]
 mod search_replace_ops;
 
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use kode_core::search::GlobalSearchEngine;
+use kode_core::workspace::{StdWorkspaceFs, WorkspaceTree};
 use kpui::prelude::{Px, Size};
 
 use super::KodeWorkbench;
 use super::split_groups::EditorGroupId;
+use crate::explorer::ExplorerController;
+use crate::search_panel::SearchPanelController;
 use crate::workbench_app::model::{EditorLineView, TabView};
 use crate::workbench_app::shell_state::DrawerMode;
 use crate::workbench_app::syntax::{LineWindow, visible_editor_lines_window};
@@ -214,6 +221,7 @@ impl KodeWorkbench {
         crate::search_panel::replace::GlobalReplaceReport,
         Vec<std::path::PathBuf>,
     ) {
+        self.sync_editor_views();
         let mut reload_queue = Vec::new();
         let mut touched_dirty_docs = Vec::new();
         let report = {
@@ -226,13 +234,28 @@ impl KodeWorkbench {
                 &mut self.registry,
                 &mut reload_queue,
                 |reg, doc_id, tx| {
+                    let is_active = reg.active_document_id() == Some(doc_id);
                     let doc = reg
                         .document_mut(doc_id)
                         .ok_or_else(|| "dirty document unavailable".to_string())?;
+                    let deltas =
+                        crate::workbench_app::editor::deltas_for_edits(doc.buffer(), tx.edits());
                     let entry = undo_history.entry(doc_id).or_default();
                     entry.apply_external_transaction(doc.buffer_mut(), tx)?;
-                    let _ = editor.refresh(doc);
-                    let _ = lsp.refresh_stamp(doc.buffer(), editor.grammar_generation());
+                    let buffer = doc.buffer();
+                    editor.apply_edit_deltas(
+                        doc_id,
+                        &deltas,
+                        buffer.revision().raw(),
+                        buffer.source_generation().raw(),
+                        buffer.line_count(),
+                    );
+                    let grammar_generation = editor.grammar_generation();
+                    if is_active {
+                        let _ = lsp.refresh_stamp(buffer, grammar_generation);
+                    } else {
+                        lsp.invalidate_document_diagnostics(buffer.id().raw());
+                    }
                     touched_dirty_docs.push(doc_id);
                     Ok(())
                 },
@@ -241,6 +264,7 @@ impl KodeWorkbench {
         };
         for doc_id in touched_dirty_docs {
             self.clamp_doc_views_utf8(doc_id);
+            self.request_analysis(doc_id);
         }
         let mut reloaded_paths = Vec::new();
         for canon_path in reload_queue {
@@ -276,7 +300,7 @@ impl KodeWorkbench {
     }
 
     /// Reloads an open clean buffer from disk after atomic replacement on the filesystem.
-    fn reload_clean_open_buffer(&mut self, canon_path: &std::path::Path) -> bool {
+    fn reload_clean_open_buffer(&mut self, canon_path: &Path) -> bool {
         let key = kode_core::services::ResourceKey::File(canon_path.to_path_buf());
         let Some((doc_id, buffer_id)) = self
             .registry
@@ -289,16 +313,62 @@ impl KodeWorkbench {
         let Ok(fresh_buf) = kode_buffer::TextBuffer::open_recovering(canon_path, buffer_id) else {
             return false;
         };
+        let is_active = self.registry.active_document_id() == Some(doc_id);
         let Some(doc) = self.registry.document_mut(doc_id) else {
             return false;
         };
         *doc.buffer_mut() = fresh_buf;
         self.undo_history.remove(&doc_id);
-        let _ = self.editor.refresh(doc);
-        let _ = self
-            .lsp
-            .refresh_stamp(doc.buffer(), self.editor.grammar_generation());
+        let _ = self.editor.replace_document(doc);
+        let grammar_generation = self.editor.grammar_generation();
+        if is_active {
+            let _ = self.lsp.refresh_stamp(doc.buffer(), grammar_generation);
+        } else {
+            self.lsp
+                .invalidate_document_diagnostics(doc.buffer().id().raw());
+        }
         self.clamp_doc_views_utf8(doc_id);
         true
     }
+}
+
+/// Builds the initial Explorer tree and global search engine over one workspace root.
+pub(super) fn mount_workspace_projections(
+    root: &Path,
+    expand_root: bool,
+) -> Result<(ExplorerController, SearchPanelController), String> {
+    let workspace_fs = Arc::new(StdWorkspaceFs::new(root.to_path_buf()));
+    let root_label = root
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|label| !label.is_empty())
+        .unwrap_or("workspace");
+    let mut workspace = WorkspaceTree::new(root_label, workspace_fs)
+        .map_err(|error| format!("workspace tree could not be created: {error}"))?;
+    if expand_root {
+        workspace
+            .expand_dir("")
+            .map_err(|error| format!("workspace root could not be projected: {error}"))?;
+    }
+    let explorer = ExplorerController::mount(workspace.clone())
+        .map_err(|error| format!("explorer controller could not be mounted: {error}"))?;
+    let engine = GlobalSearchEngine::from_source(workspace.search_source(), 4);
+    Ok((explorer, SearchPanelController::mount(engine)))
+}
+
+/// Finds the first directory that startup should expand without scanning the full tree.
+pub(super) fn first_expandable_directory(explorer: &ExplorerController) -> Option<String> {
+    explorer
+        .snapshot()
+        .rows
+        .into_iter()
+        .find(|row| row.depth == 1 && row.has_children)
+        .map(|row| row.path)
+}
+
+/// Recovers poisoned controller locks without discarding the last owned state.
+pub(super) fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

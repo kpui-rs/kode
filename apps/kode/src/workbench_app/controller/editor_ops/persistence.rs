@@ -82,7 +82,8 @@ impl KodeWorkbench {
         }) else {
             return Ok(None);
         };
-        let result = save_atomic(&path, &text, spec).map_err(|e| format!("atomic save failed: {e}"))?;
+        let result =
+            save_atomic(&path, &text, spec).map_err(|e| format!("atomic save failed: {e}"))?;
         if let Some(tab) = self.registry.document_mut(doc_id) {
             tab.buffer_mut().set_encoding(spec.encoding);
             tab.buffer_mut().set_line_ending(spec.line_ending);
@@ -122,8 +123,8 @@ impl KodeWorkbench {
                 .ok_or_else(|| "no active document id".to_string())?;
             (doc_id, path, text, spec)
         };
-        let result = save_atomic(&path, &text, spec)
-            .map_err(|e| format!("atomic save failed: {e}"))?;
+        let result =
+            save_atomic(&path, &text, spec).map_err(|e| format!("atomic save failed: {e}"))?;
         if let Some(tab) = self.registry.document_mut(doc_id) {
             tab.buffer_mut().set_encoding(spec.encoding);
             tab.buffer_mut().set_line_ending(spec.line_ending);
@@ -230,8 +231,8 @@ impl KodeWorkbench {
                     entry.apply_external_transaction(tab.buffer_mut(), tx)?;
                     let _ = tab.buffer_mut().mark_saved_current();
                     entry.mark_saved();
-                    self.editor.refresh(tab)?;
                 }
+                self.replace_active_document_analysis()?;
                 self.sync_cursor_from_active_view();
                 Ok(true)
             }
@@ -246,20 +247,85 @@ impl KodeWorkbench {
                         .document_mut(doc_id)
                         .ok_or_else(|| "active document unavailable".to_string())?;
                     let end = ByteOffset(tab.buffer().len());
-                    let tx =
-                        EditTransaction::single(tab.buffer().revision(), ByteOffset::ZERO, end, content);
+                    let tx = EditTransaction::single(
+                        tab.buffer().revision(),
+                        ByteOffset::ZERO,
+                        end,
+                        content,
+                    );
                     let entry = self.undo_history.entry(doc_id).or_default();
                     entry.apply_external_transaction(tab.buffer_mut(), tx)?;
                     tab.buffer_mut().set_encoding(spec.encoding);
                     tab.buffer_mut().set_line_ending(spec.line_ending);
                     let _ = tab.buffer_mut().mark_saved_current();
                     entry.mark_saved();
-                    self.editor.refresh(tab)?;
                 }
+                self.replace_active_document_analysis()?;
                 self.sync_cursor_from_active_view();
                 Ok(true)
             }
         }
+    }
+
+    /// Saves dirty file-backed documents silently, refreshing or invalidating LSP on publish only.
+    pub(crate) fn auto_save_dirty_file_backed(&mut self) -> Result<usize, String> {
+        use kode_buffer::SaveOutcome;
+        let _ = self.flush_deferred_analysis();
+        let active_doc_id = self.registry.active_document_id();
+        let targets: Vec<(DocumentId, kode_core::services::ResourceId)> = self
+            .registry
+            .documents()
+            .filter(|entry| entry.buffer().is_dirty() && entry.buffer().metadata().path().is_some())
+            .map(|entry| (entry.document_id(), entry.resource_id()))
+            .collect();
+        let mut saved = 0_usize;
+        for (doc_id, resource_id) in targets {
+            let (before_gen, outcome, after_gen) = {
+                let tab = self
+                    .registry
+                    .document_mut(doc_id)
+                    .ok_or_else(|| "dirty document state is unavailable".to_string())?;
+                let before_gen = tab.buffer().source_generation();
+                let outcome = tab
+                    .buffer_mut()
+                    .save()
+                    .map_err(|error| format!("auto-save failed: {error}"))?;
+                let after_gen = tab.buffer().source_generation();
+                (before_gen, outcome, after_gen)
+            };
+            let published = matches!(
+                outcome,
+                SaveOutcome::Committed { .. }
+                    | SaveOutcome::CommittedRemapPending { .. }
+                    | SaveOutcome::CommittedDurabilityUncertain { .. }
+            );
+            self.record_save_outcome(doc_id, resource_id, &outcome);
+            // Invalidate/refresh LSP whenever source_generation actually advanced (including
+            // RecoveryRequired after digest adoption), independent of committed-save count.
+            if (published || after_gen != before_gen)
+                && let Some(tab) = self.registry.document(doc_id)
+            {
+                if active_doc_id == Some(doc_id) {
+                    let buffer = tab.buffer();
+                    self.editor.note_document_identity(
+                        doc_id,
+                        buffer.revision().raw(),
+                        buffer.source_generation().raw(),
+                        buffer.line_count(),
+                    );
+                    let grammar_generation = self.editor.grammar_generation();
+                    let _ = self.lsp.refresh_stamp(buffer, grammar_generation);
+                    self.request_analysis(doc_id);
+                } else {
+                    self.lsp
+                        .invalidate_document_diagnostics(tab.buffer().id().raw());
+                }
+            }
+            if published {
+                saved = saved.saturating_add(1);
+            }
+        }
+        Ok(saved)
     }
 
     /// Reads the raw on-disk encoding label for the active document (exposing BOM/UTF-16/CJK).
