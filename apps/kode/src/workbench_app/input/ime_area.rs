@@ -3,6 +3,11 @@
 
 //! Universal `SetImeCursorArea` positioning across Editor, Search, Commit, and Terminal,
 //! plus atomic single-`EditTransaction` multi-cursor IME phrase commits.
+//!
+//! The candidate window is anchored to the *actual* caret rectangle resolved from committed
+//! text-node geometry (never an estimated character width), so it tracks scrolling, DPI, font
+//! size, and fold-aware display rows. Every composition is reconciled against its starting
+//! target here before a new area is published.
 
 use kode_buffer::{ByteOffset, Edit};
 use kpui::platform::PlatformCommand;
@@ -36,6 +41,9 @@ pub(super) fn sync_ime_cursor_area(
     if !window.is_defined() {
         return;
     }
+    // Cancel a composition whose recorded target no longer owns focus (tab/panel/input switch)
+    // before its preedit caret can anchor the candidate window over a foreign surface.
+    let _ = super::ime::reconcile_composition_target(state);
     let area = match state.shell.active_input {
         ActiveInput::Editor if editor_owns_input(state) => editor_caret_area(state, ctx),
         ActiveInput::Search => ctx
@@ -84,9 +92,10 @@ fn editor_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rect<
 /// Resolves the live Terminal cursor cell rectangle from active row bounds and column offset.
 fn terminal_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rect<Px>> {
     let cursor_info = state.controller.try_borrow().ok().and_then(|c| {
-        let max_rows = c
-            .terminal_visible_rows()
-            .clamp(1, crate::workbench_app::emit::bottom::MAX_TERMINAL_VISIBLE_ROWS);
+        let max_rows = c.terminal_visible_rows().clamp(
+            1,
+            crate::workbench_app::emit::bottom::MAX_TERMINAL_VISIBLE_ROWS,
+        );
         let screen = c.terminal_slot().screen_view(max_rows);
         let (row, col) = screen.cursor?;
         let line = screen.lines.get(row).cloned().unwrap_or_default();
@@ -238,10 +247,8 @@ mod tests {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "kode-p7-ime-mc-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("kode-p7-ime-mc-{}-{nanos}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let file = dir.join("mc.txt");
         let _ = fs::write(&file, "a\nb\nc\n");
@@ -282,10 +289,8 @@ mod tests {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "kode-p7-ime-3c-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("kode-p7-ime-3c-{}-{nanos}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let _ = fs::write(dir.join("three.txt"), "1\n2\n3\n");
 
@@ -307,11 +312,13 @@ mod tests {
         assert!(state.ime_composing);
 
         // Commit through the real TextInput handler syncing BOTH shell & pointer carets.
-        assert!(crate::workbench_app::input::editor::handle_editor_text_char(
-            &mut state,
-            "你好",
-            ptr.is_ime_composing(),
-        ));
+        assert!(
+            crate::workbench_app::input::editor::handle_editor_text_char(
+                &mut state,
+                "你好",
+                ptr.is_ime_composing(),
+            )
+        );
         ptr.secondary_carets = state.shell.w6.editor_extra_carets.clone();
         ime::clear_ime_state(&mut state, Some(&mut ptr));
 
@@ -351,23 +358,20 @@ mod tests {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "kode-p7-ime-term-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("kode-p7-ime-term-{}-{nanos}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
         let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-        let mut session = crate::fixture::create_workbench_runtime(
-            &settings,
-            host,
-            &dir,
-            WindowId::INVALID,
-        )
-        .unwrap_or_else(|e| panic!("init failed: {e}"));
+        let mut session =
+            crate::fixture::create_workbench_runtime(&settings, host, &dir, WindowId::INVALID)
+                .unwrap_or_else(|e| panic!("init failed: {e}"));
 
         let row_idx = {
-            let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+            let st = session
+                .runtime
+                .state()
+                .unwrap_or_else(|e| panic!("state: {e}"));
             let mut wb = st.0.controller.borrow_mut();
             let _ = wb
                 .terminal_slot_mut()
@@ -426,37 +430,51 @@ mod tests {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "kode-p7-ime-find-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("kode-p7-ime-find-{}-{nanos}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let _ = fs::write(dir.join("sample.rs"), "let needle = 1;\n");
         let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
         let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-        let mut session = crate::fixture::create_workbench_runtime(
-            &settings,
-            host,
-            &dir,
-            WindowId::INVALID,
-        )
-        .unwrap_or_else(|e| panic!("init failed: {e}"));
+        let mut session =
+            crate::fixture::create_workbench_runtime(&settings, host, &dir, WindowId::INVALID)
+                .unwrap_or_else(|e| panic!("init failed: {e}"));
         {
-            let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+            let st = session
+                .runtime
+                .state()
+                .unwrap_or_else(|e| panic!("state: {e}"));
             let _ = st.0.controller.borrow_mut().open_file("sample.rs");
         }
-        let _ = session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::FindFocusQuery);
+        let _ =
+            session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::FindFocusQuery);
         let _ = session.runtime.rebuild_frame();
-        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let st = session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("state: {e}"));
         assert_eq!(st.0.shell.active_input, ActiveInput::EditorFind);
         let slots = session
             .runtime
             .kernel()
             .committed_scope_slots(session.scope)
             .unwrap_or_else(|| panic!("missing committed slots"));
-        assert!(slots.iter().any(|s| s.key == FIND_CARD_KEY), "missing find card");
-        assert!(slots.iter().any(|s| s.key == FIND_QUERY_BOX_KEY), "missing find query box");
-        assert!(slots.iter().any(|s| s.key == FIND_QUERY_TEXT_KEY), "missing find query text");
+        assert!(
+            slots.iter().any(|s| s.key == FIND_CARD_KEY),
+            "missing find card"
+        );
+        assert!(
+            slots.iter().any(|s| s.key == FIND_QUERY_BOX_KEY),
+            "missing find query box"
+        );
+        assert!(
+            slots.iter().any(|s| s.key == FIND_QUERY_TEXT_KEY),
+            "missing find query text"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "e3_ime_tests.rs"]
+mod e3_ime_tests;
