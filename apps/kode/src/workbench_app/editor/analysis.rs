@@ -1,37 +1,110 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Incremental edit-delta projection and background-document analysis scheduling.
+//! Incremental edit-delta projection and background analysis polling.
 
-use std::collections::BTreeSet;
+mod cache;
+
 use std::time::{Duration, Instant};
 
-use kode_core::services::DocumentId;
+use kode_core::services::{DocumentId, ViewId};
 use kode_editor::{FoldingMap, Language};
 
 use super::analysis_worker::AnalysisJob;
-use super::{DocumentTab, EditDelta, EditorComposition, MAX_ANALYSIS_SNAPSHOT_BYTES};
+use super::{
+    DocumentAnalysisState, DocumentTab, EditDelta, EditorComposition, MAX_ANALYSIS_SNAPSHOT_BYTES,
+};
 
 impl EditorComposition {
-    /// Applies one incremental edit delta without reading buffer text or rebuilding snapshots.
-    pub(crate) fn apply_edit_delta(&mut self, delta: &EditDelta) {
-        self.apply_edit_deltas(std::slice::from_ref(delta));
+    /// Applies one incremental edit delta to the shared analysis and every owning view projection.
+    pub(crate) fn apply_edit_delta(
+        &mut self,
+        document_id: DocumentId,
+        delta: &EditDelta,
+        document_revision: u64,
+        content_generation: u64,
+        new_total_lines: u64,
+    ) {
+        self.apply_edit_deltas(
+            document_id,
+            std::slice::from_ref(delta),
+            document_revision,
+            content_generation,
+            new_total_lines,
+        );
     }
 
-    /// Applies sequential deltas in their recorded state order, preserving valid fold state.
-    pub(crate) fn apply_edit_deltas(&mut self, deltas: &[EditDelta]) {
-        for delta in deltas {
-            self.folding.apply_edit(
-                delta.old_start_line..delta.old_end_line,
-                delta.inserted_lines,
-                delta.new_total_lines,
+    /// Applies sequential deltas in their recorded state order without reading full buffer text.
+    pub(crate) fn apply_edit_deltas(
+        &mut self,
+        document_id: DocumentId,
+        deltas: &[EditDelta],
+        document_revision: u64,
+        content_generation: u64,
+        new_total_lines: u64,
+    ) {
+        if let Some(state) = self.analyses.get_mut(&document_id) {
+            for delta in deltas {
+                state.folding.apply_edit(
+                    delta.old_start_line..delta.old_end_line,
+                    delta.inserted_lines,
+                    delta.new_total_lines,
+                );
+                if let Some(symbols) = state.symbols.as_mut() {
+                    symbols.shift_for_edit(delta);
+                }
+            }
+            state.revision = document_revision;
+            state.source_generation = content_generation;
+            state.line_count = new_total_lines;
+            if !deltas.is_empty() {
+                state.stale = true;
+            }
+        } else {
+            self.analyses.insert(
+                document_id,
+                DocumentAnalysisState {
+                    folding: FoldingMap::new(new_total_lines),
+                    symbols: None,
+                    revision: document_revision,
+                    source_generation: content_generation,
+                    line_count: new_total_lines,
+                    stale: true,
+                },
             );
-            if let Some(symbols) = self.symbols.as_mut() {
-                symbols.shift_for_edit(delta);
+        }
+        for view in self
+            .view_folds
+            .values_mut()
+            .filter(|state| state.document_id == document_id)
+        {
+            for delta in deltas {
+                view.folding.apply_edit(
+                    delta.old_start_line..delta.old_end_line,
+                    delta.inserted_lines,
+                    delta.new_total_lines,
+                );
             }
         }
-        if !deltas.is_empty() {
-            self.analysis_stale = true;
+    }
+
+    /// Records a new buffer identity without discarding the last known projections.
+    pub(crate) fn note_document_identity(
+        &mut self,
+        document_id: DocumentId,
+        revision: u64,
+        source_generation: u64,
+        line_count: u64,
+    ) {
+        if let Some(state) = self.analyses.get_mut(&document_id)
+            && (state.revision != revision
+                || state.source_generation != source_generation
+                || state.line_count != line_count)
+        {
+            state.revision = revision;
+            state.source_generation = source_generation;
+            state.line_count = line_count;
+            state.stale = true;
         }
     }
 
@@ -43,26 +116,22 @@ impl EditorComposition {
         now: Instant,
     ) -> bool {
         let document_id = tab.document_id();
-        let same_document = self.active_analysis_document == Some(document_id);
-        self.active_analysis_document = Some(document_id);
-        self.worker.set_active_document(Some(document_id));
+        let buffer = tab.buffer();
+        let revision = buffer.revision().raw();
+        let source_generation = buffer.source_generation().raw();
+        let line_count = buffer.line_count();
         let Some(language) = Language::from_path(tab.display_path()) else {
-            self.cancel_active_projection(tab, document_id);
+            self.skip_document_analysis(document_id, revision, source_generation, line_count);
             return false;
         };
-        let buffer = tab.buffer();
         if buffer.len() > MAX_ANALYSIS_SNAPSHOT_BYTES || self.worker.is_failed() {
-            self.cancel_active_projection(tab, document_id);
+            self.skip_document_analysis(document_id, revision, source_generation, line_count);
             return false;
-        }
-        if !same_document {
-            self.folding = FoldingMap::new(buffer.line_count());
-            self.symbols = None;
         }
         let job = AnalysisJob {
             document_id,
-            document_revision: buffer.revision().raw(),
-            content_generation: buffer.source_generation().raw(),
+            document_revision: revision,
+            content_generation: source_generation,
             language_id: language.id().to_owned(),
             grammar_generation: self.grammar_generation(),
             snapshot: buffer.piece_tree_snapshot(),
@@ -70,20 +139,69 @@ impl EditorComposition {
             #[cfg(test)]
             panic_for_test: false,
         };
-        self.analysis_stale = true;
+        let state = self
+            .analyses
+            .entry(document_id)
+            .or_insert_with(|| DocumentAnalysisState {
+                folding: FoldingMap::new(line_count),
+                symbols: None,
+                revision,
+                source_generation,
+                line_count,
+                stale: true,
+            });
+        state.revision = revision;
+        state.source_generation = source_generation;
+        state.line_count = line_count;
+        state.stale = true;
         self.worker.submit(job);
         true
     }
 
-    /// Waits a bounded interval for the active document's first result to publish.
-    pub(super) fn wait_for_analysis(&mut self, tab: &DocumentTab, timeout: Duration) {
+    /// Resets one document to an empty projection when analysis is skipped or stops.
+    fn skip_document_analysis(
+        &mut self,
+        document_id: DocumentId,
+        revision: u64,
+        source_generation: u64,
+        line_count: u64,
+    ) {
+        self.worker.cancel_document(document_id);
+        self.analyses.insert(
+            document_id,
+            DocumentAnalysisState {
+                folding: FoldingMap::new(line_count),
+                symbols: None,
+                revision,
+                source_generation,
+                line_count,
+                stale: false,
+            },
+        );
+        for state in self
+            .view_folds
+            .values_mut()
+            .filter(|state| state.document_id == document_id)
+        {
+            state.folding = FoldingMap::new(line_count);
+        }
+        if self.active_document_id() == Some(document_id) {
+            self.props = None;
+            self.driver_state = None;
+        }
+    }
+
+    /// Waits a bounded interval for one document's first result to publish.
+    pub(super) fn wait_for_document(&mut self, tab: &DocumentTab, timeout: Duration) {
         let deadline = Instant::now() + timeout;
         let document_id = tab.document_id();
         loop {
-            if self.poll_analysis(tab) {
-                return;
-            }
-            if !self.worker.has_work_for(document_id) {
+            let _ = self.poll_analysis(Some(tab));
+            let done = self
+                .analyses
+                .get(&document_id)
+                .is_none_or(|state| !state.stale);
+            if done || !self.worker.has_work_for(document_id) {
                 return;
             }
             let now = Instant::now();
@@ -97,70 +215,88 @@ impl EditorComposition {
         }
     }
 
-    /// Drains completed results and publishes only the active document's current identity.
-    pub(crate) fn poll_analysis(&mut self, tab: &DocumentTab) -> bool {
+    /// Drains completed results and publishes matches for every cached document identity.
+    pub(crate) fn poll_analysis(&mut self, _active_tab: Option<&DocumentTab>) -> bool {
         let poll = self.worker.poll();
         if let Some(failure) = poll.failure {
             self.record_issue(failure);
-            self.degrade_analysis(tab.buffer().line_count());
+            self.degrade_all_analysis();
             return true;
         }
         let current_generation = self.grammar_generation();
-        let current_revision = tab.buffer().revision().raw();
-        let current_source = tab.buffer().source_generation().raw();
         let mut published = false;
-        let mut resubmit = false;
         for result in poll.results {
-            if result.document_id != tab.document_id() {
-                continue;
-            }
-            if result.document_revision != current_revision
-                || result.content_generation != current_source
-            {
+            let document_id = result.document_id;
+            let matches_identity = self.analyses.get(&document_id).is_some_and(|state| {
+                state.revision == result.document_revision
+                    && state.source_generation == result.content_generation
+            });
+            if !matches_identity {
                 continue;
             }
             if result.grammar_generation != current_generation {
-                resubmit = true;
+                if let Some(state) = self.analyses.get_mut(&document_id) {
+                    state.stale = true;
+                }
                 continue;
             }
+            let line_count = self
+                .analyses
+                .get(&document_id)
+                .map_or(0, |state| state.line_count);
             if let Some(error) = result.error {
                 self.record_issue(error);
+                if let Some(state) = self.analyses.get_mut(&document_id) {
+                    state.stale = false;
+                }
                 continue;
             }
-            if let Some(mut folding) = result.folding {
-                for anchor in self.folding.collapsed_anchor_lines() {
-                    let _ = folding.fold(anchor);
-                }
-                self.folding = folding;
-            } else {
-                self.folding = FoldingMap::new(tab.buffer().line_count());
+            let base = result
+                .folding
+                .unwrap_or_else(|| FoldingMap::new(line_count));
+            let pending = self.pending_folds.remove(&document_id);
+            if let Some(state) = self.analyses.get_mut(&document_id) {
+                state.folding = base.clone();
+                state.symbols = result.outline;
+                state.stale = false;
             }
-            self.symbols = result.outline;
-            self.analysis_stale = false;
+            let view_ids: Vec<ViewId> = self
+                .view_folds
+                .iter()
+                .filter(|(_, state)| state.document_id == document_id)
+                .map(|(&view_id, _)| view_id)
+                .collect();
+            for view_id in view_ids {
+                let anchors = self
+                    .view_folds
+                    .get(&view_id)
+                    .map(|state| state.folding.collapsed_anchor_lines())
+                    .unwrap_or_default();
+                let mut next = base.clone();
+                for anchor in anchors {
+                    let _ = next.fold(anchor);
+                }
+                if let Some(pending) = pending.as_ref()
+                    && (pending.view_id.is_none() || pending.view_id == Some(view_id))
+                {
+                    for &line in &pending.lines {
+                        let _ = next.fold(line);
+                    }
+                }
+                if let Some(state) = self.view_folds.get_mut(&view_id) {
+                    state.folding = next;
+                }
+            }
             #[cfg(test)]
-            if let Some(text) = result.source_text {
+            if let Some(text) = result.source_text
+                && let Some(tab) = _active_tab.filter(|tab| tab.document_id() == document_id)
+            {
                 let _ =
                     self.mount_test_driver(tab.display_path(), tab.buffer().line_count(), &text);
             }
             published = true;
         }
-        if resubmit && !self.worker.is_failed() {
-            let _ = self.submit_analysis(tab, None, Instant::now());
-        }
         published
-    }
-
-    /// Drains worker failure even when no document is currently active.
-    pub(crate) fn poll_analysis_without_document(&mut self) -> bool {
-        let poll = self.worker.poll();
-        let Some(failure) = poll.failure else {
-            return false;
-        };
-        self.record_issue(failure);
-        self.folding = FoldingMap::default();
-        self.symbols = None;
-        self.analysis_stale = false;
-        true
     }
 
     /// Flushes a pending job immediately and blocks until its result publishes or work drains.
@@ -171,72 +307,54 @@ impl EditorComposition {
         }
         self.worker.flush_document(document_id);
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut published = false;
         loop {
-            if self.poll_analysis(tab) {
+            published |= self.poll_analysis(Some(tab));
+            let done = self
+                .analyses
+                .get(&document_id)
+                .is_none_or(|state| !state.stale);
+            if published && done {
                 return true;
             }
             if !self.worker.has_work_for(document_id) {
-                return false;
+                return published;
             }
             if Instant::now() >= deadline {
-                return false;
+                return published;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
-    /// Cancels pending analysis for documents no longer present in the registry.
-    pub(crate) fn cancel_missing_analysis(&mut self, keep: &BTreeSet<DocumentId>) {
-        self.worker.cancel_missing(keep);
-        if self
-            .active_analysis_document
-            .is_some_and(|document_id| !keep.contains(&document_id))
-        {
-            self.active_analysis_document = None;
+    /// Degrades every document to empty folds and outline after a worker failure.
+    pub(super) fn degrade_all_analysis(&mut self) {
+        for state in self.analyses.values_mut() {
+            state.folding = FoldingMap::new(state.line_count);
+            state.symbols = None;
+            state.stale = false;
         }
+        for state in self.view_folds.values_mut() {
+            let line_count = state.folding.physical_line_count();
+            state.folding = FoldingMap::new(line_count);
+        }
+        self.pending_folds.clear();
+        self.props = None;
+        self.driver_state = None;
+    }
+
+    /// Reports whether the active document has a pending background rebuild.
+    #[cfg(test)]
+    pub(crate) fn analysis_stale(&self) -> bool {
+        self.active_document_id()
+            .and_then(|document_id| self.analyses.get(&document_id))
+            .is_some_and(|state| state.stale)
     }
 
     /// Reports whether the worker owns any pending, in-flight, or undrained analysis work.
     #[cfg(test)]
     pub(crate) fn has_pending_analysis(&self) -> bool {
         self.worker.has_work()
-    }
-
-    /// Returns and clears the first analysis or worker failure waiting for the controller.
-    pub(crate) fn take_analysis_issue(&mut self) -> Option<String> {
-        self.analysis_issue.take()
-    }
-
-    /// Records one analysis issue without overwriting an earlier unread failure.
-    pub(super) fn record_issue(&mut self, issue: String) {
-        if self.analysis_issue.is_none() {
-            self.analysis_issue = Some(issue);
-        }
-    }
-
-    /// Degrades to empty folds and outline after a worker failure while editing stays responsive.
-    pub(super) fn degrade_analysis(&mut self, line_count: u64) {
-        self.folding = FoldingMap::new(line_count);
-        self.symbols = None;
-        self.analysis_stale = false;
-        self.props = None;
-        self.driver_state = None;
-    }
-
-    /// Cancels analysis and clears projections for plain-text or oversized active documents.
-    fn cancel_active_projection(&mut self, tab: &DocumentTab, document_id: DocumentId) {
-        self.worker.cancel_document(document_id);
-        self.folding = FoldingMap::new(tab.buffer().line_count());
-        self.symbols = None;
-        self.analysis_stale = false;
-        self.props = None;
-        self.driver_state = None;
-    }
-
-    /// Reports whether folding/outline results are stale relative to the live buffer.
-    #[cfg(test)]
-    pub(crate) const fn analysis_stale(&self) -> bool {
-        self.analysis_stale
     }
 
     /// Submits a synthetic job with caller-supplied identity for stale-result regression tests.

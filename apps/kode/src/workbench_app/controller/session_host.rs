@@ -61,7 +61,11 @@ impl KodeWorkbench {
             if matches!(key, ResourceKey::Welcome) {
                 continue;
             }
-            let view_id = self.registry.views_for_document(entry.document_id()).into_iter().next();
+            let view_id = self
+                .registry
+                .views_for_document(entry.document_id())
+                .into_iter()
+                .next();
             let vstate = view_id
                 .and_then(|vid| self.view_states.get(&vid).copied())
                 .unwrap_or_default();
@@ -197,7 +201,9 @@ impl KodeWorkbench {
             }
             for tab in &snap.tabs {
                 let opened = if tab.is_untitled {
-                    self.new_untitled().ok().and_then(|()| self.registry.active_view())
+                    self.new_untitled()
+                        .ok()
+                        .and_then(|()| self.registry.active_view())
                 } else if self.root.join(&tab.path).is_file() {
                     self.open_file_deferred_git(&tab.path)
                         .ok()
@@ -239,21 +245,14 @@ impl KodeWorkbench {
             self.close_clean_welcome_if_superseded();
             self.mark_entry_file_opened();
         }
-        // Apply persisted folds after closing Welcome, since `close_view` refreshes the
-        // active document and replaces the editor's folding map with a fresh unfolded one.
+        // Record restored folds as pending so the first published background analysis applies
+        // them once and out-of-range anchors are discarded instead of retried.
         if let Some((active_vid, folded_lines)) = pending_folds
             && self.registry.active_view() == Some(active_vid)
+            && let Some(document_id) = self.active_tab().map(|tab| tab.document_id())
         {
-            if let Some(tab_entry) = self.active_tab()
-                && let Ok(src) = tab_entry.buffer().read_text()
-            {
-                let lang = kode_editor::Language::from_path(tab_entry.display_path());
-                *self.editor.folding_mut() =
-                    kode_editor::FoldingMap::from_source_with_language(&src, lang);
-            }
-            for line in folded_lines {
-                let _ = self.editor.folding_mut().fold(line);
-            }
+            self.editor
+                .set_pending_fold_restore(document_id, Some(active_vid), folded_lines);
         }
         restored_any
     }
@@ -333,11 +332,13 @@ impl KodeWorkbench {
                 }
                 let end = ByteOffset(buf.len());
                 if self.edit_active(ByteOffset(0), end, &draft.content).is_ok() {
+                    let _ = self.replace_active_document_analysis();
                     restored = true;
                 }
             } else if self.new_untitled().is_ok() {
                 if !draft.content.is_empty() {
                     let _ = self.edit_active(ByteOffset(0), ByteOffset(0), &draft.content);
+                    let _ = self.replace_active_document_analysis();
                 }
                 restored = true;
             }
@@ -349,8 +350,15 @@ impl KodeWorkbench {
         let welcome_vid = self
             .registry
             .documents()
-            .find(|doc| matches!(doc.resource_key(), ResourceKey::Welcome) && !doc.buffer().is_dirty())
-            .and_then(|doc| self.registry.views_for_document(doc.document_id()).into_iter().next());
+            .find(|doc| {
+                matches!(doc.resource_key(), ResourceKey::Welcome) && !doc.buffer().is_dirty()
+            })
+            .and_then(|doc| {
+                self.registry
+                    .views_for_document(doc.document_id())
+                    .into_iter()
+                    .next()
+            });
         if let Some(vid) = welcome_vid
             && self.registry.view_count() > 1
         {

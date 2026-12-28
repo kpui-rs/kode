@@ -165,19 +165,9 @@ impl KodeWorkbench {
         self.apply_whole_doc_diff(&doc, &next)
     }
 
-    /// Rebuilds the active `FoldingMap` when empty so fold commands work on any opened file.
+    /// Checks that an active document exists before applying commands to its folding map.
     fn ensure_folding_ready(&mut self) -> bool {
-        let Some(tab) = self.active_tab() else {
-            return false;
-        };
-        if self.editor.folding().regions().is_empty()
-            && let Ok(src) = tab.buffer().read_text()
-        {
-            let lang = kode_editor::Language::from_path(tab.display_path());
-            *self.editor.folding_mut() =
-                kode_editor::FoldingMap::from_source_with_language(&src, lang);
-        }
-        true
+        self.active_tab().is_some()
     }
 
     /// Collapses every foldable region in the active editor tab.
@@ -216,7 +206,12 @@ impl KodeWorkbench {
         let ranges = map
             .regions()
             .iter()
-            .map(|r| (r.start_line().saturating_add(1) as usize, r.end_line().saturating_add(1) as usize))
+            .map(|r| {
+                (
+                    r.start_line().saturating_add(1) as usize,
+                    r.end_line().saturating_add(1) as usize,
+                )
+            })
             .collect();
         let anchors = map
             .collapsed_anchor_lines()
@@ -285,7 +280,8 @@ impl KodeWorkbench {
         let bytes = buffer
             .read_range(ByteOffset(0), ByteOffset(len))
             .map_err(|e| format!("read failed: {e}"))?;
-        let doc = String::from_utf8(bytes).map_err(|_| "document is not valid UTF-8".to_string())?;
+        let doc =
+            String::from_utf8(bytes).map_err(|_| "document is not valid UTF-8".to_string())?;
         let vs = self.active_view_state();
         let (s, e) = vs.selection_range().unwrap_or((vs.offset, vs.offset));
         let s = (s as usize).min(doc.len());
@@ -303,7 +299,11 @@ impl KodeWorkbench {
         let s_line = buffer
             .offset_to_line_col(ByteOffset(start as u64))
             .map_or(0, |p| p.line as usize);
-        let e_byte = if end > start { end.saturating_sub(1) } else { end };
+        let e_byte = if end > start {
+            end.saturating_sub(1)
+        } else {
+            end
+        };
         let e_line = buffer
             .offset_to_line_col(ByteOffset(e_byte as u64))
             .map_or(s_line, |p| p.line as usize);
@@ -316,13 +316,7 @@ impl KodeWorkbench {
             return Ok(());
         }
         let (ds, de, inserted) = minimal_byte_diff(before, after);
-        self.apply_tracked_edit_with_cursor(
-            ByteOffset(ds),
-            ByteOffset(de),
-            inserted,
-            true,
-            None,
-        )
+        self.apply_tracked_edit_with_cursor(ByteOffset(ds), ByteOffset(de), inserted, true, None)
     }
 
     fn apply_diff_with_selection(
@@ -362,7 +356,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
         fs::write(dir.join("main.rs"), body).unwrap_or_else(|e| panic!("write: {e}"));
         let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
-        wb.open_file("main.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        wb.open_file("main.rs")
+            .unwrap_or_else(|e| panic!("open: {e}"));
         (dir, wb)
     }
 
@@ -370,21 +365,41 @@ mod tests {
     fn block_comment_case_surround_and_bracket_jump_work_atomically() {
         let (dir, mut wb) = make_wb("atomic", "fn f() { let val = 1; }\n");
         wb.select_byte_range(13, 16);
-        wb.toggle_block_comment_active().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "fn f() { let /* val */ = 1; }\n");
+        wb.toggle_block_comment_active()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "fn f() { let /* val */ = 1; }\n"
+        );
         wb.undo_active().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "fn f() { let val = 1; }\n");
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "fn f() { let val = 1; }\n"
+        );
 
         wb.select_byte_range(13, 16);
-        wb.transform_case_active(CaseTransform::Upper).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "fn f() { let VAL = 1; }\n");
+        wb.transform_case_active(CaseTransform::Upper)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "fn f() { let VAL = 1; }\n"
+        );
 
         wb.select_byte_range(13, 16);
-        assert!(wb.surround_selection_active('(').unwrap_or_else(|e| panic!("{e}")));
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "fn f() { let (VAL) = 1; }\n");
+        assert!(
+            wb.surround_selection_active('(')
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "fn f() { let (VAL) = 1; }\n"
+        );
 
         wb.place_cursor_at_byte(13, false);
-        assert!(wb.jump_to_matching_bracket_active().unwrap_or_else(|e| panic!("{e}")));
+        assert!(
+            wb.jump_to_matching_bracket_active()
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
         assert_eq!(wb.active_view_state().offset, 17);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -394,18 +409,37 @@ mod tests {
         let (dir, mut wb) = make_wb("multi", "foo bar\nfoo baz  \nalpha\n");
         let mut extras = Vec::new();
         wb.select_byte_range(0, 3);
-        assert!(wb.add_next_occurrence_active(&mut extras).unwrap_or_else(|e| panic!("{e}")));
+        assert!(
+            wb.add_next_occurrence_active(&mut extras)
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
         assert_eq!(extras, vec![11]);
-        assert_eq!(wb.select_all_occurrences_active(&mut extras).unwrap_or_else(|e| panic!("{e}")), 2);
-        wb.trim_trailing_whitespace_active().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "foo bar\nfoo baz\nalpha\n");
+        assert_eq!(
+            wb.select_all_occurrences_active(&mut extras)
+                .unwrap_or_else(|e| panic!("{e}")),
+            2
+        );
+        wb.trim_trailing_whitespace_active()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "foo bar\nfoo baz\nalpha\n"
+        );
         wb.select_byte_range(0, 15);
         wb.join_lines_active().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "foo bar foo baz\nalpha\n");
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "foo bar foo baz\nalpha\n"
+        );
         wb.select_byte_range(0, 22);
-        wb.sort_lines_active(SortLinesOptions::default()).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "alpha\nfoo bar foo baz\n");
-        wb.ensure_final_newline_active().unwrap_or_else(|e| panic!("{e}"));
+        wb.sort_lines_active(SortLinesOptions::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "alpha\nfoo bar foo baz\n"
+        );
+        wb.ensure_final_newline_active()
+            .unwrap_or_else(|e| panic!("{e}"));
         assert!(wb.fold_all_active());
         assert!(wb.fold_level_active(2));
         assert!(wb.unfold_all_active());
@@ -420,9 +454,15 @@ mod tests {
             wb.revert_line_hunk_active(2, 3, &removed, 2)
                 .unwrap_or_else(|e| panic!("{e}"))
         );
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "line1\nold_line2\nline4\n");
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "line1\nold_line2\nline4\n"
+        );
         wb.undo_active().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(wb.active_buffer_text().unwrap_or_default(), "line1\nnew_a\nnew_b\nline4\n");
+        assert_eq!(
+            wb.active_buffer_text().unwrap_or_default(),
+            "line1\nnew_a\nnew_b\nline4\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

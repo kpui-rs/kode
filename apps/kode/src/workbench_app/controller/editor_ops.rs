@@ -5,6 +5,7 @@
 //! mouse hit-testing, word selection, line moves, and safe auto-save.
 
 mod analysis;
+pub(super) use self::analysis::refresh_initial_document;
 mod edit_actions;
 mod editing;
 mod gesture_scroll;
@@ -119,7 +120,23 @@ impl KodeWorkbench {
             let delta =
                 delta_start.and_then(|before| EditDelta::finish(before, buffer, edit_new_end).ok());
             if let Some(delta) = delta.as_ref() {
-                self.editor.apply_edit_delta(delta);
+                let revision = buffer.revision().raw();
+                let content_generation = buffer.source_generation().raw();
+                let line_count = buffer.line_count();
+                self.editor.apply_edit_delta(
+                    document_id,
+                    delta,
+                    revision,
+                    content_generation,
+                    line_count,
+                );
+            } else {
+                self.editor.note_document_identity(
+                    document_id,
+                    buffer.revision().raw(),
+                    buffer.source_generation().raw(),
+                    buffer.line_count(),
+                );
             }
             self.lsp
                 .record_incremental_edit(buffer.id().raw(), start.0, end.0, replacement);
@@ -391,60 +408,6 @@ impl KodeWorkbench {
             Some(new_cursor),
         )?;
         Ok(true)
-    }
-
-    /// Saves dirty file-backed documents silently, refreshing or invalidating LSP on publish only.
-    pub(crate) fn auto_save_dirty_file_backed(&mut self) -> Result<usize, String> {
-        use kode_buffer::SaveOutcome;
-        let _ = self.flush_deferred_analysis();
-        let active_doc_id = self.registry.active_document_id();
-        let targets: Vec<(DocumentId, kode_core::services::ResourceId)> = self
-            .registry
-            .documents()
-            .filter(|entry| entry.buffer().is_dirty() && entry.buffer().metadata().path().is_some())
-            .map(|entry| (entry.document_id(), entry.resource_id()))
-            .collect();
-        let mut saved = 0_usize;
-        for (doc_id, resource_id) in targets {
-            let (before_gen, outcome, after_gen) = {
-                let tab = self
-                    .registry
-                    .document_mut(doc_id)
-                    .ok_or_else(|| "dirty document state is unavailable".to_string())?;
-                let before_gen = tab.buffer().source_generation();
-                let outcome = tab
-                    .buffer_mut()
-                    .save()
-                    .map_err(|error| format!("auto-save failed: {error}"))?;
-                let after_gen = tab.buffer().source_generation();
-                (before_gen, outcome, after_gen)
-            };
-            let published = matches!(
-                outcome,
-                SaveOutcome::Committed { .. }
-                    | SaveOutcome::CommittedRemapPending { .. }
-                    | SaveOutcome::CommittedDurabilityUncertain { .. }
-            );
-            self.record_save_outcome(doc_id, resource_id, &outcome);
-            // Invalidate/refresh LSP whenever source_generation actually advanced (including
-            // RecoveryRequired after digest adoption), independent of committed-save count.
-            if (published || after_gen != before_gen)
-                && let Some(tab) = self.registry.document(doc_id)
-            {
-                if active_doc_id == Some(doc_id) {
-                    let _ = self.editor.refresh(tab);
-                    let grammar_generation = self.editor.grammar_generation();
-                    let _ = self.lsp.refresh_stamp(tab.buffer(), grammar_generation);
-                } else {
-                    self.lsp
-                        .invalidate_document_diagnostics(tab.buffer().id().raw());
-                }
-            }
-            if published {
-                saved = saved.saturating_add(1);
-            }
-        }
-        Ok(saved)
     }
 }
 

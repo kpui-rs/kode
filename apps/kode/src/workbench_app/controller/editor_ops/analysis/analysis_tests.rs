@@ -355,3 +355,64 @@ fn analysis_completion_notifies_wake_and_requests_redraw() {
         "published analysis must request redraw through async service polling"
     );
 }
+
+#[test]
+fn source_guard_controller_never_calls_synchronous_editor_refresh() {
+    fn collect_production_sources(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_production_sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("");
+                if name == "tests.rs" || name.ends_with("_tests.rs") || name.contains("tests") {
+                    continue;
+                }
+                out.push(path);
+            }
+        }
+    }
+
+    let controller_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("workbench_app")
+        .join("controller");
+    let mut sources = Vec::new();
+    collect_production_sources(&controller_dir, &mut sources);
+    sources.push(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("workbench_app")
+            .join("controller.rs"),
+    );
+    let mut offenders = Vec::new();
+    for path in sources {
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if content.contains("editor.refresh(") {
+            offenders.push(path);
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "controller must not call synchronous editor refresh: {offenders:?}"
+    );
+    let editor_source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("workbench_app")
+            .join("editor.rs"),
+    )
+    .unwrap_or_default();
+    assert!(
+        !editor_source.contains("fn refresh("),
+        "EditorComposition must not expose a synchronous refresh method"
+    );
+}

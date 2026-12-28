@@ -19,13 +19,13 @@ mod p1_services;
 mod search_replace;
 mod session_host;
 pub(crate) use session_host::{msg_affects_session, persist_default_session};
+mod git_log_overlay_state;
 pub(crate) mod split_groups;
+mod split_view;
 mod startup;
 mod view;
-mod split_view;
-mod workspace_dialog_state;
-mod git_log_overlay_state;
 mod workspace;
+mod workspace_dialog_state;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,6 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use kode_buffer::TextBuffer;
-use kode_core::search::GlobalSearchEngine;
 use kode_core::services::CommandOwnerLease;
 use kode_core::services::{
     CloseNegotiationReport, CommandContext, CommandId, CommandRegistry, ContextKeyService,
@@ -42,9 +41,7 @@ use kode_core::services::{
 #[cfg(test)]
 use kode_core::workbench::ConfigSource;
 use kode_core::workbench::WorkbenchRuntime;
-use kode_core::workspace::{
-    CreateKind, FileOpLifecycle, IgnoreTraversal, StdWorkspaceFs, WorkspaceTree,
-};
+use kode_core::workspace::{CreateKind, FileOpLifecycle, IgnoreTraversal};
 #[cfg(test)]
 use kode_terminal::driver::TerminalTransport;
 
@@ -53,8 +50,9 @@ pub(crate) use self::git_log::{
     CommitMenuExecution, DIFF_HORIZONTAL_SCROLL_COLS, DiffViewData, GitLogController,
     GitLogViewData,
 };
-pub(crate) use self::view::CommittedPaneHeights;
 pub(crate) use self::split_view::SecondaryPaneView;
+use self::split_view::{first_expandable_directory, lock_recover, mount_workspace_projections};
+pub(crate) use self::view::CommittedPaneHeights;
 use super::clipboard::FileClipboard;
 #[cfg(test)]
 use super::commands::CommandDispatchState;
@@ -137,23 +135,49 @@ impl KodeWorkbench {
     fn new_with_mode(root: impl AsRef<Path>, eager_sync: bool) -> Result<Self, String> {
         let root = Self::canonical_root(root.as_ref())?;
         let (explorer, search) = mount_workspace_projections(&root, eager_sync)?;
-        let CommandRuntime { runtime, registry: commands, leases: command_leases, pending_actions, dispatch: _command_dispatch } = create_command_runtime()?;
+        let CommandRuntime {
+            runtime,
+            registry: commands,
+            leases: command_leases,
+            pending_actions,
+            dispatch: _command_dispatch,
+        } = create_command_runtime()?;
         let mut registry = DocumentRegistry::new();
-        registry.open_welcome(WELCOME_EMPTY_TEXT).map_err(|error| format!("welcome document could not be created: {error}"))?;
+        registry
+            .open_welcome(WELCOME_EMPTY_TEXT)
+            .map_err(|error| format!("welcome document could not be created: {error}"))?;
         let mut editor = EditorComposition::new()?;
         let mut lsp = LspIntegration::new()?;
-        refresh_initial_document(&registry, &mut editor, &mut lsp)?;
-        let _service_views = (runtime.themes(), runtime.tasks(), runtime.dock_presets(), runtime.sessions(), runtime.recovery());
-        let initial_directory = eager_sync.then(|| first_expandable_directory(&explorer)).flatten();
+        editor_ops::refresh_initial_document(&registry, &mut editor, &mut lsp)?;
+        let _service_views = (
+            runtime.themes(),
+            runtime.tasks(),
+            runtime.dock_presets(),
+            runtime.sessions(),
+            runtime.recovery(),
+        );
+        let initial_directory = eager_sync
+            .then(|| first_expandable_directory(&explorer))
+            .flatten();
         let file_ops = FileOpLifecycle::new(root.clone());
         let (git_service, git, git_log, w8, startup) = Self::build_startup_parts(&root, eager_sync);
         let mut workbench = Self {
-            git, git_log, git_service, w8, startup, root, file_ops,
+            git,
+            git_log,
+            git_service,
+            w8,
+            startup,
+            root,
+            file_ops,
             clipboard: FileClipboard::default(),
             show_ignored_files: false,
             explorer,
             workspace_watcher: None,
-            search, runtime, commands, command_leases, pending_actions,
+            search,
+            runtime,
+            commands,
+            command_leases,
+            pending_actions,
             #[cfg(test)]
             command_dispatch: _command_dispatch,
             registry,
@@ -217,7 +241,9 @@ impl KodeWorkbench {
 
     /// Returns the number of active bindings registered in `WorkbenchRuntime::keymaps()`.
     #[allow(dead_code, reason = "Exposed for Keys settings projection once wired")]
-    pub(crate) fn active_keymap_binding_count(&self) -> usize { self.runtime.keymaps().bindings().len() }
+    pub(crate) fn active_keymap_binding_count(&self) -> usize {
+        self.runtime.keymaps().bindings().len()
+    }
 
     /// Exposes the managed terminal slot for input routing and lifecycle assertions.
     pub(crate) const fn terminal_slot(&self) -> &TerminalSlot {
@@ -231,11 +257,15 @@ impl KodeWorkbench {
 
     /// Sets the explicit opt-in for repository-provided Git hooks.
     #[allow(dead_code, reason = "Reserved for the parallel Git commit work")]
-    pub(crate) fn set_git_allow_repository_hooks(&mut self, allow: bool) { self.git_allow_repository_hooks = allow; }
+    pub(crate) fn set_git_allow_repository_hooks(&mut self, allow: bool) {
+        self.git_allow_repository_hooks = allow;
+    }
 
     /// Returns whether repository-provided Git hooks were explicitly allowed.
     #[allow(dead_code, reason = "Reserved for the parallel Git commit work")]
-    pub(crate) const fn git_allow_repository_hooks(&self) -> bool { self.git_allow_repository_hooks }
+    pub(crate) const fn git_allow_repository_hooks(&self) -> bool {
+        self.git_allow_repository_hooks
+    }
 
     /// Provides mutable access to the Diff and 3-pane Git Log controller.
     pub(crate) fn git_log_mut(&mut self) -> &mut GitLogController {
@@ -326,10 +356,16 @@ impl KodeWorkbench {
     }
 
     /// Routes one normalized input event through the host's modal and keymap chain.
-    pub(crate) fn route_input(&self, event: &InputEvent) -> InputDisposition { self.editor.intercept(event) }
+    pub(crate) fn route_input(&self, event: &InputEvent) -> InputDisposition {
+        self.editor.intercept(event)
+    }
     /// Exposes editor composition state for Vim status and IME preedit clearing.
-    pub(crate) const fn editor_composition(&self) -> &EditorComposition { &self.editor }
-    pub(crate) fn editor_composition_mut(&mut self) -> &mut EditorComposition { &mut self.editor }
+    pub(crate) const fn editor_composition(&self) -> &EditorComposition {
+        &self.editor
+    }
+    pub(crate) fn editor_composition_mut(&mut self) -> &mut EditorComposition {
+        &mut self.editor
+    }
 
     /// Toggles a token-aware fold from the editor's interactive command path.
     #[allow(
@@ -440,59 +476,4 @@ impl KodeWorkbench {
         self.git
             .unstage_first_hunk(tab.display_path(), tab.buffer())
     }
-}
-
-/// Builds the initial Explorer tree and global search engine over one workspace root.
-fn mount_workspace_projections(
-    root: &Path,
-    expand_root: bool,
-) -> Result<(ExplorerController, SearchPanelController), String> {
-    let workspace_fs = Arc::new(StdWorkspaceFs::new(root.to_path_buf()));
-    let root_label = root
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .filter(|label| !label.is_empty())
-        .unwrap_or("workspace");
-    let mut workspace = WorkspaceTree::new(root_label, workspace_fs)
-        .map_err(|error| format!("workspace tree could not be created: {error}"))?;
-    if expand_root {
-        workspace
-            .expand_dir("")
-            .map_err(|error| format!("workspace root could not be projected: {error}"))?;
-    }
-    let explorer = ExplorerController::mount(workspace.clone())
-        .map_err(|error| format!("explorer controller could not be mounted: {error}"))?;
-    let engine = GlobalSearchEngine::from_source(workspace.search_source(), 4);
-    Ok((explorer, SearchPanelController::mount(engine)))
-}
-
-/// Finds the first directory that startup should expand without scanning the full tree.
-fn first_expandable_directory(explorer: &ExplorerController) -> Option<String> {
-    explorer
-        .snapshot()
-        .rows
-        .into_iter()
-        .find(|row| row.depth == 1 && row.has_children)
-        .map(|row| row.path)
-}
-
-/// Builds the first editor and language projections from the registry-owned welcome document.
-fn refresh_initial_document(
-    registry: &DocumentRegistry,
-    editor: &mut EditorComposition,
-    lsp: &mut LspIntegration,
-) -> Result<(), String> {
-    let tab = registry
-        .active_document()
-        .ok_or_else(|| "welcome document is unavailable".to_owned())?;
-    editor.refresh(tab)?;
-    lsp.refresh_stamp(tab.buffer(), editor.grammar_generation())
-        .map(|_| ())
-}
-
-/// Recovers poisoned controller locks without discarding the last owned state.
-fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

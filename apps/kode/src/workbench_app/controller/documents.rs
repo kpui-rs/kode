@@ -98,11 +98,13 @@ impl KodeWorkbench {
         );
         match detected {
             Some(crate::workbench_app::preview::ActivePreviewKind::Image) => {
-                let bytes = std::fs::read(&path)
-                    .map_err(|error| format!("image read failed: {error}"))?;
+                let bytes =
+                    std::fs::read(&path).map_err(|error| format!("image read failed: {error}"))?;
                 self.preview.set_source_path(path.clone());
                 let _ = self.preview.open_image(&bytes);
-                return Ok(Some(crate::workbench_app::preview::ActivePreviewKind::Image));
+                return Ok(Some(
+                    crate::workbench_app::preview::ActivePreviewKind::Image,
+                ));
             }
             Some(crate::workbench_app::preview::ActivePreviewKind::Svg) => {
                 let text = std::fs::read_to_string(&path).map_err(|error| {
@@ -338,11 +340,12 @@ impl KodeWorkbench {
                 if let Some(entry) = self.undo_history.get_mut(&document_id) {
                     entry.mark_saved();
                 }
-                if let Some(path) = self
-                    .registry
-                    .document(document_id)
-                    .and_then(|t| t.buffer().metadata().path().map(std::path::Path::to_path_buf))
-                {
+                if let Some(path) = self.registry.document(document_id).and_then(|t| {
+                    t.buffer()
+                        .metadata()
+                        .path()
+                        .map(std::path::Path::to_path_buf)
+                }) {
                     self.record_document_disk_stamp(document_id, &path);
                 }
                 self.refresh_saved_document(document_id);
@@ -371,42 +374,22 @@ impl KodeWorkbench {
         self.last_save_status = Some(record);
     }
 
-    /// Refreshes editor, LSP, and explicit Git projections after an open or view switch.
-    pub(super) fn refresh_active_document(&mut self) -> Result<(), String> {
-        self.refresh_active_document_with_git(true)
-    }
-
-    fn refresh_active_document_with_git(&mut self, sync_git: bool) -> Result<(), String> {
-        let Some(document_id) = self.registry.active_document_id() else {
-            self.editor.clear();
-            self.lsp.clear_stamp();
-            return Ok(());
-        };
-        {
-            let tab = self
-                .registry
-                .document(document_id)
-                .ok_or_else(|| "active document state is unavailable".to_string())?;
-            self.editor.refresh(tab)?;
-            let grammar_generation = self.editor.grammar_generation();
-            self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
-        }
-        if sync_git {
-            self.refresh_git_document(document_id);
-        } else {
-            self.git_refresh_dirty = true;
-        }
-        Ok(())
-    }
-
     /// Reuses the explicit open/save Git boundary for the Explorer refresh action.
     pub(super) fn refresh_git_boundary(&mut self) {
-        if let Some(document_id) = self.registry.active_document_id() { self.refresh_git(document_id); }
+        if let Some(document_id) = self.registry.active_document_id() {
+            self.refresh_git(document_id);
+        }
     }
-    #[cfg(test)] pub(crate) fn refresh_git_for_test(&mut self) { self.refresh_git_boundary(); }
-    #[cfg(test)] pub(crate) fn open_shared_view_for_test(&mut self, rel: &str) -> Result<OpenDocument, String> {
+    #[cfg(test)]
+    pub(crate) fn refresh_git_for_test(&mut self) {
+        self.refresh_git_boundary();
+    }
+    #[cfg(test)]
+    pub(crate) fn open_shared_view_for_test(&mut self, rel: &str) -> Result<OpenDocument, String> {
         let path = std::fs::canonicalize(self.root.join(rel)).map_err(|e| e.to_string())?;
-        self.registry.open_file(&path, rel.replace('\\', "/")).map_err(|e| e.to_string())
+        self.registry
+            .open_file(&path, rel.replace('\\', "/"))
+            .map_err(|e| e.to_string())
     }
 
     /// Refreshes the saved document rather than whichever view became active later.
@@ -415,7 +398,7 @@ impl KodeWorkbench {
     }
 
     /// Runs Git only at explicit open/save boundaries, never in the edit transaction.
-    fn refresh_git_document(&mut self, document_id: DocumentId) {
+    pub(super) fn refresh_git_document(&mut self, document_id: DocumentId) {
         self.refresh_git(document_id);
     }
 
@@ -423,7 +406,13 @@ impl KodeWorkbench {
     fn refresh_git(&mut self, document_id: DocumentId) {
         let mut warnings = Vec::new();
         let warning = match self.registry.document(document_id) {
-            Some(tab) if tab.buffer().metadata().path().is_some_and(|path| path.starts_with(&self.root)) => {
+            Some(tab)
+                if tab
+                    .buffer()
+                    .metadata()
+                    .path()
+                    .is_some_and(|path| path.starts_with(&self.root)) =>
+            {
                 let label = tab.display_path().to_string();
                 self.git.refresh_diff(&label, tab.buffer()).err()
             }
@@ -468,12 +457,14 @@ impl KodeWorkbench {
             .registry
             .active_document_id()
             .ok_or_else(|| crate::workbench_app::i18n::tr("common-no-active-file"))?;
-        let tab = self
-            .registry
-            .document_mut(document_id)
-            .ok_or_else(|| crate::workbench_app::i18n::tr("common-active-doc-unavailable"))?;
-        tab.buffer_mut().set_encoding(encoding);
-        Ok(())
+        {
+            let tab = self
+                .registry
+                .document_mut(document_id)
+                .ok_or_else(|| crate::workbench_app::i18n::tr("common-active-doc-unavailable"))?;
+            tab.buffer_mut().set_encoding(encoding);
+        }
+        self.replace_active_document_analysis()
     }
 
     /// Closes one view while retaining its document and dirty state until close negotiation.
@@ -487,6 +478,7 @@ impl KodeWorkbench {
             && self.registry.views_for_document(doc_id).is_empty()
         {
             self.clear_document_disk_stamp(doc_id);
+            self.editor.remove_document_analysis(doc_id);
         }
         if self.registry.active_document_id().is_some() {
             self.refresh_active_document()?;

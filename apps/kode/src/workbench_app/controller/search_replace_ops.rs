@@ -39,9 +39,9 @@ impl KodeWorkbench {
         let (report, reloaded_paths) =
             self.execute_confirmed_global_replace(&safe_snapshots, replacement);
         for rel in &report.reload_required_paths {
-            let was_reloaded = reloaded_paths.iter().any(|p| {
-                std::fs::canonicalize(self.root.join(rel)).ok().as_ref() == Some(p)
-            });
+            let was_reloaded = reloaded_paths
+                .iter()
+                .any(|p| std::fs::canonicalize(self.root.join(rel)).ok().as_ref() == Some(p));
             if was_reloaded {
                 actions.push(ReplaceReloadAction::ReloadedClean(rel.clone()));
             } else {
@@ -157,11 +157,17 @@ impl KodeWorkbench {
         let untitled_ids: Vec<kode_core::services::DocumentId> = self
             .registry
             .documents()
-            .filter(|doc| matches!(doc.resource_key(), kode_core::services::ResourceKey::Untitled(_)))
+            .filter(|doc| {
+                matches!(
+                    doc.resource_key(),
+                    kode_core::services::ResourceKey::Untitled(_)
+                )
+            })
             .map(|doc| doc.document_id())
             .collect();
         let mut docs_touched = 0_usize;
         let mut total_matches = 0_usize;
+        let mut touched_docs = Vec::new();
         for doc_id in untitled_ids {
             let Some(doc) = self.registry.document(doc_id) else {
                 continue;
@@ -186,6 +192,8 @@ impl KodeWorkbench {
                 .collect();
             let rev = doc.buffer().revision();
             let tx = kode_buffer::EditTransaction::new(rev, edits, None, None);
+            let deltas = crate::workbench_app::editor::deltas_for_edits(doc.buffer(), tx.edits());
+            let is_active = self.registry.active_document_id() == Some(doc_id);
             if let Some(doc_mut) = self.registry.document_mut(doc_id)
                 && self
                     .undo_history
@@ -194,14 +202,28 @@ impl KodeWorkbench {
                     .apply_external_transaction(doc_mut.buffer_mut(), tx)
                     .is_ok()
             {
-                let _ = self.editor.refresh(doc_mut);
-                let _ = self
-                    .lsp
-                    .refresh_stamp(doc_mut.buffer(), self.editor.grammar_generation());
+                let buffer = doc_mut.buffer();
+                self.editor.apply_edit_deltas(
+                    doc_id,
+                    &deltas,
+                    buffer.revision().raw(),
+                    buffer.source_generation().raw(),
+                    buffer.line_count(),
+                );
+                let grammar_generation = self.editor.grammar_generation();
+                if is_active {
+                    let _ = self.lsp.refresh_stamp(buffer, grammar_generation);
+                } else {
+                    self.lsp.invalidate_document_diagnostics(buffer.id().raw());
+                }
                 docs_touched = docs_touched.saturating_add(1);
                 total_matches = total_matches.saturating_add(spans.len());
-                self.clamp_doc_views_utf8(doc_id);
+                touched_docs.push(doc_id);
             }
+        }
+        for doc_id in touched_docs {
+            self.clamp_doc_views_utf8(doc_id);
+            self.request_analysis(doc_id);
         }
         (docs_touched, total_matches)
     }
