@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Pre-registered Kode v5 `26px` statusbar, `20px` `tnum` pill, and `22px` breadcrumb styles.
+//! Pre-registered Kode v5 `24px` statusbar, `20px` `tnum` pill, and `22px` breadcrumb styles.
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -12,8 +12,9 @@ use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, FontFeatures, StateMask};
 
 use super::types::{
-    BREADCRUMB_GAP_PX, STATUS_HEIGHT_PX, STATUS_PAD_X_PX, STATUS_PILL_GAP_PX,
-    STATUS_PILL_HEIGHT_PX, STATUS_PILL_PAD_X_PX, STATUS_PILL_RADIUS_PX,
+    BREADCRUMB_GAP_PX, CURSOR_RESERVED_PILL_W_PX, CURSOR_SELECTED_PILL_W_PX, STATUS_HEIGHT_PX,
+    STATUS_PAD_X_PX, STATUS_PILL_GAP_PX, STATUS_PILL_HEIGHT_PX, STATUS_PILL_PAD_X_PX,
+    STATUS_PILL_RADIUS_PX,
 };
 use crate::workbench_app::chrome::{fixed, grow_min_zero, intern};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -33,6 +34,7 @@ pub(crate) struct StatusbarStyles {
     pub(crate) breadcrumb_sep: StyleId,
     pub(crate) diag_pill: StyleId,
     pub(crate) cursor_pill: StyleId,
+    pub(crate) cursor_pill_selected: StyleId,
     pub(crate) indent_pill: StyleId,
     pub(crate) eol_pill: StyleId,
     pub(crate) encoding_pill: StyleId,
@@ -60,6 +62,10 @@ pub(crate) struct StatusbarStyles {
 
 impl StatusbarStyles {
     /// Registers every Kode v5 statusbar style with OpenType `tnum` enabled on numeric pills.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Flat statusbar style table; one block keeps pill tokens auditable"
+    )]
     pub(crate) fn register(
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
@@ -68,7 +74,13 @@ impl StatusbarStyles {
         let left_group = intern_row_group(setup, grow_min_zero(), 2.0)?;
         let right_group = intern_row_group(setup, Sizing::FitContent, STATUS_PILL_GAP_PX)?;
         let breadcrumb_row = intern_row_group(setup, grow_min_zero(), 0.0)?;
-        let breadcrumb_seg = intern_pill(setup, colors, Sizing::FitContent, 4.0, JustifyContent::Start)?;
+        let breadcrumb_seg = intern_pill(
+            setup,
+            colors,
+            Sizing::FitContent,
+            4.0,
+            JustifyContent::Start,
+        )?;
         let breadcrumb_sep = intern_breadcrumb_sep(setup, colors)?;
         let fit = |s: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, j| {
             intern_pill(s, colors, Sizing::FitContent, STATUS_PILL_PAD_X_PX, j)
@@ -82,7 +94,20 @@ impl StatusbarStyles {
             breadcrumb_seg,
             breadcrumb_sep,
             diag_pill: fit(setup, JustifyContent::Start)?,
-            cursor_pill: fit(setup, JustifyContent::End)?,
+            cursor_pill: intern_pill(
+                setup,
+                colors,
+                Sizing::Fixed(Px(CURSOR_RESERVED_PILL_W_PX)),
+                STATUS_PILL_PAD_X_PX,
+                JustifyContent::End,
+            )?,
+            cursor_pill_selected: intern_pill(
+                setup,
+                colors,
+                Sizing::Fixed(Px(CURSOR_SELECTED_PILL_W_PX)),
+                STATUS_PILL_PAD_X_PX,
+                JustifyContent::End,
+            )?,
             indent_pill: fit(setup, JustifyContent::Center)?,
             eol_pill: fit(setup, JustifyContent::Center)?,
             encoding_pill: fit(setup, JustifyContent::Center)?,
@@ -98,11 +123,32 @@ impl StatusbarStyles {
             text_muted: intern_text(setup, colors.text_muted, false)?,
             text_dim: intern_text(setup, colors.text_dim, false)?,
             picker_card: intern_picker_card(setup, colors)?,
-            picker_row: intern_pill(setup, colors, Sizing::Percent(1.0), 8.0, JustifyContent::Start)?,
-            vim_pill_normal: intern_vim_pill(setup, colors.accent, vim_bg(colors.accent), colors.accent)?,
-            vim_pill_insert: intern_vim_pill(setup, colors.git_a, vim_bg(colors.git_a), colors.git_a)?,
+            picker_row: intern_pill(
+                setup,
+                colors,
+                Sizing::Percent(1.0),
+                8.0,
+                JustifyContent::Start,
+            )?,
+            vim_pill_normal: intern_vim_pill(
+                setup,
+                colors.accent,
+                vim_bg(colors.accent),
+                colors.accent,
+            )?,
+            vim_pill_insert: intern_vim_pill(
+                setup,
+                colors.git_a,
+                vim_bg(colors.git_a),
+                colors.git_a,
+            )?,
             vim_pill_visual: intern_vim_pill(setup, colors.warn, vim_bg(colors.warn), colors.warn)?,
-            vim_pill_command: intern_vim_pill(setup, colors.popup_border, colors.card_elevated, colors.text_body)?,
+            vim_pill_command: intern_vim_pill(
+                setup,
+                colors.popup_border,
+                colors.card_elevated,
+                colors.text_body,
+            )?,
             vim_text_insert: intern_text(setup, colors.git_a, true)?,
             vim_text_command: intern_text(setup, colors.text_body, true)?,
             vim_ex_bar: intern_vim_ex_bar(setup, colors)?,
@@ -110,7 +156,7 @@ impl StatusbarStyles {
     }
 }
 
-/// Registers the outer `26px` statusbar container with `FontFeatures::TNUM`.
+/// Registers the outer `24px` statusbar container with `FontFeatures::TNUM`.
 fn intern_bar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,

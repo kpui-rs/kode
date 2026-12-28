@@ -69,11 +69,9 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 } else {
                     context.styles.shell.frame.stripe_button
                 };
-                let icon_style = if active {
-                    context.styles.text.white
-                } else {
-                    context.styles.text.inherit
-                };
+                // One inheriting ink style keeps active/inactive icons sized to `STRIPE_ICON_PX`
+                // and inherits the button's theme-correct foreground in both Dark and Light.
+                let icon_style = context.styles.shell.frame.stripe_icon;
                 let btn_key = super::common::panel_key(panel);
                 writer.begin_container(btn_key, style);
                 writer.on_click(panel_action(context, panel));
@@ -81,6 +79,14 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 let panel_label = panel.label();
                 writer.a11y(SemanticRole::ToggleButton, &panel_label);
                 writer.icon_source(btn_key.child(1), panel.icon_source(), icon_style);
+                if panel_has_status_dot(context, panel) {
+                    // Subtle dot only; never a number badge covering the icon.
+                    writer.container(
+                        btn_key.child(2),
+                        context.styles.shell.editor.tab_dirty_dot,
+                        |_writer| {},
+                    );
+                }
                 writer.end();
             }
             if overflow {
@@ -117,6 +123,18 @@ pub(crate) fn visible_button_count(total: usize, available_height: f32) -> (usiz
     (capacity.saturating_sub(1), true)
 }
 
+/// Returns whether a stripe panel shows a subtle status dot (dirty commit / unread notices).
+///
+/// Commit shows a dot while the working tree has any pending change; Notifications shows a dot
+/// only while there is at least one unread entry. Both stay dots so the icon is never obscured.
+fn panel_has_status_dot(context: &RenderContext<'_>, panel: PanelId) -> bool {
+    match panel {
+        PanelId::Commit => !context.view.commit_entries.is_empty(),
+        PanelId::Notifications => context.shell.notifications.unread_count() > 0,
+        _ => false,
+    }
+}
+
 /// Returns the stable node key for one physical zone.
 const fn zone_key(zone: StripeZone) -> kpui::prelude::NodeKey {
     key(match zone {
@@ -144,7 +162,8 @@ mod tests {
     #[test]
     fn overflow_reserves_one_more_button_only_when_required() {
         assert_eq!(visible_button_count(3, 200.0), (3, false));
-        assert_eq!(visible_button_count(20, 100.0), (3, true));
+        // 100px / 30px stride = 3 slots; 20 panels force one overflow trigger (2 buttons + more).
+        assert_eq!(visible_button_count(20, 100.0), (2, true));
         assert_eq!(visible_button_count(0, 100.0), (0, false));
     }
 
@@ -163,5 +182,124 @@ mod tests {
             zone_panels(StripeZone::LeftBottom),
             &[PanelId::Git, PanelId::Terminal, PanelId::Problems]
         );
+    }
+
+    /// B4 requirement: the hit box is 30-32px and the icon 18-20px inside the 40px rail.
+    #[test]
+    fn stripe_button_and_icon_metrics_are_enlarged_inside_the_rail() {
+        use crate::workbench_app::chrome::tokens::{STRIPE_BTN, STRIPE_ICON_PX, STRIPE_W};
+        let (icon, button, rail) = (STRIPE_ICON_PX, STRIPE_BTN, STRIPE_W);
+        assert!(
+            (30.0..=32.0).contains(&button),
+            "stripe button hit box {button}px must be 30-32px"
+        );
+        assert!(
+            (18.0..=20.0).contains(&icon),
+            "stripe icon {icon}px must be 18-20px"
+        );
+        assert!(
+            icon < button && button < rail,
+            "icon < button < 40px rail must hold: {icon} < {button} < {rail}"
+        );
+    }
+
+    /// B4 requirement: every stripe button follows the unified three-state IDEA click rule.
+    #[test]
+    fn every_stripe_button_cycles_through_all_three_focus_states() {
+        use crate::workbench_app::shell_state::{ActiveInput, DockArea, ShellState};
+
+        fn dock(sh: &ShellState, area: DockArea) -> crate::workbench_app::shell_state::DockState {
+            sh.dock(area)
+        }
+
+        let panels = [
+            StripeZone::LeftTop,
+            StripeZone::LeftBottom,
+            StripeZone::RightTop,
+            StripeZone::RightBottom,
+        ]
+        .into_iter()
+        .flat_map(|zone| zone_panels(zone).iter().copied())
+        .collect::<Vec<_>>();
+        assert!(!panels.is_empty());
+
+        for panel in panels {
+            let mut sh = ShellState::default();
+            let area = sh.placement(panel).zone.dock_area();
+            // Baseline: dock closed and unfocused.
+            match area {
+                DockArea::Left => sh.left.open = false,
+                DockArea::Right => sh.right.open = false,
+                DockArea::Bottom => sh.bottom.open = false,
+            }
+            sh.panel_focus = None;
+
+            // 1) closed -> open + focus.
+            sh.toggle_panel(panel);
+            assert!(dock(&sh, area).open, "{panel:?}: closed click must open");
+            assert_eq!(dock(&sh, area).active, panel);
+            assert_eq!(sh.panel_focus, Some(panel), "{panel:?}: open must focus");
+
+            // 2) focused -> close.
+            sh.toggle_panel(panel);
+            assert!(!dock(&sh, area).open, "{panel:?}: focused click must close");
+            assert_eq!(sh.panel_focus, None);
+
+            // 3) reopened + focus, then simulate losing focus (editor click keeps dock open).
+            sh.toggle_panel(panel);
+            assert!(dock(&sh, area).open);
+            sh.active_input = ActiveInput::Editor;
+            sh.w6.explorer_tree_focused = false;
+            sh.w6.explorer_filter_focused = false;
+            sh.panel_focus = None;
+            sh.toggle_panel(panel);
+            assert!(
+                dock(&sh, area).open,
+                "{panel:?}: open+unfocused click must focus, not close"
+            );
+            assert_eq!(sh.panel_focus, Some(panel));
+        }
+    }
+
+    /// B4 requirement: Dark & Light active and inactive stripe icons keep clear high contrast.
+    #[test]
+    fn stripe_icon_ink_has_high_contrast_in_dark_and_light() {
+        use crate::workbench_app::theme::{DARK, LIGHT, ThemeColors};
+
+        fn contrast(fg: kpui::types::Color, bg: kpui::types::Color) -> f32 {
+            fn luminance(color: kpui::types::Color) -> f32 {
+                let [r, g, b, _] = color.to_rgba8_premul();
+                let lin = |c: u8| {
+                    let s = f32::from(c) / 255.0;
+                    if s <= 0.04045 {
+                        s / 12.92
+                    } else {
+                        ((s + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+            }
+            let a = luminance(fg);
+            let c = luminance(bg);
+            (a.max(c) + 0.05) / (a.min(c) + 0.05)
+        }
+
+        fn check(name: &str, colors: &ThemeColors) {
+            // Active icon inherits `stripe_active_fg` over the neutral active fill.
+            let active = contrast(colors.stripe_active_fg, colors.stripe_active_bg);
+            assert!(
+                active >= 4.5,
+                "{name}: active stripe icon contrast {active:.2} must be >= 4.5"
+            );
+            // Inactive icon inherits `text_muted` over the transparent rail (frame) surface.
+            let inactive = contrast(colors.text_muted, colors.frame);
+            assert!(
+                inactive >= 4.5,
+                "{name}: inactive stripe icon contrast {inactive:.2} must be >= 4.5"
+            );
+        }
+
+        check("Kode Dark", &DARK);
+        check("Kode Light", &LIGHT);
     }
 }

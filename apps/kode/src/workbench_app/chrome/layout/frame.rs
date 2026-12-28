@@ -28,7 +28,6 @@ type StyleTuple7 = (
     StyleId,
     StyleId,
 );
-type StyleTuple6 = (StyleId, StyleId, StyleId, StyleId, StyleId, StyleId);
 
 /// Registers core frame and stripe styles in two bounded helpers.
 pub(crate) fn register(
@@ -37,7 +36,7 @@ pub(crate) fn register(
 ) -> Result<FrameStyles, RegisterError> {
     let (root_stack, root, workbench, topbar, topbar_group, fit_row, body) =
         register_core(setup, colors)?;
-    let (stripe, stripe_zone, stripe_button, stripe_button_active, statusbar, spacer) =
+    let (stripe, stripe_zone, stripe_button, stripe_button_active, stripe_icon, statusbar, spacer) =
         register_stripes(setup, colors)?;
     let topbar_pill = register_topbar_pill(setup, colors)?;
     let (topbar_leading, topbar_menu_bar, topbar_menu, topbar_menu_active) =
@@ -69,6 +68,7 @@ pub(crate) fn register(
         stripe_zone,
         stripe_button,
         stripe_button_active,
+        stripe_icon,
         statusbar,
         spacer,
     })
@@ -333,13 +333,19 @@ fn register_core(
     ))
 }
 
-/// Registers both 40px stripes, 24px hit targets, and the 24px statusbar.
+/// Registers both 40px stripes, 30px hit targets, and the 24px statusbar.
 fn register_stripes(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple6, RegisterError> {
+) -> Result<StyleTuple7, RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
+    // One inheriting ink style keeps active/inactive icons sized to `STRIPE_ICON_PX` and inherits the
+    // button's theme-correct foreground, fixing the Wave 2 light-on-light active icon.
+    let icon_paint = PaintStyle::new()
+        .with_foreground(ColorVal::INHERIT)
+        .with_font_size(Px(tokens::STRIPE_ICON_PX));
+    let stripe_icon = intern(setup, StyleEntry::new().with_paint(icon_paint))?;
     Ok((
         surface_with_border(
             setup,
@@ -361,6 +367,7 @@ fn register_stripes(
         )?,
         stripe_button_style(setup, colors, false)?,
         stripe_button_style(setup, colors, true)?,
+        stripe_icon,
         surface_with_border(
             setup,
             row(
@@ -408,7 +415,7 @@ fn surface_with_border(
     )
 }
 
-/// Registers an idle or active 24px stripe icon button with smooth hover and press transitions.
+/// Registers an idle or active 30px stripe icon button with smooth hover and press transitions.
 fn stripe_button_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,

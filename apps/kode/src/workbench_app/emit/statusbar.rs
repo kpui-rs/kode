@@ -1,13 +1,15 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Compact `26px` Kode v5 statusbar: left diagnostics/breadcrumbs, right `tnum` fixed-width pills.
+//! Compact `24px` Kode v5 statusbar: left diagnostics/breadcrumbs, right `tnum` fixed-width pills.
 //!
 //! Redlines strictly enforced: zero Branch/Worktree pills and zero Left/Bottom/Right dock toggles.
 
 pub(crate) mod actions;
 pub(crate) mod breadcrumbs;
+mod lsp_badge;
 pub(crate) mod pickers;
+mod right_pills;
 pub(crate) mod styles;
 pub(crate) mod types;
 
@@ -18,17 +20,17 @@ use kode_core::i18n::ArgValue;
 use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
 
 use self::actions::StatusbarMsg;
-use self::breadcrumbs::{CollapsedSegment, collapse_breadcrumb_segments, parse_breadcrumb_segments};
-use self::pickers::StatusbarPickerKind;
+use self::breadcrumbs::{
+    CollapsedSegment, collapse_breadcrumb_segments, parse_breadcrumb_segments,
+};
 use self::types::{
     EmptyStatusDataSource, LspBadgeState, NoticeBadge, StatusDataSource, StatusSnapshot,
     compute_statusbar_layout,
 };
 use super::common::{RenderContext, key};
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::shell_state::StatusItemId;
 
-/// Emits the Kode v5 `26px` statusbar without branch pills or dock collapse toggles.
+/// Emits the Kode v5 `24px` statusbar without branch pills or dock collapse toggles.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let snapshot = build_snapshot(context);
     let layout = compute_statusbar_layout(
@@ -60,7 +62,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         });
         writer.container(root.child(4), styles.right_group, |writer| {
             for placement in &layout.right_pills {
-                emit_right_pill(writer, context, root, placement.item, &snapshot);
+                right_pills::emit_right_pill(writer, context, root, placement.item, &snapshot);
             }
         });
     }
@@ -89,7 +91,11 @@ fn emit_vim_indicator(
             writer.text_styled(node.child(3), styles.text_tnum, ex_line);
         });
     } else if !context.view.vim_pending.is_empty() {
-        writer.text_styled(node.child(4), styles.text_tnum_dim, &context.view.vim_pending);
+        writer.text_styled(
+            node.child(4),
+            styles.text_tnum_dim,
+            &context.view.vim_pending,
+        );
     }
 }
 
@@ -130,11 +136,18 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
         context.view.has_active_document,
         &symbols,
     );
-    let lsp_state = if context.lsp_bridge.is_some() {
-        if context.view.diagnostics.errors > 0 {
-            LspBadgeState::Error
-        } else {
-            LspBadgeState::Ready
+    // Derive the layout-facing LSP badge from the same bridge pill the emitter renders, so an idle
+    // server reserves zero width and the right cluster stays aligned when the pill is suppressed.
+    let lsp_state = if let Some(bridge) = context.lsp_bridge {
+        let pill = bridge.status_pill(
+            context.view.diagnostics.errors,
+            context.view.diagnostics.warnings,
+        );
+        match pill.kind {
+            kode_lsp::LspPillKind::Idle => LspBadgeState::Hidden,
+            kode_lsp::LspPillKind::Indexing => LspBadgeState::Indexing,
+            kode_lsp::LspPillKind::Ready => LspBadgeState::Ready,
+            _ => LspBadgeState::Error,
         }
     } else {
         LspBadgeState::Hidden
@@ -256,7 +269,10 @@ fn emit_breadcrumbs(
                             .statusbar
                             .bind(StatusbarMsg::BreadcrumbClick(*original_index).encode()),
                     );
-                    let seg_label = crate::workbench_app::i18n::display_tab_label(&segment.label, &segment.label);
+                    let seg_label = crate::workbench_app::i18n::display_tab_label(
+                        &segment.label,
+                        &segment.label,
+                    );
                     writer.text_styled(seg_key.child(1), styles.text_muted, &seg_label);
                     writer.end();
                 }
@@ -265,207 +281,14 @@ fn emit_breadcrumbs(
     });
 }
 
-/// Emits one right-side `20px` `tnum` pill keyed cleanly by `StatusItemId`.
-fn emit_right_pill(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    root: NodeKey,
-    item: StatusItemId,
-    snapshot: &StatusSnapshot,
-) {
-    let styles = &context.styles.statusbar;
-    let node = root.child(10 + item as u64);
-    let sb = &context.routes.statusbar;
-    match item {
-        // Notices render in the floating bottom-right Toast card (`build_snapshot` leaves `notice: None`).
-        StatusItemId::Notice => {
-            if let Some(notice) = &snapshot.notice {
-                let action = super::common::command_action(
-                    context,
-                    crate::workbench_app::messages::Command::DismissNotice,
-                );
-                emit_clickable_pill(
-                    writer,
-                    node,
-                    styles.notice_pill,
-                    styles.text_tnum_accent,
-                    &notice.label,
-                    &tr_args("statusbar-a11y-dismiss-notice", &[("label", ArgValue::Str(&notice.label))]),
-                    action,
-                );
-            }
-        }
-        StatusItemId::Selection => {
-            // Selection character count is integrated directly into the CursorPos pill
-            // using the localized `statusbar-cursor-pos-selected` format.
-        }
-        StatusItemId::LspStatus => emit_lsp_badge(writer, context, node, snapshot.lsp_state),
-        StatusItemId::CodeFontSize => {
-            let label = format!("{}px", snapshot.code_font_size_px);
-            emit_clickable_pill(
-                writer,
-                node,
-                styles.font_size_pill,
-                styles.text_tnum,
-                &label,
-                &tr_args("statusbar-a11y-font-size", &[("label", ArgValue::Str(&label))]),
-                sb.bind(StatusbarMsg::QuickCycleFontSize.encode()),
-            );
-        }
-        StatusItemId::Language => emit_language_pill(writer, context, node, snapshot.language, sb),
-        StatusItemId::Encoding => emit_picker_pill(writer, node, styles.encoding_pill, styles.text_tnum, snapshot.encoding, &tr_args("statusbar-a11y-encoding", &[("label", ArgValue::Str(snapshot.encoding))]), sb, StatusbarPickerKind::Encoding),
-        StatusItemId::Eol => emit_picker_pill(writer, node, styles.eol_pill, styles.text_tnum, snapshot.eol, &tr_args("statusbar-a11y-eol", &[("label", ArgValue::Str(snapshot.eol))]), sb, StatusbarPickerKind::Eol),
-        StatusItemId::Indent => emit_picker_pill(writer, node, styles.indent_pill, styles.text_tnum, &snapshot.indent_label, &tr_args("statusbar-a11y-indent", &[("label", ArgValue::Str(&snapshot.indent_label))]), sb, StatusbarPickerKind::Indent),
-        StatusItemId::CursorPos => {
-            let label = if context.view.selected_chars > 0 {
-                tr_args(
-                    "statusbar-cursor-pos-selected",
-                    &[
-                        ("line", ArgValue::Int(snapshot.cursor_line as i64)),
-                        ("col", ArgValue::Int(snapshot.cursor_col as i64)),
-                        ("count", ArgValue::Int(context.view.selected_chars as i64)),
-                    ],
-                )
-            } else {
-                tr_args(
-                    "statusbar-cursor-pos",
-                    &[
-                        ("line", ArgValue::Int(snapshot.cursor_line as i64)),
-                        ("col", ArgValue::Int(snapshot.cursor_col as i64)),
-                    ],
-                )
-            };
-            emit_clickable_pill(
-                writer,
-                node,
-                styles.cursor_pill,
-                styles.text_tnum,
-                &label,
-                &tr_args("statusbar-a11y-goto", &[("label", ArgValue::Str(&label))]),
-                sb.bind(StatusbarMsg::OpenGoToLine.encode()),
-            );
-        }
-        StatusItemId::Diagnostics | StatusItemId::Breadcrumbs => {}
-    }
-}
-
-/// Emits the Language pill displaying only the clean language name.
-///
-/// Both the visible pill and the UIA accessible name expose the clean language label (`Rust`,
-/// `TOML`, `Markdown`) so automated tools and screen readers read a consistent concise name.
-fn emit_language_pill(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    language: &str,
-    route: &kpui::prelude::Route<u64>,
-) {
-    let styles = &context.styles.statusbar;
-    let lang_label = crate::workbench_app::i18n::display_language_name(language);
-    let engine_status =
-        crate::workbench_app::syntax::syntax_engine_status(&context.view.active_path);
-    writer.begin_container(node, styles.language_pill);
-    writer.on_click(route.bind(StatusbarMsg::TogglePicker(StatusbarPickerKind::Language).encode()));
-    writer.a11y(SemanticRole::Button, &lang_label);
-    writer.a11y_value(engine_status);
-    writer.text_styled(node.child(1), styles.text_tnum, &lang_label);
-    writer.end();
-}
-
-/// Emits a clickable pill that toggles the matching `StatusbarPickerKind` popover.
-#[allow(clippy::too_many_arguments, reason = "Explicit action a11y label avoids ambiguous statusbar names")]
-fn emit_picker_pill(
-    writer: &mut SlotWriter,
-    node: NodeKey,
-    container_style: kpui::prelude::StyleId,
-    text_style: kpui::prelude::StyleId,
-    label: &str,
-    a11y_label: &str,
-    route: &kpui::prelude::Route<u64>,
-    kind: StatusbarPickerKind,
-) {
-    emit_clickable_pill(
-        writer,
-        node,
-        container_style,
-        text_style,
-        label,
-        a11y_label,
-        route.bind(StatusbarMsg::TogglePicker(kind).encode()),
-    );
-}
-
-/// Emits the compact LSP status pill, delegating to the Wave 9 bridge pill when attached.
-fn emit_lsp_badge(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    lsp_state: LspBadgeState,
-) {
-    if let Some(lsp_bridge) = context.lsp_bridge {
-        let pill = lsp_bridge.status_pill(
-            context.view.diagnostics.errors,
-            context.view.diagnostics.warnings,
-        );
-        super::overlays::lsp_popups::emit_lsp_status_pill(
-            writer,
-            &context.styles.lsp_popups,
-            &pill,
-            context.routes.lsp_w9.pill_click.bind(0),
-        );
-        return;
-    }
-    let styles = &context.styles.statusbar;
-    let text_style = match lsp_state {
-        LspBadgeState::Hidden => return,
-        LspBadgeState::Ready => styles.text_tnum_dim,
-        LspBadgeState::Indexing => styles.text_tnum_accent,
-        LspBadgeState::Error => styles.text_tnum_error,
-    };
-    emit_clickable_pill(
-        writer,
-        node,
-        styles.lsp_pill,
-        text_style,
-        "LSP",
-        &tr("statusbar-a11y-lsp"),
-        context
-            .routes
-            .statusbar
-            .bind(StatusbarMsg::TogglePicker(StatusbarPickerKind::LspStatus).encode()),
-    );
-}
-
-/// Emits one clickable fixed/max-width pill carrying a single `tnum` text child.
-fn emit_clickable_pill(
-    writer: &mut SlotWriter,
-    node: NodeKey,
-    container_style: kpui::prelude::StyleId,
-    text_style: kpui::prelude::StyleId,
-    label: &str,
-    a11y_label: &str,
-    action: kpui::prelude::BoundAction,
-) {
-    writer.begin_container(node, container_style);
-    writer.on_click(action);
-    writer.a11y(SemanticRole::Button, a11y_label);
-    writer.text_styled(node.child(1), text_style, label);
-    writer.end();
-}
-
 #[cfg(test)]
 mod diff_readout_tests {
     use super::resolve_document_readout;
 
     #[test]
     fn diff_tab_overrides_welcome_breadcrumb_and_language() {
-        let (crumbs, lang, active) = resolve_document_readout(
-            Some("src/app.rs"),
-            "Welcome",
-            "Plain Text",
-            false,
-            &[],
-        );
+        let (crumbs, lang, active) =
+            resolve_document_readout(Some("src/app.rs"), "Welcome", "Plain Text", false, &[]);
         assert!(active);
         assert_eq!(lang, "Rust");
         assert_eq!(crumbs.len(), 1);

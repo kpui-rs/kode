@@ -42,9 +42,26 @@ fn stripe_clicks_switch_and_collapse_without_killing_terminal() {
         activate_key(&mut session, project)
             .unwrap_or_else(|error| panic!("project stripe click failed: {error}"))
     );
+    // B4 three-state rule: the terminal is open but now unfocused, so the first click focuses it
+    // (it must stay open and keep its live domain) instead of collapsing immediately.
     assert!(
         activate_key(&mut session, terminal)
-            .unwrap_or_else(|error| panic!("terminal collapse failed: {error}"))
+            .unwrap_or_else(|error| panic!("terminal focus click failed: {error}"))
+    );
+    assert!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("state read failed: {error}"))
+            .0
+            .shell
+            .bottom
+            .open
+    );
+    // The now-focused terminal collapses on the second click.
+    assert!(
+        activate_key(&mut session, terminal)
+            .unwrap_or_else(|error| panic!("terminal collapse click failed: {error}"))
     );
     assert!(
         !session

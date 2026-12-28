@@ -303,7 +303,7 @@ fn default_viewport_is_1280x820_and_font_is_16px() {
 }
 
 #[test]
-fn statusbar_and_stripes_emit_real_layout_and_active_white_icon_at_1280x820() {
+fn statusbar_and_stripes_emit_real_layout_and_active_stripe_icon_at_1280x820() {
     let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
     let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
     let session = crate::fixture::create_workbench_runtime(
@@ -330,7 +330,8 @@ fn statusbar_and_stripes_emit_real_layout_and_active_white_icon_at_1280x820() {
             .iter()
             .any(|slot| slot.key == kpui::prelude::NodeKey::from_str("kode/statusbar").child(4))
     );
-    // Active Project stripe icon must carry an explicit white foreground (never dark-on-blue).
+    // Active Project stripe icon must inherit the button's theme-correct ink so it stays readable in
+    // both Dark and Light (B4 fixes the Wave 2 light-on-light active icon).
     let active_icon_key = kpui::prelude::NodeKey::from_str("kode/panel")
         .child(crate::workbench_app::shell_state::PanelId::Project.raw())
         .child(1);
@@ -345,7 +346,7 @@ fn statusbar_and_stripes_emit_real_layout_and_active_white_icon_at_1280x820() {
         .unwrap_or_else(|error| panic!("missing active icon style: {error}"));
     assert_eq!(
         icon_entry.paint().foreground(),
-        kpui::prelude::ColorVal::literal(kpui::types::Color::WHITE)
+        kpui::prelude::ColorVal::INHERIT
     );
 }
 

@@ -12,15 +12,17 @@ use kpui::types::ImeComposition;
 
 #[cfg(test)]
 mod compact_layout;
+#[cfg(test)]
+mod pickers_io;
 
 use super::breadcrumbs::{
     BreadcrumbDropdownEntry, BreadcrumbDropdownState, CollapsedSegment,
     collapse_breadcrumb_segments, parse_breadcrumb_segments,
 };
-use crate::workbench_app::controller::fs_helpers::list_dir_entries_sync;
 use super::types::{
     BreadcrumbSegment, LspBadgeState, SegmentKind, StatusSnapshot, compute_statusbar_layout,
 };
+use crate::workbench_app::controller::fs_helpers::list_dir_entries_sync;
 use crate::workbench_app::input::ime::{
     ImeClauseKind, clear_ime_state, ime_preedit_spans, ime_should_consume_key, try_handle_ime_event,
 };
@@ -34,7 +36,10 @@ fn sample_snapshot(line: u64, col: u64, font_size: u8) -> StatusSnapshot {
     StatusSnapshot {
         errors: 0,
         warnings: 1,
-        breadcrumbs: parse_breadcrumb_segments("apps/kode/src/workbench_app/emit/statusbar.rs", &[]),
+        breadcrumbs: parse_breadcrumb_segments(
+            "apps/kode/src/workbench_app/emit/statusbar.rs",
+            &[],
+        ),
         selection_summary: None,
         cursor_line: line,
         cursor_col: col,
@@ -54,9 +59,18 @@ fn status_item_enum_contains_zero_branch_worktree_or_dock_toggle_variants() {
     for item in StatusItemId::ALL {
         let lower = item.label().to_ascii_lowercase();
         assert!(!lower.contains("branch"), "forbidden branch item: {lower}");
-        assert!(!lower.contains("worktree"), "forbidden worktree item: {lower}");
-        assert!(!lower.contains("dock"), "forbidden dock toggle item: {lower}");
-        assert!(!lower.contains("collapse"), "forbidden collapse item: {lower}");
+        assert!(
+            !lower.contains("worktree"),
+            "forbidden worktree item: {lower}"
+        );
+        assert!(
+            !lower.contains("dock"),
+            "forbidden dock toggle item: {lower}"
+        );
+        assert!(
+            !lower.contains("collapse"),
+            "forbidden collapse item: {lower}"
+        );
     }
 }
 
@@ -119,7 +133,8 @@ fn breadcrumbs_collapse_middle_dirs_and_reject_stale_dir_gen_responses() {
         kind: SegmentKind::Symbol { line: 30, col: 1 },
         icon: kpui::prelude::IconId::File,
     }];
-    let segments = parse_breadcrumb_segments("apps/kode/src/workbench_app/emit/statusbar.rs", &symbols);
+    let segments =
+        parse_breadcrumb_segments("apps/kode/src/workbench_app/emit/statusbar.rs", &symbols);
     let collapsed = collapse_breadcrumb_segments(&segments, 180.0);
     assert!(
         collapsed
@@ -239,7 +254,10 @@ fn statusbar_right_pills_sit_inside_700_to_1280_at_1280x820() {
     )
     .unwrap_or_else(|e| panic!("init failed: {e}"));
     let frame = session.runtime.frame_plan();
-    assert_eq!((frame.viewport().width.0, frame.viewport().height.0), (1280, 820));
+    assert_eq!(
+        (frame.viewport().width.0, frame.viewport().height.0),
+        (1280, 820)
+    );
 
     // Regression guard: `Sizing::Percent(100.0)` previously stretched the bar to 128,000 px.
     let bar_quad = frame
@@ -315,11 +333,22 @@ fn assert_statusbar_rect(
             .style_table()
             .get(slots[slot_idx].style)
             .unwrap_or_else(|e| panic!("missing style for {label}: {e}"));
-        assert_eq!(
-            style.layout().width(),
-            kpui::prelude::Sizing::FitContent,
-            "{label} must use intrinsic width"
-        );
+        if label == "Ln/Col" {
+            // The cursor pill reserves a fixed width so cursor digits never jitter siblings.
+            assert_eq!(
+                style.layout().width(),
+                kpui::prelude::Sizing::Fixed(kpui::prelude::Px(
+                    super::types::CURSOR_RESERVED_PILL_W_PX
+                )),
+                "{label} must use the reserved fixed width"
+            );
+        } else {
+            assert_eq!(
+                style.layout().width(),
+                kpui::prelude::Sizing::FitContent,
+                "{label} must use intrinsic width"
+            );
+        }
         assert_eq!(style.layout().padding().left, kpui::prelude::Px(6.0));
         assert_eq!(style.layout().padding().right, kpui::prelude::Px(6.0));
     }
@@ -391,12 +420,9 @@ fn toasts_anchor_pins_notices_to_bottom_right_above_statusbar() {
     )
     .unwrap_or_else(|e| panic!("init failed: {e}"));
     // Fire a real theme-preset switch to bridge a Notice toast into `NotificationStore`.
-    let _ = session.dispatch_message(
-        crate::workbench_app::messages::WorkbenchMsg::SettingsH3(
-            crate::workbench_app::messages::settings_h3::SettingsH3Action::SetThemePreset(1)
-                .encode(),
-        ),
-    );
+    let _ = session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::SettingsH3(
+        crate::workbench_app::messages::settings_h3::SettingsH3Action::SetThemePreset(1).encode(),
+    ));
     let _ = session.runtime.rebuild_frame();
     let slots = session
         .runtime
@@ -411,85 +437,26 @@ fn toasts_anchor_pins_notices_to_bottom_right_above_statusbar() {
     let ov = session
         .runtime
         .kernel()
-        .committed_layout_override(session.scope, kpui::types::LocalNodeKey::semantic(toast_root))
+        .committed_layout_override(
+            session.scope,
+            kpui::types::LocalNodeKey::semantic(toast_root),
+        )
         .unwrap_or_else(|| panic!("expected overlay override on toast root"));
-    assert!(ov.is_overlay(), "toast stack must hoist above editor/modal overlays");
+    assert!(
+        ov.is_overlay(),
+        "toast stack must hoist above editor/modal overlays"
+    );
     let expected_x = 1280.0 - crate::workbench_app::chrome::tokens::TOAST_WIDTH_PX - 12.0;
-    assert!((ov.offset_x_px() - expected_x).abs() < 1.0, "x={}", ov.offset_x_px());
-    assert!(ov.offset_y_px() > 500.0, "toast stack must stay bottom-right: y={}", ov.offset_y_px());
+    assert!(
+        (ov.offset_x_px() - expected_x).abs() < 1.0,
+        "x={}",
+        ov.offset_x_px()
+    );
+    assert!(
+        ov.offset_y_px() > 500.0,
+        "toast stack must stay bottom-right: y={}",
+        ov.offset_y_px()
+    );
     assert!((ov.width_px() - crate::workbench_app::chrome::tokens::TOAST_WIDTH_PX).abs() < 1.0);
     let _ = root_slot;
-}
-
-#[test]
-fn wp_p6_set_eol_and_encoding_update_active_buffer_and_statusbar_readout() {
-    use super::actions::StatusbarMsg;
-    use crate::workbench_app::messages::WorkbenchMsg;
-    use kode_buffer::{LineEnding, TextEncoding};
-    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
-
-    let dir = std::env::temp_dir().join(format!("kode-p6-eol-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-    let _ = std::fs::write(dir.join("sample.rs"), "fn main() {}\n");
-    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
-    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-    let mut session = crate::fixture::create_workbench_runtime(
-        &settings,
-        host,
-        &dir,
-        WindowId::INVALID,
-    )
-    .unwrap_or_else(|e| panic!("init failed: {e}"));
-    {
-        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
-        let _ = st.0.controller.borrow_mut().open_file("sample.rs").unwrap_or_else(|e| panic!("open: {e}"));
-        assert_eq!(st.0.controller.borrow_mut().view().eol, "LF");
-    }
-
-    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::SetEol(1)));
-    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::SetEncoding(1)));
-    {
-        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
-        let mut c = st.0.controller.borrow_mut();
-        let (eol, enc) = {
-            let buf = c.active_buffer().unwrap_or_else(|| panic!("missing active buffer"));
-            (buf.metadata().line_ending(), buf.metadata().encoding())
-        };
-        assert_eq!(eol, LineEnding::CrLf);
-        assert_eq!(enc, TextEncoding::Utf16Le);
-        let view = c.view();
-        assert_eq!((view.eol, view.encoding), ("CRLF", "UTF-16 LE"));
-    }
-
-    // Unsupported encoding index must emit an honest notice without mutating the buffer.
-    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::SetEncoding(99)));
-    {
-        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
-        assert_eq!(st.0.controller.borrow_mut().view().encoding, "UTF-16 LE");
-        let expected = crate::workbench_app::i18n::tr_args(
-            "statusbar-encoding-switch-unsupported",
-            &[("label", kode_core::i18n::ArgValue::Str("unknown"))],
-        );
-        assert_eq!(st.0.shell.notice.as_deref(), Some(expected.as_str()));
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn cursor_selection_count_formats_bilingually_and_preserves_full_breadcrumb() {
-    use kode_core::i18n::{ArgValue, EvalContext, LocaleId, format_message, load_embedded_locale};
-    let en = load_embedded_locale(LocaleId::EnUs).unwrap_or_else(|e| panic!("en-US: {e:?}"));
-    let zh = load_embedded_locale(LocaleId::ZhCn).unwrap_or_else(|e| panic!("zh-CN: {e:?}"));
-    let args = [("line", ArgValue::Int(4)), ("col", ArgValue::Int(12)), ("count", ArgValue::Int(7))];
-    let ctx_en = EvalContext { locale: LocaleId::EnUs, args: &args, platform: "windows", primary: &en, fallback: &en, debug_missing: false };
-    let ctx_zh = EvalContext { locale: LocaleId::ZhCn, args: &args, platform: "windows", primary: &zh, fallback: &en, debug_missing: false };
-    assert_eq!(format_message(&ctx_en, "statusbar-cursor-pos-selected"), "Ln 4, Col 12 (7 selected)");
-    assert_eq!(format_message(&ctx_zh, "statusbar-cursor-pos-selected"), "行 4, 列 12 (已选 7 个字符)");
-
-    let full = "crates/very_long_pkg_name/src/sub_a/sub_b/sub_c/extremely_nested_file.rs";
-    let segs = parse_breadcrumb_segments(full, &[]);
-    assert_eq!(segs.len(), 7);
-    assert_eq!(segs[0].label, "crates");
-    assert_eq!(segs[6].label, "extremely_nested_file.rs");
 }
