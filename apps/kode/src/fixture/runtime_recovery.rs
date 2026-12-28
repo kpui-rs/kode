@@ -267,11 +267,11 @@ mod tests {
         }
 
         fn on_platform_event_with_ctx(&mut self, state: &mut Self::State,
-            event: &kpui::platform::PlatformEvent, ctx: &kpui::prelude::EventCtx<'_>) -> bool {
+            event: &kpui::platform::PlatformEvent, ctx: &kpui::prelude::EventCtx<'_>) -> kpui::Invalidation {
             if !self.injected && matches!(event, kpui::platform::PlatformEvent::IdleTimeout) {
                 self.injected = true;
                 state.0.shell.settings_open = true;
-                return true;
+                return true.into();
             }
             self.inner.on_platform_event_with_ctx(state, event, ctx)
         }
