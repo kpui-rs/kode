@@ -3,9 +3,7 @@
 
 //! Inline underlined IME preedit splicing for Editor, Search, Commit, and Terminal surfaces.
 
-use kpui::prelude::{
-    NodeKey, SlotWriter, StyleId, TextHighlight, TextHighlightKind,
-};
+use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextHighlight, TextHighlightKind};
 use kpui::types::ImeComposition;
 use kpui::types::text_span::compute_grapheme_boundaries;
 
@@ -195,7 +193,11 @@ pub(crate) fn splice_terminal_preedit(
     cursor_byte: usize,
     ime: &ImeComposition,
     styles: ImePreeditStyles,
-) -> (String, Vec<kpui::prelude::TextPaintSpan>, Vec<TextHighlight>) {
+) -> (
+    String,
+    Vec<kpui::prelude::TextPaintSpan>,
+    Vec<TextHighlight>,
+) {
     let split = snap_grapheme(base_text, cursor_byte);
     let preedit_len = ime.text.len();
     let mut text = String::with_capacity(base_text.len().saturating_add(preedit_len));
@@ -352,6 +354,30 @@ fn snap_grapheme(text: &str, byte: usize) -> usize {
     best
 }
 
+/// Maps a 1-based physical caret line to its offset from the 0-based top display row.
+///
+/// Uses the shared `FoldingMap` display-row source (A7), snapping hidden lines to their enclosing
+/// collapsed header so physical-minus-display subtraction cannot misplace a caret anchor across folds.
+pub(crate) fn display_row_offset(
+    cursor_line_1based: u64,
+    scroll_top_row: u64,
+    folding: &kode_editor::FoldingMap,
+) -> u64 {
+    let line0 = cursor_line_1based.saturating_sub(1);
+    let caret_row = folding.display_row(line0).unwrap_or_else(|| {
+        folding
+            .regions()
+            .iter()
+            .find_map(|region| {
+                (region.is_collapsed() && region.start_line() < line0 && line0 < region.end_line())
+                    .then(|| folding.display_row(region.start_line()))
+                    .flatten()
+            })
+            .unwrap_or(line0)
+    });
+    caret_row.saturating_sub(scroll_top_row)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,7 +418,7 @@ mod tests {
             ],
         );
         let spliced = splice_inline_preedit(base, &spans, &[], 4, &ime, test_styles());
-        assert_eq!(spliced.text, "let nihao" .to_owned() + "x = 1;");
+        assert_eq!(spliced.text, "let nihao".to_owned() + "x = 1;");
         assert_eq!(spliced.spans[0].start_byte, 0);
         assert_eq!(spliced.spans[0].end_byte, 3);
         // Post-caret number span shifted right by "nihao".len() == 5.
@@ -402,13 +428,17 @@ mod tests {
             spliced
                 .highlights
                 .iter()
-                .any(|h| h.kind() == TextHighlightKind::Underline && h.start_byte() == 4 && h.end_byte() == 6)
+                .any(|h| h.kind() == TextHighlightKind::Underline
+                    && h.start_byte() == 4
+                    && h.end_byte() == 6)
         );
         assert!(
             spliced
                 .highlights
                 .iter()
-                .any(|h| h.kind() == TextHighlightKind::Background && h.start_byte() == 6 && h.end_byte() == 9)
+                .any(|h| h.kind() == TextHighlightKind::Background
+                    && h.start_byte() == 6
+                    && h.end_byte() == 9)
         );
         assert!(
             spliced
@@ -427,8 +457,16 @@ mod tests {
         );
         let (empty_disp, empty_hl) = field_with_preedit("", &ime, test_styles());
         assert_eq!(empty_disp, "你好");
-        assert!(empty_hl.iter().any(|h| h.kind() == TextHighlightKind::Underline));
-        assert!(empty_hl.iter().any(|h| h.kind() == TextHighlightKind::Caret && h.start_byte() == 6));
+        assert!(
+            empty_hl
+                .iter()
+                .any(|h| h.kind() == TextHighlightKind::Underline)
+        );
+        assert!(
+            empty_hl
+                .iter()
+                .any(|h| h.kind() == TextHighlightKind::Caret && h.start_byte() == 6)
+        );
 
         let (prefix_disp, prefix_hl) = field_with_preedit("ab ", &ime, test_styles());
         assert_eq!(prefix_disp, "ab 你好");

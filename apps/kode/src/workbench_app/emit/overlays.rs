@@ -31,6 +31,7 @@ pub(crate) mod tooltip;
 use kpui::prelude::SlotWriter;
 
 use super::common::RenderContext;
+use super::editor::ime_preedit::display_row_offset;
 
 /// Emits overlays after the base shell so their interactive nodes paint last.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -303,7 +304,10 @@ fn emit_w10_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     }
 }
 
-/// Computes the live caret anchor inside the active editor pane from v5 metrics and dynamic gutter.
+/// Computes a coarse textual caret anchor for floating LSP cards.
+///
+/// The vertical offset comes from the shared `FoldingMap` display-row mapping (A7) so a caret
+/// below a collapsed block anchors on its real display row.
 fn editor_caret_anchor(context: &RenderContext<'_>) -> kpui::prelude::Point<kpui::prelude::Px> {
     use crate::theme::metrics::{LEFT_DOCK, PANEL_GAP, STRIPE_W, TAB_HEIGHT, TOP_BAR};
     let left_offset = if context.left_visible {
@@ -324,10 +328,11 @@ fn editor_caret_anchor(context: &RenderContext<'_>) -> kpui::prelude::Point<kpui
         context.view.editor_total_lines.max(1),
         char_adv,
     );
-    let line_offset = context
-        .view
-        .cursor_line
-        .saturating_sub(context.shell.editor_scroll_line.max(1));
+    let line_offset = display_row_offset(
+        context.view.cursor_line,
+        context.shell.editor_scroll_line,
+        &context.view.folding,
+    );
     let top_origin = TOP_BAR + PANEL_GAP + TAB_HEIGHT;
     let x = left_offset
         + gutter.total_width_px

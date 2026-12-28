@@ -2,11 +2,36 @@
 #![deny(unsafe_code)]
 
 //! Structured inline IME preedit routing, clause classification, and Undo-isolation guards.
+//!
+//! # Input-surface audit (E3)
+//!
+//! Every surface that can receive Microsoft Pinyin composition is routed through one of two
+//! funnels so target-scoped sessions and caret placement stay consistent:
+//!
+//! | Surface            | Routing entry                          | Commit destination        |
+//! |--------------------|----------------------------------------|---------------------------|
+//! | Editor             | `resolve_input_target` -> `TextSink`   | active buffer (atomic)    |
+//! | Find-in-file       | `ActiveInput::EditorFind`              | find/replace query field  |
+//! | Global search dock | `ActiveInput::Search`                  | `search_query`            |
+//! | Quick open         | `TopmostOverlay` -> quick open text    | overlay query buffer      |
+//! | Rename prompt      | explorer rename prompt text            | rename prompt buffer      |
+//! | New file / folder  | `new_entry_prompt` text                | prompt input buffer       |
+//! | Commit message     | `ActiveInput::Commit`                  | commit composer           |
+//! | Settings search    | settings overlay text                  | settings query filter     |
+//! | Terminal           | `ActiveInput::Terminal`                | PTY bytes (preedit local) |
+//!
+//! Preedit never mutates document text, dirty flags, Undo history, or LSP state on any surface.
+//! A composition session records the surface that started it so a target switch can cancel the
+//! stale session before its preedit can land in a different surface.
+
+use std::cell::RefCell;
+use std::ops::Range;
 
 use kpui::types::ImeComposition;
 
 use super::editor::pointer::PointerSelectionState;
 use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::shell_state::ActiveInput;
 
 const VK_BACK: u32 = 0x08;
 const VK_RETURN: u32 = 0x0D;
@@ -78,6 +103,84 @@ pub(crate) fn clear_ime_state(
     apply_ime_payload(state, pointer, None);
 }
 
+/// Stable identity of the text sink that owns one live IME composition session.
+///
+/// The `document`/`view` pair distinguishes two editor tabs or split panes so a commit is only
+/// ever reconciled against the surface that started the composition. Non-editor sinks keep both
+/// `None` so switching editor tabs behind a terminal/find box never drops a valid session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ImeTargetId {
+    input: ActiveInput,
+    document: Option<u64>,
+    view: Option<u64>,
+}
+
+/// Snapshot of the surface, buffer revision, and byte range that an IME composition started on.
+///
+/// `doc_revision` pins the document generation at composition start, and `replace_range` records
+/// the pre-edit byte range (empty for a caret, the selection for replacement) so callers can prove
+/// the session still belongs to an unmodified snapshot. `last_payload` deduplicates an exact
+/// re-delivery of the same structured update for the same target.
+#[derive(Clone, Debug)]
+struct ImeSession {
+    target: ImeTargetId,
+    doc_revision: u64,
+    replace_range: Range<usize>,
+    last_payload: ImeComposition,
+}
+
+thread_local! {
+    /// Live IME composition metadata held outside `WorkbenchState` so no reducer or emission
+    /// path observes it as durable document state.
+    static IME_SESSION: RefCell<Option<ImeSession>> = const { RefCell::new(None) };
+}
+
+/// Captures the live target identity, buffer revision, replacement range, and anchor byte.
+fn capture_target(state: &WorkbenchState) -> (ImeTargetId, u64, Range<usize>, usize) {
+    let input = state.shell.active_input;
+    let (document, view, revision, offset, selection) = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map(|c| {
+            let doc = c.active_tab().map(|tab| tab.document_id().raw());
+            let view = c.active_view_id().map(|view| view.raw());
+            let revision = c
+                .active_tab()
+                .map_or(0, |tab| tab.buffer().revision().raw());
+            let view_state = c.active_view_state();
+            let offset = view_state.offset as usize;
+            let selection = view_state
+                .selection_range()
+                .map(|(start, end)| start as usize..end as usize);
+            (doc, view, revision, offset, selection)
+        })
+        .unwrap_or((None, None, 0, 0, None));
+    // Only the editor binds its composition to a concrete document/view; every other sink keeps a
+    // stable `{input, None, None}` identity so background tab changes and editor-revision churn do
+    // not disturb it.
+    let editor = input == ActiveInput::Editor;
+    let target = if editor {
+        ImeTargetId {
+            input,
+            document,
+            view,
+        }
+    } else {
+        ImeTargetId {
+            input,
+            document: None,
+            view: None,
+        }
+    };
+    let (revision, replace_range) = if editor {
+        (revision, selection.unwrap_or(offset..offset))
+    } else {
+        (0, 0..0)
+    };
+    (target, revision, replace_range, offset)
+}
+
 /// Synchronizes `WorkbenchState` and `PointerSelectionState` without touching Undo history.
 fn apply_ime_payload(
     state: &mut WorkbenchState,
@@ -85,12 +188,44 @@ fn apply_ime_payload(
     payload: Option<ImeComposition>,
 ) {
     let composing = payload.as_ref().is_some_and(|c| !c.is_empty());
-    let anchor = state
-        .controller
-        .try_borrow()
-        .ok()
-        .map_or(0, |c| c.active_view_state().offset as usize);
-    if let Some(comp) = payload.as_ref() {
+    let (target, revision, replace_range, anchor) = capture_target(state);
+    if let Some(comp) = payload.as_ref().filter(|c| !c.is_empty()) {
+        // Collapse duplicate preedit delivery for the same session: the platform emits both a plain
+        // `ImeComposition` and a structured `ImeCompositionUpdate` for one native update, and an
+        // exact re-delivery must not re-arm the session or re-run the glyph work. Comparing the
+        // whole payload keeps structured clause styling authoritative over the plain text variant.
+        // A target or document-revision change means the composition no longer belongs to the live
+        // surface, so it is cancelled before any new preedit is anchored.
+        let (duplicated, changed, effective_range) =
+            IME_SESSION.with(|slot| match slot.borrow().as_ref() {
+                Some(session) => {
+                    let duplicated = session.target == target
+                        && session.doc_revision == revision
+                        && session.last_payload == *comp;
+                    let changed = session.target != target || session.doc_revision != revision;
+                    let range = if changed {
+                        replace_range.clone()
+                    } else {
+                        session.replace_range.clone()
+                    };
+                    (duplicated, changed, range)
+                }
+                None => (false, false, replace_range.clone()),
+            });
+        if duplicated {
+            return;
+        }
+        if changed {
+            super::editor::ime_clipboard_wire::sync_ime_composition(anchor, "", 0..0);
+        }
+        IME_SESSION.with(|slot| {
+            *slot.borrow_mut() = Some(ImeSession {
+                target,
+                doc_revision: revision,
+                replace_range: effective_range,
+                last_payload: comp.clone(),
+            });
+        });
         let s = comp.text[..comp.caret_range_utf8.start.min(comp.text.len())]
             .encode_utf16()
             .count();
@@ -99,6 +234,9 @@ fn apply_ime_payload(
             .count();
         super::editor::ime_clipboard_wire::sync_ime_composition(anchor, &comp.text, s..e);
     } else {
+        IME_SESSION.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
         super::editor::ime_clipboard_wire::sync_ime_composition(anchor, "", 0..0);
     }
     state.ime_composing = composing;
@@ -106,6 +244,62 @@ fn apply_ime_payload(
     if let Some(ptr) = pointer {
         super::editor::pointer::handle_ime_composition_change(ptr, composing);
     }
+}
+
+/// Cancels a composition whose recorded target no longer matches the live focus.
+///
+/// Called once per frame while a composition is active so switching tabs, split panes, or input
+/// surfaces never leaves a stale preedit dangling over a new surface. Returns `true` when a stale
+/// session was cancelled.
+pub(crate) fn reconcile_composition_target(state: &mut WorkbenchState) -> bool {
+    let active = IME_SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|session| (session.target, session.doc_revision))
+    });
+    let Some((active_target, active_revision)) = active else {
+        return false;
+    };
+    let (current, revision, _, _) = capture_target(state);
+    if current == active_target && revision == active_revision {
+        return false;
+    }
+    clear_ime_state(state, None);
+    true
+}
+
+/// Recorded composition session metadata surfaced to integration tests.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SessionSnapshot {
+    pub(crate) input: ActiveInput,
+    pub(crate) document: Option<u64>,
+    pub(crate) view: Option<u64>,
+    pub(crate) revision: u64,
+    pub(crate) replace_range: Range<usize>,
+}
+
+/// Returns the recorded session metadata for tests.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn session_snapshot(_state: &WorkbenchState) -> Option<SessionSnapshot> {
+    IME_SESSION.with(|slot| {
+        slot.borrow().as_ref().map(|session| SessionSnapshot {
+            input: session.target.input,
+            document: session.target.document,
+            view: session.target.view,
+            revision: session.doc_revision,
+            replace_range: session.replace_range.clone(),
+        })
+    })
+}
+
+/// Clears the thread-local session between isolated unit tests.
+#[cfg(test)]
+pub(crate) fn clear_session_for_test() {
+    IME_SESSION.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
 }
 
 /// Handles `ImeComposition` and `ImeCompositionUpdate` events, returning `Some(true)` when handled.
@@ -156,7 +350,11 @@ pub(crate) fn ime_preedit_spans(composition: &ImeComposition) -> Vec<ImePreeditS
     let text = &composition.text;
     let len = text.len();
     if composition.clauses.is_empty() {
-        let range = clamp_range(text, composition.caret_range_utf8.start, composition.caret_range_utf8.end);
+        let range = clamp_range(
+            text,
+            composition.caret_range_utf8.start,
+            composition.caret_range_utf8.end,
+        );
         if range.0 < range.1 {
             let mut spans = Vec::with_capacity(3);
             push_slice(&mut spans, text, 0, range.0, ImeClauseKind::Input);
