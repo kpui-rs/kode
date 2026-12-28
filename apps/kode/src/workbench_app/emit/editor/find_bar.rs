@@ -3,9 +3,11 @@
 
 //! Inline Find & Replace bar emission with compact Chinese labels and optional action hooks.
 
-use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, spacer, text_button};
+use super::super::common::{RenderContext, command_action, icon_button, spacer, text_button};
+use super::find_bar_layout::{budget_find_row, budget_replace_row, find_ui_font_px};
+use crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 
@@ -100,12 +102,24 @@ fn emit_find_replace_bar_inner(
     if let Some(bound) = props.actions.focus_query {
         writer.on_click(bound);
     }
+    // The anchored card has a fixed width: budget the free text so the action chips
+    // stay inside the card at both standard and narrow editor widths.
+    let show_in_selection = row_w >= 420.0;
+    let control_count = if show_in_selection { 7 } else { 6 };
+    let status = if props.error.is_none() {
+        props.match_status
+    } else {
+        None
+    };
+    let budget = budget_find_row(row_w, props.query, status, control_count);
     let clipped: String = props.query.chars().take(120).collect();
     let find_placeholder = tr("search-find-short");
+    let placeholder_text =
+        truncate_prefix_with_ellipsis(&find_placeholder, budget.query_width_px, find_ui_font_px());
     let query_text = if props.query.is_empty() {
-        find_placeholder.as_str()
+        placeholder_text.as_str()
     } else {
-        clipped.as_str()
+        budget.query.as_str()
     };
     let query_fg = if props.query.is_empty() {
         context.styles.text.dim
@@ -133,11 +147,11 @@ fn emit_find_replace_bar_inner(
     writer.end();
     spacer(writer, context, find_node.child(3));
     if props.error.is_none()
-        && let Some(status) = props.match_status
+        && let Some(status) = budget.status.as_deref()
     {
         writer.text_styled(find_node.child(4), context.styles.text.muted, status);
     }
-    emit_find_bar_controls(writer, context, find_node, props);
+    emit_find_bar_controls(writer, context, find_node, props, show_in_selection);
     writer.end();
     if props.replace_open {
         let repl_y = row_y + row_h;
@@ -146,6 +160,7 @@ fn emit_find_replace_bar_inner(
             context,
             find_replace_row_key(find_node),
             props,
+            row_w,
             find_owns_ime && props.focus_replace,
             box_rect.is_some().then_some((row_x, repl_y, row_w, row_h)),
         );
@@ -180,6 +195,7 @@ fn emit_find_replace_row(
     context: &RenderContext<'_>,
     repl_node: NodeKey,
     props: &FindBarProps<'_>,
+    row_w: f32,
     owns_ime: bool,
     rect: Option<(f32, f32, f32, f32)>,
 ) {
@@ -190,10 +206,15 @@ fn emit_find_replace_row(
     }
     let repl_clipped: String = props.replacement.chars().take(80).collect();
     let repl_placeholder = tr("search-replace-placeholder");
+    let replace_one = tr("search-replace-one");
+    let replace_all = tr("search-replace-all-short");
+    let labels = [replace_one.as_str(), replace_all.as_str()];
+    let placeholder_text = budget_replace_row(row_w, &repl_placeholder, &labels);
+    let repl_display = budget_replace_row(row_w, &repl_clipped, &labels);
     let repl_text = if props.replacement.is_empty() {
-        repl_placeholder.as_str()
+        placeholder_text.as_str()
     } else {
-        repl_clipped.as_str()
+        repl_display.as_str()
     };
     let repl_fg = if props.replacement.is_empty() {
         context.styles.text.dim
@@ -212,18 +233,18 @@ fn emit_find_replace_row(
         owns_ime,
     );
     spacer(writer, context, repl_node.child(2));
-    emit_optional_button(
+    emit_compact_button(
         writer,
         context,
         repl_node.child(3),
-        &tr("search-replace-one"),
+        &replace_one,
         props.actions.replace_one,
     );
-    emit_optional_button(
+    emit_compact_button(
         writer,
         context,
         repl_node.child(4),
-        &tr("search-replace-all-short"),
+        &replace_all,
         props.actions.replace_all,
     );
     writer.end();
@@ -294,8 +315,11 @@ fn emit_find_bar_controls(
     context: &RenderContext<'_>,
     find_node: NodeKey,
     props: &FindBarProps<'_>,
+    show_in_selection: bool,
 ) {
-    emit_toggle_chip(
+    // Compact 22px chips keep the anchored card from overflowing: wide generic
+    // pills previously pushed the trailing navigation buttons out of the card.
+    emit_toggle_chip_compact(
         writer,
         context,
         find_node.child(10),
@@ -303,7 +327,7 @@ fn emit_find_bar_controls(
         props.case_sensitive,
         props.actions.toggle_case,
     );
-    emit_toggle_chip(
+    emit_toggle_chip_compact(
         writer,
         context,
         find_node.child(11),
@@ -311,7 +335,7 @@ fn emit_find_bar_controls(
         props.whole_word,
         props.actions.toggle_whole_word,
     );
-    emit_toggle_chip(
+    emit_toggle_chip_compact(
         writer,
         context,
         find_node.child(12),
@@ -319,39 +343,41 @@ fn emit_find_bar_controls(
         props.regex,
         props.actions.toggle_regex,
     );
-    emit_toggle_chip(
-        writer,
-        context,
-        find_node.child(18),
-        &tr("search-in-selection-short"),
-        props.in_selection,
-        props.actions.toggle_in_selection,
-    );
-    emit_optional_button(
+    if show_in_selection {
+        emit_optional_text_button(
+            writer,
+            context,
+            find_node.child(18),
+            &tr("search-in-selection-short"),
+            props.in_selection,
+            props.actions.toggle_in_selection,
+        );
+    }
+    emit_action_icon(
         writer,
         context,
         find_node.child(13),
-        "↑",
+        IconId::ArrowUp,
         props.actions.prev_match,
     );
-    emit_optional_button(
+    emit_action_icon(
         writer,
         context,
         find_node.child(14),
-        "↓",
+        IconId::ArrowDown,
         props.actions.next_match,
     );
-    emit_optional_button(
+    emit_action_icon(
         writer,
         context,
         find_node.child(17),
-        "×",
+        IconId::Close,
         props.actions.close,
     );
 }
 
-/// Emits an active/inactive toggle chip, clickable when a route binding is supplied.
-fn emit_toggle_chip(
+/// Emits one compact 22px toggle chip, clickable when a route binding is supplied.
+fn emit_toggle_chip_compact(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
@@ -368,7 +394,7 @@ fn emit_toggle_chip(
         text_button(
             writer,
             node,
-            context.styles.shell.controls.button_for(label, active),
+            context.styles.shell.controls.header_icon_button,
             label,
             fg,
             bound,
@@ -378,8 +404,54 @@ fn emit_toggle_chip(
     }
 }
 
-/// Emits a compact action button only when the Integration Owner wired its route binding.
-fn emit_optional_button(
+/// Emits one compact square action icon (prev/next/close).
+fn emit_action_icon(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    icon: IconId,
+    action: Option<BoundAction>,
+) {
+    if let Some(bound) = action {
+        icon_button(
+            writer,
+            node,
+            context.styles.shell.controls.header_icon_button,
+            icon,
+            context.styles.text.muted,
+            bound,
+        );
+    }
+}
+
+/// Emits a compact fit-content text button when its route binding is wired.
+fn emit_optional_text_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    active: bool,
+    action: Option<BoundAction>,
+) {
+    let fg = if active {
+        context.styles.text.accent
+    } else {
+        context.styles.text.dim
+    };
+    if let Some(bound) = action {
+        text_button(
+            writer,
+            node,
+            context.styles.shell.frame.fit_row,
+            label,
+            fg,
+            bound,
+        );
+    }
+}
+
+/// Emits a compact fit-content Replace/All button so the row never overflows.
+fn emit_compact_button(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
@@ -390,9 +462,9 @@ fn emit_optional_button(
         text_button(
             writer,
             node,
-            context.styles.shell.controls.button_for(label, false),
+            context.styles.shell.frame.fit_row,
             label,
-            context.styles.text.muted,
+            context.styles.text.body,
             bound,
         );
     }

@@ -11,7 +11,9 @@ use kode_buffer::TextBuffer;
 use kode_editor::{FoldingMap, Language};
 use kpui::prelude::{NodeKey, SlotWriter};
 
+use super::guides;
 use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::input::splitters::layout_override_fixed_w;
 use crate::workbench_app::model::StickyHeaderView;
 
 /// Maximum pinned sticky rows mirroring Winc's `STICKY_MAX = 5`.
@@ -53,12 +55,21 @@ pub(crate) fn compute_sticky_headers(
     } else {
         compute_fold_headers(buffer, folding, top_zero, max_rows)
     };
-    if headers.len() > max_rows {
-        let drop_count = headers.len() - max_rows;
-        headers.drain(..drop_count);
-    }
+    headers = clamp_to_outermost(headers, max_rows);
     for (depth, header) in headers.iter_mut().enumerate() {
         header.depth = depth;
+    }
+    headers
+}
+
+/// Keeps only the outermost `max_rows` scopes so tight viewports drop the deepest
+/// (least informative) headers instead of hiding the file's structural roots.
+fn clamp_to_outermost(
+    mut headers: Vec<StickyHeaderView>,
+    max_rows: usize,
+) -> Vec<StickyHeaderView> {
+    if headers.len() > max_rows {
+        headers.truncate(max_rows);
     }
     headers
 }
@@ -71,7 +82,7 @@ fn compute_fold_headers(
     max_rows: usize,
 ) -> Vec<StickyHeaderView> {
     let index = folding.build_sticky_index();
-    let mut headers: Vec<StickyHeaderView> = index
+    let headers: Vec<StickyHeaderView> = index
         .scopes_at(top_zero as u64)
         .into_iter()
         .filter_map(|scope| {
@@ -83,11 +94,7 @@ fn compute_fold_headers(
             })
         })
         .collect();
-    if headers.len() > max_rows {
-        let drop_count = headers.len() - max_rows;
-        headers.drain(..drop_count);
-    }
-    headers
+    clamp_to_outermost(headers, max_rows)
 }
 
 /// Computes enclosing Markdown ATX headings outside fenced code blocks.
@@ -119,8 +126,7 @@ fn compute_markdown_headers(
         }
     }
     if open.len() > max_rows {
-        let drop_count = open.len() - max_rows;
-        open.drain(..drop_count);
+        open.truncate(max_rows);
     }
     open.into_iter()
         .enumerate()
@@ -138,26 +144,31 @@ pub(crate) fn emit_sticky_headers(
     if headers.is_empty() {
         return;
     }
+    let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
+        context.shell.settings.font_size.max(8),
+    ))
+    .cell_width_px();
+    let gutter_w = guides::gutter_width_px(context.view.editor_total_lines, cell_w);
     let root = parent.child(9);
     writer.container(root, context.editor_font_tier.sticky_root, |writer| {
         for (idx, header) in headers.iter().enumerate() {
             let row_node = root.child(idx as u64 + 1);
             writer.begin_container(row_node, context.editor_font_tier.row_active);
             writer.on_click(context.routes.jump_to_line.bind(header.line));
-            writer.container(
-                row_node.child(1),
-                context.editor_font_tier.gutter,
-                |writer| {
-                    let num = header.line.to_string();
-                    writer.text_styled(
-                        row_node.child(2),
-                        context.editor_font_tier.gutter_dim,
-                        &num,
-                    );
-                    writer.begin_container(row_node.child(8), context.editor_font_tier.fold_slot);
-                    writer.end();
-                },
-            );
+            writer.begin_container(row_node.child(1), context.editor_font_tier.gutter);
+            if let Some(over) = layout_override_fixed_w(gutter_w) {
+                writer.set_layout_override(over);
+            }
+            writer.begin_container(row_node.child(8), context.editor_font_tier.fold_slot);
+            writer.end();
+            let num = header.line.to_string();
+            writer.text_styled(row_node.child(2), context.editor_font_tier.gutter_dim, &num);
+            writer.begin_container(row_node.child(7), context.styles.shell.frame.fit_row);
+            if let Some(over) = layout_override_fixed_w(7.0) {
+                writer.set_layout_override(over);
+            }
+            writer.end();
+            writer.end();
             writer.container(
                 row_node.child(3),
                 context.editor_font_tier.code_layer,
@@ -249,6 +260,22 @@ impl Engine {
         assert_eq!(headers[2].line, 3);
         assert!(headers[2].text.contains("if self.ready"));
         assert_eq!(headers[2].depth, 2);
+    }
+
+    #[test]
+    fn clamp_keeps_outermost_headers_when_over_limit() {
+        let headers = (1..=6_u64)
+            .map(|line| StickyHeaderView {
+                line,
+                text: format!("scope {line}"),
+                depth: 0,
+            })
+            .collect();
+        let clamped = clamp_to_outermost(headers, 3);
+        assert_eq!(
+            clamped.iter().map(|header| header.line).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
     }
 
     #[test]

@@ -9,9 +9,15 @@ use std::ops::RangeInclusive;
 use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 
 use super::highlight_styles::EditorHighlightStyles;
+use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::input::splitters::layout_override_fixed_w;
 
 /// Approved Kode v5 Git gutter bar visual and hit-target metrics (logical px).
-#[allow(dead_code, unused_imports, reason = "Shared geometry constants consumed by editor gutter emission")]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "Shared geometry constants consumed by editor gutter emission"
+)]
 pub(crate) mod metrics {
     pub(crate) use crate::workbench_app::chrome::tokens::{
         GUTTER_BAR_HIT_WIDTH_PX as HIT_WIDTH_PX, GUTTER_BAR_HOVER_WIDTH_PX as HOVER_WIDTH_PX,
@@ -23,7 +29,13 @@ pub(crate) mod metrics {
 }
 
 /// Per-line Git working-tree diff classification rendered in the editor gutter.
-#[cfg_attr(not(test), allow(dead_code, reason = "Constructed once async Git diff worker pushes snapshots"))]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "Constructed once async Git diff worker pushes snapshots"
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum GitLineStatus {
     Added,
@@ -84,8 +96,7 @@ impl InlineDiffPopoverState {
     #[allow(dead_code, reason = "Used by popover layout emission")]
     #[must_use]
     pub(crate) fn popover_width_px(editor_width_px: f32) -> f32 {
-        (editor_width_px - metrics::POPOVER_MARGIN_PX)
-            .clamp(0.0, metrics::MAX_POPOVER_WIDTH_PX)
+        (editor_width_px - metrics::POPOVER_MARGIN_PX).clamp(0.0, metrics::MAX_POPOVER_WIDTH_PX)
     }
 }
 
@@ -100,7 +111,10 @@ pub(crate) struct GitGutterSnapshot {
 
 impl GitGutterSnapshot {
     /// Creates a stamped Git gutter snapshot for 1-based physical line numbers.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Constructed by async Git diff worker integration"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Constructed by async Git diff worker integration")
+    )]
     pub(crate) const fn new(
         doc_rev: u64,
         repo_gen: u64,
@@ -123,13 +137,19 @@ impl GitGutterSnapshot {
     }
 
     /// Returns the document revision for which these line statuses were computed.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Inspected during snapshot freshness checks"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Inspected during snapshot freshness checks")
+    )]
     pub(crate) const fn doc_rev(&self) -> u64 {
         self.doc_rev
     }
 
     /// Returns the repository generation for which these line statuses were computed.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Inspected during snapshot freshness checks"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Inspected during snapshot freshness checks")
+    )]
     pub(crate) const fn repo_gen(&self) -> u64 {
         self.repo_gen
     }
@@ -153,6 +173,13 @@ impl GitGutterSnapshot {
         self.line_statuses.get(&line_number).copied()
     }
 
+    /// Iterates every recorded line status in ascending line order.
+    pub(crate) fn lines_with_status(&self) -> impl Iterator<Item = (u64, GitLineStatus)> + '_ {
+        self.line_statuses
+            .iter()
+            .map(|(&line, &status)| (line, status))
+    }
+
     /// Returns the matching hunk containing `line_number` when `(doc_rev, repo_gen)` matches.
     #[cfg(test)]
     pub(crate) fn hunk_for_line(
@@ -171,8 +198,29 @@ impl GitGutterSnapshot {
     }
 }
 
+/// Emits one slim gutter bar without a click handler (read-only split previews).
+#[allow(dead_code, reason = "Retained for read-only split gutter previews")]
+pub(crate) fn emit_gutter_bar(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    status: GitLineStatus,
+    styles: &EditorHighlightStyles,
+) {
+    writer.begin_container(node, style_for_status(status, styles));
+    if let Some(over) = layout_override_fixed_w(3.0) {
+        writer.set_layout_override(over);
+    }
+    writer.end();
+}
+
 /// One validated gutter bar indicator ready for emission on a visible editor line.
-#[cfg_attr(not(test), allow(dead_code, reason = "Returned by visible_gutter_bars once wired in emit/editor.rs"))]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "Returned by visible_gutter_bars once wired in emit/editor.rs"
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GutterBarDescriptor {
     pub(crate) line_number: u64,
@@ -184,7 +232,13 @@ pub(crate) struct GutterBarDescriptor {
 ///
 /// If `snapshot` is absent or either `doc_rev` or `repo_gen` differs from the active buffer
 /// and repository generation, returns an empty `Vec` so stale diffs never paint on edited text.
-#[cfg_attr(not(test), allow(dead_code, reason = "Called by emit/editor.rs gutter pass once Git snapshots are wired"))]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "Called by emit/editor.rs gutter pass once Git snapshots are wired"
+    )
+)]
 pub(crate) fn visible_gutter_bars(
     snapshot: Option<&GitGutterSnapshot>,
     active_doc_rev: u64,
@@ -221,32 +275,45 @@ pub(crate) const fn style_for_status(
     }
 }
 
-/// Emits one slim gutter indicator bar next to the line number, optionally opening its hunk popover.
+/// Emits one slim gutter indicator next to the line number, optionally opening its hunk popover.
+///
+/// Added/modified lines render as a crisp `3px` full-height line; deleted lines render as a
+/// small triangle wedge. The surrounding `7px` slot is reserved by the caller so neither marker
+/// displaces the line number when Git status appears on a line.
 pub(crate) fn emit_gutter_bar_clickable(
     writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
     node: NodeKey,
     status: GitLineStatus,
     styles: &EditorHighlightStyles,
     on_click: Option<kpui::prelude::BoundAction>,
 ) {
-    writer.begin_container(node, style_for_status(status, styles));
-    if let Some(action) = on_click {
-        writer.on_click(action);
-        let label = crate::workbench_app::i18n::tr("git-hunk-label");
-        writer.a11y(kpui::prelude::SemanticRole::Button, &label);
+    let color = style_for_status(status, styles);
+    match status {
+        GitLineStatus::Deleted => {
+            // A compact wedge marker reads as a deletion without shifting surrounding rows.
+            writer.begin_container(node, context.styles.shell.frame.fit_row);
+            if let Some(action) = on_click {
+                writer.on_click(action);
+                let label = crate::workbench_app::i18n::tr("git-hunk-label");
+                writer.a11y(kpui::prelude::SemanticRole::Button, &label);
+            }
+            writer.text_styled(node.child(1), color, "◢");
+            writer.end();
+        }
+        GitLineStatus::Added | GitLineStatus::Modified => {
+            writer.begin_container(node, color);
+            if let Some(over) = layout_override_fixed_w(3.0) {
+                writer.set_layout_override(over);
+            }
+            if let Some(action) = on_click {
+                writer.on_click(action);
+                let label = crate::workbench_app::i18n::tr("git-hunk-label");
+                writer.a11y(kpui::prelude::SemanticRole::Button, &label);
+            }
+            writer.end();
+        }
     }
-    writer.end();
-}
-
-/// Emits one slim gutter indicator bar next to the line number.
-#[allow(dead_code, reason = "Retained for read-only gutter previews without click handlers")]
-pub(crate) fn emit_gutter_bar(
-    writer: &mut SlotWriter,
-    node: NodeKey,
-    status: GitLineStatus,
-    styles: &EditorHighlightStyles,
-) {
-    emit_gutter_bar_clickable(writer, node, status, styles, None);
 }
 
 #[cfg(test)]
@@ -263,7 +330,7 @@ mod tests {
             selection_inactive_bg: StyleId(10),
             diagnostic_error: StyleId(5),
             diagnostic_warning: StyleId(6),
-        hover_link: StyleId(20),
+            hover_link: StyleId(20),
             git_added_bar: StyleId(7),
             git_modified_bar: StyleId(8),
             git_deleted_bar: StyleId(9),
