@@ -24,8 +24,22 @@
     "soak_user_delta_max": 10
   },
   "observed": {
-    "startup_ms_gpu": [163, 144, 173, 141, 156, 158],
-    "startup_ms_cpu": [162, 141, 123, 127, 139, 156],
+    "startup_ms_gpu": [
+      163,
+      144,
+      173,
+      141,
+      156,
+      158
+    ],
+    "startup_ms_cpu": [
+      162,
+      141,
+      123,
+      127,
+      139,
+      156
+    ],
     "idle_cpu_pct_gpu": 0.01,
     "idle_cpu_pct_cpu": 0.09,
     "typing_latency_2k_release_fast_lexer_p99_ms": 5.602,
@@ -42,5 +56,850 @@
     "kpui_layout",
     "kpui_scene",
     "kpui_platform"
-  ]
+  ],
+  "interaction_1280x820": {
+    "captured_at": "2026-12-28",
+    "tool": "tests/perf/interaction.ps1",
+    "revisions": {
+      "kpui": "b3244a3",
+      "kpui_full": "b3244a319674114540793d001c4d16a2c1b408fb",
+      "kode": "c615196",
+      "kode_full": "c61519621b9158fb634dad57785f600298ee9517"
+    },
+    "window": {
+      "logical_width": 1280,
+      "logical_height": 820,
+      "dpi": 144,
+      "scale": 1.5,
+      "physical_width": 1920,
+      "physical_height": 1230,
+      "refresh_hz": 59
+    },
+    "methodology": {
+      "iterations_per_op": 40,
+      "wait_ms": 2.0,
+      "wheel_delta": -120,
+      "idle_seconds": 10.0,
+      "latency_measure": "PostMessage window-scoped input, precise 2ms spin wait, Stopwatch around SendMessageTimeoutW(hwnd, WM_NULL, SMTO_ABORTIFHUNG, 2000ms).",
+      "cpu_measure": "GetProcessTimes kernel+user delta in ms; cpu_ms_per_op = loop total CPU delta / 40.",
+      "p50_definition": "nearest-rank sorted[floor((n-1)*0.50)]",
+      "p95_definition": "nearest-rank sorted[ceil((n-1)*0.95)]",
+      "variance_definition": "(max_p50 - min_p50) / mean_p50 * 100 across rounds; limit 15%",
+      "variance_limit_pct": 15.0,
+      "typing_verification": "After 40 WM_CHAR inputs, UIA TextPattern document text must contain the 40-char typed string; otherwise the script fails loudly (exit 1).",
+      "scroll_verification": "Visible UIA document text must change after 40 wheel notches; otherwise the script fails loudly.",
+      "active_file_verification": "Before every operation UIA Document name must match the expected file and visible text must match fn item_<5 digits>(x: u32).",
+      "hover_mode": "Each iteration posts WM_MOUSEMOVE to a visible tree row followed by WM_MOUSELEAVE (2 frames/iteration) so hover/leave is deterministic regardless of real cursor position. Row schedule: workspace root directory row at i%8==0, file rows cycled otherwise (equal 4-row cycling produced a 50/50 bimodal CPU distribution with an unstable boundary p50).",
+      "validity_checks": [
+        "input desktop == Default (screen unlocked)",
+        "window visible and not minimized",
+        "window physical size matches 1280x820 logical at current DPI",
+        "kode window never becomes foreground (no focus steal)"
+      ],
+      "isolation": "scripts/launch-kode-isolated.ps1 with STARTF_USESHOWWINDOW/SW_SHOWNOACTIVATE shadowed Start-Process, isolated --user-data-dir, isolated KODE_RECOVERY_ROOT; window-scoped PostMessage only; no global keys or cursor movement."
+    },
+    "gpu": {
+      "valid": true,
+      "rounds": 3,
+      "valid_rounds": 3,
+      "max_p50_variance_pct": 4.2193,
+      "all_p50_variance_pass": true,
+      "files": {
+        "perf_500": {
+          "lines": 500,
+          "typing": {
+            "p50_ms": 14.6096,
+            "p95_ms": 15.1118,
+            "max_ms": 15.7274,
+            "cpu_ms_per_op": 16.9271,
+            "p50_rounds_ms": [
+              14.6246,
+              14.2667,
+              14.6147
+            ],
+            "p50_variance_pct": 2.4679
+          },
+          "scroll": {
+            "p50_ms": 31.2925,
+            "p95_ms": 40.4398,
+            "max_ms": 48.0321,
+            "cpu_ms_per_op": 33.2031,
+            "p50_rounds_ms": [
+              31.283,
+              31.2733,
+              31.2948
+            ],
+            "p50_variance_pct": 0.0687
+          },
+          "hover": {
+            "p50_ms": 31.2922,
+            "p95_ms": 31.5455,
+            "max_ms": 31.8261,
+            "cpu_ms_per_op": 33.0729,
+            "p50_rounds_ms": [
+              31.297,
+              31.2848,
+              31.2777
+            ],
+            "p50_variance_pct": 0.0617
+          },
+          "idle_10s": {
+            "cpu_ms_median": 187.5,
+            "single_core_pct_median": 1.8737,
+            "cpu_ms_rounds": [
+              250.0,
+              156.25,
+              187.5
+            ]
+          }
+        },
+        "perf_5000": {
+          "lines": 5000,
+          "typing": {
+            "p50_ms": 16.6531,
+            "p95_ms": 20.1261,
+            "max_ms": 22.0365,
+            "cpu_ms_per_op": 20.5729,
+            "p50_rounds_ms": [
+              16.5965,
+              16.7375,
+              16.5817
+            ],
+            "p50_variance_pct": 0.9364
+          },
+          "scroll": {
+            "p50_ms": 31.303,
+            "p95_ms": 32.0995,
+            "max_ms": 48.023,
+            "cpu_ms_per_op": 32.6823,
+            "p50_rounds_ms": [
+              31.308,
+              31.2892,
+              31.2794
+            ],
+            "p50_variance_pct": 0.0914
+          },
+          "hover": {
+            "p50_ms": 31.2937,
+            "p95_ms": 31.5296,
+            "max_ms": 35.3257,
+            "cpu_ms_per_op": 33.724,
+            "p50_rounds_ms": [
+              31.3046,
+              31.2936,
+              31.2842
+            ],
+            "p50_variance_pct": 0.0652
+          },
+          "idle_10s": {
+            "cpu_ms_median": 187.5,
+            "single_core_pct_median": 1.8725,
+            "cpu_ms_rounds": [
+              187.5,
+              203.125,
+              46.875
+            ]
+          }
+        },
+        "perf_20000": {
+          "lines": 20000,
+          "typing": {
+            "p50_ms": 34.9022,
+            "p95_ms": 42.7896,
+            "max_ms": 50.6987,
+            "cpu_ms_per_op": 39.7135,
+            "p50_rounds_ms": [
+              34.6905,
+              35.6718,
+              34.2012
+            ],
+            "p50_variance_pct": 4.2193
+          },
+          "scroll": {
+            "p50_ms": 31.2747,
+            "p95_ms": 37.2988,
+            "max_ms": 48.2703,
+            "cpu_ms_per_op": 33.4635,
+            "p50_rounds_ms": [
+              31.2365,
+              31.3147,
+              31.2827
+            ],
+            "p50_variance_pct": 0.25
+          },
+          "hover": {
+            "p50_ms": 31.3035,
+            "p95_ms": 33.5563,
+            "max_ms": 60.1111,
+            "cpu_ms_per_op": 31.7708,
+            "p50_rounds_ms": [
+              31.3173,
+              31.3084,
+              31.2803
+            ],
+            "p50_variance_pct": 0.1182
+          },
+          "idle_10s": {
+            "cpu_ms_median": 265.625,
+            "single_core_pct_median": 2.6527,
+            "cpu_ms_rounds": [
+              203.125,
+              281.25,
+              265.625
+            ]
+          }
+        }
+      }
+    },
+    "cpu": {
+      "valid": true,
+      "rounds": 3,
+      "valid_rounds": 3,
+      "max_p50_variance_pct": 11.4712,
+      "all_p50_variance_pass": true,
+      "files": {
+        "perf_500": {
+          "lines": 500,
+          "typing": {
+            "p50_ms": 10.9418,
+            "p95_ms": 12.5132,
+            "max_ms": 14.0845,
+            "cpu_ms_per_op": 25.7812,
+            "p50_rounds_ms": [
+              11.1449,
+              11.0967,
+              10.539
+            ],
+            "p50_variance_pct": 5.545
+          },
+          "scroll": {
+            "p50_ms": 18.868,
+            "p95_ms": 23.8424,
+            "max_ms": 27.5993,
+            "cpu_ms_per_op": 41.2761,
+            "p50_rounds_ms": [
+              19.944,
+              18.2519,
+              19.372
+            ],
+            "p50_variance_pct": 8.8179
+          },
+          "hover": {
+            "p50_ms": 15.3217,
+            "p95_ms": 21.3325,
+            "max_ms": 24.2737,
+            "cpu_ms_per_op": 49.6094,
+            "p50_rounds_ms": [
+              15.7492,
+              14.3504,
+              15.3217
+            ],
+            "p50_variance_pct": 9.2388
+          },
+          "idle_10s": {
+            "cpu_ms_median": 265.625,
+            "single_core_pct_median": 2.6532,
+            "cpu_ms_rounds": [
+              265.625,
+              218.75,
+              437.5
+            ]
+          }
+        },
+        "perf_5000": {
+          "lines": 5000,
+          "typing": {
+            "p50_ms": 18.1474,
+            "p95_ms": 20.9632,
+            "max_ms": 23.2959,
+            "cpu_ms_per_op": 33.7239,
+            "p50_rounds_ms": [
+              18.2662,
+              17.7974,
+              18.2071
+            ],
+            "p50_variance_pct": 2.5915
+          },
+          "scroll": {
+            "p50_ms": 21.1341,
+            "p95_ms": 24.8099,
+            "max_ms": 27.1419,
+            "cpu_ms_per_op": 56.3802,
+            "p50_rounds_ms": [
+              20.1534,
+              20.7721,
+              21.6524
+            ],
+            "p50_variance_pct": 7.1862
+          },
+          "hover": {
+            "p50_ms": 15.98,
+            "p95_ms": 24.3575,
+            "max_ms": 28.3947,
+            "cpu_ms_per_op": 42.8385,
+            "p50_rounds_ms": [
+              15.0135,
+              16.6615,
+              15.5129
+            ],
+            "p50_variance_pct": 10.4773
+          },
+          "idle_10s": {
+            "cpu_ms_median": 265.625,
+            "single_core_pct_median": 2.6532,
+            "cpu_ms_rounds": [
+              187.5,
+              312.5,
+              265.625
+            ]
+          }
+        },
+        "perf_20000": {
+          "lines": 20000,
+          "typing": {
+            "p50_ms": 36.8773,
+            "p95_ms": 41.9802,
+            "max_ms": 46.4551,
+            "cpu_ms_per_op": 50.651,
+            "p50_rounds_ms": [
+              36.6759,
+              36.5516,
+              37.7739
+            ],
+            "p50_variance_pct": 3.3035
+          },
+          "scroll": {
+            "p50_ms": 26.0459,
+            "p95_ms": 29.6622,
+            "max_ms": 31.2126,
+            "cpu_ms_per_op": 52.2135,
+            "p50_rounds_ms": [
+              25.5478,
+              26.4729,
+              26.0689
+            ],
+            "p50_variance_pct": 3.554
+          },
+          "hover": {
+            "p50_ms": 18.2501,
+            "p95_ms": 29.4149,
+            "max_ms": 35.3551,
+            "cpu_ms_per_op": 48.3073,
+            "p50_rounds_ms": [
+              17.3846,
+              19.4737,
+              17.7768
+            ],
+            "p50_variance_pct": 11.4712
+          },
+          "idle_10s": {
+            "cpu_ms_median": 171.875,
+            "single_core_pct_median": 1.7187,
+            "cpu_ms_rounds": [
+              109.375,
+              265.625,
+              171.875
+            ]
+          }
+        }
+      }
+    },
+    "idle_cpu_investigation": {
+      "summary": "Idle CPU on this machine is dominated by background polling threads, not UI frames: (1) PollingFsWatchBackend scans the entire workspace tree every 250ms (4 scans/s, 20 wakeups/s) with read_dir+symlink_metadata per entry; (2) kode-lsp-dispatch polls every 10ms even with lsp.enabled=false because the built-in fallback ChannelTransport session always exists; (3) terminal worker polls every 2ms when a terminal is open; (4) GetProcessTimes reports CPU in 15.625ms tick charges on this system, so identical ~500M cycles/10s work was reported as 31.25ms vs 171.88ms across runs; the plan 2.1 2s 16-172ms range equals 1-11 ticks.",
+      "measurements_10s": [
+        {
+          "config": "empty_workspace_no_files_no_git_no_open_file_lsp_off_terminal_closed",
+          "get_process_times_ms": [
+            15.62
+          ],
+          "total_cycles_per_10s": [
+            132438600
+          ],
+          "top_thread_cycles": "kode-fs-watcher=60.4M, kode-lsp-dispatch=34.4M, main=23.1M",
+          "note": "Empty root still costs ~60M cycles/10s for 4 read_dir scans/s."
+        },
+        {
+          "config": "3_files_no_git_open_file_lsp_off_terminal_closed",
+          "get_process_times_ms": [
+            31.25
+          ],
+          "total_cycles_per_10s": [
+            150726150
+          ],
+          "top_thread_cycles": "kode-fs-watcher=93.9M, kode-lsp-dispatch=31.6M, main=16.5M",
+          "note": "3 file entries: watcher ~94M cycles/10s (~20ms CPU/10s)."
+        },
+        {
+          "config": "baseline_3_files_git_lsp_off_terminal_closed_open_file",
+          "get_process_times_ms": [
+            31.25,
+            171.88,
+            109.38,
+            15.62,
+            343.75,
+            125.0
+          ],
+          "total_cycles_per_10s": [
+            523903050,
+            498455550,
+            459500850
+          ],
+          "top_thread_cycles": "kode-fs-watcher=419-487M, kode-lsp-dispatch=32-34M, main=16-23M (plus startup/open bursts in first ~10s)",
+          "note": "Git skeleton (~57 entries incl .git hooks/refs/logs/info; .git/objects ignored) makes watcher ~4.5x costlier than no-git. Same ~500M cycles/10s reported as 31.25ms (2 ticks) vs 171.88ms (11 ticks) demonstrates 15.625ms GetProcessTimes tick quantization. 3x10s windows after launch: 343.75ms -> 125ms -> 15.62ms as startup/git bursts settle."
+        },
+        {
+          "config": "1000_files_no_git_open_file_lsp_off_terminal_closed",
+          "get_process_times_ms": [
+            1312.5
+          ],
+          "total_cycles_per_10s": [
+            5868857250
+          ],
+          "top_thread_cycles": "kode-fs-watcher=6.17B cycles (~1390ms thread time), kode-lsp-dispatch=32.8M",
+          "note": "Linear scaling: 13.1% of one core at 1000 files from 4 full scans/s of scan_tree."
+        },
+        {
+          "config": "terminal_open_3_files_git_lsp_off",
+          "get_process_times_ms": [
+            109.38
+          ],
+          "total_cycles_per_10s": [
+            521339400
+          ],
+          "top_thread_cycles": "kode-fs-watcher=416.7M, kode-terminal-pty=75.7M, kode-lsp-dispatch=30.8M; conhost/pwsh children 0ms during idle",
+          "note": "Terminal worker uses IDLE_POLL=2ms (~500 wakeups/s), adding ~76M cycles/10s (~16-62ms charged)."
+        },
+        {
+          "config": "lsp_enabled_3_files_git_open_file_terminal_closed",
+          "get_process_times_ms": [
+            109.38,
+            140.62
+          ],
+          "total_cycles_per_10s": [
+            671417100
+          ],
+          "top_thread_cycles": "kode-fs-watcher=479.6M, main=179.4M, kode-lsp-dispatch=31.8M, kode-lsp-stdout=2.1M; rust-analyzer child 46.9ms startup, 0ms during 10s idle",
+          "note": "LSP enabled spawns rust-analyzer child and triggers ~1.2-1.6 extra Full frames/s (~3.5ms each, emit ~2ms) during idle; 20s run also showed a transient handshake/main-thread burst (1312ms/6.18B cycles)."
+        }
+      ],
+      "root_causes": [
+        "PollingFsWatchBackend::new poll_interval=250ms and WorkspaceWatcher poll_timeout=50ms: 4 full tree scans/s and 20 wakeups/s; scan_tree calls read_dir + symlink_metadata on every entry (skips symlinks, target/node_modules/dist, .git/objects, .git/index.lock, but traverses .git hooks/refs/logs/info). Dominant idle cost and scales linearly with file count.",
+        "kode-lsp-dispatch thread sleeps DISPATCH_POLL=10ms in a loop even when disconnected; LspIntegration::new() always creates a fallback in-process ChannelTransport session, so this thread exists even with lsp.enabled=false (~32M cycles/10s).",
+        "kode-terminal-pty worker uses IDLE_POLL=2ms (~500 wakeups/s) when a terminal is open (~76M cycles/10s).",
+        "GetProcessTimes on this machine charges CPU in 15.625ms ticks: identical ~500M cycles/10s workloads reported 31.25ms vs 171.88ms; old 2s 16-172ms window equals 1-11 ticks, so short-window GetProcessTimes readings are inherently quantized/noisy.",
+        "Opening a file/startup hydration/git refresh adds transient bursts in the first ~10s (343.75ms -> 125ms -> 15.62ms across consecutive 10s windows), and LSP enabled adds rust-analyzer child CPU plus periodic full frames."
+      ],
+      "proposed_pass_threshold": {
+        "metric": "10s idle CPU measured by GetProcessTimes on standard 3-file + git workspace, 1280x820, LSP disabled, terminal closed",
+        "threshold": "median of 3 x 10s windows <= 100 ms CPU per 10s (<= 1.0% of one core)",
+        "rationale": "Matches existing baseline.json idle_cpu_pct_max=1.0 and is ~2x below current median 187.5-265.6ms (1.87-2.65% single core). Current baseline exceeds it because the 250ms watcher scan of the .git skeleton accounts for ~100ms/10s; excluding .git metadata/target dirs from scan_tree or switching to OS notifications would meet the line. 1000-file workspace currently 1312.5ms/10s (13.1%) also fails and exposes the scaling bug.",
+        "note": "Use 10s windows (not 2s) to reduce 15.625ms tick quantization; report single-core % = cpu_ms / wall_ms * 100."
+      }
+    },
+    "comparison_vs_plan_2_1_old_baseline": {
+      "old_baseline": {
+        "source": "docs/14-KODE-EXPERIENCE-PLAN.md section 2.1 (kode 9bac185, kpui 294808d, release GPU, 1568x1004 screenshot window, synthetic input 40x)",
+        "typing_p50_p95_ms": {
+          "perf_500": [
+            12.1,
+            14.9
+          ],
+          "perf_5000": [
+            21.7,
+            25.5
+          ],
+          "perf_20000": [
+            44.5,
+            51.1
+          ]
+        },
+        "scroll_p50_p95_ms": {
+          "perf_500": [
+            15.8,
+            22.5
+          ],
+          "perf_5000": [
+            21.0,
+            27.2
+          ],
+          "perf_20000": [
+            26.9,
+            32.4
+          ]
+        },
+        "hover_cpu_ms_per_op": {
+          "perf_500": 54.7,
+          "perf_5000": 52.0,
+          "perf_20000": 48.4
+        }
+      },
+      "new_gpu_1280x820": {
+        "typing_p50_p95_ms": {
+          "perf_500": [
+            14.61,
+            15.11
+          ],
+          "perf_5000": [
+            16.65,
+            20.13
+          ],
+          "perf_20000": [
+            34.9,
+            42.79
+          ]
+        },
+        "scroll_p50_p95_ms": {
+          "perf_500": [
+            31.29,
+            40.44
+          ],
+          "perf_5000": [
+            31.3,
+            32.1
+          ],
+          "perf_20000": [
+            31.27,
+            37.3
+          ]
+        },
+        "hover_p50_p95_ms": {
+          "perf_500": [
+            31.29,
+            31.55
+          ],
+          "perf_5000": [
+            31.29,
+            31.53
+          ],
+          "perf_20000": [
+            31.3,
+            33.56
+          ]
+        },
+        "hover_cpu_ms_per_op": {
+          "perf_500": 33.07,
+          "perf_5000": 33.72,
+          "perf_20000": 31.77
+        }
+      },
+      "new_cpu_1280x820": {
+        "typing_p50_p95_ms": {
+          "perf_500": [
+            10.94,
+            12.51
+          ],
+          "perf_5000": [
+            18.15,
+            20.96
+          ],
+          "perf_20000": [
+            36.88,
+            41.98
+          ]
+        },
+        "scroll_p50_p95_ms": {
+          "perf_500": [
+            18.87,
+            23.84
+          ],
+          "perf_5000": [
+            21.13,
+            24.81
+          ],
+          "perf_20000": [
+            26.05,
+            29.66
+          ]
+        },
+        "hover_p50_p95_ms": {
+          "perf_500": [
+            15.32,
+            21.33
+          ],
+          "perf_5000": [
+            15.98,
+            24.36
+          ],
+          "perf_20000": [
+            18.25,
+            29.41
+          ]
+        },
+        "hover_cpu_ms_per_op": {
+          "perf_500": 49.61,
+          "perf_5000": 42.84,
+          "perf_20000": 48.31
+        }
+      },
+      "note": "Window size differs (old 1568x1004, new 1280x820), so treat old numbers as directional context only; the new 1280x820 GPU/CPU baselines are authoritative going forward. New scroll latency (~31ms GPU) is 2 frames per WM_MOUSEWHEEL (PointerMoved+PointerWheel, ~2 vsync intervals); new hover uses WM_MOUSEMOVE+WM_MOUSELEAVE pair (2 frames/iteration) to remove real-cursor WM_MOUSELEAVE nondeterminism and weighted row schedule (root every 8th, file rows otherwise). Typing 20k GPU p50 improved 44.5->34.9ms, 5000 21.7->16.7ms, 500 12.1->14.6ms; hover CPU/op improved ~48-55->32-34ms GPU (but window smaller and hover schedule includes explicit leave); 5000/20000 typing still scale with file size, confirming R1 remains."
+    },
+    "p1_frame_timing_release_gpu": {
+      "timing_file": "%TEMP%\\\\kode-p2-out\\\\p1-kode-timing.jsonl (run with -Rounds 1 -Renderer gpu -KpuiTimingFile)",
+      "frames": 747,
+      "events": 730,
+      "frame_kinds": {
+        "Full": 390,
+        "Interaction": 344,
+        "PaintOnly": 13
+      },
+      "event_frame_avg": 1.067,
+      "event_frame_max": 7,
+      "stage_sum_plus_other_equals_total": true,
+      "other_pct_overall": 0.118,
+      "other_pct_by_scenario": {
+        "typing": 0.049,
+        "scroll": 0.067,
+        "scroll_inertia": 0.041,
+        "hover": 0.205
+      },
+      "other_pct_by_kind": {
+        "typing_Full": 0.049,
+        "scroll_Full": 0.04,
+        "scroll_Interaction": 0.098,
+        "hover_Full": 1.144,
+        "hover_Interaction": 0.051
+      },
+      "other_le_10pct_pass": true,
+      "frames_per_input_event": {
+        "typing": 1.0,
+        "scroll": 2.0,
+        "hover": 2.0,
+        "scroll_inertia_extra": 0.4
+      },
+      "scenario_p50_p95_us": {
+        "typing": {
+          "emit": [
+            4162,
+            7306
+          ],
+          "reconcile": [
+            10,
+            15
+          ],
+          "styles": [
+            40,
+            55
+          ],
+          "tree_build": [
+            603,
+            858
+          ],
+          "layout": [
+            721,
+            1047
+          ],
+          "glyphs": [
+            285,
+            433
+          ],
+          "scene": [
+            741,
+            1071
+          ],
+          "checkpoint": [
+            6,
+            11
+          ],
+          "present": [
+            5616,
+            10591
+          ],
+          "wait": [
+            0,
+            0
+          ],
+          "other": [
+            7,
+            8
+          ],
+          "total": [
+            13900,
+            17320
+          ],
+          "total_with_wait": [
+            13900,
+            17320
+          ]
+        },
+        "scroll": {
+          "emit": [
+            0,
+            8493
+          ],
+          "reconcile": [
+            0,
+            203
+          ],
+          "styles": [
+            35,
+            52
+          ],
+          "tree_build": [
+            478,
+            889
+          ],
+          "layout": [
+            387,
+            1012
+          ],
+          "glyphs": [
+            276,
+            426
+          ],
+          "scene": [
+            692,
+            1025
+          ],
+          "checkpoint": [
+            5,
+            8
+          ],
+          "present": [
+            9951,
+            15415
+          ],
+          "wait": [
+            0,
+            0
+          ],
+          "other": [
+            9,
+            17
+          ],
+          "total": [
+            16409,
+            18798
+          ],
+          "total_with_wait": [
+            16409,
+            18798
+          ]
+        },
+        "scroll_inertia": {
+          "emit": [
+            8155,
+            11795
+          ],
+          "reconcile": [
+            176,
+            239
+          ],
+          "styles": [
+            37,
+            52
+          ],
+          "tree_build": [
+            565,
+            1041
+          ],
+          "layout": [
+            714,
+            1175
+          ],
+          "glyphs": [
+            296,
+            390
+          ],
+          "scene": [
+            749,
+            1173
+          ],
+          "checkpoint": [
+            5,
+            13
+          ],
+          "present": [
+            5885,
+            8446
+          ],
+          "wait": [
+            0,
+            0
+          ],
+          "other": [
+            7,
+            10
+          ],
+          "total": [
+            16514,
+            22465
+          ],
+          "total_with_wait": [
+            16514,
+            22465
+          ]
+        },
+        "hover": {
+          "emit": [
+            0,
+            7851
+          ],
+          "reconcile": [
+            0,
+            11
+          ],
+          "styles": [
+            34,
+            57
+          ],
+          "tree_build": [
+            299,
+            488
+          ],
+          "layout": [
+            171,
+            259
+          ],
+          "glyphs": [
+            305,
+            468
+          ],
+          "scene": [
+            587,
+            829
+          ],
+          "checkpoint": [
+            6,
+            10
+          ],
+          "present": [
+            14408,
+            15095
+          ],
+          "wait": [
+            0,
+            0
+          ],
+          "other": [
+            7,
+            23
+          ],
+          "total": [
+            16207,
+            16477
+          ],
+          "total_with_wait": [
+            16207,
+            16477
+          ]
+        }
+      },
+      "top2_stages_by_scenario": {
+        "typing": [
+          "present (50.1%)",
+          "emit (31.6%)"
+        ],
+        "scroll": [
+          "present (67.2%)",
+          "emit (19.3%)"
+        ],
+        "hover": [
+          "present (83.4%)",
+          "emit (6.7%)"
+        ]
+      },
+      "hover_main_cost_answer": "Hover top 2 costs are present (p50 14.4ms/frame, 83.4% of hover frame time) and emit (6.7%, p50 0 for Interaction frames / 7.9ms p95 for Full frames). Layout p50 171us and scene p50 587us are NOT the main costs. wait=0 in all frames; present includes swapchain/vsync blocking at ~16.7ms frame cadence (59Hz), so actionable CPU work is emit/scene/layout/glyphs. P1 deliverable to A4: hover main cost is NOT layout/scene; revise A4 before dispatch.",
+      "caveat_pre_frame_work": "KPUI_FRAME_TIMING total starts at frame begin; kode platform-event handling before frame begin is not included. For perf_20000 typing, SendMessage UI block p50 was 35.19ms while timing frame total p50 was 14.27ms: ~21ms of UI-thread work happens before frame timing (consistent with R1 full-document editor refresh on edit). Within-frame stage sum + other == total exactly (0 mismatches) and other <= 1.15% for every scenario/kind."
+    }
+  }
 }
