@@ -11,10 +11,13 @@ pub(crate) fn build_live_search_query(
         .with_case_sensitive(state.shell.search_case_sensitive)
         .with_whole_word(state.shell.search_whole_word)
         .with_regex(state.shell.search_regex)
-        .with_include_globs(kode_core::search::split_glob_patterns(&filters.include_spec))
-        .with_exclude_globs(kode_core::search::split_glob_patterns(&filters.exclude_spec))
+        .with_include_globs(kode_core::search::split_glob_patterns(
+            &filters.include_spec,
+        ))
+        .with_exclude_globs(kode_core::search::split_glob_patterns(
+            &filters.exclude_spec,
+        ))
 }
-
 /// Starts or clears the workspace search generation from the live shell fields.
 pub(crate) fn restart_search(state: &mut super::WorkbenchState) {
     let query = build_live_search_query(state);
@@ -79,14 +82,6 @@ pub(super) fn editor_owns_input(state: &super::WorkbenchState) -> bool {
         })
 }
 
-/// Returns whether a Ctrl editing shortcut targets the hidden source buffer while Diff/Preview owns center.
-pub(super) fn is_blocked_editor_ctrl_key(state: &super::WorkbenchState, virtual_key: u32) -> bool {
-    if state.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Terminal {
-        return false;
-    }
-    matches!(virtual_key, 0x56 | 0x58 | 0x59 | 0x5A) && !editor_owns_input(state)
-}
-
 /// Polls background Explorer, Search, Terminal, Git, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     let _ = super::explorer_view::reconcile(state);
@@ -98,7 +93,13 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
         let intel = controller.poll_lsp_intel();
         let status = controller.lsp_server_status();
         let label = controller.lsp_status_label();
-        (dirty, controller.git_log_mut().take_async_notices(), intel, status, label)
+        (
+            dirty,
+            controller.git_log_mut().take_async_notices(),
+            intel,
+            status,
+            label,
+        )
     };
     super::diff_lsp_events::sync_lsp_status(state, lsp_status, lsp_label);
     let intel_changed = super::diff_lsp_events::apply_lsp_intel(state, lsp_intel);
@@ -108,8 +109,7 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     let anchored = super::explorer_view::reconcile(state);
     let revealed = reconcile_explorer_reveal(state);
     crate::workbench_app::emit::editor::gutter_diff::ensure_head_blob_requested(state, None);
-    let gutter_changed =
-        crate::workbench_app::emit::editor::gutter_diff::poll_gutter_async(state);
+    let gutter_changed = crate::workbench_app::emit::editor::gutter_diff::poll_gutter_async(state);
     let _ = super::explorer_view::reconcile(state);
     changed || intel_changed || revealed || gutter_changed || anchored
 }
@@ -125,7 +125,9 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
     if controller.explorer_has_pending() {
         return false;
     }
-    let Some(selected) = controller.selected_explorer_row_index(state.shell.w6.active_explorer_filter()) else {
+    let Some(selected) =
+        controller.selected_explorer_row_index(state.shell.w6.active_explorer_filter())
+    else {
         state.shell.w6.pending_explorer_reveal = false;
         return false;
     };
@@ -134,9 +136,13 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
         .shell
         .drawer_mode_with_diff(state.shell.viewport_height, diff);
     let visible = crate::explorer::viewport::visible_rows(
-        controller.pane_heights(), state.shell.viewport_height, drawer, diff,
+        controller.pane_heights(),
+        state.shell.viewport_height,
+        drawer,
+        diff,
         state.shell.w6.explorer_filter_open,
-    ).max(1);
+    )
+    .max(1);
     let total = controller.explorer_total_rows(state.shell.w6.active_explorer_filter());
     drop(controller);
     state.shell.w6.pending_explorer_reveal = false;

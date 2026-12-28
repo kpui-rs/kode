@@ -2,18 +2,14 @@
 #![deny(unsafe_code)]
 
 //! Wave 10 event bridge: committed-bounds splitter drag, hover tooltips, and `Ctrl+K Ctrl+S`.
-
-use std::time::Instant;
-
-use kpui::platform::{PlatformEvent, PointerButton};
-use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect};
-
 use super::splitters::{SplitterDragConstraints, SplitterDragState};
 use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::chrome_layout::hydrate_layout_prefs;
 use crate::workbench_app::shell_state::PanelId;
-
+use kpui::platform::{PlatformEvent, PointerButton};
+use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect};
+use std::time::Instant;
 const VK_BACK: u32 = 0x08;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_PRIOR: u32 = 0x21;
@@ -28,7 +24,6 @@ const VK_OEM_MINUS: u32 = 0xBD;
 const MOD_CONTROL: u16 = 2;
 const MOD_SHIFT: u16 = 1;
 const MOD_ALT: u16 = 4;
-
 const WORKBENCH_KEY: NodeKey = NodeKey::from_str("kode/workbench");
 const GIT_LOG_ROOT_KEY: NodeKey = NodeKey::from_str("kode/git_log/root");
 const DOCK_HEADER_KEY: NodeKey = NodeKey::from_str("kode/dock/header");
@@ -138,7 +133,10 @@ pub(super) fn dismiss_top_w10_overlay(state: &mut WorkbenchState) -> bool {
     false
 }
 
-fn handle_shortcuts_text(state: &mut WorkbenchState, text: &str) -> Option<(bool, CaptureRequest)> {
+pub(super) fn handle_shortcuts_text(
+    state: &mut WorkbenchState,
+    text: &str,
+) -> Option<(bool, CaptureRequest)> {
     let filtered: String = text.chars().filter(|c| !c.is_control()).collect();
     if filtered.is_empty() {
         return Some((false, CaptureRequest::Keep));
@@ -205,12 +203,14 @@ fn handle_w10_pointer(
     }
 }
 
-fn handle_w10_key(
+pub(super) fn handle_w10_key(
     state: &mut WorkbenchState,
     virtual_key: u32,
     modifiers: u16,
 ) -> Option<(bool, CaptureRequest)> {
-    if state.shell.w6.floating_picker.recorder.active { return None; }
+    if state.shell.w6.floating_picker.recorder.active {
+        return None;
+    }
     let exact = modifiers & (MOD_CONTROL | MOD_SHIFT | MOD_ALT);
     if state.w10.shortcuts_modal.is_open() {
         state.w10.chord_k_armed = false;
@@ -290,7 +290,7 @@ fn apply_global_ui_zoom(
     ));
 }
 
-fn handle_shortcuts_modal_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+pub(super) fn handle_shortcuts_modal_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     match virtual_key {
         VK_ESCAPE => {
             state.w10.shortcuts_modal.close();

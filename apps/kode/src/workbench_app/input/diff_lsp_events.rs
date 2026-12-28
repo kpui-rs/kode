@@ -56,9 +56,10 @@ pub(super) fn try_handle_w9_event(
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
             handle_diff_horizontal_wheel(state, ctx, delta.x.0, delta.y.0, shift_held)
         }
-        PlatformEvent::IdleTimeout => {
-            state.lsp_bridge.poll_hover_due(Instant::now()).map(|_| true)
-        }
+        PlatformEvent::IdleTimeout => state
+            .lsp_bridge
+            .poll_hover_due(Instant::now())
+            .map(|_| true),
         _ => None,
     }
 }
@@ -134,7 +135,11 @@ fn handle_w9_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
 }
 
 /// Synchronizes the language server status and its localized Settings label after background work.
-pub(super) fn sync_lsp_status(state: &mut WorkbenchState, status: crate::workbench_app::lsp::LspServerStatus, label: String) {
+pub(super) fn sync_lsp_status(
+    state: &mut WorkbenchState,
+    status: crate::workbench_app::lsp::LspServerStatus,
+    label: String,
+) {
     use crate::workbench_app::lsp::LspServerStatus;
     use crate::workbench_app::lsp_bridge::LspRuntimeStatus;
     state.shell.settings.lsp_status_label = label;
@@ -148,7 +153,11 @@ pub(super) fn sync_lsp_status(state: &mut WorkbenchState, status: crate::workben
 /// Applies a non-blocking background LSP inlay-hint / document-symbol batch if non-empty.
 pub(super) fn apply_lsp_intel(
     state: &mut WorkbenchState,
-    batch: Option<(u64, Vec<kode_lsp::InlayHintItem>, Vec<kode_lsp::LspDocumentSymbol>)>,
+    batch: Option<(
+        u64,
+        Vec<kode_lsp::InlayHintItem>,
+        Vec<kode_lsp::LspDocumentSymbol>,
+    )>,
 ) -> bool {
     let Some((rev, hints, syms)) = batch else {
         return false;
@@ -167,11 +176,41 @@ pub(super) fn apply_lsp_intel(
 
 pub(crate) fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some(' ');
-    let items = state.controller.try_borrow().ok()
-        .map(|c| super::lsp_local::build_local_completions(&c)).unwrap_or_default();
+    let items = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map(|c| super::lsp_local::build_local_completions(&c))
+        .unwrap_or_default();
     state.lsp_bridge.request_completion(items);
-    let _ = async_aux::begin(state, crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Completion);
+    let _ = async_aux::begin(
+        state,
+        crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Completion,
+    );
     true
+}
+
+/// Routes popup navigation keys while a W9 picker or preview owns focus.
+pub(super) fn route_popup_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    exact_mods: u16,
+) -> bool {
+    actions::try_handle_popup_key(state, virtual_key, exact_mods).unwrap_or(false)
+}
+
+/// Routes typed text into an editable W9 rename preview or workspace symbol picker.
+pub(super) fn route_popup_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
+    actions::try_handle_popup_text(state, text)
+}
+
+/// Routes one editor-owned LSP key chord through the unified input target.
+pub(super) fn route_editor_lsp_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    exact_mods: u16,
+) -> Option<bool> {
+    handle_editor_lsp_key(state, virtual_key, exact_mods)
 }
 
 fn handle_editor_lsp_key(
@@ -181,6 +220,9 @@ fn handle_editor_lsp_key(
 ) -> Option<bool> {
     if virtual_key == VK_SPACE && exact_mods == MOD_CONTROL {
         return Some(handle_ctrl_space(state));
+    }
+    if virtual_key == VK_B && exact_mods == MOD_CONTROL {
+        return Some(handle_go_to_definition(state));
     }
     if virtual_key == VK_Q && exact_mods == MOD_CONTROL {
         return Some(handle_show_hover(state));
@@ -197,11 +239,18 @@ fn handle_editor_lsp_key(
     if virtual_key == VK_F12 && exact_mods == 0 {
         return Some(handle_go_to_definition(state));
     }
-    if virtual_key == VK_F12 && exact_mods == MOD_SHIFT || virtual_key == VK_F7 && exact_mods == MOD_ALT {
+    if virtual_key == VK_F12 && exact_mods == MOD_SHIFT
+        || virtual_key == VK_F7 && exact_mods == MOD_ALT
+    {
         return Some(handle_find_references(state));
     }
     if virtual_key == VK_B && exact_mods == (MOD_CONTROL | MOD_ALT) {
-        return Some(async_navigation::begin_navigation(state, crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::Implementation, None, None));
+        return Some(async_navigation::begin_navigation(
+            state,
+            crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::Implementation,
+            None,
+            None,
+        ));
     }
     if virtual_key == VK_F2 && exact_mods == 0 {
         return Some(handle_rename_preview(state));
@@ -230,7 +279,11 @@ fn handle_diff_horizontal_wheel(
         let region = if let Some(event_ctx) = ctx {
             super::wheel::resolve_scroll_region_from_ctx(&state.shell, event_ctx, pos, true)
         } else {
-            state.shell.w6.last_scroll_region.unwrap_or(ScrollRegion::Diff)
+            state
+                .shell
+                .w6
+                .last_scroll_region
+                .unwrap_or(ScrollRegion::Diff)
         };
         if region != ScrollRegion::Diff {
             return None;
@@ -264,33 +317,62 @@ fn handle_diff_horizontal_wheel(
 /// Shows live LSP hover documentation (falling back locally when offline).
 pub(crate) fn handle_show_hover(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('q');
-    if let Some((doc, line, col)) = state.controller.try_borrow().ok()
+    if let Some((doc, line, col)) = state
+        .controller
+        .try_borrow()
+        .ok()
         .and_then(|c| super::lsp_local::build_local_hover_doc(&c))
     {
-        state.lsp_bridge.trigger_quick_doc(doc, col as i32, line as i32);
+        state
+            .lsp_bridge
+            .trigger_quick_doc(doc, col as i32, line as i32);
     }
-    let _ = async_aux::begin(state, crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::QuickHover);
+    let _ = async_aux::begin(
+        state,
+        crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::QuickHover,
+    );
     true
 }
 
 /// Starts definition lookup without waiting for the language server.
 pub(crate) fn handle_go_to_definition(state: &mut WorkbenchState) -> bool {
-    async_navigation::begin_navigation(state, crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::Definition, None, None)
+    async_navigation::begin_navigation(
+        state,
+        crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::Definition,
+        None,
+        None,
+    )
 }
 
 /// Starts explicit references lookup without changing the hover slot.
 pub(crate) fn handle_find_references(state: &mut WorkbenchState) -> bool {
-    async_navigation::begin_navigation(state, crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::References, None, None)
+    async_navigation::begin_navigation(
+        state,
+        crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::References,
+        None,
+        None,
+    )
 }
 
 pub(crate) fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
-    let symbol = state.controller.try_borrow().ok().and_then(|c| c.active_word_at_cursor())
+    let symbol = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_word_at_cursor())
         .unwrap_or_else(|| crate::workbench_app::i18n::tr("dialog-lsp-default-symbol"));
     let new_name = crate::workbench_app::i18n::tr_args(
-        "dialog-lsp-default-rename", &[("symbol", kode_core::i18n::ArgValue::Str(&symbol))],
+        "dialog-lsp-default-rename",
+        &[("symbol", kode_core::i18n::ArgValue::Str(&symbol))],
     );
-    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Rename { symbol, new_name, apply: false };
-    if let Err(error) = async_aux::begin(state, request) { state.shell.notice = Some(error); }
+    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Rename {
+        symbol,
+        new_name,
+        apply: false,
+    };
+    if let Err(error) = async_aux::begin(state, request) {
+        state.shell.notice = Some(error);
+    }
     true
 }
 
@@ -299,24 +381,40 @@ pub(crate) fn handle_format_document(state: &mut WorkbenchState) -> bool {
         tab_size: u32::from(state.shell.settings.tab_size.max(1)),
         insert_spaces: true,
     };
-    if let Err(error) = async_aux::begin(state, request) { state.shell.notice = Some(error); }
+    if let Err(error) = async_aux::begin(state, request) {
+        state.shell.notice = Some(error);
+    }
     true
 }
 
 /// Restores history if the target cannot be opened, preserving the user's navigation stacks.
 fn navigate_lsp_history(state: &mut WorkbenchState, go_back: bool) -> bool {
-    let current = state.controller.try_borrow().ok()
+    let current = state
+        .controller
+        .try_borrow()
+        .ok()
         .and_then(|c| c.lsp_origin_at_offset(c.active_view_state().offset));
-    let Some(current) = current else { return false; };
+    let Some(current) = current else {
+        return false;
+    };
     let checkpoint = state.lsp_bridge.navigation_checkpoint();
-    let dest = if go_back { state.lsp_bridge.navigate_back(current) }
-        else { state.lsp_bridge.navigate_forward(current) };
-    let Some(target) = dest else { return false; };
-    let result = state.controller.try_borrow_mut()
+    let dest = if go_back {
+        state.lsp_bridge.navigate_back(current)
+    } else {
+        state.lsp_bridge.navigate_forward(current)
+    };
+    let Some(target) = dest else {
+        return false;
+    };
+    let result = state
+        .controller
+        .try_borrow_mut()
         .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
         .and_then(|mut c| c.open_lsp_location(&target));
     match result {
-        Ok(()) => { async_navigation::clear_hover(state); }
+        Ok(()) => {
+            async_navigation::clear_hover(state);
+        }
         Err(error) => {
             state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
             state.shell.notice = Some(error);

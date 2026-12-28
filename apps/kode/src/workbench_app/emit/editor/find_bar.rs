@@ -5,8 +5,9 @@
 
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
-use super::super::common::{RenderContext, spacer, text_button};
+use super::super::common::{RenderContext, command_action, spacer, text_button};
 use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::Command;
 
 /// Optional route bindings for interactive Find & Replace controls.
 #[derive(Clone, Copy, Debug, Default)]
@@ -70,6 +71,10 @@ pub(crate) fn emit_find_replace_bar_anchored(
     emit_find_replace_bar_inner(writer, context, find_node, props, Some(box_rect));
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "Anchored find bar layout plus query, replace, and error rows in one emission pass"
+)]
 fn emit_find_replace_bar_inner(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -153,7 +158,13 @@ fn emit_find_replace_bar_inner(
         } else {
             row_y + row_h
         };
-        emit_find_error_row(writer, context, find_error_row_key(find_node), error, (row_x, err_y, row_w));
+        emit_find_error_row(
+            writer,
+            context,
+            find_error_row_key(find_node),
+            error,
+            (row_x, err_y, row_w),
+        );
     }
 }
 
@@ -173,6 +184,7 @@ fn emit_find_replace_row(
     rect: Option<(f32, f32, f32, f32)>,
 ) {
     writer.begin_container(repl_node, context.styles.shell.editor.find_bar);
+    writer.on_click(command_action(context, Command::Noop));
     if let Some((x, y, w, h)) = rect {
         let _ = kpui::kit::Anchored::apply_box(writer, x, y, w, h);
     }

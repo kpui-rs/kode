@@ -4,11 +4,9 @@
 //! Inline Find & Replace state machine and revision-validated Replace / Replace All handlers.
 
 use kode_buffer::SearchDirection;
-use kode_core::i18n::ArgValue;
 
 use super::super::{MOD_CONTROL, MOD_SHIFT, VK_BACK, VK_ESCAPE, VK_RETURN, VK_TAB};
 use super::VK_F3;
-use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::ActiveInput;
 
@@ -55,12 +53,17 @@ impl FindReplaceState {
         reason = "Called by Integration Owner once FindReplaceState is hosted in ShellState"
     )]
     pub(crate) fn open_replace(&mut self) {
+        let keep_matches = self.open && !self.query.is_empty();
         self.open = true;
         self.replace_open = true;
-        self.focus_replace = false;
+        self.focus_replace = true;
         self.error = None;
-        self.match_revision = None;
-        self.match_view_raw = None;
+        if !keep_matches {
+            self.match_status = None;
+            self.match_revision = None;
+            self.match_view_raw = None;
+            self.match_lines.clear();
+        }
         self.session_id = self.session_id.wrapping_add(1);
     }
 
@@ -190,6 +193,7 @@ impl FindReplaceState {
     /// Mirrors core open/query/status fields into `Wave6ShellState` for legacy emitters.
     pub(crate) fn sync_to_w6(&self, state: &mut WorkbenchState) {
         state.shell.w6.find_open = self.open;
+        state.shell.w6.find_session_id = self.session_id;
         state.shell.w6.find_query.clone_from(&self.query);
         state.shell.w6.find_case_sensitive = self.case_sensitive;
         state
@@ -211,6 +215,30 @@ pub(crate) fn handle_find_replace_key(
     virtual_key: u32,
     exact_mods: u16,
 ) -> bool {
+    const VK_F: u32 = 0x46;
+    const VK_H: u32 = 0x48;
+    const VK_R: u32 = 0x52;
+    if exact_mods == MOD_CONTROL && matches!(virtual_key, VK_R | VK_H) {
+        if !find.replace_open {
+            find.open_replace();
+        } else {
+            find.focus_replace = true;
+        }
+        find.focus_replace = true;
+        if !find.query.is_empty() {
+            let _ = run_find_with_state(state, find, SearchDirection::Forward);
+        }
+        return true;
+    }
+    if exact_mods == MOD_CONTROL && virtual_key == VK_F {
+        find.open = true;
+        find.focus_replace = false;
+        find.error = None;
+        if !find.query.is_empty() {
+            let _ = run_find_with_state(state, find, SearchDirection::Forward);
+        }
+        return true;
+    }
     match virtual_key {
         VK_ESCAPE => {
             find.close();
@@ -220,6 +248,9 @@ pub(crate) fn handle_find_replace_key(
         }
         VK_TAB if find.replace_open => {
             find.toggle_focus_field();
+            if !find.focus_replace && !find.query.is_empty() {
+                let _ = run_find_with_state(state, find, SearchDirection::Forward);
+            }
             true
         }
         VK_BACK => {
@@ -265,7 +296,11 @@ pub(crate) fn handle_find_replace_text(
     find.active_field_mut().push_str(&filtered);
     find.error = None;
     let handled = if find.focus_replace {
-        true
+        if find.match_revision.is_none() && !find.query.is_empty() {
+            run_find_with_state(state, find, SearchDirection::Forward)
+        } else {
+            true
+        }
     } else {
         run_find_with_state(state, find, SearchDirection::Forward)
     };
@@ -359,99 +394,7 @@ pub(crate) fn run_find_with_state(
     true
 }
 
-/// Replaces the currently selected match only if the document matches the searched `(view, rev)`.
-pub(crate) fn replace_current_with_state(
-    state: &mut WorkbenchState,
-    find: &mut FindReplaceState,
-) -> bool {
-    let Some(expected_rev) = find.match_revision else {
-        return run_find_with_state(state, find, SearchDirection::Forward);
-    };
-    let expected_view = find.match_view_raw;
-    let query = find.query.clone();
-    let replacement = find.replacement.clone();
-    let option_bits = find.option_bits();
-    let outcome = {
-        let Ok(mut controller) = state.controller.try_borrow_mut() else {
-            return false;
-        };
-        let Some((view_id, current_rev)) = controller.active_document_identity() else {
-            return false;
-        };
-        if expected_view != Some(view_id.raw()) || current_rev != expected_rev {
-            Err(tr("search-doc-changed"))
-        } else {
-            controller.replace_current_match_with_flags(
-                &query,
-                &replacement,
-                option_bits,
-                expected_rev,
-            )
-        }
-    };
-    match outcome {
-        Ok(true) | Ok(false) => {
-            find.error = None;
-            run_find_with_state(state, find, SearchDirection::Forward)
-        }
-        Err(err) => {
-            find.error = Some(err);
-            find.sync_to_w6(state);
-            true
-        }
-    }
-}
-
-/// Replaces all matches atomically in a SINGLE `UndoTree` step only at the searched `(view, rev)`.
-pub(crate) fn replace_all_with_state(
-    state: &mut WorkbenchState,
-    find: &mut FindReplaceState,
-) -> bool {
-    let Some(expected_rev) = find.match_revision else {
-        find.error = Some(tr("search-run-find-first"));
-        find.sync_to_w6(state);
-        return true;
-    };
-    let expected_view = find.match_view_raw;
-    let query = find.query.clone();
-    let replacement = find.replacement.clone();
-    let option_bits = find.option_bits();
-    let outcome = {
-        let Ok(mut controller) = state.controller.try_borrow_mut() else {
-            return false;
-        };
-        let Some((view_id, current_rev)) = controller.active_document_identity() else {
-            return false;
-        };
-        if expected_view != Some(view_id.raw()) || current_rev != expected_rev {
-            Err(tr("search-doc-changed"))
-        } else {
-            controller
-                .replace_all_atomic_with_flags(&query, &replacement, option_bits, expected_rev)
-                .map(|count| (count, controller.active_document_identity()))
-        }
-    };
-    match outcome {
-        Ok((count, next_identity)) => {
-            find.error = None;
-            find.match_view_raw = next_identity.map(|(v, _)| v.raw());
-            find.match_revision = next_identity.map(|(_, r)| r);
-            find.match_status = Some(tr_args(
-                "search-replaced-count",
-                &[("count", ArgValue::Int(count as i64))],
-            ));
-            state.shell.notice = Some(tr_args(
-                "search-replaced-count-undo",
-                &[("count", ArgValue::Int(count as i64))],
-            ));
-        }
-        Err(err) => {
-            find.error = Some(err);
-        }
-    }
-    find.sync_to_w6(state);
-    true
-}
+pub(crate) use super::find_replace_apply::{replace_all_with_state, replace_current_with_state};
 
 #[cfg(test)]
 #[path = "find_replace_tests.rs"]

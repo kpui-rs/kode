@@ -5,6 +5,7 @@
 
 mod clipboard;
 mod find_replace;
+mod find_replace_apply;
 pub(super) mod hover;
 pub(crate) mod ime_clipboard_wire;
 mod p7_keys;
@@ -25,8 +26,8 @@ pub(crate) use self::find_replace::{
 )]
 pub(crate) use self::pointer::{
     EditorPointerTarget, compute_ime_cursor_area, handle_horizontal_wheel,
-    handle_ime_composition_change, handle_pointer_cancel_or_blur,
-    handle_pointer_move, handle_pointer_up, resolve_pointer_target,
+    handle_ime_composition_change, handle_pointer_cancel_or_blur, handle_pointer_move,
+    handle_pointer_up, resolve_pointer_target,
 };
 use kode_buffer::SearchDirection;
 use kpui::platform::PlatformCommand;
@@ -66,8 +67,7 @@ pub(super) fn handle_editor_key(
     if state.shell.active_input == ActiveInput::EditorFind {
         if state.shell.w6.find_replace.open && clipboard::editor_surface_is_active(state) {
             let mut find = std::mem::take(&mut state.shell.w6.find_replace);
-            let handled =
-                find_replace::handle_find_replace_key(state, &mut find, virtual_key, exact_mods);
+            let handled = handle_find_replace_key(state, &mut find, virtual_key, exact_mods);
             find.sync_to_w6(state);
             state.shell.w6.find_replace = find;
             return Some(handled);
@@ -149,10 +149,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
             state.shell.active_input = ActiveInput::Editor;
             Some(with_notice(state, KodeWorkbench::new_untitled))
         }
-        VK_W => {
-            // IntelliJ IDEA Windows keymap reserves Ctrl+W for Extend Selection (tabs close on Ctrl+F4).
-            Some(false)
-        }
+        VK_W if editor_owns_input(state) => Some(word_select::extend_selection_by_word(state)),
         VK_Z if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('z');
             Some(with_notice(state, |c| c.undo_active().map(|_| ())))
@@ -293,7 +290,7 @@ pub(super) fn handle_aux_text_input(state: &mut WorkbenchState, text: &str) -> O
 }
 
 /// Handles Backspace/Escape/Enter while the Git Log message/hash filter input is focused.
-fn handle_git_log_filter_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+pub(super) fn handle_git_log_filter_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     match virtual_key {
         VK_ESCAPE => {
             state.shell.active_input = ActiveInput::Editor;
@@ -377,7 +374,7 @@ pub(crate) fn handle_editor_enter(state: &mut WorkbenchState) -> bool {
     };
     with_notice(state, |c| c.insert_newline_auto_indent(tab_width))
 }
-
+mod word_select;
 /// Inserts committed editor text atomically across primary and secondary carets.
 ///
 /// Bracket auto-close and skip-over are strictly disabled while `ime_composing` is true.
@@ -411,7 +408,9 @@ pub(super) fn route_terminal_key(
     virtual_key: u32,
     exact_mods: u16,
 ) -> bool {
-    if let Some(handled) = super::pointer_terminal::handle_terminal_chord(state, virtual_key, exact_mods) {
+    if let Some(handled) =
+        super::pointer_terminal::handle_terminal_chord(state, virtual_key, exact_mods)
+    {
         return handled;
     }
     let Some(bytes) = super::terminal::encode_key(virtual_key, exact_mods) else {
@@ -429,6 +428,7 @@ fn open_find_with_selection(state: &mut WorkbenchState, replace_open: bool) {
     let mut find = std::mem::take(&mut state.shell.w6.find_replace);
     if replace_open {
         find.open_replace();
+        find.focus_replace = true;
     } else {
         find.open_find();
     }
@@ -439,6 +439,9 @@ fn open_find_with_selection(state: &mut WorkbenchState, replace_open: bool) {
     });
     if let Some((text, scope)) = prefill {
         find.prefill_from_selection(&text, scope);
+    }
+    if replace_open && !find.query.is_empty() {
+        let _ = run_find_with_state(state, &mut find, SearchDirection::Forward);
     }
     find.sync_to_w6(state);
     state.shell.w6.find_replace = find;

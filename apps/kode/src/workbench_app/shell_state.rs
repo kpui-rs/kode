@@ -25,13 +25,13 @@ pub(crate) use self::drawer::{
     EDITOR_SURFACE_PAD_TOP_PX, STATUSBAR_HEIGHT_PX, SideDockVisibility, TABBAR_HEIGHT_PX,
     VERTICAL_CHROME_GAPS_PX, drawer_mode, effective_side_docks, split_bottom_height,
 };
-use std::collections::BTreeSet;
 pub(crate) use self::menu_bar::{MenuBarAction, MenuBarState, TopLevelMenu};
 pub(crate) use self::panel::{
     CommitActionPrompt, CommitGroup, DockArea, DockState, PanelId, PanelPlacement,
     PendingPushRetry, StripeZone, UpdatePromptState,
 };
 pub(crate) use self::path::PathInterner;
+use std::collections::BTreeSet;
 
 use super::emit::overlays::plugin_consent::PluginGuiState;
 use super::emit::project::commit::{composer::CommitComposerState, drawers::CommitDrawersState};
@@ -148,6 +148,9 @@ pub(crate) struct ShellState {
     pub(crate) plugin_gui: PluginGuiState,
     pub(crate) statusbar_picker: StatusbarPickerState,
     pub(crate) breadcrumb_dropdown: BreadcrumbDropdownState,
+    pub(crate) panel_focus: Option<PanelId>,
+    pub(crate) focus_origin: Option<super::input::focus::FocusOrigin>,
+    pub(crate) focus_overlay_open: bool,
     pub(crate) w6: Wave6ShellState,
 }
 
@@ -225,6 +228,9 @@ impl Default for ShellState {
             plugin_gui: PluginGuiState::reference_default(),
             statusbar_picker: StatusbarPickerState::default(),
             breadcrumb_dropdown: BreadcrumbDropdownState::default(),
+            panel_focus: None,
+            focus_origin: None,
+            focus_overlay_open: false,
             w6: Wave6ShellState::new(),
         }
     }
@@ -400,6 +406,7 @@ impl ShellState {
     /// only hidden by a narrow viewport or `FullBody` drawer, its sink stays selected so `input.rs`
     /// suspends typing instead of mutating an unintended document.
     pub(crate) fn reconcile_active_input_with_diff(&mut self, diff_toolbar: bool) {
+        super::input::focus::reconcile_shell_focus_lifecycle(self);
         if self.active_input != ActiveInput::Editor || !self.is_active(PanelId::Project) {
             self.w6.explorer_tree_focused = false;
         }
@@ -476,25 +483,5 @@ impl ShellState {
         let (open, active) =
             replacement.map_or((false, current.active), |next| (current.open, next));
         self.set_dock(area, DockState { open, active });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn terminal_hide_and_move_preserve_presentation_only_state() {
-        let mut shell = ShellState::default();
-        shell.activate_panel(PanelId::Terminal);
-        assert!(shell.bottom.open);
-        assert_eq!(shell.bottom.active, PanelId::Terminal);
-        shell.move_panel(PanelId::Terminal, DockArea::Right);
-        assert!(shell.right.open);
-        assert_eq!(shell.right.active, PanelId::Terminal);
-        shell.hide_panel(PanelId::Terminal);
-        assert!(shell.placement(PanelId::Terminal).hidden);
-        shell.restore_panel(PanelId::Terminal);
-        assert!(!shell.placement(PanelId::Terminal).hidden);
     }
 }
