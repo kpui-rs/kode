@@ -304,7 +304,12 @@ fn route_editor_key(
     if super::filter::editor_owns_input(state) && virtual_key == VK_RETURN {
         return super::handle_enter(state);
     }
-    if super::filter::editor_owns_input(state) && virtual_key == VK_TAB {
+    if super::filter::editor_owns_input(state)
+        && virtual_key == VK_TAB
+        && (exact & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0
+    {
+        // Plain / Shift+Tab inserts indentation; Ctrl+Tab must fall through to the tab MRU
+        // switcher and Ctrl+Alt/Meta+Tab stay with their global owners.
         return super::handle_tab(state);
     }
     if super::filter::editor_owns_input(state)
@@ -417,6 +422,10 @@ pub(crate) fn handle_escape(state: &mut WorkbenchState) -> bool {
     }
     if let Some(overlay) = top {
         return dismiss_overlay(state, overlay);
+    }
+    // Notifications drawer sits above the base workspace but below modals; dismiss it last.
+    if super::notification_pointer::close_drawer(state) {
+        return true;
     }
     // Transient find/search selection bar closes before editor selection/multi-cursor.
     if state.shell.w6.find_replace.open || state.shell.w6.find_open {

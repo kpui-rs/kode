@@ -9,6 +9,7 @@ use kpui::prelude::{CaptureRequest, NodeKey, Point, Px, Rect};
 
 use super::super::filter::editor_owns_input;
 use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::shell_state::CenterSurfaceInputs;
 
 #[cfg(test)]
 pub(crate) use self::state::{DOUBLE_CLICK_MS, EditorClickKind};
@@ -297,8 +298,32 @@ pub(crate) fn handle_ime_composition_change(pointer: &mut PointerSelectionState,
 }
 
 /// Handles `Shift+Wheel` horizontal scrolling inside the active editor view.
+///
+/// This is pointer-driven: it scrolls whenever the center editor is the visible surface and a
+/// real document is active, regardless of whether the Explorer tree or a panel holds keyboard
+/// focus. Pointer-region gating (so a wheel over the Explorer never scrolls the editor) lives in
+/// `pointer_bridge::wheel_route`.
 pub(crate) fn handle_horizontal_wheel(state: &mut WorkbenchState, delta_y: f32) -> bool {
-    if !delta_y.is_finite() || delta_y == 0.0 || !editor_owns_input(state) {
+    if !delta_y.is_finite() || delta_y == 0.0 {
+        return false;
+    }
+    let (diff_active, has_preview_snapshot, has_document) =
+        state
+            .controller
+            .try_borrow()
+            .map_or((true, true, false), |controller| {
+                (
+                    controller.is_diff_toolbar_active(),
+                    controller.has_preview_snapshot(),
+                    controller.has_active_editor_document(),
+                )
+            });
+    if !has_document
+        || !state.shell.is_editor_input_active(CenterSurfaceInputs {
+            diff_active,
+            has_preview_snapshot,
+        })
+    {
         return false;
     }
     let lines = f64::from(delta_y) / wheel_inertia::WHEEL_PX_PER_LINE;

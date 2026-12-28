@@ -53,6 +53,20 @@ impl KodeWorkbench {
         Some((view_id, tab.buffer().revision().raw()))
     }
 
+    /// Returns whether a real editable document (not the built-in Welcome surface) is active.
+    ///
+    /// Pointer routing uses this to decide whether a left/right click that lands on the center
+    /// surface may transfer keyboard focus into the editor. The Welcome document is not a user
+    /// file, so an empty welcome-only view must never open the editor context menu or steal focus.
+    pub(crate) fn has_active_editor_document(&self) -> bool {
+        self.registry.active_document().is_some_and(|document| {
+            !matches!(
+                document.resource_key(),
+                kode_core::services::ResourceKey::Welcome
+            )
+        })
+    }
+
     /// Applies one replacement edit through the active document's `UndoTree` and refreshes views.
     pub(super) fn apply_tracked_edit(
         &mut self,

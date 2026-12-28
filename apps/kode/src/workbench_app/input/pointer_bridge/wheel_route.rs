@@ -8,6 +8,7 @@ use kpui::prelude::{EventCtx, Point, Px};
 
 use crate::workbench_app::input::{editor, overlay_dispatch, wheel};
 use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::shell_state::ScrollRegion;
 
 use super::PointerBridgeState;
 
@@ -27,9 +28,25 @@ pub(super) fn handle_wheel(
     if let Some(handled) = overlay_dispatch::try_handle_topmost_overlay(state, &wheel_event) {
         return handled;
     }
-    let changed = if bridge.shift_held && delta_y != 0.0 {
+    // Horizontal scrolling is pointer-driven: only take it when the pointer hovers the center
+    // editor, so a wheel over the Explorer or a dock never scrolls the editor surface.
+    let diff_active = state
+        .controller
+        .try_borrow()
+        .is_ok_and(|controller| controller.is_diff_toolbar_active());
+    let hovered_region = ctx
+        .last_pointer_position()
+        .or(state.shell.w6.last_pointer_pos)
+        .map_or(ScrollRegion::Editor, |pos| {
+            wheel::resolve_scroll_region_from_ctx(&state.shell, ctx, pos, diff_active)
+        });
+    let pointer_over_editor = hovered_region == ScrollRegion::Editor;
+    let changed = if pointer_over_editor && bridge.shift_held && delta_y != 0.0 {
         editor::handle_horizontal_wheel(state, delta_y)
-    } else if delta_x != 0.0 && editor::handle_horizontal_wheel(state, delta_x) {
+    } else if pointer_over_editor
+        && delta_x != 0.0
+        && editor::handle_horizontal_wheel(state, delta_x)
+    {
         true
     } else if let Some(changed) =
         super::session::try_smooth_editor_wheel(state, &mut bridge.editor, ctx, delta_y, now_ms)

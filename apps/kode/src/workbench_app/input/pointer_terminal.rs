@@ -231,19 +231,36 @@ pub(super) fn resolve_terminal_hit(
 }
 
 /// Opens the editor right-click context menu when secondary-clicking inside the editor surface.
+///
+/// Resolves the spatial target first so a click on blank chrome or the Explorer is a clean miss
+/// that never changes keyboard focus or dismisses anything.
 pub(super) fn handle_editor_secondary_down(
     state: &mut WorkbenchState,
     ctx: &EventCtx<'_>,
     position: Point<Px>,
     visible_lines: &[u64],
 ) -> bool {
-    if !super::filter::editor_owns_input(state) {
-        return false;
-    }
     let target = super::editor::pointer::resolve_pointer_target(ctx, position, visible_lines);
+    handle_editor_secondary_target(state, target, position)
+}
+
+/// Applies an already-resolved secondary-click target.
+///
+/// On a real editor hit this transfers keyboard focus into the editor (via the canonical
+/// `ShellState::focus_editor` helper), closes any popup, and anchors the context menu at the
+/// click point. On a miss it returns `false` and leaves every focus owner untouched.
+pub(crate) fn handle_editor_secondary_target(
+    state: &mut WorkbenchState,
+    target: super::editor::EditorPointerTarget,
+    position: Point<Px>,
+) -> bool {
     if matches!(target, super::editor::EditorPointerTarget::Outside) {
         return false;
     }
+    if !super::focus::editor_document_active(state) {
+        return false;
+    }
+    state.shell.focus_editor();
     state.shell.close_popup();
     state.shell.w6.editor_context_menu = Some((position.x.0, position.y.0));
     true

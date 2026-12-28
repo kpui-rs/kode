@@ -35,6 +35,8 @@ pub(crate) mod splitters;
 mod tabs;
 mod terminal;
 #[cfg(test)]
+mod tests_w6_focus;
+#[cfg(test)]
 mod tests_wp_h5;
 mod topbar_menu_key;
 mod vim;
@@ -68,7 +70,6 @@ const VK_LEFT: u32 = 0x25;
 const VK_UP: u32 = 0x26;
 const VK_RIGHT: u32 = 0x27;
 const VK_DOWN: u32 = 0x28;
-#[cfg(test)]
 const VK_B: u32 = 0x42;
 const VK_J: u32 = 0x4A;
 const VK_S: u32 = 0x53;
@@ -231,6 +232,16 @@ fn handle_ctrl_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> bool {
                 let _ = with_notice(state, |c| c.ensure_default_terminal(command));
                 state.shell.active_input = ActiveInput::Terminal;
             }
+            state.shell.reconcile_active_input();
+            true
+        }
+        VK_B => {
+            // `Ctrl+B` is the simple left-sidebar visibility toggle (distinct from the broader
+            // three-state `Alt+1` panel toggle); it must remain reachable even while the editor
+            // owns input, so it is dispatched here after editor-local chords decline it.
+            state.shell.suppress_ctrl_char = Some('b');
+            state.shell.open_popup = None;
+            state.shell.left.open = !state.shell.left.open;
             state.shell.reconcile_active_input();
             true
         }

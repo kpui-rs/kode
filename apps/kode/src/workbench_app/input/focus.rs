@@ -6,6 +6,17 @@
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId, PopupKind, ShellState};
 
+/// Returns whether a real editor document (not the built-in Welcome surface) is active.
+///
+/// Pointer routing uses this to gate editor focus capture and context menus: an empty welcome-only
+/// view must never transfer keyboard focus into the editor or open its context menu.
+pub(crate) fn editor_document_active(state: &WorkbenchState) -> bool {
+    state
+        .controller
+        .try_borrow()
+        .is_ok_and(|controller| controller.has_active_editor_document())
+}
+
 /// Focus origin captured before a popup or modal takes keyboard ownership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FocusOrigin {
@@ -14,6 +25,26 @@ pub(crate) enum FocusOrigin {
     ExplorerFilter,
     TextInput(ActiveInput),
     Panel(PanelId),
+}
+
+impl ShellState {
+    /// Transfers keyboard focus to the Center Editor and clears every competing focus owner.
+    ///
+    /// This is the single canonical "a pointer/gesture landed inside the editor" transition used
+    /// by pointer routing. It mirrors exactly what `input::filter::editor_owns_input` requires:
+    /// the active input must be `Editor`, the Explorer tree must not hold keyboard focus, and any
+    /// stale panel/find/commit text sinks must be dropped so a following gesture edits the
+    /// document instead of a sidebar. Callers on the editor surface (confirmed by hit-testing)
+    /// thereby guarantee `editor_owns_input(state) == true` whenever a real document is active and
+    /// no blocking overlay is open.
+    pub(crate) fn focus_editor(&mut self) {
+        self.active_input = ActiveInput::Editor;
+        self.w6.explorer_tree_focused = false;
+        self.w6.explorer_click.reset();
+        self.w6.explorer_filter_focused = false;
+        self.w6.git_log_refs_filter_focused = false;
+        self.panel_focus = None;
+    }
 }
 
 /// Returns whether `state` currently has a popup or modal that owns focus above the workbench.
