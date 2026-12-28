@@ -8,6 +8,8 @@ use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::builtin_servers::BUILTIN_SERVERS;
+
 /// Origin of a discovered language server executable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -29,10 +31,12 @@ pub struct LspServerConfig {
     pub args: Vec<String>,
     /// Language identifiers handled by this server (for example `["rust"]`).
     pub languages: Vec<String>,
+    /// Project-root marker file names used to choose the workspace root.
+    pub root_markers: Vec<String>,
 }
 
 impl LspServerConfig {
-    /// Creates a new declarative server entry with empty arguments and languages.
+    /// Creates a new declarative server entry with empty arguments, languages, and markers.
     #[must_use]
     pub fn new(server_name: impl Into<String>, executable: impl Into<String>) -> Self {
         Self {
@@ -40,6 +44,7 @@ impl LspServerConfig {
             executable: executable.into(),
             args: Vec::new(),
             languages: Vec::new(),
+            root_markers: Vec::new(),
         }
     }
 
@@ -56,6 +61,13 @@ impl LspServerConfig {
         self.languages = languages;
         self
     }
+
+    /// Attaches project-root marker file names used to locate the workspace root.
+    #[must_use]
+    pub fn with_root_markers(mut self, root_markers: Vec<String>) -> Self {
+        self.root_markers = root_markers;
+        self
+    }
 }
 
 /// One resolved language server executable ready for direct spawning.
@@ -69,6 +81,8 @@ pub struct DiscoveredServer {
     pub args: Vec<String>,
     /// Language identifiers served by this binary.
     pub languages: Vec<String>,
+    /// Project-root marker file names used to choose the workspace root.
+    pub root_markers: Vec<String>,
     /// Whether this entry came from `PATH` discovery or explicit config.
     pub source: DiscoverySource,
 }
@@ -106,6 +120,7 @@ pub fn discover_lsp_servers_in_path(
                 resolved_path: resolved,
                 args: cfg.args.clone(),
                 languages: cfg.languages.clone(),
+                root_markers: cfg.root_markers.clone(),
                 source: DiscoverySource::ConfigOverride,
             });
         }
@@ -119,8 +134,35 @@ pub fn discover_lsp_servers_in_path(
             resolved_path: resolved,
             args: Vec::new(),
             languages: vec!["rust".to_owned()],
+            root_markers: vec!["Cargo.toml".to_owned(), "rust-project.json".to_owned()],
             source: DiscoverySource::PathLookup,
         });
+        seen_names.insert("rust-analyzer".to_owned());
+    }
+
+    // Probe every remaining built-in server on PATH so discovery works without user config.
+    for spec in BUILTIN_SERVERS {
+        if seen_names.contains(spec.server_name) {
+            continue;
+        }
+        for executable in spec.executables {
+            if let Some(resolved) = resolve_executable(executable, path_var) {
+                seen_names.insert(spec.server_name.to_owned());
+                results.push(DiscoveredServer {
+                    server_name: spec.server_name.to_owned(),
+                    resolved_path: resolved,
+                    args: spec.args.iter().map(|arg| (*arg).to_owned()).collect(),
+                    languages: spec
+                        .languages
+                        .iter()
+                        .map(|lang| (*lang).to_owned())
+                        .collect(),
+                    root_markers: spec.root_markers.iter().map(|m| (*m).to_owned()).collect(),
+                    source: DiscoverySource::PathLookup,
+                });
+                break;
+            }
+        }
     }
 
     results
@@ -163,7 +205,9 @@ fn existing_file(path: &Path) -> Option<PathBuf> {
         return None;
     }
     #[cfg(windows)]
-    if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")) {
+    if path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+    }) {
         return None;
     }
     path.canonicalize().ok()

@@ -13,9 +13,9 @@ use serde_json::json;
 use crate::{
     AnalysisStamp, BUILTIN_SERVERS, CRASH_BACKOFF_MS, ChannelTransport, CrashDecision,
     DID_CHANGE_DEBOUNCE_MS, DID_CHANGE_FULL_FALLBACK_EDITS, DidChangeCoalescer, DiscoveredServer,
-    DiscoverySource, IDLE_SHUTDOWN_SECS, JsonRpcMessage, JsonRpcNotification,
-    JsonRpcRequest, JsonRpcResponse, LspCodec, LspHub, LspLifecycleState, LspPosition, LspRange,
-    LspTransport, MergedDiagnostic, PushPullDiagnosticsStore, RequestTicket, RpcId, SyncFlushMode,
+    DiscoverySource, IDLE_SHUTDOWN_SECS, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest,
+    JsonRpcResponse, LspCodec, LspHub, LspLifecycleState, LspPosition, LspRange, LspTransport,
+    MergedDiagnostic, PushPullDiagnosticsStore, RequestTicket, RpcId, SyncFlushMode,
     TextDocumentSyncKind, builtin_server_configs, canonicalize_file_uri,
     parse_capabilities_summary, path_to_canonical_uri, servers_for_language,
 };
@@ -157,7 +157,10 @@ fn strict_order_lsp_3_17_lifecycle_over_channel_transport() {
     let seen = server_thread
         .join()
         .unwrap_or_else(|_| panic!("server thread panicked"));
-    assert_eq!(seen, expected.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert_eq!(
+        seen,
+        expected.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -254,6 +257,7 @@ fn stale_ticket_rejected_and_hub_crash_idle_and_coalescer() {
         resolved_path: PathBuf::from(r"C:\bin\rust-analyzer.exe"),
         args: Vec::new(),
         languages: vec!["rust".to_owned()],
+        root_markers: Vec::new(),
         source: DiscoverySource::PathLookup,
     };
     let key = hub.acquire(&server, &root, "{}", "");
@@ -268,21 +272,34 @@ fn stale_ticket_rejected_and_hub_crash_idle_and_coalescer() {
             }
         );
     }
+    assert!(matches!(
+        hub.entry(&key).map(|e| &e.state),
+        Some(LspLifecycleState::Crashed { attempt: 3 })
+    ));
     assert_eq!(hub.record_crash(&key), CrashDecision::Exhausted);
     assert!(matches!(
         hub.entry(&key).map(|e| &e.state),
-        Some(LspLifecycleState::Failed { .. })
+        Some(LspLifecycleState::Stopped)
     ));
 
     let t0 = Instant::now();
     hub.release(&key, t0);
-    assert!(hub.evict_idle(t0 + Duration::from_secs(IDLE_SHUTDOWN_SECS - 1)).is_empty());
-    assert_eq!(hub.evict_idle(t0 + Duration::from_secs(IDLE_SHUTDOWN_SECS)), vec![key]);
+    assert!(
+        hub.evict_idle(t0 + Duration::from_secs(IDLE_SHUTDOWN_SECS - 1))
+            .is_empty()
+    );
+    assert_eq!(
+        hub.evict_idle(t0 + Duration::from_secs(IDLE_SHUTDOWN_SECS)),
+        vec![key]
+    );
     assert_eq!(hub.instance_count(), 0);
 
     let mut coalescer = DidChangeCoalescer::default();
     coalescer.record_edits(t0, 3);
-    assert_eq!(coalescer.poll_flush(t0 + Duration::from_millis(DID_CHANGE_DEBOUNCE_MS - 1)), None);
+    assert_eq!(
+        coalescer.poll_flush(t0 + Duration::from_millis(DID_CHANGE_DEBOUNCE_MS - 1)),
+        None
+    );
     assert_eq!(
         coalescer.poll_flush(t0 + Duration::from_millis(DID_CHANGE_DEBOUNCE_MS)),
         Some(SyncFlushMode::Incremental)
@@ -327,8 +344,8 @@ fn typed_facade_helpers_hide_serde_json() {
     assert_eq!(params.diagnostics.len(), 1);
 
     let (client, peer) = ChannelTransport::pair();
-    let session = crate::LspSession::new(std::sync::Arc::new(client))
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    let session =
+        crate::LspSession::new(std::sync::Arc::new(client)).unwrap_or_else(|e| panic!("{e:?}"));
     let server = std::thread::Builder::new()
         .name("kode-lsp-typed-mock".to_owned())
         .spawn(move || {

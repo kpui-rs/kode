@@ -115,6 +115,13 @@ impl LspSession {
             .and_then(|result| result.get("capabilities"))
             .unwrap_or(&empty);
         let encoding = PositionEncodingKind::from_server_capabilities(capabilities)?;
+        let summary = crate::hub::parse_capabilities_summary(capabilities);
+        let sync_kind = if capabilities.get("textDocumentSync").is_none() {
+            // Servers that omit the capability still accept full-document sync in practice.
+            crate::hub::TextDocumentSyncKind::Full
+        } else {
+            summary.sync_kind
+        };
         let mut state = lock_recover(&self.inner.state);
         if state.initialized {
             return if state.position_encoding == encoding {
@@ -129,6 +136,7 @@ impl LspSession {
             state.position_encoding = encoding;
             state.documents.clear();
         }
+        state.sync_kind = sync_kind;
         self.inner
             .client
             .send_notification("initialized", Some(Value::Object(Map::new())))?;

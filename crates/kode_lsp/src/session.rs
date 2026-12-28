@@ -34,7 +34,8 @@ use crate::stamp::AnalysisStamp;
 use crate::sync::SyncEligibility;
 use crate::transport::LspTransport;
 
-const DISPATCH_POLL: Duration = Duration::from_millis(10);
+const ACTIVE_DISPATCH_POLL: Duration = Duration::from_millis(10);
+const IDLE_DISPATCH_WAIT: Duration = Duration::from_secs(3_600);
 const NOTIFICATION_CAPACITY: usize = 64;
 
 /// Session facade whose requests enqueue immediately and return pollable tickets.
@@ -148,22 +149,28 @@ impl LspSession {
     pub fn new(transport: Arc<dyn LspTransport>) -> Result<Self, LspError> {
         let (notification_sender, notification_receiver) =
             mpsc::sync_channel(NOTIFICATION_CAPACITY);
+        let (wake_tx, wake_rx) = mpsc::channel();
         let inner = Arc::new(SessionInner {
             client: JsonRpcClient::new(Arc::clone(&transport)),
             state: Mutex::new(SessionState {
                 server_generation: 1,
                 position_encoding: PositionEncodingKind::Utf16,
+                sync_kind: crate::hub::TextDocumentSyncKind::Full,
                 connected: true,
                 initialized: false,
+                shutdown: false,
                 documents: HashMap::new(),
                 pending: HashMap::new(),
             }),
             notification_sender,
+            wake_tx,
+            #[cfg(test)]
+            dispatch_wakes: std::sync::atomic::AtomicU64::new(0),
         });
         let weak = Arc::downgrade(&inner);
         thread::Builder::new()
             .name("kode-lsp-dispatch".into())
-            .spawn(move || dispatch_loop(weak))
+            .spawn(move || dispatch_loop(weak, wake_rx))
             .map_err(LspError::from_io)?;
         Ok(Self {
             inner,
@@ -181,6 +188,27 @@ impl LspSession {
     #[must_use]
     pub fn position_encoding(&self) -> PositionEncodingKind {
         lock_recover(&self.inner.state).position_encoding
+    }
+
+    /// Returns whether the underlying transport is currently usable.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        lock_recover(&self.inner.state).connected
+    }
+
+    /// Returns the server-advertised document synchronization kind.
+    #[must_use]
+    pub fn sync_kind(&self) -> crate::hub::TextDocumentSyncKind {
+        lock_recover(&self.inner.state).sync_kind
+    }
+
+    /// Returns how many times the dispatcher has iterated; used by idle-poll regression tests.
+    #[cfg(test)]
+    #[must_use]
+    pub fn dispatch_wake_count(&self) -> u64 {
+        self.inner
+            .dispatch_wakes
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Creates a stamp bound to the current process generation and encoding.
@@ -297,6 +325,8 @@ impl LspSession {
             return Err(error);
         }
         drop(state);
+        // Wake an idle dispatcher so it recomputes its wait around the new deadline.
+        self.inner.client.transport().wake();
         Ok(LspRequest {
             id,
             receiver,
@@ -406,10 +436,28 @@ impl LspSession {
         fail_pending_on_restart(&mut state);
         state.server_generation = generation;
         state.position_encoding = PositionEncodingKind::Utf16;
+        state.sync_kind = crate::hub::TextDocumentSyncKind::Full;
         state.connected = true;
         state.initialized = false;
         state.documents.clear();
+        let previous = self.inner.client.transport();
         self.inner.client.replace_transport(transport);
+        drop(state);
+        previous.wake();
+        let _ = self.inner.wake_tx.send(());
         Ok(generation)
+    }
+}
+
+impl Drop for LspSession {
+    /// Marks the session shutdown and unblocks any waiting dispatcher or transport worker.
+    fn drop(&mut self) {
+        {
+            let mut state = lock_recover(&self.inner.state);
+            state.shutdown = true;
+            state.connected = false;
+        }
+        self.inner.client.transport().shutdown();
+        let _ = self.inner.wake_tx.send(());
     }
 }

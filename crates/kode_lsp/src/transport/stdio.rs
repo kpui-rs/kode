@@ -5,9 +5,9 @@
 
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,10 +16,24 @@ use crate::framing::read_frame;
 use crate::protocol::JsonRpcMessage;
 
 use super::{LspTransport, decode_body, encode_frame, lock_recover};
+
+/// Maximum bytes retained from child stderr for bounded failure diagnostics.
+pub(crate) const STDERR_TAIL_BYTES: usize = 8 * 1_024;
+
+/// One queued child-to-client event: a decoded message, failure, or wake sentinel.
+enum Incoming {
+    /// A decoded JSON-RPC message or terminal read failure.
+    Message(Result<JsonRpcMessage, LspError>),
+    /// Interrupts a blocked `receive` so the session dispatcher can re-check its state.
+    Wake,
+}
+
 /// A framed stdio transport backed by bounded worker queues.
 pub struct StdioTransport {
     outbound: SyncSender<Option<Vec<u8>>>,
-    incoming: Mutex<Receiver<Result<JsonRpcMessage, LspError>>>,
+    incoming: Mutex<Receiver<Incoming>>,
+    wake_tx: SyncSender<Incoming>,
+    stderr_tail: Arc<Mutex<Vec<u8>>>,
     child: Mutex<Option<Child>>,
     closed: AtomicBool,
 }
@@ -30,6 +44,7 @@ impl std::fmt::Debug for StdioTransport {
         formatter
             .debug_struct("StdioTransport")
             .field("closed", &self.closed.load(Ordering::Acquire))
+            .field("stderr_bytes", &lock_recover(&self.stderr_tail).len())
             .finish_non_exhaustive()
     }
 }
@@ -80,8 +95,11 @@ impl StdioTransport {
             .take()
             .ok_or_else(|| LspError::Protocol("child stderr pipe was not created".into()))?;
         let (outbound, writer_rx) = mpsc::sync_channel::<Option<Vec<u8>>>(4);
-        let (incoming_tx, incoming) = mpsc::sync_channel(8);
+        let (incoming_tx, incoming) = mpsc::sync_channel::<Incoming>(8);
+        let wake_tx = incoming_tx.clone();
         let writer_tx = incoming_tx.clone();
+        let stderr_tail = Arc::new(Mutex::new(Vec::new()));
+        let stderr_sink = Arc::clone(&stderr_tail);
 
         thread::Builder::new()
             .name("kode-lsp-stdin".into())
@@ -93,15 +111,30 @@ impl StdioTransport {
             .map_err(LspError::from_io)?;
         thread::Builder::new()
             .name("kode-lsp-stderr".into())
-            .spawn(move || drain_stderr(&mut stderr))
+            .spawn(move || drain_stderr(&mut stderr, &stderr_sink))
             .map_err(LspError::from_io)?;
 
         Ok(Self {
             outbound,
             incoming: Mutex::new(incoming),
+            wake_tx,
+            stderr_tail,
             child: Mutex::new(child.take()),
             closed: AtomicBool::new(false),
         })
+    }
+
+    /// Returns a lossy view of the most recent bounded child stderr output.
+    #[must_use]
+    pub fn stderr_tail(&self) -> String {
+        let bytes = lock_recover(&self.stderr_tail);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// Returns the owned child process identifier while it is still alive.
+    #[must_use]
+    pub fn child_pid(&self) -> Option<u32> {
+        lock_recover(&self.child).as_ref().map(Child::id)
     }
 
     /// Waits for a graceful exit up to the requested bound, then kills and reaps the child.
@@ -110,6 +143,7 @@ impl StdioTransport {
             return;
         }
         let _ = self.outbound.try_send(None);
+        self.wake();
         if let Some(mut child) = lock_recover(&self.child).take() {
             let started = Instant::now();
             while started.elapsed() < grace_period {
@@ -173,10 +207,16 @@ impl LspTransport for StdioTransport {
     fn receive(&self, timeout: Duration) -> Result<Option<JsonRpcMessage>, LspError> {
         let receiver = lock_recover(&self.incoming);
         match receiver.recv_timeout(timeout) {
-            Ok(result) => result.map(Some),
+            Ok(Incoming::Message(result)) => result.map(Some),
+            Ok(Incoming::Wake) => Ok(None),
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => Err(LspError::Disconnected),
         }
+    }
+
+    /// Pushes a wake sentinel so a blocked session dispatcher can re-check its state.
+    fn wake(&self) {
+        let _ = self.wake_tx.try_send(Incoming::Wake);
     }
 
     /// Requests immediate child termination through the bounded shutdown path.
@@ -187,10 +227,27 @@ impl LspTransport for StdioTransport {
 
 /// Kills and reaps a child without waiting for an unresponsive process to exit naturally.
 fn terminate_child(child: &mut Child) {
-    if child.try_wait().ok().flatten().is_none() {
-        let _ = child.kill();
-        let _ = child.wait();
+    if child.try_wait().ok().flatten().is_some() {
+        return;
     }
+    #[cfg(windows)]
+    {
+        // Kill only the process tree rooted at this owned child; fall back to a direct kill.
+        let pid = child.id().to_string();
+        let killed = Command::new("taskkill")
+            .args(["/PID", &pid, "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if killed {
+            let _ = child.wait();
+            return;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 impl Drop for StdioTransport {
@@ -204,45 +261,52 @@ impl Drop for StdioTransport {
 fn writer_loop<W: Write>(
     mut writer: W,
     receiver: Receiver<Option<Vec<u8>>>,
-    errors: SyncSender<Result<JsonRpcMessage, LspError>>,
+    errors: SyncSender<Incoming>,
 ) {
     while let Ok(Some(frame)) = receiver.recv() {
         if let Err(error) = writer.write_all(&frame) {
-            let _ = errors.send(Err(LspError::from_io(error)));
+            let _ = errors.send(Incoming::Message(Err(LspError::from_io(error))));
             break;
         }
     }
 }
 
 /// Reads complete frames until EOF and reports one terminal failure.
-fn reader_loop<R: Read>(reader: &mut R, output: SyncSender<Result<JsonRpcMessage, LspError>>) {
+fn reader_loop<R: Read>(reader: &mut R, output: SyncSender<Incoming>) {
     loop {
         let frame = match read_frame(reader) {
             Ok(Some(frame)) => frame,
             Ok(None) => {
-                let _ = output.send(Err(LspError::Disconnected));
+                let _ = output.send(Incoming::Message(Err(LspError::Disconnected)));
                 break;
             }
             Err(error) => {
-                let _ = output.send(Err(error.into()));
+                let _ = output.send(Incoming::Message(Err(error.into())));
                 break;
             }
         };
         let message = decode_body(&frame);
         let failed = message.is_err();
-        if output.send(message).is_err() || failed {
+        if output.send(Incoming::Message(message)).is_err() || failed {
             break;
         }
     }
 }
 
-/// Drains child stderr in fixed-size chunks so diagnostics cannot block stdout progress.
-fn drain_stderr<R: Read>(reader: &mut R) {
+/// Retains the newest bounded child stderr bytes so failed launches can explain why.
+fn drain_stderr<R: Read>(reader: &mut R, sink: &Mutex<Vec<u8>>) {
     let mut scratch = [0_u8; 1_024];
     loop {
         match reader.read(&mut scratch) {
             Ok(0) | Err(_) => break,
-            Ok(_) => {}
+            Ok(read) => {
+                let mut tail = lock_recover(sink);
+                tail.extend_from_slice(&scratch[..read]);
+                let overflow = tail.len().saturating_sub(STDERR_TAIL_BYTES);
+                if overflow > 0 {
+                    tail.drain(..overflow);
+                }
+            }
         }
     }
 }

@@ -45,10 +45,22 @@ impl PendingRenamePlan {
 
 impl LspIntegration {
     /// Launches a real external LSP server rooted at `workspace_root` with canonical `rootUri`.
+    #[allow(dead_code, reason = "Test convenience wrapper over the marker API")]
     pub(crate) fn start_external_server_in_dir(
         &mut self,
         program: &str,
         args: &[String],
+        workspace_root: Option<&Path>,
+    ) -> Result<(), String> {
+        self.start_external_server_in_dir_with_markers(program, args, &[], workspace_root)
+    }
+
+    /// Launches a real external LSP server using explicit project-root marker file names.
+    pub(crate) fn start_external_server_in_dir_with_markers(
+        &mut self,
+        program: &str,
+        args: &[String],
+        root_markers: &[String],
         workspace_root: Option<&Path>,
     ) -> Result<(), String> {
         if !self.enabled {
@@ -65,7 +77,8 @@ impl LspIntegration {
             return Err("LSP arguments cannot contain NUL bytes".to_owned());
         }
         self.stop_external_server();
-        let effective_root = resolve_lsp_workspace_root(workspace_root, self.active_doc_path());
+        let effective_root =
+            resolve_lsp_workspace_root(workspace_root, self.active_doc_path(), root_markers);
         let root_ref = effective_root.as_deref().or(workspace_root);
         let transport = match StdioTransport::spawn_in_dir(&resolved, args, root_ref) {
             Ok(transport) => Arc::new(transport),

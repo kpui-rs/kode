@@ -4,6 +4,7 @@
 //! LSP lifecycle with real JSON-RPC handshake, document sync, and 6-way diagnostics.
 
 pub(crate) mod intel_worker;
+pub(crate) mod lifecycle;
 pub(crate) mod real_ops;
 #[cfg_attr(
     not(test),
@@ -14,7 +15,11 @@ pub(crate) mod real_ops;
 )]
 pub(crate) mod sync;
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use crate::workbench_app::i18n::tr_args;
 #[cfg(test)]
@@ -25,7 +30,8 @@ use kode_lsp::StampedDiagnostics;
 use kode_lsp::{
     AnalysisStamp, CancellationToken, ChannelPeer, ChannelTransport, DiagnosticsStore,
     DidCloseParams, DidSaveParams, DocumentId as LspDocId, ExternalFormatterDescriptor,
-    FormatterPipeline, LspFeatureClient, LspSession, LspTransport, StdioTransport,
+    FormatterPipeline, LspFeatureClient, LspLifecycleState, LspSession, LspTransport,
+    StdioTransport,
 };
 
 pub(crate) use self::sync::DiagnosticsFanoutSnapshot;
@@ -95,6 +101,9 @@ pub(crate) struct LspIntegration {
     test_transport_running: bool,
     enabled: bool,
     initialized: bool,
+    lifecycle: LspLifecycleState,
+    language: Option<String>,
+    idle_since: Option<Instant>,
     pub(super) status: LspServerStatus,
     wake: Option<crate::fixture::host::AsyncWakeHandle>,
     pending_intel: Option<std::sync::mpsc::Receiver<intel_worker::IntelBatch>>,
@@ -133,6 +142,9 @@ impl LspIntegration {
             test_transport_running: false,
             enabled: true,
             initialized: false,
+            lifecycle: LspLifecycleState::Stopped,
+            language: None,
+            idle_since: None,
             status: LspServerStatus::Idle,
             wake: None,
             pending_intel: None,
@@ -171,8 +183,10 @@ impl LspIntegration {
                 &[("detail", ArgValue::Str(&detail))],
             );
             self.status = LspServerStatus::Failed(message.clone());
+            self.lifecycle = LspLifecycleState::Crashed { attempt: 1 };
             return Err(message);
         }
+        self.lifecycle = LspLifecycleState::Starting;
         let mut req = self
             .session
             .initialize_workspace(root_uri, HANDSHAKE_TIMEOUT, CancellationToken::default())
@@ -212,6 +226,7 @@ impl LspIntegration {
         ))
         .with_external_formatter(ExternalFormatterDescriptor::new("rustfmt", Vec::new()));
         self.initialized = true;
+        self.lifecycle = LspLifecycleState::Ready;
         self.tracked.clear();
         self.active_stamp = None;
         self.pending_sync = None;
@@ -225,6 +240,16 @@ impl LspIntegration {
     /// Gracefully sends `shutdown -> exit` when initialized and restores the safe fallback transport.
     pub(crate) fn stop_external_server(&mut self) {
         if self.initialized {
+            self.lifecycle = LspLifecycleState::Shutdown;
+            // Tell the server each document is closed before asking it to shut down.
+            let tracked = std::mem::take(&mut self.tracked);
+            for document in tracked.into_values() {
+                if document.opened_on_server {
+                    let _ = self
+                        .session
+                        .did_close(document.stamp, DidCloseParams { uri: document.uri });
+                }
+            }
             if let Ok(mut req) = self.session.shutdown_request(SHUTDOWN_TIMEOUT) {
                 let _ = req.recv_timeout(Duration::from_millis(400));
             }
@@ -243,6 +268,8 @@ impl LspIntegration {
             self.pending_intel = None;
             self.intel_requested_for = None;
         }
+        self.idle_since = None;
+        self.lifecycle = LspLifecycleState::Stopped;
         self.status = if self.enabled {
             LspServerStatus::Idle
         } else {
@@ -307,7 +334,7 @@ impl LspIntegration {
 
     /// Polls bounded freshness-gated diagnostics notifications from the live session.
     pub(crate) fn poll_diagnostics(&mut self) -> usize {
-        let _ = self.poll_coalesced_sync(std::time::Instant::now());
+        let _ = self.poll_coalesced_sync(Instant::now());
         let mut accepted = 0_usize;
         while let Ok(Some(notification)) = self.session.try_diagnostics() {
             if let Some(doc) = self.tracked.get(&notification.stamp.document_id)
@@ -408,6 +435,8 @@ impl LspIntegration {
 
 impl Drop for LspIntegration {
     fn drop(&mut self) {
+        // Request a graceful shutdown, then bound-kill only the process tree we spawned.
+        self.stop_external_server();
         if let Some(transport) = self.stdio.take() {
             transport.shutdown_bounded(Duration::from_millis(200));
         }
@@ -425,3 +454,7 @@ mod tests;
 #[cfg(test)]
 #[path = "lsp/tests_full_loop.rs"]
 mod tests_full_loop;
+
+#[cfg(test)]
+#[path = "lsp/tests_full_loop_extra.rs"]
+mod tests_full_loop_extra;

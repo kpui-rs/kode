@@ -32,7 +32,8 @@ mod transport;
 mod workspace_sync;
 
 pub use builtin_servers::{
-    BUILTIN_SERVERS, BuiltinServerSpec, builtin_server_configs, servers_for_language,
+    BUILTIN_SERVERS, BuiltinServerSpec, MissingServerHint, builtin_server_configs,
+    missing_server_hint, root_markers_for_language, servers_for_language,
 };
 pub use client::JsonRpcClient;
 pub use codec::{LspCodec, canonicalize_file_uri, path_to_canonical_uri};
@@ -60,9 +61,8 @@ pub use error::{FrameError, LspError};
 pub use features::{
     CodeAction, CompletionItem, CompletionTextEdit, DocumentEdits, ExternalFormatterDescriptor,
     FormatterPipeline, HoverContent, HoverMarkupKind, HoverResult, LocationLink, LspCommand,
-    LspFeatureClient, LspFeatureRequest, SemanticToken, SemanticTokensOverlay,
-    SignatureHelpResult, StampedFeatureResult, TextEdit, Utf8Position, Utf8Range, WorkspaceEdit,
-    WorkspaceSymbolItem,
+    LspFeatureClient, LspFeatureRequest, SemanticToken, SemanticTokensOverlay, SignatureHelpResult,
+    StampedFeatureResult, TextEdit, Utf8Position, Utf8Range, WorkspaceEdit, WorkspaceSymbolItem,
 };
 pub use fence::{FencedValue, RequestFence, RequestFenceTracker, RequestSlot, StaleField};
 pub use framing::{MAX_BODY_BYTES, MAX_HEADER_BYTES, read_frame, write_frame};
@@ -72,13 +72,15 @@ pub use hover_nav::{
 };
 pub use hub::{
     CRASH_BACKOFF_MS, CrashDecision, DID_CHANGE_DEBOUNCE_MS, DID_CHANGE_FULL_FALLBACK_EDITS,
-    DidChangeCoalescer, HubEntry, IDLE_SHUTDOWN_SECS, LspHub, LspHubKey,
-    LspLifecycleState, MAX_CRASH_RETRIES, SHUTDOWN_TIMEOUT_MS, ServerCapabilitiesSummary,
-    SyncFlushMode, TextDocumentSyncKind, parse_capabilities_summary,
+    DidChangeCoalescer, HubEntry, IDLE_SHUTDOWN_SECS, LspHub, LspHubKey, LspLifecycleState,
+    MAX_CRASH_RETRIES, SHUTDOWN_TIMEOUT_MS, ServerCapabilitiesSummary, SyncFlushMode,
+    TextDocumentSyncKind, parse_capabilities_summary,
 };
-pub use inlay_hints::{InlayHintItem, InlayHintKind, MAX_INLAY_HINTS, decode_inlay_hints, hints_for_line};
-pub use mock_server::MockLspServer;
+pub use inlay_hints::{
+    InlayHintItem, InlayHintKind, MAX_INLAY_HINTS, decode_inlay_hints, hints_for_line,
+};
 pub use kode_core::services::{CancellationToken, DocumentId, RequestId};
+pub use mock_server::MockLspServer;
 pub use position::{PositionCodec, PositionEncodingKind, PositionError};
 pub use protocol::{
     CancelRequestParams, DiagnosticsParams, DidChangeIncrementalParams, DidChangeParams,

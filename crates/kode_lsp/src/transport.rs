@@ -25,6 +25,9 @@ pub trait LspTransport: Send + Sync + std::fmt::Debug {
     fn send(&self, message: &JsonRpcMessage) -> Result<(), LspError>;
     /// Returns a message, a receive timeout, or a structured transport failure.
     fn receive(&self, timeout: Duration) -> Result<Option<JsonRpcMessage>, LspError>;
+    /// Interrupts a concurrent blocking `receive` so the dispatcher can re-check deadlines,
+    /// cancellation, or a replaced transport. Default implementations may be no-ops.
+    fn wake(&self) {}
     /// Stops transport workers and releases any child-process resources.
     fn shutdown(&self);
 }

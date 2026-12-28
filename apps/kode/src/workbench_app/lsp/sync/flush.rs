@@ -48,6 +48,9 @@ impl LspIntegration {
         if !self.initialized {
             return Ok(());
         }
+        if self.session.sync_kind() == kode_lsp::TextDocumentSyncKind::None {
+            return Ok(());
+        }
         let Some(doc) = self.tracked.get(&document_id) else {
             return Ok(());
         };

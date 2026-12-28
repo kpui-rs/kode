@@ -5,13 +5,14 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::{Sender, SyncSender};
 use std::time::Instant;
 
 use kode_core::services::{CancellationToken, DocumentId, RequestId};
 
 use crate::client::JsonRpcClient;
 use crate::error::LspError;
+use crate::hub::TextDocumentSyncKind;
 use crate::position::PositionEncodingKind;
 use crate::protocol::JsonRpcResponse;
 use crate::stamp::AnalysisStamp;
@@ -39,13 +40,19 @@ pub(super) struct SessionInner {
     pub(super) client: JsonRpcClient,
     pub(super) state: Mutex<SessionState>,
     pub(super) notification_sender: SyncSender<StampedDiagnostics>,
+    /// Wakes a dispatcher parked on a disconnected transport so it can observe `restart`.
+    pub(super) wake_tx: Sender<()>,
+    #[cfg(test)]
+    pub(super) dispatch_wakes: std::sync::atomic::AtomicU64,
 }
 
 pub(super) struct SessionState {
     pub(super) server_generation: u64,
     pub(super) position_encoding: PositionEncodingKind,
+    pub(super) sync_kind: TextDocumentSyncKind,
     pub(super) connected: bool,
     pub(super) initialized: bool,
+    pub(super) shutdown: bool,
     pub(super) documents: HashMap<DocumentId, DocumentContext>,
     pub(super) pending: HashMap<RequestId, PendingRequest>,
 }
