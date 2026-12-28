@@ -50,11 +50,9 @@ pub(crate) fn project_visible_rows(viewport_height: f32) -> usize {
     if !viewport_height.is_finite() || viewport_height <= 0.0 {
         return 1;
     }
-    let available = (viewport_height
-        - PROJECT_ANCHOR_TOP_PX
-        - PROJECT_BOTTOM_MARGIN_PX
-        - PROJECT_CHROME_PX)
-        .max(0.0);
+    let available =
+        (viewport_height - PROJECT_ANCHOR_TOP_PX - PROJECT_BOTTOM_MARGIN_PX - PROJECT_CHROME_PX)
+            .max(0.0);
     let pitch = PROJECT_ROW_HEIGHT_PX + PROJECT_ROW_GAP_PX;
     (((available + PROJECT_ROW_GAP_PX) / pitch).floor() as usize).max(1)
 }
@@ -71,7 +69,11 @@ pub(crate) fn project_list_height(rows: usize) -> f32 {
 
 /// Clamps the persisted project scroll row against the number of overflowing recent rows.
 #[must_use]
-pub(crate) fn clamp_project_popup_scroll(total: usize, visible_rows: usize, scroll: usize) -> usize {
+pub(crate) fn clamp_project_popup_scroll(
+    total: usize,
+    visible_rows: usize,
+    scroll: usize,
+) -> usize {
     scroll.min(total.saturating_sub(visible_rows.max(1)))
 }
 
@@ -163,11 +165,8 @@ fn emit_recent_list(
 ) {
     let total = recent.len();
     let visible_rows = project_visible_rows(context.viewport.height.0);
-    let offset = clamp_project_popup_scroll(
-        total,
-        visible_rows,
-        context.shell.w6.project_popup_scroll,
-    );
+    let offset =
+        clamp_project_popup_scroll(total, visible_rows, context.shell.w6.project_popup_scroll);
     let window = project_virtual_slice(total, offset, visible_rows);
     let overflow = total > visible_rows;
     let list_node = menu.child(20);
@@ -192,8 +191,7 @@ fn emit_recent_list(
     if overflow {
         let track_height = project_list_height(visible_rows);
         if let Some(thumb) = scrollbar::compute_thumb(offset, visible_rows, total, track_height) {
-            let track_x =
-                (PROJECT_LIST_WIDTH_PX - scrollbar::SCROLLBAR_TRACK_WIDTH_PX).max(0.0);
+            let track_x = (PROJECT_LIST_WIDTH_PX - scrollbar::SCROLLBAR_TRACK_WIDTH_PX).max(0.0);
             scrollbar::emit_overlay_scrollbar(
                 writer,
                 &context.styles.scrollbar,
@@ -251,18 +249,23 @@ fn emit_workspace_row(
 
     let text_column = row.child(3);
     writer.begin_container(text_column, context.styles.shell.controls.project_text);
-    let name = truncate_to_px(display_name, PROJECT_LABEL_BUDGET_PX, PROJECT_NAME_FONT_PX, false);
+    let name = truncate_to_px(
+        display_name,
+        PROJECT_LABEL_BUDGET_PX,
+        PROJECT_NAME_FONT_PX,
+        false,
+    );
+    let missing = !current && path_missing(path);
     let name_style = if current {
         context.styles.text.title
+    } else if missing {
+        // A stale recent path is dimmed (never deleted) so it reads as unavailable at a glance.
+        context.styles.text.dim
     } else {
         context.styles.text.body
     };
     writer.text_styled(text_column.child(1), name_style, &name);
-    let dimmed_path = truncate_path_from_left(
-        path,
-        PROJECT_LABEL_BUDGET_PX,
-        PROJECT_PATH_FONT_PX,
-    );
+    let dimmed_path = truncate_path_from_left(path, PROJECT_LABEL_BUDGET_PX, PROJECT_PATH_FONT_PX);
     writer.text_styled(text_column.child(2), context.styles.text.dim, &dimmed_path);
     writer.end();
     writer.end();
@@ -281,6 +284,14 @@ fn is_active_workspace(path: &str, active_root: &str) -> bool {
     candidate
         .trim_end_matches(['/', '\\'])
         .eq_ignore_ascii_case(active.trim_end_matches(['/', '\\']))
+}
+
+/// Reports whether a recent project's stored path is no longer present on disk.
+///
+/// Only a read-only `exists()` probe is performed; a stale entry is dimmed, never deleted.
+fn path_missing(path: &str) -> bool {
+    let display = strip_windows_verbatim_prefix(path);
+    !std::path::Path::new(display.as_ref()).exists()
 }
 
 /// Truncates text by measured UI advances so neither ASCII nor CJK labels clip inside a row.
@@ -360,8 +371,9 @@ fn strip_ascii_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_project_popup_scroll, is_active_workspace, project_list_height, project_visible_rows,
-        project_virtual_slice, strip_windows_verbatim_prefix, truncate_path_from_left,
+        clamp_project_popup_scroll, is_active_workspace, path_missing, project_list_height,
+        project_virtual_slice, project_visible_rows, strip_windows_verbatim_prefix,
+        truncate_path_from_left,
     };
 
     /// Keeps display paths readable while leaving ordinary and UNC roots intact.
@@ -389,5 +401,16 @@ mod tests {
         assert!(!display.contains("\\\\?\\"));
         assert_eq!(display, r"C:\kong\projects\repo");
         assert!(crate::workbench_app::i18n::tr("menubar-open").ends_with('…'));
+    }
+
+    /// Stale recent-project paths are detected (for dimming) without removing them from disk.
+    #[test]
+    fn detects_missing_recent_paths_for_dimming() {
+        let missing = std::env::temp_dir().join(format!(
+            "kode-b10-definitely-missing-{}",
+            std::process::id()
+        ));
+        assert!(path_missing(&missing.to_string_lossy()));
+        assert!(!path_missing(env!("CARGO_MANIFEST_DIR")));
     }
 }

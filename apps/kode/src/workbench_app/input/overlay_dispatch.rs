@@ -3,12 +3,12 @@
 
 //! Authoritative topmost-overlay resolver that isolates wheel and dismissal events.
 
+#[path = "overlay_dispatch/dismiss.rs"]
+mod dismiss;
 #[path = "overlay_dispatch/resolve.rs"]
 mod resolve;
 #[path = "overlay_dispatch/scroll.rs"]
 mod scroll;
-#[path = "overlay_dispatch/dismiss.rs"]
-mod dismiss;
 
 use kpui::platform::PlatformEvent;
 
@@ -70,10 +70,7 @@ fn dispatch_overlay_key(
 }
 
 /// Routes typing, Backspace, and `Esc` into the focused Git Log refs filter when active.
-fn handle_git_log_refs_filter(
-    state: &mut WorkbenchState,
-    event: &PlatformEvent,
-) -> Option<bool> {
+fn handle_git_log_refs_filter(state: &mut WorkbenchState, event: &PlatformEvent) -> Option<bool> {
     if !state.shell.w6.git_log_refs_filter_focused {
         return None;
     }
@@ -107,3 +104,6 @@ fn handle_git_log_refs_filter(
 #[path = "overlay_dispatch/tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "overlay_dispatch/branch_esc_tests.rs"]
+mod branch_esc_tests;
