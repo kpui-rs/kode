@@ -316,7 +316,7 @@ pub(crate) fn mono_paint(
     PaintStyle::new()
         .with_foreground(ColorVal::literal(foreground))
         .with_font_size(font_size)
-        .with_font_family(kpui::style::FontFamily::Mono)
+        .with_font_family(super::typography::code_font_family_spec())
         .with_font_weight(weight)
         .with_font_style(style)
 }
@@ -392,7 +392,7 @@ pub(crate) fn mono_container(
                 .with_background(ColorVal::literal(background))
                 .with_foreground(ColorVal::literal(foreground))
                 .with_font_size(font_size)
-                .with_font_family(kpui::style::FontFamily::Mono),
+                .with_font_family(super::typography::code_font_family_spec()),
         ),
     )
 }

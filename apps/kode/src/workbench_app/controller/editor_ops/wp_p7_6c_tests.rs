@@ -150,10 +150,11 @@ fn ex_d02_d04_and_tx_03_nav_history_symbols_and_distinct_fonts() {
     assert!(names.contains(&"Engine"));
     assert!(names.contains(&"run"));
 
-    // TX-03: verify editor uses FontFamily::Mono while UI metrics measure FontFamily::UiSans.
+    // TX-03: editor code surfaces use the shared code-font family spec, while UI metrics still
+    // measure the proportional UiSans family for chrome text budgeting.
     let editor_layout = include_str!("../../chrome/layout/editor.rs");
     let font_metrics = include_str!("../../font_metrics.rs");
-    assert!(editor_layout.contains("FontFamily::Mono"));
+    assert!(editor_layout.contains("code_font_family_spec"));
     assert!(font_metrics.contains("FontFamily::UiSans"));
-    assert!(font_metrics.contains("FontFamily::Mono"));
+    assert!(font_metrics.contains("resolved_code_font_family"));
 }

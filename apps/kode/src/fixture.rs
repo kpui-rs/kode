@@ -116,6 +116,7 @@ fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
     let effective_settings = WorkbenchSettings::new()
         .with_font_size_px(f32::from(loaded_settings.font_size))
         .with_tab_spaces(loaded_settings.tab_size);
+    crate::workbench_app::typography::install_from_config(&loaded_settings.v5.font_config, loaded_settings.font_size);
     let host = WorkbenchHost::new(host, window_id)
         .with_backend_preference(loaded_settings.v5.render_backend_preference());
     let backend_bridge = host.backend_bridge();
@@ -288,8 +289,7 @@ pub(crate) fn run_native_workbench_with_launch(
         loaded_settings.v5.render_backend_preference()
     };
     #[cfg(target_os = "windows")]
-    let host = kpui::host::windows::WindowsRuntimeHost::new_with_backend(descriptor, startup_pref)
-        .map_err(|error| format!("native KPUI window creation failed: {error}"))?; // I18N-ALLOW: startup host diagnostic
+    let host = crate::font_bundle::create_windows_host(descriptor, startup_pref)?;
     #[cfg(target_os = "macos")]
     let host = kpui::host::macos::MacosRuntimeHost::new(descriptor)
         .map_err(|error| format!("native KPUI window creation failed: {error}"))?; // I18N-ALLOW: startup host diagnostic

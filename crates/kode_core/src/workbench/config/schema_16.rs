@@ -5,10 +5,10 @@
 
 /// Default built-in dark theme identifier (`"kode-dark"`).
 pub const DEFAULT_THEME_ID: &str = "kode-dark";
-/// Default editor code font size in logical pixels (`13px`, matching Winc density).
-pub const DEFAULT_EDITOR_FONT_SIZE_PX: u8 = 13;
-/// Default editor line height in logical pixels (`16px` at `13px`).
-pub const DEFAULT_EDITOR_LINE_HEIGHT_PX: u8 = 16;
+/// Default editor code font size in logical pixels (`14px`, comfortable 100%/125%/150% legibility).
+pub const DEFAULT_EDITOR_FONT_SIZE_PX: u8 = 14;
+/// Default editor line height in logical pixels (`22px` at `14px`, matching the `14/22` preset).
+pub const DEFAULT_EDITOR_LINE_HEIGHT_PX: u8 = 22;
 /// Fixed CJK fallback font family keeping mixed Latin/CJK baselines aligned.
 pub const DEFAULT_CJK_FALLBACK: &str = "Microsoft YaHei UI";
 /// Sole default keymap preset identifier (`"intellij-idea"`).
@@ -175,12 +175,20 @@ impl EditorFontConfig {
     }
 }
 
-/// Computes comfortable integer line height (`25px` at default `16px`).
+/// Computes comfortable integer line height for a given code font size.
+///
+/// The `12..=16` presets resolve to the canonical `12/18 13/20 14/22 15/23 16/25` ladder that
+/// `CODE_FONT_PRESETS` and the editor row metrics already assume; larger sizes scale by `1.5x`
+/// so the default `14px` renders at the comfortable `22px` line height.
 #[must_use]
 pub const fn line_height_for_size(size_px: u8) -> u8 {
     match size_px {
-        13 => 16,
-        other => (other as f32 * 1.25).round() as u8,
+        12 => 18,
+        13 => 20,
+        14 => 22,
+        15 => 23,
+        16 => 25,
+        other => (other as u32 * 3).div_ceil(2) as u8,
     }
 }
 
@@ -307,8 +315,8 @@ mod tests {
     fn settings_default_values_match_kode_v5() {
         let font = EditorFontConfig::default();
         assert_eq!(DEFAULT_THEME_ID, "kode-dark");
-        assert_eq!(font.size_px, 13);
-        assert_eq!(font.line_height_px, 16);
+        assert_eq!(font.size_px, 14);
+        assert_eq!(font.line_height_px, 22);
         assert_eq!(font.cjk_fallback, "Microsoft YaHei UI");
         assert_eq!(DEFAULT_KEYMAP_PRESET, "intellij-idea");
         assert_eq!(SettingsCategory16::ALL.len(), 16);

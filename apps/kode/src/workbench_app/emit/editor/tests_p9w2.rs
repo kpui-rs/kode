@@ -131,13 +131,13 @@ fn idea_tabbar_is_flat_36px_with_3px_accent_indicator_and_zero_back_forward_clut
 #[test]
 fn canonical_20px_row_height_is_shared_across_layout_projection_emission_and_hit_testing() {
     let row_h = crate::theme::metrics::code_line_height_px(CODE_FONT);
-    assert_eq!(row_h, 20.0);
+    assert_eq!(row_h, 22.0);
     assert_eq!(
-        f32::from(crate::workbench_app::shell_state::code_font_line_height_px(13)),
-        20.0
+        f32::from(crate::workbench_app::shell_state::code_font_line_height_px(14)),
+        22.0
     );
     let dir = make_temp_dir("row-height");
-    let session = open_session(&dir, "main.rs", "// @author kongweiguang\nfn main() {}\n", 13);
+    let session = open_session(&dir, "main.rs", "// @author kongweiguang\nfn main() {}\n", 14);
     let colors = theme_colors_for_preset(crate::theme::KodeThemeId::Dark);
     let active_row = session
         .runtime

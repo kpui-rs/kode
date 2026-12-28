@@ -5,8 +5,8 @@
 
 use kode_core::workbench::JsonValue;
 
-/// Default editor code font size in logical pixels (matching Winc compact density).
-pub(crate) const DEFAULT_CODE_FONT_SIZE_PX: u8 = 13;
+/// Default editor code font size in logical pixels (comfortable `14px` baseline).
+pub(crate) const DEFAULT_CODE_FONT_SIZE_PX: u8 = 14;
 /// Minimum editor code font size exposed by the statusbar picker.
 pub(crate) const MIN_CODE_FONT_SIZE_PX: u8 = 12;
 /// Maximum editor code font size exposed by the statusbar picker.

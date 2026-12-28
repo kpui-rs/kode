@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kpui::kit::contrast_ratio;
 use kpui::prelude::{Color, Px};
-use kpui::style::{FontFamily, FontStyle};
+use kpui::style::FontStyle;
 use kpui::types::FontWeight;
 
 use super::compat_colors::rgb;
@@ -434,7 +434,7 @@ fn syntax_styles_pin_bold_keywords_italic_toggle_and_body_annotations() {
     let keyword = crate::workbench_app::chrome::mono_bold_paint(rgb(0xF9, 0x7B, 0xB0), Px(13.0));
     assert_eq!(keyword.font_weight(), FontWeight::BOLD);
     assert_eq!(keyword.font_style(), FontStyle::Normal);
-    assert_eq!(keyword.font_family(), FontFamily::Mono);
+    assert_eq!(keyword.font_family(), crate::workbench_app::typography::code_font_family_spec());
     let italic = crate::workbench_app::chrome::mono_paint(
         rgb(0x72, 0xAA, 0x64),
         Px(13.0),

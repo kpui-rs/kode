@@ -368,7 +368,7 @@ fn text_surface_sized(
                     .with_foreground(ColorVal::literal(foreground))
                     .with_corner_radii(kpui::types::Corners::all(Px(RADIUS_PANEL)))
                     .with_font_size(font_px)
-                    .with_font_family(kpui::style::FontFamily::Mono),
+                    .with_font_family(crate::workbench_app::typography::code_font_family_spec()),
             )
             .with_cursor(CursorIcon::Text),
     )
