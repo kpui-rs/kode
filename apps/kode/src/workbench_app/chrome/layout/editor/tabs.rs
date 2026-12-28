@@ -254,10 +254,10 @@ fn register_tab_items(
     let sp = tokens::spacing();
     let rad = tokens::radii();
     let fs = tokens::font_scale();
-    // IDEA active tab indicator: 3px solid accent bar directly along the 36px tab bottom.
+    // IDEA active tab indicator: 2px solid accent bar directly along the 36px tab bottom.
     let underline_layout = column(
         grow(),
-        fixed(tokens::DOCK_TAB_UNDERLINE),
+        fixed(tokens::TAB_UNDERLINE),
         no_padding(),
         AlignItems::Stretch,
     );
@@ -290,7 +290,7 @@ fn register_tab_items(
                 .with_layout(
                     row(
                         grow_min_zero(),
-                        fixed(TAB_HEIGHT - tokens::DOCK_TAB_UNDERLINE),
+                        fixed(TAB_HEIGHT - tokens::TAB_UNDERLINE),
                         Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
                         AlignItems::Center,
                     )
@@ -413,12 +413,10 @@ fn register_tab_items(
                     no_padding(),
                     AlignItems::Stretch,
                 ))
-                .with_paint(
-                    PaintStyle::new().with_vertical_gradient(
-                        ColorVal::literal(colors.dock),
-                        ColorVal::literal(fade_transparent),
-                    ),
-                ),
+                .with_paint(PaintStyle::new().with_vertical_gradient(
+                    ColorVal::literal(colors.dock),
+                    ColorVal::literal(fade_transparent),
+                )),
         )?,
         intern(
             setup,
@@ -429,12 +427,10 @@ fn register_tab_items(
                     no_padding(),
                     AlignItems::Stretch,
                 ))
-                .with_paint(
-                    PaintStyle::new().with_vertical_gradient(
-                        ColorVal::literal(fade_transparent),
-                        ColorVal::literal(colors.dock),
-                    ),
-                ),
+                .with_paint(PaintStyle::new().with_vertical_gradient(
+                    ColorVal::literal(fade_transparent),
+                    ColorVal::literal(colors.dock),
+                )),
         )?,
     ))
 }

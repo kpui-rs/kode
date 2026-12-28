@@ -1,31 +1,34 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Flat IDEA `36px` tab bar emission with `3px` active accent indicator, edge fades, and toggles.
+//! Flat IDEA `36px` tab bar emission with a `2px` active accent indicator, edge fades, and toggles.
 
+mod aux_tabs;
 mod window;
 
 pub(crate) use self::window::{
     TAB_RAIL_DRAG_BEGIN_TAG, TAB_RAIL_DRAG_END, TAB_RAIL_DRAG_OVER_TAG, TAB_RAIL_SCROLL_LEFT,
     TAB_RAIL_SCROLL_RIGHT, fit_tab_label_chars, hidden_tabs, max_tab_label_chars,
-    pack_tab_rail_action, visible_tab_window, visible_tab_window_with_offset,
+    pack_tab_rail_action, visible_tab_window,
 };
-use self::window::ordered_tabs;
-use self::window::{tab_rail_budget_px, truncate_tab_label};
+use self::window::{hidden_tab_count, rail_window, tab_rail_budget_px, truncate_tab_label};
+use crate::workbench_app::chrome::tokens::TAB_UNDERLINE;
 
 use kpui::prelude::{BoundAction, IconId, NodeKey, SemanticRole, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, icon_button_a11y, icon_source_button_a11y};
+use super::super::common::{
+    RenderContext, command_action, icon_button_a11y, icon_source_button_a11y,
+};
 use crate::icons::KodeIcon;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::TabView;
 use crate::workbench_app::tabs_state::PreviewMode;
 
-/// Semantic key prefix for the active tab's bottom `3px` accent indicator.
+/// Semantic key prefix for the active tab's bottom `2px` accent indicator.
 pub(crate) const TAB_UNDERLINE_CHILD: u64 = 1;
-/// Height of IDEA's solid active-tab bottom accent bar.
-pub(crate) const TAB_ACTIVE_INDICATOR_HEIGHT_PX: f32 = 3.0;
+/// Height of IDEA's solid active-tab bottom accent bar (shared `2px` underline token).
+pub(crate) const TAB_ACTIVE_INDICATOR_HEIGHT_PX: f32 = TAB_UNDERLINE;
 /// Semantic key prefix for the `24px` left/right edge fade slots.
 pub(crate) const TAB_FADE_LEFT_KEY: u64 = 999_991;
 pub(crate) const TAB_FADE_RIGHT_KEY: u64 = 999_992;
@@ -36,6 +39,7 @@ pub(crate) const PREVIEW_SEG_TRACK_KEY: u64 = 10;
 ///
 /// Back/Forward navigation stays bound to `Alt+Left` / `Alt+Right` and the Navigate menu,
 /// so the rail starts cleanly with the first tab like `idea-ref-4-main-shell.png`.
+/// The `[v]` trigger is emitted only when this frame actually has hidden tabs.
 pub(super) fn emit_tabbar_v5(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.begin_container(node, context.styles.shell.editor.tabbar);
     let tabbar_a11y = tr("editor-tabbar-a11y");
@@ -59,21 +63,25 @@ fn emit_tab_rail(
         context.styles.shell.editor.tabs_scroll,
         |writer| {
             let tab_ui = &context.shell.w6.tabs_ui;
-            let ordered_owned = ordered_tabs(&context.view.tabs, &tab_ui.tab_order_override);
-            let tab_count = ordered_owned.len().max(1);
-            let label_cap = max_tab_label_chars(context.viewport.width.0, tab_count);
-            let available = tab_rail_budget_px(context);
-            let manual_offset = (tab_ui.scroll_offset > 0).then_some(tab_ui.scroll_offset);
-            let (range, hidden) =
-                visible_tab_window_with_offset(&ordered_owned, available, label_cap, manual_offset);
-            let left_fade = range.start > 0;
-            let right_fade = range.end < ordered_owned.len();
+            let window = rail_window(context);
+            let left_fade = window.range.start > 0;
+            let right_fade = window.range.end < window.ordered.len();
             if left_fade {
                 let lbl = tr("common-tabs-scroll-left");
-                icon_button_a11y(writer, rail_node.child(TAB_FADE_LEFT_KEY), context.styles.shell.editor.tab_fade_left, IconId::ChevronLeft, context.styles.text.muted, context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_LEFT), (SemanticRole::Button, &lbl));
+                icon_button_a11y(
+                    writer,
+                    rail_node.child(TAB_FADE_LEFT_KEY),
+                    context.styles.shell.editor.tab_fade_left,
+                    IconId::ChevronLeft,
+                    context.styles.text.muted,
+                    context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_LEFT),
+                    (SemanticRole::Button, &lbl),
+                );
             }
             let hovered = tab_ui.hovered_tab;
-            let slice = &ordered_owned[range];
+            let label_cap = window.label_cap;
+            let available = window.available;
+            let slice = &window.ordered[window.range.clone()];
             for (idx, tab) in slice.iter().enumerate() {
                 if idx > 0 {
                     let prev = &slice[idx - 1];
@@ -108,14 +116,22 @@ fn emit_tab_rail(
                 && context.view.diff.is_none()
                 && let Some(label) = context.view.preview_tab_label.as_deref()
             {
-                emit_preview_tab(writer, context, label, rail_node.child(997_000));
+                aux_tabs::emit_preview_tab(writer, context, label, rail_node.child(997_000));
             }
             if let Some(diff) = &context.view.diff {
-                emit_diff_tab(writer, context, diff, rail_node.child(998_000));
+                aux_tabs::emit_diff_tab(writer, context, diff, rail_node.child(998_000));
             }
-            if right_fade || hidden > 0 {
+            if right_fade || window.hidden > 0 {
                 let lbl = tr("common-tabs-scroll-right");
-                icon_button_a11y(writer, rail_node.child(TAB_FADE_RIGHT_KEY), context.styles.shell.editor.tab_fade_right, IconId::ChevronRight, context.styles.text.muted, context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_RIGHT), (SemanticRole::Button, &lbl));
+                icon_button_a11y(
+                    writer,
+                    rail_node.child(TAB_FADE_RIGHT_KEY),
+                    context.styles.shell.editor.tab_fade_right,
+                    IconId::ChevronRight,
+                    context.styles.text.muted,
+                    context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_RIGHT),
+                    (SemanticRole::Button, &lbl),
+                );
             }
         },
     );
@@ -124,17 +140,50 @@ fn emit_tab_rail(
 /// Emits `[v]` overflow, Markdown 3 pure-icon `[Source | Split | Preview]`, `[+]`, and `[split]`.
 fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.container(node, context.styles.shell.editor.tab_actions, |writer| {
-        let overflow_lbl = tr("editor-tab-overflow");
-        icon_button_a11y(writer, node.child(1), context.styles.shell.editor.tab_nav_btn, IconId::ChevronDown, context.styles.text.muted, command_action(context, Command::ToggleTabOverflow), (SemanticRole::Button, &overflow_lbl));
+        // Only emit the `[v]` trigger when this exact frame actually hides tabs. When nothing
+        // overflows the node is absent, so it cannot be clicked and can never open an empty popup.
+        if hidden_tab_count(context) > 0 {
+            let overflow_lbl = tr("editor-tab-overflow");
+            icon_button_a11y(
+                writer,
+                node.child(1),
+                context.styles.shell.editor.tab_nav_btn,
+                IconId::ChevronDown,
+                context.styles.text.muted,
+                command_action(context, Command::ToggleTabOverflow),
+                (SemanticRole::Button, &overflow_lbl),
+            );
+        }
         if let Some(active_tab) = context.view.tabs.iter().find(|tab| tab.active)
             && active_tab.markdown
         {
-            emit_markdown_preview_toggle(writer, context, node.child(PREVIEW_SEG_TRACK_KEY), active_tab);
+            emit_markdown_preview_toggle(
+                writer,
+                context,
+                node.child(PREVIEW_SEG_TRACK_KEY),
+                active_tab,
+            );
         }
         let new_tab_lbl = tr("editor-tab-new");
-        icon_button_a11y(writer, node.child(4), context.styles.shell.editor.tab_nav_btn, IconId::Plus, context.styles.text.muted, command_action(context, Command::NewTab), (SemanticRole::Button, &new_tab_lbl));
+        icon_button_a11y(
+            writer,
+            node.child(4),
+            context.styles.shell.editor.tab_nav_btn,
+            IconId::Plus,
+            context.styles.text.muted,
+            command_action(context, Command::NewTab),
+            (SemanticRole::Button, &new_tab_lbl),
+        );
         let split_lbl = tr("editor-tab-split");
-        icon_source_button_a11y(writer, node.child(5), context.styles.shell.editor.tab_nav_btn, KodeIcon::DiffSideBySide.source(), context.styles.text.muted, command_action(context, Command::SplitEditor), (SemanticRole::Button, &split_lbl));
+        icon_source_button_a11y(
+            writer,
+            node.child(5),
+            context.styles.shell.editor.tab_nav_btn,
+            KodeIcon::DiffSideBySide.source(),
+            context.styles.text.muted,
+            command_action(context, Command::SplitEditor),
+            (SemanticRole::Button, &split_lbl),
+        );
     });
 }
 
@@ -214,7 +263,7 @@ fn emit_markdown_preview_toggle(
     );
 }
 
-/// Emits one tab with a `3.0px` solid bottom accent indicator, italic preview, and pinned/dirty slot.
+/// Emits one tab with a `2px` solid bottom accent indicator, italic preview, and pinned/dirty slot.
 pub(super) fn emit_tab_in_pane(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -266,7 +315,11 @@ pub(super) fn emit_tab_in_pane(
             writer.icon_source(node.child(3), icon_src, icon_style);
             if let Some(rename) = renaming {
                 writer.begin_container(node.child(4), context.styles.shell.editor.rename_input);
-                writer.text_styled(node.child(4).child(1), context.styles.text.body, &rename.draft);
+                writer.text_styled(
+                    node.child(4).child(1),
+                    context.styles.text.body,
+                    &rename.draft,
+                );
                 writer.end();
             } else {
                 let label_style = if is_preview {
@@ -276,16 +329,10 @@ pub(super) fn emit_tab_in_pane(
                 };
                 writer.text_styled(node.child(4), label_style, &display_label);
             }
-            emit_right_slot(
-                writer,
-                context,
-                node.child(5),
-                tab,
-                (is_pinned, is_hovered),
-            );
+            emit_right_slot(writer, context, node.child(5), tab, (is_pinned, is_hovered));
         },
     );
-    // Bottom 3.0px IDEA accent bar: 100% accent when pane focused, 50% dimmed when inactive.
+    // Bottom 2px IDEA accent bar: 100% accent when pane focused, 50% dimmed when inactive.
     let underline = if is_active && pane_focused {
         context.styles.shell.editor.tab_accent
     } else if is_active {
@@ -336,12 +383,19 @@ fn emit_right_slot(
     if is_pinned {
         if tab.dirty && !is_hovered {
             writer.begin_container(slot_node, context.styles.shell.editor.tab_close);
-            writer.begin_container(slot_node.child(1), context.styles.shell.editor.tab_dirty_dot);
+            writer.begin_container(
+                slot_node.child(1),
+                context.styles.shell.editor.tab_dirty_dot,
+            );
             writer.end();
             writer.end();
         } else {
-            let localized_label = crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
-            let pinned_lbl = tr_args("editor-tab-pinned", &[("name", kode_core::i18n::ArgValue::Str(&localized_label))]);
+            let localized_label =
+                crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
+            let pinned_lbl = tr_args(
+                "editor-tab-pinned",
+                &[("name", kode_core::i18n::ArgValue::Str(&localized_label))],
+            );
             icon_button_a11y(
                 writer,
                 slot_node,
@@ -355,12 +409,18 @@ fn emit_right_slot(
         return;
     }
     let localized_label = crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
-    let close_lbl = tr_args("editor-tab-close", &[("name", kode_core::i18n::ArgValue::Str(&localized_label))]);
+    let close_lbl = tr_args(
+        "editor-tab-close",
+        &[("name", kode_core::i18n::ArgValue::Str(&localized_label))],
+    );
     if tab.dirty && !is_hovered {
         writer.begin_container(slot_node, context.styles.shell.editor.tab_close);
         writer.on_click(context.routes.close_tab.bind(tab.view_id.raw()));
         writer.a11y(SemanticRole::Button, &close_lbl);
-        writer.begin_container(slot_node.child(1), context.styles.shell.editor.tab_dirty_dot);
+        writer.begin_container(
+            slot_node.child(1),
+            context.styles.shell.editor.tab_dirty_dot,
+        );
         writer.end();
         writer.end();
     } else {
@@ -374,97 +434,4 @@ fn emit_right_slot(
             (SemanticRole::Button, &close_lbl),
         );
     }
-}
-
-/// Emits the active Diff tab with its `3.0px` bottom accent indicator.
-pub(super) fn emit_diff_tab(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &crate::workbench_app::controller::DiffViewData,
-    node: NodeKey,
-) {
-    let file_name = diff.path.rsplit(['/', '\\']).next().unwrap_or(&diff.path);
-    let raw_diff_lbl = tr_args("editor-diff-tab-label", &[("name", kode_core::i18n::ArgValue::Str(file_name))]);
-    let label = truncate_tab_label(&raw_diff_lbl, 28);
-    writer.begin_container(node, context.styles.shell.editor.tab_active);
-    writer.a11y(SemanticRole::TabItem, &label);
-    writer.container(
-        node.child(2),
-        context.styles.shell.editor.tab_content,
-        |writer| {
-            writer.icon_source(
-                node.child(3),
-                KodeIcon::DiffSideBySide.source(),
-                context.styles.text.accent,
-            );
-            writer.text_styled(node.child(4), context.styles.shell.editor.tab_label, &label);
-            let close_lbl = tr_args("editor-tab-close", &[("name", kode_core::i18n::ArgValue::Str(&label))]);
-            icon_button_a11y(
-                writer,
-                node.child(5),
-                context.styles.shell.editor.tab_close,
-                IconId::Close,
-                context.styles.text.inherit_sm,
-                super::super::common::g3_action(
-                    context,
-                    crate::workbench_app::messages::G3Command::DiffClose,
-                ),
-                (SemanticRole::Button, &close_lbl),
-            );
-        },
-    );
-    writer.begin_container(node.child(TAB_UNDERLINE_CHILD), context.styles.shell.editor.tab_accent);
-    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
-        0.0,
-        TAB_ACTIVE_INDICATOR_HEIGHT_PX,
-        0.0,
-        0.0,
-        kpui::prelude::LayoutOverrideFlags::FIXED_H,
-    ) {
-        writer.set_layout_override(ov);
-    }
-    writer.end();
-    writer.end();
-}
-
-/// Emits an active tab for non-buffer previews (image, SVG, CSV, binary) with close button.
-pub(super) fn emit_preview_tab(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    raw_name: &str,
-    node: NodeKey,
-) {
-    let label = truncate_tab_label(raw_name, 28);
-    writer.begin_container(node, context.styles.shell.editor.tab_active);
-    writer.a11y(SemanticRole::TabItem, &label);
-    writer.container(
-        node.child(2),
-        context.styles.shell.editor.tab_content,
-        |writer| {
-            writer.icon(node.child(3), IconId::Preview, context.styles.text.accent);
-            writer.text_styled(node.child(4), context.styles.shell.editor.tab_label, &label);
-            let close_lbl = tr_args("editor-tab-close", &[("name", kode_core::i18n::ArgValue::Str(&label))]);
-            icon_button_a11y(
-                writer,
-                node.child(5),
-                context.styles.shell.editor.tab_close,
-                IconId::Close,
-                context.styles.text.inherit_sm,
-                command_action(context, Command::ClosePreview),
-                (SemanticRole::Button, &close_lbl),
-            );
-        },
-    );
-    writer.begin_container(node.child(TAB_UNDERLINE_CHILD), context.styles.shell.editor.tab_accent);
-    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
-        0.0,
-        TAB_ACTIVE_INDICATOR_HEIGHT_PX,
-        0.0,
-        0.0,
-        kpui::prelude::LayoutOverrideFlags::FIXED_H,
-    ) {
-        writer.set_layout_override(ov);
-    }
-    writer.end();
-    writer.end();
 }
