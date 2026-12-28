@@ -3,6 +3,7 @@
 
 //! Deferred editor analysis scheduling and history-step projection helpers.
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use kode_buffer::{ByteOffset, TextBuffer};
@@ -10,41 +11,80 @@ use kode_core::services::DocumentId;
 
 use super::super::KodeWorkbench;
 use crate::workbench_app::editor::{ANALYSIS_DEBOUNCE, EditDelta};
+
+#[cfg(test)]
+mod analysis_tests;
 use crate::workbench_app::lsp::LspIntegration;
 
 impl KodeWorkbench {
-    /// Unified deferred full-rebuild entry point that A2 can swap to a background worker.
+    /// Submits a debounced background snapshot job instead of reading full text on the UI thread.
     pub(crate) fn request_analysis(&mut self, document_id: DocumentId) {
-        self.editor
-            .schedule_analysis(document_id, Instant::now(), ANALYSIS_DEBOUNCE);
-        self.notify_wake();
+        let Some(tab) = self.registry.document(document_id) else {
+            return;
+        };
+        let _ = self
+            .editor
+            .submit_analysis(tab, Some(ANALYSIS_DEBOUNCE), Instant::now());
     }
 
-    /// Forces any pending deferred analysis to run now for tests and explicit flush hooks.
+    /// Flushes the active document's pending job immediately for tests and explicit flush hooks.
     pub(crate) fn flush_deferred_analysis(&mut self) -> bool {
-        let Some(document_id) = self.editor.take_pending_analysis() else {
+        let Some(document_id) = self.registry.active_document_id() else {
             return false;
         };
-        self.rebuild_analysis(document_id)
-    }
-
-    /// Runs deferred analysis once its debounce timer elapsed on an idle tick.
-    pub(crate) fn poll_deferred_analysis(&mut self, now: Instant) -> bool {
-        let Some(document_id) = self.editor.take_due_analysis(now) else {
-            return false;
-        };
-        self.rebuild_analysis(document_id)
-    }
-
-    /// Rebuilds folding and outline without constructing unused driver snapshots.
-    fn rebuild_analysis(&mut self, document_id: DocumentId) -> bool {
-        if self.registry.active_document_id() != Some(document_id) {
-            return false;
-        }
         let Some(tab) = self.registry.document(document_id) else {
             return false;
         };
-        self.editor.rebuild_analysis(tab).is_ok()
+        let published = self.editor.flush_analysis(tab);
+        self.record_analysis_issue();
+        published
+    }
+
+    /// Drains completed background analysis, publishing only matching current document identities.
+    pub(crate) fn poll_deferred_analysis(&mut self, _now: Instant) -> bool {
+        let keep: BTreeSet<DocumentId> = self
+            .registry
+            .documents()
+            .map(|entry| entry.document_id())
+            .collect();
+        self.editor.cancel_missing_analysis(&keep);
+        let Some(document_id) = self.registry.active_document_id() else {
+            let published = self.editor.poll_analysis_without_document();
+            self.record_analysis_issue();
+            return published;
+        };
+        let Some(tab) = self.registry.document(document_id) else {
+            return false;
+        };
+        let published = self.editor.poll_analysis(tab);
+        self.record_analysis_issue();
+        published
+    }
+
+    /// Injects a background worker panic for graceful degradation regression coverage.
+    #[cfg(test)]
+    pub(crate) fn inject_analysis_panic_for_test(&mut self) -> bool {
+        let Some(document_id) = self.registry.active_document_id() else {
+            return false;
+        };
+        let Some(tab) = self.registry.document(document_id) else {
+            return false;
+        };
+        self.editor.submit_panicking_analysis_for_test(tab)
+    }
+
+    /// Surfaces the first pending analysis failure through the bounded service-error queue.
+    fn record_analysis_issue(&mut self) {
+        let Some(issue) = self.editor.take_analysis_issue() else {
+            return;
+        };
+        if !self
+            .service_errors
+            .iter()
+            .any(|existing| existing == &issue)
+        {
+            self.push_service_error(issue);
+        }
     }
 
     /// Shared undo/redo execution path keeping cursor clamping and projections synchronized.
