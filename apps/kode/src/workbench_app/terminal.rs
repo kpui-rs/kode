@@ -11,6 +11,7 @@ pub(crate) mod links;
 mod mirror;
 pub(crate) mod palette;
 mod selection;
+mod session_io;
 pub(crate) mod shell_escape;
 mod shell_selector;
 mod slot_extras;
@@ -23,30 +24,31 @@ mod tests_wp_g1;
 pub(crate) mod truecolor;
 mod view_types;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kode_terminal::driver::TerminalTransport;
 use kode_terminal::{
-    CancellationToken, TerminalConfirmClose, TerminalSession, TerminalSessionId,
-    TerminalSessionLifecycle, TerminalSessionManager, TerminalSessionSummary,
+    TerminalConfirmClose, TerminalSession, TerminalSessionId, TerminalSessionLifecycle,
+    TerminalSessionManager, TerminalSessionSummary,
 };
 
 pub(crate) use self::keymap::{TerminalShortcut, classify_terminal_shortcut, encode_terminal_key};
 #[cfg(test)]
 pub(crate) use self::mirror::MAX_SCROLLBACK_LINES;
-pub(crate) use self::mirror::{TermScreenMirror, TerminalScreenView, TerminalTabView}; pub(crate) use self::view_types::TerminalSplitPaneView;
+pub(crate) use self::mirror::{TermScreenMirror, TerminalScreenView, TerminalTabView};
 pub(crate) use self::palette::{AnsiPalette, BG_DEFAULT};
 #[cfg(test)]
 pub(crate) use self::selection::TermPos;
 pub(crate) use self::selection::{TerminalSelection, byte_offset_to_cell_col, cluster_cell_width};
 use self::shell_selector::{
-    ShellProfile, available_shell_profiles, concise_shell_label, lifecycle_detail, lifecycle_tag,
-    native_transport_for_command, resolve_spawn_cwd,
+    ShellProfile, available_shell_profiles, concise_shell_label, native_transport_for_command,
+    resolve_spawn_cwd,
 };
 pub(crate) use self::style_runs::AnsiStyleRun;
+pub(crate) use self::view_types::TerminalSplitPaneView;
 use crate::fixture::host::AsyncWakeHandle;
 
 /// Maximum input bytes sent directly via `feed_bytes` before switching to chunked paste thread.
@@ -176,10 +178,12 @@ impl TerminalSlot {
         let (cols, rows) = self.desired_size;
         let id = match transport {
             TerminalTransport::Helper { command } => ensure_defined_id(
-                self.manager.spawn_helper_session_in_async(command, cols, rows, working_dir),
+                self.manager
+                    .spawn_helper_session_in_async(command, cols, rows, working_dir),
             )?,
             TerminalTransport::ConPty { command } => ensure_defined_id(
-                self.manager.spawn_conpty_session_in_async(command, cols, rows, working_dir),
+                self.manager
+                    .spawn_conpty_session_in_async(command, cols, rows, working_dir),
             )?,
             TerminalTransport::LoopbackForTests => {
                 let session = TerminalSession::loopback_for_tests(cols, rows, Arc::new(|| {}));
@@ -216,7 +220,8 @@ impl TerminalSlot {
         }
         self.active_shell_command = Some(command.to_string());
         let transport = native_transport_for_command(command);
-        self.open_in(transport, workspace_root, workspace_gen).map(|_| ())
+        self.open_in(transport, workspace_root, workspace_gen)
+            .map(|_| ())
     }
 
     /// Opens a new session running the requested shell command in the current workspace root.
@@ -233,92 +238,35 @@ impl TerminalSlot {
         self.open_shell(command)
     }
 
-    /// Drains pending `GridDelta` updates for all open sessions into local screen mirrors.
-    pub(crate) fn poll_deltas(&mut self) -> bool {
-        let mut changed = self.poll_debounced_resize(std::time::Instant::now());
-        self.manager.begin_drain();
-        changed |= self.flush_pending_snap();
-        let summaries = self.manager.summaries();
-        let open_ids: BTreeSet<TerminalSessionId> = summaries
-            .iter()
-            .filter(|summary| summary.is_open())
-            .map(TerminalSessionSummary::id)
-            .collect();
-        self.mirrors.retain(|id, _| open_ids.contains(id));
-        if self
-            .selection_session
-            .is_some_and(|id| !open_ids.contains(&id))
-        {
-            self.selection.clear();
-            self.selection_session = None;
-        }
-
-        let active_id = self.manager.active_session_id();
-        for summary in &summaries {
-            let id = summary.id();
-            let Some(delta) = self.manager.take_delta(id) else {
-                continue;
-            };
-            let outcome = self.apply_mirror_delta(id, active_id == Some(id), &delta);
-            if outcome.applied {
-                changed = true;
-                if outcome.invalidate_selection
-                    && (self.selection_session == Some(id) || active_id == Some(id))
-                {
-                    self.selection.clear();
-                    self.selection_session = None;
-                }
-            } else if let Some(session) = self.manager.session(id) {
-                let _ = session.request_full_sync();
-            }
-        }
-
-        let fingerprint: SummaryFingerprint = summaries
-            .iter()
-            .map(|summary| {
-                (
-                    summary.id(),
-                    lifecycle_tag(summary.state()),
-                    lifecycle_detail(summary.state()),
-                )
-            })
-            .collect();
-        if fingerprint != self.last_summary_fingerprint {
-            for (id, tag, _) in &fingerprint {
-                if *tag == 2
-                    && !self
-                        .last_summary_fingerprint
-                        .iter()
-                        .any(|(old_id, old_tag, _)| old_id == id && *old_tag == 2)
-                    && let Some(session) = self.manager.session(*id)
-                {
-                    let _ = session.resize(self.desired_size.0, self.desired_size.1);
-                }
-            }
-            self.last_summary_fingerprint = fingerprint;
-            changed = true;
-        }
-
-        self.manager.finish_drain(false);
-        changed
-    }
-
     /// Closes the currently active managed session and releases its worker resources.
     pub(crate) fn close_active(&mut self) -> bool {
         let Some(active) = self.manager.active_session_id() else {
             return false;
         };
-        let closed = self.manager.close_session(active).is_ok();
+        self.close_session(active)
+    }
+
+    /// Closes one specific managed session (idle shells close immediately) and reaps its worker.
+    ///
+    /// Mirrors [`Self::close_active`] bookkeeping so mirrors, cwd memory, split-tree leaves,
+    /// selection, and the surviving active session's geometry all stay consistent.
+    pub(crate) fn close_session(&mut self, id: TerminalSessionId) -> bool {
+        let closed = self.manager.close_session(id).is_ok();
         if closed {
-            self.mirrors.remove(&active);
-            self.session_cwds.remove(&active);
+            self.mirrors.remove(&id);
+            self.session_cwds.remove(&id);
             self.last_synced_resize = None;
-            if let Some(next_leaf) = self.extras.split_tree.as_mut().and_then(|t| t.remove_leaf(active)) {
+            if let Some(next_leaf) = self
+                .extras
+                .split_tree
+                .as_mut()
+                .and_then(|t| t.remove_leaf(id))
+            {
                 let _ = self.manager.set_active_session(next_leaf);
             } else {
                 self.extras.split_tree = None;
             }
-            if self.selection_session == Some(active) {
+            if self.selection_session == Some(id) {
                 self.selection.clear();
                 self.selection_session = None;
             }
@@ -388,59 +336,21 @@ impl TerminalSlot {
         }
     }
 
-    /// Writes raw terminal bytes and marks the active session to snap scrollback to live bottom.
-    pub(crate) fn write_active_bytes(&self, bytes: &[u8]) -> Result<(), String> {
-        let Some(active) = self.manager.active_session_id() else {
-            return Err("no active terminal session".to_string());
-        };
-        let Some(session) = self.manager.session(active) else {
-            return Err("active terminal session is starting or unavailable".to_string());
-        };
-        session
-            .feed_bytes(bytes)
-            .map_err(|error| format!("terminal write failed: {error}"))?;
-        self.snap_pending_session
-            .store(active.raw(), Ordering::Release);
-        Ok(())
-    }
-
-    /// Sends pasted text asynchronously, honoring `DEC ?2004h` bracketed-paste framing,
-    /// and marks the active session to snap to live bottom.
-    pub(crate) fn paste_active_async(&self, text: String) {
-        if text.is_empty() {
-            return;
-        }
-        let Some(active) = self.manager.active_session_id() else {
-            return;
-        };
-        let Some(session) = self.manager.session(active) else {
-            return;
-        };
-        let bracketed = self
-            .mirrors
-            .get(&active)
-            .is_some_and(TermScreenMirror::is_bracketed_paste);
-        let payload = kode_terminal::encode_paste(&text, bracketed);
-        self.snap_pending_session
-            .store(active.raw(), Ordering::Release);
-        if payload.len() <= INLINE_PASTE_LIMIT_BYTES {
-            match session.feed_bytes(&payload) {
-                Ok(()) => return,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(_) => return,
-            }
-        }
-        let _ = std::thread::Builder::new()
-            .name("kode-terminal-paste".to_string())
-            .spawn(move || {
-                let cancellation = CancellationToken::new();
-                let _ = session.write_paste_chunked(&payload, &cancellation);
-            });
-    }
-
     /// Returns the number of open managed sessions, including starting ones.
     pub(crate) fn open_count(&self) -> usize {
         self.manager.open_session_count()
+    }
+
+    /// Returns the persisted desired drawer dimensions `(cols, rows)` for the active PTY.
+    #[cfg(test)]
+    pub(crate) const fn desired_size(&self) -> (u16, u16) {
+        self.desired_size
+    }
+
+    /// Returns the last successfully synced `(session, cols, rows)` resize, if any.
+    #[cfg(test)]
+    pub(crate) const fn last_synced_resize(&self) -> Option<(TerminalSessionId, u16, u16)> {
+        self.last_synced_resize
     }
 
     /// Returns sessions whose lifecycle requires close confirmation under `policy`.

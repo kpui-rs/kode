@@ -195,6 +195,77 @@ fn pty_transport_mock_covers_read_write_resize_and_shutdown() {
     assert!(transport.stopped);
 }
 
+/// Unit-checks the multiplicative idle backoff schedule that removed the fixed 2 ms poll.
+#[test]
+fn idle_backoff_grows_to_max_and_resets_on_activity() {
+    let mut backoff = super::worker::IdleBackoff::new();
+    let min = super::worker::IDLE_MIN;
+    let max = super::worker::IDLE_MAX;
+    assert_eq!(backoff.interval(), min);
+    backoff.grow();
+    assert!(backoff.interval() > min);
+    for _ in 0..16 {
+        backoff.grow();
+    }
+    assert_eq!(backoff.interval(), max);
+    backoff.reset();
+    assert_eq!(backoff.interval(), min);
+}
+
+/// Counts non-blocking output reads so the test can prove the worker backs off when idle.
+#[derive(Debug)]
+struct CountingPty {
+    reads: Arc<AtomicUsize>,
+}
+
+impl PtyTransport for CountingPty {
+    fn read_output(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        self.reads.fetch_add(1, Ordering::AcqRel);
+        Ok(0)
+    }
+
+    fn write_input(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn resize(&mut self, _cols: u16, _rows: u16) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn shutdown(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Proves a silent PTY no longer busy-spins at the old 2 ms cadence and still shuts down cleanly.
+#[test]
+fn idle_worker_backs_off_polling_and_shuts_down_without_orphans() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let session = TerminalSession::start(
+        80,
+        24,
+        TransportSpec::InjectedPty(Box::new(CountingPty {
+            reads: Arc::clone(&reads),
+        })),
+        Arc::new(|| {}),
+    )
+    .expect("counting mock session");
+    // A fixed 2 ms poll would perform ~150 reads across a 300 ms idle window; the growing
+    // backoff must keep well below that while the PTY stays silent.
+    std::thread::sleep(Duration::from_millis(300));
+    let polls = reads.load(Ordering::Acquire);
+    assert!(
+        polls < 60,
+        "idle worker polled {polls} times in 300 ms (expected adaptive backoff, not 2 ms spin)"
+    );
+    assert!(
+        polls > 0,
+        "worker must still poll eventually to observe new output"
+    );
+    session.shutdown().expect("stop counting session");
+    assert!(session.is_worker_joined());
+}
+
 #[test]
 fn large_paste_is_chunked_acked_and_cancellable_without_dropped_bytes() {
     let session = TerminalSession::start(

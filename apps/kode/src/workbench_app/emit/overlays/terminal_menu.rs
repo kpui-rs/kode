@@ -6,8 +6,9 @@
 use kpui::kernel::SlotWriter;
 
 use crate::workbench_app::emit::RenderContext;
-use crate::workbench_app::emit::common::{key, text_button};
+use crate::workbench_app::emit::common::{command_action, key, text_button};
 use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::terminal_g1::{RAW_ACTION_BASE, RAW_CLOSE_MENU};
 
 /// Full context menu action contract for integrated terminal panes.
@@ -55,6 +56,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
     writer.on_click(context.routes.terminal_g1.bind(RAW_CLOSE_MENU));
     writer.container(root, context.styles.shell.controls.menu, |writer| {
+        // Absorb clicks on non-item card chrome so they never reach the grid/editor beneath.
+        writer.on_click(command_action(context, Command::Noop));
         for (idx, (_, label_key)) in TerminalContextAction::ALL.iter().enumerate() {
             let label = tr(label_key);
             text_button(

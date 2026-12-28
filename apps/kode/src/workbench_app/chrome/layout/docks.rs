@@ -106,6 +106,8 @@ pub(crate) fn register(
     let (input, commit_bar, commit_footer, tree_row, tree_row_selected) =
         register_content(setup, colors)?;
     let (scrollbar_track, scrollbar_thumb) = register_scrollbar(setup, colors)?;
+    // Flat transparent tool tabs (thin active underline) shared by the terminal session rail.
+    let tool_tabs = register_tool_tabs(setup, colors)?;
     Ok(DockStyles {
         left,
         right,
@@ -116,6 +118,8 @@ pub(crate) fn register(
         input,
         commit_bar,
         commit_footer,
+        tool_tab: tool_tabs.tab,
+        tool_tab_active: tool_tabs.tab_active,
         tree_row,
         tree_row_selected,
         scrollbar_track,

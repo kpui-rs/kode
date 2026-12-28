@@ -10,7 +10,9 @@ pub(crate) use self::terminal::MAX_TERMINAL_VISIBLE_ROWS;
 use kode_core::i18n::ArgValue;
 use kpui::prelude::{IconId, SemanticRole, SlotWriter};
 
-use super::common::{RenderContext, command_action, icon_button, icon_button_a11y, key, text_button};
+use super::common::{
+    RenderContext, command_action, icon_button, icon_button_a11y, key, text_button,
+};
 use super::stripes::zone_raw;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
@@ -25,7 +27,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.on_wheel(context.routes.w10.node_wheel.bind(3));
     writer.a11y(
         SemanticRole::Pane,
-        &tr_args("terminal-panel-suffix", &[("name", ArgValue::Str(&panel.label()))]),
+        &tr_args(
+            "terminal-panel-suffix",
+            &[("name", ArgValue::Str(&panel.label()))],
+        ),
     );
     if context.drawer == DrawerMode::Split
         && let Some(w10) = context.w10
@@ -107,6 +112,16 @@ fn emit_header_leading(
                         &tr("terminal-bottom-project"),
                         context.shell.problems_project,
                         Command::ProblemsProject,
+                    );
+                }
+                PanelId::Terminal => {
+                    // Single-row header: title, session tabs, then the action tools on the right.
+                    terminal::emit_session_tabs_inline(
+                        writer,
+                        context,
+                        &context.view.terminal.sessions,
+                        Some(context.routes.switch_terminal_session),
+                        parent.child(6),
                     );
                 }
                 _ => {}
@@ -287,7 +302,7 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
         }
         PanelId::Terminal => emit_terminal_panel(writer, context),
         PanelId::Problems => {
-            let (scope, counts_pair, items) = if context.shell.problems_project {
+            let (scope, counts, items) = if context.shell.problems_project {
                 (
                     problems::ProblemsScope::Workspace,
                     context.view.project_diagnostics,
@@ -300,27 +315,24 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                     &context.view.problems_current,
                 )
             };
+            // Shared bottom header renders title + scope; the body adds one dim count line and the
+            // grouped rows (or a short empty hint) without duplicating the panel title.
             let scope_label = match scope {
                 problems::ProblemsScope::Workspace => tr("terminal-bottom-project"),
                 problems::ProblemsScope::CurrentFile => tr("terminal-bottom-current-file"),
             };
-            let header = tr_args(
+            let summary = tr_args(
                 "common-problems-summary",
                 &[
                     ("scope", ArgValue::Str(&scope_label)),
-                    ("errors", ArgValue::Int(counts_pair.errors as i64)),
-                    ("warnings", ArgValue::Int(counts_pair.warnings as i64)),
+                    ("errors", ArgValue::Int(counts.errors as i64)),
+                    ("warnings", ArgValue::Int(counts.warnings as i64)),
                 ],
             );
-            writer.text_styled(node.child(1), context.styles.text.title, &header);
-            if items.is_empty() {
-                let empty = tr("terminal-bottom-no-diagnostics");
-                writer.text_styled(node.child(2), context.styles.text.dim, &empty);
-            } else {
-                let mut panel_state = problems::ProblemsPanelState::new();
-                panel_state.scope = scope;
-                problems::emit_problems_panel(writer, context, &panel_state, items, None);
-            }
+            writer.text_styled(node.child(1), context.styles.text.dim, &summary);
+            let mut panel_state = problems::ProblemsPanelState::new();
+            panel_state.scope = scope;
+            problems::emit_problems_panel(writer, context, &panel_state, items, None);
         }
         PanelId::Output => emit_output_panel(writer, context, node),
         PanelId::Search => super::project::emit_search_panel(writer, context),
@@ -330,6 +342,10 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
 }
 
 /// Emits the real 6-channel `OutputHub` with `OutputChannel::Git` projected read-only from `GitConsoleLog`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "flat channel header plus bounded per-line output loop stays cohesive"
+)]
 fn emit_output_panel(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -347,7 +363,11 @@ fn emit_output_panel(
             text_button(
                 writer,
                 btn,
-                context.styles.shell.controls.button_for(channel.label(), active),
+                context
+                    .styles
+                    .shell
+                    .controls
+                    .button_for(channel.label(), active),
                 channel.label(),
                 if active {
                     context.styles.text.white
@@ -361,7 +381,11 @@ fn emit_output_panel(
         text_button(
             writer,
             header.child(20),
-            context.styles.shell.controls.button_for(&wrap_lbl, hub.word_wrap),
+            context
+                .styles
+                .shell
+                .controls
+                .button_for(&wrap_lbl, hub.word_wrap),
             &wrap_lbl,
             if hub.word_wrap {
                 context.styles.text.white
@@ -374,7 +398,11 @@ fn emit_output_panel(
         text_button(
             writer,
             header.child(21),
-            context.styles.shell.controls.button_for(&tail_lbl, hub.tail_lock),
+            context
+                .styles
+                .shell
+                .controls
+                .button_for(&tail_lbl, hub.tail_lock),
             &tail_lbl,
             if hub.tail_lock {
                 context.styles.text.white

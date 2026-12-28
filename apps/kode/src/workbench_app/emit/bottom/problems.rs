@@ -5,11 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use kode_core::i18n::ArgValue;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, key};
-use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::lsp::ProblemItemView;
 
 /// Scope mode of the Problems panel.
@@ -88,14 +87,6 @@ pub(crate) fn emit_problems_panel(
         writer.text_styled(root.child(2), context.styles.text.dim, &empty_msg);
         return;
     }
-    let counts = tr_args(
-        "statusbar-problems-counts",
-        &[
-            ("files", ArgValue::Int(grouped.len() as i64)),
-            ("items", ArgValue::Int(items.len() as i64)),
-        ],
-    );
-    writer.text_styled(root.child(3), context.styles.text.dim, &counts);
     let mut row_idx = 0_u64;
     for (file_path, file_items) in grouped {
         let group_node = root.child(100 + row_idx);
@@ -136,13 +127,21 @@ fn emit_problem_row(
         item.column,
     )));
     writer.a11y(SemanticRole::ListItem, &line_text);
-    writer.text_styled(node.child(1), sev_style, if item.is_error { "⊘" } else { "△" });
+    writer.text_styled(
+        node.child(1),
+        sev_style,
+        if item.is_error { "⊘" } else { "△" },
+    );
     writer.text_styled(node.child(2), context.styles.text.body, &line_text);
     if let Some(action) = quick_fix_action {
         writer.begin_container(node.child(3), context.styles.shell.git_diff.log_chip);
         writer.on_click(action);
         let quick_fix = tr("statusbar-problems-quick-fix");
-        writer.text_styled(node.child(3).child(1), context.styles.text.inherit_sm, &quick_fix);
+        writer.text_styled(
+            node.child(3).child(1),
+            context.styles.text.inherit_sm,
+            &quick_fix,
+        );
         writer.end();
     }
     writer.end();

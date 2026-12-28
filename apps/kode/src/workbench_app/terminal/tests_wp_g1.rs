@@ -16,8 +16,8 @@ use super::layout_state::{
     EDITOR_MIN_W_FOR_TERMINAL, RIGHT_TERMINAL_DEFAULT_W, RIGHT_TERMINAL_MIN_W, SplitAxis,
     SplitNode, TerminalDockPlacement, TerminalSplitTree, can_show_dual_dock,
 };
-use super::shell_escape::{RESIZE_SETTLE_MS, ShellEscapeKind, TerminalResizeDebouncer};
 use super::shell_escape::escape_path_for_shell;
+use super::shell_escape::{RESIZE_SETTLE_MS, ShellEscapeKind, TerminalResizeDebouncer};
 use super::style_runs::{
     STYLE_FLAG_BOLD, STYLE_FLAG_HYPERLINK, STYLE_FLAG_ITALIC, STYLE_FLAG_UNDERLINE,
     decode_row_cells_styled,
@@ -107,7 +107,11 @@ fn terminal_resize_settle_coalesces_storm() {
     let mut debouncer = TerminalResizeDebouncer::default();
     let t0 = Instant::now();
     for step in 0..20_u16 {
-        debouncer.record_resize(t0 + Duration::from_millis(u64::from(step) * 20), 80 + step, 24);
+        debouncer.record_resize(
+            t0 + Duration::from_millis(u64::from(step) * 20),
+            80 + step,
+            24,
+        );
         assert_eq!(
             debouncer.poll_due(t0 + Duration::from_millis(u64::from(step) * 20 + 50)),
             None
@@ -186,7 +190,10 @@ fn terminal_dual_dock_and_split_tree_invariants() {
     assert!((RIGHT_TERMINAL_MIN_W - 260.0).abs() < f32::EPSILON);
     assert!((EDITOR_MIN_W_FOR_TERMINAL - 320.0).abs() < f32::EPSILON);
     assert!((COMMAND_BLOCK_GUTTER_PX - 14.0).abs() < f32::EPSILON);
-    assert_eq!(TerminalDockPlacement::default(), TerminalDockPlacement::Bottom);
+    assert_eq!(
+        TerminalDockPlacement::default(),
+        TerminalDockPlacement::Bottom
+    );
     assert!(can_show_dual_dock(1280.0, 40.0, 4.0));
     assert!(!can_show_dual_dock(500.0, 40.0, 4.0));
 
@@ -214,4 +221,27 @@ fn terminal_context_menu_all_12_actions_wired() {
         TerminalContextAction::ALL[11].0,
         TerminalContextAction::KillSession
     );
+}
+
+#[test]
+fn terminal_resize_50x_forwards_exact_rows_and_cols_to_pty() {
+    let mut slot = TerminalSlot::new();
+    let id = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|error| panic!("loopback open failed: {error}"));
+    for step in 0..50_u16 {
+        let cols = 60 + step % 21;
+        let rows = 8 + step % 17;
+        slot.resize_active(cols, rows);
+        assert_eq!(
+            slot.desired_size(),
+            (cols, rows),
+            "desired size drift at step {step}"
+        );
+        assert_eq!(
+            slot.last_synced_resize(),
+            Some((id, cols, rows)),
+            "PTY resize not synced at step {step}"
+        );
+    }
 }
