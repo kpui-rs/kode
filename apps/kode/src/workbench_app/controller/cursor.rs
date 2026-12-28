@@ -26,7 +26,7 @@ impl KodeWorkbench {
         if let Some(tab) = self.active_tab() {
             state.offset = floor_utf8_boundary(tab.buffer(), state.offset.min(tab.buffer().len()))
                 .unwrap_or(0);
-            let max_scroll = tab.buffer().line_count().saturating_sub(1);
+            let max_scroll = self.active_display_row_count().saturating_sub(1);
             state.scroll_line = state.scroll_line.min(max_scroll);
             if !state.scroll_sub_line_px.is_finite() || state.scroll_sub_line_px < 0.0 {
                 state.scroll_sub_line_px = 0.0;
@@ -116,7 +116,7 @@ impl KodeWorkbench {
         let Some(view_id) = self.registry.active_view() else {
             return;
         };
-        let (clamped, coords, grapheme_col, line_count) = {
+        let (clamped, coords, grapheme_col, _line_count) = {
             let Some(tab) = self.active_tab() else {
                 return;
             };
@@ -127,6 +127,10 @@ impl KodeWorkbench {
             let g_col = grapheme_column_on_line(tab.buffer(), line_zero, clamped);
             (clamped, coords, g_col, tab.buffer().line_count())
         };
+        // Auto-expand any collapsed region hiding the caret so the caret never rests inside a fold.
+        self.unfold_line(coords.0.saturating_sub(1));
+        let caret_display = self.display_row_for_line(coords.0.saturating_sub(1));
+        let total_display = self.active_display_row_count();
         let mut state = self.view_states.get(&view_id).copied().unwrap_or_default();
         state.offset = clamped;
         state.preferred_col = preferred_col;
@@ -134,9 +138,9 @@ impl KodeWorkbench {
         self.cursor_column = coords.1;
         scroll_into_view(
             &mut state,
-            coords.0,
+            caret_display,
             grapheme_col,
-            line_count,
+            total_display,
             self.visible_lines,
             self.visible_cols,
         );
@@ -228,32 +232,54 @@ impl KodeWorkbench {
             current_state.clear_selection();
         }
         self.view_states.insert(view_id, current_state);
-        let (next_offset, next_preferred) = {
-            let Some(tab) = self.active_tab() else {
-                return;
-            };
-            let buffer = tab.buffer();
-            let current = current_state.offset;
-            if delta_line != 0 {
+        let (next_offset, next_preferred) = if delta_line != 0 {
+            // Phase 1: read the current physical line and preferred column (buffer borrow released).
+            let (cur_line, preferred) = {
+                let Some(tab) = self.active_tab() else {
+                    return;
+                };
+                let buffer = tab.buffer();
+                let current = current_state.offset;
                 let cur_line = buffer
                     .offset_to_line_col(ByteOffset(current))
                     .map_or(0, |pos| pos.line);
                 let preferred = current_state
                     .preferred_col
                     .unwrap_or_else(|| grapheme_column_on_line(buffer, cur_line, current));
-                let max_line = buffer.line_count().saturating_sub(1);
-                let target_line = if delta_line < 0 {
-                    cur_line.saturating_sub(delta_line.unsigned_abs())
+                (cur_line, preferred)
+            };
+            // Phase 2: step in display rows so a collapsed block is skipped as one row.
+            let target_line = {
+                let cur_display = self.display_row_for_line(cur_line);
+                let total_display = self.active_display_row_count();
+                let target_display = if delta_line < 0 {
+                    cur_display.saturating_sub(delta_line.unsigned_abs())
                 } else {
-                    cur_line.saturating_add(delta_line as u64).min(max_line)
+                    cur_display
+                        .saturating_add(delta_line as u64)
+                        .min(total_display.saturating_sub(1))
                 };
+                self.physical_line_for_display(target_display)
+            };
+            // Phase 3: resolve the byte offset on the target physical line.
+            let (target, _) = {
+                let Some(tab) = self.active_tab() else {
+                    return;
+                };
+                let buffer = tab.buffer();
                 let start = buffer
                     .line_to_offset(target_line)
                     .unwrap_or(ByteOffset::ZERO);
                 let line_end = line_end_offset(buffer, target_line, start.0);
-                let (target, _) = offset_at_grapheme_col(buffer, start.0, line_end, preferred);
-                (target, Some(preferred))
-            } else if delta_col < 0 {
+                offset_at_grapheme_col(buffer, start.0, line_end, preferred)
+            };
+            (target, Some(preferred))
+        } else {
+            let (current, buffer) = match self.active_tab() {
+                Some(tab) => (current_state.offset, tab.buffer()),
+                None => return,
+            };
+            if delta_col < 0 {
                 let mut offset = current;
                 for _ in 0..delta_col.unsigned_abs() {
                     if offset == 0 {
@@ -427,17 +453,20 @@ fn grapheme_column_on_line(buffer: &TextBuffer, line: u64, offset: u64) -> usize
 }
 
 /// Adjusts vertical and horizontal viewport offsets using measured editor dimensions.
+///
+/// `caret_display_row` is the caret's 0-based display row and `total_display_rows` counts the
+/// visible rows after collapsed folds, keeping scroll clamping consistent with the projection.
 fn scroll_into_view(
     state: &mut ViewCursorState,
-    line: u64,
+    caret_display_row: u64,
     grapheme_col_zero: usize,
-    line_count: u64,
+    total_display_rows: u64,
     visible_lines: u64,
     visible_cols: usize,
 ) {
     let lines = visible_lines.max(1);
     let cols = visible_cols.max(8);
-    let line_zero = line.saturating_sub(1);
+    let line_zero = caret_display_row;
     let mut moved = false;
     if line_zero < state.scroll_line {
         state.scroll_line = line_zero;
@@ -446,7 +475,7 @@ fn scroll_into_view(
         state.scroll_line = line_zero
             .saturating_add(1)
             .saturating_sub(lines)
-            .min(line_count.saturating_sub(1));
+            .min(total_display_rows.saturating_sub(1));
         moved = true;
     }
     if moved {

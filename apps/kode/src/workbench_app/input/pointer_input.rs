@@ -143,15 +143,13 @@ pub(super) fn handle_key_event_for_test(
 }
 
 /// Collects the currently visible 1-based physical line numbers for pointer hit resolution.
+///
+/// Uses the view's display-row mapping so rows after a collapsed block remain hit-testable
+/// instead of falling outside a contiguous physical line window.
 pub(super) fn visible_editor_line_numbers(state: &WorkbenchState) -> Vec<u64> {
     let Ok(controller) = state.controller.try_borrow() else {
         return Vec::new();
     };
-    let view_state = controller.active_view_state();
-    let total = controller.active_line_count();
-    let start = view_state.scroll_line.min(total.saturating_sub(1));
     let max_lines = controller.visible_lines_count().max(1);
-    (start..total.min(start.saturating_add(max_lines)))
-        .map(|idx| idx.saturating_add(1))
-        .collect()
+    controller.active_visible_line_numbers(max_lines)
 }

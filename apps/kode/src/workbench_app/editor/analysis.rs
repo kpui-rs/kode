@@ -299,14 +299,31 @@ impl EditorComposition {
                 .map(|(&view_id, _)| view_id)
                 .collect();
             for view_id in view_ids {
-                let anchors = self
+                // Preserve collapse only when the refreshed analysis still has a region with the
+                // same start anchor *and* original range; otherwise unfold so stale anchors can't
+                // hide a now-different block.
+                let prev_collapsed: Vec<(u64, u64)> = self
                     .view_folds
                     .get(&view_id)
-                    .map(|state| state.folding.collapsed_anchor_lines())
+                    .map(|state| {
+                        state
+                            .folding
+                            .regions()
+                            .iter()
+                            .filter(|region| region.is_collapsed())
+                            .map(|region| (region.start_line(), region.end_line()))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let mut next = base.clone();
-                for anchor in anchors {
-                    let _ = next.fold(anchor);
+                for (start, end) in prev_collapsed {
+                    if next
+                        .regions()
+                        .iter()
+                        .any(|region| region.start_line() == start && region.end_line() == end)
+                    {
+                        let _ = next.fold(start);
+                    }
                 }
                 if let Some(pending) = pending.as_ref()
                     && (pending.view_id.is_none() || pending.view_id == Some(view_id))

@@ -42,7 +42,7 @@ pub(crate) fn emit_from_context(
             tabs: primary_tabs_slice,
             active_path: &context.view.active_path,
             lines: &context.view.editor_lines,
-            total_lines: context.view.editor_total_lines,
+            total_lines: context.view.editor_display_rows,
             scroll_col: context.view.editor_scroll_col,
             cursor_line: context.view.cursor_line,
             has_document: context.view.has_active_document,

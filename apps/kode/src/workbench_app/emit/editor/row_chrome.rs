@@ -3,65 +3,31 @@
 
 //! Code-folding state projection, SVG chevron helper, caret grapheme snapping, and editor strips.
 
-#[cfg(test)]
-use std::collections::BTreeSet;
-
-#[cfg(test)]
 use kode_editor::FoldingMap;
 use kpui::prelude::{IconId, NodeKey, Route, SemanticRole, SlotWriter, StyleId};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
-use super::folding_minimap::{FoldRange, FoldState, detect_fold_ranges};
+use super::folding_minimap::FoldRange;
 use super::helpers::{emit_minimap, emit_scrollbar};
 use crate::workbench_app::emit::common::RenderContext;
 
-/// Builds document-line-indexed fold ranges from a full-document `FoldingMap` while retaining collapse anchors.
-#[cfg(test)]
+/// Projects 1-based emission ranges from a full-document `FoldingMap` (single fold source).
 #[must_use]
-pub(crate) fn build_doc_folds_from_map(
-    map: &FoldingMap,
-    collapsed_anchors: &BTreeSet<usize>,
-) -> (Vec<FoldRange>, FoldState) {
-    let ranges: Vec<FoldRange> = map
-        .regions()
+pub(crate) fn fold_ranges_from_map(map: &FoldingMap) -> Vec<FoldRange> {
+    map.regions()
         .iter()
-        .map(|r| FoldRange {
-            start_line: r.start_line().saturating_add(1) as usize,
-            end_line: r.end_line().saturating_add(1) as usize,
+        .map(|region| FoldRange {
+            start_line: region.start_line().saturating_add(1) as usize,
+            end_line: region.end_line().saturating_add(1) as usize,
+            collapsed: region.is_collapsed(),
         })
-        .collect();
-    let mut folds = FoldState::default();
-    for range in &ranges {
-        if collapsed_anchors.contains(&range.start_line) {
-            folds.toggle_range(range.start_line, range.end_line);
-        }
-    }
-    (ranges, folds)
+        .collect()
 }
 
-/// Builds document-line-indexed fold ranges and synced fold state for visible editor lines.
-///
-/// Preserves off-viewport collapsed regions stored on `W10State::editor_folds` so scrolling past
-/// the header of a long block keeps its fold range intact.
-pub(super) fn build_doc_folds(context: &RenderContext<'_>) -> (Vec<FoldRange>, FoldState) {
-    let lines = &context.view.editor_lines;
-    let text_refs: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
-    let base_line = lines.first().map_or(1, |l| l.number as usize);
-    let ranges: Vec<FoldRange> = detect_fold_ranges(&text_refs)
-        .into_iter()
-        .map(|r| FoldRange {
-            start_line: base_line.saturating_add(r.start_line),
-            end_line: base_line.saturating_add(r.end_line),
-        })
-        .collect();
-    let vis_end = base_line.saturating_add(lines.len().saturating_sub(1));
-    let mut folds = context
-        .w10
-        .and_then(|w| w.editor_folds.get(&context.view.active_path))
-        .cloned()
-        .unwrap_or_default();
-    folds.sync_visible_ranges(&ranges, base_line, vis_end);
-    (ranges, folds)
+/// Projects emission fold ranges from the active view's `FoldingMap`; it never scans source text.
+#[must_use]
+pub(super) fn collect_fold_ranges(context: &RenderContext<'_>) -> Vec<FoldRange> {
+    fold_ranges_from_map(&context.view.folding)
 }
 
 /// Input descriptor for emitting a `10.0px` SVG fold chevron button.
@@ -134,21 +100,21 @@ pub(super) fn emit_editor_chrome_strips(
         context.diff_toolbar,
         context.editor_font_tier.row_height_px,
     ) as usize;
-    let first_line = context
+    let first_physical = context
         .view
         .editor_lines
         .first()
-        .map_or(0, |line| line.number.saturating_sub(1) as usize);
-    let total_hint = (context.view.editor_total_lines as usize)
-        .max(first_line.saturating_add(context.view.editor_lines.len()));
-    if total_hint > visible_lines && visible_lines > 0 {
+        .map_or(0, |line| line.number.saturating_sub(1));
+    let first_row = context.view.folding.display_row(first_physical).unwrap_or(0) as usize;
+    let total_rows = context.view.editor_display_rows.max(1) as usize;
+    if total_rows > visible_lines && visible_lines > 0 {
         emit_scrollbar(
             writer,
             context,
             node.child(30),
-            first_line,
+            first_row,
             visible_lines,
-            total_hint,
+            total_rows,
         );
     }
 }
@@ -263,18 +229,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_doc_folds_from_map_preserves_collapse_anchors() {
-        let map = FoldingMap::from_lines(["fn demo() {", "    let a = 1;", "    let b = 2;", "}"]);
+    fn fold_ranges_from_map_projects_collapsed_ranges() {
+        let mut map = FoldingMap::from_lines(["fn demo() {", "    let a = 1;", "    let b = 2;", "}"]);
         assert!(!map.regions().is_empty());
-        let first_start = map.regions()[0].start_line().saturating_add(1) as usize;
-        let first_end = map.regions()[0].end_line().saturating_add(1) as usize;
-        let mut anchors = BTreeSet::new();
-        anchors.insert(first_start);
-        let (ranges, folds) = build_doc_folds_from_map(&map, &anchors);
-        assert_eq!(ranges[0].start_line, first_start);
-        assert_eq!(ranges[0].end_line, first_end);
-        assert!(folds.is_line_hidden(first_start + 1));
-        assert!(!folds.is_line_hidden(first_start));
+        let start = map.regions()[0].start_line().saturating_add(1) as usize;
+        let end = map.regions()[0].end_line().saturating_add(1) as usize;
+        let _ = map.fold(map.regions()[0].start_line());
+        let ranges = fold_ranges_from_map(&map);
+        assert_eq!(ranges[0].start_line, start);
+        assert_eq!(ranges[0].end_line, end);
+        assert!(ranges[0].collapsed);
     }
 
     #[test]

@@ -14,6 +14,8 @@ const VK_Z: u32 = 0x5A;
 const VK_OEM_4: u32 = 0xDB;
 const VK_OEM_5: u32 = 0xDC;
 const VK_OEM_6: u32 = 0xDD;
+const VK_OEM_PLUS: u32 = 0xBB;
+const VK_OEM_MINUS: u32 = 0xBD;
 
 /// Routes `Ctrl+Shift+{Z,\,L,J,U,[,]} ` and `Shift+Alt+A` editor shortcuts.
 pub(super) fn handle_advanced_chord(
@@ -38,21 +40,33 @@ pub(super) fn handle_advanced_chord(
                 }))
             }
             VK_OEM_4 => {
-                let handled = with_notice(state, |c| {
-                    let _ = c.fold_all_active();
+                Some(with_notice(state, |c| {
+                    let _ = c.apply_fold_command(
+                        crate::workbench_app::controller::fold_layout::FoldCommand::FoldAll,
+                    );
                     Ok(())
-                });
-                crate::workbench_app::messages::palette_edit_ops::sync_editor_folds_from_controller(state);
-                Some(handled)
+                }))
             }
             VK_OEM_6 => {
-                let handled = with_notice(state, |c| {
-                    let _ = c.unfold_all_active();
+                Some(with_notice(state, |c| {
+                    let _ = c.apply_fold_command(
+                        crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldAll,
+                    );
                     Ok(())
-                });
-                crate::workbench_app::messages::palette_edit_ops::sync_editor_folds_from_controller(state);
-                Some(handled)
+                }))
             }
+            VK_OEM_MINUS => Some(with_notice(state, |c| {
+                let _ = c.apply_fold_command(
+                    crate::workbench_app::controller::fold_layout::FoldCommand::FoldCurrent,
+                );
+                Ok(())
+            })),
+            VK_OEM_PLUS => Some(with_notice(state, |c| {
+                let _ = c.apply_fold_command(
+                    crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldCurrent,
+                );
+                Ok(())
+            })),
             VK_OEM_5 => {
                 state.shell.suppress_ctrl_char = Some('\\');
                 Some(with_notice(state, |c| {

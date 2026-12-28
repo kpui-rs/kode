@@ -92,7 +92,7 @@ pub(crate) fn handle_scrollbar_down(
         (
             vs.scroll_line,
             controller.visible_lines_count().max(1),
-            controller.active_line_count(),
+            controller.active_display_row_count(),
         )
     };
     let current_scroll_px =
