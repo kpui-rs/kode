@@ -4,11 +4,18 @@
 //! Executes the few menu actions that need more than a direct existing workbench route.
 
 use super::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::messages::reduce;
+use crate::workbench_app::messages::{WindowAction, reduce};
 use crate::workbench_app::shell_state::{ActiveInput, MenuBarAction, PopupKind};
 
 /// Closes the expanded menu bar unless the incoming message keeps it open.
 pub(super) fn sync_for_message(state: &mut WorkbenchState, message: &WorkbenchMsg) {
+    // Any pointer-driven command dismisses a lingering icon tooltip immediately.
+    if state.w10.tooltip.current_target().is_some() {
+        state.w10.tooltip.dismiss();
+    }
+    if matches!(message, WorkbenchMsg::WindowAction(WindowAction::Maximize)) {
+        state.shell.window_maximized = !state.shell.window_maximized;
+    }
     let keep = match message {
         WorkbenchMsg::TogglePopup(PopupKind::Menu) => true,
         WorkbenchMsg::TopMenuAction(raw) => {

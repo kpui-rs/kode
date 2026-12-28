@@ -54,6 +54,9 @@ pub(super) fn route_overlay_key(
         TopmostOverlay::StripeMenu if virtual_key == VK_ESCAPE => {
             super::super::chrome_shortcuts::dismiss_top_w10_overlay(state)
         }
+        TopmostOverlay::MenuPopup => {
+            super::super::topbar_menu_key::handle_menu_bar_key(state, virtual_key, modifiers)
+        }
         TopmostOverlay::LspCompletion | TopmostOverlay::LspSignature | TopmostOverlay::LspHover => {
             if is_passive_lsp(overlay) {
                 return route_without_overlay(state, virtual_key, exact, modifiers);

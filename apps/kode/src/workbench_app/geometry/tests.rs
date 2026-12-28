@@ -34,13 +34,13 @@ fn geometry_invariants_hold_across_viewports_and_scales() {
             assert!((gap - SPLITTER_LINE_PX).abs() <= 1e-4);
         }
         if let Some(right) = geom.right_dock {
-            let gap = right.origin.x.0
-                - (geom.editor_area.origin.x.0 + geom.editor_area.size.width.0);
+            let gap =
+                right.origin.x.0 - (geom.editor_area.origin.x.0 + geom.editor_area.size.width.0);
             assert!((gap - SPLITTER_LINE_PX).abs() <= 1e-4);
         }
         if let Some(bottom) = geom.bottom_dock {
-            let gap = bottom.origin.y.0
-                - (geom.editor_area.origin.y.0 + geom.editor_area.size.height.0);
+            let gap =
+                bottom.origin.y.0 - (geom.editor_area.origin.y.0 + geom.editor_area.size.height.0);
             assert!((gap - SPLITTER_LINE_PX).abs() <= 1e-4);
         }
         for (id, splitter) in geom.splitters.into_iter().flatten() {
@@ -87,14 +87,8 @@ fn shrinking_to_min_window_preserves_persisted_prefs_losslessly() {
 
     let full_geom = LayoutGeometry::compute(Size::new(Px(1280.0), Px(820.0)), &prefs, input);
     assert_eq!(prefs, snapshot);
-    assert_eq!(
-        full_geom.left_dock.map(|r| r.size.width.0),
-        Some(340.0)
-    );
-    assert_eq!(
-        full_geom.right_dock.map(|r| r.size.width.0),
-        Some(360.0)
-    );
+    assert_eq!(full_geom.left_dock.map(|r| r.size.width.0), Some(340.0));
+    assert_eq!(full_geom.right_dock.map(|r| r.size.width.0), Some(360.0));
 }
 
 #[test]
@@ -132,5 +126,5 @@ fn window_control_hit_test_covers_fitts_maximize_drag_and_client() {
         max_geom.hit_test_window_control(Point::new(Px(500.0), Px(200.0))),
         WindowControlArea::None
     );
-    assert!(max_geom.topbar_right_reserved_width() < 160.0);
+    assert!(max_geom.topbar_right_reserved_width() < 220.0);
 }

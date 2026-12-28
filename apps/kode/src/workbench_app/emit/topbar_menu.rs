@@ -3,15 +3,17 @@
 
 //! The expanding IDEA-style menu bar and its lightweight command dropdowns.
 
+mod availability;
 mod items;
 
 use kpui::prelude::{
     BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter,
 };
 
+use self::availability::unavailable_reason;
 use self::items::{MenuItemAction, menu_icon, menu_items};
 use crate::workbench_app::emit::common::{RenderContext, command_action, key};
-use crate::workbench_app::emit::overlays::context_menu::{AnchorSlot, emit_anchored_popup};
+use crate::workbench_app::geometry::TOP_BAR;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::{Command, WindowAction};
 use crate::workbench_app::shell_state::{DockArea, MenuBarAction, TopLevelMenu};
@@ -65,7 +67,7 @@ pub(crate) fn emit_topbar_bar(writer: &mut SlotWriter, context: &RenderContext<'
             writer.on_click(action);
             writer.on_pointer_enter(action);
             writer.a11y(SemanticRole::MenuItem, &label);
-            writer.text_styled(button.child(1), context.styles.text.body, &label);
+            writer.text_styled(button.child(1), menu_label_style(context), &label);
             writer.end();
         }
         if visible_count < TopLevelMenu::ALL.len() {
@@ -103,17 +105,37 @@ pub(crate) fn emit_dropdown(writer: &mut SlotWriter, context: &RenderContext<'_>
     }
     let scrim = key("kode/topbar/menu-bar/scrim");
     let menu_node = key("kode/popup/menu");
-    let slot = AnchorSlot::LeftCard(context.styles.shell.controls.popup_anchor_menu);
     let dismiss = command_action(context, Command::CloseOverlays);
-    emit_anchored_popup(writer, context, scrim, menu_node, slot, dismiss, |writer| {
-        if context.shell.menu_bar.overflow_open {
-            emit_overflow_items(writer, context, menu_node);
-        } else {
-            let selected = TopLevelMenu::from_index(context.shell.menu_bar.active_menu_index)
-                .unwrap_or(TopLevelMenu::File);
-            emit_selected_menu(writer, context, menu_node, selected);
-        }
-    });
+
+    // The backdrop starts below the 40px topbar so every top-level menu label stays
+    // hoverable and clickable while a dropdown is open (E0-008 root cause).  The card
+    // is a sibling overlay positioned by its own anchored style margins, not a child
+    // of the scrim, so it also cannot inherit the scrim's dismiss hit region.
+    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    if let Ok(over) = LayoutOverride::new_checked(
+        context.viewport.width.0,
+        (context.viewport.height.0 - TOP_BAR).max(0.0),
+        0.0,
+        TOP_BAR,
+        LayoutOverrideFlags::FIXED_W
+            | LayoutOverrideFlags::FIXED_H
+            | LayoutOverrideFlags::OVERLAY_OFFSET,
+    ) {
+        writer.set_layout_override(over);
+    }
+    writer.on_click(dismiss);
+    writer.end();
+
+    writer.begin_container(menu_node, context.styles.shell.controls.popup_anchor_menu);
+    writer.on_click(command_action(context, Command::Noop));
+    if context.shell.menu_bar.overflow_open {
+        emit_overflow_items(writer, context, menu_node);
+    } else {
+        let selected = TopLevelMenu::from_index(context.shell.menu_bar.active_menu_index)
+            .unwrap_or(TopLevelMenu::File);
+        emit_selected_menu(writer, context, menu_node, selected);
+    }
+    writer.end();
 }
 
 /// Emits the rightmost `»` button and its localized accessible name.
@@ -123,8 +145,17 @@ fn emit_overflow_button(writer: &mut SlotWriter, context: &RenderContext<'_>, no
     writer.on_click(context.routes.top_menu.bind(OVERFLOW_ACTION));
     let label = tr("menubar-overflow-a11y");
     writer.a11y(SemanticRole::Button, &label);
-    writer.text_static(node.child(1), context.styles.text.body, "»");
+    writer.text_static(node.child(1), menu_label_style(context), "»");
     writer.end();
+}
+
+/// Keeps focused menu labels on body ink and unfocused labels readable but dimmer.
+fn menu_label_style(context: &RenderContext<'_>) -> kpui::prelude::StyleId {
+    if context.shell.window_focused {
+        context.styles.text.body
+    } else {
+        context.styles.text.muted
+    }
 }
 
 /// Emits menu names hidden after the largest fitting leading run.
@@ -175,15 +206,21 @@ fn emit_selected_menu(
         } else {
             tr(entry.label_key)
         };
+        let reason = unavailable_reason(context, entry.action);
         writer.begin_container(row, context.styles.shell.controls.menu_item);
-        writer.on_click(bind_action(context, entry.action));
+        if reason.is_some() {
+            writer.set_disabled(true);
+        } else {
+            writer.on_click(bind_action(context, entry.action));
+        }
         writer.a11y(SemanticRole::MenuItem, &label);
         writer.icon_source(row.child(1), entry.icon.source(), context.styles.text.muted);
         writer.text_styled(row.child(2), context.styles.text.body, &label);
-        if !entry.shortcut.is_empty() {
+        let trailing = reason.as_deref().unwrap_or(entry.shortcut);
+        if !trailing.is_empty() {
             writer.begin_container(row.child(3), context.styles.shell.frame.spacer);
             writer.end();
-            writer.text_styled(row.child(4), context.styles.text.dim, entry.shortcut);
+            writer.text_styled(row.child(4), context.styles.text.dim, trailing);
         }
         writer.end();
     }
@@ -218,6 +255,10 @@ fn bind_action(context: &RenderContext<'_>, action: MenuItemAction) -> BoundActi
 }
 
 #[cfg(test)]
+#[path = "topbar_menu/tests_b3.rs"]
+mod b3_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -237,7 +278,10 @@ mod tests {
         assert_eq!(TopLevelMenu::ALL.len(), 7);
         for menu in TopLevelMenu::ALL {
             let entries = menu_items(menu);
-            assert!(!entries.is_empty(), "{menu:?} must expose at least one item");
+            assert!(
+                !entries.is_empty(),
+                "{menu:?} must expose at least one item"
+            );
             for entry in entries {
                 assert!(
                     !matches!(entry.action, MenuItemAction::Command(Command::Noop)),

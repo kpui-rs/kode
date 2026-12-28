@@ -93,6 +93,12 @@ fn register_topbar_pill(
             PaintOverride::new()
                 .with_background(ColorVal::literal(colors.active_surface))
                 .with_foreground(ColorVal::literal(colors.text_body)),
+        )
+        .with_rule(
+            StateMask::FOCUS_VISIBLE,
+            PaintOverride::new()
+                .with_background(ColorVal::literal(colors.active_surface))
+                .with_foreground(ColorVal::literal(colors.text_body)),
         );
     intern(
         setup,
@@ -100,7 +106,7 @@ fn register_topbar_pill(
             .with_layout(
                 row(
                     Sizing::FitContent,
-                    fixed(26.0),
+                    fixed(28.0),
                     Edges::new(Px(0.0), sp.s6(), Px(0.0), CONTROL_GAP),
                     AlignItems::Center,
                 )
@@ -109,7 +115,7 @@ fn register_topbar_pill(
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
-                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_foreground(ColorVal::literal(colors.text_body))
                     .with_corner_radii(Corners::all(rad.md()))
                     .with_font_size(FONT_TITLE),
             )
@@ -178,7 +184,7 @@ fn register_topbar_menu_button(
             .with_layout(
                 row(
                     fixed(TOPBAR_MENU_BUTTON_WIDTH_PX),
-                    fixed(26.0),
+                    fixed(28.0),
                     no_padding(),
                     AlignItems::Center,
                 )

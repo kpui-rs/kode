@@ -9,9 +9,21 @@ fn topbar_hit_test_regions_declare_drag_maximize_and_close_fitts() {
     let scale =
         ScaleFactor::new(1.5).unwrap_or_else(|error| panic!("valid 1.5x scale rejected: {error}"));
     let regions = topbar_hit_test_regions(Size::new(Px(1280.0), Px(820.0)), scale, true);
-    assert!(regions.iter().any(|(_, area)| *area == WindowControlArea::Drag));
-    assert!(regions.iter().any(|(_, area)| *area == WindowControlArea::Minimize));
-    assert!(regions.iter().any(|(_, area)| *area == WindowControlArea::Maximize));
+    assert!(
+        regions
+            .iter()
+            .any(|(_, area)| *area == WindowControlArea::Drag)
+    );
+    assert!(
+        regions
+            .iter()
+            .any(|(_, area)| *area == WindowControlArea::Minimize)
+    );
+    assert!(
+        regions
+            .iter()
+            .any(|(_, area)| *area == WindowControlArea::Maximize)
+    );
     let close = regions
         .iter()
         .find(|(_, area)| *area == WindowControlArea::Close)
@@ -19,6 +31,24 @@ fn topbar_hit_test_regions_declare_drag_maximize_and_close_fitts() {
         .unwrap_or_else(|| panic!("expected Close region"));
     assert_eq!(close.origin.x.0 + close.size.width.0, 1920);
     assert_eq!(close.origin.y.0, 0);
+}
+
+#[test]
+fn topbar_caption_and_icon_hits_match_emitted_sizes_within_one_physical_pixel() {
+    for scale in [1.0_f64, 1.25, 1.5] {
+        let sf = ScaleFactor::new(scale).unwrap_or_else(|error| panic!("scale {scale}: {error}"));
+        let regions = topbar_hit_test_regions(Size::new(Px(1280.0), Px(820.0)), sf, false);
+        for index in [4_usize, 5, 6] {
+            let rect = regions[index].0;
+            assert!((f64::from(rect.size.width.0) - (46.0 * scale).round()).abs() <= 1.0);
+            assert!((f64::from(rect.size.height.0) - (40.0 * scale).round()).abs() <= 1.0);
+        }
+        for index in [2_usize, 3] {
+            let rect = regions[index].0;
+            assert!((f64::from(rect.size.width.0) - (28.0 * scale).round()).abs() <= 1.0);
+            assert!((f64::from(rect.size.height.0) - (28.0 * scale).round()).abs() <= 1.0);
+        }
+    }
 }
 
 #[test]
@@ -90,10 +120,7 @@ impl PlatformHost for OriginClockPlatform {
         Ok(())
     }
 
-    fn apply(
-        &mut self,
-        _command: kpui::platform::PlatformCommand,
-    ) -> Result<(), PlatformError> {
+    fn apply(&mut self, _command: kpui::platform::PlatformCommand) -> Result<(), PlatformError> {
         Ok(())
     }
 
@@ -231,10 +258,16 @@ fn declarative_chrome_survives_resize_and_dpi_until_the_next_frame() {
         WindowControlArea::Maximize,
         WindowControlArea::Close,
     ] {
-        assert!(published.iter().any(|(_, area)| *area == expected), "missing {expected:?}");
+        assert!(
+            published.iter().any(|(_, area)| *area == expected),
+            "missing {expected:?}"
+        );
     }
-    let drag = published.iter().find(|(_, area)| *area == WindowControlArea::Drag)
-        .map(|(rect, _)| rect).unwrap_or_else(|| panic!("missing drag geometry"));
+    let drag = published
+        .iter()
+        .find(|(_, area)| *area == WindowControlArea::Drag)
+        .map(|(rect, _)| rect)
+        .unwrap_or_else(|| panic!("missing drag geometry"));
     assert!(drag.size.width.0 > 0 && drag.size.height.0 > 0);
     let small = Size::new(Px(800.0), Px(600.0));
     let scale = ScaleFactor::new(1.5).unwrap_or_else(|error| panic!("invalid scale: {error}"));
@@ -244,9 +277,16 @@ fn declarative_chrome_survives_resize_and_dpi_until_the_next_frame() {
     host.handle_scale_factor_changed(scale)
         .unwrap_or_else(|error| panic!("scale change failed: {error}"));
     assert_eq!(host.inner.published, published);
-    session.runtime.rebuild_frame().unwrap_or_else(|error| panic!("frame failed: {error}"));
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|error| panic!("frame failed: {error}"));
     let updated = &session.runtime.host().inner.published;
-    assert!(updated.iter().any(|(_, area)| *area == WindowControlArea::Drag));
+    assert!(
+        updated
+            .iter()
+            .any(|(_, area)| *area == WindowControlArea::Drag)
+    );
     assert_ne!(*updated, published);
 }
 
@@ -279,13 +319,11 @@ fn statusbar_and_stripes_emit_real_layout_and_active_white_icon_at_1280x820() {
         .committed_scope_slots(session.scope)
         .unwrap_or_else(|| panic!("missing root scope slots"));
     // Right stripe top zone must host both Outline and Notifications; bottom zone empty.
-    assert!(
-        slots
-            .iter()
-            .any(|slot| slot.key == kpui::prelude::NodeKey::from_str("kode/panel").child(
-                crate::workbench_app::shell_state::PanelId::Notifications.raw()
-            ))
-    );
+    assert!(slots.iter().any(|slot| {
+        slot.key
+            == kpui::prelude::NodeKey::from_str("kode/panel")
+                .child(crate::workbench_app::shell_state::PanelId::Notifications.raw())
+    }));
     // Statusbar right group must be emitted with fixed-width cursor/indent/eol/encoding pills.
     assert!(
         slots

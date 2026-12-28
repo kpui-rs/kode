@@ -115,6 +115,8 @@ pub(crate) struct ShellState {
     pub(crate) viewport_width: f32,
     pub(crate) viewport_height: f32,
     pub(crate) window_focused: bool,
+    /// Last known native maximize state used to swap the caption glyph to Restore.
+    pub(crate) window_maximized: bool,
     pub(crate) editor_scroll_line: u64,
     pub(crate) search_query: String,
     pub(crate) search_case_sensitive: bool,
@@ -195,6 +197,7 @@ impl Default for ShellState {
             viewport_width: 1280.0,
             viewport_height: 820.0,
             window_focused: true,
+            window_maximized: false,
             editor_scroll_line: 0,
             search_query: String::new(),
             search_case_sensitive: false,

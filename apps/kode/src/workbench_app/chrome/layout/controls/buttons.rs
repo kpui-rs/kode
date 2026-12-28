@@ -10,7 +10,7 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle, VariantSet};
 use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 
-use super::super::super::tokens::{self, FONT_BADGE, CONTROL_GAP, PANEL_INSET};
+use super::super::super::tokens::{self, CONTROL_GAP, FONT_BADGE, PANEL_INSET};
 use super::super::super::{card, fixed, grow, intern, no_padding, row};
 use super::super::BUTTON_WIDTH_TIERS;
 use crate::workbench_app::geometry::WIN_BTN;
@@ -197,6 +197,12 @@ fn register_chrome_buttons(
             PaintOverride::new()
                 .with_background(ColorVal::literal(colors.close_hover))
                 .with_foreground(ColorVal::literal(Color::WHITE)),
+        )
+        .with_rule(
+            StateMask::FOCUS_VISIBLE,
+            PaintOverride::new()
+                .with_background(ColorVal::literal(colors.active_surface))
+                .with_foreground(ColorVal::literal(colors.text_body)),
         );
     Ok((
         hover_box_style(
@@ -291,7 +297,14 @@ fn menu_item_style(
                         PaintOverride::new()
                             .with_background(ColorVal::literal(colors.accent_soft))
                             .with_foreground(ColorVal::literal(colors.text_body)),
-                    ),
+                    )
+                    .with_rule(
+                        StateMask::FOCUS_VISIBLE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_row))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(StateMask::DISABLED, PaintOverride::new().with_opacity(0.45)),
             )
             .with_cursor(CursorIcon::Pointer)
             .with_transition(TransitionSpec::micro()),
@@ -330,6 +343,12 @@ fn hover_icon_style(
                     )
                     .with_rule(
                         StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::FOCUS_VISIBLE,
                         PaintOverride::new()
                             .with_background(ColorVal::literal(colors.active_surface))
                             .with_foreground(ColorVal::literal(colors.text_body)),
@@ -380,6 +399,12 @@ fn hover_box_style(
                         StateMask::ACTIVE,
                         PaintOverride::new()
                             .with_background(ColorVal::literal(colors.active_surface))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::FOCUS_VISIBLE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_row))
                             .with_foreground(ColorVal::literal(colors.text_body)),
                     ),
             )
