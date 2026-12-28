@@ -1,195 +1,370 @@
 // @author kongweiguang
+#![deny(unsafe_code)]
 
-//! Lazy Helix-style `grammars/<lang>.dll` bridge with bounded per-buffer incremental `TsDocument`
-//! caching so multi-line edits reuse `ts_tree_edit` instead of spawning a parser per line.
+//! Worker-thread-only Tree-sitter registry, per-document incremental trees, and chunked queries.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::AtomicBool;
 
-use kode_editor::{
-    GrammarStatus, HighlightSpan, Language, MAX_QUERY_RANGE_BYTES, TsDocument, TsGrammarRegistry,
-    TsInputEdit, TsPoint,
-};
+use kode_core::services::DocumentId;
+use kode_editor::{GrammarStatus, Language, TsDocument, TsGrammarRegistry, TsInputEdit, TsPoint};
 
-const MAX_CACHED_TS_DOCS: usize = 8;
-const MAX_CACHED_TS_BYTES: usize = 4 * 1024 * 1024;
+mod chunk;
 
-struct CachedTsDoc {
-    lang_id: &'static str,
+use self::chunk::{LineIndex, build_chunk, query_spans_chunked};
+use super::highlight::{HighlightChunk, MAX_SYNTAX_DOCUMENT_BYTES, SyntaxHighlightJob};
+use super::publish_ts_ready;
+
+/// Maximum retained per-document syntax trees on the worker thread.
+const MAX_RETAINED_DOCS: usize = 4;
+/// Maximum retained source bytes across all worker-owned syntax trees.
+const MAX_RETAINED_BYTES: usize = 8 * 1024 * 1024;
+
+/// External `grammars/` and `.scm` query locations for one worker-owned Tree-sitter registry.
+#[derive(Clone, Debug)]
+pub(crate) struct SyntaxEngineConfig {
+    pub(crate) grammars_dir: PathBuf,
+    pub(crate) queries_dir: PathBuf,
+}
+
+impl SyntaxEngineConfig {
+    /// Creates an explicit configuration used by tests and isolated launchers.
+    #[cfg(test)]
+    pub(crate) fn new(grammars_dir: impl Into<PathBuf>, queries_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            grammars_dir: grammars_dir.into(),
+            queries_dir: queries_dir.into(),
+        }
+    }
+
+    /// Resolves the production layout next to the running executable.
+    pub(crate) fn default_dirs() -> Self {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let grammars_dir = exe_dir.join("grammars");
+        let external_queries = exe_dir.join("queries");
+        let queries_dir = if external_queries.is_dir() {
+            external_queries
+        } else {
+            exe_dir.join("assets").join("queries")
+        };
+        Self {
+            grammars_dir,
+            queries_dir,
+        }
+    }
+}
+
+struct RetainedDocument {
+    ts_lang_id: &'static str,
     source: String,
+    revision: u64,
     doc: TsDocument,
     last_used: u64,
 }
 
-#[derive(Default)]
-struct TsDocCache {
-    docs: BTreeMap<String, CachedTsDoc>,
+/// Single-thread-owned Tree-sitter registry and bounded per-document tree cache.
+pub(crate) struct TreeSitterWorker {
+    registry: TsGrammarRegistry,
+    docs: BTreeMap<DocumentId, RetainedDocument>,
     tick: u64,
     total_bytes: usize,
 }
 
-impl TsDocCache {
-    fn highlight_window(
+impl TreeSitterWorker {
+    /// Constructs the registry lazily; no DLL is loaded until the first matching job.
+    pub(crate) fn new(config: SyntaxEngineConfig) -> Self {
+        Self {
+            registry: TsGrammarRegistry::new(config.grammars_dir, config.queries_dir),
+            docs: BTreeMap::new(),
+            tick: 0,
+            total_bytes: 0,
+        }
+    }
+
+    /// Processes one syntax job entirely on the worker thread.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One worker pass handles readiness, incremental parse, range clamping, and chunked queries"
+    )]
+    pub(crate) fn process(
         &mut self,
-        registry: &mut TsGrammarRegistry,
-        path: &str,
-        lang_id: &'static str,
-        lines: &[String],
-    ) -> Option<Vec<Vec<HighlightSpan>>> {
-        if !matches!(registry.ensure_loaded(lang_id), GrammarStatus::Ready { .. }) {
-            return None;
+        job: &SyntaxHighlightJob,
+        source: &str,
+        cancel: &AtomicBool,
+    ) -> Vec<HighlightChunk> {
+        if is_cancelled(cancel) {
+            return Vec::new();
         }
-        let grammar = registry.grammar(lang_id)?;
-        let mut full = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
-        let mut line_starts = Vec::with_capacity(lines.len());
-        for line in lines {
-            line_starts.push(full.len());
-            full.push_str(line);
-            full.push('\n');
-        }
-        if full.len() > MAX_CACHED_TS_BYTES {
-            return None;
+        let Some(language) = Language::from_path(&job.path) else {
+            return fallback_chunks(job);
+        };
+        let Some(ts_lang_id) = treesitter_lang_id(language) else {
+            self.drop_document(job.document_id);
+            publish_ts_ready(language, false);
+            return fallback_chunks(job);
+        };
+        let status = self.registry.ensure_loaded(ts_lang_id).clone();
+        let ready = matches!(status, GrammarStatus::Ready { .. });
+        publish_ts_ready(language, ready);
+        if !ready || source.len() as u64 > MAX_SYNTAX_DOCUMENT_BYTES {
+            self.drop_document(job.document_id);
+            return fallback_chunks(job);
         }
         self.tick = self.tick.saturating_add(1);
         let tick = self.tick;
-        let entry = if let Some(existing) = self.docs.get_mut(path)
-            && existing.lang_id == lang_id
-        {
-            if existing.source != full {
-                let edit = compute_single_edit(&existing.source, &full);
-                existing.doc.edit(edit);
-                if !existing.doc.parse(&full) {
-                    return None;
-                }
-                self.total_bytes = self
-                    .total_bytes
-                    .saturating_sub(existing.source.len())
-                    .saturating_add(full.len());
-                existing.source = full;
+        let already_current = self.docs.get(&job.document_id).is_some_and(|existing| {
+            existing.ts_lang_id == ts_lang_id
+                && existing.revision == job.revision
+                && existing.source == source
+        });
+        if !already_current {
+            let applied = self.apply_incremental(job, source, ts_lang_id, tick);
+            if !applied && !self.full_parse(job, source, ts_lang_id, tick) {
+                return fallback_chunks(job);
             }
+        } else if let Some(existing) = self.docs.get_mut(&job.document_id) {
             existing.last_used = tick;
-            existing
-        } else {
-            self.evict_for(path, full.len());
-            let mut doc = grammar.new_document()?;
-            if !doc.parse(&full) {
-                return None;
-            }
-            self.total_bytes = self.total_bytes.saturating_add(full.len());
-            self.docs.insert(
-                path.to_owned(),
-                CachedTsDoc {
-                    lang_id,
-                    source: full,
-                    doc,
-                    last_used: tick,
-                },
-            );
-            self.docs.get_mut(path)?
+        }
+        if is_cancelled(cancel) {
+            return Vec::new();
+        }
+        let line_index = LineIndex::new(source);
+        let mut chunks = Vec::with_capacity(job.ranges.len());
+        let Self { registry, docs, .. } = self;
+        let Some(retained) = docs.get(&job.document_id) else {
+            return fallback_chunks(job);
         };
-        let query_end = entry.source.len().min(MAX_QUERY_RANGE_BYTES);
-        let spans =
-            registry.query_spans_with_injections(lang_id, &entry.doc, &entry.source, 0, query_end);
-        Some(slice_spans_to_lines(&spans, &line_starts, lines))
+        for range in &job.ranges {
+            let line_count = line_index.line_count();
+            let start = range.start_line.min(line_count);
+            let end = range.end_line.min(line_count).max(start);
+            if start >= end {
+                chunks.push(HighlightChunk::fallback(
+                    job.document_id,
+                    job.revision,
+                    start,
+                    start,
+                ));
+                continue;
+            }
+            let byte_start = line_index.starts[start as usize];
+            let byte_end = if end as usize >= line_count as usize {
+                source.len()
+            } else {
+                line_index.starts[end as usize]
+            };
+            let spans = query_spans_chunked(
+                registry,
+                ts_lang_id,
+                &retained.doc,
+                source,
+                byte_start,
+                byte_end,
+            );
+            if is_cancelled(cancel) {
+                return Vec::new();
+            }
+            chunks.push(build_chunk(
+                job,
+                source,
+                language,
+                &line_index,
+                start,
+                end,
+                &spans,
+            ));
+        }
+        chunks
     }
 
-    fn evict_for(&mut self, incoming_path: &str, incoming_bytes: usize) {
-        if let Some(prev) = self.docs.remove(incoming_path) {
-            self.total_bytes = self.total_bytes.saturating_sub(prev.source.len());
-        }
-        while self.docs.len() >= MAX_CACHED_TS_DOCS
-            || (self.total_bytes.saturating_add(incoming_bytes) > MAX_CACHED_TS_BYTES
-                && !self.docs.is_empty())
+    fn apply_incremental(
+        &mut self,
+        job: &SyntaxHighlightJob,
+        source: &str,
+        ts_lang_id: &'static str,
+        tick: u64,
+    ) -> bool {
+        let Some(existing) = self.docs.get_mut(&job.document_id) else {
+            return false;
+        };
+        if existing.ts_lang_id != ts_lang_id
+            || existing.revision != job.base_revision
+            || job.deltas.len() != 1
         {
-            let oldest = self
+            return false;
+        }
+        let delta = job.deltas[0];
+        let Ok(start) = usize::try_from(delta.old_start_byte) else {
+            return false;
+        };
+        let Ok(old_end) = usize::try_from(delta.old_end_byte) else {
+            return false;
+        };
+        let Ok(new_end) = usize::try_from(delta.new_end_byte) else {
+            return false;
+        };
+        let old_source = &existing.source;
+        if start > old_end
+            || old_end > old_source.len()
+            || new_end < start
+            || new_end > source.len()
+        {
+            return false;
+        }
+        if !old_source.is_char_boundary(start)
+            || !old_source.is_char_boundary(old_end)
+            || !source.is_char_boundary(start)
+            || !source.is_char_boundary(new_end)
+        {
+            return false;
+        }
+        let removed = old_end.saturating_sub(start);
+        let inserted = new_end.saturating_sub(start);
+        if source.len()
+            != old_source
+                .len()
+                .saturating_sub(removed)
+                .saturating_add(inserted)
+        {
+            return false;
+        }
+        if old_source.as_bytes()[..start] != source.as_bytes()[..start]
+            || old_source.as_bytes()[old_end..] != source.as_bytes()[new_end..]
+        {
+            return false;
+        }
+        let edit = TsInputEdit {
+            start_byte: delta.old_start_byte as u32,
+            old_end_byte: delta.old_end_byte as u32,
+            new_end_byte: delta.new_end_byte as u32,
+            start_point: byte_to_point(&old_source.as_bytes()[..start]),
+            old_end_point: byte_to_point(&old_source.as_bytes()[..old_end]),
+            new_end_point: byte_to_point(&source.as_bytes()[..new_end]),
+        };
+        existing.doc.edit(edit);
+        if !existing.doc.parse(source) {
+            return false;
+        }
+        let old_len = existing.source.len();
+        existing.source = source.to_owned();
+        existing.revision = job.revision;
+        existing.last_used = tick;
+        self.total_bytes = self
+            .total_bytes
+            .saturating_sub(old_len)
+            .saturating_add(source.len());
+        self.evict_retained(job.document_id);
+        true
+    }
+
+    fn full_parse(
+        &mut self,
+        job: &SyntaxHighlightJob,
+        source: &str,
+        ts_lang_id: &'static str,
+        tick: u64,
+    ) -> bool {
+        let Some(mut doc) = self
+            .registry
+            .grammar(ts_lang_id)
+            .and_then(|grammar| grammar.new_document())
+        else {
+            self.drop_document(job.document_id);
+            return false;
+        };
+        if !doc.parse(source) {
+            self.drop_document(job.document_id);
+            return false;
+        }
+        self.drop_document(job.document_id);
+        self.total_bytes = self.total_bytes.saturating_add(source.len());
+        self.docs.insert(
+            job.document_id,
+            RetainedDocument {
+                ts_lang_id,
+                source: source.to_owned(),
+                revision: job.revision,
+                doc,
+                last_used: tick,
+            },
+        );
+        self.evict_retained(job.document_id);
+        true
+    }
+
+    fn drop_document(&mut self, document_id: DocumentId) {
+        if let Some(removed) = self.docs.remove(&document_id) {
+            self.total_bytes = self.total_bytes.saturating_sub(removed.source.len());
+        }
+    }
+
+    fn evict_retained(&mut self, keep: DocumentId) {
+        while self.docs.len() > MAX_RETAINED_DOCS || self.total_bytes > MAX_RETAINED_BYTES {
+            let victim = self
                 .docs
                 .iter()
-                .min_by_key(|(_, doc)| doc.last_used)
-                .map(|(k, _)| k.clone());
-            let Some(key) = oldest else { break };
-            if let Some(removed) = self.docs.remove(&key) {
-                self.total_bytes = self.total_bytes.saturating_sub(removed.source.len());
-            }
+                .filter(|(document_id, _)| **document_id != keep)
+                .min_by_key(|(_, retained)| retained.last_used)
+                .map(|(document_id, _)| *document_id);
+            let Some(victim) = victim else {
+                break;
+            };
+            self.drop_document(victim);
         }
     }
+
+    /// Returns retained document count for lifecycle assertions.
+    #[cfg(test)]
+    pub(crate) fn retained_count(&self) -> usize {
+        self.docs.len()
+    }
+
+    /// Returns retained source bytes for budget assertions.
+    #[cfg(test)]
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.total_bytes
+    }
 }
 
-struct SharedState {
-    registry: TsGrammarRegistry,
-    cache: TsDocCache,
+fn is_cancelled(cancel: &AtomicBool) -> bool {
+    cancel.load(std::sync::atomic::Ordering::Acquire)
 }
 
-fn shared_state() -> &'static Mutex<SharedState> {
-    static STATE: OnceLock<Mutex<SharedState>> = OnceLock::new();
-    STATE.get_or_init(|| {
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from("."));
-        let grammars = exe_dir.join("grammars");
-        let queries = {
-            let external = exe_dir.join("queries");
-            if external.is_dir() {
-                external
-            } else {
-                exe_dir.join("assets").join("queries")
-            }
-        };
-        Mutex::new(SharedState {
-            registry: TsGrammarRegistry::new(grammars, queries),
-            cache: TsDocCache::default(),
+fn fallback_chunks(job: &SyntaxHighlightJob) -> Vec<HighlightChunk> {
+    job.ranges
+        .iter()
+        .map(|range| {
+            HighlightChunk::fallback(
+                job.document_id,
+                job.revision,
+                range.start_line,
+                range.end_line,
+            )
         })
-    })
+        .collect()
 }
 
-/// Incrementally highlights a multi-line window using a cached per-buffer `TsDocument`.
-pub(super) fn highlight_window(
-    path: &str,
-    lang: Language,
-    lines: &[String],
-) -> Option<Vec<Vec<HighlightSpan>>> {
-    let ts_id = treesitter_lang_id(lang)?;
-    let mut state = shared_state().lock().ok()?;
-    let SharedState { registry, cache } = &mut *state;
-    cache.highlight_window(registry, path, ts_id, lines)
-}
-
-/// Highlights one standalone line via the shared `TsGrammarRegistry` when its DLL is ready.
-///
-/// Shares `shared_state()` with `highlight_window` so grammar DLLs are never loaded twice.
-pub(super) fn highlight_line(lang: Language, line: &str) -> Option<Vec<HighlightSpan>> {
-    let ts_id = treesitter_lang_id(lang)?;
-    let mut state = shared_state().lock().ok()?;
-    if !matches!(
-        state.registry.ensure_loaded(ts_id),
-        GrammarStatus::Ready { .. }
-    ) {
-        return None;
+fn byte_to_point(bytes: &[u8]) -> TsPoint {
+    let mut row = 0_u32;
+    let mut last_newline = 0_usize;
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'\n' {
+            row = row.saturating_add(1);
+            last_newline = index.saturating_add(1);
+        }
     }
-    let mut doc = state.registry.grammar(ts_id)?.new_document()?;
-    if !doc.parse(line) {
-        return None;
+    TsPoint {
+        row,
+        column: bytes.len().saturating_sub(last_newline) as u32,
     }
-    Some(state.registry.query_spans_with_injections(ts_id, &doc, line, 0, line.len()))
 }
 
-/// Returns whether an ABI-validated external grammar DLL is active for `lang`.
-pub(super) fn is_ready_for(lang: Language) -> bool {
-    let Some(ts_id) = treesitter_lang_id(lang) else {
-        return false;
-    };
-    let Ok(mut state) = shared_state().try_lock() else {
-        return false;
-    };
-    matches!(
-        state.registry.ensure_loaded(ts_id),
-        GrammarStatus::Ready { .. }
-    )
-}
-
-/// Returns the canonical `grammars/<id>.dll` stem for the 10 first-batch languages.
-pub(super) const fn treesitter_lang_id(lang: Language) -> Option<&'static str> {
+/// Returns the canonical `grammars/<id>.dll` stem for supported external grammars.
+pub(crate) const fn treesitter_lang_id(lang: Language) -> Option<&'static str> {
     match lang {
         Language::Rust => Some("rust"),
         Language::Toml => Some("toml"),
@@ -197,104 +372,11 @@ pub(super) const fn treesitter_lang_id(lang: Language) -> Option<&'static str> {
         Language::Markdown => Some("markdown"),
         Language::TypeScript => Some("typescript"),
         Language::Python => Some("python"),
+        Language::Java => Some("java"),
         Language::C => Some("c"),
         Language::Shell => Some("bash"),
         Language::Yaml => Some("yaml"),
         Language::Html => Some("html"),
         _ => None,
-    }
-}
-
-fn compute_single_edit(old: &str, new: &str) -> TsInputEdit {
-    let old_b = old.as_bytes();
-    let new_b = new.as_bytes();
-    let mut prefix = 0usize;
-    let min_len = old_b.len().min(new_b.len());
-    while prefix < min_len && old_b[prefix] == new_b[prefix] {
-        prefix += 1;
-    }
-    let mut old_end = old_b.len();
-    let mut new_end = new_b.len();
-    while old_end > prefix && new_end > prefix && old_b[old_end - 1] == new_b[new_end - 1] {
-        old_end -= 1;
-        new_end -= 1;
-    }
-    TsInputEdit {
-        start_byte: prefix as u32,
-        old_end_byte: old_end as u32,
-        new_end_byte: new_end as u32,
-        start_point: byte_to_point(&old_b[..prefix]),
-        old_end_point: byte_to_point(&old_b[..old_end]),
-        new_end_point: byte_to_point(&new_b[..new_end]),
-    }
-}
-
-fn byte_to_point(bytes: &[u8]) -> TsPoint {
-    let mut row = 0u32;
-    let mut last_nl = 0usize;
-    for (idx, &b) in bytes.iter().enumerate() {
-        if b == b'\n' {
-            row += 1;
-            last_nl = idx + 1;
-        }
-    }
-    TsPoint {
-        row,
-        column: (bytes.len() - last_nl) as u32,
-    }
-}
-
-fn slice_spans_to_lines(
-    spans: &[HighlightSpan],
-    line_starts: &[usize],
-    lines: &[String],
-) -> Vec<Vec<HighlightSpan>> {
-    let mut per_line = vec![Vec::new(); lines.len()];
-    for span in spans {
-        let s = span.start_byte as usize;
-        let e = span.end_byte as usize;
-        let first = line_starts.partition_point(|&start| start <= s).saturating_sub(1);
-        for (idx, line) in lines.iter().enumerate().skip(first) {
-            let ls = line_starts[idx];
-            let le = ls + line.len();
-            if ls >= e {
-                break;
-            }
-            let cs = s.max(ls);
-            let ce = e.min(le);
-            if ce > cs {
-                per_line[idx].push(HighlightSpan::new(
-                    (cs - ls) as u32,
-                    (ce - ls) as u32,
-                    span.token_kind,
-                    span.flags,
-                ));
-            }
-        }
-    }
-    per_line
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn single_edit_computes_exact_byte_and_point_delta() {
-        let edit = compute_single_edit("fn main() {\n    let x = 1;\n}\n", "fn main() {\n    let x = 42;\n}\n");
-        assert_eq!(edit.start_byte, 24);
-        assert_eq!(edit.old_end_byte, 25);
-        assert_eq!(edit.new_end_byte, 26);
-        assert_eq!(edit.start_point, TsPoint { row: 1, column: 12 });
-    }
-
-    #[test]
-    fn slice_spans_splits_multiline_comment_cleanly() {
-        let lines = vec!["/* a".to_owned(), "b */".to_owned()];
-        let starts = [0usize, 5usize];
-        let spans = [HighlightSpan::new(0, 9, kode_editor::TOKEN_COMMENT, 0)];
-        let sliced = slice_spans_to_lines(&spans, &starts, &lines);
-        assert_eq!(sliced[0], vec![HighlightSpan::new(0, 4, kode_editor::TOKEN_COMMENT, 0)]);
-        assert_eq!(sliced[1], vec![HighlightSpan::new(0, 4, kode_editor::TOKEN_COMMENT, 0)]);
     }
 }

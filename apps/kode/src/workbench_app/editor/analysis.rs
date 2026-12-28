@@ -4,6 +4,7 @@
 //! Incremental edit-delta projection and background analysis polling.
 
 mod cache;
+mod highlight;
 
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,18 @@ impl EditorComposition {
         content_generation: u64,
         new_total_lines: u64,
     ) {
+        if deltas.is_empty() {
+            self.highlight_cache
+                .borrow_mut()
+                .reset_document(document_id, document_revision);
+        } else {
+            self.highlight_cache.borrow_mut().apply_edit_deltas(
+                document_id,
+                deltas,
+                document_revision,
+                new_total_lines,
+            );
+        }
         if let Some(state) = self.analyses.get_mut(&document_id) {
             for delta in deltas {
                 state.folding.apply_edit(
@@ -105,6 +118,9 @@ impl EditorComposition {
             state.source_generation = source_generation;
             state.line_count = line_count;
             state.stale = true;
+            self.highlight_cache
+                .borrow_mut()
+                .reset_document(document_id, revision);
         }
     }
 
@@ -167,6 +183,9 @@ impl EditorComposition {
         line_count: u64,
     ) {
         self.worker.cancel_document(document_id);
+        self.highlight_cache
+            .borrow_mut()
+            .note_fallback(document_id, revision);
         self.analyses.insert(
             document_id,
             DocumentAnalysisState {
@@ -216,6 +235,10 @@ impl EditorComposition {
     }
 
     /// Drains completed results and publishes matches for every cached document identity.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One poll drains analysis results, syntax chunks, failures, and stale-identity gates"
+    )]
     pub(crate) fn poll_analysis(&mut self, _active_tab: Option<&DocumentTab>) -> bool {
         let poll = self.worker.poll();
         if let Some(failure) = poll.failure {
@@ -225,6 +248,15 @@ impl EditorComposition {
         }
         let current_generation = self.grammar_generation();
         let mut published = false;
+        for chunk in poll.chunks {
+            match self.highlight_cache.borrow_mut().accept_chunk(chunk) {
+                crate::workbench_app::syntax::highlight::ChunkAcceptance::Accepted => {
+                    published = true;
+                }
+                crate::workbench_app::syntax::highlight::ChunkAcceptance::Fallback
+                | crate::workbench_app::syntax::highlight::ChunkAcceptance::Stale => {}
+            }
+        }
         for result in poll.results {
             let document_id = result.document_id;
             let matches_identity = self.analyses.get(&document_id).is_some_and(|state| {
@@ -329,6 +361,7 @@ impl EditorComposition {
 
     /// Degrades every document to empty folds and outline after a worker failure.
     pub(super) fn degrade_all_analysis(&mut self) {
+        self.highlight_cache.borrow_mut().clear();
         for state in self.analyses.values_mut() {
             state.folding = FoldingMap::new(state.line_count);
             state.symbols = None;

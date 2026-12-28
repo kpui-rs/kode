@@ -19,7 +19,7 @@ use crate::explorer::ExplorerController;
 use crate::search_panel::SearchPanelController;
 use crate::workbench_app::model::{EditorLineView, TabView};
 use crate::workbench_app::shell_state::DrawerMode;
-use crate::workbench_app::syntax::{LineWindow, visible_editor_lines_window};
+use crate::workbench_app::syntax::{LineWindow, visible_editor_lines_window_with_spans};
 
 /// Independent view snapshot rendered in the Secondary pane when Split Editor is active.
 #[derive(Clone, Debug)]
@@ -92,7 +92,18 @@ impl KodeWorkbench {
                     cursor_offset: Some(vstate.offset),
                 };
                 let path = doc.display_path().to_owned();
-                let (lines, err) = match visible_editor_lines_window(doc.buffer(), &path, win) {
+                let cached = self.editor.syntax_spans_for_window(
+                    doc.document_id(),
+                    doc.buffer(),
+                    &path,
+                    win,
+                );
+                let (lines, err) = match visible_editor_lines_window_with_spans(
+                    doc.buffer(),
+                    &path,
+                    win,
+                    cached.as_deref(),
+                ) {
                     Ok(lines) => (lines, None),
                     Err(e) => (Vec::new(), Some(e)),
                 };

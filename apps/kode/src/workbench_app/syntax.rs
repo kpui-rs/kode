@@ -2,14 +2,32 @@
 
 //! Viewport-bounded source reads and grapheme-safe `FastLexer` paint-span projection.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use kode_buffer::{ByteOffset, TextBuffer};
 use kode_editor::{FastLexer, Language, LexerState};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
+pub(crate) mod highlight;
 mod roles;
-mod treesitter;
+pub(crate) mod treesitter;
 
 use self::roles::SemanticSpan;
+
+const TS_STATUS_LANGS: usize = 11;
+static TS_STATUS: [AtomicU8; TS_STATUS_LANGS] = [
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+];
 
 use super::grapheme::{
     MAX_SINGLE_CLUSTER_BYTES, ceil_grapheme_boundary, offset_at_grapheme_col, prev_editing_boundary,
@@ -33,11 +51,22 @@ pub(crate) struct LineWindow {
     pub(crate) cursor_offset: Option<u64>,
 }
 
-/// Reads the requested visible line window with bounded per-line reads and multiline state.
+/// Reads the requested visible line window with bounded reads and zero UI-side parsing.
+#[cfg(test)]
 pub(crate) fn visible_editor_lines_window(
     buffer: &TextBuffer,
     path: &str,
     window: LineWindow,
+) -> Result<Vec<EditorLineView>, String> {
+    visible_editor_lines_window_with_spans(buffer, path, window, None)
+}
+
+/// Reads visible lines using cached worker chunks when complete, otherwise `FastLexer` only.
+pub(crate) fn visible_editor_lines_window_with_spans(
+    buffer: &TextBuffer,
+    path: &str,
+    window: LineWindow,
+    cached: Option<&[Option<Vec<SyntaxSpanView>>]>,
 ) -> Result<Vec<EditorLineView>, String> {
     let total = buffer.line_count();
     let end = window
@@ -57,30 +86,45 @@ pub(crate) fn visible_editor_lines_window(
             )?,
         ));
     }
-    let can_ts = slices.iter().all(|(_, s)| {
-        !s.slice_applied && s.text.chars().count() <= kode_editor::syntax::MAX_MINIFIED_LINE_CHARS
-    });
-    let ts_window = if can_ts && let Some(lang) = resolve_editor_language(path) {
-        let raw_lines: Vec<String> = slices.iter().map(|(_, s)| s.text.clone()).collect();
-        treesitter::highlight_window(path, lang, &raw_lines)
+    let cached_spans: Vec<Option<Vec<SyntaxSpanView>>> = slices
+        .iter()
+        .enumerate()
+        .map(|(pos, (index, slice))| {
+            if slice.slice_applied
+                || slice.text.chars().count() > kode_editor::syntax::MAX_MINIFIED_LINE_CHARS
+            {
+                return None;
+            }
+            let offset = index.saturating_sub(window.start_line) as usize;
+            let _ = pos;
+            let spans = cached?.get(offset)?.clone()?;
+            let end_byte = spans.last().map_or(0, |span| span.end_byte as usize);
+            (end_byte <= slice.text.len()).then_some(spans)
+        })
+        .collect();
+    let all_cached = !slices.is_empty() && cached_spans.iter().all(Option::is_some);
+    let fallback = if all_cached {
+        Vec::new()
     } else {
-        None
-    };
-    let mut state = if ts_window.is_none() {
-        recover_lexer_state(buffer, path, window.start_line)
-    } else {
-        LexerState::INITIAL
+        let mut state = recover_lexer_state(buffer, path, window.start_line);
+        let mut spans = Vec::with_capacity(slices.len());
+        for (_, slice) in &slices {
+            if slice.slice_applied {
+                let mut local_state = LexerState::INITIAL;
+                spans.push(syntax_line(path, &slice.text, &mut local_state)?);
+            } else {
+                spans.push(syntax_line(path, &slice.text, &mut state)?);
+            }
+        }
+        spans
     };
     let mut lines = Vec::with_capacity(slices.len());
     for (pos, (index, slice)) in slices.into_iter().enumerate() {
-        let spans = if let Some(ref batch) = ts_window {
-            grapheme_safe_spans(&slice.text, &batch[pos], path, true)?
-        } else if slice.slice_applied {
-            let mut local_state = LexerState::INITIAL;
-            syntax_line_slice(path, &slice.text, &mut local_state)?
-        } else {
-            syntax_line(path, &slice.text, &mut state)?
-        };
+        let spans = cached_spans
+            .get(pos)
+            .and_then(Option::as_ref)
+            .cloned()
+            .unwrap_or_else(|| fallback.get(pos).cloned().unwrap_or_default());
         let slice_end_byte = slice
             .slice_start_byte
             .saturating_add(slice.text.len() as u64);
@@ -274,10 +318,7 @@ fn trim_to_utf8_boundaries(bytes: &[u8]) -> (String, usize) {
     (text, start)
 }
 
-/// Projects one line into non-overlapping semantic ranges on exact grapheme boundaries.
-///
-/// Prefers an ABI-validated external `grammars/<lang>.dll` via `TreeSitterEngine` when present,
-/// falling back cleanly to `FastLexer` (or plain text above `MAX_MINIFIED_LINE_CHARS`).
+/// Projects one line with the built-in `FastLexer` only; Tree-sitter runs on the worker thread.
 pub(crate) fn syntax_line(
     path: &str,
     text: &str,
@@ -285,26 +326,10 @@ pub(crate) fn syntax_line(
 ) -> Result<Vec<SyntaxSpanView>, String> {
     let language = resolve_editor_language(path);
     let mut highlights = Vec::new();
-    let mut from_treesitter = false;
-    if let Some(lang) = language
-        && text.chars().count() <= kode_editor::syntax::MAX_MINIFIED_LINE_CHARS
-        && let Some(spans) = treesitter::highlight_line(lang, text)
-    {
-        highlights = spans;
-        from_treesitter = true;
-    } else if let Some(lexer) = language.map(FastLexer::new) {
+    if let Some(lexer) = language.map(FastLexer::new) {
         *state = lexer.tokenize_line_capped(text, *state, &mut highlights);
     }
-    grapheme_safe_spans(text, &highlights, path, from_treesitter)
-}
-
-/// Tokenizes a bounded slice of an oversized line without corrupting whole-line state.
-fn syntax_line_slice(
-    path: &str,
-    text: &str,
-    state: &mut LexerState,
-) -> Result<Vec<SyntaxSpanView>, String> {
-    syntax_line(path, text, state)
+    grapheme_safe_spans(text, &highlights, path, false)
 }
 
 /// Returns the statusbar language name covering all 35 built-in languages with Plain Text fallback.
@@ -332,9 +357,36 @@ pub(crate) struct HighlightSession {
     pub(crate) semantic_overlay: kode_editor::syntax::SemanticTokenOverlay,
 }
 
+/// Publishes the worker-observed grammar readiness into lock-free status slots.
+pub(crate) fn publish_ts_ready(language: Language, ready: bool) {
+    if let Some(index) = ts_status_index(language) {
+        TS_STATUS[index].store(u8::from(ready), Ordering::Release);
+    }
+}
+
+fn ts_status_index(language: Language) -> Option<usize> {
+    match language {
+        Language::Rust => Some(0),
+        Language::Toml => Some(1),
+        Language::Json => Some(2),
+        Language::Markdown => Some(3),
+        Language::TypeScript => Some(4),
+        Language::Python => Some(5),
+        Language::C => Some(6),
+        Language::Shell => Some(7),
+        Language::Yaml => Some(8),
+        Language::Html => Some(9),
+        Language::Java => Some(10),
+        _ => None,
+    }
+}
+
 /// Returns the active syntax engine label exposed to UIA on the statusbar language pill.
 pub(crate) fn syntax_engine_status(path: &str) -> &'static str {
-    if Language::from_path(path).is_some_and(treesitter::is_ready_for) {
+    let ready = Language::from_path(path)
+        .and_then(ts_status_index)
+        .is_some_and(|index| TS_STATUS[index].load(Ordering::Acquire) == 1);
+    if ready {
         "Tree-sitter"
     } else {
         "Built-in fallback"
@@ -361,7 +413,7 @@ fn grapheme_safe_spans(
 }
 
 /// Assigns whole grapheme clusters using an O(N + M) moving cursor over sorted spans.
-fn normalize_clusters(
+pub(in crate::workbench_app::syntax) fn normalize_clusters(
     text: &str,
     semantic: &mut [SemanticSpan],
 ) -> Result<Vec<SyntaxSpanView>, String> {
@@ -416,3 +468,6 @@ fn normalize_clusters(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod worker_tests;

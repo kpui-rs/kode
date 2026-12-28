@@ -142,6 +142,7 @@ pub(crate) struct EditorComposition {
     driver_state: Option<EditorState>,
     grammars: Arc<GrammarRegistry>,
     worker: analysis_worker::AnalysisWorker,
+    highlight_cache: std::cell::RefCell<crate::workbench_app::syntax::highlight::HighlightCache>,
     analyses: BTreeMap<DocumentId, DocumentAnalysisState>,
     view_folds: BTreeMap<ViewId, ViewFoldState>,
     active_view: Option<ViewId>,
@@ -167,6 +168,9 @@ impl EditorComposition {
             driver_state: None,
             grammars,
             worker,
+            highlight_cache: std::cell::RefCell::new(
+                crate::workbench_app::syntax::highlight::HighlightCache::default(),
+            ),
             analyses: BTreeMap::new(),
             view_folds: BTreeMap::new(),
             active_view: None,
@@ -295,6 +299,7 @@ impl EditorComposition {
     pub(crate) fn clear(&mut self) {
         self.worker.cancel_missing(&BTreeSet::new());
         self.worker.set_active_document(None);
+        self.highlight_cache.borrow_mut().clear();
         self.analyses.clear();
         self.view_folds.clear();
         self.pending_folds.clear();

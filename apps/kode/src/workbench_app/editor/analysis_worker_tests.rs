@@ -14,6 +14,55 @@ use kode_editor::{GrammarRegistry, SemanticToken, SyntaxProvider};
 
 use super::analysis_worker::{AnalysisJob, AnalysisResult, AnalysisWorker};
 use super::builtin_grammars;
+use crate::workbench_app::syntax::highlight::types::SyntaxLineRange;
+use crate::workbench_app::syntax::highlight::{
+    HighlightChunk, SyntaxEngineKind, SyntaxHighlightJob,
+};
+use crate::workbench_app::syntax::treesitter::SyntaxEngineConfig;
+
+fn syntax_config() -> Option<SyntaxEngineConfig> {
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest
+        .parent()
+        .and_then(|path| path.parent())
+        .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+    let grammars = std::env::var("KODE_GRAMMARS_DIR")
+        .ok()
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.join("rust.dll").is_file())
+        .or_else(|| {
+            let sibling = root
+                .parent()
+                .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from)
+                .join("kode")
+                .join("target")
+                .join("release")
+                .join("grammars");
+            sibling.join("rust.dll").is_file().then_some(sibling)
+        })?;
+    let queries = root
+        .join("apps")
+        .join("kode")
+        .join("assets")
+        .join("queries");
+    Some(SyntaxEngineConfig::new(grammars, queries))
+}
+
+fn poll_chunks(worker: &AnalysisWorker, timeout: Duration) -> Vec<HighlightChunk> {
+    let deadline = Instant::now() + timeout;
+    let mut chunks = Vec::new();
+    loop {
+        chunks.extend(worker.poll().chunks);
+        if !chunks.is_empty() {
+            return chunks;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for syntax chunks"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 fn grammar_registry() -> Arc<GrammarRegistry> {
     builtin_grammars().unwrap_or_else(|error| panic!("builtin grammars failed: {error}"))
@@ -90,6 +139,31 @@ fn large_rust_source(target_bytes: usize) -> String {
         index = index.saturating_add(1);
     }
     text
+}
+
+#[test]
+fn syntax_worker_publishes_tree_sitter_chunks_from_background_thread() {
+    let Some(config) = syntax_config() else {
+        return;
+    };
+    let grammars = grammar_registry();
+    let mut worker = AnalysisWorker::spawn_with_syntax_config(Arc::clone(&grammars), config);
+    let source = "fn main() { let value = 42; }\n";
+    let buffer = TextBuffer::new(source).unwrap_or_else(|error| panic!("buffer failed: {error}"));
+    worker.submit_syntax(SyntaxHighlightJob {
+        document_id: DocumentId::new(21),
+        revision: 7,
+        path: "main.rs".to_owned(),
+        snapshot: buffer.piece_tree_snapshot(),
+        base_revision: 7,
+        deltas: Vec::new(),
+        ranges: vec![SyntaxLineRange::new(0, buffer.line_count())],
+    });
+    let chunks = poll_chunks(&worker, Duration::from_secs(3));
+    assert_eq!(chunks[0].document_id, DocumentId::new(21));
+    assert_eq!(chunks[0].revision, 7);
+    assert_eq!(chunks[0].engine, SyntaxEngineKind::TreeSitter);
+    worker.shutdown();
 }
 
 #[test]
