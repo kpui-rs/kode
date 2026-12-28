@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use kpui::prelude::{Point, Px, Rect, Size};
 
 use super::{
-    TOOLTIP_DWELL_DURATION, TooltipTargetId, TooltipTracker, format_tooltip_label, tooltip_spec,
+    TOOLTIP_DWELL_DURATION, TOOLTIP_TRANSFER_DWELL_DURATION, TooltipTargetId, TooltipTracker,
+    format_tooltip_label, tooltip_spec,
 };
 use crate::workbench_app::shell_state::PanelId;
 
@@ -48,6 +49,44 @@ fn dwell_timer_requires_full_configured_delay_before_showing() {
             .is_none()
     );
     assert!(tracker.active().is_some());
+}
+
+#[test]
+fn keyboard_focus_shows_immediately_and_adjacent_hover_uses_fast_transfer() {
+    let mut tracker = TooltipTracker::new();
+    let t0 = Instant::now();
+    let _ = tracker.on_hover_enter(TooltipTargetId::TopbarMenu, sample_rect(), t0);
+    assert!(tracker.poll_due(t0 + TOOLTIP_DWELL_DURATION).is_some());
+    assert_eq!(
+        tracker.active().map(|a| a.target()),
+        Some(TooltipTargetId::TopbarMenu)
+    );
+
+    // Gliding to an adjacent icon must keep the current card until the short transfer fires.
+    let t1 = t0 + TOOLTIP_DWELL_DURATION + Duration::from_millis(5);
+    let generation = tracker.on_hover_enter(TooltipTargetId::TopbarSettings, sample_rect(), t1);
+    assert_eq!(
+        tracker.active().map(|a| a.target()),
+        Some(TooltipTargetId::TopbarMenu)
+    );
+    assert!(
+        tracker
+            .poll_due(t1 + TOOLTIP_TRANSFER_DWELL_DURATION - Duration::from_millis(1))
+            .is_none()
+    );
+    let shown = tracker
+        .poll_due(t1 + TOOLTIP_TRANSFER_DWELL_DURATION)
+        .unwrap_or_else(|| panic!("adjacent tooltip should transfer after the short delay"));
+    assert_eq!(shown.target(), TooltipTargetId::TopbarSettings);
+    assert_eq!(shown.shown_gen(), generation);
+
+    // Keyboard focus reveals the label immediately with no dwell.
+    let focus_gen = tracker.on_keyboard_focus(TooltipTargetId::ExplorerRefresh, sample_rect());
+    let active = tracker
+        .active()
+        .unwrap_or_else(|| panic!("keyboard focus must show a tooltip"));
+    assert_eq!(active.target(), TooltipTargetId::ExplorerRefresh);
+    assert_eq!(active.shown_gen(), focus_gen);
 }
 
 #[test]

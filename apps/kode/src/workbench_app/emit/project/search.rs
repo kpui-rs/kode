@@ -23,7 +23,7 @@ use self::toolbar::{emit_glob_filter_rows, emit_query_row, emit_replace_rows};
 use self::tree::{SearchHitSnippet, build_grouped_rows, emit_grouped_rows};
 use super::super::common::{RenderContext, key};
 use crate::search_panel::SearchPanelState as PanelState;
-use crate::search_panel::view_state::SearchPanelViewState;
+use crate::search_panel::view_state::{SearchPanelViewState, regex_pattern_error};
 use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Optional route bindings wired by Integration Owner for interactive Wave 8 / Wave D search controls.
@@ -59,6 +59,10 @@ pub(crate) struct SearchEmitState<'a> {
 
 /// Emits the full Wave 8 / Wave D Search panel with live glob filtering, collapse/flat state,
 /// real per-hit Replace/Dismiss actions, `0.45` refreshing dimming, and Replace UI.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Flat render composition across toolbar, notices, and grouped result tree"
+)]
 pub(crate) fn emit_with_state(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -92,6 +96,19 @@ pub(crate) fn emit_with_state(
             &state.view_state.replace,
             &state.actions,
         );
+        if context.shell.search_regex
+            && let Some(error) = regex_pattern_error(&context.shell.search_query)
+        {
+            writer.text_styled(node.child(59), context.styles.text.error, &error);
+        }
+        if !state.view_state.filters.exclude_spec.trim().is_empty() {
+            let note = format!(
+                "{}: {}",
+                tr("search-glob-exclude"),
+                state.view_state.filters.exclude_spec.trim()
+            );
+            writer.text_styled(node.child(58), context.styles.text.dim, &note);
+        }
         emit_glob_filter_rows(
             writer,
             context,
@@ -110,7 +127,10 @@ pub(crate) fn emit_with_state(
         );
         let summary = format_metadata(SearchMetadataSummary {
             state: context.view.search.state,
-            total_hits: if filter.is_empty() && state.view_state.dismissed_hits.is_empty() && state.view_state.dismissed_files.is_empty() {
+            total_hits: if filter.is_empty()
+                && state.view_state.dismissed_hits.is_empty()
+                && state.view_state.dismissed_files.is_empty()
+            {
                 context.view.search.total_hits
             } else {
                 stats.visible_matches
@@ -223,8 +243,8 @@ mod repro_tests {
 
     #[test]
     fn formats_localized_search_metadata() {
-        use kode_core::i18n::ArgValue;
         use crate::workbench_app::i18n::{tr, tr_args};
+        use kode_core::i18n::ArgValue;
         assert_eq!(
             format_metadata(SearchMetadataSummary {
                 state: PanelState::Closed,

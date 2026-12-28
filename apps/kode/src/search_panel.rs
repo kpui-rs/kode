@@ -165,6 +165,12 @@ pub struct SearchPanelController {
     metadata: SearchPanelMetadata,
     state: SearchPanelState,
     mounted: bool,
+    /// Last query error (typically an invalid regex) kept visible while prior hits stay on screen.
+    regex_error: Option<String>,
+    /// True when `hits` belong to an older valid query after a rejected newer pattern.
+    results_stale: bool,
+    /// False while the last query is invalid, so Replace cannot act on stale results.
+    replace_enabled: bool,
 }
 
 impl std::fmt::Debug for SearchPanelController {
@@ -192,6 +198,9 @@ impl SearchPanelController {
             metadata: SearchPanelMetadata::default(),
             state: SearchPanelState::Closed,
             mounted: true,
+            regex_error: None,
+            results_stale: false,
+            replace_enabled: false,
         }
     }
 
@@ -201,6 +210,10 @@ impl SearchPanelController {
     }
 
     /// Cancels prior work, starts a new generation, and clears the previous result snapshot.
+    ///
+    /// An invalid regex is rejected before any prior hits are cleared: the previous valid hits stay
+    /// visible (marked stale), the error is retained for display, and Replace stays disabled. This
+    /// joins the validation and presentation paths so "old results wiped by a typo" cannot happen.
     pub fn update_query(
         &mut self,
         query: SearchQuery,
@@ -208,21 +221,26 @@ impl SearchPanelController {
         if !self.mounted {
             return Err(SearchPanelError::Unmounted);
         }
+        let subscription = match self.engine.start_search(query) {
+            Ok(subscription) => subscription,
+            Err(error) => {
+                if let SearchError::InvalidPattern { pattern } = &error {
+                    self.regex_error =
+                        Some(format!("invalid regular-expression pattern: {pattern}"));
+                    self.results_stale = !self.hits.is_empty();
+                }
+                self.replace_enabled = false;
+                return Err(SearchPanelError::Search(error));
+            }
+        };
         if let Some(old) = self.subscription.take() {
             old.cancel();
         }
-        self.engine
-            .cancel_active()
-            .map_err(SearchPanelError::Search)?;
         self.generation = None;
         self.hits.clear();
         self.metadata = SearchPanelMetadata::default();
         self.state = SearchPanelState::Closed;
 
-        let subscription = self
-            .engine
-            .start_search(query)
-            .map_err(SearchPanelError::Search)?;
         let generation = subscription.generation();
         self.subscription = Some(match self.wake.clone() {
             Some(wake) => wrap_with_wake(subscription, wake)?,
@@ -230,6 +248,9 @@ impl SearchPanelController {
         });
         self.generation = Some(generation);
         self.state = SearchPanelState::Searching;
+        self.regex_error = None;
+        self.results_stale = false;
+        self.replace_enabled = true;
         Ok(generation)
     }
 
@@ -322,6 +343,27 @@ impl SearchPanelController {
         }
     }
 
+    /// Returns the typed regex error from the most recent rejected query, if any.
+    #[cfg(test)]
+    #[must_use]
+    pub fn regex_error(&self) -> Option<&str> {
+        self.regex_error.as_deref()
+    }
+
+    /// Returns whether the displayed hits predate a rejected newer pattern.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn results_stale(&self) -> bool {
+        self.results_stale
+    }
+
+    /// Returns whether Replace may act on the currently displayed hits.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn replace_enabled(&self) -> bool {
+        self.replace_enabled
+    }
+
     /// Returns the accepted hit snapshot to the interactive search panel view.
     #[allow(
         dead_code,
@@ -380,6 +422,9 @@ impl SearchPanelController {
         self.hits.clear();
         self.metadata = SearchPanelMetadata::default();
         self.state = SearchPanelState::Closed;
+        self.regex_error = None;
+        self.results_stale = false;
+        self.replace_enabled = false;
         Ok(())
     }
 

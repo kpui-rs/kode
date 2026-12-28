@@ -28,6 +28,26 @@ pub(crate) fn normalize_search_path(path: &str) -> String {
     slice.to_owned()
 }
 
+/// Returns a concise error when `pattern` is an invalid regular expression, else `None`.
+///
+/// The sidebar validates the live pattern on its own so it can keep the last valid result set on
+/// screen while showing "invalid regex" beneath the input; the controller independently preserves
+/// those hits. Literal searches and empty patterns never produce an error here.
+pub(crate) fn regex_pattern_error(pattern: &str) -> Option<String> {
+    if pattern.trim().is_empty() {
+        return None;
+    }
+    let buffer = kode_buffer::TextBuffer::new("").ok()?;
+    let query = kode_buffer::SearchQuery::Regex {
+        pattern: pattern.to_owned(),
+        case_sensitive: false,
+    };
+    query
+        .find_all(&buffer, buffer.revision(), &kode_buffer::CancelToken::new())
+        .err()
+        .map(|_| "Invalid regular expression".to_owned())
+}
+
 /// Tracks collapsed file headers inside the grouped global search result tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SearchTreeState {
@@ -309,6 +329,22 @@ impl SearchPanelViewState {
         self.debounce_deadline_ms = None;
     }
 
+    /// Schedules a short preview debounce so arrow-keying through hits does not open tabs.
+    pub(crate) fn schedule_preview(&mut self, now_ms: u64, delay_ms: u64) {
+        self.browse_deadline_ms = Some(now_ms.saturating_add(delay_ms));
+    }
+
+    /// Consumes the preview debounce once its deadline has elapsed.
+    pub(crate) fn take_due_preview(&mut self, now_ms: u64) -> bool {
+        match self.browse_deadline_ms {
+            Some(deadline) if now_ms >= deadline => {
+                self.browse_deadline_ms = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Records structured reload/conflict/CAS outcomes from Global Replace All.
     pub(crate) fn record_reload_actions(&mut self, actions: Vec<ReplaceReloadAction>) {
         self.conflict_queue = actions;
@@ -327,6 +363,25 @@ impl SearchPanelViewState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regex_pattern_error_flags_invalid_patterns_only() {
+        assert_eq!(
+            regex_pattern_error("[unclosed"),
+            Some("Invalid regular expression".to_owned())
+        );
+        assert_eq!(regex_pattern_error("foo(bar)"), None);
+        assert_eq!(regex_pattern_error(""), None);
+    }
+
+    #[test]
+    fn preview_debounce_fires_only_after_the_short_delay() {
+        let mut view = SearchPanelViewState::default();
+        view.schedule_preview(100, 75);
+        assert!(!view.take_due_preview(174));
+        assert!(view.take_due_preview(175));
+        assert!(!view.take_due_preview(200));
+    }
 
     #[test]
     fn tree_state_tracks_collapse_expand_and_prunes_stale_paths() {

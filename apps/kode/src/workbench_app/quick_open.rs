@@ -4,12 +4,17 @@
 //! Unified centered Quick Open, Go-to-Line, Command Palette, and Outline Symbols state machine.
 
 pub(crate) mod commands_catalog;
+pub(crate) mod file_results;
 pub(crate) mod fuzzy_text;
 pub(crate) mod index_worker;
 pub(crate) mod mode;
 pub(crate) mod mru;
 mod symbol_parsers;
 pub(crate) mod symbols;
+
+#[cfg(test)]
+#[path = "quick_open/b11_tests.rs"]
+mod b11_tests;
 
 #[cfg(test)]
 mod tests;
@@ -19,15 +24,14 @@ use std::sync::Arc;
 use kode_core::WorkspaceFileIndex;
 use kpui::render::IconSource;
 
-use crate::icons::KodeIcon;
-
+pub(crate) use self::commands_catalog::QuickOpenAction;
 #[cfg(test)]
 pub(crate) use self::commands_catalog::filter_commands;
-pub(crate) use self::commands_catalog::QuickOpenAction;
 pub(crate) use self::index_worker::FileIndexCoordinator;
+#[cfg(test)]
+pub(crate) use self::mode::split_relative_dir_and_name;
 pub(crate) use self::mode::{
     GoToLineError, GoToLinePreview, QuickOpenMode, parse_go_to_line, parse_path_with_position,
-    split_relative_dir_and_name,
 };
 pub(crate) use self::symbols::{OutlineSymbol, SymbolKind, extract_symbols, filter_symbols};
 
@@ -153,10 +157,7 @@ impl QuickOpenState {
     }
 
     /// Syncs the active keymap preset and refreshes Command Palette badges immediately.
-    pub(crate) fn set_keymap_preset(
-        &mut self,
-        preset: crate::workbench_app::picker::KeymapPreset,
-    ) {
+    pub(crate) fn set_keymap_preset(&mut self, preset: crate::workbench_app::picker::KeymapPreset) {
         self.keymap_preset = preset;
         if self.open && self.mode() == QuickOpenMode::Commands {
             self.refresh_results();
@@ -170,6 +171,9 @@ impl QuickOpenState {
     }
 
     /// Opens the modal in the requested mode and refreshes its result list immediately.
+    ///
+    /// `Ctrl+E` opens `RecentFiles`, which preselects the previous file so repeated `Ctrl+E` taps
+    /// bounce between the two most-recently-used files without any extra arrow-key work.
     pub(crate) fn open_with_mode(&mut self, mode: QuickOpenMode) {
         self.open = true;
         self.query = mode.prefix().to_owned();
@@ -177,6 +181,10 @@ impl QuickOpenState {
         self.scroll_offset = 0;
         self.error = None;
         self.refresh_results();
+        if mode == QuickOpenMode::RecentFiles {
+            self.selected = usize::from(self.items.len() > 1);
+            self.ensure_selected_visible();
+        }
     }
 
     /// Closes the modal cleanly and resets selection and scroll window state.
@@ -292,7 +300,11 @@ impl QuickOpenState {
             self.scroll_offset = 0;
             return;
         }
-        self.selected = if self.selected + 1 >= self.items.len() { 0 } else { self.selected + 1 };
+        self.selected = if self.selected + 1 >= self.items.len() {
+            0
+        } else {
+            self.selected + 1
+        };
         self.ensure_selected_visible();
     }
 
@@ -303,7 +315,11 @@ impl QuickOpenState {
             self.scroll_offset = 0;
             return;
         }
-        self.selected = if self.selected == 0 { self.items.len() - 1 } else { self.selected - 1 };
+        self.selected = if self.selected == 0 {
+            self.items.len() - 1
+        } else {
+            self.selected - 1
+        };
         self.ensure_selected_visible();
     }
 
@@ -346,11 +362,19 @@ impl QuickOpenState {
     }
 
     /// Accepts the currently selected entry, keeping the modal open when `keep_open` is `true`.
-    pub(crate) fn accept_selected_with_keep_open(&mut self, keep_open: bool) -> Option<QuickOpenAccept> {
+    pub(crate) fn accept_selected_with_keep_open(
+        &mut self,
+        keep_open: bool,
+    ) -> Option<QuickOpenAccept> {
         if self.mode() == QuickOpenMode::GoToLine {
             let preview = self.go_to_line.as_ref().ok()?.clone();
-            if !keep_open { self.close(); }
-            return Some(QuickOpenAccept::GoToLine { line: preview.line, col: preview.col });
+            if !keep_open {
+                self.close();
+            }
+            return Some(QuickOpenAccept::GoToLine {
+                line: preview.line,
+                col: preview.col,
+            });
         }
         self.accept_index_with_keep_open(self.selected, keep_open)
     }
@@ -366,17 +390,31 @@ impl QuickOpenState {
             QuickOpenItemKind::File { path } => {
                 let target = parse_path_with_position(QuickOpenMode::strip_prefix(&self.query));
                 if let Some(line) = target.line {
-                    QuickOpenAccept::OpenFileAt { path, line, col: target.col.unwrap_or(1) }
+                    QuickOpenAccept::OpenFileAt {
+                        path,
+                        line,
+                        col: target.col.unwrap_or(1),
+                    }
                 } else {
                     QuickOpenAccept::OpenFile { path }
                 }
             }
             QuickOpenItemKind::Command { id, action } => QuickOpenAccept::RunCommand { id, action },
-            QuickOpenItemKind::Symbol { line, col, byte_offset, .. } => {
-                QuickOpenAccept::GoToSymbol { name: item.title, line, col, byte_offset }
-            }
+            QuickOpenItemKind::Symbol {
+                line,
+                col,
+                byte_offset,
+                ..
+            } => QuickOpenAccept::GoToSymbol {
+                name: item.title,
+                line,
+                col,
+                byte_offset,
+            },
         };
-        if !keep_open { self.close(); }
+        if !keep_open {
+            self.close();
+        }
         Some(accepted)
     }
 
@@ -385,7 +423,7 @@ impl QuickOpenState {
         let inner = QuickOpenMode::strip_prefix(&self.query).to_owned();
         self.items.clear();
         match self.mode() {
-            QuickOpenMode::Files => self.refresh_file_results(&inner),
+            QuickOpenMode::Files | QuickOpenMode::RecentFiles => self.refresh_file_results(&inner),
             QuickOpenMode::GoToLine => {
                 let max_col = self.active_line_max_col;
                 self.go_to_line = parse_go_to_line(&inner, self.active_line_count, |_| max_col);
@@ -428,49 +466,6 @@ impl QuickOpenState {
             self.selected = 0;
         }
         self.ensure_selected_visible();
-    }
-
-    /// Populates fuzzy file results and preserves any optional `:line[:col]` badge suffix.
-    fn refresh_file_results(&mut self, inner: &str) {
-        let target = parse_path_with_position(inner);
-        let needle = if target.line.is_some() {
-            target.path
-        } else {
-            inner
-        };
-        let badge = target
-            .line
-            .map(|line| match target.col {
-                Some(col) => format!(":{line}:{col}"),
-                None => format!(":{line}"),
-            })
-            .unwrap_or_default();
-        let inner_empty = inner.is_empty();
-        self.items = self
-            .index
-            .search_fuzzy(needle, MAX_QUERY_RESULTS)
-            .into_iter()
-            .map(|m| {
-                let (dir, name) = split_relative_dir_and_name(&m.path);
-                let name_offset = m.path.len().saturating_sub(name.len());
-                let match_positions = m
-                    .match_positions
-                    .into_iter()
-                    .filter_map(|pos| pos.checked_sub(name_offset))
-                    .filter(|&rel| name.is_char_boundary(rel))
-                    .collect();
-                let is_recent = inner_empty && self.mru.file_rank(&m.path) != usize::MAX;
-                let row_badge = if !badge.is_empty() {
-                    badge.clone()
-                } else if is_recent {
-                    crate::workbench_app::i18n::tr("common-qo-recent-badge")
-                } else {
-                    String::new()
-                };
-                QuickOpenItem { title: name.to_owned(), subtitle: dir.to_owned(), badge: row_badge, icon: KodeIcon::File.source(), match_positions, kind: QuickOpenItemKind::File { path: m.path } }
-            })
-            .collect();
-        self.mru.sort_file_items(&mut self.items);
     }
 
     /// Adjusts `scroll_offset` so `selected` always remains inside the visible row window.
