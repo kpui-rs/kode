@@ -33,6 +33,8 @@ mod tests_p7w1_hotfix;
 mod tests_p9w2;
 #[cfg(test)]
 mod tests_wp_h10a;
+#[cfg(test)]
+mod tests_fold_chevron;
 
 #[allow(unused_imports, reason = "Find/Replace overlay hooks")]
 pub(crate) use self::find_bar::{FindBarActions, FindBarProps};
@@ -396,7 +398,7 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
                 icon_style: if collapsed {
                     context.editor_font_tier.gutter_active
                 } else {
-                    context.styles.shell.editor.indent_guide_active
+                    context.editor_font_tier.gutter_dim
                 },
                 toggle_route: context.routes.w10.toggle_editor_fold,
             },
