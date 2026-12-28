@@ -9,10 +9,12 @@ use kpui::prelude::{Px, Size};
 use super::super::super::editor::DocumentTab;
 use super::super::super::model::{
     CloseView, DiagnosticCounts, EditorLineView, OutlineRow, SearchHitView, SearchView,
-    WorkbenchView, encoding_label,
+    SyntaxSpanView, WorkbenchView, encoding_label,
 };
 use super::super::super::shell_state::DrawerMode;
-use super::super::super::syntax::{LineWindow, language_label, visible_editor_lines_window};
+use super::super::super::syntax::{
+    LineWindow, language_label, visible_editor_lines_window_with_spans,
+};
 use super::super::KodeWorkbench;
 use super::tabs::build_tabs;
 
@@ -91,7 +93,10 @@ impl KodeWorkbench {
     }
 
     /// Builds chrome with an explicit terminal row budget derived from the terminal's actual dock.
-    #[allow(clippy::too_many_lines, reason = "The workbench snapshot aggregates many independent pane fields")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The workbench snapshot aggregates many independent pane fields"
+    )]
     pub(crate) fn view_for_viewport_with_terminal_rows(
         &self,
         viewport: Size<Px>,
@@ -109,8 +114,19 @@ impl KodeWorkbench {
         let max_scroll = active.map_or(0, |tab| tab.buffer().line_count().saturating_sub(1));
         let clamped_scroll_line = view_state.scroll_line.min(max_scroll);
         let diff_toolbar = self.is_diff_toolbar_active();
-        let (explorer_rows, explorer_total_rows, explorer_scroll_offset, explorer_intra_row_offset_px) =
-            self.explorer_projection(viewport.height.0, drawer, diff_toolbar, panes.explorer, explorer_filter, explorer_anchor);
+        let (
+            explorer_rows,
+            explorer_total_rows,
+            explorer_scroll_offset,
+            explorer_intra_row_offset_px,
+        ) = self.explorer_projection(
+            viewport.height.0,
+            drawer,
+            diff_toolbar,
+            panes.explorer,
+            explorer_filter,
+            explorer_anchor,
+        );
         let (outline, outline_total) =
             self.outline_projection(viewport.height.0, drawer, diff_toolbar, panes.outline);
         let font_size = crate::theme::metrics::CODE_FONT;
@@ -121,12 +137,20 @@ impl KodeWorkbench {
             diff_toolbar,
             row_height,
         );
-        let (editor_lines, editor_error, sticky_headers, selected_chars) = self.project_editor_slice(
-            active, &active_path, clamped_scroll_line, visible_lines, &view_state, viewport.width.0,
-        );
+        let (editor_lines, editor_error, sticky_headers, selected_chars) = self
+            .project_editor_slice(
+                active,
+                &active_path,
+                clamped_scroll_line,
+                visible_lines,
+                &view_state,
+                viewport.width.0,
+            );
         let (errors, warnings) = self.lsp.diagnostic_counts();
         let (proj_errors, proj_warnings) = self.lsp.project_diagnostic_counts();
-        let close = self.pending_close_report().map(|report| CloseView::from_report(report, self.has_unsavable_dirty_documents()));
+        let close = self
+            .pending_close_report()
+            .map(|report| CloseView::from_report(report, self.has_unsavable_dirty_documents()));
         WorkbenchView {
             title: self.workspace_title(),
             explorer_rows,
@@ -195,18 +219,28 @@ impl KodeWorkbench {
         max_lines: u64,
         view_state: &crate::workbench_app::controller::cursor::ViewCursorState,
         viewport_width: f32,
-    ) -> (Vec<EditorLineView>, Option<String>, Vec<crate::workbench_app::model::StickyHeaderView>, usize) {
-        let (lines, error) = editor_projection(
-            active,
-            active_path,
-            LineWindow {
-                start_line,
-                max_lines,
-                start_col: view_state.scroll_col,
-                max_cols: approx_visible_cols(viewport_width),
-                cursor_offset: active.map(|_| view_state.offset),
-            },
-        );
+    ) -> (
+        Vec<EditorLineView>,
+        Option<String>,
+        Vec<crate::workbench_app::model::StickyHeaderView>,
+        usize,
+    ) {
+        let window = LineWindow {
+            start_line,
+            max_lines,
+            start_col: view_state.scroll_col,
+            max_cols: approx_visible_cols(viewport_width),
+            cursor_offset: active.map(|_| view_state.offset),
+        };
+        let cached = active.and_then(|tab| {
+            self.editor.syntax_spans_for_window(
+                tab.document_id(),
+                tab.buffer(),
+                active_path,
+                window,
+            )
+        });
+        let (lines, error) = editor_projection(active, active_path, window, cached.as_deref());
         let sticky = active.map_or_else(Vec::new, |tab| {
             crate::workbench_app::emit::editor::sticky_scroll::compute_sticky_headers(
                 tab.buffer(),
@@ -242,23 +276,38 @@ impl KodeWorkbench {
             return (Vec::new(), 0, 0, 0.0);
         }
         let visible_rows = crate::explorer::viewport::visible_rows(
-            self.pane_heights, viewport_height, drawer, diff_toolbar, filter.is_some(),
+            self.pane_heights,
+            viewport_height,
+            drawer,
+            diff_toolbar,
+            filter.is_some(),
         );
         self.with_explorer_projected_rows(filter.unwrap_or(""), |rows| {
             let total = rows.len();
-            let (resolved, intra) = anchor.filter(|anchor| {
-                anchor.anchor_key.is_some() && anchor.fallback_ordinal == scroll_offset
-            }).map_or((scroll_offset, 0.0), |anchor| {
-                self.resolve_explorer_anchor(anchor, rows, visible_rows)
-            });
+            let (resolved, intra) = anchor
+                .filter(|anchor| {
+                    anchor.anchor_key.is_some() && anchor.fallback_ordinal == scroll_offset
+                })
+                .map_or((scroll_offset, 0.0), |anchor| {
+                    self.resolve_explorer_anchor(anchor, rows, visible_rows)
+                });
             let vp = crate::workbench_app::shell_state::ListViewport::new(
                 resolved,
                 visible_rows,
                 2,
                 total,
             );
-            let intra = if vp.first_visible == resolved { intra } else { 0.0 };
-            (rows[vp.visible_range()].to_vec(), total, vp.first_visible, intra)
+            let intra = if vp.first_visible == resolved {
+                intra
+            } else {
+                0.0
+            };
+            (
+                rows[vp.visible_range()].to_vec(),
+                total,
+                vp.first_visible,
+                intra,
+            )
         })
     }
 
@@ -349,6 +398,7 @@ fn editor_projection(
     active: Option<&DocumentTab>,
     path: &str,
     window: LineWindow,
+    cached: Option<&[Option<Vec<SyntaxSpanView>>]>,
 ) -> (Vec<EditorLineView>, Option<String>) {
     if window.max_lines == 0 {
         return (Vec::new(), None);
@@ -356,7 +406,7 @@ fn editor_projection(
     let Some(tab) = active else {
         return (Vec::new(), None);
     };
-    match visible_editor_lines_window(tab.buffer(), path, window) {
+    match visible_editor_lines_window_with_spans(tab.buffer(), path, window, cached) {
         Ok(lines) => (lines, None),
         Err(error) => (Vec::new(), Some(error)),
     }
@@ -374,7 +424,9 @@ fn approx_visible_cols(viewport_width: f32) -> usize {
 fn compute_selected_chars(active: Option<&DocumentTab>, selection: Option<(u64, u64)>) -> usize {
     const MAX_EXACT_BYTES: u64 = 256 * 1024;
     let Some(tab) = active else { return 0 };
-    let Some((start, end)) = selection else { return 0 };
+    let Some((start, end)) = selection else {
+        return 0;
+    };
     if end <= start {
         return 0;
     }

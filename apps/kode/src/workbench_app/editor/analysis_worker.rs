@@ -7,6 +7,7 @@
 //! rapid edits replace snapshots instead of queueing unbounded work. Each job carries its exact
 //! revision, content generation, and grammar generation; the UI discards stale results.
 
+#[path = "analysis/worker_engine.rs"]
 mod engine;
 
 use std::collections::BTreeSet;
@@ -22,6 +23,8 @@ use kode_editor::{FoldingMap, GrammarRegistry};
 use self::engine::{WorkerShared, lock_state, worker_main};
 use super::outline::OutlineIndex;
 use crate::fixture::host::AsyncWakeHandle;
+use crate::workbench_app::syntax::highlight::{HighlightChunk, SyntaxHighlightJob};
+use crate::workbench_app::syntax::treesitter::SyntaxEngineConfig;
 
 /// Maximum time `shutdown` waits for an in-flight pass before detaching the worker thread.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
@@ -59,6 +62,7 @@ pub(crate) struct AnalysisResult {
 #[derive(Debug, Default)]
 pub(crate) struct AnalysisPoll {
     pub(crate) results: Vec<AnalysisResult>,
+    pub(crate) chunks: Vec<HighlightChunk>,
     pub(crate) failure: Option<String>,
 }
 
@@ -81,12 +85,20 @@ impl std::fmt::Debug for AnalysisWorker {
 impl AnalysisWorker {
     /// Spawns the single named worker thread; spawn failure degrades to a one-shot failure report.
     pub(crate) fn spawn(grammars: Arc<GrammarRegistry>) -> Self {
+        Self::spawn_with_syntax_config(grammars, SyntaxEngineConfig::default_dirs())
+    }
+
+    /// Spawns the worker with explicit Tree-sitter grammar and query directories.
+    pub(crate) fn spawn_with_syntax_config(
+        grammars: Arc<GrammarRegistry>,
+        syntax_config: SyntaxEngineConfig,
+    ) -> Self {
         let shared = Arc::new(WorkerShared::new());
         let (done_tx, done_rx) = mpsc::channel::<()>();
         let thread_shared = Arc::clone(&shared);
         match std::thread::Builder::new()
             .name("kode-analysis-worker".to_owned())
-            .spawn(move || worker_main(thread_shared, grammars, done_tx))
+            .spawn(move || worker_main(thread_shared, grammars, syntax_config, done_tx))
         {
             Ok(join) => Self {
                 shared,
@@ -151,6 +163,37 @@ impl AnalysisWorker {
         self.shared.condvar.notify_all();
     }
 
+    /// Submits one coalesced syntax highlight job for the worker-owned Tree-sitter tree.
+    pub(crate) fn submit_syntax(&self, job: SyntaxHighlightJob) {
+        if self.shared.stop.load(Ordering::Acquire) {
+            return;
+        }
+        let mut state = lock_state(&self.shared.state);
+        if state.failed {
+            return;
+        }
+        let document_id = job.document_id;
+        if let Some(previous) = state.pending_syntax.remove(&document_id) {
+            previous.cancel.store(true, Ordering::Release);
+        }
+        if state.in_flight_syntax_document == Some(document_id)
+            && let Some(token) = state.in_flight_syntax_cancel.as_ref()
+        {
+            token.store(true, Ordering::Release);
+        }
+        state.syntax_sequence = state.syntax_sequence.wrapping_add(1);
+        let sequence = state.syntax_sequence;
+        state.pending_syntax.insert(
+            document_id,
+            engine::PendingSyntaxJob {
+                job,
+                cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                sequence,
+            },
+        );
+        self.shared.condvar.notify_all();
+    }
+
     /// Marks the active document so its due job is selected before background MRU work.
     pub(crate) fn set_active_document(&self, document_id: Option<DocumentId>) {
         let mut state = lock_state(&self.shared.state);
@@ -171,6 +214,15 @@ impl AnalysisWorker {
         {
             token.store(true, Ordering::Release);
         }
+        if let Some(entry) = state.pending_syntax.remove(&document_id) {
+            entry.cancel.store(true, Ordering::Release);
+        }
+        if state.in_flight_syntax_document == Some(document_id)
+            && let Some(token) = state.in_flight_syntax_cancel.as_ref()
+        {
+            token.store(true, Ordering::Release);
+        }
+        state.syntax_results.remove(&document_id);
         state.results.remove(&document_id);
         self.shared.condvar.notify_all();
     }
@@ -195,8 +247,28 @@ impl AnalysisWorker {
         {
             token.store(true, Ordering::Release);
         }
+        let stale_syntax: Vec<DocumentId> = state
+            .pending_syntax
+            .keys()
+            .copied()
+            .filter(|document_id| !keep.contains(document_id))
+            .collect();
+        for document_id in stale_syntax {
+            if let Some(entry) = state.pending_syntax.remove(&document_id) {
+                entry.cancel.store(true, Ordering::Release);
+            }
+        }
+        if let Some(document_id) = state.in_flight_syntax_document
+            && !keep.contains(&document_id)
+            && let Some(token) = state.in_flight_syntax_cancel.as_ref()
+        {
+            token.store(true, Ordering::Release);
+        }
         state
             .results
+            .retain(|document_id, _| keep.contains(document_id));
+        state
+            .syntax_results
             .retain(|document_id, _| keep.contains(document_id));
         self.shared.condvar.notify_all();
     }
@@ -270,7 +342,15 @@ impl AnalysisWorker {
         }
         let failure = state.failure.take();
         let results = std::mem::take(&mut state.results).into_values().collect();
-        AnalysisPoll { results, failure }
+        let mut chunks = Vec::new();
+        for (_, mut batch) in std::mem::take(&mut state.syntax_results) {
+            chunks.append(&mut batch);
+        }
+        AnalysisPoll {
+            results,
+            chunks,
+            failure,
+        }
     }
 
     /// Requests stop, cancels in-flight work, and waits a bounded interval before detaching.
@@ -281,7 +361,13 @@ impl AnalysisWorker {
             for (_, entry) in state.pending.drain() {
                 entry.cancel.store(true, Ordering::Release);
             }
+            for (_, entry) in state.pending_syntax.drain() {
+                entry.cancel.store(true, Ordering::Release);
+            }
             if let Some(token) = state.in_flight_cancel.take() {
+                token.store(true, Ordering::Release);
+            }
+            if let Some(token) = state.in_flight_syntax_cancel.take() {
                 token.store(true, Ordering::Release);
             }
             state.wake = None;

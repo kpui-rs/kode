@@ -18,7 +18,7 @@ use crate::workbench_app::model::SyntaxKind;
 
 /// Semantic range before grapheme normalization; lower priority values win on overlap.
 #[derive(Clone, Copy)]
-pub(super) struct SemanticSpan {
+pub(in crate::workbench_app::syntax) struct SemanticSpan {
     pub(super) start: usize,
     pub(super) end: usize,
     pub(super) priority: u8,

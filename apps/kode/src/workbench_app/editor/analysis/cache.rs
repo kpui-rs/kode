@@ -56,6 +56,9 @@ impl EditorComposition {
             .and_then(|view| self.view_folds.get(&view))
             .map(|state| state.document_id);
         self.worker.set_active_document(active_document);
+        self.highlight_cache
+            .borrow_mut()
+            .set_active_document(active_document);
     }
 
     /// Replaces one document's content projection, dropping stale analysis before resubmission.
@@ -67,6 +70,9 @@ impl EditorComposition {
         let line_count = buffer.line_count();
         let bounded_wait = buffer.len() <= SYNC_OPEN_ANALYSIS_BYTES;
         self.worker.cancel_document(document_id);
+        self.highlight_cache
+            .borrow_mut()
+            .reset_document(document_id, revision);
         self.analyses.insert(
             document_id,
             DocumentAnalysisState {
@@ -170,6 +176,7 @@ impl EditorComposition {
     /// Cancels pending analysis and drops caches for documents no longer present in the registry.
     pub(crate) fn cancel_missing_analysis(&mut self, keep: &BTreeSet<DocumentId>) {
         self.worker.cancel_missing(keep);
+        self.highlight_cache.borrow_mut().retain_documents(keep);
         self.analyses
             .retain(|document_id, _| keep.contains(document_id));
         self.pending_folds
@@ -187,6 +194,9 @@ impl EditorComposition {
     /// Removes one document's cached analysis and cancels its pending or in-flight job.
     pub(crate) fn remove_document_analysis(&mut self, document_id: DocumentId) {
         self.worker.cancel_document(document_id);
+        self.highlight_cache
+            .borrow_mut()
+            .remove_document(document_id);
         self.analyses.remove(&document_id);
         self.pending_folds.remove(&document_id);
         self.view_folds
