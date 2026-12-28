@@ -10,7 +10,6 @@ use crate::theme::kode_themes::KodeThemeTokens;
 /// Derived interaction tint colors projected for the legacy `ThemeColors` facade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CompatAccentTints {
-    pub(crate) hover_row: Color,
     pub(crate) active_surface: Color,
     pub(crate) accent_soft: Color,
     pub(crate) accent_hover: Color,
@@ -21,7 +20,6 @@ pub(crate) struct CompatAccentTints {
 pub(crate) const fn compat_accent_tints(t: KodeThemeTokens) -> CompatAccentTints {
     if t.dark {
         CompatAccentTints {
-            hover_row: rgba(0xFF, 0xFF, 0xFF, 13),
             active_surface: rgba(0xFF, 0xFF, 0xFF, 20),
             accent_soft: rgba(0x4C, 0x9E, 0xFF, 38),
             accent_hover: rgb(0x32, 0x85, 0xE6),
@@ -29,7 +27,6 @@ pub(crate) const fn compat_accent_tints(t: KodeThemeTokens) -> CompatAccentTints
         }
     } else {
         CompatAccentTints {
-            hover_row: rgba(0x00, 0x00, 0x00, 10),
             active_surface: rgba(0x00, 0x00, 0x00, 18),
             accent_soft: rgba(0x00, 0x5B, 0xBF, 28),
             accent_hover: rgb(0x00, 0x4F, 0xA6),
@@ -43,14 +40,14 @@ pub(crate) const fn import_fallback_editor_bg(is_light: bool) -> Color {
     if is_light {
         rgb(0xFF, 0xFF, 0xFF)
     } else {
-        rgb(0x1E, 0x1F, 0x23)
+        rgb(0x29, 0x2A, 0x30)
     }
 }
 
 /// Fallback sidebar mix target when a custom JSONC theme omits `sideBar.background`.
 pub(crate) const fn import_fallback_sidebar_target(is_dark: bool) -> Color {
     if is_dark {
-        rgb(0x0E, 0x0F, 0x12)
+        rgb(0x3A, 0x3B, 0x3D)
     } else {
         rgb(0xE8, 0xE9, 0xEC)
     }
@@ -59,9 +56,9 @@ pub(crate) const fn import_fallback_sidebar_target(is_dark: bool) -> Color {
 /// Fallback foreground when a custom JSONC theme omits `editor.foreground`.
 pub(crate) const fn import_fallback_foreground(is_dark: bool) -> Color {
     if is_dark {
-        rgb(0xDF, 0xDF, 0xE0)
+        rgb(0xDC, 0xDE, 0xE0)
     } else {
-        rgb(0x1F, 0x23, 0x29)
+        rgb(0x1B, 0x1E, 0x23)
     }
 }
 

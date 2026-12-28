@@ -18,7 +18,8 @@ pub(crate) const TERMINAL_ANSI_BG_SLOTS: usize = 16;
 pub(crate) const DEFAULT_TERM_FG_RGBA: u32 = 0xE6EA_F2FF;
 
 /// Default dark terminal surface background used for WCAG contrast guarding.
-pub(crate) const DEFAULT_DARK_TERM_BG_RGBA: u32 = 0x1E1F_22FF;
+/// Matches the shared dark editor/terminal card surface (#292A30) from plan B1.
+pub(crate) const DEFAULT_DARK_TERM_BG_RGBA: u32 = 0x292A_30FF;
 
 /// Default light terminal surface background used for WCAG contrast guarding.
 pub(crate) const DEFAULT_LIGHT_TERM_BG_RGBA: u32 = 0xFFFF_FFFF;

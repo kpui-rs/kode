@@ -76,7 +76,7 @@ fn emit_block(
         RichMarkdownBlock::Heading { level, text, .. } => {
             let clean = strip_inline_md(text);
             let (style, label) = match level {
-                1 => (context.styles.text.white, format!("▌ {clean}")),
+                1 => (context.styles.text.heading, format!("▌ {clean}")),
                 2 => (context.styles.text.title, clean),
                 _ => (context.styles.text.accent, format!("· {clean}")),
             };
@@ -178,17 +178,21 @@ fn emit_highlighted_code_block(
             writer.text_static(row_node, styles.body, "");
             continue;
         }
-        let spans_opt = syntax_line(&pseudo_path, line, &mut lexer_state).ok().and_then(|raw| {
-            if raw.is_empty() {
-                return None;
-            }
-            let mapped: Vec<TextPaintSpan> = raw
-                .iter()
-                .map(|s| TextPaintSpan::new(s.start_byte, s.end_byte, styles.get(s.kind)))
-                .collect();
-            let bounds = compute_grapheme_boundaries(line);
-            validate_text_paint_spans(line, &mapped, &bounds).ok().map(|()| mapped)
-        });
+        let spans_opt = syntax_line(&pseudo_path, line, &mut lexer_state)
+            .ok()
+            .and_then(|raw| {
+                if raw.is_empty() {
+                    return None;
+                }
+                let mapped: Vec<TextPaintSpan> = raw
+                    .iter()
+                    .map(|s| TextPaintSpan::new(s.start_byte, s.end_byte, styles.get(s.kind)))
+                    .collect();
+                let bounds = compute_grapheme_boundaries(line);
+                validate_text_paint_spans(line, &mapped, &bounds)
+                    .ok()
+                    .map(|()| mapped)
+            });
         if let Some(spans) = spans_opt {
             writer.text_spans(row_node, line, &spans, styles.body);
         } else {
@@ -281,7 +285,9 @@ fn emit_aligned_table(
 }
 
 fn display_cols(text: &str) -> usize {
-    text.chars().map(|ch| if ch.is_ascii() { 1 } else { 2 }).sum()
+    text.chars()
+        .map(|ch| if ch.is_ascii() { 1 } else { 2 })
+        .sum()
 }
 
 /// Strips inline Markdown emphasis, code ticks, nested badge links, images, and raw URLs.
@@ -419,10 +425,19 @@ mod tests {
     fn cleans_redundant_list_and_task_markers() {
         assert_eq!(clean_list_item_text("- [x] done item", true), "done item");
         assert_eq!(clean_list_item_text("- [ ] todo item", true), "todo item");
-        assert_eq!(clean_list_item_text("* [X] upper check", true), "upper check");
+        assert_eq!(
+            clean_list_item_text("* [X] upper check", true),
+            "upper check"
+        );
         assert_eq!(clean_list_item_text("[ ] bare task", true), "bare task");
-        assert_eq!(clean_list_item_text("- **bold** bullet", false), "bold bullet");
-        assert_eq!(clean_list_item_text("1. ordered item", false), "ordered item");
+        assert_eq!(
+            clean_list_item_text("- **bold** bullet", false),
+            "bold bullet"
+        );
+        assert_eq!(
+            clean_list_item_text("1. ordered item", false),
+            "ordered item"
+        );
         assert_eq!(clean_list_item_text("-", false), "");
     }
 
@@ -444,11 +459,20 @@ mod tests {
         let line = "pub fn demo(x: usize) -> usize { let y = 42; x + y }";
         let spans = crate::workbench_app::syntax::syntax_line("fence.rs", line, &mut state)
             .unwrap_or_else(|e| panic!("syntax_line failed: {e}"));
-        assert!(spans.len() >= 4, "expected multiple syntax spans, got {spans:?}");
+        assert!(
+            spans.len() >= 4,
+            "expected multiple syntax spans, got {spans:?}"
+        );
         let bounds = kpui::types::text_span::compute_grapheme_boundaries(line);
         let mapped: Vec<kpui::prelude::TextPaintSpan> = spans
             .iter()
-            .map(|s| kpui::prelude::TextPaintSpan::new(s.start_byte, s.end_byte, kpui::prelude::StyleId(1)))
+            .map(|s| {
+                kpui::prelude::TextPaintSpan::new(
+                    s.start_byte,
+                    s.end_byte,
+                    kpui::prelude::StyleId(1),
+                )
+            })
             .collect();
         assert!(kpui::prelude::validate_text_paint_spans(line, &mapped, &bounds).is_ok());
     }

@@ -213,3 +213,64 @@ pub(crate) fn register(
         project_badges: controls::register_project_badges(setup, colors)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::workbench_app::geometry::{STRIPE_W, TOP_BAR};
+    use crate::workbench_app::theme::DARK;
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    /// Ensures flat surfaces leave each boundary to exactly one 1px divider owner.
+    #[test]
+    fn flat_surfaces_use_single_owner_one_pixel_dividers() {
+        let dir = std::env::temp_dir().join(format!("kode-b1-dividers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("fixture build failed: {e}"));
+        let quads = session.runtime.frame_plan().quads();
+
+        // The editor card must not draw its own border; adjacent docks and tabbar own dividers.
+        let card_quads: Vec<_> = quads
+            .iter()
+            .filter(|q| q.bg_color_a == DARK.card.0 && q.bounds[2] > 200.0 && q.bounds[3] > 200.0)
+            .collect();
+        assert!(
+            !card_quads.is_empty(),
+            "expected a recessed editor card quad"
+        );
+        for quad in card_quads {
+            assert!(
+                quad.border_widths_q2.iter().all(|&w| w == 0),
+                "editor card must not draw borders that double dock dividers: {:?}",
+                quad.border_widths_q2
+            );
+        }
+
+        // Left stripe borders only its right edge toward the left dock (outer edge stays clean).
+        let left_stripe = quads
+            .iter()
+            .find(|q| {
+                q.bounds[0].abs() <= 1.0
+                    && (q.bounds[2] - STRIPE_W).abs() <= 1.0
+                    && q.bounds[1] >= TOP_BAR - 1.0
+                    && q.bounds[3] > 200.0
+                    && q.bg_color_a == DARK.frame.0
+            })
+            .unwrap_or_else(|| panic!("expected left stripe quad"));
+        assert_eq!(
+            left_stripe.border_widths_q2[3], 0,
+            "left stripe outer edge must have no border"
+        );
+        assert!(
+            left_stripe.border_widths_q2[1] >= 4 && left_stripe.border_color == DARK.divider.0,
+            "left stripe must own the single 1px divider toward the left dock"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

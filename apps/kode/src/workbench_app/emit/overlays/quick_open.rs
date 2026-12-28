@@ -43,7 +43,13 @@ pub(crate) fn emit(
         .unwrap_or_else(|| command_action(context, Command::CloseOverlays));
 
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
-    let _ = kpui::kit::Anchored::apply_box(writer, 0.0, 0.0, context.viewport.width.0.max(1.0), context.viewport.height.0.max(1.0));
+    let _ = kpui::kit::Anchored::apply_box(
+        writer,
+        0.0,
+        0.0,
+        context.viewport.width.0.max(1.0),
+        context.viewport.height.0.max(1.0),
+    );
     writer.on_click(dismiss);
     writer.begin_container(card, context.styles.shell.controls.dialog);
     let base_w = crate::workbench_app::picker::picker_width_for(context.viewport.width.0);
@@ -79,7 +85,11 @@ fn emit_mode_pills(
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
         for (idx, mode) in QuickOpenMode::ALL.into_iter().enumerate() {
             let active = mode == active_mode;
-            let fg = if active { context.styles.text.white } else { context.styles.text.muted };
+            let fg = if active {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            };
             let pill_node = node.child(idx as u64);
             let label = mode.label();
             let style = context.styles.shell.controls.button_for(&label, active);
@@ -94,9 +104,24 @@ fn emit_mode_pills(
         if let Some(keep_open_action) = actions.keep_open_toggle {
             spacer(writer, context, node.child(9));
             let keep_lbl = crate::workbench_app::i18n::tr("common-qo-keep-open");
-            let keep_fg = if state.keep_open { context.styles.text.white } else { context.styles.text.muted };
-            let keep_style = context.styles.shell.controls.button_for(&keep_lbl, state.keep_open);
-            text_button(writer, node.child(10), keep_style, &keep_lbl, keep_fg, keep_open_action);
+            let keep_fg = if state.keep_open {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            };
+            let keep_style = context
+                .styles
+                .shell
+                .controls
+                .button_for(&keep_lbl, state.keep_open);
+            text_button(
+                writer,
+                node.child(10),
+                keep_style,
+                &keep_lbl,
+                keep_fg,
+                keep_open_action,
+            );
         }
     });
 }
@@ -218,11 +243,7 @@ fn emit_result_row(
     } else {
         context.styles.shell.controls.menu_item
     };
-    let title_fg = if selected {
-        context.styles.text.white
-    } else {
-        context.styles.text.body
-    };
+    let title_fg = context.styles.text.body;
     let subtitle_fg = if selected {
         context.styles.text.muted
     } else {

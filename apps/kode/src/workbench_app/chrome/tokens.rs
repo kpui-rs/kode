@@ -135,6 +135,11 @@ pub(crate) const THUMB_HOVER: f32 = 9.0;
 pub(crate) const MIN_THUMB: f32 = 24.0;
 pub(crate) const END_MARGIN: f32 = 6.0;
 
+/// Single-owner hairline width for dividers between adjacent workbench regions.
+pub(crate) const DIVIDER_PX: Px = Px(1.0);
+/// Flat list rows are rectangular; rounded selection pills belong only to popup controls.
+pub(crate) const RADIUS_LIST_ROW: f32 = 0.0;
+
 pub(crate) const RADIUS_SELECTION: f32 = 4.0;
 pub(crate) const RADIUS_ROW: f32 = 6.0;
 pub(crate) const RADIUS_POPUP: f32 = 8.0;

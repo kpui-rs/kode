@@ -235,7 +235,7 @@ fn register_topbar(
                     .with_background(ColorVal::literal(colors.frame))
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_border_color(ColorVal::literal(colors.divider))
-                    .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)))
+                    .with_border_widths(Edges::new(Px(0.0), Px(0.0), tokens::DIVIDER_PX, Px(0.0)))
                     .with_font_size(fs.base()),
             ),
     )
@@ -342,7 +342,8 @@ fn register_stripes(
             colors.frame,
             colors.text_muted,
             fs.base(),
-            Edges::new(Px(0.0), Px(1.0), Px(0.0), Px(1.0)),
+            // Only the right edge borders the adjacent dock; the outer window edge stays clean.
+            Edges::new(Px(0.0), tokens::DIVIDER_PX, Px(0.0), Px(0.0)),
             colors.divider,
         )?,
         container(
@@ -366,7 +367,7 @@ fn register_stripes(
             colors.frame,
             colors.text_muted,
             FONT_STATUS,
-            Edges::new(Px(1.0), Px(0.0), Px(0.0), Px(0.0)),
+            Edges::new(tokens::DIVIDER_PX, Px(0.0), Px(0.0), Px(0.0)),
             colors.divider,
         )?,
         intern(

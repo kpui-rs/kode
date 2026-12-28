@@ -125,7 +125,10 @@ pub(crate) enum ThemePreference {
     #[default]
     FollowSystem,
     BuiltIn(KodeThemeId),
-    Custom { name: String, json: String },
+    Custom {
+        name: String,
+        json: String,
+    },
 }
 
 /// 12 canonical syntax-highlighting foreground slots.
@@ -187,7 +190,14 @@ pub(crate) struct KodeThemeTokens {
     pub(crate) input_bg: Color,
     pub(crate) border: Color,
     pub(crate) divider: Color,
+    /// Editor text selection fill (never reused for list rows).
     pub(crate) selected: Color,
+    /// Neutral full-row list selection while the owning list has focus.
+    pub(crate) list_selected_focused: Color,
+    /// Softer neutral list selection used when focus leaves the owning list.
+    pub(crate) list_selected_unfocused: Color,
+    /// Weakest neutral list hover step, deliberately below unfocused selection.
+    pub(crate) list_hover: Color,
     pub(crate) tab_underline: Color,
     pub(crate) text: Color,
     pub(crate) ident: Color,
@@ -264,9 +274,9 @@ impl KodePalette {
             shadow: with_alpha(Color::BLACK, if dark { 0.48 } else { 0.14 }),
             scrim: with_alpha(Color::BLACK, if dark { 0.40 } else { 0.08 }),
             scrim_strong: with_alpha(Color::BLACK, if dark { 0.50 } else { 0.30 }),
-            hover: with_alpha(ink, if dark { 0.050 } else { 0.045 }),
+            hover: raw.list_hover,
             selected_inactive: mix(ink, card, if dark { 0.12 } else { 0.07 }),
-            selected_unfocused: mix(raw.accent_fill, card, if dark { 0.16 } else { 0.08 }),
+            selected_unfocused: raw.list_selected_unfocused,
             current_file: with_alpha(ink, if dark { 0.08 } else { 0.07 }),
             selection_inactive: mix(raw.selected, sel_inactive_base, 0.30),
             search_match: with_alpha(raw.git_add, if dark { 0.34 } else { 0.24 }),

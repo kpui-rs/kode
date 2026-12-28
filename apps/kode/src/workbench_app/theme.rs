@@ -85,7 +85,12 @@ pub(crate) struct ThemeColors {
     pub(crate) card: Color,
     pub(crate) card_elevated: Color,
     pub(crate) active_line: Color,
+    /// Neutral focused list-row selection (rectangular, never an accent pill).
     pub(crate) active_row: Color,
+    /// Softer neutral list selection used when focus leaves the list.
+    pub(crate) list_selected_unfocused: Color,
+    /// Weakest neutral list hover step, below unfocused selection.
+    pub(crate) list_hover: Color,
     pub(crate) hover_row: Color,
     pub(crate) active_surface: Color,
     pub(crate) stripe_active_bg: Color,
@@ -138,8 +143,10 @@ const fn from_kode_tokens(t: KodeThemeTokens) -> ThemeColors {
         card: t.card,
         card_elevated: t.popup,
         active_line: t.caret_row,
-        active_row: t.selected,
-        hover_row: tints.hover_row,
+        active_row: t.list_selected_focused,
+        list_selected_unfocused: t.list_selected_unfocused,
+        list_hover: t.list_hover,
+        hover_row: t.list_hover,
         active_surface: tints.active_surface,
         stripe_active_bg: t.stripe_active_bg,
         stripe_active_hover: t.stripe_active_hover,
@@ -237,13 +244,19 @@ mod tests {
 
     #[test]
     fn dark_and_light_tokens_match_canonical_kode_v5_ssot() {
-        assert_eq!(DARK.frame, rgb(0x1E, 0x1F, 0x23));
-        assert_eq!(DARK.dock, rgb(0x24, 0x25, 0x2A));
+        assert_eq!(DARK.frame, rgb(0x32, 0x33, 0x33));
+        assert_eq!(DARK.dock, rgb(0x32, 0x33, 0x33));
         assert_eq!(DARK.card, rgb(0x29, 0x2A, 0x30));
+        assert_eq!(DARK.active_row, rgb(0x55, 0x56, 0x57));
+        assert_eq!(DARK.list_selected_unfocused, rgb(0x45, 0x46, 0x48));
+        assert_eq!(DARK.list_hover, rgb(0x3C, 0x3D, 0x3F));
         assert_eq!(DARK.close_hover, rgb(0xFC, 0x47, 0x41));
-        assert_eq!(LIGHT.frame, rgb(0xE6, 0xE7, 0xEB));
-        assert_eq!(LIGHT.dock, rgb(0xF2, 0xF2, 0xF4));
+        assert_eq!(LIGHT.frame, rgb(0xEC, 0xED, 0xEF));
+        assert_eq!(LIGHT.dock, rgb(0xEC, 0xED, 0xEF));
         assert_eq!(LIGHT.card, rgb(0xFF, 0xFF, 0xFF));
+        assert_eq!(LIGHT.active_row, rgb(0xD2, 0xD5, 0xDA));
+        assert_ne!(DARK.active_row, DARK.selection_bg);
+        assert_ne!(LIGHT.active_row, LIGHT.selection_bg);
         assert_ne!(DARK, LIGHT);
         assert_ne!(UiTheme::Dark.palette(), UiTheme::Light.palette());
     }
@@ -269,5 +282,103 @@ mod tests {
                 assert_eq!(palette.get(id), tc.slot(id));
             }
         }
+    }
+
+    /// Guards E0-011 at the emission boundary: Markdown H1 must use the theme heading token.
+    #[test]
+    fn markdown_preview_heading_uses_theme_heading_token() {
+        let source = include_str!("emit/preview/markdown.rs");
+        assert!(
+            source.contains("styles.text.heading"),
+            "Markdown H1 must use the theme-derived heading style"
+        );
+        assert!(
+            !source.contains("styles.text.white"),
+            "Markdown H1 must never reuse the literal on-accent white style"
+        );
+    }
+
+    /// Ensures legacy custom JSONC themes that omit the new list-selection keys still load cleanly.
+    #[test]
+    fn legacy_custom_theme_without_list_keys_inherits_base_list_steps() {
+        let dark = KodeThemeId::Dark.build_palette();
+        let legacy_dark = r##"{
+          "name": "Legacy Dark",
+          "base": "kode-dark",
+          "colors": { "card": "#20222A", "chrome": "#2A2B2D" },
+        }"##;
+        let parsed = crate::theme::parse_custom_theme_jsonc(legacy_dark, &dark)
+            .unwrap_or_else(|e| panic!("legacy dark JSONC failed: {e}"));
+        assert!(
+            parsed.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            parsed.warnings
+        );
+        assert_eq!(
+            parsed.palette.raw.card,
+            Color::from_rgba8_unpremultiplied(0x20, 0x22, 0x2A, 255)
+        );
+        assert_eq!(
+            parsed.palette.raw.list_selected_focused,
+            dark.raw.list_selected_focused
+        );
+        assert_eq!(
+            parsed.palette.raw.list_selected_unfocused,
+            dark.raw.list_selected_unfocused
+        );
+        assert_eq!(parsed.palette.raw.list_hover, dark.raw.list_hover);
+
+        let light = KodeThemeId::Light.build_palette();
+        let legacy_light =
+            r##"{ "name": "Legacy Light", "dark": false, "colors": { "card": "#FAFAFA" } }"##;
+        let parsed_light = crate::theme::parse_custom_theme_jsonc(legacy_light, &light)
+            .unwrap_or_else(|e| panic!("legacy light JSONC failed: {e}"));
+        assert!(
+            parsed_light.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            parsed_light.warnings
+        );
+        assert_eq!(
+            parsed_light.palette.raw.list_selected_focused,
+            light.raw.list_selected_focused
+        );
+        assert_eq!(parsed_light.palette.raw.list_hover, light.raw.list_hover);
+    }
+
+    /// Repeats theme switches twenty times and proves no stale colors survive any transition.
+    #[test]
+    fn twenty_theme_switches_leave_zero_stale_colors() {
+        let order = [
+            KodeThemeId::Dark,
+            KodeThemeId::Light,
+            KodeThemeId::Midnight,
+            KodeThemeId::Paper,
+            KodeThemeId::Slate,
+            KodeThemeId::Mist,
+            KodeThemeId::ContrastDark,
+            KodeThemeId::ContrastLight,
+        ];
+        let mut manager = crate::theme::ThemeManager::new(KodeThemeId::Dark);
+        let initial_rev = manager.revision();
+        let mut switches = 0_u64;
+        for _round in 0..20 {
+            for id in order {
+                manager.select_builtin(id);
+                switches += 1;
+                assert_eq!(
+                    manager.active().as_ref(),
+                    &id.build_palette(),
+                    "stale palette after switching to {}",
+                    id.display_name()
+                );
+                assert_eq!(manager.revision(), initial_rev + switches);
+            }
+        }
+        // Final switch must leave Dark bit-for-bit identical to a fresh build.
+        manager.select_builtin(KodeThemeId::Dark);
+        assert_eq!(
+            manager.active().as_ref(),
+            &KodeThemeId::Dark.build_palette()
+        );
     }
 }

@@ -19,7 +19,10 @@ pub(crate) struct TextStyles {
     pub(crate) muted: StyleId,
     pub(crate) dim: StyleId,
     pub(crate) accent: StyleId,
+    /// On-accent ink for filled primary buttons and active pills (literal white by design).
     pub(crate) white: StyleId,
+    /// Emphasized document heading ink derived from the theme body color, never literal white.
+    pub(crate) heading: StyleId,
     pub(crate) title: StyleId,
     pub(crate) status: StyleId,
     pub(crate) gutter_dim: StyleId,
@@ -90,6 +93,7 @@ pub(crate) fn register(
         dim: text(setup, colors.text_dim, fs.sm())?,
         accent: text(setup, colors.accent, fs.base())?,
         white: text(setup, Color::WHITE, fs.base())?,
+        heading: text(setup, colors.text_body, fs.base())?,
         title: text(setup, colors.text_body, FONT_TITLE)?,
         status: text(setup, colors.text_muted, FONT_STATUS)?,
         gutter_dim: mono_text(setup, colors.gutter_dim, font_size)?,
@@ -121,8 +125,9 @@ fn inherit_text(
 /// Computes high-contrast comment ink for selected code ranges over active selection fills.
 pub(crate) fn selected_comment_color(text_body: Color) -> Color {
     let [r8, g8, b8, _] = text_body.to_rgba8_premul();
-    let luma =
-        0.2126 * (f32::from(r8) / 255.0) + 0.7152 * (f32::from(g8) / 255.0) + 0.0722 * (f32::from(b8) / 255.0);
+    let luma = 0.2126 * (f32::from(r8) / 255.0)
+        + 0.7152 * (f32::from(g8) / 255.0)
+        + 0.0722 * (f32::from(b8) / 255.0);
     if luma > 0.5 {
         // Dark themes render light comment text over `#4F7FBB` selection (`>= 4.1:1` WCAG).
         Color::WHITE

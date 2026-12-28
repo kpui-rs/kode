@@ -16,7 +16,7 @@ use super::super::{
 };
 use super::DockStyles;
 use crate::workbench_app::geometry::{
-    LEFT_DOCK, PANEL_HEADER_H, RADIUS_ROW, RIGHT_DOCK, TERMINAL_DEFAULT, TREE_ROW,
+    LEFT_DOCK, PANEL_HEADER_H, RIGHT_DOCK, TERMINAL_DEFAULT, TREE_ROW,
 };
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
@@ -88,6 +88,8 @@ pub(crate) fn register(
     colors: ThemeColors,
 ) -> Result<DockStyles, RegisterError> {
     let (left, right, full, header, body) = register_surfaces(setup, colors)?;
+    // Bottom dock content (terminal) shares the recessed editor card surface; its header
+    // and session bars stay on the chrome surface so only the body reads as terminal paper.
     let bottom = flat_surface(
         setup,
         column(
@@ -98,7 +100,8 @@ pub(crate) fn register(
         )
         .with_overflow(OverflowAxes::all(Overflow::Clip)),
         colors,
-        Edges::new(Px(1.0), Px(0.0), Px(0.0), Px(0.0)),
+        colors.card,
+        Edges::new(tokens::DIVIDER_PX, Px(0.0), Px(0.0), Px(0.0)),
     )?;
     let (input, commit_bar, commit_footer, tree_row, tree_row_selected) =
         register_content(setup, colors)?;
@@ -137,7 +140,8 @@ fn register_surfaces(
                 AlignItems::Stretch,
             ),
             colors,
-            Edges::new(Px(0.0), Px(1.0), Px(0.0), Px(0.0)),
+            colors.dock,
+            Edges::new(Px(0.0), tokens::DIVIDER_PX, Px(0.0), Px(0.0)),
         )?,
         flat_surface(
             setup,
@@ -148,7 +152,8 @@ fn register_surfaces(
                 AlignItems::Stretch,
             ),
             colors,
-            Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(1.0)),
+            colors.dock,
+            Edges::new(Px(0.0), Px(0.0), Px(0.0), tokens::DIVIDER_PX),
         )?,
         flat_surface(
             setup,
@@ -160,6 +165,7 @@ fn register_surfaces(
             )
             .with_overflow(OverflowAxes::all(Overflow::Clip)),
             colors,
+            colors.dock,
             Edges::all(Px(0.0)),
         )?,
         container(
@@ -177,6 +183,8 @@ fn register_surfaces(
             colors.text_body,
             fs.sm(),
         )?,
+        // Transparent body lets each dock surface own its background (chrome side docks,
+        // recessed terminal card) without duplicating fills or seams.
         container(
             setup,
             column(
@@ -186,7 +194,7 @@ fn register_surfaces(
                 AlignItems::Stretch,
             )
             .with_overflow(OverflowAxes::all(Overflow::Clip)),
-            colors.dock,
+            Color::TRANSPARENT,
             colors.text_body,
             fs.base(),
         )?,
@@ -198,6 +206,7 @@ fn flat_surface(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     layout: LayoutStyle,
     colors: ThemeColors,
+    background: Color,
     border_widths: Edges<Px>,
 ) -> Result<StyleId, RegisterError> {
     let fs = tokens::font_scale();
@@ -205,7 +214,7 @@ fn flat_surface(
         setup,
         StyleEntry::new().with_layout(layout).with_paint(
             PaintStyle::new()
-                .with_background(ColorVal::literal(colors.dock))
+                .with_background(ColorVal::literal(background))
                 .with_foreground(ColorVal::literal(colors.text_body))
                 .with_font_size(fs.base())
                 .with_border_color(ColorVal::literal(colors.divider))
@@ -299,6 +308,7 @@ fn tree_row(
 ) -> Result<StyleId, RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
+    // IDEA explorer rows: neutral rectangular selection, weaker hover, primary body ink.
     let base_bg = if selected {
         colors.active_row
     } else {
@@ -307,12 +317,12 @@ fn tree_row(
     let hover_bg = if selected {
         colors.active_row
     } else {
-        colors.hover_row
+        colors.list_hover
     };
     let active_bg = if selected {
-        colors.accent_soft
-    } else {
         colors.active_row
+    } else {
+        colors.list_selected_unfocused
     };
     intern(
         setup,
@@ -329,12 +339,8 @@ fn tree_row(
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(base_bg))
-                    .with_foreground(ColorVal::literal(if selected {
-                        colors.text_body
-                    } else {
-                        colors.text_muted
-                    }))
-                    .with_corner_radii(Corners::all(Px(RADIUS_ROW)))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_corner_radii(Corners::all(Px(tokens::RADIUS_LIST_ROW)))
                     .with_font_size(fs.base()),
             )
             .with_variants(
