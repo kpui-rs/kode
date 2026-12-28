@@ -4,6 +4,7 @@
 //! Daily editor operations: selection replacement, delete forward, undo/redo, bounded find,
 //! mouse hit-testing, word selection, line moves, and safe auto-save.
 
+mod analysis;
 mod edit_actions;
 mod editing;
 mod gesture_scroll;
@@ -31,6 +32,7 @@ use self::history::{CursorHistoryEntry, minimal_byte_diff};
 use self::search::collect_bounded_matches;
 #[cfg(test)]
 use self::search::word_range_at;
+use super::super::editor::EditDelta;
 use super::super::grapheme::next_editing_boundary;
 #[cfg(test)]
 use super::super::grapheme::offset_at_grapheme_col;
@@ -62,6 +64,10 @@ impl KodeWorkbench {
     }
 
     /// Applies one replacement edit while recording an explicit post-edit caret when supplied.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Edit transaction keeps undo history, view transforms, and delta projection atomic"
+    )]
     pub(super) fn apply_tracked_edit_with_cursor(
         &mut self,
         start: ByteOffset,
@@ -70,13 +76,15 @@ impl KodeWorkbench {
         break_coalescing: bool,
         final_cursor_override: Option<u64>,
     ) -> Result<(), String> {
+        let _ = self.poll_deferred_analysis(std::time::Instant::now());
         let document_id = self
             .registry
             .active_document_id()
             .ok_or_else(|| "there is no active document".to_string())?;
         let before_offset = self.active_view_state().offset;
         let before_views = self.capture_views_for_document(document_id);
-        let (next_offset, file_backed, prev_depth, reset_history) = {
+        let edit_new_end = start.0.saturating_add(replacement.len() as u64);
+        let (next_offset, file_backed, prev_depth, reset_history, deltas) = {
             let tab = self
                 .registry
                 .document_mut(document_id)
@@ -88,6 +96,7 @@ impl KodeWorkbench {
                 entry.seal_merge();
             }
             let prev_depth = entry.tree.undo_depth();
+            let delta_start = EditDelta::capture_before(buffer, start, end).ok();
             let tx = EditTransaction::single(buffer.revision(), start, end, replacement);
             let mut reset_history = false;
             match entry.tree.apply(buffer, tx) {
@@ -105,13 +114,25 @@ impl KodeWorkbench {
                 Err(error) => return Err(format!("document edit was rejected: {error}")),
             }
             let next_offset = final_cursor_override
-                .unwrap_or_else(|| start.0.saturating_add(replacement.len() as u64))
-                .min(tab.buffer().len());
-            self.editor.refresh(tab)?;
+                .unwrap_or(edit_new_end)
+                .min(buffer.len());
+            let delta =
+                delta_start.and_then(|before| EditDelta::finish(before, buffer, edit_new_end).ok());
+            if let Some(delta) = delta.as_ref() {
+                self.editor.apply_edit_delta(delta);
+            }
+            self.lsp
+                .record_incremental_edit(buffer.id().raw(), start.0, end.0, replacement);
             let grammar_generation = self.editor.grammar_generation();
-            self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
-            let file_backed = tab.buffer().metadata().path().is_some();
-            (next_offset, file_backed, prev_depth, reset_history)
+            self.lsp.advance_stamp(buffer, grammar_generation)?;
+            let file_backed = buffer.metadata().path().is_some();
+            (
+                next_offset,
+                file_backed,
+                prev_depth,
+                reset_history,
+                delta.into_iter().collect::<Vec<_>>(),
+            )
         };
         self.transform_views_for_edit(document_id, start.0, end.0, replacement.len() as u64);
         // Always finalize the active view's selection before capturing `after_views` so redo
@@ -119,7 +140,6 @@ impl KodeWorkbench {
         self.clear_active_selection();
         self.set_active_cursor_offset(next_offset);
         let after_views = self.capture_views_for_document(document_id);
-        let edit_new_end = start.0.saturating_add(replacement.len() as u64);
         if let Some(entry) = self.undo_history.get_mut(&document_id) {
             entry.record_grouped_edit(start.0, end.0, replacement);
             entry.record_transition(
@@ -131,11 +151,13 @@ impl KodeWorkbench {
                     edit_start: start.0,
                     edit_old_end: end.0,
                     edit_new_end,
+                    deltas,
                     before_views,
                     after_views,
                 },
             );
         }
+        self.request_analysis(document_id);
         if file_backed {
             self.git_refresh_dirty = true;
         }
@@ -191,61 +213,12 @@ impl KodeWorkbench {
     }
 
     /// Reverts the newest undo entry for the active document and refreshes editor/LSP state.
-    pub(crate) fn undo_active(&mut self) -> Result<bool, String> { self.apply_history_step(true) }
+    pub(crate) fn undo_active(&mut self) -> Result<bool, String> {
+        self.apply_history_step(true)
+    }
     /// Reapplies the newest undone entry for the active document and refreshes editor/LSP state.
-    pub(crate) fn redo_active(&mut self) -> Result<bool, String> { self.apply_history_step(false) }
-
-    /// Shared undo/redo execution path keeping cursor clamping and projections synchronized.
-    fn apply_history_step(&mut self, is_undo: bool) -> Result<bool, String> {
-        let Some(document_id) = self.registry.active_document_id() else {
-            return Ok(false);
-        };
-        let (changed, restored_cursor, file_backed) = {
-            let Some(entry) = self.undo_history.get_mut(&document_id) else {
-                return Ok(false);
-            };
-            let tab = self
-                .registry
-                .document_mut(document_id)
-                .ok_or_else(|| "active document state is unavailable".to_string())?;
-            let result = if is_undo {
-                entry.tree.undo(tab.buffer_mut())
-            } else {
-                entry.tree.redo(tab.buffer_mut())
-            };
-            let changed = result.map_err(|error| {
-                let verb = if is_undo { "undo" } else { "redo" };
-                format!("document {verb} failed: {error}")
-            })?;
-            let restored_cursor = if changed {
-                self.editor.refresh(tab)?;
-                let grammar_generation = self.editor.grammar_generation();
-                self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
-                entry.pop_transition(is_undo)
-            } else {
-                None
-            };
-            (
-                changed,
-                restored_cursor,
-                tab.buffer().metadata().path().is_some(),
-            )
-        };
-        if changed {
-            if let Some(restore) = restored_cursor {
-                self.restore_views_for_document(document_id, &restore);
-                self.clamp_views_for_document(document_id);
-                self.set_active_cursor_offset(restore.cursor);
-            } else {
-                self.clamp_views_for_document(document_id);
-            }
-            self.clear_active_selection();
-            self.sync_cursor_from_active_view();
-            if file_backed {
-                self.git_refresh_dirty = true;
-            }
-        }
-        Ok(changed)
+    pub(crate) fn redo_active(&mut self) -> Result<bool, String> {
+        self.apply_history_step(false)
     }
 
     /// Clamps every view's cursor and selection anchor to valid UTF-8 boundaries of `document_id`.
@@ -375,9 +348,13 @@ impl KodeWorkbench {
     }
 
     /// Moves the active line or selected line range up by one line using `kode_editor::commands`.
-    pub(crate) fn move_active_lines_up(&mut self) -> Result<bool, String> { self.move_active_lines(true) }
+    pub(crate) fn move_active_lines_up(&mut self) -> Result<bool, String> {
+        self.move_active_lines(true)
+    }
     /// Moves the active line or selected line range down by one line using `kode_editor::commands`.
-    pub(crate) fn move_active_lines_down(&mut self) -> Result<bool, String> { self.move_active_lines(false) }
+    pub(crate) fn move_active_lines_down(&mut self) -> Result<bool, String> {
+        self.move_active_lines(false)
+    }
 
     /// Shared implementation for moving lines up or down within bounded document size.
     fn move_active_lines(&mut self, up: bool) -> Result<bool, String> {
@@ -419,6 +396,7 @@ impl KodeWorkbench {
     /// Saves dirty file-backed documents silently, refreshing or invalidating LSP on publish only.
     pub(crate) fn auto_save_dirty_file_backed(&mut self) -> Result<usize, String> {
         use kode_buffer::SaveOutcome;
+        let _ = self.flush_deferred_analysis();
         let active_doc_id = self.registry.active_document_id();
         let targets: Vec<(DocumentId, kode_core::services::ResourceId)> = self
             .registry
@@ -490,6 +468,8 @@ fn active_line_range(buffer: &TextBuffer, state: super::cursor::ViewCursorState)
     (start_line, end_line)
 }
 
+#[cfg(test)]
+mod a1_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

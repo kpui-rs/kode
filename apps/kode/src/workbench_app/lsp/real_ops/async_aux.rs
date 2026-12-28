@@ -236,6 +236,7 @@ impl LspIntegration {
         if !self.is_external_running() {
             return Err(tr("dialog-lsp-no-server"));
         }
+        self.flush_pending_sync()?;
         let doc = self
             .active_doc_snapshot()
             .ok_or_else(|| tr("dialog-lsp-document-not-open"))?;
@@ -289,13 +290,27 @@ fn query_code_actions(
     cancel: CancellationToken,
 ) -> Result<AuxValue, QueryFailure> {
     let range = Utf8Range::new(pos, pos).map_err(query_failure)?;
-    let req = client.code_actions(doc, range, cancel).map_err(query_failure)?;
-    let items = receive(req, doc)?.into_iter().take(16).map(|action| {
-        let plan = action.edit().map(|edit| PendingRenamePlan {
-            files: edit.documents().iter().map(|d| (uri_to_display_path(d.uri()), d.edits().to_vec())).collect(),
-        });
-        CodeActionEntry { title: action.title().to_owned(), kind: action.kind().map(str::to_owned), plan }
-    }).collect();
+    let req = client
+        .code_actions(doc, range, cancel)
+        .map_err(query_failure)?;
+    let items = receive(req, doc)?
+        .into_iter()
+        .take(16)
+        .map(|action| {
+            let plan = action.edit().map(|edit| PendingRenamePlan {
+                files: edit
+                    .documents()
+                    .iter()
+                    .map(|d| (uri_to_display_path(d.uri()), d.edits().to_vec()))
+                    .collect(),
+            });
+            CodeActionEntry {
+                title: action.title().to_owned(),
+                kind: action.kind().map(str::to_owned),
+                plan,
+            }
+        })
+        .collect();
     Ok(AuxValue::CodeActions(items))
 }
 
@@ -308,8 +323,13 @@ fn query_quick_hover(
 ) -> Result<AuxValue, QueryFailure> {
     let req = client.hover(doc, pos, cancel).map_err(query_failure)?;
     let hover = receive(req, doc)?;
-    let body = hover.contents().iter().map(|b| b.value().trim())
-        .filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let body = hover
+        .contents()
+        .iter()
+        .map(|b| b.value().trim())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     Ok(AuxValue::QuickHover((!body.is_empty()).then_some(body)))
 }
 

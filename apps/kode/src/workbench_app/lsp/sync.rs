@@ -3,12 +3,18 @@
 
 //! Six-way diagnostics fan-out, `100ms` `didChange` coalescer, and bounded `Format on Save` helper.
 
+mod flush;
+
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use kode_buffer::TextBuffer;
+use kode_core::i18n::ArgValue;
 use kode_lsp::{DiagnosticsStore, DocumentId as LspDocId};
 
-use super::{ProblemItemView, TrackedDocument};
+use super::{LspIntegration, ProblemItemView, TrackedDocument};
+use crate::workbench_app::editor::read_buffer_text;
+use crate::workbench_app::i18n::tr_args;
 
 /// Coalescing window batching rapid `didChange` notifications.
 pub(crate) const DID_CHANGE_COALESCE: Duration = Duration::from_millis(100);
@@ -124,7 +130,10 @@ impl DidChangeCoalescer {
 }
 
 /// Runs a formatting closure bounded to `timeout`; timeout/error returns `Ok(None)` so save succeeds.
-pub(crate) fn run_format_on_save_guarded<F>(timeout: Duration, op: F) -> Result<Option<String>, String>
+pub(crate) fn run_format_on_save_guarded<F>(
+    timeout: Duration,
+    op: F,
+) -> Result<Option<String>, String>
 where
     F: FnOnce() -> Result<Option<String>, String> + Send + 'static,
 {
@@ -211,8 +220,14 @@ pub(super) fn diagnostic_counts(
     let Some((_, diagnostics, _)) = store.snapshot(stamp.document_id, stamp) else {
         return (0, 0);
     };
-    let errors = diagnostics.iter().filter(|d| d.severity() == Some(1)).count();
-    let warnings = diagnostics.iter().filter(|d| d.severity() == Some(2)).count();
+    let errors = diagnostics
+        .iter()
+        .filter(|d| d.severity() == Some(1))
+        .count();
+    let warnings = diagnostics
+        .iter()
+        .filter(|d| d.severity() == Some(2))
+        .count();
     (errors, warnings)
 }
 
@@ -225,8 +240,18 @@ pub(super) fn project_diagnostic_counts(
     let mut warnings = 0_usize;
     for doc in tracked.values() {
         if let Some((_, diagnostics, _)) = store.snapshot(doc.stamp.document_id, doc.stamp) {
-            errors = errors.saturating_add(diagnostics.iter().filter(|d| d.severity() == Some(1)).count());
-            warnings = warnings.saturating_add(diagnostics.iter().filter(|d| d.severity() == Some(2)).count());
+            errors = errors.saturating_add(
+                diagnostics
+                    .iter()
+                    .filter(|d| d.severity() == Some(1))
+                    .count(),
+            );
+            warnings = warnings.saturating_add(
+                diagnostics
+                    .iter()
+                    .filter(|d| d.severity() == Some(2))
+                    .count(),
+            );
         }
     }
     (errors, warnings)
@@ -277,4 +302,136 @@ pub(super) fn canonical_file_uri(path: &str) -> String {
 /// Infers an LSP `languageId` from a document path using `kode_editor`'s shared table.
 pub(super) fn infer_language_id(path: &str) -> &'static str {
     kode_editor::Language::from_path(path).map_or("plaintext", kode_editor::Language::id)
+}
+
+impl LspIntegration {
+    /// Advances the document/session stamp without materializing buffer text.
+    ///
+    /// The tracked document keeps its existing incremental source shadow and marks a coalesced
+    /// `didChange` as pending so rapid keystrokes never trigger one full sync per key.
+    pub(crate) fn advance_stamp(
+        &mut self,
+        buffer: &TextBuffer,
+        grammar_generation: u64,
+    ) -> Result<kode_lsp::AnalysisStamp, String> {
+        let document_id = LspDocId::new(buffer.id().raw());
+        let stamp = self.session.analysis_stamp(
+            document_id,
+            buffer.revision().raw(),
+            buffer.source_generation().raw(),
+            grammar_generation,
+            grammar_generation,
+        );
+        self.session.set_current_stamp(stamp).map_err(|error| {
+            let detail = format!("{error:?}");
+            tr_args(
+                "settings-lsp-stamp-failed",
+                &[("detail", ArgValue::Str(&detail))],
+            )
+        })?;
+        self.active_stamp = Some(stamp);
+        if let Some(path) = buffer.metadata().path() {
+            let display = path.to_string_lossy().replace('\\', "/");
+            let uri = canonical_file_uri(&display);
+            if let Some(doc) = self.tracked.get_mut(&document_id) {
+                doc.stamp = stamp;
+                doc.version = buffer.revision().raw();
+                doc.uri = uri;
+                doc.path = display;
+            } else {
+                self.tracked.insert(
+                    document_id,
+                    TrackedDocument {
+                        stamp,
+                        uri,
+                        path: display,
+                        version: buffer.revision().raw(),
+                        source: String::new(),
+                        opened_on_server: false,
+                    },
+                );
+            }
+            self.pending_sync = Some(document_id);
+            self.sync_coalescer.record_edit(Instant::now());
+        }
+        Ok(stamp)
+    }
+
+    /// Sends the current buffer text to the LSP server as a full `didOpen`/`didChange` sync.
+    ///
+    /// This is the explicit flush boundary used on open, save, multi-delta history steps, and
+    /// before any LSP request that needs the server to observe the latest revision.
+    pub(crate) fn sync_document_text(&mut self, buffer: &TextBuffer) -> Result<(), String> {
+        let document_id = LspDocId::new(buffer.id().raw());
+        let Some(stamp) = self.active_stamp.filter(|stamp| {
+            stamp.document_id == document_id && stamp.revision == buffer.revision().raw()
+        }) else {
+            return Err("LSP stamp is not current for document sync".to_string());
+        };
+        let Some(path) = buffer.metadata().path() else {
+            self.pending_sync = None;
+            self.sync_coalescer.clear();
+            return Ok(());
+        };
+        let display = path.to_string_lossy().replace('\\', "/");
+        let uri = canonical_file_uri(&display);
+        let source = if buffer.len() <= 256 * 1024 {
+            read_buffer_text(buffer).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let was_open = self
+            .tracked
+            .get(&document_id)
+            .is_some_and(|doc| doc.opened_on_server);
+        let mut opened_on_server = was_open;
+        if self.initialized && !source.is_empty() {
+            if !was_open {
+                let params = kode_lsp::DidOpenParams {
+                    uri: uri.clone(),
+                    language_id: infer_language_id(&display).to_owned(),
+                    version: buffer.revision().raw(),
+                    text: source.clone(),
+                };
+                if self.session.did_open(stamp, params).is_ok() {
+                    opened_on_server = true;
+                }
+            } else {
+                let params = kode_lsp::DidChangeParams {
+                    uri: uri.clone(),
+                    version: buffer.revision().raw(),
+                    text: source.clone(),
+                };
+                let _ = self.session.did_change(stamp, params);
+            }
+        }
+        self.tracked.insert(
+            document_id,
+            TrackedDocument {
+                stamp,
+                uri,
+                path: display,
+                version: buffer.revision().raw(),
+                source,
+                opened_on_server,
+            },
+        );
+        self.pending_sync = None;
+        self.sync_coalescer.clear();
+        if self.is_external_running() && opened_on_server {
+            self.schedule_intel_fetch();
+        }
+        Ok(())
+    }
+
+    /// Compatibility entry point combining stamp advancement with an immediate text sync.
+    pub(crate) fn refresh_stamp(
+        &mut self,
+        buffer: &TextBuffer,
+        grammar_generation: u64,
+    ) -> Result<kode_lsp::AnalysisStamp, String> {
+        let stamp = self.advance_stamp(buffer, grammar_generation)?;
+        self.sync_document_text(buffer)?;
+        Ok(stamp)
+    }
 }

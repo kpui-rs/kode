@@ -2,19 +2,69 @@
 
 //! Revision-aware editor composition shared by the workbench and acceptance harness.
 
-use std::sync::{Arc, OnceLock};
+mod analysis;
+mod delta;
+mod outline;
 
-use kode_core::services::{DocumentEntry, InputDisposition, InputEvent, InputInterceptor};
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
+
+use kode_buffer::{BufferError, TextBuffer};
+use kode_core::services::{
+    DocumentEntry, DocumentId, InputDisposition, InputEvent, InputInterceptor,
+};
+#[cfg(test)]
+use kode_editor::EditorDocument;
+#[cfg(test)]
+use kode_editor::WrapMode;
 use kode_editor::modal::{CursorShape, VimAction, VimInputInterceptor, VimStatus};
 use kode_editor::{
-    EditorDocument, EditorDriver, EditorMsg, EditorProps, EditorState, FoldingMap, GrammarRegistry,
-    GutterColumns, GutterLayoutConfig, Language, LocalSymbolIndex, WrapMode,
+    EditorDriver, EditorMsg, EditorProps, EditorState, FoldingMap, GrammarRegistry, GutterColumns,
+    GutterLayoutConfig, Language,
 };
-use kpui::kernel::{ComponentDriver, MountCtx, Tx};
-use kpui::types::{ImeComposition, Px, Rect, ScopeId};
+#[cfg(test)]
+use kpui::kernel::MountCtx;
+use kpui::kernel::{ComponentDriver, Tx};
+#[cfg(test)]
+use kpui::types::ScopeId;
+use kpui::types::{ImeComposition, Px, Rect};
+
+use self::outline::OutlineIndex;
 
 const MAX_EAGER_EDITOR_SNAPSHOT_BYTES: u64 = 1024 * 1024;
+/// Debounce before a full folding/outline rebuild after rapid edits settle.
+pub(crate) const ANALYSIS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(120);
 static BUILTIN_GRAMMARS: OnceLock<Result<Arc<GrammarRegistry>, String>> = OnceLock::new();
+
+/// Test-only counter proving the typing hot path never materializes full buffer text.
+#[cfg(test)]
+pub(crate) mod read_audit {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static READ_TEXT_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Records one full-buffer materialization through the audited helper.
+    pub(crate) fn record() {
+        READ_TEXT_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Resets the counter before a measured operation.
+    pub(crate) fn reset() {
+        READ_TEXT_CALLS.store(0, Ordering::Relaxed);
+    }
+
+    /// Returns how many full-buffer materializations occurred since reset.
+    pub(crate) fn count() -> usize {
+        READ_TEXT_CALLS.load(Ordering::Relaxed)
+    }
+}
+
+/// Centralizes full-buffer reads so tests can audit that the edit path performs zero reads.
+pub(crate) fn read_buffer_text(buffer: &TextBuffer) -> Result<String, BufferError> {
+    #[cfg(test)]
+    read_audit::record();
+    buffer.read_text()
+}
 
 /// Publishes the immutable built-in grammar catalog once for all app workbench instances.
 fn builtin_grammars() -> Result<Arc<GrammarRegistry>, String> {
@@ -32,6 +82,29 @@ fn builtin_grammars() -> Result<Arc<GrammarRegistry>, String> {
 /// The registry-owned document projected by the editor composition.
 pub(crate) type DocumentTab = DocumentEntry;
 
+/// Captures one edit in both pre-mutation and post-mutation coordinates.
+///
+/// Old line/byte bounds are captured before the buffer changes so callers never infer old
+/// positions from already-mutated line tables; `inserted_lines` and `new_total_lines` are
+/// filled after mutation completes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EditDelta {
+    pub(crate) old_start_line: u64,
+    pub(crate) old_end_line: u64,
+    pub(crate) inserted_lines: u64,
+    pub(crate) new_total_lines: u64,
+    pub(crate) old_start_byte: u64,
+    pub(crate) old_end_byte: u64,
+    pub(crate) new_end_byte: u64,
+}
+
+/// Deferred full analysis request; the timer resets on every new edit.
+#[derive(Clone, Copy, Debug)]
+struct PendingAnalysis {
+    document_id: DocumentId,
+    due_at: Instant,
+}
+
 /// Owns grammar generations, mounted `EditorDriver` state, and optional Vim input interception.
 #[derive(Debug)]
 pub(crate) struct EditorComposition {
@@ -45,7 +118,9 @@ pub(crate) struct EditorComposition {
     char_advance_px: f32,
     word_wrap: bool,
     folding: FoldingMap,
-    symbols: Option<LocalSymbolIndex>,
+    symbols: Option<OutlineIndex>,
+    analysis_stale: bool,
+    pending_analysis: Option<PendingAnalysis>,
     vim: VimInputInterceptor,
     vim_enabled: bool,
 }
@@ -73,6 +148,8 @@ impl EditorComposition {
             word_wrap: false,
             folding: FoldingMap::default(),
             symbols: None,
+            analysis_stale: false,
+            pending_analysis: None,
             vim: VimInputInterceptor::new(),
             vim_enabled: false,
         })
@@ -94,14 +171,16 @@ impl EditorComposition {
         self.viewport_width_px = viewport_width_px.max(crate::theme::metrics::EDITOR_MIN_W);
         self.viewport_height_px = viewport_height_px.max(96.0);
         self.line_height_px = f32::from(line_height_px.max(12));
-        self.char_advance_px = crate::workbench_app::font_metrics::mono_cell_width_px(
-            f32::from(font_size_px.max(8)),
-        );
+        self.char_advance_px =
+            crate::workbench_app::font_metrics::mono_cell_width_px(f32::from(font_size_px.max(8)));
         self.word_wrap = word_wrap;
     }
 
     /// Computes dynamic gutter geometry using the frozen blueprint column order.
-    #[allow(dead_code, reason = "Shared gutter helper for layout and popup anchoring.")]
+    #[allow(
+        dead_code,
+        reason = "Shared gutter helper for layout and popup anchoring."
+    )]
     pub(crate) fn gutter_columns(&self, total_lines: u64, show_blame: bool) -> GutterColumns {
         GutterColumns::compute(
             GutterLayoutConfig {
@@ -113,8 +192,10 @@ impl EditorComposition {
         )
     }
 
-    /// Forwards transient inline IME preedit directly into `EditorDriver` without editing docs.
-    #[allow(dead_code, reason = "Invoked by live IME routing bridge in Wave D integration.")]
+    /// Forwards transient inline IME preedit into the test-mounted driver only.
+    ///
+    /// The live IME path clears its own composition state; this legacy bridge stays for
+    /// headless `EditorDriver` tests and is removed together with the driver in F1.
     pub(crate) fn set_ime_preedit(&mut self, preedit: Option<ImeComposition>) {
         if let (Some(state), Some(props)) = (self.driver_state.as_mut(), self.props.as_ref()) {
             let _ = EditorDriver::update(
@@ -126,25 +207,28 @@ impl EditorComposition {
         }
     }
 
-    /// Returns the authoritative caret rectangle computed by the mounted `EditorDriver`.
-    #[allow(dead_code, reason = "Replaces hardcoded popup anchor offsets in overlays.rs.")]
+    /// Returns the authoritative caret rectangle computed by the test-mounted `EditorDriver`.
+    #[allow(
+        dead_code,
+        reason = "Test-only helper retained for popup anchor assertions until F1."
+    )]
     pub(crate) fn caret_rect(&self) -> Option<Rect<Px>> {
         let (state, props) = (self.driver_state.as_ref()?, self.props.as_ref()?);
         Some(state.completion_anchor_rect(props))
     }
 
-    /// Rebuilds syntax, folding, outline, and driver props from a bounded active-document snapshot.
+    /// Rebuilds folding and outline from a bounded active-document snapshot.
     pub(crate) fn refresh(&mut self, tab: &DocumentTab) -> Result<(), String> {
         let Some(language) = Language::from_path(tab.display_path()) else {
             self.clear();
             self.folding = FoldingMap::new(tab.buffer().line_count());
+            self.analysis_stale = false;
             return Ok(());
         };
         let language_id = language.id();
         let text = if tab.buffer().len() <= MAX_EAGER_EDITOR_SNAPSHOT_BYTES {
             Some(
-                tab.buffer()
-                    .read_text()
+                read_buffer_text(tab.buffer())
                     .map_err(|error| format!("editor source snapshot failed: {error}"))?,
             )
         } else {
@@ -152,23 +236,32 @@ impl EditorComposition {
         };
         let Some(text) = text else {
             self.props = None;
+            self.driver_state = None;
             self.folding = FoldingMap::new(tab.buffer().line_count());
             self.symbols = None;
+            self.analysis_stale = false;
+            self.pending_analysis = None;
             return Ok(());
         };
-        let provider = self
-            .grammars
-            .get(language_id)
-            .ok_or_else(|| format!("grammar '{language_id}' is not installed"))?;
-        self.folding = FoldingMap::from_provider(provider.as_ref(), &text)
-            .map_err(|error| format!("token-aware folding failed: {error}"))?;
-        self.symbols = Some(
-            LocalSymbolIndex::build(provider.as_ref(), &text)
-                .map_err(|error| format!("local outline build failed: {error}"))?,
-        );
-        let document = EditorDocument::from_text(Arc::<str>::from(tab.display_path()), &text)
+        self.rebuild_from_text(language_id, &text, false)?;
+        self.pending_analysis = None;
+        #[cfg(test)]
+        self.mount_test_driver(tab.display_path(), tab.buffer().line_count(), &text)?;
+        let _ = &self.driver;
+        Ok(())
+    }
+
+    /// Mounts the legacy `EditorDriver` snapshot for headless tests only.
+    #[cfg(test)]
+    fn mount_test_driver(
+        &mut self,
+        display_path: &str,
+        line_count: u64,
+        text: &str,
+    ) -> Result<(), String> {
+        let document = EditorDocument::from_text(Arc::<str>::from(display_path), text)
             .map_err(|error| format!("editor document snapshot failed: {error:?}"))?;
-        let gutter = self.gutter_columns(tab.buffer().line_count(), false);
+        let gutter = self.gutter_columns(line_count, false);
         let wrap_mode = if self.word_wrap {
             WrapMode::SoftWrap {
                 viewport_width_px: (self.viewport_width_px - gutter.total_width_px).max(120.0),
@@ -179,11 +272,14 @@ impl EditorComposition {
         };
         let props = EditorProps::new(document)
             .with_viewport(self.viewport_width_px, self.viewport_height_px)
-            .with_metrics(self.line_height_px, self.char_advance_px, gutter.total_width_px)
+            .with_metrics(
+                self.line_height_px,
+                self.char_advance_px,
+                gutter.total_width_px,
+            )
             .with_wrap_mode(wrap_mode);
         let mut mount = MountCtx::new(ScopeId::INVALID);
         self.driver_state = EditorDriver::mount(&props, &mut mount).ok();
-        let _ = self.driver;
         self.props = Some(props);
         Ok(())
     }
@@ -194,6 +290,8 @@ impl EditorComposition {
         self.driver_state = None;
         self.folding = FoldingMap::default();
         self.symbols = None;
+        self.analysis_stale = false;
+        self.pending_analysis = None;
     }
 
     /// Returns whether the active source currently has a bounded component-driver snapshot.
@@ -201,10 +299,10 @@ impl EditorComposition {
         self.props.is_some()
     }
 
-    /// Returns the bounded props snapshot consumed when the interactive host mounts the driver.
+    /// Returns the bounded props snapshot consumed by headless component tests only.
     #[allow(
         dead_code,
-        reason = "The native host passes this snapshot to the mounted EditorDriver."
+        reason = "Headless acceptance tests inspect the mounted EditorDriver props snapshot."
     )]
     pub(crate) const fn props(&self) -> Option<&EditorProps> {
         self.props.as_ref()
@@ -225,7 +323,7 @@ impl EditorComposition {
     }
 
     /// Returns local declarations when a bounded syntax snapshot is available.
-    pub(crate) const fn symbols(&self) -> Option<&LocalSymbolIndex> {
+    pub(crate) const fn symbols(&self) -> Option<&OutlineIndex> {
         self.symbols.as_ref()
     }
 
@@ -274,7 +372,10 @@ impl EditorComposition {
     }
 
     /// Returns the active caret shape requested by the live Vim state.
-    #[allow(dead_code, reason = "Consumed by editor caret renderer for Block/Bar/Underline shape.")]
+    #[allow(
+        dead_code,
+        reason = "Consumed by editor caret renderer for Block/Bar/Underline shape."
+    )]
     pub(crate) fn vim_cursor_shape(&self) -> CursorShape {
         if self.vim_enabled {
             self.vim.status().cursor_shape()

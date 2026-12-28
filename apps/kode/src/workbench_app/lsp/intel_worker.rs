@@ -31,6 +31,7 @@ impl LspIntegration {
         if !self.is_external_running() {
             return;
         }
+        let _ = self.flush_pending_sync();
         let Some(doc) = self.active_doc_snapshot() else {
             return;
         };

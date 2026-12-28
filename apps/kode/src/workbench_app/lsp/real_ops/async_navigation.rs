@@ -262,6 +262,7 @@ impl LspIntegration {
         if !self.is_external_running() {
             return Err(tr("dialog-lsp-no-server"));
         }
+        self.flush_pending_sync()?;
         let doc = self
             .active_doc_snapshot()
             .ok_or_else(|| tr("dialog-lsp-document-not-open"))?;
