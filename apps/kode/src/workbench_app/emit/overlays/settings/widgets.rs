@@ -6,6 +6,7 @@
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, text_button};
+use super::schema::setting_row_matches;
 use crate::theme::KodeThemeId;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
@@ -55,7 +56,17 @@ pub(super) fn setting_row(
     description: &str,
     control: impl FnOnce(&mut SlotWriter),
 ) {
-    writer.container(node, context.styles.shell.settings.setting_row, |writer| {
+    let query = if context.shell.settings.font_size_editing {
+        ""
+    } else {
+        context.shell.settings.search_query.as_str()
+    };
+    let style = if setting_row_matches(query, title, description, "") {
+        context.styles.shell.settings.setting_row_highlighted
+    } else {
+        context.styles.shell.settings.setting_row
+    };
+    writer.container(node, style, |writer| {
         writer.container(
             node.child(1),
             context.styles.shell.settings.setting_text_col,

@@ -6,6 +6,39 @@
 use super::SettingsH3Action;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::SettingsState;
+use kode_core::workbench::MONO_FONT_PRESETS;
+
+/// Result of parsing a numeric settings text field while the user is still editing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NumericFieldInput {
+    /// The field is temporarily empty and must keep the last applied value.
+    Empty,
+    /// A usable value inside the supported range.
+    Value(u8),
+    /// A parsed value outside the supported range; the caller shows the range hint.
+    OutOfRange,
+}
+
+/// Parses the editor font-size text field so empty input never resets the value.
+///
+/// Empty text is treated as a transient editing state, while out-of-range numbers surface the
+/// hint instead of being silently clamped, matching the draft-not-applied settings contract.
+pub(crate) fn parse_font_size_field(raw: &str) -> NumericFieldInput {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return NumericFieldInput::Empty;
+    }
+    match trimmed.parse::<u16>() {
+        Ok(px)
+            if (u16::from(kode_core::workbench::FONT_SIZE_MIN_PX)
+                ..=u16::from(kode_core::workbench::FONT_SIZE_MAX_PX))
+                .contains(&px) =>
+        {
+            NumericFieldInput::Value(px as u8)
+        }
+        Ok(_) | Err(_) => NumericFieldInput::OutOfRange,
+    }
+}
 
 /// Routes a legacy light/dark action through the same reversible theme preview.
 pub(crate) fn preview_polarity(
@@ -38,7 +71,11 @@ pub(crate) fn reduce_field(state: &mut WorkbenchState, message: WorkbenchMsg) {
         }
         WorkbenchMsg::SettingsFontSizeDec => Some((
             "editor.fontSize",
-            current.font_size.saturating_sub(1).max(10).to_string(),
+            current
+                .font_size
+                .saturating_sub(1)
+                .max(kode_core::workbench::FONT_SIZE_MIN_PX)
+                .to_string(),
         )),
         WorkbenchMsg::SettingsFontSizeInc => Some((
             "editor.fontSize",
@@ -96,6 +133,13 @@ pub(super) fn edit_h3(state: &mut WorkbenchState, action: SettingsH3Action) {
             "editor.fontLigatures",
             (!current.v5.font_config.ligatures).to_string(),
         )),
+        SettingsH3Action::SetFontFamilyPreset(index) => {
+            let family = MONO_FONT_PRESETS
+                .get(index as usize)
+                .copied()
+                .unwrap_or("Custom Mono");
+            Some(("editor.fontFamily", format!("\"{family}\"")))
+        }
         SettingsH3Action::SetRenderBackend(index) => Some((
             "render.backend",
             format!(
@@ -105,10 +149,19 @@ pub(super) fn edit_h3(state: &mut WorkbenchState, action: SettingsH3Action) {
                     .unwrap_or(&"auto")
             ),
         )),
-        SettingsH3Action::SetLocale(index) => Some((
-            "workbench.locale",
-            if index == 1 { "\"en-US\"" } else { "\"zh-CN\"" }.to_owned(),
-        )),
+        SettingsH3Action::SetLocale(index) => {
+            let locale = if index == 1 {
+                kode_core::i18n::LocaleId::EnUs
+            } else {
+                kode_core::i18n::LocaleId::ZhCn
+            };
+            crate::workbench_app::i18n::set_app_locale(locale);
+            state.shell.commit_composer.refresh_placeholder();
+            Some((
+                "workbench.locale",
+                if index == 1 { "\"en-US\"" } else { "\"zh-CN\"" }.to_owned(),
+            ))
+        }
         SettingsH3Action::SetIconTheme(index) => Some((
             "workbench.iconTheme",
             format!(

@@ -5,7 +5,7 @@
 
 use kode_core::i18n::LocaleId;
 
-/// The eight real pages exposed by the six Settings categories.
+/// The eight real pages exposed by the seven Settings categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum SettingsPageId {
@@ -57,7 +57,8 @@ impl SettingsPageId {
             Self::EditorGeneral | Self::EditorFontTabs => 2,
             Self::VersionControlGit => 3,
             Self::LanguagesLsp => 4,
-            Self::ToolsTerminal | Self::ToolsPluginsAbout => 5,
+            Self::ToolsTerminal => 5,
+            Self::ToolsPluginsAbout => 6,
         }
     }
 
@@ -71,7 +72,7 @@ impl SettingsPageId {
             Self::VersionControlGit => "settings-page-git",
             Self::LanguagesLsp => "settings-page-lsp",
             Self::ToolsTerminal => "settings-page-terminal",
-            Self::ToolsPluginsAbout => "settings-page-plugins-about",
+            Self::ToolsPluginsAbout => "settings-cat-about",
         }
     }
 
@@ -89,21 +90,52 @@ impl SettingsPageId {
         [LocaleId::EnUs, LocaleId::ZhCn].into_iter().any(|locale| {
             let settings = kode_core::i18n::domain_source(locale, "settings");
             let common = kode_core::i18n::domain_source(locale, "common");
-            settings.is_some_and(|source| contains_translation(source, &keys, &needle))
-                || common.is_some_and(|source| {
-                    contains_translation(source, self.setting_keys(), &needle)
-                })
+            let row_keys = self.setting_keys();
+            settings.is_some_and(|source| {
+                contains_translation(source, &keys, &needle)
+                    || contains_translation(source, row_keys, &needle)
+            }) || common.is_some_and(|source| {
+                contains_translation(source, &keys, &needle)
+                    || contains_translation(source, row_keys, &needle)
+            })
         })
     }
 
     /// Indexes actual visible titles and descriptions in addition to localized synonyms.
-    const fn setting_keys(self) -> &'static [&'static str] {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Explicit per-page search vocabulary stays co-located for bilingual matching"
+    )]
+    pub(crate) const fn setting_keys(self) -> &'static [&'static str] {
         match self {
             Self::AppearanceGeneral => &[
+                "common-settings-appearance-card",
+                "common-settings-theme-label",
+                "settings-theme-dark",
+                "settings-theme-light",
+                "settings-theme-midnight",
+                "settings-theme-slate",
+                "settings-theme-paper",
+                "settings-theme-mist",
+                "settings-theme-hc-dark",
+                "settings-theme-hc-light",
                 "common-settings-backend-title",
                 "common-settings-backend-desc",
+                "settings-ui-language-title",
+                "settings-ui-language-desc",
+                "settings-ui-language-chinese",
+                "settings-ui-language-english",
+                "settings-statusbar-title",
+                "settings-statusbar-desc",
+                "common-settings-icon-theme-title",
+                "common-settings-icon-theme-desc",
+                "common-settings-backdrop-title",
+                "common-settings-backdrop-desc",
             ],
             Self::KeymapOverview => &[
+                "common-keymap-preset-default",
+                "common-keymap-conflicts-zero",
+                "common-keymap-record-title",
                 "common-settings-sc-everywhere",
                 "common-settings-sc-actions",
                 "common-settings-sc-files",
@@ -126,6 +158,12 @@ impl SettingsPageId {
                 "common-settings-fontsize-desc",
                 "common-settings-tabsize-title",
                 "common-settings-tabsize-desc",
+                "settings-page-font-tabs",
+                "common-settings-custom",
+                "settings-whitespace-title",
+                "settings-whitespace-desc",
+                "settings-cursor-style-title",
+                "settings-cursor-style-desc",
             ],
             Self::VersionControlGit => &[
                 "common-settings-git-refresh-title",
@@ -137,6 +175,7 @@ impl SettingsPageId {
                 "common-settings-lsp-enable-title",
                 "common-settings-lsp-enable-desc",
                 "common-settings-lsp-curr-status",
+                "settings-lsp-autostart-info",
             ],
             Self::ToolsTerminal => &[
                 "common-settings-term-shell-title",
@@ -145,9 +184,12 @@ impl SettingsPageId {
                 "common-settings-term-close-desc",
             ],
             Self::ToolsPluginsAbout => &[
-                "common-settings-plugins-auto-title",
-                "common-settings-plugins-auto-desc",
+                "common-settings-about-card",
+                "common-settings-about-ver",
                 "common-settings-about-lic",
+                "common-settings-about-ui",
+                "common-settings-about-cfg",
+                "common-settings-about-last-write",
             ],
         }
     }
@@ -175,13 +217,31 @@ fn contains_translation(source: &str, keys: &[&str], needle: &str) -> bool {
         .any(|(name, value)| keys.contains(&name.trim()) && value.to_lowercase().contains(needle))
 }
 
-pub(crate) const CATEGORY_KEYS: [&str; 6] = [
-    "settings-tree-appearance",
-    "settings-tree-keymap",
-    "settings-tree-editor",
+/// Matches one row's active localized text or canonical setting key against the live query.
+///
+/// Keeps row highlights in sync with sidebar filtering while numeric-field editing suppresses
+/// the search query (callers pass the effective query).
+pub(crate) fn setting_row_matches(
+    query: &str,
+    title: &str,
+    description: &str,
+    setting_key: &str,
+) -> bool {
+    let needle = query.trim().to_lowercase();
+    !needle.is_empty()
+        && (title.to_lowercase().contains(&needle)
+            || description.to_lowercase().contains(&needle)
+            || setting_key.to_lowercase().contains(&needle))
+}
+
+pub(crate) const CATEGORY_KEYS: [&str; 7] = [
+    "settings-cat-appearance",
+    "settings-cat-keys",
+    "settings-cat-editor",
     "settings-tree-git",
-    "settings-tree-languages",
-    "settings-tree-tools",
+    "settings-page-lsp",
+    "settings-cat-terminal",
+    "settings-cat-about",
 ];
 
 /// A cursor retains forward entries until the user chooses a different page.
@@ -189,7 +249,7 @@ pub(crate) const CATEGORY_KEYS: [&str; 6] = [
 pub(crate) struct SettingsNavigation {
     pub(crate) history: Vec<SettingsPageId>,
     pub(crate) cursor: usize,
-    pub(crate) expanded: [bool; 6],
+    pub(crate) expanded: [bool; 7],
 }
 
 impl Default for SettingsNavigation {
@@ -197,7 +257,7 @@ impl Default for SettingsNavigation {
         Self {
             history: vec![SettingsPageId::AppearanceGeneral],
             cursor: 0,
-            expanded: [true; 6],
+            expanded: [true; 7],
         }
     }
 }
@@ -241,7 +301,7 @@ mod tests {
     #[test]
     fn history_truncates_forward_and_search_covers_both_languages() {
         let mut nav = SettingsNavigation::default();
-        assert_eq!(CATEGORY_KEYS.len(), 6);
+        assert_eq!(CATEGORY_KEYS.len(), 7);
         nav.select(Page::EditorGeneral);
         nav.select(Page::ToolsTerminal);
         nav.step(false);

@@ -97,7 +97,7 @@ fn p1_settings_six_categories_and_jsonc_preservation() {
     );
 }
 
-/// The terminal setting remains a draft and the legacy Extensions route opens Plugins & About.
+/// The terminal setting remains a draft and the legacy Extensions route opens the About page.
 #[test]
 fn p1_settings_shell_and_extensions_page() {
     use crate::workbench_app::messages::settings_h3::settings_draft as action;
@@ -146,10 +146,10 @@ fn p1_settings_shell_and_extensions_page() {
         &session,
         &subtree(&session, key("kode/settings/card").child(2).child(2)),
     );
-    let expected = crate::workbench_app::i18n::tr("common-settings-plugins-card");
+    let expected = crate::workbench_app::i18n::tr("common-settings-about-card");
     assert!(
         plugins_text.iter().any(|text| text.contains(&expected)),
-        "missing Plugins label: {plugins_text:?}"
+        "missing About label: {plugins_text:?}"
     );
     assert!(
         plugins_text

@@ -4,13 +4,10 @@
 //! Git, language server, terminal, and plugin Settings pages.
 
 use super::pages_idea::toggle;
-use super::widgets::{
-    SwitchState, info_row, pill_switch, section_card, segmented_selector, setting_row,
-};
+use super::widgets::{info_row, section_card, segmented_selector, setting_row};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::messages::settings_h3::settings_draft as actions;
 use crate::workbench_app::shell_state::{ConfirmCloseChoice, TerminalShellChoice};
 use kpui::prelude::{NodeKey, SlotWriter};
 
@@ -44,22 +41,6 @@ pub(super) fn git(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
                 ),
                 s.respect_ignore_rules,
                 command_action(context, Command::SettingsToggleIgnoreRules),
-            );
-            setting_row(
-                writer,
-                context,
-                node.child(13),
-                "Allow Repository Hooks",
-                "Run .git/hooks scripts on commit (git.allowRepositoryHooks)",
-                |writer| {
-                    pill_switch(
-                        writer,
-                        context,
-                        node.child(14),
-                        SwitchState::for_flag(s.git_allow_repository_hooks),
-                        super::route(context, actions::TOGGLE_GIT_REPOSITORY_HOOKS),
-                    );
-                },
             );
         },
     );
@@ -171,33 +152,17 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
     );
 }
 
-/// Combines extension activation with the real product version and license.
+/// Emits the About page with real product version, UI engine, and license metadata.
+///
+/// The frozen plugin host no longer exposes placeholder controls here: `plugins.autoActivate`
+/// remains readable from JSONC for compatibility but is intentionally not surfaced.
 pub(super) fn plugins_about(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let s = context.shell.settings.settings_view();
-    section_card(
-        writer,
-        context,
-        node.child(10),
-        &tr("common-settings-plugins-card"),
-        |writer| {
-            toggle(
-                writer,
-                context,
-                node.child(11),
-                (
-                    "common-settings-plugins-auto-title",
-                    "common-settings-plugins-auto-desc",
-                ),
-                s.plugins_auto_activate,
-                command_action(context, Command::SettingsTogglePluginsAutoActivate),
-            );
-        },
-    );
+    let settings = context.shell.settings.settings_view();
     section_card(
         writer,
         context,
         node.child(20),
-        &tr("settings-cat-about"),
+        &tr("common-settings-about-card"),
         |writer| {
             info_row(
                 writer,
@@ -212,6 +177,29 @@ pub(super) fn plugins_about(writer: &mut SlotWriter, context: &RenderContext<'_>
                 node.child(22),
                 &tr("common-settings-about-lic"),
                 "GPL-3.0-or-later",
+            );
+            info_row(
+                writer,
+                context,
+                node.child(23),
+                &tr("common-settings-about-ui"),
+                "KPUI (Apache-2.0)",
+            );
+            info_row(
+                writer,
+                context,
+                node.child(24),
+                &tr("common-settings-about-cfg"),
+                &tr("common-settings-about-cfg-val"),
+            );
+            let fallback = tr("common-settings-about-unmodified");
+            let key_label = settings.last_updated_key.as_deref().unwrap_or(&fallback);
+            info_row(
+                writer,
+                context,
+                node.child(25),
+                &tr("common-settings-about-last-write"),
+                key_label,
             );
         },
     );

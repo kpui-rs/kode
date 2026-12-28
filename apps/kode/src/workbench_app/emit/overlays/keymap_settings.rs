@@ -3,11 +3,10 @@
 
 //! Keymaps settings summary card (`IntelliJ IDEA` default preset) and `380px` recorder modal.
 
-use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, key, spacer};
-use crate::workbench_app::messages::Command;
-use crate::workbench_app::picker::{KeyChordRecorderState, KeymapPreset, RECORDER_MODAL_W_PX};
+use super::super::common::{RenderContext, spacer};
+use crate::workbench_app::picker::{KeyChordRecorderState, KeymapPreset};
 
 #[allow(
     unused_imports,
@@ -156,6 +155,7 @@ pub(crate) fn emit_shortcut_rows(
             &chord,
             cmd_id,
             context.routes.w10.open_key_recorder.bind(rec_idx),
+            None,
         );
     }
     let dock_pair = format!("{} / {}", sc("view.toggle_left_dock"), sc("git.log"));
@@ -176,6 +176,10 @@ pub(crate) fn emit_shortcut_rows(
 }
 
 /// Emits one keybinding row displaying the effective chord and a clickable `Record` button.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Row key, copy, metadata, and action bindings share one stable render call"
+)]
 pub(crate) fn emit_recordable_shortcut_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -184,6 +188,7 @@ pub(crate) fn emit_recordable_shortcut_row(
     chord: &str,
     cmd_id: &str,
     on_record: BoundAction,
+    on_clear: Option<BoundAction>,
 ) {
     writer.container(node, context.styles.shell.settings.quota_row, |w| {
         w.text_styled(node.child(1), context.styles.text.muted, label);
@@ -192,6 +197,18 @@ pub(crate) fn emit_recordable_shortcut_row(
             context.styles.shell.settings.header_group,
             |w| {
                 w.text_styled(node.child(3), context.styles.text.body, chord);
+                if let Some(clear) = on_clear {
+                    let clear_btn = node.child(5);
+                    let clear_lbl = crate::workbench_app::i18n::tr("common-output-clear");
+                    w.begin_container(
+                        clear_btn,
+                        context.styles.shell.controls.button_for(&clear_lbl, false),
+                    );
+                    w.on_click(clear);
+                    w.a11y(kpui::prelude::SemanticRole::Button, &clear_lbl);
+                    w.text_styled(clear_btn.child(1), context.styles.text.muted, &clear_lbl);
+                    w.end();
+                }
                 let btn = node.child(4);
                 let btn_lbl = crate::workbench_app::i18n::tr("settings-keymap-record-btn");
                 let a11y_lbl = crate::workbench_app::i18n::tr_args(
@@ -378,80 +395,7 @@ pub(crate) fn emit_key_chord_recorder_modal(
     on_confirm: Option<BoundAction>,
     on_cancel: Option<BoundAction>,
 ) {
-    if !state.active {
-        return;
-    }
-    let scrim = key("kode/keymap_recorder/scrim");
-    let modal = key("kode/keymap_recorder/modal");
-    let styles = &context.styles.shell.git_diff;
-    let cancel = on_cancel.unwrap_or_else(|| command_action(context, Command::CloseOverlays));
-
-    writer.begin_container(scrim, context.styles.shell.controls.scrim);
-    let _ = kpui::kit::Anchored::apply_box(
-        writer,
-        0.0,
-        0.0,
-        context.viewport.width.0.max(1.0),
-        context.viewport.height.0.max(1.0),
-    );
-    writer.on_click(cancel);
-    writer.begin_container(modal, context.styles.shell.controls.dialog);
-    if let Ok(ov) = LayoutOverride::new_checked(
-        RECORDER_MODAL_W_PX,
-        0.0,
-        0.0,
-        0.0,
-        LayoutOverrideFlags::FIXED_W,
-    ) {
-        writer.set_layout_override(ov);
-    }
-    writer.on_click(command_action(context, Command::Noop));
-
-    let heading = crate::workbench_app::i18n::tr_args(
-        "common-keymap-record-title",
-        &[("id", kode_core::i18n::ArgValue::Str(&state.action_id))],
-    );
-    writer.text_styled(modal.child(1), context.styles.text.title, &heading);
-
-    let chord_label = if state.strokes.is_empty() {
-        crate::workbench_app::i18n::tr("common-keymap-record-prompt")
-    } else {
-        state.chord_string()
-    };
-    writer.container(modal.child(2), context.styles.shell.dock.input, |w| {
-        w.text_styled(
-            modal.child(2).child(1),
-            context.styles.text.accent,
-            &chord_label,
-        );
-    });
-
-    if let Some(conflict) = state.conflict_warning.as_deref() {
-        writer.text_styled(modal.child(3), context.styles.text.warn, conflict);
-    }
-
-    writer.container(modal.child(4), context.styles.shell.frame.fit_row, |w| {
-        let hints = crate::workbench_app::i18n::tr("common-keymap-record-hints");
-        w.text_styled(modal.child(4).child(1), context.styles.text.dim, &hints);
-        spacer(w, context, modal.child(4).child(2));
-        let cancel_btn = modal.child(4).child(3);
-        w.begin_container(cancel_btn, styles.log_chip);
-        w.on_click(cancel);
-        let cancel_lbl = crate::workbench_app::i18n::tr("common-cancel");
-        w.text_styled(cancel_btn.child(1), context.styles.text.body, &cancel_lbl);
-        w.end();
-        let save_btn = modal.child(4).child(4);
-        w.begin_container(save_btn, styles.log_chip_active);
-        if let Some(save) = on_confirm {
-            w.on_click(save);
-        }
-        let save_lbl = crate::workbench_app::i18n::tr("common-save");
-        w.text_styled(save_btn.child(1), context.styles.text.accent, &save_lbl);
-        w.end();
-    });
-
-    writer.end();
-    writer.end();
+    super::settings::keymap_recorder_modal::emit(writer, context, state, on_confirm, on_cancel);
 }
 
 #[cfg(test)]

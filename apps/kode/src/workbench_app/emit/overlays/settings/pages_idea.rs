@@ -12,6 +12,7 @@ use super::widgets::{
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
+use crate::workbench_app::messages::settings_h3::settings_draft as draft_actions;
 
 /// Keeps page routing exhaustive so navigation and the form canvas cannot diverge.
 pub(super) fn emit(
@@ -202,6 +203,16 @@ fn keymap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
                 {
                     let row = node.child(20 + index as u64);
                     if index < 5 {
+                        let overridden = keymap
+                            .overrides
+                            .iter()
+                            .any(|binding| binding.action_id == command);
+                        let clear = overridden.then(|| {
+                            context
+                                .routes
+                                .settings_h3
+                                .bind(draft_actions::CLEAR_KEYMAP_BINDING | index as u64)
+                        });
                         emit_recordable_shortcut_row(
                             writer,
                             context,
@@ -210,6 +221,7 @@ fn keymap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
                             &chord,
                             command,
                             context.routes.w10.open_key_recorder.bind(index as u64),
+                            clear,
                         );
                     } else {
                         info_row(writer, context, row, &label, &chord);

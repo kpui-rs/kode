@@ -11,7 +11,7 @@ pub(crate) mod keymap;
 use super::SettingsH3Action;
 use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
 use crate::workbench_app::messages::WorkbenchState;
-use fields::{edit, edit_h3};
+use fields::{NumericFieldInput, edit, edit_h3, parse_font_size_field};
 pub(crate) use fields::{preview_polarity, reduce_field};
 
 pub(crate) const APPLY: u64 = 0x2000;
@@ -26,6 +26,11 @@ pub(crate) const TOGGLE_STATUSBAR: u64 = 0x2008;
 pub(crate) const TOGGLE_GIT_REPOSITORY_HOOKS: u64 = 0x2009;
 pub(crate) const SELECT_PAGE: u64 = 0x2100;
 pub(crate) const TOGGLE_CATEGORY: u64 = 0x2200;
+pub(crate) const FOCUS_FONT_SIZE: u64 = 0x2300;
+pub(crate) const FOCUS_SEARCH: u64 = 0x2310;
+pub(crate) const CLEAR_SEARCH: u64 = 0x2320;
+pub(crate) const CLEAR_KEYMAP_BINDING: u64 = 0x2400;
+pub(crate) const CLEAR_RECORDER_BINDING: u64 = 0x2500;
 
 /// Opens the dialog from one authoritative baseline for menu and keyboard entry points.
 pub(crate) fn open(state: &mut WorkbenchState) {
@@ -37,6 +42,9 @@ pub(crate) fn open(state: &mut WorkbenchState) {
     state.shell.w6.explorer_filter_focused = false;
     state.shell.settings.search_query.clear();
     state.shell.settings.search_focused = false;
+    state.shell.settings.font_size_editing = false;
+    state.shell.settings.font_size_saved_query.clear();
+    state.shell.settings.font_size_show_range = false;
     if let Ok(controller) = state.controller.try_borrow() {
         state.shell.settings.lsp_status_label = controller.lsp_status_label();
     }
@@ -55,8 +63,14 @@ pub(crate) fn cancel(state: &mut WorkbenchState) {
         state.shell.settings.theme = session.persisted_baseline.theme;
         state.shell.settings.v5.selected_theme_id =
             session.persisted_baseline.v5.selected_theme_id.clone();
+        crate::workbench_app::i18n::set_app_locale(session.applied_locale);
+        state.shell.commit_composer.refresh_placeholder();
     }
+    state.shell.settings.search_query.clear();
     state.shell.settings.search_focused = false;
+    state.shell.settings.font_size_editing = false;
+    state.shell.settings.font_size_saved_query.clear();
+    state.shell.settings.font_size_show_range = false;
     state.shell.settings_open = false;
 }
 
@@ -78,13 +92,17 @@ pub(crate) fn select_legacy(state: &mut WorkbenchState, index: usize) {
 }
 
 /// Handles dialog routes before legacy reducers can perform immediate filesystem writes.
-pub(super) fn try_reduce_action(
+pub(crate) fn try_reduce_action(
     state: &mut WorkbenchState,
     raw: u64,
 ) -> Option<Result<(), String>> {
     if !state.shell.settings_open {
         return None;
     }
+    if handle_text_field_action(state, raw) {
+        return Some(Ok(()));
+    }
+    blur_font_size_field(state);
     if reduce_dialog_action(state, raw) || reduce_navigation_action(state, raw) {
         return Some(Ok(()));
     }
@@ -101,6 +119,77 @@ pub(super) fn try_reduce_action(
     }
     edit_h3(state, action);
     Some(Ok(()))
+}
+
+/// Routes the shared text-input slot between Settings search and the numeric font-size field.
+fn handle_text_field_action(state: &mut WorkbenchState, raw: u64) -> bool {
+    match raw {
+        FOCUS_FONT_SIZE => {
+            if !state.shell.settings.font_size_editing {
+                let current = state.shell.settings.settings_view().font_size.to_string();
+                let saved = std::mem::take(&mut state.shell.settings.search_query);
+                state.shell.settings.font_size_saved_query = saved;
+                state.shell.settings.search_query = current;
+                state.shell.settings.font_size_editing = true;
+                state.shell.settings.font_size_show_range = false;
+                state.shell.settings.search_focused = true;
+            }
+            true
+        }
+        FOCUS_SEARCH => {
+            blur_font_size_field(state);
+            state.shell.settings.search_focused = true;
+            true
+        }
+        CLEAR_SEARCH => {
+            blur_font_size_field(state);
+            state.shell.settings.search_query.clear();
+            state.shell.settings.search_focused = true;
+            true
+        }
+        CLEAR_RECORDER_BINDING => {
+            blur_font_size_field(state);
+            let action = state.shell.w6.floating_picker.recorder.action_id.clone();
+            if !action.is_empty() {
+                keymap::clear_action(state, &action);
+            }
+            state.shell.w6.floating_picker.recorder.cancel();
+            true
+        }
+        _ if raw & 0xff00 == CLEAR_KEYMAP_BINDING => {
+            blur_font_size_field(state);
+            keymap::clear_index(state, (raw & 0xff) as usize);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Commits an in-progress numeric edit; empty or out-of-range input keeps the prior value and
+/// leaves the supported range hint visible instead of silently clamping.
+fn blur_font_size_field(state: &mut WorkbenchState) {
+    if !state.shell.settings.font_size_editing {
+        return;
+    }
+    let raw = state.shell.settings.search_query.clone();
+    let mut parsed = None;
+    let mut invalid = false;
+    match parse_font_size_field(&raw) {
+        NumericFieldInput::Value(px) => parsed = Some(px),
+        NumericFieldInput::Empty | NumericFieldInput::OutOfRange => invalid = true,
+    }
+    if let Some(px) = parsed {
+        edit(
+            &mut state.shell.settings,
+            "editor.fontSize",
+            &px.to_string(),
+        );
+    }
+    state.shell.settings.font_size_show_range = invalid;
+    state.shell.settings.search_query =
+        std::mem::take(&mut state.shell.settings.font_size_saved_query);
+    state.shell.settings.font_size_editing = false;
+    state.shell.settings.search_focused = false;
 }
 
 enum SaveMode {
@@ -166,6 +255,7 @@ fn reduce_navigation_action(state: &mut WorkbenchState, raw: u64) -> bool {
         {
             session.navigation.select(page);
         }
+        state.shell.w6.settings_body_scroll = 0;
         return true;
     }
     if raw & 0xff00 == TOGGLE_CATEGORY {
@@ -207,6 +297,9 @@ fn apply(state: &mut WorkbenchState, mode: SaveMode) {
             .clone_from(&state.shell.settings.search_query);
         committed.search_focused = state.shell.settings.search_focused;
         state.shell.settings = committed;
+        state.shell.settings.font_size_editing = false;
+        state.shell.settings.font_size_saved_query.clear();
+        state.shell.settings.font_size_show_range = false;
         state.shell.theme = state.shell.settings.theme;
         if let Ok(mut controller) = state.controller.try_borrow_mut() {
             controller.set_git_allow_repository_hooks(hooks_allowed);
@@ -215,6 +308,8 @@ fn apply(state: &mut WorkbenchState, mode: SaveMode) {
         if let Err(error) = sync_services(state) {
             session.error = Some(error);
             succeeded = false;
+        } else {
+            session.applied_locale = crate::workbench_app::i18n::app_locale();
         }
     }
     state.shell.settings.draft_session = Some(session);
@@ -240,9 +335,14 @@ fn reload(state: &mut WorkbenchState) {
             .clone_from(&state.shell.settings.search_query);
         baseline.search_focused = state.shell.settings.search_focused;
         state.shell.settings = baseline;
+        state.shell.settings.font_size_editing = false;
+        state.shell.settings.font_size_saved_query.clear();
+        state.shell.settings.font_size_show_range = false;
         state.shell.theme = state.shell.settings.theme;
         if let Err(error) = sync_services(state) {
             session.error = Some(error);
+        } else {
+            session.applied_locale = crate::workbench_app::i18n::app_locale();
         }
     }
     state.shell.settings.draft_session = Some(session);
@@ -262,6 +362,10 @@ fn sync_services(state: &mut WorkbenchState) -> Result<(), String> {
         controller.set_git_auto_refresh(settings.git_auto_refresh);
         controller.set_git_allow_repository_hooks(settings.git_allow_repository_hooks);
         controller.set_lsp_enabled(settings.lsp_enabled);
+        let row_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(
+            settings.font_size,
+        ));
+        controller.set_editor_row_height_px(row_h);
         controller.refresh_open_settings_file(settings);
     }
     state.shell.show_ignored_files = showing_ignored;

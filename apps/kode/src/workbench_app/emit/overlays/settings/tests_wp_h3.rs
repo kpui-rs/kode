@@ -76,7 +76,7 @@ fn wp_h3_zero_command_noop_in_settings_emit_modules() {
 }
 
 #[test]
-fn settings_modal_binds_eight_swatches_and_six_tree_categories() {
+fn settings_modal_binds_eight_swatches_and_seven_tree_categories() {
     let dir = make_temp_dir("bounds");
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
@@ -89,7 +89,7 @@ fn settings_modal_binds_eight_swatches_and_six_tree_categories() {
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("{e}"));
 
-    // The theme swatches and the six real category rows are independently bound.
+    // The theme swatches and the seven real category rows are independently bound.
     let slots = session
         .runtime
         .kernel()
@@ -109,7 +109,7 @@ fn settings_modal_binds_eight_swatches_and_six_tree_categories() {
         }
     }
     let sidebar_key = card_key.child(2).child(1);
-    for idx in 0..6_u64 {
+    for idx in 0..7_u64 {
         let k = sidebar_key.child(200 + idx);
         assert!(
             slots

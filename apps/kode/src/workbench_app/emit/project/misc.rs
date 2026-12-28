@@ -4,7 +4,7 @@
 
 use kpui::prelude::{IconId, SlotWriter};
 
-use super::super::common::{RenderContext, key, panel_action, text_button};
+use super::super::common::{RenderContext, key, text_button};
 use crate::workbench_app::emit::overlays::toasts::{emit_history_row, max_history_rows};
 use crate::workbench_app::messages::feedback::FeedbackMsg;
 use crate::workbench_app::shell_state::PanelId;
@@ -24,7 +24,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: 
 fn emit_plugins(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/plugins");
     let plugin = &context.shell.plugin_gui;
-    let subtitle = format!("{} v{} · {}", plugin.plugin_id, plugin.version, plugin.status.label());
+    let subtitle = format!(
+        "{} v{} · {}",
+        plugin.plugin_id,
+        plugin.version,
+        plugin.status.label()
+    );
     let fb = &context.routes.feedback;
     writer.container(node, context.styles.shell.dock.body, |writer| {
         let title = crate::workbench_app::i18n::tr("common-plugins-host-title");
@@ -36,7 +41,11 @@ fn emit_plugins(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         text_button(
             writer,
             node.child(4),
-            context.styles.shell.controls.button_for(&enable_label, true),
+            context
+                .styles
+                .shell
+                .controls
+                .button_for(&enable_label, true),
             &enable_label,
             context.styles.text.white,
             fb.bind(FeedbackMsg::RequestPluginEnable.encode()),
@@ -47,42 +56,15 @@ fn emit_plugins(writer: &mut SlotWriter, context: &RenderContext<'_>) {
 
 /// Emits the persistent Notifications Center history list with Clear / Mark Read actions.
 ///
-/// Header and toolbar rows are fit-content height so they stay anchored at the top of the
-/// `288px` panel while the history list flows directly below without right-edge clipping.
+/// The surrounding dock header already renders the panel title and unread count, so this
+/// body intentionally omits a second header to avoid the duplicated `Notifications` label.
+/// The toolbar stays anchored above the independently scrolling history list.
 fn emit_notifications(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/notifications");
     let store = &context.shell.notifications;
     let history = store.filtered_history();
     let fb = &context.routes.feedback;
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        let header = node.child(1);
-        writer.begin_container(header, context.styles.shell.settings.setting_row);
-        let leading = header.child(1);
-        writer.begin_container(leading, context.styles.shell.frame.fit_row);
-        writer.icon(
-            leading.child(1),
-            IconId::Notifications,
-            context.styles.text.muted,
-        );
-        let title = crate::workbench_app::i18n::tr_args(
-            "common-notif-header-count",
-            &[(
-                "count",
-                kode_core::i18n::ArgValue::Int(store.unread_count() as i64),
-            )],
-        );
-        writer.text_styled(leading.child(2), context.styles.text.title, &title);
-        writer.end();
-        let close = header.child(2);
-        writer.begin_container(close, context.styles.shell.controls.icon_button);
-        writer.on_click(panel_action(context, PanelId::Notifications));
-        writer.a11y(
-            kpui::prelude::SemanticRole::Button,
-            &crate::workbench_app::i18n::tr("common-close"),
-        );
-        writer.icon(close.child(1), IconId::Close, context.styles.text.muted);
-        writer.end();
-        writer.end();
         let toolbar = node.child(2);
         writer.begin_container(toolbar, context.styles.shell.frame.fit_row);
         let mark_read = crate::workbench_app::i18n::tr("common-notif-mark-read");

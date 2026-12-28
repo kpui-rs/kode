@@ -13,6 +13,7 @@ use kode_core::workbench::config::tiers::ConfigTier5;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::common::RenderContext;
+use super::schema::setting_row_matches;
 use super::widgets::h3_action;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
@@ -65,10 +66,7 @@ pub(crate) fn tier_label(tier: ConfigTier5) -> String {
 
 /// Resolves the effective winning tier and whether `jsonc_key` carries an explicit override.
 #[must_use]
-pub(crate) fn resolve_key_provenance(
-    jsonc_source: &str,
-    jsonc_key: &str,
-) -> (ConfigTier5, bool) {
+pub(crate) fn resolve_key_provenance(jsonc_source: &str, jsonc_key: &str) -> (ConfigTier5, bool) {
     let (global_map, _) = validate_settings_jsonc(jsonc_source);
     let mut default_map = BTreeMap::new();
     if let Some(default_val) = default_setting_value(jsonc_key) {
@@ -138,11 +136,19 @@ pub(super) fn setting_row_with_meta(
         description,
         jsonc_key,
     } = meta;
-    let (tier, overridden) = resolve_key_provenance(
-        &context.shell.settings.jsonc_source,
-        jsonc_key,
-    );
-    writer.container(node, context.styles.shell.settings.setting_row, |writer| {
+    let (tier, overridden) =
+        resolve_key_provenance(&context.shell.settings.jsonc_source, jsonc_key);
+    let query = if context.shell.settings.font_size_editing {
+        ""
+    } else {
+        context.shell.settings.search_query.as_str()
+    };
+    let row_style = if setting_row_matches(query, title, description, jsonc_key) {
+        context.styles.shell.settings.setting_row_highlighted
+    } else {
+        context.styles.shell.settings.setting_row
+    };
+    writer.container(node, row_style, |writer| {
         writer.container(
             node.child(1),
             context.styles.shell.settings.setting_text_col,
@@ -159,18 +165,18 @@ pub(super) fn setting_row_with_meta(
                             context.styles.text.accent
                         };
                         writer.text_styled(node.child(6), badge_style, &badge_label);
-                        if overridden
-                            && let Some(code) = resettable_key_code(jsonc_key)
-                        {
+                        if overridden && let Some(code) = resettable_key_code(jsonc_key) {
                             let reset_lbl = tr("settings-reset-key");
-                            let a11y_lbl =
-                                tr_args("settings-reset-key-a11y", &[("key", ArgValue::Str(jsonc_key))]);
-                            let btn = node.child(7);
-                            writer.begin_container(
-                                btn,
-                                context.styles.shell.settings.action_btn,
+                            let a11y_lbl = tr_args(
+                                "settings-reset-key-a11y",
+                                &[("key", ArgValue::Str(jsonc_key))],
                             );
-                            writer.on_click(h3_action(context, SettingsH3Action::ResetSettingKey(code)));
+                            let btn = node.child(7);
+                            writer.begin_container(btn, context.styles.shell.settings.action_btn);
+                            writer.on_click(h3_action(
+                                context,
+                                SettingsH3Action::ResetSettingKey(code),
+                            ));
                             writer.a11y(SemanticRole::Button, &a11y_lbl);
                             writer.text_styled(btn.child(1), context.styles.text.muted, &reset_lbl);
                             writer.end();
