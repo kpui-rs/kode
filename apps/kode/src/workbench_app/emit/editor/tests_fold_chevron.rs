@@ -1,0 +1,171 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Regression test guaranteeing expanded fold chevrons use dimmed gutter ink, not guide lines.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kode_editor::visual_row_node_key;
+use kode_core::WorkbenchSettings;
+use kpui::prelude::{
+    ColorVal, HeadlessHost, IconId, NodeKey, Px, ResolvedStyle, Size, Slot, SlotKind, StateMask,
+    WindowId,
+};
+
+use crate::theme::KodeThemeId;
+use crate::workbench_app::messages::WorkbenchMsg;
+use crate::workbench_app::shell_state::SettingsState;
+use crate::workbench_app::theme::{palette_for_preset, theme_colors_for_preset};
+
+fn make_temp_dir(tag: &str) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "kode-b7-fold-chevron-{tag}-{}-{nonce}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("mkdir failed: {error}"));
+    dir
+}
+
+fn open_session(dir: &Path) -> crate::fixture::WorkbenchSession<HeadlessHost> {
+    fs::write(
+        dir.join("main.rs"),
+        "fn outer() {\n    let a = 1;\n    let b = 2;\n}\n",
+    )
+    .unwrap_or_else(|error| panic!("write failed: {error}"));
+    let settings_state = SettingsState {
+        font_size: 13,
+        ..SettingsState::default()
+    };
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        settings_state,
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|error| panic!("runtime failed: {error}"));
+    let id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .0
+        .paths
+        .borrow_mut()
+        .intern("main.rs");
+    session
+        .dispatch_message(WorkbenchMsg::OpenFile(id))
+        .unwrap_or_else(|error| panic!("open failed: {error}"));
+    session
+        .dispatch_message(WorkbenchMsg::FocusEditor)
+        .unwrap_or_else(|error| panic!("focus failed: {error}"));
+    {
+        let state = session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("{error}"));
+        let _ = state.0.controller.borrow_mut().flush_deferred_analysis();
+    }
+    session
+        .dispatch_message(WorkbenchMsg::Noop)
+        .unwrap_or_else(|error| panic!("refresh failed: {error}"));
+    session
+}
+
+/// Resolves the committed chevron icon slot for `line_number` (`1`-based).
+fn chevron_slot(session: &crate::fixture::WorkbenchSession<HeadlessHost>, line_number: u64) -> Slot {
+    let lines_root = NodeKey::from_str("kode/editor/surface").child(10);
+    let row_node = visual_row_node_key(lines_root, line_number, 0);
+    let key = row_node.child(8).child(1);
+    session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scope)
+        .and_then(|slots| slots.iter().find(|slot| slot.key == key).copied())
+        .unwrap_or_else(|| panic!("fold chevron icon slot missing for line {line_number}"))
+}
+
+fn resolve_style(
+    session: &crate::fixture::WorkbenchSession<HeadlessHost>,
+    slot: &Slot,
+) -> ResolvedStyle {
+    let palette = palette_for_preset(KodeThemeId::Dark);
+    session
+        .runtime
+        .style_table()
+        .resolve(slot.style, StateMask::NONE, &palette)
+        .unwrap_or_else(|error| panic!("style resolve failed: {error}"))
+}
+
+#[test]
+fn expanded_fold_chevron_uses_dimmed_gutter_ink_not_indent_guide_hairline() {
+    let dir = make_temp_dir("expanded");
+    let mut session = open_session(&dir);
+    let palette = palette_for_preset(KodeThemeId::Dark);
+    let colors = theme_colors_for_preset(KodeThemeId::Dark);
+
+    let expanded = chevron_slot(&session, 1);
+    assert_eq!(SlotKind::from_raw(expanded.kind), Some(SlotKind::Icon));
+    assert_eq!(
+        session.runtime.kernel().committed_icon(session.scope, &expanded),
+        Some(IconId::ChevronDown)
+    );
+    let expanded_style = resolve_style(&session, &expanded);
+    let gutter_dim = ColorVal::literal(colors.gutter_dim)
+        .resolve(&palette)
+        .unwrap_or_else(|error| panic!("gutter_dim resolve failed: {error}"));
+    let guide_active_bg = ColorVal::literal(kpui::kit::with_alpha(colors.text_muted, 0.34))
+        .resolve(&palette)
+        .unwrap_or_else(|error| panic!("guide resolve failed: {error}"));
+    assert_eq!(
+        expanded_style.foreground(),
+        gutter_dim,
+        "expanded fold chevron must use the dimmed gutter ink style"
+    );
+    assert_ne!(
+        expanded_style.background(),
+        guide_active_bg,
+        "expanded fold chevron must never reuse the indent_guide_active hairline style"
+    );
+    assert_eq!(
+        expanded_style.background().to_rgba8_premul()[3],
+        0,
+        "expanded fold chevron ink style must not paint a hairline background"
+    );
+    assert_ne!(
+        expanded_style.layout().width(),
+        kpui::prelude::Sizing::Fixed(Px(1.0)),
+        "expanded fold chevron must not inherit the 1px guide-line width"
+    );
+
+    {
+        let state = session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("{error}"));
+        state.0.controller.borrow_mut().set_fold_anchor_collapsed(0, true);
+    }
+    session
+        .dispatch_message(WorkbenchMsg::Noop)
+        .unwrap_or_else(|error| panic!("fold refresh failed: {error}"));
+    let collapsed = chevron_slot(&session, 1);
+    assert_eq!(
+        session.runtime.kernel().committed_icon(session.scope, &collapsed),
+        Some(IconId::ChevronRight)
+    );
+    let collapsed_style = resolve_style(&session, &collapsed);
+    let gutter_active = ColorVal::literal(colors.gutter_active)
+        .resolve(&palette)
+        .unwrap_or_else(|error| panic!("gutter_active resolve failed: {error}"));
+    assert_eq!(
+        collapsed_style.foreground(),
+        gutter_active,
+        "collapsed fold chevron must stay bright with active gutter ink"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
