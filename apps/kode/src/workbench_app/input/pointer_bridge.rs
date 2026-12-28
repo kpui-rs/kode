@@ -6,7 +6,7 @@ use super::editor::pointer::{
     handle_pointer_down_with_mods, handle_pointer_move, handle_pointer_up, resolve_pointer_target,
     scrollbar, session,
 };
-use super::filter::editor_owns_input;
+use super::focus::editor_document_active;
 use super::ime;
 use super::pointer_input::{resolve_tab_hit, visible_editor_line_numbers};
 use super::pointer_terminal::{
@@ -318,57 +318,62 @@ fn handle_primary_down(
         }
         return true;
     }
-    if editor_owns_input(state)
-        || (state.shell.w6.explorer_tree_focused && state.shell.active_input == ActiveInput::Editor)
-    {
+    if !super::has_blocking_overlay(state) && editor_document_active(state) {
         if let Some(sb_cap) =
             scrollbar::handle_scrollbar_down(state, &mut bridge.editor, ctx, position)
         {
+            state.shell.focus_editor();
             *capture = sb_cap;
             return true;
         }
         let visible = visible_editor_line_numbers(state);
         let target = resolve_pointer_target(ctx, position, &visible);
-        if !matches!(target, super::editor::EditorPointerTarget::Outside) {
-            state.shell.w6.explorer_tree_focused = false;
-            state.shell.w6.explorer_click.reset();
-            let p7_mods = session::PointerModKeys {
-                shift: bridge.shift_held,
-                ctrl: bridge.ctrl_held,
-                alt: bridge.alt_held,
-            };
-            if let Some(c) = session::try_p7_primary_down(
-                state,
-                &mut bridge.editor,
-                now_ms,
-                position,
-                p7_mods,
-                target,
-            ) {
-                if c == CaptureRequest::Start {
-                    session::mark_capture_owner(state, &mut bridge.editor);
-                }
-                session::sync_scroll_mirrors(state, &mut bridge.editor);
-                *capture = c;
-                return true;
-            }
-            let mods = kode_editor::selection_gesture::PointerGestureModifiers {
-                shift: bridge.shift_held,
-                alt: bridge.alt_held,
-            };
-            *capture = handle_pointer_down_with_mods(
-                state,
-                &mut bridge.editor,
-                now_ms,
-                position,
-                mods,
-                target,
-            );
-            session::sync_scroll_mirrors(state, &mut bridge.editor);
-            return true;
-        }
+        return try_editor_primary_target(state, bridge, now_ms, position, target, capture);
     }
     false
+}
+
+/// Applies an already-resolved primary-click target inside the editor after transferring focus.
+///
+/// A miss (`Outside`) leaves every focus owner untouched so clicks on blank chrome or the
+/// Explorer never steal keyboard focus into the editor. On a real hit the editor becomes the
+/// active input before the caret/drag gesture runs, guaranteeing `editor_owns_input` holds for
+/// the follow-up gesture even when the Explorer or a terminal previously owned focus.
+pub(crate) fn try_editor_primary_target(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+    now_ms: u64,
+    position: Point<Px>,
+    target: super::editor::EditorPointerTarget,
+    capture: &mut CaptureRequest,
+) -> bool {
+    if matches!(target, super::editor::EditorPointerTarget::Outside) {
+        return false;
+    }
+    state.shell.focus_editor();
+    let p7_mods = session::PointerModKeys {
+        shift: bridge.shift_held,
+        ctrl: bridge.ctrl_held,
+        alt: bridge.alt_held,
+    };
+    if let Some(c) =
+        session::try_p7_primary_down(state, &mut bridge.editor, now_ms, position, p7_mods, target)
+    {
+        if c == CaptureRequest::Start {
+            session::mark_capture_owner(state, &mut bridge.editor);
+        }
+        session::sync_scroll_mirrors(state, &mut bridge.editor);
+        *capture = c;
+        return true;
+    }
+    let mods = kode_editor::selection_gesture::PointerGestureModifiers {
+        shift: bridge.shift_held,
+        alt: bridge.alt_held,
+    };
+    *capture =
+        handle_pointer_down_with_mods(state, &mut bridge.editor, now_ms, position, mods, target);
+    session::sync_scroll_mirrors(state, &mut bridge.editor);
+    true
 }
 /// Extends active terminal or editor drag selection on pointer movement.
 fn handle_pointer_moved(

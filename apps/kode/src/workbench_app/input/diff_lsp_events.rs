@@ -221,9 +221,6 @@ fn handle_editor_lsp_key(
     if virtual_key == VK_SPACE && exact_mods == MOD_CONTROL {
         return Some(handle_ctrl_space(state));
     }
-    if virtual_key == VK_B && exact_mods == MOD_CONTROL {
-        return Some(handle_go_to_definition(state));
-    }
     if virtual_key == VK_Q && exact_mods == MOD_CONTROL {
         return Some(handle_show_hover(state));
     }

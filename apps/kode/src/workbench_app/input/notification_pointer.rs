@@ -51,17 +51,30 @@ pub(super) fn pointer_over_notification_overlay(ctx: &EventCtx<'_>, pt: Point<Px
     overlay_hit(ctx, pt)
 }
 
+/// Closes the Notifications drawer if open, reporting whether it consumed the dismissal.
+///
+/// This is the single owner of drawer dismissal used whenever an Escape reaches the base
+/// workspace layer, so both the direct-event and committed-`EventCtx` input paths agree.
+pub(super) fn close_drawer(state: &mut WorkbenchState) -> bool {
+    if state.shell.notifications.drawer_open {
+        state.shell.notifications.drawer_open = false;
+        true
+    } else {
+        false
+    }
+}
+
 /// Closes the Notifications drawer on Escape when no higher modal consumed the key first.
 pub(super) fn escape_closes_drawer(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
-    if let PlatformEvent::KeyInput {
-        virtual_key: 0x1B,
-        pressed: true,
-        ..
-    } = event
-        && state.shell.notifications.drawer_open
-    {
-        state.shell.notifications.drawer_open = false;
-        return true;
+    if matches!(
+        event,
+        PlatformEvent::KeyInput {
+            virtual_key: 0x1B,
+            pressed: true,
+            ..
+        }
+    ) {
+        return close_drawer(state);
     }
     false
 }
