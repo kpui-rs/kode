@@ -4,6 +4,7 @@
 
 mod explorer_cache;
 mod explorer_projection;
+mod fold_slice;
 mod pane_heights;
 mod projection;
 mod tabs;

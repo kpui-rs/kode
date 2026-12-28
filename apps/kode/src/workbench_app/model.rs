@@ -206,6 +206,11 @@ pub(crate) struct WorkbenchView {
     pub(crate) editor_lines: Vec<EditorLineView>,
     pub(crate) sticky_headers: Vec<StickyHeaderView>,
     pub(crate) editor_total_lines: u64,
+    /// Visible display rows after collapsed folds are removed (drives scrollbar height).
+    pub(crate) editor_display_rows: u64,
+    /// Per-view structural fold projection; the single source of truth for fold markers and
+    /// hidden ranges consumed by emission (never re-scanned from source text).
+    pub(crate) folding: kode_editor::FoldingMap,
     pub(crate) editor_error: Option<String>,
     #[cfg(test)]
     pub(crate) editor_scroll_line: u64,

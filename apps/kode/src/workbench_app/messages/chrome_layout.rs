@@ -3,13 +3,10 @@
 
 //! Wave 10 state, messages, routes, and reducers for splitters, tooltips, stripe menu, and shortcuts.
 
-use std::collections::BTreeMap;
-
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, Point, Route, ValueState};
 
 use super::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::emit::editor::folding_minimap::FoldState;
 use crate::workbench_app::emit::overlays::shortcuts_modal::ShortcutsModalState;
 use crate::workbench_app::emit::overlays::stripe_menu::{
     StripeContextMenuState, StripeMenuAction, apply_stripe_menu_action,
@@ -28,7 +25,6 @@ pub(crate) struct W10State {
     pub(crate) tooltip: TooltipTracker,
     pub(crate) stripe_menu: StripeContextMenuState,
     pub(crate) shortcuts_modal: ShortcutsModalState,
-    pub(crate) editor_folds: BTreeMap<String, FoldState>,
     pub(crate) chord_k_armed: bool,
 }
 
@@ -41,7 +37,6 @@ impl Default for W10State {
             tooltip: TooltipTracker::new(),
             stripe_menu: StripeContextMenuState::default(),
             shortcuts_modal: ShortcutsModalState::new(),
-            editor_folds: BTreeMap::new(),
             chord_k_armed: false,
         }
     }
@@ -333,17 +328,16 @@ pub(crate) fn confirm_key_recorder(state: &mut WorkbenchState) {
     ));
 }
 
-/// Toggles one editor fold range with bounded per-file cache eviction.
+/// Toggles one editor fold range through the shared controller fold command (`single source`).
 fn toggle_editor_fold(state: &mut WorkbenchState, packed: u64) {
-    let active_path = state.controller.try_borrow().ok().and_then(|c| c.active_display_path()).unwrap_or_default();
-    if active_path.is_empty() { return; }
-    if state.w10.editor_folds.len() >= 64 && !state.w10.editor_folds.contains_key(&active_path)
-        && let Some(oldest) = state.w10.editor_folds.keys().next().cloned() { state.w10.editor_folds.remove(&oldest); }
-    let (start, end) = ((packed >> 32) as usize, (packed & 0xFFFF_FFFF) as usize); // TOKEN-ALLOW: 32-bit packed range mask
-    let entry = state.w10.editor_folds.entry(active_path).or_default();
-    let collapsed = if start == 0 { entry.toggle_range(packed as usize, 0) } else { entry.toggle_range(start, end) };
+    let (start, _end) = ((packed >> 32) as usize, (packed & 0xFFFF_FFFF) as usize); // TOKEN-ALLOW: 32-bit packed range mask
+    // `start` is a 1-based document line packed by emission; map to the 0-based fold anchor.
     let anchor = if start == 0 { packed } else { start.saturating_sub(1) as u64 };
-    if let Ok(mut c) = state.controller.try_borrow_mut() { c.set_fold_anchor_collapsed(anchor, collapsed); }
+    if let Ok(mut c) = state.controller.try_borrow_mut() {
+        let _ = c.apply_fold_command(
+            crate::workbench_app::controller::fold_layout::FoldCommand::Toggle { anchor },
+        );
+    }
 }
 
 /// Applies Interactive Rebase row selection, action cycling, reordering, and confirmation.

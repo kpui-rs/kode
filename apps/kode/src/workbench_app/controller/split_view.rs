@@ -51,6 +51,10 @@ impl KodeWorkbench {
     }
 
     /// Projects the Secondary pane snapshot when Split Editor is active.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Secondary pane projection mirrors the primary display-row slice in one pass"
+    )]
     pub(crate) fn build_secondary_pane_view(
         &self,
         viewport: Size<Px>,
@@ -78,42 +82,85 @@ impl KodeWorkbench {
                 && let Some(doc) = self.registry.document(view_entry.document_id())
             {
                 let vstate = self.view_states.get(&vid).copied().unwrap_or_default();
-                let max_scroll = doc.buffer().line_count().saturating_sub(1);
-                let start_line = vstate.scroll_line.min(max_scroll);
+                let folding = self.editor.folding_for_view(vid);
+                let total_display = folding.map_or_else(
+                    || doc.buffer().line_count(),
+                    |map| {
+                        let rows = map.display_row_count();
+                        if rows == 0 { doc.buffer().line_count() } else { rows }
+                    },
+                );
                 let max_lines = self
                     .pane_heights
                     .editor_visible_lines(viewport.height.0, drawer, diff_toolbar)
                     .max(1);
-                let win = LineWindow {
-                    start_line,
-                    max_lines,
-                    start_col: vstate.scroll_col,
-                    max_cols: 60,
-                    cursor_offset: Some(vstate.offset),
-                };
+                let start_row = vstate.scroll_line.min(total_display.saturating_sub(1));
+                let mut doc_lines: Vec<u64> = Vec::new();
+                match folding {
+                    Some(map) => {
+                        let mut row = start_row;
+                        while row < total_display && (doc_lines.len() as u64) < max_lines {
+                            if let Some(physical) = map.physical_line(row) {
+                                doc_lines.push(physical);
+                            }
+                            row = row.saturating_add(1);
+                        }
+                    }
+                    None => {
+                        let end = doc
+                            .buffer()
+                            .line_count()
+                            .min(start_row.saturating_add(max_lines));
+                        doc_lines.extend(start_row..end);
+                    }
+                }
                 let path = doc.display_path().to_owned();
-                let cached = self.editor.syntax_spans_for_window(
-                    doc.document_id(),
-                    doc.buffer(),
-                    &path,
-                    win,
-                );
-                let (lines, err) = match visible_editor_lines_window_with_spans(
-                    doc.buffer(),
-                    &path,
-                    win,
-                    cached.as_deref(),
-                ) {
-                    Ok(lines) => (lines, None),
-                    Err(e) => (Vec::new(), Some(e)),
-                };
+                let mut lines = Vec::new();
+                let mut err = None;
+                let mut idx = 0_usize;
+                while idx < doc_lines.len() {
+                    let run_start = doc_lines[idx];
+                    let mut run_len = 1_u64;
+                    while idx + (run_len as usize) < doc_lines.len()
+                        && doc_lines[idx + (run_len as usize)] == run_start.saturating_add(run_len)
+                    {
+                        run_len = run_len.saturating_add(1);
+                    }
+                    let win = LineWindow {
+                        start_line: run_start,
+                        max_lines: run_len,
+                        start_col: vstate.scroll_col,
+                        max_cols: 60,
+                        cursor_offset: Some(vstate.offset),
+                    };
+                    let cached = self.editor.syntax_spans_for_window(
+                        doc.document_id(),
+                        doc.buffer(),
+                        &path,
+                        win,
+                    );
+                    match visible_editor_lines_window_with_spans(
+                        doc.buffer(),
+                        &path,
+                        win,
+                        cached.as_deref(),
+                    ) {
+                        Ok(mut seg) => lines.append(&mut seg),
+                        Err(e) => {
+                            if err.is_none() {
+                                err = Some(e);
+                            }
+                        }
+                    }
+                    idx += run_len as usize;
+                }
                 let cursor_line = doc
                     .buffer()
                     .offset_to_line_col(kode_buffer::ByteOffset(vstate.offset))
                     .map_or(1, |p| p.line.saturating_add(1));
                 (
                     lines,
-                    doc.buffer().line_count(),
+                    total_display,
                     vstate.scroll_col,
                     cursor_line,
                     path,

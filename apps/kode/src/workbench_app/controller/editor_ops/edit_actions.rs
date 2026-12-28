@@ -12,7 +12,6 @@ use kode_editor::edit_core::{
     surround_selection_with_delimiter, toggle_block_comment, transform_case,
 };
 use kode_editor::editing_helpers::{find_matching_bracket, word_bounds_at};
-use kode_editor::folding::FoldLevel;
 use kode_editor::idea_ops::{SortLinesOptions, join_lines, sort_lines, trim_trailing_whitespace};
 use kode_editor::multicursor::MAX_MULTI_CURSORS;
 
@@ -165,71 +164,6 @@ impl KodeWorkbench {
         self.apply_whole_doc_diff(&doc, &next)
     }
 
-    /// Checks that an active document exists before applying commands to its folding map.
-    fn ensure_folding_ready(&mut self) -> bool {
-        self.active_tab().is_some()
-    }
-
-    /// Collapses every foldable region in the active editor tab.
-    pub(crate) fn fold_all_active(&mut self) -> bool {
-        if !self.ensure_folding_ready() {
-            return false;
-        }
-        self.editor.folding_mut().fold_all();
-        true
-    }
-
-    /// Expands every collapsed region in the active editor tab.
-    pub(crate) fn unfold_all_active(&mut self) -> bool {
-        if !self.ensure_folding_ready() {
-            return false;
-        }
-        self.editor.folding_mut().unfold_all();
-        true
-    }
-
-    /// Folds all regions at nesting depth `>= level` (1-based `1..=7`).
-    pub(crate) fn fold_level_active(&mut self, level: u8) -> bool {
-        if !self.ensure_folding_ready() {
-            return false;
-        }
-        let Some(fold_level) = FoldLevel::new(level.clamp(FoldLevel::MIN, FoldLevel::MAX)) else {
-            return false;
-        };
-        self.editor.folding_mut().fold_level(fold_level);
-        true
-    }
-
-    /// Returns 1-based `(ranges, collapsed_anchors)` from the active `FoldingMap` (`FD-03`).
-    pub(crate) fn folding_snapshot_1based(&self) -> (Vec<(usize, usize)>, Vec<usize>) {
-        let map = self.editor.folding();
-        let ranges = map
-            .regions()
-            .iter()
-            .map(|r| {
-                (
-                    r.start_line().saturating_add(1) as usize,
-                    r.end_line().saturating_add(1) as usize,
-                )
-            })
-            .collect();
-        let anchors = map
-            .collapsed_anchor_lines()
-            .into_iter()
-            .map(|line| line.saturating_add(1) as usize)
-            .collect();
-        (ranges, anchors)
-    }
-
-    /// Sets one 0-based anchor line collapsed or expanded inside the active `FoldingMap`.
-    pub(crate) fn set_fold_anchor_collapsed(&mut self, anchor: u64, collapsed: bool) {
-        if collapsed {
-            let _ = self.editor.folding_mut().fold(anchor);
-        } else {
-            let _ = self.editor.folding_mut().unfold(anchor);
-        }
-    }
-
     /// Reverts a 1-based Git gutter hunk by replacing `start_line..=end_line` with `removed_lines`.
     ///
     /// Preserves the document's dominant line ending and lands as a single undoable transaction.
@@ -345,6 +279,7 @@ impl KodeWorkbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workbench_app::controller::fold_layout::FoldCommand;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -440,9 +375,9 @@ mod tests {
         );
         wb.ensure_final_newline_active()
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(wb.fold_all_active());
-        assert!(wb.fold_level_active(2));
-        assert!(wb.unfold_all_active());
+        assert!(wb.apply_fold_command(FoldCommand::FoldAll));
+        assert!(wb.apply_fold_command(FoldCommand::FoldLevel(2)));
+        assert!(wb.apply_fold_command(FoldCommand::UnfoldAll));
         let _ = fs::remove_dir_all(&dir);
     }
 

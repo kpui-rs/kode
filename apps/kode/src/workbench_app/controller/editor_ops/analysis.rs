@@ -21,6 +21,8 @@ mod a3_session_tests;
 #[cfg(test)]
 mod a3_tests;
 #[cfg(test)]
+mod a7_tests;
+#[cfg(test)]
 mod analysis_tests;
 use crate::workbench_app::lsp::LspIntegration;
 

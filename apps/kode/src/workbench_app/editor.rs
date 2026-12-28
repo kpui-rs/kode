@@ -333,6 +333,11 @@ impl EditorComposition {
             .map_or(&self.fallback_folding, |state| &state.folding)
     }
 
+    /// Returns one specific view's folding projection (used by split-pane projection).
+    pub(crate) fn folding_for_view(&self, view_id: ViewId) -> Option<&FoldingMap> {
+        self.view_folds.get(&view_id).map(|state| &state.folding)
+    }
+
     /// Allows host commands to preserve fold choices by logical source line.
     #[allow(
         dead_code,

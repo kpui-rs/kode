@@ -99,7 +99,7 @@ impl KodeWorkbench {
         visible_lines: u64,
         viewport_width_px: f64,
     ) -> ScrollMetrics {
-        let total_rows = self.active_line_count().max(1);
+        let total_rows = self.active_display_row_count().max(1);
         let lh = f64::from(self.editor_row_height_px());
         let vh = (visible_lines.max(1) as f64) * lh;
         ScrollMetrics {

@@ -9,6 +9,7 @@ mod cursor;
 mod documents;
 pub(crate) mod drop_handler;
 mod editor_ops;
+pub(crate) mod fold_layout;
 pub(crate) mod explorer_ops;
 pub(crate) mod fs_helpers;
 pub(crate) mod git_commit;

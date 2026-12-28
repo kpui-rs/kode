@@ -8,13 +8,10 @@ use kpui::prelude::{Px, Size};
 
 use super::super::super::editor::DocumentTab;
 use super::super::super::model::{
-    CloseView, DiagnosticCounts, EditorLineView, OutlineRow, SearchHitView, SearchView,
-    SyntaxSpanView, WorkbenchView, encoding_label,
+    CloseView, DiagnosticCounts, OutlineRow, SearchHitView, SearchView, WorkbenchView, encoding_label,
 };
 use super::super::super::shell_state::DrawerMode;
-use super::super::super::syntax::{
-    LineWindow, language_label, visible_editor_lines_window_with_spans,
-};
+use super::super::super::syntax::language_label;
 use super::super::KodeWorkbench;
 use super::tabs::build_tabs;
 
@@ -111,7 +108,7 @@ impl KodeWorkbench {
             .map(|tab| tab.display_path().to_string())
             .unwrap_or_default();
         let view_state = self.active_view_state();
-        let max_scroll = active.map_or(0, |tab| tab.buffer().line_count().saturating_sub(1));
+        let max_scroll = self.active_display_row_count().saturating_sub(1);
         let clamped_scroll_line = view_state.scroll_line.min(max_scroll);
         let diff_toolbar = self.is_diff_toolbar_active();
         let (
@@ -160,6 +157,8 @@ impl KodeWorkbench {
             editor_lines,
             sticky_headers,
             editor_total_lines: active.map_or(0, |tab| tab.buffer().line_count()),
+            editor_display_rows: self.active_display_row_count(),
+            folding: self.editor.folding().clone(),
             editor_error,
             #[cfg(test)]
             editor_scroll_line: clamped_scroll_line,
@@ -208,49 +207,6 @@ impl KodeWorkbench {
             git_log: self.git_log_view_data(),
             pane_heights: self.pane_heights,
         }
-    }
-
-    /// Projects visible editor lines, sticky headers, and selection char count together.
-    fn project_editor_slice(
-        &self,
-        active: Option<&DocumentTab>,
-        active_path: &str,
-        start_line: u64,
-        max_lines: u64,
-        view_state: &crate::workbench_app::controller::cursor::ViewCursorState,
-        viewport_width: f32,
-    ) -> (
-        Vec<EditorLineView>,
-        Option<String>,
-        Vec<crate::workbench_app::model::StickyHeaderView>,
-        usize,
-    ) {
-        let window = LineWindow {
-            start_line,
-            max_lines,
-            start_col: view_state.scroll_col,
-            max_cols: approx_visible_cols(viewport_width),
-            cursor_offset: active.map(|_| view_state.offset),
-        };
-        let cached = active.and_then(|tab| {
-            self.editor.syntax_spans_for_window(
-                tab.document_id(),
-                tab.buffer(),
-                active_path,
-                window,
-            )
-        });
-        let (lines, error) = editor_projection(active, active_path, window, cached.as_deref());
-        let sticky = active.map_or_else(Vec::new, |tab| {
-            crate::workbench_app::emit::editor::sticky_scroll::compute_sticky_headers(
-                tab.buffer(),
-                active_path,
-                start_line.saturating_add(1),
-                max_lines as usize,
-            )
-        });
-        let selected = compute_selected_chars(active, view_state.selection_range());
-        (lines, error, sticky, selected)
     }
 
     /// Projects Git Log view data while reporting loading during startup hydration.
@@ -391,54 +347,6 @@ impl KodeWorkbench {
             (slice, total)
         })
     }
-}
-
-/// Reads the active visible line slice and contains failures as recoverable editor feedback.
-fn editor_projection(
-    active: Option<&DocumentTab>,
-    path: &str,
-    window: LineWindow,
-    cached: Option<&[Option<Vec<SyntaxSpanView>>]>,
-) -> (Vec<EditorLineView>, Option<String>) {
-    if window.max_lines == 0 {
-        return (Vec::new(), None);
-    }
-    let Some(tab) = active else {
-        return (Vec::new(), None);
-    };
-    match visible_editor_lines_window_with_spans(tab.buffer(), path, window, cached) {
-        Ok(lines) => (lines, None),
-        Err(error) => (Vec::new(), Some(error)),
-    }
-}
-
-/// Computes a conservative horizontal column count for bounded single-line slicing.
-fn approx_visible_cols(viewport_width: f32) -> usize {
-    if !viewport_width.is_finite() {
-        return 120;
-    }
-    ((viewport_width / 7.0).ceil().max(40.0) as usize).min(512)
-}
-
-/// Counts selected UTF-8 scalar chars safely (exact up to 256 KiB, byte delta beyond).
-fn compute_selected_chars(active: Option<&DocumentTab>, selection: Option<(u64, u64)>) -> usize {
-    const MAX_EXACT_BYTES: u64 = 256 * 1024;
-    let Some(tab) = active else { return 0 };
-    let Some((start, end)) = selection else {
-        return 0;
-    };
-    if end <= start {
-        return 0;
-    }
-    let span = end.saturating_sub(start);
-    if span > MAX_EXACT_BYTES {
-        return span as usize;
-    }
-    tab.buffer()
-        .read_range(kode_buffer::ByteOffset(start), kode_buffer::ByteOffset(end))
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .map_or(span as usize, |text| text.chars().count())
 }
 
 /// Maps local declaration categories to compact Outline labels.

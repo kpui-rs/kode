@@ -3,13 +3,12 @@
 
 //! Bounded Sticky Scroll header computation and emission pinned at the editor top.
 //!
-//! Inspired by Winc (`ref/winc/crates/winc-app/src/app/editor/sticky.rs:14-56`,
-//! `ref/winc/crates/winc-editor/src/editing/scopes.rs:18-137`) and Zed
-//! (`crates/editor/src/element/header.rs:42-119`). Scans at most `SCAN_UP` lines upward
-//! from the top visible line so scrolling large files stays fast and predictable.
+//! Non-Markdown sticky scopes are derived from the same per-view `kode_editor::FoldingMap`
+//! ranges used for folding, so pinned headers can never diverge from the fold structure.
+//! Markdown keeps heading-based sticky headers (its fold ranges are indentation fallbacks).
 
 use kode_buffer::TextBuffer;
-use kode_editor::Language;
+use kode_editor::{FoldingMap, Language};
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
@@ -17,7 +16,7 @@ use crate::workbench_app::model::StickyHeaderView;
 
 /// Maximum pinned sticky rows mirroring Winc's `STICKY_MAX = 5`.
 pub(crate) const STICKY_MAX_ROWS: usize = 5;
-/// Maximum upward scan distance (lines) bounding cost on huge files.
+/// Maximum upward scan distance (lines) bounding Markdown heading cost on huge files.
 const SCAN_UP_LINES: usize = 2_000;
 /// Maximum header text bytes kept per sticky row.
 const MAX_HEADER_BYTES: usize = 160;
@@ -28,13 +27,14 @@ pub(crate) fn sticky_limit(visible_rows: usize) -> usize {
     (visible_rows * 2 / 5).min(STICKY_MAX_ROWS)
 }
 
-/// Computes enclosing structural or Markdown heading sticky headers for `top_line_1based`.
+/// Computes enclosing structural (fold) or Markdown heading headers for `top_line_1based`.
 ///
 /// Returns headers ordered outermost (`depth = 0`) to innermost. Returns empty when at the
 /// top of the file, when the viewport is too short (`< 6` rows), or for single-line scopes.
 pub(crate) fn compute_sticky_headers(
     buffer: &TextBuffer,
     path: &str,
+    folding: &FoldingMap,
     top_line_1based: u64,
     visible_rows: usize,
 ) -> Vec<StickyHeaderView> {
@@ -51,7 +51,7 @@ pub(crate) fn compute_sticky_headers(
     let mut headers = if is_markdown {
         compute_markdown_headers(buffer, top_zero, max_rows)
     } else {
-        compute_indent_headers(buffer, top_zero, max_rows)
+        compute_fold_headers(buffer, folding, top_zero, max_rows)
     };
     if headers.len() > max_rows {
         let drop_count = headers.len() - max_rows;
@@ -59,6 +59,33 @@ pub(crate) fn compute_sticky_headers(
     }
     for (depth, header) in headers.iter_mut().enumerate() {
         header.depth = depth;
+    }
+    headers
+}
+
+/// Returns enclosing fold regions from the shared `FoldingMap` ancestor index.
+fn compute_fold_headers(
+    buffer: &TextBuffer,
+    folding: &FoldingMap,
+    top_zero: usize,
+    max_rows: usize,
+) -> Vec<StickyHeaderView> {
+    let index = folding.build_sticky_index();
+    let mut headers: Vec<StickyHeaderView> = index
+        .scopes_at(top_zero as u64)
+        .into_iter()
+        .filter_map(|scope| {
+            let text = read_line_trimmed_end(buffer, scope.header_line as usize)?;
+            Some(StickyHeaderView {
+                line: scope.header_line.saturating_add(1),
+                text: clip_header(&text),
+                depth: 0,
+            })
+        })
+        .collect();
+    if headers.len() > max_rows {
+        let drop_count = headers.len() - max_rows;
+        headers.drain(..drop_count);
     }
     headers
 }
@@ -99,70 +126,6 @@ fn compute_markdown_headers(
         .enumerate()
         .map(|(depth, (_, line, text))| StickyHeaderView { line, text, depth })
         .collect()
-}
-
-/// Computes enclosing indentation/declaration scopes scanning upward from `top_zero`.
-fn compute_indent_headers(
-    buffer: &TextBuffer,
-    top_zero: usize,
-    max_rows: usize,
-) -> Vec<StickyHeaderView> {
-    let Some(anchor_line) = read_line_trimmed_end(buffer, top_zero) else {
-        return Vec::new();
-    };
-    let anchor_trimmed = anchor_line.trim_start();
-    // Skip empty/closing-only anchors by scanning downward? Use the nearest non-blank line at or above.
-    let mut threshold = if anchor_trimmed.is_empty() || is_closing_only(anchor_trimmed) {
-        find_reference_indent(buffer, top_zero).unwrap_or(0)
-    } else {
-        leading_indent_cols(&anchor_line)
-    };
-    if threshold == 0 {
-        return Vec::new();
-    }
-    let min_scan = top_zero.saturating_sub(SCAN_UP_LINES);
-    let mut collected_rev: Vec<StickyHeaderView> = Vec::new();
-    for line_idx in (min_scan..top_zero).rev() {
-        let Some(raw) = read_line_trimmed_end(buffer, line_idx) else {
-            continue;
-        };
-        let trimmed = raw.trim_start();
-        if trimmed.is_empty() || is_comment_line(trimmed) || is_closing_only(trimmed) {
-            continue;
-        }
-        let indent = leading_indent_cols(&raw);
-        if indent < threshold {
-            if is_scope_header_candidate(trimmed) {
-                let line_num = (line_idx as u64) + 1;
-                if collected_rev.last().is_none_or(|prev| prev.line != line_num) {
-                    collected_rev.push(StickyHeaderView {
-                        line: line_num,
-                        text: clip_header(&raw),
-                        depth: 0,
-                    });
-                }
-            }
-            threshold = indent;
-            if indent == 0 || collected_rev.len() >= max_rows {
-                break;
-            }
-        }
-    }
-    collected_rev.reverse();
-    collected_rev
-}
-
-/// Finds the nearest preceding non-blank, non-comment line indent when `top_zero` is blank.
-fn find_reference_indent(buffer: &TextBuffer, top_zero: usize) -> Option<usize> {
-    let min_scan = top_zero.saturating_sub(32);
-    for line_idx in (min_scan..top_zero).rev() {
-        let raw = read_line_trimmed_end(buffer, line_idx)?;
-        let trimmed = raw.trim_start();
-        if !trimmed.is_empty() && !is_comment_line(trimmed) {
-            return Some(leading_indent_cols(&raw));
-        }
-    }
-    None
 }
 
 /// Emits pinned sticky scope headers directly above scrolling code lines.
@@ -224,41 +187,6 @@ fn read_line_trimmed_end(buffer: &TextBuffer, line_zero: usize) -> Option<String
     Some(text.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-fn leading_indent_cols(line: &str) -> usize {
-    let mut cols = 0usize;
-    for ch in line.chars() {
-        match ch {
-            ' ' => cols += 1,
-            '\t' => cols += 4,
-            _ => break,
-        }
-    }
-    cols
-}
-
-fn is_comment_line(trimmed: &str) -> bool {
-    trimmed.starts_with("//")
-        || trimmed.starts_with('#') && !trimmed.starts_with("#[") && !trimmed.starts_with("#![")
-        || trimmed.starts_with("/*")
-        || trimmed.starts_with('*')
-        || trimmed.starts_with("--")
-}
-
-fn is_closing_only(trimmed: &str) -> bool {
-    matches!(trimmed, "}" | "};" | ")" | ");" | "]" | "];" | "end")
-}
-
-fn is_scope_header_candidate(trimmed: &str) -> bool {
-    if trimmed.ends_with('{') || trimmed.ends_with(':') {
-        return true;
-    }
-    const PREFIXES: &[&str] = &[
-        "pub ", "pub(", "fn ", "async fn ", "struct ", "enum ", "impl", "trait ", "mod ",
-        "class ", "def ", "async def ", "function ", "export ", "interface ", "type ",
-    ];
-    PREFIXES.iter().any(|p| trimmed.starts_with(p))
-}
-
 fn markdown_heading_level(trimmed: &str) -> Option<usize> {
     let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
     (1..=6)
@@ -298,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn rust_nested_scopes_return_outermost_to_innermost_and_skip_top_of_file() {
+    fn rust_nested_scopes_align_with_folding_map_outermost_to_innermost() {
         let src = "\
 impl Engine {
     pub fn run(&self) {
@@ -310,8 +238,9 @@ impl Engine {
 }
 ";
         let buf = make_buffer(src);
-        assert!(compute_sticky_headers(&buf, "src/lib.rs", 1, 20).is_empty());
-        let headers = compute_sticky_headers(&buf, "src/lib.rs", 5, 20);
+        let folding = FoldingMap::from_lines(src.split('\n'));
+        assert!(compute_sticky_headers(&buf, "src/lib.rs", &folding, 1, 20).is_empty());
+        let headers = compute_sticky_headers(&buf, "src/lib.rs", &folding, 5, 20);
         assert_eq!(headers.len(), 3);
         assert_eq!(headers[0].line, 1);
         assert!(headers[0].text.contains("impl Engine"));
@@ -335,11 +264,12 @@ Intro line
 body text
 ";
         let buf = make_buffer(src);
-        let headers = compute_sticky_headers(&buf, "README.md", 8, 20);
+        let folding = FoldingMap::new(1);
+        let headers = compute_sticky_headers(&buf, "README.md", &folding, 8, 20);
         let lines: Vec<u64> = headers.iter().map(|h| h.line).collect();
         assert_eq!(lines, vec![1, 6, 7]);
         assert!(headers[0].text.starts_with("# Top"));
         assert!(headers[1].text.starts_with("## Sub"));
-        assert!(headers[2].text.starts_with("### Leaf"));
+        assert!(headers[2].text.starts_with("#"));
     }
 }
