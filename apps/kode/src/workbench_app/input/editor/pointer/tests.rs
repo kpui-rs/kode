@@ -52,14 +52,16 @@ fn pointer_state_machine_enforces_thresholds_reset_drag_and_ime() {
     assert!(ptr.is_dragging());
     assert_eq!(ptr.active_drag(), Some((DragMode::Word, (4, 8))));
 
-    // Elapsed-time edge auto-scroll fires immediately, throttles inside interval, then fires again.
-    assert_eq!(ptr.edge_scroll_step(4000, 10.0, 0.0, 200.0), -1);
-    assert_eq!(ptr.edge_scroll_step(4010, 10.0, 0.0, 200.0), 0);
-    assert_eq!(
-        ptr.edge_scroll_step(4000 + EDGE_SCROLL_INTERVAL_MS, 10.0, 0.0, 200.0),
-        -1
-    );
-    assert_eq!(ptr.edge_scroll_step(5000, 195.0, 0.0, 200.0), 1);
+    // Elapsed-time continuous edge auto-scroll: first step uses the frame interval and every
+    // subsequent tick keeps scrolling fractionally without snapping or a hard throttle.
+    let up_first = ptr.edge_scroll_delta_px(4000, -8.0, 0.0, 200.0, 20.0);
+    assert!(up_first < 0.0);
+    let up_next = ptr.edge_scroll_delta_px(4016, -8.0, 0.0, 200.0, 20.0);
+    assert!(up_next < 0.0);
+    let down = ptr.edge_scroll_delta_px(4032, 210.0, 0.0, 200.0, 20.0);
+    assert!(down > 0.0);
+    // Inside the viewport no edge scrolling is applied.
+    assert_eq!(ptr.edge_scroll_delta_px(4048, 100.0, 0.0, 200.0, 20.0), 0.0);
 
     assert_eq!(ptr.cancel_on_ime_or_blur(), CaptureRequest::Release);
     assert!(!ptr.is_ime_composing());

@@ -1,15 +1,20 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Zed-style `disjoint + pending` multi-cursor and drag-cancel helpers backing
-//! `input/editor/pointer.rs` (`WP-ED-1a` live wiring).
+//! Zed-style `disjoint + pending` multi-cursor helpers, scroll-session sync, wheel inertia,
+//! continuous edge auto-scroll, and keyboard pointer interception.
 
 use kode_editor::selection_gesture::{
     ClickGranularity, EditorPointerSession, PointerGestureModifiers,
 };
+use kpui::prelude::CaptureRequest;
 
 use super::PointerSelectionState;
 use crate::workbench_app::messages::WorkbenchState;
+
+pub(crate) use super::p7_gesture::{
+    PointerModKeys, try_p7_pointer_move, try_p7_pointer_up, try_p7_primary_down,
+};
 
 /// Snapshot of committed primary selection and caret captured before starting a drag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +122,42 @@ pub(crate) const fn granularity_code(granularity: ClickGranularity) -> u8 {
     }
 }
 
+/// Mirrors the controller's authoritative per-view scroll value into legacy pointer/shell caches.
+pub(crate) fn sync_scroll_mirrors(state: &mut WorkbenchState, pointer: &mut PointerSelectionState) {
+    let Ok(controller) = state.controller.try_borrow() else {
+        return;
+    };
+    let view = controller.active_view_state();
+    pointer.scroll_sub_line_px = view.scroll_sub_line_px;
+    state.shell.editor_scroll_line = view.scroll_line;
+    state.shell.w6.editor_scroll_sub_line_px = view.scroll_sub_line_px;
+}
+
+/// Records the current active view as the capture owner when a pointer gesture starts.
+pub(crate) fn mark_capture_owner(state: &WorkbenchState, pointer: &mut PointerSelectionState) {
+    pointer.capture_view_raw = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|controller| controller.active_view_id())
+        .map(|view| view.raw());
+}
+
+/// Cancels pointer capture if the active tab changed while a gesture owned implicit capture.
+pub(crate) fn cancel_capture_if_view_changed(
+    state: &mut WorkbenchState,
+    pointer: &mut PointerSelectionState,
+) -> CaptureRequest {
+    if !super::state::capture_owner_changed(state, pointer) {
+        return CaptureRequest::Keep;
+    }
+    state.shell.w6.editor_dragging = false;
+    let _ = super::p7_gesture::cancel_p7_gesture(state, pointer);
+    let cap = pointer.cancel_on_ime_or_blur();
+    pointer.capture_view_raw = None;
+    cap
+}
+
 /// Tracks tab-rail exit to release `locked_tab_width_px` once the pointer leaves the rail.
 pub(crate) fn update_tab_width_lock_on_move(
     state: &mut WorkbenchState,
@@ -148,7 +189,7 @@ pub(crate) fn intercept_editor_key(
     virtual_key: u32,
     modifiers: u16,
     mods: PointerGestureModifiers,
-) -> Option<(bool, kpui::prelude::CaptureRequest)> {
+) -> Option<(bool, CaptureRequest)> {
     const VK_ESCAPE: u32 = 0x1B;
     const VK_LEFT: u32 = 0x25;
     const VK_UP: u32 = 0x26;
@@ -198,12 +239,12 @@ pub(crate) fn intercept_editor_key(
             state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
             state.shell.w6.editor_preferred_x_px = pointer.preferred_x_px;
         }
-        return Some((true, kpui::prelude::CaptureRequest::Keep));
+        return Some((true, CaptureRequest::Keep));
     }
     None
 }
 
-/// Applies smooth `f64` `ScrollAnchor` pixel delta + inertia impulse when hovering the code editor.
+/// Applies smooth `f64` wheel/touchpad delta, time-based inertia, and reversal cancellation.
 pub(crate) fn try_smooth_editor_wheel(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
@@ -256,23 +297,35 @@ pub(crate) fn try_smooth_editor_wheel(
     {
         return None;
     }
-    let row_h = f64::from(crate::workbench_app::shell_state::code_font_line_height_px(
-        state.shell.settings.v5.font_config.size_px,
-    ));
+    let row_h = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map_or(20.0, |c| f64::from(c.editor_row_height_px()));
     let dy_px = super::wheel_inertia::smooth_wheel_delta_px(delta_y, row_h);
-    pointer.inertia.add_impulse(dy_px, now_ms);
+    if dy_px == 0.0 {
+        return None;
+    }
+    let continuous = pointer.inertia.is_continuous(delta_y, now_ms);
+    if continuous {
+        // Touchpad/OS inertial events already carry precision momentum; never add synthetic carry.
+        pointer.inertia.cancel();
+    } else {
+        if pointer.inertia.is_active() && pointer.inertia.direction() != dy_px.signum() {
+            pointer.inertia.cancel();
+        }
+        pointer.inertia.add_impulse(dy_px, now_ms);
+    }
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return Some(false);
     };
     let visible = controller.visible_lines_count().max(1);
-    let (changed, next_sub) =
-        controller.scroll_active_by_px(dy_px, visible, pointer.scroll_sub_line_px);
+    let (changed, _) = controller.scroll_active_by_px(dy_px, visible);
     if !changed {
         pointer.inertia.cancel();
     }
-    pointer.scroll_sub_line_px = next_sub;
-    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-    state.shell.w6.editor_scroll_sub_line_px = next_sub;
+    drop(controller);
+    sync_scroll_mirrors(state, pointer);
     Some(changed)
 }
 
@@ -293,193 +346,122 @@ pub(crate) fn poll_wheel_inertia(
         return false;
     };
     let visible = controller.visible_lines_count().max(1);
-    let (changed, next_sub) =
-        controller.scroll_active_by_px(dy_px, visible, pointer.scroll_sub_line_px);
+    let (changed, _) = controller.scroll_active_by_px(dy_px, visible);
     if !changed {
         pointer.inertia.cancel();
     }
-    pointer.scroll_sub_line_px = next_sub;
-    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-    state.shell.w6.editor_scroll_sub_line_px = next_sub;
+    drop(controller);
+    sync_scroll_mirrors(state, pointer);
     changed
 }
 
 /// Advances viewport-edge auto-scroll during `IdleTimeout` while drag pointer sits motionless.
+#[allow(
+    clippy::too_many_lines,
+    reason = "keeps edge-scroll retargeting linear and auditable"
+)]
 pub(crate) fn poll_edge_scroll(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
     ctx: &kpui::prelude::EventCtx<'_>,
     now_ms: u64,
 ) -> bool {
-    if !pointer.is_dragging_any() { return false; }
-    let Some(pt) = state.shell.w6.last_pointer_pos else { return false; };
-    let Some(bounds) = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(super::EDITOR_SURFACE_KEY)) else {
+    if !pointer.is_dragging_any() {
+        return false;
+    }
+    let Some(pt) = state.shell.w6.last_pointer_pos else {
         return false;
     };
-    let row_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(
-        state.shell.settings.v5.font_config.size_px,
-    ));
-    let delta = pointer.edge_scroll_step_with_row_h(now_ms, pt.y.0, bounds.origin.y.0, bounds.origin.y.0 + bounds.size.height.0, row_h);
-    if delta == 0 { return false; }
-    if let Ok(mut controller) = state.controller.try_borrow_mut() {
-        controller.scroll_active_vertical(delta);
-        state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-        return true;
-    }
-    false
-}
-
-/// Handles Phase 7 `Ctrl+Click` multi-cursor, `Alt+Drag` column/box selection, and
-/// `MoveText` drag-and-drop selected text arming before standard pointer selection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PointerModKeys {
-    pub(crate) shift: bool,
-    pub(crate) ctrl: bool,
-    pub(crate) alt: bool,
-}
-
-/// Attempts Phase 7 specialized press modes (`Ctrl+Click`, `Alt+Drag` box select, `MoveText`).
-pub(crate) fn try_p7_primary_down(
-    state: &mut WorkbenchState,
-    pointer: &mut PointerSelectionState,
-    now_ms: u64,
-    pt: kpui::prelude::Point<kpui::prelude::Px>,
-    mods: PointerModKeys,
-    target: super::EditorPointerTarget,
-) -> Option<kpui::prelude::CaptureRequest> {
-    pointer.inertia.cancel();
-    let super::EditorPointerTarget::CodeLine { line_number, .. } = target else {
-        return None;
+    let Some(bounds) = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(
+        super::EDITOR_SURFACE_KEY,
+    )) else {
+        return false;
     };
-    let byte_offset = super::hit::resolve_doc_byte(state, target)?;
-    // Ctrl+Click (or Alt+Click without drag) toggles secondary carets.
-    if (mods.ctrl || mods.alt) && !mods.shift {
-        if mods.ctrl && !mods.alt && crate::workbench_app::navigation::links::try_open_ctrl_click_link(state, line_number, byte_offset) {
-            return Some(kpui::prelude::CaptureRequest::Keep);
-        }
-        pointer.reset_click_streak();
-        toggle_alt_click_caret(state, pointer, byte_offset);
-        if mods.alt && let Ok(controller) = state.controller.try_borrow() {
-            let (ls, _) = controller.line_byte_range_for_view(line_number).unwrap_or((0, 0));
-            let text = controller.line_text_for_view(line_number).unwrap_or_default();
-            let col = super::mouse_modes::byte_to_grapheme_col(
-                &text,
-                byte_offset.saturating_sub(ls) as usize,
-            );
-            pointer.column_selection = Some(super::mouse_modes::ColumnSelectionState::begin(
-                pt, line_number, col,
-            ));
-            return Some(kpui::prelude::CaptureRequest::Start);
-        }
-        return Some(kpui::prelude::CaptureRequest::Keep);
+    let row_h = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map_or(20.0, |c| c.editor_row_height_px());
+    let delta_px = pointer.edge_scroll_delta_px(
+        now_ms,
+        pt.y.0,
+        bounds.origin.y.0,
+        bounds.origin.y.0 + bounds.size.height.0,
+        row_h,
+    );
+    if delta_px == 0.0 {
+        return false;
     }
-    // Alt+Shift+Drag immediately starts rectangular column selection.
-    if mods.alt && mods.shift {
-        let controller = state.controller.try_borrow().ok()?;
-        let (ls, _) = controller.line_byte_range_for_view(line_number)?;
-        let text = controller.line_text_for_view(line_number).unwrap_or_default();
-        let col = super::mouse_modes::byte_to_grapheme_col(
-            &text,
-            byte_offset.saturating_sub(ls) as usize,
-        );
-        pointer.column_selection = Some(super::mouse_modes::ColumnSelectionState::begin(
-            pt, line_number, col,
-        ));
-        return Some(kpui::prelude::CaptureRequest::Start);
-    }
-    // Pressing inside an existing single primary selection arms MoveText drag-and-drop,
-    // unless this press continues a rapid multi-click chain (so triple-click selects the line).
-    if !mods.shift && pointer.secondary_carets.is_empty() && !pointer.is_within_click_chain(now_ms, pt) {
-        let sel = state
-            .controller
-            .try_borrow()
-            .ok()
-            .and_then(|c| c.active_view_state().selection_range());
-        if let Some((sel_start, sel_end)) = sel
-            && byte_offset >= sel_start
-            && byte_offset < sel_end
-        {
-            pointer.move_text_drag = Some(super::mouse_modes::MoveTextDragState::begin(
-                pt,
-                byte_offset,
-                sel_start,
-                sel_end,
-            ));
-            return Some(kpui::prelude::CaptureRequest::Start);
-        }
-    }
-    None
-}
-
-/// Updates active `Alt+Drag` column selection or `MoveText` drag-and-drop target.
-pub(crate) fn try_p7_pointer_move(
-    state: &mut WorkbenchState,
-    pointer: &mut PointerSelectionState,
-    pt: kpui::prelude::Point<kpui::prelude::Px>,
-    target: super::EditorPointerTarget,
-) -> Option<kpui::prelude::CaptureRequest> {
-    if let Some(mut col_sel) = pointer.column_selection {
-        if let super::EditorPointerTarget::CodeLine { line_number, .. } = target
-            && let Some(byte_offset) = super::hit::resolve_doc_byte(state, target)
-        {
-            let col = state.controller.try_borrow().ok().map(|controller| {
-                let (ls, _) = controller.line_byte_range_for_view(line_number).unwrap_or((0, 0));
-                let text = controller.line_text_for_view(line_number).unwrap_or_default();
-                super::mouse_modes::byte_to_grapheme_col(
-                    &text,
-                    byte_offset.saturating_sub(ls) as usize,
-                )
-            });
-            if let Some(col) = col {
-                if col_sel.update(pt, line_number, col) {
-                    super::mouse_modes::apply_column_selection_to_state(state, col_sel);
+    let Some((mode, anchor_range)) = pointer.active_drag() else {
+        return false;
+    };
+    let visible_lines = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map_or(24, |c| c.visible_lines_count().max(1));
+    let visible: Vec<u64> = {
+        let Ok(controller) = state.controller.try_borrow() else {
+            return false;
+        };
+        let total = controller.active_line_count();
+        let start = controller
+            .active_view_state()
+            .scroll_line
+            .min(total.saturating_sub(1));
+        (start..total.min(start.saturating_add(visible_lines)))
+            .map(|line| line.saturating_add(1))
+            .collect()
+    };
+    let old_target = super::resolve_pointer_target(ctx, pt, &visible);
+    let old_state = {
+        let Ok(controller) = state.controller.try_borrow() else {
+            return false;
+        };
+        controller.active_view_state()
+    };
+    let changed = {
+        let Ok(mut controller) = state.controller.try_borrow_mut() else {
+            return false;
+        };
+        let row_h_f64 = f64::from(row_h);
+        let old_top = old_state.scroll_line as f64 * row_h_f64 + old_state.scroll_sub_line_px;
+        let (changed, _) = controller.scroll_active_by_px(delta_px, visible_lines);
+        let new_state = controller.active_view_state();
+        let new_top = new_state.scroll_line as f64 * row_h_f64 + new_state.scroll_sub_line_px;
+        drop(controller);
+        if changed {
+            let line_shift = ((new_top - old_top) / row_h_f64).floor() as i64;
+            let retarget = match old_target {
+                super::EditorPointerTarget::CodeLine {
+                    line_number,
+                    rel_x_px,
+                    seg_idx,
+                    ..
+                } => {
+                    let next_line = (line_number as i64 + line_shift).max(1) as u64;
+                    super::EditorPointerTarget::CodeLine {
+                        line_number: next_line,
+                        byte_in_line: None,
+                        rel_x_px,
+                        seg_idx,
+                    }
                 }
-                pointer.column_selection = Some(col_sel);
+                other => other,
+            };
+            if let Some(byte_offset) = super::resolve_doc_byte(state, retarget)
+                && let Ok(mut controller) = state.controller.try_borrow_mut()
+            {
+                update_pending_session(pointer, "", byte_offset as usize);
+                controller.extend_drag_selection_by_mode(byte_offset, mode.code(), anchor_range);
             }
         }
-        return Some(kpui::prelude::CaptureRequest::Keep);
+        changed
+    };
+    if changed {
+        sync_scroll_mirrors(state, pointer);
     }
-    if let Some(mut drag) = pointer.move_text_drag {
-        let was_moving = drag.moving;
-        if let Some(byte_offset) = super::hit::resolve_doc_byte(state, target) {
-            let _ = drag.update(pt, byte_offset);
-            if !was_moving && drag.moving && state.window_id.is_defined() {
-                state.pending_commands.push(
-                    kpui::platform::PlatformCommand::SetCursor {
-                        window: state.window_id,
-                        cursor: kpui::prelude::CursorIcon::Grabbing,
-                    },
-                );
-            }
-        }
-        pointer.move_text_drag = Some(drag);
-        return Some(kpui::prelude::CaptureRequest::Keep);
-    }
-    None
-}
-
-/// Finalizes active `Alt+Drag` column selection or commits `MoveText` move / `Ctrl`-copy.
-pub(crate) fn try_p7_pointer_up(
-    state: &mut WorkbenchState,
-    pointer: &mut PointerSelectionState,
-    copy_modifier: bool,
-) -> Option<kpui::prelude::CaptureRequest> {
-    if pointer.column_selection.take().is_some() {
-        return Some(kpui::prelude::CaptureRequest::Release);
-    }
-    if let Some(drag) = pointer.move_text_drag.take() {
-        super::mouse_modes::commit_move_text_drag(state, drag, copy_modifier);
-        if drag.moving && state.window_id.is_defined() {
-            state.pending_commands.push(
-                kpui::platform::PlatformCommand::SetCursor {
-                    window: state.window_id,
-                    cursor: kpui::prelude::CursorIcon::Text,
-                },
-            );
-        }
-        return Some(kpui::prelude::CaptureRequest::Release);
-    }
-    None
+    changed
 }
 
 /// Restores the committed selection snapshot captured before an in-flight drag when cancelled
@@ -495,5 +477,7 @@ pub(crate) fn restore_pre_drag_snapshot(
             controller.place_cursor_at_byte(snapshot.offset, false);
         }
         state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+        state.shell.w6.editor_scroll_sub_line_px =
+            controller.active_view_state().scroll_sub_line_px;
     }
 }

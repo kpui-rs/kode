@@ -1,0 +1,43 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Wheel routing from the pointer bridge: overlays first, then horizontal/smooth/pane scroll.
+
+use kpui::platform::PlatformEvent;
+use kpui::prelude::{EventCtx, Point, Px};
+
+use crate::workbench_app::input::{editor, overlay_dispatch, wheel};
+use crate::workbench_app::messages::WorkbenchState;
+
+use super::PointerBridgeState;
+
+/// Routes overlays first, then `Shift+Wheel`, horizontal wheel, smooth editor wheel, or panes.
+pub(super) fn handle_wheel(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+    ctx: &EventCtx<'_>,
+    delta_x: f32,
+    delta_y: f32,
+    now_ms: u64,
+) -> bool {
+    let wheel_event = PlatformEvent::PointerWheel {
+        window: state.window_id,
+        delta: Point::new(Px(delta_x), Px(delta_y)),
+    };
+    if let Some(handled) = overlay_dispatch::try_handle_topmost_overlay(state, &wheel_event) {
+        return handled;
+    }
+    let changed = if bridge.shift_held && delta_y != 0.0 {
+        editor::handle_horizontal_wheel(state, delta_y)
+    } else if delta_x != 0.0 && editor::handle_horizontal_wheel(state, delta_x) {
+        true
+    } else if let Some(changed) =
+        super::session::try_smooth_editor_wheel(state, &mut bridge.editor, ctx, delta_y, now_ms)
+    {
+        changed
+    } else {
+        wheel::handle_wheel_delta_with_ctx(state, ctx, delta_y)
+    };
+    super::session::sync_scroll_mirrors(state, &mut bridge.editor);
+    changed
+}
