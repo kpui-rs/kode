@@ -190,7 +190,7 @@ impl Application for ProbeApp {
         state: &mut Self::State,
         event: &PlatformEvent,
         ctx: &EventCtx<'_>,
-    ) -> bool {
+    ) -> kpui::Invalidation {
         if matches!(event, PlatformEvent::IdleTimeout) && !self.probe.borrow().captured {
             let points = capture_probes(&state.0, ctx, self.seed);
             let results = record_results(&state.0, ctx, &points);

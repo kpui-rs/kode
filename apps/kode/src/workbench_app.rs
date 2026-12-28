@@ -290,7 +290,7 @@ impl Application for WorkbenchApp {
         state: &mut Self::State,
         event: &PlatformEvent,
         ctx: &EventCtx<'_>,
-    ) -> bool {
+    ) -> kpui::Invalidation {
         let recovered = self.backend_bridge.as_ref().is_some_and(|bridge| bridge.recovery().apply(&mut state.0));
         let notice = self.backend_bridge.as_ref().and_then(|bridge| bridge.take_pending_notice());
         if let Some(text) = notice.as_deref() { state.0.shell.notifications.bridge_legacy_notice(Some(text), messages::feedback::current_epoch_ms()); }
@@ -312,7 +312,7 @@ impl Application for WorkbenchApp {
         let heights_changed = state.0.controller.try_borrow_mut().is_ok_and(|mut c| c.sync_pane_heights_from_ctx(ctx));
         self.pending_capture = capture;
         let commit_applied = controller::git_commit::apply_pending_commit(&mut state.0);
-        rebuild || heights_changed || recovered || notice.is_some() || expired || commit_applied
+        (rebuild || heights_changed || recovered || notice.is_some() || expired || commit_applied).into()
     }
 
     /// Publishes explicit pointer capture requests computed by `on_platform_event_with_ctx`.
