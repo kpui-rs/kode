@@ -238,3 +238,47 @@ fn wp_h3_all_settings_controls_mutate_real_state() {
     assert!(!st.0.shell.settings.git_auto_refresh);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Saved custom font settings must survive reload untouched, and a missing custom family must
+/// fall back to the bundled family while the user's original string is preserved.
+#[test]
+fn saved_custom_font_settings_survive_reload_and_missing_family_falls_back() {
+    use crate::workbench_app::shell_state::SettingsState;
+    use kode_core::workbench::EditorTypography;
+
+    let dir = make_temp_dir("font-persist");
+
+    let saved = dir.join("saved.jsonc");
+    fs::write(
+        &saved,
+        "{\n  \"editor.fontFamily\": \"Consolas\",\n  \"editor.fontSize\": 16\n}\n",
+    )
+    .unwrap_or_else(|e| panic!("write saved settings: {e}"));
+    let loaded = SettingsState::load_from_file(&saved).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(loaded.v5.font_config.family, "Consolas");
+    assert_eq!(loaded.v5.font_config.size_px, 16);
+    assert_eq!(loaded.font_size, 16);
+
+    let custom = dir.join("custom.jsonc");
+    fs::write(
+        &custom,
+        "{\n  \"editor.fontFamily\": \"Totally Missing Mono\",\n  \"editor.fontSize\": 15\n}\n",
+    )
+    .unwrap_or_else(|e| panic!("write custom settings: {e}"));
+    let loaded = SettingsState::load_from_file(&custom).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(loaded.v5.font_config.family, "Totally Missing Mono");
+    assert_eq!(loaded.font_size, 15);
+
+    let typo = EditorTypography::from_config(&loaded.v5.font_config, 100);
+    let resolved = typo.resolved_family(|family| {
+        family.eq_ignore_ascii_case("JetBrains Mono")
+            || MONO_FONT_PRESETS
+                .iter()
+                .any(|preset| preset.eq_ignore_ascii_case(family))
+    });
+    assert_eq!(resolved.configured(), "Totally Missing Mono");
+    assert_eq!(resolved.resolved(), "JetBrains Mono");
+    assert!(resolved.is_fallback());
+
+    let _ = fs::remove_dir_all(&dir);
+}

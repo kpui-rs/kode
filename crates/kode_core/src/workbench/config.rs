@@ -20,6 +20,7 @@ pub mod schema;
 pub mod schema_16;
 pub mod sync_validation;
 pub mod tiers;
+pub mod typography;
 pub use paths::{
     LEGACY_SETTINGS_FILE_NAME, SETTINGS_FILE_NAME, existing_settings_path,
     legacy_settings_fallback_path, native_user_settings_path, native_user_settings_path_for,
@@ -44,6 +45,9 @@ pub use sync_validation::{
     SettingValidationError, default_setting_value, reset_setting_override,
     resolve_setting_with_badge, setting_source_badge, validate_settings_jsonc,
     validate_single_setting,
+};
+pub use typography::{
+    DEFAULT_CODE_FAMILY, EditorTypography, ResolvedFontFamily, ZOOM_MAX_PCT, ZOOM_MIN_PCT,
 };
 pub use tiers::{
     ConfigTier5, DiskConflictStatus, EffectiveTieredConfig, TieredConfigMerger, TieredSettingValue,

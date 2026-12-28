@@ -32,6 +32,9 @@ pub use config::{
     resolve_user_data_dir_for, set_user_data_dir_override, user_data_dir_override,
     workspace_settings_path,
 };
+pub use config::{
+    DEFAULT_CODE_FAMILY, EditorTypography, ResolvedFontFamily, ZOOM_MAX_PCT, ZOOM_MIN_PCT,
+};
 pub use dock::{
     DockError, DockPane, DockPreset, EDITOR_PANEL_ID, LAYOUT_COMPAT_PANEL_IDS, LEGACY_PANEL_IDS,
     MAX_DOCK_PANELS, PANEL_IDS, PLACEHOLDER_PANEL_PREFIX, PLUGIN_PANEL_PREFIX, is_known_panel,

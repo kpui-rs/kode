@@ -62,16 +62,16 @@ pub(crate) const ICON_LABEL_GAP: Px = Px(7.0);
 pub(crate) const PANEL_INSET: Px = Px(10.0);
 
 // --- Semantic compact typography tokens ---
-/// Counter badge typography (`9.5px`).
-pub(crate) const FONT_BADGE: Px = Px(9.5);
+/// Counter badge typography (`10px`) kept compact but legible at all DPI scales.
+pub(crate) const FONT_BADGE: Px = Px(10.0);
 /// Micro utility typography (`10px`) for icons, hairlines, and switch tracks.
 pub(crate) const FONT_MICRO: Px = Px(10.0);
-/// Sub-xs caption typography (`10.5px`) for Settings group labels.
-pub(crate) const FONT_SUB_XS: Px = Px(10.5);
-/// Compact statusbar and secondary header typography (`11.5px`).
-pub(crate) const FONT_STATUS: Px = Px(11.5);
-/// Compact chrome title and tab label typography (`12.5px`).
-pub(crate) const FONT_TITLE: Px = Px(12.5);
+/// Settings group-label and secondary caption typography (`11.5px`) for normal descriptions.
+pub(crate) const FONT_SUB_XS: Px = Px(11.5);
+/// Statusbar and secondary header typography (`12px`) for routine status text.
+pub(crate) const FONT_STATUS: Px = Px(12.0);
+/// Chrome title and tab label typography (`13px`) for panel titles and tabs.
+pub(crate) const FONT_TITLE: Px = Px(13.0);
 
 // --- Component width & height bounds ---
 pub(crate) const HEADER_TITLE_MIN_W: Px = Px(32.0);
@@ -149,8 +149,8 @@ pub(crate) const RADIUS_POPUP: f32 = 8.0;
 pub(crate) const RADIUS_PANEL: f32 = 0.0;
 pub(crate) const RADIUS_CARD: f32 = 12.0;
 
-pub(crate) const CODE_FONT: f32 = 13.0;
-pub(crate) const CODE_LINE_HEIGHT: f32 = 20.0;
+pub(crate) const CODE_FONT: f32 = 14.0;
+pub(crate) const CODE_LINE_HEIGHT: f32 = 22.0;
 pub(crate) const CODE_FONT_MIN: f32 = 12.0;
 pub(crate) const CODE_FONT_MAX: f32 = 24.0;
 pub(crate) const UI_FONT: f32 = 13.0;

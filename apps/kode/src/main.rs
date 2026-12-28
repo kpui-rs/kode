@@ -14,6 +14,7 @@ mod cli;
 mod crash;
 mod explorer;
 mod fixture;
+pub(crate) mod font_bundle;
 #[allow(
     dead_code,
     reason = "WP-C1 single-source icon catalog consumed by Wave C migrations"

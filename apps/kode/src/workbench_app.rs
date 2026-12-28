@@ -33,7 +33,7 @@ pub(crate) mod tabs_state;
 pub(crate) mod telemetry;
 mod terminal;
 pub(crate) mod theme;
-mod toast_wake;
+mod toast_wake; pub(crate) mod typography;
 mod util;
 pub(crate) mod window_domain;
 

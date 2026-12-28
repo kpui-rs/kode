@@ -77,7 +77,7 @@ fn status_item_enum_contains_zero_branch_worktree_or_dock_toggle_variants() {
 #[test]
 fn code_font_size_quick_cycle_and_line_height_presets_match_v5_spec() {
     let mut size = DEFAULT_CODE_FONT_SIZE_PX;
-    assert_eq!(size, 13);
+    assert_eq!(size, 14);
     assert_eq!(code_font_line_height_px(12), 18);
     assert_eq!(code_font_line_height_px(13), 20);
     assert_eq!(code_font_line_height_px(14), 22);
@@ -89,7 +89,7 @@ fn code_font_size_quick_cycle_and_line_height_presets_match_v5_spec() {
         size = next_code_font_quick_cycle(size);
         seen.push(size);
     }
-    assert_eq!(seen, vec![14, 15, 16, 12, 13]);
+    assert_eq!(seen, vec![15, 16, 12, 13, 14]);
 }
 
 #[test]

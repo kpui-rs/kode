@@ -2,6 +2,10 @@
 #![deny(unsafe_code)]
 
 //! Cached DirectWrite-measured font advances replacing all guessed character-width constants.
+//!
+//! Measurement uses the same bundled application fonts and the same active
+//! [`crate::workbench_app::typography`] family the editor renders with, so the monospace cell
+//! width can never drift from the glyphs on screen (`no measure-with-one-font, paint-with-another`).
 
 use std::sync::{Mutex, OnceLock};
 
@@ -19,17 +23,27 @@ fn cache() -> &'static Mutex<FontAdvanceCache> {
 }
 
 #[cfg(windows)]
-fn measure_mono_native(em_size_px: f32, scale: f64) -> Option<f32> {
-    use kpui::text::{FontFamily, ParagraphRequest, TextBackend, TextSpanStyle};
+fn measure_backend() -> Option<&'static kpui::text_windows::DirectWriteBackend> {
+    static BACKEND: OnceLock<Option<kpui::text_windows::DirectWriteBackend>> = OnceLock::new();
+    BACKEND
+        .get_or_init(|| {
+            let fonts = crate::font_bundle::application_fonts();
+            kpui::text_windows::DirectWriteBackend::try_new_with_fonts_lenient(&fonts)
+                .ok()
+                .map(|(backend, _errors)| backend)
+        })
+        .as_ref()
+}
+
+#[cfg(windows)]
+fn measure_mono_native(family: &str, em_size_px: f32, scale: f64) -> Option<f32> {
+    use kpui::text::{ParagraphRequest, TextBackend, TextSpanStyle};
     use kpui::types::Px;
 
-    static BACKEND: OnceLock<Option<kpui::text_windows::DirectWriteBackend>> = OnceLock::new();
-    let backend = BACKEND
-        .get_or_init(|| kpui::text_windows::DirectWriteBackend::try_new().ok())
-        .as_ref()?;
+    let backend = measure_backend()?;
     let scale_factor = ScaleFactor::new(scale.clamp(0.5, 4.0)).ok()?;
     let req = ParagraphRequest::new("M", TextSpanStyle::new(Px(em_size_px)))
-        .with_font_family_spec(FontFamily::Mono)
+        .with_font_family(family)
         .with_scale_factor(scale_factor);
     let layout = backend.layout_paragraph(&req).ok()?;
     let advance = layout
@@ -41,7 +55,7 @@ fn measure_mono_native(em_size_px: f32, scale: f64) -> Option<f32> {
 }
 
 #[cfg(not(windows))]
-fn measure_mono_native(_em_size_px: f32, _scale: f64) -> Option<f32> {
+fn measure_mono_native(_family: &str, _em_size_px: f32, _scale: f64) -> Option<f32> {
     None
 }
 
@@ -50,10 +64,7 @@ fn measure_ui_glyph_native(sample: &str, em_size_px: f32) -> Option<f32> {
     use kpui::text::{FontFamily, ParagraphRequest, TextBackend, TextSpanStyle};
     use kpui::types::Px;
 
-    static BACKEND: OnceLock<Option<kpui::text_windows::DirectWriteBackend>> = OnceLock::new();
-    let backend = BACKEND
-        .get_or_init(|| kpui::text_windows::DirectWriteBackend::try_new().ok())
-        .as_ref()?;
+    let backend = measure_backend()?;
     let req = ParagraphRequest::new(sample, TextSpanStyle::new(Px(em_size_px)))
         .with_font_family_spec(FontFamily::UiSans);
     let layout = backend.layout_paragraph(&req).ok()?;
@@ -83,13 +94,14 @@ pub(crate) fn mono_cell_width_px_at_scale(font_size_px: f32, scale: f64) -> f32 
     } else {
         1.0
     };
+    let family = crate::workbench_app::typography::resolved_code_font_family();
     let measure = |s: f32, sc: f32| {
-        measure_mono_native(s, f64::from(sc))
+        measure_mono_native(&family, s, f64::from(sc))
             .or_else(|| Some((s * CASCADIA_MONO_ADVANCE_RATIO).max(4.0)))
     };
     cache().lock().map_or_else(
         |_| {
-            measure_mono_native(size, clamped_scale)
+            measure_mono_native(&family, size, clamped_scale)
                 .unwrap_or_else(|| (size * CASCADIA_MONO_ADVANCE_RATIO).max(4.0))
         },
         |mut guard| guard.get_or_measure_mono(size, clamped_scale as f32, measure),
@@ -100,6 +112,16 @@ pub(crate) fn mono_cell_width_px_at_scale(font_size_px: f32, scale: f64) -> f32 
 #[must_use]
 pub(crate) fn mono_cell_width_px(font_size_px: f32) -> f32 {
     mono_cell_width_px_at_scale(font_size_px, 1.0)
+}
+
+/// Measures one monospace cell width for an explicit family without touching the shared cache.
+///
+/// Used by typography tests to prove that switching families re-resolves the measured advance
+/// consistently with the family the paint layer will use.
+#[cfg(all(windows, test))]
+#[must_use]
+pub(crate) fn mono_cell_width_for_family(family: &str, font_size_px: f32) -> Option<f32> {
+    measure_mono_native(family, font_size_px, 1.0)
 }
 
 /// Returns the DirectWrite-measured average UI character width for pill/toolbar budgeting.
@@ -191,5 +213,34 @@ mod tests {
         assert!(!fitted.ends_with("..."));
         assert!(text_width_px(&fitted, 12.0) <= 140.0 + 1e-3);
         assert_eq!(truncate_prefix_with_ellipsis("short", 140.0, 12.0), "short");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn switching_three_families_remeasures_widths_consistently() {
+        use kode_core::workbench::EditorTypography;
+
+        let mut typo = EditorTypography::new("Fira Code");
+        let mut widths = Vec::new();
+        for family in ["JetBrains Mono", "Cascadia Mono", "Consolas"] {
+            typo = typo.with_family(family);
+            // Explicit-family measurement must agree with the family the paint layer will use.
+            let spec = kpui::types::FontFamily::named(family);
+            assert_eq!(spec.resolve_name().as_ref(), family);
+            let width = mono_cell_width_for_family(family, 14.0)
+                .unwrap_or_else(|| panic!("missing measured width for {family}"));
+            assert!(
+                width > 4.0 && width < 12.0,
+                "implausible width {width} for {family}"
+            );
+            // Repeated measurement of the same family must be stable.
+            let again = mono_cell_width_for_family(family, 14.0)
+                .unwrap_or_else(|| panic!("missing second width for {family}"));
+            assert!((width - again).abs() < 1e-3, "unstable width for {family}");
+            widths.push(width);
+        }
+        assert_eq!(widths.len(), 3);
+        // Generation advances once per distinct family switch (three distinct selections).
+        assert_eq!(typo.generation(), 3);
     }
 }
