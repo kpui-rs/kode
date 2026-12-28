@@ -33,6 +33,7 @@ pub(crate) mod tabs_state;
 pub(crate) mod telemetry;
 mod terminal;
 pub(crate) mod theme;
+mod toast_wake;
 mod util;
 pub(crate) mod window_domain;
 
@@ -78,6 +79,7 @@ pub(crate) struct WorkbenchApp {
     pending_capture: CaptureRequest,
     clock_origin: std::time::Instant,
     backend_bridge: Option<crate::fixture::host::BackendBridge>,
+    toast_wake_deadline: Cell<Option<u64>>,
 }
 
 impl WorkbenchApp {
@@ -104,6 +106,7 @@ impl WorkbenchApp {
             pending_capture: CaptureRequest::Keep,
             clock_origin: std::time::Instant::now(),
             backend_bridge: None,
+            toast_wake_deadline: Cell::new(None),
         }
     }
 
@@ -166,13 +169,9 @@ impl Application for WorkbenchApp {
         _scope: ScopeId,
         writer: &mut SlotWriter,
     ) {
-        let Some(style_sets) = &self.styles else {
-            return;
-        };
+        let Some(style_sets) = &self.styles else { return; };
         let viewport = self.viewport.get();
-        if let Some(bridge) = &self.backend_bridge {
-            bridge.recovery().capture_popup(state.0.shell.open_popup);
-        }
+        if let Some(bridge) = &self.backend_bridge { bridge.recovery().capture_popup(state.0.shell.open_popup); }
         let docks = effective_side_docks(
             viewport.width.0,
             SideDockVisibility {
@@ -180,10 +179,7 @@ impl Application for WorkbenchApp {
                 right: state.0.shell.right.open,
             },
         );
-        let Some(frame) = collect_emit_frame(&self.controller, &state.0.shell, viewport, docks)
-        else {
-            return;
-        };
+        let Some(frame) = collect_emit_frame(&self.controller, &state.0.shell, viewport, docks) else { return; };
         let backend_notice = self
             .backend_bridge
             .as_ref()
@@ -219,6 +215,7 @@ impl Application for WorkbenchApp {
             w10: Some(&state.0.w10),
             ime_composition: state.0.ime_composition.as_ref(),
         };
+        toast_wake::arm_toast_expiry_wake(self.window_id, &state.0, &self.toast_wake_deadline);
         emit::emit_workbench(writer, context);
     }
 
@@ -297,6 +294,8 @@ impl Application for WorkbenchApp {
         let recovered = self.backend_bridge.as_ref().is_some_and(|bridge| bridge.recovery().apply(&mut state.0));
         let notice = self.backend_bridge.as_ref().and_then(|bridge| bridge.take_pending_notice());
         if let Some(text) = notice.as_deref() { state.0.shell.notifications.bridge_legacy_notice(Some(text), messages::feedback::current_epoch_ms()); }
+        let reset = matches!(event, PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout);
+        let expired = toast_wake::tick_toasts(&mut state.0, reset, &self.toast_wake_deadline);
         let now_ms = self
             .clock_origin
             .elapsed()
@@ -312,7 +311,7 @@ impl Application for WorkbenchApp {
         );
         let heights_changed = state.0.controller.try_borrow_mut().is_ok_and(|mut c| c.sync_pane_heights_from_ctx(ctx));
         self.pending_capture = capture;
-        rebuild || heights_changed || recovered || notice.is_some()
+        rebuild || heights_changed || recovered || notice.is_some() || expired
     }
 
     /// Publishes explicit pointer capture requests computed by `on_platform_event_with_ctx`.

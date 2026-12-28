@@ -53,17 +53,15 @@ impl PointerBridgeState {
 
 /// Routes one platform event with committed-frame `EventCtx` geometry and IME tracking.
 pub(crate) fn handle_event_with_ctx(
-    state: &mut WorkbenchState,
-    bridge: &mut PointerBridgeState,
-    last_ime_area: &mut Option<Rect<Px>>,
-    event: &PlatformEvent,
-    ctx: &EventCtx<'_>,
-    now_ms: u64,
+    state: &mut WorkbenchState, bridge: &mut PointerBridgeState,
+    last_ime_area: &mut Option<Rect<Px>>, event: &PlatformEvent,
+    ctx: &EventCtx<'_>, now_ms: u64,
 ) -> (bool, CaptureRequest) {
+    let overlay_changed = super::notification_pointer::sync_notification_overlay_pointer(state, event, ctx);
     let (link_changed, link_consumed) = super::editor::hover::handle_event(state, bridge.ctrl_held, event, ctx);
     if link_consumed { return (true, CaptureRequest::Keep); }
     if let Some((rebuild, cap)) = super::chrome_shortcuts::try_handle_w10_event(state, Some(ctx), event) {
-        return (rebuild || link_changed, cap);
+        return (rebuild || link_changed || overlay_changed, cap);
     }
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout)
         && (super::chrome_shortcuts::poll_w10_idle(state)
@@ -72,10 +70,10 @@ pub(crate) fn handle_event_with_ctx(
     if let Some(handled) =
         super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
     {
-        return (handled || w10_idle || link_changed, CaptureRequest::Keep);
+        return (handled || w10_idle || link_changed || overlay_changed, CaptureRequest::Keep);
     }
     if let Some(handled) = super::dialog_events::try_handle_w8_event(state, event) {
-        return (handled || w10_idle || link_changed, CaptureRequest::Keep);
+        return (handled || w10_idle || link_changed || overlay_changed, CaptureRequest::Keep);
     }
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
@@ -88,7 +86,7 @@ pub(crate) fn handle_event_with_ctx(
             state.shell.w6.editor_context_menu = None;
             handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture)
         }
-        PlatformEvent::PointerButton { button: PointerButton::Secondary, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {
+        PlatformEvent::PointerButton { button: PointerButton::Secondary, pressed: true, position, .. } if !super::has_blocking_overlay(state) && !super::notification_pointer::pointer_over_notification_overlay(ctx, *position) => {
             handle_editor_secondary_down(state, ctx, *position, &visible_editor_line_numbers(state))
         }
         PlatformEvent::PointerMoved { position, .. } => handle_pointer_moved(state, bridge, ctx, now_ms, *position, &mut capture),
@@ -108,10 +106,7 @@ pub(crate) fn handle_event_with_ctx(
             *last_ime_area = None;
             handle_capture_lost_or_blur(state, bridge, event, &mut capture)
         }
-        PlatformEvent::Focused { focused: true, .. } => {
-            *last_ime_area = None;
-            false
-        }
+        PlatformEvent::Focused { focused: true, .. } => { *last_ime_area = None; false }
         PlatformEvent::KeyInput { pressed: true, virtual_key, modifiers, .. } => {
             if ime::ime_should_consume_key(state, *virtual_key, *modifiers) {
                 false
@@ -139,7 +134,7 @@ pub(crate) fn handle_event_with_ctx(
     if state.window_id.is_defined() {
         super::ime_area::sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
     }
-    (rebuild || w10_idle || link_changed, capture)
+    (rebuild || w10_idle || link_changed || overlay_changed, capture)
 }
 
 fn handle_capture_lost_or_blur(
@@ -191,6 +186,7 @@ fn handle_primary_down(
     position: Point<Px>,
     capture: &mut CaptureRequest,
 ) -> bool {
+    if super::notification_pointer::pointer_over_notification_overlay(ctx, position) { return false; }
     if let Some((row_idx, col, visible_rows)) = resolve_terminal_hit(state, ctx, position) {
         state.shell.active_input = ActiveInput::Terminal;
         if bridge.ctrl_held && try_open_terminal_link(state, ctx, position, row_idx, col, visible_rows) {
