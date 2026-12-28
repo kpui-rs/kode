@@ -73,17 +73,22 @@ pub(crate) struct InteractionFence {
 }
 
 /// A navigation target and its bounded source preview, prepared on the worker.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct NavigationTarget {
     pub(crate) location: NavLocation,
     pub(crate) preview: String,
 }
+
+/// Maximum targets emitted in one streamed reference batch.
+const REFERENCE_STREAM_BATCH: usize = 16;
 
 /// A decoded response, produced entirely on the background worker.
 #[derive(Debug)]
 pub(crate) enum InteractionValue {
     Hover(Option<String>),
     Navigation(NavigationKind, Vec<NavigationTarget>),
+    /// Progressive reference targets; the final flag marks the last batch.
+    NavigationStream(NavigationKind, Vec<NavigationTarget>, bool),
 }
 
 /// Cancellation and stale stamps are silent; other failures may be shown for explicit actions.
@@ -154,7 +159,8 @@ impl AsyncNavigation {
     /// Dispatches decoding and waiting to a worker and wakes the host after publishing a result.
     #[allow(
         clippy::too_many_arguments,
-        reason = "Request identity and worker inputs are independent"
+        clippy::too_many_lines,
+        reason = "Request identity and worker inputs are independent; one worker dispatches both slots"
     )]
     pub(crate) fn start(
         &mut self,
@@ -195,7 +201,39 @@ impl AsyncNavigation {
             .name("kode-lsp-interaction".to_owned())
             .spawn(move || {
                 let client = LspFeatureClient::new(session, QUERY_TIMEOUT);
-                let value = run_request(&client, &doc, position, kind, worker_token);
+                let request_token = worker_token.clone();
+                let value = run_request(&client, &doc, position, kind, request_token);
+                if let (
+                    Ok(InteractionValue::Navigation(NavigationKind::References, targets)),
+                    true,
+                ) = (&value, targets_len(&value) > 1)
+                {
+                    let mut iter = targets.iter().cloned().peekable();
+                    while !worker_token.is_cancelled() {
+                        let chunk: Vec<NavigationTarget> =
+                            iter.by_ref().take(REFERENCE_STREAM_BATCH).collect();
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        let final_batch = iter.peek().is_none();
+                        let _ = sender.send(InteractionCompletion {
+                            fence: worker_fence.clone(),
+                            value: Ok(InteractionValue::NavigationStream(
+                                NavigationKind::References,
+                                chunk,
+                                final_batch,
+                            )),
+                        });
+                        if let Some(wake) = &wake {
+                            wake.notify();
+                        }
+                        if final_batch {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    return;
+                }
                 let _ = sender.send(InteractionCompletion {
                     fence: worker_fence,
                     value,
@@ -226,7 +264,13 @@ impl AsyncNavigation {
                 .as_ref()
                 .is_some_and(|pending| pending.fence == completion.fence)
             {
-                *current = None;
+                let partial = matches!(
+                    &completion.value,
+                    Ok(InteractionValue::NavigationStream(_, _, false))
+                );
+                if !partial {
+                    *current = None;
+                }
                 return Some(completion);
             }
         }
@@ -317,6 +361,14 @@ impl LspIntegration {
             doc_version: stamp.revision,
             editor_view_id,
         })
+    }
+}
+
+/// Returns the target count only when a reference result carries multiple locations.
+fn targets_len(value: &Result<InteractionValue, QueryFailure>) -> usize {
+    match value {
+        Ok(InteractionValue::Navigation(NavigationKind::References, targets)) => targets.len(),
+        _ => 0,
     }
 }
 

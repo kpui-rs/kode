@@ -56,10 +56,15 @@ pub(super) fn try_handle_w9_event(
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
             handle_diff_horizontal_wheel(state, ctx, delta.x.0, delta.y.0, shift_held)
         }
-        PlatformEvent::IdleTimeout => state
-            .lsp_bridge
-            .poll_hover_due(Instant::now())
-            .map(|_| true),
+        PlatformEvent::IdleTimeout => {
+            let now = Instant::now();
+            let mut changed = state.lsp_bridge.poll_navigation_feedback(now);
+            if let Some(trigger) = state.lsp_bridge.poll_hover_due(now) {
+                async_navigation::begin_hover(state, trigger.key.byte_offset as u64);
+                changed = true;
+            }
+            changed.then_some(true)
+        }
         _ => None,
     }
 }
@@ -92,6 +97,8 @@ pub(crate) fn dismiss_top_w9_overlay(state: &mut WorkbenchState) -> bool {
         || state.lsp_bridge.intel().workspace_symbols.open
     {
         async_navigation::clear_hover(state);
+        state.lsp_bridge.cancel_navigation_request();
+        state.lsp_bridge.cancel_navigation_feedback();
         state.lsp_bridge.close_popups();
         return true;
     }
@@ -176,13 +183,20 @@ pub(super) fn apply_lsp_intel(
 
 pub(crate) fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some(' ');
-    let items = state
+    let (items, prefix) = state
         .controller
         .try_borrow()
         .ok()
-        .map(|c| super::lsp_local::build_local_completions(&c))
+        .map(|c| {
+            (
+                super::lsp_local::build_local_completions(&c),
+                super::lsp_local::current_completion_prefix(&c),
+            )
+        })
         .unwrap_or_default();
-    state.lsp_bridge.request_completion(items);
+    let _ = state
+        .lsp_bridge
+        .request_ranked_completion(items, &prefix, state.ime_composing);
     let _ = async_aux::begin(
         state,
         crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Completion,
@@ -218,6 +232,12 @@ fn handle_editor_lsp_key(
     virtual_key: u32,
     exact_mods: u16,
 ) -> Option<bool> {
+    if state.lsp_bridge.completion_is_open()
+        && exact_mods == 0
+        && let Some(handled) = actions::handle_completion_key(state, virtual_key)
+    {
+        return Some(handled);
+    }
     if virtual_key == VK_SPACE && exact_mods == MOD_CONTROL {
         return Some(handle_ctrl_space(state));
     }
@@ -255,7 +275,9 @@ fn handle_editor_lsp_key(
     if virtual_key == VK_F && exact_mods == (MOD_SHIFT | MOD_ALT) {
         return Some(handle_format_document(state));
     }
-    if exact_mods == MOD_ALT && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT) {
+    if (exact_mods == (MOD_CONTROL | MOD_ALT) || exact_mods == MOD_ALT)
+        && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)
+    {
         return Some(navigate_lsp_history(state, virtual_key == VK_LEFT));
     }
     None
@@ -386,23 +408,32 @@ pub(crate) fn handle_format_document(state: &mut WorkbenchState) -> bool {
 
 /// Restores history if the target cannot be opened, preserving the user's navigation stacks.
 fn navigate_lsp_history(state: &mut WorkbenchState, go_back: bool) -> bool {
-    let current = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.lsp_origin_at_offset(c.active_view_state().offset));
+    let (current, current_scroll) = match state.controller.try_borrow() {
+        Ok(controller) => (
+            controller.lsp_origin_at_offset(controller.active_view_state().offset),
+            controller.active_view_state().scroll_line,
+        ),
+        Err(_) => return false,
+    };
     let Some(current) = current else {
         return false;
     };
+    state
+        .lsp_bridge
+        .remember_origin_scroll(current.clone(), current_scroll);
     let checkpoint = state.lsp_bridge.navigation_checkpoint();
+    let scroll_checkpoint = state.lsp_bridge.scroll_marks_snapshot();
     let dest = if go_back {
         state.lsp_bridge.navigate_back(current)
     } else {
         state.lsp_bridge.navigate_forward(current)
     };
     let Some(target) = dest else {
+        state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
+        state.lsp_bridge.restore_scroll_marks(scroll_checkpoint);
         return false;
     };
+    let restore_scroll = state.lsp_bridge.saved_scroll_for(&target);
     let result = state
         .controller
         .try_borrow_mut()
@@ -410,10 +441,16 @@ fn navigate_lsp_history(state: &mut WorkbenchState, go_back: bool) -> bool {
         .and_then(|mut c| c.open_lsp_location(&target));
     match result {
         Ok(()) => {
+            if let Some(line) = restore_scroll
+                && let Ok(mut controller) = state.controller.try_borrow_mut()
+            {
+                controller.restore_lsp_scroll_line(line);
+            }
             async_navigation::clear_hover(state);
         }
         Err(error) => {
             state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
+            state.lsp_bridge.restore_scroll_marks(scroll_checkpoint);
             state.shell.notice = Some(error);
         }
     }

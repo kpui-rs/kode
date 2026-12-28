@@ -55,19 +55,65 @@ impl LspPopupStyles {
         Ok(Self {
             card: intern_card(setup, colors, 420.0, 260.0)?,
             code_block: intern_box(setup, colors.dock, colors.popup_border, sp.s8(), sp.s6())?,
-            diag_error_banner: intern_box(setup, kpui::kit::with_alpha(colors.err, 36.0 / 255.0), colors.err, sp.s8(), tokens::CONTROL_GAP)?,
-            diag_warn_banner: intern_box(setup, kpui::kit::with_alpha(colors.warn, 36.0 / 255.0), colors.warn, sp.s8(), tokens::CONTROL_GAP)?,
+            diag_error_banner: intern_box(
+                setup,
+                kpui::kit::with_alpha(colors.err, 36.0 / 255.0),
+                colors.err,
+                sp.s8(),
+                tokens::CONTROL_GAP,
+            )?,
+            diag_warn_banner: intern_box(
+                setup,
+                kpui::kit::with_alpha(colors.warn, 36.0 / 255.0),
+                colors.warn,
+                sp.s8(),
+                tokens::CONTROL_GAP,
+            )?,
             completion_list: intern_card(setup, colors, 340.0, 240.0)?,
             completion_row: intern_completion_row(setup, colors, false)?,
             completion_row_selected: intern_completion_row(setup, colors, true)?,
             row_ink,
-            path_box: intern_path_box(setup, colors, kpui::kit::with_alpha(colors.accent, 28.0 / 255.0))?,
+            path_box: intern_path_box(
+                setup,
+                colors,
+                kpui::kit::with_alpha(colors.accent, 28.0 / 255.0),
+            )?,
             status_pill: intern_pill(setup, colors.text_muted, colors.hover_row)?,
-            status_pill_error: intern_pill(setup, colors.err, kpui::kit::with_alpha(colors.err, 34.0 / 255.0))?,
-            status_pill_warn: intern_pill(setup, colors.warn, kpui::kit::with_alpha(colors.warn, 34.0 / 255.0))?,
-            status_pill_ready: intern_pill(setup, colors.accent, kpui::kit::with_alpha(colors.accent, 28.0 / 255.0))?,
+            status_pill_error: intern_pill(
+                setup,
+                colors.err,
+                kpui::kit::with_alpha(colors.err, 34.0 / 255.0),
+            )?,
+            status_pill_warn: intern_pill(
+                setup,
+                colors.warn,
+                kpui::kit::with_alpha(colors.warn, 34.0 / 255.0),
+            )?,
+            status_pill_ready: intern_pill(
+                setup,
+                colors.accent,
+                kpui::kit::with_alpha(colors.accent, 28.0 / 255.0),
+            )?,
             status_pill_ink,
         })
+    }
+}
+
+/// Computes the edge-clamped hover card bounds used by emission and pointer retention.
+#[must_use]
+pub(crate) fn hover_card_rect(anchor: Point<Px>, viewport: Size<Px>, scale: f64) -> Rect<Px> {
+    let origin = solve_anchor_point(
+        Rect {
+            origin: anchor,
+            size: Size::new(Px(1.0), tokens::LSP_CARD_TRIGGER_H),
+        },
+        Size::new(tokens::LSP_HOVER_MAX_W, tokens::LSP_HOVER_MAX_H),
+        viewport,
+        scale,
+    );
+    Rect {
+        origin,
+        size: Size::new(tokens::LSP_HOVER_MAX_W, tokens::LSP_HOVER_MAX_H),
     }
 }
 
@@ -92,10 +138,9 @@ pub(crate) fn emit_hover_card(
         context.viewport,
         context.shell.scale_factor,
     );
-    let passive = context.lsp_bridge.is_some_and(|bridge| {
-        bridge.pointer_hover().is_some()
-            && bridge.active_hover().is_some_and(|hover| hover.generation == bridge.pointer_hover_gen())
-    });
+    let passive = context
+        .lsp_bridge
+        .is_some_and(|bridge| bridge.hover_card_is_passive());
     if !passive {
         let scrim = key("kode/lsp/hover/scrim");
         writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
@@ -105,7 +150,10 @@ pub(crate) fn emit_hover_card(
     writer.begin_container(card, styles.card);
     writer.on_click(command_action(context, Command::Noop));
     Anchored::apply_offset(writer, clamped.x.0, clamped.y.0);
-    for (idx, block) in blocks.iter().enumerate() {
+    let scroll = context
+        .lsp_bridge
+        .map_or(0, |bridge| bridge.hover_scroll_offset());
+    for (idx, block) in blocks.iter().skip(scroll).enumerate() {
         let row = card.child(1 + idx as u64);
         match block {
             HoverBlock::DiagnosticBanner {
@@ -143,7 +191,9 @@ pub(crate) fn emit_hover_card(
         }
     }
     writer.end();
-    if !passive { writer.end(); }
+    if !passive {
+        writer.end();
+    }
 }
 
 /// Emits the edge-clamped `Ctrl+Space` completion popup list with active row selection.
@@ -376,7 +426,13 @@ fn intern_completion_row(
                     .with_justify_content(JustifyContent::SpaceBetween)
                     .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
                 )
-                .with_paint(PaintStyle::new().with_background(ColorVal::literal(base_bg)).with_foreground(ColorVal::literal(base_fg)).with_corner_radii(Corners::all(rad.sm())).with_font_size(fs.sm()))
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(base_bg))
+                        .with_foreground(ColorVal::literal(base_fg))
+                        .with_corner_radii(Corners::all(rad.sm()))
+                        .with_font_size(fs.sm()),
+                )
                 .with_variants(variants)
                 .with_cursor(CursorIcon::Pointer)
                 .with_transition(TransitionSpec::fast()),

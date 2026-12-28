@@ -265,7 +265,8 @@ fn teardown_cancels_hover_even_if_server_replies_late() {
 fn replacing_session_cannot_reuse_an_inflight_fence() {
     let (session, _peer, _doc, context) = server();
     let (transport, _peer) = ChannelTransport::pair();
-    let replacement = Arc::new(LspSession::new(Arc::new(transport)).unwrap_or_else(|e| panic!("session: {e:?}")));
+    let replacement =
+        Arc::new(LspSession::new(Arc::new(transport)).unwrap_or_else(|e| panic!("session: {e:?}")));
     assert_eq!(session.server_generation(), replacement.server_generation());
     let mut live = context.clone();
     live.session_identity = SessionIdentity(replacement);
