@@ -10,9 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use kode_core::WorkbenchSettings;
-use kode_core::search::{
-    ReplaceReloadAction, SearchHit, SearchViewMode,
-};
+use kode_core::search::{ReplaceReloadAction, SearchHit, SearchViewMode};
 use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
 
 use crate::fixture::create_workbench_runtime_with_settings;
@@ -35,10 +33,8 @@ struct D4TempWorkspace {
 impl D4TempWorkspace {
     fn new(label: &str) -> Self {
         let seq = D4_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-wp-d4-{label}-{}-{seq}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("kode-wp-d4-{label}-{}-{seq}", std::process::id()));
         fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
         let root = fs::canonicalize(&dir).unwrap_or_else(|e| panic!("canonicalize failed: {e}"));
         Self { root }
@@ -104,6 +100,10 @@ fn emit_project_and_search_contain_zero_std_fs_calls() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "End-to-end replace guard covering clean, dirty, and external files"
+)]
 fn replace_all_reloads_clean_protects_dirty_and_skips_external_cas_change() {
     let ws = D4TempWorkspace::new("reload-conflict-cas");
     let clean_path = ws.write("clean.rs", "let a = needle_tok;\n");
@@ -136,9 +136,15 @@ fn replace_all_reloads_clean_protects_dirty_and_skips_external_cas_change() {
         c.capture_global_replace_snapshots(
             ws_gen,
             vec![
-                ("clean.rs".to_owned(), find_spans("let a = needle_tok;\n", "needle_tok")),
+                (
+                    "clean.rs".to_owned(),
+                    find_spans("let a = needle_tok;\n", "needle_tok"),
+                ),
                 ("dirty.rs".to_owned(), find_spans(&dirty_text, "needle_tok")),
-                ("external.rs".to_owned(), find_spans("let c = needle_tok;\n", "needle_tok")),
+                (
+                    "external.rs".to_owned(),
+                    find_spans("let c = needle_tok;\n", "needle_tok"),
+                ),
             ],
         )
     };
@@ -154,15 +160,20 @@ fn replace_all_reloads_clean_protects_dirty_and_skips_external_cas_change() {
         .borrow_mut()
         .execute_confirmed_global_replace_actions(&snapshots, "REPLACED");
 
-    assert_eq!(report.replaced_files, 1);
+    assert_eq!(report.replaced_files, 2);
     assert!(actions.contains(&ReplaceReloadAction::ReloadedClean("clean.rs".to_owned())));
-    assert!(actions.contains(&ReplaceReloadAction::ConflictDirtyBuffer {
-        path: "dirty.rs".to_owned(),
-        disk_updated: false,
-    }));
-    assert!(actions.contains(&ReplaceReloadAction::SkippedExternalModified(
-        "external.rs".to_owned()
-    )));
+    assert!(
+        !actions.iter().any(|action| matches!(
+            action,
+            ReplaceReloadAction::ConflictDirtyBuffer { path, .. } if path == "dirty.rs"
+        )),
+        "dirty buffer must be replaced through undo, not reported as a conflict: {actions:?}"
+    );
+    assert!(
+        actions.contains(&ReplaceReloadAction::SkippedExternalModified(
+            "external.rs".to_owned()
+        ))
+    );
 
     // clean.rs updated on disk AND reloaded into open buffer.
     assert_eq!(
@@ -176,7 +187,7 @@ fn replace_all_reloads_clean_protects_dirty_and_skips_external_cas_change() {
         .active_doc_text_for_key(&clean_key);
     assert_eq!(clean_buf.as_deref(), Some("let a = REPLACED;\n"));
 
-    // dirty.rs NOT overwritten on disk OR in memory.
+    // dirty.rs keeps its unsaved edit on disk but is replaced in memory through one undo step.
     assert_eq!(
         fs::read_to_string(&dirty_path).unwrap_or_else(|e| panic!("read dirty: {e}")),
         "let b = needle_tok;\n"
@@ -186,7 +197,25 @@ fn replace_all_reloads_clean_protects_dirty_and_skips_external_cas_change() {
         .controller
         .borrow()
         .active_doc_text_for_key(&dirty_key);
-    assert!(dirty_buf.as_deref().is_some_and(|s| s.contains("needle_tok") && s.contains("// unsaved")));
+    assert!(
+        dirty_buf
+            .as_deref()
+            .is_some_and(|s| s.contains("REPLACED") && s.contains("// unsaved")),
+        "dirty buffer must include the replacement while preserving unsaved text: {dirty_buf:?}"
+    );
+    let restored = {
+        let mut controller = session.controller.borrow_mut();
+        let _ = controller
+            .undo_active()
+            .unwrap_or_else(|e| panic!("undo dirty: {e}"));
+        controller.active_doc_text_for_key(&dirty_key)
+    };
+    assert!(
+        restored
+            .as_deref()
+            .is_some_and(|s| s.contains("needle_tok")),
+        "one undo must restore the dirty buffer's pre-replace text: {restored:?}"
+    );
 
     // external.rs external edit preserved untouched.
     assert_eq!(
@@ -254,7 +283,9 @@ fn search_dimming_dismissal_bottom_dock_move_and_find_dialog_geometry() {
     assert_eq!(geom.height, FIND_DIALOG_DEFAULT_HEIGHT_PX);
     assert_eq!(geom.search_delay_ms, 300);
     assert_eq!(geom.browse_delay_ms, 75);
-    assert!((geom.results_height / (geom.results_height + geom.preview_height) - 0.45).abs() < 1e-4);
+    assert!(
+        (geom.results_height / (geom.results_height + geom.preview_height) - 0.45).abs() < 1e-4
+    );
 
     let clamped = FindDialogGeometry::compute(100.0, 100.0, 1280.0, 720.0);
     assert_eq!(clamped.width, FIND_DIALOG_MIN_WIDTH_PX);

@@ -129,7 +129,44 @@ fn search_completion_signals_async_wake_handle() {
     assert_eq!(panel.hits().len(), 1);
 }
 
-/// Verifies zero-hit search completion still reports `changed == true` to force a UI redraw.
+#[test]
+fn invalid_regex_preserves_previous_hits_and_reports_error() {
+    use kode_core::search::SearchQuery;
+
+    let engine = GlobalSearchEngine::new(Arc::new(MemoryFs), 1);
+    let mut panel = SearchPanelController::mount(engine);
+    panel
+        .update_query(SearchQuery::new("hit"))
+        .unwrap_or_else(|error| panic!("valid query rejected: {error}"));
+    wait_for_complete(&mut panel);
+    assert_eq!(panel.state(), SearchPanelState::Complete);
+    assert_eq!(panel.hits().len(), 1);
+    assert!(panel.replace_enabled());
+
+    // A subsequent invalid regex must be rejected without wiping the last valid hits.
+    let invalid = SearchQuery::new("[unclosed").with_regex(true);
+    assert!(panel.update_query(invalid).is_err());
+    assert_eq!(
+        panel.hits().len(),
+        1,
+        "prior hits must survive an invalid regex"
+    );
+    assert_eq!(panel.state(), SearchPanelState::Complete);
+    assert!(panel.regex_error().is_some());
+    assert!(panel.results_stale());
+    assert!(!panel.replace_enabled());
+
+    // A new valid query clears the error and re-enables replace.
+    panel
+        .update_query(SearchQuery::new("hit"))
+        .unwrap_or_else(|error| panic!("recovery query rejected: {error}"));
+    wait_for_complete(&mut panel);
+    assert!(panel.regex_error().is_none());
+    assert!(!panel.results_stale());
+    assert!(panel.replace_enabled());
+    assert_eq!(panel.hits().len(), 1);
+}
+
 #[test]
 fn zero_hit_search_completion_reports_changed() {
     let engine = GlobalSearchEngine::new(Arc::new(MemoryFs), 1);

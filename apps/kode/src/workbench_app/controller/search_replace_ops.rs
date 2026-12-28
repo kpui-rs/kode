@@ -8,8 +8,13 @@ use kode_core::search::ReplaceReloadAction;
 use super::KodeWorkbench;
 
 impl KodeWorkbench {
-    /// Executes verified global replace keeping dirty buffers protected in a conflict queue
-    /// and reloading clean open buffers atomically from disk.
+    /// Executes verified global replace, routing open dirty buffers through undo-safe edits and
+    /// reloading clean open buffers atomically from disk.
+    ///
+    /// Dirty snapshots captured at preview time are applied to their live buffers when the revision
+    /// and content hash still match (`execute_confirmed_global_replace` verifies this); only a dirty
+    /// buffer that changed after preview is reported as a conflict. This keeps unsaved work in the
+    /// replace pass instead of silently skipping it as "disk-only" content.
     pub(crate) fn execute_confirmed_global_replace_actions(
         &mut self,
         snapshots: &[crate::search_panel::replace::ReplaceSnapshot],
@@ -19,25 +24,8 @@ impl KodeWorkbench {
         Vec<ReplaceReloadAction>,
     ) {
         let mut actions = Vec::new();
-        let mut safe_snapshots = Vec::with_capacity(snapshots.len());
-        for snap in snapshots {
-            let live_dirty = self
-                .registry
-                .document_for_key(&kode_core::services::ResourceKey::File(
-                    snap.canonical_path.clone(),
-                ))
-                .is_some_and(|doc| doc.buffer().is_dirty());
-            if snap.open_dirty || live_dirty {
-                actions.push(ReplaceReloadAction::ConflictDirtyBuffer {
-                    path: snap.relative_path.clone(),
-                    disk_updated: false,
-                });
-            } else {
-                safe_snapshots.push(snap.clone());
-            }
-        }
         let (report, reloaded_paths) =
-            self.execute_confirmed_global_replace(&safe_snapshots, replacement);
+            self.execute_confirmed_global_replace(snapshots, replacement);
         for rel in &report.reload_required_paths {
             let was_reloaded = reloaded_paths
                 .iter()
@@ -52,9 +40,18 @@ impl KodeWorkbench {
             }
         }
         for skipped in &report.skipped {
-            actions.push(ReplaceReloadAction::SkippedExternalModified(
-                skipped.relative_path.clone(),
-            ));
+            if skipped.reason
+                == Some(crate::search_panel::replace::ReplaceSkipReason::StaleRevision)
+            {
+                actions.push(ReplaceReloadAction::ConflictDirtyBuffer {
+                    path: skipped.relative_path.clone(),
+                    disk_updated: false,
+                });
+            } else {
+                actions.push(ReplaceReloadAction::SkippedExternalModified(
+                    skipped.relative_path.clone(),
+                ));
+            }
         }
         for failed in &report.failed {
             actions.push(ReplaceReloadAction::Failed {

@@ -25,6 +25,12 @@ use crate::workbench_app::theme::ThemeColors;
 /// Hover dwell delay before a tooltip materializes over an icon button.
 pub(crate) const TOOLTIP_DWELL_DURATION: Duration = Duration::from_millis(tokens::TOOLTIP_DELAY_MS);
 
+/// Shorter dwell used when moving from one visible tooltip to an adjacent icon.
+///
+/// A user already reading a tooltip expects the neighbouring label to appear almost immediately;
+/// re-running the full dwell would make scanning a toolbar feel sticky.
+pub(crate) const TOOLTIP_TRANSFER_DWELL_DURATION: Duration = Duration::from_millis(60);
+
 /// Extra anchor height keeps the floating card from visually touching its trigger.
 const TOOLTIP_ANCHOR_GAP_PX: f32 = 4.0;
 
@@ -218,6 +224,9 @@ impl TooltipTracker {
     }
 
     /// Schedules a new hover dwell timer and returns its fencing generation token.
+    ///
+    /// While a tooltip is already visible, moving to another icon uses the short transfer delay and
+    /// keeps the previous card until the new one is due, avoiding a flicker between neighbours.
     pub(crate) fn on_hover_enter(
         &mut self,
         target: TooltipTargetId,
@@ -226,12 +235,36 @@ impl TooltipTracker {
     ) -> u64 {
         self.tooltip_gen = self.tooltip_gen.wrapping_add(1);
         let generation = self.tooltip_gen;
-        self.active = None;
+        let delay = if self.active.is_some() {
+            TOOLTIP_TRANSFER_DWELL_DURATION
+        } else {
+            TOOLTIP_DWELL_DURATION
+        };
         self.pending = Some(PendingTooltip {
             target,
             anchor,
-            due: now + TOOLTIP_DWELL_DURATION,
+            due: now + delay,
             generation,
+        });
+        generation
+    }
+
+    /// Shows the tooltip for a keyboard-focused control immediately and returns its generation.
+    ///
+    /// Keyboard focus has no hover dwell, so a focused icon must reveal its label at once rather
+    /// than after the pointer dwell delay.
+    #[cfg(test)]
+    pub(crate) fn on_keyboard_focus(&mut self, target: TooltipTargetId, anchor: Rect<Px>) -> u64 {
+        self.tooltip_gen = self.tooltip_gen.wrapping_add(1);
+        let generation = self.tooltip_gen;
+        self.pending = None;
+        let (label_key, shortcut) = tooltip_spec(target);
+        self.active = Some(ActiveTooltip {
+            target,
+            anchor,
+            label_key,
+            shortcut,
+            shown_gen: generation,
         });
         generation
     }

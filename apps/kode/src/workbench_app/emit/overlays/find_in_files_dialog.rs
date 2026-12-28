@@ -4,18 +4,26 @@
 //! IDEA-style floating `Find in Files` dialog geometry, `.kode-search` virtual tab builder,
 //! and zero-I/O preview emitter.
 
-use kode_core::search::{
-    BROWSE_DELAY_MS, SEARCH_DELAY_MS, SearchHit, SearchScopeKind,
+use kode_core::search::{BROWSE_DELAY_MS, SEARCH_DELAY_MS, SearchHit, SearchScopeKind};
+use kpui::prelude::{
+    BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter,
 };
-use kpui::prelude::{BoundAction, IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
-use crate::search_panel::view_state::{SEARCH_DIM_OPACITY, SearchPanelViewState};
+use crate::search_panel::view_state::{
+    SEARCH_DIM_OPACITY, SearchPanelViewState, regex_pattern_error,
+};
 use crate::workbench_app::emit::common::{
     RenderContext, command_action, icon_button, key as make_key, spacer, text_button,
 };
 use crate::workbench_app::messages::Command;
 
-#[cfg_attr(not(test), allow(unused_imports, reason = "Shared geometry token for Replace All modal"))]
+#[path = "find_in_files_dialog/grouped.rs"]
+mod grouped;
+
+#[cfg_attr(
+    not(test),
+    allow(unused_imports, reason = "Shared geometry token for Replace All modal")
+)]
 pub(crate) use crate::workbench_app::chrome::tokens::{
     FIND_DIALOG_DEFAULT_HEIGHT_PX, FIND_DIALOG_DEFAULT_WIDTH_PX, FIND_DIALOG_MIN_HEIGHT_PX,
     FIND_DIALOG_MIN_WIDTH_PX, FIND_DIALOG_RADIUS_PX,
@@ -24,7 +32,10 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
     FIND_RESULTS_SPLIT_RATIO as RESULTS_SPLIT_RATIO,
 };
 /// Virtual tab suffix identifying an opened Search Editor snapshot.
-#[cfg_attr(not(test), allow(dead_code, reason = "Used by build_search_editor_snapshot helper"))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Used by build_search_editor_snapshot helper")
+)]
 pub(crate) const SEARCH_EDITOR_TAB_SUFFIX: &str = ".kode-search";
 
 /// Computed layout metrics for the floating `Find in Files` dialog.
@@ -131,7 +142,8 @@ pub(crate) fn emit(
 
 /// Applies an in-flow fixed height override without setting `OVERLAY_OFFSET`.
 fn apply_fixed_h(writer: &mut SlotWriter, height_px: f32) {
-    if let Ok(ov) = LayoutOverride::new_checked(0.0, height_px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
+    if let Ok(ov) =
+        LayoutOverride::new_checked(0.0, height_px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
     {
         writer.set_layout_override(ov);
     }
@@ -210,8 +222,16 @@ fn emit_dialog_query_bar(
     }
     writer.end();
     let chips = [
-        ("Aa", context.shell.search_case_sensitive, Command::ToggleSearchCase),
-        ("\\b", context.shell.search_whole_word, Command::ToggleSearchWholeWord),
+        (
+            "Aa",
+            context.shell.search_case_sensitive,
+            Command::ToggleSearchCase,
+        ),
+        (
+            "\\b",
+            context.shell.search_whole_word,
+            Command::ToggleSearchWholeWord,
+        ),
         (".*", context.shell.search_regex, Command::ToggleSearchRegex),
     ];
     writer.container(node.child(9), context.styles.shell.frame.fit_row, |cw| {
@@ -234,6 +254,11 @@ fn emit_dialog_query_bar(
                 text_style,
                 command_action(context, cmd),
             );
+        }
+        if context.shell.search_regex
+            && let Some(error) = regex_pattern_error(state.query)
+        {
+            cw.text_styled(node.child(60), context.styles.text.error, &error);
         }
     });
     writer.end();
@@ -260,24 +285,36 @@ fn emit_dialog_results(
             rw.text_styled(node.child(101), context.styles.text.dim, &empty);
         });
     } else {
+        let rows = grouped::build_grouped_result_rows(state.hits);
         let max_rows = ((results_h / 26.0).floor() as usize).max(1);
-        for (idx, hit) in state.hits.iter().take(max_rows).enumerate() {
-            let row_node = node.child(100 + idx as u64);
-            let row_style = if idx == state.selected_index {
-                context.styles.shell.dock.tree_row_selected
-            } else {
-                context.styles.shell.dock.tree_row
-            };
-            let snippet = if hit.snippet.is_empty() {
-                hit.matched_text.as_str()
-            } else {
-                hit.snippet.as_ref()
-            };
-            let loc = format!("{}:{}", hit.path, hit.line);
-            writer.container(row_node, row_style, |rw| {
-                rw.text_styled(row_node.child(1), context.styles.text.body, &loc);
-                rw.text_styled(row_node.child(2), context.styles.text.muted, snippet);
-            });
+        for (slot, row) in rows.iter().take(max_rows).enumerate() {
+            let row_node = node.child(100 + slot as u64);
+            match row {
+                grouped::FindResultRow::FileHeader { path, count } => {
+                    writer.container(row_node, context.styles.shell.dock.header, |rw| {
+                        rw.text_styled(row_node.child(1), context.styles.text.title, path);
+                        let badge = format!("({count})");
+                        rw.text_styled(row_node.child(2), context.styles.text.dim, &badge);
+                    });
+                }
+                grouped::FindResultRow::Hit { hit, ordinal } => {
+                    let row_style = if *ordinal == state.selected_index {
+                        context.styles.shell.dock.tree_row_selected
+                    } else {
+                        context.styles.shell.dock.tree_row
+                    };
+                    let snippet = if hit.snippet.is_empty() {
+                        hit.matched_text.as_str()
+                    } else {
+                        hit.snippet.as_ref()
+                    };
+                    let loc = format!("{}:{}", hit.path, hit.line);
+                    writer.container(row_node, row_style, |rw| {
+                        rw.text_styled(row_node.child(1), context.styles.text.body, &loc);
+                        rw.text_styled(row_node.child(2), context.styles.text.muted, snippet);
+                    });
+                }
+            }
         }
     }
     writer.end();
@@ -328,7 +365,10 @@ fn emit_dialog_footer(
         crate::workbench_app::i18n::tr_args(
             "common-find-status-refreshing",
             &[
-                ("count", kode_core::i18n::ArgValue::Int(state.hits.len() as i64)),
+                (
+                    "count",
+                    kode_core::i18n::ArgValue::Int(state.hits.len() as i64),
+                ),
                 ("opacity", kode_core::i18n::ArgValue::Str(&opacity)),
             ],
         )
@@ -398,7 +438,10 @@ fn emit_dialog_footer(
 }
 
 /// Builds a virtual `.kode-search` tab title and formatted text snapshot for `Open in Editor`.
-#[cfg_attr(not(test), allow(dead_code, reason = "Helper for opening search results in editor tab"))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Helper for opening search results in editor tab")
+)]
 #[must_use]
 pub(crate) fn build_search_editor_snapshot(query: &str, hits: &[SearchHit]) -> (String, String) {
     let label = if query.trim().is_empty() {
@@ -426,7 +469,10 @@ pub(crate) fn build_search_editor_snapshot(query: &str, hits: &[SearchHit]) -> (
         } else {
             hit.snippet.as_ref()
         };
-        out.push_str(&format!("{}:{}:{}  {snippet}\n", hit.path, hit.line, hit.column));
+        out.push_str(&format!(
+            "{}:{}:{}  {snippet}\n",
+            hit.path, hit.line, hit.column
+        ));
     }
     (label, out)
 }

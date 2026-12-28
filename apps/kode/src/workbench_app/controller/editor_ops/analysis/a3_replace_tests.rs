@@ -51,17 +51,21 @@ fn global_replace_on_clean_open_file_reloads_analysis_and_protects_dirty() {
     );
     assert!(snapshots.1.is_empty());
     let (report, actions) = wb.execute_confirmed_global_replace_actions(&snapshots.0, "bar");
-    assert_eq!(report.replaced_matches, 1, "report={report:?}");
+    assert_eq!(report.replaced_matches, 2, "report={report:?}");
     assert!(actions.contains(&ReplaceReloadAction::ReloadedClean("clean.rs".to_owned())));
-    assert!(actions.iter().any(|action| matches!(
-        action,
-        ReplaceReloadAction::ConflictDirtyBuffer { path, .. } if path == "dirty.rs"
-    )));
+    assert!(
+        !actions.iter().any(|action| matches!(
+            action,
+            ReplaceReloadAction::ConflictDirtyBuffer { path, .. } if path == "dirty.rs"
+        )),
+        "dirty buffer must be applied through undo: {actions:?}"
+    );
     wait_idle(&mut wb, Duration::from_secs(5));
     assert_eq!(
         active_text(&wb),
-        "// dirty\nfn dirty() {\n    let foo = 1;\n}\n"
+        "// dirty\nfn dirty() {\n    let bar = 1;\n}\n"
     );
+    let dirty_after_first = active_text(&wb);
 
     wb.activate_view(clean_view)
         .unwrap_or_else(|error| panic!("activate clean failed: {error}"));
@@ -76,16 +80,16 @@ fn global_replace_on_clean_open_file_reloads_analysis_and_protects_dirty() {
     wait_idle(&mut wb, Duration::from_secs(5));
     let dirty_snapshot = wb.capture_global_replace_snapshots(
         wb.workspace_gen(),
-        vec![("dirty.rs".to_owned(), spans_for(&dirty_text, "foo"))],
+        vec![("dirty.rs".to_owned(), spans_for(&dirty_after_first, "bar"))],
     );
     assert!(dirty_snapshot.1.is_empty());
-    let (report, reloaded) = wb.execute_confirmed_global_replace(&dirty_snapshot.0, "bar");
+    let (report, reloaded) = wb.execute_confirmed_global_replace(&dirty_snapshot.0, "baz");
     assert_eq!(report.replaced_matches, 1, "report={report:?}");
     assert!(reloaded.is_empty());
     wait_idle(&mut wb, Duration::from_secs(5));
     assert_eq!(
         active_text(&wb),
-        "// dirty\nfn dirty() {\n    let bar = 1;\n}\n"
+        "// dirty\nfn dirty() {\n    let baz = 1;\n}\n"
     );
     assert_eq!(outline_lines(&wb), vec![("dirty".to_owned(), 1)]);
     assert!(fold_ranges(&wb).iter().any(|(start, _)| *start == 1));

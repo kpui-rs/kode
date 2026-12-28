@@ -11,10 +11,14 @@ pub(crate) enum QuickOpenMode {
     GoToLine,
     Commands,
     Symbols,
+    /// `Ctrl+E` recent-files ping-pong. Opens the empty-query file list and preselects the
+    /// previous file; it is deliberately excluded from `ALL` because it has no query prefix
+    /// and must never appear as a mode pill.
+    RecentFiles,
 }
 
 impl QuickOpenMode {
-    /// All four Quick Open modes in badge display order.
+    /// All four prefix-derived Quick Open modes in badge display order.
     pub(crate) const ALL: [Self; 4] = [Self::Files, Self::GoToLine, Self::Commands, Self::Symbols];
 
     /// Derives the active mode strictly from the query prefix (ASCII or full-width Chinese IME).
@@ -32,7 +36,7 @@ impl QuickOpenMode {
     #[must_use]
     pub(crate) const fn prefix(self) -> &'static str {
         match self {
-            Self::Files => "",
+            Self::Files | Self::RecentFiles => "",
             Self::GoToLine => ":",
             Self::Commands => ">",
             Self::Symbols => "@",
@@ -42,7 +46,7 @@ impl QuickOpenMode {
     /// Returns whether `ch` is an ASCII or full-width prefix token matching `mode`.
     const fn matches_mode_prefix(mode: Self, ch: char) -> bool {
         match mode {
-            Self::Files => false,
+            Self::Files | Self::RecentFiles => false,
             Self::GoToLine => matches!(ch, ':' | '\u{ff1a}'),
             Self::Commands => matches!(ch, '>' | '\u{ff1e}'),
             Self::Symbols => matches!(ch, '@' | '\u{ff20}'),
@@ -64,7 +68,7 @@ impl QuickOpenMode {
     #[must_use]
     pub(crate) const fn label_key(self) -> &'static str {
         match self {
-            Self::Files => "cmd-qo-mode-files",
+            Self::Files | Self::RecentFiles => "cmd-qo-mode-files",
             Self::GoToLine => "cmd-qo-mode-line",
             Self::Commands => "cmd-qo-mode-commands",
             Self::Symbols => "cmd-qo-mode-symbols",
@@ -81,7 +85,7 @@ impl QuickOpenMode {
     #[must_use]
     pub(crate) const fn placeholder_key(self) -> &'static str {
         match self {
-            Self::Files => "cmd-qo-ph-files",
+            Self::Files | Self::RecentFiles => "cmd-qo-ph-files",
             Self::GoToLine => "cmd-qo-ph-line",
             Self::Commands => "cmd-qo-ph-commands",
             Self::Symbols => "cmd-qo-ph-symbols",
@@ -316,7 +320,10 @@ mod tests {
         assert!(
             state.items.iter().any(|item| matches!(
                 item.kind,
-                QuickOpenItemKind::Command { id: "editor.fold_all", .. }
+                QuickOpenItemKind::Command {
+                    id: "editor.fold_all",
+                    ..
+                }
             )),
             "expected >>Fold in Commands mode to match editor.fold_all, got {:?}",
             state.items

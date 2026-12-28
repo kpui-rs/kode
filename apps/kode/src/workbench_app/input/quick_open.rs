@@ -39,7 +39,7 @@ pub(crate) const fn match_quick_open_shortcut(
     let exact = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
     match (exact, virtual_key) {
         (m, VK_N) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Files),
-        (MOD_CONTROL, VK_E) => Some(QuickOpenMode::Files),
+        (MOD_CONTROL, VK_E) => Some(QuickOpenMode::RecentFiles),
         (MOD_CONTROL, VK_G) => Some(QuickOpenMode::GoToLine),
         (m, VK_A) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Commands),
         (MOD_CONTROL, VK_F12) => Some(QuickOpenMode::Symbols),
@@ -59,7 +59,13 @@ pub(crate) fn handle_quick_open_key(
     }
     let exact = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
     if let Some(target_mode) = match_quick_open_shortcut(virtual_key, exact) {
-        state.switch_mode(target_mode);
+        if target_mode == QuickOpenMode::RecentFiles {
+            // Ctrl+E always re-enters the recent-files ping-pong view with the previous file
+            // preselected, even when the modal is already open on another mode.
+            state.open_with_mode(QuickOpenMode::RecentFiles);
+        } else {
+            state.switch_mode(target_mode);
+        }
         return QuickOpenInputOutcome::Handled;
     }
 
@@ -153,7 +159,7 @@ mod tests {
         );
         assert_eq!(
             match_quick_open_shortcut(VK_E, MOD_CONTROL),
-            Some(QuickOpenMode::Files)
+            Some(QuickOpenMode::RecentFiles)
         );
         assert_eq!(
             match_quick_open_shortcut(VK_G, MOD_CONTROL),
@@ -247,18 +253,27 @@ mod tests {
         state.open_with_mode(QuickOpenMode::Files);
 
         let first = handle_quick_open_key(&mut state, VK_RETURN, MOD_SHIFT);
-        assert!(matches!(first, QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })));
+        assert!(matches!(
+            first,
+            QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })
+        ));
         assert!(state.open, "Shift+Enter must keep Quick Open open");
 
         state.keep_open = true;
         handle_quick_open_key(&mut state, VK_DOWN, 0);
         let second = handle_quick_open_key(&mut state, VK_RETURN, 0);
-        assert!(matches!(second, QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })));
+        assert!(matches!(
+            second,
+            QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })
+        ));
         assert!(state.open, "keep_open toggle must keep Quick Open open");
 
         state.keep_open = false;
         let third = handle_quick_open_key(&mut state, VK_RETURN, 0);
-        assert!(matches!(third, QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })));
+        assert!(matches!(
+            third,
+            QuickOpenInputOutcome::Accepted(QuickOpenAccept::OpenFile { .. })
+        ));
         assert!(!state.open);
     }
 }
