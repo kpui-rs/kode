@@ -46,14 +46,14 @@ pub use save::{
     SAVE_RETRY_BACKOFF_MS, SaveCompletion, SaveFailureKind, SaveFaultPoint, SaveFaults, SaveHooks,
     SaveSession, classify_save_io_error, retry_transient_save,
 };
-pub use wal_recovery::{
-    WAL_DEBOUNCE_MS, WalDebounceGate, WalRecoverySummary, discard_recovery_dir,
-    inspect_recovery_dir,
-};
 pub use stream::cleanup::{CleanupReport, cleanup_stale_directory};
 pub use stream::recovery::RecoveryReport;
 pub use stream::{RecoveryCandidate, RecoveryError, RecoveryResult, RecoveryStream};
 pub use stream_lock::StreamLock;
+pub use wal_recovery::{
+    WAL_DEBOUNCE_MS, WalDebounceGate, WalRecoverySummary, discard_recovery_dir,
+    inspect_recovery_dir,
+};
 pub use worker::{
     MAX_RECOVERY_QUEUE_BYTES, RECOVERY_QUEUE_BUDGET_BYTES, RecoveryQueueError, RecoveryTask,
     RecoveryWorker, RecoveryWorkerStatus,
@@ -273,6 +273,36 @@ impl crate::buffer::TextBuffer {
         if let Some(stream) = self.recovery_stream.as_ref() {
             stream.clear_checkpoint_degraded();
         }
+        Ok(())
+    }
+
+    /// Adopts a completed out-of-band external write as the new clean baseline.
+    ///
+    /// E0-003: after the user chooses Keep Mine (Overwrite), Reload Disk, or Save As, the on-disk
+    /// bytes changed behind the buffer's pinned fingerprint. Re-pinning that fingerprint here stops
+    /// a later ordinary `save()` from wrongly reporting an external conflict, so `Ctrl+S` can never
+    /// stay permanently deadlocked after a conflict is resolved.
+    pub fn adopt_external_write_baseline(&mut self, path: &std::path::Path) -> BufferIoResult<()> {
+        let fingerprint =
+            crate::buffer::mmap_win32::fingerprint(path).map_err(|_| BufferError::IoFailure)?;
+        self.external_fingerprint = Some(fingerprint);
+        self.metadata.original_len = std::fs::metadata(path)
+            .map(|meta| meta.len())
+            .unwrap_or_else(|_| self.table.len());
+        // The old recovery stream pinned the previous disk baseline. Retire it (tombstone) so the
+        // next save opens a fresh stream against the just-adopted fingerprint instead of failing
+        // publication with a stale-baseline IoFailure.
+        if let Some(stream) = self.recovery_stream.take() {
+            if let Some(worker) = self.recovery_worker.take() {
+                let _ = worker.shutdown(std::time::Duration::from_secs(2));
+            }
+            let _ = stream.discard();
+        }
+        self.durable_revision = self.revision;
+        self.queued_revision = self.revision;
+        let _ = self.mark_saved_current();
+        self.save_phase = crate::buffer::SavePhase::Idle;
+        self.refresh_dirty();
         Ok(())
     }
 }

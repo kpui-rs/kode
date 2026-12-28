@@ -5,8 +5,9 @@
 
 use kpui::prelude::{BoundAction, SlotWriter};
 
-use crate::workbench_app::emit::common::{RenderContext, key, text_button};
+use crate::workbench_app::emit::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::input::splitters::{layout_override_fixed_h, layout_override_fixed_w};
+use crate::workbench_app::messages::Command;
 
 pub(crate) use crate::workbench_app::chrome::tokens::{
     MODAL_DIALOG_BTN_H_PX as MODAL_BTN_H_PX, MODAL_DIALOG_BTN_W_PX as MODAL_BTN_W_PX,
@@ -37,7 +38,10 @@ pub(crate) struct ModalDialogState {
     pub(crate) return_focus_id: Option<u64>,
 }
 
-#[cfg_attr(not(test), allow(dead_code, reason = "Focus-trap API driven by host keyboard routing."))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Focus-trap API driven by host keyboard routing.")
+)]
 impl ModalDialogState {
     /// Opens the modal, captures trigger focus ID, and locks focus onto slot `0`.
     pub(crate) fn open_with_focus(&mut self, return_focus_id: Option<u64>) {
@@ -96,6 +100,9 @@ pub(crate) fn emit_modal_dialog(
     writer.on_click(on_cancel);
     let card = root.child(1);
     writer.begin_container(card, context.styles.shell.dock.commit_footer);
+    // B0: absorb clicks on non-button space inside the card so they never fall through to the
+    // scrim's cancel handler (which would dismiss the modal from an accidental inner click).
+    writer.on_click(command_action(context, Command::Noop));
     if let Some(ov) = layout_override_fixed_w(width) {
         writer.set_layout_override(ov);
     }

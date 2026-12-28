@@ -19,6 +19,10 @@ use kode_core::services::DocumentId;
 
 use super::super::KodeWorkbench;
 
+#[cfg(test)]
+mod e4_tests;
+mod external_conflict;
+
 impl KodeWorkbench {
     /// Records the authoritative on-disk `DiskStamp` for `doc_id` inside this workbench.
     pub(crate) fn record_document_disk_stamp(&mut self, doc_id: DocumentId, path: &Path) {
@@ -62,34 +66,46 @@ impl KodeWorkbench {
         &mut self,
         doc_id: DocumentId,
     ) -> Result<Option<SaveJobResult>, String> {
-        let Some((path, text, spec)) = self.registry.document(doc_id).and_then(|tab| {
-            let path = tab.buffer().metadata().path()?.to_path_buf();
-            let has_bom = read_has_bom(&path);
-            let encoding = tab.buffer().metadata().encoding();
-            if !has_bom && matches!(encoding, TextEncoding::Utf8) {
-                return None;
-            }
-            let text = tab.buffer().read_text().ok()?;
-            Some((
-                path,
-                text,
-                EncodingSpec {
-                    encoding,
-                    has_bom,
-                    line_ending: tab.buffer().metadata().line_ending(),
-                },
-            ))
-        }) else {
+        let Some((path, text, spec, captured_revision)) =
+            self.registry.document(doc_id).and_then(|tab| {
+                let path = tab.buffer().metadata().path()?.to_path_buf();
+                let has_bom = read_has_bom(&path);
+                let encoding = tab.buffer().metadata().encoding();
+                if !has_bom && matches!(encoding, TextEncoding::Utf8) {
+                    return None;
+                }
+                let text = tab.buffer().read_text().ok()?;
+                Some((
+                    path,
+                    text,
+                    EncodingSpec {
+                        encoding,
+                        has_bom,
+                        line_ending: tab.buffer().metadata().line_ending(),
+                    },
+                    tab.buffer().revision(),
+                ))
+            })
+        else {
             return Ok(None);
         };
         let result =
             save_atomic(&path, &text, spec).map_err(|e| format!("atomic save failed: {e}"))?;
+        // Revision fence: clear the dirty flag only if the live revision still matches the one
+        // captured when this save started. Concurrent edits keep the document dirty.
         if let Some(tab) = self.registry.document_mut(doc_id) {
             tab.buffer_mut().set_encoding(spec.encoding);
             tab.buffer_mut().set_line_ending(spec.line_ending);
-            let _ = tab.buffer_mut().mark_saved_current();
+            if tab.buffer().revision() == captured_revision {
+                let _ = tab.buffer_mut().mark_saved_current();
+            }
         }
-        if let Some(entry) = self.undo_history.get_mut(&doc_id) {
+        if self
+            .registry
+            .document(doc_id)
+            .is_some_and(|tab| tab.buffer().revision() == captured_revision)
+            && let Some(entry) = self.undo_history.get_mut(&doc_id)
+        {
             entry.mark_saved();
         }
         self.w8.disk_stamps.insert(doc_id, result.stamp);
@@ -157,6 +173,7 @@ impl KodeWorkbench {
         match self.check_active_external_change(&baseline) {
             Ok(ExternalReloadKind::Unchanged) => false,
             Ok(ExternalReloadKind::ConflictDirty) => {
+                self.record_external_conflict(doc_id, &path);
                 self.push_service_error(
                     "external disk change conflicts with unsaved edits".to_string(),
                 );
@@ -220,6 +237,10 @@ impl KodeWorkbench {
                     .registry
                     .active_document_id()
                     .ok_or_else(|| "no active document id".to_string())?;
+                let path = self
+                    .registry
+                    .document(doc_id)
+                    .and_then(|t| t.buffer().metadata().path().map(Path::to_path_buf));
                 {
                     let tab = self
                         .registry
@@ -230,6 +251,9 @@ impl KodeWorkbench {
                     let entry = self.undo_history.entry(doc_id).or_default();
                     entry.apply_external_transaction(tab.buffer_mut(), tx)?;
                     let _ = tab.buffer_mut().mark_saved_current();
+                    if let Some(path) = path.as_deref() {
+                        let _ = tab.buffer_mut().adopt_external_write_baseline(path);
+                    }
                     entry.mark_saved();
                 }
                 self.replace_active_document_analysis()?;
@@ -241,6 +265,10 @@ impl KodeWorkbench {
                     .registry
                     .active_document_id()
                     .ok_or_else(|| "no active document id".to_string())?;
+                let path = self
+                    .registry
+                    .document(doc_id)
+                    .and_then(|t| t.buffer().metadata().path().map(Path::to_path_buf));
                 {
                     let tab = self
                         .registry
@@ -258,6 +286,9 @@ impl KodeWorkbench {
                     tab.buffer_mut().set_encoding(spec.encoding);
                     tab.buffer_mut().set_line_ending(spec.line_ending);
                     let _ = tab.buffer_mut().mark_saved_current();
+                    if let Some(path) = path.as_deref() {
+                        let _ = tab.buffer_mut().adopt_external_write_baseline(path);
+                    }
                     entry.mark_saved();
                 }
                 self.replace_active_document_analysis()?;

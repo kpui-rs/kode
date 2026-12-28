@@ -232,15 +232,171 @@ fn evaluate_close_reports_filename_instead_of_numeric_document_id() {
     );
 
     assert_eq!(wb.resolve_close(false), CloseDecision::Veto);
-    assert_eq!(
-        wb.discard_and_approve_close(),
-        Ok(CloseDecision::Allow)
-    );
+    assert_eq!(wb.discard_and_approve_close(), Ok(CloseDecision::Allow));
     assert_eq!(
         fs::read_to_string(nested.join("cursor.rs")).unwrap_or_default(),
         "pub fn move_left() {}\n"
     );
 
+    drop(wb);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// E4 regression tests: dirty-tab close, Welcome save, async-open cancel, Git cancel.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn dirty_tab_close_raises_blocker_and_preserves_edits() {
+    let dir = temp_workspace("e4-dirty-tab");
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+    let opened = wb
+        .open_file("a.txt")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    let view = opened.view_id();
+    let doc = opened.document_id();
+    wb.edit_active(ByteOffset(0), ByteOffset(5), "ALPHA")
+        .unwrap_or_else(|e| panic!("edit: {e}"));
+
+    // Clicking the dirty tab's close button raises the canonical blocker instead of discarding.
+    assert_eq!(wb.request_close_view(view), Ok(true));
+    assert!(wb.pending_close_report().is_some());
+    assert_eq!(wb.active_view_id(), Some(view));
+    assert!(
+        wb.registry
+            .document(doc)
+            .is_some_and(|e| e.buffer().is_dirty()),
+        "the dirty buffer must survive the close request"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("a.txt")).unwrap_or_default(),
+        "alpha-saved",
+        "disk must be untouched before the user chooses Save or Discard"
+    );
+
+    // Approval saves and then closes exactly that tab.
+    assert_eq!(wb.save_pending_close_tab(), Ok(true));
+    assert!(wb.pending_close_report().is_none());
+    assert_eq!(
+        fs::read_to_string(dir.join("a.txt")).unwrap_or_default(),
+        "ALPHA-saved"
+    );
+    assert!(
+        wb.registry
+            .document(doc)
+            .is_none_or(|e| !e.buffer().is_dirty())
+    );
+    drop(wb);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dirty_tab_discard_leaves_disk_untouched_and_closes() {
+    let dir = temp_workspace("e4-discard-tab");
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+    let opened = wb
+        .open_file("a.txt")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    let view = opened.view_id();
+    wb.edit_active(ByteOffset(0), ByteOffset(5), "ALPHA")
+        .unwrap_or_else(|e| panic!("edit: {e}"));
+    assert_eq!(wb.request_close_view(view), Ok(true));
+    assert_eq!(wb.discard_pending_close_tab(), Ok(true));
+    assert!(wb.pending_close_report().is_none());
+    assert_eq!(
+        fs::read_to_string(dir.join("a.txt")).unwrap_or_default(),
+        "alpha-saved"
+    );
+    drop(wb);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn welcome_save_is_noop_and_typing_never_dirties() {
+    let dir = temp_workspace("e4-welcome");
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+    assert!(wb.active_document_is_welcome());
+    // Typing on the Welcome surface is rejected and never marks it dirty.
+    let _ = wb.edit_active(ByteOffset(0), ByteOffset(0), "typed");
+    assert_eq!(wb.active_buffer_text().unwrap_or_default(), "");
+    assert!(wb.active_tab().is_some_and(|t| !t.buffer().is_dirty()));
+    // File -> Save on Welcome is a safe no-op with no error and no recorded save status.
+    assert!(wb.execute_command("kode.save").is_ok());
+    assert!(wb.last_save_status().is_none());
+    drop(wb);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn closing_loading_tab_cancels_and_never_reopens() {
+    let dir = temp_workspace("e4-async-open");
+    fs::write(dir.join("big.txt"), "loaded body\n").unwrap_or_else(|e| panic!("write: {e}"));
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+    let view = wb
+        .open_file_async("big.txt")
+        .unwrap_or_else(|e| panic!("async open: {e}"));
+    assert!(wb.is_view_loading_open(view));
+    // Close the loading tab before the worker finishes; the pending read must be dropped.
+    let _ = wb
+        .request_close_view(view)
+        .unwrap_or_else(|e| panic!("close: {e}"));
+    assert!(!wb.is_view_loading_open(view));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    while std::time::Instant::now() < deadline {
+        let _ = wb.poll_async_opens();
+        std::thread::yield_now();
+    }
+    assert!(
+        wb.registry
+            .documents()
+            .all(|doc| doc.display_path() != "big.txt"),
+        "a cancelled async open must never re-open the file later"
+    );
+    drop(wb);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn project_switch_cancels_in_flight_git() {
+    let dir = temp_workspace("e4-git-cancel");
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+    let _ = wb
+        .open_file("a.txt")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    let _ = wb.git.request_async_refresh(|| {});
+    assert!(wb.git.has_in_flight_git());
+    wb.cancel_in_flight_git();
+    assert!(!wb.git.has_in_flight_git());
+    drop(wb);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn close_view_guard_blocks_silent_discard_of_dirty_tab() {
+    // The `CloseTab` message routes to `close_view`; this is the exact path the tab `x` uses.
+    let dir = temp_workspace("e4-guard");
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+    let opened = wb
+        .open_file("a.txt")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    let view = opened.view_id();
+    let doc = opened.document_id();
+    wb.edit_active(ByteOffset(0), ByteOffset(5), "ALPHA")
+        .unwrap_or_else(|e| panic!("edit: {e}"));
+
+    wb.close_view(view).unwrap_or_else(|e| panic!("close: {e}"));
+    assert!(wb.pending_close_report().is_some());
+    assert_eq!(wb.pending_close_tab(), Some(view));
+    assert!(wb.registry.document(doc).is_some());
+    assert_eq!(
+        fs::read_to_string(dir.join("a.txt")).unwrap_or_default(),
+        "alpha-saved"
+    );
+
+    // Cancel restores a normal editing state without closing anything.
+    wb.cancel_pending_close();
+    assert!(wb.pending_close_report().is_none());
+    assert!(wb.registry.document(doc).is_some());
     drop(wb);
     let _ = fs::remove_dir_all(&dir);
 }

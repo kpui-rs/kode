@@ -59,7 +59,9 @@ fn session_round_trip_restores_tabs_active_cursor_docks_and_split() {
     w10.layout_prefs.bottom_drawer_height_px = 240.0;
 
     let mut wb = KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("{e}"));
-    let _ = wb.open_file_at("alpha.rs", 3, 2).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb
+        .open_file_at("alpha.rs", 3, 2)
+        .unwrap_or_else(|e| panic!("{e}"));
     let _ = wb.open_file("beta.rs").unwrap_or_else(|e| panic!("{e}"));
     if let Some(vid) = wb.active_view_id() {
         shell.w6.tabs_ui.pinned_views.insert(vid.raw());
@@ -84,7 +86,9 @@ fn session_round_trip_restores_tabs_active_cursor_docks_and_split() {
     assert!((w10_2.layout_prefs.left_dock_width_px - 310.0).abs() < 0.5);
     assert!((w10_2.layout_prefs.bottom_drawer_height_px - 240.0).abs() < 0.5);
     assert_eq!(wb2.active_tab().map(|t| t.display_path()), Some("beta.rs"));
-    let active_vid = wb2.active_view_id().unwrap_or_else(|| panic!("active view missing"));
+    let active_vid = wb2
+        .active_view_id()
+        .unwrap_or_else(|| panic!("active view missing"));
     assert!(shell2.w6.tabs_ui.is_pinned(active_vid.raw()));
     assert!(wb2.split_layout().split_active);
     assert!((wb2.split_layout().ratio() - 0.62).abs() < 0.01);
@@ -117,7 +121,10 @@ fn hot_exit_draft_restores_dirty_buffer_without_mutating_disk() {
     let mut shell2 = ShellState::default();
     let mut w10_2 = W10State::default();
     assert!(wb2.restore_session_from_dir(&store.0, &mut shell2, &mut w10_2));
-    assert_eq!(wb2.active_tab().map(|t| t.display_path()), Some("notes.txt"));
+    assert_eq!(
+        wb2.active_tab().map(|t| t.display_path()),
+        Some("notes.txt")
+    );
     let restored = wb2
         .active_buffer()
         .and_then(|b| b.read_text().ok())
@@ -154,17 +161,25 @@ fn restore_ignores_mismatched_root_and_missing_files() {
     let mut shell_a2 = ShellState::default();
     let mut w10_a2 = W10State::default();
     assert!(wb_a2.restore_session_from_dir(&store.0, &mut shell_a2, &mut w10_a2));
-    assert_eq!(wb_a2.active_tab().map(|t| t.display_path()), Some("keep.rs"));
+    assert_eq!(
+        wb_a2.active_tab().map(|t| t.display_path()),
+        Some("keep.rs")
+    );
 }
 
 #[test]
 fn session_restores_bottom_active_panel_and_folded_lines_codec() {
-    use kode_core::session::{SessionTabSnapshot, WorkspaceSessionSnapshot, decode_snapshot, encode_snapshot};
     use crate::workbench_app::shell_state::PanelId;
+    use kode_core::session::{
+        SessionTabSnapshot, WorkspaceSessionSnapshot, decode_snapshot, encode_snapshot,
+    };
 
     let ws = Scratch::new("bottom-ws");
     let store = Scratch::new("bottom-store");
-    let _ = fs::write(ws.0.join("a.rs"), "fn a() {\n    let x = 1;\n    let y = 2;\n}\n");
+    let _ = fs::write(
+        ws.0.join("a.rs"),
+        "fn a() {\n    let x = 1;\n    let y = 2;\n}\n",
+    );
 
     let mut shell = ShellState::default();
     shell.bottom.open = true;
@@ -191,4 +206,45 @@ fn session_restores_bottom_active_panel_and_folded_lines_codec() {
     let encoded = encode_snapshot(&snap);
     let decoded = decode_snapshot(&encoded).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(decoded.tabs[0].folded_lines, vec![12, 48]);
+}
+
+#[test]
+fn discarded_document_draft_is_purged_and_never_recreated() {
+    let ws = Scratch::new("discard-ws");
+    let store = Scratch::new("discard-store");
+    fs::write(ws.0.join("keep.txt"), "base\n").unwrap_or_else(|e| panic!("{e}"));
+
+    let shell = ShellState::default();
+    let w10 = W10State::default();
+    let mut wb = KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let opened = wb.open_file("keep.txt").unwrap_or_else(|e| panic!("{e}"));
+    let doc = opened.document_id();
+    let len = wb.active_buffer().map_or(0, |b| b.len());
+    wb.edit_active(ByteOffset(0), ByteOffset(len), "dirty\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    wb.save_session_to_dir(&store.0, &shell, &w10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (_, drafts) = workspace_session_paths(&store.0, &wb.workspace_root_str());
+    assert!(
+        !kode_core::session::load_hot_exit_drafts(&drafts)
+            .unwrap_or_default()
+            .is_empty(),
+        "an unsaved document must leave a hot-exit draft"
+    );
+
+    // E0-017: discarding the document wipes its draft so reopening cannot resurrect it.
+    wb.purge_discarded_recovery(&store.0, &[doc]);
+    assert!(
+        kode_core::session::load_hot_exit_drafts(&drafts)
+            .unwrap_or_default()
+            .is_empty()
+    );
+    // A subsequent session save must not recreate the discarded draft.
+    wb.save_session_to_dir(&store.0, &shell, &w10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        kode_core::session::load_hot_exit_drafts(&drafts)
+            .unwrap_or_default()
+            .is_empty()
+    );
 }

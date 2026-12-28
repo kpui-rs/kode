@@ -92,6 +92,11 @@ impl KodeWorkbench {
         final_cursor_override: Option<u64>,
     ) -> Result<(), String> {
         let _ = self.poll_deferred_analysis(std::time::Instant::now());
+        // E0-016: the Welcome surface and any in-flight loading tab are bookkeeping views and must
+        // never accept text edits (typing on them can never mark a document dirty).
+        if self.active_surface_disallows_editing() {
+            return Ok(());
+        }
         let document_id = self
             .registry
             .active_document_id()

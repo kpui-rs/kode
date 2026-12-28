@@ -118,6 +118,22 @@ impl GitLogController {
         self.async_git.active_jobs > 0
     }
 
+    /// A8: fences every in-flight Git Log background job so results for a previous project can
+    /// never be applied after the project changes. Flags are reset and queued notices dropped.
+    pub(crate) fn fence_async_git(&mut self) {
+        self.async_git.fetch_in_flight = false;
+        self.async_git.head_msg_in_flight = false;
+        self.async_git.merged_in_flight = false;
+        self.async_git.initial_load_in_flight = false;
+        self.async_git.load_requested = false;
+        self.async_git.load_more_in_flight = None;
+        self.async_git.load_more_failed = false;
+        self.async_git.diff_extras_in_flight = None;
+        self.async_git.diff_extras_cache = None;
+        self.async_git.active_jobs = 0;
+        self.async_git.pending_notices.clear();
+    }
+
     /// Drains pending user-facing notices produced by completed background Git operations.
     pub(crate) fn take_async_notices(&mut self) -> Vec<String> {
         self.async_git.pending_notices.drain(..).collect()
