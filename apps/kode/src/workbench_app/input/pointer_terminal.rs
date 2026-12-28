@@ -198,9 +198,10 @@ pub(super) fn resolve_terminal_hit(
             && pt.y.0 < row_bounds.origin.y.0 + row_bounds.size.height.0
         {
             let text_key = LocalNodeKey::semantic(row_key.child(2));
-            let cell_w = crate::workbench_app::font_metrics::mono_cell_width_px(
-                crate::workbench_app::chrome::tokens::CODE_FONT,
-            );
+            let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
+                state.shell.settings.font_size.max(8),
+            ))
+            .cell_width_px();
             let (col, max_rows) = state.controller.try_borrow().ok().map_or(
                 (
                     ((pt.x.0 - row_bounds.origin.x.0).max(0.0) / cell_w).floor() as usize,

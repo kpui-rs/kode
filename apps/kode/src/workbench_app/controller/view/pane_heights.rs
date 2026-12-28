@@ -34,19 +34,31 @@ pub(crate) struct CommittedPaneHeights {
     pub(crate) search_px: Option<f32>,
     pub(crate) git_log_px: Option<f32>,
     pub(crate) terminal_px: Option<f32>,
+    /// Committed terminal content width in logical pixels (grid body), used for exact column math.
+    pub(crate) terminal_content_w_px: Option<f32>,
 }
 
 impl CommittedPaneHeights {
     /// Reads real laid-out heights from `EventCtx`, returning `true` when any pane changed.
     pub(crate) fn sync_from_ctx(&mut self, ctx: &EventCtx<'_>) -> bool {
         let mut changed = false;
-        changed |= update_height(&mut self.editor_surface_px, query_h(ctx, "kode/editor/surface"));
-        changed |= update_height(&mut self.explorer_tree_px, query_h(ctx, "kode/project/tree"));
+        changed |= update_height(
+            &mut self.editor_surface_px,
+            query_h(ctx, "kode/editor/surface"),
+        );
+        changed |= update_height(
+            &mut self.explorer_tree_px,
+            query_h(ctx, "kode/project/tree"),
+        );
         changed |= update_height(&mut self.outline_px, query_h(ctx, "kode/outline"));
         changed |= update_height(&mut self.commit_px, query_h(ctx, "kode/commit"));
         changed |= update_height(&mut self.search_px, query_h(ctx, "kode/search"));
         changed |= update_height(&mut self.git_log_px, query_h(ctx, "kode/git_log/root"));
         changed |= update_height(&mut self.terminal_px, query_h(ctx, "kode/terminal/root"));
+        changed |= update_width(
+            &mut self.terminal_content_w_px,
+            query_w(ctx, "kode/terminal/root"),
+        );
         changed
     }
 
@@ -217,6 +229,25 @@ fn query_h(ctx: &EventCtx<'_>, name: &str) -> Option<f32> {
         .filter(|h| h.is_finite() && *h > 0.0)
 }
 
+/// Reads the committed laid-out width of `name` in logical `Px` for exact column math.
+fn query_w(ctx: &EventCtx<'_>, name: &str) -> Option<f32> {
+    ctx.node_bounds(LocalNodeKey::semantic(NodeKey::from_str(name)))
+        .map(|bounds| bounds.size.width.0)
+        .filter(|w| w.is_finite() && *w > 0.0)
+}
+
+/// Updates a committed width slot, returning `true` when it moved beyond the epsilon.
+fn update_width(slot: &mut Option<f32>, next: Option<f32>) -> bool {
+    let Some(new_val) = next else {
+        return false;
+    };
+    let changed = slot.is_none_or(|old| (old - new_val).abs() >= HEIGHT_CHANGE_EPS_PX);
+    if changed {
+        *slot = Some(new_val);
+    }
+    changed
+}
+
 fn update_height(slot: &mut Option<f32>, next: Option<f32>) -> bool {
     let Some(new_val) = next else {
         return false;
@@ -229,7 +260,10 @@ fn update_height(slot: &mut Option<f32>, next: Option<f32>) -> bool {
 }
 
 fn uniform_visible_count(inner_px: f32, row_height_px: f32) -> usize {
-    if !inner_px.is_finite() || inner_px <= 0.0 || !row_height_px.is_finite() || row_height_px <= 0.0
+    if !inner_px.is_finite()
+        || inner_px <= 0.0
+        || !row_height_px.is_finite()
+        || row_height_px <= 0.0
     {
         return 0;
     }
@@ -273,14 +307,20 @@ mod tests {
     fn editor_visible_lines_fills_full_viewport_with_22px_rows() {
         let default_h = CommittedPaneHeights::default();
         // 820px window hidden drawer -> 712px usable -> 44 full 16px rows without a partial tail.
-        assert_eq!(default_h.editor_visible_lines(820.0, DrawerMode::Hidden, false), 44);
+        assert_eq!(
+            default_h.editor_visible_lines(820.0, DrawerMode::Hidden, false),
+            44
+        );
 
         // Real committed height of 720px yields 44 full 16px rows directly.
         let committed = CommittedPaneHeights {
             editor_surface_px: Some(720.0),
             ..CommittedPaneHeights::default()
         };
-        assert_eq!(committed.editor_visible_lines(600.0, DrawerMode::Split, false), 44);
+        assert_eq!(
+            committed.editor_visible_lines(600.0, DrawerMode::Split, false),
+            44
+        );
 
         // Tall 1000px committed surface expands dynamically without any 28-line or 48-line cap.
         let tall = CommittedPaneHeights {
@@ -288,7 +328,10 @@ mod tests {
             terminal_px: Some(1200.0),
             ..CommittedPaneHeights::default()
         };
-        assert_eq!(tall.editor_visible_lines(820.0, DrawerMode::Hidden, false), 62);
+        assert_eq!(
+            tall.editor_visible_lines(820.0, DrawerMode::Hidden, false),
+            62
+        );
         assert!(tall.terminal_visible_rows(820.0, DrawerMode::Split, false, DockArea::Bottom) > 48);
     }
 
@@ -300,11 +343,25 @@ mod tests {
             ..CommittedPaneHeights::default()
         };
         assert_eq!(
-            heights.side_panel_visible_rows(heights.explorer_tree_px, 820.0, DrawerMode::Hidden, false, 0.0, 26.0),
+            heights.side_panel_visible_rows(
+                heights.explorer_tree_px,
+                820.0,
+                DrawerMode::Hidden,
+                false,
+                0.0,
+                26.0
+            ),
             20
         );
         assert_eq!(
-            heights.side_panel_visible_rows(heights.outline_px, 820.0, DrawerMode::Hidden, false, 40.0, 26.0),
+            heights.side_panel_visible_rows(
+                heights.outline_px,
+                820.0,
+                DrawerMode::Hidden,
+                false,
+                40.0,
+                26.0
+            ),
             10
         );
     }

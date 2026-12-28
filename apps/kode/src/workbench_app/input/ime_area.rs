@@ -15,8 +15,7 @@ use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Px, Rect, WindowId};
 
 use super::editor::pointer::compute_ime_cursor_area;
 use super::filter::editor_owns_input;
-use crate::workbench_app::chrome::tokens::CODE_FONT;
-use crate::workbench_app::font_metrics::mono_cell_width_px;
+use crate::workbench_app::font_metrics::TextMetrics;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::ActiveInput;
 
@@ -118,7 +117,9 @@ fn terminal_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rec
             return Some(rect);
         }
         if let Some(row_rect) = ctx.node_bounds(row_key) {
-            let cell_w = mono_cell_width_px(CODE_FONT);
+            let cell_w =
+                TextMetrics::for_font_size(f32::from(state.shell.settings.font_size.max(8)))
+                    .cell_width_px();
             let x = row_rect.origin.x.0 + (col as f32) * cell_w;
             return Some(Rect::from_xywh(
                 x,

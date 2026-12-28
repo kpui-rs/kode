@@ -16,6 +16,10 @@ use crate::workbench_app::chrome::tokens::{
     CASCADIA_MONO_ADVANCE_RATIO, UI_ASCII_ADVANCE_RATIO, UI_CJK_ADVANCE_RATIO,
 };
 
+mod metrics;
+
+pub(crate) use self::metrics::TextMetrics;
+
 /// Shared font-advance cache backed by `kpui::kit::font_advance::FontAdvanceCache`.
 fn cache() -> &'static Mutex<FontAdvanceCache> {
     static CACHE: OnceLock<Mutex<FontAdvanceCache>> = OnceLock::new();
@@ -50,7 +54,10 @@ fn measure_mono_native(family: &str, em_size_px: f32, scale: f64) -> Option<f32>
         .runs()
         .first()
         .and_then(|run| run.glyphs().first())
-        .map_or_else(|| layout.metrics().advance_bounds().width.0, |g| g.advance.0);
+        .map_or_else(
+            || layout.metrics().advance_bounds().width.0,
+            |g| g.advance.0,
+        );
     (advance.is_finite() && advance > 0.0).then_some(advance)
 }
 
@@ -145,7 +152,15 @@ pub(crate) fn ui_char_width_px(font_size_px: f32, is_ascii: bool) -> f32 {
         }
     };
     cache().lock().map_or_else(
-        |_| measure(size).unwrap_or(size * if is_ascii { UI_ASCII_ADVANCE_RATIO } else { UI_CJK_ADVANCE_RATIO }),
+        |_| {
+            measure(size).unwrap_or(
+                size * if is_ascii {
+                    UI_ASCII_ADVANCE_RATIO
+                } else {
+                    UI_CJK_ADVANCE_RATIO
+                },
+            )
+        },
         |mut guard| guard.get_or_measure_ui(size, is_ascii, measure),
     )
 }
@@ -198,11 +213,20 @@ mod tests {
     fn measured_mono_and_ui_advances_scale_linearly() {
         let m13 = mono_cell_width_px(13.0);
         let m26 = mono_cell_width_px(26.0);
-        assert!(m13 > 5.0 && m13 < 10.0, "unexpected 13px mono advance: {m13}");
-        assert!(((m26 / m13) - 2.0).abs() < 0.05, "expected linear scale: {m13} vs {m26}");
+        assert!(
+            m13 > 5.0 && m13 < 10.0,
+            "unexpected 13px mono advance: {m13}"
+        );
+        assert!(
+            ((m26 / m13) - 2.0).abs() < 0.05,
+            "expected linear scale: {m13} vs {m26}"
+        );
         let ui_a = ui_char_width_px(12.0, true);
         let ui_c = ui_char_width_px(12.0, false);
-        assert!(ui_a > 3.0 && ui_c > ui_a, "expected CJK > ASCII: {ui_a} vs {ui_c}");
+        assert!(
+            ui_a > 3.0 && ui_c > ui_a,
+            "expected CJK > ASCII: {ui_a} vs {ui_c}"
+        );
     }
 
     #[test]
@@ -244,3 +268,6 @@ mod tests {
         assert_eq!(typo.generation(), 3);
     }
 }
+
+#[cfg(test)]
+mod c4_tests;

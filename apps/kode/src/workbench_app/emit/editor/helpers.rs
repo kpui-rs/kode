@@ -419,8 +419,10 @@ pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
 pub(crate) fn visible_editor_columns_for_surface_width(surface_width_px: f32) -> usize {
     let gutter_and_padding = 54.0 + 22.0 + 18.0;
     let available = (surface_width_px - gutter_and_padding).max(80.0);
-    let cell =
-        crate::workbench_app::font_metrics::mono_cell_width_px(crate::theme::metrics::CODE_FONT);
+    let cell = crate::workbench_app::font_metrics::TextMetrics::for_font_size(
+        crate::theme::metrics::CODE_FONT,
+    )
+    .cell_width_px();
     (available / cell).floor().max(12.0) as usize
 }
 /// Computes visible monospace columns for a given width and effective side-dock flags.
@@ -442,8 +444,10 @@ pub(crate) fn editor_columns_for(
     let gutter_and_padding = 54.0 + 22.0 + 18.0;
     let available =
         (viewport_width - stripes - left_dock - right_dock - gutter_and_padding).max(120.0);
-    let cell =
-        crate::workbench_app::font_metrics::mono_cell_width_px(crate::theme::metrics::CODE_FONT);
+    let cell = crate::workbench_app::font_metrics::TextMetrics::for_font_size(
+        crate::theme::metrics::CODE_FONT,
+    )
+    .cell_width_px();
     (available / cell).floor().max(16.0) as usize
 }
 /// Computes the horizontal grapheme scroll offset relative to a projected line slice.
