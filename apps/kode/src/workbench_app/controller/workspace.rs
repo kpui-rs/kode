@@ -63,10 +63,11 @@ impl KodeWorkbench {
             .map_err(|error| format!("active file could not be located: {error}"))
     }
 
-    /// Polls completed explorer, search, Git status, and LSP diagnostic work on the frame boundary.
+    /// Polls completed explorer, search, Git status, LSP, and analysis work on the frame boundary.
     pub(crate) fn poll_services(&mut self) -> (usize, usize) {
         let _ = self.lsp.poll_diagnostics();
         let _ = self.git.poll_async_refresh();
+        let _ = self.poll_deferred_analysis(std::time::Instant::now());
         (self.poll_explorer(), self.poll_search())
     }
 
@@ -197,6 +198,7 @@ impl KodeWorkbench {
         self.explorer.has_pending()
             || self.search.state() == crate::search_panel::SearchPanelState::Searching
             || self.terminal.has_starting()
+            || self.editor.has_pending_analysis()
     }
 
     /// Starts a generation-aware global search over the workspace source.
@@ -321,7 +323,10 @@ mod watcher_wire_tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(found, "external.rs must appear in Explorer rows via live WorkspaceWatcher");
+        assert!(
+            found,
+            "external.rs must appear in Explorer rows via live WorkspaceWatcher"
+        );
         wb.stop_workspace_watcher();
     }
 
@@ -332,7 +337,9 @@ mod watcher_wire_tests {
         let _ = fs::create_dir_all(tmp.0.join("dst"));
         let _ = fs::write(tmp.0.join("src/moved.rs"), "pub fn moved() {}\n");
         let mut wb = KodeWorkbench::new(&tmp.0).unwrap_or_else(|e| panic!("{e}"));
-        let _ = wb.open_file("src/moved.rs").unwrap_or_else(|e| panic!("{e}"));
+        let _ = wb
+            .open_file("src/moved.rs")
+            .unwrap_or_else(|e| panic!("{e}"));
         let ws_gen = wb.workspace_gen();
 
         let outcome = {
@@ -340,7 +347,8 @@ mod watcher_wire_tests {
             wb.explorer_ops_mut()
                 .begin_drag(vec!["src/moved.rs".to_owned()], ws_gen)
                 .unwrap_or_else(|e| panic!("{e}"));
-            wb.explorer_ops_mut().hover_drop_target(Some("dst".to_owned()));
+            wb.explorer_ops_mut()
+                .hover_drop_target(Some("dst".to_owned()));
             assert_eq!(wb.explorer_ops().drag_hover_dir(), Some("dst"));
             wb.explorer_ops_mut()
                 .commit_drop(&ops, "dst", ws_gen)
@@ -350,6 +358,9 @@ mod watcher_wire_tests {
         assert!(tmp.0.join("dst/moved.rs").exists());
         assert!(!tmp.0.join("src/moved.rs").exists());
         wb.apply_path_rewrites(&outcome.rewrites);
-        assert_eq!(wb.active_tab().map(|t| t.display_path()), Some("dst/moved.rs"));
+        assert_eq!(
+            wb.active_tab().map(|t| t.display_path()),
+            Some("dst/moved.rs")
+        );
     }
 }

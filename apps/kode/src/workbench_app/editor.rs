@@ -3,11 +3,12 @@
 //! Revision-aware editor composition shared by the workbench and acceptance harness.
 
 mod analysis;
+mod analysis_worker;
 mod delta;
 mod outline;
 
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kode_buffer::{BufferError, TextBuffer};
 use kode_core::services::{
@@ -20,7 +21,7 @@ use kode_editor::WrapMode;
 use kode_editor::modal::{CursorShape, VimAction, VimInputInterceptor, VimStatus};
 use kode_editor::{
     EditorDriver, EditorMsg, EditorProps, EditorState, FoldingMap, GrammarRegistry, GutterColumns,
-    GutterLayoutConfig, Language,
+    GutterLayoutConfig,
 };
 #[cfg(test)]
 use kpui::kernel::MountCtx;
@@ -31,31 +32,40 @@ use kpui::types::{ImeComposition, Px, Rect};
 
 use self::outline::OutlineIndex;
 
-const MAX_EAGER_EDITOR_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 /// Debounce before a full folding/outline rebuild after rapid edits settle.
-pub(crate) const ANALYSIS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(120);
+pub(crate) const ANALYSIS_DEBOUNCE: Duration = Duration::from_millis(80);
+/// Honest full-document analysis budget; larger snapshots skip analysis cleanly.
+/// Debug probe: 1 MiB ~352 ms / 5.3 MiB retained, 5 MiB ~1.8 s / 23.4 MiB, 10 MiB ~3.6 s /
+/// 46.8 MiB. A 2 MiB cap bounds the uninterruptible lex pass and retained heap while covering
+/// normal source files; the UI reports no error for skipped oversized documents.
+pub(crate) const MAX_ANALYSIS_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024;
+/// Small files wait briefly on open so the first fold projection appears without a blank flash.
+const SYNC_OPEN_ANALYSIS_BYTES: u64 = 64 * 1024;
+const SYNC_OPEN_ANALYSIS_WAIT: Duration = Duration::from_millis(32);
 static BUILTIN_GRAMMARS: OnceLock<Result<Arc<GrammarRegistry>, String>> = OnceLock::new();
 
 /// Test-only counter proving the typing hot path never materializes full buffer text.
 #[cfg(test)]
 pub(crate) mod read_audit {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::cell::Cell;
 
-    static READ_TEXT_CALLS: AtomicUsize = AtomicUsize::new(0);
+    thread_local! {
+        static READ_TEXT_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
 
     /// Records one full-buffer materialization through the audited helper.
     pub(crate) fn record() {
-        READ_TEXT_CALLS.fetch_add(1, Ordering::Relaxed);
+        READ_TEXT_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
     }
 
     /// Resets the counter before a measured operation.
     pub(crate) fn reset() {
-        READ_TEXT_CALLS.store(0, Ordering::Relaxed);
+        READ_TEXT_CALLS.with(|calls| calls.set(0));
     }
 
-    /// Returns how many full-buffer materializations occurred since reset.
+    /// Returns how many full-buffer materializations occurred since reset on this thread.
     pub(crate) fn count() -> usize {
-        READ_TEXT_CALLS.load(Ordering::Relaxed)
+        READ_TEXT_CALLS.with(Cell::get)
     }
 }
 
@@ -98,19 +108,15 @@ pub(crate) struct EditDelta {
     pub(crate) new_end_byte: u64,
 }
 
-/// Deferred full analysis request; the timer resets on every new edit.
-#[derive(Clone, Copy, Debug)]
-struct PendingAnalysis {
-    document_id: DocumentId,
-    due_at: Instant,
-}
-
 /// Owns grammar generations, mounted `EditorDriver` state, and optional Vim input interception.
 #[derive(Debug)]
 pub(crate) struct EditorComposition {
     driver: EditorDriver,
     driver_state: Option<EditorState>,
     grammars: Arc<GrammarRegistry>,
+    worker: analysis_worker::AnalysisWorker,
+    active_analysis_document: Option<DocumentId>,
+    analysis_issue: Option<String>,
     props: Option<EditorProps>,
     viewport_width_px: f32,
     viewport_height_px: f32,
@@ -120,7 +126,6 @@ pub(crate) struct EditorComposition {
     folding: FoldingMap,
     symbols: Option<OutlineIndex>,
     analysis_stale: bool,
-    pending_analysis: Option<PendingAnalysis>,
     vim: VimInputInterceptor,
     vim_enabled: bool,
 }
@@ -129,10 +134,14 @@ impl EditorComposition {
     /// Reuses one validated built-in catalog because compiled grammars share a process budget.
     pub(crate) fn new() -> Result<Self, String> {
         let grammars = builtin_grammars()?;
+        let worker = analysis_worker::AnalysisWorker::spawn(Arc::clone(&grammars));
         Ok(Self {
             driver: EditorDriver,
             driver_state: None,
             grammars,
+            worker,
+            active_analysis_document: None,
+            analysis_issue: None,
             props: None,
             viewport_width_px: crate::theme::metrics::DEFAULT_WINDOW_W
                 - crate::theme::metrics::LEFT_DOCK
@@ -149,7 +158,6 @@ impl EditorComposition {
             folding: FoldingMap::default(),
             symbols: None,
             analysis_stale: false,
-            pending_analysis: None,
             vim: VimInputInterceptor::new(),
             vim_enabled: false,
         })
@@ -217,38 +225,19 @@ impl EditorComposition {
         Some(state.completion_anchor_rect(props))
     }
 
-    /// Rebuilds folding and outline from a bounded active-document snapshot.
+    /// Submits an immediate background projection refresh and bounds the interactive open wait.
     pub(crate) fn refresh(&mut self, tab: &DocumentTab) -> Result<(), String> {
-        let Some(language) = Language::from_path(tab.display_path()) else {
-            self.clear();
-            self.folding = FoldingMap::new(tab.buffer().line_count());
-            self.analysis_stale = false;
-            return Ok(());
-        };
-        let language_id = language.id();
-        let text = if tab.buffer().len() <= MAX_EAGER_EDITOR_SNAPSHOT_BYTES {
-            Some(
-                read_buffer_text(tab.buffer())
-                    .map_err(|error| format!("editor source snapshot failed: {error}"))?,
-            )
-        } else {
-            None
-        };
-        let Some(text) = text else {
-            self.props = None;
-            self.driver_state = None;
-            self.folding = FoldingMap::new(tab.buffer().line_count());
-            self.symbols = None;
-            self.analysis_stale = false;
-            self.pending_analysis = None;
-            return Ok(());
-        };
-        self.rebuild_from_text(language_id, &text, false)?;
-        self.pending_analysis = None;
-        #[cfg(test)]
-        self.mount_test_driver(tab.display_path(), tab.buffer().line_count(), &text)?;
+        let submitted = self.submit_analysis(tab, None, Instant::now());
+        if submitted && tab.buffer().len() <= SYNC_OPEN_ANALYSIS_BYTES {
+            self.wait_for_analysis(tab, SYNC_OPEN_ANALYSIS_WAIT);
+        }
         let _ = &self.driver;
         Ok(())
+    }
+
+    /// Installs the host wake handle on the single workbench analysis worker.
+    pub(crate) fn set_wake_handle(&mut self, wake: crate::fixture::host::AsyncWakeHandle) {
+        self.worker.set_wake_handle(wake);
     }
 
     /// Mounts the legacy `EditorDriver` snapshot for headless tests only.
@@ -286,12 +275,15 @@ impl EditorComposition {
 
     /// Clears active projections when the final view closes or Plain Text needs no grammar.
     pub(crate) fn clear(&mut self) {
+        if let Some(document_id) = self.active_analysis_document.take() {
+            self.worker.cancel_document(document_id);
+        }
+        self.worker.set_active_document(None);
         self.props = None;
         self.driver_state = None;
         self.folding = FoldingMap::default();
         self.symbols = None;
         self.analysis_stale = false;
-        self.pending_analysis = None;
     }
 
     /// Returns whether the active source currently has a bounded component-driver snapshot.
@@ -398,6 +390,9 @@ impl EditorComposition {
         }
     }
 }
+
+#[cfg(test)]
+mod analysis_worker_tests;
 
 #[cfg(test)]
 mod tests {
