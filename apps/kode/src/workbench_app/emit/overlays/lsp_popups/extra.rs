@@ -62,17 +62,21 @@ pub(crate) fn emit_signature_help(
     Anchored::apply_offset(writer, origin.x.0, origin.y.0);
     writer.text_styled(node.child(1), context.styles.text.dim, &counter);
     let (prefix, active, suffix) = split_signature_active_param(text, state.active_parameter);
-    writer.container(node.child(2), context.styles.shell.frame.fit_row, |writer| {
-        if !prefix.is_empty() {
-            writer.text_styled(node.child(3), context.styles.text.muted, prefix);
-        }
-        if !active.is_empty() {
-            writer.text_styled(node.child(4), context.styles.text.accent, active);
-        }
-        if !suffix.is_empty() {
-            writer.text_styled(node.child(5), context.styles.text.muted, suffix);
-        }
-    });
+    writer.container(
+        node.child(2),
+        context.styles.shell.frame.fit_row,
+        |writer| {
+            if !prefix.is_empty() {
+                writer.text_styled(node.child(3), context.styles.text.muted, prefix);
+            }
+            if !active.is_empty() {
+                writer.text_styled(node.child(4), context.styles.text.accent, active);
+            }
+            if !suffix.is_empty() {
+                writer.text_styled(node.child(5), context.styles.text.muted, suffix);
+            }
+        },
+    );
     writer.end();
 }
 
@@ -105,23 +109,40 @@ pub(crate) fn emit_peek_popup(
     let card_h = peek_card_height(state.locations.len());
     let origin = state.anchor.map_or(origin, |(x, y)| {
         compute_caret_popup_origin(
-            Point::new(Px(x as f32), Px(y as f32)), 18.0,
-            Size::new(crate::workbench_app::chrome::tokens::LSP_HOVER_MAX_W, Px(card_h)), context.viewport,
+            Point::new(Px(x as f32), Px(y as f32)),
+            18.0,
+            Size::new(
+                crate::workbench_app::chrome::tokens::LSP_HOVER_MAX_W,
+                Px(card_h),
+            ),
+            context.viewport,
         )
     });
     Anchored::apply_fixed_height(writer, origin.x.0, origin.y.0, card_h);
-    writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
-        writer.text_styled(node.child(1).child(1), context.styles.text.title, &state.title);
-        let close_label = crate::workbench_app::i18n::tr("common-close");
-        text_button(
-            writer,
-            node.child(1).child(2),
-            context.styles.shell.controls.button_for(&close_label, false),
-            &close_label,
-            context.styles.text.body,
-            dismiss,
-        );
-    });
+    writer.container(
+        node.child(1),
+        context.styles.shell.frame.fit_row,
+        |writer| {
+            writer.text_styled(
+                node.child(1).child(1),
+                context.styles.text.title,
+                &state.title,
+            );
+            let close_label = crate::workbench_app::i18n::tr("common-close");
+            text_button(
+                writer,
+                node.child(1).child(2),
+                context
+                    .styles
+                    .shell
+                    .controls
+                    .button_for(&close_label, false),
+                &close_label,
+                context.styles.text.body,
+                dismiss,
+            );
+        },
+    );
     let first = state.selected.saturating_sub(6);
     for (idx, loc) in state.locations.iter().enumerate().skip(first).take(7) {
         let row = node.child(10 + idx as u64);
@@ -130,12 +151,12 @@ pub(crate) fn emit_peek_popup(
         } else {
             styles.completion_row
         };
-        let short = loc.path.rsplit(['/', '\\']).next().unwrap_or(&loc.path);
+        let path = format_rename_preview_path(&loc.path, context.workspace_root, 72);
         let preview = state.previews.get(idx).map_or("", String::as_str);
         let label = if preview.is_empty() {
-            format!("{short}:{}", loc.line)
+            format!("{path}:{}:{}", loc.line, loc.col)
         } else {
-            format!("{short}:{}  {preview}", loc.line)
+            format!("{path}:{}:{}  {preview}", loc.line, loc.col)
         };
         writer.begin_container(row, row_style);
         writer.on_click(jump_route.bind(idx as u64));
@@ -174,7 +195,11 @@ pub(crate) fn emit_rename_preview_dialog(
     writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
     let name_display = format!("{}|", state.new_name);
     writer.container(dialog.child(2), styles.path_box, |writer| {
-        writer.text_styled(dialog.child(2).child(1), context.styles.text.accent, &name_display);
+        writer.text_styled(
+            dialog.child(2).child(1),
+            context.styles.text.accent,
+            &name_display,
+        );
     });
     let ws_root = context.workspace_root;
     for (idx, (path, edits)) in state.files.iter().take(16).enumerate() {
@@ -187,35 +212,51 @@ pub(crate) fn emit_rename_preview_dialog(
             ],
         );
         writer.container(dialog.child(10 + idx as u64), styles.path_box, |writer| {
-            writer.text_styled(dialog.child(10 + idx as u64).child(1), context.styles.text.body, &label);
+            writer.text_styled(
+                dialog.child(10 + idx as u64).child(1),
+                context.styles.text.body,
+                &label,
+            );
         });
     }
-    writer.container(dialog.child(100), context.styles.shell.frame.fit_row, |writer| {
-        let apply_label = crate::workbench_app::i18n::tr("editor-lsp-rename-apply");
-        text_button(
-            writer,
-            dialog.child(101),
-            context.styles.shell.controls.button_for(&apply_label, true),
-            &apply_label,
-            context.styles.text.white,
-            confirm,
-        );
-        let cancel_label = crate::workbench_app::i18n::tr("common-cancel");
-        text_button(
-            writer,
-            dialog.child(102),
-            context.styles.shell.controls.button_for(&cancel_label, false),
-            &cancel_label,
-            context.styles.text.body,
-            cancel,
-        );
-    });
+    writer.container(
+        dialog.child(100),
+        context.styles.shell.frame.fit_row,
+        |writer| {
+            let apply_label = crate::workbench_app::i18n::tr("editor-lsp-rename-apply");
+            text_button(
+                writer,
+                dialog.child(101),
+                context.styles.shell.controls.button_for(&apply_label, true),
+                &apply_label,
+                context.styles.text.white,
+                confirm,
+            );
+            let cancel_label = crate::workbench_app::i18n::tr("common-cancel");
+            text_button(
+                writer,
+                dialog.child(102),
+                context
+                    .styles
+                    .shell
+                    .controls
+                    .button_for(&cancel_label, false),
+                &cancel_label,
+                context.styles.text.body,
+                cancel,
+            );
+        },
+    );
     writer.end();
     writer.end();
 }
 
 /// Shortens a file path to workspace-relative form and middle-elides long paths for modal rows.
-pub(crate) fn format_rename_preview_path(path: &str, workspace_root: &str, max_chars: usize) -> String {
+pub(crate) fn format_rename_preview_path(
+    path: &str,
+    workspace_root: &str,
+    max_chars: usize,
+) -> String {
     let norm = |s: &str| {
         s.replace('\\', "/")
             .trim_start_matches("//?/")
@@ -326,7 +367,11 @@ pub(crate) fn emit_workspace_symbols_popup(
         format!("{}|", state.query)
     };
     writer.container(dialog.child(2), styles.path_box, |writer| {
-        writer.text_styled(dialog.child(2).child(1), context.styles.text.accent, &query_display);
+        writer.text_styled(
+            dialog.child(2).child(1),
+            context.styles.text.accent,
+            &query_display,
+        );
     });
     if state.items.is_empty() {
         let empty = crate::workbench_app::i18n::tr("dialog-lsp-ws-symbols-empty");

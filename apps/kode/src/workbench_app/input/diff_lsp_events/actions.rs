@@ -7,6 +7,7 @@ use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::git_log_lsp::W9Msg;
 
 const VK_BACK: u32 = 0x08;
+const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
 const VK_UP: u32 = 0x26;
 const VK_DOWN: u32 = 0x28;
@@ -14,7 +15,10 @@ const VK_DOWN: u32 = 0x28;
 /// Opens the live LSP Code Actions / Quick Fix popover at the cursor (`Ctrl+.`).
 pub(crate) fn handle_code_actions(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('.');
-    if let Err(error) = super::async_aux::begin(state, crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::CodeActions) {
+    if let Err(error) = super::async_aux::begin(
+        state,
+        crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::CodeActions,
+    ) {
         state.shell.notice = Some(error);
     }
     true
@@ -24,7 +28,10 @@ pub(crate) fn handle_code_actions(state: &mut WorkbenchState) -> bool {
 pub(crate) fn handle_workspace_symbols(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('t');
     state.lsp_bridge.close_popups();
-    state.lsp_bridge.intel_mut().open_workspace_symbols(String::new(), Vec::new());
+    state
+        .lsp_bridge
+        .intel_mut()
+        .open_workspace_symbols(String::new(), Vec::new());
     refresh_workspace_symbols(state, "");
     true
 }
@@ -32,11 +39,17 @@ pub(crate) fn handle_workspace_symbols(state: &mut WorkbenchState) -> bool {
 /// Opens local signature help immediately and refreshes it from the server asynchronously.
 pub(crate) fn handle_signature_help(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('p');
-    let (sigs, active_param) = state.controller.try_borrow().ok()
+    let (sigs, active_param) = state
+        .controller
+        .try_borrow()
+        .ok()
         .map(|c| super::super::lsp_local::build_local_signature_help(&c))
         .unwrap_or_default();
     state.lsp_bridge.open_signature_help(sigs, active_param);
-    let _ = super::async_aux::begin(state, crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Signature);
+    let _ = super::async_aux::begin(
+        state,
+        crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Signature,
+    );
     true
 }
 
@@ -48,6 +61,11 @@ pub(super) fn try_handle_popup_key(
 ) -> Option<bool> {
     if exact_mods != 0 {
         return None;
+    }
+    if state.lsp_bridge.completion_is_open()
+        && let Some(handled) = handle_completion_key(state, virtual_key)
+    {
+        return Some(handled);
     }
     if state.lsp_bridge.rename_preview().open {
         return handle_rename_key(state, virtual_key);
@@ -96,6 +114,34 @@ pub(super) fn try_handle_popup_text(state: &mut WorkbenchState, text: &str) -> O
         return Some(true);
     }
     None
+}
+
+/// Handles completion popup selection and acceptance keys without mutating editor text.
+pub(super) fn handle_completion_key(state: &mut WorkbenchState, vk: u32) -> Option<bool> {
+    if !state.lsp_bridge.completion_is_open() {
+        return None;
+    }
+    match vk {
+        VK_UP => {
+            state.lsp_bridge.select_completion_prev();
+            Some(true)
+        }
+        VK_DOWN => {
+            state.lsp_bridge.select_completion_next();
+            Some(true)
+        }
+        VK_RETURN | VK_TAB => {
+            let index = state.lsp_bridge.selected_completion_index();
+            if let Err(err) = crate::workbench_app::messages::git_log_lsp::dispatch_w9_action(
+                state,
+                W9Msg::LspAcceptCompletion(index),
+            ) {
+                state.shell.notice = Some(err);
+            }
+            Some(true)
+        }
+        _ => None,
+    }
 }
 
 fn handle_rename_key(state: &mut WorkbenchState, vk: u32) -> Option<bool> {
@@ -208,6 +254,8 @@ fn handle_peek_key(state: &mut WorkbenchState, vk: u32) -> Option<bool> {
 }
 
 fn refresh_workspace_symbols(state: &mut WorkbenchState, query: &str) {
-    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::WorkspaceSymbols(query.to_owned());
+    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::WorkspaceSymbols(
+        query.to_owned(),
+    );
     let _ = super::async_aux::begin(state, request);
 }

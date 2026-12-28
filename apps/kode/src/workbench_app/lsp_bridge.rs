@@ -3,15 +3,19 @@
 
 //! Thin workbench coordinator bridging Wave 9 `kode_lsp` intelligence into `kode`.
 
-pub(crate) mod intelligence;
 mod async_slots;
+mod completion_edit;
+#[cfg(test)]
+mod e6_tests;
+pub(crate) mod intelligence;
+pub(crate) mod navigation_feedback;
 
-use std::time::Instant;
+use std::time::Duration;
 
 use kode_lsp::{
     CompletionEditMode, CompletionPopupState, CompletionSuppressed, CompletionTransaction,
-    HoverCardModel, HoverDwellTracker, HoverDwellTrigger, LspPillInput, LspStatusPill,
-    NavHistory, NavLocation, RequestFenceTracker,
+    HoverCardModel, HoverDwellTracker, LspPillInput, LspStatusPill, NavHistory, NavLocation,
+    RequestFenceTracker,
 };
 
 /// Runtime status transition published into the clickable statusbar LSP pill.
@@ -87,14 +91,20 @@ pub(crate) struct RenamePreviewState {
 
 impl RenamePreviewState {
     /// Opens the preview dialog strictly when two or more files are affected.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called by multi-file rename workflow"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Called by multi-file rename workflow")
+    )]
     pub(crate) fn should_open_dialog(affected_file_count: usize) -> bool {
         affected_file_count >= 2
     }
 }
 
 /// Expands basic LSP snippet placeholders (`$1`, `${1:default}`) returning `(text, first_tabstop_range)`.
-#[cfg_attr(not(test), allow(dead_code, reason = "Called by snippet completion commit handler"))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Called by snippet completion commit handler")
+)]
 #[must_use]
 pub(crate) fn expand_snippet_placeholders(template: &str) -> (String, Option<(usize, usize)>) {
     let mut out = String::with_capacity(template.len());
@@ -149,6 +159,10 @@ pub(crate) struct LspBridge {
     rename_preview: RenamePreviewState,
     active_hover: Option<ActiveHoverPopup>,
     pointer_hover: Option<PointerHover>,
+    dwell_hover: Option<PointerHover>,
+    last_nav_origin: Option<NavLocation>,
+    last_nav_destination: Option<NavLocation>,
+    feedback: navigation_feedback::NavigationFeedback,
     pointer_hover_gen: u64,
     active_view_id: Option<u64>,
     active_server_name: Option<String>,
@@ -166,7 +180,7 @@ impl LspBridge {
     pub(crate) fn new() -> Self {
         Self {
             fences: RequestFenceTracker::new(),
-            dwell: HoverDwellTracker::default(),
+            dwell: HoverDwellTracker::new(Duration::from_millis(300)),
             nav: NavHistory::default(),
             completion: CompletionPopupState::new(),
             signature_help: SignatureHelpState::default(),
@@ -174,6 +188,10 @@ impl LspBridge {
             rename_preview: RenamePreviewState::default(),
             active_hover: None,
             pointer_hover: None,
+            dwell_hover: None,
+            last_nav_origin: None,
+            last_nav_destination: None,
+            feedback: navigation_feedback::NavigationFeedback::default(),
             pointer_hover_gen: 0,
             active_view_id: None,
             active_server_name: None,
@@ -219,6 +237,9 @@ impl LspBridge {
         self.cancel_all_async();
         let _ = self.fences.bump_workspace();
         self.nav.clear();
+        self.last_nav_origin = None;
+        self.last_nav_destination = None;
+        self.clear_scroll_marks();
         self.active_server_name = None;
         self.server_running = false;
         self.indexing = false;
@@ -228,86 +249,23 @@ impl LspBridge {
     }
 
     /// Synchronizes active tab URI and version for 5-tuple staleness fencing.
-    pub(crate) fn on_document_changed(&mut self, uri: impl Into<String>, version: u64, view_id: u64) {
+    pub(crate) fn on_document_changed(
+        &mut self,
+        uri: impl Into<String>,
+        version: u64,
+        view_id: u64,
+    ) {
         let uri = uri.into();
-        if self.fences.active_uri() != uri || self.fences.active_version() != version || self.active_view_id != Some(view_id) {
+        if self.fences.active_uri() != uri
+            || self.fences.active_version() != version
+            || self.active_view_id != Some(view_id)
+        {
             self.clear_pointer_hover();
+            self.cancel_navigation_request();
+            self.cancel_navigation_feedback();
         }
         self.active_view_id = Some(view_id);
         self.fences.set_active_document(uri, version);
-    }
-
-    /// Returns the generation associated with the current pointer hover slot.
-    pub(crate) const fn pointer_hover_gen(&self) -> u64 {
-        self.pointer_hover_gen
-    }
-
-    /// Returns the hovered symbol range used for paint and result validation.
-    pub(crate) const fn pointer_hover(&self) -> Option<&PointerHover> {
-        self.pointer_hover.as_ref()
-    }
-
-    /// Replaces the hovered symbol and invalidates any older pointer response.
-    pub(crate) fn set_pointer_hover(&mut self, hover: PointerHover) -> bool {
-        if self.pointer_hover.as_ref().is_some_and(|old| old.start == hover.start && old.end == hover.end) {
-            return false;
-        }
-        self.clear_pointer_hover();
-        self.pointer_hover = Some(hover);
-        true
-    }
-
-    /// Removes the pointer link and tooltip immediately, advancing its generation.
-    pub(crate) fn clear_pointer_hover(&mut self) -> bool {
-        self.cancel_hover_request();
-        let had_pointer = self.pointer_hover.take().is_some();
-        let had_card = self.active_hover.take().is_some();
-        let changed = had_pointer || had_card;
-        self.pointer_hover_gen = self.pointer_hover_gen.saturating_add(1);
-        let _ = self.dwell.cancel();
-        changed
-    }
-
-    /// Publishes real documentation only while its pointer generation remains current.
-    pub(crate) fn apply_pointer_hover(&mut self, generation: u64, summary: &str) -> bool {
-        let Some(hover) = self.pointer_hover.as_ref().filter(|_| generation == self.pointer_hover_gen) else {
-            return false;
-        };
-        self.active_hover = Some(ActiveHoverPopup {
-            card: HoverCardModel { blocks: intelligence::parse_hover_markdown_blocks(summary), range: None },
-            anchor_x: hover.anchor_x,
-            anchor_y: hover.anchor_y,
-            generation,
-        });
-        true
-    }
-
-    /// Schedules a pointer hover dwell probe at the given document target.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called by editor pointer hover tracker"))]
-    pub(crate) fn schedule_hover_probe(
-        &mut self,
-        key: kode_lsp::HoverDwellKey,
-        now: Instant,
-    ) {
-        self.dwell.pointer_moved(key, now);
-    }
-
-    /// Returns a due hover probe; callers must supply real server content before displaying a card.
-    pub(crate) fn poll_hover_due(&mut self, now: Instant) -> Option<HoverDwellTrigger> {
-        self.dwell.poll_due(now)
-    }
-
-    /// Immediately displays the Quick Documentation (`Ctrl+Q`) hover card with Markdown blocks.
-    pub(crate) fn trigger_quick_doc(&mut self, summary: String, anchor_x: i32, anchor_y: i32) {
-        self.active_hover = Some(ActiveHoverPopup {
-            card: HoverCardModel {
-                blocks: intelligence::parse_hover_markdown_blocks(&summary),
-                range: None,
-            },
-            anchor_x,
-            anchor_y,
-            generation: self.completion_requests_sent.saturating_add(1),
-        });
     }
 
     /// Dispatches a `Ctrl+Space` completion request and opens the popup menu.
@@ -318,7 +276,10 @@ impl LspBridge {
     }
 
     /// Fuzzy-ranks and opens completions while strictly suppressing UI during IME composition.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Used by fuzzy LSP completion trigger path"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Used by fuzzy LSP completion trigger path")
+    )]
     pub(crate) fn request_ranked_completion(
         &mut self,
         items: Vec<kode_lsp::CompletionEditItem>,
@@ -345,7 +306,10 @@ impl LspBridge {
     }
 
     /// Mutably accesses the cached Domain B LSP intelligence store.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Populated by async LSP response polling"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Populated by async LSP response polling")
+    )]
     pub(crate) const fn intel_mut(&mut self) -> &mut intelligence::LspIntelligenceCache {
         &mut self.intel
     }
@@ -361,15 +325,46 @@ impl LspBridge {
         self.signature_help.open(signatures, active_param);
     }
 
-    /// Records a forward jump (`Ctrl+B` / `Alt+F7`) into `NavHistory`.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called by definition/references jump handlers"))]
-    pub(crate) fn record_navigation_jump(&mut self, from: NavLocation, to: NavLocation) -> NavLocation {
-        self.nav.record_and_jump(from, to)
+    /// Records a forward jump (`F12` / `Alt+F7`) into `NavHistory`.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Called by definition/references jump handlers")
+    )]
+    pub(crate) fn record_navigation_jump(
+        &mut self,
+        from: NavLocation,
+        to: NavLocation,
+    ) -> NavLocation {
+        if from == to {
+            return to;
+        }
+        let same_file_move =
+            from.path.eq_ignore_ascii_case(&to.path) && from.line.abs_diff(to.line) <= 2;
+        let adjacent = self.last_nav_destination.as_ref().is_some_and(|dest| {
+            dest.path.eq_ignore_ascii_case(&from.path) && dest.line.abs_diff(from.line) <= 2
+        });
+        let coalesced = self
+            .last_nav_origin
+            .as_ref()
+            .filter(|last| {
+                same_file_move
+                    && adjacent
+                    && last.path.eq_ignore_ascii_case(&from.path)
+                    && last.line.abs_diff(from.line) <= 2
+            })
+            .cloned();
+        let origin = coalesced.unwrap_or_else(|| from.clone());
+        let destination = self.nav.record_and_jump(origin.clone(), to.clone());
+        self.last_nav_origin = Some(origin);
+        self.last_nav_destination = Some(to);
+        destination
     }
 
     /// Returns the active hover tooltip model, if visible.
-    pub(crate) const fn active_hover(&self) -> Option<&ActiveHoverPopup> {
-        self.active_hover.as_ref()
+    pub(crate) fn active_hover(&self) -> Option<&ActiveHoverPopup> {
+        self.active_hover
+            .as_ref()
+            .or_else(|| self.feedback.overlay())
     }
 
     /// Exposes Signature Help popup state for emission above the caret.
@@ -388,7 +383,14 @@ impl LspBridge {
     }
 
     /// Opens a multi-target picker with the original jump position preserved until selection.
-    pub(crate) fn open_navigation_picker(&mut self, title: String, locations: Vec<NavLocation>, previews: Vec<String>, origin: NavLocation, anchor: Option<(i32, i32)>) {
+    pub(crate) fn open_navigation_picker(
+        &mut self,
+        title: String,
+        locations: Vec<NavLocation>,
+        previews: Vec<String>,
+        origin: NavLocation,
+        anchor: Option<(i32, i32)>,
+    ) {
         self.open_peek(title, locations);
         self.peek.previews = previews;
         self.peek.origin = Some(origin);
@@ -431,6 +433,7 @@ impl LspBridge {
     ) -> Result<CompletionTransaction, CompletionSuppressed> {
         self.completion
             .accept_selected(source, actual_version, ime_composing, mode)
+            .map(|tx| completion_edit::merge_transaction_edits(source, tx))
     }
 
     /// Exposes the completion popup state for overlay rendering and arrow/filter actions.
@@ -453,19 +456,25 @@ impl LspBridge {
         self.nav = history;
     }
 
-    /// Handles `Alt+Left` back navigation.
+    /// Handles `Ctrl+Alt+Left` / `Alt+Left` back navigation.
     pub(crate) fn navigate_back(&mut self, current: NavLocation) -> Option<NavLocation> {
+        self.last_nav_origin = None;
+        self.last_nav_destination = None;
         self.nav.navigate_back(current)
     }
 
-    /// Handles `Alt+Right` forward navigation.
+    /// Handles `Ctrl+Alt+Right` / `Alt+Right` forward navigation.
     pub(crate) fn navigate_forward(&mut self, current: NavLocation) -> Option<NavLocation> {
+        self.last_nav_origin = None;
+        self.last_nav_destination = None;
         self.nav.navigate_forward(current)
     }
 
     /// Dismisses transient hover and completion popups (for example on `Esc` or tab switch).
     pub(crate) fn close_popups(&mut self) {
         self.clear_pointer_hover();
+        self.cancel_navigation_request();
+        self.cancel_navigation_feedback();
         self.completion.close();
         self.signature_help.close();
         self.peek.open = false;

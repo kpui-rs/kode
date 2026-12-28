@@ -31,6 +31,19 @@ fn active_bounded_source(controller: &KodeWorkbench) -> Option<(String, String, 
     Some((path, source, line.max(1), col.max(1)))
 }
 
+/// Reads the identifier prefix immediately before the active caret for fuzzy ranking.
+#[must_use]
+pub(super) fn current_completion_prefix(controller: &KodeWorkbench) -> String {
+    let Some((_path, source, line, col)) = active_bounded_source(controller) else {
+        return String::new();
+    };
+    let line_text = source
+        .lines()
+        .nth((line.saturating_sub(1)) as usize)
+        .unwrap_or("");
+    word_before_col(line_text, col as usize).to_owned()
+}
+
 /// Extracts real completion items from the active document symbols and identifiers.
 #[must_use]
 pub(super) fn build_local_completions(controller: &KodeWorkbench) -> Vec<CompletionEditItem> {
@@ -144,7 +157,9 @@ pub(super) fn build_local_signature_help(controller: &KodeWorkbench) -> (Vec<Str
     let mut sigs = Vec::new();
     for raw in source.lines() {
         let trimmed = raw.trim();
-        if trimmed.contains(&needle) || trimmed.contains(&needle_alt) || trimmed.contains(&needle_js)
+        if trimmed.contains(&needle)
+            || trimmed.contains(&needle_alt)
+            || trimmed.contains(&needle_js)
         {
             sigs.push(trimmed.trim_end_matches('{').trim().to_owned());
             if sigs.len() >= 4 {
@@ -174,7 +189,9 @@ fn word_before_col(line: &str, col_1based: usize) -> &str {
     let prefix = slice_before_col(line, col_1based);
     let start = prefix
         .rfind(|ch: char| !is_ident_char(ch))
-        .map_or(0, |idx| idx + prefix[idx..].chars().next().map_or(1, char::len_utf8));
+        .map_or(0, |idx| {
+            idx + prefix[idx..].chars().next().map_or(1, char::len_utf8)
+        });
     &prefix[start..]
 }
 
@@ -185,7 +202,9 @@ fn word_at_col(line: &str, col_1based: usize) -> &str {
         .map_or(line.len(), |(i, _)| i);
     let start = line[..byte]
         .rfind(|ch: char| !is_ident_char(ch))
-        .map_or(0, |idx| idx + line[idx..].chars().next().map_or(1, char::len_utf8));
+        .map_or(0, |idx| {
+            idx + line[idx..].chars().next().map_or(1, char::len_utf8)
+        });
     let end = line[byte..]
         .find(|ch: char| !is_ident_char(ch))
         .map_or(line.len(), |rel| byte + rel);
@@ -237,7 +256,9 @@ fn enclosing_call(prefix: &str) -> Option<(&str, usize)> {
     let before = prefix[..open].trim_end();
     let start = before
         .rfind(|ch: char| !is_ident_char(ch))
-        .map_or(0, |idx| idx + before[idx..].chars().next().map_or(1, char::len_utf8));
+        .map_or(0, |idx| {
+            idx + before[idx..].chars().next().map_or(1, char::len_utf8)
+        });
     let name = &before[start..];
     (!name.is_empty()).then_some((name, commas))
 }

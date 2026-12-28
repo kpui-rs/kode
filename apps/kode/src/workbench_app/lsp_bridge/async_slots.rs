@@ -42,6 +42,14 @@ impl LspBridge {
             .cancel(InteractionSlot::Hover);
     }
 
+    /// Cancels an in-flight navigation request while leaving the hover slot untouched.
+    pub(crate) fn cancel_navigation_request(&self) {
+        self.interactions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cancel(InteractionSlot::Navigation);
+    }
+
     /// Cancels every feature slot when the workspace or server is replaced.
     pub(super) fn cancel_all_async(&self) {
         self.interactions

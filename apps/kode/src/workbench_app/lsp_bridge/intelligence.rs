@@ -10,10 +10,12 @@ use std::collections::BTreeSet;
 
 use kode_lsp::{
     CompletionEditItem, CompletionPopupState, CompletionSuppressed, InlayHintItem,
-    LspDocumentSymbol, hints_for_line, rank_completion_items,
+    LspDocumentSymbol, completion_fuzzy_score, hints_for_line,
 };
 
-use crate::workbench_app::lsp::real_ops::{CodeActionEntry, PendingRenamePlan, WorkspaceSymbolEntry};
+use crate::workbench_app::lsp::real_ops::{
+    CodeActionEntry, PendingRenamePlan, WorkspaceSymbolEntry,
+};
 
 /// Quick-Fix / Code Actions popover state (`Ctrl+.`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,22 +51,23 @@ pub(crate) struct LspIntelligenceCache {
 
 impl LspIntelligenceCache {
     /// Stores an in-memory rename plan awaiting explicit user confirmation.
-    pub(crate) fn set_pending_rename(
-        &mut self,
-        plan: PendingRenamePlan,
-    ) {
+    pub(crate) fn set_pending_rename(&mut self, plan: PendingRenamePlan) {
         self.pending_rename = Some(plan);
     }
 
     /// Consumes the pending rename plan on confirm or discard.
-    pub(crate) fn take_pending_rename(
-        &mut self,
-    ) -> Option<PendingRenamePlan> {
+    pub(crate) fn take_pending_rename(&mut self) -> Option<PendingRenamePlan> {
         self.pending_rename.take()
     }
 
     /// Replaces cached inlay hints with a newer decoded batch.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Populated by async textDocument/inlayHint responses"))]
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "Populated by async textDocument/inlayHint responses"
+        )
+    )]
     pub(crate) fn set_inlay_hints(&mut self, doc_rev: u64, hints: Vec<InlayHintItem>) {
         if doc_rev >= self.inlay_doc_rev {
             self.inlay_doc_rev = doc_rev;
@@ -73,14 +76,23 @@ impl LspIntelligenceCache {
     }
 
     /// Returns inlay hints anchored on 1-based `line` without shifting caret offsets.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Consumed by editor inline ghost-hint emitter"))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Consumed by editor inline ghost-hint emitter")
+    )]
     #[must_use]
     pub(crate) fn inlay_hints_for_line(&self, line_1based: u64) -> Vec<&InlayHintItem> {
         hints_for_line(&self.inlay_hints, line_1based)
     }
 
     /// Replaces cached LSP `DocumentSymbol` nodes while preserving Outline fold state.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Populated by async textDocument/documentSymbol responses"))]
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "Populated by async textDocument/documentSymbol responses"
+        )
+    )]
     pub(crate) fn set_document_symbols(&mut self, doc_rev: u64, symbols: Vec<LspDocumentSymbol>) {
         if doc_rev >= self.symbols_doc_rev {
             self.symbols_doc_rev = doc_rev;
@@ -203,9 +215,7 @@ pub(crate) fn split_signature_active_param(sig: &str, active_param: usize) -> (&
         let abs_s = open + 1 + start;
         let abs_e = close;
         let trimmed = sig[abs_s..abs_e].trim();
-        let lead = sig[abs_s..abs_e]
-            .find(trimmed)
-            .map_or(0, |off| off);
+        let lead = sig[abs_s..abs_e].find(trimmed).map_or(0, |off| off);
         let p_start = abs_s + lead;
         let p_end = p_start + trimmed.len();
         return (&sig[..p_start], &sig[p_start..p_end], &sig[p_end..]);
@@ -213,7 +223,7 @@ pub(crate) fn split_signature_active_param(sig: &str, active_param: usize) -> (&
     (sig, "", "")
 }
 
-/// Fuzzy-ranks completion candidates and enforces strict IME composition isolation before opening.
+/// Fuzzy-ranks completion candidates while preserving the server's order on equal scores.
 pub(crate) fn open_ranked_completion(
     popup: &mut CompletionPopupState,
     version: u64,
@@ -225,8 +235,57 @@ pub(crate) fn open_ranked_completion(
         popup.close();
         return Err(CompletionSuppressed::ImeComposing);
     }
-    rank_completion_items(&mut items, prefix);
+    rank_completion_server_and_local(&mut items, prefix);
     popup.open(version, items, false)
+}
+
+/// Combines the server-provided item order with local fuzzy scoring (server index breaks ties).
+pub(crate) fn rank_completion_server_and_local(items: &mut Vec<CompletionEditItem>, prefix: &str) {
+    let query = prefix.trim();
+    if query.is_empty() {
+        return;
+    }
+    let mut scored: Vec<(u32, usize, CompletionEditItem)> = items
+        .drain(..)
+        .enumerate()
+        .filter_map(|(server_index, item)| {
+            completion_fuzzy_score(&item.label, query).map(|score| (score, server_index, item))
+        })
+        .collect();
+    scored.sort_by(|(sa, ia, _), (sb, ib, _)| sb.cmp(sa).then_with(|| ia.cmp(ib)));
+    items.extend(scored.into_iter().map(|(_, _, item)| item));
+}
+
+/// Neutralizes Markdown inline links so hover content is always rendered as inert text.
+fn sanitize_markdown_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0_usize;
+    while i < chars.len() {
+        if chars[i] == '['
+            && let Some(close) = chars[i + 1..].iter().position(|&ch| ch == ']')
+        {
+            let label_end = i + 1 + close;
+            if chars.get(label_end + 1) == Some(&'(')
+                && let Some(paren) = chars[label_end + 2..].iter().position(|&ch| ch == ')')
+            {
+                for &ch in &chars[i + 1..label_end] {
+                    out.push(ch);
+                }
+                i = label_end + 2 + paren + 1;
+                continue;
+            }
+        }
+        if chars[i] == '<'
+            && let Some(close) = chars[i + 1..].iter().position(|&ch| ch == '>')
+        {
+            i += 1 + close + 1;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 /// Splits Markdown hover documentation into styled fenced code blocks and prose lines.
@@ -258,7 +317,10 @@ pub(super) fn parse_hover_markdown_blocks(input: &str) -> Vec<kode_lsp::HoverBlo
         if in_code {
             code_lines.push(line.to_owned());
         } else if !trimmed.is_empty() {
-            blocks.push(kode_lsp::HoverBlock::TextLine(trimmed.to_owned()));
+            let sanitized = sanitize_markdown_line(trimmed);
+            if !sanitized.trim().is_empty() {
+                blocks.push(kode_lsp::HoverBlock::TextLine(sanitized));
+            }
         }
     }
     if in_code && !code_lines.is_empty() {
@@ -268,7 +330,9 @@ pub(super) fn parse_hover_markdown_blocks(input: &str) -> Vec<kode_lsp::HoverBlo
         });
     }
     if blocks.is_empty() && !input.trim().is_empty() {
-        blocks.push(kode_lsp::HoverBlock::TextLine(input.trim().to_owned()));
+        blocks.push(kode_lsp::HoverBlock::TextLine(sanitize_markdown_line(
+            input.trim(),
+        )));
     }
     blocks
 }

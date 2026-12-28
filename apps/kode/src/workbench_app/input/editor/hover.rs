@@ -3,11 +3,14 @@
 
 //! Pointer-link hit testing and immediate invalidation of transient hover UI.
 
+use std::time::Instant;
+
+use kode_lsp::HoverDwellKey;
 use kpui::platform::{PlatformCommand, PlatformEvent, PointerButton};
-use kpui::prelude::{CursorIcon, EventCtx, Point, Px};
+use kpui::prelude::{CursorIcon, EventCtx, Point, Px, Size};
 
 use crate::workbench_app::input::diff_lsp_events::async_navigation::{
-    begin_hover, begin_navigation, clear_hover,
+    begin_navigation, clear_hover,
 };
 use crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind;
 use crate::workbench_app::lsp_bridge::PointerHover;
@@ -22,6 +25,19 @@ pub(crate) fn handle_event(
     event: &PlatformEvent,
     ctx: &EventCtx<'_>,
 ) -> (bool, bool) {
+    if let PlatformEvent::PointerMoved { position, .. } = event {
+        state.shell.w6.last_pointer_pos = Some(*position);
+        if pointer_over_hover_card(state, *position) {
+            return (false, false);
+        }
+    }
+    if let PlatformEvent::PointerWheel { delta, .. } = event
+        && let Some(point) = state.shell.w6.last_pointer_pos
+        && pointer_over_hover_card(state, point)
+    {
+        let changed = state.lsp_bridge.scroll_hover_blocks(delta.y.0);
+        return (changed, true);
+    }
     if let Some(changed) = teardown_for_event(state, ctrl_held, event) {
         return (changed, false);
     }
@@ -41,6 +57,18 @@ pub(crate) fn handle_event(
         PlatformEvent::PointerMoved { position, .. } => {
             if ctrl_held {
                 (update(state, ctx, *position), false)
+            } else if let Some(hover) = hit_symbol(state, ctx, *position) {
+                let previous = state
+                    .lsp_bridge
+                    .dwell_hover()
+                    .map(|target| (target.start, target.end));
+                schedule_plain_hover(state, hover);
+                let changed = previous
+                    != state
+                        .lsp_bridge
+                        .dwell_hover()
+                        .map(|target| (target.start, target.end));
+                (changed, false)
             } else {
                 (teardown_if_active(state), false)
             }
@@ -88,7 +116,8 @@ fn teardown_for_event(
             ..
         } if !ctrl_held => Some(teardown_if_active(state)),
         PlatformEvent::KeyInput {
-            virtual_key: 0x08 | 0x0D | 0x09 | 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E,
+            virtual_key:
+                0x08 | 0x0D | 0x09 | 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E,
             pressed: true,
             ..
         } => Some(teardown_if_active(state)),
@@ -110,15 +139,70 @@ fn update(state: &mut WorkbenchState, ctx: &EventCtx<'_>, point: Point<Px>) -> b
     install_hover(state, hover)
 }
 
-/// Installs the pointer cursor and starts a request only for a new symbol span.
+/// Installs the pointer cursor and schedules a dwell request for a new symbol span.
 fn install_hover(state: &mut WorkbenchState, hover: PointerHover) -> bool {
-    let start = hover.start;
-    if !state.lsp_bridge.set_pointer_hover(hover) {
+    let key = hover_dwell_key(state, &hover);
+    let scheduled = state
+        .lsp_bridge
+        .schedule_hover_target(hover, key, Instant::now(), true);
+    set_cursor(state, CursorIcon::Pointer);
+    if scheduled {
+        super::super::diff_lsp_events::async_navigation::schedule_wake(state, 305);
+    }
+    true
+}
+
+/// Schedules a plain pointer dwell request without adding a navigation link underline.
+fn schedule_plain_hover(state: &mut WorkbenchState, hover: PointerHover) {
+    let key = hover_dwell_key(state, &hover);
+    let scheduled = state
+        .lsp_bridge
+        .schedule_hover_target(hover, key, Instant::now(), false);
+    if scheduled {
+        super::super::diff_lsp_events::async_navigation::schedule_wake(state, 305);
+    }
+}
+
+/// Builds a document-and-stamp keyed dwell probe for the current symbol span.
+fn hover_dwell_key(state: &WorkbenchState, hover: &PointerHover) -> HoverDwellKey {
+    let (view_id, doc_rev) = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|controller| {
+            let view = controller.active_view_id()?.raw();
+            let (_, rev) = controller.active_document_identity()?;
+            Some((view, rev))
+        })
+        .unwrap_or((0, 0));
+    HoverDwellKey {
+        view_id,
+        doc_rev,
+        byte_offset: hover.start as usize,
+    }
+}
+
+/// Tests whether a pointer position falls inside the visible edge-clamped hover card.
+fn pointer_over_hover_card(state: &WorkbenchState, point: Point<Px>) -> bool {
+    if !state.lsp_bridge.has_hover_visual() {
         return false;
     }
-    set_cursor(state, CursorIcon::Pointer);
-    begin_hover(state, start);
-    true
+    let Some(hover) = state.lsp_bridge.active_hover() else {
+        return false;
+    };
+    let viewport = Size::new(
+        Px(state.shell.viewport_width),
+        Px(state.shell.viewport_height),
+    );
+    let rect = crate::workbench_app::emit::overlays::lsp_popups::hover_card_rect(
+        Point::new(Px(hover.anchor_x as f32), Px(hover.anchor_y as f32)),
+        viewport,
+        state.shell.scale_factor,
+    );
+    point.x.0 >= rect.origin.x.0
+        && point.x.0 < rect.origin.x.0 + rect.size.width.0
+        && point.y.0 >= rect.origin.y.0
+        && point.y.0 < rect.origin.y.0 + rect.size.height.0
 }
 
 /// Converts shaped editor hit geometry into a UTF-8 identifier span.
@@ -180,9 +264,9 @@ fn identifier_span(text: &str, local: usize) -> Option<(usize, usize)> {
     (start < end).then_some((start, end))
 }
 
-/// Avoids changing the cursor when no pointer link exists.
+/// Avoids changing the cursor when no pointer link or hover card exists.
 fn teardown_if_active(state: &mut WorkbenchState) -> bool {
-    if state.lsp_bridge.pointer_hover().is_some() {
+    if state.lsp_bridge.has_hover_visual() {
         teardown(state)
     } else {
         false

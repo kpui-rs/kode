@@ -66,6 +66,10 @@ pub(crate) fn poll(state: &mut WorkbenchState) -> bool {
 }
 
 /// Applies one validated auxiliary value and keeps mutation behind existing controller checks.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Single auxiliary response dispatch table"
+)]
 fn apply(state: &mut WorkbenchState, value: AuxValue) -> bool {
     use crate::workbench_app::i18n::{tr, tr_args};
     use kode_core::i18n::ArgValue;
@@ -74,7 +78,15 @@ fn apply(state: &mut WorkbenchState, value: AuxValue) -> bool {
             if items.is_empty() {
                 return false;
             }
-            state.lsp_bridge.request_completion(items);
+            let prefix = state
+                .controller
+                .try_borrow()
+                .ok()
+                .map(|controller| super::super::lsp_local::current_completion_prefix(&controller))
+                .unwrap_or_default();
+            let _ = state
+                .lsp_bridge
+                .request_ranked_completion(items, &prefix, state.ime_composing);
         }
         AuxValue::QuickHover(body) => {
             let Some(body) = body else {
@@ -155,13 +167,18 @@ fn apply_formatting(state: &mut WorkbenchState, revision: u64, edits: &[kode_lsp
     let result = if edits.is_empty() {
         Ok(())
     } else {
-        state.controller.try_borrow_mut()
+        state
+            .controller
+            .try_borrow_mut()
             .map_err(|_| tr("dialog-lsp-controller-busy"))
             .and_then(|mut controller| controller.apply_lsp_text_edits(revision, edits))
     };
     state.shell.notice = Some(match result {
         Ok(()) if count == 0 => tr("dialog-lsp-format-noop"),
-        Ok(()) => tr_args("dialog-lsp-format-done", &[("count", ArgValue::Int(count as i64))]),
+        Ok(()) => tr_args(
+            "dialog-lsp-format-done",
+            &[("count", ArgValue::Int(count as i64))],
+        ),
         Err(error) => error,
     });
 }
