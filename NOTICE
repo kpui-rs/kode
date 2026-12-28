@@ -24,6 +24,14 @@ the `kode.exe` binary `.rdata` section:
   `c/injections.scm`, `bash/injections.scm`, `yaml/injections.scm` — Zed Editor
   `crates/grammars/src/` (**GPL-3.0-or-later**)
 
+## Bundled Code Font (`apps/kode/assets/fonts/`)
+- **JetBrains Mono v2.304** (`JetBrainsMono-Regular.ttf`, `JetBrainsMono-Bold.ttf`,
+  `JetBrainsMono-Italic.ttf`, `JetBrainsMono-BoldItalic.ttf`, `OFL.txt`) — **SIL Open Font
+  License 1.1** (see `apps/kode/assets/fonts/OFL.txt`).
+  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono).
+  Bundled unmodified; version, source URL and SHA-256 of every file are recorded in
+  `apps/kode/assets/fonts/PROVENANCE.md`.
+
 ## Vector Icon System (`apps/kode/src/icons/`)
 First-party vector path geometry authored on a `16x16` grid (`stroke-width = 1.5`), following
 design conventions, file-type classifications, and stroke proportions from GPL-3.0-compatible
