@@ -6,8 +6,7 @@
 
 use std::collections::VecDeque;
 
-/// Maximum simultaneously expanded Toast cards anchored at the top-right corner.
-#[cfg_attr(not(test), allow(dead_code, reason = "Enforced by Toast stack capping."))]
+/// Maximum simultaneously expanded Toast cards anchored at the right edge.
 pub(crate) const MAX_VISIBLE_TOASTS: usize = 4;
 /// Maximum retained entries inside the Notifications Center history drawer.
 pub(crate) const MAX_NOTIFICATION_HISTORY: usize = 200;
@@ -16,8 +15,7 @@ pub(crate) const TOAST_INFO_EXPIRE_MS: u64 = 4_000;
 /// Auto-dismiss timeout for Warning notifications.
 pub(crate) const TOAST_WARN_EXPIRE_MS: u64 = 6_000;
 
-/// Semantic severity level driving Toast stripe color, icon, and auto-expiry policy.
-#[cfg_attr(not(test), allow(dead_code, reason = "Constructed by async subsystem notification producers."))]
+/// Semantic severity level driving Toast icon color and auto-expiry policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ToastSeverity {
     Info,
@@ -101,16 +99,11 @@ pub(crate) struct NotificationStore {
     pub(crate) drawer_open: bool,
     pub(crate) severity_filter: Option<ToastSeverity>,
     hovered_toast_id: Option<u64>,
+    /// Wall-clock timestamp when the current hover pause started so expiry resumes cleanly.
+    hover_started_ms: Option<u64>,
     last_bridged_notice: Option<String>,
 }
 
-impl Default for NotificationStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[cfg_attr(not(test), allow(dead_code, reason = "Driven by Toast hover/tick/drawer UI actions."))]
 impl NotificationStore {
     /// Creates an empty notification queue and history drawer.
     #[must_use]
@@ -122,6 +115,7 @@ impl NotificationStore {
             drawer_open: false,
             severity_filter: None,
             hovered_toast_id: None,
+            hover_started_ms: None,
             last_bridged_notice: None,
         }
     }
@@ -157,6 +151,9 @@ impl NotificationStore {
             existing.source = req.source;
             let updated_id = existing.id;
             let snapshot = existing.clone();
+            if self.hovered_toast_id == Some(updated_id) {
+                self.hover_started_ms = Some(now_ms);
+            }
             self.upsert_history(snapshot);
             return updated_id;
         }
@@ -196,7 +193,7 @@ impl NotificationStore {
         let _ = self.push(
             NotificationRequest {
                 progress_key: None,
-                severity: ToastSeverity::Info,
+                severity: classify_legacy_notice(text),
                 title: crate::workbench_app::i18n::tr("common-notice-title"),
                 body,
                 progress: None,
@@ -207,14 +204,66 @@ impl NotificationStore {
         );
     }
 
-    /// Records which Toast is currently hovered so its expiry timer pauses cleanly.
-    pub(crate) fn set_hovered(&mut self, toast_id: Option<u64>) {
+    /// Records which Toast is currently hovered and pauses/resumes its expiry clock.
+    ///
+    /// Returns `true` when the hovered identity changed so the caller can schedule a wake or
+    /// re-emit if needed. When leaving a toast, the time spent hovered is added back to its
+    /// deadline so remaining time resumes instead of expiring immediately.
+    pub(crate) fn update_hover(&mut self, toast_id: Option<u64>, now_ms: u64) -> bool {
+        if self.hovered_toast_id == toast_id {
+            return false;
+        }
+        if let Some(previous) = self.hovered_toast_id
+            && let Some(started) = self.hover_started_ms
+            && let Some(item) = self.active.iter_mut().find(|item| item.id == previous)
+            && let Some(deadline) = item.expires_at_ms
+        {
+            item.expires_at_ms = Some(deadline.saturating_add(now_ms.saturating_sub(started)));
+        }
         self.hovered_toast_id = toast_id;
+        self.hover_started_ms = toast_id.map(|_| now_ms);
+        true
+    }
+
+    /// Test-only convenience wrapper preserving the original hover hook contract.
+    #[cfg(test)]
+    pub(crate) fn set_hovered(&mut self, toast_id: Option<u64>) {
+        let _ = self.update_hover(toast_id, 0);
+    }
+
+    /// Returns the currently hovered Toast identity for hover-pause regression tests.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn hovered_toast_id(&self) -> Option<u64> {
+        self.hovered_toast_id
+    }
+
+    /// Returns the earliest pending auto-dismiss deadline for non-hovered toasts.
+    #[must_use]
+    pub(crate) fn next_expiry_ms(&self) -> Option<u64> {
+        self.active
+            .iter()
+            .filter(|item| self.hovered_toast_id != Some(item.id))
+            .filter_map(|item| item.expires_at_ms)
+            .min()
+    }
+
+    /// Returns a cloned action descriptor for a live Toast so reducers can execute and dismiss it.
+    #[must_use]
+    pub(crate) fn action_for(&self, id: u64, index: usize) -> Option<ToastAction> {
+        self.active
+            .iter()
+            .find(|item| item.id == id)
+            .and_then(|item| item.actions.get(index))
+            .cloned()
     }
 
     /// Dismisses expired Toasts while keeping hovered, sticky, and action-bearing cards open.
     pub(crate) fn tick(&mut self, now_ms: u64) -> usize {
         let hovered = self.hovered_toast_id;
+        if hovered.is_some() && self.hover_started_ms.is_none() {
+            self.hover_started_ms = Some(now_ms);
+        }
         let before = self.active.len();
         self.active.retain(|item| {
             if hovered == Some(item.id) {
@@ -225,6 +274,12 @@ impl NotificationStore {
                 None => true,
             }
         });
+        if let Some(id) = hovered
+            && !self.active.iter().any(|item| item.id == id)
+        {
+            self.hovered_toast_id = None;
+            self.hover_started_ms = None;
+        }
         before.saturating_sub(self.active.len())
     }
 
@@ -242,6 +297,10 @@ impl NotificationStore {
     pub(crate) fn dismiss(&mut self, id: u64) -> bool {
         let before = self.active.len();
         self.active.retain(|item| item.id != id);
+        if self.hovered_toast_id == Some(id) {
+            self.hovered_toast_id = None;
+            self.hover_started_ms = None;
+        }
         if let Some(entry) = self.history.iter_mut().find(|item| item.id == id) {
             entry.dismissed = true;
             entry.read = true;
@@ -259,6 +318,7 @@ impl NotificationStore {
     }
 
     /// Returns total entries stored in the bounded 200-entry history ring.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn history_len(&self) -> usize {
         self.history.len()
@@ -290,6 +350,32 @@ impl NotificationStore {
         while self.history.len() > MAX_NOTIFICATION_HISTORY {
             let _ = self.history.pop_back();
         }
+    }
+}
+
+impl Default for NotificationStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Classifies legacy single-string notices so failures stay sticky while routine updates expire.
+fn classify_legacy_notice(text: &str) -> ToastSeverity {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("failed")
+        || lower.contains("error")
+        || lower.contains("aborted")
+        || lower.contains("cannot")
+        || lower.contains("unable")
+        || lower.contains("conflict")
+    {
+        ToastSeverity::Error
+    } else if lower.contains("warning") || lower.contains("warn") {
+        ToastSeverity::Warning
+    } else if lower.contains("success") || lower.contains("saved") || lower.contains("committed") {
+        ToastSeverity::Success
+    } else {
+        ToastSeverity::Info
     }
 }
 

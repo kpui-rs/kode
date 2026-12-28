@@ -12,6 +12,7 @@ mod idea_shortcuts;
 pub(crate) mod ime;
 mod ime_area;
 mod lsp_local;
+mod notification_pointer;
 mod pointer_bridge;
 mod pointer_terminal;
 mod quick_open;
@@ -81,6 +82,7 @@ pub(super) fn handle_platform_event_without_w9(
     event: &PlatformEvent,
 ) -> bool {
     if let Some(handled) = overlay_dispatch::try_handle_topmost_overlay(state, event) { return handled; }
+    if notification_pointer::escape_closes_drawer(state, event) { return true; }
     if let Some((rebuild, _)) = chrome_shortcuts::try_handle_w10_event(state, None, event) { return rebuild; }
     if let Some(handled) = ime::try_handle_ime_event(state, None, event) { return handled; }
     if let Some(handled) = dialog_events::try_handle_w8_event(state, event) { return handled; }

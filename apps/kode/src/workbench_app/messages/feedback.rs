@@ -17,7 +17,9 @@ pub(crate) enum FeedbackMsg {
     ToggleOutputWrap,
     ToggleOutputTail,
     ToggleNotificationsDrawer,
+    CloseNotificationsDrawer,
     DismissToast(u64),
+    InvokeToastAction { toast_id: u64, action_index: u8 },
     ClearNotifications,
     MarkNotificationsRead,
     RequestPluginEnable,
@@ -41,6 +43,12 @@ impl FeedbackMsg {
             Self::RequestPluginEnable => 9,
             Self::ApprovePluginConsent => 10,
             Self::DenyPluginConsent => 11,
+            Self::CloseNotificationsDrawer => 12,
+            // Pack a 32-bit toast id and 8-bit action index into the remaining route payload.
+            Self::InvokeToastAction {
+                toast_id,
+                action_index,
+            } => 13 | ((toast_id & 0xFFFF_FFFF) << 8) | ((action_index as u64) << 40),
             Self::Noop => 0,
         }
     }
@@ -71,6 +79,11 @@ impl FeedbackMsg {
             9 => Self::RequestPluginEnable,
             10 => Self::ApprovePluginConsent,
             11 => Self::DenyPluginConsent,
+            12 => Self::CloseNotificationsDrawer,
+            13 => Self::InvokeToastAction {
+                toast_id: (raw >> 8) & 0xFFFF_FFFF,
+                action_index: ((raw >> 40) & 0xFF) as u8,
+            },
             _ => Self::Noop,
         }
     }
@@ -108,26 +121,12 @@ pub(crate) fn reduce_feedback(state: &mut WorkbenchState, msg: FeedbackMsg) -> R
             state.shell.output_hub.tail_lock = !state.shell.output_hub.tail_lock;
             Ok(())
         }
-        FeedbackMsg::ToggleNotificationsDrawer => {
-            let open = !state.shell.notifications.drawer_open;
-            state.shell.notifications.drawer_open = open;
-            if open {
-                state.shell.notifications.mark_all_read();
-            }
-            Ok(())
-        }
-        FeedbackMsg::DismissToast(id) => {
-            let _ = state.shell.notifications.dismiss(id);
-            Ok(())
-        }
-        FeedbackMsg::ClearNotifications => {
-            state.shell.notifications.clear_history();
-            Ok(())
-        }
-        FeedbackMsg::MarkNotificationsRead => {
-            state.shell.notifications.mark_all_read();
-            Ok(())
-        }
+        message @ (FeedbackMsg::ToggleNotificationsDrawer
+        | FeedbackMsg::CloseNotificationsDrawer
+        | FeedbackMsg::DismissToast(_)
+        | FeedbackMsg::InvokeToastAction { .. }
+        | FeedbackMsg::ClearNotifications
+        | FeedbackMsg::MarkNotificationsRead) => reduce_notifications_feedback(state, message),
         FeedbackMsg::RequestPluginEnable => {
             let _ = state
                 .shell
@@ -151,6 +150,66 @@ pub(crate) fn reduce_feedback(state: &mut WorkbenchState, msg: FeedbackMsg) -> R
         }
         FeedbackMsg::Noop => Ok(()),
     }
+}
+
+/// Applies Toast dismissal, action execution, and Notifications drawer mutations.
+fn reduce_notifications_feedback(
+    state: &mut WorkbenchState,
+    msg: FeedbackMsg,
+) -> Result<(), String> {
+    match msg {
+        FeedbackMsg::ToggleNotificationsDrawer => {
+            let open = !state.shell.notifications.drawer_open;
+            state.shell.notifications.drawer_open = open;
+            if open {
+                state.shell.notifications.mark_all_read();
+            }
+        }
+        FeedbackMsg::CloseNotificationsDrawer => {
+            state.shell.notifications.drawer_open = false;
+        }
+        FeedbackMsg::DismissToast(id) => {
+            let _ = state.shell.notifications.dismiss(id);
+        }
+        FeedbackMsg::InvokeToastAction {
+            toast_id,
+            action_index,
+        } => {
+            let Some(action) = state
+                .shell
+                .notifications
+                .action_for(toast_id, usize::from(action_index))
+            else {
+                return Ok(());
+            };
+            let _ = state.shell.notifications.dismiss(toast_id);
+            let command = action.command_id.trim();
+            if command.is_empty() || command.eq_ignore_ascii_case("dismiss") {
+                return Ok(());
+            }
+            let result = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "workbench controller is already borrowed".to_string())
+                .and_then(|mut controller| controller.execute_command(command));
+            if let Err(error) = result {
+                state.shell.notice = Some(error);
+            }
+        }
+        FeedbackMsg::ClearNotifications => {
+            state.shell.notifications.clear_history();
+        }
+        FeedbackMsg::MarkNotificationsRead => {
+            state.shell.notifications.mark_all_read();
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Advances live Toast expiry on host idle/wake ticks and reports whether visible cards changed.
+pub(crate) fn tick_notifications(state: &mut WorkbenchState, now_ms: u64) -> bool {
+    state.shell.notifications.tick(now_ms) > 0
 }
 
 /// Returns current Unix time in milliseconds (clamped safely on clock skew).

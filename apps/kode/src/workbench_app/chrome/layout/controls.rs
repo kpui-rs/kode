@@ -314,30 +314,45 @@ fn register_overlays(
     ))
 }
 
-/// Registers a full-width toast card with generous horizontal padding and clipping.
+/// Registers the elevated Toast card surface with subtle hover border feedback and clipping.
+///
+/// The card is a compact horizontal row (severity icon, text column, close button) so nested
+/// actions keep full clickable geometry and long text is clipped by the card bounds.
 fn register_toast_card(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<StyleId, RegisterError> {
-    let sp = tokens::spacing();
     let rad = tokens::radii();
     let fs = tokens::font_scale();
-    elevated_card(
+    intern(
         setup,
-        column(
-            grow(),
-            Sizing::FitContent,
-            Edges::new(sp.s8(), sp.s12(), sp.s8(), sp.s12()),
-            AlignItems::Stretch,
-        )
-        .with_gap(TIGHT_GAP)
-        .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
-        colors.popup,
-        colors.text_body,
-        fs.sm(),
-        colors.popup_border,
-        rad.lg(),
-        kpui::style::Elevation::Medium,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    grow_min_zero(),
+                    Sizing::FitContent,
+                    Edges::new(Px(10.0), Px(12.0), Px(10.0), Px(12.0)),
+                    AlignItems::Start,
+                )
+                .with_gap(Px(8.0))
+                .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.popup))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_border_color(ColorVal::literal(colors.popup_border))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(rad.lg()))
+                    .with_font_size(fs.sm())
+                    .with_elevation(kpui::style::Elevation::Medium),
+            )
+            .with_variants(VariantSet::new().with_rule(
+                StateMask::HOVER,
+                PaintOverride::new().with_border_color(ColorVal::literal(colors.border_hover)),
+            ))
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
     )
 }
 

@@ -1,50 +1,40 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Right-top stacked Toast notifications (`420px`, max 4) and `288px` Notifications Center drawer.
+//! Floating Toast cards (`420px`, max 4) and the `288px` Notifications Center drawer.
 //!
-//! Uses a transparent `FitContent` card (`controls.popup_anchor_stripe_right` / `controls.menu`)
-//! instead of an opaque `dock.body` container so underlying top/left/status chrome is never wiped.
+//! Cards are real interactive overlay nodes with an absorbing `Noop` root binding so clicks
+//! inside a Toast never fall through to editor, terminal, or modal controls beneath them.
 
-use kpui::prelude::{NodeKey, SlotWriter};
+mod drawer;
+mod history;
+mod layout;
 
-use crate::workbench_app::emit::common::{RenderContext, key};
-use crate::workbench_app::input::splitters::layout_override_fixed_w;
-use crate::workbench_app::services::notifications::{
-    NotificationItem, NotificationStore, ToastSeverity,
+pub(crate) use self::drawer::emit_notifications_drawer;
+pub(crate) use self::history::emit_history_row;
+pub(crate) use self::layout::max_history_rows;
+
+use kpui::prelude::{
+    EventCtx, IconId, LocalNodeKey, NodeKey, Point, Px, Rect, SemanticRole, SlotWriter,
 };
 
-pub(crate) use crate::workbench_app::chrome::tokens::{
-    NOTIFICATION_DRAWER_WIDTH_PX as DRAWER_WIDTH_PX, TOAST_WIDTH_PX,
+use self::history::{severity_icon, severity_icon_style};
+use self::layout::{
+    TOAST_CLOSE_PX, TOAST_ICON_PX, TOAST_PAD_X_PX, TOAST_ROW_GAP_PX, ToastAnchor,
+    modal_blocks_footer, toast_stack_layout,
 };
+use crate::workbench_app::emit::common::{RenderContext, text_button};
+use crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis;
+use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::messages::feedback::FeedbackMsg;
+use crate::workbench_app::services::notifications::{NotificationItem, NotificationStore};
+use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 
-/// Computes the bottom-right `(x, y)` origin for the floating toast stack so it paints above
-/// editor/modal overlays without wrapping the viewport in a click-swallowing container (`#985`).
-#[must_use]
-pub(crate) fn toast_stack_origin(
-    viewport_w: f32,
-    viewport_h: f32,
-    items: &[&NotificationItem],
-    has_overflow: bool,
-) -> (f32, f32) {
-    let cards_h: f32 = items
-        .iter()
-        .map(|item| {
-            let extra = if item.progress.is_some() { 18.0 } else { 0.0 }
-                + if item.actions.is_empty() { 0.0 } else { 20.0 };
-            56.0 + extra
-        })
-        .sum();
-    let gaps_h = items.len().saturating_sub(1) as f32 * 8.0;
-    let overflow_h = if has_overflow { 22.0 } else { 0.0 };
-    // `controls.dialog` adds `18px` vertical padding (`36px` total); keep `38px` above statusbar.
-    let est_h = (cards_h + gaps_h + overflow_h + 36.0).min((viewport_h - 50.0).max(56.0));
-    let x = (viewport_w - TOAST_WIDTH_PX - 12.0).max(0.0);
-    let y = (viewport_h - 38.0 - est_h).max(12.0);
-    (x, y)
-}
+const TOAST_ROOT_KEY: NodeKey = NodeKey::from_str("kode/overlay/toasts");
+pub(super) const DRAWER_ROOT_KEY: NodeKey = NodeKey::from_str("kode/overlay/notifications-drawer");
+const TOAST_ACTION_LABEL_MAX_PX: f32 = 72.0;
 
-/// Emits up to 4 stacked Toast cards pinned to bottom-right above the `26px` statusbar.
+/// Emits up to 4 stacked Toast cards at the smart floating anchor for the current layout.
 pub(crate) fn emit_toasts(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -54,163 +44,200 @@ pub(crate) fn emit_toasts(
     if visible.is_empty() {
         return;
     }
-    let root = key("kode/overlay/toasts");
-    let (x, y) = toast_stack_origin(
+    let anchor = if modal_blocks_footer(context) {
+        ToastAnchor::TopRight
+    } else if context.drawer == DrawerMode::Hidden {
+        ToastAnchor::BottomRight
+    } else {
+        ToastAnchor::AboveDrawer(split_bottom_height(
+            context.viewport.height.0,
+            context.diff_toolbar,
+        ))
+    };
+    let layout = toast_stack_layout(
         context.viewport.width.0,
         context.viewport.height.0,
         &visible,
         overflow > 0,
+        anchor,
     );
-    // Anchor only the bottom-right card stack (NOT a full-viewport box!) so clicks outside the
-    // toast cards pass straight through to the editor and modals while still painting on top.
-    writer.begin_container(root, context.styles.shell.controls.dialog);
-    let _ = kpui::kit::Anchored::apply_fixed_width(writer, x, y, TOAST_WIDTH_PX);
+    let fb = &context.routes.feedback;
+    writer.begin_container(TOAST_ROOT_KEY, context.styles.shell.settings.grid_col);
+    writer.on_click(fb.bind(FeedbackMsg::Noop.encode()));
+    let _ = kpui::kit::Anchored::apply_fixed_width(writer, layout.x, layout.y, layout.width);
     for (idx, item) in visible.iter().enumerate() {
-        emit_toast_card(writer, context, root.child(10 + idx as u64), item);
+        emit_toast_card(
+            writer,
+            context,
+            TOAST_ROOT_KEY.child(10 + idx as u64),
+            item,
+            layout.width,
+        );
     }
     if overflow > 0 {
         let label = crate::workbench_app::i18n::tr_args(
             "common-toast-overflow",
             &[("count", kode_core::i18n::ArgValue::Int(overflow as i64))],
         );
-        writer.text_styled(root.child(90), context.styles.text.accent, &label);
+        text_button(
+            writer,
+            TOAST_ROOT_KEY.child(90),
+            context.styles.shell.frame.fit_row,
+            &label,
+            context.styles.text.accent,
+            fb.bind(FeedbackMsg::ToggleNotificationsDrawer.encode()),
+        );
     }
     writer.end();
 }
 
-/// Emits the `288px` Notifications Center history drawer anchored along the right edge.
-pub(crate) fn emit_notifications_drawer(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    store: &NotificationStore,
-) {
-    if !store.drawer_open {
-        return;
-    }
-    let root = key("kode/overlay/notifications-drawer");
-    writer.container(
-        root,
-        context.styles.shell.controls.popup_anchor_stripe_right,
-        |writer| {
-            let panel = root.child(1);
-            writer.begin_container(panel, context.styles.shell.controls.menu);
-            if let Some(ov) = layout_override_fixed_w(DRAWER_WIDTH_PX) {
-                writer.set_layout_override(ov);
-            }
-            let unread = store.unread_count();
-            let header = crate::workbench_app::i18n::tr_args(
-                "common-notif-center-header",
-                &[("count", kode_core::i18n::ArgValue::Int(unread as i64))],
-            );
-            writer.text_styled(root.child(2), context.styles.text.title, &header);
-            let fb = &context.routes.feedback;
-            let mark_lbl = crate::workbench_app::i18n::tr("common-notif-mark-read");
-            let clear_lbl = crate::workbench_app::i18n::tr("common-notif-clear");
-            writer.container(root.child(4), context.styles.shell.frame.fit_row, |writer| {
-                crate::workbench_app::emit::common::text_button(
-                    writer,
-                    root.child(5),
-                    context.styles.shell.controls.button_for(&mark_lbl, false),
-                    &mark_lbl,
-                    context.styles.text.muted,
-                    fb.bind(crate::workbench_app::messages::feedback::FeedbackMsg::MarkNotificationsRead.encode()),
-                );
-                crate::workbench_app::emit::common::text_button(
-                    writer,
-                    root.child(6),
-                    context.styles.shell.controls.button_for(&clear_lbl, false),
-                    &clear_lbl,
-                    context.styles.text.muted,
-                    fb.bind(crate::workbench_app::messages::feedback::FeedbackMsg::ClearNotifications.encode()),
-                );
-            });
-            let items = store.filtered_history();
-            if items.is_empty() {
-                let empty = crate::workbench_app::i18n::tr("common-notif-history-empty");
-                writer.text_styled(root.child(3), context.styles.text.dim, &empty);
-            } else {
-                for (idx, item) in items.iter().enumerate() {
-                    let row = root.child(10 + idx as u64);
-                    let style = severity_text_style(context, item.severity);
-                    let line = format!(
-                        "[{}] [{}] {}: {}",
-                        item.severity.label(),
-                        item.source,
-                        item.title,
-                        item.body
-                    );
-                    writer.text_styled(row, style, &line);
-                }
-            }
-            writer.end();
-        },
-    );
-}
-
+/// Emits one interactive Toast card with severity icon, close button, and clickable actions.
 fn emit_toast_card(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     item: &NotificationItem,
+    card_width: f32,
 ) {
-    let style = severity_text_style(context, item.severity);
-    writer.container(node, context.styles.shell.controls.toast_card, |writer| {
-        writer.text_styled(node.child(1), style, &item.title);
-        writer.text_styled(node.child(2), context.styles.text.muted, &item.body);
-        if let Some(progress) = item.progress {
-            let pct = format!("{}%", (progress.clamp(0.0, 1.0) * 100.0).round() as u32);
-            writer.text_styled(node.child(3), context.styles.text.dim, &pct);
-        }
+    let icon_style = severity_icon_style(context, item.severity);
+    let content_width =
+        (card_width - TOAST_PAD_X_PX - 2.0 * TOAST_ROW_GAP_PX - TOAST_ICON_PX - TOAST_CLOSE_PX)
+            .max(40.0);
+    let title = truncate_prefix_with_ellipsis(
+        &item.title,
+        content_width,
+        crate::workbench_app::chrome::tokens::FONT_TITLE.0,
+    );
+    let body_font = crate::workbench_app::chrome::tokens::font_scale().base().0;
+    let body = truncate_prefix_with_ellipsis(&item.body, content_width, body_font);
+    let fb = &context.routes.feedback;
+    writer.begin_container(node, context.styles.shell.controls.toast_card);
+    writer.on_click(fb.bind(FeedbackMsg::Noop.encode()));
+    writer.a11y(SemanticRole::Region, &title);
+    writer.icon(node.child(1), severity_icon(item.severity), icon_style);
+    let content = node.child(2);
+    writer.begin_container(content, context.styles.shell.controls.project_text);
+    writer.text_styled(content.child(1), context.styles.text.title, &title);
+    if !item.body.is_empty() {
+        writer.text_styled(content.child(2), context.styles.text.muted, &body);
+    }
+    if let Some(progress) = item.progress {
+        let pct = format!("{}%", (progress.clamp(0.0, 1.0) * 100.0).round() as u32);
+        writer.text_styled(content.child(3), context.styles.text.dim, &pct);
+    }
+    if !item.actions.is_empty() {
+        let actions = content.child(4);
+        writer.begin_container(actions, context.styles.shell.frame.fit_row);
         for (idx, action) in item.actions.iter().enumerate() {
-            writer.text_styled(
-                node.child(10 + idx as u64),
-                context.styles.text.accent,
+            let action_node = actions.child(1 + idx as u64);
+            let label = truncate_prefix_with_ellipsis(
                 &action.label,
+                TOAST_ACTION_LABEL_MAX_PX,
+                crate::workbench_app::chrome::tokens::font_scale().sm().0,
+            );
+            let button_style = context
+                .styles
+                .shell
+                .controls
+                .button_for(&label, action.primary);
+            let label_style = if action.primary {
+                context.styles.text.white
+            } else {
+                context.styles.text.body
+            };
+            let bound = fb.bind(
+                FeedbackMsg::InvokeToastAction {
+                    toast_id: item.id,
+                    action_index: idx as u8,
+                }
+                .encode(),
+            );
+            text_button(
+                writer,
+                action_node,
+                button_style,
+                &label,
+                label_style,
+                bound,
             );
         }
-    });
+        writer.end();
+    }
+    writer.end();
+    let close = node.child(3);
+    writer.begin_container(close, context.styles.shell.controls.icon_button);
+    writer.on_click(fb.bind(FeedbackMsg::DismissToast(item.id).encode()));
+    writer.a11y(SemanticRole::Button, &dismiss_label(item));
+    writer.icon(close.child(1), IconId::Close, context.styles.text.muted);
+    writer.end();
+    writer.end();
 }
 
-fn severity_text_style(
-    context: &RenderContext<'_>,
-    severity: ToastSeverity,
-) -> kpui::prelude::StyleId {
-    match severity {
-        ToastSeverity::Info => context.styles.text.accent,
-        ToastSeverity::Success => context.styles.text.body,
-        ToastSeverity::Warning => context.styles.text.warn,
-        ToastSeverity::Error => context.styles.text.error,
-    }
+/// Returns the localized accessible label for a Toast close button.
+fn dismiss_label(item: &NotificationItem) -> String {
+    crate::workbench_app::i18n::tr_args(
+        "statusbar-a11y-dismiss-notice",
+        &[("label", kode_core::i18n::ArgValue::Str(&item.title))],
+    )
+}
+
+/// Reports whether `pt` lies inside `rect` using half-open bounds.
+fn point_in_rect(rect: Rect<Px>, pt: Point<Px>) -> bool {
+    pt.x.0 >= rect.origin.x.0
+        && pt.x.0 < rect.origin.x.0 + rect.size.width.0
+        && pt.y.0 >= rect.origin.y.0
+        && pt.y.0 < rect.origin.y.0 + rect.size.height.0
+}
+
+/// Reports whether `pt` hits a Toast stack node or the Notifications drawer overlay.
+pub(crate) fn pointer_over_notification_overlay(ctx: &EventCtx<'_>, pt: Point<Px>) -> bool {
+    let Some(hit) = ctx.hit_test(pt) else {
+        return false;
+    };
+    let is_overlay = |key: LocalNodeKey| {
+        key == LocalNodeKey::semantic(TOAST_ROOT_KEY)
+            || key == LocalNodeKey::semantic(DRAWER_ROOT_KEY)
+    };
+    is_overlay(hit.local_key())
+        || ctx
+            .ancestors(hit)
+            .any(|ancestor| is_overlay(ancestor.local_key()))
+}
+
+/// Reports whether `pt` lies inside the open Notifications drawer panel bounds.
+pub(crate) fn pointer_inside_drawer(ctx: &EventCtx<'_>, pt: Point<Px>) -> bool {
+    ctx.node_bounds(LocalNodeKey::semantic(DRAWER_ROOT_KEY))
+        .is_some_and(|rect| point_in_rect(rect, pt))
+}
+
+/// Updates hovered Toast identity from committed card bounds and pauses/resumes expiry.
+pub(crate) fn update_hovered_toast(
+    state: &mut WorkbenchState,
+    ctx: &EventCtx<'_>,
+    pt: Point<Px>,
+    now_ms: u64,
+) -> bool {
+    let hovered = {
+        let (visible, _) = state.shell.notifications.visible_toasts();
+        let mut found = None;
+        for (idx, item) in visible.iter().enumerate() {
+            let key = LocalNodeKey::semantic(TOAST_ROOT_KEY.child(10 + idx as u64));
+            if let Some(bounds) = ctx.node_bounds(key)
+                && point_in_rect(bounds, pt)
+            {
+                found = Some(item.id);
+                break;
+            }
+        }
+        found
+    };
+    state.shell.notifications.update_hover(hovered, now_ms)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workbench_app::services::notifications::NotificationRequest;
+#[path = "toasts/lifecycle_tests.rs"]
+mod lifecycle_tests;
 
-    #[test]
-    fn toast_stack_origin_stays_bottom_right_and_never_covers_viewport() {
-        let mut store = NotificationStore::new();
-        for i in 0..5 {
-            let _ = store.push(
-                NotificationRequest {
-                    progress_key: None,
-                    severity: ToastSeverity::Info,
-                    title: format!("T{i}"),
-                    body: format!("Body {i}"),
-                    progress: None,
-                    actions: Vec::new(),
-                    source: "test",
-                },
-                100 + i,
-            );
-        }
-        let (visible, overflow) = store.visible_toasts();
-        assert_eq!(visible.len(), 4);
-        assert_eq!(overflow, 1);
-        let (x, y) = toast_stack_origin(1280.0, 720.0, &visible, overflow > 0);
-        // Must sit strictly in bottom-right, leaving editor/modal region untouched for hit-testing.
-        assert!(x > 800.0 && (x + TOAST_WIDTH_PX) <= 1280.0, "unexpected x={x}");
-        assert!(y > 300.0, "unexpected y={y}");
-    }
-}
+#[cfg(test)]
+#[path = "toasts/runtime_tests.rs"]
+mod runtime_tests;
