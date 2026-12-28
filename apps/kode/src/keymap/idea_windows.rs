@@ -8,13 +8,10 @@
 
 use std::sync::OnceLock;
 
-use kode_core::workbench::{
-    EffectiveKeymap, KeySequence, TargetOsProfile, parse_keymap_jsonc,
-};
+use kode_core::workbench::{EffectiveKeymap, KeySequence, TargetOsProfile, parse_keymap_jsonc};
 
 /// Embedded canonical IDEA Windows preset JSONC asset.
-const IDEA_WINDOWS_KEYMAP_JSONC: &str =
-    include_str!("../../assets/keymaps/idea-windows.jsonc");
+const IDEA_WINDOWS_KEYMAP_JSONC: &str = include_str!("../../assets/keymaps/idea-windows.jsonc");
 
 /// Logical workbench actions bound by the default Windows keymap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -292,6 +289,28 @@ pub(crate) fn conflicts() -> Vec<(IdeaChord, IdeaAction, IdeaAction)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Checks every default binding (not only the 30 typed actions) for duplicate chords.
+    #[test]
+    fn all_default_keybindings_have_unique_chords_and_commands() {
+        let keymap = default_effective_keymap();
+        assert!(keymap.conflicts().is_empty());
+        let mut chords = std::collections::BTreeSet::new();
+        let mut commands = std::collections::BTreeSet::new();
+        for binding in keymap.bindings() {
+            let chord = format!("{:?}", binding.sequence());
+            assert!(
+                chords.insert(chord.clone()),
+                "duplicate default chord {chord}"
+            );
+            assert!(
+                commands.insert(binding.command().to_owned()),
+                "duplicate default command {}",
+                binding.command()
+            );
+        }
+        assert!(keymap.bindings().len() >= 30);
+    }
 
     /// Verifies the JSONC-loaded IDEA Windows keymap has zero duplicate or prefix conflicts.
     #[test]

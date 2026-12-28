@@ -112,7 +112,7 @@ pub(super) fn handle_branch_popup_text(state: &mut WorkbenchState, text: &str) -
     true
 }
 
-/// Dispatches `Ctrl+T` (update project), `Ctrl+K` (open commit), and `Ctrl+Shift+K` (push).
+/// Dispatches `Ctrl+T` (update project) and `Ctrl+Shift+K` (push); `Ctrl+K` is owned by keymap.
 pub(super) fn handle_git_shortcut(
     state: &mut WorkbenchState,
     virtual_key: u32,
@@ -122,16 +122,6 @@ pub(super) fn handle_git_shortcut(
 ) -> bool {
     const VK_K: u32 = 0x4B;
     const VK_T: u32 = 0x54;
-    if exact_mods == mod_control && virtual_key == VK_K {
-        state.shell.suppress_ctrl_char = Some('k');
-        let _ = reduce_git_commit_message(state, WorkbenchMsg::CommitRefresh);
-        state.shell.close_popup();
-        state
-            .shell
-            .activate_panel(crate::workbench_app::shell_state::PanelId::Commit);
-        state.shell.active_input = ActiveInput::Commit;
-        return true;
-    }
     if exact_mods == mod_control && virtual_key == VK_T {
         state.shell.suppress_ctrl_char = Some('t');
         if let Err(error) = reduce_git_commit_message(state, WorkbenchMsg::UpdateProject) {

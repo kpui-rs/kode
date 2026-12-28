@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::workbench_app::controller::KodeWorkbench;
+use crate::workbench_app::i18n::tr;
 use kpui::prelude::WindowId;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,7 +19,9 @@ fn replace_all_rejects_stale_revision_after_document_edit() {
     let file = root.join("sample.txt");
     std::fs::write(&file, "foo bar foo").unwrap_or_else(|e| panic!("write: {e}"));
     let mut controller = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
-    controller.open_file("sample.txt").unwrap_or_else(|e| panic!("open: {e}"));
+    controller
+        .open_file("sample.txt")
+        .unwrap_or_else(|e| panic!("open: {e}"));
     let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
 
     let mut find = FindReplaceState {
@@ -28,7 +31,11 @@ fn replace_all_rejects_stale_revision_after_document_edit() {
         replacement: "baz".to_string(),
         ..FindReplaceState::default()
     };
-    assert!(run_find_with_state(&mut state, &mut find, SearchDirection::Forward));
+    assert!(run_find_with_state(
+        &mut state,
+        &mut find,
+        SearchDirection::Forward
+    ));
     assert!(find.match_revision.is_some());
 
     // Edit document after find so the stored revision becomes stale.
@@ -38,7 +45,10 @@ fn replace_all_rejects_stale_revision_after_document_edit() {
         .insert_text_at_cursor("!")
         .unwrap_or_else(|e| panic!("edit: {e}"));
     assert!(replace_all_with_state(&mut state, &mut find));
-    assert_eq!(find.error.as_deref(), Some(tr("search-doc-changed").as_str()));
+    assert_eq!(
+        find.error.as_deref(),
+        Some(tr("search-doc-changed").as_str())
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -51,7 +61,9 @@ fn find_prefill_in_selection_and_invalid_regex_behave_safely() {
     std::fs::write(root.join("doc.txt"), "alpha beta\ngamma alpha\ndelta\n")
         .unwrap_or_else(|e| panic!("write: {e}"));
     let mut controller = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
-    controller.open_file("doc.txt").unwrap_or_else(|e| panic!("open: {e}"));
+    controller
+        .open_file("doc.txt")
+        .unwrap_or_else(|e| panic!("open: {e}"));
     let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
 
     // Single-line selection prefills query; multi-line selection arms Find-in-Selection.
@@ -65,20 +77,32 @@ fn find_prefill_in_selection_and_invalid_regex_behave_safely() {
     assert!(find.in_selection);
     assert_eq!(find.selection_scope, Some((0, 16)));
     state.controller.borrow_mut().place_cursor_at_byte(0, false);
-    assert!(run_find_with_state(&mut state, &mut find, SearchDirection::Forward));
+    assert!(run_find_with_state(
+        &mut state,
+        &mut find,
+        SearchDirection::Forward
+    ));
     assert_eq!(find.error, None);
     // Scoped to `(0, 16)`, only line 1's match falls inside the selection.
     assert_eq!(find.match_lines, vec![1]);
 
     // Turning Find-in-Selection off widens scrollbar ticks to both match lines.
     find.toggle_in_selection(None);
-    assert!(run_find_with_state(&mut state, &mut find, SearchDirection::Forward));
+    assert!(run_find_with_state(
+        &mut state,
+        &mut find,
+        SearchDirection::Forward
+    ));
     assert_eq!(find.match_lines, vec![1, 2]);
 
     // Invalid regex reports an error without panicking or leaving stale match revision.
     find.toggle_regex();
     find.query = "[unclosed".to_string();
-    assert!(run_find_with_state(&mut state, &mut find, SearchDirection::Forward));
+    assert!(run_find_with_state(
+        &mut state,
+        &mut find,
+        SearchDirection::Forward
+    ));
     assert!(find.error.is_some());
     assert!(find.match_status.is_none());
     assert!(find.match_revision.is_none());
@@ -96,10 +120,16 @@ fn find_toggle_in_selection_command_round_trips() {
     use crate::workbench_app::messages::{Command, WorkbenchMsg};
     let raw = Command::FindToggleInSelection.raw();
     assert_eq!(raw, 228);
-    assert!(matches!(Command::decode(raw), WorkbenchMsg::FindToggleInSelection));
+    assert!(matches!(
+        Command::decode(raw),
+        WorkbenchMsg::FindToggleInSelection
+    ));
     let focus_raw = Command::FindFocusQuery.raw();
     assert_eq!(focus_raw, 229);
-    assert!(matches!(Command::decode(focus_raw), WorkbenchMsg::FindFocusQuery));
+    assert!(matches!(
+        Command::decode(focus_raw),
+        WorkbenchMsg::FindFocusQuery
+    ));
 }
 
 #[test]

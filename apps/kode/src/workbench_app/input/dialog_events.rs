@@ -159,8 +159,34 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
     None
 }
 
+/// Returns the Quick Open mode for a global shortcut chord when no blocking overlay is open.
+pub(super) fn match_global_quick_open_shortcut(
+    state: &WorkbenchState,
+    virtual_key: u32,
+    modifiers: u16,
+) -> Option<crate::workbench_app::quick_open::QuickOpenMode> {
+    if super::has_blocking_overlay(state) {
+        return None;
+    }
+    match_quick_open_shortcut(virtual_key, modifiers)
+}
+
+/// Routes key-down while the unified Quick Open modal is open, without spelling/apply.
+pub(super) fn route_quick_open_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    modifiers: u16,
+) -> QuickOpenInputOutcome {
+    handle_quick_open_key(&mut state.shell.w6.quick_open, virtual_key, modifiers)
+}
+
+/// Routes committed text into the unified Quick Open modal search query.
+pub(super) fn route_quick_open_text(state: &mut WorkbenchState, text: &str) {
+    let _ = handle_quick_open_text(&mut state.shell.w6.quick_open, text);
+}
+
 /// Handles `Esc`/`Enter`/`Backspace` inside the inline `F2` rename dialog.
-fn handle_rename_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+pub(super) fn handle_rename_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     match virtual_key {
         super::VK_ESCAPE => state.shell.w6.explorer_rename_prompt = None,
         super::VK_RETURN => {
@@ -181,7 +207,7 @@ fn handle_rename_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
 }
 
 /// Handles `Esc`/`Enter` inside the OS Recycle Bin confirmation dialog.
-fn handle_trash_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+pub(super) fn handle_trash_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     match virtual_key {
         super::VK_ESCAPE => state.shell.w6.explorer_trash_confirm = None,
         super::VK_RETURN => {
@@ -243,7 +269,11 @@ fn handle_search_aux_backspace(state: &mut WorkbenchState) -> Option<bool> {
 }
 
 /// Handles keystrokes while the centered `KeyChordRecorder` modal is open.
-fn handle_key_recorder_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -> bool {
+pub(super) fn handle_key_recorder_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    modifiers: u16,
+) -> bool {
     if virtual_key == super::VK_ESCAPE {
         state.shell.w6.floating_picker.recorder.cancel();
         return true;
@@ -335,7 +365,7 @@ fn format_recorded_stroke(virtual_key: u32, modifiers: u16) -> Option<String> {
 }
 
 /// Routes committed scalar text into Explorer rename, Quick Open, or Search filter/replace fields.
-fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
+pub(super) fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     if state.shell.w6.floating_picker.recorder.active {
         return Some(true);
     }
