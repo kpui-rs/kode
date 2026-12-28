@@ -26,6 +26,8 @@ pub(crate) fn handle_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) ->
         0x27 => ExplorerKey::Right,
         0x0D => ExplorerKey::Enter,
         0x20 => ExplorerKey::Space,
+        0x71 => ExplorerKey::F2,
+        0x2E => ExplorerKey::Delete,
         _ => return None,
     };
     state.shell.w6.explorer_click.reset();
@@ -41,6 +43,7 @@ pub(crate) fn handle_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) ->
             state.shell.w6.pending_explorer_reveal = true;
             let _ = super::reconcile_explorer_reveal(state);
         }
+        Ok(ExplorerKeyOutcome::ToggleExpand(_)) => {}
         Ok(ExplorerKeyOutcome::OpenFile(path)) => {
             let result = state
                 .controller
@@ -49,20 +52,71 @@ pub(crate) fn handle_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) ->
                 .and_then(|mut controller| controller.open_file_routed(&path));
             match result {
                 Ok(preview) => {
+                    // Winc keeps the tree as the keyboard owner after opening so F2 keeps working.
                     state.shell.preview_active = preview.is_some();
-                    state.shell.w6.explorer_tree_focused = false;
+                    state.shell.w6.explorer_tree_focused = true;
                 }
                 Err(error) => state.shell.notice = Some(error),
             }
         }
+        Ok(ExplorerKeyOutcome::StartRename(path)) => {
+            if let Err(error) = begin_explorer_rename(state, &path) {
+                state.shell.notice = Some(error);
+            }
+        }
+        Ok(ExplorerKeyOutcome::RequestTrash(path)) => {
+            if let Err(error) = begin_explorer_trash(state, &path) {
+                state.shell.notice = Some(error);
+            }
+        }
+        Ok(ExplorerKeyOutcome::Noop) => {}
         Err(error) => state.shell.notice = Some(error),
-        _ => {}
     }
     if vk == 0x20 {
         state.shell.suppress_ctrl_char = Some(' ');
     }
     let _ = reconcile(state);
     Some(true)
+}
+
+/// Starts the inline `F2` rename for `path`, fencing it to the current workspace generation.
+fn begin_explorer_rename(state: &mut WorkbenchState, path: &str) -> Result<(), String> {
+    let base_name = path.rsplit('/').next().unwrap_or(path).to_owned();
+    {
+        let mut controller = state
+            .controller
+            .try_borrow_mut()
+            .map_err(|_| "workbench controller is already borrowed".to_string())?;
+        let expected_gen = controller.workspace_gen();
+        controller
+            .explorer_ops_mut()
+            .state_mut()
+            .begin_rename(path, expected_gen)
+            .map_err(|error| error.to_string())?;
+    }
+    state.shell.w6.explorer_rename_prompt = Some((path.to_owned(), base_name));
+    Ok(())
+}
+
+/// Opens the trash confirmation for `path`, resolving whether it is a directory up front.
+fn begin_explorer_trash(state: &mut WorkbenchState, path: &str) -> Result<(), String> {
+    let is_dir = {
+        let mut controller = state
+            .controller
+            .try_borrow_mut()
+            .map_err(|_| "workbench controller is already borrowed".to_string())?;
+        let expected_gen = controller.workspace_gen();
+        let root = controller.workspace_root_str();
+        let is_dir = std::path::Path::new(&root).join(path).is_dir();
+        controller
+            .explorer_ops_mut()
+            .state_mut()
+            .request_trash(path, is_dir, expected_gen)
+            .map_err(|error| error.to_string())?;
+        is_dir
+    };
+    state.shell.w6.explorer_trash_confirm = Some((path.to_owned(), is_dir));
+    Ok(())
 }
 
 /// Keeps the shell offset and the row identity synchronized after a projection change.
