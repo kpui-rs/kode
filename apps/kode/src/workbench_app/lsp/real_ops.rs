@@ -3,9 +3,9 @@
 
 //! Live stdio `rust-analyzer` launch (with workspace `rootUri`/`cwd`) and typed feature queries.
 
-mod extra;
 pub(crate) mod async_aux;
 pub(crate) mod async_navigation;
+mod extra;
 
 pub(crate) use extra::{CodeActionEntry, WorkspaceSymbolEntry, format_on_save_enabled};
 
@@ -15,8 +15,7 @@ use std::time::Duration;
 
 use kode_lsp::{
     CompletionEditItem, CompletionItem, LocationLink, LspDocumentSnapshot, LspTransport,
-    NavLocation, StdioTransport, TextEdit,
-    path_to_canonical_uri, resolve_lsp_executable,
+    NavLocation, StdioTransport, TextEdit, path_to_canonical_uri, resolve_lsp_executable,
 };
 
 use super::intel_worker::resolve_lsp_workspace_root;
@@ -82,7 +81,8 @@ impl LspIntegration {
         };
         let root_uri = root_ref.map(path_to_canonical_uri);
         let dyn_transport: Arc<dyn LspTransport> = transport.clone();
-        if let Err(error) = self.attach_and_initialize(trimmed, dyn_transport, root_uri.as_deref()) {
+        if let Err(error) = self.attach_and_initialize(trimmed, dyn_transport, root_uri.as_deref())
+        {
             transport.shutdown_bounded(Duration::from_millis(200));
             return Err(error);
         }
@@ -94,7 +94,15 @@ impl LspIntegration {
     /// Returns true while a real initialized external stdio server is attached.
     #[must_use]
     pub(crate) fn is_external_running(&self) -> bool {
-        self.stdio.is_some() && self.initialized
+        let stdio_running = self.initialized && self.stdio.is_some();
+        #[cfg(test)]
+        {
+            stdio_running || (self.initialized && self.test_transport_running)
+        }
+        #[cfg(not(test))]
+        {
+            stdio_running
+        }
     }
 
     /// Builds a fresh snapshot for the active tracked document and sibling tracked files.
@@ -137,7 +145,10 @@ pub(super) fn format_lsp_error(error: &kode_lsp::LspError) -> String {
         kode_lsp::LspError::ServerResponse { message, .. } => {
             let trimmed = message.trim();
             if trimmed.is_empty() {
-                tr_args("dialog-lsp-err-generic", &[("detail", ArgValue::Str("request rejected"))])
+                tr_args(
+                    "dialog-lsp-err-generic",
+                    &[("detail", ArgValue::Str("request rejected"))],
+                )
             } else {
                 trimmed.to_owned()
             }
@@ -152,7 +163,10 @@ pub(super) fn format_lsp_error(error: &kode_lsp::LspError) -> String {
         }
         other => {
             let detail = format!("{other:?}");
-            tr_args("dialog-lsp-err-generic", &[("detail", ArgValue::Str(&detail))])
+            tr_args(
+                "dialog-lsp-err-generic",
+                &[("detail", ArgValue::Str(&detail))],
+            )
         }
     }
 }
@@ -204,7 +218,9 @@ pub(super) fn location_link_to_nav(link: &LocationLink) -> NavLocation {
 
 /// Converts a `file:///` URI back into a slash-normalized local filesystem path.
 pub(super) fn uri_to_display_path(uri: &str) -> String {
-    let rest = uri.strip_prefix("file:///").or_else(|| uri.strip_prefix("file://"));
+    let rest = uri
+        .strip_prefix("file:///")
+        .or_else(|| uri.strip_prefix("file://"));
     let Some(raw) = rest else {
         return uri.to_owned();
     };

@@ -11,6 +11,7 @@ use kode_core::services::{DocumentId, ViewId};
 
 use super::super::KodeWorkbench;
 use super::super::cursor::ViewCursorState;
+use crate::workbench_app::editor::EditDelta;
 
 /// One lockstep undo/redo snapshot covering the active caret, edit delta, and all sibling views.
 #[derive(Clone, Debug)]
@@ -20,6 +21,7 @@ pub(super) struct CursorHistoryEntry {
     pub(super) edit_start: u64,
     pub(super) edit_old_end: u64,
     pub(super) edit_new_end: u64,
+    pub(super) deltas: Vec<EditDelta>,
     pub(super) before_views: Vec<(ViewId, ViewCursorState)>,
     pub(super) after_views: Vec<(ViewId, ViewCursorState)>,
 }
@@ -30,6 +32,7 @@ pub(super) struct HistoryStepRestore {
     pub(super) edit_start: u64,
     pub(super) edit_from_end: u64,
     pub(super) edit_to_end: u64,
+    pub(super) forward_deltas: Vec<EditDelta>,
     pub(super) views: Vec<(ViewId, ViewCursorState)>,
 }
 
@@ -102,6 +105,7 @@ impl DocumentUndoState {
             last.after_cursor = step.after_cursor;
             last.after_views = step.after_views;
             last.edit_new_end = step.edit_new_end;
+            last.deltas.extend(step.deltas);
         }
     }
 
@@ -157,6 +161,7 @@ impl DocumentUndoState {
                 edit_start: pair.edit_start,
                 edit_from_end: pair.edit_new_end,
                 edit_to_end: pair.edit_old_end,
+                forward_deltas: pair.deltas.clone(),
                 views: pair.before_views.clone(),
             };
             self.redo_cursors.push(pair);
@@ -168,6 +173,7 @@ impl DocumentUndoState {
                 edit_start: pair.edit_start,
                 edit_from_end: pair.edit_old_end,
                 edit_to_end: pair.edit_new_end,
+                forward_deltas: pair.deltas.clone(),
                 views: pair.after_views.clone(),
             };
             self.undo_cursors.push(pair);
