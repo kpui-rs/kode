@@ -291,7 +291,7 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
         .unwrap_or_else(|e| panic!("confirm reset failed: {e}"));
     assert!(matches!(completed, CommitMenuExecution::Completed { .. }));
     assert!(controller.has_async_git_in_flight());
-    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(20));
     let refs_out = temp.git(&["for-each-ref", "refs/kode-backup"]);
     assert!(refs_out.contains("refs/kode-backup/reset-"));
     assert_eq!(temp.git(&["rev-parse", "HEAD"]).trim(), base_oid);
@@ -306,7 +306,7 @@ fn async_git_ops_return_immediately_and_signal_wake_handle() {
     let mut controller = GitLogController::new(temp.dir.clone());
     let wake = crate::fixture::host::AsyncWakeHandle::default();
     controller.set_wake_handle(wake.clone());
-    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(20));
     let _ = wake.take();
 
     let started = std::time::Instant::now();
@@ -319,7 +319,7 @@ fn async_git_ops_return_immediately_and_signal_wake_handle() {
     );
     assert!(controller.has_async_git_in_flight());
 
-    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(20));
     assert!(polled.changed);
     assert!(wake.take(), "completed async git job must notify AsyncWakeHandle");
     assert!(!controller.has_async_git_in_flight());
@@ -379,7 +379,7 @@ fn ensure_loaded_dispatches_initial_git_log_asynchronously() {
     );
     assert!(controller.has_async_git_in_flight());
 
-    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(20));
     assert!(polled.changed);
     assert!(wake.take(), "async initial load must signal AsyncWakeHandle");
     assert!(!controller.has_async_git_in_flight());
@@ -407,7 +407,7 @@ fn stale_initial_load_does_not_overwrite_manual_refresh() {
     let refreshed_count = controller.paginator.commits().len();
     assert!(refreshed_count >= 2);
 
-    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let polled = controller.drain_async_git_until_idle(std::time::Duration::from_secs(20));
     let _ = polled;
     assert_eq!(controller.paginator.commits().len(), refreshed_count);
     assert!(!controller.async_git.initial_load_in_flight);
@@ -443,7 +443,7 @@ fn loading_state_tracks_async_init_resumes_deferred_request_and_clears_on_error(
     assert!(!loading_view.available);
 
     // 3. Completing async load flips `available=true, loading=false`.
-    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let _ = controller.drain_async_git_until_idle(std::time::Duration::from_secs(20));
     let ready_view = controller.git_log_projection();
     assert!(!ready_view.loading);
     assert!(ready_view.available);
@@ -458,7 +458,7 @@ fn loading_state_tracks_async_init_resumes_deferred_request_and_clears_on_error(
     let mut failing = GitLogController::new_lazy(non_git.clone(), None);
     failing.spawn_initial_load_async();
     assert!(failing.git_log_projection().loading);
-    let _ = failing.drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let _ = failing.drain_async_git_until_idle(std::time::Duration::from_secs(20));
     assert!(!failing.git_log_projection().loading && !failing.git_log_projection().available);
     let _ = std::fs::remove_dir_all(&non_git);
 

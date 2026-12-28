@@ -45,7 +45,10 @@ impl PollingFsWatchBackend {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            poll_interval: Duration::from_millis(250),
+            // Idle cadence: with `.git` internals skipped a full scan is cheap, so 500ms avoids
+            // redundant stats while keeping external-edit and branch/index detection within 1s
+            // (500ms poll + 350ms coalesce window < 1000ms).
+            poll_interval: Duration::from_millis(500),
             rescan_interval: RESCAN_INTERVAL,
             max_entries: MAX_WATCH_ENTRIES,
             snapshot: None,
@@ -112,7 +115,10 @@ impl FsWatchBackend for PollingFsWatchBackend {
         if !due {
             let sleep_for = self
                 .last_scan
-                .and_then(|last| self.poll_interval.checked_sub(now.saturating_duration_since(last)))
+                .and_then(|last| {
+                    self.poll_interval
+                        .checked_sub(now.saturating_duration_since(last))
+                })
                 .unwrap_or(timeout)
                 .min(timeout);
             if !sleep_for.is_zero() {
@@ -124,7 +130,32 @@ impl FsWatchBackend for PollingFsWatchBackend {
     }
 }
 
+/// Returns whether `rel` is one of the cheap Git control paths worth shallow scanning.
+///
+/// Only the small files that flip on branch switches / index changes are tracked. Heavy
+/// metadata trees (`objects`, `hooks`, `logs`, `info`, `modules`, `worktrees`, ...) are never
+/// walked so an idle poll stays proportional to the number of real workspace files instead of
+/// the entire object database (the historical `1,312ms / 10s` idle-CPU root cause).
+fn is_git_control_tracked(rel: &str) -> bool {
+    matches!(
+        rel,
+        ".git/HEAD" | ".git/index" | ".git/packed-refs" | ".git/refs" | ".git/refs/heads"
+    ) || rel.starts_with(".git/refs/heads/")
+}
+
+/// Returns whether a `.git` subtree directory is cheap enough to descend into.
+///
+/// We only descend into `.git` itself (to reach `HEAD`/`index`/`packed-refs`) and the branch
+/// ref directories. Every other `.git` subtree is treated as opaque heavy metadata.
+fn git_dir_descend_allowed(rel: &str) -> bool {
+    matches!(rel, ".git" | ".git/refs" | ".git/refs/heads")
+}
+
 /// Walks `root` iteratively without following symlinks, returning `None` when `max_entries` trips.
+///
+/// `.git` is handled specially: only the cheap control files (`HEAD`, `index`, `packed-refs`,
+/// `refs/heads`) are fingerprinted, so branch/index switches are still caught within one poll
+/// cycle while the huge object/hook/log trees are skipped entirely.
 fn scan_tree(
     root: &Path,
     max_entries: usize,
@@ -158,6 +189,11 @@ fn scan_tree(
             if should_ignore_watch_path(&rel) {
                 continue;
             }
+            let in_git = rel == ".git" || rel.starts_with(".git/");
+            if in_git && rel != ".git" && !is_git_control_tracked(&rel) {
+                // Skip heavy `.git` internals (objects/hooks/logs/info/modules/worktrees/...).
+                continue;
+            }
             if entries.len() >= max_entries {
                 return Ok(None);
             }
@@ -171,7 +207,14 @@ fn scan_tree(
                 },
             );
             if is_dir {
-                stack.push((path, rel));
+                let descend = if in_git {
+                    git_dir_descend_allowed(&rel)
+                } else {
+                    true
+                };
+                if descend {
+                    stack.push((path, rel));
+                }
             }
         }
     }
@@ -257,8 +300,16 @@ mod tests {
         assert!(events.contains(&FsChangeEvent::Created("src/b.rs".to_owned())));
         assert!(events.contains(&FsChangeEvent::Modified("src/a.rs".to_owned())));
         assert!(!events.iter().any(|e| format!("{e:?}").contains("target")));
-        assert!(!events.iter().any(|e| format!("{e:?}").contains("node_modules")));
-        assert!(!events.iter().any(|e| format!("{e:?}").contains(".git/objects")));
+        assert!(
+            !events
+                .iter()
+                .any(|e| format!("{e:?}").contains("node_modules"))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| format!("{e:?}").contains(".git/objects"))
+        );
 
         let _ = fs::remove_file(tmp.0.join("src/b.rs"));
         let removed = backend.scan_at(t0 + Duration::from_secs(2));
@@ -268,6 +319,95 @@ mod tests {
                 "src/b.rs".to_owned()
             )]))
         );
+    }
+
+    #[test]
+    fn skips_git_heavy_internals_but_tracks_head_and_worktree_edits() {
+        let tmp = TempDir::new("git-skip");
+        let _ = fs::create_dir_all(tmp.0.join("src"));
+        let _ = fs::create_dir_all(tmp.0.join(".git/objects/ab"));
+        let _ = fs::create_dir_all(tmp.0.join(".git/hooks"));
+        let _ = fs::create_dir_all(tmp.0.join(".git/logs/refs/heads"));
+        let _ = fs::create_dir_all(tmp.0.join(".git/refs/heads"));
+        let _ = fs::write(tmp.0.join("src/a.rs"), "fn a() {}\n");
+        let _ = fs::write(tmp.0.join(".git/HEAD"), "ref: refs/heads/main\n");
+
+        let mut backend = PollingFsWatchBackend::new(tmp.0.clone());
+        let t0 = Instant::now();
+        assert_eq!(backend.scan_at(t0), Ok(WatchPoll::Idle));
+
+        // The baseline snapshot must exclude the heavy `.git` trees entirely.
+        let snapshot = backend.snapshot.as_ref().expect("baseline snapshot");
+        assert!(!snapshot.keys().any(|k| k.starts_with(".git/objects")));
+        assert!(!snapshot.keys().any(|k| k.starts_with(".git/hooks")));
+        assert!(!snapshot.keys().any(|k| k.starts_with(".git/logs")));
+        assert!(snapshot.contains_key(".git/HEAD"));
+
+        // Writes into `.git/objects`, `.git/hooks`, `.git/logs` must never surface as events.
+        let _ = fs::write(tmp.0.join(".git/objects/ab/cd1234"), "obj");
+        let _ = fs::write(tmp.0.join(".git/hooks/pre-commit"), "#!/bin/sh\n");
+        let _ = fs::write(tmp.0.join(".git/logs/refs/heads/main"), "log\n");
+        let noisy = backend.scan_at(t0 + Duration::from_millis(600));
+        assert_eq!(noisy, Ok(WatchPoll::Idle), "git internals must be ignored");
+
+        // An external worktree edit AND a branch switch (`.git/HEAD`) must both be detected.
+        let _ = fs::write(tmp.0.join("src/a.rs"), "fn a() { let _ = 1; }\n");
+        let _ = fs::write(tmp.0.join(".git/HEAD"), "ref: refs/heads/feature\n");
+        let events = match backend.scan_at(t0 + Duration::from_millis(1200)) {
+            Ok(WatchPoll::Events(ev)) => ev,
+            other => panic!("expected events, got {other:?}"),
+        };
+        assert!(events.contains(&FsChangeEvent::Modified("src/a.rs".to_owned())));
+        assert!(events.contains(&FsChangeEvent::Modified(".git/HEAD".to_owned())));
+        assert!(
+            !events
+                .iter()
+                .any(|e| format!("{e:?}").contains(".git/objects"))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| format!("{e:?}").contains(".git/hooks"))
+        );
+    }
+
+    #[test]
+    fn live_watcher_reports_git_head_switch_within_one_second() {
+        let tmp = TempDir::new("git-head-live");
+        let _ = fs::create_dir_all(tmp.0.join(".git/refs/heads"));
+        let _ = fs::write(tmp.0.join(".git/HEAD"), "ref: refs/heads/main\n");
+        let _ = fs::write(tmp.0.join("hello.rs"), "fn main() {}\n");
+        let backend =
+            PollingFsWatchBackend::new(tmp.0.clone()).with_poll_interval(Duration::from_millis(50));
+        let Ok(mut watcher) = WorkspaceWatcher::spawn(backend, || {}) else {
+            panic!("failed to spawn WorkspaceWatcher");
+        };
+        // Let the initial baseline snapshot settle before switching branches.
+        std::thread::sleep(Duration::from_millis(140));
+        let switched_at = Instant::now();
+        let _ = fs::write(tmp.0.join(".git/HEAD"), "ref: refs/heads/feature\n");
+
+        let mut saw_head = false;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if let Some(WatchBatchOutcome::Incremental(events)) = watcher.drain_batch()
+                && events.contains(&FsChangeEvent::Modified(".git/HEAD".to_owned()))
+            {
+                saw_head = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            saw_head,
+            "`.git/HEAD` switch must surface as an incremental event"
+        );
+        assert!(
+            switched_at.elapsed() <= Duration::from_secs(1),
+            "branch switch detection must stay within 1s, took {:?}",
+            switched_at.elapsed()
+        );
+        watcher.stop();
     }
 
     #[test]
@@ -282,7 +422,10 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(backend.scan_at(t0), Ok(WatchPoll::Overflow));
         // Inside the 5s throttle window, backend stays idle instead of busy-rescanning.
-        assert_eq!(backend.scan_at(t0 + Duration::from_secs(2)), Ok(WatchPoll::Idle));
+        assert_eq!(
+            backend.scan_at(t0 + Duration::from_secs(2)),
+            Ok(WatchPoll::Idle)
+        );
         assert_eq!(
             backend.scan_at(t0 + Duration::from_secs(5)),
             Ok(WatchPoll::Overflow)
@@ -295,8 +438,8 @@ mod tests {
         let _ = fs::write(tmp.0.join("hello.rs"), "fn main() {}\n");
         let woken = Arc::new(AtomicBool::new(false));
         let wake_flag = Arc::clone(&woken);
-        let backend = PollingFsWatchBackend::new(tmp.0.clone())
-            .with_poll_interval(Duration::from_millis(30));
+        let backend =
+            PollingFsWatchBackend::new(tmp.0.clone()).with_poll_interval(Duration::from_millis(30));
         let Ok(mut watcher) = WorkspaceWatcher::spawn(backend, move || {
             wake_flag.store(true, Ordering::Release);
         }) else {

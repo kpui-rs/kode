@@ -2,7 +2,9 @@
 
 //! Controller operations for tri-state staging, oid-bound commit/push, updates, and branches.
 
+mod apply;
 pub(crate) mod branch_ops;
+mod commit_worker;
 pub(crate) mod quick_ops;
 mod reduce;
 #[cfg(test)]
@@ -14,12 +16,15 @@ use kode_buffer::SaveOutcome;
 use kode_core::i18n::ArgValue;
 use kode_git::{
     CommitMode, GitObjectId, PushOutcome, StageCheckState, UpdateOutcome, checkout_branch,
-    commit_checked_with_hooks, create_branch, push_commit_oid, resolve_default_push_target,
-    stage_folder, stage_whole_files, unstage_folder, unstage_whole_files, update_project,
+    create_branch, push_commit_oid, resolve_default_push_target, stage_folder, stage_whole_files,
+    unstage_folder, unstage_whole_files, update_project,
 };
 
+pub(crate) use self::apply::apply_pending_commit;
+use self::commit_worker::{execute_commit_against, to_job_result};
 pub(crate) use self::reduce::reduce_git_commit_message;
 use super::KodeWorkbench;
+use crate::workbench_app::git::CommitJobOutcome;
 use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Whether a verified commit should immediately attempt an oid-bound push.
@@ -128,6 +133,9 @@ impl KodeWorkbench {
     }
 
     /// Commits against the reviewed UI preflight snapshot and optionally pushes to its pre-captured target.
+    ///
+    /// Synchronous variant retained for direct unit/integration coverage; the live Commit button uses
+    /// `begin_commit_async` so the UI thread never waits on the Git subprocesses.
     pub(crate) fn commit_and_optionally_push(
         &mut self,
         message: &str,
@@ -141,103 +149,118 @@ impl KodeWorkbench {
                     .to_owned(),
             );
         };
-        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
-        // Capture intended remote/branch BEFORE running `git commit` so post-commit drift cannot retarget push.
-        let planned_push_target =
-            (push_mode == CommitPushMode::CommitAndPush).then(|| resolve_default_push_target(repo));
-        let mode = if amend { CommitMode::Amend } else { CommitMode::Create };
-        let committed = match commit_checked_with_hooks(
-            repo,
-            &reviewed,
-            message,
-            mode,
-            self.git_allow_repository_hooks(),
-        ) {
-            Ok(result) => result,
-            Err(error) => {
-                self.refresh_git_state();
-                return Err(format!("commit failed: {error}"));
-            }
-        };
-        let oid = committed.oid().clone();
-        if !committed.auto_push_allowed() {
-            let warning = committed
-                .warning()
-                .unwrap_or("commit state drifted during commit; auto-push paused for review")
-                .to_owned();
+        if !amend && self.git.staged_entry_count() == 0 {
+            // Accurate staged-count guard (E0-014): nothing staged cannot produce a commit, so
+            // report the actionable error locally instead of spawning a doomed Git subprocess.
             self.refresh_git_state();
-            return Ok(CommitExecution::HookModified { oid, warning });
+            return Err("no staged changes to commit".to_owned());
         }
-        let Some(target_result) = planned_push_target else {
-            self.refresh_git_state();
-            return Ok(CommitExecution::Committed { oid, pushed: false });
+        let branch = self.git.branch().to_owned();
+        let allow_hooks = self.git_allow_repository_hooks();
+        let mode = if amend {
+            CommitMode::Amend
+        } else {
+            CommitMode::Create
         };
-        let execution = self.push_after_commit(&oid, target_result);
+        let result = {
+            let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
+            execute_commit_against(
+                repo,
+                &reviewed,
+                message,
+                mode,
+                push_mode,
+                allow_hooks,
+                &branch,
+            )
+        };
         self.refresh_git_state();
-        Ok(execution)
+        result
     }
 
-    /// Attempts an oid-bound push right after a clean verified commit using the pre-captured target.
-    fn push_after_commit(
-        &self,
-        oid: &GitObjectId,
-        target_result: Result<(String, String), kode_git::GitError>,
-    ) -> CommitExecution {
-        let Some(repo) = self.git.repo() else {
-            return CommitExecution::CommittedPushPending {
-                oid: oid.clone(),
-                remote: "origin".to_owned(),
-                branch: self.git.branch().to_owned(),
-                reason: tr("git-repo-unavailable"),
-                rejected: false,
-            };
+    /// Starts the full verified commit (+ optional oid-bound push) on a background worker.
+    ///
+    /// Re-verifies index/status against the reviewed snapshot off the UI thread (E0-014) so the
+    /// 1501ms UI block disappears; the outcome is delivered through `poll_commit_completion`.
+    pub(crate) fn begin_commit_async(
+        &mut self,
+        message: String,
+        amend: bool,
+        push_mode: CommitPushMode,
+    ) -> Result<(), String> {
+        let Some(reviewed) = self.git.reviewed_preflight().cloned() else {
+            self.refresh_git_state();
+            return Err(
+                "no reviewed commit snapshot is available; refresh and review before committing"
+                    .to_owned(),
+            );
         };
-        let (remote, branch) = match target_result {
-            Ok(target) => target,
-            Err(error) => {
-                return CommitExecution::CommittedPushPending {
-                    oid: oid.clone(),
-                    remote: "origin".to_owned(),
-                    branch: self.git.branch().to_owned(),
-                    reason: error.to_string(),
-                    rejected: false,
-                };
-            }
-        };
-        match push_commit_oid(repo, oid, &remote, &branch) {
-            Ok(PushOutcome::Pushed { .. }) => CommitExecution::Committed {
-                oid: oid.clone(),
-                pushed: true,
-            },
-            Ok(PushOutcome::Rejected { reason, .. }) => CommitExecution::CommittedPushPending {
-                oid: oid.clone(),
-                remote,
-                branch,
-                reason,
-                rejected: true,
-            },
-            Ok(PushOutcome::Failed { reason, .. }) => CommitExecution::CommittedPushPending {
-                oid: oid.clone(),
-                remote,
-                branch,
-                reason,
-                rejected: false,
-            },
-            Err(error) => CommitExecution::CommittedPushPending {
-                oid: oid.clone(),
-                remote,
-                branch,
-                reason: error.to_string(),
-                rejected: false,
-            },
-            _ => CommitExecution::CommittedPushPending {
-                oid: oid.clone(),
-                remote,
-                branch,
-                reason: "push returned an unknown outcome".to_owned(),
-                rejected: false,
-            },
+        if !amend && self.git.staged_entry_count() == 0 {
+            self.refresh_git_state();
+            return Err("no staged changes to commit".to_owned());
         }
+        let root = {
+            let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
+            repo.worktree_dir().to_path_buf()
+        };
+        let branch = self.git.branch().to_owned();
+        let allow_hooks = self.git_allow_repository_hooks;
+        let wake = self.wake.clone();
+        let job_message = message.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("kode-git-commit".to_owned())
+            .spawn(move || {
+                let outcome = (|| -> Result<CommitExecution, String> {
+                    let repo = kode_git::GitCliRepo::open(&root)
+                        .map_err(|err| format!("Git repository open failed: {err}"))?;
+                    let mode = if amend {
+                        CommitMode::Amend
+                    } else {
+                        CommitMode::Create
+                    };
+                    execute_commit_against(
+                        &repo,
+                        &reviewed,
+                        &message,
+                        mode,
+                        push_mode,
+                        allow_hooks,
+                        &branch,
+                    )
+                })();
+                let payload = CommitJobOutcome {
+                    message: job_message,
+                    result: outcome.map(to_job_result),
+                };
+                let _ = tx.send(payload);
+                if let Some(handle) = wake.as_ref() {
+                    handle.notify();
+                }
+            })
+            .map_err(|err| format!("failed to spawn commit worker: {err}"))?;
+        self.git.install_commit_job(rx);
+        Ok(())
+    }
+
+    /// Non-blockingly drains a completed background commit and re-syncs the Git projection.
+    pub(crate) fn poll_commit_completion(&mut self) -> Option<CommitJobOutcome> {
+        if !self.git.is_committing() {
+            return None;
+        }
+        let outcome = self.git.poll_commit_job();
+        if outcome.is_some() {
+            self.git_refresh_dirty = true;
+            if self.git.has_repo() {
+                let wake = self.wake.clone();
+                let _ = self.git.request_async_refresh(move || {
+                    if let Some(handle) = wake.as_ref() {
+                        handle.notify();
+                    }
+                });
+            }
+        }
+        outcome
     }
 
     /// Retries pushing the exact already-created commit OID without creating another commit.

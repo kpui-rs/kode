@@ -141,7 +141,7 @@ impl KodeWorkbench {
             self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
         }
         if sync_git {
-            self.refresh_git_document(document_id);
+            self.schedule_git_refresh(document_id);
         } else {
             self.git_refresh_dirty = true;
         }

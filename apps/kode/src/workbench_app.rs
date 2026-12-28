@@ -148,10 +148,10 @@ impl Application for WorkbenchApp {
         if let Ok(mut controller) = self.controller.try_borrow_mut() {
             state.shell.settings.lsp_status_label = controller.lsp_status_label();
             let _ = controller.restore_default_session(&mut state.shell, &mut state.w10);
+            controller.auto_load_restored_git_log(state.shell.bottom.active == shell_state::PanelId::Git);
         }
         ValueState(state)
     }
-
     /// Registers both literal theme sets and every closure-free interactive route.
     fn register(
         &mut self,
@@ -311,7 +311,8 @@ impl Application for WorkbenchApp {
         );
         let heights_changed = state.0.controller.try_borrow_mut().is_ok_and(|mut c| c.sync_pane_heights_from_ctx(ctx));
         self.pending_capture = capture;
-        rebuild || heights_changed || recovered || notice.is_some() || expired
+        let commit_applied = controller::git_commit::apply_pending_commit(&mut state.0);
+        rebuild || heights_changed || recovered || notice.is_some() || expired || commit_applied
     }
 
     /// Publishes explicit pointer capture requests computed by `on_platform_event_with_ctx`.
