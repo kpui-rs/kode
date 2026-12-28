@@ -27,8 +27,13 @@ pub(super) fn handle_pointer_lifecycle(state: &mut WorkbenchState, event: &Platf
         PlatformEvent::PointerMoved { position, .. } => {
             state.shell.w6.last_pointer_pos = Some(*position);
         }
-        PlatformEvent::PointerLeft { .. }
-        | PlatformEvent::PointerCaptureLost { .. }
+        PlatformEvent::PointerLeft { .. } if !state.shell.w6.editor_dragging => {
+            // Capture survives leaving the window; preserve the drag pointer position until release.
+            state.shell.w6.last_pointer_pos = None;
+            state.shell.w6.last_scroll_region = None;
+        }
+        PlatformEvent::PointerLeft { .. } => {}
+        PlatformEvent::PointerCaptureLost { .. }
         | PlatformEvent::Focused { focused: false, .. } => {
             state.shell.w6.last_pointer_pos = None;
             state.shell.w6.last_scroll_region = None;
@@ -84,7 +89,9 @@ pub(super) fn handle_wheel_delta_with_ctx(
         window: state.window_id,
         delta: Point::new(Px(0.0), Px(delta_y)),
     };
-    if let Some(handled) = super::overlay_dispatch::try_handle_topmost_overlay(state, &overlay_wheel) {
+    if let Some(handled) =
+        super::overlay_dispatch::try_handle_topmost_overlay(state, &overlay_wheel)
+    {
         return handled;
     }
     let Some(delta) = wheel_delta_to_lines(delta_y) else {
@@ -141,7 +148,9 @@ pub(super) fn handle_wheel_scroll(state: &mut WorkbenchState, delta: i64) -> boo
         window: state.window_id,
         delta: Point::new(Px(0.0), Px(-(delta as f32) * 40.0)),
     };
-    if let Some(handled) = super::overlay_dispatch::try_handle_topmost_overlay(state, &overlay_wheel) {
+    if let Some(handled) =
+        super::overlay_dispatch::try_handle_topmost_overlay(state, &overlay_wheel)
+    {
         return handled;
     }
     let (diff_active, has_preview) = match state.controller.try_borrow() {
@@ -284,16 +293,23 @@ fn dispatch_wheel(
             if ctx.preview_active {
                 controller.scroll_active_preview_vertical(ctx.delta)
             } else {
-                let changed = controller.scroll_active_vertical(ctx.delta);
+                let visible = controller.visible_lines_count().max(1);
+                let (changed, sub) = controller.scroll_active_by_lines(ctx.delta as f64, visible);
                 shell.editor_scroll_line = controller.active_view_state().scroll_line;
+                shell.w6.editor_scroll_sub_line_px = sub;
                 changed
             }
         }
         ScrollRegion::LeftDock(panel)
         | ScrollRegion::RightDock(panel)
-        | ScrollRegion::BottomOther(panel) => {
-            scroll_panel(shell, controller, panel, ctx.visible_rows, ctx.delta, ctx.diff_active)
-        }
+        | ScrollRegion::BottomOther(panel) => scroll_panel(
+            shell,
+            controller,
+            panel,
+            ctx.visible_rows,
+            ctx.delta,
+            ctx.diff_active,
+        ),
         ScrollRegion::BottomGitRefs => {
             let total = crate::workbench_app::emit::bottom::git_log::refs_row_count(
                 &controller.git_log().git_log_projection().refs,
@@ -338,11 +354,14 @@ fn scroll_panel(
             let total = controller.explorer_total_rows(shell.w6.active_explorer_filter());
             let drawer = shell.drawer_mode_with_diff(shell.viewport_height, diff_active);
             let visible = crate::explorer::viewport::visible_rows(
-                controller.pane_heights(), shell.viewport_height, drawer, diff_active,
+                controller.pane_heights(),
+                shell.viewport_height,
+                drawer,
+                diff_active,
                 shell.w6.explorer_filter_open,
             );
             PaneScrollOffsets::step(&mut shell.w6.scroll.explorer, delta, total, visible)
-        },
+        }
         PanelId::Search => PaneScrollOffsets::step(
             &mut shell.w6.scroll.search,
             delta,

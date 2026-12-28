@@ -18,11 +18,13 @@ pub(super) enum SelectionMode {
 }
 
 /// Authoritative cursor and scroll offsets retained independently per `ViewId`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ViewCursorState {
     pub(crate) offset: u64,
     pub(crate) selection_anchor: Option<u64>,
     pub(crate) scroll_line: u64,
+    /// Sub-line pixel offset in `[0, row_height)`; owned with `scroll_line` as one scroll value.
+    pub(crate) scroll_sub_line_px: f64,
     pub(crate) scroll_col: usize,
     pub(crate) preferred_col: Option<usize>,
 }

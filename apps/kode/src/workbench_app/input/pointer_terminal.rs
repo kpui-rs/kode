@@ -53,8 +53,7 @@ pub(super) fn handle_terminal_chord(
         controller.terminal_slot_mut().open_find_with_query(query);
         return Some(true);
     }
-    if exact == super::MOD_CONTROL
-        && (virtual_key == super::VK_UP || virtual_key == super::VK_DOWN)
+    if exact == super::MOD_CONTROL && (virtual_key == super::VK_UP || virtual_key == super::VK_DOWN)
     {
         let mut controller = state.controller.try_borrow_mut().ok()?;
         let jumped = if virtual_key == super::VK_UP {
@@ -86,11 +85,7 @@ pub(super) fn handle_terminal_chord(
     }
     let outcome = {
         let mut controller = state.controller.try_borrow_mut().ok()?;
-        super::terminal::handle_terminal_key(
-            controller.terminal_slot_mut(),
-            virtual_key,
-            modifiers,
-        )
+        super::terminal::handle_terminal_key(controller.terminal_slot_mut(), virtual_key, modifiers)
     };
     match outcome {
         super::terminal::TerminalKeyOutcome::Unhandled => None,
@@ -129,19 +124,15 @@ pub(super) fn try_open_terminal_link(
     let hit_byte = ctx
         .text_hit_test(LocalNodeKey::semantic(row_key.child(2)), pt)
         .map(|caret| caret.byte_offset());
-    let action = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| {
-            let slot = c.terminal_slot();
-            let byte_offset = hit_byte.unwrap_or_else(|| {
-                let screen = slot.screen_view(visible_rows);
-                let line = screen.lines.get(row_idx).map_or("", String::as_str);
-                terminal_col_to_byte(line, fallback_col)
-            });
-            slot.resolve_link_at(row_idx, byte_offset, visible_rows)
+    let action = state.controller.try_borrow().ok().and_then(|c| {
+        let slot = c.terminal_slot();
+        let byte_offset = hit_byte.unwrap_or_else(|| {
+            let screen = slot.screen_view(visible_rows);
+            let line = screen.lines.get(row_idx).map_or("", String::as_str);
+            terminal_col_to_byte(line, fallback_col)
         });
+        slot.resolve_link_at(row_idx, byte_offset, visible_rows)
+    });
     match action {
         Some(ResolvedLinkAction::OpenUrl(url)) => {
             let _ = open_safe_url(&url);
@@ -167,6 +158,76 @@ pub(super) fn try_open_terminal_link(
         }
         None => false,
     }
+}
+
+/// Resolves a window-logical pointer position inside the visible terminal grid.
+pub(super) fn resolve_terminal_hit(
+    state: &WorkbenchState,
+    ctx: &EventCtx<'_>,
+    pt: Point<Px>,
+) -> Option<(usize, usize, usize)> {
+    let diff = super::diff_toolbar_active(state);
+    if !state
+        .shell
+        .is_panel_effectively_visible(PanelId::Terminal, diff)
+    {
+        return None;
+    }
+    let grid_bounds = ctx.node_bounds(LocalNodeKey::semantic(TERMINAL_GRID_KEY))?;
+    if pt.x.0 < grid_bounds.origin.x.0
+        || pt.x.0 >= grid_bounds.origin.x.0 + grid_bounds.size.width.0
+        || pt.y.0 < grid_bounds.origin.y.0
+        || pt.y.0 >= grid_bounds.origin.y.0 + grid_bounds.size.height.0
+    {
+        return None;
+    }
+    let visible_rows = super::super::emit::bottom::MAX_TERMINAL_VISIBLE_ROWS;
+    let term_rows = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map_or(visible_rows, |c| {
+            c.terminal_visible_rows().clamp(1, visible_rows)
+        });
+    for row_idx in 0..term_rows {
+        let row_key = TERMINAL_GRID_KEY.child(TERMINAL_ROW_KEY_BASE.saturating_add(row_idx as u64));
+        let Some(row_bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key)) else {
+            break;
+        };
+        if pt.y.0 >= row_bounds.origin.y.0
+            && pt.y.0 < row_bounds.origin.y.0 + row_bounds.size.height.0
+        {
+            let text_key = LocalNodeKey::semantic(row_key.child(2));
+            let cell_w = crate::workbench_app::font_metrics::mono_cell_width_px(
+                crate::workbench_app::chrome::tokens::CODE_FONT,
+            );
+            let (col, max_rows) = state.controller.try_borrow().ok().map_or(
+                (
+                    ((pt.x.0 - row_bounds.origin.x.0).max(0.0) / cell_w).floor() as usize,
+                    term_rows,
+                ),
+                |c| {
+                    let screen = c.terminal_slot().screen_view(term_rows);
+                    let row_text = screen.lines.get(row_idx).map_or("", String::as_str);
+                    let cell_col = ctx
+                        .text_hit_test(text_key, pt)
+                        .map(|caret| {
+                            crate::workbench_app::terminal::byte_offset_to_cell_col(
+                                row_text,
+                                caret.byte_offset(),
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            let rel_x = (pt.x.0 - row_bounds.origin.x.0).max(0.0);
+                            (rel_x / cell_w).floor() as usize
+                        });
+                    (cell_col, term_rows)
+                },
+            );
+            return Some((row_idx, col, max_rows));
+        }
+    }
+    None
 }
 
 /// Opens the editor right-click context menu when secondary-clicking inside the editor surface.
@@ -214,17 +275,18 @@ mod tests {
     use kpui::prelude::{Px, Size};
     use kpui::types::WindowId;
 
-    use kode_core::WorkbenchSettings;
-    use kode_terminal::driver::TerminalTransport;
     use crate::fixture::create_workbench_runtime;
     use crate::workbench_app::messages::WorkbenchMsg;
     use crate::workbench_app::shell_state::PanelId;
+    use kode_core::WorkbenchSettings;
+    use kode_terminal::driver::TerminalTransport;
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
     fn temp_dir(label: &str) -> PathBuf {
         let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("kode-p79b-{label}-{}-{seq}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("kode-p79b-{label}-{}-{seq}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap_or_else(|e| panic!("mkdir: {e}"));
         dir
@@ -232,16 +294,13 @@ mod tests {
 
     fn verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1(label: &str, eol: &str) {
         let dir = temp_dir(label);
-        let content = format!("pub fn a() {{}}{eol}pub fn b() {{}}{eol}pub fn target_line_3() {{}}{eol}");
+        let content =
+            format!("pub fn a() {{}}{eol}pub fn b() {{}}{eol}pub fn target_line_3() {{}}{eol}");
         fs::write(dir.join("src/lib.rs"), content).unwrap_or_else(|e| panic!("write lib.rs: {e}"));
         let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
-        let mut session = create_workbench_runtime(
-            &WorkbenchSettings::default(),
-            host,
-            &dir,
-            WindowId::INVALID,
-        )
-        .unwrap_or_else(|e| panic!("runtime init: {e}"));
+        let mut session =
+            create_workbench_runtime(&WorkbenchSettings::default(), host, &dir, WindowId::INVALID)
+                .unwrap_or_else(|e| panic!("runtime init: {e}"));
         session
             .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
             .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
@@ -262,7 +321,10 @@ mod tests {
                 .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
                 .collect();
             assert!(delta.push_dirty_row(0, &cells));
-            assert!(c.terminal_slot_mut().apply_mirror_delta_for_test(id, true, &delta));
+            assert!(
+                c.terminal_slot_mut()
+                    .apply_mirror_delta_for_test(id, true, &delta)
+            );
         }
         let byte_off = super::terminal_col_to_byte("src/lib.rs:3:1", 4);
         assert_eq!(byte_off, 4);
@@ -279,8 +341,19 @@ mod tests {
                 col: 1,
             })
         );
-        if let Some(super::ResolvedLinkAction::OpenFile { relative_path, line, col }) = link {
-            assert!(session.controller.borrow_mut().open_file_at(&relative_path, line, col).is_ok());
+        if let Some(super::ResolvedLinkAction::OpenFile {
+            relative_path,
+            line,
+            col,
+        }) = link
+        {
+            assert!(
+                session
+                    .controller
+                    .borrow_mut()
+                    .open_file_at(&relative_path, line, col)
+                    .is_ok()
+            );
         }
         let (ln, col_byte) = session
             .controller

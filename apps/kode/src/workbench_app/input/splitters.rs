@@ -7,6 +7,8 @@ mod styles;
 
 pub(crate) use self::styles::SplitterStyles;
 
+use std::time::{Duration, Instant};
+
 use kpui::prelude::{
     CaptureRequest, EventCtx, LayoutOverride, LayoutOverrideFlags, LocalNodeKey, NodeKey, Point,
     Px, Rect,
@@ -27,6 +29,11 @@ use crate::workbench_app::shell_state::{
 pub(crate) use crate::workbench_app::chrome::tokens::{
     MIN_EDITOR_LINES, SPLITTER_GRAB_SLOP_PX, SPLITTER_HIT_PX, SPLITTER_LINE_PX,
 };
+
+/// Generous invisible splitter hit-zone half-width; catches pointer events before siblings.
+const SPLITTER_EFFECTIVE_HIT_SLOP_PX: f32 = SPLITTER_GRAB_SLOP_PX + 2.0;
+/// Maximum interval between two splitter presses that counts as a double-click reset.
+const SPLITTER_DOUBLE_CLICK_MS: u64 = 500;
 
 /// Resizable pane boundary owned by the workbench splitter controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -94,25 +101,38 @@ struct ActiveSplitterDrag {
     start_prefs: PersistedLayoutPrefs,
     latest_prefs: PersistedLayoutPrefs,
     dirty: bool,
+    reset_defaults: bool,
 }
 
 /// Pure drag state machine managing committed-node hit testing, capture, clamping, and commit.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SplitterDragState {
     active: Option<ActiveSplitterDrag>,
+    last_click: Option<(SplitterId, Instant)>,
+    pending_reset: Option<PersistedLayoutPrefs>,
 }
 
 impl SplitterDragState {
     /// Creates an idle splitter drag state.
     #[must_use]
     pub(crate) const fn new() -> Self {
-        Self { active: None }
+        Self {
+            active: None,
+            last_click: None,
+            pending_reset: None,
+        }
     }
 
     /// Returns the currently dragged splitter boundary, if any.
     #[must_use]
     pub(crate) fn active_drag(&self) -> Option<SplitterId> {
         self.active.map(|drag| drag.id)
+    }
+
+    /// Consumes a pending default-size reset discovered on a double-click press.
+    #[must_use]
+    pub(crate) fn take_pending_reset(&mut self) -> Option<PersistedLayoutPrefs> {
+        self.pending_reset.take()
     }
 
     /// Hit-tests all committed splitter handle nodes directly against KPUI's layout bounds.
@@ -128,6 +148,9 @@ impl SplitterDragState {
     }
 
     /// Captures the pointer and records the anchor prefs when starting a splitter drag.
+    ///
+    /// A second press on the same boundary within the OS double-click interval resets only that
+    /// boundary to its default size while preserving every other layout preference.
     pub(crate) fn begin_drag(
         &mut self,
         id: SplitterId,
@@ -135,12 +158,27 @@ impl SplitterDragState {
         prefs: PersistedLayoutPrefs,
     ) -> CaptureRequest {
         let sanitized = prefs.sanitized();
+        let now = Instant::now();
+        let double_click = self.last_click.is_some_and(|(last_id, at)| {
+            last_id == id
+                && now.saturating_duration_since(at)
+                    <= Duration::from_millis(SPLITTER_DOUBLE_CLICK_MS)
+        });
+        self.last_click = Some((id, now));
+        let (start, reset_defaults) = if double_click {
+            let reset = default_prefs_for_splitter(id, sanitized);
+            self.pending_reset = Some(reset);
+            (reset, true)
+        } else {
+            (sanitized, false)
+        };
         self.active = Some(ActiveSplitterDrag {
             id,
             start_point: point,
-            start_prefs: sanitized,
-            latest_prefs: sanitized,
-            dirty: false,
+            start_prefs: start,
+            latest_prefs: start,
+            dirty: reset_defaults && start != sanitized,
+            reset_defaults,
         });
         CaptureRequest::Start
     }
@@ -167,7 +205,7 @@ impl SplitterDragState {
             return None;
         }
         drag.latest_prefs = next;
-        drag.dirty = !prefs_nearly_equal(next, drag.start_prefs);
+        drag.dirty = !prefs_nearly_equal(next, drag.start_prefs) || drag.reset_defaults;
         Some(next)
     }
 
@@ -176,12 +214,16 @@ impl SplitterDragState {
         let Some(drag) = self.active.take() else {
             return (CaptureRequest::Keep, None);
         };
+        if drag.dirty || drag.reset_defaults {
+            self.last_click = None;
+        }
         let to_persist = drag.dirty.then_some(drag.latest_prefs);
         (CaptureRequest::Release, to_persist)
     }
 
     /// Cancels an active drag without requesting JSONC persistence.
     pub(crate) fn cancel_drag(&mut self) -> CaptureRequest {
+        self.pending_reset = None;
         if self.active.take().is_some() {
             CaptureRequest::Release
         } else {
@@ -299,16 +341,34 @@ pub(crate) fn layout_override_fixed_h(px: f32) -> Option<LayoutOverride> {
 
 fn rect_contains_with_slop(rect: Rect<Px>, id: SplitterId, point: Point<Px>) -> bool {
     let (slop_x, slop_y) = match id {
-        SplitterId::BottomDrawer => (0.0, SPLITTER_GRAB_SLOP_PX),
+        SplitterId::BottomDrawer => (0.0, SPLITTER_EFFECTIVE_HIT_SLOP_PX),
         SplitterId::LeftDock
         | SplitterId::RightDock
         | SplitterId::GitRefs
-        | SplitterId::GitDetails => (SPLITTER_GRAB_SLOP_PX, 0.0),
+        | SplitterId::GitDetails => (SPLITTER_EFFECTIVE_HIT_SLOP_PX, 0.0),
     };
     point.x.0 >= rect.origin.x.0 - slop_x
         && point.x.0 < rect.origin.x.0 + rect.size.width.0 + slop_x
         && point.y.0 >= rect.origin.y.0 - slop_y
         && point.y.0 < rect.origin.y.0 + rect.size.height.0 + slop_y
+}
+
+/// Replaces only the dragged splitter's dimension with its persistent default.
+fn default_prefs_for_splitter(
+    id: SplitterId,
+    mut current: PersistedLayoutPrefs,
+) -> PersistedLayoutPrefs {
+    let defaults = PersistedLayoutPrefs::default();
+    match id {
+        SplitterId::LeftDock => current.left_dock_width_px = defaults.left_dock_width_px,
+        SplitterId::RightDock => current.right_dock_width_px = defaults.right_dock_width_px,
+        SplitterId::BottomDrawer => {
+            current.bottom_drawer_height_px = defaults.bottom_drawer_height_px;
+        }
+        SplitterId::GitRefs => current.git_refs_width_px = defaults.git_refs_width_px,
+        SplitterId::GitDetails => current.git_details_width_px = defaults.git_details_width_px,
+    }
+    current.sanitized()
 }
 
 #[cfg(test)]

@@ -19,6 +19,37 @@ fn desktop_constraints() -> SplitterDragConstraints {
 }
 
 #[test]
+fn double_click_resets_only_the_target_splitter_to_its_default() {
+    let defaults = PersistedLayoutPrefs::default();
+    let mut custom = defaults;
+    custom.left_dock_width_px = defaults.left_dock_width_px + 40.0;
+    custom.right_dock_width_px = defaults.right_dock_width_px + 30.0;
+    let custom = custom.sanitized();
+    let point = Point::new(Px(300.0), Px(200.0));
+    let mut state = SplitterDragState::new();
+
+    let _ = state.begin_drag(SplitterId::LeftDock, point, custom);
+    let _ = state.end_drag();
+    let _ = state.begin_drag(SplitterId::LeftDock, point, custom);
+    let reset = state
+        .take_pending_reset()
+        .unwrap_or_else(|| panic!("double click must schedule a default-size reset"));
+    assert_eq!(reset.left_dock_width_px, defaults.left_dock_width_px);
+    assert_eq!(reset.right_dock_width_px, custom.right_dock_width_px);
+    assert!(
+        state.take_pending_reset().is_none(),
+        "reset payload is consumed once"
+    );
+    let _ = state.end_drag();
+
+    // A different boundary pressed inside the interval is a fresh drag, not a reset.
+    let _ = state.begin_drag(SplitterId::RightDock, point, custom);
+    assert!(state.take_pending_reset().is_none());
+    assert_eq!(state.active_drag(), Some(SplitterId::RightDock));
+    let _ = state.cancel_drag();
+}
+
+#[test]
 fn drag_clamps_keep_center_editor_and_bottom_drawer_usable() {
     let prefs = PersistedLayoutPrefs::default();
     let mut constraints = desktop_constraints();
@@ -187,11 +218,23 @@ fn splitter_hit_styles_emit_resize_cursors_and_generous_hit_band() {
         origin: Point::new(Px(260.0), Px(40.0)),
         size: kpui::types::Size::new(Px(SPLITTER_HIT_PX), Px(600.0)),
     };
-    assert!(rect_contains_with_slop(left_rect, SplitterId::LeftDock, Point::new(Px(255.0), Px(120.0))));
-    assert!(rect_contains_with_slop(left_rect, SplitterId::RightDock, Point::new(Px(269.0), Px(120.0))));
+    assert!(rect_contains_with_slop(
+        left_rect,
+        SplitterId::LeftDock,
+        Point::new(Px(255.0), Px(120.0))
+    ));
+    assert!(rect_contains_with_slop(
+        left_rect,
+        SplitterId::RightDock,
+        Point::new(Px(269.0), Px(120.0))
+    ));
     let bottom_rect = Rect {
         origin: Point::new(Px(40.0), Px(500.0)),
         size: kpui::types::Size::new(Px(900.0), Px(SPLITTER_HIT_PX)),
     };
-    assert!(rect_contains_with_slop(bottom_rect, SplitterId::BottomDrawer, Point::new(Px(200.0), Px(507.0))));
+    assert!(rect_contains_with_slop(
+        bottom_rect,
+        SplitterId::BottomDrawer,
+        Point::new(Px(200.0), Px(507.0))
+    ));
 }

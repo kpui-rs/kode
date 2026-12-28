@@ -22,7 +22,7 @@ use super::mouse_modes::{
     ColumnSelectionState, MoveTextDragState, apply_column_selection_to_state,
     commit_move_text_drag, compute_edge_scroll_lines, drag_scroll_speed_lps,
 };
-use super::session::{PointerModKeys, try_p7_primary_down};
+use super::session::{PointerModKeys, try_p7_pointer_up, try_p7_primary_down};
 use super::wheel_inertia::{WheelInertiaState, smooth_wheel_delta_px};
 use super::{EditorClickKind, EditorPointerTarget, PointerSelectionState};
 use crate::workbench_app::controller::KodeWorkbench;
@@ -36,7 +36,8 @@ fn temp_state(tag: &str, body: &str) -> (PathBuf, WorkbenchState) {
     fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
     fs::write(dir.join("doc.txt"), body).unwrap_or_else(|e| panic!("write failed: {e}"));
     let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb failed: {e}"));
-    wb.open_file("doc.txt").unwrap_or_else(|e| panic!("open failed: {e}"));
+    wb.open_file("doc.txt")
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
     let state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
     (dir, state)
 }
@@ -58,7 +59,7 @@ fn cjk_word_segmentation_splits_on_particles_and_preserves_ascii() {
 }
 
 #[test]
-fn ctrl_click_toggles_multi_cursors_and_respects_primary() {
+fn ctrl_click_routes_lsp_definition_without_multi_cursor() {
     let (dir, mut state) = temp_state("ctrl", "alpha\nbeta\ngamma\n");
     let mut ptr = PointerSelectionState::new();
     state.controller.borrow_mut().place_cursor_at_byte(0, false);
@@ -81,22 +82,51 @@ fn ctrl_click_toggles_multi_cursors_and_respects_primary() {
         },
     );
     assert_eq!(cap, Some(CaptureRequest::Keep));
+    assert!(state.shell.w6.editor_extra_carets.is_empty());
+    assert!(state.shell.w6.multi_cursor_count <= 1);
+    assert_eq!(state.controller.borrow().active_view_state().offset, 6);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn alt_click_toggles_multi_cursors_and_respects_primary() {
+    let (dir, mut state) = temp_state("alt", "alpha\nbeta\ngamma\n");
+    let mut ptr = PointerSelectionState::new();
+    state.controller.borrow_mut().place_cursor_at_byte(0, false);
+    let alt = PointerModKeys {
+        shift: false,
+        ctrl: false,
+        alt: true,
+    };
+    let target = EditorPointerTarget::CodeLine {
+        line_number: 2,
+        byte_in_line: Some(0),
+        rel_x_px: None,
+        seg_idx: 0,
+    };
+    assert_eq!(
+        try_p7_primary_down(
+            &mut state,
+            &mut ptr,
+            1000,
+            Point::new(Px(10.0), Px(30.0)),
+            alt,
+            target
+        ),
+        Some(CaptureRequest::Start)
+    );
     assert_eq!(state.shell.w6.editor_extra_carets, vec![6]);
     assert_eq!(state.shell.w6.multi_cursor_count, 2);
+    let _ = try_p7_pointer_up(&mut state, &mut ptr, false);
 
-    // Ctrl+Click again on same offset removes secondary caret.
+    // Alt+Click again on same offset removes secondary caret.
     let _ = try_p7_primary_down(
         &mut state,
         &mut ptr,
         1200,
         Point::new(Px(10.0), Px(30.0)),
-        ctrl,
-        EditorPointerTarget::CodeLine {
-            line_number: 2,
-            byte_in_line: Some(0),
-            rel_x_px: None,
-            seg_idx: 0,
-        },
+        alt,
+        target,
     );
     assert!(state.shell.w6.editor_extra_carets.is_empty());
     assert_eq!(state.shell.w6.multi_cursor_count, 1);
@@ -116,7 +146,11 @@ fn alt_drag_column_selection_projects_rectangular_carets() {
     apply_column_selection_to_state(&mut state, col);
     assert_eq!(state.shell.w6.multi_cursor_count, 3);
     assert_eq!(
-        state.controller.borrow().active_view_state().selection_range(),
+        state
+            .controller
+            .borrow()
+            .active_view_state()
+            .selection_range(),
         Some((10 + 2, 10 + 5)) // "345" on line 3
     );
     // Line 1 ends at col 5 (byte 5); short line 2 clamps at byte 7+2=9.
@@ -135,7 +169,14 @@ fn move_text_drag_handles_click_move_copy_and_cancel() {
     let click_only = MoveTextDragState::begin(Point::new(Px(10.0), Px(10.0)), 2, 0, 5);
     commit_move_text_drag(&mut state, click_only, false);
     assert_eq!(state.controller.borrow().active_view_state().offset, 2);
-    assert!(state.controller.borrow().active_view_state().selection_range().is_none());
+    assert!(
+        state
+            .controller
+            .borrow()
+            .active_view_state()
+            .selection_range()
+            .is_none()
+    );
 
     // Move "hello" forward past "world" (drop at byte 11) in ONE atomic Undo step.
     state.controller.borrow_mut().select_byte_range(0, 5);
@@ -143,12 +184,20 @@ fn move_text_drag_handles_click_move_copy_and_cancel() {
     assert!(mv.update(Point::new(Px(100.0), Px(10.0)), 11));
     commit_move_text_drag(&mut state, mv, false);
     assert_eq!(
-        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        state
+            .controller
+            .borrow()
+            .active_buffer_text()
+            .unwrap_or_default(),
         " worldhello test\n"
     );
     let _ = state.controller.borrow_mut().undo_active();
     assert_eq!(
-        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        state
+            .controller
+            .borrow()
+            .active_buffer_text()
+            .unwrap_or_default(),
         "hello world test\n"
     );
 
@@ -158,7 +207,11 @@ fn move_text_drag_handles_click_move_copy_and_cancel() {
     assert!(cp.update(Point::new(Px(120.0), Px(10.0)), 16));
     commit_move_text_drag(&mut state, cp, true);
     assert_eq!(
-        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        state
+            .controller
+            .borrow()
+            .active_buffer_text()
+            .unwrap_or_default(),
         "hello world testhello\n"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -169,10 +222,13 @@ fn winc_edge_scroll_ramp_and_wheel_inertia_behave_smoothly() {
     assert_eq!(drag_scroll_speed_lps(0.0), 0.0);
     assert!((drag_scroll_speed_lps(1.0) - 12.0).abs() < 0.01);
     assert_eq!(drag_scroll_speed_lps(100.0), 120.0);
-    let up = compute_edge_scroll_lines(2.0, 0.0, 300.0, 24.0, 22.0, 100);
-    let down = compute_edge_scroll_lines(298.0, 0.0, 300.0, 24.0, 22.0, 100);
+    let up = compute_edge_scroll_lines(-2.0, 0.0, 300.0, 24.0, 22.0, 100);
+    let down = compute_edge_scroll_lines(302.0, 0.0, 300.0, 24.0, 22.0, 100);
     assert!(up < 0.0 && down > 0.0);
-    assert_eq!(compute_edge_scroll_lines(150.0, 0.0, 300.0, 24.0, 22.0, 100), 0.0);
+    assert_eq!(
+        compute_edge_scroll_lines(150.0, 0.0, 300.0, 24.0, 22.0, 100),
+        0.0
+    );
 
     // Precision touchpad delta preserves sub-pixel fraction without snapping to a full 22px row.
     let sub_px = smooth_wheel_delta_px(-6.0, 22.0);

@@ -28,6 +28,9 @@ impl KodeWorkbench {
                 .unwrap_or(0);
             let max_scroll = tab.buffer().line_count().saturating_sub(1);
             state.scroll_line = state.scroll_line.min(max_scroll);
+            if !state.scroll_sub_line_px.is_finite() || state.scroll_sub_line_px < 0.0 {
+                state.scroll_sub_line_px = 0.0;
+            }
         } else {
             state = ViewCursorState::default();
         }
@@ -186,27 +189,21 @@ impl KodeWorkbench {
         }
     }
 
-    /// Scrolls the active view vertically by `delta` lines within document bounds.
+    /// Scrolls the active view vertically by `delta` lines within document bounds using the
+    /// unified `scroll_line + scroll_sub_line_px` value (preserving any sub-line offset).
+    #[cfg(test)]
     pub(crate) fn scroll_active_vertical(&mut self, delta: i64) -> bool {
-        let Some(view_id) = self.registry.active_view() else {
+        if delta == 0 {
             return false;
-        };
-        let max_scroll = self.active_line_count().saturating_sub(1);
-        let mut state = self.active_view_state();
-        let previous = state.scroll_line;
-        state.scroll_line = if delta < 0 {
-            state
-                .scroll_line
-                .saturating_sub(delta.unsigned_abs())
-                .min(max_scroll)
-        } else {
-            state
-                .scroll_line
-                .saturating_add(delta as u64)
-                .min(max_scroll)
-        };
-        self.view_states.insert(view_id, state);
-        state.scroll_line != previous
+        }
+        let state = self.active_view_state();
+        let row_h = f64::from(self.editor_row_height_px());
+        let target_px = (state.scroll_line as f64) * row_h
+            + state.scroll_sub_line_px.max(0.0)
+            + (delta as f64) * row_h;
+        let visible = self.visible_lines.max(1);
+        let (changed, _) = self.scroll_active_to_top_px(target_px, visible, 0.0);
+        changed
     }
 
     /// Moves the active cursor on grapheme/CRLF boundaries, clearing any active selection.
@@ -441,13 +438,20 @@ fn scroll_into_view(
     let lines = visible_lines.max(1);
     let cols = visible_cols.max(8);
     let line_zero = line.saturating_sub(1);
+    let mut moved = false;
     if line_zero < state.scroll_line {
         state.scroll_line = line_zero;
+        moved = true;
     } else if line_zero >= state.scroll_line.saturating_add(lines) {
         state.scroll_line = line_zero
             .saturating_add(1)
             .saturating_sub(lines)
             .min(line_count.saturating_sub(1));
+        moved = true;
+    }
+    if moved {
+        // Line-aligned reveal uses the same unified scroll value and clears any sub-line residue.
+        state.scroll_sub_line_px = 0.0;
     }
     if grapheme_col_zero < state.scroll_col {
         state.scroll_col = grapheme_col_zero;

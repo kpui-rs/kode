@@ -117,6 +117,7 @@ pub(crate) fn handle_scrollbar_down(
                 track_origin_y_px: track_origin_y,
                 visible_lines,
             });
+            super::session::mark_capture_owner(state, pointer);
             Some(CaptureRequest::Start)
         }
         TrackClickOutcome::PageBack(target_px) | TrackClickOutcome::PageForward(target_px) => {
@@ -144,6 +145,9 @@ pub(crate) fn handle_scrollbar_move(
 /// Completes an active scrollbar thumb drag and releases pointer capture.
 pub(crate) fn handle_scrollbar_up(pointer: &mut PointerSelectionState) -> CaptureRequest {
     if pointer.scrollbar_drag.take().is_some() {
+        if !pointer.has_active_capture() {
+            pointer.capture_view_raw = None;
+        }
         CaptureRequest::Release
     } else {
         CaptureRequest::Keep

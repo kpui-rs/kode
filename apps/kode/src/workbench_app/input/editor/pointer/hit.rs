@@ -45,6 +45,9 @@ pub(crate) fn resolve_pointer_target(
                     {
                         return hit_within_row(ctx, pt, legacy, line_number, 0);
                     }
+                    // Lines hidden by a collapsed fold emit no row node; continue probing so
+                    // visible rows after the fold remain clickable.
+                    continue;
                 }
                 break;
             };
@@ -106,11 +109,14 @@ fn hit_within_row(
     let text_key = LocalNodeKey::semantic(row_key.child(4));
     if let Some(text_bounds) = ctx.node_bounds(text_key) {
         let rel_x_px = f64::from(pt.x.0 - text_bounds.origin.x.0).max(0.0);
-        let byte_in_line = if pt.x.0 >= text_bounds.origin.x.0 + text_bounds.size.width.0 {
-            Some(usize::MAX)
-        } else {
-            ctx.text_hit_test(text_key, pt).map(|c| c.byte_offset())
-        };
+        let has_laid_out_width = text_bounds.size.width.0 > 0.0;
+        let byte_in_line =
+            if has_laid_out_width && pt.x.0 >= text_bounds.origin.x.0 + text_bounds.size.width.0 {
+                Some(usize::MAX)
+            } else {
+                ctx.text_hit_test(text_key, pt)
+                    .map(|caret| caret.byte_offset())
+            };
         return EditorPointerTarget::CodeLine {
             line_number,
             byte_in_line,
@@ -154,7 +160,14 @@ pub(crate) fn resolve_doc_byte(
             match byte_in_line {
                 Some(usize::MAX) => Some(end),
                 Some(rel) => {
-                    let src_rel = unmap_selected_dot_offset(&controller, line_number, start, end, scroll_base, rel);
+                    let src_rel = unmap_selected_dot_offset(
+                        &controller,
+                        line_number,
+                        start,
+                        end,
+                        scroll_base,
+                        rel,
+                    );
                     Some(
                         start
                             .saturating_add(scroll_base as u64)
@@ -180,6 +193,7 @@ pub(crate) fn resolve_doc_byte(
                             rel_x,
                             metrics,
                         ) {
+                            // Fallback `row_byte_at_x` already includes the horizontal scroll slice.
                             return Some(start.saturating_add(rel as u64).min(end));
                         }
                     }

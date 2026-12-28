@@ -12,6 +12,7 @@ use kpui::prelude::{Point, Px};
 use crate::workbench_app::messages::WorkbenchState;
 
 /// Minimum pointer displacement before `Alt+Drag` or `MoveText` transitions into active drag.
+/// Matches the Windows OS drag threshold (`SM_CXDRAG`/`SM_CYDRAG` default `4px`).
 pub(crate) use crate::workbench_app::chrome::tokens::DOUBLE_CLICK_MAX_DRIFT_PX as DRAG_SLOP_PX;
 /// Maximum elapsed step clamped for edge auto-scroll ticks (`100ms`, matching Winc).
 pub(crate) const MAX_EDGE_SCROLL_ELAPSED_MS: u64 = 100;
@@ -126,13 +127,17 @@ pub(crate) fn drag_scroll_speed_lps(lines_past_edge: f32) -> f32 {
     (6.0 + 6.0 * lines_past_edge).min(120.0)
 }
 
-/// Computes fractional signed auto-scroll line delta for an elapsed tick near viewport edges.
+/// Computes fractional signed auto-scroll line delta for an elapsed tick past viewport edges.
+///
+/// Speed scales continuously with overshoot distance past the actual viewport edge (no dead
+/// margin inside the viewport and no per-frame quantization).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn compute_edge_scroll_lines(
     pointer_y: f32,
     viewport_top: f32,
     viewport_bottom: f32,
-    margin_px: f32,
+    _margin_px: f32,
     row_height_px: f32,
     elapsed_ms: u64,
 ) -> f64 {
@@ -143,10 +148,10 @@ pub(crate) fn compute_edge_scroll_lines(
     if dt_secs <= 0.0 {
         return 0.0;
     }
-    let (dir, past_px) = if pointer_y < viewport_top + margin_px {
-        (-1.0_f64, f64::from((viewport_top + margin_px - pointer_y).max(0.0)))
-    } else if pointer_y > viewport_bottom - margin_px {
-        (1.0_f64, f64::from((pointer_y - (viewport_bottom - margin_px)).max(0.0)))
+    let (dir, past_px) = if pointer_y < viewport_top {
+        (-1.0_f64, f64::from(viewport_top - pointer_y))
+    } else if pointer_y > viewport_bottom {
+        (1.0_f64, f64::from(pointer_y - viewport_bottom))
     } else {
         return 0.0;
     };
@@ -291,7 +296,5 @@ pub(crate) fn grapheme_col_to_byte(text: &str, col: usize) -> usize {
 pub(crate) fn byte_to_grapheme_col(text: &str, byte_offset: usize) -> usize {
     let bounds = kpui::types::text_span::compute_grapheme_boundaries(text);
     let clamped = byte_offset.min(text.len());
-    bounds
-        .partition_point(|&b| b <= clamped)
-        .saturating_sub(1)
+    bounds.partition_point(|&b| b <= clamped).saturating_sub(1)
 }

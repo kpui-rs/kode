@@ -27,8 +27,10 @@ const VK_ESCAPE: u32 = 0x1B;
 
 fn temp_workspace(label: &str, lines: usize) -> std::path::PathBuf {
     let seq = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir()
-        .join(format!("kode-w5-overlay-{label}-{}-{seq}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "kode-w5-overlay-{label}-{}-{seq}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
     let mut body = String::new();
@@ -64,16 +66,15 @@ fn state_with_200_lines_and_rows(label: &str) -> (WorkbenchState, std::path::Pat
     }
     // Point the fixture's Git worktree at the created 7-branch repo.
     let repo_git = git_dir.join(".git");
-    fs::rename(&repo_git, dir.join(".git"))
-        .unwrap_or_else(|e| panic!("move fixture .git: {e}"));
+    fs::rename(&repo_git, dir.join(".git")).unwrap_or_else(|e| panic!("move fixture .git: {e}"));
     let rows_dir = dir.join("src");
     fs::create_dir_all(&rows_dir).unwrap_or_else(|e| panic!("mkdir src: {e}"));
     for i in 0..200 {
         fs::write(rows_dir.join(format!("row_{i:03}.txt")), "x")
             .unwrap_or_else(|e| panic!("write row: {e}"));
     }
-    let mut controller = KodeWorkbench::new(&dir)
-        .unwrap_or_else(|e| panic!("controller init failed: {e}"));
+    let mut controller =
+        KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("controller init failed: {e}"));
     controller
         .open_file("main.rs")
         .unwrap_or_else(|e| panic!("open main.rs: {e}"));
@@ -149,8 +150,9 @@ fn baseline_wheel_moves_underlying_panes(state: &mut WorkbenchState) {
     );
     // Startup hydration already anchored Explorer at a non-zero scroll offset; keep it fixed.
     let explorer_before = state.shell.w6.scroll.explorer;
-    state.shell.w6.last_scroll_region =
-        Some(crate::workbench_app::shell_state::ScrollRegion::LeftDock(PanelId::Project));
+    state.shell.w6.last_scroll_region = Some(
+        crate::workbench_app::shell_state::ScrollRegion::LeftDock(PanelId::Project),
+    );
     let editor_after_editor_wheel = state.controller.borrow().active_view_state().scroll_line;
     handle_platform_event(state, &wheel(-120.0));
     assert!(
@@ -172,8 +174,9 @@ fn baseline_wheel_moves_underlying_panes(state: &mut WorkbenchState) {
         editor_before
     );
     // Restore the Editor scroll region so overlay isolation tests start from a known pane.
-    state.shell.w6.last_scroll_region =
-        Some(crate::workbench_app::shell_state::ScrollRegion::LeftDock(PanelId::Project));
+    state.shell.w6.last_scroll_region = Some(
+        crate::workbench_app::shell_state::ScrollRegion::LeftDock(PanelId::Project),
+    );
 }
 
 #[test]
@@ -252,7 +255,10 @@ fn branch_and_project_popups_scroll_without_leaking_and_esc_dismisses_one() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "Exhaustive LSP popup isolation assertions")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exhaustive LSP popup isolation assertions"
+)]
 fn quick_open_and_lsp_pickers_scroll_without_leaking() {
     let (mut state, dir) = state_with_200_lines_and_rows("pickers");
     baseline_wheel_moves_underlying_panes(&mut state);
@@ -400,6 +406,42 @@ fn git_log_refs_filter_receives_text_backspace_and_esc() {
     assert!(handle_platform_event(&mut state, &key(VK_ESCAPE)));
     assert!(!state.shell.w6.git_log_refs_filter_focused);
     assert!(state.shell.w6.git_log_refs_filter.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn branch_popup_wheel_stops_at_both_scroll_boundaries_without_leaking() {
+    let (mut state, dir) = state_with_200_lines_and_rows("branch-wheel-bounds");
+    baseline_wheel_moves_underlying_panes(&mut state);
+    state.shell.open_popup = Some(PopupKind::Branch);
+
+    for _ in 0..64 {
+        assert_wheel_isolated(&mut state, -120.0);
+    }
+    let bottom = state.shell.w6.branch_popup_scroll;
+    assert!(
+        bottom > 0,
+        "branch popup must reach a non-zero bottom boundary"
+    );
+    for _ in 0..8 {
+        assert_wheel_isolated(&mut state, -120.0);
+    }
+    assert_eq!(
+        state.shell.w6.branch_popup_scroll, bottom,
+        "wheel must clamp at the last branch"
+    );
+
+    for _ in 0..64 {
+        assert_wheel_isolated(&mut state, 120.0);
+    }
+    assert_eq!(
+        state.shell.w6.branch_popup_scroll, 0,
+        "wheel must clamp at the first branch"
+    );
+    for _ in 0..8 {
+        assert_wheel_isolated(&mut state, 120.0);
+    }
+    assert_eq!(state.shell.w6.branch_popup_scroll, 0);
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -11,9 +11,9 @@ use kode_editor::scroll_anchor::{
 };
 use kode_editor::selection_gesture::{RowMetrics, RowXLayout};
 
+use super::super::super::util::floor_utf8_boundary;
 use super::super::KodeWorkbench;
 use super::super::cursor::line_end_offset;
-use super::super::super::util::floor_utf8_boundary;
 use crate::workbench_app::font_metrics::mono_cell_width_px;
 
 /// Maximum bytes read from a single logical line when computing `RowXLayout` hit-test geometry.
@@ -24,11 +24,12 @@ impl KodeWorkbench {
     /// and live font-tier row height.
     #[must_use]
     pub(crate) fn editor_row_metrics(&self, wrap_columns: Option<usize>) -> RowMetrics {
+        // The live row height is derived from the configured code font size via the 20/13 ratio;
+        // recover that size so fallback hit-testing shares the exact emitted cell advance.
+        let font_size = (self.editor_row_height_px() * (13.0 / 20.0)).max(8.0);
         RowMetrics {
             line_height_px: f64::from(self.editor_row_height_px()),
-            cell_width_px: f64::from(mono_cell_width_px(
-                crate::workbench_app::chrome::tokens::CODE_FONT,
-            )),
+            cell_width_px: f64::from(mono_cell_width_px(font_size)),
             tab_width: 4,
             wrap_columns,
         }
@@ -67,8 +68,11 @@ impl KodeWorkbench {
         String::from_utf8(bytes).ok()
     }
 
-    /// Resolves a horizontal pixel coordinate inside a visual line segment using `RowXLayout`
+    /// Resolves a horizontal pixel coordinate inside a visible line segment using `RowXLayout`
     /// so CJK double-width glyphs, 4-column tabs, and soft-wrapped segments use half-cell affinity.
+    ///
+    /// The returned byte offset is relative to the line start and already includes the active
+    /// horizontal scroll slice so fallback hit-testing cannot double-count `scroll_col`.
     #[must_use]
     pub(crate) fn row_byte_at_x(
         &self,
@@ -78,8 +82,13 @@ impl KodeWorkbench {
         metrics: RowMetrics,
     ) -> Option<usize> {
         let text = self.line_text_for_view(line_number_1based)?;
-        let layout = RowXLayout::build(&text, metrics);
-        Some(layout.byte_at_x(seg_idx, rel_x_px.max(0.0)))
+        let scroll_base = self
+            .line_scroll_byte_offset(line_number_1based)
+            .unwrap_or(0)
+            .min(text.len());
+        let slice = text.get(scroll_base..)?;
+        let layout = RowXLayout::build(slice, metrics);
+        Some(scroll_base.saturating_add(layout.byte_at_x(seg_idx, rel_x_px.max(0.0))))
     }
 
     /// Builds `f64` `ScrollMetrics` for the active document without `f32` precision loss on
@@ -103,17 +112,17 @@ impl KodeWorkbench {
         }
     }
 
-    /// Constructs a `ScrollController` synchronized to the active view's `scroll_line` and
-    /// fractional `sub_line_px` offset.
+    /// Constructs a `ScrollController` synchronized to the active view's unified scroll value.
     #[must_use]
     pub(crate) fn active_scroll_controller(
         &self,
-        sub_line_px: f64,
+        _legacy_sub_line_px: f64,
         visible_lines: u64,
     ) -> ScrollController {
         let metrics = self.editor_scroll_metrics(visible_lines, 0.0);
         let view = self.active_view_state();
-        let top_px = (view.scroll_line as f64) * metrics.line_height_px + sub_line_px.max(0.0);
+        let top_px =
+            (view.scroll_line as f64) * metrics.line_height_px + view.scroll_sub_line_px.max(0.0);
         let mut ctrl = ScrollController::new(metrics);
         ctrl.scroll_to_top_px(top_px);
         ctrl
@@ -121,40 +130,55 @@ impl KodeWorkbench {
 
     /// Scrolls the active view to an exact `f64` vertical pixel offset via `ScrollController`.
     ///
+    /// `scroll_line + scroll_sub_line_px` is the single per-view scroll source of truth; the
+    /// legacy third argument is retained only for caller compatibility and is ignored.
     /// Returns `(line_or_subline_changed, clamped_sub_line_offset_px)`.
     pub(crate) fn scroll_active_to_top_px(
         &mut self,
         y_px: f64,
         visible_lines: u64,
-        prev_sub_line_px: f64,
+        _legacy_sub_line_px: f64,
     ) -> (bool, f64) {
         let Some(view_id) = self.registry.active_view() else {
             return (false, 0.0);
         };
         let mut state = self.active_view_state();
         let prev_line = state.scroll_line;
+        let prev_sub = state.scroll_sub_line_px;
         let metrics = self.editor_scroll_metrics(visible_lines, 0.0);
         let mut ctrl = ScrollController::new(metrics);
         ctrl.scroll_to_top_px(y_px);
         let anchor = ctrl.anchor();
         let max_scroll_line = metrics.total_rows.saturating_sub(1);
         state.scroll_line = anchor.anchor_line.min(max_scroll_line);
-        let next_sub = anchor.sub_line_offset_px;
-        let changed = state.scroll_line != prev_line || (next_sub - prev_sub_line_px).abs() > 0.01;
+        let next_sub = anchor.sub_line_offset_px.max(0.0);
+        state.scroll_sub_line_px = next_sub;
+        let changed = state.scroll_line != prev_line || (next_sub - prev_sub).abs() > 0.01;
         self.view_states.insert(view_id, state);
         (changed, next_sub)
     }
 
     /// Smoothly scrolls the active view by an `f64` pixel delta (wheel / precision touchpad).
-    pub(crate) fn scroll_active_by_px(
-        &mut self,
-        dy_px: f64,
-        visible_lines: u64,
-        prev_sub_line_px: f64,
-    ) -> (bool, f64) {
-        let mut ctrl = self.active_scroll_controller(prev_sub_line_px, visible_lines);
+    pub(crate) fn scroll_active_by_px(&mut self, dy_px: f64, visible_lines: u64) -> (bool, f64) {
+        let mut ctrl = self.active_scroll_controller(0.0, visible_lines);
         ctrl.scroll_by(0.0, dy_px);
-        self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines, prev_sub_line_px)
+        self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines, 0.0)
+    }
+
+    /// Scrolls the active view by fractional lines using the same unified scroll value as wheel
+    /// and touchpad input; returns `(changed, next_sub_line_px)`.
+    pub(crate) fn scroll_active_by_lines(
+        &mut self,
+        delta_lines: f64,
+        visible_lines: u64,
+    ) -> (bool, f64) {
+        if !delta_lines.is_finite() || delta_lines == 0.0 {
+            return (false, self.active_view_state().scroll_sub_line_px);
+        }
+        let row_h = f64::from(self.editor_row_height_px());
+        let mut ctrl = self.active_scroll_controller(0.0, visible_lines);
+        ctrl.scroll_by(0.0, delta_lines * row_h);
+        self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines, 0.0)
     }
 
     /// Computes the strictly bounded `O(viewport)` visible row slice for the active document.
@@ -207,7 +231,10 @@ impl KodeWorkbench {
             let cur_line = buffer
                 .offset_to_line_col(ByteOffset(current))
                 .map_or(0, |pos| pos.line);
-            let cur_start = buffer.line_to_offset(cur_line).unwrap_or(ByteOffset::ZERO).0;
+            let cur_start = buffer
+                .line_to_offset(cur_line)
+                .unwrap_or(ByteOffset::ZERO)
+                .0;
             let cur_end = line_end_offset(buffer, cur_line, cur_start)
                 .min(cur_start.saturating_add(MAX_ROW_X_LINE_BYTES));
             let cur_text = buffer

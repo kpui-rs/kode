@@ -1,26 +1,23 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-
 //! `EventCtx` bridge for editor/terminal pointer selection, `Shift` gestures, and IME alignment.
-
-use kpui::platform::{PlatformCommand, PlatformEvent, PointerButton};
-use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect};
-
 use super::editor::pointer::{
-    PointerSelectionState, handle_pointer_cancel_or_blur, handle_pointer_down_with_mods,
-    handle_pointer_move, handle_pointer_up, resolve_pointer_target, scrollbar, session,
+    PointerSelectionState, handle_pointer_cancel_escape, handle_pointer_cancel_or_blur,
+    handle_pointer_down_with_mods, handle_pointer_move, handle_pointer_up, resolve_pointer_target,
+    scrollbar, session,
 };
 use super::filter::editor_owns_input;
 use super::ime;
+use super::pointer_input::{resolve_tab_hit, visible_editor_line_numbers};
+use super::pointer_terminal::{
+    handle_editor_secondary_down, resolve_terminal_hit, try_open_terminal_link,
+};
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::shell_state::{ActiveInput, PanelId};
-
-use super::pointer_input::{rect_contains, resolve_tab_hit, visible_editor_line_numbers};
-use super::pointer_terminal::{handle_editor_secondary_down, try_open_terminal_link};
-
+use crate::workbench_app::shell_state::ActiveInput;
+use kpui::platform::{PlatformCommand, PlatformEvent, PointerButton};
+use kpui::prelude::{CaptureRequest, EventCtx, NodeKey, Point, Px, Rect};
 const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
-const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
-const TERMINAL_ROW_KEY_BASE: u64 = 100;
+mod wheel_route;
 /// Tracks transient pointer gesture state owned by `WorkbenchApp`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PointerBridgeState {
@@ -29,6 +26,7 @@ pub(crate) struct PointerBridgeState {
     pub(super) ctrl_held: bool,
     pub(super) alt_held: bool,
     terminal_dragging: bool,
+    terminal_capture_view_raw: Option<u64>,
     terminal_visible_rows: usize,
     middle_down_tab: Option<u64>,
 }
@@ -41,7 +39,57 @@ impl PointerBridgeState {
         }
     }
 }
-
+/// Returns the active editor view raw id, if a tab is open.
+fn active_view_raw(state: &WorkbenchState) -> Option<u64> {
+    state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|controller| controller.active_view_id())
+        .map(|view| view.raw())
+}
+/// Cancels editor/terminal capture when a tab switch changes the active view owner.
+fn reconcile_capture_owner(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+) -> Option<CaptureRequest> {
+    let mut released = None;
+    if super::editor::pointer::state::capture_owner_changed(state, &bridge.editor) {
+        let cap = session::cancel_capture_if_view_changed(state, &mut bridge.editor);
+        if cap == CaptureRequest::Release {
+            released = Some(CaptureRequest::Release);
+        }
+    }
+    if bridge.terminal_dragging && bridge.terminal_capture_view_raw != active_view_raw(state) {
+        bridge.terminal_dragging = false;
+        bridge.terminal_capture_view_raw = None;
+        let _ = clear_terminal_selection(state);
+        released = Some(CaptureRequest::Release);
+    }
+    released
+}
+/// Cancels any active pointer capture on `Escape` before normal overlay/key routing.
+fn cancel_capture_on_escape(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+) -> Option<CaptureRequest> {
+    if !bridge.editor.has_active_capture() && !bridge.terminal_dragging {
+        return None;
+    }
+    let mut release = false;
+    if bridge.terminal_dragging {
+        bridge.terminal_dragging = false;
+        bridge.terminal_capture_view_raw = None;
+        let _ = clear_terminal_selection(state);
+        release = true;
+    }
+    let (cancelled, cap) = handle_pointer_cancel_escape(state, &mut bridge.editor);
+    if cancelled || cap == CaptureRequest::Release {
+        release = true;
+    }
+    session::sync_scroll_mirrors(state, &mut bridge.editor);
+    release.then_some(CaptureRequest::Release)
+}
 /// Routes one platform event with committed-frame `EventCtx` geometry and IME tracking.
 #[allow(
     clippy::too_many_lines,
@@ -55,6 +103,16 @@ pub(crate) fn handle_event_with_ctx(
     ctx: &EventCtx<'_>,
     now_ms: u64,
 ) -> (bool, CaptureRequest) {
+    let owner_capture = reconcile_capture_owner(state, bridge);
+    if let PlatformEvent::KeyInput {
+        virtual_key: 0x1B,
+        pressed: true,
+        ..
+    } = event
+        && let Some(cap) = cancel_capture_on_escape(state, bridge)
+    {
+        return (true, cap);
+    }
     if matches!(
         event,
         PlatformEvent::KeyInput { .. }
@@ -64,10 +122,17 @@ pub(crate) fn handle_event_with_ctx(
     ) {
         let (rebuild, capture) =
             super::pointer_input::handle_input_event_routed(state, bridge, event, ctx);
+        let changed_owner = reconcile_capture_owner(state, bridge);
+        session::sync_scroll_mirrors(state, &mut bridge.editor);
         if state.window_id.is_defined() {
             super::ime_area::sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
         }
-        return (rebuild, capture);
+        let capture = if changed_owner.is_some() || owner_capture.is_some() {
+            CaptureRequest::Release
+        } else {
+            capture
+        };
+        return (rebuild || changed_owner.is_some(), capture);
     }
     let overlay_changed =
         super::notification_pointer::sync_notification_overlay_pointer(state, event, ctx);
@@ -79,7 +144,19 @@ pub(crate) fn handle_event_with_ctx(
     if let Some((rebuild, cap)) =
         super::chrome_shortcuts::try_handle_w10_event(state, Some(ctx), event)
     {
-        return (rebuild || link_changed || overlay_changed, cap);
+        let reset_changed = state
+            .w10
+            .splitter_drag
+            .take_pending_reset()
+            .is_some_and(|prefs| {
+                state.w10.layout_prefs = prefs;
+                true
+            });
+        session::sync_scroll_mirrors(state, &mut bridge.editor);
+        return (
+            rebuild || reset_changed || link_changed || overlay_changed,
+            cap,
+        );
     }
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout)
         && (super::chrome_shortcuts::poll_w10_idle(state)
@@ -88,12 +165,14 @@ pub(crate) fn handle_event_with_ctx(
     if let Some(handled) =
         super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
     {
+        session::sync_scroll_mirrors(state, &mut bridge.editor);
         return (
             handled || w10_idle || link_changed || overlay_changed,
             CaptureRequest::Keep,
         );
     }
     if let Some(handled) = super::dialog_events::try_handle_w8_event(state, event) {
+        session::sync_scroll_mirrors(state, &mut bridge.editor);
         return (
             handled || w10_idle || link_changed || overlay_changed,
             CaptureRequest::Keep,
@@ -163,19 +242,22 @@ pub(crate) fn handle_event_with_ctx(
             false
         }
         PlatformEvent::PointerWheel { delta, .. } if !super::has_blocking_overlay(state) => {
-            handle_wheel(state, bridge, ctx, delta.x.0, delta.y.0, now_ms)
+            wheel_route::handle_wheel(state, bridge, ctx, delta.x.0, delta.y.0, now_ms)
         }
         _ => super::handle_platform_event_without_w9(state, event),
     };
+    session::sync_scroll_mirrors(state, &mut bridge.editor);
+    if owner_capture.is_some() && capture == CaptureRequest::Keep {
+        capture = CaptureRequest::Release;
+    }
     if state.window_id.is_defined() {
         super::ime_area::sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
     }
     (
-        rebuild || w10_idle || link_changed || overlay_changed,
+        rebuild || w10_idle || link_changed || overlay_changed || owner_capture.is_some(),
         capture,
     )
 }
-
 /// Routes key, text, and IME events through the single unified input entry.
 /// Clears transient pointer gestures on blur and delegates non-input cleanup.
 fn handle_capture_lost_or_blur(
@@ -191,7 +273,11 @@ fn handle_capture_lost_or_blur(
     ime::clear_ime_state(state, Some(&mut bridge.editor));
     let (w10_rebuild, w10_cap) = super::chrome_shortcuts::cancel_w10_on_blur(state);
     let ed_cap = handle_pointer_cancel_or_blur(state, &mut bridge.editor);
+    bridge.editor.capture_view_raw = None;
+    bridge.terminal_dragging = false;
+    bridge.terminal_capture_view_raw = None;
     let term_cap = clear_terminal_drag(state, bridge);
+    session::sync_scroll_mirrors(state, &mut bridge.editor);
     *capture = if [w10_cap, ed_cap, term_cap].contains(&CaptureRequest::Release) {
         CaptureRequest::Release
     } else {
@@ -200,7 +286,6 @@ fn handle_capture_lost_or_blur(
     let base = super::handle_platform_event_without_w9(state, event);
     base || w10_rebuild || *capture != CaptureRequest::Keep
 }
-
 /// Routes primary pointer down into the Find bar, terminal drag, or editor caret selection.
 fn handle_primary_down(
     state: &mut WorkbenchState,
@@ -224,6 +309,7 @@ fn handle_primary_down(
             return true;
         }
         bridge.terminal_dragging = true;
+        bridge.terminal_capture_view_raw = active_view_raw(state);
         bridge.terminal_visible_rows = visible_rows;
         if let Ok(mut c) = state.controller.try_borrow_mut() {
             *capture = c
@@ -259,6 +345,10 @@ fn handle_primary_down(
                 p7_mods,
                 target,
             ) {
+                if c == CaptureRequest::Start {
+                    session::mark_capture_owner(state, &mut bridge.editor);
+                }
+                session::sync_scroll_mirrors(state, &mut bridge.editor);
                 *capture = c;
                 return true;
             }
@@ -274,12 +364,12 @@ fn handle_primary_down(
                 mods,
                 target,
             );
+            session::sync_scroll_mirrors(state, &mut bridge.editor);
             return true;
         }
     }
     false
 }
-
 /// Extends active terminal or editor drag selection on pointer movement.
 fn handle_pointer_moved(
     state: &mut WorkbenchState,
@@ -318,13 +408,12 @@ fn handle_pointer_moved(
     if bridge.editor.active_drag().is_some() {
         let visible = visible_editor_line_numbers(state);
         let target = resolve_pointer_target(ctx, position, &visible);
-        let bounds = ctx.node_bounds(LocalNodeKey::semantic(EDITOR_SURFACE_KEY));
+        let bounds = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(EDITOR_SURFACE_KEY));
         *capture = handle_pointer_move(state, &mut bridge.editor, now_ms, position, target, bounds);
         return true;
     }
     false
 }
-
 /// Finishes active terminal or editor drag selection and releases pointer capture.
 fn handle_primary_up(
     state: &mut WorkbenchState,
@@ -335,6 +424,7 @@ fn handle_primary_up(
 ) -> bool {
     if bridge.terminal_dragging {
         bridge.terminal_dragging = false;
+        bridge.terminal_capture_view_raw = None;
         let (row_idx, col, visible_rows) = resolve_terminal_hit(state, ctx, position).unwrap_or((
             0,
             0,
@@ -360,16 +450,19 @@ fn handle_primary_up(
         return true;
     }
     if let Some(c) = session::try_p7_pointer_up(state, &mut bridge.editor, bridge.ctrl_held) {
+        if !bridge.editor.has_active_capture() {
+            bridge.editor.capture_view_raw = None;
+        }
         *capture = c;
         return true;
     }
     if bridge.editor.active_drag().is_some() {
         *capture = handle_pointer_up(state, &mut bridge.editor);
+        bridge.editor.capture_view_raw = None;
         return true;
     }
     false
 }
-
 /// Cancels any active terminal selection drag on blur or capture loss.
 fn clear_terminal_drag(
     state: &mut WorkbenchState,
@@ -379,6 +472,11 @@ fn clear_terminal_drag(
         return CaptureRequest::Keep;
     }
     bridge.terminal_dragging = false;
+    bridge.terminal_capture_view_raw = None;
+    clear_terminal_selection(state)
+}
+/// Clears terminal selection and always requests capture release for a cancelled drag.
+fn clear_terminal_selection(state: &mut WorkbenchState) -> CaptureRequest {
     state
         .controller
         .try_borrow_mut()
@@ -386,100 +484,8 @@ fn clear_terminal_drag(
             controller.terminal_slot_mut().clear_selection()
         })
 }
-
-/// Routes `Shift+Wheel` or horizontal deltas into `scroll_col`, smooth `f64` wheel into editor.
-fn handle_wheel(
-    state: &mut WorkbenchState,
-    bridge: &mut PointerBridgeState,
-    ctx: &EventCtx<'_>,
-    delta_x: f32,
-    delta_y: f32,
-    now_ms: u64,
-) -> bool {
-    if bridge.shift_held && delta_y != 0.0 {
-        return super::editor::handle_horizontal_wheel(state, delta_y);
-    }
-    if delta_x != 0.0 && super::editor::handle_horizontal_wheel(state, delta_x) {
-        return true;
-    }
-    if let Some(changed) =
-        session::try_smooth_editor_wheel(state, &mut bridge.editor, ctx, delta_y, now_ms)
-    {
-        return changed;
-    }
-    super::wheel::handle_wheel_delta_with_ctx(state, ctx, delta_y)
-}
-
-/// Resolves a window-logical pointer position inside the visible terminal grid.
-fn resolve_terminal_hit(
-    state: &WorkbenchState,
-    ctx: &EventCtx<'_>,
-    pt: Point<Px>,
-) -> Option<(usize, usize, usize)> {
-    let diff = super::diff_toolbar_active(state);
-    if !state
-        .shell
-        .is_panel_effectively_visible(PanelId::Terminal, diff)
-    {
-        return None;
-    }
-    let grid_bounds = ctx.node_bounds(LocalNodeKey::semantic(TERMINAL_GRID_KEY))?;
-    if !rect_contains(grid_bounds, pt) {
-        return None;
-    }
-    let visible_rows = super::super::emit::bottom::MAX_TERMINAL_VISIBLE_ROWS;
-    let term_rows = state
-        .controller
-        .try_borrow()
-        .ok()
-        .map_or(visible_rows, |c| {
-            c.terminal_visible_rows().clamp(1, visible_rows)
-        });
-    for row_idx in 0..term_rows {
-        let row_key = TERMINAL_GRID_KEY.child(TERMINAL_ROW_KEY_BASE.saturating_add(row_idx as u64));
-        let Some(row_bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key)) else {
-            break;
-        };
-        if pt.y.0 >= row_bounds.origin.y.0
-            && pt.y.0 < row_bounds.origin.y.0 + row_bounds.size.height.0
-        {
-            let text_key = LocalNodeKey::semantic(row_key.child(2));
-            let cell_w = crate::workbench_app::font_metrics::mono_cell_width_px(
-                crate::workbench_app::chrome::tokens::CODE_FONT,
-            );
-            let (col, max_rows) = state.controller.try_borrow().ok().map_or(
-                (
-                    ((pt.x.0 - row_bounds.origin.x.0).max(0.0) / cell_w).floor() as usize,
-                    term_rows,
-                ),
-                |c| {
-                    let screen = c.terminal_slot().screen_view(term_rows);
-                    let row_text = screen.lines.get(row_idx).map_or("", String::as_str);
-                    let cell_col = ctx
-                        .text_hit_test(text_key, pt)
-                        .map(|caret| {
-                            crate::workbench_app::terminal::byte_offset_to_cell_col(
-                                row_text,
-                                caret.byte_offset(),
-                            )
-                        })
-                        .unwrap_or_else(|| {
-                            let rel_x = (pt.x.0 - row_bounds.origin.x.0).max(0.0);
-                            (rel_x / cell_w).floor() as usize
-                        });
-                    (cell_col, term_rows)
-                },
-            );
-            return Some((row_idx, col, max_rows));
-        }
-    }
-    None
-}
-
-/// Checks whether a logical point falls inside a rectangle.
 #[cfg(test)]
 pub(super) use super::pointer_input::{handle_key_event_for_test, handle_text_with_ime_for_test};
-
 #[cfg(test)]
 #[path = "tests_wp_p5.rs"]
 mod tests_wp_p5;
