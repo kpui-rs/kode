@@ -181,10 +181,16 @@ fn reduce_document_message(
             state.shell.active_input = ActiveInput::Editor;
             state.shell.w6.tabs_ui.reveal_active_tab(Some(view.raw()));
             let mut opened_path = None;
+            let auto_save = state.shell.settings.auto_save;
             let res = with_controller(state, |c| {
+                let prev_doc = c.active_tab().map(kode_core::services::DocumentEntry::document_id);
                 if c.is_diff_toolbar_active() { c.git_log_mut().close_diff(); c.sync_diff_active(); }
                 opened_path = c.display_path_for_view(view);
-                c.activate_view(view)
+                let out = c.activate_view(view);
+                if auto_save && let Some(prev) = prev_doc && Some(prev) != c.active_tab().map(kode_core::services::DocumentEntry::document_id) {
+                    let _ = c.auto_save_on_tab_switch(prev);
+                }
+                out
             });
             if let Some(p) = opened_path { state.shell.w6.quick_open.mru.record_file(&p); }
             super::git_log_lsp::sync_lsp_active_doc(state); res

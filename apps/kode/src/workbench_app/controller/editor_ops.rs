@@ -19,6 +19,7 @@ mod search_scan;
 mod wp_p7_6c_tests;
 
 pub(crate) use self::multicursor_ops::detect_buffer_uses_tabs;
+pub(crate) use self::persistence::{AutoSaveMode, AutoSaveScheduler};
 
 #[cfg(test)]
 pub(crate) use self::editing::CharInsertOutcome;

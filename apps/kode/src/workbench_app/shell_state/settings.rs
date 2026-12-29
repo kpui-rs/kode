@@ -378,20 +378,15 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
     }
     settings.statusbar_visibility = super::statusbar_prefs::hydrate_statusbar_visibility(root);
     if let Some(tab) = root.get("editor.tabSize").and_then(|v| v.as_u64()) {
-        settings.tab_size = match tab {
-            2 => 2,
-            8 => 8,
-            _ => 4,
-        };
+        settings.tab_size = match tab { 2 => 2, 8 => 8, _ => 4 };
     }
-    if let Some(v) = root.get("editor.wordWrap").and_then(|v| v.as_bool()) {
-        settings.word_wrap = v;
-    }
-    if let Some(v) = root.get("editor.lineNumbers").and_then(|v| v.as_bool()) {
-        settings.line_numbers = v;
-    }
-    if let Some(v) = root.get("files.autoSave").and_then(|v| v.as_bool()) {
-        settings.auto_save = v;
+    if let Some(v) = root.get("editor.wordWrap").and_then(|v| v.as_bool()) { settings.word_wrap = v; }
+    if let Some(v) = root.get("editor.lineNumbers").and_then(|v| v.as_bool()) { settings.line_numbers = v; }
+    if let Some(raw) = root.get("files.autoSave") {
+        if let Some(v) = raw.as_bool() { settings.auto_save = v; }
+        else if let Some(s) = raw.as_str() {
+            settings.auto_save = crate::workbench_app::controller::editor_ops::AutoSaveMode::parse(s).saves_on_focus_or_tab_change();
+        }
     }
     if let Some(shell) = root.get("terminal.shell").and_then(|v| v.as_str()) {
         settings.terminal_shell = match shell.to_ascii_lowercase().as_str() {

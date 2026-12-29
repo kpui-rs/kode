@@ -73,6 +73,7 @@ impl AutoSaveScheduler {
     }
 
     /// Returns the active auto-save policy.
+    #[cfg(test)]
     #[must_use]
     pub(crate) const fn mode(&self) -> AutoSaveMode {
         self.mode
@@ -173,5 +174,31 @@ impl KodeWorkbench {
             }
         }
         Ok(saved)
+    }
+
+    /// Arms the zero-idle `afterDelay` debounce timer for the active document when enabled.
+    pub(crate) fn mark_active_dirty_for_auto_save(&mut self, auto_save_enabled: bool) {
+        let mode = if auto_save_enabled {
+            AutoSaveMode::AfterDelay {
+                delay_ms: DEFAULT_AUTO_SAVE_DELAY_MS,
+            }
+        } else {
+            AutoSaveMode::Off
+        };
+        self.w8.auto_save_scheduler.set_mode(mode);
+        if let Some(doc_id) = self.registry.active_document_id() {
+            self.w8.auto_save_scheduler.mark_dirty(doc_id, Instant::now());
+        }
+    }
+
+    /// Flushes due `afterDelay` auto-saves without allocating when no deadline is armed.
+    pub(crate) fn poll_scheduled_auto_save(&mut self, now: Instant) -> bool {
+        if self.w8.auto_save_scheduler.next_deadline().is_none() {
+            return false;
+        }
+        let mut scheduler = std::mem::take(&mut self.w8.auto_save_scheduler);
+        let saved = self.poll_auto_save_due(&mut scheduler, now).unwrap_or(0);
+        self.w8.auto_save_scheduler = scheduler;
+        saved > 0
     }
 }

@@ -5,6 +5,8 @@
 
 mod dd08;
 
+pub(crate) use self::dd08::sync_conflict_banner;
+
 use kode_core::i18n::ArgValue;
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, Route, ValueState};

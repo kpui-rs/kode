@@ -225,6 +225,7 @@ impl KodeWorkbench {
             }
         }
         let analysis_changed = self.poll_deferred_analysis(now);
+        let auto_saved = self.poll_scheduled_auto_save(now);
         let has_error = self.oldest_service_error().is_some();
         let ipc_changed = self.drain_ipc_requests();
         super::startup::warn_if_slow("poll_async_services", poll_started);
@@ -238,6 +239,7 @@ impl KodeWorkbench {
             || git_watcher_changed
             || terminal_changed
             || analysis_changed
+            || auto_saved
             || (!had_error && has_error)
     }
 

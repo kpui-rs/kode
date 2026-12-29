@@ -60,6 +60,8 @@ pub(crate) struct Wave8ControllerState {
     pub(crate) external_conflicts: BTreeMap<DocumentId, ExternalConflictSnapshot>,
     /// Tabs whose backing file is still being read off the UI thread, keyed by placeholder view.
     pub(crate) loading_opens: BTreeMap<kode_core::services::ViewId, LoadingOpen>,
+    /// Zero-idle debounce scheduler for `files.autoSave = afterDelay`.
+    pub(crate) auto_save_scheduler: super::editor_ops::AutoSaveScheduler,
 }
 
 impl Wave8ControllerState {
@@ -92,6 +94,7 @@ impl Wave8ControllerState {
             discarded_recovery: std::collections::BTreeSet::new(),
             external_conflicts: BTreeMap::new(),
             loading_opens: BTreeMap::new(),
+            auto_save_scheduler: super::editor_ops::AutoSaveScheduler::default(),
         }
     }
 

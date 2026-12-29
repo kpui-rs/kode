@@ -384,6 +384,13 @@ fn paste_into_editor(
     if normalized.is_empty() {
         return false;
     }
+    if super::edit_entry::has_multi_cursors(state) {
+        return super::edit_entry::dispatch_multicursor_command(
+            state,
+            kode_editor::multicursor::MultiCursorCommand::Paste(normalized),
+            super::edit_entry::McDispatchFlags::LITERAL_ATOMIC,
+        );
+    }
     if super::ime_clipboard_wire::try_apply_smart_paste(state, &normalized) {
         return true;
     }

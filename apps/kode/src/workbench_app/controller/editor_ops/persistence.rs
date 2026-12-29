@@ -18,7 +18,6 @@ use kode_core::services::DocumentId;
 
 use super::super::KodeWorkbench;
 
-#[cfg(test)]
 mod auto_save;
 #[cfg(test)]
 mod dd08_tests;
@@ -30,7 +29,6 @@ mod encoding_ops;
 mod external_conflict;
 mod permanent_delete;
 
-#[cfg(test)]
 pub(crate) use self::auto_save::{AutoSaveMode, AutoSaveScheduler};
 #[cfg(test)]
 pub(crate) use self::permanent_delete::TrashAttemptOutcome;
@@ -46,6 +44,7 @@ impl KodeWorkbench {
     /// Removes retained `DiskStamp` metadata when a document is closed in this workbench.
     pub(crate) fn clear_document_disk_stamp(&mut self, doc_id: DocumentId) {
         self.w8.disk_stamps.remove(&doc_id);
+        self.w8.auto_save_scheduler.clear_clean(doc_id);
     }
 
     /// Captures the active document's `EncodingSpec` (encoding, BOM policy, line ending),

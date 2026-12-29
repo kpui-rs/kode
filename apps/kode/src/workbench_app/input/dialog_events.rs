@@ -125,6 +125,9 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
     if state.shell.w6.explorer_rename_prompt.is_some() {
         return Some(handle_rename_key(state, virtual_key));
     }
+    if state.shell.statusbar_picker.permanent_delete_confirm.is_some() {
+        return Some(handle_permanent_delete_key(state, virtual_key));
+    }
     if state.shell.w6.explorer_trash_confirm.is_some() {
         return Some(handle_trash_key(state, virtual_key));
     }
@@ -202,6 +205,17 @@ pub(super) fn handle_rename_key(state: &mut WorkbenchState, virtual_key: u32) ->
             }
         }
         _ => {}
+    }
+    true
+}
+
+/// Handles `Esc`/`Enter` for the 2nd-stage permanent-delete modal, defaulting `Enter` to Cancel.
+fn handle_permanent_delete_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+    if matches!(virtual_key, super::VK_ESCAPE | super::VK_RETURN) {
+        state.shell.statusbar_picker.permanent_delete_confirm = None;
+        if let Ok(mut c) = state.controller.try_borrow_mut() {
+            c.explorer_ops_mut().state_mut().cancel_trash();
+        }
     }
     true
 }

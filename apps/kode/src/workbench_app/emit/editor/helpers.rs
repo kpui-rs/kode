@@ -47,7 +47,7 @@ pub(crate) fn wrap_line_window<'a>(
     spans: &[SyntaxSpanView],
     max_cols: usize,
 ) -> Vec<(&'a str, Vec<SyntaxSpanView>)> {
-    wrap_line_window_with_bounds(text, spans, max_cols)
+    wrap_line_window_with_bounds(text, spans, max_cols, 4)
         .into_iter()
         .map(|segment| (segment.text, segment.spans))
         .collect()
@@ -58,6 +58,7 @@ pub(crate) fn wrap_line_window_with_bounds<'a>(
     text: &'a str,
     spans: &[SyntaxSpanView],
     max_cols: usize,
+    tab_width: usize,
 ) -> Vec<WrappedSegment<'a>> {
     if text.is_empty() {
         return vec![WrappedSegment {
@@ -68,7 +69,8 @@ pub(crate) fn wrap_line_window_with_bounds<'a>(
         }];
     }
     let cols = max_cols.max(1);
-    let breaks = kode_editor::view::word_wrap::compute_word_wrap_breaks(text, cols, 4);
+    let breaks =
+        kode_editor::view::word_wrap::compute_word_wrap_breaks(text, cols, tab_width.max(1));
     let row_count = breaks.rows();
     if row_count <= 1 {
         return vec![WrappedSegment {

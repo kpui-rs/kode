@@ -97,8 +97,9 @@ pub(super) fn dispatch_multicursor_command(
     match result {
         Ok(proj) => {
             sync_mc_projection(state, proj);
-            if let Ok(c) = state.controller.try_borrow() {
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
                 state.shell.editor_scroll_line = c.active_view_state().scroll_line;
+                c.mark_active_dirty_for_auto_save(state.shell.settings.auto_save);
             }
             crate::workbench_app::messages::search_quick_open::record_current_edit_location(state);
             true
@@ -140,6 +141,9 @@ pub(crate) fn handle_editor_text_char(
         with_notice(state, |c| c.replace_selection_or_insert(text))
     };
     if changed {
+        if let Ok(mut c) = state.controller.try_borrow_mut() {
+            c.mark_active_dirty_for_auto_save(state.shell.settings.auto_save);
+        }
         crate::workbench_app::messages::search_quick_open::record_current_edit_location(state);
     }
     changed
@@ -243,8 +247,9 @@ pub(crate) fn handle_editor_nav(
             });
         if let Ok(proj) = res {
             sync_mc_projection(state, proj);
-            if let Ok(c) = state.controller.try_borrow() {
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
                 state.shell.editor_scroll_line = c.active_view_state().scroll_line;
+                c.mark_active_dirty_for_auto_save(state.shell.settings.auto_save);
             }
             return true;
         }
@@ -295,8 +300,9 @@ pub(crate) fn handle_editor_line_edge(state: &mut WorkbenchState, edge: LineEdge
             });
         if let Ok(proj) = res {
             sync_mc_projection(state, proj);
-            if let Ok(c) = state.controller.try_borrow() {
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
                 state.shell.editor_scroll_line = c.active_view_state().scroll_line;
+                c.mark_active_dirty_for_auto_save(state.shell.settings.auto_save);
             }
             return true;
         }

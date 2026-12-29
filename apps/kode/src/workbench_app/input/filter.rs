@@ -102,10 +102,9 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
         )
     };
     super::diff_lsp_events::sync_lsp_status(state, lsp_status, lsp_label);
+    crate::workbench_app::emit::statusbar::actions::sync_conflict_banner(state);
     let intel_changed = super::diff_lsp_events::apply_lsp_intel(state, lsp_intel);
-    if let Some(last) = notices.into_iter().last() {
-        state.shell.notice = Some(last);
-    }
+    if let Some(last) = notices.into_iter().last() { state.shell.notice = Some(last); }
     let anchored = super::explorer_view::reconcile(state);
     let revealed = reconcile_explorer_reveal(state);
     crate::workbench_app::emit::editor::gutter_diff::ensure_head_blob_requested(state, None);

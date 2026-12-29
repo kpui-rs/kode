@@ -314,7 +314,12 @@ fn emit_line(
         active_path: &context.view.active_path,
     };
     if context.shell.settings.word_wrap {
-        let segments = wrap_line_window_with_bounds(&line.text, &line.spans, max_cols);
+        let segments = wrap_line_window_with_bounds(
+            &line.text,
+            &line.spans,
+            max_cols,
+            context.tab_spaces as usize,
+        );
         let count = segments.len().min(max_rows.max(1));
         for (seg_idx, segment) in segments.into_iter().take(count).enumerate() {
             let local_cursor = active_caret_offset(line, segment.byte_start, segment.byte_end);

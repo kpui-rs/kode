@@ -71,6 +71,8 @@ impl KodeWorkbench {
                         deltas: Vec::new(),
                         before_views,
                         after_views,
+                        before_mc: None,
+                        after_mc: None,
                     },
                 );
             }
