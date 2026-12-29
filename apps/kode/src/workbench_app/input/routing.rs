@@ -182,6 +182,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
         InputTarget::Panel(panel) => route_panel_key(state, panel, virtual_key, exact, modifiers),
         InputTarget::GlobalShortcut => route_global_key(state, virtual_key, exact, modifiers),
     };
+    text::arm_chord_suppression(state, virtual_key, exact, handled);
     handled || alt_changed
 }
 

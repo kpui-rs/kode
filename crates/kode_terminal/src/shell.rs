@@ -333,4 +333,57 @@ mod tests {
             "expected ConPTY output to contain {expected}, got:\n{collected}"
         );
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn spawn_conpty_preserves_utf8_cjk_input_and_output() {
+        use crate::{TERM_ATTR_WIDE_SPACER, TerminalSession};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let shells = detect_available_shells();
+        let command = shells
+            .iter()
+            .find(|(label, _)| label == "PowerShell 7")
+            .map(|(_, path)| path.as_str())
+            .unwrap_or("cmd.exe /d /k");
+        let session = TerminalSession::spawn_conpty_in(command, 160, 24, None, Arc::new(|| {}))
+            .unwrap_or_else(|e| panic!("spawn ConPTY failed: {e}"));
+        let marker = "W10_OK_中文你好";
+        let payload = format!("echo {marker}\r\n");
+        session
+            .feed_bytes(payload.as_bytes())
+            .unwrap_or_else(|e| panic!("feed UTF-8 CJK failed: {e}"));
+
+        let mut collected = String::new();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < deadline {
+            if let Some(delta) = session.wait_for_delta(Duration::from_millis(100)) {
+                for slot in 0..delta.dirty_rows().len() {
+                    if let Some(cells) = delta.dirty_row_cells(slot) {
+                        for cell in cells {
+                            if cell.attr_flags & TERM_ATTR_WIDE_SPACER != 0 {
+                                continue;
+                            }
+                            if cell.scalar_or_cluster_id & 0x8000_0000 == 0
+                                && let Some(ch) = char::from_u32(cell.scalar_or_cluster_id)
+                            {
+                                collected.push(ch);
+                            }
+                        }
+                        collected.push('\n');
+                    }
+                }
+                if collected.contains(marker) {
+                    break;
+                }
+            }
+        }
+
+        let _ = session.shutdown();
+        assert!(
+            collected.contains(marker),
+            "expected ConPTY output to contain {marker}, got:\n{collected}"
+        );
+    }
 }
