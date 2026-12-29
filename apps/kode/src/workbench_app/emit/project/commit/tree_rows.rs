@@ -3,7 +3,6 @@
 
 //! Clean IDEA-style row emitters for Commit root buckets, folders, and changed files.
 
-use kode_core::workspace::GitFileStatus;
 use kode_git::{ChangeTreeEntry, FolderStateSummary, StageCheckState};
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
@@ -13,6 +12,7 @@ use super::widgets::{
 };
 use crate::icons::KodeIcon;
 use crate::icons::file_icons::EntryKind;
+use crate::workbench_app::controller::git_multi_repo::entry_file_status;
 use crate::workbench_app::emit::common::{RenderContext, git_style, spacer};
 use crate::workbench_app::i18n::tr;
 
@@ -203,19 +203,4 @@ pub(super) fn emit_file_row(
     spacer(writer, context, row.child(5));
     writer.text_static(row.child(6), status_fg, entry.badge());
     writer.end();
-}
-
-/// Converts a `ChangeTreeEntry` badge into the shared workspace status color token.
-const fn entry_file_status(entry: &ChangeTreeEntry) -> GitFileStatus {
-    if matches!(entry.stage_state(), StageCheckState::Conflict) {
-        GitFileStatus::Conflict
-    } else if entry.is_untracked() {
-        GitFileStatus::Untracked
-    } else if entry.is_deleted() {
-        GitFileStatus::Deleted
-    } else if entry.is_added() {
-        GitFileStatus::Added
-    } else {
-        GitFileStatus::Modified
-    }
 }

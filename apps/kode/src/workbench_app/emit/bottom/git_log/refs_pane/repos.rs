@@ -6,7 +6,7 @@
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::super::common::{RenderContext, spacer};
-use super::super::winc_icons::{apply_fixed_h, apply_fixed_w, emit_check_mark};
+use super::super::winc_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w, emit_check_mark};
 use super::super::{GIT_LOG_COMMIT_ROW_HEIGHT_PX, winc_palette};
 use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 
@@ -62,8 +62,7 @@ pub(super) fn emit_repo_selector(
         let badge = &badge_styles[usize::from(repo.color_slot) % badge_styles.len()];
         let swatch = row.child(2);
         writer.begin_container(swatch, badge.container);
-        apply_fixed_w(writer, 8.0);
-        apply_fixed_h(writer, 8.0);
+        apply_fixed_size(writer, 8.0, 8.0);
         writer.end();
 
         let name_style = if is_selected {

@@ -289,7 +289,11 @@ fn register_toast_card(
             )
             .with_variants(VariantSet::new().with_rule(
                 StateMask::HOVER,
-                PaintOverride::new().with_border_color(ColorVal::literal(colors.border_hover)),
+                PaintOverride::new().with_border_color(ColorVal::literal(kpui::kit::mix(
+                    colors.popup_border,
+                    colors.text_muted,
+                    0.35,
+                ))),
             ))
             .with_cursor(CursorIcon::Pointer)
             .with_transition(TransitionSpec::fast()),

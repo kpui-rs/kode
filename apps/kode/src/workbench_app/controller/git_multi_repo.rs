@@ -14,7 +14,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use kode_git::{ChangeTreeEntry, DiscoveredRepo, FolderStateSummary};
+use kode_core::workspace::GitFileStatus;
+use kode_git::{ChangeTreeEntry, DiscoveredRepo, FolderStateSummary, StageCheckState};
 
 use crate::workbench_app::messages::WorkbenchState;
 
@@ -132,10 +133,77 @@ pub(crate) struct GitMultiRepoState {
     pub(super) cached_branch_names: BTreeMap<PathBuf, String>,
     pub(super) cached_entries: BTreeMap<PathBuf, Arc<[ChangeTreeEntry]>>,
     pub(super) cached_folders: BTreeMap<PathBuf, Arc<BTreeMap<String, FolderStateSummary>>>,
+    pub(super) status_rev: u64,
     pub(super) dirty_for_ui: bool,
 }
 
+/// Converts a `ChangeTreeEntry` into the shared workspace Git status color token.
+#[must_use]
+pub(crate) const fn entry_file_status(entry: &ChangeTreeEntry) -> GitFileStatus {
+    if matches!(entry.stage_state(), StageCheckState::Conflict) {
+        GitFileStatus::Conflict
+    } else if entry.is_untracked() {
+        GitFileStatus::Untracked
+    } else if entry.is_deleted() {
+        GitFileStatus::Deleted
+    } else if entry.is_added() {
+        GitFileStatus::Added
+    } else {
+        GitFileStatus::Modified
+    }
+}
+
+/// Normalizes a repository-relative prefix to forward slashes without leading `./` or trailing `/`.
+pub(crate) fn normalize_repo_prefix(relative_path: &str) -> String {
+    let normalized = relative_path.replace('\\', "/");
+    let trimmed = normalized.trim_start_matches("./").trim_matches('/');
+    if trimmed == "." {
+        String::new()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 impl GitMultiRepoState {
+    /// Returns the revision counter bumped whenever cached multi-repo Git statuses update.
+    #[must_use]
+    pub(crate) const fn status_rev(&self) -> u64 {
+        self.status_rev
+    }
+
+    /// Aggregates workspace-relative Git statuses across every discovered sub-repository.
+    ///
+    /// Explorer displays workspace-relative paths while each repo stores repo-relative entries;
+    /// prefixing every repo's cached entries ensures secondary sub-repos get accurate colors and
+    /// badges alongside the active repository.
+    #[must_use]
+    pub(crate) fn aggregated_explorer_statuses(&self) -> BTreeMap<String, GitFileStatus> {
+        let mut statuses = BTreeMap::new();
+        for repo in &self.repos {
+            let Some(entries) = self.cached_entries.get(&repo.dirs.worktree_root) else {
+                continue;
+            };
+            let prefix = normalize_repo_prefix(&repo.relative_path);
+            for entry in entries.iter() {
+                let rel = entry.path().replace('\\', "/");
+                let full = if prefix.is_empty() {
+                    rel
+                } else {
+                    format!("{prefix}/{rel}")
+                };
+                statuses.insert(full, entry_file_status(entry));
+            }
+        }
+        statuses
+    }
+
+    /// Resolves the normalized workspace-relative prefix of the active repository, if any.
+    #[must_use]
+    pub(crate) fn active_repo_prefix(&self) -> Option<String> {
+        let idx = self.active_index?;
+        let repo = self.repos.get(idx)?;
+        Some(normalize_repo_prefix(&repo.relative_path))
+    }
     /// Creates an initial state marking discovery in flight when `pending` is `true`.
     pub(crate) fn new(pending: bool) -> Self {
         Self {

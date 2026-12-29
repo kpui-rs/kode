@@ -209,7 +209,48 @@ pub(super) fn emit_commit_hints_for_context(
         has_head,
         first_dirty_staged_path: None,
     });
+    let multi_summary = multi_repo_dirty_summary(&context.shell.w6.git_multi);
+    if matches!(blocker, Some(CommitBlocker::NothingStaged))
+        && let Some(summary) = multi_summary
+    {
+        if amend_pushed {
+            let warn_text = tr("git-undo-hidden");
+            writer.text_styled(node.child(1), context.styles.text.warn, &warn_text);
+        }
+        writer.text_styled(node.child(2), context.styles.text.dim, &summary);
+        return;
+    }
     emit_commit_hints(writer, context, node, blocker.as_ref(), amend_pushed);
+}
+
+/// Summarizes dirty/untracked files across multi-repo groups so the footer never says "No changes".
+#[must_use]
+pub(super) fn multi_repo_dirty_summary(
+    multi: &crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi,
+) -> Option<String> {
+    if !multi.is_multi_repo() {
+        return None;
+    }
+    let mut total_changes = 0_usize;
+    let mut dirty_repos = 0_usize;
+    for group in &multi.commit_groups {
+        if !group.entries.is_empty() {
+            total_changes += group.entries.len();
+            dirty_repos += 1;
+        }
+    }
+    if total_changes == 0 {
+        return None;
+    }
+    let change_word = if total_changes == 1 {
+        "change"
+    } else {
+        "changes"
+    };
+    let repo_word = if dirty_repos == 1 { "repo" } else { "repos" };
+    Some(format!(
+        "{total_changes} {change_word} across {dirty_repos} {repo_word}"
+    ))
 }
 
 /// Emits near-button validation hint and already-pushed Amend warning inside the Commit footer.

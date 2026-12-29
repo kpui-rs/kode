@@ -153,3 +153,73 @@ fn non_git_directory_finishes_with_zero_repos_and_not_stuck_loading() {
     assert!(!view.loading, "non-Git workspace must NOT remain stuck loading");
     assert_ne!(wb.git.branch(), "No repository");
 }
+
+fn wait_and_expand_repos(wb: &mut KodeWorkbench, dirs: &[&str]) -> Vec<crate::explorer::ExplorerRow> {
+    let root_deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < root_deadline {
+        let _ = wb.poll_explorer();
+        let rows = wb.explorer_projected_rows("");
+        if dirs.iter().all(|d| rows.iter().any(|r| r.path == *d)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for dir in dirs {
+        wb.expand_directory(dir)
+            .unwrap_or_else(|e| panic!("expand {dir}: {e}"));
+    }
+    let expand_deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < expand_deadline {
+        let _ = wb.poll_explorer();
+        let rows = wb.explorer_projected_rows("");
+        let has_alpha = rows.iter().any(|r| r.path.replace('\\', "/") == "repo-alpha/modified_alpha.rs");
+        let has_beta = rows.iter().any(|r| r.path.replace('\\', "/") == "repo-beta/modified_beta.ts");
+        if has_alpha && has_beta {
+            return rows;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    wb.explorer_projected_rows("")
+}
+
+#[test]
+fn multi_repo_explorer_aggregates_git_statuses_across_all_sub_repos() {
+    use kode_core::workspace::GitFileStatus;
+
+    let tmp = TempDir::new("explorer_agg");
+    let root = &tmp.0;
+    init_commit_repo(&root.join("repo-alpha"), "modified_alpha.rs");
+    init_commit_repo(&root.join("repo-beta"), "modified_beta.ts");
+    fs::write(root.join("repo-beta/clean_beta.ts"), "export const ok = true;\n").unwrap_or_else(|e| panic!("{e}"));
+    for args in [&["add", "clean_beta.ts"][..], &["commit", "-m", "add clean"][..]] {
+        let out = Command::new("git").current_dir(root.join("repo-beta")).args(args).output().unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "git {args:?} failed");
+    }
+    fs::write(root.join("repo-alpha/modified_alpha.rs"), "changed alpha\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(root.join("repo-alpha/untracked_alpha.rs"), "new alpha\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(root.join("repo-beta/modified_beta.ts"), "changed beta\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(root.join("repo-beta/untracked_beta.md"), "new beta\n").unwrap_or_else(|e| panic!("{e}"));
+
+    let mut wb = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("wb init: {e}"));
+    let repos = discover_workspace_repos(root, DEFAULT_REPO_SCAN_DEPTH);
+    assert_eq!(repos.len(), 2);
+    wb.apply_discovered_repos(repos, Some(0), None, None);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let _ = wb.poll_async_services();
+        if wb.git_multi.status_rev() > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(wb.git_multi.status_rev() > 0);
+    let rows = wait_and_expand_repos(&mut wb, &["repo-alpha", "repo-beta"]);
+    let dump: Vec<(String, GitFileStatus, Option<&str>)> = rows.iter().map(|r| (r.path.clone(), r.status, r.badge)).collect();
+    let find = |rel: &str| rows.iter().find(|r| r.path.replace('\\', "/") == rel).map(|r| (r.status, r.badge));
+    assert_eq!(find("repo-alpha/modified_alpha.rs"), Some((GitFileStatus::Modified, Some("M"))), "rows={dump:?}");
+    assert_eq!(find("repo-alpha/untracked_alpha.rs"), Some((GitFileStatus::Untracked, Some("U"))), "rows={dump:?}");
+    assert_eq!(find("repo-beta/modified_beta.ts"), Some((GitFileStatus::Modified, Some("M"))), "rows={dump:?}");
+    assert_eq!(find("repo-beta/untracked_beta.md"), Some((GitFileStatus::Untracked, Some("U"))), "rows={dump:?}");
+    assert_eq!(find("repo-beta/clean_beta.ts"), Some((GitFileStatus::Clean, None)), "rows={dump:?}");
+}

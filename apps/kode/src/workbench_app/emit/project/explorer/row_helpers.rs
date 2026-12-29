@@ -191,13 +191,48 @@ pub(super) fn emit_row_git_indicator(
     }
 }
 
-/// Checks live Git status entries so collapsed parent folders (e.g. `src`) show a dirty dot.
+/// Checks live Git status entries across the active and secondary repos so collapsed folders show a dirty dot.
 fn has_dirty_git_descendant(context: &RenderContext<'_>, dir_path: &str) -> bool {
     dir_has_dirty_git_entry(
         &context.view.commit_folders,
         &context.view.commit_entries,
         dir_path,
-    )
+    ) || multi_repo_dir_has_dirty_entry(&context.shell.w6.git_multi, dir_path)
+}
+
+/// Checks whether any discovered sub-repository holds dirty changes under `dir_path`.
+fn multi_repo_dir_has_dirty_entry(
+    multi: &crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi,
+    dir_path: &str,
+) -> bool {
+    if !multi.is_multi_repo() {
+        return false;
+    }
+    let normalized = dir_path.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    multi.commit_groups.iter().any(|group| {
+        if group.entries.is_empty() {
+            return false;
+        }
+        let prefix = crate::workbench_app::controller::git_multi_repo::normalize_repo_prefix(
+            &group.relative_path,
+        );
+        if trimmed.is_empty() || prefix == trimmed {
+            return true;
+        }
+        if prefix.starts_with(trimmed) && prefix.as_bytes().get(trimmed.len()) == Some(&b'/') {
+            return true;
+        }
+        group.entries.iter().any(|entry| {
+            let rel = entry.path().replace('\\', "/");
+            let full = if prefix.is_empty() {
+                rel
+            } else {
+                format!("{prefix}/{rel}")
+            };
+            full.starts_with(trimmed) && full.as_bytes().get(trimmed.len()) == Some(&b'/')
+        })
+    })
 }
 
 /// Pure helper checking whether any uncommitted Git change sits under `dir_path`.

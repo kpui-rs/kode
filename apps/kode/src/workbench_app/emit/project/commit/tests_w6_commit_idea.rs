@@ -349,3 +349,92 @@ fn new_commit_e2_messages_round_trip_and_split_paths() {
         ("apps/kode/src/ui", "commit.rs")
     );
 }
+
+#[derive(Debug)]
+struct MrCommitHost {
+    window_id: WindowId,
+    viewport: kpui::prelude::Size<kpui::prelude::Px>,
+    platform: kpui::platform::MockPlatformHost,
+}
+
+impl kpui::host::RuntimeHost for MrCommitHost {
+    fn window_id(&self) -> Option<WindowId> { Some(self.window_id) }
+    fn viewport(&self) -> kpui::prelude::Size<kpui::prelude::Px> { self.viewport }
+    fn scale_factor(&self) -> kpui::prelude::ScaleFactor { kpui::prelude::ScaleFactor::STANDARD_1X }
+    fn platform_host(&mut self) -> Option<&mut dyn kpui::platform::PlatformHost> { Some(&mut self.platform) }
+    fn capabilities(&self) -> kpui::host::HostCapabilities {
+        kpui::host::HostCapabilities { platform_events: true, text_shaping: false, frame_presentation: false }
+    }
+}
+
+impl crate::fixture::host::HitTestHostExt for MrCommitHost {}
+
+fn init_dirty_sub_repo(dir: &std::path::Path, file: &str, init_body: &str, dirty_body: &str, untracked: &str) {
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    for args in [&["init", "--quiet", "-b", "main"][..], &["config", "user.name", "Kode W8"][..], &["config", "user.email", "w8@kode.local"][..]] {
+        let out = Command::new("git").current_dir(dir).args(args).output().unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "git {args:?} failed");
+    }
+    std::fs::write(dir.join(file), init_body).unwrap_or_else(|e| panic!("{e}"));
+    for args in [&["add", file][..], &["commit", "--quiet", "-m", "init"][..]] {
+        let out = Command::new("git").current_dir(dir).args(args).output().unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "git {args:?} failed");
+    }
+    std::fs::write(dir.join(file), dirty_body).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.join(untracked), "new\n").unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn multi_repo_commit_panel_renders_checkboxes_icons_and_accurate_footer_for_all_repos() {
+    use std::time::{Duration, Instant};
+    use kode_git::{DEFAULT_REPO_SCAN_DEPTH, discover_workspace_repos};
+    use kpui::platform::{MockPlatformHost, PlatformHost, WindowConfig};
+    use kpui::prelude::{NodeKey, Px, Size};
+    use crate::fixture::create_workbench_runtime_with_settings;
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::shell_state::SettingsState;
+
+    let root = std::env::temp_dir().join(format!("kode-w6-mr-commit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    init_dirty_sub_repo(&root.join("repo-alpha"), "modified_alpha.rs", "fn a() {}\n", "fn a() { 1; }\n", "untracked_alpha.rs");
+    init_dirty_sub_repo(&root.join("repo-beta"), "modified_beta.ts", "export const a = 1;\n", "export const a = 2;\n", "untracked_beta.md");
+
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let mut platform = MockPlatformHost::new();
+    let window_id = platform.create_window(WindowConfig::new("mr-commit", viewport)).unwrap_or_else(|e| panic!("{e}"));
+    let host = MrCommitHost { window_id, viewport, platform };
+    let mut session = create_workbench_runtime_with_settings(
+        &crate::workbench_app::WorkbenchSettings::new(),
+        SettingsState::default(),
+        host,
+        &root,
+        window_id,
+    )
+    .unwrap_or_else(|e| panic!("runtime init: {e}"));
+    let repos = discover_workspace_repos(&root, DEFAULT_REPO_SCAN_DEPTH);
+    assert_eq!(repos.len(), 2);
+    session.controller.borrow_mut().apply_discovered_repos(repos, Some(0), None, None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let _ = session.controller.borrow_mut().poll_async_services();
+        if session.controller.borrow().git_multi_status_rev() > 0 { break; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = session.dispatch_message(WorkbenchMsg::CommitE2(CommitE2Msg::SelectGitLogRepo(0)));
+    let _ = session.dispatch_message(WorkbenchMsg::OpenCommit);
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild failed: {e}"));
+    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.left).unwrap_or(&[]);
+    let tree_root = NodeKey::from_str("kode/commit").child(10).child(2);
+    for repo_idx in 0_u64..2 {
+        let group = tree_root.child(100 + repo_idx * 1_000);
+        for row_idx in 0_u64..2 {
+            let row = group.child(100 + row_idx);
+            assert!(slots.iter().any(|slot| slot.key == row.child(1)), "repo {repo_idx} row {row_idx} missing checkbox");
+            assert!(slots.iter().any(|slot| slot.key == row.child(2)), "repo {repo_idx} row {row_idx} missing icon");
+        }
+    }
+    let texts: Vec<&str> = slots.iter().filter_map(|s| session.runtime.kernel().committed_text(session.scopes.left, s)).collect();
+    assert!(texts.contains(&"4 changes across 2 repos"), "texts={texts:?}");
+    assert!(!texts.contains(&"No changes"));
+    let _ = std::fs::remove_dir_all(&root);
+}

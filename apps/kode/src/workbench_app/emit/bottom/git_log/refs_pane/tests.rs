@@ -150,3 +150,87 @@ fn refs_pane_empty_or_non_matching_query_keeps_clean_empty_rows() {
     let placeholder = crate::workbench_app::i18n::tr("git-log-refs-search-placeholder");
     assert_eq!(placeholder, "Search branches or tags");
 }
+
+#[derive(Debug)]
+struct GitLogTestHost {
+    window_id: kpui::prelude::WindowId,
+    viewport: kpui::prelude::Size<kpui::prelude::Px>,
+    platform: kpui::platform::MockPlatformHost,
+}
+
+impl kpui::host::RuntimeHost for GitLogTestHost {
+    fn window_id(&self) -> Option<kpui::prelude::WindowId> { Some(self.window_id) }
+    fn viewport(&self) -> kpui::prelude::Size<kpui::prelude::Px> { self.viewport }
+    fn scale_factor(&self) -> kpui::prelude::ScaleFactor { kpui::prelude::ScaleFactor::STANDARD_1X }
+    fn platform_host(&mut self) -> Option<&mut dyn kpui::platform::PlatformHost> { Some(&mut self.platform) }
+    fn capabilities(&self) -> kpui::host::HostCapabilities {
+        kpui::host::HostCapabilities { platform_events: true, text_shaping: false, frame_presentation: false }
+    }
+}
+
+impl crate::fixture::host::HitTestHostExt for GitLogTestHost {}
+
+fn init_sample_git_repo(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("mkdir repo: {e}"));
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "git {args:?} failed");
+    };
+    run(&["init", "--quiet", "-b", "main"]);
+    run(&["config", "user.email", "test@example.com"]);
+    run(&["config", "user.name", "Test"]);
+    std::fs::write(dir.join("README.md"), "# repo\n").unwrap_or_else(|e| panic!("{e}"));
+    run(&["add", "README.md"]);
+    run(&["commit", "--quiet", "-m", "init"]);
+}
+
+#[test]
+fn git_log_multi_repo_selector_emits_three_repos_without_duplicate_layout_override() {
+    use std::time::{Duration, Instant};
+    use kode_git::{DEFAULT_REPO_SCAN_DEPTH, discover_workspace_repos};
+    use kpui::platform::{MockPlatformHost, PlatformHost, WindowConfig};
+    use kpui::prelude::{NodeKey, Px, Size};
+    use crate::fixture::create_workbench_runtime_with_settings;
+    use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::shell_state::SettingsState;
+
+    let dir = std::env::temp_dir().join(format!("kode-gitlog-3repo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for name in ["kpui", "kode", "kpui-docs"] {
+        init_sample_git_repo(&dir.join("code").join(name));
+    }
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let mut platform = MockPlatformHost::new();
+    let window_id = platform.create_window(WindowConfig::new("git-log-3repo", viewport)).unwrap_or_else(|e| panic!("{e}"));
+    let host = GitLogTestHost { window_id, viewport, platform };
+    let mut session = create_workbench_runtime_with_settings(
+        &crate::workbench_app::WorkbenchSettings::new(),
+        SettingsState::default(),
+        host,
+        &dir,
+        window_id,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+
+    let repos = discover_workspace_repos(&dir, DEFAULT_REPO_SCAN_DEPTH);
+    assert_eq!(repos.len(), 3);
+    session.controller.borrow_mut().apply_discovered_repos(repos, Some(0), None, None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let _ = session.controller.borrow_mut().poll_async_services();
+        if session.controller.borrow().git_multi_status_rev() > 0 { break; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = session.dispatch_message(WorkbenchMsg::CommitE2(CommitE2Msg::SelectGitLogRepo(0)));
+    let _ = session.dispatch_message(WorkbenchMsg::OpenGitLog);
+    let rebuild = session.runtime.rebuild_frame();
+    assert!(rebuild.is_ok(), "multi-repo Git Log emit must succeed without DuplicateLayoutOverride: {rebuild:?}");
+    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.bottom).unwrap_or(&[]);
+    let repo_root = NodeKey::from_str("kode/git_log/root").child(3).child(5);
+    for idx in 0..3_u64 {
+        let swatch = repo_root.child(10 + idx).child(2);
+        assert!(slots.iter().any(|slot| slot.key == swatch), "missing swatch slot for repo {idx}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

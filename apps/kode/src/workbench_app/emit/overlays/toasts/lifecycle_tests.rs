@@ -176,13 +176,36 @@ fn toast_stack_origin_stays_bottom_right_and_clamps_narrow_viewport() {
 }
 
 #[test]
-fn modal_open_moves_toasts_to_top_right_below_topbar() {
+fn settings_modal_keeps_toasts_bottom_right_clear_of_close_button() {
     let mut store = NotificationStore::new();
     let _ = store.push(request(ToastSeverity::Error, "Err", "boom", Vec::new()), 10);
     let (visible, overflow) = store.visible_toasts();
-    let modal = toast_stack_layout(1280.0, 820.0, &visible, overflow > 0, ToastAnchor::TopRight);
-    assert!((modal.y - (TOP_BAR + 8.0)).abs() < 0.01);
-    assert!(modal.x > 800.0 && modal.x + modal.width <= 1280.0);
+    let toast = toast_stack_layout(
+        1280.0,
+        820.0,
+        &visible,
+        overflow > 0,
+        ToastAnchor::BottomRight,
+    );
+    assert!(toast.x > 800.0 && toast.x + toast.width <= 1280.0);
+    assert!(toast.y > TOP_BAR + 8.0);
+    assert!(toast.y + toast.height <= 820.0 - STATUS_HEIGHT - 10.0 + 0.01);
+
+    // Settings modal is max 960x640 centered inside 1280x820 -> top-right close X sits in this box.
+    let modal_right = (1280.0 + 960.0) * 0.5;
+    let modal_top = (820.0 - 640.0) * 0.5;
+    let close_x0 = modal_right - 34.0;
+    let close_y0 = modal_top + 5.0;
+    let close_x1 = modal_right - 6.0;
+    let close_y1 = modal_top + 31.0;
+    let intersects = toast.x < close_x1
+        && toast.x + toast.width > close_x0
+        && toast.y < close_y1
+        && toast.y + toast.height > close_y0;
+    assert!(
+        !intersects,
+        "bottom-right toast {toast:?} must never intersect Settings modal close button"
+    );
 }
 
 #[test]

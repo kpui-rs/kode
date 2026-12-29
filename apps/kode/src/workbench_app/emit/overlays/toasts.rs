@@ -43,15 +43,13 @@ pub(crate) fn emit_toasts(
     if visible.is_empty() {
         return;
     }
-    let anchor = if modal_blocks_footer(context) {
-        ToastAnchor::TopRight
-    } else if context.drawer == DrawerMode::Hidden {
-        ToastAnchor::BottomRight
-    } else {
+    let anchor = if !modal_blocks_footer(context) && context.drawer != DrawerMode::Hidden {
         ToastAnchor::AboveDrawer(split_bottom_height(
             context.viewport.height.0,
             context.diff_toolbar,
         ))
+    } else {
+        ToastAnchor::BottomRight
     };
     let layout = toast_stack_layout(
         context.viewport.width.0,

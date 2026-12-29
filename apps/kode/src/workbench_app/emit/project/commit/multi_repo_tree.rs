@@ -6,12 +6,14 @@
 use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
-use crate::workbench_app::controller::git_multi_repo::RepoCommitGroupUi;
-use crate::workbench_app::emit::common::{RenderContext, spacer, text_button};
+use crate::icons::file_icons::EntryKind;
+use crate::workbench_app::controller::git_multi_repo::{RepoCommitGroupUi, entry_file_status};
+use crate::workbench_app::emit::common::{RenderContext, git_style, spacer, text_button};
+use crate::workbench_app::i18n::tr;
 
 use super::actions::CommitE2Msg;
 use super::tree_rows::emit_file_row;
-use super::widgets::{FIXED_ICON_PX, emit_fixed_icon};
+use super::widgets::{FIXED_ICON_PX, emit_checkbox, emit_fixed_icon, split_parent_and_name};
 
 /// Emits a calm muted empty state when a workspace has zero Git repositories.
 pub(super) fn emit_no_repos_commit_state(
@@ -144,19 +146,40 @@ fn emit_inactive_repo_file_row(
     repo_index: usize,
 ) {
     let e2 = &context.routes.commit_e2;
-    let (_, file_name) = super::widgets::split_parent_and_name(entry.path());
+    let switch_action = e2.bind(CommitE2Msg::SwitchGitRepo(repo_index as u64).encode());
+    let (parent_dir, file_name) = split_parent_and_name(entry.path());
+    let status_fg = git_style(context, entry_file_status(entry));
+    let stage_lbl = tr("git-tree-stage-toggle");
+    let (file_icon_src, file_icon_style) = crate::icons::theme::resolve_entry_icon(
+        context.shell.settings.v5.icon_theme.as_str(),
+        context.styles,
+        file_name,
+        EntryKind::File,
+    );
     writer.begin_container(row, context.styles.shell.dock.tree_row);
-    writer.on_click(e2.bind(CommitE2Msg::SwitchGitRepo(repo_index as u64).encode()));
+    writer.on_click(switch_action);
     writer.a11y(SemanticRole::TreeItem, entry.path());
-    let pad = row.child(1);
-    writer.begin_container(pad, context.styles.shell.frame.fit_row);
-    if let Ok(over) = LayoutOverride::new_checked(20.0, 0.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W)
-    {
-        writer.set_layout_override(over);
+    emit_checkbox(
+        writer,
+        context,
+        row.child(1),
+        entry.stage_state(),
+        Some(switch_action),
+        &stage_lbl,
+    );
+    emit_fixed_icon(
+        writer,
+        context,
+        row.child(2),
+        file_icon_src,
+        file_icon_style,
+        FIXED_ICON_PX,
+    );
+    writer.text_styled(row.child(3), status_fg, file_name);
+    if !parent_dir.is_empty() {
+        writer.text_styled(row.child(4), context.styles.text.dim, parent_dir);
     }
-    writer.end();
-    writer.text_styled(row.child(2), context.styles.text.muted, file_name);
-    spacer(writer, context, row.child(3));
-    writer.text_static(row.child(4), context.styles.text.dim, entry.badge());
+    spacer(writer, context, row.child(5));
+    writer.text_static(row.child(6), status_fg, entry.badge());
     writer.end();
 }

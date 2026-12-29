@@ -79,6 +79,7 @@ impl KodeWorkbench {
             workspace_gen: self.workspace_gen(),
             index_gen: self.explorer.index_gen(),
             git_gen: self.git.git_gen(),
+            multi_git_rev: self.git_multi.status_rev(),
             diag_gen: self.lsp.diagnostics_count() as u64,
             dirty_set_rev: 0,
             filter_rev: 0,
@@ -87,8 +88,30 @@ impl KodeWorkbench {
         let mut cache = self.explorer_cache.borrow_mut();
         let rows = cache.get_or_rebuild(key, filter, || {
             let mut rows = self.explorer.snapshot().rows;
+            let multi_statuses = self.git_multi.aggregated_explorer_statuses();
+            let active_prefix = self.git_multi.active_repo_prefix();
             for row in &mut rows {
-                if let Some(status) = self.git.status_for(&row.path) {
+                let row_norm = row.path.replace('\\', "/");
+                let active_rel = active_prefix.as_deref().and_then(|prefix| {
+                    if prefix.is_empty() {
+                        Some(row_norm.as_str())
+                    } else {
+                        row_norm
+                            .strip_prefix(prefix)
+                            .and_then(|rest| rest.strip_prefix('/'))
+                    }
+                });
+                let status = active_rel
+                    .and_then(|rel| self.git.status_for(rel))
+                    .or_else(|| multi_statuses.get(&row_norm).copied())
+                    .or_else(|| {
+                        if active_prefix.is_none() {
+                            self.git.status_for(&row_norm)
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(status) = status {
                     row.status = status;
                     row.badge = status.badge_text();
                 }

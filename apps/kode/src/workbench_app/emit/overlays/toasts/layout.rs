@@ -83,15 +83,14 @@ fn toast_card_height(item: &NotificationItem) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ToastAnchor {
     BottomRight,
-    TopRight,
     AboveDrawer(f32),
 }
 
 /// Computes the floating stack rectangle for the given placement constraints.
 ///
-/// Modals anchor toasts at the top-right below the topbar so modal footers stay reachable.
-/// An open bottom drawer anchors the stack above it so terminal toolbars and Git diff panes
-/// remain unobstructed; otherwise the stack stays bottom-right above the statusbar.
+/// An open bottom drawer (with no modal obscuring it) anchors the stack above the drawer so
+/// terminal toolbars and Git diff panes remain unobstructed; otherwise the stack always stays
+/// bottom-right above the statusbar so top-right modal close buttons and tab actions stay clear.
 pub(crate) fn toast_stack_layout(
     viewport_w: f32,
     viewport_h: f32,
@@ -117,7 +116,6 @@ pub(crate) fn toast_stack_layout(
     let x = (viewport_w - width - TOAST_MARGIN_PX).max(TOAST_MARGIN_PX);
     let top = TOP_BAR + 8.0;
     let y = match anchor {
-        ToastAnchor::TopRight => top,
         ToastAnchor::BottomRight => {
             let bottom_edge = (viewport_h - STATUS_HEIGHT - 10.0).max(top + height);
             (bottom_edge - height).max(top)

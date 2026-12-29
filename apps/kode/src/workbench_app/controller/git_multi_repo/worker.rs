@@ -309,6 +309,7 @@ impl KodeWorkbench {
                         .cached_entries
                         .insert(item.worktree_root, Arc::from(item.entries));
                 }
+                self.git_multi.status_rev = self.git_multi.status_rev.wrapping_add(1);
                 self.git_multi.mark_dirty();
                 true
             }
@@ -372,6 +373,12 @@ impl KodeWorkbench {
     #[cfg(test)]
     pub(crate) const fn active_repo_index(&self) -> Option<usize> {
         self.git_multi.active_index
+    }
+
+    /// Returns the revision counter bumped whenever multi-repo status summaries update.
+    #[cfg(test)]
+    pub(crate) const fn git_multi_status_rev(&self) -> u64 {
+        self.git_multi.status_rev
     }
 
     /// Returns the active repository's worktree root, falling back to workspace root.
