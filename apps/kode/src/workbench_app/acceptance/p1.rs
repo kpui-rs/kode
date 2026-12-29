@@ -291,6 +291,7 @@ fn p1_lsp_invalid_executable_and_rich_preview_toggle() {
     let mut session = new_session(&workspace, 1440.0, 900.0);
     {
         let mut controller = session.controller.borrow_mut();
+        controller.set_lsp_enabled(true);
         let err = controller
             .start_lsp_server("nonexistent-kode-lsp-test", &[])
             .expect_err("invalid executable must be rejected");

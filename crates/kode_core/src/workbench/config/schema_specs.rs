@@ -159,7 +159,7 @@ pub const BUILTIN_SETTING_SPECS: &[SettingSpec] = &[
         desc_key: "settings.lsp.enabled.desc",
         keywords: "lsp language server diagnostics completion",
         kind: SettingKind::Bool,
-        default: SettingDefault::Bool(true),
+        default: SettingDefault::Bool(false),
         tier_policy: SettingTierPolicy::WorkspaceAllowed,
     },
     SettingSpec {

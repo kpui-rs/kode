@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use super::WorkbenchState;
 use super::super::reduce::with_controller;
-pub(crate) use self::ext_formatter::{resolve_external_formatter, run_external_formatter_bounded};
+#[cfg(test)]
+pub(crate) use self::ext_formatter::resolve_external_formatter;
+pub(crate) use self::ext_formatter::run_external_formatter_bounded;
 
 /// Hard ceiling for Format-on-Save so a slow or hung formatter never blocks saving.
 pub(crate) const FORMAT_ON_SAVE_TIMEOUT: Duration = Duration::from_millis(1_500);
@@ -244,7 +246,10 @@ pub(super) fn save_active_with_optional_format(state: &mut WorkbenchState) -> Re
         .and_then(|c| c.active_display_path());
     if let Some(path) = path_opt
         && let Some((prog, args)) =
-            resolve_external_formatter(&state.shell.settings.jsonc_source, &path)
+            crate::workbench_app::services::format_service::resolve_formatter_command(
+                &state.shell.settings.jsonc_source,
+                &path,
+            )
     {
         let _ = run_format_then_save(
             state,
@@ -288,7 +293,11 @@ pub(crate) fn format_selection_or_document(state: &mut WorkbenchState) -> bool {
     let Some((source, path, root)) = info else {
         return false;
     };
-    let Some((prog, args)) = resolve_external_formatter(&state.shell.settings.jsonc_source, &path)
+    let Some((prog, args)) =
+        crate::workbench_app::services::format_service::resolve_formatter_command(
+            &state.shell.settings.jsonc_source,
+            &path,
+        )
     else {
         state.shell.notice = Some("No formatter configured for this language".to_owned());
         return true;

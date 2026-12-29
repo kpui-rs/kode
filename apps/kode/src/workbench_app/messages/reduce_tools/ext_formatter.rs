@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 const MAX_FORMATTER_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Resolves an optional configured external CLI formatter or safe language preset command.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn resolve_external_formatter(
     jsonc_source: &str,

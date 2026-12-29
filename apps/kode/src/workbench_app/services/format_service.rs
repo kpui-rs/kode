@@ -1,0 +1,228 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Non-blocking code formatter probe service and catalog-backed command resolution.
+
+use std::env;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+
+#[cfg(test)]
+use kode_lsp::{BUILTIN_FORMATTERS, InstallRequest, resolve_python_installer, start_install};
+use kode_lsp::{FormatterCatalogEntry, InstallEvent, InstallHandle, probe_formatters};
+
+use crate::workbench_app::shell_state::lsp_config::FormatterConfig;
+
+/// Read-only state rendered by `pages_formatting::emit_formatting_page`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FormatServiceSnapshot {
+    pub(crate) entries: Vec<FormatterCatalogEntry>,
+    pub(crate) probing: bool,
+    pub(crate) format_on_save: bool,
+    pub(crate) installing_id: Option<String>,
+    pub(crate) last_message: Option<String>,
+}
+
+/// Manages background formatter binary detection and optional one-click installation.
+#[derive(Debug, Default)]
+pub(crate) struct FormatterProbeService {
+    snapshot: FormatServiceSnapshot,
+    pending_probe: Option<Receiver<Vec<FormatterCatalogEntry>>>,
+    active_installer: Option<InstallHandle>,
+}
+
+impl FormatterProbeService {
+    /// Creates an idle formatter service without spawning any process.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the latest non-blocking formatter snapshot.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn snapshot(&self) -> &FormatServiceSnapshot {
+        &self.snapshot
+    }
+
+    /// Synchronizes the `format_on_save` preference into the UI snapshot.
+    pub(crate) const fn set_format_on_save(&mut self, enabled: bool) {
+        self.snapshot.format_on_save = enabled;
+    }
+
+    /// Launches a background `PATH` probe for all built-in formatters.
+    pub(crate) fn request_probe(&mut self) {
+        if self.pending_probe.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let spawned = thread::Builder::new()
+            .name("kode-fmt-probe".to_owned())
+            .spawn(move || {
+                let path_var = env::var_os("PATH");
+                let pathext_var = env::var_os("PATHEXT");
+                let entries = probe_formatters(path_var.as_deref(), pathext_var.as_deref());
+                let _ = tx.send(entries);
+            });
+        match spawned {
+            Ok(_) => {
+                self.pending_probe = Some(rx);
+                self.snapshot.probing = true;
+            }
+            Err(error) => {
+                self.snapshot.probing = false;
+                self.snapshot.last_message = Some(format!("Formatter probe failed: {error}"));
+            }
+        }
+    }
+
+    /// Starts one cancellable background installation for a built-in formatter ID.
+    #[cfg(test)]
+    pub(crate) fn start_formatter_install(&mut self, formatter_id: &str) -> Result<(), String> {
+        if self
+            .active_installer
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+        {
+            return Err("another formatter installation is already running".to_owned());
+        }
+        let spec = BUILTIN_FORMATTERS
+            .iter()
+            .find(|spec| spec.formatter_id == formatter_id)
+            .ok_or_else(|| format!("unknown formatter '{formatter_id}'"))?;
+        if spec.install_argv.is_empty() {
+            return Err(format!("bundled/manual formatter: {}", spec.install_hint));
+        }
+        let argv = if matches!(spec.formatter_id, "ruff" | "black") {
+            let path_var = env::var_os("PATH");
+            let pathext_var = env::var_os("PATHEXT");
+            resolve_python_installer(spec.formatter_id, path_var.as_deref(), pathext_var.as_deref())
+        } else {
+            spec.install_argv.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let request = InstallRequest::new(
+            spec.formatter_id,
+            spec.languages.first().copied().unwrap_or(""),
+            argv,
+        );
+        let handle = start_install(request)?;
+        self.snapshot.installing_id = Some(spec.formatter_id.to_owned());
+        self.active_installer = Some(handle);
+        Ok(())
+    }
+
+    /// Cancels an in-flight formatter installation, if any.
+    #[cfg(test)]
+    pub(crate) fn cancel_install(&mut self) {
+        if let Some(handle) = &self.active_installer {
+            handle.cancel();
+        }
+    }
+
+    /// Drains background probe and install events without blocking the UI thread.
+    pub(crate) fn poll(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(rx) = &self.pending_probe {
+            match rx.try_recv() {
+                Ok(entries) => {
+                    self.pending_probe = None;
+                    self.snapshot.probing = false;
+                    self.snapshot.entries = entries;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.pending_probe = None;
+                    self.snapshot.probing = false;
+                    changed = true;
+                }
+            }
+        }
+        if let Some(handle) = self.active_installer.as_mut() {
+            let events = handle.poll();
+            let mut re_probe = false;
+            for event in events {
+                changed = true;
+                match event {
+                    InstallEvent::Finished {
+                        target,
+                        success,
+                        error,
+                        ..
+                    } => {
+                        self.snapshot.installing_id = None;
+                        self.snapshot.last_message = if success {
+                            re_probe = true;
+                            Some(format!("Installed {target}"))
+                        } else {
+                            error
+                        };
+                    }
+                    InstallEvent::Cancelled { target } => {
+                        self.snapshot.installing_id = None;
+                        self.snapshot.last_message = Some(format!("Cancelled install for {target}"));
+                        re_probe = true;
+                    }
+                    InstallEvent::Started { .. } | InstallEvent::Output { .. } => {}
+                }
+            }
+            if handle.is_finished() {
+                self.active_installer = None;
+            }
+            if re_probe {
+                self.request_probe();
+            }
+        }
+        changed
+    }
+}
+
+/// Resolves the active formatter command for a file path from user config or built-in defaults.
+#[must_use]
+pub(crate) fn resolve_formatter_command(
+    jsonc_source: &str,
+    file_path: &str,
+) -> Option<(String, Vec<String>)> {
+    let lang = kode_editor::Language::from_path(file_path)?;
+    let cfg = FormatterConfig::hydrate_from_jsonc(jsonc_source);
+    cfg.resolve_command_for_path(lang.id(), file_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn formatter_probe_discovers_all_six_core_formatters() {
+        let mut service = FormatterProbeService::new();
+        service.request_probe();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && service.snapshot().probing {
+            let _ = service.poll();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!service.snapshot().probing);
+        let ids: Vec<&str> = service
+            .snapshot()
+            .entries
+            .iter()
+            .map(|entry| entry.formatter_id)
+            .collect();
+        for expected in ["rustfmt", "prettier", "ruff", "black", "gofmt", "clang-format"] {
+            assert!(ids.contains(&expected), "missing formatter {expected}");
+        }
+        assert!(service.start_formatter_install("unknown-fmt").is_err());
+        service.cancel_install();
+    }
+
+    #[test]
+    fn resolves_formatter_command_for_core_languages() {
+        let (go_prog, _) = resolve_formatter_command("{}", "main.go").unwrap();
+        assert_eq!(go_prog, "gofmt");
+        let (py_prog, py_args) =
+            resolve_formatter_command(r#"{"editor.formatters.python":"black"}"#, "app.py").unwrap();
+        assert_eq!(py_prog, "black");
+        assert_eq!(py_args, vec!["--quiet", "-"]);
+    }
+}

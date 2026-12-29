@@ -199,7 +199,7 @@ pub fn is_windows_batch_file(path: &Path) -> bool {
 }
 
 /// Resolves an explicit path or bare executable name against `path_var` and `pathext_var`.
-fn resolve_executable(
+pub(crate) fn resolve_executable(
     executable: &str,
     path_var: Option<&OsStr>,
     pathext_var: Option<&OsStr>,

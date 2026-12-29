@@ -1,0 +1,346 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Non-blocking background LSP binary probe and cancellable one-click installer service.
+//!
+//! Keeps PATH probing and package-manager execution off the UI thread while maintaining
+//! a bounded log ring and automatically re-probing after a successful installation.
+
+use std::collections::BTreeSet;
+use std::env;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+
+#[cfg(test)]
+use kode_lsp::{InstallRequest, PRIMARY_LSP_SERVERS, resolve_python_installer, start_install};
+use kode_lsp::{
+    InstallEvent, InstallHandle, LspCatalogEntry, LspInstallState, probe_primary_catalog,
+};
+
+/// UI-ready snapshot for one active or most recent one-click installation job.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActiveInstallSnapshot {
+    pub(crate) target: String,
+    pub(crate) command: String,
+    pub(crate) running: bool,
+    pub(crate) recent_lines: Vec<String>,
+    pub(crate) error: Option<String>,
+}
+
+/// Complete read-only state projected into `pages_lsp::emit_lsp_page`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LspManagerSnapshot {
+    pub(crate) entries: Vec<LspCatalogEntry>,
+    pub(crate) probing: bool,
+    pub(crate) active_install: Option<ActiveInstallSnapshot>,
+    pub(crate) last_message: Option<String>,
+}
+
+/// Coordinates background catalog probing and a single cancellable installer worker.
+#[derive(Debug, Default)]
+pub(crate) struct LspProbeService {
+    snapshot: LspManagerSnapshot,
+    pending_probe: Option<Receiver<Vec<LspCatalogEntry>>>,
+    active_installer: Option<InstallHandle>,
+    last_master_enabled: bool,
+    last_running_servers: Vec<String>,
+    last_disabled_languages: BTreeSet<String>,
+}
+
+impl LspProbeService {
+    /// Creates an idle probe service without spawning any threads or processes.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the latest non-blocking snapshot for UI emission.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn snapshot(&self) -> &LspManagerSnapshot {
+        &self.snapshot
+    }
+
+    /// Schedules a non-blocking background `PATH` probe for the 9 primary language servers.
+    ///
+    /// Never spawns language server binaries; only checks file existence on `PATH`.
+    pub(crate) fn request_probe(
+        &mut self,
+        master_enabled: bool,
+        running_servers: Vec<String>,
+        disabled_languages: BTreeSet<String>,
+    ) {
+        self.last_master_enabled = master_enabled;
+        self.last_running_servers = running_servers.clone();
+        self.last_disabled_languages = disabled_languages.clone();
+        if self.pending_probe.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let spawned = thread::Builder::new()
+            .name("kode-lsp-probe".to_owned())
+            .spawn(move || {
+                let path_var = env::var_os("PATH");
+                let pathext_var = env::var_os("PATHEXT");
+                let entries = probe_primary_catalog(
+                    path_var.as_deref(),
+                    pathext_var.as_deref(),
+                    master_enabled,
+                    &running_servers,
+                    &disabled_languages,
+                );
+                let _ = tx.send(entries);
+            });
+        match spawned {
+            Ok(_) => {
+                self.pending_probe = Some(rx);
+                self.snapshot.probing = true;
+            }
+            Err(error) => {
+                self.snapshot.probing = false;
+                self.snapshot.last_message = Some(format!("LSP probe failed: {error}"));
+            }
+        }
+    }
+
+    /// Updates cached entries immediately after toggling master/per-language flags without I/O.
+    pub(crate) fn refresh_flags_in_memory(
+        &mut self,
+        master_enabled: bool,
+        running_servers: &[String],
+        disabled_languages: &BTreeSet<String>,
+    ) {
+        self.last_master_enabled = master_enabled;
+        self.last_running_servers = running_servers.to_vec();
+        self.last_disabled_languages = disabled_languages.clone();
+        for entry in &mut self.snapshot.entries {
+            let lang_enabled = !entry
+                .languages
+                .iter()
+                .all(|lang| disabled_languages.contains(*lang));
+            entry.enabled = lang_enabled;
+            let is_running = running_servers
+                .iter()
+                .any(|running| running == entry.server_name);
+            let is_installing = self
+                .active_installer
+                .as_ref()
+                .is_some_and(|handle| !handle.is_finished() && handle.target() == entry.server_name);
+            if is_installing {
+                entry.state = LspInstallState::Installing;
+            } else if !master_enabled || !lang_enabled {
+                entry.state = LspInstallState::Disabled;
+            } else if is_running && !entry.state.is_running() {
+                let path = entry
+                    .state
+                    .resolved_path()
+                    .cloned()
+                    .unwrap_or_else(|| entry.server_name.into());
+                entry.state = LspInstallState::Running(path);
+            } else if matches!(entry.state, LspInstallState::Disabled) {
+                entry.state = LspInstallState::Checking;
+            }
+        }
+    }
+
+    /// Starts one cancellable background installer for a cataloged server name.
+    #[cfg(test)]
+    pub(crate) fn start_server_install(&mut self, server_name: &str) -> Result<(), String> {
+        if self
+            .active_installer
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+        {
+            return Err("another installation is already running".to_owned());
+        }
+        let spec = kode_lsp::BUILTIN_SERVERS
+            .iter()
+            .find(|spec| spec.server_name == server_name && PRIMARY_LSP_SERVERS.contains(&spec.server_name))
+            .ok_or_else(|| format!("unknown language server '{server_name}'"))?;
+        if spec.install_argv.is_empty() {
+            return Err(format!("manual installation required: {}", spec.install_hint));
+        }
+        let argv = build_installer_argv(spec.server_name, spec.install_argv);
+        let request = InstallRequest::new(
+            spec.server_name,
+            spec.languages.first().copied().unwrap_or(""),
+            argv.clone(),
+        );
+        let handle = start_install(request)?;
+        self.snapshot.active_install = Some(ActiveInstallSnapshot {
+            target: spec.server_name.to_owned(),
+            command: argv.join(" "),
+            running: true,
+            recent_lines: Vec::new(),
+            error: None,
+        });
+        for entry in &mut self.snapshot.entries {
+            if entry.server_name == server_name {
+                entry.state = LspInstallState::Installing;
+            }
+        }
+        self.active_installer = Some(handle);
+        Ok(())
+    }
+
+    /// Cancels the currently running installation process tree, if any.
+    #[cfg(test)]
+    pub(crate) fn cancel_install(&mut self) {
+        if let Some(handle) = &self.active_installer {
+            handle.cancel();
+        }
+    }
+
+    /// Polls probe and installer channels without blocking; returns `true` if UI state changed.
+    pub(crate) fn poll(&mut self) -> bool {
+        let mut changed = self.poll_probe();
+        changed |= self.poll_installer();
+        changed
+    }
+
+    fn poll_probe(&mut self) -> bool {
+        let Some(rx) = &self.pending_probe else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(mut entries) => {
+                self.pending_probe = None;
+                self.snapshot.probing = false;
+                if let Some(active) = self.active_installer.as_ref().filter(|h| !h.is_finished()) {
+                    for entry in &mut entries {
+                        if entry.server_name == active.target() {
+                            entry.state = LspInstallState::Installing;
+                        }
+                    }
+                }
+                self.snapshot.entries = entries;
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                self.pending_probe = None;
+                self.snapshot.probing = false;
+                true
+            }
+        }
+    }
+
+    fn poll_installer(&mut self) -> bool {
+        let Some(handle) = self.active_installer.as_mut() else {
+            return false;
+        };
+        let events = handle.poll();
+        if events.is_empty() {
+            return false;
+        }
+        let mut re_probe = false;
+        for event in events {
+            match event {
+                InstallEvent::Started { target, command } => {
+                    self.snapshot.active_install = Some(ActiveInstallSnapshot {
+                        target,
+                        command,
+                        running: true,
+                        recent_lines: Vec::new(),
+                        error: None,
+                    });
+                }
+                InstallEvent::Output { line, .. } => {
+                    if let Some(active) = self.snapshot.active_install.as_mut() {
+                        if active.recent_lines.len() >= 12 {
+                            active.recent_lines.remove(0);
+                        }
+                        active.recent_lines.push(line);
+                    }
+                }
+                InstallEvent::Finished {
+                    target,
+                    success,
+                    error,
+                    ..
+                } => {
+                    if let Some(active) = self.snapshot.active_install.as_mut() {
+                        active.running = false;
+                        active.error = error.clone();
+                    }
+                    self.snapshot.last_message = if success {
+                        re_probe = true;
+                        Some(format!("Installed {target}"))
+                    } else {
+                        for entry in &mut self.snapshot.entries {
+                            if entry.server_name == target {
+                                entry.state = LspInstallState::Error(
+                                    error.clone().unwrap_or_else(|| "install failed".to_owned()),
+                                );
+                            }
+                        }
+                        error
+                    };
+                }
+                InstallEvent::Cancelled { target } => {
+                    if let Some(active) = self.snapshot.active_install.as_mut() {
+                        active.running = false;
+                        active.error = Some("Cancelled".to_owned());
+                    }
+                    self.snapshot.last_message = Some(format!("Cancelled install for {target}"));
+                    re_probe = true;
+                }
+            }
+        }
+        if handle.is_finished() {
+            self.active_installer = None;
+        }
+        if re_probe {
+            let master = self.last_master_enabled;
+            let running = self.last_running_servers.clone();
+            let disabled = self.last_disabled_languages.clone();
+            self.request_probe(master, running, disabled);
+        }
+        true
+    }
+}
+
+/// Adapts Python installer argv to `uv`, `pipx`, or `pip` based on current `PATH`.
+#[cfg(test)]
+fn build_installer_argv(server_name: &str, default_argv: &[&str]) -> Vec<String> {
+    if server_name == "pyright" {
+        let path_var = env::var_os("PATH");
+        let pathext_var = env::var_os("PATHEXT");
+        return resolve_python_installer("basedpyright", path_var.as_deref(), pathext_var.as_deref());
+    }
+    default_argv.iter().map(|part| (*part).to_owned()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn background_probe_completes_without_blocking_and_populates_nine_servers() {
+        let mut service = LspProbeService::new();
+        service.request_probe(false, Vec::new(), BTreeSet::new());
+        assert!(service.snapshot().probing);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && service.snapshot().probing {
+            let _ = service.poll();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!service.snapshot().probing);
+        assert_eq!(service.snapshot().entries.len(), PRIMARY_LSP_SERVERS.len());
+        assert!(
+            service
+                .snapshot()
+                .entries
+                .iter()
+                .all(|entry| entry.state == LspInstallState::Disabled)
+        );
+    }
+
+    #[test]
+    fn unknown_server_install_returns_clear_error() {
+        let mut service = LspProbeService::new();
+        assert!(service.start_server_install("does-not-exist").is_err());
+        service.cancel_install();
+    }
+}
