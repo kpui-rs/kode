@@ -418,10 +418,18 @@ fn window_action(
     Ok(())
 }
 
-/// Saves dirty file-backed documents when needed, then revalidates before approving close.
+/// Saves the pending tab (or all dirty file-backed docs for window close) before approving close.
 fn save_and_approve_close(state: &WorkbenchState, transaction: &mut Tx) -> Result<(), String> {
     {
         let mut controller = controller_mut(state)?;
+        if controller.pending_close_tab().is_some() {
+            let closed = controller.save_pending_close_tab()?;
+            return if closed {
+                Ok(())
+            } else {
+                Err("Save or discard the pending tab before closing".to_string())
+            };
+        }
         let report = controller.evaluate_close();
         if !report.dirty_documents().is_empty() {
             controller.save_dirty_file_backed_documents()?;

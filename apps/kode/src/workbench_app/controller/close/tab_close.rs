@@ -116,7 +116,7 @@ impl KodeWorkbench {
             self.pending_close_report = Some(self.evaluate_close_for_document(doc_id));
             return Ok(false);
         }
-        if dirty {
+        if dirty && self.save_document_atomic_if_encoded(doc_id)?.is_none() {
             let outcome = {
                 let tab = self
                     .registry
@@ -148,6 +148,21 @@ impl KodeWorkbench {
         self.close_view(view_id)?;
         self.sync_split_layout();
         Ok(true)
+    }
+
+    /// Scopes unsavability to `pending_close_tab` during single-tab close so unrelated dirty
+    /// Untitled or Welcome tabs never disable Save & Close on a file-backed tab.
+    pub(crate) fn has_unsavable_dirty_for_close(&self) -> bool {
+        if let Some(view_id) = self.w8.pending_close_tab {
+            return self
+                .registry
+                .view(view_id)
+                .and_then(|view| self.registry.document(view.document_id()))
+                .is_some_and(|entry| {
+                    entry.buffer().is_dirty() && entry.buffer().metadata().path().is_none()
+                });
+        }
+        self.has_unsavable_dirty_documents()
     }
 
     /// Discards the pending dirty tab: persists a recovery barrier, clears drafts, then closes it.

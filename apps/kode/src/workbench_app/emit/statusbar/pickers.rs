@@ -50,14 +50,47 @@ use crate::workbench_app::chrome::tokens::{
     STATUS_PICKER_CARD_W_PX as PICKER_CARD_WIDTH_PX, STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX,
 };
 
-/// Mutable transient state for statusbar pickers and encoding safety guards.
+/// Active action mode inside the Encoding statusbar picker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum EncodingPickerMode {
+    #[default]
+    Reopen,
+    Save,
+}
+
+/// UI summary projected for the active document's E0-003 external modification banner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExternalConflictBannerState {
+    pub(crate) display_name: String,
+    pub(crate) disk_bytes: usize,
+    pub(crate) local_bytes: usize,
+    pub(crate) byte_delta: i64,
+}
+
+/// State for the E0-009 second-stage permanent delete confirmation modal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PermanentDeleteConfirmState {
+    pub(crate) path: String,
+    pub(crate) is_dir: bool,
+    /// Workspace generation captured when the trash attempt escalated; prevents cross-workspace deletion.
+    pub(crate) expected_gen: u64,
+    /// Kept `true` by default so accidental Enter favors Cancel over irreversible deletion.
+    pub(crate) focused_cancel: bool,
+}
+
+/// Mutable transient state for statusbar pickers, encoding guards, and DD-08 safety banners.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StatusbarPickerState {
     pub(crate) open: Option<StatusbarPickerKind>,
     pub(crate) language_scroll: usize,
+    pub(crate) encoding_mode: EncodingPickerMode,
     pub(crate) encoding_dirty_confirm: bool,
     pub(crate) encoding_lossy_warning: bool,
+    pub(crate) pending_reopen_encoding: Option<u8>,
+    pub(crate) pending_lossy_encoding: Option<u8>,
     pub(crate) pending_font_rebuild: bool,
+    pub(crate) conflict_banner: Option<ExternalConflictBannerState>,
+    pub(crate) permanent_delete_confirm: Option<PermanentDeleteConfirmState>,
 }
 
 impl StatusbarPickerState {
@@ -68,15 +101,23 @@ impl StatusbarPickerState {
         } else {
             self.open = Some(kind);
             self.language_scroll = 0;
-            self.encoding_dirty_confirm = false;
+            self.clear_encoding_confirm();
         }
     }
 
-    /// Closes any active statusbar picker and resets transient confirmation guards.
+    /// Closes any active statusbar picker and resets transient encoding confirmations.
     pub(crate) fn close(&mut self) {
         self.open = None;
         self.language_scroll = 0;
+        self.clear_encoding_confirm();
+    }
+
+    /// Clears pending dirty-reopen and lossy-save warnings without dismissing safety modals.
+    pub(crate) fn clear_encoding_confirm(&mut self) {
         self.encoding_dirty_confirm = false;
+        self.encoding_lossy_warning = false;
+        self.pending_reopen_encoding = None;
+        self.pending_lossy_encoding = None;
     }
 }
 
@@ -90,8 +131,12 @@ fn estimate_picker_height(kind: StatusbarPickerKind, state: &StatusbarPickerStat
         StatusbarPickerKind::Eol => EOL_OPTIONS.len() + 1,
         StatusbarPickerKind::Encoding => {
             ENCODING_OPTIONS.len()
-                + 1
-                + usize::from(state.encoding_dirty_confirm || state.encoding_lossy_warning)
+                + 3
+                + if state.encoding_dirty_confirm || state.encoding_lossy_warning {
+                    2
+                } else {
+                    0
+                }
         }
         StatusbarPickerKind::Indent => INDENT_OPTIONS.len(),
         StatusbarPickerKind::Language => {
@@ -101,7 +146,7 @@ fn estimate_picker_height(kind: StatusbarPickerKind, state: &StatusbarPickerStat
         StatusbarPickerKind::VisibilityMenu => StatusItemId::ALL.len() + 1,
     };
     let pitch = PICKER_ROW_HEIGHT_PX + LANGUAGE_ROW_GAP_PX;
-    (rows as f32 * pitch + 14.0).min(320.0)
+    (rows as f32 * pitch + 14.0).min(360.0)
 }
 
 /// Emits the active statusbar picker wrapped in a dismissible scrim anchored above the statusbar.
@@ -208,7 +253,7 @@ fn emit_eol_picker(
     );
 }
 
-/// Emits clickable encoding options with active checkmark and safety warnings.
+/// Emits split Reopen-with-Encoding and Save-with-Encoding actions with safety warnings.
 fn emit_encoding_picker(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -216,12 +261,65 @@ fn emit_encoding_picker(
     state: &StatusbarPickerState,
     root: NodeKey,
 ) {
+    let sb = &context.routes.statusbar;
+    let reopen_mark = if state.encoding_mode == EncodingPickerMode::Reopen {
+        "●"
+    } else {
+        "○"
+    };
+    let save_mark = if state.encoding_mode == EncodingPickerMode::Save {
+        "●"
+    } else {
+        "○"
+    };
+    emit_action_row(
+        writer,
+        styles,
+        root.child(90),
+        &format!("{reopen_mark} Reopen with Encoding"),
+        sb.bind(StatusbarMsg::SetEncodingMode(EncodingPickerMode::Reopen).encode()),
+    );
+    emit_action_row(
+        writer,
+        styles,
+        root.child(91),
+        &format!("{save_mark} Save with Encoding"),
+        sb.bind(StatusbarMsg::SetEncodingMode(EncodingPickerMode::Save).encode()),
+    );
     if state.encoding_lossy_warning {
         let warning = tr("statusbar-encoding-lossy-warning");
         writer.text_styled(root.child(100), styles.text_tnum_warn, &warning);
+        emit_action_row(
+            writer,
+            styles,
+            root.child(103),
+            "Save Anyway (Lossy)",
+            sb.bind(StatusbarMsg::ConfirmLossySaveEncoding.encode()),
+        );
+        emit_action_row(
+            writer,
+            styles,
+            root.child(104),
+            &tr("common-cancel"),
+            sb.bind(StatusbarMsg::CancelEncodingConfirm.encode()),
+        );
     } else if state.encoding_dirty_confirm {
         let confirm = tr("statusbar-encoding-dirty-confirm");
         writer.text_styled(root.child(101), styles.text_tnum_warn, &confirm);
+        emit_action_row(
+            writer,
+            styles,
+            root.child(105),
+            "Discard & Reopen",
+            sb.bind(StatusbarMsg::ConfirmReopenDirtyEncoding.encode()),
+        );
+        emit_action_row(
+            writer,
+            styles,
+            root.child(106),
+            &tr("common-cancel"),
+            sb.bind(StatusbarMsg::CancelEncodingConfirm.encode()),
+        );
     }
     for (idx, option) in ENCODING_OPTIONS.iter().enumerate() {
         let mark = if context.view.encoding.eq_ignore_ascii_case(option) {
@@ -230,23 +328,17 @@ fn emit_encoding_picker(
             " "
         };
         let label = format!("{mark} {option}");
-        emit_action_row(
-            writer,
-            styles,
-            root.child(1 + idx as u64),
-            &label,
-            context
-                .routes
-                .statusbar
-                .bind(StatusbarMsg::SetEncoding(idx as u8).encode()),
-        );
+        let msg = match state.encoding_mode {
+            EncodingPickerMode::Reopen => StatusbarMsg::ReopenWithEncoding(idx as u8),
+            EncodingPickerMode::Save => StatusbarMsg::SaveWithEncoding(idx as u8),
+        };
+        emit_action_row(writer, styles, root.child(1 + idx as u64), &label, sb.bind(msg.encode()));
     }
-    // Re-encoding rewrites file bytes on save; surface the impact plainly in the picker.
-    writer.text_styled(
-        root.child(102),
-        styles.text_dim,
-        "Re-encodes the file bytes when saved",
-    );
+    let hint = match state.encoding_mode {
+        EncodingPickerMode::Reopen => "Re-decodes file bytes from disk",
+        EncodingPickerMode::Save => "Re-encodes and saves file bytes to disk",
+    };
+    writer.text_styled(root.child(102), styles.text_dim, hint);
 }
 
 /// Emits indentation width presets wired to `SetTabSize` with active checkmark.

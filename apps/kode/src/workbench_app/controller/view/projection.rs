@@ -152,7 +152,7 @@ impl KodeWorkbench {
         let (proj_errors, proj_warnings) = self.lsp.project_diagnostic_counts();
         let close = self
             .pending_close_report()
-            .map(|report| CloseView::from_report(report, self.has_unsavable_dirty_documents()));
+            .map(|report| CloseView::from_report(report, self.has_unsavable_dirty_for_close()));
         WorkbenchView {
             title: self.workspace_title(),
             explorer_rows,

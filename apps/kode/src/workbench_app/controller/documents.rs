@@ -3,7 +3,9 @@
 
 //! Registry-owned document open, edit, target-bound save, and projection operations.
 
-use kode_buffer::{ByteOffset, LineEnding, SaveOutcome, TextEncoding};
+use kode_buffer::{ByteOffset, SaveOutcome};
+#[cfg(test)]
+use kode_buffer::TextEncoding;
 use kode_core::services::ViewId;
 use kode_core::services::{
     DocumentId, OpenDocument, ResourceId, ResourceKey, SaveStatus, SaveStatusRecord,
@@ -420,21 +422,8 @@ impl KodeWorkbench {
             .map_err(|e| e.to_string())
     }
 
-    /// Updates the active document's dominant line-ending metadata when one is open.
-    pub(crate) fn set_active_line_ending(&mut self, line_ending: LineEnding) -> Result<(), String> {
-        let document_id = self
-            .registry
-            .active_document_id()
-            .ok_or_else(|| crate::workbench_app::i18n::tr("common-no-active-file"))?;
-        let tab = self
-            .registry
-            .document_mut(document_id)
-            .ok_or_else(|| crate::workbench_app::i18n::tr("common-active-doc-unavailable"))?;
-        tab.buffer_mut().set_line_ending(line_ending);
-        Ok(())
-    }
-
-    /// Updates the active document's persistent encoding metadata when one is open.
+    /// Updates the active document's persistent encoding metadata for unit tests.
+    #[cfg(test)]
     pub(crate) fn set_active_encoding(&mut self, encoding: TextEncoding) -> Result<(), String> {
         let document_id = self
             .registry

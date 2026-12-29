@@ -3,12 +3,13 @@
 
 //! Statusbar messages, lossless route encoding, and reducer handlers.
 
-use kode_buffer::{LineEnding, TextEncoding};
+mod dd08;
+
 use kode_core::i18n::ArgValue;
 use kpui::kernel::RegisterError;
 use kpui::prelude::{AppSetup, Route, ValueState};
 
-use super::pickers::StatusbarPickerKind;
+use super::pickers::{EncodingPickerMode, StatusbarPickerKind};
 use crate::workbench_app::i18n::tr_args;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::quick_open::QuickOpenMode;
@@ -17,7 +18,7 @@ use crate::workbench_app::shell_state::{
     next_code_font_quick_cycle,
 };
 
-/// Compact typed actions emitted by Wave C statusbar pills, breadcrumbs, and pickers.
+/// Compact typed actions emitted by Wave C statusbar pills, breadcrumbs, pickers, and DD-08 modals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StatusbarMsg {
     OpenProblems,
@@ -28,6 +29,19 @@ pub(crate) enum StatusbarMsg {
     SetTabSize(u8),
     SetEol(u8),
     SetEncoding(u8),
+    ReopenWithEncoding(u8),
+    SaveWithEncoding(u8),
+    SetEncodingMode(EncodingPickerMode),
+    ConfirmReopenDirtyEncoding,
+    ConfirmLossySaveEncoding,
+    CancelEncodingConfirm,
+    ConflictCompare,
+    ConflictReloadDisk,
+    ConflictKeepMine,
+    ConflictSaveAs,
+    ConflictDismiss,
+    PermanentDeleteConfirm,
+    PermanentDeleteCancel,
     SetLanguage(u8),
     TogglePicker(StatusbarPickerKind),
     ClosePicker,
@@ -51,6 +65,25 @@ impl StatusbarMsg {
             Self::SetEol(idx) => 105 | ((idx as u64) << 8),
             Self::SetEncoding(idx) => 106 | ((idx as u64) << 8),
             Self::SetLanguage(idx) => 107 | ((idx as u64) << 8),
+            Self::ConflictCompare => 108,
+            Self::ConflictReloadDisk => 109,
+            Self::ConflictKeepMine => 110,
+            Self::ConflictSaveAs => 111,
+            Self::ConflictDismiss => 112,
+            Self::PermanentDeleteConfirm => 113,
+            Self::PermanentDeleteCancel => 114,
+            Self::ReopenWithEncoding(idx) => 115 | ((idx as u64) << 8),
+            Self::SaveWithEncoding(idx) => 116 | ((idx as u64) << 8),
+            Self::ConfirmReopenDirtyEncoding => 117,
+            Self::ConfirmLossySaveEncoding => 118,
+            Self::CancelEncodingConfirm => 119,
+            Self::SetEncodingMode(mode) => {
+                let code = match mode {
+                    EncodingPickerMode::Reopen => 0,
+                    EncodingPickerMode::Save => 1,
+                };
+                120 | (code << 8)
+            }
             Self::TogglePicker(kind) => 102 | ((picker_code(kind) as u64) << 8),
             Self::ClosePicker => 5,
             Self::ToggleVisibility(item) => 103 | ((item as u64) << 8),
@@ -87,6 +120,23 @@ impl StatusbarMsg {
             105 => Self::SetEol(arg as u8),
             106 => Self::SetEncoding(arg as u8),
             107 => Self::SetLanguage(arg as u8),
+            108 => Self::ConflictCompare,
+            109 => Self::ConflictReloadDisk,
+            110 => Self::ConflictKeepMine,
+            111 => Self::ConflictSaveAs,
+            112 => Self::ConflictDismiss,
+            113 => Self::PermanentDeleteConfirm,
+            114 => Self::PermanentDeleteCancel,
+            115 => Self::ReopenWithEncoding(arg as u8),
+            116 => Self::SaveWithEncoding(arg as u8),
+            117 => Self::ConfirmReopenDirtyEncoding,
+            118 => Self::ConfirmLossySaveEncoding,
+            119 => Self::CancelEncodingConfirm,
+            120 => match arg {
+                0 => Self::SetEncodingMode(EncodingPickerMode::Reopen),
+                1 => Self::SetEncodingMode(EncodingPickerMode::Save),
+                _ => Self::Noop,
+            },
             _ => Self::Noop,
         }
     }
@@ -134,8 +184,21 @@ pub(crate) fn reduce_statusbar(
             );
         }
         StatusbarMsg::SetTabSize(size) => return apply_tab_size(state, size),
-        StatusbarMsg::SetEol(idx) => apply_eol_choice(state, idx),
-        StatusbarMsg::SetEncoding(idx) => apply_encoding_choice(state, idx),
+        StatusbarMsg::SetEol(idx) => dd08::apply_eol_choice(state, idx),
+        StatusbarMsg::SetEncoding(idx) => dd08::apply_encoding_for_mode(state, idx),
+        StatusbarMsg::ReopenWithEncoding(idx) => dd08::apply_reopen_with_encoding(state, idx),
+        StatusbarMsg::SaveWithEncoding(idx) => dd08::apply_save_with_encoding(state, idx),
+        StatusbarMsg::SetEncodingMode(mode) => dd08::set_encoding_mode(state, mode),
+        StatusbarMsg::ConfirmReopenDirtyEncoding => dd08::confirm_reopen_dirty_encoding(state),
+        StatusbarMsg::ConfirmLossySaveEncoding => dd08::confirm_lossy_save_encoding(state),
+        StatusbarMsg::CancelEncodingConfirm => dd08::cancel_encoding_confirm(state),
+        StatusbarMsg::ConflictCompare => dd08::handle_conflict_compare(state),
+        StatusbarMsg::ConflictReloadDisk => dd08::handle_conflict_reload_disk(state),
+        StatusbarMsg::ConflictKeepMine => dd08::handle_conflict_keep_mine(state),
+        StatusbarMsg::ConflictSaveAs => dd08::handle_conflict_save_as(state),
+        StatusbarMsg::ConflictDismiss => dd08::handle_conflict_dismiss(state),
+        StatusbarMsg::PermanentDeleteConfirm => dd08::handle_permanent_delete_confirm(state),
+        StatusbarMsg::PermanentDeleteCancel => dd08::handle_permanent_delete_cancel(state),
         StatusbarMsg::SetLanguage(idx) => apply_language_override(state, idx),
         StatusbarMsg::TogglePicker(kind) => {
             state.shell.breadcrumb_dropdown.close();
@@ -167,64 +230,6 @@ pub(crate) fn reduce_statusbar(
     Ok(())
 }
 
-/// Applies a line-ending metadata update to the active buffer and reports the outcome.
-fn apply_eol_choice(state: &mut WorkbenchState, idx: u8) {
-    state.shell.statusbar_picker.close();
-    let Some(target) = line_ending_from_index(idx) else {
-        let label = super::pickers::EOL_OPTIONS
-            .get(idx as usize)
-            .copied()
-            .unwrap_or("unknown");
-        state.shell.notice = Some(tr_args(
-            "statusbar-eol-unsupported",
-            &[("label", ArgValue::Str(label))],
-        ));
-        return;
-    };
-    let label = super::pickers::EOL_OPTIONS[idx as usize];
-    let result = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_string())
-        .and_then(|mut c| c.set_active_line_ending(target));
-    state.shell.notice = Some(match result {
-        Ok(()) => tr_args("statusbar-eol-switched", &[("label", ArgValue::Str(label))]),
-        Err(err) => tr_args("statusbar-eol-failed", &[("err", ArgValue::Str(&err))]),
-    });
-}
-
-/// Applies an encoding metadata update to the active buffer, or emits an honest notice when unsupported.
-fn apply_encoding_choice(state: &mut WorkbenchState, idx: u8) {
-    state.shell.statusbar_picker.close();
-    let Some(target) = text_encoding_from_index(idx) else {
-        let label = super::pickers::ENCODING_OPTIONS
-            .get(idx as usize)
-            .copied()
-            .unwrap_or("unknown");
-        state.shell.notice = Some(tr_args(
-            "statusbar-encoding-switch-unsupported",
-            &[("label", ArgValue::Str(label))],
-        ));
-        return;
-    };
-    let label = super::pickers::ENCODING_OPTIONS[idx as usize];
-    let result = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_string())
-        .and_then(|mut c| c.set_active_encoding(target));
-    state.shell.notice = Some(match result {
-        Ok(()) => tr_args(
-            "statusbar-encoding-switched",
-            &[("label", ArgValue::Str(label))],
-        ),
-        Err(err) => tr_args(
-            "statusbar-encoding-failed",
-            &[("err", ArgValue::Str(&err))],
-        ),
-    });
-}
-
 /// Applies a manual per-tab language override and triggers immediate syntax re-highlighting.
 fn apply_language_override(state: &mut WorkbenchState, idx: u8) {
     let options = super::pickers::language_options();
@@ -243,28 +248,6 @@ fn apply_language_override(state: &mut WorkbenchState, idx: u8) {
         Ok(()) => tr_args("statusbar-language-switched", &[("label", ArgValue::Str(&label))]),
         Err(err) => tr_args("statusbar-language-override-unsupported", &[("label", ArgValue::Str(&err))]),
     });
-}
-
-/// Maps an `EOL_OPTIONS` index to its `LineEnding` variant.
-const fn line_ending_from_index(idx: u8) -> Option<LineEnding> {
-    match idx {
-        0 => Some(LineEnding::Lf),
-        1 => Some(LineEnding::CrLf),
-        _ => None,
-    }
-}
-
-/// Maps an `ENCODING_OPTIONS` index to its `TextEncoding` variant.
-const fn text_encoding_from_index(idx: u8) -> Option<TextEncoding> {
-    match idx {
-        0 => Some(TextEncoding::Utf8),
-        1 => Some(TextEncoding::Utf16Le),
-        2 => Some(TextEncoding::Utf16Be),
-        3 => Some(TextEncoding::Gbk),
-        4 => Some(TextEncoding::Gb18030),
-        5 => Some(TextEncoding::ShiftJis),
-        _ => None,
-    }
 }
 
 /// Applies and persists the editor indentation width (`2`, `4`, or `8` spaces).

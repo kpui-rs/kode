@@ -245,25 +245,40 @@ pub(crate) fn confirm_explorer_rename(state: &mut WorkbenchState) -> Result<(), 
     Ok(())
 }
 
-/// Executes the confirmed OS Recycle Bin move (never falls back to hard-delete).
+/// Executes the confirmed OS Recycle Bin move, escalating strictly on `TrashOutcome::Unavailable`.
 pub(crate) fn confirm_explorer_trash(state: &mut WorkbenchState) -> Result<(), String> {
+    use crate::workbench_app::emit::statusbar::pickers::PermanentDeleteConfirmState;
+
     let _ = state.shell.w6.explorer_trash_confirm.take();
-    let trashed = {
+    let (expected_gen, outcome) = {
         let mut c = super::reduce::controller_mut(state)?;
         let expected_gen = c.workspace_gen();
-        let trashed = c
-            .explorer_ops_mut()
-            .confirm_trash(expected_gen)
-            .map_err(|e| e.to_string())?;
-        c.invalidate_quick_open_index();
-        c.refresh_workspace()?;
-        trashed
+        (expected_gen, c.attempt_explorer_trash(expected_gen))
     };
-    state.shell.notice = Some(tr_args(
-        "dialog-explorer-trashed",
-        &[("path", ArgValue::Str(&trashed))],
-    ));
-    Ok(())
+    match outcome {
+        Ok(Ok(trashed)) => {
+            state.shell.notice = Some(tr_args(
+                "dialog-explorer-trashed",
+                &[("path", ArgValue::Str(&trashed))],
+            ));
+            Ok(())
+        }
+        Ok(Err((path, is_dir))) => {
+            state.shell.statusbar_picker.permanent_delete_confirm =
+                Some(PermanentDeleteConfirmState {
+                    path,
+                    is_dir,
+                    expected_gen,
+                    focused_cancel: true,
+                });
+            state.shell.notice = Some(
+                "Recycle Bin is unavailable on this volume; confirm permanent delete or cancel"
+                    .to_string(),
+            );
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Captures `(workspace_gen, file_id, content_hash)` snapshots and opens Replace confirmation.
