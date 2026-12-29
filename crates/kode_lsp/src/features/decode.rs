@@ -15,96 +15,14 @@ use crate::position::PositionCodec;
 use super::edit::{WorkspaceEdit, parse_context_range};
 use super::position::decode_range;
 use super::types::{
-    CodeAction, CompletionItem, CompletionTextEdit, HoverContent, HoverMarkupKind, HoverResult,
-    LocationLink, LspCommand, SemanticToken, SemanticTokensOverlay, TextEdit, position_after,
+    CodeAction, HoverContent, HoverMarkupKind, HoverResult, LocationLink, LspCommand,
+    SemanticToken, SemanticTokensOverlay, TextEdit,
 };
 
-/// Decodes the array or completion-list object response into typed items.
-pub(crate) fn completion_items(
-    value: &Value,
-    text: &str,
-    codec: PositionCodec,
-) -> Result<Vec<CompletionItem>, LspError> {
-    let values = if value.is_null() {
-        &[][..]
-    } else if let Some(items) = value.as_array() {
-        items.as_slice()
-    } else {
-        value
-            .get("items")
-            .and_then(Value::as_array)
-            .ok_or_else(|| LspError::Protocol("completion result items must be an array".into()))?
-            .as_slice()
-    };
-    values
-        .iter()
-        .map(|item| completion_item(item, text, codec))
-        .collect()
-}
-
-/// Decodes completion metadata and its optional UTF-8 text edit.
-fn completion_item(
-    value: &Value,
-    text: &str,
-    codec: PositionCodec,
-) -> Result<CompletionItem, LspError> {
-    let label = required_string(value, "label")?.to_owned();
-    let kind = match value.get("kind") {
-        Some(kind) => Some(u32_value(kind, "completion kind")?),
-        None => None,
-    };
-    let detail = optional_string(value, "detail")?;
-    let insert_text = optional_string(value, "insertText")?;
-    let text_edit = value
-        .get("textEdit")
-        .map(|edit| completion_text_edit(edit, text, codec))
-        .transpose()?;
-    Ok(CompletionItem {
-        label,
-        kind,
-        detail,
-        insert_text,
-        text_edit,
-    })
-}
-
-/// Parses both standard `TextEdit` and `InsertReplaceEdit` response shapes.
-fn completion_text_edit(
-    value: &Value,
-    text: &str,
-    codec: PositionCodec,
-) -> Result<CompletionTextEdit, LspError> {
-    let new_text = required_string(value, "newText")?.to_owned();
-    if let Some(range) = value.get("range") {
-        return Ok(CompletionTextEdit {
-            range: Some(decode_range(range, text, codec)?),
-            insert_range: None,
-            replace_range: None,
-            new_text,
-        });
-    }
-    let insert = value
-        .get("insert")
-        .ok_or_else(|| LspError::Protocol("completion insert range is missing".into()))?;
-    let replace = value
-        .get("replace")
-        .ok_or_else(|| LspError::Protocol("completion replace range is missing".into()))?;
-    let insert_range = decode_range(insert, text, codec)?;
-    let replace_range = decode_range(replace, text, codec)?;
-    if position_after(replace_range.start(), insert_range.start())
-        || position_after(insert_range.end(), replace_range.end())
-    {
-        return Err(LspError::Protocol(
-            "completion insert range must be contained by replace range".into(),
-        ));
-    }
-    Ok(CompletionTextEdit {
-        range: None,
-        insert_range: Some(insert_range),
-        replace_range: Some(replace_range),
-        new_text,
-    })
-}
+pub(crate) use super::decode_completion::{
+    completion_item, completion_items, completion_list, optional_command, optional_documentation,
+    optional_tags,
+};
 
 /// Decodes hover markup variants and an optional converted UTF-8 range.
 pub(crate) fn hover_result(
@@ -350,7 +268,7 @@ pub(crate) fn text_edits(
 }
 
 /// Converts one hover content representation into a typed display block.
-fn parse_hover_content(value: &Value) -> Result<HoverContent, LspError> {
+pub(crate) fn parse_hover_content(value: &Value) -> Result<HoverContent, LspError> {
     if let Some(text) = value.as_str() {
         return Ok(plain_content(text.to_owned()));
     }
@@ -389,7 +307,7 @@ fn parse_hover_content(value: &Value) -> Result<HoverContent, LspError> {
 }
 
 /// Builds a plaintext hover block for string-only server representations.
-fn plain_content(value: String) -> HoverContent {
+pub(crate) fn plain_content(value: String) -> HoverContent {
     HoverContent {
         kind: HoverMarkupKind::PlainText,
         language: None,
@@ -398,7 +316,7 @@ fn plain_content(value: String) -> HoverContent {
 }
 
 /// Parses one command object with optional opaque JSON arguments.
-fn parse_command(value: &Value) -> Result<LspCommand, LspError> {
+pub(crate) fn parse_command(value: &Value) -> Result<LspCommand, LspError> {
     let arguments = match value.get("arguments") {
         Some(arguments) => arguments
             .as_array()
@@ -437,14 +355,14 @@ fn required<'a>(value: &'a Value, name: &str) -> Result<&'a Value, LspError> {
 }
 
 /// Returns a required string property.
-fn required_string<'a>(value: &'a Value, name: &str) -> Result<&'a str, LspError> {
+pub(crate) fn required_string<'a>(value: &'a Value, name: &str) -> Result<&'a str, LspError> {
     required(value, name)?
         .as_str()
         .ok_or_else(|| LspError::Protocol(format!("{name} must be a string")))
 }
 
 /// Returns an optional string property and rejects all other JSON value kinds.
-fn optional_string(value: &Value, name: &str) -> Result<Option<String>, LspError> {
+pub(crate) fn optional_string(value: &Value, name: &str) -> Result<Option<String>, LspError> {
     match value.get(name) {
         Some(value) => value
             .as_str()
@@ -455,7 +373,7 @@ fn optional_string(value: &Value, name: &str) -> Result<Option<String>, LspError
 }
 
 /// Converts one unsigned JSON integer to a checked 32-bit protocol value.
-fn u32_value(value: &Value, label: &str) -> Result<u32, LspError> {
+pub(crate) fn u32_value(value: &Value, label: &str) -> Result<u32, LspError> {
     value
         .as_u64()
         .and_then(|number| u32::try_from(number).ok())

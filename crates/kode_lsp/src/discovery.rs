@@ -103,6 +103,20 @@ pub fn discover_lsp_servers_in_path(
     path_var: Option<&OsStr>,
     custom_servers: &[LspServerConfig],
 ) -> Vec<DiscoveredServer> {
+    let pathext_var = env::var_os("PATHEXT");
+    discover_lsp_servers_in_path_with_pathext(path_var, pathext_var.as_deref(), custom_servers)
+}
+
+/// Discovers servers using explicit `PATH` and Windows `PATHEXT` values.
+///
+/// Separating `PATHEXT` lets unit tests verify deterministic extension precedence
+/// (such as `.EXE` before `.CMD` before `.BAT`) without mutating process environment state.
+#[must_use]
+pub fn discover_lsp_servers_in_path_with_pathext(
+    path_var: Option<&OsStr>,
+    pathext_var: Option<&OsStr>,
+    custom_servers: &[LspServerConfig],
+) -> Vec<DiscoveredServer> {
     let mut results = Vec::new();
     let mut seen_names = BTreeSet::new();
 
@@ -113,7 +127,7 @@ pub fn discover_lsp_servers_in_path(
         if name.is_empty() || exe.is_empty() {
             continue;
         }
-        if let Some(resolved) = resolve_executable(exe, path_var) {
+        if let Some(resolved) = resolve_executable(exe, path_var, pathext_var) {
             seen_names.insert(name.to_owned());
             results.push(DiscoveredServer {
                 server_name: name.to_owned(),
@@ -127,7 +141,7 @@ pub fn discover_lsp_servers_in_path(
     }
 
     if !seen_names.contains("rust-analyzer")
-        && let Some(resolved) = resolve_executable("rust-analyzer", path_var)
+        && let Some(resolved) = resolve_executable("rust-analyzer", path_var, pathext_var)
     {
         results.push(DiscoveredServer {
             server_name: "rust-analyzer".to_owned(),
@@ -146,7 +160,7 @@ pub fn discover_lsp_servers_in_path(
             continue;
         }
         for executable in spec.executables {
-            if let Some(resolved) = resolve_executable(executable, path_var) {
+            if let Some(resolved) = resolve_executable(executable, path_var, pathext_var) {
                 seen_names.insert(spec.server_name.to_owned());
                 results.push(DiscoveredServer {
                     server_name: spec.server_name.to_owned(),
@@ -171,16 +185,34 @@ pub fn discover_lsp_servers_in_path(
 /// Resolves an executable against the current PATH without invoking a shell.
 #[must_use]
 pub fn resolve_lsp_executable(executable: &str) -> Option<PathBuf> {
-    resolve_executable(executable.trim(), env::var_os("PATH").as_deref())
+    let path_var = env::var_os("PATH");
+    let pathext_var = env::var_os("PATHEXT");
+    resolve_executable(executable.trim(), path_var.as_deref(), pathext_var.as_deref())
 }
 
-/// Resolves an explicit path or bare executable name against `path_var` without executing it.
-fn resolve_executable(executable: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
+/// Returns whether a path points to a Windows `.cmd` or `.bat` batch shim.
+#[must_use]
+pub fn is_windows_batch_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+    })
+}
+
+/// Resolves an explicit path or bare executable name against `path_var` and `pathext_var`.
+fn resolve_executable(
+    executable: &str,
+    path_var: Option<&OsStr>,
+    pathext_var: Option<&OsStr>,
+) -> Option<PathBuf> {
     let candidate = Path::new(executable);
     if candidate.is_absolute() || executable.contains(['/', '\\']) {
         return existing_file(candidate);
     }
     let dirs = path_var?;
+    #[cfg(windows)]
+    let extensions = windows_pathext_candidates(pathext_var);
+    #[cfg(not(windows))]
+    let _ = pathext_var;
     for dir in env::split_paths(dirs) {
         let direct = dir.join(executable);
         if let Some(found) = existing_file(&direct) {
@@ -189,9 +221,11 @@ fn resolve_executable(executable: &str, path_var: Option<&OsStr>) -> Option<Path
         #[cfg(windows)]
         {
             if candidate.extension().is_none() {
-                let with_ext = dir.join(format!("{executable}.exe"));
-                if let Some(found) = existing_file(&with_ext) {
-                    return Some(found);
+                for ext in &extensions {
+                    let with_ext = dir.join(format!("{executable}{ext}"));
+                    if let Some(found) = existing_file(&with_ext) {
+                        return Some(found);
+                    }
                 }
             }
         }
@@ -199,15 +233,46 @@ fn resolve_executable(executable: &str, path_var: Option<&OsStr>) -> Option<Path
     None
 }
 
+/// Returns normalized Windows executable extensions in `PATHEXT` order.
+#[cfg(windows)]
+fn windows_pathext_candidates(pathext_var: Option<&OsStr>) -> Vec<String> {
+    let fallback = [".exe", ".cmd", ".bat", ".com"];
+    let Some(raw) = pathext_var.and_then(OsStr::to_str) else {
+        return fallback.iter().map(|ext| (*ext).to_owned()).collect();
+    };
+    let mut parsed = Vec::new();
+    for entry in raw.split(';') {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let normalized = if trimmed.starts_with('.') {
+            trimmed.to_ascii_lowercase()
+        } else {
+            format!(".{}", trimmed.to_ascii_lowercase())
+        };
+        if !parsed.contains(&normalized) {
+            parsed.push(normalized);
+        }
+    }
+    if parsed.is_empty() {
+        return fallback.iter().map(|ext| (*ext).to_owned()).collect();
+    }
+    // Ensure .exe/.cmd/.bat remain discoverable even under a minimal custom PATHEXT.
+    for required in [".exe", ".cmd", ".bat"] {
+        if !parsed.iter().any(|entry| entry == required) {
+            parsed.push(required.to_owned());
+        }
+    }
+    parsed
+}
+
 /// Resolves regular executable files before a workspace changes the child process directory.
+///
+/// Windows `.cmd`/`.bat` shims (used by npm and Java language servers) are accepted here and
+/// launched safely through `%ComSpec% /D /V:OFF /S /C` by [`crate::StdioTransport`].
 fn existing_file(path: &Path) -> Option<PathBuf> {
     if !path.is_file() {
-        return None;
-    }
-    #[cfg(windows)]
-    if path.extension().is_some_and(|extension| {
-        extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
-    }) {
         return None;
     }
     path.canonicalize().ok()

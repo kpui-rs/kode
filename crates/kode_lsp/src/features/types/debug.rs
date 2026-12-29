@@ -40,33 +40,6 @@ impl fmt::Debug for TextEdit {
     }
 }
 
-impl fmt::Debug for CompletionTextEdit {
-    /// Formats available replacement ranges and text size without echoing contents.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("CompletionTextEdit")
-            .field("range", &self.range)
-            .field("insert_range", &self.insert_range)
-            .field("replace_range", &self.replace_range)
-            .field("new_text_bytes", &self.new_text.len())
-            .finish()
-    }
-}
-
-impl fmt::Debug for CompletionItem {
-    /// Formats stable completion metadata and omits potentially large insertion contents.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("CompletionItem")
-            .field("label", &self.label)
-            .field("kind", &self.kind)
-            .field("detail", &self.detail)
-            .field("insert_text_present", &self.insert_text.is_some())
-            .field("text_edit", &self.text_edit)
-            .finish()
-    }
-}
-
 impl fmt::Debug for HoverMarkupKind {
     /// Formats the fixed presentation kind.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

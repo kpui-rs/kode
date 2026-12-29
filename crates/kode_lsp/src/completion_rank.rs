@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Fuzzy completion ranking and ordered LSP snippet tabstop expansion (`$1`, `${1:def}`, `$0`).
+//! Fuzzy completion ranking and LSP snippet expansion (`$0`, `$1`, `${1:def}`, `${1|a,b|}`).
 
 use crate::completion_tx::CompletionEditItem;
 
@@ -66,46 +66,66 @@ pub struct SnippetTabstop {
     pub end: usize,
 }
 
-/// Expands LSP snippet placeholders (`$1`, `${1:default}`, `$0`) into plain text plus ordered tabstops.
+/// Expands an LSP snippet into `(plain_text, final_caret_offset, ordered_tabstops)`.
+///
+/// Supports `$0`, `$1`, `${1}`, `${1:default}`, `${1|a,b,c|}` choices, nested placeholders, and
+/// backslash escapes (`\$`, `\}`, `\\`). `final_caret_offset` is the UTF-8 byte offset of the
+/// first `$0` exit stop, or `plain_text.len()` when no `$0` is present.
+#[must_use]
+pub fn expand_snippet(template: &str) -> (String, usize, Vec<SnippetTabstop>) {
+    let mut out = String::with_capacity(template.len());
+    let mut stops = Vec::new();
+    expand_snippet_into(template, &mut out, &mut stops, false);
+    stops.sort_by_key(|stop| (stop.index == 0, stop.index, stop.start));
+    let caret_offset = stops
+        .iter()
+        .find(|stop| stop.index == 0)
+        .map_or(out.len(), |stop| stop.start);
+    (out, caret_offset, stops)
+}
+
+/// Expands LSP snippet placeholders into plain text plus ordered tabstops.
 ///
 /// Design constraint: tabstop `$0` is always sorted after positive indices so Tab jumps through
 /// required arguments first and finishes at the trailing exit stop.
 #[must_use]
 pub fn expand_snippet_stops(template: &str) -> (String, Vec<SnippetTabstop>) {
-    let mut out = String::with_capacity(template.len());
-    let mut stops = Vec::new();
-    let bytes = template.as_bytes();
+    let (plain, _caret, stops) = expand_snippet(template);
+    (plain, stops)
+}
+
+fn expand_snippet_into(
+    input: &str,
+    out: &mut String,
+    stops: &mut Vec<SnippetTabstop>,
+    in_choice: bool,
+) {
+    let bytes = input.as_bytes();
     let mut i = 0_usize;
     while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'$' | b'}' | b'\\') {
-            out.push(bytes[i + 1] as char);
-            i += 2;
-            continue;
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let next = bytes[i + 1];
+            let escapable = matches!(next, b'$' | b'}' | b'\\')
+                || (in_choice && matches!(next, b',' | b'|'));
+            if escapable {
+                out.push(next as char);
+                i += 2;
+                continue;
+            }
         }
         if bytes[i] == b'$' {
             if bytes.get(i + 1) == Some(&b'{')
-                && let Some(close_rel) = template[i + 2..].find('}')
+                && let Some(consumed) = expand_braced_placeholder(&input[i + 2..], out, stops)
             {
-                let inner = &template[i + 2..i + 2 + close_rel];
-                let (idx_raw, default_val) = inner.split_once(':').unwrap_or((inner, ""));
-                if let Ok(index) = idx_raw.parse::<u32>() {
-                    let start = out.len();
-                    out.push_str(default_val);
-                    stops.push(SnippetTabstop {
-                        index,
-                        start,
-                        end: out.len(),
-                    });
-                    i += 2 + close_rel + 1;
-                    continue;
-                }
+                i += 2 + consumed;
+                continue;
             }
             if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
                 let mut end_idx = i + 1;
                 while end_idx < bytes.len() && bytes[end_idx].is_ascii_digit() {
                     end_idx += 1;
                 }
-                if let Ok(index) = template[i + 1..end_idx].parse::<u32>() {
+                if let Ok(index) = input[i + 1..end_idx].parse::<u32>() {
                     let pos = out.len();
                     stops.push(SnippetTabstop {
                         index,
@@ -117,14 +137,91 @@ pub fn expand_snippet_stops(template: &str) -> (String, Vec<SnippetTabstop>) {
                 }
             }
         }
-        let Some(ch) = template[i..].chars().next() else {
+        let Some(ch) = input[i..].chars().next() else {
             break;
         };
         out.push(ch);
         i += ch.len_utf8();
     }
-    stops.sort_by_key(|stop| (stop.index == 0, stop.index, stop.start));
-    (out, stops)
+}
+
+/// Parses the body after `${` up to its balanced closing `}`.
+fn expand_braced_placeholder(
+    rest: &str,
+    out: &mut String,
+    stops: &mut Vec<SnippetTabstop>,
+) -> Option<usize> {
+    let close = find_matching_brace(rest)?;
+    let inner = &rest[..close];
+    let digits_end = inner
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if digits_end == 0 {
+        return None;
+    }
+    let index = inner[..digits_end].parse::<u32>().ok()?;
+    let tail = &inner[digits_end..];
+    let start = out.len();
+    if tail.is_empty() {
+        // Simple `${1}` placeholder with empty default.
+    } else if let Some(default_val) = tail.strip_prefix(':') {
+        expand_snippet_into(default_val, out, stops, false);
+    } else if let Some(choice_body) = tail.strip_prefix('|').and_then(|s| s.strip_suffix('|')) {
+        let first_choice = first_snippet_choice(choice_body);
+        expand_snippet_into(first_choice, out, stops, true);
+    } else {
+        return None;
+    }
+    stops.push(SnippetTabstop {
+        index,
+        start,
+        end: out.len(),
+    });
+    Some(close + 1)
+}
+
+/// Finds the unescaped closing `}` matching an opening `${` with nested placeholder tracking.
+fn find_matching_brace(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 1_usize;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
+            depth += 1;
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Extracts the first option from a snippet choice body (`a,b,c`), honoring escaped commas.
+fn first_snippet_choice(body: &str) -> &str {
+    let bytes = body.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b',' {
+            return &body[..i];
+        }
+        i += 1;
+    }
+    body
 }
 
 fn subsequence_score(label: &str, label_lower: &str, query_lower: &str) -> Option<u32> {
@@ -202,7 +299,7 @@ mod tests {
 
     #[test]
     fn snippet_expansion_orders_positive_stops_before_zero_exit_stop() {
-        let (text, stops) = expand_snippet_stops("fn ${1:name}(${2:arg}: &str)$0 { \\$x }");
+        let (text, caret, stops) = expand_snippet("fn ${1:name}(${2:arg}: &str)$0 { \\$x }");
         assert_eq!(text, "fn name(arg: &str) { $x }");
         assert_eq!(stops.len(), 3);
         assert_eq!(stops[0].index, 1);
@@ -211,5 +308,6 @@ mod tests {
         assert_eq!(&text[stops[1].start..stops[1].end], "arg");
         assert_eq!(stops[2].index, 0);
         assert_eq!(stops[2].start, stops[2].end);
+        assert_eq!(caret, stops[2].start);
     }
 }

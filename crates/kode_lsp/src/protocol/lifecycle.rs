@@ -184,22 +184,22 @@ impl DidChangeIncrementalParams {
 }
 
 impl DidSaveParams {
-    /// Encodes the URI and an optional full text snapshot.
+    /// Encodes the URI and optional full text at top-level `params.text` per LSP 3.17.
     pub fn to_value(&self) -> Value {
         let mut document = Map::new();
         document.insert("uri".into(), Value::String(self.uri.clone()));
-        if let Some(text) = &self.text {
-            document.insert("text".into(), Value::String(text.clone()));
-        }
         let mut params = Map::new();
         params.insert("textDocument".into(), Value::Object(document));
+        if let Some(text) = &self.text {
+            params.insert("text".into(), Value::String(text.clone()));
+        }
         Value::Object(params)
     }
 
-    /// Parses save parameters while retaining an optional text snapshot.
+    /// Parses save parameters reading optional full text from top-level `params.text`.
     pub fn from_value(value: &Value) -> Result<Self, LspError> {
         let document = required(value, "textDocument")?;
-        let text = match document.get("text") {
+        let text = match value.get("text") {
             Some(value) => Some(
                 value
                     .as_str()

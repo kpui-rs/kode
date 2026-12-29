@@ -164,6 +164,37 @@ pub struct ServerCapabilitiesSummary {
     pub supports_workspace_symbol: bool,
     /// Whether `textDocument/semanticTokens` is supported.
     pub supports_semantic_tokens: bool,
+    /// Whether `workspace/executeCommand` is supported.
+    pub supports_execute_command: bool,
+    /// Command identifiers declared in `executeCommandProvider.commands`.
+    pub execute_commands: Vec<String>,
+}
+
+impl Default for ServerCapabilitiesSummary {
+    /// Returns conservative pre-initialization defaults matching full document sync.
+    fn default() -> Self {
+        Self {
+            sync_kind: TextDocumentSyncKind::Full,
+            completion_triggers: Vec::new(),
+            signature_triggers: Vec::new(),
+            supports_folding_range: false,
+            supports_inlay_hints: false,
+            supports_pull_diagnostics: false,
+            supports_rename_prepare: false,
+            supports_document_formatting: false,
+            supports_hover: false,
+            supports_definition: false,
+            supports_type_definition: false,
+            supports_implementation: false,
+            supports_references: false,
+            supports_code_action: false,
+            supports_document_symbol: false,
+            supports_workspace_symbol: false,
+            supports_semantic_tokens: false,
+            supports_execute_command: false,
+            execute_commands: Vec::new(),
+        }
+    }
 }
 
 /// Parses an LSP `capabilities` JSON object into a compact [`ServerCapabilitiesSummary`].
@@ -192,6 +223,18 @@ pub fn parse_capabilities_summary(caps: &Value) -> ServerCapabilitiesSummary {
         .and_then(|v| v.get("prepareProvider"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let execute_commands = caps
+        .get("executeCommandProvider")
+        .and_then(|v| v.get("commands"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let supports_execute_command = is_provider_enabled(caps.get("executeCommandProvider"));
     ServerCapabilitiesSummary {
         sync_kind,
         completion_triggers,
@@ -210,6 +253,8 @@ pub fn parse_capabilities_summary(caps: &Value) -> ServerCapabilitiesSummary {
         supports_document_symbol: is_provider_enabled(caps.get("documentSymbolProvider")),
         supports_workspace_symbol: is_provider_enabled(caps.get("workspaceSymbolProvider")),
         supports_semantic_tokens: is_provider_enabled(caps.get("semanticTokensProvider")),
+        supports_execute_command,
+        execute_commands,
     }
 }
 

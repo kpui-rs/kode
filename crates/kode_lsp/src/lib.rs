@@ -38,11 +38,14 @@ pub use builtin_servers::{
 pub use client::JsonRpcClient;
 pub use codec::{LspCodec, canonicalize_file_uri, path_to_canonical_uri};
 pub use completion_rank::{
-    SnippetTabstop, completion_fuzzy_score, expand_snippet_stops, rank_completion_items,
+    SnippetTabstop, completion_fuzzy_score, expand_snippet, expand_snippet_stops,
+    rank_completion_items,
 };
 pub use completion_tx::{
     CompletionEditItem, CompletionEditMode, CompletionPopupState, CompletionSuppressed,
-    CompletionTransaction, decode_completion_edit_items, plan_completion_transaction,
+    CompletionTransaction, decode_completion_edit_items, decode_completion_edit_list,
+    plan_completion_transaction, plan_completion_transaction_at,
+    plan_completion_transaction_with_cursor, word_prefix_range,
 };
 pub use diagnostics::{Diagnostic, DiagnosticsStore, MAX_DIAGNOSTICS_PER_DOCUMENT};
 pub use diagnostics_merge::{DiagnosticInput, MergedDiagnostic, PushPullDiagnosticsStore};
@@ -52,17 +55,20 @@ pub use diagnostics_proj::{
 };
 pub use discovery::{
     DiscoveredServer, DiscoverySource, LspServerConfig, discover_lsp_servers,
-    discover_lsp_servers_in_path, resolve_lsp_executable,
+    discover_lsp_servers_in_path, discover_lsp_servers_in_path_with_pathext,
+    is_windows_batch_file, resolve_lsp_executable,
 };
 pub use document_symbols::{
     LspDocumentSymbol, MAX_DOCUMENT_SYMBOLS, decode_document_symbols, symbol_kind_label,
 };
 pub use error::{FrameError, LspError};
 pub use features::{
-    CodeAction, CompletionItem, CompletionTextEdit, DocumentEdits, ExternalFormatterDescriptor,
-    FormatterPipeline, HoverContent, HoverMarkupKind, HoverResult, LocationLink, LspCommand,
-    LspFeatureClient, LspFeatureRequest, SemanticToken, SemanticTokensOverlay, SignatureHelpResult,
-    StampedFeatureResult, TextEdit, Utf8Position, Utf8Range, WorkspaceEdit, WorkspaceSymbolItem,
+    CodeAction, CompletionItem, CompletionList, CompletionTextEdit, DocumentEdits,
+    ExternalFormatterDescriptor, FormatterPipeline, HoverContent, HoverMarkupKind, HoverResult,
+    LocationLink, LspCommand, LspFeatureClient, LspFeatureRequest, ParameterInformation,
+    PrepareRenameResult, ResourceOperation, SemanticToken, SemanticTokensOverlay,
+    SignatureHelpResult, SignatureInformation, StampedFeatureResult, TextEdit, Utf8Position,
+    Utf8Range, WorkspaceEdit, WorkspaceSymbolItem,
 };
 pub use fence::{FencedValue, RequestFence, RequestFenceTracker, RequestSlot, StaleField};
 pub use framing::{MAX_BODY_BYTES, MAX_HEADER_BYTES, read_frame, write_frame};
@@ -95,7 +101,10 @@ pub use sync::{
     MAX_SYNC_BYTES, MAX_SYNC_LINES, SyncEligibility, SyncEligibilityPolicy, SyncIneligibilityReason,
 };
 pub use ticket::RequestTicket;
-pub use transport::{ChannelPeer, ChannelTransport, LspTransport, StdioTransport};
+pub use transport::{
+    ChannelPeer, ChannelTransport, LspTransport, StdioTransport, build_lsp_command,
+    build_windows_cmd_line,
+};
 pub use workspace_sync::{LspDocumentSnapshot, LspWorkspaceSync};
 
 #[cfg(test)]

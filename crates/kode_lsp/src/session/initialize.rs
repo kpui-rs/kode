@@ -42,19 +42,26 @@ impl LspSession {
                         "didSave": true
                     },
                     "completion": {
-                        "completionItem": { "snippetSupport": true }
+                        "completionItem": {
+                            "snippetSupport": true,
+                            "resolveSupport": {
+                                "properties": ["documentation", "detail", "additionalTextEdits"]
+                            }
+                        }
                     },
                     "hover": {
                         "contentFormat": ["markdown", "plaintext"]
                     },
                     "signatureHelp": {
                         "signatureInformation": {
-                            "documentationFormat": ["markdown", "plaintext"]
+                            "documentationFormat": ["markdown", "plaintext"],
+                            "parameterInformation": { "labelOffsetSupport": true }
                         }
                     },
                     "definition": { "linkSupport": true },
+                    "typeDefinition": { "linkSupport": true },
                     "references": {},
-                    "rename": { "prepareSupport": false },
+                    "rename": { "prepareSupport": true },
                     "codeAction": {
                         "codeActionLiteralSupport": {
                             "codeActionKind": {
@@ -115,13 +122,14 @@ impl LspSession {
             .and_then(|result| result.get("capabilities"))
             .unwrap_or(&empty);
         let encoding = PositionEncodingKind::from_server_capabilities(capabilities)?;
-        let summary = crate::hub::parse_capabilities_summary(capabilities);
+        let mut summary = crate::hub::parse_capabilities_summary(capabilities);
         let sync_kind = if capabilities.get("textDocumentSync").is_none() {
             // Servers that omit the capability still accept full-document sync in practice.
             crate::hub::TextDocumentSyncKind::Full
         } else {
             summary.sync_kind
         };
+        summary.sync_kind = sync_kind;
         let mut state = lock_recover(&self.inner.state);
         if state.initialized {
             return if state.position_encoding == encoding {
@@ -137,11 +145,69 @@ impl LspSession {
             state.documents.clear();
         }
         state.sync_kind = sync_kind;
+        state.capabilities = summary;
         self.inner
             .client
             .send_notification("initialized", Some(Value::Object(Map::new())))?;
         state.initialized = true;
         Ok(encoding)
+    }
+
+    /// Returns a cloned summary of the server capabilities advertised during `initialize`.
+    #[must_use]
+    pub fn capabilities(&self) -> crate::hub::ServerCapabilitiesSummary {
+        lock_recover(&self.inner.state).capabilities.clone()
+    }
+
+    /// Returns the server-advertised completion trigger characters.
+    #[must_use]
+    pub fn completion_triggers(&self) -> Vec<char> {
+        lock_recover(&self.inner.state)
+            .capabilities
+            .completion_triggers
+            .clone()
+    }
+
+    /// Returns the server-advertised signature-help trigger characters.
+    #[must_use]
+    pub fn signature_triggers(&self) -> Vec<char> {
+        lock_recover(&self.inner.state)
+            .capabilities
+            .signature_triggers
+            .clone()
+    }
+
+    /// Returns whether the server supports `textDocument/prepareRename`.
+    #[must_use]
+    pub fn supports_prepare_rename(&self) -> bool {
+        lock_recover(&self.inner.state)
+            .capabilities
+            .supports_rename_prepare
+    }
+
+    /// Returns whether the server supports `textDocument/typeDefinition`.
+    #[must_use]
+    pub fn supports_type_definition(&self) -> bool {
+        lock_recover(&self.inner.state)
+            .capabilities
+            .supports_type_definition
+    }
+
+    /// Returns whether the server supports `workspace/executeCommand`.
+    #[must_use]
+    pub fn supports_execute_command(&self) -> bool {
+        lock_recover(&self.inner.state)
+            .capabilities
+            .supports_execute_command
+    }
+
+    /// Returns the command identifiers advertised in `executeCommandProvider.commands`.
+    #[must_use]
+    pub fn execute_commands(&self) -> Vec<String> {
+        lock_recover(&self.inner.state)
+            .capabilities
+            .execute_commands
+            .clone()
     }
 
     /// Sends a graceful LSP shutdown request without document freshness metadata.

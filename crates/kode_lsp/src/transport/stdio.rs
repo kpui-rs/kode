@@ -56,16 +56,15 @@ impl StdioTransport {
     }
 
     /// Spawns an LSP server rooted at `current_dir` so workspace indexers resolve manifests.
+    ///
+    /// On Windows, `.cmd` and `.bat` shims are launched safely via `%ComSpec% /D /V:OFF /S /C`
+    /// with strict argument quoting and `CREATE_NO_WINDOW`.
     pub fn spawn_in_dir(
         program: impl AsRef<std::ffi::OsStr>,
         args: &[String],
         current_dir: Option<&std::path::Path>,
     ) -> Result<Self, LspError> {
-        let mut command = Command::new(program);
-        command.args(args);
-        if let Some(dir) = current_dir {
-            command.current_dir(dir);
-        }
+        let mut command = build_lsp_command(program, args, current_dir)?;
         Self::spawn_command(&mut command)
     }
 
@@ -225,6 +224,125 @@ impl LspTransport for StdioTransport {
     }
 }
 
+/// Builds a safe child command, wrapping Windows `.cmd`/`.bat` shims via `%ComSpec% /D /V:OFF /S /C`.
+///
+/// Direct executables bypass any shell entirely. Batch shims reject control characters that could
+/// inject commands (`\0`, `\r`, `\n`) and double-quote every token with MSVC backslash escaping.
+pub fn build_lsp_command(
+    program: impl AsRef<std::ffi::OsStr>,
+    args: &[String],
+    current_dir: Option<&std::path::Path>,
+) -> Result<Command, LspError> {
+    let program_ref = program.as_ref();
+    let program_path = std::path::Path::new(program_ref);
+    let mut command = if cfg!(windows) && crate::discovery::is_windows_batch_file(program_path) {
+        build_windows_batch_command(program_path, args)?
+    } else {
+        let mut direct = Command::new(program_ref);
+        direct.args(args);
+        direct
+    };
+    if let Some(dir) = current_dir {
+        command.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    Ok(command)
+}
+
+/// Constructs a `%ComSpec% /D /V:OFF /S /C "<quoted>"` command line for a Windows batch shim.
+///
+/// `/D` disables `AutoRun`, `/V:OFF` disables `!VAR!` delayed expansion, and `/S` strips only the
+/// outer quote pair so inner tokens pass verbatim to the batch interpreter.
+pub fn build_windows_cmd_line(program: &std::path::Path, args: &[String]) -> Result<String, LspError> {
+    let program_str = program.to_str().ok_or_else(|| {
+        LspError::Protocol("batch server path must be valid UTF-8".into())
+    })?;
+    // Strip Windows verbatim prefix because cmd.exe fails to resolve extended-length batch paths.
+    let normalized = program_str.strip_prefix(r"\\?\").unwrap_or(program_str);
+    if normalized
+        .bytes()
+        .any(|b| matches!(b, b'\0' | b'\r' | b'\n' | 0x22 | b'%'))
+    {
+        return Err(LspError::Protocol(
+            "batch server path contains disallowed cmd.exe characters".into(),
+        ));
+    }
+    let mut inner = String::new();
+    inner.push('"');
+    inner.push_str(normalized);
+    inner.push('"');
+    for arg in args {
+        inner.push(' ');
+        inner.push_str(&quote_windows_cmd_arg(arg)?);
+    }
+    Ok(format!("\"{inner}\""))
+}
+
+/// Quotes one argument safely for `cmd.exe /D /V:OFF /S /C` without allowing command injection.
+///
+/// Rejects NUL/CR/LF and `%` variable expansion tokens, and applies MSVC backslash doubling
+/// before quotes and trailing backslashes so downstream node/java CLIs decode exact values.
+fn quote_windows_cmd_arg(arg: &str) -> Result<String, LspError> {
+    if arg
+        .bytes()
+        .any(|b| matches!(b, b'\0' | b'\r' | b'\n' | b'%'))
+    {
+        return Err(LspError::Protocol(
+            "batch server argument contains disallowed cmd.exe characters".into(),
+        ));
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0_usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => {
+                backslashes += 1;
+            }
+            '\x22' => {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            }
+            other => {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push(other);
+            }
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    Ok(out)
+}
+
+#[cfg(windows)]
+fn build_windows_batch_command(program: &std::path::Path, args: &[String]) -> Result<Command, LspError> {
+    use std::os::windows::process::CommandExt;
+    let comspec = std::env::var_os("ComSpec").unwrap_or_else(|| std::ffi::OsString::from("cmd.exe"));
+    let cmd_line = build_windows_cmd_line(program, args)?;
+    let mut command = Command::new(comspec);
+    command.arg("/D").arg("/V:OFF").arg("/S").arg("/C").raw_arg(cmd_line);
+    Ok(command)
+}
+
+#[cfg(not(windows))]
+fn build_windows_batch_command(program: &std::path::Path, args: &[String]) -> Result<Command, LspError> {
+    let mut direct = Command::new(program);
+    direct.args(args);
+    Ok(direct)
+}
+
 /// Kills and reaps a child without waiting for an unresponsive process to exit naturally.
 fn terminate_child(child: &mut Child) {
     if child.try_wait().ok().flatten().is_some() {
@@ -232,10 +350,13 @@ fn terminate_child(child: &mut Child) {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         // Kill only the process tree rooted at this owned child; fall back to a direct kill.
+        // True Win32 Job Objects require unsafe FFI outside kode_lsp's deny(unsafe_code) boundary.
         let pid = child.id().to_string();
         let killed = Command::new("taskkill")
             .args(["/PID", &pid, "/T", "/F"])
+            .creation_flags(0x0800_0000)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
