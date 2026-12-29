@@ -275,3 +275,79 @@ fn fixed_width_of(table: &kpui::style::StyleTable, style: kpui::prelude::StyleId
             _ => None,
         })
 }
+
+#[test]
+fn closing_last_tab_renders_centered_welcome_with_zero_stray_top_left_text() {
+    let dir = make_temp_dir("close-last-tab");
+    fs::write(dir.join("main.rs"), "fn main() {}\n")
+        .unwrap_or_else(|error| panic!("write failed: {error}"));
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &kode_core::WorkbenchSettings::new(),
+        SettingsState::default(),
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|error| panic!("runtime failed: {error}"));
+    let id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .0
+        .paths
+        .borrow_mut()
+        .intern("main.rs");
+    session
+        .dispatch_message(WorkbenchMsg::OpenFile(id))
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    // Close every open tab (including any initial Welcome tab) so zero tabs remain.
+    let all_views: Vec<_> = session
+        .controller
+        .try_borrow()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .registry_view_ids();
+    assert!(!all_views.is_empty(), "expected at least one open tab");
+    for view_id in all_views {
+        session
+            .controller
+            .try_borrow_mut()
+            .unwrap_or_else(|error| panic!("{error}"))
+            .request_close_view(view_id)
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+    assert!(
+        session
+            .controller
+            .try_borrow()
+            .unwrap_or_else(|error| panic!("{error}"))
+            .registry_view_ids()
+            .is_empty(),
+        "all tabs must be closed for zero-tab Welcome check"
+    );
+
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|error| panic!("rebuild failed: {error}"));
+    let editor = session.scopes.editor;
+    let kernel = session.runtime.kernel();
+    let slots = kernel.committed_scope_slots(editor).unwrap_or(&[]);
+    let welcome_key = kpui::prelude::NodeKey::from_str("kode/welcome");
+    assert!(
+        slots.iter().any(|slot| slot.key == welcome_key),
+        "zero-tab state must emit the centered Welcome view"
+    );
+    let stray_hint = tr("editor-empty-hint");
+    let stray_open = tr("editor-empty-open-file");
+    for slot in slots {
+        if let Some(text) = kernel.committed_text(editor, slot) {
+            assert_ne!(text, stray_hint, "stray editor-empty-hint leaked into frame");
+            assert_ne!(
+                text, stray_open,
+                "stray editor-empty-open-file leaked into frame"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -231,11 +231,11 @@ pub(crate) fn emit_code_with_overlays(
         context.styles.shell.editor.lines_col,
         |writer| {
             sticky_scroll::emit_sticky_headers(writer, context, lines_node, &context.view.sticky_headers);
-            if !context.view.has_active_document {
-                let hint = crate::workbench_app::i18n::tr("editor-empty-hint");
-                writer.text_styled(lines_node.child(1), context.styles.text.dim, &hint);
-            } else if let Some(error) = &context.view.editor_error {
+            if let Some(error) = &context.view.editor_error {
                 writer.text_styled(lines_node.child(2), context.styles.text.error, error);
+            } else if !context.view.has_active_document {
+                // Empty editor state is routed through centered `welcome_page::emit`; never emit
+                // raw top-left fallback text from this surface.
             } else if context.view.editor_lines.is_empty() {
                 let empty = crate::workbench_app::i18n::tr("editor-empty-file");
                 writer.text_styled(lines_node.child(3), context.styles.text.dim, &empty);
