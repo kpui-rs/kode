@@ -18,6 +18,8 @@ impl KodeWorkbench {
         self.explorer.set_wake_handle(wake.clone());
         self.search.set_wake_handle(wake.clone());
         self.lsp.set_wake_handle(wake.clone());
+        self.lsp_auto.manager.set_wake_handle(wake.clone());
+        self.lsp_auto.formatter.set_wake_handle(wake.clone());
         self.terminal.set_wake_handle(wake.clone());
         self.git_log.set_wake_handle(wake.clone());
         self.editor.set_wake_handle(wake.clone());

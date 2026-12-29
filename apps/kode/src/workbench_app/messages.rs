@@ -245,6 +245,7 @@ pub(crate) enum WorkbenchMsg {
     ExplorerMenuAction(u64),
     OpenTabMenu(ViewId),
     QuickOpenAcceptRow(usize),
+    SearchFocusQuery,
     SearchFocusInclude,
     SearchFocusExclude,
     SearchFocusReplace,

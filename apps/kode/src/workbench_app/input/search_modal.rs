@@ -79,7 +79,77 @@ pub(crate) fn handle_find_in_files_modal_key(
             }
             Some(true)
         }
-        _ => None,
+        _ => handle_modal_query_key(state, virtual_key, modifiers),
+    }
+}
+
+/// Routes character text directly into the active Find in Files modal input buffer.
+pub(crate) fn handle_find_in_files_modal_text(state: &mut WorkbenchState, text: &str) -> bool {
+    let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+    if filtered.is_empty() {
+        return false;
+    }
+    if state.shell.w6.search_view.modal.focused_field != SearchModalField::Query {
+        return super::handle_w8_text(state, text).unwrap_or(false);
+    }
+    let modal = &mut state.shell.w6.search_view.modal;
+    modal.query_input.sync_from_external(&state.shell.search_query);
+    if !modal.query_input.insert_text(&filtered) {
+        return false;
+    }
+    state.shell.search_query = modal.query_input.text().to_owned();
+    modal.selected_index = 0;
+    filter::restart_search(state);
+    true
+}
+
+/// Routes editing, navigation, and clipboard chords into the modal Query `SingleLineInput`.
+fn handle_modal_query_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    modifiers: u16,
+) -> Option<bool> {
+    if state.shell.w6.search_view.modal.focused_field != SearchModalField::Query {
+        return None;
+    }
+    let modal = &mut state.shell.w6.search_view.modal;
+    modal.query_input.sync_from_external(&state.shell.search_query);
+    match modal.query_input.handle_key(virtual_key, modifiers) {
+        SingleLineOutcome::Ignored => None,
+        SingleLineOutcome::Moved | SingleLineOutcome::Cancel | SingleLineOutcome::Submit => {
+            Some(true)
+        }
+        SingleLineOutcome::Changed => {
+            state.shell.search_query = modal.query_input.text().to_owned();
+            modal.selected_index = 0;
+            filter::restart_search(state);
+            Some(true)
+        }
+        SingleLineOutcome::Copy(text) => {
+            state
+                .pending_commands
+                .push(PlatformCommand::SetClipboardText { text });
+            Some(true)
+        }
+        SingleLineOutcome::Cut(text) => {
+            state.shell.search_query = modal.query_input.text().to_owned();
+            modal.selected_index = 0;
+            state
+                .pending_commands
+                .push(PlatformCommand::SetClipboardText { text });
+            filter::restart_search(state);
+            Some(true)
+        }
+        SingleLineOutcome::PasteRequested => {
+            if state.window_id.is_defined() {
+                state
+                    .pending_commands
+                    .push(PlatformCommand::RequestClipboardText {
+                        window: state.window_id,
+                    });
+            }
+            Some(true)
+        }
     }
 }
 
@@ -202,5 +272,125 @@ pub(crate) fn handle_search_aux_key(
             }
             Some(true)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    use kpui::platform::PlatformEvent;
+    use kpui::types::WindowId;
+
+    use crate::search_panel::modal_state::SearchModalField;
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::input::routing::handle_platform_input;
+    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+    use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+
+    fn wait_for_search(state: &mut WorkbenchState) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
+                let _ = c.poll_async_services();
+                if c.search_hit_count() > 0 {
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn ctrl_shift_f_keeps_left_dock_and_routes_query_typing_backspace_and_enter() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-w9-find-{}-{nonce}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("alpha.rs"), "pub fn alpha_finder() {}\n").unwrap();
+
+        let controller = Rc::new(RefCell::new(KodeWorkbench::new(&dir).unwrap()));
+        let mut state = WorkbenchState::new(controller, WindowId::INVALID);
+        state.shell.left.open = true;
+        state.shell.left.active = PanelId::Project;
+
+        // Open Find in Files via Ctrl+Shift+F (left dock must remain on Project).
+        handle_platform_input(
+            &mut state,
+            &PlatformEvent::KeyInput {
+                window: WindowId::INVALID,
+                virtual_key: 0x46,
+                pressed: true,
+                modifiers: 0x0003,
+            },
+        );
+        assert!(state.shell.w6.find_in_files_open);
+        assert!(!state.shell.w6.find_in_files_replace);
+        assert!(state.shell.left.open);
+        assert_eq!(state.shell.left.active, PanelId::Project);
+        assert_eq!(
+            state.shell.w6.search_view.modal.focused_field,
+            SearchModalField::Query
+        );
+
+        // Typing immediately enters the modal query buffer and finds matches.
+        handle_platform_input(
+            &mut state,
+            &PlatformEvent::TextInput {
+                window: WindowId::INVALID,
+                text: "alpha_finder".to_owned(),
+                from_ime: false,
+            },
+        );
+        assert_eq!(state.shell.search_query, "alpha_finder");
+        assert_eq!(state.shell.w6.search_view.modal.query_input.text(), "alpha_finder");
+        wait_for_search(&mut state);
+        assert!(
+            state.controller.borrow().search_hit_count() >= 1,
+            "expected live search match for alpha_finder"
+        );
+
+        // Backspace edits the modal query buffer even with the left Search dock closed.
+        handle_platform_input(
+            &mut state,
+            &PlatformEvent::KeyInput {
+                window: WindowId::INVALID,
+                virtual_key: 0x08,
+                pressed: true,
+                modifiers: 0,
+            },
+        );
+        assert_eq!(state.shell.search_query, "alpha_finde");
+        assert_eq!(state.shell.w6.search_view.modal.query_input.text(), "alpha_finde");
+        wait_for_search(&mut state);
+        assert!(state.controller.borrow().search_hit_count() >= 1);
+
+        // Command::SearchFocusQuery round-trips cleanly without colliding with FocusSearch.
+        let focus_cmd = crate::workbench_app::messages::Command::SearchFocusQuery;
+        assert_eq!(
+            crate::workbench_app::messages::Command::decode(focus_cmd.raw()),
+            WorkbenchMsg::SearchFocusQuery
+        );
+        assert_eq!(state.shell.left.active, PanelId::Project);
+
+        // Pressing Enter opens the matched file at line 1 and closes the modal.
+        handle_platform_input(
+            &mut state,
+            &PlatformEvent::KeyInput {
+                window: WindowId::INVALID,
+                virtual_key: 0x0D,
+                pressed: true,
+                modifiers: 0,
+            },
+        );
+        assert!(!state.shell.w6.find_in_files_open);
+        assert_eq!(state.shell.active_input, ActiveInput::Editor);
+        assert_eq!(state.controller.borrow().active_relative_path(), "alpha.rs");
+        assert_eq!(state.controller.borrow().cursor_line_1based(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

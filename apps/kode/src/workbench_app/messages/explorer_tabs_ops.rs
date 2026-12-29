@@ -43,25 +43,40 @@ pub(super) fn try_reduce_w8_ops(
     }
 }
 
+/// Synchronizes both the modal field selector and shell text sink when focusing a search box.
+fn focus_modal_field(
+    state: &mut WorkbenchState,
+    field: crate::search_panel::modal_state::SearchModalField,
+    input: ActiveInput,
+) {
+    state.shell.w6.search_view.modal.focused_field = field;
+    state.shell.active_input = input;
+}
+
 /// Handles grouped search filtering, tree/flat view toggle, per-hit dismiss, and replace commands.
 fn try_reduce_search_ops(
     state: &mut WorkbenchState,
     message: WorkbenchMsg,
 ) -> Result<Option<WorkbenchMsg>, String> {
+    use crate::search_panel::modal_state::SearchModalField;
     match message {
+        WorkbenchMsg::SearchFocusQuery => {
+            focus_modal_field(state, SearchModalField::Query, ActiveInput::Search);
+            Ok(None)
+        }
         WorkbenchMsg::SearchFocusInclude => {
             state.shell.w6.search_view.filters.open = true;
-            state.shell.active_input = ActiveInput::SearchInclude;
+            focus_modal_field(state, SearchModalField::Include, ActiveInput::SearchInclude);
             Ok(None)
         }
         WorkbenchMsg::SearchFocusExclude => {
             state.shell.w6.search_view.filters.open = true;
-            state.shell.active_input = ActiveInput::SearchExclude;
+            focus_modal_field(state, SearchModalField::Exclude, ActiveInput::SearchExclude);
             Ok(None)
         }
         WorkbenchMsg::SearchFocusReplace => {
             state.shell.w6.search_view.replace.expanded = true;
-            state.shell.active_input = ActiveInput::SearchReplace;
+            focus_modal_field(state, SearchModalField::Replace, ActiveInput::SearchReplace);
             Ok(None)
         }
         WorkbenchMsg::SearchCollapseAll => {

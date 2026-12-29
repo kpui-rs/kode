@@ -10,6 +10,10 @@ use kode_core::i18n::ArgValue;
 use kode_lsp::{LspCatalogEntry, LspInstallState};
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
+use super::catalog_display::{
+    ACTION_COL_WIDTH_PX, STATUS_COL_WIDTH_PX, SWITCH_COL_WIDTH_PX, apply_fixed_width,
+    derive_lsp_master_status, emit_header_col, emit_status_badge, format_display_path,
+};
 use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
@@ -252,7 +256,8 @@ fn emit_master_row(
         if let Some(action) = callbacks.toggle_master {
             writer.on_click(action);
         }
-        writer.a11y(SemanticRole::Button, &tr("lsp-mgr-enable-title"));
+        writer.a11y(SemanticRole::ToggleButton, &tr("lsp-mgr-enable-title"));
+        writer.a11y_value(if view.master_enabled { "ON" } else { "OFF" });
         writer.begin_container(node.child(10).child(1), s.switch_knob);
         writer.end();
         writer.end();
@@ -267,8 +272,17 @@ fn emit_status_summary_row(
     callbacks: &LspPageCallbacks,
 ) {
     let s = &context.styles.shell.settings;
+    let live_status = derive_lsp_master_status(
+        view.master_enabled,
+        view.status_label,
+        view.snapshot,
+    );
     writer.container(node, s.quota_row, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.muted, view.status_label);
+        writer.begin_container(node.child(1), context.styles.shell.frame.fit_row);
+        writer.a11y(SemanticRole::Custom, "LSP master status");
+        writer.a11y_value(&live_status);
+        writer.text_styled(node.child(1).child(1), context.styles.text.muted, &live_status);
+        writer.end();
         if let Some(action) = callbacks.refresh {
             text_button(
                 writer,
@@ -345,23 +359,11 @@ fn emit_table_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
     writer.container(node, s.quota_row, |writer| {
         writer.text_styled(node.child(1), context.styles.text.muted, &lang_server_hdr);
         writer.container(node.child(2), s.header_group, |writer| {
-            writer.text_styled(
-                node.child(3),
-                context.styles.text.muted,
-                &tr("lsp-mgr-col-status"),
-            );
-            // Reserve space matching the per-row language toggle switch between Status and Action.
+            emit_header_col(writer, context, node.child(3), STATUS_COL_WIDTH_PX, &tr("lsp-mgr-col-status"));
             writer.begin_container(node.child(5), context.styles.shell.frame.fit_row);
-            if let Some(ov) = crate::workbench_app::input::splitters::layout_override_fixed_w(36.0)
-            {
-                writer.set_layout_override(ov);
-            }
+            apply_fixed_width(writer, SWITCH_COL_WIDTH_PX);
             writer.end();
-            writer.text_styled(
-                node.child(4),
-                context.styles.text.muted,
-                &tr("lsp-mgr-col-action"),
-            );
+            emit_header_col(writer, context, node.child(4), ACTION_COL_WIDTH_PX, &tr("lsp-mgr-col-action"));
         });
     });
 }
@@ -376,12 +378,14 @@ fn emit_server_row(
 ) {
     let s = &context.styles.shell.settings;
     let (status_key, status_fg) = status_presentation(&entry.state, context);
+    let status_text = tr(status_key);
+    let status_a11y = format!("{} status", entry.display_label);
     writer.container(node, s.setting_row, |writer| {
         writer.container(node.child(1), s.setting_text_col, |writer| {
             writer.text_styled(node.child(2), context.styles.text.body, entry.display_label);
             let detail = match &entry.state {
                 LspInstallState::Installed(path) | LspInstallState::Running(path) => {
-                    format!("{} ({})", entry.server_name, path.display())
+                    format!("{} ({})", entry.server_name, format_display_path(path))
                 }
                 LspInstallState::Error(err) => format!("{} — {err}", entry.server_name),
                 _ => entry.server_name.to_owned(),
@@ -389,9 +393,7 @@ fn emit_server_row(
             writer.text_styled(node.child(3), s.setting_desc, &detail);
         });
         writer.container(node.child(4), s.header_group, |writer| {
-            writer.container(node.child(5), s.provenance_badge, |writer| {
-                writer.text_styled(node.child(6), status_fg, &tr(status_key));
-            });
+            emit_status_badge(writer, context, node.child(5), &status_a11y, &status_text, status_fg);
             let track_style = if master_enabled && entry.enabled {
                 s.switch_track_on
             } else {
@@ -405,11 +407,15 @@ fn emit_server_row(
             if let Some(action) = callbacks.toggle_for(entry.primary_language) {
                 writer.on_click(action);
             }
-            writer.a11y(SemanticRole::Button, &a11y_label);
+            writer.a11y(SemanticRole::ToggleButton, &a11y_label);
+            writer.a11y_value(if master_enabled && entry.enabled { "ON" } else { "OFF" });
             writer.begin_container(node.child(7).child(1), s.switch_knob);
             writer.end();
             writer.end();
-            emit_row_action_button(writer, context, node.child(8), entry, callbacks);
+            writer.begin_container(node.child(8), context.styles.shell.frame.fit_row);
+            apply_fixed_width(writer, ACTION_COL_WIDTH_PX);
+            emit_row_action_button(writer, context, node.child(8).child(1), entry, callbacks);
+            writer.end();
         });
     });
 }

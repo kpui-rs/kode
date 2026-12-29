@@ -1,0 +1,272 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Shared display-path normalization, live LSP master status derivation, and aligned column
+//! metrics for Settings -> Language Servers and Editor -> Formatting.
+
+use std::path::Path;
+
+use kode_lsp::LspInstallState;
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter, StyleId};
+
+use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::i18n::tr;
+use crate::workbench_app::services::lsp_manager::LspManagerSnapshot;
+
+/// Fixed column width accommodating status pills (`Installed`, `Not Installed`, `Installing...`).
+pub(crate) const STATUS_COL_WIDTH_PX: f32 = 104.0;
+/// Fixed column width matching the per-row language server toggle switch track.
+pub(crate) const SWITCH_COL_WIDTH_PX: f32 = 36.0;
+/// Fixed column width accommodating action buttons (`Install`, `Restart`, `Cancel`, `Bundled`).
+pub(crate) const ACTION_COL_WIDTH_PX: f32 = 96.0;
+
+/// Strips Windows extended-length verbatim path prefixes for clean UI display.
+///
+/// Maps `\\?\UNC\server\share\...` (and `//?/UNC/...`) to `\\server\share\...` and removes
+/// leading `\\?\` / `//?/` from local drive paths while leaving standard paths untouched.
+#[must_use]
+pub(crate) fn format_display_path(path: &Path) -> String {
+    strip_verbatim_prefix(&path.to_string_lossy())
+}
+
+/// String-level verbatim prefix stripper reused by unit tests and path renderers.
+#[must_use]
+pub(crate) fn strip_verbatim_prefix(raw: &str) -> String {
+    if let Some(rest) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix("//?/UNC/"))
+    {
+        return format!(r"\\{rest}");
+    }
+    raw.strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))
+        .unwrap_or(raw)
+        .to_owned()
+}
+
+/// Computes the live master LSP status label from toggle state and current catalog probe states.
+///
+/// Prevents the master summary line from showing a stale `"Disabled"` string immediately after
+/// toggling LSP ON while background probes are in flight or after servers have resolved.
+#[must_use]
+pub(crate) fn derive_lsp_master_status(
+    master_enabled: bool,
+    fallback_label: &str,
+    snapshot: &LspManagerSnapshot,
+) -> String {
+    let disabled_mgr = tr("lsp-mgr-status-disabled");
+    if !master_enabled {
+        return disabled_mgr;
+    }
+    let running_count = snapshot
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.state, LspInstallState::Running(_)))
+        .count();
+    if running_count > 0 {
+        return format!("{running_count} running");
+    }
+    let checking_count = snapshot
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.state, LspInstallState::Checking))
+        .count();
+    if snapshot.probing || checking_count > 0 {
+        return tr("lsp-mgr-status-checking");
+    }
+    let installed_count = snapshot
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.state, LspInstallState::Installed(_)))
+        .count();
+    if installed_count > 0 {
+        return format!("Ready ({installed_count} installed)");
+    }
+    if !snapshot.entries.is_empty() {
+        return "Enabled".to_owned();
+    }
+    let disabled_settings = tr("settings-lsp-disabled");
+    let trimmed = fallback_label.trim();
+    if !trimmed.is_empty() && trimmed != disabled_mgr && trimmed != disabled_settings {
+        return trimmed.to_owned();
+    }
+    "Enabled".to_owned()
+}
+
+/// Applies a fixed width override to the currently open container so table columns stay aligned.
+pub(crate) fn apply_fixed_width(writer: &mut SlotWriter, width_px: f32) {
+    if let Some(ov) = crate::workbench_app::input::splitters::layout_override_fixed_w(width_px) {
+        writer.set_layout_override(ov);
+    }
+}
+
+/// Emits a fixed-width aligned status badge with semantic name/value metadata.
+pub(crate) fn emit_status_badge(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    a11y_label: &str,
+    status_text: &str,
+    status_fg: StyleId,
+) {
+    let s = &context.styles.shell.settings;
+    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    apply_fixed_width(writer, STATUS_COL_WIDTH_PX);
+    writer.begin_container(node.child(1), s.provenance_badge);
+    writer.a11y(SemanticRole::Custom, a11y_label);
+    writer.a11y_value(status_text);
+    writer.text_styled(node.child(2), status_fg, status_text);
+    writer.end();
+    writer.end();
+}
+
+/// Emits one aligned table column header cell with fixed width.
+pub(crate) fn emit_header_col(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    width_px: f32,
+    label: &str,
+) {
+    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    apply_fixed_width(writer, width_px);
+    writer.text_styled(node.child(1), context.styles.text.muted, label);
+    writer.end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kode_lsp::LspCatalogEntry;
+    use std::path::PathBuf;
+
+    fn entry_with_state(server_name: &'static str, state: LspInstallState) -> LspCatalogEntry {
+        LspCatalogEntry {
+            server_name,
+            display_label: server_name,
+            primary_language: "rust",
+            languages: &["rust"],
+            executables: &[],
+            install_argv: &[],
+            install_hint: "",
+            section: Some("Languages"),
+            enabled: true,
+            state,
+        }
+    }
+
+    #[test]
+    fn strip_verbatim_prefix_handles_drive_unc_slash_and_plain_paths() {
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\C:\Users\dev\.cargo\bin\rustfmt.exe"),
+            r"C:\Users\dev\.cargo\bin\rustfmt.exe"
+        );
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\UNC\server\share\tools\gopls.exe"),
+            r"\\server\share\tools\gopls.exe"
+        );
+        assert_eq!(
+            strip_verbatim_prefix("//?/C:/tools/ruff.exe"),
+            "C:/tools/ruff.exe"
+        );
+        assert_eq!(
+            strip_verbatim_prefix("//?/UNC/nas/bin/clangd.exe"),
+            r"\\nas/bin/clangd.exe"
+        );
+        assert_eq!(
+            strip_verbatim_prefix("/usr/local/bin/rust-analyzer"),
+            "/usr/local/bin/rust-analyzer"
+        );
+        assert_eq!(
+            format_display_path(Path::new(r"\\?\C:\bin\gofmt.exe")),
+            r"C:\bin\gofmt.exe"
+        );
+    }
+
+    #[test]
+    fn derive_lsp_master_status_tracks_off_checking_ready_running_and_enabled() {
+        let off_snap = LspManagerSnapshot {
+            entries: vec![entry_with_state("rust-analyzer", LspInstallState::Disabled)],
+            probing: false,
+            active_install: None,
+            last_message: None,
+        };
+        assert_eq!(
+            derive_lsp_master_status(false, "Running: rust-analyzer", &off_snap),
+            tr("lsp-mgr-status-disabled")
+        );
+
+        let probing_snap = LspManagerSnapshot {
+            entries: vec![entry_with_state("rust-analyzer", LspInstallState::Checking)],
+            probing: false,
+            active_install: None,
+            last_message: None,
+        };
+        assert_eq!(
+            derive_lsp_master_status(true, "Disabled", &probing_snap),
+            tr("lsp-mgr-status-checking")
+        );
+
+        let probing_flag = LspManagerSnapshot {
+            entries: Vec::new(),
+            probing: true,
+            active_install: None,
+            last_message: None,
+        };
+        assert_eq!(
+            derive_lsp_master_status(true, "Disabled", &probing_flag),
+            tr("lsp-mgr-status-checking")
+        );
+
+        let ready_snap = LspManagerSnapshot {
+            entries: vec![
+                entry_with_state(
+                    "rust-analyzer",
+                    LspInstallState::Installed(PathBuf::from("rust-analyzer.exe")),
+                ),
+                entry_with_state("gopls", LspInstallState::NotInstalled),
+            ],
+            probing: false,
+            active_install: None,
+            last_message: None,
+        };
+        assert_eq!(
+            derive_lsp_master_status(true, "Disabled", &ready_snap),
+            "Ready (1 installed)"
+        );
+
+        let running_snap = LspManagerSnapshot {
+            entries: vec![
+                entry_with_state(
+                    "rust-analyzer",
+                    LspInstallState::Running(PathBuf::from("rust-analyzer.exe")),
+                ),
+                entry_with_state(
+                    "gopls",
+                    LspInstallState::Running(PathBuf::from("gopls.exe")),
+                ),
+            ],
+            probing: false,
+            active_install: None,
+            last_message: None,
+        };
+        assert_eq!(
+            derive_lsp_master_status(true, "Disabled", &running_snap),
+            "2 running"
+        );
+
+        let all_missing_snap = LspManagerSnapshot {
+            entries: vec![entry_with_state("gopls", LspInstallState::NotInstalled)],
+            probing: false,
+            active_install: None,
+            last_message: None,
+        };
+        assert_eq!(
+            derive_lsp_master_status(true, "Disabled", &all_missing_snap),
+            "Enabled"
+        );
+
+        let empty_snap = LspManagerSnapshot::default();
+        assert_eq!(derive_lsp_master_status(true, "Disabled", &empty_snap), "Enabled");
+    }
+}
