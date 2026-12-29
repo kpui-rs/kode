@@ -53,4 +53,29 @@ impl ConPty {
     pub fn shutdown(&mut self) -> io::Result<()> {
         Ok(())
     }
+
+    /// Reports that event-driven wake hooks are unavailable on unsupported hosts.
+    pub fn register_wake(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) -> bool {
+        false
+    }
+
+    /// Reports no buffered output on unsupported hosts.
+    pub fn has_pending_output(&self) -> bool {
+        false
+    }
+
+    /// Reports EOF on unsupported hosts.
+    pub fn is_eof(&self) -> bool {
+        true
+    }
+
+    /// Reports no foreground child process on unsupported hosts.
+    pub fn has_foreground_child(&self) -> bool {
+        false
+    }
+
+    /// Returns no foreground-child probe on unsupported hosts.
+    pub fn foreground_child_probe(&self) -> Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>> {
+        None
+    }
 }

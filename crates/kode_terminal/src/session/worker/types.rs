@@ -4,13 +4,14 @@
 
 use super::super::PublishedState;
 use super::super::credit::{CreditLedger, WriteReceipt};
+use super::inbox;
 use crate::PtyTransport;
 #[cfg(test)]
 use crate::helper::PtyHelperClient;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::mpsc::SyncSender;
 #[cfg(test)]
 use std::time::Duration;
 
@@ -60,14 +61,19 @@ pub(in crate::session) struct PendingWrite {
     pub(in crate::session) receipt: Arc<WriteReceipt>,
 }
 
-/// Thread entry bundle carrying the channel ends, shared state, and transport spec.
+pub(in crate::session) use self::inbox::{InboxEvent, WorkerInbox, WorkerSender, worker_inbox};
+
+/// On-demand foreground child-process probe returned by transports that track job members.
+pub(in crate::session) type ForegroundProbe = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Thread entry bundle carrying the inbox end, shared state, and transport spec.
 pub(in crate::session) struct WorkerStart {
-    pub(in crate::session) receiver: Receiver<WorkerCommand>,
+    pub(in crate::session) inbox: WorkerInbox,
     pub(in crate::session) published: Arc<PublishedState>,
     pub(in crate::session) credit: Arc<CreditLedger>,
     pub(in crate::session) wake: Arc<dyn Fn() + Send + Sync>,
     pub(in crate::session) cols: u16,
     pub(in crate::session) rows: u16,
     pub(in crate::session) transport: TransportSpec,
-    pub(in crate::session) ready: SyncSender<io::Result<()>>,
+    pub(in crate::session) ready: SyncSender<io::Result<Option<ForegroundProbe>>>,
 }

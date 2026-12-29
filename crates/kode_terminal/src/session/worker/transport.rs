@@ -17,25 +17,28 @@ use std::sync::Arc;
 
 /// Reads bounded output from the native pseudo-console into the worker-owned parser.
 ///
-/// Returns `true` when at least one byte was decoded so the worker can publish a frame and
-/// reset its idle backoff instead of continuing to poll a silent transport.
+/// Returns `(produced, more_pending)` so the worker can keep draining without losing wakes
+/// when a burst exceeds the single-turn read budget.
 pub(super) fn pump_native_output(
     pty: &mut dyn PtyTransport,
     buffer: &mut [u8],
     decoder: &mut Utf8StreamDecoder,
     parser: &mut VtParser,
     grid: &mut TermGrid,
-) -> io::Result<bool> {
+) -> io::Result<(bool, bool)> {
     let mut produced = false;
-    for _ in 0..8 {
+    let mut hit_budget = false;
+    for _ in 0..64 {
         let count = pty.read_output(buffer)?;
         if count == 0 {
             break;
         }
         produced = true;
         decoder.feed(&buffer[..count], &mut ParserTarget { parser, sink: grid });
+        hit_budget = true;
     }
-    Ok(produced)
+    let more_pending = hit_budget && pty.has_pending_output();
+    Ok((produced, more_pending))
 }
 
 /// Advances pending native writes and returns credit for each accepted byte range.
@@ -151,24 +154,32 @@ pub(super) fn mark_faulted(
     published.transition(TerminalSessionState::Faulted);
 }
 
-/// Publishes one immutable delta and notifies the UI only on an empty-to-full mailbox transition.
+/// Publishes one immutable delta with a single coalesced rising-edge wake latch.
+///
+/// When an internal event hook is attached (such as `TerminalSessionManager`), only the hook
+/// is invoked so the UI is never woken twice for the same delta.
 pub(super) fn publish(
     delta: GridDelta,
     published: &PublishedState,
     wake: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut mailbox = lock_recover(&published.latest);
-    let notify = mailbox.is_none();
     *mailbox = Some(delta);
+    let notify = !published
+        .wake_pending
+        .swap(true, std::sync::atomic::Ordering::AcqRel);
     drop(mailbox);
     published.ready.notify_all();
     if notify {
         published
             .notification_count
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        wake();
+        if published.has_event_hook() {
+            published.emit(TerminalSessionEvent::DeltaPublished);
+        } else {
+            wake();
+        }
     }
-    published.emit(TerminalSessionEvent::DeltaPublished);
 }
 
 pub(super) struct ParserTarget<'a> {

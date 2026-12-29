@@ -52,15 +52,28 @@ pub use vt_parser::{Osc133Event, VtParser, VtSink, sanitize_osc_link};
 pub trait PtyTransport: core::fmt::Debug + Send {
     /// Reads currently available output without waiting for more bytes.
     fn read_output(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>;
-
     /// Writes a bounded input prefix and reports the number of accepted bytes.
     fn write_input(&mut self, bytes: &[u8]) -> std::io::Result<usize>;
-
     /// Resizes the terminal grid to the requested dimensions.
     fn resize(&mut self, cols: u16, rows: u16) -> std::io::Result<()>;
-
     /// Closes native handles and reaps the child process when one exists.
     fn shutdown(&mut self) -> std::io::Result<()>;
+    /// Installs an event-driven wake hook; returning `true` enables zero-timer idle blocking.
+    fn register_wake(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) -> bool {
+        false
+    }
+    /// Reports whether unread output remains after a bounded read pass.
+    fn has_pending_output(&self) -> bool {
+        false
+    }
+    /// Reports whether the transport hit EOF or child exit with no queued output left.
+    fn is_eof(&self) -> bool {
+        false
+    }
+    /// Returns an on-demand foreground child-process probe when supported.
+    fn foreground_child_probe(&self) -> Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>> {
+        None
+    }
 }
 
 #[cfg(test)]

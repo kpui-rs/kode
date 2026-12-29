@@ -238,6 +238,15 @@ impl TerminalSessionManager {
         true
     }
 
+    /// Queries on demand whether the session has a running foreground child process.
+    ///
+    /// Performs no background polling and returns `false` for unknown or closed sessions.
+    #[must_use]
+    pub fn has_foreground_child(&self, id: TerminalSessionId) -> bool {
+        self.session(id)
+            .is_some_and(|session| session.has_foreground_child())
+    }
+
     /// Returns sessions for which the supplied close policy requires confirmation.
     #[must_use]
     pub fn sessions_requiring_close_confirmation(

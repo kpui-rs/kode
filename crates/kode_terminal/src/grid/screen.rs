@@ -22,6 +22,12 @@ pub(super) enum AlternateTransition {
 }
 
 impl TermGrid {
+    /// Returns `true` when DEC private mode 2026 synchronized output is active.
+    #[must_use]
+    pub const fn is_sync_output(&self) -> bool {
+        self.sync_output
+    }
+
     pub(super) fn release_cell(&mut self, cell: TermCell) {
         if cell.scalar_or_cluster_id & CLUSTER_MARK != 0 {
             let index = (cell.scalar_or_cluster_id & !CLUSTER_MARK).saturating_sub(1) as usize;

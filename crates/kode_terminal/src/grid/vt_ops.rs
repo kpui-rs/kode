@@ -254,6 +254,7 @@ impl VtSink for TermGrid {
                 self.bracketed_paste = enabled;
                 self.meta_dirty = true;
             }
+            (2026, enabled) => self.sync_output = enabled,
             _ => {}
         }
     }
@@ -293,6 +294,7 @@ impl VtSink for TermGrid {
         self.active_link = None;
         self.pending_osc_133.clear();
         self.bracketed_paste = false;
+        self.sync_output = false;
         self.set_hyperlink(None);
         self.clear_scrollback();
         self.request_full_repaint();

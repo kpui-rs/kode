@@ -4,6 +4,7 @@
 
 mod backend;
 mod backoff;
+mod inbox;
 mod transport;
 mod types;
 
@@ -20,7 +21,7 @@ use crate::vt_parser::VtParser;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::atomic::Ordering;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -30,17 +31,22 @@ use self::backend::{WorkerBackend, create_backend};
     reason = "IDLE_* re-exported so session tests can assert backoff bounds"
 )]
 pub(super) use self::backoff::{IDLE_MAX, IDLE_MIN, IdleBackoff};
-pub(super) use self::types::{PendingWrite, TransportSpec, WorkerCommand, WorkerStart};
+pub(super) use self::types::{
+    ForegroundProbe, InboxEvent, PendingWrite, TransportSpec, WorkerCommand, WorkerInbox,
+    WorkerSender, WorkerStart, worker_inbox,
+};
 
 const FRAME_INTERVAL: Duration = Duration::from_micros(4167);
+const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(150);
 const NATIVE_READ_CAPACITY: usize = 16 * 1024;
 
 struct WorkerContext {
-    receiver: Receiver<WorkerCommand>,
+    inbox: WorkerInbox,
     published: Arc<PublishedState>,
     credit: Arc<CreditLedger>,
     wake: Arc<dyn Fn() + Send + Sync>,
     backend: WorkerBackend,
+    event_driven: bool,
     grid: TermGrid,
     decoder: Utf8StreamDecoder,
     parser: VtParser,
@@ -49,6 +55,7 @@ struct WorkerContext {
     pending_bytes: usize,
     last_revision: TerminalRevision,
     next_frame: Instant,
+    sync_since: Option<Instant>,
     idle: IdleBackoff,
     dirty: bool,
     read_buffer: [u8; NATIVE_READ_CAPACITY],
@@ -65,7 +72,7 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<io::Resu
         .name("kode-terminal-pty".to_owned())
         .spawn(move || {
             let WorkerStart {
-                receiver,
+                inbox,
                 published,
                 credit,
                 wake,
@@ -74,33 +81,30 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<io::Resu
                 transport,
                 ready,
             } = start;
-            let backend = match create_backend(transport, cols, rows) {
-                Ok(backend) => {
-                    let _ = ready.send(Ok(()));
-                    backend
-                }
+            let mut backend = match create_backend(transport, cols, rows) {
+                Ok(backend) => backend,
                 Err(error) => {
                     let _ = ready.send(Err(error));
-                    published
-                        .running
-                        .store(false, std::sync::atomic::Ordering::Release);
+                    published.running.store(false, Ordering::Release);
                     credit.fail();
                     published.transition(TerminalSessionState::Faulted);
                     published.ready.notify_all();
-                    // Startup errors use `ready`; established sessions return shutdown errors.
                     return Ok(());
                 }
             };
+            let (event_driven, probe) = configure_backend(&mut backend, &inbox);
+            let _ = ready.send(Ok(probe));
             let _exit_guard = WorkerExitGuard {
                 published: Arc::clone(&published),
                 credit: Arc::clone(&credit),
             };
             worker_loop(WorkerContext {
-                receiver,
+                inbox,
                 published,
                 credit,
                 wake,
                 backend,
+                event_driven,
                 grid: TermGrid::new(cols, rows),
                 decoder: Utf8StreamDecoder::new(),
                 parser: VtParser::new(),
@@ -109,6 +113,7 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<io::Resu
                 pending_bytes: 0,
                 last_revision: TerminalRevision::INITIAL,
                 next_frame: Instant::now() + FRAME_INTERVAL,
+                sync_since: None,
                 idle: IdleBackoff::new(),
                 // A fresh grid carries an initial full-repaint delta; publish it promptly.
                 dirty: true,
@@ -117,20 +122,33 @@ pub(super) fn spawn_worker(start: WorkerStart) -> io::Result<JoinHandle<io::Resu
         })
 }
 
+/// Attaches the worker inbox wake callback when supported and extracts the optional child probe.
+fn configure_backend(
+    backend: &mut WorkerBackend,
+    inbox: &WorkerInbox,
+) -> (bool, Option<ForegroundProbe>) {
+    match backend {
+        WorkerBackend::Loopback => (true, None),
+        #[cfg(test)]
+        WorkerBackend::LoopbackDelayed(_) => (true, None),
+        WorkerBackend::Pty(pty) => {
+            let event_driven = pty.register_wake(inbox.wake_handle());
+            let probe = pty.foreground_child_probe();
+            (event_driven, probe)
+        }
+        WorkerBackend::Helper(_) => (false, None),
+    }
+}
+
 impl Drop for WorkerExitGuard {
     /// Converts an unexpected worker unwind into a transport fault and wakes waiters.
     fn drop(&mut self) {
-        let faulted = self
-            .published
-            .status
-            .load(std::sync::atomic::Ordering::Acquire)
+        let faulted = self.published.status.load(Ordering::Acquire)
             == TerminalSessionState::Running as u8;
         if faulted {
             self.credit.fail();
         }
-        self.published
-            .running
-            .store(false, std::sync::atomic::Ordering::Release);
+        self.published.running.store(false, Ordering::Release);
         self.published.ready.notify_all();
         if faulted {
             self.published.transition(TerminalSessionState::Faulted);
@@ -138,20 +156,15 @@ impl Drop for WorkerExitGuard {
     }
 }
 
-/// Runs the worker context while keeping the thread entry point argument bundle narrow.
 fn worker_loop(context: WorkerContext) -> io::Result<()> {
     context.run()
 }
 
 impl WorkerContext {
-    /// Runs transport polling and returns the final transport cleanup result.
+    /// Runs an event-driven loop that blocks indefinitely while an event-driven PTY is idle.
     fn run(mut self) -> io::Result<()> {
         loop {
-            if !self
-                .published
-                .running
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
+            if !self.published.running.load(Ordering::Acquire) {
                 break;
             }
             match self.pump_transport() {
@@ -165,60 +178,115 @@ impl WorkerContext {
                     break;
                 }
             }
-            // Only chase the frame boundary while output is waiting to publish; otherwise
-            // block for the (growing) idle interval so a silent PTY never busy-spins.
-            let timeout = if self.dirty {
-                self.next_frame.saturating_duration_since(Instant::now())
-            } else {
-                self.idle.interval()
-            };
-            match self.receiver.recv_timeout(timeout) {
-                Ok(command) => {
+            if self.update_sync_and_maybe_publish() {
+                self.idle.reset();
+            }
+            if self.transport_eof() {
+                if self.dirty {
+                    self.publish_frame();
+                }
+                break;
+            }
+            let timeout = self.next_wait_timeout();
+            match self.inbox.wait(timeout) {
+                InboxEvent::Command(command) => {
+                    self.published
+                        .worker_wake_count
+                        .fetch_add(1, Ordering::AcqRel);
                     if self.process_received_command(command) {
                         break;
                     }
-                    // Fresh input must stay responsive even after a long idle backoff.
                     self.idle.reset();
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                InboxEvent::TransportWake => {
+                    self.published
+                        .worker_wake_count
+                        .fetch_add(1, Ordering::AcqRel);
+                    self.idle.reset();
+                }
+                InboxEvent::Timeout => {
+                    self.published
+                        .worker_wake_count
+                        .fetch_add(1, Ordering::AcqRel);
                     if !self.dirty {
                         self.idle.grow();
                     }
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                InboxEvent::Disconnected => break,
             }
             if self.drain_commands() {
                 break;
             }
-            if self
-                .published
-                .running
-                .load(std::sync::atomic::Ordering::Acquire)
-                && self.dirty
-                && Instant::now() >= self.next_frame
-            {
-                self.publish_frame();
-            }
+            self.update_sync_and_maybe_publish();
         }
         self.finish()
     }
 
-    /// Pumps native output and pending input without holding the command receiver.
-    ///
-    /// Returns whether the transport produced decodable output this cycle.
+    /// Computes the next wait deadline: `None` means zero-CPU infinite blocking while idle.
+    fn next_wait_timeout(&self) -> Option<Duration> {
+        let now = Instant::now();
+        if self.dirty {
+            if let Some(since) = self.sync_since {
+                let deadline = since + SYNC_OUTPUT_TIMEOUT;
+                return Some(deadline.saturating_duration_since(now));
+            }
+            return Some(self.next_frame.saturating_duration_since(now));
+        }
+        if self.event_driven {
+            None
+        } else {
+            Some(self.idle.interval())
+        }
+    }
+
+    /// Tracks DEC mode 2026 grace periods and publishes ready frames on deadline.
+    fn update_sync_and_maybe_publish(&mut self) -> bool {
+        if !self.published.running.load(Ordering::Acquire) || !self.dirty {
+            if !self.grid.is_sync_output() {
+                self.sync_since = None;
+            }
+            return false;
+        }
+        let now = Instant::now();
+        if self.grid.is_sync_output() {
+            let since = *self.sync_since.get_or_insert(now);
+            if now >= since + SYNC_OUTPUT_TIMEOUT {
+                self.sync_since = None;
+                self.publish_frame();
+                return true;
+            }
+            return false;
+        }
+        self.sync_since = None;
+        if now >= self.next_frame {
+            self.publish_frame();
+            return true;
+        }
+        false
+    }
+
+    fn transport_eof(&self) -> bool {
+        self.event_driven
+            && matches!(&self.backend, WorkerBackend::Pty(pty) if pty.is_eof())
+    }
+
+    /// Pumps native output and pending input; re-arms the wake bit if a burst hit the budget.
     fn pump_transport(&mut self) -> io::Result<bool> {
         match &mut self.backend {
             WorkerBackend::Loopback => Ok(false),
             #[cfg(test)]
             WorkerBackend::LoopbackDelayed(_) => Ok(false),
             WorkerBackend::Pty(pty) => {
-                let produced = pump_native_output(
+                let (produced, more_pending) = pump_native_output(
                     pty.as_mut(),
                     &mut self.read_buffer,
                     &mut self.decoder,
                     &mut self.parser,
                     &mut self.grid,
                 )?;
+                if more_pending {
+                    self.inbox.mark_transport_pending();
+                }
                 pump_native_pending(
                     pty.as_mut(),
                     &mut self.pending,
@@ -238,25 +306,18 @@ impl WorkerContext {
         }
     }
 
-    /// Handles a received command and marks transport failures before leaving the loop.
     fn process_received_command(&mut self, command: WorkerCommand) -> bool {
         if !self.process_command(command) {
             return false;
         }
-        if self
-            .published
-            .running
-            .load(std::sync::atomic::Ordering::Acquire)
-            && self.credit.terminal_faulted()
-        {
+        if self.published.running.load(Ordering::Acquire) && self.credit.terminal_faulted() {
             self.mark_faulted();
         }
         true
     }
 
-    /// Drains commands already queued so write acknowledgements can release credit promptly.
     fn drain_commands(&mut self) -> bool {
-        while let Ok(command) = self.receiver.try_recv() {
+        while let Some(command) = self.inbox.try_recv_command() {
             if self.process_received_command(command) {
                 return true;
             }
@@ -264,7 +325,6 @@ impl WorkerContext {
         false
     }
 
-    /// Applies one input or control command to the worker-owned backend and terminal grid.
     fn process_command(&mut self, command: WorkerCommand) -> bool {
         match command {
             WorkerCommand::Write {
@@ -343,7 +403,6 @@ impl WorkerContext {
         false
     }
 
-    /// Publishes the current dirty rows at the frame boundary and advances its revision.
     fn publish_frame(&mut self) {
         if lock_recover(&self.published.latest).is_some() {
             self.grid.request_full_repaint();
@@ -356,7 +415,6 @@ impl WorkerContext {
         self.dirty = false;
     }
 
-    /// Flushes decoder state, closes the transport, and returns any cleanup failure.
     fn finish(&mut self) -> io::Result<()> {
         self.decoder.finish(&mut ParserTarget {
             parser: &mut self.parser,
@@ -372,25 +430,19 @@ impl WorkerContext {
         if shutdown_result.is_err() {
             self.mark_faulted();
         }
-        let status = if self
-            .published
-            .status
-            .load(std::sync::atomic::Ordering::Acquire)
+        let status = if self.published.status.load(Ordering::Acquire)
             == TerminalSessionState::Faulted as u8
         {
             TerminalSessionState::Faulted
         } else {
             TerminalSessionState::Exited
         };
-        self.published
-            .running
-            .store(false, std::sync::atomic::Ordering::Release);
+        self.published.running.store(false, Ordering::Release);
         self.published.ready.notify_all();
         self.published.transition(status);
         shutdown_result
     }
 
-    /// Fails queued receipts and write credit after an explicit transport error.
     fn mark_faulted(&mut self) {
         mark_faulted(
             &self.published,

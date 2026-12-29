@@ -7,6 +7,8 @@ mod send;
 mod worker;
 
 #[cfg(test)]
+mod dd02_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::{GridDelta, PtyTransport};
@@ -14,11 +16,11 @@ use credit::{CreditLedger, lock_recover};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use worker::{TransportSpec, WorkerCommand};
+use worker::{ForegroundProbe, TransportSpec, WorkerCommand, WorkerSender, worker_inbox};
 
 pub use credit::{CancellationToken, WRITE_CREDIT_BYTES, WriteReport};
 
@@ -65,6 +67,8 @@ pub(super) struct PublishedState {
     pub(super) latest: Mutex<Option<GridDelta>>,
     pub(super) ready: Condvar,
     pub(super) running: AtomicBool,
+    pub(super) wake_pending: AtomicBool,
+    pub(super) worker_wake_count: AtomicU64,
     pub(super) status: AtomicU8,
     pub(super) notification_count: AtomicU64,
     events: Mutex<Option<TerminalEventHook>>,
@@ -81,6 +85,11 @@ impl core::fmt::Debug for PublishedState {
 }
 
 impl PublishedState {
+    /// Reports whether an internal session-manager event hook is currently installed.
+    pub(crate) fn has_event_hook(&self) -> bool {
+        lock_recover(&self.events).is_some()
+    }
+
     /// Emits after releasing mailbox locks so listeners can safely call back into the manager.
     pub(crate) fn emit(&self, event: TerminalSessionEvent) {
         let hook = lock_recover(&self.events).clone();
@@ -99,9 +108,10 @@ impl PublishedState {
 }
 
 struct SessionInner {
-    sender: SyncSender<WorkerCommand>,
+    sender: WorkerSender,
     published: Arc<PublishedState>,
     credit: Arc<CreditLedger>,
+    foreground_probe: Option<ForegroundProbe>,
     join: Mutex<Option<JoinHandle<io::Result<()>>>>,
     shutdown_error: Mutex<Option<(io::ErrorKind, String)>>,
     paste_lock: Mutex<()>,
@@ -280,11 +290,13 @@ impl TerminalSession {
         transport: TransportSpec,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<Self> {
-        let (sender, receiver) = sync_channel(COMMAND_CAPACITY);
+        let (sender, inbox) = worker_inbox(COMMAND_CAPACITY);
         let published = Arc::new(PublishedState {
             latest: Mutex::new(None),
             ready: Condvar::new(),
             running: AtomicBool::new(true),
+            wake_pending: AtomicBool::new(false),
+            worker_wake_count: AtomicU64::new(0),
             status: AtomicU8::new(TerminalSessionState::Running as u8),
             notification_count: AtomicU64::new(0),
             events: Mutex::new(None),
@@ -294,7 +306,7 @@ impl TerminalSession {
         let worker_credit = Arc::clone(&credit);
         let (ready_sender, ready_receiver) = sync_channel(1);
         let worker = worker::spawn_worker(worker::WorkerStart {
-            receiver,
+            inbox,
             published: worker_state,
             credit: worker_credit,
             wake,
@@ -304,11 +316,12 @@ impl TerminalSession {
             ready: ready_sender,
         })?;
         match ready_receiver.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(Self {
+            Ok(Ok(foreground_probe)) => Ok(Self {
                 inner: Arc::new(SessionInner {
                     sender,
                     published,
                     credit,
+                    foreground_probe,
                     join: Mutex::new(Some(worker)),
                     shutdown_error: Mutex::new(None),
                     paste_lock: Mutex::new(()),
@@ -332,7 +345,7 @@ impl TerminalSession {
     }
 
     fn fallback_stopped() -> Self {
-        let (sender, _) = sync_channel(1);
+        let (sender, _) = worker_inbox(1);
         let credit = Arc::new(CreditLedger::new());
         credit.stop();
         Self {
@@ -342,11 +355,14 @@ impl TerminalSession {
                     latest: Mutex::new(None),
                     ready: Condvar::new(),
                     running: AtomicBool::new(false),
+                    wake_pending: AtomicBool::new(false),
+                    worker_wake_count: AtomicU64::new(0),
                     status: AtomicU8::new(TerminalSessionState::Exited as u8),
                     notification_count: AtomicU64::new(0),
                     events: Mutex::new(None),
                 }),
                 credit,
+                foreground_probe: None,
                 join: Mutex::new(None),
                 shutdown_error: Mutex::new(None),
                 paste_lock: Mutex::new(()),
@@ -361,16 +377,27 @@ impl TerminalSession {
         *lock_recover(&self.inner.published.events) = Some(hook);
     }
 
-    /// Takes the latest published delta, if one is waiting.
+    /// Takes the latest published delta, if one is waiting, and clears the wake latch.
     pub fn take_delta(&self) -> Option<GridDelta> {
-        lock_recover(&self.inner.published.latest).take()
+        let mut mailbox = lock_recover(&self.inner.published.latest);
+        let delta = mailbox.take();
+        self.inner
+            .published
+            .wake_pending
+            .store(false, Ordering::Release);
+        delta
     }
 
     /// Waits for a published delta or returns `None` after the timeout.
     pub fn wait_for_delta(&self, timeout: Duration) -> Option<GridDelta> {
         let mut mailbox = lock_recover(&self.inner.published.latest);
         if mailbox.is_some() {
-            return mailbox.take();
+            let delta = mailbox.take();
+            self.inner
+                .published
+                .wake_pending
+                .store(false, Ordering::Release);
+            return delta;
         }
         let (mut mailbox, _) = self
             .inner
@@ -378,7 +405,36 @@ impl TerminalSession {
             .ready
             .wait_timeout(mailbox, timeout)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        mailbox.take()
+        let delta = mailbox.take();
+        self.inner
+            .published
+            .wake_pending
+            .store(false, Ordering::Release);
+        delta
+    }
+
+    /// Queries on demand whether a foreground child process appears busy inside this session.
+    ///
+    /// Performs no background polling and never wakes or blocks on the worker thread.
+    #[must_use]
+    pub fn has_foreground_child(&self) -> bool {
+        if self.inner.stopped.load(Ordering::Acquire) {
+            return false;
+        }
+        self.inner
+            .foreground_probe
+            .as_ref()
+            .is_some_and(|probe| probe())
+    }
+
+    /// Returns how many times the worker loop woke from waiting (used by idle-CPU tests).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn worker_wake_count(&self) -> u64 {
+        self.inner
+            .published
+            .worker_wake_count
+            .load(Ordering::Acquire)
     }
 
     /// Returns how many wake callbacks have run for this session.
