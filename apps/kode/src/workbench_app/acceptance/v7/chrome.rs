@@ -61,7 +61,7 @@ fn project_toolbar_emits_all_five_exact_icons() {
         KodeIcon::Refresh,
         KodeIcon::CollapseAll,
         KodeIcon::Locate,
-        KodeIcon::MoreVertical,
+        KodeIcon::MoreHorizontal,
     ] {
         assert!(icons.contains(&expected.source()), "missing {expected:?}");
     }

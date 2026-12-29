@@ -360,7 +360,7 @@ fn tree_row(
     } else {
         Px(f32::from(metrics.ui_font_px))
     };
-    // IDEA explorer rows: neutral rectangular selection, weaker hover, primary body ink.
+    // Winc explorer rows: rounded inset selection pill, subtle hover, primary body ink.
     let base_bg = if selected {
         colors.active_row
     } else {

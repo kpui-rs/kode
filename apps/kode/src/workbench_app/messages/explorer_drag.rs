@@ -40,6 +40,7 @@ pub(crate) const fn encode_drag_hover_clear(path_id: u64) -> u64 {
 }
 
 /// Encodes toggling the inline Explorer file filter bar.
+#[cfg(test)]
 pub(crate) const fn encode_filter_toggle() -> u64 {
     10
 }

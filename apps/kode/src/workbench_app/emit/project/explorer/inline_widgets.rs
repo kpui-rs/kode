@@ -229,6 +229,31 @@ pub(super) fn emit_inline_name_input(
     if let Some(err) = error {
         super::super::super::common::spacer(writer, context, node.child(6));
         writer.text_styled(node.child(7), context.styles.text.error, err);
+        let ring_color = context.shell.theme.colors().err;
+        let mut pts = super::row_helpers::rounded_rect_points(128.0, 22.0, 4.0);
+        if let Some(&first) = pts.first() {
+            pts.push(first);
+        }
+        writer.canvas(
+            node.child(8),
+            context.styles.shell.dock.body,
+            vec![kpui::types::VectorCommand::StrokePolyline {
+                points: pts,
+                stroke_width: kpui::prelude::Px(1.5),
+                color: ring_color,
+            }],
+        );
+        if let Ok(ov) = LayoutOverride::new_checked(
+            128.0,
+            22.0,
+            0.0,
+            0.0,
+            LayoutOverrideFlags::FIXED_W
+                | LayoutOverrideFlags::FIXED_H
+                | LayoutOverrideFlags::LOCAL_OFFSET,
+        ) {
+            writer.set_layout_override(ov);
+        }
     }
     writer.end();
 }
