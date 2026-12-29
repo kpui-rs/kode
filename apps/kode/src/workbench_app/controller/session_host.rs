@@ -457,44 +457,10 @@ fn fnv1a_hex(input: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// Returns whether a reducer message mutates persisted tabs, splits, or dock layout.
-///
-/// Persisting immediately on these transitions keeps session restore intact even if the
-/// process terminates forcibly without running `WM_CLOSE`.
-#[must_use]
-pub(crate) const fn msg_affects_session(
-    message: &crate::workbench_app::messages::WorkbenchMsg,
-) -> bool {
-    use crate::workbench_app::messages::WorkbenchMsg;
-    matches!(
-        message,
-        WorkbenchMsg::OpenFile(_)
-            | WorkbenchMsg::OpenLocation(_)
-            | WorkbenchMsg::ActivateTab(_)
-            | WorkbenchMsg::CloseTab(_)
-            | WorkbenchMsg::NewTab
-            | WorkbenchMsg::SplitEditor
-            | WorkbenchMsg::SplitRight
-            | WorkbenchMsg::SplitDown
-            | WorkbenchMsg::CloseSplit
-            | WorkbenchMsg::MoveTabToOtherPane
-            | WorkbenchMsg::TogglePreview
-            | WorkbenchMsg::TabRailAction(_)
-            | WorkbenchMsg::ToggleLeftPanel(_)
-            | WorkbenchMsg::ToggleRightPanel(_)
-            | WorkbenchMsg::ToggleBottomPanel(_)
-            | WorkbenchMsg::HidePanel(_)
-            | WorkbenchMsg::RestorePanel(_)
-            | WorkbenchMsg::MovePanel(_, _)
-    )
-}
-
-/// Persists the active workbench session snapshot if the controller is not currently borrowed.
-pub(crate) fn persist_default_session(state: &crate::workbench_app::messages::WorkbenchState) {
-    if let Ok(controller) = state.controller.try_borrow() {
-        controller.save_default_session(&state.shell, &state.w10);
-    }
-}
+mod persist;
+pub(crate) use self::persist::{
+    SessionPersistKey, msg_affects_session, persist_default_session, persist_if_session_changed,
+};
 
 #[cfg(test)]
 mod tests;

@@ -249,3 +249,25 @@ fn live_headless_emit_places_inline_inlay_pills_between_source_segments() {
     drop(session);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn tightened_pill_spacing_constants_match_width_calculation() {
+    assert!((INLAY_PILL_PAD_X_PX - 2.0).abs() < f64::EPSILON);
+    assert!((INLAY_PILL_BORDER_X_PX - 1.0).abs() < f64::EPSILON);
+    assert!((INLAY_GAP_PX - 2.0).abs() < f64::EPSILON);
+
+    let metrics = RowMetrics::default();
+    let bare = hint_total_width_px(": i32", HintPadding { lead: false, trail: false }, metrics);
+    let padded = hint_total_width_px("values:", HintPadding { lead: false, trail: true }, metrics);
+    let text_w = RowXLayout::build(
+        ": i32",
+        RowMetrics {
+            cell_width_px: metrics.cell_width_px * (12.0 / 13.0),
+            ..metrics
+        },
+    )
+    .position_at_byte(5)
+    .1;
+    assert!((bare - (text_w + (INLAY_PILL_PAD_X_PX + INLAY_PILL_BORDER_X_PX) * 2.0)).abs() < 1e-6);
+    assert!(padded > bare);
+}

@@ -176,6 +176,7 @@ pub(super) fn try_open_terminal_link(
             if opened {
                 state.shell.preview_active = false;
                 state.shell.active_input = ActiveInput::Editor;
+                crate::workbench_app::controller::persist_default_session(state);
             }
             opened
         }

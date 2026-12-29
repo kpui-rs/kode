@@ -11,9 +11,11 @@ use kode_lsp::{InlayHintItem, InlayHintKind};
 /// Maximum inlay hints rendered inline per visual row so frame emission stays bounded.
 pub(crate) const MAX_INLINE_INLAY_HINTS: usize = 12;
 /// Horizontal padding inside one inlay hint pill on each side in logical pixels.
-pub(crate) const INLAY_PILL_PAD_X_PX: f64 = 4.0;
+pub(crate) const INLAY_PILL_PAD_X_PX: f64 = 2.0;
+/// Border thickness on each horizontal side of an inlay hint pill in logical pixels.
+pub(crate) const INLAY_PILL_BORDER_X_PX: f64 = 1.0;
 /// Spacer width emitted when an LSP hint requests `paddingLeft` or `paddingRight`.
-pub(crate) const INLAY_GAP_PX: f64 = 3.0;
+pub(crate) const INLAY_GAP_PX: f64 = 2.0;
 /// Relative font scale used by `EditorHighlightStyles::inlay_hint_text` vs code body text.
 const INLAY_FONT_SCALE: f64 = 12.0 / 13.0;
 
@@ -125,7 +127,7 @@ pub(crate) fn hint_total_width_px(
     let text_w = RowXLayout::build(label, hint_metrics)
         .position_at_byte(label.len())
         .1;
-    let mut total = text_w + INLAY_PILL_PAD_X_PX * 2.0;
+    let mut total = text_w + (INLAY_PILL_PAD_X_PX + INLAY_PILL_BORDER_X_PX) * 2.0;
     if padding.lead {
         total += INLAY_GAP_PX;
     }

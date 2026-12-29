@@ -212,8 +212,11 @@ fn intern_inlay_pill(
     colors: ThemeColors,
     is_dark: bool,
 ) -> Result<StyleId, RegisterError> {
+    use super::inlay_hints::{INLAY_PILL_BORDER_X_PX, INLAY_PILL_PAD_X_PX};
     let bg = kpui::kit::with_alpha(colors.text_muted, if is_dark { 0.14 } else { 0.11 });
     let border = kpui::kit::with_alpha(colors.text_muted, if is_dark { 0.18 } else { 0.14 });
+    let pad_x = Px(INLAY_PILL_PAD_X_PX as f32);
+    let border_w = Px(INLAY_PILL_BORDER_X_PX as f32);
     setup
         .intern_style(
             StyleEntry::new()
@@ -222,14 +225,14 @@ fn intern_inlay_pill(
                         .with_display(DisplayMode::FlexRow)
                         .with_width(Sizing::FitContent)
                         .with_height(Sizing::FitContent)
-                        .with_padding(Edges::new(Px(1.0), Px(4.0), Px(1.0), Px(4.0)))
+                        .with_padding(Edges::new(Px(1.0), pad_x, Px(1.0), pad_x))
                         .with_align_items(AlignItems::Center),
                 )
                 .with_paint(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(bg))
                         .with_border_color(ColorVal::literal(border))
-                        .with_border_widths(Edges::all(Px(1.0)))
+                        .with_border_widths(Edges::all(border_w))
                         .with_corner_radii(Corners::all(Px(3.0))),
                 ),
         )
@@ -262,7 +265,7 @@ fn intern_inlay_gap(
         .intern_style(
             StyleEntry::new().with_layout(
                 LayoutStyle::new()
-                    .with_width(Sizing::Fixed(Px(3.0)))
+                    .with_width(Sizing::Fixed(Px(super::inlay_hints::INLAY_GAP_PX as f32)))
                     .with_height(Sizing::Fixed(Px(1.0))),
             ),
         )

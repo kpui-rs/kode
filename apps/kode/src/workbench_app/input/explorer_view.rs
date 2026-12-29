@@ -77,6 +77,7 @@ fn apply_explorer_key_outcome(state: &mut WorkbenchState, outcome: Result<Explor
                     state.shell.preview_active = preview.is_some();
                     // Enter explicitly opens the file for editing and transfers focus to Editor.
                     state.shell.focus_editor();
+                    crate::workbench_app::controller::persist_default_session(state);
                 }
                 Err(error) => state.shell.notice = Some(error),
             }

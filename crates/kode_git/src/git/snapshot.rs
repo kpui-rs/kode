@@ -52,7 +52,7 @@ impl GitCliRepo {
     ) -> Result<GitSnapshotIdentity, GitError> {
         let path = normalize_repo_path(path.as_ref())?;
         let observation = self.observe(false)?;
-        let identity = self.target_identity(path, document_revision, hunk_id, &observation)?;
+        let identity = self.target_identity(path, document_revision, hunk_id, &observation, true)?;
         let current = self.observe(false)?;
         ensure_same_observation(&observation, &current, hunk_id)?;
         Ok(identity)
@@ -79,8 +79,15 @@ impl GitCliRepo {
         kind: GitDiffKind,
     ) -> Result<GitDiffSnapshot, GitError> {
         let observation = self.observe(false)?;
-        let identity =
-            self.target_identity(path, document_revision, HunkId::default(), &observation)?;
+        let raw_head_before = self.head_raw_snapshot();
+        let raw_index_before = super::command::read_optional(&self.index_path)?;
+        let identity = self.target_identity(
+            path,
+            document_revision,
+            HunkId::default(),
+            &observation,
+            kind == GitDiffKind::Staged,
+        )?;
         let old_id = match kind {
             GitDiffKind::Worktree => identity.staged_blob.as_ref(),
             GitDiffKind::Staged => identity.head_blob.as_ref(),
@@ -109,8 +116,13 @@ impl GitCliRepo {
         let snapshot =
             DiffSnapshot::compute(old_text, new_text, observation.revision, document_revision)
                 .map_err(|_| GitError::BinaryFile)?;
-        let current = self.observe(false)?;
-        ensure_same_observation(&observation, &current, HunkId::default())?;
+        let raw_unchanged = raw_head_before.is_some()
+            && raw_head_before == self.head_raw_snapshot()
+            && raw_index_before == super::command::read_optional(&self.index_path)?;
+        if !raw_unchanged {
+            let current = self.observe(false)?;
+            ensure_same_observation(&observation, &current, HunkId::default())?;
+        }
         Ok(GitDiffSnapshot {
             snapshot,
             identity,
@@ -118,22 +130,27 @@ impl GitCliRepo {
         })
     }
 
-    /// Captures target index and `HEAD` entries using Git's NUL-delimited machine interfaces.
+    /// Captures target index and optional `HEAD` entries using Git's NUL-delimited interfaces.
     fn target_identity(
         &self,
         path: String,
         document_revision: DocumentRevision,
         hunk_id: HunkId,
         observation: &RepoObservation,
+        include_head_entry: bool,
     ) -> Result<GitSnapshotIdentity, GitError> {
         let entries = read_index_entries(&self.worktree_dir, None, self.object_format)?;
         let staged = target_index_entry(&entries, &path, hunk_id)?;
-        let head = read_head_entry(
-            &self.worktree_dir,
-            observation.head_oid.as_ref(),
-            &path,
-            self.object_format,
-        )?;
+        let head = if include_head_entry {
+            read_head_entry(
+                &self.worktree_dir,
+                observation.head_oid.as_ref(),
+                &path,
+                self.object_format,
+            )?
+        } else {
+            None
+        };
         Ok(GitSnapshotIdentity {
             path,
             repository_revision: observation.revision,
@@ -152,12 +169,15 @@ impl GitCliRepo {
         })
     }
 
-    /// Reads canonical blob bytes through `cat-file blob` with a hard bounded stream limit.
+    /// Reads canonical blob bytes through `cat-file blob`, reusing verified in-process cache entries.
     pub(super) fn read_blob(&self, object_id: &GitObjectId) -> Result<Vec<u8>, GitError> {
+        if let Some(cached) = self.cached_blob(object_id) {
+            return Ok(cached);
+        }
         let mut blob_args = args(&["cat-file", "blob"]);
         blob_args.push(OsString::from(object_id.as_str()));
         let blob_limit = MAX_CANONICAL_DIFF_BLOB as usize;
-        checked_bounded(
+        let bytes = checked_bounded(
             &self.worktree_dir,
             &blob_args,
             None,
@@ -174,7 +194,9 @@ impl GitCliRepo {
                 limit,
             },
             other => other,
-        })
+        })?;
+        self.cache_blob(object_id, &bytes);
+        Ok(bytes)
     }
 
     /// Reads the complete Git index entry stream for transaction preflight and post-publish checks.

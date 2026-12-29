@@ -18,7 +18,8 @@ pub(crate) use self::layout::{
     split_line_with_inlay_hints, utf16_col_to_byte_offset,
 };
 pub(crate) use self::layout::{
-    InlineSegment, MAX_INLINE_INLAY_HINTS, segment_for_source_byte, split_slice_with_inlay_hints,
+    INLAY_GAP_PX, INLAY_PILL_BORDER_X_PX, INLAY_PILL_PAD_X_PX, InlineSegment,
+    MAX_INLINE_INLAY_HINTS, segment_for_source_byte, split_slice_with_inlay_hints,
     visual_x_to_source_byte,
 };
 use self::layout::{

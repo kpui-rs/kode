@@ -2,12 +2,15 @@
 
 //! Worktree discovery, object-format detection, status queries, and repository revision tracking.
 
+mod head_cache;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::{HunkId, RepositoryRevision};
 
+use self::head_cache::{RawHeadSnapshot, RepoCache, ref_relative_path};
 use super::command::{
     append_suffix, args, checked, hash_bytes, normalize_repo_path_os, output_path, run, single_line,
 };
@@ -23,13 +26,14 @@ pub struct GitCliRepo {
     pub(super) common_dir: PathBuf,
     pub(super) index_path: PathBuf,
     pub(super) object_format: ObjectFormat,
-    revisions: Mutex<RevisionTracker>,
+    revisions: Box<Mutex<RevisionTracker>>,
 }
 
 #[derive(Debug, Default)]
 struct RevisionTracker {
     state_fingerprint: Option<GitObjectId>,
     revision: RepositoryRevision,
+    cache: Option<Box<RepoCache>>,
 }
 
 /// One coherent observation of the current commit, index, worktree status, and revision.
@@ -82,7 +86,7 @@ impl GitCliRepo {
             common_dir,
             index_path,
             object_format,
-            revisions: Mutex::new(RevisionTracker::default()),
+            revisions: Box::new(Mutex::new(RevisionTracker::default())),
         })
     }
 
@@ -330,22 +334,8 @@ impl GitCliRepo {
     }
 
     /// Reads raw `.git/HEAD` and its loose target ref bytes (if symbolic) for fast change detection.
-    pub(super) fn head_raw_snapshot(&self) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
-        let head_bytes = super::command::read_optional(&self.git_dir.join("HEAD")).ok()??;
-        let target_bytes = if let Some(rest) = head_bytes.strip_prefix(b"ref: ") {
-            let trimmed = rest.strip_suffix(b"\n").unwrap_or(rest);
-            let rel = ref_relative_path(trimmed)?;
-            let loose_git = super::command::read_optional(&self.git_dir.join(&rel)).ok()?;
-            let loose = match loose_git {
-                Some(bytes) => Some(bytes),
-                None => super::command::read_optional(&self.common_dir.join(&rel)).ok()?,
-            };
-            // Only skip `rev-parse` when the loose ref file itself exists (never for packed refs).
-            Some(loose?)
-        } else {
-            None
-        };
-        Some((head_bytes, target_bytes))
+    pub(super) fn head_raw_snapshot(&self) -> Option<RawHeadSnapshot> {
+        head_cache::head_raw_snapshot(&self.git_dir, &self.common_dir)
     }
 
     /// Captures a stable repository state and advances its monotonic in-process revision.
@@ -355,7 +345,7 @@ impl GitCliRepo {
         }
         let index_bytes_before = super::command::read_optional(&self.index_path)?;
         let head_raw_before = self.head_raw_snapshot();
-        let head_before = self.head_oid()?;
+        let head_before = self.head_oid_cached(head_raw_before.as_ref())?;
         let status = checked(
             &self.worktree_dir,
             &args(&[
@@ -379,7 +369,7 @@ impl GitCliRepo {
         let head_unchanged_fast =
             head_raw_before.is_some() && head_raw_before == head_raw_after;
         if !head_unchanged_fast {
-            let head_after = self.head_oid()?;
+            let head_after = self.head_oid_cached(head_raw_after.as_ref())?;
             if head_before != head_after {
                 return Err(GitError::Conflict {
                     hunk: HunkId::default(),
@@ -472,26 +462,4 @@ fn detect_object_format(worktree_dir: &Path) -> Result<ObjectFormat, GitError> {
 /// Any Windows `\\?\` verbatim stripping is deferred to the Git subprocess boundary.
 pub(super) fn canonicalize_or_keep(path: PathBuf) -> PathBuf {
     std::fs::canonicalize(&path).unwrap_or(path)
-}
-
-/// Converts a Git `refs/...` byte slice into a safe relative filesystem path.
-fn ref_relative_path(raw_ref: &[u8]) -> Option<PathBuf> {
-    use std::path::Component;
-
-    #[cfg(unix)]
-    let path = {
-        use std::ffi::OsStr;
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(OsStr::from_bytes(raw_ref))
-    };
-    #[cfg(not(unix))]
-    let path = PathBuf::from(std::str::from_utf8(raw_ref).ok()?);
-    if path.is_absolute()
-        || !path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-    {
-        return None;
-    }
-    Some(path)
 }
