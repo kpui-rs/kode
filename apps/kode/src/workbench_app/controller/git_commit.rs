@@ -417,6 +417,36 @@ impl KodeWorkbench {
         } else {
             let _ = self.git.refresh();
         }
+        let _ = self.sync_active_repo_multi_cache();
+    }
+
+    /// Mirrors live `GitPanel` staging state into `git_multi` for the active repository.
+    ///
+    /// Guards against overwriting a newly switched repository while its handle is still opening.
+    pub(crate) fn sync_active_repo_multi_cache(&mut self) -> bool {
+        if self.git_multi.open_rx.is_some() {
+            return false;
+        }
+        let git_gen = self.git.git_gen();
+        if self.git_multi.last_synced_git_gen == git_gen {
+            return false;
+        }
+        let Some(repo) = self.git.repo() else {
+            return false;
+        };
+        let active_root = self
+            .git_multi
+            .active_index
+            .and_then(|i| self.git_multi.repos.get(i))
+            .map(|r| r.dirs.worktree_root.as_path());
+        if active_root != Some(repo.worktree_dir()) {
+            return false;
+        }
+        let entries = self.git.commit_entries_arc();
+        let folders = self.git.folder_summaries_arc();
+        let branch = self.git.branch().to_owned();
+        self.git_multi
+            .sync_active_entry_cache(entries, folders, &branch, git_gen)
     }
 
     /// Returns local branch names after an on-demand picker refresh.

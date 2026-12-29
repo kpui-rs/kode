@@ -313,6 +313,8 @@ pub(crate) fn emit_composer(
         // Real MultilineTextInput editor surface (auto-grows 2..=8 lines, IME/Undo/selection).
         writer.begin_container(node.child(10), context.styles.shell.dock.input);
         writer.on_click(command_action(context, Command::FocusCommit));
+        writer.a11y(kpui::prelude::SemanticRole::TextBox, "Commit message");
+        writer.a11y_value(composer.text());
         if context.shell.active_input == crate::workbench_app::shell_state::ActiveInput::Commit
             && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
         {

@@ -102,35 +102,7 @@ pub(super) fn try_reduce_w8(
             Ok(None)
         }
         WorkbenchMsg::OpenTabMenu(view_id) => {
-            state.shell.close_popup();
-            state.shell.overflow_zone = None;
-            state.shell.w6.explorer_menu_anchor = None;
-            state.shell.w6.explorer_menu_target = None;
-            let (path, group) = state
-                .controller
-                .try_borrow()
-                .ok()
-                .map(|c| {
-                    let path = c.display_path_for_view(view_id).unwrap_or_default();
-                    let group = c.split_layout().group_for_view(view_id).unwrap_or(
-                        crate::workbench_app::controller::split_groups::EditorGroupId::Primary,
-                    );
-                    (path, group)
-                })
-                .unwrap_or((
-                    String::new(),
-                    crate::workbench_app::controller::split_groups::EditorGroupId::Primary,
-                ));
-            let anchor = state
-                .shell
-                .w6
-                .last_pointer_pos
-                .map_or((240.0, 80.0), |p| (p.x.0, p.y.0));
-            state
-                .shell
-                .w6
-                .tab_menu
-                .open_at(view_id, group, path, Some(anchor));
+            open_tab_context_menu(state, view_id);
             Ok(None)
         }
         WorkbenchMsg::FocusSplitGroup(group_raw) => {
@@ -327,12 +299,35 @@ pub(crate) fn apply_quick_open_accept(
     }
 }
 
+/// Opens the Tab Context Menu for either a regular editor tab or the active Diff tab.
+fn open_tab_context_menu(state: &mut WorkbenchState, view_id: kode_core::services::ViewId) {
+    use crate::workbench_app::emit::editor::tab_menu::DIFF_TAB_MENU_VIEW_RAW;
+    state.shell.close_popup();
+    state.shell.overflow_zone = None;
+    state.shell.w6.explorer_menu_anchor = None;
+    state.shell.w6.explorer_menu_target = None;
+    // Clear any drag state set by the secondary press before opening the menu.
+    state.shell.w6.tabs_ui.dragging_view = None;
+    let anchor = state.shell.w6.last_pointer_pos.map_or((240.0, 80.0), |p| (p.x.0, p.y.0));
+    if view_id.raw() == DIFF_TAB_MENU_VIEW_RAW {
+        let path = state.controller.try_borrow().ok().and_then(|c| c.git_log().active_diff_target().map(|(p, _)| p)).unwrap_or_default();
+        state.shell.w6.tab_menu.open_diff_at(path, Some(anchor));
+        return;
+    }
+    let (path, group) = state.controller.try_borrow().ok().map(|c| {
+        let path = c.display_path_for_view(view_id).unwrap_or_default();
+        let group = c.split_layout().group_for_view(view_id).unwrap_or(crate::workbench_app::controller::split_groups::EditorGroupId::Primary);
+        (path, group)
+    }).unwrap_or((String::new(), crate::workbench_app::controller::split_groups::EditorGroupId::Primary));
+    state.shell.w6.tab_menu.open_at(view_id, group, path, Some(anchor));
+}
+
 /// Dispatches one clicked item from the Tab right-click context menu.
 #[allow(
     clippy::too_many_lines,
     reason = "Flat exhaustive dispatch across all 14 tab context menu actions"
 )]
-fn reduce_tab_context_action(
+pub(crate) fn reduce_tab_context_action(
     state: &mut WorkbenchState,
     action: TabContextMenuAction,
 ) -> Result<(), String> {
@@ -343,6 +338,16 @@ fn reduce_tab_context_action(
     };
     let group = menu.target_group;
     let _ = super::reduce::with_controller(state, |c| { c.sync_split_layout(); Ok(()) });
+    if menu.is_diff && matches!(action, TabContextMenuAction::Close | TabContextMenuAction::CloseOthers | TabContextMenuAction::CloseAll | TabContextMenuAction::OpenInSecondarySplit | TabContextMenuAction::SplitDown) {
+        return super::reduce::with_controller(state, |c| {
+            if matches!(action, TabContextMenuAction::Close | TabContextMenuAction::CloseAll) { c.git_log_mut().close_diff(); c.sync_diff_active(); }
+            if matches!(action, TabContextMenuAction::CloseOthers | TabContextMenuAction::CloseAll) {
+                for vid in c.split_layout().all_tabs(group) { let _ = c.close_view_in_split_group(group, vid); }
+            }
+            if matches!(action, TabContextMenuAction::OpenInSecondarySplit | TabContextMenuAction::SplitDown) { c.open_active_in_secondary_split()?; }
+            Ok(())
+        });
+    }
     match action {
         TabContextMenuAction::Close => super::reduce::with_controller(state, |c| {
             c.close_view_in_split_group(group, target_view)

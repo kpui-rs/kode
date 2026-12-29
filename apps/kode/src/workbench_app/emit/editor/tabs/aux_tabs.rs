@@ -30,6 +30,12 @@ pub(super) fn emit_diff_tab(
     );
     let label = truncate_tab_label(&raw_diff_lbl, 28);
     writer.begin_container(node, context.styles.shell.editor.tab_active);
+    writer.on_secondary_click(
+        context
+            .routes
+            .open_tab_menu
+            .bind(super::super::tab_menu::DIFF_TAB_MENU_VIEW_RAW),
+    );
     writer.a11y(SemanticRole::TabItem, &label);
     writer.container(
         node.child(2),

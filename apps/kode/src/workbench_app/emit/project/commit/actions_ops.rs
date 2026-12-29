@@ -22,7 +22,19 @@ pub(crate) fn refresh_undo_snapshot(state: &mut WorkbenchState) {
     state.shell.commit_composer.undo_snapshot = snap;
 }
 
-/// Opens the index-vs-worktree Diff viewer for a Commit tree path ID.
+/// Selects `HeadVsIndex` for staged-only files so clicking them displays staged hunks
+/// instead of an identical Index-vs-Worktree view (`+0 -0`).
+pub(crate) const fn preferred_diff_mode_for_entry(
+    stage_state: Option<kode_git::StageCheckState>,
+) -> kode_git::DiffCompareMode {
+    match stage_state {
+        Some(kode_git::StageCheckState::Conflict) => kode_git::DiffCompareMode::Conflict,
+        Some(kode_git::StageCheckState::FullyStaged) => kode_git::DiffCompareMode::HeadVsIndex,
+        _ => kode_git::DiffCompareMode::IndexVsWorktree,
+    }
+}
+
+/// Opens the best-matching Diff viewer mode for a Commit tree path ID.
 pub(super) fn open_commit_file_diff(
     state: &mut WorkbenchState,
     path_id: u64,
@@ -40,9 +52,8 @@ pub(super) fn open_commit_file_diff(
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-    controller
-        .git_log_mut()
-        .open_diff_path(&rel_path, kode_git::DiffCompareMode::IndexVsWorktree)?;
+    let mode = preferred_diff_mode_for_entry(controller.stage_state_for(&rel_path));
+    controller.git_log_mut().open_diff_path(&rel_path, mode)?;
     controller.sync_diff_active();
     Ok(())
 }
@@ -403,13 +414,18 @@ pub(super) fn open_selected_file_diff(state: &mut WorkbenchState) -> Result<(), 
         .filter(|path| entries.iter().any(|e| e.path() == path))
         .or_else(|| entries.first().map(|e| e.path().to_owned()));
     if let Some(rel_path) = target {
+        let entry_state = entries
+            .iter()
+            .find(|e| e.path() == rel_path)
+            .map(kode_git::ChangeTreeEntry::stage_state);
         let mut controller = state
             .controller
             .try_borrow_mut()
             .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-        controller
-            .git_log_mut()
-            .open_diff_path(&rel_path, kode_git::DiffCompareMode::IndexVsWorktree)?;
+        let mode = preferred_diff_mode_for_entry(
+            entry_state.or_else(|| controller.stage_state_for(&rel_path)),
+        );
+        controller.git_log_mut().open_diff_path(&rel_path, mode)?;
         controller.sync_diff_active();
         drop(controller);
         state.shell.commit_drawers.tree_nav.select_path(&rel_path);

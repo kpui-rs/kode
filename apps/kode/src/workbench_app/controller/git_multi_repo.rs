@@ -134,6 +134,7 @@ pub(crate) struct GitMultiRepoState {
     pub(super) cached_entries: BTreeMap<PathBuf, Arc<[ChangeTreeEntry]>>,
     pub(super) cached_folders: BTreeMap<PathBuf, Arc<BTreeMap<String, FolderStateSummary>>>,
     pub(super) status_rev: u64,
+    pub(super) last_synced_git_gen: u64,
     pub(super) dirty_for_ui: bool,
 }
 
@@ -215,6 +216,52 @@ impl GitMultiRepoState {
     /// Computes a stable deterministic badge palette slot matching IDEA's project badges.
     pub(crate) fn color_slot_for(index: usize) -> u8 {
         ((index + 2) % 8) as u8
+    }
+
+    /// Keeps the active repository's cached commit-tree snapshot aligned with `GitPanel`.
+    ///
+    /// Multi-repo Commit groups read from `cached_entries`, while staging/unstaging updates
+    /// `GitPanel` directly. Syncing here ensures checkboxes and status badges update on the
+    /// same frame as `Commit (N)` without waiting for a full background multi-repo rescan.
+    pub(crate) fn sync_active_entry_cache(
+        &mut self,
+        entries: Arc<[ChangeTreeEntry]>,
+        folders: Arc<BTreeMap<String, FolderStateSummary>>,
+        branch: &str,
+        git_gen: u64,
+    ) -> bool {
+        let Some(root) = self
+            .active_index
+            .and_then(|i| self.repos.get(i))
+            .map(|r| r.dirs.worktree_root.clone())
+        else {
+            return false;
+        };
+        let entries_changed = self
+            .cached_entries
+            .get(&root)
+            .is_none_or(|prev| prev.as_ref() != entries.as_ref());
+        let folders_changed = self
+            .cached_folders
+            .get(&root)
+            .is_none_or(|prev| prev.as_ref() != folders.as_ref());
+        let branch_changed = !branch.trim().is_empty()
+            && self
+                .cached_branch_names
+                .get(&root)
+                .is_none_or(|prev| prev != branch);
+        self.last_synced_git_gen = git_gen;
+        if !(entries_changed || folders_changed || branch_changed) {
+            return false;
+        }
+        self.cached_entries.insert(root.clone(), entries);
+        self.cached_folders.insert(root.clone(), folders);
+        if branch_changed {
+            self.cached_branch_names.insert(root, branch.to_owned());
+        }
+        self.status_rev = self.status_rev.wrapping_add(1);
+        self.dirty_for_ui = true;
+        true
     }
 
     pub(super) fn mark_dirty(&mut self) {
@@ -303,6 +350,7 @@ pub(crate) fn sync_git_multi_ui(state: &mut WorkbenchState) -> bool {
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
         };
+        let _ = controller.sync_active_repo_multi_cache();
         if !controller.git_multi.dirty_for_ui {
             return false;
         }

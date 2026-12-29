@@ -17,9 +17,132 @@ use crate::workbench_app::messages::{Command, G3Command};
 
 /// Winc search box responsive bounds matching `SEARCH_MIN..=SEARCH_MAX` in `parts.rs`.
 const SEARCH_MIN_PX: f32 = 120.0;
+const SEARCH_HARD_MIN_PX: f32 = 72.0;
 const SEARCH_MAX_PX: f32 = 220.0;
 const SEARCH_ROOMY_PX: f32 = 760.0;
 const SEARCH_SPAN_PX: f32 = 240.0;
+const FILTER_BAR_PAD_X_PX: f32 = 18.0;
+const FILTER_BAR_GAP_PX: f32 = 6.0;
+const CHIP_PAD_X_PX: f32 = 16.0;
+const AVG_CHAR_PX: f32 = 6.2;
+
+/// Resolved responsive sizing for the `36px` Git Log filter bar so its commit count never
+/// collides with or clips into the adjacent Details header (`Commit <hash>`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FilterBarLayout {
+    pub(super) search_w: f32,
+    pub(super) compact: bool,
+    pub(super) repo_max_chars: usize,
+    pub(super) show_count: bool,
+    pub(super) estimated_total_w: f32,
+}
+
+/// Estimates the rendered width of one filter chip or label using conservative UI font metrics.
+fn approx_text_w(text: &str) -> f32 {
+    text.chars().count() as f32 * AVG_CHAR_PX
+}
+
+/// Inputs controlling the estimated width of all non-search filter bar items.
+#[derive(Clone, Copy)]
+struct FixedItemsSpec<'a> {
+    compact: bool,
+    repo_label: Option<&'a str>,
+    repo_max_chars: usize,
+    has_clear: bool,
+    count_text: &'a str,
+    show_count: bool,
+}
+
+/// Estimates total chip + padding + count width for the chosen compact/full mode.
+fn fixed_items_width(spec: FixedItemsSpec<'_>) -> f32 {
+    let labels = if spec.compact {
+        ["Branch \u{25be}", "Author \u{25be}", "Date \u{25be}", "Path \u{25be}"]
+    } else {
+        ["Branch All \u{25be}", "Author All \u{25be}", "Date All \u{25be}", "Path All \u{25be}"]
+    };
+    let mut item_count = 1 + labels.len(); // search + 4 dropdown chips
+    let mut width = FILTER_BAR_PAD_X_PX;
+    for label in labels {
+        width += approx_text_w(label) + CHIP_PAD_X_PX;
+    }
+    if let Some(repo) = spec.repo_label {
+        let shown = truncate_width(repo, spec.repo_max_chars);
+        width += approx_text_w(&shown) + CHIP_PAD_X_PX;
+        item_count += 1;
+    }
+    if spec.has_clear {
+        let clear_label = if spec.compact { "Clear" } else { "Clear filter" };
+        width += approx_text_w(clear_label) + CHIP_PAD_X_PX;
+        item_count += 1;
+    }
+    if spec.show_count && !spec.count_text.is_empty() {
+        width += approx_text_w(spec.count_text) + 8.0;
+        item_count += 1;
+    }
+    // Account for the trailing spacer + gaps between every adjacent child.
+    width + item_count as f32 * FILTER_BAR_GAP_PX
+}
+
+/// Computes a non-overlapping filter bar layout for `list_header_w`.
+pub(super) fn compute_filter_bar_layout(
+    list_header_w: f32,
+    repo_label: Option<&str>,
+    has_clear: bool,
+    count_text: &str,
+) -> FilterBarLayout {
+    let desired_search = search_width_px(list_header_w);
+    let full_fixed = fixed_items_width(FixedItemsSpec {
+        compact: false,
+        repo_label,
+        repo_max_chars: 14,
+        has_clear,
+        count_text,
+        show_count: true,
+    });
+    let use_full = list_header_w >= 720.0 && full_fixed + SEARCH_MIN_PX <= list_header_w;
+    let compact = !use_full;
+    let mut repo_max_chars = if list_header_w < 580.0 { 8 } else { 12 };
+    let mut show_count = true;
+    let mut fixed = fixed_items_width(FixedItemsSpec {
+        compact,
+        repo_label,
+        repo_max_chars,
+        has_clear,
+        count_text,
+        show_count,
+    });
+    if fixed + SEARCH_MIN_PX > list_header_w && repo_label.is_some() {
+        repo_max_chars = 8;
+        fixed = fixed_items_width(FixedItemsSpec {
+            compact,
+            repo_label,
+            repo_max_chars,
+            has_clear,
+            count_text,
+            show_count,
+        });
+    }
+    if list_header_w - fixed < SEARCH_HARD_MIN_PX && list_header_w < 420.0 {
+        show_count = false;
+        fixed = fixed_items_width(FixedItemsSpec {
+            compact,
+            repo_label,
+            repo_max_chars,
+            has_clear,
+            count_text,
+            show_count,
+        });
+    }
+    let avail_search = (list_header_w - fixed).max(SEARCH_HARD_MIN_PX);
+    let search_w = desired_search.min(avail_search).max(SEARCH_HARD_MIN_PX);
+    FilterBarLayout {
+        search_w,
+        compact,
+        repo_max_chars,
+        show_count,
+        estimated_total_w: fixed + search_w,
+    }
+}
 
 /// Computes responsive Winc search box width (`120..=220px`) for `list_header_w`.
 pub(super) fn search_width_px(list_header_w: f32) -> f32 {
@@ -38,13 +161,30 @@ pub(super) fn emit_filter_bar(
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
     let filter = &data.filter;
+    let count_text = if data.loading && data.commits.is_empty() {
+        "Loading…".to_owned()
+    } else {
+        format_commit_count(data.commits.len(), data.has_more)
+    };
+    let active_repo_name = if context.shell.w6.git_multi.is_multi_repo() {
+        let multi = &context.shell.w6.git_multi;
+        let idx = multi.log_filter_repo_index.or(multi.active_index).unwrap_or(0);
+        multi.repos.get(idx).map(|r| r.name.as_str())
+    } else {
+        None
+    };
+    let bar = compute_filter_bar_layout(
+        list_header_w,
+        active_repo_name,
+        data.active_filter_count > 0,
+        &count_text,
+    );
     writer.begin_container(node, styles.log_filter_bar);
     apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
 
-    let search_w = search_width_px(list_header_w).min((list_header_w - 180.0).max(SEARCH_MIN_PX));
     let query_node = node.child(2);
     writer.begin_container(query_node, context.styles.shell.dock.input);
-    apply_fixed_w(writer, search_w);
+    apply_fixed_w(writer, bar.search_w);
     writer.on_click(command_action(context, Command::FocusGitLogFilter));
     writer.icon_source(
         query_node.child(1),
@@ -66,35 +206,29 @@ pub(super) fn emit_filter_bar(
     writer.text_styled(query_node.child(2), query_style, query_label);
     writer.end();
 
-    let compact = list_header_w < 540.0;
-    if context.shell.w6.git_multi.is_multi_repo() {
-        let multi = &context.shell.w6.git_multi;
-        let idx = multi.log_filter_repo_index.or(multi.active_index).unwrap_or(0);
-        if let Some(repo) = multi.repos.get(idx) {
-            let chip = node.child(4);
-            writer.begin_container(chip, styles.log_chip_active);
-            writer.text_styled(chip.child(1), context.styles.text.accent, &repo.name);
-            writer.end();
-        }
+    if let Some(repo_name) = active_repo_name {
+        let repo_label = truncate_width(repo_name, bar.repo_max_chars);
+        let chip = node.child(4);
+        writer.begin_container(chip, styles.log_chip_active);
+        writer.text_styled(chip.child(1), context.styles.text.accent, &repo_label);
+        writer.end();
     }
-    emit_filter_dropdown_chips(writer, context, node, routes, compact);
+    emit_filter_dropdown_chips(writer, context, node, routes, bar.compact);
 
     if data.active_filter_count > 0 {
         let clear = node.child(9);
+        let clear_label = if bar.compact { "Clear" } else { "Clear filter" };
         writer.begin_container(clear, styles.log_chip);
         writer.on_click(g3_action(context, G3Command::GitLogClearFilters));
-        writer.text_styled(clear.child(1), context.styles.text.accent, "Clear filter");
+        writer.text_styled(clear.child(1), context.styles.text.accent, clear_label);
         writer.end();
     }
 
     spacer(writer, context, node.child(10));
 
-    let count_text = if data.loading && data.commits.is_empty() {
-        "Loading…".to_owned()
-    } else {
-        format_commit_count(data.commits.len(), data.has_more)
-    };
-    writer.text_styled(node.child(12), context.styles.text.dim, &count_text);
+    if bar.show_count {
+        writer.text_styled(node.child(12), context.styles.text.dim, &count_text);
+    }
     writer.end();
 }
 
@@ -172,4 +306,45 @@ fn dropdown_chip(
     };
     writer.text_styled(node.child(1), fg, &label);
     writer.end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_bar_fits_1280px_viewport_without_clipping_commit_count() {
+        // Default 1280px viewport leaves ~623px for the center Git Log pane.
+        let list_w = 623.0;
+        for (repo, has_clear, count) in [
+            (None, false, "1 commit"),
+            (None, false, "42 commits"),
+            (None, true, "100+ commits"),
+            (Some("repo-alpha"), false, "1 commit"),
+            (Some("very-long-repository-name"), true, "128+ commits"),
+        ] {
+            let layout = compute_filter_bar_layout(list_w, repo, has_clear, count);
+            assert!(
+                layout.show_count,
+                "commit count must stay visible at 1280px for repo={repo:?} clear={has_clear}"
+            );
+            assert!(
+                layout.estimated_total_w <= list_w + 0.5,
+                "filter bar overflowed {list_w}px for repo={repo:?} clear={has_clear} count={count}: {layout:?}"
+            );
+            assert!(layout.search_w >= SEARCH_HARD_MIN_PX);
+        }
+    }
+
+    #[test]
+    fn filter_bar_expands_on_wide_panes_and_stays_bounded_on_narrow_panes() {
+        let wide = compute_filter_bar_layout(920.0, None, false, "12 commits");
+        assert!(!wide.compact);
+        assert!(wide.show_count);
+        assert!(wide.estimated_total_w <= 920.0 + 0.5);
+
+        let narrow = compute_filter_bar_layout(380.0, Some("repo-alpha"), false, "1 commit");
+        assert!(narrow.compact);
+        assert_eq!(narrow.search_w, SEARCH_HARD_MIN_PX);
+    }
 }
