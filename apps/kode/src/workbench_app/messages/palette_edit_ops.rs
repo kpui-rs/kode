@@ -105,7 +105,7 @@ fn apply_secondary_palette_action(state: &mut WorkbenchState, action: QuickOpenA
             let _ = crate::workbench_app::input::diff_lsp_events::handle_rename_preview(state);
         }
         QuickOpenAction::LspFormatDocument => {
-            let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
+            let _ = crate::workbench_app::messages::reduce_tools::format_save::format_selection_or_document(state);
         }
         QuickOpenAction::LspCodeActions => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_code_actions(state);

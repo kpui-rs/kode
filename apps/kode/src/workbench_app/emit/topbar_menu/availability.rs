@@ -32,7 +32,10 @@ pub(super) fn unavailable_reason(
         MenuItemAction::MenuBar(MenuBarAction::Find | MenuBarAction::Replace) if !has_active => {
             Some(tr("common-active-doc-unavailable"))
         }
-        MenuItemAction::MenuBar(MenuBarAction::FormatDocument | MenuBarAction::GoToDefinition) => {
+        MenuItemAction::MenuBar(MenuBarAction::FormatDocument) if !has_active => {
+            Some(tr("common-active-doc-unavailable"))
+        }
+        MenuItemAction::MenuBar(MenuBarAction::GoToDefinition) => {
             if !has_active {
                 Some(tr("common-active-doc-unavailable"))
             } else if !lsp_enabled {

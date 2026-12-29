@@ -4,8 +4,12 @@
 //! Non-blocking code formatter probe service and catalog-backed command resolution.
 
 use std::env;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
+use std::time::Duration;
 
 use kode_lsp::{
     BUILTIN_FORMATTERS, FormatterCatalogEntry, InstallEvent, InstallHandle, InstallRequest,
@@ -14,6 +18,34 @@ use kode_lsp::{
 
 use crate::fixture::host::AsyncWakeHandle;
 use crate::workbench_app::shell_state::lsp_config::FormatterConfig;
+
+/// Input snapshot captured on the UI thread for one asynchronous external format run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExternalFormatRequest {
+    pub(crate) doc_id: Option<u64>,
+    pub(crate) base_rev: u64,
+    pub(crate) source: String,
+    pub(crate) program: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) timeout: Duration,
+}
+
+/// Completed background external formatter execution guarded by `(doc_id, base_rev)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExternalFormatResult {
+    pub(crate) job_id: u64,
+    pub(crate) doc_id: Option<u64>,
+    pub(crate) base_rev: u64,
+    pub(crate) source: String,
+    pub(crate) outcome: Result<String, String>,
+}
+
+#[derive(Debug)]
+struct PendingFormatJob {
+    job_id: u64,
+    cancel: Arc<AtomicBool>,
+}
 
 /// Read-only state rendered by `pages_formatting::emit_formatting_page`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,13 +57,43 @@ pub(crate) struct FormatServiceSnapshot {
     pub(crate) last_message: Option<String>,
 }
 
-/// Manages background formatter binary detection and optional one-click installation.
-#[derive(Debug, Default)]
+/// Manages background formatter binary detection, one-click installation, and async formatting.
+#[derive(Debug)]
 pub(crate) struct FormatterProbeService {
     snapshot: FormatServiceSnapshot,
     pending_probe: Option<Receiver<Vec<FormatterCatalogEntry>>>,
     active_installer: Option<InstallHandle>,
+    next_format_job_id: u64,
+    pending_format: Option<PendingFormatJob>,
+    format_tx: Sender<ExternalFormatResult>,
+    format_rx: Receiver<ExternalFormatResult>,
     wake: Option<AsyncWakeHandle>,
+}
+
+impl Default for FormatterProbeService {
+    /// Initializes an idle service with a private non-blocking external format completion channel.
+    fn default() -> Self {
+        let (format_tx, format_rx) = mpsc::channel();
+        Self {
+            snapshot: FormatServiceSnapshot::default(),
+            pending_probe: None,
+            active_installer: None,
+            next_format_job_id: 1,
+            pending_format: None,
+            format_tx,
+            format_rx,
+            wake: None,
+        }
+    }
+}
+
+impl Drop for FormatterProbeService {
+    /// Signals any in-flight external formatter process to stop cleanly on teardown.
+    fn drop(&mut self) {
+        if let Some(pending) = &self.pending_format {
+            pending.cancel.store(true, Ordering::Release);
+        }
+    }
 }
 
 impl FormatterProbeService {
@@ -126,6 +188,71 @@ impl FormatterProbeService {
         if let Some(handle) = &self.active_installer {
             handle.cancel();
         }
+    }
+
+    /// Starts one non-blocking external formatter job off the UI thread, superseding any prior job.
+    pub(crate) fn start_external_format(
+        &mut self,
+        request: ExternalFormatRequest,
+    ) -> Result<u64, String> {
+        if let Some(previous) = self.pending_format.take() {
+            previous.cancel.store(true, Ordering::Release);
+        }
+        let job_id = self.next_format_job_id;
+        self.next_format_job_id = job_id.wrapping_add(1).max(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let tx = self.format_tx.clone();
+        let wake = self.wake.clone();
+        thread::Builder::new()
+            .name("kode-ext-format-async".to_owned())
+            .spawn(move || {
+                let outcome =
+                    crate::workbench_app::messages::reduce_tools::format_save::execute_formatter_process(
+                        &request.program,
+                        &request.args,
+                        request.cwd.as_deref(),
+                        &request.source,
+                        &worker_cancel,
+                        request.timeout,
+                    );
+                let _ = tx.send(ExternalFormatResult {
+                    job_id,
+                    doc_id: request.doc_id,
+                    base_rev: request.base_rev,
+                    source: request.source,
+                    outcome,
+                });
+                if let Some(wake) = wake {
+                    wake.notify();
+                }
+            })
+            .map_err(|err| format!("failed to spawn formatter worker: {err}"))?;
+        self.pending_format = Some(PendingFormatJob { job_id, cancel });
+        Ok(job_id)
+    }
+
+    /// Drains completed external format results, discarding any superseded job IDs.
+    pub(crate) fn poll_format_result(&mut self) -> Option<ExternalFormatResult> {
+        let mut latest = None;
+        while let Ok(result) = self.format_rx.try_recv() {
+            if self
+                .pending_format
+                .as_ref()
+                .is_some_and(|pending| pending.job_id == result.job_id)
+            {
+                self.pending_format = None;
+                latest = Some(result);
+            }
+        }
+        latest
+    }
+
+    /// Returns whether an asynchronous external format job is still running.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn is_format_pending(&self) -> bool {
+        self.pending_format.is_some()
     }
 
     /// Drains background probe and install events without blocking the UI thread.

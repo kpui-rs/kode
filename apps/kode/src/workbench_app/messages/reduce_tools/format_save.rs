@@ -17,10 +17,13 @@ use super::WorkbenchState;
 use super::super::reduce::with_controller;
 #[cfg(test)]
 pub(crate) use self::ext_formatter::resolve_external_formatter;
-pub(crate) use self::ext_formatter::run_external_formatter_bounded;
+pub(crate) use self::ext_formatter::{execute_formatter_process, run_external_formatter_bounded};
 
 /// Hard ceiling for Format-on-Save so a slow or hung formatter never blocks saving.
 pub(crate) const FORMAT_ON_SAVE_TIMEOUT: Duration = Duration::from_millis(1_500);
+
+/// Generous bounded ceiling for manual asynchronous `Format Document` runs.
+pub(crate) const FORMAT_DOCUMENT_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 /// 0-based inclusive-exclusive line/column range for `textDocument/rangeFormatting`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,12 +214,28 @@ fn apply_minimal_diff_to_active(
     let (source, rev) = controller
         .active_document_snapshot()
         .ok_or_else(|| "no active document".to_owned())?;
+    let prev_cursor = controller.active_view_state().offset as usize;
     let range = kode_lsp::Utf8Range::new(
         byte_to_utf8_pos(&source, start),
         byte_to_utf8_pos(&source, end),
     )
     .map_err(|err| format!("invalid format range: {err:?}"))?;
-    controller.apply_provisional_format_edits(rev, &[kode_lsp::TextEdit::new(range, replacement)])
+    controller.apply_provisional_format_edits(rev, &[kode_lsp::TextEdit::new(range, replacement)])?;
+    let next_cursor = map_cursor_after_diff(prev_cursor, start, end, replacement);
+    controller.set_active_cursor_offset_for_wrap(next_cursor as u64, None, None, 4);
+    Ok(())
+}
+
+/// Maps a caret byte offset across one minimal replacement diff without jumping to the edit end.
+fn map_cursor_after_diff(cursor: usize, start: usize, end: usize, replacement: &str) -> usize {
+    if cursor <= start {
+        cursor
+    } else if cursor >= end {
+        let delta = replacement.len() as isize - (end - start) as isize;
+        (cursor as isize + delta).max(0) as usize
+    } else {
+        start.saturating_add(replacement.len())
+    }
 }
 
 fn byte_to_utf8_pos(source: &str, byte: usize) -> kode_lsp::Utf8Position {
@@ -264,14 +283,87 @@ pub(super) fn save_active_with_optional_format(state: &mut WorkbenchState) -> Re
     with_controller(state, |c| c.execute_command("kode.save"))
 }
 
-/// Handles `Ctrl+Alt+L` / `Shift+Alt+F` formatting with selection range awareness and CLI fallback.
+/// Launches the matching external CLI formatter off the UI thread with stale-revision fencing.
+pub(crate) fn try_start_external_format_async(state: &mut WorkbenchState) -> bool {
+    let info = state.controller.try_borrow().ok().and_then(|c| {
+        let (source, rev) = c.active_document_snapshot()?;
+        let path = c.active_display_path()?;
+        let root = c.workspace_root_path().to_path_buf();
+        let doc_id = c.active_document_id_raw();
+        Some((doc_id, source, rev, path, root))
+    });
+    let Some((doc_id, source, base_rev, path, root)) = info else {
+        return false;
+    };
+    let Some((prog, args)) =
+        crate::workbench_app::services::format_service::resolve_formatter_command(
+            &state.shell.settings.jsonc_source,
+            &path,
+        )
+    else {
+        state.shell.notice = Some("No formatter configured for this language".to_owned());
+        return true;
+    };
+    let request = crate::workbench_app::services::format_service::ExternalFormatRequest {
+        doc_id,
+        base_rev,
+        source,
+        program: prog,
+        args,
+        cwd: Some(root),
+        timeout: FORMAT_DOCUMENT_TIMEOUT,
+    };
+    let start_res = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())
+        .and_then(|mut c| c.start_external_format_async(request));
+    if let Err(err) = start_res {
+        state.shell.notice = Some(err);
+    }
+    true
+}
+
+/// Drains a finished background external format result and applies it only if the revision matches.
+pub(crate) fn poll_external_format(state: &mut WorkbenchState) -> bool {
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut c| c.poll_external_format_result());
+    let Some(result) = result else {
+        return false;
+    };
+    let live = state.controller.try_borrow().ok().and_then(|c| {
+        let (_, rev) = c.active_document_snapshot()?;
+        Some((c.active_document_id_raw(), rev))
+    });
+    if live != Some((result.doc_id, result.base_rev)) {
+        return false;
+    }
+    match result.outcome {
+        Ok(formatted) => {
+            if let Some((start, end, replacement)) = compute_minimal_diff(&result.source, &formatted)
+                && let Err(err) = apply_minimal_diff_to_active(state, start, end, replacement)
+            {
+                state.shell.notice = Some(err);
+            }
+        }
+        Err(err) => {
+            state.shell.notice = Some(err);
+        }
+    }
+    true
+}
+
+/// Handles `Ctrl+Alt+L` / `Shift+Alt+F` / Settings formatting with non-blocking CLI fallback.
 pub(crate) fn format_selection_or_document(state: &mut WorkbenchState) -> bool {
     let range = active_selection_format_range(state);
-    let lsp_running = state
+    let lsp_can_format = state
         .controller
         .try_borrow()
-        .is_ok_and(|c| c.lsp_is_running());
-    if lsp_running {
+        .is_ok_and(|c| c.lsp_supports_document_formatting());
+    if lsp_can_format {
         if let Some(r) = range {
             let start = kode_lsp::Utf8Position::new(r.start_line as usize, r.start_col as usize);
             let end = kode_lsp::Utf8Position::new(r.end_line as usize, r.end_col as usize);
@@ -284,46 +376,7 @@ pub(crate) fn format_selection_or_document(state: &mut WorkbenchState) -> bool {
         }
         return crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
     }
-    let info = state.controller.try_borrow().ok().and_then(|c| {
-        let (source, _rev) = c.active_document_snapshot()?;
-        let path = c.active_display_path()?;
-        let root = c.workspace_root_path().to_path_buf();
-        Some((source, path, root))
-    });
-    let Some((source, path, root)) = info else {
-        return false;
-    };
-    let Some((prog, args)) =
-        crate::workbench_app::services::format_service::resolve_formatter_command(
-            &state.shell.settings.jsonc_source,
-            &path,
-        )
-    else {
-        state.shell.notice = Some("No formatter configured for this language".to_owned());
-        return true;
-    };
-    let cancel = Arc::new(AtomicBool::new(false));
-    match run_external_formatter_bounded(
-        &prog,
-        &args,
-        Some(&root),
-        &source,
-        FORMAT_ON_SAVE_TIMEOUT,
-        cancel,
-    ) {
-        Ok(formatted) => {
-            if let Some((start, end, replacement)) = compute_minimal_diff(&source, &formatted) {
-                match apply_minimal_diff_to_active(state, start, end, replacement) {
-                    Ok(()) => state.shell.notice = Some(format!("Formatted with {prog}")),
-                    Err(err) => state.shell.notice = Some(err),
-                }
-            } else {
-                state.shell.notice = Some(format!("Already formatted ({prog})"));
-            }
-        }
-        Err(err) => state.shell.notice = Some(err),
-    }
-    true
+    try_start_external_format_async(state)
 }
 
 #[cfg(test)]

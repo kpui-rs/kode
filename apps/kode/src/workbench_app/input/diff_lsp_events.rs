@@ -286,7 +286,11 @@ fn handle_editor_lsp_key(
         return Some(handle_rename_preview(state));
     }
     if virtual_key == VK_F && exact_mods == (MOD_SHIFT | MOD_ALT) {
-        return Some(handle_format_document(state));
+        return Some(
+            crate::workbench_app::messages::reduce_tools::format_save::format_selection_or_document(
+                state,
+            ),
+        );
     }
     if (exact_mods == (MOD_CONTROL | MOD_ALT) || exact_mods == MOD_ALT)
         && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)

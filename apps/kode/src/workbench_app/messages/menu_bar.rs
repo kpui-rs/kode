@@ -90,7 +90,7 @@ pub(super) fn reduce_menu_bar_action(state: &mut WorkbenchState, raw: u64) -> Re
         MenuBarAction::Replace => open_find_card(state, true),
         MenuBarAction::FormatDocument => {
             state.shell.menu_bar.close();
-            let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
+            let _ = crate::workbench_app::messages::reduce_tools::format_save::format_selection_or_document(state);
         }
         MenuBarAction::GoToDefinition => {
             state.shell.menu_bar.close();

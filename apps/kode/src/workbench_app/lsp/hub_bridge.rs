@@ -100,6 +100,16 @@ impl LspHubPool {
             .is_some_and(LspIntegration::is_external_running)
     }
 
+    /// Snapshots keys of all currently running parked servers for off-thread launch checks.
+    #[must_use]
+    pub(crate) fn running_keys(&self) -> std::collections::BTreeSet<LspPoolKey> {
+        self.sessions
+            .iter()
+            .filter(|(_, session)| session.is_external_running())
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
     /// Parks `current` under `current_key` and checks out a running session for `target_key`.
     ///
     /// Returns `Some(target_session)` on a zero-restart cache hit, leaving `current` alive and
