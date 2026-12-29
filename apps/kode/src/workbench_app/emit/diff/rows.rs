@@ -11,9 +11,14 @@ use kpui::prelude::{NodeKey, SlotWriter};
 use super::super::common::RenderContext;
 use super::highlight;
 use super::panes::{
-    EMPTY_SLICE, PaneEmit, cell_text, connector_kind_style, connector_style_for_row, emit_pane,
-    emit_sbs_visual_row, row_intraline_highlights, split_row_panes, wrapped_row_key,
+    EMPTY_SLICE, PaneEmit, cell_text, connector_style_for_row, emit_sbs_visual_row,
+    row_intraline_highlights, split_row_panes, wrapped_row_key,
 };
+#[path = "rows_top_bottom.rs"]
+mod rows_top_bottom;
+#[path = "rows_wrap.rs"]
+mod rows_wrap;
+use self::rows_top_bottom::emit_top_bottom;
 use super::unified::{UnifiedViewport, emit_unified, visual_row_count_wrapped};
 use super::viewport::{format_clipped_display, wrap_line_segments};
 use crate::workbench_app::controller::{DiffViewData, GitLogController};
@@ -25,17 +30,11 @@ pub(super) const MAX_SINGLE_PANE_CHARS: usize = 108;
 
 /// Shared horizontal/vertical window parameters passed to diff row emitters.
 #[derive(Clone, Copy)]
-struct StreamViewport {
-    start: usize,
-    limit: usize,
-    scroll_col: usize,
-    word_wrap: bool,
-}
-
-#[derive(Clone, Copy)]
-enum DiffPaneSide {
-    Left,
-    Right,
+pub(super) struct StreamViewport {
+    pub(super) start: usize,
+    pub(super) limit: usize,
+    pub(super) scroll_col: usize,
+    pub(super) word_wrap: bool,
 }
 
 /// Dispatches viewport-windowed row emission while preserving snapshot-stable `DiffRowId` keys.
@@ -153,11 +152,15 @@ fn emit_side_by_side(
     stream: StreamViewport,
     parent: NodeKey,
 ) {
+    let window = rows_wrap::visible_visual_window(&diff.rows, stream.start, stream.limit, |r| {
+        rows_wrap::sbs_visual_span(r, stream.word_wrap, MAX_SIDE_BY_SIDE_CHARS)
+    });
     let mut emitted = 0_usize;
-    for row in diff.rows.iter().skip(stream.start) {
+    for (row_idx, seg_skip) in window {
         if emitted >= stream.limit {
             break;
         }
+        let row = &diff.rows[row_idx];
         let base_id = row.id().raw();
         let visual_idx = emitted;
         emitted += match row {
@@ -191,6 +194,7 @@ fn emit_side_by_side(
                 content,
                 *whitespace_ignored,
                 stream,
+                seg_skip,
                 stream.limit.saturating_sub(emitted),
             ),
         };
@@ -211,6 +215,7 @@ fn emit_sbs_content_row(
     content: &DiffRow,
     whitespace_ignored: bool,
     stream: StreamViewport,
+    seg_skip: usize,
     remaining: usize,
 ) -> usize {
     let styles = &context.styles.shell.git_diff;
@@ -249,8 +254,10 @@ fn emit_sbs_content_row(
     }
     let left_segs = wrap_line_segments(cell_text(left), MAX_SIDE_BY_SIDE_CHARS);
     let right_segs = wrap_line_segments(cell_text(right), MAX_SIDE_BY_SIDE_CHARS);
-    let count = left_segs.len().max(right_segs.len()).min(remaining);
-    for seg_idx in 0..count {
+    let total_segs = left_segs.len().max(right_segs.len());
+    let start_seg = seg_skip.min(total_segs);
+    let count = total_segs.saturating_sub(start_seg).min(remaining);
+    for seg_idx in start_seg..start_seg.saturating_add(count) {
         let ls = left_segs.get(seg_idx).copied().unwrap_or(EMPTY_SLICE);
         let rs = right_segs.get(seg_idx).copied().unwrap_or(EMPTY_SLICE);
         emit_sbs_visual_row(
@@ -276,196 +283,6 @@ fn emit_sbs_content_row(
                 show_number: seg_idx == 0,
             },
         );
-    }
-    count
-}
-
-fn emit_top_bottom(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    stream: StreamViewport,
-    parent: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    let top_node = parent.child(10);
-    writer.container(top_node, styles.diff_scroll, |writer| {
-        writer.container(top_node.child(1), styles.diff_fold_bar, |writer| {
-            writer.text_styled(
-                top_node.child(1).child(1),
-                context.styles.text.muted,
-                &diff.left_header,
-            );
-        });
-        emit_single_side_stream(
-            writer,
-            context,
-            top_node.child(2),
-            diff,
-            stream,
-            DiffPaneSide::Left,
-        );
-    });
-    emit_connector_strip(writer, context, diff, parent.child(11));
-    let bot_node = parent.child(12);
-    writer.container(bot_node, styles.diff_scroll, |writer| {
-        writer.container(bot_node.child(1), styles.diff_fold_bar, |writer| {
-            writer.text_styled(
-                bot_node.child(1).child(1),
-                context.styles.text.muted,
-                &diff.right_header,
-            );
-        });
-        emit_single_side_stream(
-            writer,
-            context,
-            bot_node.child(2),
-            diff,
-            stream,
-            DiffPaneSide::Right,
-        );
-    });
-}
-
-fn emit_connector_strip(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    if diff.connectors.is_empty() {
-        writer.begin_container(node, styles.diff_divider_h);
-        writer.end();
-        return;
-    }
-    writer.container(node, styles.diff_connector_bar, |writer| {
-        for (idx, band) in diff.connectors.iter().enumerate() {
-            writer.begin_container(
-                node.child(idx as u64 + 1),
-                connector_kind_style(styles, band.kind),
-            );
-            writer.end();
-        }
-    });
-}
-
-fn emit_single_side_stream(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: NodeKey,
-    diff: &DiffViewData,
-    stream: StreamViewport,
-    side: DiffPaneSide,
-) {
-    let mut emitted = 0_usize;
-    for row in diff.rows.iter().skip(stream.start) {
-        if emitted >= stream.limit {
-            break;
-        }
-        let base_id = row.id().raw();
-        emitted += match row {
-            DiffViewRow::UnchangedFold {
-                fold_id,
-                line_count,
-                expanded,
-                ..
-            } => {
-                emit_fold_bar(
-                    writer,
-                    context,
-                    parent.child(base_id),
-                    *fold_id,
-                    *line_count,
-                    *expanded,
-                );
-                1
-            }
-            DiffViewRow::Content {
-                row: content,
-                whitespace_ignored,
-                ..
-            } => emit_single_content_row(
-                writer,
-                context,
-                parent,
-                base_id,
-                &diff.path,
-                content,
-                *whitespace_ignored,
-                stream,
-                side,
-                stream.limit.saturating_sub(emitted),
-            ),
-        };
-    }
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Passes row payload and wrap budget directly without allocating a wrapper"
-)]
-fn emit_single_content_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: NodeKey,
-    base_id: u64,
-    path: &str,
-    content: &DiffRow,
-    whitespace_ignored: bool,
-    stream: StreamViewport,
-    side: DiffPaneSide,
-    remaining: usize,
-) -> usize {
-    let styles = &context.styles.shell.git_diff;
-    let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
-    let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
-    let (cell, bg_style, highlights) = match side {
-        DiffPaneSide::Left => (left, left_bg, left_hl),
-        DiffPaneSide::Right => (right, right_bg, right_hl),
-    };
-    if !stream.word_wrap {
-        let (display, slice) =
-            format_clipped_display(cell_text(cell), stream.scroll_col, MAX_SINGLE_PANE_CHARS);
-        emit_pane(
-            writer,
-            context,
-            parent.child(base_id),
-            path,
-            PaneEmit {
-                cell,
-                display,
-                slice,
-                bg_style,
-                highlights: &highlights,
-                show_number: true,
-            },
-        );
-        return 1;
-    }
-    let mut count = 0_usize;
-    for (seg_idx, slice) in wrap_line_segments(cell_text(cell), MAX_SINGLE_PANE_CHARS)
-        .into_iter()
-        .enumerate()
-    {
-        if count >= remaining {
-            break;
-        }
-        emit_pane(
-            writer,
-            context,
-            parent.child(wrapped_row_key(base_id, seg_idx)),
-            path,
-            PaneEmit {
-                cell,
-                display: Cow::Borrowed(slice.text),
-                slice,
-                bg_style,
-                highlights: &highlights,
-                show_number: seg_idx == 0,
-            },
-        );
-        count += 1;
     }
     count
 }

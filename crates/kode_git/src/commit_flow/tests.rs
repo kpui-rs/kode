@@ -2,6 +2,9 @@
 
 //! Real temporary Git repository tests for Wave 5 WP-G2 commit, push, update, and branch flows.
 
+#[path = "e8_parity_tests.rs"]
+mod e8_parity_tests;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};

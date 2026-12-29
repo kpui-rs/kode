@@ -120,7 +120,7 @@ impl KodeWorkbench {
         self.stage_file_disk(relative_path)
     }
 
-    /// Toggles staging across all non-conflict descendants of `folder` (including collapsed ones).
+    /// Toggles staging across all non-conflict descendants of `folder` without clobbering partial staging.
     pub(crate) fn toggle_stage_folder(&mut self, folder: &str) -> Result<(), String> {
         let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         let entries = self.git.commit_entries().to_vec();
@@ -134,7 +134,30 @@ impl KodeWorkbench {
         let result = if current == StageCheckState::FullyStaged {
             unstage_folder(repo, folder, &entries)
         } else {
-            stage_folder(repo, folder, &entries)
+            // Never silently stage over existing partial hunk/line selections in this folder.
+            let prefix = if folder.trim_matches('/').is_empty() {
+                String::new()
+            } else {
+                format!("{}/", folder.trim_matches('/'))
+            };
+            let has_partial = entries.iter().any(|entry| {
+                (prefix.is_empty() || entry.path().starts_with(&prefix))
+                    && entry.stage_state() == StageCheckState::PartiallyStaged
+            });
+            let safe_entries: Vec<kode_git::ChangeTreeEntry> = entries
+                .into_iter()
+                .filter(|entry| entry.stage_state() != StageCheckState::PartiallyStaged)
+                .collect();
+            let count = stage_folder(repo, folder, &safe_entries);
+            match count {
+                Ok(0) if has_partial => {
+                    return Err(
+                        "folder contains partially staged files; stage or unstage them explicitly"
+                            .to_owned(),
+                    );
+                }
+                other => other,
+            }
         };
         result.map_err(|error| format!("folder stage update failed: {error}"))?;
         self.refresh_git_state();
@@ -204,9 +227,20 @@ impl KodeWorkbench {
                     .to_owned(),
             );
         };
+        if message.trim().is_empty() {
+            return Err("commit message cannot be empty".to_owned());
+        }
         if !amend && self.git.staged_entry_count() == 0 {
             self.refresh_git_state();
             return Err("no staged changes to commit".to_owned());
+        }
+        if self
+            .git
+            .commit_entries()
+            .iter()
+            .any(|entry| entry.stage_state() == StageCheckState::Conflict)
+        {
+            return Err("resolve merge conflicts before committing".to_owned());
         }
         let root = {
             let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;

@@ -3,6 +3,13 @@
 
 //! Exact zero-context line/hunk patch builder preserving CRLF, LF, UTF-8 BOM, and missing EOF newlines.
 
+#[path = "line_patch_fenced.rs"]
+pub mod fenced;
+
+pub use self::fenced::{
+    LinePatchApplyError, LinePatchFence, LinePatchRequest, apply_fenced_line_patch,
+};
+
 use std::collections::BTreeSet;
 
 use crate::DiffError;
@@ -133,7 +140,9 @@ pub fn build_line_patch(
     let mut out = String::new();
     if emitted_selected > 0 {
         let normalized_path = repo_relative_path.replace('\\', "/");
-        out.push_str(&format!("--- a/{normalized_path}\n+++ b/{normalized_path}\n"));
+        out.push_str(&format!(
+            "--- a/{normalized_path}\n+++ b/{normalized_path}\n"
+        ));
         out.push_str(&patch_hunks);
     }
     let mut git_apply_args = vec!["apply", "--cached", "--unidiff-zero"];
